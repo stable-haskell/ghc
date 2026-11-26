@@ -14,8 +14,8 @@
 -- @
 -- GHC=/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
 -- $GHC -O1 -Wall -Werror -outputdir /tmp/wt-llvm-bc-pipe-build \
---   -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/bitcode-pipe \
---   --make native-hs/bitcode-pipe/BitcodePipeMain.hs \
+--   -inative-hs/llvm-bitcode -inative-hs/llvm \
+--   --make native-hs/llvm/BitcodePipeMain.hs \
 --   -o /tmp/wt-llvm-bc-pipe-build/ghc-bc-pipe
 -- @
 module Main (main) where

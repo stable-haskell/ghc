@@ -853,8 +853,7 @@ INCLUDE_DIRS = (
     "native-hs/plan",
     "native-hs/jstg",
     "native-hs/jstg",
-    "native-hs/link-metadata",
-    "native-hs/metadata-reachability",
+    "native-hs/metadata",
 )
 
 

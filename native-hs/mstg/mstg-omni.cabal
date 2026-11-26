@@ -37,7 +37,7 @@ library
       ../cil-writer
       ../wasmgc-writer
       ../llvm-bitcode
-      ../llvm-proto
+      ../llvm
       ../got-info-table
       ../jstg
   exposed-modules:

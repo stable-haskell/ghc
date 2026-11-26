@@ -87,7 +87,7 @@ INCLUDES="\
   -inative-hs/got-info-table \
   -inative-hs/wasmgc-writer \
   -inative-hs/llvm-bitcode \
-  -inative-hs/llvm-proto \
+  -inative-hs/llvm \
   -inative-hs/jstg \
   -inative-hs/jstg \
   -inative-hs/jstg"

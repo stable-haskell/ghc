@@ -420,37 +420,76 @@ def normalize_opt_level(flag: str) -> str | None:
 # frontend, beyond the ``-d``/``-f``/``-W``/``-X`` single tokens
 # (WO-COMPILE-TRIAGE root causes 1-2: the driver used to reject
 # valid GHC testsuite invocations with exit 2 -- 139 of 362
-# JVM-only ``FAIL:COMPILE`` rows carry only these shapes).
+# JVM-only ``FAIL:COMPILE`` rows carry only these shapes; WO-STDERR-
+# FRONTEND-GAP extends the set below with the further shapes the
+# testsuite matrix carries: ``-rtsopts``/``-rtsopts=``,
+# ``+RTS ... -RTS``, ``-j``/``-j<n>``, ``-m`` machine flags,
+# ``-g``/``-g<n>``, ``-prof``, ``-fplugin*``/``-ffrontend-opt``,
+# ``-dinline-check``/``-drule-check``, and ``-I``/``-i`` lone-shape
+# corrections -- every one grounded in the pinned GHC flag table
+# (``compiler/GHC/Driver/Session.hs``) and oracle probes).
 #
 # Boolean (standalone) flags ride verbatim; the pinned frontend
 # (real GHC) validates them loudly. ``-v0`` is the driver's quiet
 # default already, so it is dropped; ``-v<n>`` (n > 0) selects
 # driver chatter and rides along so the frontend chats too.
+# ``-prof`` rides so the frontend's own profiling refusal (which
+# names the unmeasured codegen boundary) fires instead of a driver
+# usage error.
 _FRONTEND_BOOL_FLAGS = frozenset({
     "-w", "-cpp", "-haddock", "-no-haddock", "-no-hs-main",
-    "-static", "-hide-all-packages",
+    "-static", "-hide-all-packages", "-prof",
 })
 
 # Flags taking a separate value token (``-package base``,
 # ``-outputdir DIR``, ...). The value is consumed with the flag and
 # both ride verbatim -- literally, like GHC (even ``-optc -O2``,
-# whose value is dash-led); only a missing value is a usage error,
-# never a silent source-file misread. Output-dir shapes stay
+# whose value is dash-led). A trailing flag with no following token
+# rides lone: GHC itself reports the missing argument loudly
+# (``ghc: on the commandline: missing argument for flag: -I``,
+# testsuite ``driver:T12625``), so the driver never invents its own
+# wording for a condition GHC defines. Output-dir shapes stay
 # confined: the driver's own owned ``-outputdir`` follows them in
 # the frontend argv, so artifacts never escape to the source tree.
+#
+# ``-I`` and ``-i`` are deliberately absent: in GHC's flag table
+# ``-I`` is ``Prefix`` (a bare ``-I`` is a missing-argument error
+# and never consumes the next token) and ``-i`` is ``OptPrefix``
+# (a bare ``-i`` adds an empty path and never consumes either), so
+# consuming a following token would misread the source file.
+# Both live in _FRONTEND_LONE_FLAGS below. Exact-value matching
+# runs before the joined ``-D``/``-U``/``-I``/``-i`` prefix rule:
+# ``-ignore-package`` starts with ``-i`` and must pair with its
+# value (testsuite ``package:T4806``), never ride as a joined
+# include path while its package name leaks into the sources.
 _FRONTEND_VALUE_FLAGS = frozenset({
     "-package", "-package-id", "-hide-package", "-trust", "-distrust",
-    "-ignore-package", "-main-is", "-I", "-i",
+    "-ignore-package", "-main-is",
     "-outputdir", "-odir", "-hidir", "-stubdir", "-dumpdir",
     "-hiedir", "-hpcdir", "-tmpdir",
     "-ohi", "-osuf", "-odsuf",
+    "-fplugin", "-fplugin-opt", "-fplugin-library", "-ffrontend-opt",
+    "-dinline-check", "-drule-check",
 })
+
+# Standalone single-dash shapes GHC accepts without a separate value
+# token; they ride verbatim. ``-I``/``-i`` are the GHC ``Prefix``/
+# ``OptPrefix`` include/import shapes (never consume); ``-D``/``-U``
+# are ``AnySuffix`` (a bare one is passed to the C preprocessor as
+# is); a lone ``-RTS`` closes no bracket and GHC accepts it.
+_FRONTEND_LONE_FLAGS = frozenset({"-I", "-i", "-D", "-U", "-RTS"})
 
 _VERBOSITY_RE = re.compile(r"-v([0-9]+)$")
 
 
+def _is_j_digits(tok: str) -> bool:
+    """True for ``-j<n>`` with all-digit ``n`` (GHC ``OptIntSuffix``)."""
+    return tok.startswith("-j") and len(tok) > 2 and tok[2:].isdigit()
+
+
 def extract_frontend_passthrough(argv: list[str]) -> tuple[list[str], list[str], bool, str | None]:
-    """Split frontend-bound GHC flags out of *argv* (WO-COMPILE-TRIAGE).
+    """Split frontend-bound GHC flags out of *argv* (WO-COMPILE-TRIAGE,
+    extended by WO-STDERR-FRONTEND-GAP).
 
     Returns ``(cleaned_argv, extra, verbose, error)``: *cleaned_argv*
     without the passthrough tokens, *extra* in original order for
@@ -458,6 +497,12 @@ def extract_frontend_passthrough(argv: list[str]) -> tuple[list[str], list[str],
     error message (or ``None``) when a value flag lacks its value.
     Unknown dash tokens stay in *cleaned_argv* for the caller's
     usage-error path -- this never invents acceptance.
+
+    Order is load-bearing: exact value flags match before the joined
+    ``-D``/``-U``/``-I``/``-i`` prefix rule (``-ignore-package`` must
+    pair with its value, never ride as a joined include path), and
+    before the ``-m`` machine-flag rule (``-main-is`` pairs with its
+    value, never rides as a machine flag).
     """
     cleaned: list[str] = []
     extra: list[str] = []
@@ -477,27 +522,120 @@ def extract_frontend_passthrough(argv: list[str]) -> tuple[list[str], list[str],
             extra.append(tok)
             i += 1
             continue
+        if tok in _FRONTEND_VALUE_FLAGS:
+            if i + 1 >= n:
+                # A trailing value flag rides lone: GHC reports the
+                # missing argument itself (``ghc: on the commandline:
+                # missing argument for flag``), so the driver never
+                # invents wording for a condition GHC defines.
+                extra.append(tok)
+                i += 1
+                continue
+            extra.extend((tok, argv[i + 1]))
+            i += 2
+            continue
+        if "=" in tok and tok.split("=", 1)[0] in _FRONTEND_VALUE_FLAGS:
+            # ``-package=ghc-prim``: GHC ``HasArg`` flags accept the
+            # ``=``-joined spelling (``dropEq``); the whole token
+            # rides verbatim and consumes nothing further.
+            extra.append(tok)
+            i += 1
+            continue
         if (tok.startswith(("-D", "-U")) and len(tok) > 2) or (
                 tok.startswith(("-I", "-i")) and len(tok) > 2):
             extra.append(tok)
             i += 1
             continue
-        if tok in _FRONTEND_VALUE_FLAGS:
-            if i + 1 >= n:
-                return argv, [], False, f"{tok} needs a value"
-            extra.extend((tok, argv[i + 1]))
-            i += 2
+        if tok in _FRONTEND_LONE_FLAGS:
+            # Bare ``-I``/``-i``/``-D``/``-U``/``-RTS``: GHC's
+            # ``Prefix``/``OptPrefix``/``AnySuffix`` shapes accept
+            # these without consuming a following token (a bare
+            # ``-I`` is GHC's own missing-argument error downstream).
+            extra.append(tok)
+            i += 1
             continue
         if tok.startswith("-opt") and len(tok) > 4:
             # ``-optc``/``-optP``/``-optl``/... pass one option to a
             # downstream phase; the value rides along verbatim --
             # literally like GHC (``-optc -O2`` keeps its dash-led
             # value; the frontend validates it; inert under
-            # ``-no-link``).
+            # ``-no-link``). ``HasArg`` also accepts the ``=``-joined
+            # spelling (``-optc=-O2``), which rides whole and
+            # consumes nothing further.
+            if "=" in tok:
+                extra.append(tok)
+                i += 1
+                continue
             if i + 1 >= n:
-                return argv, [], False, f"{tok} needs a value"
+                extra.append(tok)
+                i += 1
+                continue
             extra.extend((tok, argv[i + 1]))
             i += 2
+            continue
+        if tok == "+RTS":
+            # ``+RTS ... -RTS`` brackets runtime flags; everything
+            # through the matching ``-RTS`` rides verbatim. Without
+            # a terminator GHC consumes to the end of the command
+            # line, so the driver does the same and lets the
+            # frontend report GHC's own error for the degenerate
+            # shape. A lone ``-RTS`` is covered by _FRONTEND_LONE_FLAGS.
+            j = i + 1
+            while j < n and argv[j] != "-RTS":
+                j += 1
+            end = min(j + 1, n)
+            extra.extend(argv[i:end])
+            i = end
+            continue
+        if tok == "-rtsopts" or tok.startswith("-rtsopts="):
+            # ``-rtsopts``/``-rtsopts=...``: GHC accepts the bare
+            # shape and rejects bad values itself (``ghc:
+            # unrecognised flag: -rtsopts=somw``, testsuite
+            # ``driver/should_fail:T11789b``).
+            extra.append(tok)
+            i += 1
+            continue
+        if tok == "-j" or _is_j_digits(tok):
+            # ``-j``/``-j<n>`` parallelism: the frontend runs the
+            # pinned GHC deterministically single-job (parallel make
+            # would perturb unique allocation), so an explicit
+            # parallel request normalizes to ``-j1`` -- outputs are
+            # identical, only wall time differs. ``-j0`` is invalid
+            # in GHC itself (``Syntax: -j[n] where n > 0``,
+            # testsuite ``driver:T12062``) and rides verbatim so GHC
+            # reports it; a non-digit suffix (``-jx``) likewise
+            # rides for GHC's malformed-integer error.
+            if tok == "-j" or int(tok[2:]) != 0:
+                extra.append("-j1")
+            else:
+                extra.append(tok)
+            i += 1
+            continue
+        if tok.startswith("-j") and len(tok) > 2:
+            extra.append(tok)
+            i += 1
+            continue
+        if (tok.startswith("-m") and len(tok) > 2
+                and tok != "-main-is"):
+            # ``-m`` machine/arch flags (``-msse4.2``, ``-march=...``):
+            # GHC accepts them (``NoArg`` per arch) and the frontend
+            # has no refusal for them. ``-main-is`` is an exact value
+            # flag consumed above, never a machine flag.
+            extra.append(tok)
+            i += 1
+            continue
+        if tok == "-m":
+            # A bare ``-m`` matches no GHC flag; it rides so the
+            # frontend reports GHC's own unrecognised-flag error.
+            extra.append(tok)
+            i += 1
+            continue
+        if tok == "-g" or (tok.startswith("-g") and len(tok) > 2):
+            # ``-g``/``-g<n>`` debug info: accepted by GHC, rides
+            # verbatim; the frontend's own ``-g`` refusal (unmeasured
+            # object-emission boundary) stays the honest reporter.
+            extra.append(tok)
+            i += 1
             continue
         if tok.startswith("-o") and len(tok) > 2:
             # No other ``-o*`` shape may silently cluster into the
@@ -1141,13 +1279,19 @@ def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
     own directory, and the resolved source path. Caller-supplied GHC
     flags (``extra_frontend_args``: ``-d``/``-f``/``-W``/``-X`` single
     tokens such as the upstream ``TEST_HC_OPTS`` diagnostic baseline,
-    plus the WO-COMPILE-TRIAGE passthrough shapes -- boolean
-    ``-w``/``-haddock``/``-cpp``/``-no-hs-main``/``-static``/
-    ``-hide-all-packages``, joined ``-D``/``-U``/``-I``/``-i``,
-    ``-v<n>``, and value-taking ``-package``/``-main-is``/
-    ``-outputdir``/``-odir``/``-hidir``/``-stubdir``/``-dumpdir``/
-    ``-optc``/... pairs) travel verbatim right after the opt level --
-    the frontend (GHC) validates them loudly. The driver's own owned
+    plus the WO-COMPILE-TRIAGE passthrough shapes (extended by
+    WO-STDERR-FRONTEND-GAP) -- boolean ``-w``/``-haddock``/``-cpp``/
+    ``-no-hs-main``/``-static``/``-hide-all-packages``/``-prof``,
+    joined ``-D``/``-U``/``-I``/``-i`` and lone ``-I``/``-i``/
+    ``-D``/``-U``/``-RTS``, ``-v<n>``, value-taking ``-package``/
+    ``-main-is``/``-outputdir``/``-odir``/``-hidir``/``-stubdir``/
+    ``-dumpdir``/``-fplugin``/``-dinline-check``/``-optc``/... pairs
+    (plus their ``=``-joined spellings), ``+RTS ... -RTS`` brackets,
+    ``-rtsopts``/``-rtsopts=``, ``-j``/``-j<n>`` (normalized to
+    ``-j1``, except invalid ``-j0`` which rides for GHC's own
+    error), ``-m`` machine flags, and ``-g``/``-g<n>``) travel
+    verbatim right after the opt level -- the frontend (GHC)
+    validates them loudly. The driver's own owned
     ``-outputdir`` follows them, so caller output-dir shapes can never
     redirect artifacts outside the owned scratch. An empty list keeps
     the argv byte-identical to the plain form above (and ``-v0`` still
@@ -1431,10 +1575,14 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     # -fno-dump-with-ways, -Werror=compat, -dno-debug-output,
     # -dcore-lint, -dstg-lint) reaches the frontend through this
     # driver, alongside the WO-COMPILE-TRIAGE passthrough shapes
-    # (boolean -w/-haddock/-cpp/-no-hs-main/-static/
-    # -hide-all-packages, -v<n> verbosity, and value-taking
-    # -package/-main-is/-outputdir/-odir/-hidir/-stubdir/-dumpdir/
-    # -I/-D..., extracted before argparse so values are never
+    # (extended by WO-STDERR-FRONTEND-GAP: boolean -w/-haddock/-cpp/
+    # -no-hs-main/-static/-hide-all-packages/-prof, -v<n> verbosity,
+    # value-taking -package/-main-is/-outputdir/-odir/-hidir/
+    # -stubdir/-dumpdir/-fplugin/-dinline-check/-optc/... pairs plus
+    # their =-joined spellings, joined -D/-U/-I/-i and lone -I/-i/
+    # -D/-U/-RTS, +RTS...-RTS brackets, -rtsopts/-rtsopts=, -j/-j<n>
+    # (normalized to -j1 except invalid -j0), -m machine flags, and
+    # -g/-g<n>, extracted before argparse so values are never
     # misread as sources). Anything else unknown stays a usage
     # error, exactly as before (exit 2, "unrecognized arguments").
     extra_frontend: list[str] = list(pass_extra)

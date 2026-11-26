@@ -13,8 +13,8 @@
 -- @
 -- GHC=/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
 -- $GHC -O1 -Wall -Werror -outputdir /tmp/bitcode-pipe-build/obj \\
---   -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/got-info-table -inative-hs/bitcode-pipe \\
---   --make native-hs/bitcode-pipe/BitcodePipeCheck.hs \\
+--   -inative-hs/llvm-bitcode -inative-hs/llvm -inative-hs/got-info-table \\
+--   --make native-hs/llvm/BitcodePipeCheck.hs \\
 --   -o /tmp/bitcode-pipe-build/bin/bitcode-pipe-check
 -- @
 --

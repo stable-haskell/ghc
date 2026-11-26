@@ -538,7 +538,7 @@ DIAG_NAME_RES = [
 ]
 
 # Verified driver defaults (source: native-hs/codegen/PureCompilerMain.hs,
-# native-hs/clr-driver/ClrCompilerMain.hs, native-hs/clr-driver/ClrTargetInfo.hs).
+# native-hs/clr/ClrCompilerMain.hs, native-hs/clr/ClrTargetInfo.hs).
 COMPILER_DEFAULTS = {
     "-fjvm-target": "25 (Java 25 baseline; releases below 25 refused by parseJvmTarget)",
     "-fjvm-cp": "[] (no extra classpath entries)",

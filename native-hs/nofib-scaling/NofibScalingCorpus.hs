@@ -3,9 +3,9 @@
 -- | Twelve-program multi-speed NoFib scaling corpus (WO77).
 --
 -- The twelve programs are the intersection of the live multi-backend
--- corpora ('native-hs/clr-live-bench/ClrLiveNofibCorpus.hs',
--- 'native-hs/wasmgc-live/WasmGcLiveRunner.hs' and
--- 'native-hs/llvm-phaseb-suite/LlvmPhaseBNofibSuite.hs'): the WO77
+-- corpora ('native-hs/clr/ClrLiveNofibCorpus.hs',
+-- 'native-hs/wasmgc/WasmGcLiveRunner.hs' and
+-- 'native-hs/llvm/LlvmPhaseBNofibSuite.hs'): the WO77
 -- preferred names @gen_regexps@, @paraffins@ and @spectral-norm@ are kept,
 -- while @rfib@\/@ackermann@ remain available as the corpus fallback pair.
 -- Every program defines three genuine problem-size tiers ('fast',

@@ -1566,7 +1566,7 @@ sectionCli ref tmp = do
       checkEq ref "CLI --verify prints one line" 1 (length (lines outV))
       checkEq ref "CLI digest line single" 1 (length (lines out1))
       -- CLI source hygiene: no process spawning, no python.
-      src <- readFile "native-hs/wasmgc-jsffi/WasmGcJsFfiMain.hs"
+      src <- readFile "native-hs/wasmgc/WasmGcJsFfiMain.hs"
       checkEq ref "CLI imports no System.Process" False ("System.Process" `isInfixOf` src)
       checkEq ref "CLI spawns nothing" False ("readProcess" `isInfixOf` src)
       checkEq ref "CLI needs no python" False ("\"python" `isInfixOf` src)

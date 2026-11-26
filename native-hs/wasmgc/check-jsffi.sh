@@ -3,8 +3,8 @@
 # `JavaScriptFFI` suite without touching the root Makefile.
 #
 # Builds with the pinned GHC (`-Wall -Werror`, boot packages only):
-#   * `ghc-wasmgc-jsffi` CLI (native-hs/wasmgc-jsffi/WasmGcJsFfiMain.hs)
-#   * `wasmgc-jsffi-check`    (native-hs/wasmgc-jsffi/WasmGcJsFfiCheck.hs)
+#   * `ghc-wasmgc-jsffi` CLI (native-hs/wasmgc/WasmGcJsFfiMain.hs)
+#   * `wasmgc-jsffi-check`    (native-hs/wasmgc/WasmGcJsFfiCheck.hs)
 # then runs the check with `WASMGC_JSFFI_BIN` pointed at the fresh CLI,
 # so the CLI end-to-end, poisoned-PATH (INV-COMP-006), live Node.js 24
 # (V8) and live Wasmtime 47 legs all execute.
@@ -26,15 +26,15 @@ cd "$ROOT"
 COMMON="-O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
   -package base -package bytestring -package containers \
   -package directory -package filepath \
-  -inative-hs/wasmgc-jsffi -inative-hs/wasmgc-writer -inative-hs/jstg"
+  -inative-hs/wasmgc -inative-hs/wasmgc-writer -inative-hs/jstg"
 # shellcheck disable=SC2086
 timeout -k 10 300 "$GHC" --make $COMMON \
-  -main-is Main native-hs/wasmgc-jsffi/WasmGcJsFfiMain.hs \
+  -main-is Main native-hs/wasmgc/WasmGcJsFfiMain.hs \
   -outputdir "$CLI_OBJ" \
   -o "$BIN/ghc-wasmgc-jsffi"
 # shellcheck disable=SC2086
 timeout -k 10 300 "$GHC" --make $COMMON -package process \
-  -main-is Main native-hs/wasmgc-jsffi/WasmGcJsFfiCheck.hs \
+  -main-is Main native-hs/wasmgc/WasmGcJsFfiCheck.hs \
   -outputdir "$CHK_OBJ" \
   -o "$BIN/wasmgc-jsffi-check"
 WASMGC_JSFFI_BIN="$BIN/ghc-wasmgc-jsffi" \

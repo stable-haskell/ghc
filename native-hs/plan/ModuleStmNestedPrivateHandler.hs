@@ -617,7 +617,7 @@ own owned obj\/dumps (pure legs, no tools needed):
 	OUTDIR="$(BUILD_ROOT)/native-cli/stm-nested-private-handler-check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-nested-private-handler-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-nested-private-handler-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmNestedPrivateHandlerCheck.hs \

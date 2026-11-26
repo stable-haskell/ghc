@@ -49,7 +49,22 @@ no fat-JAR packaging) and ``-v`` / ``--verbose`` (progress chatter;
 the driver is quiet by default like ``ghc``). GHC-namespaced
 single-token flags (``-d`` / ``-f`` / ``-W`` / ``-X``, e.g. the
 upstream ``TEST_HC_OPTS`` diagnostic/lint baseline) pass through
-verbatim to the pinned frontend, which validates them loudly.
+verbatim to the pinned frontend, which validates them loudly, as do
+the extended GHC shapes: boolean ``-w``/``-cpp``/``-haddock``/
+``-no-hs-main``/``-static``/``-hide-all-packages``/``-prof``, joined
+and lone ``-D``/``-U``/``-I``/``-i`` (plus lone ``-RTS``),
+``-v<n>``, value-taking ``-package``/``-main-is``/``-outputdir``/
+``-odir``/``-hidir``/``-stubdir``/``-dumpdir``/``-fplugin``/
+``-dinline-check``/``-optc``/... pairs (and their ``=``-joined
+spellings; a trailing one rides lone for GHC's own missing-argument
+error), ``+RTS ... -RTS`` brackets, ``-rtsopts``/``-rtsopts=``,
+``-j``/``-j<n>`` (normalized to ``-j1`` for deterministic
+single-job runs, except invalid ``-j0`` which rides for GHC's own
+error), ``-m`` machine flags, and ``-g``/``-g<n>``. The frontend --
+the pinned GHC itself -- renders command-line errors exactly like
+``ghc`` (``ghc: unrecognised flag`` with suggestions, flag
+warnings, ``ghc: on the commandline`` errors), so testsuite
+``.stderr`` goldens compare byte-identically after normalization.
 Module and entry shape are decided by the pinned frontend and the
 recorded entry, never by header sniffing; anything else fails
 closed with exit 2.

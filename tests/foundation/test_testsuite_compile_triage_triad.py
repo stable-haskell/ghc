@@ -43,11 +43,13 @@ haddock ``-haddock`` line, a ``-package base`` compile line) parse.
 
 Negative (-) leg: corrupt/adversarial inputs fail closed
 deterministically -- unknown options (``--frobnicate``), a
-value-taking flag with a missing value, a residual ``-o*`` shape
-that would otherwise cluster into ``-o``, and a second positional
-source all exit 2 with zero crashes, zero silent output retargets,
-and zero faked passes; the Java lane keeps refusing non-GHC options
-with ``unknown option``.
+value-taking flag swallowing the source as its value, a residual
+``-o*`` shape that would otherwise cluster into ``-o``, and a
+second positional source all exit 2 with zero crashes, zero silent
+output retargets, and zero faked passes (a *trailing* value flag
+with nothing after it is not malformed -- it rides lone so GHC
+reports the missing argument itself); the Java lane keeps refusing
+non-GHC options with ``unknown option``.
 """
 
 import contextlib
@@ -129,14 +131,20 @@ class PassthroughExtractionTest(unittest.TestCase):
                                  "-hidir", "h"])
 
     def test_joined_d_u_i_shapes_ride(self):
+        # WO-STDERR-FRONTEND-GAP correction (GHC flag-table ground
+        # truth: ``-I`` is Prefix, ``-i`` is OptPrefix -- neither
+        # consumes a following token, so a bare ``-I`` is GHC's own
+        # missing-argument error downstream and a bare ``-i`` adds an
+        # empty path). Joined spellings ride; bare ``-I``/``-i``
+        # ride lone and never eat the next token as their value.
         cleaned, extra, verbose, err = ghc_jvm.extract_frontend_passthrough(
             ["-DSHOULD_PASS", "-DVERSION=1", "-UUNWANTED", "-Iinc",
-             "-I", "inc", "-isrc", "-i", "src", "Foo.hs"])
+             "-I", "-isrc", "-i", "Foo.hs"])
         self.assertIsNone(err)
         self.assertEqual(cleaned, ["Foo.hs"])
         self.assertEqual(extra, ["-DSHOULD_PASS", "-DVERSION=1",
-                                 "-UUNWANTED", "-Iinc", "-I", "inc",
-                                 "-isrc", "-i", "src"])
+                                 "-UUNWANTED", "-Iinc", "-I",
+                                 "-isrc", "-i"])
 
     def test_opt_star_consumes_its_value(self):
         cleaned, extra, verbose, err = ghc_jvm.extract_frontend_passthrough(
@@ -170,20 +178,27 @@ class PassthroughExtractionTest(unittest.TestCase):
                                    "Foo.hs"])
 
     def test_unknown_shapes_stay_for_the_usage_error_path(self):
+        # WO-STDERR-FRONTEND-GAP: ``-j2`` no longer lingers here --
+        # it normalizes to ``-j1`` in ``extra`` (deterministic
+        # single-job frontend runs); only genuinely unknown shapes
+        # stay for the usage-error path.
         cleaned, extra, verbose, err = ghc_jvm.extract_frontend_passthrough(
-            ["--frobnicate", "-j2", "Foo.hs"])
+            ["--frobnicate", "Foo.hs"])
         self.assertIsNone(err)
-        self.assertEqual(cleaned, ["--frobnicate", "-j2", "Foo.hs"])
+        self.assertEqual(cleaned, ["--frobnicate", "Foo.hs"])
         self.assertEqual(extra, [])
 
 
 class PassthroughNegativeTest(unittest.TestCase):
     """Negative (-) unit contract: malformed passthrough fails closed.
 
-    A value-taking flag with a missing or flag-shaped value, and any
+    A value-taking flag paired across the source boundary, and any
     residual ``-o*`` shape that would otherwise cluster into the
     driver's ``-o`` output option, report an error -- never a silent
-    source misread or output retarget.
+    source misread or output retarget. (A *trailing* value flag with
+    nothing after it is not malformed: it rides lone so GHC reports
+    the missing argument itself -- see
+    ``test_missing_value_rides_lone_for_ghc_to_report``.)
     """
 
     def test_dash_led_values_consumed_literally_like_ghc(self):
@@ -198,14 +213,21 @@ class PassthroughNegativeTest(unittest.TestCase):
         self.assertEqual(cleaned, ["Foo.hs"])
         self.assertEqual(extra, ["-optc", "-O2"])
 
-    def test_missing_value_is_an_error(self):
+    def test_missing_value_rides_lone_for_ghc_to_report(self):
+        # WO-STDERR-FRONTEND-GAP correction: a trailing value flag
+        # rides lone instead of dying in the driver -- GHC itself
+        # reports the missing argument (``ghc: on the commandline:
+        # missing argument for flag: -I``, testsuite
+        # ``driver:T12625``), so the driver never invents wording
+        # for a condition GHC defines.
         for argv in (["-package"], ["-outputdir"],
                      ["-main-is"], ["-optc"]):
             with self.subTest(argv=argv):
-                _cleaned, _extra, _verbose, err = \
+                cleaned, extra, _verbose, err = \
                     ghc_jvm.extract_frontend_passthrough(argv)
-                self.assertIsNotNone(err)
-                self.assertIn(argv[0], err)
+                self.assertIsNone(err)
+                self.assertEqual(cleaned, [])
+                self.assertEqual(extra, argv)
 
     def test_residual_o_star_is_an_error_not_a_silent_output(self):
         _cleaned, _extra, _verbose, err = \
@@ -264,7 +286,10 @@ class ExecutableCommandTriageTest(unittest.TestCase):
                 ["-cpp", str(src)],
                 ["-DSHOULD_PASS", str(src)],
                 ["-Iinc", str(src)],
-                ["-I", "inc", str(src)],
+                # WO-STDERR-FRONTEND-GAP: a bare ``-i`` rides lone
+                # (GHC OptPrefix never consumes) with the single
+                # source intact, so parsing still reaches discovery.
+                ["-i", str(src)],
                 ["-optc", "-O2", str(src)],
             ]
             for argv in cases:
@@ -287,11 +312,13 @@ class ExecutableCommandTriageTest(unittest.TestCase):
             self.assertIn("is missing", err)
 
     def test_negative_unknown_option_still_refused(self):
+        # WO-STDERR-FRONTEND-GAP: ``-j2`` is no longer refused here
+        # (it normalizes to ``-j1`` for deterministic single-job
+        # runs); genuinely unknown options still fail closed.
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             src = self._hs(tmp)
-            for argv in (["--frobnicate", str(src)],
-                         ["-j2", str(src)]):
+            for argv in (["--frobnicate", str(src)],):
                 with self.subTest(argv=argv[0]):
                     rc, _out, err = self._call(argv)
                     self.assertEqual(rc, 2)
@@ -409,10 +436,16 @@ class SourceDriverTriageTest(unittest.TestCase):
 
     def test_regression_passthrough_wired_in_source(self):
         text = self.SRC.read_text(encoding="utf-8")
+        # WO-STDERR-FRONTEND-GAP: trailing value flags ride lone
+        # (GHC reports the missing argument itself), so the old
+        # "needs a value" marker is gone; the lone-ride and the
+        # new shape sets pin the classification instead.
         for marker in ("FRONTEND_BOOL_FLAGS", "FRONTEND_VALUE_FLAGS",
+                       "FRONTEND_LONE_FLAGS", "FRONTEND_LONE_FLAGS.contains(arg)",
                        '"-hide-all-packages"', '"-main-is"',
-                       '"-outputdir"', '"-haddock"',
-                       "needs a value", "extraFrontendArgs.add(argv[++i])"):
+                       '"-outputdir"', '"-haddock"', '"-rtsopts"',
+                       '"-j1"', "isJDigits",
+                       "extraFrontendArgs.add(argv[++i])"):
             self.assertIn(marker, text, marker)
 
     def test_positive_usage_documents_passthrough(self):

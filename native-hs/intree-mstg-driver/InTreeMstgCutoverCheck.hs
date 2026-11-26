@@ -33,10 +33,10 @@
 --   -package base -package bytestring -package containers -package directory \\
 --   -package filepath -package process -package unix -package ghc -package ghc-boot \\
 --   -inative-hs/intree-mstg-driver -inative-hs/stg-to-mstg -inative-hs/mstg \\
---   -inative-hs/mstg -inative-hs/cil-writer -inative-hs/clr-driver \\
+--   -inative-hs/mstg -inative-hs/cil-writer -inative-hs/clr \\
 --   -inative-hs/codegen -inative-hs/got-info-table \\
 --   -inative-hs/jstg \\
---   -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/wasmgc-writer \\
+--   -inative-hs/llvm-bitcode -inative-hs/llvm -inative-hs/wasmgc-writer \\
 --   -ifrontend/src \\
 --   -main-is Main native-hs/intree-mstg-driver/InTreeMstgCutoverCheck.hs \\
 --   -outputdir OBJ -o bin/intree-mstg-cutover-check

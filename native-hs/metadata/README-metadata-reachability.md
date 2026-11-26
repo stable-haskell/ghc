@@ -62,7 +62,7 @@ Within that same immutable GHC store root:
 - `stage2/store/host/aarch64-apple-darwin/lib/containers-0.8/share/doc/LICENSE`,
   SHA-256 `7904b49880da042ab0e3125ef4da8ba2322b7b5e13de13bc6a322e5e2670bc5c`.
 
-JSON values/parser/rendering come from existing `native-hs/link-metadata`,
+JSON values/parser/rendering come from existing `native-hs/metadata`,
 read-only. The Python oracle is unchanged `scripts/prune_executable_metadata.py`,
 SHA-256 `c60c625c5e4fabc5bde9639ae7d02986eaee770b114df68c429c6edba6965cec`.
 No packages are downloaded or added to shared build/install declarations.
@@ -81,7 +81,7 @@ probe helper behavior outside valid prepassed input, including Python's
 Pure oracle check (no compiler/program is launched):
 
 ```sh
-python3 -B native-hs/metadata-reachability/check_oracle.py
+python3 -B native-hs/metadata/check_oracle.py
 ```
 
 Under the existing owned, bounded native-helper compiler guard, the next
@@ -90,9 +90,9 @@ compile argv is the pinned GHC with:
 ```text
 --make -O0 -Wall -Werror -hide-all-packages
 -package-id base-4.22.0.0 -package-id containers-0.8
--inative-hs/link-metadata -inative-hs/metadata-reachability
+-inative-hs/metadata
 -outputdir OWNED/objects -o OWNED/metadata-reachability-check
-native-hs/metadata-reachability/MetadataReachabilityCheck.hs
+native-hs/metadata/MetadataReachabilityCheck.hs
 ```
 
 `check_oracle.py --print-inputs` emits the exact ordered native-checker argv
@@ -103,7 +103,7 @@ means all inputs were decided, including refusals; it is not a PASS claim.
 Compare its full captured output, empty stderr and exit with:
 
 ```sh
-python3 -B native-hs/metadata-reachability/check_oracle.py \
+python3 -B native-hs/metadata/check_oracle.py \
   --observed-stdout OWNED/check.stdout --observed-stderr OWNED/check.stderr \
   --observed-exit 0
 ```

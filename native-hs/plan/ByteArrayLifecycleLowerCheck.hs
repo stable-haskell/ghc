@@ -31,7 +31,7 @@
 -- with the pinned GHC via
 --   "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages
 --     -package base -package bytestring -package text -inative-hs/plan
---     -inative-hs/plan -inative-hs/link-metadata
+--     -inative-hs/plan -inative-hs/metadata
 --     -inative-hs/jstg -inative-hs/boot
 --     -inative-hs/jstg
 --     -main-is Main native-hs/plan/ByteArrayLifecycleLowerCheck.hs

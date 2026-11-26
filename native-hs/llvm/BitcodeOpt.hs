@@ -40,12 +40,12 @@
 --
 -- @
 -- GHC=/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
--- $GHC -O1 -Wall -Werror -inative-hs/llvm-bitcode -inative-hs/llvm-proto \
---   -c native-hs/bitcode-pipe/BitcodeOpt.hs \
+-- $GHC -O1 -Wall -Werror -inative-hs/llvm-bitcode -inative-hs/llvm \
+--   -c native-hs/llvm/BitcodeOpt.hs \
 --   -outputdir /tmp/wt-llvm-bc-pipe-build
 -- @
 --
--- The @-inative-hs/llvm-proto@ include supplies 'LlvmCastEliminator',
+-- The @-inative-hs/llvm@ include supplies 'LlvmCastEliminator',
 -- whose 'producesResult' numbering discipline (and @layout@\/@rebuild@
 -- patterns, mirrored here as 'layoutFunc'\/'rebuildDrop') this pipeline
 -- reuses so renumbering agrees with the writer.

@@ -14,10 +14,10 @@
 -- any unexpected verdict.
 --
 -- Intended intake run (from the repository root):
--- @ghc --make -Wall -inative-hs/link-metadata
--- native-hs/link-metadata/LinkMetadataCheck.hs -o /tmp/lmcheck@
+-- @ghc --make -Wall -inative-hs/metadata
+-- native-hs/metadata/LinkMetadataCheck.hs -o /tmp/lmcheck@
 -- then @\/tmp\/lmcheck
--- native-hs/link-metadata/fixtures/Main.link.json@.
+-- native-hs/metadata/fixtures-link-metadata/Main.link.json@.
 module Main where
 
 import LinkMetadata

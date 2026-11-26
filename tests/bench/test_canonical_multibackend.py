@@ -824,7 +824,7 @@ class ForeignClockClrContractTests(unittest.TestCase):
 
     See Note [Foreign Clock Calls] in
     ``native-hs/cil-writer/JstgToCil.hs`` and the ``clockDowncall``
-    descriptor in ``native-hs/clr-driver/ClrFfiLowering.hs``.
+    descriptor in ``native-hs/clr/ClrFfiLowering.hs``.
 
     Regression anchor: the pre-fix emit-target refusal
     ``unsupported foreign operation: ccall`` (the entry label was

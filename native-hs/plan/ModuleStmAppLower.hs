@@ -360,7 +360,7 @@ native-stm-app-lower-check-build: ## Strict STM application lowering checks (exa
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmapplowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stmapp-lower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-app-lower-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmAppLowerCheck.hs \

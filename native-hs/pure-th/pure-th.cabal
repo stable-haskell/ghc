@@ -168,7 +168,7 @@ executable pure-th-live-probe
       ../got-info-table
       ../wasmgc-writer
       ../llvm-bitcode
-      ../llvm-proto
+      ../llvm
       ../jstg
       ../jstg
       ../jstg

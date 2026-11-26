@@ -91,8 +91,8 @@
 -- @
 -- GHC=\/nix\/store\/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14\/bin\/ghc
 -- $GHC -O1 -Wall -Werror -outputdir \/tmp\/wt-llvm-phase-b-build \\
---   -inative-hs\/llvm-bitcode -inative-hs\/bitcode-pipe --make \\
---   native-hs\/bitcode-pipe\/BitcodeSexpr.hs
+--   -inative-hs\/llvm-bitcode -inative-hs\/llvm --make \\
+--   native-hs\/llvm\/BitcodeSexpr.hs
 -- @
 module BitcodeSexpr
   ( freezeBcSexpr

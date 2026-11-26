@@ -22,10 +22,10 @@
 --
 -- @
 -- GHC=/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
--- $GHC -O1 -Wall -Werror -inative-hs/llvm-bitcode -inative-hs/llvm-proto \
---   -inative-hs/bitcode-pipe -inative-hs/llvm-phaseb-suite \
---   native-hs/llvm-phaseb-suite/LlvmPhaseBExpandedMain.hs \
---   native-hs/llvm-phaseb-suite/cbits/wo60_clock.c \
+-- $GHC -O1 -Wall -Werror -inative-hs/llvm-bitcode -inative-hs/llvm \
+--   -inative-hs/llvm \
+--   native-hs/llvm/LlvmPhaseBExpandedMain.hs \
+--   native-hs/llvm/cbits/wo60_clock.c \
 --   -outputdir /tmp/wo60-build -o /tmp/wo60-runner
 -- @
 {-# LANGUAGE ForeignFunctionInterface #-}
@@ -450,7 +450,7 @@ buildItem cfg dylib clockObj wi = do
     codeInt (ExitFailure n) = n
 
 -- | The linked C clock\/barrier source, kept in sync with
--- @native-hs\/llvm-phaseb-suite\/cbits\/wo60_clock.c@. Embedded (like
+-- @native-hs\/llvm\/cbits\/wo60_clock.c@. Embedded (like
 -- 'ffiHelperSrc') so the campaign is self-contained on the measurement
 -- host: the runner writes this to the workdir and compiles it once per
 -- campaign, then links the object into every LLVM binary (the timed
