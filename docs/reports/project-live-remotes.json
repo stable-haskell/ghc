@@ -1,10 +1,10 @@
 {
   "hosts": [
     {
-      "detail": "jvm-temurin-optasm: 6,584/10,796 (61.0%)",
+      "detail": "jvm-temurin-optasm: 6,628/10,796 (61.4%)",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
-      "progress_pct": 61.0,
+      "progress_pct": 61.4,
       "state": "active"
     },
     {

@@ -12,8 +12,8 @@
     "retire": 279,
     "total": 399
   },
-  "generated_utc": "2026-11-26 05:31 UTC",
-  "head": "40aa0a803",
+  "generated_utc": "2026-11-26 05:38 UTC",
+  "head": "53e8f2832",
   "islands": {
     "current": 53,
     "peak": 228,
@@ -219,6 +219,18 @@
   },
   "recent_commits": [
     {
+      "domain": "CONSOLIDATION",
+      "sha": "53e8f2832",
+      "subject": "chore(flag-sprawl): refresh metric refs after Batch-2 cherry-picks",
+      "when": "2026-11-26 14:32"
+    },
+    {
+      "domain": "PIXEL",
+      "sha": "981723326",
+      "subject": "fix(dashboard): fix false offline probe on zsh hosts without pixel-runs dir",
+      "when": "2026-11-26 14:31"
+    },
+    {
       "domain": "PIXEL",
       "sha": "40aa0a803",
       "subject": "Pixel matrix multi-way UX: legend decodes FAIL:* codes + 4-facet triad (WO-PIXEL-MULTIWAY-UX)",
@@ -277,27 +289,15 @@
       "sha": "e7da2c162",
       "subject": "Zero-Hadrian upstream runtests.py runner + stock baseline resume",
       "when": "2026-11-26 12:29"
-    },
-    {
-      "domain": "CONSOLIDATION",
-      "sha": "ba63f4286",
-      "subject": "fix(makefile,tests): sync folded native-cli/boot/arm32/declscc paths after batch merge",
-      "when": "2026-11-26 12:16"
-    },
-    {
-      "domain": "CONSOLIDATION",
-      "sha": "c1e516aa2",
-      "subject": "chore(flag-sprawl): refresh registry paths after Q5F/Q5H/Q5I island folds",
-      "when": "2026-11-26 12:13"
     }
   ],
   "remotes": {
     "hosts": [
       {
-        "detail": "jvm-temurin-optasm: 6,584/10,796 (61.0%)",
+        "detail": "jvm-temurin-optasm: 6,628/10,796 (61.4%)",
         "eta": "",
         "host": "aarch64-darwin-3.lan",
-        "progress_pct": 61.0,
+        "progress_pct": 61.4,
         "state": "active"
       },
       {
@@ -921,18 +921,48 @@
   ],
   "worktrees": [
     {
-      "ahead": 2,
-      "behind": 5,
-      "branch": "feat/b2-slot4-sprawl-lint-ux",
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/b3-slot2-q5-stderr",
       "dirty": true,
-      "head": "c3f19433d",
+      "head": "53e8f2832",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
+      "running": true
+    },
+    {
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/b3-slot3-canon-stackage",
+      "dirty": true,
+      "head": "53e8f2832",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
+      "running": true
+    },
+    {
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/b3-slot4-sprawl-next",
+      "dirty": true,
+      "head": "53e8f2832",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
       "running": true
     },
     {
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/b3-slot1-w42-p1",
+      "dirty": true,
+      "head": "53e8f2832",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
+      "running": true
+    },
+    {
       "ahead": 11,
-      "behind": 370,
+      "behind": 372,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -942,7 +972,7 @@
     },
     {
       "ahead": 1,
-      "behind": 67,
+      "behind": 69,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -952,7 +982,7 @@
     },
     {
       "ahead": 1,
-      "behind": 231,
+      "behind": 233,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -962,7 +992,7 @@
     },
     {
       "ahead": 1,
-      "behind": 92,
+      "behind": 94,
       "branch": "feat/p4-native-hs-cpp",
       "dirty": false,
       "head": "796bfa2a2",
@@ -972,7 +1002,7 @@
     },
     {
       "ahead": 5,
-      "behind": 152,
+      "behind": 154,
       "branch": "feat/demo-highlights-full-cli-exes",
       "dirty": false,
       "head": "9e54788f4",
@@ -982,7 +1012,7 @@
     },
     {
       "ahead": 1,
-      "behind": 152,
+      "behind": 154,
       "branch": "feat/w34az-integer-pow-intrinsic",
       "dirty": false,
       "head": "dce350357",
@@ -992,7 +1022,7 @@
     },
     {
       "ahead": 1,
-      "behind": 57,
+      "behind": 59,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -1002,7 +1032,7 @@
     },
     {
       "ahead": 1,
-      "behind": 19,
+      "behind": 21,
       "branch": "feat/q5g-fold-probes-frontend",
       "dirty": false,
       "head": "4ad552a95",
@@ -1012,7 +1042,7 @@
     },
     {
       "ahead": 5,
-      "behind": 582,
+      "behind": 584,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -1022,7 +1052,7 @@
     },
     {
       "ahead": 1,
-      "behind": 44,
+      "behind": 46,
       "branch": "fix/pixel-stderr-baseline-flags",
       "dirty": false,
       "head": "f5f05157c",
@@ -1032,7 +1062,7 @@
     },
     {
       "ahead": 1,
-      "behind": 10,
+      "behind": 12,
       "branch": "feat/runtests-stock-baseline-polish",
       "dirty": false,
       "head": "0488b6d21",
@@ -1042,7 +1072,7 @@
     },
     {
       "ahead": 1,
-      "behind": 67,
+      "behind": 69,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -1052,17 +1082,7 @@
     },
     {
       "ahead": 1,
-      "behind": 5,
-      "branch": "feat/w30-batch2",
-      "dirty": false,
-      "head": "16566f0a5",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
-      "running": false
-    },
-    {
-      "ahead": 1,
-      "behind": 4,
+      "behind": 6,
       "branch": "feat/project-dashboard",
       "dirty": false,
       "head": "c00e914e3",
@@ -1072,7 +1092,7 @@
     },
     {
       "ahead": 1,
-      "behind": 231,
+      "behind": 233,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",
@@ -1082,7 +1102,7 @@
     },
     {
       "ahead": 0,
-      "behind": 342,
+      "behind": 344,
       "branch": "feat/w35f-bignum-arith-show-fast",
       "dirty": false,
       "head": "1ab27baa1",
@@ -1092,7 +1112,7 @@
     },
     {
       "ahead": 0,
-      "behind": 101,
+      "behind": 103,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -1102,7 +1122,7 @@
     },
     {
       "ahead": 0,
-      "behind": 571,
+      "behind": 573,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -1112,32 +1132,12 @@
     },
     {
       "ahead": 0,
-      "behind": 299,
+      "behind": 301,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c-base",
-      "running": false
-    },
-    {
-      "ahead": 0,
-      "behind": 5,
-      "branch": "feat/w31-batch2",
-      "dirty": false,
-      "head": "2702710f7",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
-      "running": false
-    },
-    {
-      "ahead": 0,
-      "behind": 5,
-      "branch": "feat/p1-intree-mstg-cutover-r2",
-      "dirty": false,
-      "head": "2702710f7",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
       "running": false
     }
   ]

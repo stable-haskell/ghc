@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `40aa0a803` - master - Generated 2026-11-26 05:31 UTC.
+HEAD `53e8f2832` - master - Generated 2026-11-26 05:38 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -33,6 +33,8 @@ Work-breakdown audit: 9 IN_FLIGHT, 18 READY_PARALLEL, 14 DEP_GATED across 11 inc
 
 ## Recent master Landings
 
+- `53e8f2832` 2026-11-26 14:32 [CONSOLIDATION] chore(flag-sprawl): refresh metric refs after Batch-2 cherry-picks
+- `981723326` 2026-11-26 14:31 [PIXEL] fix(dashboard): fix false offline probe on zsh hosts without pixel-runs dir
 - `40aa0a803` 2026-11-26 14:10 [PIXEL] Pixel matrix multi-way UX: legend decodes FAIL:* codes + 4-facet triad (WO-PIXEL-MULTIWAY-UX)
 - `5dce2728a` 2026-11-26 14:05 [GEN] Clean Note cross-refs and partial functions across tree (WO-QUAL-004-NOTE-LINT)
 - `3149ffada` 2026-11-26 13:58 [PIXEL] fix(driver): forward testsuite GHC flag shapes instead of exit-2 rejection
@@ -43,10 +45,8 @@ Work-breakdown audit: 9 IN_FLIGHT, 18 READY_PARALLEL, 14 DEP_GATED across 11 inc
 - `3327d1d16` 2026-11-26 12:44 [CONSOLIDATION] Fold remaining native-hs micro-islands into domain packages (WO-Q5-REMAINING-ISLANDS)
 - `6e9ade30b` 2026-11-26 12:41 [PERF] feat(canon-mb): live Phase-3 wave verdicts and fail-closed ingest
 - `e7da2c162` 2026-11-26 12:29 [PIXEL] Zero-Hadrian upstream runtests.py runner + stock baseline resume
-- `ba63f4286` 2026-11-26 12:16 [CONSOLIDATION] fix(makefile,tests): sync folded native-cli/boot/arm32/declscc paths after batch merge
-- `c1e516aa2` 2026-11-26 12:13 [CONSOLIDATION] chore(flag-sprawl): refresh registry paths after Q5F/Q5H/Q5I island folds
 
 ## Remote Hosts
 
-- aarch64-darwin-3.lan: active - jvm-temurin-optasm: 6,584/10,796 (61.0%)
+- aarch64-darwin-3.lan: active - jvm-temurin-optasm: 6,628/10,796 (61.4%)
 - aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --jvm both --opt O1 --reuse-native-from /private/tmp/w41-tru
