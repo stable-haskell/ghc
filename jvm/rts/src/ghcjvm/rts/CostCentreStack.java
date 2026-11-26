@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -77,6 +78,25 @@ import java.util.concurrent.ConcurrentHashMap;
  *       construction (each push site <em>is</em> a top-level binding, as
  *       documented in the compiler's {@code Codegen}); nested-tick scoping
  *       awaits frontend {@code ProfNote} identity and is unchanged.</li>
+ *   <li>Slice 6 keeps the CCS exact across asynchronous unwinds
+ *       (INV-STACK-002): both {@link AsyncUnwind} walks route
+ *       {@link SetCcsFrame} through {@link #unwindAsyncStep}, which pops
+ *       the frame, validates the saved CCS, and restores it on the live
+ *       carrier — the generic {@code popFrame}/{@code snapAndPop} path
+ *       would drop the slots without restoring, leaking the raised
+ *       region's CCS across {@code throwTo} delivery, STM abort/retry
+ *       unwind, and masked/unmasked handler installs. The capturing walk
+ *       additionally snapshots the frame into the suspended computation
+ *       (mirroring {@code MaskFrame}: the exceptional continuation is
+ *       restored immediately, the suspension keeps the frame for resume).
+ *       Every push/install ({@link #pushCcs}, {@link #enterThunk},
+ *       {@link #enterCaf}, {@link #enterPap}) also records one path tick
+ *       for the resulting CCS ({@link ProfReportEmitter#notePathEntry}),
+ *       so the live call-graph report renders indented, per-path
+ *       {@code %TIME}/{@code %ALLOC} rows. Truncated frames (fewer than
+ *       two live ref slots under the top {@code Info}) fail closed with
+ *       a fiber fault instead of an array-index throw, in every
+ *       return/unwind/async leg.</li>
  * </ul>
  *
  * <p>Fail-closed rules: null fibers, null centres, and null stacks make the
@@ -282,6 +302,9 @@ public final class CostCentreStack {
     }
     f.currentCcs = ccs;
     ProfReportEmitter.noteEntry(ccs.head(), 0);
+    if (!ccs.isEmpty()) {
+      ProfReportEmitter.notePathEntry(ccs, 0);
+    }
     return true;
   }
 
@@ -324,19 +347,23 @@ public final class CostCentreStack {
     }
     f.currentCcs = prev.append(papCcs);
     ProfReportEmitter.noteEntry(papCcs.head(), CCS_NODE_ALLOC_BYTES * papCcs.depth());
+    ProfReportEmitter.notePathEntry(f.currentCcs, CCS_NODE_ALLOC_BYTES * papCcs.depth());
     return true;
   }
 
   /**
    * Slice-5 allocation-site attribution: add {@code bytes} to the live
    * counters of the fiber's <em>current</em> head centre (no tick, no
-   * entry, no frame — allocation is not an entry). Fed by compiler-emitted
-   * allocation sites behind the compile-time profiling gate, so
-   * per-centre and {@code TOTAL alloc} in the {@code .prof} report are
-   * genuine attributed estimates. Strictly gated: with profiling OFF (or
-   * a null fiber, a null/empty current CCS, or a non-positive size) this
-   * touches nothing and returns {@code false}; {@code true} only after the
-   * bytes land in {@link ProfReportEmitter#noteAlloc}.
+   * entry, no frame — allocation is not an entry), plus the same bytes to
+   * the current path's alloc lane (Slice 6, {@link
+   * ProfReportEmitter#notePathAlloc}, likewise tick/entry-free). Fed by
+   * compiler-emitted allocation sites behind the compile-time profiling
+   * gate, so per-centre and {@code TOTAL alloc} in the {@code .prof}
+   * report are genuine attributed estimates. Strictly gated: with
+   * profiling OFF (or a null fiber, a null/empty current CCS, or a
+   * non-positive size) this touches nothing and returns {@code false};
+   * {@code true} only after the bytes land in {@link
+   * ProfReportEmitter#noteAlloc}.
    */
   public static boolean noteAlloc(Fiber f, long bytes) {
     if (!RtsSwitchPoints.isProfilingEnabled() || f == null || bytes <= 0) {
@@ -347,6 +374,7 @@ public final class CostCentreStack {
       return false;
     }
     ProfReportEmitter.noteAlloc(cur.head, bytes);
+    ProfReportEmitter.notePathAlloc(cur, bytes);
     return true;
   }
 
@@ -370,6 +398,7 @@ public final class CostCentreStack {
     }
     f.currentCcs = prev.push(cc);
     ProfReportEmitter.noteEntry(cc, CCS_NODE_ALLOC_BYTES);
+    ProfReportEmitter.notePathEntry(f.currentCcs, CCS_NODE_ALLOC_BYTES);
     return true;
   }
 
@@ -406,6 +435,76 @@ public final class CostCentreStack {
     }
     CostCentreStack ccs = (f == null || f.currentCcs == null) ? EMPTY : f.currentCcs;
     ex.stampRaiseSite(ccs, ProfReportEmitter.liveFrameNames(f));
+  }
+
+  /**
+   * Pop one {@link SetCcsFrame} and restore the saved enclosing CCS onto
+   * the fiber (Slice 6, INV-STACK-002). Shared by {@link SetCcsFrame#run},
+   * {@link SetCcsFrame#unwind}, and {@link #unwindAsyncStep}: every leg
+   * validates before mutating, so a corrupt residue faults the fiber
+   * instead of installing a bogus CCS, and a truncated frame (fewer than
+   * two live ref slots — the top {@code Info} plus the saved stack) fails
+   * closed with a fiber fault instead of an array-index throw.
+   *
+   * @param where the leg name for fault text ({@code "return"},
+   *     {@code "unwind"}, or {@code "async unwind"})
+   * @param okStatus the status to return after a successful restore
+   */
+  private static int restoreSaved(Fiber f, String where, int okStatus) {
+    if (f.rsp < 2) {
+      return f.fault("SETCCS " + where + " truncated");
+    }
+    Object raw = f.popR(); // Info
+    if (!(raw instanceof Info)) {
+      return f.fault("SETCCS " + where + " without its Info");
+    }
+    Object prev = f.popR(); // enclosing CCS
+    if (!(prev instanceof CostCentreStack)) {
+      return f.fault("SETCCS " + where + " without a CostCentreStack");
+    }
+    f.currentCcs = (CostCentreStack) prev;
+    return okStatus;
+  }
+
+  /**
+   * Slice-6 async-unwind step for one {@link SetCcsFrame} (INV-STACK-002).
+   * Both {@code AsyncUnwind} walks call this instead of the generic
+   * {@code popFrame}/{@code snapAndPop} path, which would drop the saved
+   * slot without restoring it and leak the raised region's CCS across
+   * {@code throwTo} delivery, STM abort/retry unwind, and masked/unmasked
+   * handler installs. The live carrier is always restored immediately;
+   * when {@code capture} is non-null (the capturing walk) the frame is
+   * additionally snapshotted into the suspended computation — mirroring
+   * {@code MaskFrame}, whose restore is likewise applied and captured.
+   * A corrupt residue or a truncated frame faults the fiber (fail-closed,
+   * INV-QUAL-003); the caller must have {@link SetCcsFrame#frame()} on top.
+   *
+   * @param capture the capturing walk's accumulator, or null for the
+   *     zero-allocation walk (the frame is then dropped after restoring)
+   * @return {@link Abi#RAISE} to continue the walk, {@link Abi#FAULT} when
+   *     the frame was corrupt or truncated
+   */
+  static int unwindAsyncStep(Fiber f, List<ApStack.FrameSnap> capture) {
+    if (f.rsp < 2) {
+      return f.fault("SETCCS async unwind truncated");
+    }
+    Object prev;
+    if (capture != null) {
+      ApStack.FrameSnap snap = f.snapAndPop(SetCcsFrame.frame());
+      capture.add(snap);
+      prev = snap.refs.length == 0 ? null : snap.refs[0];
+    } else {
+      Object raw = f.popR(); // Info
+      if (!(raw instanceof Info)) {
+        return f.fault("SETCCS async unwind without its Info");
+      }
+      prev = f.popR(); // enclosing CCS
+    }
+    if (!(prev instanceof CostCentreStack)) {
+      return f.fault("SETCCS async unwind without a CostCentreStack");
+    }
+    f.currentCcs = (CostCentreStack) prev;
+    return Abi.RAISE;
   }
 
   /**
@@ -446,30 +545,12 @@ public final class CostCentreStack {
 
     @Override
     public int run(int label, Fiber f) {
-      Object raw = f.popR(); // Info
-      if (!(raw instanceof Info)) {
-        return f.fault("SETCCS return without its Info");
-      }
-      Object prev = f.popR(); // enclosing CCS
-      if (!(prev instanceof CostCentreStack)) {
-        return f.fault("SETCCS return without a CostCentreStack");
-      }
-      f.currentCcs = (CostCentreStack) prev;
-      return Abi.RETURN;
+      return restoreSaved(f, "return", Abi.RETURN);
     }
 
     @Override
     public int unwind(Fiber f) {
-      Object raw = f.popR(); // Info
-      if (!(raw instanceof Info)) {
-        return f.fault("SETCCS unwind without its Info");
-      }
-      Object prev = f.popR(); // enclosing CCS
-      if (!(prev instanceof CostCentreStack)) {
-        return f.fault("SETCCS unwind without a CostCentreStack");
-      }
-      f.currentCcs = (CostCentreStack) prev;
-      return Abi.RAISE;
+      return restoreSaved(f, "unwind", Abi.RAISE);
     }
 
     @Override

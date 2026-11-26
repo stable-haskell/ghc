@@ -11,6 +11,11 @@ import java.util.List;
  * <p>Before the walk, the current instruction pointer and live registers are
  * packaged as a resume snap so they are not unique Java-local state. Frames
  * above each {@code <update>} become an {@link ApStack} restored bottom-first.
+ *
+ * <p>Slice 6 (profiling, INV-STACK-002): {@code <set-ccs>} frames unwind
+ * through {@link CostCentreStack#unwindAsyncStep} in both walks, restoring
+ * the enclosing CCS on the live carrier (and capturing the frame in the
+ * capturing walk) instead of leaking the raised region's attribution.
  */
 public final class AsyncUnwind {
   private AsyncUnwind() {}
@@ -96,6 +101,15 @@ public final class AsyncUnwind {
         f.mask = (int) f.popW();
         continue;
       }
+      // Slice 6 (INV-STACK-002): restore the enclosing CCS instead of
+      // dropping the saved slot (see CostCentreStack.unwindAsyncStep).
+      if (top == CostCentreStack.SetCcsFrame.frame()) {
+        int st = CostCentreStack.unwindAsyncStep(f, null);
+        if (st != Abi.RAISE) {
+          return st;
+        }
+        continue;
+      }
       if (top == AtomicallyFrame.frame()) {
         f.popR(); // Info
         f.popR(); // action
@@ -166,6 +180,18 @@ public final class AsyncUnwind {
         ApStack.FrameSnap snap = f.snapAndPop(top);
         accum.add(snap);
         f.mask = (int) snap.words[0];
+        continue;
+      }
+      // Slice 6 (INV-STACK-002): restore the enclosing CCS on the live
+      // carrier and capture the frame into the suspension (copy-then-apply,
+      // mirroring MaskFrame above). Dropping it via the generic snap path
+      // would leak the raised region's CCS (see
+      // CostCentreStack.unwindAsyncStep).
+      if (top == CostCentreStack.SetCcsFrame.frame()) {
+        int st = CostCentreStack.unwindAsyncStep(f, accum);
+        if (st != Abi.RAISE) {
+          return st;
+        }
         continue;
       }
       if (top == ThunkUpdate.frame()) {

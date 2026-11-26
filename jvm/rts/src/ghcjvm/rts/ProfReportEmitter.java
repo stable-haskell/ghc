@@ -63,6 +63,19 @@ import java.util.concurrent.ConcurrentHashMap;
  * attributed byte. Thunk/PAP/fun-value allocations stay later work (the
  * same boundary the compiler's constructor charge documents), never
  * fabricated.
+ *
+ * <p>Slice 6 records per-path attribution ({@link #notePathEntry}, fed by
+ * every {@link CostCentreStack} push/install with the resulting CCS):
+ * each observed {@code ccsPath} keys its own {@code [ticks, allocBytes,
+ * entries]} cell, and {@link #writeLiveProfTreeReport} renders the
+ * indented call-graph section (two spaces per nesting level, top-first
+ * order, per-path {@code %TIME}/{@code %ALLOC} shares plus exact counts).
+ * Path ticks count entry/install events naming that exact path, so one
+ * nested call records each of its prefixes exactly once — the same
+ * entry-sampled basis as the flat counters, never wall-clock sampled.
+ * The map is profiling-session bounded (cleared by {@link
+ * #resetLiveCounters}, exactly like the per-centre map); upstream keeps
+ * its full CCS tree the same way.
  */
 public final class ProfReportEmitter {
   private ProfReportEmitter() {}
@@ -203,6 +216,118 @@ public final class ProfReportEmitter {
   }
 
   /**
+   * Slice-6 live per-path attribution counters, keyed by the deterministic
+   * {@link CostCentreStack#ccsPath} string (innermost-first, sections split
+   * on {@code ':'}). Each cell is {@code [ticks, allocBytes, entries]}.
+   * Written only by {@link #notePathEntry} while runtime profiling is
+   * armed; read by {@link #snapshotPaths} and cleared by {@link
+   * #resetLiveCounters} (which also clears the per-centre map). Cell
+   * updates hold the cell monitor, exactly like the per-centre map.
+   */
+  private static final ConcurrentHashMap<String, long[]> PATHS =
+      new ConcurrentHashMap<>();
+
+  /**
+   * Record one observed CCS path: one tick plus one entry for the exact
+   * resulting stack of a push/install, plus {@code allocBytes} of
+   * attributed allocation (the heap CCS nodes the push allocated; 0 for
+   * installs that allocate none). Fed by {@link CostCentreStack#pushCcs},
+   * {@link CostCentreStack#enterThunk}, {@link CostCentreStack#enterCaf},
+   * and {@link CostCentreStack#enterPap} behind the same gate, so every
+   * path the flat counters attribute also appears in the call-graph
+   * report. Strictly gated: with profiling OFF (or a null/empty stack)
+   * this returns without consulting the map. Negative sizes are
+   * fail-closed to 0, never subtracted from the totals.
+   */
+  public static void notePathEntry(CostCentreStack ccs, long allocBytes) {
+    if (!RtsSwitchPoints.isProfilingEnabled() || ccs == null || ccs.isEmpty()) {
+      return;
+    }
+    long alloc = Math.max(0L, allocBytes);
+    String path = ccs.ccsPath();
+    long[] cell = PATHS.computeIfAbsent(path, k -> new long[3]);
+    synchronized (cell) {
+      cell[0]++;
+      cell[1] += alloc;
+      cell[2]++;
+    }
+  }
+
+  /**
+   * Slice-6 allocation-site path attribution: add {@code bytes} to the
+   * {@code ccs} path's alloc lane without recording a tick or an entry
+   * (allocation is not an entry). Fed by {@link CostCentreStack#noteAlloc}
+   * alongside the flat {@link #noteAlloc}, so per-path {@code %ALLOC} in
+   * the call-graph report reflects the same constructor estimates as the
+   * flat report. Strictly gated like {@link #notePathEntry}; a null/empty
+   * stack or a non-positive size records nothing.
+   */
+  public static void notePathAlloc(CostCentreStack ccs, long bytes) {
+    if (!RtsSwitchPoints.isProfilingEnabled() || ccs == null || ccs.isEmpty() || bytes <= 0) {
+      return;
+    }
+    long[] cell = PATHS.computeIfAbsent(ccs.ccsPath(), k -> new long[3]);
+    synchronized (cell) {
+      cell[1] += bytes;
+    }
+  }
+
+  /**
+   * One deterministic per-path attribution sample: the exact tick count,
+   * allocated bytes, and entry count for a single observed CCS path, plus
+   * the nesting depth (1 for a lone centre, one more per {@code ':'}
+   * section). Rejects null/empty paths, depths below 1, and negative
+   * counts loudly.
+   */
+  public record PathSample(String path, int depth, long ticks, long allocBytes, long entries) {
+    public PathSample {
+      if (path == null || path.isEmpty()) {
+        throw new IllegalArgumentException("path sample needs a path");
+      }
+      if (depth < 1) {
+        throw new IllegalArgumentException("path sample depth must be positive");
+      }
+      if (ticks < 0 || allocBytes < 0 || entries < 0) {
+        throw new IllegalArgumentException("path sample counts must not be negative");
+      }
+    }
+  }
+
+  /**
+   * A deterministic snapshot of the live per-path counters as {@link
+   * PathSample}s, sorted top paths first: ticks desc, then alloc bytes
+   * desc, then path asc — the same order contract as {@link
+   * #snapshotSamples}, so the heaviest paths head the call-graph report.
+   * Empty when nothing was recorded. The returned list is a copy.
+   */
+  public static List<PathSample> snapshotPaths() {
+    List<PathSample> out = new ArrayList<>(PATHS.size());
+    for (Map.Entry<String, long[]> e : PATHS.entrySet()) {
+      String path = e.getKey();
+      long[] cell = e.getValue();
+      long ticks;
+      long alloc;
+      long entries;
+      synchronized (cell) {
+        ticks = cell[0];
+        alloc = cell[1];
+        entries = cell[2];
+      }
+      int depth = 1;
+      for (int i = 0; i < path.length(); i++) {
+        if (path.charAt(i) == ':') {
+          depth++;
+        }
+      }
+      out.add(new PathSample(path, depth, ticks, alloc, entries));
+    }
+    out.sort(Comparator.comparingLong(PathSample::ticks).reversed()
+        .thenComparing(Comparator.comparingLong(PathSample::allocBytes).reversed())
+        .thenComparing(PathSample::path));
+    return out;
+  }
+
+  /**
    * A deterministic snapshot of the live counters as {@link ProfSample}s,
    * sorted top cost-centres first: ticks desc, then alloc bytes desc, then
    * {@code (module, centre)} asc — the same order contract as {@link
@@ -236,6 +361,7 @@ public final class ProfReportEmitter {
   /** Clear the live counters. Idempotent; also runs from {@link RtsSwitchPoints#resetForTests}. */
   public static void resetLiveCounters() {
     LIVE.clear();
+    PATHS.clear();
   }
 
   /**
@@ -298,6 +424,59 @@ public final class ProfReportEmitter {
       double pctTime = totalTicks == 0 ? 0.0 : 100.0 * s.ticks() / totalTicks;
       double pctAlloc = totalAlloc == 0 ? 0.0 : 100.0 * s.allocBytes() / totalAlloc;
       sb.append(s.centre()).append('\t').append(s.module()).append('\t')
+          .append(String.format(Locale.ROOT, "%.1f", pctTime)).append('\t')
+          .append(String.format(Locale.ROOT, "%.1f", pctAlloc)).append('\t')
+          .append(s.ticks()).append('\t').append(s.allocBytes()).append('\t')
+          .append(s.entries()).append('\n');
+    }
+    sb.append("TOTAL\t-\t100.0\t100.0\t").append(totalTicks).append('\t').append(totalAlloc)
+        .append('\t').append(totalEntries).append('\n');
+    Path parent = out.toAbsolutePath().getParent();
+    if (parent != null) {
+      Files.createDirectories(parent);
+    }
+    Files.writeString(out, sb.toString(), StandardCharsets.UTF_8);
+    return true;
+  }
+
+  /**
+   * Write the Slice-6 live call-graph report over the current {@link
+   * #snapshotPaths}: fixed header (no timestamps), one row per observed
+   * CCS path sorted top-first (ticks desc, then alloc desc, then path
+   * asc) with {@code %TIME} / {@code %ALLOC} shares plus exact counts,
+   * indented two spaces per nesting level beyond the outermost centre,
+   * then totals. Returns {@code false} and creates nothing when
+   * {@code +RTS -p} did not arm this runtime. An empty snapshot still
+   * writes a valid totals-only report (all zeros): an unprofiled binary
+   * run under {@code +RTS -p} records no paths and fabricates none. Null
+   * inputs fail closed loudly. Two writes over unchanged counters render
+   * byte-identical text.
+   */
+  public static boolean writeLiveProfTreeReport(Path out, String progName) throws IOException {
+    if (!RtsSwitchPoints.isProfilingEnabled()) {
+      return false;
+    }
+    Objects.requireNonNull(out, "prof output path");
+    if (progName == null || progName.isEmpty()) {
+      throw new IllegalArgumentException("prof report needs a program name");
+    }
+    List<PathSample> sorted = snapshotPaths();
+    long totalTicks = 0;
+    long totalAlloc = 0;
+    long totalEntries = 0;
+    for (PathSample s : sorted) {
+      totalTicks += s.ticks();
+      totalAlloc += s.allocBytes();
+      totalEntries += s.entries();
+    }
+    StringBuilder sb = new StringBuilder();
+    sb.append("GHC-JVM live call-graph report (Slice 6, deterministic, entry-sampled)\n");
+    sb.append("program: ").append(progName).append('\n');
+    sb.append("CALL PATH\t%TIME\t%ALLOC\tTICKS\tALLOC(B)\tENTRIES\n");
+    for (PathSample s : sorted) {
+      double pctTime = totalTicks == 0 ? 0.0 : 100.0 * s.ticks() / totalTicks;
+      double pctAlloc = totalAlloc == 0 ? 0.0 : 100.0 * s.allocBytes() / totalAlloc;
+      sb.append("  ".repeat(Math.max(0, s.depth() - 1))).append(s.path()).append('\t')
           .append(String.format(Locale.ROOT, "%.1f", pctTime)).append('\t')
           .append(String.format(Locale.ROOT, "%.1f", pctAlloc)).append('\t')
           .append(s.ticks()).append('\t').append(s.allocBytes()).append('\t')

@@ -357,8 +357,8 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.jvmDirectMaxDepth` | sysprop | retire-commit-default | `unset` | 5 | 16 | 13 | 5 |
 | `ghcjvm.codegen.linkerCondy` | sysprop | retire-commit-default | `unset` | 1 | 7 | 6 | 1 |
 | `ghcjvm.codegen.optimisticEvalV2` | sysprop | retire-commit-default | `false` | 2 | 10 | 13 | 1 |
-| `ghcjvm.codegen.prof` | sysprop | retire-commit-default | `false` | 3 | 23 | 25 | 3 |
-| `ghcjvm.codegen.profScope` | sysprop | retire-commit-default | `unset` | 2 | 17 | 17 | 2 |
+| `ghcjvm.codegen.prof` | sysprop | retire-commit-default | `false` | 3 | 27 | 28 | 3 |
+| `ghcjvm.codegen.profScope` | sysprop | retire-commit-default | `unset` | 2 | 19 | 19 | 2 |
 | `ghcjvm.codegen.pureRec` | sysprop | retire-dead | `unset` | 0 | 4 | 3 | 0 |
 | `ghcjvm.codegen.refusalHistogram` | sysprop | retire-commit-default | `unset` | 3 | 8 | 8 | 3 |
 | `ghcjvm.codegen.selectorThunk` | sysprop | retire-commit-default | `true` | 6 | 17 | 13 | 6 |
