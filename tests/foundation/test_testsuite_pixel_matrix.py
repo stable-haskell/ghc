@@ -257,6 +257,117 @@ class GatePolicyTest(unittest.TestCase):
         self.assertEqual(runs[0]["outcomes"]["s:t"], "FAIL")
 
 
+class IngestTaxonomyTriadTest(unittest.TestCase):
+    """WO-FIX-PIXEL-TAXONOMY INV-QUAL-007 triad: FAIL:*/UNEXPECTED_PASS ingest."""
+
+    def _catalog(self, ids, gated=()):
+        tests = []
+        for i, tid in enumerate(ids):
+            rec = {"id": tid, "b": 1, "s": "s", "f": "s/all.T",
+                   "l": i + 1, "n": tid.split(":")[1], "r": "compile",
+                   "col": i}
+            if tid in gated:
+                rec["g"] = ["expect_broken"]
+            tests.append(rec)
+        catalog = {"bands": [], "tests": tests}
+        return catalog, {t["id"]: t for t in tests}
+
+    def _ingest_shard(self, by_id, outcomes):
+        import tempfile
+        shard = {"commit": "abcdef1234567890", "target": "jvm",
+                 "way": "normal", "timestamp": "2026-01-01T00:00:00+00:00",
+                 "ghc_rev": "", "shard": "shard-00", "outcomes": outcomes}
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "matrix-run.json"
+            p.write_text(json.dumps(shard), encoding="utf-8")
+            runs = tpm.ingest_matrix_runs([str(p)], by_id)
+        return runs
+
+    def test_regression_fail_colon_and_unexpected_pass_not_dropped(self):
+        # Regression repro for the 10,796-test campaign miscount: shards
+        # carrying FAIL:COMPILE / FAIL:COMPILE_TIMEOUT / FAIL:RUNTIME and
+        # UNEXPECTED_PASS used to collapse all four to NOT_RUN (the bug
+        # reported UNEXPECTED_PASS=0 with NOT_RUN == 902 + 1371 + 14).
+        ids = ["s:a", "s:b", "s:c", "s:d"]
+        catalog, by_id = self._catalog(ids)
+        runs = self._ingest_shard(by_id, {
+            "s:a": "FAIL:COMPILE", "s:b": "FAIL:COMPILE_TIMEOUT",
+            "s:c": "FAIL:RUNTIME", "s:d": "UNEXPECTED_PASS"})
+        self.assertEqual(runs[0]["outcomes"],
+                         {"s:a": "FAIL", "s:b": "FAIL", "s:c": "FAIL",
+                          "s:d": "UNEXPECTED_PASS"})
+        matrix = tpm.facet_matrix(catalog, runs)
+        counts = tpm.scoreboard(matrix)
+        self.assertEqual(counts["FAIL"], 3)
+        self.assertEqual(counts["UNEXPECTED_PASS"], 1)
+        self.assertEqual(counts["NOT_RUN"], 0)
+
+    def test_positive_prefixed_and_gated_verdicts_stay_faithful(self):
+        # Positive (+) leg: valid boundary verdicts keep their coarse
+        # meaning through ingest; ingest_matrix_runs classifies with
+        # apply_gates=True so already-classified EXPECTED_BROKEN /
+        # UNEXPECTED_PASS / FAIL:COMPILE verdicts from
+        # run_full_testsuite_matrix.py stay losslessly faithful.
+        catalog, by_id = self._catalog(["s:a", "s:b", "s:c", "s:d", "s:e"],
+                                       gated={"s:e"})
+        plain, gated = by_id["s:a"], by_id["s:e"]
+        self.assertEqual(
+            tpm.classify_ingested("BLOCKED:UNSUPPORTED_RUNNER", plain,
+                                  "normal"), "BLOCKED")
+        self.assertEqual(
+            tpm.classify_ingested("SKIPPED:WAY_NA", plain, "normal"),
+            "SKIPPED")
+        self.assertEqual(
+            tpm.classify_ingested("EXPECTED_BROKEN", plain, "normal"),
+            "EXPECTED_BROKEN")
+        self.assertEqual(
+            tpm.classify_ingested("PASS", plain, "normal"), "PASS")
+        self.assertEqual(
+            tpm.classify_ingested("UNEXPECTED_PASS", plain, "normal"),
+            "UNEXPECTED_PASS")
+        # expect_broken-gated FAIL:COMPILE reproduces the expectation
+        # with gates on and stays a plain FAIL with gates off.
+        self.assertEqual(
+            tpm.classify_ingested("FAIL:COMPILE", gated, "normal",
+                                  apply_gates=True), "EXPECTED_BROKEN")
+        self.assertEqual(
+            tpm.classify_ingested("FAIL:COMPILE", gated, "normal",
+                                  apply_gates=False), "FAIL")
+        runs = self._ingest_shard(by_id, {
+            "s:a": "BLOCKED:SPAWN_FAILED", "s:b": "SKIPPED:WAY_NA",
+            "s:c": "EXPECTED_BROKEN", "s:d": "UNEXPECTED_PASS",
+            "s:e": "FAIL:COMPILE"})
+        self.assertEqual(runs[0]["outcomes"],
+                         {"s:a": "BLOCKED", "s:b": "SKIPPED",
+                          "s:c": "EXPECTED_BROKEN", "s:d": "UNEXPECTED_PASS",
+                          "s:e": "EXPECTED_BROKEN"})
+        matrix = tpm.facet_matrix(catalog, runs)
+        self.assertEqual(tpm.scoreboard(matrix)["NOT_RUN"], 0)
+
+    def test_negative_unknown_statuses_fail_closed(self):
+        # Negative (-) leg: genuinely unknown, empty, or missing raw
+        # statuses classify safely to NOT_RUN, while canonical_status
+        # (used by viewer_payload) refuses the corrupt input with
+        # ValueError instead of rendering a wrong pixel.
+        _catalog, by_id = self._catalog(["s:a"])
+        test = by_id["s:a"]
+        for raw in ("BOGUS_STATUS", "", None):
+            with self.subTest(raw=raw):
+                self.assertEqual(
+                    tpm.classify_ingested(raw, test, "normal"), "NOT_RUN")
+                with self.assertRaises(ValueError):
+                    tpm.canonical_status(raw)
+        catalog = {"bands": [], "tests": [
+            {"id": "s:a", "b": 1, "s": "s", "f": "s/all.T",
+             "l": 1, "n": "a", "r": "compile", "col": 0}]}
+        runs_data = {"runs": [{"run_id": "r", "commit": "c",
+                               "timestamp": "", "target": "jvm",
+                               "way": "normal",
+                               "outcomes": {"s:a": "BOGUS_STATUS"}}]}
+        with self.assertRaises(ValueError):
+            tpm.viewer_payload(catalog, runs_data)
+
+
 class PngCodecTest(unittest.TestCase):
     def test_roundtrip_exact_pixels(self):
         rows = [[(0x22, 0xC5, 0x5E), (0xEF, 0x44, 0x44)],

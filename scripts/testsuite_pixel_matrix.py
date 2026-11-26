@@ -276,17 +276,23 @@ def classify_ingested(raw_status, test, way, apply_gates=True):
         if apply_gates and _expect_broken(test, way):
             return "UNEXPECTED_PASS"
         return "PASS"
-    if raw_status in ("FAIL", "fail", "unexpected_failure"):
+    if raw_status in ("FAIL", "fail", "unexpected_failure") or (
+            isinstance(raw_status, str) and raw_status.startswith("FAIL:")):
         if apply_gates and _expect_broken(test, way):
             return "EXPECTED_BROKEN"
         return "FAIL"
     if raw_status in ("fail_expected", "expected_fail", "EXPECTED_BROKEN"):
         return "EXPECTED_BROKEN"
-    if raw_status in ("pass_unexpected", "unexpected_pass", "XPASS"):
+    if raw_status in ("pass_unexpected", "unexpected_pass", "XPASS",
+                      "UNEXPECTED_PASS"):
         return "UNEXPECTED_PASS"
-    if raw_status in ("BLOCKED", "blocked"):
+    if raw_status in ("BLOCKED", "blocked") or (
+            isinstance(raw_status, str)
+            and raw_status.startswith("BLOCKED:")):
         return "BLOCKED"
-    if raw_status in ("SKIPPED", "skipped", "WAY_NA"):
+    if raw_status in ("SKIPPED", "skipped", "WAY_NA") or (
+            isinstance(raw_status, str)
+            and raw_status.startswith("SKIPPED:")):
         return "SKIPPED"
     return "NOT_RUN"
 
