@@ -58,7 +58,7 @@ REMOTE_HOSTS = (
     "aarch64-darwin-4.lan",
     "aarch64-darwin-5.lan",
 )
-STATUSES = ("ACTIVE", "PROD CUTOVER", "QUALIFYING", "ISOLATED")
+STATUSES = ("ACTIVE", "PROD CUTOVER", "QUALIFYING", "DONE", "ISOLATED")
 STATES = ("IN_FLIGHT", "READY_PARALLEL", "DEP_GATED")
 
 # Emoji / pictograph guard: fail --check when any of these appear in output.
@@ -339,36 +339,56 @@ def collect_worktrees(repo: Path) -> list[dict]:
         if rp.startswith(root_str + "/.worktrees/"):
             kept.append(e)
     # Detect live muse/build CWDs via lsof + ps (bounded, best-effort).
-    ps = _run(["ps", "-ax", "-o", "command="], timeout=10) or ""
-    lsof_cwds = _run(["lsof", "-a", "-d", "cwd", "-c", "muse", "-Fn"], timeout=5) or ""
-    active_cwds = {
-        ln[1:].strip() for ln in lsof_cwds.splitlines() if ln.startswith("n/")
-    }
+    ps_full = _run(["ps", "-ax", "-o", "pid=,command="], timeout=10) or ""
+    ps = ps_full
+    muse_prompt_by_pid: dict[str, str] = {}
+    for ln in ps_full.splitlines():
+        parts = ln.strip().split(None, 1)
+        if len(parts) == 2 and "muse" in parts[1] and "--prompt-file" in parts[1]:
+            m = re.search(r"--prompt-file\s+(\S+)", parts[1])
+            if m:
+                muse_prompt_by_pid[parts[0]] = Path(m.group(1)).stem
+    lsof_cwds = _run(["lsof", "-a", "-d", "cwd", "-c", "muse", "-Fpn"], timeout=5) or ""
+    active_cwd_task: dict[str, str] = {}
+    cur_pid = ""
+    for ln in lsof_cwds.splitlines():
+        if ln.startswith("p"):
+            cur_pid = ln[1:].strip()
+        elif ln.startswith("n/"):
+            cwd_p = ln[1:].strip()
+            active_cwd_task[cwd_p] = muse_prompt_by_pid.get(cur_pid, "")
+    now_ts = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
     master_sha = (_run(["git", "rev-parse", "--short=9", "master"],
                        cwd=repo, timeout=5) or "").strip()
-    rev_cache: dict[str, tuple[int | None, int | None]] = {}
+    rev_cache: dict[str, tuple[int | None, int | None, int | None]] = {}
     for e in kept:
         path = e["path"]
         try:
             rpath = str(Path(path).resolve())
         except OSError:
             rpath = path
-        cwd_hit = any(
-            c == rpath or c.startswith(rpath + "/") for c in active_cwds
-        )
+        cwd_task = ""
+        cwd_hit = False
+        for c_path, task_name in active_cwd_task.items():
+            if c_path == rpath or c_path.startswith(rpath + "/"):
+                cwd_hit = True
+                if task_name:
+                    cwd_task = task_name
+                break
         ps_hit = bool(
             path in ps and ("muse" in ps or "make" in ps or "ghc" in ps
                             or "cabal" in ps or "gradle" in ps))
         e["running"] = cwd_hit or ps_hit
+        e["task"] = cwd_task
         e["isolated"] = e["branch"] in ("feat/dependent-haskell-slice1",)
         sha = e.get("head", "")
         if sha and master_sha and sha == master_sha:
-            behind, ahead = 0, 0
+            behind, ahead, commit_ts = 0, 0, now_ts
         elif sha:
             if sha not in rev_cache:
                 cnt = _run(["git", "rev-list", "--left-right", "--count",
                             f"master...{sha}"], cwd=repo, timeout=4)
-                b_val = a_val = None
+                b_val = a_val = ts_val = None
                 if cnt and "..." not in cnt:
                     try:
                         sides = cnt.strip().split()
@@ -376,10 +396,23 @@ def collect_worktrees(repo: Path) -> list[dict]:
                             b_val, a_val = int(sides[0]), int(sides[1])
                     except ValueError:
                         pass
-                rev_cache[sha] = (b_val, a_val)
-            behind, ahead = rev_cache[sha]
+                ts_raw = _run(["git", "show", "-s", "--format=%ct", sha],
+                              cwd=repo, timeout=4)
+                if ts_raw and ts_raw.strip().isdigit():
+                    ts_val = int(ts_raw.strip())
+                rev_cache[sha] = (b_val, a_val, ts_val)
+            behind, ahead, commit_ts = rev_cache[sha]
         else:
-            behind = ahead = None
+            behind = ahead = commit_ts = None
+        # Stale already-cherry-picked worktrees sit far behind master or >6h old;
+        # do not present them as actively ready-to-merge AHEAD (+1).
+        is_stale_ahead = bool(
+            (ahead or 0) > 0
+            and not e["running"]
+            and not e["isolated"]
+            and ((behind or 0) > 25 or (commit_ts is not None and now_ts - commit_ts > 21600))
+        )
+        e["stale"] = is_stale_ahead
         dirty = False
         if e["running"]:
             st = _run(["git", "status", "--porcelain", "-uno"],
@@ -391,8 +424,9 @@ def collect_worktrees(repo: Path) -> list[dict]:
         e["dirty"] = dirty
     kept.sort(key=lambda e: (
         0 if e.get("running") else (
-            1 if (e.get("ahead") or 0) > 0 else (
-                2 if e.get("isolated") else 3)),
+            1 if ((e.get("ahead") or 0) > 0 and not e.get("stale")) else (
+                2 if e.get("isolated") else (
+                    3 if not e.get("stale") else 4))),
         e["path"],
     ))
     return kept
@@ -802,6 +836,7 @@ p=parseFloat(r.getAttribute('data-prod')),m=Math.max(e,p);
 if(cur==='active'&&st!=='ACTIVE')return false;
 if(cur==='cutover'&&st!=='PROD CUTOVER')return false;
 if(cur==='near'&&m<80)return false;
+if(cur==='done'&&st!=='DONE')return false;
 if(cur==='isolated'&&st!=='ISOLATED')return false;
 if(q&&r.textContent.toLowerCase().indexOf(q)<0)return false;return true}
 function apply(){document.querySelectorAll('details.track-row').forEach(function(r){
@@ -848,7 +883,7 @@ def sparkline(series: list[dict], width: int = 120, height: int = 26) -> str:
 
 def status_pill(status: str) -> str:
     cls = {"ACTIVE": "amber", "PROD CUTOVER": "blue", "QUALIFYING": "green",
-           "ISOLATED": "violet"}.get(status, "slate")
+           "DONE": "green", "ISOLATED": "violet"}.get(status, "slate")
     return f'<span class="pill {cls}">{_esc(status)}</span>'
 
 
@@ -929,10 +964,12 @@ def render_worktrees(ctx: dict) -> str:
     all_wts = ctx["worktrees"]
     interesting = [
         w for w in all_wts
-        if w.get("running") or (w.get("ahead") or 0) > 0 or w.get("isolated")
+        if w.get("running")
+        or ((w.get("ahead") or 0) > 0 and not w.get("stale"))
+        or w.get("isolated")
     ]
     idle = [w for w in all_wts if w not in interesting]
-    shown = interesting + idle[:max(0, 8 - len(interesting))]
+    shown = interesting + [w for w in idle if not w.get("stale")][:max(0, 6 - len(interesting))]
     hidden_idle = max(0, len(all_wts) - len(shown))
     rows = []
     for w in shown:
@@ -941,8 +978,12 @@ def render_worktrees(ctx: dict) -> str:
         if w.get("isolated"):
             pill = '<span class="pill violet">ISOLATED</span>'
         elif w.get("running"):
-            pill = '<span class="pill green"><span class="dot g"></span>RUNNING</span>'
-        elif (w.get("ahead") or 0) > 0:
+            task_tag = (
+                f' <span class="t-tags">{_esc(w["task"])}</span>'
+                if w.get("task") else ""
+            )
+            pill = f'<span class="pill green"><span class="dot g"></span>RUNNING</span>{task_tag}'
+        elif (w.get("ahead") or 0) > 0 and not w.get("stale"):
             pill = f'<span class="pill blue">AHEAD (+{w["ahead"]})</span>'
         elif w.get("dirty") is False:
             pill = '<span class="pill slate">CLEAN</span>'
@@ -954,7 +995,7 @@ def render_worktrees(ctx: dict) -> str:
             f"<tr><td class=\"mono\">{name}</td><td class=\"mono\">{branch}</td>"
             f"<td>{pill}</td><td class=\"mono\">{_esc(w['head'])}</td></tr>")
     extra_note = (
-        f'<p class="k-sub">+ {hidden_idle} idle clean worktrees on disk</p>'
+        f'<p class="k-sub">+ {hidden_idle} idle/historical worktrees on disk</p>'
         if hidden_idle else ""
     )
     table = (
@@ -1015,7 +1056,8 @@ def render_tracks(ctx: dict) -> str:
     n_cut = sum(1 for t in tracks if t["status"] == "PROD CUTOVER")
     n_near = sum(1 for t in tracks
                  if max(t["engine_pct"], t["prod_pct"]) >= 80
-                 and t["status"] != "ISOLATED")
+                 and t["status"] not in ("ISOLATED", "DONE"))
+    n_done = sum(1 for t in tracks if t["status"] == "DONE")
     n_iso = sum(1 for t in tracks if t["status"] == "ISOLATED")
     controls = (
         '<div class="controls">'
@@ -1023,6 +1065,7 @@ def render_tracks(ctx: dict) -> str:
         f'<button data-f="active">Active Now ({n_active})</button>'
         f'<button data-f="cutover">Needs Prod Cutover ({n_cut})</button>'
         f'<button data-f="near">Near Complete (&gt;=80%) ({n_near})</button>'
+        f'<button data-f="done">Done ({n_done})</button>'
         f'<button data-f="isolated">Isolated ({n_iso})</button>'
         '<input id="q" type="search" placeholder="Filter tracks, invariants, files, or blockers...">'
         '<span class="legend"><span><span class="sw" style="background:var(--accent-engine)">'

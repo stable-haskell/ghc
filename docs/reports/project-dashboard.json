@@ -6,14 +6,14 @@
     "incomplete_tracks": 11,
     "ready_parallel": 18
   },
-  "commits_24h": 84,
+  "commits_24h": 83,
   "flags": {
     "keep": 120,
     "retire": 264,
     "total": 384
   },
-  "generated_utc": "2026-11-26 09:35 UTC",
-  "head": "a16f051aa",
+  "generated_utc": "2026-11-26 10:11 UTC",
+  "head": "4c0b90130",
   "islands": {
     "current": 43,
     "peak": 228,
@@ -219,6 +219,12 @@
   },
   "recent_commits": [
     {
+      "domain": "GEN",
+      "sha": "4c0b90130",
+      "subject": "chore(dashboard): 18:35 JST 2h refresh with 4-host live telemetry",
+      "when": "2026-11-26 18:35"
+    },
+    {
       "domain": "PIXEL",
       "sha": "a16f051aa",
       "subject": "chore(pixel-matrix): ingest full 10,796-test jvm-temurin opt (-O1) facet",
@@ -283,12 +289,6 @@
       "sha": "539297c22",
       "subject": "WO-STDERR-FRONTEND-DIAGNOSTICS: ghc-identical CLI diagnostics in frontend and drivers",
       "when": "2026-11-26 16:45"
-    },
-    {
-      "domain": "CONSOLIDATION",
-      "sha": "2d4fbf24b",
-      "subject": "WO-Q5-DOMAIN-FINAL: bank 2A Q5 domain fold (native-hs domain layout + triad)",
-      "when": "2026-11-26 16:29"
     }
   ],
   "remotes": {
@@ -935,224 +935,268 @@
   ],
   "worktrees": [
     {
+      "ahead": 1,
+      "behind": 0,
+      "branch": "feat/b7-ghcd-litmus",
+      "dirty": true,
+      "head": "09bf5d8dc",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
+      "running": true,
+      "stale": false,
+      "task": "b7_2a_ghcd_fuzz_litmus"
+    },
+    {
       "ahead": 11,
-      "behind": 397,
+      "behind": 398,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
       "isolated": true,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s2",
-      "running": false
+      "running": false,
+      "stale": false,
+      "task": ""
     },
     {
       "ahead": 1,
-      "behind": 94,
-      "branch": "fix/nofib-inner-timer-no-javaagent",
-      "dirty": false,
-      "head": "c725f3055",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s3",
-      "running": false
-    },
-    {
-      "ahead": 1,
-      "behind": 258,
-      "branch": "feat/jvm-sub2x-rts-bignum",
-      "dirty": false,
-      "head": "d711468d3",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4",
-      "running": false
-    },
-    {
-      "ahead": 1,
-      "behind": 119,
-      "branch": "feat/p4-native-hs-cpp",
-      "dirty": false,
-      "head": "796bfa2a2",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-clr-phase-1",
-      "running": false
-    },
-    {
-      "ahead": 5,
-      "behind": 179,
-      "branch": "feat/demo-highlights-full-cli-exes",
-      "dirty": false,
-      "head": "9e54788f4",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
-      "running": false
-    },
-    {
-      "ahead": 1,
-      "behind": 179,
-      "branch": "feat/w34az-integer-pow-intrinsic",
-      "dirty": false,
-      "head": "dce350357",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-a",
-      "running": false
-    },
-    {
-      "ahead": 1,
-      "behind": 84,
-      "branch": "feat/q3a-mstg-metamorphic-fuzzer",
-      "dirty": false,
-      "head": "e1715289f",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-b",
-      "running": false
-    },
-    {
-      "ahead": 1,
-      "behind": 8,
+      "behind": 9,
       "branch": "feat/b6-eco-cardano-simplex",
       "dirty": false,
       "head": "2904d7b6f",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
-      "running": false
-    },
-    {
-      "ahead": 5,
-      "behind": 609,
-      "branch": "feat/w24-reconciled",
-      "dirty": false,
-      "head": "c7c0855bc",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w24",
-      "running": false
-    },
-    {
-      "ahead": 1,
-      "behind": 71,
-      "branch": "fix/pixel-stderr-baseline-flags",
-      "dirty": false,
-      "head": "f5f05157c",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w28e",
-      "running": false
-    },
-    {
-      "ahead": 1,
-      "behind": 8,
-      "branch": "feat/b6-ghcd-litmus",
-      "dirty": false,
-      "head": "4ba1e56b5",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
-      "running": false
-    },
-    {
-      "ahead": 1,
-      "behind": 94,
-      "branch": "feat/w41-07-optimistic-eval-v2",
-      "dirty": false,
-      "head": "5206bbe56",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29l",
-      "running": false
+      "running": false,
+      "stale": false,
+      "task": ""
     },
     {
       "ahead": 2,
-      "behind": 8,
-      "branch": "feat/b6-pureth-driver-hook",
+      "behind": 0,
+      "branch": "feat/b7-ccs-frontend-wire",
       "dirty": false,
-      "head": "ff03456b0",
+      "head": "2bf080d1d",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
-      "running": false
+      "running": false,
+      "stale": false,
+      "task": ""
     },
     {
       "ahead": 2,
-      "behind": 8,
-      "branch": "feat/b6-ccs-prof-slice1",
+      "behind": 0,
+      "branch": "feat/b7-w42-cold-cap",
       "dirty": false,
-      "head": "a8676f289",
+      "head": "5d802cca8",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
-      "running": false
+      "running": false,
+      "stale": false,
+      "task": ""
     },
     {
       "ahead": 1,
-      "behind": 17,
+      "behind": 0,
+      "branch": "feat/b7-flag-sprawl-p3",
+      "dirty": false,
+      "head": "7af3caf8d",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 18,
       "branch": "feat/pixel-warm-worker",
       "dirty": false,
       "head": "ca4743cd6",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w34b-jd",
-      "running": false
-    },
-    {
-      "ahead": 1,
-      "behind": 258,
-      "branch": "feat/intree-driver-mstg3-cutover",
-      "dirty": false,
-      "head": "d2359ddd8",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w35-cold-prelink",
-      "running": false
+      "running": false,
+      "stale": false,
+      "task": ""
     },
     {
       "ahead": 0,
-      "behind": 369,
+      "behind": 370,
       "branch": "feat/w35f-bignum-arith-show-fast",
       "dirty": false,
       "head": "1ab27baa1",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s1",
-      "running": false
+      "running": false,
+      "stale": false,
+      "task": ""
     },
     {
       "ahead": 0,
-      "behind": 128,
+      "behind": 129,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-tier5-suite",
-      "running": false
+      "running": false,
+      "stale": false,
+      "task": ""
     },
     {
       "ahead": 0,
-      "behind": 598,
+      "behind": 599,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w23-real",
-      "running": false
+      "running": false,
+      "stale": false,
+      "task": ""
     },
     {
       "ahead": 0,
-      "behind": 326,
+      "behind": 327,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c-base",
-      "running": false
+      "running": false,
+      "stale": false,
+      "task": ""
     },
     {
       "ahead": 0,
-      "behind": 17,
-      "branch": "feat/b4-slot4-optasm-timeout",
-      "dirty": false,
-      "head": "87aa4db50",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
-      "running": false
-    },
-    {
-      "ahead": 0,
-      "behind": 17,
+      "behind": 18,
       "branch": "feat/b4-slot1-p1",
       "dirty": false,
       "head": "87aa4db50",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
-      "running": false
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 95,
+      "branch": "fix/nofib-inner-timer-no-javaagent",
+      "dirty": false,
+      "head": "c725f3055",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s3",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 259,
+      "branch": "feat/jvm-sub2x-rts-bignum",
+      "dirty": false,
+      "head": "d711468d3",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 120,
+      "branch": "feat/p4-native-hs-cpp",
+      "dirty": false,
+      "head": "796bfa2a2",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-clr-phase-1",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 5,
+      "behind": 180,
+      "branch": "feat/demo-highlights-full-cli-exes",
+      "dirty": false,
+      "head": "9e54788f4",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 180,
+      "branch": "feat/w34az-integer-pow-intrinsic",
+      "dirty": false,
+      "head": "dce350357",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-a",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 85,
+      "branch": "feat/q3a-mstg-metamorphic-fuzzer",
+      "dirty": false,
+      "head": "e1715289f",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-b",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 5,
+      "behind": 610,
+      "branch": "feat/w24-reconciled",
+      "dirty": false,
+      "head": "c7c0855bc",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w24",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 72,
+      "branch": "fix/pixel-stderr-baseline-flags",
+      "dirty": false,
+      "head": "f5f05157c",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w28e",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 95,
+      "branch": "feat/w41-07-optimistic-eval-v2",
+      "dirty": false,
+      "head": "5206bbe56",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29l",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 259,
+      "branch": "feat/intree-driver-mstg3-cutover",
+      "dirty": false,
+      "head": "d2359ddd8",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w35-cold-prelink",
+      "running": false,
+      "stale": true,
+      "task": ""
     }
   ]
 }

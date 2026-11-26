@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `a16f051aa` - master - Generated 2026-11-26 09:35 UTC.
+HEAD `4c0b90130` - master - Generated 2026-11-26 10:11 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,7 +10,7 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
 - Island consolidation: 228 -> 43 dirs (85.6% retired)
 - TODO: 138 / 162 (85.2% [x]); flags: 120 permanent, 264 slated for retirement
-- Fleet: 84 commits / 24h; 22 worktrees tracked
+- Fleet: 83 commits / 24h; 22 worktrees tracked
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
@@ -33,6 +33,7 @@ Work-breakdown audit: 9 IN_FLIGHT, 18 READY_PARALLEL, 14 DEP_GATED across 11 inc
 
 ## Recent master Landings
 
+- `4c0b90130` 2026-11-26 18:35 [GEN] chore(dashboard): 18:35 JST 2h refresh with 4-host live telemetry
 - `a16f051aa` 2026-11-26 18:32 [PIXEL] chore(pixel-matrix): ingest full 10,796-test jvm-temurin opt (-O1) facet
 - `e2b681da5` 2026-11-26 18:30 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-6 Big-Ticket commits
 - `f0ed3b07f` 2026-11-26 18:28 [CAS/IR] test(pkg-cas,core-sem-cas): wire .pkg-cas projection and H_sem hook verification
@@ -44,7 +45,6 @@ Work-breakdown audit: 9 IN_FLIGHT, 18 READY_PARALLEL, 14 DEP_GATED across 11 inc
 - `381bf0b64` 2026-11-26 17:33 [PERF] chore(perf): ingest Wave 41 Round-2 A/B results (iso-w41-01 & iso-w41-05)
 - `6a2ff9c5c` 2026-11-26 17:26 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-5 domain folds and W42
 - `539297c22` 2026-11-26 16:45 [GEN] WO-STDERR-FRONTEND-DIAGNOSTICS: ghc-identical CLI diagnostics in frontend and drivers
-- `2d4fbf24b` 2026-11-26 16:29 [CONSOLIDATION] WO-Q5-DOMAIN-FINAL: bank 2A Q5 domain fold (native-hs domain layout + triad)
 
 ## Remote Hosts
 

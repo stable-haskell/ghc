@@ -295,5 +295,39 @@ class RemoteProbeTriadTest(unittest.TestCase):
         self.assertIsNone(res["progress_pct"])
 
 
+class DoneFilterAndStaleWorktreeTest(unittest.TestCase):
+    """+ / - / regression triad for DONE filter and stale cherry-pick suppression."""
+
+    def test_done_filter_and_running_task_rendered(self):
+        ctx = _live_context()
+        ctx["worktrees"] = [
+            {"path": "/repo/.worktrees/wt-live", "branch": "feat/live", "head": "123456789",
+             "running": True, "task": "b7_5b_codegen_c2_budget", "isolated": False,
+             "ahead": 0, "behind": 0, "dirty": True, "stale": False},
+            {"path": "/repo/.worktrees/wt-old", "branch": "feat/old-merged", "head": "abcdef123",
+             "running": False, "task": "", "isolated": False,
+             "ahead": 1, "behind": 80, "dirty": False, "stale": True},
+        ]
+        html = render.render_html(ctx)
+        self.assertIn('data-f="done">Done (0)<', html)
+        self.assertIn("b7_5b_codegen_c2_budget", html)
+        self.assertNotIn("wt-old", html)
+        self.assertIn("idle/historical worktrees on disk", html)
+
+    def test_done_status_validates_and_counts(self):
+        ctx = _live_context()
+        t = dict(ctx["tracks"][0])
+        t["id"] = "synthetic-done"
+        t["status"] = "DONE"
+        t["engine_pct"] = 100
+        t["prod_pct"] = 100
+        t["missing_to_100"] = []
+        self.assertEqual(render.validate_tracks([t]), [])
+        ctx["tracks"] = [t]
+        html = render.render_html(ctx)
+        self.assertIn('data-f="done">Done (1)<', html)
+        self.assertIn(">DONE<", html)
+
+
 if __name__ == "__main__":
     unittest.main()
