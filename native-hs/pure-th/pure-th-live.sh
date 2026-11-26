@@ -74,14 +74,14 @@ mkdir -p "${OUTDIR}" "${BINDIR}" "${ARTDIR}"
 INCLUDES="\
   -inative-hs/pure-th \
   -inative-hs/bcov2 \
-  -inative-hs/mstg-ir \
-  -inative-hs/mstg-omni \
-  -inative-hs/mstg-backend-bridge \
-  -inative-hs/classfile-writer \
+  -inative-hs/mstg \
+  -inative-hs/mstg \
+  -inative-hs/mstg \
+  -inative-hs/codegen \
   -inative-hs/cil-writer \
-  -inative-hs/image-writer \
-  -inative-hs/x86_64-codegen \
-  -inative-hs/riscv64-codegen \
+  -inative-hs/codegen \
+  -inative-hs/codegen \
+  -inative-hs/codegen \
   -inative-hs/arm32 \
   -inative-hs/arm32 \
   -inative-hs/got-info-table \

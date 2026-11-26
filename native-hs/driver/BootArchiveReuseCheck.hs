@@ -2,9 +2,9 @@
 -- | Standalone, bounded real-IO checks for 'BootArchiveReuse'. Compile
 -- with provisioned GHC 9.14:
 -- ghc -Wall -Werror -hide-all-packages -package base -package directory
---     -package filepath -package unix -inative-hs/installed-resources
+--     -package filepath -package unix -inative-hs/driver
 --     -inative-hs/jstg -outputdir OWNED_DIR
---     native-hs/installed-resources/BootArchiveReuseCheck.hs -o OWNED_DIR/check
+--     native-hs/driver/BootArchiveReuseCheck.hs -o OWNED_DIR/check
 -- Run: check
 -- No installed tree, no digest helper, no Java and no network are
 -- needed: the install slice is synthesized at runtime under a unique

@@ -2,7 +2,7 @@
 """Unified driver daemon mode: socket precedence, env precedence, flags.
 
 Covers ``UNIFIED-DESIGN.md`` §4 ("The daemon is a driver mode") as
-implemented in ``native-hs/classfile-writer/PureCompilerDaemon.hs``.
+implemented in ``native-hs/codegen/PureCompilerDaemon.hs``.
 
 Two layers. Fast Python mirrors encode the exact §4 contract (positive,
 negative, and boundary cases), and source assertions tie that contract to
@@ -680,8 +680,8 @@ class TestDaemonSourceContract(unittest.TestCase):
 # Real compiled-Haskell driver tests.
 #
 # A small Haskell test driver is compiled (in setUpClass) against the real
-# ``native-hs/classfile-writer/PureCompilerDaemon.hs`` and
-# ``native-hs/classfile-writer/ghcd_posix_ipc.c`` with the pinned GHC, then
+# ``native-hs/codegen/PureCompilerDaemon.hs`` and
+# ``native-hs/codegen/ghcd_posix_ipc.c`` with the pinned GHC, then
 # executed for every flag/env/socket combination below. Any semantic
 # mutation of the Haskell implementation fails here.
 # ---------------------------------------------------------------------------
@@ -849,7 +849,7 @@ DAEMON_ENV_KEYS = (
 )
 
 INCLUDE_DIRS = (
-    "native-hs/classfile-writer",
+    "native-hs/codegen",
     "native-hs/plan",
     "native-hs/jstg",
     "native-hs/jstg",

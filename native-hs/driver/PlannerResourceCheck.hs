@@ -6,7 +6,7 @@
 -- Requires the additive PlannerResource API; ordinary resource discovery is
 -- not replaced or admitted by this check. All execution is separately owed.
 -- Build like InstalledResourcesCheck: base/directory/filepath/unix packages,
--- -inative-hs/installed-resources -inative-hs/jstg, separate owned output.
+-- -inative-hs/driver -inative-hs/jstg, separate owned output.
 module Main (main) where
 
 import Control.Exception (bracket, throwIO)

@@ -290,7 +290,7 @@ class TestFastPathSources(unittest.TestCase):
 
 
 BASE_INCLUDE_DIRS = (
-    "native-hs/classfile-writer",
+    "native-hs/codegen",
     "native-hs/plan",
     "native-hs/jstg",
     "native-hs/jstg",
@@ -454,7 +454,7 @@ class TestRealHaskellContractProbe(HaskellProbeBase):
                        CONTRACT_PROBE_HS, cls.probe,
                        extra_dirs=[], extra_pkgs=[],
                        extra_files=[],
-                       only_dirs=["native-hs/classfile-writer"])
+                       only_dirs=["native-hs/codegen"])
 
     def test_contract_probe_green(self) -> None:
         proc = subprocess.run(

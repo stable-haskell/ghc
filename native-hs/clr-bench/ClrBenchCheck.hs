@@ -38,8 +38,8 @@
 -- ghc --make -O1 -Wall -Werror -threaded -rtsopts \
 --   -package base -package bytestring -package containers \
 --   -package directory -package filepath -package process \
---   -inative-hs/clr-bench -inative-hs/mstg-ir \
---   -inative-hs/mstg-backend-bridge -inative-hs/cil-writer \
+--   -inative-hs/clr-bench -inative-hs/mstg \
+--   -inative-hs/mstg -inative-hs/cil-writer \
 --   -inative-hs/jstg \
 --   -main-is Main native-hs/clr-bench/ClrBenchCheck.hs \
 --   -o bin/clr-bench-check

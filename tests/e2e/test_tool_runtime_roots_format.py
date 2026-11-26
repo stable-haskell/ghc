@@ -2,7 +2,7 @@
 """Doc-mirror of the install-bound tool runtime record format.
 
 Mirrors parseToolRuntimeRoots in
-native-hs/installed-resources/InstalledResources.hs (pure, stdlib only):
+native-hs/driver/InstalledResources.hs (pure, stdlib only):
 one canonical absolute /nix/store/ root per line; the seeds file holds
 the exact queried top-level roots in the same format. Bounds: file <=
 1 MiB, <= 4096 lines, each line <= 512 bytes, no empty lines, no
@@ -13,7 +13,7 @@ nonempty name. Duplicates are rejected. No subprocess, no network.
 
 This file is DOCUMENTATION, not product parser qualification: passing
 these cases proves nothing about the Haskell parser. Haskell behavior
-is pinned by native-hs/installed-resources/ToolRuntimeRootsCheck.hs
+is pinned by native-hs/driver/ToolRuntimeRootsCheck.hs
 (built via `make native-tool-runtime-roots-check-build`, run by Root).
 """
 from __future__ import annotations

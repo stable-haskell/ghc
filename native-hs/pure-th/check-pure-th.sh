@@ -60,21 +60,21 @@ echo "check-pure-th: building ghc-pure-th + pure-th-check with ${PINNED_GHC}"
 # shellcheck disable=SC2086
 bounded "${PINNED_GHC}" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
   -package base -package bytestring -package containers -package directory -package filepath -package process \
-  -inative-hs/pure-th -inative-hs/bcov2 -inative-hs/mstg-ir -inative-hs/jstg \
+  -inative-hs/pure-th -inative-hs/bcov2 -inative-hs/mstg -inative-hs/jstg \
   native-hs/pure-th/PureThMain.hs \
   ${CRYPTO} \
   -outputdir "${OUTDIR}" -o "${DRIVER}"
 # shellcheck disable=SC2086
 bounded "${PINNED_GHC}" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
   -package base -package bytestring -package containers -package directory -package filepath -package process \
-  -inative-hs/pure-th -inative-hs/bcov2 -inative-hs/mstg-ir -inative-hs/jstg \
+  -inative-hs/pure-th -inative-hs/bcov2 -inative-hs/mstg -inative-hs/jstg \
   native-hs/pure-th/PureThCheck.hs \
   ${CRYPTO} \
   -outputdir "${OUTDIR}" -o "${CHECK}"
 # shellcheck disable=SC2086
 bounded "${PINNED_GHC}" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
   -package base -package bytestring -package containers -package directory -package filepath \
-  -inative-hs/pure-th -inative-hs/bcov2 -inative-hs/mstg-ir -inative-hs/stg-to-mstg -inative-hs/jstg \
+  -inative-hs/pure-th -inative-hs/bcov2 -inative-hs/mstg -inative-hs/stg-to-mstg -inative-hs/jstg \
   native-hs/pure-th/PureThPipelineCheck.hs \
   ${CRYPTO} \
   -outputdir "${OUTDIR}" -o "${PIPELINE_CHECK}"

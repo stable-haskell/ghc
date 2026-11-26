@@ -12,7 +12,7 @@ parent signature-fix commit `65515db5` (module SHA256
 `2ca94159e15bb4a096254cf28391a736b4705468b8b3b4a6081cf2f20b6bb7d1`).
 It owns no compiler, assembler, launcher, resource-discovery fork, or shared
 consumer. Compile against CURRENT parent module paths, including
-`native-hs/native-driver`, never a copied implementation.
+`native-hs/driver`, never a copied implementation.
 
 Arguments: actual install home, frozen C supervisor, pinned coreutils
 sha256sum, `fixtures`, fresh owned output directory. This focused acceptance

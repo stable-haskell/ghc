@@ -58,10 +58,10 @@
 -- ghc --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \\
 --   -package base -package bytestring -package containers \\
 --   -package directory -package filepath -package process \\
---   -inative-hs\/stg-to-mstg -inative-hs\/mstg-ir -inative-hs\/jstg \\
---   -inative-hs\/jstg -inative-hs\/jstg \\
---   -inative-hs\/mstg-backend-bridge -inative-hs\/cil-writer \\
---   -inative-hs\/image-writer -inative-hs\/jstg \\
+--   -inative-hs\/stg-to-mstg -inative-hs\/mstg -inative-hs\/jstg \\
+--   -inative-hs\/jstg \\
+--   -inative-hs\/mstg -inative-hs\/cil-writer \\
+--   -inative-hs\/codegen -inative-hs\/jstg \\
 --   -inative-hs\/got-info-table \\
 --   -main-is Main native-hs\/stg-to-mstg\/StgToMstgCheck.hs \\
 --   -o stg-to-mstg-check

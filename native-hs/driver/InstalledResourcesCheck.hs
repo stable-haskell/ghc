@@ -2,8 +2,8 @@
 -- | Standalone, bounded real-IO checks. Compile with provisioned GHC 9.14:
 -- ghc -Wall -Werror -hide-all-packages -package base -package directory
 --     -package filepath -package unix -inative-hs/jstg
---     -inative-hs/installed-resources -outputdir OWNED_DIR
---     native-hs/installed-resources/InstalledResourcesCheck.hs -o OWNED_DIR/check
+--     -inative-hs/driver -outputdir OWNED_DIR
+--     native-hs/driver/InstalledResourcesCheck.hs -o OWNED_DIR/check
 -- Run: check /tmp/jvm-ghc-null-install-ef4a3343-bcofix-20261016
 -- The optional argument is a READ-ONLY real install. Fixtures are unique,
 -- owned and removed with bracket even on check failure. No subprocesses.

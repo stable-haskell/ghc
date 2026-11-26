@@ -488,7 +488,7 @@ class NativeIntNonTailCallPipeline(unittest.TestCase):
             "frame_projector": ROOT / "native-hs/plan/IntNonTailCallFrame.hs",
             "frame_projector_family": ROOT / "native-hs/plan/IntNonTailCallFrameFamily.hs",
             "native_plan_auto": ROOT / "native-hs/plan/NativePlanAuto.hs",
-            "source_to_jar": ROOT / "native-hs/native-driver/SourceToJar.hs",
+            "source_to_jar": ROOT / "native-hs/driver/SourceToJar.hs",
         })
         bindings = cli_basics._record_inputs(self, log, files=files, commands=commands)
 

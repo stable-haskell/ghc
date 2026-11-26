@@ -41,7 +41,7 @@ observed outer-command inspection. Observed ``*.command.txt`` records
 are harness-level outer commands ONLY (the direct CLI/java children the
 harness spawned: compile argv, installed-java probe, ``java -jar``
 launches); they do NOT cover inner descendant argv of the native driver
-binary. Product callgraph review (native-hs/native-driver/SourceToJar):
+binary. Product callgraph review (native-hs/driver/SourceToJar):
 the installed CLI is a native Mach-O binary (not a script); its known
 descendants are the frontend executable, the assembler/clang exec chain,
 the native prune planner, the supervisor, and install-bound java --

@@ -32,9 +32,9 @@
 -- ghc --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \\
 --   -package base -package bytestring -package containers -package directory \\
 --   -package filepath -package process -package unix -package ghc -package ghc-boot \\
---   -inative-hs/intree-mstg-driver -inative-hs/stg-to-mstg -inative-hs/mstg-ir \\
---   -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/clr-driver \\
---   -inative-hs/classfile-writer -inative-hs/image-writer -inative-hs/got-info-table \\
+--   -inative-hs/intree-mstg-driver -inative-hs/stg-to-mstg -inative-hs/mstg \\
+--   -inative-hs/mstg -inative-hs/cil-writer -inative-hs/clr-driver \\
+--   -inative-hs/codegen -inative-hs/got-info-table \\
 --   -inative-hs/jstg \\
 --   -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/wasmgc-writer \\
 --   -ifrontend/src \\

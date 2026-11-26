@@ -42,9 +42,9 @@
 -- ghc --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \\
 --   -package base -package bytestring -package containers -package directory \\
 --   -package filepath -package process -package unix -package array \\
---   -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/cil-writer \\
---   -inative-hs/image-writer -inative-hs/got-info-table \\
---   -inative-hs/x86_64-codegen -inative-hs/jstg \\
+--   -inative-hs/stg-to-mstg -inative-hs/mstg -inative-hs/cil-writer \\
+--   -inative-hs/codegen -inative-hs/got-info-table \\
+--   -inative-hs/codegen -inative-hs/jstg \\
 --   -inative-hs/jstg \\
 --   -main-is Main native-hs/stg-to-mstg/StgMultiTargetCheck.hs \\
 --   -o stg-multi-target-check

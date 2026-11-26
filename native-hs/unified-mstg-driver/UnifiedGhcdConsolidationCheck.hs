@@ -38,8 +38,8 @@
 --   -package directory -package filepath -package process \
 --   -package unix -package time -package ghc -package ghc-boot \
 --   -inative-hs/unified-mstg-driver \
---   -inative-hs/cli-help \
---   -inative-hs/mstg-backend-bridge \
+--   -inative-hs/driver \
+--   -inative-hs/mstg \
 --   -inative-hs/artifact-abi \
 --   -inative-hs/ghcd \
 --   -inative-hs/got-info-table \

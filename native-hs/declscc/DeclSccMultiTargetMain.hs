@@ -20,11 +20,11 @@
 --   -package base -package bytestring -package containers \\
 --   -package directory -package filepath \\
 --   -inative-hs\/declscc \\
---   -inative-hs\/mstg-ir -inative-hs\/jstg -inative-hs\/jstg \\
---   -inative-hs\/mstg-backend-bridge -inative-hs\/cil-writer \\
---   -inative-hs\/classfile-writer -inative-hs\/wasmgc-writer \\
---   -inative-hs\/image-writer -inative-hs\/x86_64-codegen \\
---   -inative-hs\/riscv64-codegen \\
+--   -inative-hs\/mstg -inative-hs\/jstg \\
+--   -inative-hs\/mstg -inative-hs\/cil-writer \\
+--   -inative-hs\/codegen -inative-hs\/wasmgc-writer \\
+--   -inative-hs\/codegen \\
+--   -inative-hs\/codegen \\
 --   -main-is Main native-hs\/declscc\/DeclSccMultiTargetMain.hs \\
 --   -o bin\/ghc-declscc-build
 -- @

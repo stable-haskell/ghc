@@ -13,8 +13,8 @@
 -- ('emitDllBytes' \/ 'emitWasmBytes' \/ 'emitBcBytes').
 --
 -- This module owns no lowering: it only wires the shared pipeline. It
--- stays disjoint from @native-hs\/mstg-backend-bridge@ and
--- @native-hs\/mstg-ir\/MstgOpt.hs@ (callers, never copies).
+-- stays disjoint from @native-hs\/mstg@ and
+-- @native-hs\/mstg\/MstgOpt.hs@ (callers, never copies).
 --
 -- Exit status: @0@ success; @2@ usage error; @3@ honest
 -- @unsupported-canonical-gap@ (the canonical source uses a feature the

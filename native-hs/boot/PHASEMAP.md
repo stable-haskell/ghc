@@ -1,7 +1,7 @@
 # BootJava Phase Map: timed vs untimed boundaries
 
 Scope: everything inside the outer `BootJava` interval opened by
-`gateBootJava` (`native-hs/native-driver/SourceToJar.hs:2049`), which
+`gateBootJava` (`native-hs/driver/SourceToJar.hs:2049`), which
 wraps `validateBootDocsJavaWithVerifier`. Call sites of the outer
 interval: `SourceToJar.hs:656` (auto worker) and `SourceToJar.hs:2050`
 (`gateBootJava` body). Baseline numbers below are caller-supplied

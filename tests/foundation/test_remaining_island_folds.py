@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""WO-Q5-REMAINING-ISLANDS: fold residual `native-hs/*` micro-islands into domain packages.
+
+Regression guard for INV-QUAL-001 island folding: the retired island
+directories must stay gone, every folded file must exist under its
+unified directory, the Makefile must carry the unified `-i` closures
+and entry points, and no code reference may point at a retired island
+path (`native-hs/<old>`, `../<old>`, or the Haddock-escaped
+`native-hs\\/<old>` form).
+
+Make target names (`check-mstg-ir`, `native-classfile-writer-check-build`,
+`native-frontend-producer-check-build`, ...), build-product binary names
+(`bin/mstg-omni-check`, `bin/x86_64-codegen-check`, ...), `BUILD_ROOT`
+obj/dump directory names, the generated seed product name
+(`frontend-producer-seeds.txt`), Haskell module names, and bare prose
+mentions intentionally keep their historical names and are NOT
+island-path references.
+"""
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+RETIRED = (
+    "native-hs/frontend-exec-binding",
+    "native-hs/frontend-producer",
+    "native-hs/mstg-ir",
+    "native-hs/mstg-backend-bridge",
+    "native-hs/mstg-omni",
+    "native-hs/classfile-writer",
+    "native-hs/image-writer",
+    "native-hs/x86_64-codegen",
+    "native-hs/riscv64-codegen",
+    "native-hs/driver-slice",
+    "native-hs/native-driver",
+    "native-hs/cli-help",
+    "native-hs/installed-resources",
+)
+
+# Every file moved by the fold, grouped by unified directory.
+REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
+    "native-hs/frontend-tools": (
+        "FrontendExecBinding.hs",
+        "FrontendExecBindingCheck.hs",
+        "FrontendLinkerSupport.hs",
+        "FrontendLinkerSupportCheck.hs",
+        "FrontendProducer.hs",
+        "FrontendProducerCheck.hs",
+        "FrontendWrapperSupport.hs",
+        "FrontendWrapperSupportCheck.hs",
+        "README.md",
+    ),
+    "native-hs/mstg": (
+        "JvmBootArchiveLower.hs",
+        "JvmBootVerifyCheck.hs",
+        "JvmClosureLower.hs",
+        "JvmPrimopLower.hs",
+        "JvmProductionLower.hs",
+        "JvmPureRtsGen.hs",
+        "JvmRtsAbi.hs",
+        "MstgAst.hs",
+        "MstgBackendBridgeCheck.hs",
+        "MstgBridge.hs",
+        "MstgCanonicalRtsCheck.hs",
+        "MstgCheck.hs",
+        "MstgCodec.hs",
+        "MstgDriverPipeline.hs",
+        "MstgEval.hs",
+        "MstgLint.hs",
+        "MstgMetamorphicFuzzCheck.hs",
+        "mstg-omni.cabal",
+        "MstgOmniAdapters.hs",
+        "MstgOmniCheck.hs",
+        "MstgOmniCorpus.hs",
+        "MstgOmniMain.hs",
+        "MstgOmniTarget.hs",
+        "MstgOpt.hs",
+        "MstgOptGeneral.hs",
+        "MstgOptW41Check.hs",
+        "MstgPipeMain.hs",
+        "MstgToCilDll.hs",
+        "MstgToJvmClass.hs",
+    ),
+    "native-hs/codegen": (
+        "Arm64MstgCodegen.hs",
+        "CabalJvmSources.hs",
+        "ClassFileWriter.hs",
+        "ClassFileWriterCheck.hs",
+        "CodeAtom.hs",
+        "DirectImageWriterCheck.hs",
+        "DirectNativeCasStore.hs",
+        "DirectNativeCompilerMain.hs",
+        "ElfVerifier.hs",
+        "ElfWriter.hs",
+        "EnvelopePackager.hs",
+        "ExecutableJarAssembler.hs",
+        "ghcd_posix_ipc.c",
+        "GotImageSection.hs",
+        "JarWriter.hs",
+        "JstgWriter.hs",
+        "MachOVerifier.hs",
+        "MachOWriter.hs",
+        "ModuleFastPathMethods.hs",
+        "MstgDirectNativeCheck.hs",
+        "MstgPhase0CutoverCheck.hs",
+        "MstgToArm64Atoms.hs",
+        "MstgToRv64Atoms.hs",
+        "MstgToX86_64Atoms.hs",
+        "PeCoffVerifier.hs",
+        "PeCoffWriter.hs",
+        "PureCompilerDaemon.hs",
+        "PureCompilerMain.hs",
+        "PureSourceToJar.hs",
+        "Rv64BinaryEncode.hs",
+        "Rv64CodegenCheck.hs",
+        "Rv64DirectCompilerMain.hs",
+        "Rv64ElfEmit.hs",
+        "Rv64ElfVerifier.hs",
+        "Rv64SimOracle.hs",
+        "StockTestsuiteHc.hs",
+        "W18ContractProbe.hs",
+        "W18FastPathProbe.hs",
+        "X86_64BinaryEncode.hs",
+        "X86_64CodegenCheck.hs",
+        "X86_64DirectCompilerMain.hs",
+        "X86_64ImageEmit.hs",
+        "X86_64SimOracle.hs",
+    ),
+    "native-hs/driver": (
+        "AtomicOutput.hs",
+        "AtomicOutputCheck.hs",
+        "BootArchiveReuse.hs",
+        "BootArchiveReuseCheck.hs",
+        "CliHelpAndCompletions.hs",
+        "CliHelpAndCompletionsCheck.hs",
+        "DriverAtUseCheck.hs",
+        "DriverBinding.hs",
+        "DriverSlice.hs",
+        "DriverSliceCheck.hs",
+        "InstalledResources.hs",
+        "InstalledResourcesCheck.hs",
+        "NativeDriverMain.hs",
+        "PlannerResourceCheck.hs",
+        "ProjectedProductionOps.hs",
+        "ResourceAdmission.hs",
+        "ResourceAdmissionCheck.hs",
+        "SourceToJar.hs",
+        "SourceToJarCheck.hs",
+        "SourceToJarVerifierCheck.hs",
+        "ToolRuntimeRootsCheck.hs",
+    ),
+}
+
+OLD_ALTERNATION = (
+    "frontend-exec-binding|frontend-producer|mstg-ir|mstg-backend-bridge|"
+    "mstg-omni|classfile-writer|image-writer|x86_64-codegen|riscv64-codegen|"
+    "driver-slice|native-driver|cli-help|installed-resources"
+)
+
+STALE_RES = (
+    re.compile(r"native-hs/(?:" + OLD_ALTERNATION + r")(?![A-Za-z0-9_-])"),
+    re.compile(r"native-hs\\/(?:" + OLD_ALTERNATION + r")(?![A-Za-z0-9_-])"),
+    re.compile(r"(?<![A-Za-z0-9_.-])\.\./(?:" + OLD_ALTERNATION + r")(?![A-Za-z0-9_-])"),
+)
+
+SELF = "tests/foundation/test_remaining_island_folds.py"
+
+
+def _code_files() -> list[Path]:
+    files = [ROOT / "Makefile"]
+    for base in ("scripts", "tests", "native-hs"):
+        for suffix in (".py", ".hs", ".sh", ".md", ".cabal", ".c"):
+            files.extend((ROOT / base).rglob(f"*{suffix}"))
+    return [f for f in files if f.is_file()]
+
+
+class RemainingIslandFoldTests(unittest.TestCase):
+    def test_retired_islands_absent(self) -> None:
+        for rel in RETIRED:
+            self.assertFalse(
+                (ROOT / rel).exists(), f"retired island still present: {rel}"
+            )
+
+    def test_unified_directories_carry_every_folded_file(self) -> None:
+        for unified, members in REQUIRED_MEMBERS.items():
+            self.assertTrue(
+                (ROOT / unified).is_dir(), f"missing unified dir: {unified}/"
+            )
+            for name in members:
+                self.assertTrue(
+                    (ROOT / unified / name).is_file(),
+                    f"missing folded member: {unified}/{name}",
+                )
+
+    def test_makefile_uses_unified_includes(self) -> None:
+        text = (ROOT / "Makefile").read_text(encoding="utf-8")
+        for flag in (
+            "-inative-hs/frontend-tools",
+            "-inative-hs/mstg",
+            "-inative-hs/codegen",
+            "-inative-hs/driver",
+        ):
+            self.assertIn(flag, text)
+        for old in (
+            "frontend-exec-binding",
+            "frontend-producer",
+            "mstg-ir",
+            "mstg-backend-bridge",
+            "mstg-omni",
+            "classfile-writer",
+            "image-writer",
+            "x86_64-codegen",
+            "riscv64-codegen",
+            "driver-slice",
+            "native-driver",
+            "cli-help",
+            "installed-resources",
+        ):
+            self.assertNotRegex(text, r"-inative-hs/" + old + r"(?![A-Za-z0-9_-])")
+
+    def test_makefile_entry_points_moved(self) -> None:
+        text = (ROOT / "Makefile").read_text(encoding="utf-8")
+        for entry in (
+            "native-hs/frontend-tools/FrontendProducerCheck.hs",
+            "native-hs/mstg/MstgCheck.hs",
+            "native-hs/mstg/MstgPipeMain.hs",
+            "native-hs/codegen/ClassFileWriterCheck.hs",
+            "native-hs/codegen/DirectImageWriterCheck.hs",
+            "native-hs/driver/InstalledResourcesCheck.hs",
+            "native-hs/driver/SourceToJarCheck.hs",
+        ):
+            self.assertIn(entry, text)
+
+    def test_no_stale_island_references_in_code(self) -> None:
+        stale: list[str] = []
+        for path in _code_files():
+            rel = str(path.relative_to(ROOT))
+            if rel == SELF:
+                continue  # this guard intentionally names the retired dirs
+            for i, line in enumerate(
+                path.read_text(encoding="utf-8").splitlines(), 1
+            ):
+                if any(rx.search(line) for rx in STALE_RES):
+                    stale.append(f"{rel}:{i}:{line.strip()[:100]}")
+        self.assertEqual(stale, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

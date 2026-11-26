@@ -369,20 +369,20 @@ plantDuplicateBinder mm = fmap (\items' -> mm {mstgItems = items'}) (dupFirst (m
 -- harnesses) may reach host tools and stays out of scope.
 purePathSources :: [FilePath]
 purePathSources =
-  [ "native-hs/classfile-writer/PureSourceToJar.hs"
-  , "native-hs/classfile-writer/PureCompilerMain.hs"
-  , "native-hs/mstg-backend-bridge/MstgDriverPipeline.hs"
-  , "native-hs/mstg-backend-bridge/MstgToJvmClass.hs"
-  , "native-hs/mstg-backend-bridge/JvmPureRtsGen.hs"
-  , "native-hs/mstg-backend-bridge/JvmClosureLower.hs"
-  , "native-hs/mstg-backend-bridge/JvmPrimopLower.hs"
-  , "native-hs/classfile-writer/JarWriter.hs"
-  , "native-hs/classfile-writer/JstgWriter.hs"
-  , "native-hs/mstg-ir/MstgBridge.hs"
-  , "native-hs/mstg-ir/MstgOpt.hs"
-  , "native-hs/mstg-ir/MstgLint.hs"
-  , "native-hs/mstg-ir/MstgCodec.hs"
-  , "native-hs/mstg-ir/MstgAst.hs"
+  [ "native-hs/codegen/PureSourceToJar.hs"
+  , "native-hs/codegen/PureCompilerMain.hs"
+  , "native-hs/mstg/MstgDriverPipeline.hs"
+  , "native-hs/mstg/MstgToJvmClass.hs"
+  , "native-hs/mstg/JvmPureRtsGen.hs"
+  , "native-hs/mstg/JvmClosureLower.hs"
+  , "native-hs/mstg/JvmPrimopLower.hs"
+  , "native-hs/codegen/JarWriter.hs"
+  , "native-hs/codegen/JstgWriter.hs"
+  , "native-hs/mstg/MstgBridge.hs"
+  , "native-hs/mstg/MstgOpt.hs"
+  , "native-hs/mstg/MstgLint.hs"
+  , "native-hs/mstg/MstgCodec.hs"
+  , "native-hs/mstg/MstgAst.hs"
   , "native-hs/jstg/Jstg/Ast.hs"
   , "native-hs/jstg/Jstg/Json.hs"
   ]
@@ -426,15 +426,15 @@ pureSpawnTokens =
 -- route appears here NOWHERE: any token inside it fails the audit.
 pureSpawnAllow :: [(FilePath, String)]
 pureSpawnAllow =
-  [ ("native-hs/classfile-writer/PureSourceToJar.hs", "runFrontend")
-  , ("native-hs/classfile-writer/PureSourceToJar.hs", "runEnvelopeFrontend")
-  , ("native-hs/classfile-writer/PureSourceToJar.hs", "runModuleEnvelope")
-  , ("native-hs/classfile-writer/PureSourceToJar.hs", "compileCompanionCSourcesPure")
-  , ("native-hs/classfile-writer/PureSourceToJar.hs", "compileJavaSourcesPure")
-  , ("native-hs/classfile-writer/PureSourceToJar.hs", "extractJarRows")
-  , ("native-hs/classfile-writer/PureCompilerMain.hs", "buildThinLauncher")
-  , ("native-hs/classfile-writer/PureCompilerMain.hs", "runCPreprocessor")
-  , ("native-hs/classfile-writer/PureCompilerMain.hs", "runEvalCas")
+  [ ("native-hs/codegen/PureSourceToJar.hs", "runFrontend")
+  , ("native-hs/codegen/PureSourceToJar.hs", "runEnvelopeFrontend")
+  , ("native-hs/codegen/PureSourceToJar.hs", "runModuleEnvelope")
+  , ("native-hs/codegen/PureSourceToJar.hs", "compileCompanionCSourcesPure")
+  , ("native-hs/codegen/PureSourceToJar.hs", "compileJavaSourcesPure")
+  , ("native-hs/codegen/PureSourceToJar.hs", "extractJarRows")
+  , ("native-hs/codegen/PureCompilerMain.hs", "buildThinLauncher")
+  , ("native-hs/codegen/PureCompilerMain.hs", "runCPreprocessor")
+  , ("native-hs/codegen/PureCompilerMain.hs", "runEvalCas")
   ]
 
 -- | Attribute every source line to its enclosing top-level
@@ -501,7 +501,7 @@ auditPureModule rootDir rel = do
 findSourceRoot :: FilePath -> IO (Either String FilePath)
 findSourceRoot start = go (takeDirectory start) (12 :: Int)
   where
-    marker = "native-hs/classfile-writer/PureSourceToJar.hs"
+    marker = "native-hs/codegen/PureSourceToJar.hs"
     go _ 0 = return (Left ("source root not found above " ++ start ++ " (missing " ++ marker ++ ")"))
     go dir n = do
       hit <- doesFileExist (dir </> marker)

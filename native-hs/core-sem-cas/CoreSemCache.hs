@@ -14,7 +14,7 @@
 -- @\<cacheDir\>/sem/\<2-hex-shard\>/\<64-hex\>_\<projIdx\>.json@
 -- (plus a @.sym.json@ 'SymbolEntry' sidecar). The disk layout
 -- convention is shared with the @ghcd@ hook in
--- @native-hs/classfile-writer/PureCompilerDaemon.hs@
+-- @native-hs/codegen/PureCompilerDaemon.hs@
 -- ('semDiskPath' there mirrors 'semEntryPath' here).
 --
 -- Pinned toolchain: GHC 9.14 with provisioned boot packages

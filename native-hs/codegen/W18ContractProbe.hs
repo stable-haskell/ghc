@@ -2,7 +2,7 @@
 -- | Wave 18 Track W18-2a contract probe: standalone assertions over
 -- 'ModuleFastPathMethods' (kept on a classfile-writer-only include
 -- path so it resolves uniquely). Built with
--- @ghc --make -Wall -Werror -inative-hs/classfile-writer@ only.
+-- @ghc --make -Wall -Werror -inative-hs/codegen@ only.
 module Main (main) where
 
 import ModuleFastPathMethods

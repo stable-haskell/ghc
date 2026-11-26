@@ -29,9 +29,9 @@
 --   -package containers -package directory -package filepath \\
 --   -package process -package ghc -package ghc-boot \\
 --   -inative-hs\/pure-jvm-suite -inative-hs\/stg-to-mstg \\
---   -inative-hs\/mstg-ir -inative-hs\/mstg-backend-bridge \\
---   -inative-hs\/classfile-writer -inative-hs\/jstg \\
---   -inative-hs\/jstg -inative-hs\/jstg -inative-hs\/jstg \\
+--   -inative-hs\/mstg \\
+--   -inative-hs\/codegen -inative-hs\/jstg \\
+--   -inative-hs\/jstg \\
 --   -main-is Main native-hs\/pure-jvm-suite\/PureJvmSuiteRunner.hs \\
 --   -outputdir ... -o ...\/ghc-pure-jvm-suite
 -- @

@@ -28,7 +28,7 @@ library
   hs-source-dirs:
       .
       ../bcov2
-      ../mstg-ir
+      ../mstg
       ../stg-to-mstg
       ../jstg
       ../jstg
@@ -53,7 +53,7 @@ executable ghc-pure-th
   hs-source-dirs:
       .
       ../bcov2
-      ../mstg-ir
+      ../mstg
       ../jstg
       ../jstg
       ../jstg
@@ -86,7 +86,7 @@ executable pure-th-check
   hs-source-dirs:
       .
       ../bcov2
-      ../mstg-ir
+      ../mstg
       ../jstg
       ../jstg
       ../jstg
@@ -120,7 +120,7 @@ executable pure-th-pipeline-check
   hs-source-dirs:
       .
       ../bcov2
-      ../mstg-ir
+      ../mstg
       ../stg-to-mstg
       ../jstg
       ../jstg
@@ -156,14 +156,14 @@ executable pure-th-live-probe
   hs-source-dirs:
       .
       ../bcov2
-      ../mstg-ir
-      ../mstg-omni
-      ../mstg-backend-bridge
-      ../classfile-writer
+      ../mstg
+      ../mstg
+      ../mstg
+      ../codegen
       ../cil-writer
-      ../image-writer
-      ../x86_64-codegen
-      ../riscv64-codegen
+      ../codegen
+      ../codegen
+      ../codegen
       ../arm32
       ../got-info-table
       ../wasmgc-writer

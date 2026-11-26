@@ -2861,15 +2861,15 @@ STALENESS_WATCH_VERDICTS = ("opt-in", "reject")
 # maps to the repo-relative source files hashed into its epoch digest.
 COMPILER_EPOCH_COMPONENTS: dict[str, tuple[str, ...]] = {
     "jstg-opt": ("jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",),
-    "mstg-opt-general": ("native-hs/mstg-ir/MstgOptGeneral.hs",),
+    "mstg-opt-general": ("native-hs/mstg/MstgOptGeneral.hs",),
     "codegen": ("jvm/compiler/src/ghcjvm/compiler/Codegen.java",),
     "jvm-production-lower": (
-        "native-hs/mstg-backend-bridge/JvmProductionLower.hs",
+        "native-hs/mstg/JvmProductionLower.hs",
     ),
     "thunk": ("jvm/rts/src/ghcjvm/rts/Thunk.java",),
     "fiber": ("jvm/rts/src/ghcjvm/rts/Fiber.java",),
     "abi": (
-        "native-hs/mstg-backend-bridge/JvmRtsAbi.hs",
+        "native-hs/mstg/JvmRtsAbi.hs",
         "jvm/rts/src/ghcjvm/rts/Abi.java",
     ),
 }

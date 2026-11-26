@@ -522,7 +522,7 @@ DIAG_NAME_RES = [
     re.compile(r"CAPTURE|CENSUS|DIAG|TRACE|TIMINGS|REPORT|FIXTURE|TEST_|HARNESS|AGENT_"),
 ]
 
-# Verified driver defaults (source: native-hs/classfile-writer/PureCompilerMain.hs,
+# Verified driver defaults (source: native-hs/codegen/PureCompilerMain.hs,
 # native-hs/clr-driver/ClrCompilerMain.hs, native-hs/clr-driver/ClrTargetInfo.hs).
 COMPILER_DEFAULTS = {
     "-fjvm-target": "25 (Java 25 baseline; releases below 25 refused by parseJvmTarget)",

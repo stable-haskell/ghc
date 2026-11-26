@@ -214,7 +214,7 @@ class RouteSelectionWired(unittest.TestCase):
     BRIDGE = ROOT / "jvm/compiler/src/ghcjvm/compiler/FrameBridge.java"
     MAIN = ROOT / "jvm/compiler/src/ghcjvm/compiler/Main.java"
     PLAN_AUTO = ROOT / "native-hs/plan/NativePlanAuto.hs"
-    SOURCE_TO_JAR = ROOT / "native-hs/native-driver/SourceToJar.hs"
+    SOURCE_TO_JAR = ROOT / "native-hs/driver/SourceToJar.hs"
     MAKEFILE = ROOT / "Makefile"
 
     def test_frame_bridge_selection(self) -> None:

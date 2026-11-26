@@ -31,18 +31,13 @@ library
   import:           warnings
   hs-source-dirs:
       .
-      ../mstg-ir
       ../jstg
       ../jstg
-      ../mstg-backend-bridge
-      ../classfile-writer
+      ../codegen
       ../cil-writer
       ../wasmgc-writer
       ../llvm-bitcode
       ../llvm-proto
-      ../image-writer
-      ../x86_64-codegen
-      ../riscv64-codegen
       ../got-info-table
       ../jstg
   exposed-modules:

@@ -8,7 +8,7 @@ a prebuilt boot-library archive. It is NEVER used by the production compiler
 path and never reimplements assembly or semantic validation.
 
 The emitted document mirrors the ``boot-archive-manifest/2`` schema parsed by
-``parseBootArchiveManifest`` in native-hs/installed-resources/BootArchiveReuse.hs:
+``parseBootArchiveManifest`` in native-hs/driver/BootArchiveReuse.hs:
 exact tag ``boot-archive-manifest/2`` in the ``manifest`` field and exactly the
 ``manifestKeys`` key set (``archive, classes, docs, feature_manifest_sha256,
 frontend_sha256, index, licenses, manifest, producer, link_metadata,

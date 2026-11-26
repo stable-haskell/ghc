@@ -11,8 +11,8 @@
 -- @
 -- ghc --make -O1 -Wall -Werror -threaded -hide-all-packages \
 --   -package base -package process -package directory \
---   -inative-hs/cli-help \
---   native-hs/cli-help/CliHelpAndCompletionsCheck.hs \
+--   -inative-hs/driver \
+--   native-hs/driver/CliHelpAndCompletionsCheck.hs \
 --   -o bin/cli-help-and-completions-check
 -- @
 --
