@@ -37,6 +37,14 @@ import java.util.Optional;
  * every position. See Note [PureTH Slice 3 splice shapes] in
  * {@code GhcJvm.Frontend.PureThSplice}.
  *
+ * <p>Slice 4 covers the declaration-builder and cross-module
+ * environment idioms ({@code instanceD} / {@code dataD} / {@code
+ * newtypeD} / {@code tySynD}, {@code qReifyInstances} / {@code
+ * qLocation} / {@code qLookupName}, nested typed brackets and
+ * splices) and closes the {@code qRunIO} gap. See Note [PureTH Slice
+ * 4 declaration and environment shapes] in {@code
+ * GhcJvm.Frontend.PureThSplice}.
+ *
  * <p>See Note [Frontend PhaseHooks Seam] in PhaseHooks.
  *
  * <p>See Note [DriverPhaseHooks Composition Order] in
@@ -95,6 +103,8 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
           "runIO executes arbitrary IO at compile time; express the splice as a pure expression"),
       new BannedToken("CatRunIO", "runQ",
           "runQ escapes the quotation context; keep splices inside a single quotation"),
+      new BannedToken("CatRunIO", "qRunIO",
+          "qRunIO executes arbitrary IO at compile time; express the splice as a pure expression"),
       new BannedToken("CatFileIO", "qAddDependentFile",
           "file dependencies require filesystem access; inline the content instead"),
       new BannedToken("CatFileIO", "qAddTempFile",
@@ -237,6 +247,26 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   private static final List<String> QUOTE_KINDS = List.of("e", "d", "t", "p");
 
   /**
+   * Declaration-builder vocabulary covered by Slice 4 (See Note
+   * [PureTH Slice 4 declaration and environment shapes] in {@code
+   * GhcJvm.Frontend.PureThSplice}): builders that lower to pure
+   * {@code [Dec]} groups. Naming one alongside a splice marker stays
+   * pure; only a banned token refuses.
+   */
+  private static final List<String> PURE_DECL_BUILDERS =
+      List.of("instanceD", "dataD", "newtypeD", "tySynD");
+
+  /**
+   * Cross-module environment-query vocabulary covered by Slice 4
+   * (See Note [PureTH Slice 4 declaration and environment shapes] in
+   * {@code GhcJvm.Frontend.PureThSplice}): queries over the
+   * already-loaded interface environment. Pure symbol lookups, so
+   * they pass; only a banned token refuses.
+   */
+  private static final List<String> PURE_ENV_QUERIES =
+      List.of("qReifyInstances", "qLocation", "qLookupName", "qReify");
+
+  /**
    * Whether the source carries any splice or quotation marker. A
    * quasi-quote {@code [name|...|]} counts as a marker as well.
    */
@@ -356,6 +386,35 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   /** Blank splice-payload characters. */
   private static boolean isBlank(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+  }
+
+  /**
+   * Whether the source nests typed quotation or typed splicing (See
+   * Note [PureTH Slice 4 declaration and environment shapes] in
+   * {@code GhcJvm.Frontend.PureThSplice}): two typed brackets, two
+   * typed splices, or a mixed typed bracket/splice pair. Every
+   * nested shape is still splice-marked, so the verdict stays with
+   * {@link #findImpurity}.
+   */
+  static boolean hasNestedTyped(String source) {
+    Objects.requireNonNull(source, "source");
+    return countToken("[||", source) >= 2
+        || countToken("$$(", source) >= 2
+        || (source.contains("[||") && source.contains("$$("));
+  }
+
+  /** Counts non-overlapping occurrences of a token. */
+  static int countToken(String token, String source) {
+    int count = 0;
+    int from = 0;
+    while (true) {
+      int at = source.indexOf(token, from);
+      if (at < 0) {
+        return count;
+      }
+      count++;
+      from = at + token.length();
+    }
   }
 
   /**
@@ -486,5 +545,21 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       rows.add(new String[] {banned.category(), banned.token(), banned.remediation()});
     }
     return List.copyOf(rows);
+  }
+
+  /**
+   * Declaration builders covered by Slice 4, for the check harness.
+   * The returned list is a copy; mutating it never affects the gate.
+   */
+  static List<String> pureDeclBuildersForCheck() {
+    return List.copyOf(PURE_DECL_BUILDERS);
+  }
+
+  /**
+   * Environment queries covered by Slice 4, for the check harness.
+   * The returned list is a copy; mutating it never affects the gate.
+   */
+  static List<String> pureEnvQueriesForCheck() {
+    return List.copyOf(PURE_ENV_QUERIES);
   }
 }

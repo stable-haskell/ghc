@@ -14,12 +14,21 @@
 -- Slice 3 widens coverage to the real upstream @testsuite/tests/th/@
 -- idioms (See Note [PureTH Slice 3 splice shapes]).
 --
+-- Slice 4 widens coverage to the declaration-builder and cross-module
+-- environment idioms (See Note [PureTH Slice 4 declaration and
+-- environment shapes]) and closes the @qRunIO@ gap: the @Q@-monad
+-- alias for arbitrary @IO@ now fails closed under @CatRunIO@ like
+-- @runIO@ itself.
+--
 -- See Note [Frontend PhaseHooks Seam] in PhaseHooks.
 module GhcJvm.Frontend.PureThSplice
   ( ImpurityHit (..)
   , hasSpliceMarkers
   , hasEmptySplice
   , hasUnclosedQuasi
+  , hasNestedTyped
+  , pureDeclBuilders
+  , pureEnvQueries
   , findImpurity
   , pureThSpliceHook
   , pureThSpliceHooks
@@ -142,6 +151,40 @@ isQuoterTail c = isQuoterHead c
 -- classifies source text. See Note [Frontend PhaseHooks Seam] for the
 -- slot this plugs into.
 --
+-- Note [PureTH Slice 4 declaration and environment shapes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 4 carries the upstream @testsuite/tests/th/@
+-- declaration-builder and environment-query idioms end to end at the
+-- classification level:
+--
+-- * declaration builders (@instanceD@, @dataD@, @newtypeD@, @tySynD@)
+--   lower to pure @[Dec]@ groups, so sources naming them alongside a
+--   splice marker pass like every other pure shape;
+-- * cross-module environment queries (@qReifyInstances@, @qLocation@,
+--   @qLookupName@, and the @qReify@ they rest on) read only the
+--   already-loaded interface environment, so they pass as well;
+-- * nested typed brackets (@[|| [|| ... ||] ||]@) and nested typed
+--   splices (@$$(f $$(g))@, including the mixed @$$(code [|| ... ||])@)
+--   are already splice-marked by the Slice 3 token table, so they
+--   pass once their payload is pure.
+--
+-- @pureDeclBuilders@ and @pureEnvQueries@ name the exact covered
+-- vocabulary; @hasNestedTyped@ recognises the nested typed shapes.
+-- None of them changes the verdict: the verdict still comes from
+-- 'findImpurity' alone, which fails closed on the widened banned
+-- table.
+--
+-- The widened row is @qRunIO@: the @Q@-monad alias for arbitrary @IO@
+-- at compile time (@qRunIO getLine@ runs the action while expanding).
+-- The Slice 3 table banned @runIO@ and @runQ@ but let @qRunIO@
+-- through (the capital @R@ dodges the @runIO@ token), so a @qRunIO@
+-- splice passed both gates while expressing arbitrary @IO@. Slice 4
+-- refuses it deterministically under @CatRunIO@, including qualified
+-- (@Q.qRunIO@), typed-splice (@$$(qRunIO ...)@), quotation-nested,
+-- and builder- or environment-adjacent positions: any @qRunIO@ token
+-- in a splice-marked source refuses. Execution itself stays where
+-- the architecture puts it (see the Slice 3 note above).
+--
 -- | Banned (category, token, remediation) triples in deterministic
 -- scan order. This is the text-level mirror of the
 -- @PureThImpurityGate@ banned-name table: the same categories and
@@ -154,6 +197,7 @@ bannedTokens :: [(String, String, String)]
 bannedTokens =
   [ ("CatRunIO", "runIO", "runIO executes arbitrary IO at compile time; express the splice as a pure expression")
   , ("CatRunIO", "runQ", "runQ escapes the quotation context; keep splices inside a single quotation")
+  , ("CatRunIO", "qRunIO", "qRunIO executes arbitrary IO at compile time; express the splice as a pure expression")
   , ("CatFileIO", "qAddDependentFile", "file dependencies require filesystem access; inline the content instead")
   , ("CatFileIO", "qAddTempFile", "temporary files require filesystem access; compute the content purely")
   , ("CatFileIO", "qAddForeignFilePath", "foreign file paths require filesystem access; link the object outside the splice")
@@ -290,6 +334,32 @@ hasUnclosedQuasi (_ : rest) = hasUnclosedQuasi rest
 hasClose :: String -> Bool
 hasClose hay = "|]" `isInfixOf` hay
 
+-- | Declaration-builder vocabulary covered by Slice 4
+-- (See Note [PureTH Slice 4 declaration and environment shapes]):
+-- the upstream @testsuite/tests/th/@ builders that lower to pure
+-- @[Dec]@ groups. Naming one alongside a splice marker stays pure;
+-- only a banned token refuses.
+pureDeclBuilders :: [String]
+pureDeclBuilders = ["instanceD", "dataD", "newtypeD", "tySynD"]
+
+-- | Cross-module environment-query vocabulary covered by Slice 4
+-- (See Note [PureTH Slice 4 declaration and environment shapes]):
+-- queries over the already-loaded interface environment. Pure
+-- symbol lookups, so they pass; only a banned token refuses.
+pureEnvQueries :: [String]
+pureEnvQueries = ["qReifyInstances", "qLocation", "qLookupName", "qReify"]
+
+-- | Whether the source nests typed quotation or typed splicing
+-- (See Note [PureTH Slice 4 declaration and environment shapes]):
+-- two typed brackets, two typed splices, or a mixed typed
+-- bracket/splice pair. Every nested shape is still splice-marked,
+-- so the verdict stays with 'findImpurity'.
+hasNestedTyped :: String -> Bool
+hasNestedTyped source =
+  countToken "[||" source >= 2
+    || countToken "$$(" source >= 2
+    || ("[||" `isInfixOf` source && "$$(" `isInfixOf` source)
+
 -- | The first banned token hit in table order, if any.
 firstTokenHit :: [(String, String, String)] -> String -> Maybe ImpurityHit
 firstTokenHit [] _ = Nothing
@@ -371,6 +441,13 @@ isPrefixOf :: String -> String -> Bool
 isPrefixOf [] _ = True
 isPrefixOf _ [] = False
 isPrefixOf (a : as) (b : bs) = a == b && isPrefixOf as bs
+
+-- | Count non-overlapping occurrences of a token.
+countToken :: String -> String -> Int
+countToken _ [] = 0
+countToken tok hay@(_ : rest)
+  | tok `isPrefixOf` hay = 1 + countToken tok (drop (length tok) hay)
+  | otherwise = countToken tok rest
 
 -- | 'Prelude.span' over a predicate (renamed to dodge @-Wname-shadowing@).
 spanWhile :: (Char -> Bool) -> String -> (String, String)

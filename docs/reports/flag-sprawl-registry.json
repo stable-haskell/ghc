@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 373,
+    "total": 376,
     "keep-user": 46,
-    "keep-diagnostic": 75,
-    "retire-commit-default": 38,
-    "retire-dead": 214,
-    "sysprop": 92,
-    "env": 267,
+    "keep-diagnostic": 76,
+    "retire-commit-default": 39,
+    "retire-dead": 215,
+    "sysprop": 93,
+    "env": 269,
     "compiler-flag": 14
   },
   "flags": [
@@ -6330,7 +6330,7 @@
       "default": "str(FRONTEND",
       "production_reads": 0,
       "production_mentions": 2,
-      "test_refs": 39,
+      "test_refs": 51,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -6766,13 +6766,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 754,
+          "line": 781,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 757,
+          "line": 784,
           "role": "mention",
           "detail": "mention"
         },
@@ -7061,6 +7061,28 @@
       ]
     },
     {
+      "name": "GHC_JVM_GHCSOURCE",
+      "kind": "env",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 1,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_14b_triad.py",
+          "line": 244,
+          "role": "read",
+          "detail": "get="
+        }
+      ]
+    },
+    {
       "name": "GHC_JVM_GHC_LIBDIR",
       "kind": "env",
       "bucket": "retire-dead",
@@ -7068,7 +7090,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 7,
+      "test_refs": 13,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -7115,6 +7137,42 @@
           "line": 160,
           "role": "read",
           "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_14a_triad.py",
+          "line": 146,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_14a_triad.py",
+          "line": 149,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_14b_triad.py",
+          "line": 237,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_14b_triad.py",
+          "line": 441,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_14b_triad.py",
+          "line": 467,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_14b_triad.py",
+          "line": 571,
+          "role": "mention",
+          "detail": "mention"
         }
       ]
     },
@@ -7212,7 +7270,7 @@
       "default": "unset",
       "production_reads": 8,
       "production_mentions": 54,
-      "test_refs": 88,
+      "test_refs": 91,
       "override_refs": 2,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:21",
@@ -7412,7 +7470,7 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1559,
+          "line": 1586,
           "role": "mention",
           "detail": "mention"
         },
@@ -11009,6 +11067,76 @@
           "line": 204,
           "role": "read",
           "detail": "get"
+        }
+      ]
+    },
+    {
+      "name": "GHC_JVM_PKG_CAS_DIR",
+      "kind": "env",
+      "bucket": "keep-diagnostic",
+      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 5,
+      "test_refs": 4,
+      "override_refs": 0,
+      "hot_reads": 5,
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:775",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
+          "line": 775,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
+          "line": 288,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
+          "line": 36,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
+          "line": 51,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
+          "line": 91,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/driver/PkgCasDriverCacheCheck.java",
+          "line": 96,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pkg_cas_slice4_triad.py",
+          "line": 223,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pkg_cas_slice4_triad.py",
+          "line": 277,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pkg_cas_slice4_triad.py",
+          "line": 282,
+          "role": "mention",
+          "detail": "mention"
         }
       ]
     },
@@ -19484,7 +19612,7 @@
       "defining": [
         {
           "file": "tests/foundation/test_flag_sprawl_audit.py",
-          "line": 262,
+          "line": 272,
           "role": "mention",
           "detail": "literal"
         }
@@ -19594,7 +19722,7 @@
       "defining": [
         {
           "file": "tests/foundation/test_flag_sprawl_audit.py",
-          "line": 254,
+          "line": 264,
           "role": "mention",
           "detail": "literal"
         }
@@ -19666,7 +19794,7 @@
       "defining": [
         {
           "file": "tests/foundation/test_flag_sprawl_audit.py",
-          "line": 271,
+          "line": 281,
           "role": "mention",
           "detail": "literal"
         }
@@ -20765,6 +20893,64 @@
           "line": 1184,
           "role": "read",
           "detail": "System.getProperty=unset"
+        }
+      ]
+    },
+    {
+      "name": "ghcjvm.pkgCasDir",
+      "kind": "sysprop",
+      "bucket": "retire-commit-default",
+      "rationale": "Experimental pkgCasDir wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "unset",
+      "production_reads": 1,
+      "production_mentions": 1,
+      "test_refs": 5,
+      "override_refs": 0,
+      "hot_reads": 2,
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java:99",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
+          "line": 99,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
+          "line": 171,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/driver/PkgCasDriverCacheCheck.java",
+          "line": 94,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_pkg_cas_slice4_triad.py",
+          "line": 223,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_pkg_cas_slice4_triad.py",
+          "line": 277,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_pkg_cas_slice4_triad.py",
+          "line": 283,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_pkg_cas_slice4_triad.py",
+          "line": 284,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },
@@ -22030,7 +22216,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 751,
+          "line": 772,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -22472,13 +22658,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 507,
+          "line": 528,
           "role": "override",
           "detail": "-D=true."
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 751,
+          "line": 772,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -22726,13 +22912,13 @@
       "defining": [
         {
           "file": "tests/foundation/test_flag_sprawl_audit.py",
-          "line": 301,
+          "line": 311,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "tests/foundation/test_flag_sprawl_audit.py",
-          "line": 303,
+          "line": 313,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         }
@@ -23096,13 +23282,13 @@
         },
         {
           "file": "tests/foundation/test_flag_sprawl_audit.py",
-          "line": 510,
+          "line": 520,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "tests/foundation/test_flag_sprawl_audit.py",
-          "line": 511,
+          "line": 521,
           "role": "mention",
           "detail": "literal"
         }

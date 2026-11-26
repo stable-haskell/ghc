@@ -11,6 +11,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -283,15 +284,33 @@ public final class DriverPipeline {
           return refused(request, diagnostics, e.getMessage());
         }
         Path staged = publishStage.resolve("out.jar");
-        diagnostics.mark("compiler");
-        Subprocess.Outcome compiledOnly = Subprocess.run(
-            compileArgv(resources, staged, userDocs, bootDocs, false,
-                compileJvmArgs(request, active)),
-            resources.installHome(),
-            request.timeout(),
-            Map.of());
-        diagnostics.done("compiler", "exit " + compiledOnly.exit());
-        requireStage("compiler", compiledOnly, request.timeout());
+        // Slice 4 program cache (opt-in via --pkg-cas-dir /
+        // GHC_JVM_PKG_CAS_DIR, off when unset): a verified hit
+        // restores the exact compiler output and skips the compiler
+        // subprocess; the loader check, publish gate, and publish
+        // below still run over the restored bytes.
+        PkgCasReady pkgCasReady = pkgCasBefore(request, resources, userDocs, diagnostics);
+        if (pkgCasReady.failure() != null) {
+          return failed(request, diagnostics, pkgCasReady.failure());
+        }
+        PkgCasAttempt pkgCas = pkgCasReady.attempt();
+        if (pkgCas != null && pkgCas.hit().isPresent()) {
+          pkgCasRestore(pkgCas, staged, request, diagnostics);
+        } else {
+          diagnostics.mark("compiler");
+          Subprocess.Outcome compiledOnly = Subprocess.run(
+              compileArgv(resources, staged, userDocs, bootDocs, false,
+                  compileJvmArgs(request, active)),
+              resources.installHome(),
+              request.timeout(),
+              Map.of());
+          diagnostics.done("compiler", "exit " + compiledOnly.exit());
+          requireStage("compiler", compiledOnly, request.timeout());
+          String storeFailure = pkgCasStore(pkgCas, staged, request, diagnostics);
+          if (storeFailure != null) {
+            return failed(request, diagnostics, storeFailure);
+          }
+        }
         diagnostics.mark("loader-check");
         try {
           AssembleExecutable.checkProgramJar(staged);
@@ -322,15 +341,31 @@ public final class DriverPipeline {
       }
 
       Path programJar = tmp.resolve("program.jar");
-      diagnostics.mark("compiler");
-      Subprocess.Outcome compiled = Subprocess.run(
-          compileArgv(resources, programJar, allDocs, List.of(), true,
-              compileJvmArgs(request, active)),
-          resources.installHome(),
-          request.timeout(),
-          Map.of());
-      diagnostics.done("compiler", "exit " + compiled.exit());
-      requireStage("compiler", compiled, request.timeout());
+      // Slice 4 program cache on the link lane too: a verified hit
+      // restores the exact compiler output; assembly still runs over
+      // the restored bytes, so the final artifact is unchanged.
+      PkgCasReady linkPkgCas = pkgCasBefore(request, resources, freshDocs, diagnostics);
+      if (linkPkgCas.failure() != null) {
+        return failed(request, diagnostics, linkPkgCas.failure());
+      }
+      PkgCasAttempt linkCache = linkPkgCas.attempt();
+      if (linkCache != null && linkCache.hit().isPresent()) {
+        pkgCasRestore(linkCache, programJar, request, diagnostics);
+      } else {
+        diagnostics.mark("compiler");
+        Subprocess.Outcome compiled = Subprocess.run(
+            compileArgv(resources, programJar, allDocs, List.of(), true,
+                compileJvmArgs(request, active)),
+            resources.installHome(),
+            request.timeout(),
+            Map.of());
+        diagnostics.done("compiler", "exit " + compiled.exit());
+        requireStage("compiler", compiled, request.timeout());
+        String storeFailure = pkgCasStore(linkCache, programJar, request, diagnostics);
+        if (storeFailure != null) {
+          return failed(request, diagnostics, storeFailure);
+        }
+      }
 
       Path building = publishStage.resolve("out.jar");
       if (request.verbose()) {
@@ -552,6 +587,120 @@ public final class DriverPipeline {
         "beforePublishJar",
         () -> hooks.beforePublishJar(
             staged, new DriverPhaseHooks.PublishStageContext(staged, request)));
+  }
+
+  /**
+   * One Slice 4 program-cache attempt: the resolved directory, the
+   * planned entry, and the lookup outcome (empty on a miss or a
+   * forced rebuild). Null means the cache is disabled for this build.
+   */
+  private record PkgCasAttempt(
+      Path cacheDir, PkgCasDriverCache.ProgramEntry entry, Optional<byte[]> hit) {}
+
+  /**
+   * The outcome of {@link #pkgCasBefore}: a ready attempt, or a
+   * failure message when the cache is enabled but unusable. A null
+   * attempt with a null failure is the identity opt-out (unset
+   * directory): the build proceeds exactly as without the cache.
+   */
+  private record PkgCasReady(PkgCasAttempt attempt, String failure) {}
+
+  /**
+   * Slice 4 lookup gate. Returns the identity opt-out when no cache
+   * directory is configured; otherwise plans the program entry over
+   * the fresh documents and the discovery boot snapshot, then looks
+   * it up ({@code -fforce-recomp} skips the lookup and repopulates).
+   * Every anomaly becomes a failure message: a corrupt entry fails
+   * the build with its attributed stage, and nothing publishes.
+   */
+  private static PkgCasReady pkgCasBefore(
+      SourceDriver.Request request,
+      Resources resources,
+      List<Path> freshDocs,
+      Diagnostics diagnostics) {
+    Optional<Path> dir = PkgCasDriverCache.resolveCacheDir();
+    if (dir.isEmpty()) {
+      return new PkgCasReady(null, null);
+    }
+    try {
+      List<String> extraArgs =
+          PkgCasDriverCache.cacheExtraArgs(request.extraFrontendArgs());
+      List<String> boots = new ArrayList<>();
+      for (Resources.BootDoc doc : resources.bootDocs()) {
+        boots.add(doc.sha256());
+      }
+      Collections.sort(boots);
+      PkgCasDriverCache.ProgramPlan plan = PkgCasDriverCache.planForDocuments(
+          freshDocs, PkgCasModuleCache.JSTG_ABI_CURRENT, request.opt(), extraArgs, boots);
+      if (PkgCasDriverCache.isForceRecomp(request.extraFrontendArgs())) {
+        diagnostics.note(
+            "pkg-cas", "miss (forced): program " + plan.program().keyHex());
+        if (request.verbose()) {
+          System.out.println("pkg-cas cache miss (forced) " + plan.program().keyHex());
+          System.out.flush();
+        }
+        return new PkgCasReady(
+            new PkgCasAttempt(dir.get(), plan.program(), Optional.empty()), null);
+      }
+      Optional<byte[]> hit =
+          PkgCasDriverCache.lookupProgram(dir.get(), plan.program().keyHex());
+      diagnostics.note("pkg-cas",
+          (hit.isPresent() ? "hit: program " : "miss: program ") + plan.program().keyHex());
+      if (request.verbose()) {
+        System.out.println(
+            "pkg-cas cache " + (hit.isPresent() ? "hit " : "miss ") + plan.program().keyHex());
+        System.out.flush();
+      }
+      return new PkgCasReady(
+          new PkgCasAttempt(dir.get(), plan.program(), hit), null);
+    } catch (PkgCasModuleCache.CacheCorruptException e) {
+      return new PkgCasReady(null, "pkg-cas cache corrupt: " + e.getMessage());
+    } catch (IOException | RuntimeException e) {
+      return new PkgCasReady(null, "pkg-cas cache: " + message(e));
+    }
+  }
+
+  /**
+   * Restores a verified hit onto the compiler output path. The write
+   * itself throws {@link IOException} like any staging failure, which
+   * the caller reports as a build failure.
+   */
+  private static void pkgCasRestore(
+      PkgCasAttempt attempt, Path target, SourceDriver.Request request,
+      Diagnostics diagnostics) throws IOException {
+    byte[] bytes = attempt.hit().orElseThrow(() ->
+        new IllegalStateException("pkg-cas restore without a hit (internal error)"));
+    Files.write(target, bytes);
+    diagnostics.note("pkg-cas",
+        "restored: program " + attempt.entry().keyHex() + " (" + bytes.length + " bytes)");
+  }
+
+  /**
+   * Stores the fresh compiler output under the planned entry. A null
+   * attempt is the identity opt-out (nothing to do); a store anomaly
+   * becomes a failure message instead of publishing past a suspect
+   * cache.
+   */
+  private static String pkgCasStore(
+      PkgCasAttempt attempt, Path builtJar, SourceDriver.Request request,
+      Diagnostics diagnostics) {
+    if (attempt == null) {
+      return null;
+    }
+    try {
+      byte[] bytes = Files.readAllBytes(builtJar);
+      PkgCasDriverCache.storeProgram(attempt.cacheDir(), attempt.entry(), bytes);
+    } catch (PkgCasModuleCache.CacheCorruptException e) {
+      return "pkg-cas cache corrupt: " + e.getMessage();
+    } catch (IOException | RuntimeException e) {
+      return "pkg-cas cache: " + message(e);
+    }
+    diagnostics.note("pkg-cas", "stored: program " + attempt.entry().keyHex());
+    if (request.verbose()) {
+      System.out.println("pkg-cas cache stored " + attempt.entry().keyHex());
+      System.out.flush();
+    }
+    return null;
   }
 
   /**

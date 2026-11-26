@@ -460,7 +460,28 @@ public final class SourceDriver {
         case "--prune-metadata":
           prune = true;
           break;
+        case "--pkg-cas-dir":
+          if (++i >= argv.length) {
+            return usageError("missing value for --pkg-cas-dir");
+          }
+          if (argv[i].isEmpty()) {
+            return usageError("missing value for --pkg-cas-dir");
+          }
+          System.setProperty(
+              ghcjvm.compiler.driver.PkgCasDriverCache.PROP_DIR, argv[i]);
+          break;
         default:
+          // Slice 4 program cache directory in =-joined spelling; a
+          // bare prefix with no value fails closed with exit 2.
+          if (arg.startsWith("--pkg-cas-dir=")) {
+            String value = arg.substring("--pkg-cas-dir=".length());
+            if (value.isEmpty()) {
+              return usageError("missing value for --pkg-cas-dir");
+            }
+            System.setProperty(
+                ghcjvm.compiler.driver.PkgCasDriverCache.PROP_DIR, value);
+            break;
+          }
           // GHC -O spellings beyond the exact case labels above (such
           // as -O3, which clamps to -O2 per DynFlags) normalize here;
           // malformed -O shapes (-Ofoo, -O-1) fail closed with exit 2.
@@ -725,7 +746,7 @@ public final class SourceDriver {
       "usage: jvm-unknown-java25-ghc-java [--help] [--version] [-o OUT] [-O0|-O1|-O2]\n"
           + "       (also: -O (= -O1), -Onot (= -O0), -O<n> with n >= 2 clamps to -O2)\n"
           + "       [-c|-fno-link] [-v] [--timeout S] [--timings] [--prune-metadata]\n"
-          + "       [--frontend-cotune|--no-frontend-cotune] Main.hs\n"
+          + "       [--pkg-cas-dir DIR] [--frontend-cotune|--no-frontend-cotune] Main.hs\n"
           + "  Compile Haskell source to an executable JAR (target jvm-unknown-java25).\n"
           + "  -c (or -fno-link) compiles only: .hs -> .jstg -> .class plus\n"
           + "  Loader.check, with no :Main.main entry, no Main-pruning, and no\n"
@@ -751,6 +772,12 @@ public final class SourceDriver {
           + "  -Dghcjvm.rts.prof/-Dghcjvm.rts.xc at launch). Invalid -p...\n"
           + "  spellings and malformed +RTS brackets fail closed with\n"
           + "  exit 2.\n"
+          + "  --pkg-cas-dir DIR (or GHC_JVM_PKG_CAS_DIR=DIR) enables the\n"
+          + "  content-addressed program cache: a verified cache hit skips\n"
+          + "  the compiler subprocess with byte-identical outputs, an\n"
+          + "  edited import deterministically misses, and a corrupt entry\n"
+          + "  fails closed. -fforce-recomp bypasses lookup for that build\n"
+          + "  while still repopulating the entry. Unset by default.\n"
           + "  --frontend-cotune (or GHC_JVM_FRONTEND_COTUNE=1) appends the W25\n"
           + "  selective passes -fdicts-strict -fspec-constr -flate-dmd-anal\n"
           + "  -funbox-small-strict-fields; --no-frontend-cotune (or\n"
