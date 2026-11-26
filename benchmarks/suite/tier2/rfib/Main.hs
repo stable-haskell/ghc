@@ -8,14 +8,14 @@
 -- produce distinct stdout.
 module Main (main) where
 
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 rfib :: Int -> Int -> Int -> Int
 rfib !a !_ 0 = a
 rfib !a !b !n = rfib b (a + b) (n - 1)
 
 paramN :: Params -> Int
-paramN p = maybe 100000 read (lookup "n" (pExtra p))
+paramN p = parseParam p "n" 100000
 
 prepare :: Params -> IO (Int -> IO Int)
 prepare params = do

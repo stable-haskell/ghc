@@ -5,7 +5,7 @@
 -- replacement in the source.
 module Main (main) where
 
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 fib :: Int -> Int
 fib 0 = 0
@@ -13,7 +13,7 @@ fib 1 = 1
 fib n = fib (n - 1) + fib (n - 2)
 
 paramN :: Params -> Int
-paramN p = maybe 26 read (lookup "n" (pExtra p))
+paramN p = parseParam p "n" 26
 
 prepare :: Params -> IO (Int -> IO Int)
 prepare params = do

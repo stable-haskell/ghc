@@ -9,8 +9,8 @@
 -- so both canary seeds do real work and produce distinct stdout).
 module Main (main) where
 
-import BenchmarkHarness (Params (..), runBenchmark)
-import Data.Ratio (Rational, denominator, numerator)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
+import Data.Ratio (denominator, numerator)
 
 choose :: Integer -> Integer -> Integer
 choose n k
@@ -37,7 +37,7 @@ bernoulli m = go 0 [1]
     go _ [] = error "bernoulli: empty prefix (unreachable by construction)"
 
 paramM :: Params -> Int
-paramM p = maybe 20 read (lookup "m" (pExtra p))
+paramM p = parseParam p "m" 20
 
 prepare :: Params -> IO (Int -> IO Int)
 prepare params = do

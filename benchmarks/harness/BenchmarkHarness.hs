@@ -1,10 +1,21 @@
-{-# LANGUAGE NumericUnderscores #-}
-{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Shared Haskell iteration driver for the native-vs-JVM benchmark suite.
 -- Compiled for both native GHC and JVM-GHC targets. A Java launcher starts
 -- the program once; this driver never relinks the JAR, recreates a
 -- classloader, or resets the runtime between iterations.
+--
+-- Portable-surface note (Track F live execution): every helper in this
+-- module is plain structural recursion over lists with explicit pattern
+-- matching, 'Int'/'Word64' arithmetic, and the small mapped IO surface
+-- ('getArgs', 'hPutStr'/'hPutStrLn' on 'stdout'/'stderr', 'writeFile',
+-- 'hSetBuffering', 'getMonotonicTimeNSec', 'die'). In particular there
+-- is no 'Text.Printf' (its desugared formatter machine is not backend
+-- portable) and no 'Read' class parsing (the 'ReadP' machine is not
+-- backend portable): decimal rendering goes through 'showIntDec' /
+-- 'showWord64Dec' and decimal parsing through 'parseDec' below,
+-- byte-for-byte identical to the 'printf'/'read' forms they replace
+-- on all valid runner inputs (plain non-negative decimals).
 module BenchmarkHarness
   ( Params (..)
   , defaultParams
@@ -12,6 +23,11 @@ module BenchmarkHarness
   , blackbox
   , mix
   , maskResult
+  , parseDec
+  , parseParam
+  , showIntDec
+  , showWord64Dec
+  , lookupExtra
   , runBenchmark
   ) where
 
@@ -22,8 +38,7 @@ import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
 import System.Environment (getArgs)
 import System.Exit (die)
-import System.IO (hPutStrLn, stderr, stdout, hSetBuffering, BufferMode (LineBuffering))
-import Text.Printf (printf)
+import System.IO (hPutStr, hPutStrLn, stderr, stdout, hSetBuffering, BufferMode (LineBuffering))
 
 -- | Driver parameters. Immutable inputs are prepared once via 'prepare';
 -- per-iteration mutable state is created inside the kernel.
@@ -33,7 +48,7 @@ data Params = Params
   , pIterations :: !Int               -- ^ N measured iterations.
   , pMetricsOut :: !(Maybe FilePath)  -- ^ Sidecar metrics file (outside timed region).
   , pExtra      :: ![(String, String)] -- ^ Benchmark-specific key/value args.
-  } deriving (Show)
+  }
 
 defaultParams :: Params
 defaultParams = Params
@@ -66,6 +81,98 @@ mix c x = 1664525 * c + fromIntegral x + 1013904223
 maskResult :: Word64 -> Word64
 maskResult c = c .&. 0x7fffffff
 
+-- | Hand-rolled decimal parse (@read @Int@ without the 'ReadP'
+-- machine): optional leading '-', then one or more ASCII digits.
+-- Anything else (empty input, whitespace, signs mid-string,
+-- non-digits, trailing junk) fails loudly via 'error', matching the
+-- old 'read'-based behavior of exiting nonzero on malformed argv.
+-- Valid runner argv (plain non-negative decimals) parses exactly.
+parseDec :: String -> Int
+parseDec s0 = case s0 of
+  ('-' : rest) -> negate (parseDigits rest)
+  _ -> parseDigits s0
+  where
+    parseDigits :: String -> Int
+    parseDigits s = case s of
+      [] -> error "BenchmarkHarness.parseDec: empty input"
+      _ -> goDec 0 s
+    goDec :: Int -> String -> Int
+    goDec !acc [] = acc
+    goDec !acc (c : cs)
+      | c >= '0' && c <= '9' = goDec (acc * 10 + decDigit c) cs
+      | otherwise =
+          error "BenchmarkHarness.parseDec: non-digit input"
+    decDigit :: Char -> Int
+    decDigit c = case c of
+      '0' -> 0
+      '1' -> 1
+      '2' -> 2
+      '3' -> 3
+      '4' -> 4
+      '5' -> 5
+      '6' -> 6
+      '7' -> 7
+      '8' -> 8
+      _ -> 9
+
+-- | Decimal digit character (shared by the renderers below).
+decChar :: Int -> Char
+decChar d = case d of
+  0 -> '0'
+  1 -> '1'
+  2 -> '2'
+  3 -> '3'
+  4 -> '4'
+  5 -> '5'
+  6 -> '6'
+  7 -> '7'
+  8 -> '8'
+  _ -> '9'
+
+-- | Hand-rolled @show @Int@ (the old 'show' routes through 'Integer'
+-- for some instances and needs the non-portable 'itos' worker):
+-- exact for every 'Int', including 'minBound', by dividing on the
+-- original sign side so no negation can overflow. Byte-identical to
+-- 'show' on all inputs, including 'minBound'/'maxBound'.
+showIntDec :: Int -> String
+showIntDec n
+  | n >= 0 = posDigits n []
+  | otherwise = '-' : negDigits n []
+  where
+    posDigits :: Int -> String -> String
+    posDigits q acc = case quotRem q 10 of
+      (0, r) -> decChar r : acc
+      (q', r) -> posDigits q' (decChar r : acc)
+    negDigits :: Int -> String -> String
+    negDigits q acc = case quotRem q 10 of
+      (0, r) -> decChar (negate r) : acc
+      (q', r) -> negDigits q' (decChar (negate r) : acc)
+
+-- | Hand-rolled @show @Word64@: exact decimal rendering, no
+-- 'Integer' involved (the old 'show' routes 'Word64' through
+-- 'Integer', which the portable surface does not provide).
+showWord64Dec :: Word64 -> String
+showWord64Dec w = posDigitsW w []
+  where
+    posDigitsW :: Word64 -> String -> String
+    posDigitsW q acc = case quotRem q 10 of
+      (0, r) -> decChar (fromIntegral r) : acc
+      (q', r) -> posDigitsW q' (decChar (fromIntegral r) : acc)
+
+-- | String append as explicit home-module recursion (the old '(++)'
+-- needs a backend mapping; every use below goes through here so the
+-- portable surface stays closed).
+appendChars :: String -> String -> String
+appendChars [] ys = ys
+appendChars (c : cs) ys = c : appendChars cs ys
+
+-- | Kernel parameter helper: decimal-parse the named extra, defaulting
+-- exactly like the old @maybe def read (lookup key (pExtra p))@ form.
+-- Kernels should prefer this over 'read'/'lookup' so every target
+-- backend only needs the portable surface documented above.
+parseParam :: Params -> String -> Int -> Int
+parseParam p key def = parseDec (lookupExtra key (showIntDec def) p)
+
 -- | Time one kernel invocation strictly. No IO printing, JSON formatting,
 -- or sidecar writes occur inside the timed interval.
 runIteration :: (Int -> IO Int) -> Int -> IO (Int, Word64)
@@ -75,31 +182,116 @@ runIteration runBench seed = do
   t1 <- getMonotonicTimeNSec
   pure (result, t1 - t0)
 
-parseArgs :: [String] -> IO Params
-parseArgs raw = go defaultParams (concatMap splitEq raw)
+-- | Split one @--flag=value@ argv token (explicit recursion; the old
+-- 'break (== \'=\')' form needs the non-portable list worker).
+splitEqArg :: String -> [String]
+splitEqArg a = case splitEqGo a [] of
+  (k, Nothing) -> [k]
+  (k, Just v) -> [k, v]
   where
-    -- Accept both "--flag value" and "--flag=value" spellings.
-    splitEq a = case break (== '=') a of
-      (k, '=' : v) -> [k, v]
-      _ -> [a]
-    go p [] = pure p
-    go p ("--warmup" : n : rest) = go (p { pWarmup = read n }) rest
-    go p ("--iterations" : n : rest) = go (p { pIterations = read n }) rest
-    go p ("--seed" : s : rest) = go (p { pSeedBase = read s }) rest
-    go p ("--metrics-out" : f : rest) = go (p { pMetricsOut = Just f }) rest
-    go p (flag : val : rest)
-      | "--" `isPrefixOf` flag =
-          go (p { pExtra = pExtra p ++ [(drop 2 flag, val)] }) rest
+    splitEqGo :: String -> String -> (String, Maybe String)
+    splitEqGo [] acc = (revList acc, Nothing)
+    splitEqGo ('=' : rest) acc = (revList acc, Just rest)
+    splitEqGo (c : cs) acc = splitEqGo cs (c : acc)
+
+-- | List reverse as explicit home-module recursion.
+revList :: [a] -> [a]
+revList xs = go xs []
+  where
+    go :: [a] -> [a] -> [a]
+    go [] acc = acc
+    go (y : ys) acc = go ys (y : acc)
+
+-- | 'concatMap' over the split tokens as explicit home-module
+-- recursion with an explicit append.
+concatSplit :: [String] -> [String]
+concatSplit [] = []
+concatSplit (x : xs) = appendStrings (splitEqArg x) (concatSplit xs)
+  where
+    appendStrings :: [String] -> [String] -> [String]
+    appendStrings [] ys = ys
+    appendStrings (z : zs) ys = z : appendStrings zs ys
+
+parseArgs :: [String] -> IO Params
+parseArgs raw = goArgs defaultParams (concatSplit raw)
+  where
+    goArgs p [] = pure p
+    goArgs p ("--warmup" : n : rest) = goArgs (p { pWarmup = parseDec n }) rest
+    goArgs p ("--iterations" : n : rest) = goArgs (p { pIterations = parseDec n }) rest
+    goArgs p ("--seed" : s : rest) = goArgs (p { pSeedBase = parseDec s }) rest
+    goArgs p ("--metrics-out" : f : rest) = goArgs (p { pMetricsOut = Just f }) rest
+    goArgs p (flag : val : rest)
+      | isDashDash flag =
+          goArgs (p { pExtra = snocExtra (pExtra p) (dropTwo flag, val) }) rest
       | otherwise = do
-          hPutStrLn stderr ("benchmark: ignoring positional argument: " ++ flag)
-          go p (val : rest)
-    go p [flag] = do
-      hPutStrLn stderr ("benchmark: ignoring positional argument: " ++ flag)
+          hPutStrLn stderr (appendChars "benchmark: ignoring positional argument: " flag)
+          goArgs p (val : rest)
+    goArgs p [flag] = do
+      hPutStrLn stderr (appendChars "benchmark: ignoring positional argument: " flag)
       pure p
-    isPrefixOf pre s = take (length pre) s == pre
+    -- | @"--"@ prefix test without 'take'/'isPrefixOf'.
+    isDashDash :: String -> Bool
+    isDashDash ('-' : '-' : _) = True
+    isDashDash _ = False
+    -- | 'drop 2' without the list worker.
+    dropTwo :: String -> String
+    dropTwo (_ : _ : rest) = rest
+    dropTwo _ = []
+    -- | Snoc without '(++)'.
+    snocExtra :: [(String, String)] -> (String, String) -> [(String, String)]
+    snocExtra [] kv = [kv]
+    snocExtra (kv : kvs) kv2 = kv : snocExtra kvs kv2
 
 lookupExtra :: String -> String -> Params -> String
-lookupExtra key def p = maybe def id (lookup key (pExtra p))
+lookupExtra key def p = goLookup (pExtra p)
+  where
+    goLookup [] = def
+    goLookup ((k, v) : rest)
+      | k == key = v
+      | otherwise = goLookup rest
+
+-- | Render one @"s r"@ result line (the old 'printf "%d %d\\n"'
+-- form); newline-exact output goes through 'hPutStr'/'hPutStrLn'.
+putResultLine :: Int -> Int -> IO ()
+putResultLine s r = do
+  hPutStr stdout (showIntDec s)
+  hPutStr stdout " "
+  hPutStrLn stdout (showIntDec r)
+
+-- | Render the checksum line (the old 'printf "checksum %d\\n"' form).
+putChecksumLine :: Word64 -> IO ()
+putChecksumLine c = hPutStrLn stdout (appendChars "checksum " (showWord64Dec c))
+
+-- | Render one sidecar sample line (the old
+-- @printf "sample %d seed=%d result=%d wall_ns=%d"@ form).
+sampleLine :: Int -> Int -> Int -> Word64 -> String
+sampleLine i s r d =
+  appendChars "sample " (appendChars (showIntDec i)
+    (appendChars " seed=" (appendChars (showIntDec s)
+      (appendChars " result=" (appendChars (showIntDec r)
+        (appendChars " wall_ns=" (showWord64Dec d)))))))
+
+-- | 'unlines' over the sidecar block (explicit recursion).
+unlinesSidecar :: [String] -> String
+unlinesSidecar [] = []
+unlinesSidecar (l : ls) = appendChars (appendChars l "\n") (unlinesSidecar ls)
+
+-- | Inclusive integer range without enum workers.
+rangeList :: Int -> Int -> [Int]
+rangeList lo hi
+  | lo > hi = []
+  | otherwise = lo : rangeList (lo + 1) hi
+
+-- | Append two line blocks (explicit recursion; avoids '(++)').
+appendLists :: [String] -> [String] -> [String]
+appendLists [] ys = ys
+appendLists (l : ls) ys = l : appendLists ls ys
+
+-- | 'zipWith' the sample renderer over @[(seed, (result, dt))]@.
+zipSamples :: [(Int, (Int, Word64))] -> Int -> [String]
+zipSamples [] _ = []
+zipSamples ((s, (r, d)) : rest) i =
+  sampleLine i s r d : zipSamples rest (i + 1)
 
 -- | Shared driver entry point.
 -- @runBenchmark name prepare@ parses parameters, prepares immutable inputs
@@ -117,29 +309,28 @@ runBenchmark name prepare = do
     die "benchmark: --warmup must be >= 0 and --iterations must be > 0"
   runBench <- prepare params
   -- Warmup: fresh seed-dependent work, results forced but discarded.
-  let warmSeeds = map (seedFor (pSeedBase params)) [0 .. w - 1]
-  mapM_ (\s -> runIteration runBench s >> pure ()) warmSeeds
+  let warmSeeds = rangeList 0 (w - 1)
+  mapM_ (\s -> runIteration runBench (seedFor (pSeedBase params) s) >> pure ()) warmSeeds
   -- Measured iterations: retain every result and timing.
-  let seeds = map (seedFor (pSeedBase params)) [w .. w + n - 1]
+  let seeds = map (seedFor (pSeedBase params)) (rangeList w (w + n - 1))
   timed <- mapM (runIteration runBench) seeds
   let results = map fst timed
-      dts = map snd timed
       checksum = foldl mix 0 results
   -- Deterministic result vector on stdout (decimal, LF endings).
-  mapM_ (\(s, r) -> printf "%d %d\n" s r) (zip seeds results)
-  printf "checksum %d\n" (maskResult checksum :: Word64)
+  mapM_ (\(s, r) -> putResultLine s r) (zip seeds results)
+  putChecksumLine (maskResult checksum)
   -- Sidecar metrics outside the timed region; never on application stdout.
   case pMetricsOut params of
     Nothing -> pure ()
     Just path -> do
       let extra = lookupExtra "note" "" params
-      writeFile path (unlines
-        ( [ "benchmark " ++ name
-          , "warmup " ++ show w
-          , "iterations " ++ show n
-          , "seed_base " ++ show (pSeedBase params)
+      writeFile path (unlinesSidecar
+        (appendLists
+          [ appendChars "benchmark " name
+          , appendChars "warmup " (showIntDec w)
+          , appendChars "iterations " (showIntDec n)
+          , appendChars "seed_base " (showIntDec (pSeedBase params))
           ]
-          ++ (if null extra then [] else ["note " ++ extra])
-          ++ [ printf "sample %d seed=%d result=%d wall_ns=%d" i s r d
-             | (i, (s, (r, d))) <- zip [0 :: Int ..] (zip seeds timed) ]
-        ))
+          (appendLists
+            (if null extra then [] else [appendChars "note " extra])
+            (zipSamples (zip seeds timed) 0))))

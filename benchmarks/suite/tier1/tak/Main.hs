@@ -4,7 +4,7 @@
 -- Standard tak with the same (seed mod 2) offset added to all inputs.
 module Main (main) where
 
-import BenchmarkHarness (Params (..), runBenchmark)
+import BenchmarkHarness (Params (..), parseParam, runBenchmark)
 
 tak :: Int -> Int -> Int -> Int
 tak x y z
@@ -13,9 +13,9 @@ tak x y z
 
 prepare :: Params -> IO (Int -> IO Int)
 prepare params = do
-  let base = maybe 18 read (lookup "x" (pExtra params))
-      y0 = maybe 12 read (lookup "y" (pExtra params))
-      z0 = maybe 6 read (lookup "z" (pExtra params))
+  let base = parseParam params "x" 18
+      y0 = parseParam params "y" 12
+      z0 = parseParam params "z" 6
   pure $ \seed ->
     let !off = seed `mod` 2
      in pure $! tak (base + off) (y0 + off) (z0 + off)
