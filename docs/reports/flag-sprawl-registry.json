@@ -1844,7 +1844,7 @@
         },
         {
           "file": "scripts/run_stackage_live_closure.py",
-          "line": 245,
+          "line": 512,
           "role": "read",
           "detail": "get="
         },
@@ -2236,7 +2236,7 @@
         },
         {
           "file": "scripts/run_stackage_live_closure.py",
-          "line": 195,
+          "line": 462,
           "role": "mention",
           "detail": "mention"
         },
@@ -6330,7 +6330,7 @@
       "default": "str(FRONTEND",
       "production_reads": 0,
       "production_mentions": 2,
-      "test_refs": 51,
+      "test_refs": 68,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -6766,13 +6766,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 781,
+          "line": 783,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 784,
+          "line": 786,
           "role": "mention",
           "detail": "mention"
         },
@@ -7068,7 +7068,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 1,
+      "test_refs": 3,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -7077,6 +7077,18 @@
         {
           "file": "tests/foundation/test_testsuite_fail_bucket_14b_triad.py",
           "line": 244,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_15a_triad.py",
+          "line": 148,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_15b_triad.py",
+          "line": 167,
           "role": "read",
           "detail": "get="
         }
@@ -7090,7 +7102,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 13,
+      "test_refs": 15,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -7173,6 +7185,18 @@
           "line": 571,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_15a_triad.py",
+          "line": 141,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_15b_triad.py",
+          "line": 160,
+          "role": "read",
+          "detail": "get="
         }
       ]
     },
@@ -7452,25 +7476,25 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 778,
+          "line": 781,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 806,
+          "line": 809,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 810,
+          "line": 813,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1586,
+          "line": 1589,
           "role": "mention",
           "detail": "mention"
         },
@@ -11081,12 +11105,12 @@
       "test_refs": 4,
       "override_refs": 0,
       "hot_reads": 5,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:775",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:777",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 775,
+          "line": 777,
           "role": "mention",
           "detail": "mention"
         },
@@ -21567,18 +21591,18 @@
       "test_refs": 5,
       "override_refs": 0,
       "hot_reads": 7,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:471",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:473",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 471,
+          "line": 473,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 482,
+          "line": 484,
           "role": "mention",
           "detail": "const-ref"
         },
@@ -21756,7 +21780,7 @@
         },
         {
           "file": "scripts/run_stackage_live_closure.py",
-          "line": 403,
+          "line": 692,
           "role": "override",
           "detail": "-D={info["
         },
@@ -22906,7 +22930,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 772,
+          "line": 774,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -23372,13 +23396,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 528,
+          "line": 530,
           "role": "override",
           "detail": "-D=true."
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 772,
+          "line": 774,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -23414,7 +23438,7 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 443,
+          "line": 445,
           "role": "override",
           "detail": "-D=true"
         },
