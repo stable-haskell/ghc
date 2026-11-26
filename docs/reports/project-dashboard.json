@@ -1,0 +1,1144 @@
+{
+  "branch": "master",
+  "breakdown": {
+    "dep_gated": 14,
+    "in_flight": 9,
+    "incomplete_tracks": 11,
+    "ready_parallel": 18
+  },
+  "commits_24h": 82,
+  "flags": {
+    "keep": 120,
+    "retire": 279,
+    "total": 399
+  },
+  "generated_utc": "2026-11-26 04:46 UTC",
+  "head": "7f3c79ef1",
+  "islands": {
+    "current": 53,
+    "peak": 228,
+    "retired_pct": 81.01851851851852
+  },
+  "perf": {
+    "cold_geomean": 5.965137772376424,
+    "lt1": 14,
+    "lt2": 25,
+    "nofib_geomean": 5.91146305415252,
+    "paired_cells": 35,
+    "series": [
+      {
+        "id": "2026-11-12-post-wave5-darwin3",
+        "warm": 24.705087255633995
+      },
+      {
+        "id": "2026-11-12-post-wave6-darwin3",
+        "warm": 24.71522172777511
+      },
+      {
+        "id": "2026-11-12-post-wave7-darwin3",
+        "warm": 18.583418014716948
+      },
+      {
+        "id": "2026-11-12-post-wave8-darwin3",
+        "warm": 16.46470259110639
+      },
+      {
+        "id": "2026-11-12-post-wave9-darwin3",
+        "warm": 17.484523077117053
+      },
+      {
+        "id": "2026-11-13-post-wave10-darwin3",
+        "warm": 12.50227746784101
+      },
+      {
+        "id": "2026-11-13-post-wave11-darwin3",
+        "warm": 11.668433355896621
+      },
+      {
+        "id": "2026-11-13-post-wave12-darwin3",
+        "warm": 14.95924658709679
+      },
+      {
+        "id": "2026-11-13-post-wave13-darwin3",
+        "warm": 16.125815686871864
+      },
+      {
+        "id": "2026-11-13-post-wave14-darwin3",
+        "warm": 15.62612801740956
+      },
+      {
+        "id": "2026-11-13-post-wave15-darwin3",
+        "warm": 13.944576848542953
+      },
+      {
+        "id": "2026-11-14-post-wave16-darwin3",
+        "warm": 12.376907910024025
+      },
+      {
+        "id": "2026-11-14-post-wave17-darwin3",
+        "warm": 12.40706439798272
+      },
+      {
+        "id": "2026-11-14-post-wave18-darwin3",
+        "warm": 12.7427993840514
+      },
+      {
+        "id": "2026-11-14-post-wave19-darwin3",
+        "warm": 11.205464725938802
+      },
+      {
+        "id": "2026-11-14-post-wave20-darwin4",
+        "warm": 11.249549278423006
+      },
+      {
+        "id": "2026-11-15-post-wave21-darwin3",
+        "warm": 11.147471927036051
+      },
+      {
+        "id": "2026-11-15-post-wave27-darwin3",
+        "warm": 11.088163052773547
+      },
+      {
+        "id": "2026-11-15-post-wave22a-darwin3",
+        "warm": 11.07571412075069
+      },
+      {
+        "id": "2026-11-15-post-wave21-5-darwin3",
+        "warm": 11.022035473506152
+      },
+      {
+        "id": "2026-11-15-post-wave28-darwin3",
+        "warm": 11.04873060661621
+      },
+      {
+        "id": "2026-11-15-post-wave26a-darwin4",
+        "warm": 11.052964295820331
+      },
+      {
+        "id": "2026-11-16-post-wave24-darwin3",
+        "warm": 9.450185471656914
+      },
+      {
+        "id": "2026-11-17-post-wave28d-darwin3",
+        "warm": 7.722403453372771
+      },
+      {
+        "id": "2026-11-17-post-wave29-darwin3",
+        "warm": 6.089415982331192
+      },
+      {
+        "id": "2026-11-18-post-wave28c-darwin3",
+        "warm": 3.8008053429164677
+      },
+      {
+        "id": "2026-11-18-post-wave30-darwin3",
+        "warm": 3.7691190030005046
+      },
+      {
+        "id": "2026-11-18-post-wave31-darwin3",
+        "warm": 3.4838490824133994
+      },
+      {
+        "id": "2026-11-19-post-wave32-darwin3",
+        "warm": 2.7455182222801096
+      },
+      {
+        "id": "2026-11-19-post-wave33-darwin3",
+        "warm": 2.248697230442588
+      },
+      {
+        "id": "2026-11-19-post-wave33c-darwin3",
+        "warm": 2.183035185712172
+      },
+      {
+        "id": "2026-11-19-post-wave33d-darwin3",
+        "warm": 2.17914526304357
+      },
+      {
+        "id": "2026-11-20-post-wave34a-darwin3",
+        "warm": 1.9214969963042456
+      },
+      {
+        "id": "2026-11-20-post-wave34b-darwin3",
+        "warm": 1.8037468878594467
+      },
+      {
+        "id": "2026-11-20-post-wave34d-darwin3",
+        "warm": 1.637838375867324
+      },
+      {
+        "id": "2026-11-20-post-wave34k-darwin3",
+        "warm": 1.3890202903676987
+      },
+      {
+        "id": "2026-11-20-post-wave29s-darwin3",
+        "warm": 1.3214737690659242
+      },
+      {
+        "id": "2026-11-22-post-wave35d-darwin4",
+        "warm": 1.3066543297068516
+      },
+      {
+        "id": "2026-11-23-post-wave35h-darwin4",
+        "warm": 1.2815629059379563
+      },
+      {
+        "id": "2026-11-23-post-wave35i-darwin4",
+        "warm": 1.2720838411656854
+      },
+      {
+        "id": "2026-11-23-post-wave36-w29ag-darwin3",
+        "warm": 1.252170868325278
+      },
+      {
+        "id": "2026-11-24-post-wave37-darwin4",
+        "warm": 1.279917471874804
+      },
+      {
+        "id": "2026-11-24-post-wave38-darwin4",
+        "warm": 1.2738958719384037
+      },
+      {
+        "id": "2026-11-24-post-wave39-darwin4",
+        "warm": 1.1772547913780258
+      }
+    ],
+    "snapshot_id": "2026-11-24-post-wave39-darwin4",
+    "warm_geomean": 1.1772547913780258
+  },
+  "pixel": {
+    "jvm_blocked": 2006,
+    "jvm_fail": 2524,
+    "jvm_pass": 5729,
+    "jvm_run": "matrix:eb61c3980:jvm-temurin:normal",
+    "jvm_skipped": 430,
+    "parity_pct": 94.39775910364146,
+    "stock_pass": 6069,
+    "stock_run": "matrix:8bdeb9d55e:stock-ghc-oracle:normal",
+    "total": 10796
+  },
+  "recent_commits": [
+    {
+      "domain": "GEN",
+      "sha": "7f3c79ef1",
+      "subject": "docs(todo): add simplex-chat and cardano-node to flagship application suite",
+      "when": "2026-11-26 13:17"
+    },
+    {
+      "domain": "PERF",
+      "sha": "2702710f7",
+      "subject": "chore(perf): ingest Wave 41 NoFib --speed fast A/B results for iso-w41-03..07",
+      "when": "2026-11-26 13:11"
+    },
+    {
+      "domain": "PIXEL",
+      "sha": "4c350c9dc",
+      "subject": "chore(flag-sprawl): refresh registry after runtests + Q5 remaining folds",
+      "when": "2026-11-26 12:59"
+    },
+    {
+      "domain": "CONSOLIDATION",
+      "sha": "3327d1d16",
+      "subject": "Fold remaining native-hs micro-islands into domain packages (WO-Q5-REMAINING-ISLANDS)",
+      "when": "2026-11-26 12:44"
+    },
+    {
+      "domain": "PERF",
+      "sha": "6e9ade30b",
+      "subject": "feat(canon-mb): live Phase-3 wave verdicts and fail-closed ingest",
+      "when": "2026-11-26 12:41"
+    },
+    {
+      "domain": "PIXEL",
+      "sha": "e7da2c162",
+      "subject": "Zero-Hadrian upstream runtests.py runner + stock baseline resume",
+      "when": "2026-11-26 12:29"
+    },
+    {
+      "domain": "CONSOLIDATION",
+      "sha": "ba63f4286",
+      "subject": "fix(makefile,tests): sync folded native-cli/boot/arm32/declscc paths after batch merge",
+      "when": "2026-11-26 12:16"
+    },
+    {
+      "domain": "CONSOLIDATION",
+      "sha": "c1e516aa2",
+      "subject": "chore(flag-sprawl): refresh registry paths after Q5F/Q5H/Q5I island folds",
+      "when": "2026-11-26 12:13"
+    },
+    {
+      "domain": "CONSOLIDATION",
+      "sha": "5173865fe",
+      "subject": "Fold arm32-* and declscc-* micro-islands into native-hs/arm32 and native-hs/declscc (WO-Q5I)",
+      "when": "2026-11-26 12:08"
+    },
+    {
+      "domain": "CONSOLIDATION",
+      "sha": "302a400a1",
+      "subject": "Fold boot micro-islands into native-hs/boot (WO-Q5H)",
+      "when": "2026-11-26 12:09"
+    },
+    {
+      "domain": "CONSOLIDATION",
+      "sha": "b31407b45",
+      "subject": "Fold native CLI/pipeline islands into native-hs/native-cli (WO-Q5F)",
+      "when": "2026-11-26 12:03"
+    },
+    {
+      "domain": "PIXEL",
+      "sha": "08d6d866c",
+      "subject": "fix(pixel-matrix,cli): target-aware way labels, unclamp O2, full GHC -O/-Onot/-O2/-O3+ support",
+      "when": "2026-11-26 12:12"
+    }
+  ],
+  "remotes": {
+    "hosts": [
+      {
+        "detail": "jvm-temurin-normal: 10,796/10,796 (100.0%)",
+        "eta": "",
+        "host": "aarch64-darwin-3.lan",
+        "progress_pct": 100.0,
+        "state": "active"
+      },
+      {
+        "detail": "",
+        "eta": "",
+        "host": "aarch64-darwin-4.lan",
+        "progress_pct": null,
+        "state": "offline"
+      }
+    ],
+    "probed": true
+  },
+  "schema_version": 1,
+  "todo": {
+    "done": 138,
+    "pct": 85.18518518518519,
+    "total": 162
+  },
+  "tracks": [
+    {
+      "blocker": "Wire CoreSemHasher/MstgSccHasher into the default intra-unit ghc driver path and cut 207 boot-archive modules over to DeclSCC.",
+      "checks": [
+        "make check-declscc",
+        "python3 -m unittest tests.foundation.test_arm32_declscc_island_fold"
+      ],
+      "delivered": [
+        "CAS Slices 1-4 landed (H_sem + H_mstg content addressing, 1857 + 41 + 199 + 8 checks)",
+        "DeclSCC topological frontend: 998/998 checks green across 6 targets",
+        "Store layout + hash discipline documented in CAS ADRs"
+      ],
+      "engine_pct": 100,
+      "evidence": "Slices 1-4 (1857+41+199+8) + DeclSCC 998/998 6-target green",
+      "id": "cas-declscc",
+      "invariants": [
+        "INV-COMP-001",
+        "INV-COMP-002",
+        "INV-QUAL-001",
+        "INV-QUAL-002"
+      ],
+      "missing_to_100": [
+        {
+          "dep": "in-tree ghc driver team review",
+          "id": "cas-wire-driver",
+          "state": "READY_PARALLEL",
+          "title": "Wire CoreSemHasher/MstgSccHasher into default intra-unit ghc driver"
+        },
+        {
+          "dep": "cas-wire-driver",
+          "id": "cas-boot207",
+          "state": "DEP_GATED",
+          "title": "207-boot-module DeclSCC cutover with -dcore-lint clean"
+        },
+        {
+          "dep": "none",
+          "id": "cas-ghc-lib",
+          "state": "READY_PARALLEL",
+          "title": "Fold native-hs/core-sem-cas + native-hs/declscc into unified GHC.* library"
+        }
+      ],
+      "prod_pct": 65,
+      "sources": [
+        "native-hs/core-sem-cas",
+        "native-hs/declscc",
+        "native-hs/mstg"
+      ],
+      "status": "PROD CUTOVER",
+      "title": "Content-Addressed Core/MSTG (H_sem + H_mstg) and .hs-Boot-Free DeclSCC Frontend"
+    },
+    {
+      "blocker": "Push CostCentreStack through the IR/RTS frame path and restore ThunkUpdate so -xc traces and .prof reports are real.",
+      "checks": [
+        "make check-rts",
+        "python3 -m unittest tests.rts.test_ccs_stacks"
+      ],
+      "delivered": [
+        "Zero-byte Info.lexicalCostCenterId landed (no per-closure size growth)",
+        "Fiber causal JFR telemetry: ThunkForceEvent/SpaceLeakDetectedEvent 199/199 green",
+        "CCS design ADR accepted"
+      ],
+      "engine_pct": 55,
+      "evidence": "Zero-byte lexical CID + JFR ThunkForce/SpaceLeak 199/199 green",
+      "id": "ccs-profiling",
+      "invariants": [
+        "INV-RTS-001",
+        "INV-QUAL-002",
+        "INV-QUAL-003"
+      ],
+      "missing_to_100": [
+        {
+          "dep": "none",
+          "id": "ccs-ir-frames",
+          "state": "READY_PARALLEL",
+          "title": "CostCentreStack IR/RTS frame push with ThunkUpdate restore"
+        },
+        {
+          "dep": "ccs-ir-frames",
+          "id": "ccs-xc-render",
+          "state": "DEP_GATED",
+          "title": "-xc exception stack-trace rendering from live CCS"
+        },
+        {
+          "dep": "ccs-ir-frames",
+          "id": "ccs-prof-emit",
+          "state": "READY_PARALLEL",
+          "title": ".prof time/alloc report emitter"
+        },
+        {
+          "dep": "ccs-prof-emit",
+          "id": "ccs-prof-ways",
+          "state": "DEP_GATED",
+          "title": "Unblock prof* testsuite ways"
+        }
+      ],
+      "prod_pct": 40,
+      "sources": [
+        "native-hs/probes",
+        "jvm/rts"
+      ],
+      "status": "ACTIVE",
+      "title": "Cost-Centre Stacks (CCS), -prof Ways, and Causal Laziness JFR Telemetry"
+    },
+    {
+      "blocker": "Splice PureTH hook directly into the jvm-unknown-java25-ghc driver and burn down the ~334 BLOCKED TH/QuasiQuote testsuite cells.",
+      "checks": [
+        "make check-pure-th",
+        "python3 -m unittest tests.foundation.test_pure_th"
+      ],
+      "delivered": [
+        "PureThBcoV2Eval + PureThImpurityGate 1047/1047 green, 7-target parity",
+        "65 fail-closed runIO/layout impurity plants (no silent IO escape)",
+        "Zero-iserv architecture ADR accepted"
+      ],
+      "engine_pct": 100,
+      "evidence": "PureThBcoV2Eval + ImpurityGate 1047/1047 green, 7-target parity",
+      "id": "pure-th",
+      "invariants": [
+        "INV-COMP-006",
+        "INV-QUAL-001",
+        "INV-QUAL-002"
+      ],
+      "missing_to_100": [
+        {
+          "dep": "in-tree driver review",
+          "id": "pureth-driver-hook",
+          "state": "READY_PARALLEL",
+          "title": "Wire PureTH splice hook into frontend/app/Main.hs jvm-unknown-java25-ghc"
+        },
+        {
+          "dep": "pureth-driver-hook",
+          "id": "pureth-burndown",
+          "state": "DEP_GATED",
+          "title": "Run and burn down ~334 BLOCKED TH/QuasiQuote testsuite cases"
+        },
+        {
+          "dep": "pureth-burndown",
+          "id": "pureth-corpus",
+          "state": "DEP_GATED",
+          "title": "Qualify aeson/lens deriveJSON/makeLenses corpus"
+        }
+      ],
+      "prod_pct": 45,
+      "sources": [
+        "native-hs/pure-th",
+        "frontend/app/Main.hs"
+      ],
+      "status": "PROD CUTOVER",
+      "title": "PureTH Hermetic IO-Free Template Haskell (Zero iserv)"
+    },
+    {
+      "blocker": "Land the WO-P1 zero-/tmp PATH=\"\" unified driver cutover, then delete -dynamic-too.",
+      "checks": [
+        "make check-pkg-cas",
+        "make check-driver"
+      ],
+      "delivered": [
+        "128B-stride .pkg-cas v1 format with mmap reader",
+        "NativeHsCpp/NativeUnlit in-process preprocessing",
+        "Legacy .hi projector for compatibility reads"
+      ],
+      "engine_pct": 80,
+      "evidence": "128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector",
+      "id": "zero-io-pkg-cas",
+      "invariants": [
+        "INV-COMP-001",
+        "INV-QUAL-001",
+        "INV-QUAL-002"
+      ],
+      "missing_to_100": [
+        {
+          "dep": "driver review",
+          "id": "pkgcas-p1-cutover",
+          "state": "IN_FLIGHT",
+          "title": "WO-P1 zero-/tmp PATH=\"\" unified driver cutover"
+        },
+        {
+          "dep": "none",
+          "id": "pkgcas-cpp-oracle",
+          "state": "READY_PARALLEL",
+          "title": "207-boot-module NativeHsCpp vs clang -E -traditional differential oracle"
+        },
+        {
+          "dep": "pkgcas-p1-cutover",
+          "id": "pkgcas-dynamic-too",
+          "state": "DEP_GATED",
+          "title": "Prebuilt .pkg-cas unit loader and -dynamic-too deletion"
+        }
+      ],
+      "prod_pct": 50,
+      "sources": [
+        "native-hs/pkg-cas",
+        "native-hs/hs-cpp",
+        "native-hs/legacy-hi-projector"
+      ],
+      "status": "ACTIVE",
+      "title": "Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas"
+    },
+    {
+      "blocker": "Prove GreenCst edit-script commutation over all 207 boot modules and clear JCStress litmus on the DAP runtime gate.",
+      "checks": [
+        "make check-ghcd",
+        "python3 -m unittest tests.foundation.test_ghcd_daemon"
+      ],
+      "delivered": [
+        "GreenCst incremental CST with edit-script commutation harness",
+        "SidecarShard multi-target sharding",
+        "Zero-deopt DapRuntimeGate + ThunkRevertJournal stepBack",
+        "--mcp surface folded into native-hs/ghcd"
+      ],
+      "engine_pct": 85,
+      "evidence": "GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack",
+      "id": "ghcd-daemon",
+      "invariants": [
+        "INV-RTS-001",
+        "INV-QUAL-001",
+        "INV-QUAL-003"
+      ],
+      "missing_to_100": [
+        {
+          "dep": "none",
+          "id": "ghcd-fuzz207",
+          "state": "READY_PARALLEL",
+          "title": "207-boot-module GreenCst random-edit commutation fuzzing"
+        },
+        {
+          "dep": "none",
+          "id": "ghcd-jcstress",
+          "state": "READY_PARALLEL",
+          "title": "JCStress weak-memory litmus on DapRuntimeGate/ShadowEvalContext"
+        },
+        {
+          "dep": "ghcd-fuzz207",
+          "id": "ghcd-single-binary",
+          "state": "DEP_GATED",
+          "title": "Single installed ghcd binary with --lsp/--dap/--mcp subcommands"
+        }
+      ],
+      "prod_pct": 50,
+      "sources": [
+        "native-hs/ghcd",
+        "native-hs/probes"
+      ],
+      "status": "ACTIVE",
+      "title": "Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp)"
+    },
+    {
+      "blocker": "Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build.",
+      "checks": [
+        "python3 scripts/audit_flag_sprawl.py --check",
+        "python3 -m unittest tests.foundation.test_flag_sprawl_audit"
+      ],
+      "compute": "island-retirement",
+      "delivered": [
+        "53 live native-hs/* domain packages (down from 228-file peak layout)",
+        "Flag-sprawl registry v1 with keep/retire buckets enforced by --check",
+        "Q5 batch folds (F/H/I) landed with path-sync fixups"
+      ],
+      "engine_pct": 81.0,
+      "evidence": "228 -> 53 dirs (81.0% retired toward GHC.* hierarchy)",
+      "id": "qual-consolidation",
+      "invariants": [
+        "INV-QUAL-001",
+        "INV-QUAL-004",
+        "INV-QUAL-005",
+        "INV-QUAL-006",
+        "INV-QUAL-007"
+      ],
+      "missing_to_100": [
+        {
+          "dep": "none",
+          "id": "qual-folds",
+          "state": "IN_FLIGHT",
+          "title": "Finish remaining native-hs/* folds into GHC.* hierarchy"
+        },
+        {
+          "dep": "none",
+          "id": "qual-flags",
+          "state": "IN_FLIGHT",
+          "title": "Retire 279 retire-commit-default/retire-dead flags"
+        },
+        {
+          "dep": "none",
+          "id": "qual-notes",
+          "state": "IN_FLIGHT",
+          "title": "Enforce Note [Title] cross-reference linter"
+        },
+        {
+          "dep": "qual-folds",
+          "id": "qual-unified",
+          "state": "DEP_GATED",
+          "title": "Unify into single GHC.* cabal hierarchy"
+        }
+      ],
+      "prod_pct": 81.0,
+      "sources": [
+        "native-hs",
+        "docs/reports/flag-sprawl-registry.json",
+        "scripts/audit_flag_sprawl.py"
+      ],
+      "status": "QUALIFYING",
+      "title": "INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement"
+    },
+    {
+      "blocker": "Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x.",
+      "checks": [
+        "make bench-check",
+        "python3 -m unittest tests.bench.test_audit_perf_dashboard"
+      ],
+      "delivered": [
+        "Waves 1-41 Temurin warm campaign (35/35 canonical cells)",
+        "JstgOpt pay-as-you-go optimization passes",
+        "ABBA paired-campaign harness on darwin-3/darwin-4"
+      ],
+      "engine_pct": 88,
+      "evidence": "1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x",
+      "id": "jvm-performance",
+      "invariants": [
+        "INV-QUAL-002",
+        "INV-QUAL-005",
+        "INV-QUAL-006",
+        "INV-TEST-004"
+      ],
+      "missing_to_100": [
+        {
+          "dep": "perf review",
+          "id": "perf-w41-promo",
+          "state": "IN_FLIGHT",
+          "title": "Wave 41 Round-2 iso-w41-01/05 promotion"
+        },
+        {
+          "dep": "none",
+          "id": "perf-unwind",
+          "state": "READY_PARALLEL",
+          "title": "exception-catch-unwind below 2.0x with O(1) unwind"
+        },
+        {
+          "dep": "none",
+          "id": "perf-bignum",
+          "state": "READY_PARALLEL",
+          "title": "bignum arith/show below 2.0x"
+        },
+        {
+          "dep": "none",
+          "id": "perf-conc",
+          "state": "READY_PARALLEL",
+          "title": "mvar/stm/unsafe-downcall below 2.0x"
+        },
+        {
+          "dep": "perf-w41-promo",
+          "id": "perf-tier5",
+          "state": "DEP_GATED",
+          "title": "Unlock Tier-5 macro-benchmarks"
+        }
+      ],
+      "prod_pct": 70,
+      "sources": [
+        "benchmarks/suite",
+        "docs/reports/perf-history.json",
+        "scripts/run_nofib.py"
+      ],
+      "status": "QUALIFYING",
+      "title": "JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native)"
+    },
+    {
+      "blocker": "Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets.",
+      "checks": [
+        "make check-pixel-matrix",
+        "python3 -m unittest tests.foundation.test_testsuite_pixel_matrix"
+      ],
+      "delivered": [
+        "Stock oracle baseline matrix (6069 PASS / 10796, normal -O0)",
+        "jvm-temurin normal facet matrix (5729 PASS, BLOCKED parity 2006)",
+        "Pixel HTML renderer with pass/fail/blocked segmentation"
+      ],
+      "engine_pct": 92,
+      "evidence": "5,729/6,069 stock (94.4%)",
+      "id": "testsuite-pixel",
+      "invariants": [
+        "INV-QUAL-002",
+        "INV-TEST-001",
+        "INV-TEST-002",
+        "INV-TEST-003"
+      ],
+      "missing_to_100": [
+        {
+          "dep": "darwin-3 capacity",
+          "id": "pixel-opt1",
+          "state": "IN_FLIGHT",
+          "title": "Finish jvm-temurin opt (-O1) facet"
+        },
+        {
+          "dep": "none",
+          "id": "pixel-graal-o2",
+          "state": "READY_PARALLEL",
+          "title": "Run jvm-graal *_run facet and O2 (-O2) facet"
+        },
+        {
+          "dep": "none",
+          "id": "pixel-triage",
+          "state": "IN_FLIGHT",
+          "title": "Triage and fix 902 FAIL:COMPILE + 1371 timeout cells"
+        },
+        {
+          "dep": "pixel-opt1",
+          "id": "pixel-multifacet",
+          "state": "DEP_GATED",
+          "title": "Enable multi-facet HTML selector"
+        }
+      ],
+      "prod_pct": 78,
+      "sources": [
+        "docs/reports/testsuite-pixel-normal.json",
+        "docs/reports/testsuite-pixel-normal.html",
+        "conformance"
+      ],
+      "status": "QUALIFYING",
+      "title": "Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix"
+    },
+    {
+      "blocker": "Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns.",
+      "checks": [
+        "make check-multibackend",
+        "python3 -m unittest tests.foundation.test_canonical_multibackend_phase3"
+      ],
+      "delivered": [
+        "207/207 GhcClr.Boot.dll and GhcJvm.Boot.jar qualification",
+        "Zero-table JavaScriptFFI 623/623 + HostVmFfi 518/518",
+        "6-ISA direct images incl. s390x fastcc"
+      ],
+      "engine_pct": 90,
+      "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images",
+      "id": "mstg-multibackend",
+      "invariants": [
+        "INV-COMP-001",
+        "INV-QUAL-001",
+        "INV-QUAL-002",
+        "INV-TEST-004"
+      ],
+      "missing_to_100": [
+        {
+          "dep": "perf harness",
+          "id": "mb-canon-exec",
+          "state": "IN_FLIGHT",
+          "title": "Canonical .hs execution across all 35 suite + NoFib cells (INV-TEST-004)"
+        },
+        {
+          "dep": "none",
+          "id": "mb-s390x",
+          "state": "READY_PARALLEL",
+          "title": "s390x NCG completion"
+        },
+        {
+          "dep": "mb-canon-exec",
+          "id": "mb-dotnet",
+          "state": "DEP_GATED",
+          "title": ".NET 10 full 35/35 + NoFib-114 qualification"
+        }
+      ],
+      "prod_pct": 58,
+      "sources": [
+        "native-hs/canonical-multibackend",
+        "native-hs/cil-writer",
+        "native-hs/wasmgc-writer",
+        "native-hs/llvm-bitcode",
+        "native-hs/multiarch-native"
+      ],
+      "status": "PROD CUTOVER",
+      "title": "MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x)"
+    },
+    {
+      "blocker": "Climb the Wave 5+ topological package build order and shim the C-FFI surface (zlib/cborg/sqlite).",
+      "checks": [
+        "make check-stackage-conformance",
+        "native-hs/stackage-conformance"
+      ],
+      "delivered": [
+        "Wave 4 exitcode-stdio-1.0 differential runner",
+        "stackage-914-conformance.json campaign scaffold",
+        "Pure-build package plan filter"
+      ],
+      "engine_pct": 45,
+      "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed",
+      "id": "stackage-conformance",
+      "invariants": [
+        "INV-QUAL-002",
+        "INV-FFI-001",
+        "INV-FFI-002"
+      ],
+      "missing_to_100": [
+        {
+          "dep": "none",
+          "id": "stackage-wave5",
+          "state": "IN_FLIGHT",
+          "title": "Wave 5+ pure/core/text/containers/aeson topological package build"
+        },
+        {
+          "dep": "none",
+          "id": "stackage-ffi",
+          "state": "READY_PARALLEL",
+          "title": "C-FFI zlib/cborg/sqlite shims"
+        },
+        {
+          "dep": "stackage-wave5",
+          "id": "stackage-pixel",
+          "state": "DEP_GATED",
+          "title": "Full stackage-914-conformance.json + pixel facet"
+        }
+      ],
+      "prod_pct": 28,
+      "sources": [
+        "native-hs/stackage-conformance",
+        "docs/reports/stackage-914-conformance.json"
+      ],
+      "status": "ACTIVE",
+      "title": "Stackage 9.14 Snapshot Build and Differential test-suite Campaign"
+    },
+    {
+      "blocker": "Bring cabal-install, ghcup and pandoc to green first; simplex-chat and cardano-node need the FFM crypto + networking shims.",
+      "checks": [
+        "python3 scripts/eco_cabal_install.py --check",
+        "python3 scripts/eco_pandoc.py --check"
+      ],
+      "delivered": [
+        "CLI differential acceptance harness",
+        "alex/happy/hscolour slices landed",
+        "ShellCheck slice landed"
+      ],
+      "engine_pct": 35,
+      "evidence": "CLI differential harness + alex/happy/hscolour slices landed",
+      "id": "flagship-apps",
+      "invariants": [
+        "INV-QUAL-002",
+        "INV-FFI-001",
+        "INV-COMP-006"
+      ],
+      "missing_to_100": [
+        {
+          "dep": "stackage-wave5",
+          "id": "flag-cabal",
+          "state": "READY_PARALLEL",
+          "title": "cabal-install end-to-end build"
+        },
+        {
+          "dep": "stackage-wave5",
+          "id": "flag-ghcup",
+          "state": "READY_PARALLEL",
+          "title": "ghcup end-to-end build"
+        },
+        {
+          "dep": "stackage-wave5",
+          "id": "flag-pandoc",
+          "state": "READY_PARALLEL",
+          "title": "pandoc end-to-end document conversion"
+        },
+        {
+          "dep": "none",
+          "id": "flag-simplex",
+          "state": "DEP_GATED",
+          "title": "simplex-chat: SMP/XFTP state machines, STM/async, aeson/attoparsec, SQLite/libsodium/TLS FFM shims, local loopback chat"
+        },
+        {
+          "dep": "none",
+          "id": "flag-cardano",
+          "state": "DEP_GATED",
+          "title": "cardano-node: ouroboros-network/consensus, cardano-ledger-*, plutus-core, cborg/nothunks, libsodium/secp256k1/blst FFM crypto, deterministic block validation + loopback sync"
+        },
+        {
+          "dep": "none",
+          "id": "flag-shellcheck",
+          "state": "READY_PARALLEL",
+          "title": "ShellCheck full qualification"
+        }
+      ],
+      "prod_pct": 20,
+      "sources": [
+        "scripts/eco_cabal_install.py",
+        "scripts/eco_ghcup.py",
+        "scripts/eco_pandoc.py"
+      ],
+      "status": "ACTIVE",
+      "title": "End-to-End Flagship Applications (cabal-install, ghcup, pandoc, simplex-chat, cardano-node, alex, happy, hscolour, ShellCheck)"
+    },
+    {
+      "blocker": "Kept strictly off master per repo policy; no cutover work scheduled.",
+      "checks": [],
+      "delivered": [
+        "3650/3650 checks green across Java 25, CoreCLR 10, WasmGC, ARM64 Mach-O",
+        "Isolated branch feat/dependent-haskell-slice1 with zero master contamination"
+      ],
+      "engine_pct": 90,
+      "evidence": "3650/3650 checks green (Java 25, CoreCLR 10, WasmGC, ARM64 Mach-O)",
+      "id": "dependent-haskell",
+      "invariants": [
+        "INV-COMP-004"
+      ],
+      "missing_to_100": [],
+      "prod_pct": 90,
+      "sources": [],
+      "status": "ISOLATED",
+      "title": "Dependent Haskell (Isolated Add-On Branch)"
+    }
+  ],
+  "worktrees": [
+    {
+      "ahead": 0,
+      "behind": 1,
+      "branch": "feat/w30-batch2",
+      "dirty": true,
+      "head": "2702710f7",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
+      "running": true
+    },
+    {
+      "ahead": 0,
+      "behind": 1,
+      "branch": "feat/w31-batch2",
+      "dirty": true,
+      "head": "2702710f7",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
+      "running": true
+    },
+    {
+      "ahead": 0,
+      "behind": 1,
+      "branch": "feat/b2-slot4-sprawl-lint-ux",
+      "dirty": true,
+      "head": "2702710f7",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
+      "running": true
+    },
+    {
+      "ahead": 0,
+      "behind": 1,
+      "branch": "feat/p1-intree-mstg-cutover-r2",
+      "dirty": true,
+      "head": "2702710f7",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
+      "running": true
+    },
+    {
+      "ahead": 11,
+      "behind": 366,
+      "branch": "feat/dependent-haskell-slice1",
+      "dirty": false,
+      "head": "ff08e4772",
+      "isolated": true,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s2",
+      "running": false
+    },
+    {
+      "ahead": 1,
+      "behind": 63,
+      "branch": "fix/nofib-inner-timer-no-javaagent",
+      "dirty": false,
+      "head": "c725f3055",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s3",
+      "running": false
+    },
+    {
+      "ahead": 1,
+      "behind": 227,
+      "branch": "feat/jvm-sub2x-rts-bignum",
+      "dirty": false,
+      "head": "d711468d3",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4",
+      "running": false
+    },
+    {
+      "ahead": 1,
+      "behind": 88,
+      "branch": "feat/p4-native-hs-cpp",
+      "dirty": false,
+      "head": "796bfa2a2",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-clr-phase-1",
+      "running": false
+    },
+    {
+      "ahead": 5,
+      "behind": 148,
+      "branch": "feat/demo-highlights-full-cli-exes",
+      "dirty": false,
+      "head": "9e54788f4",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
+      "running": false
+    },
+    {
+      "ahead": 1,
+      "behind": 148,
+      "branch": "feat/w34az-integer-pow-intrinsic",
+      "dirty": false,
+      "head": "dce350357",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-a",
+      "running": false
+    },
+    {
+      "ahead": 1,
+      "behind": 53,
+      "branch": "feat/q3a-mstg-metamorphic-fuzzer",
+      "dirty": false,
+      "head": "e1715289f",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-b",
+      "running": false
+    },
+    {
+      "ahead": 1,
+      "behind": 15,
+      "branch": "feat/q5g-fold-probes-frontend",
+      "dirty": false,
+      "head": "4ad552a95",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
+      "running": false
+    },
+    {
+      "ahead": 5,
+      "behind": 578,
+      "branch": "feat/w24-reconciled",
+      "dirty": false,
+      "head": "c7c0855bc",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w24",
+      "running": false
+    },
+    {
+      "ahead": 1,
+      "behind": 40,
+      "branch": "fix/pixel-stderr-baseline-flags",
+      "dirty": false,
+      "head": "f5f05157c",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w28e",
+      "running": false
+    },
+    {
+      "ahead": 1,
+      "behind": 6,
+      "branch": "feat/runtests-stock-baseline-polish",
+      "dirty": false,
+      "head": "0488b6d21",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
+      "running": false
+    },
+    {
+      "ahead": 1,
+      "behind": 63,
+      "branch": "feat/w41-07-optimistic-eval-v2",
+      "dirty": false,
+      "head": "5206bbe56",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29l",
+      "running": false
+    },
+    {
+      "ahead": 1,
+      "behind": 0,
+      "branch": "feat/project-dashboard",
+      "dirty": false,
+      "head": "c00e914e3",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w34b-jd",
+      "running": false
+    },
+    {
+      "ahead": 1,
+      "behind": 227,
+      "branch": "feat/intree-driver-mstg3-cutover",
+      "dirty": false,
+      "head": "d2359ddd8",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w35-cold-prelink",
+      "running": false
+    },
+    {
+      "ahead": 0,
+      "behind": 338,
+      "branch": "feat/w35f-bignum-arith-show-fast",
+      "dirty": false,
+      "head": "1ab27baa1",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s1",
+      "running": false
+    },
+    {
+      "ahead": 0,
+      "behind": 97,
+      "branch": "feat/s390x-ncg-v2",
+      "dirty": false,
+      "head": "90c5c8930",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-tier5-suite",
+      "running": false
+    },
+    {
+      "ahead": 0,
+      "behind": 567,
+      "branch": "feat/w22b-w23-w24-combined",
+      "dirty": false,
+      "head": "87686fa62",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w23-real",
+      "running": false
+    },
+    {
+      "ahead": 0,
+      "behind": 295,
+      "branch": "detached",
+      "dirty": false,
+      "head": "6a581770e",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c-base",
+      "running": false
+    }
+  ]
+}

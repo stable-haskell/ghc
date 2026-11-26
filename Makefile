@@ -196,6 +196,10 @@ check-perf-dashboard-audit: ## Verify periodic (100-commit) perf dashboard anoma
 	@$(PYTHON) scripts/audit_perf_dashboard.py --check
 	@$(PYTHON) -m unittest tests.bench.test_audit_perf_dashboard -v
 
+.PHONY: project-dashboard
+project-dashboard: ## Render the project progress & live-operations dashboard (WO-PROJECT-PROGRESS-DASHBOARD)
+	@$(PYTHON) scripts/render_project_dashboard.py
+
 primops-check: ## Primop table regen/mapping gates (W0.5)
 	@$(PYTHON) -m unittest discover -s tests/primops -v && \
 	  $(PYTHON) scripts/check_primops.py

@@ -1,0 +1,19 @@
+{
+  "hosts": [
+    {
+      "detail": "jvm-temurin-normal: 10,796/10,796 (100.0%)",
+      "eta": "",
+      "host": "aarch64-darwin-3.lan",
+      "progress_pct": 100.0,
+      "state": "active"
+    },
+    {
+      "detail": "",
+      "eta": "",
+      "host": "aarch64-darwin-4.lan",
+      "progress_pct": null,
+      "state": "offline"
+    }
+  ],
+  "probed": true
+}

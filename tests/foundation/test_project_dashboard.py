@@ -1,0 +1,253 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Unit tests for the project progress dashboard (WO-PROJECT-PROGRESS-DASHBOARD).
+
+Triad discipline (INV-QUAL-007):
+- Positive (+): real repo renders cleanly; KPIs match live sources; every
+  track shows BOTH Engine and Prod bars; CSS/JS/Markdown contracts hold.
+- Negative (-): malformed tracks fail closed; emoji/external-URL injection
+  fails --check; absent optional inputs degrade gracefully.
+- Regression: partial <35-cell A/B micro-slices never clobber the canonical
+  35/35 warm geomean headline.
+"""
+
+import copy
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPTS = REPO / "scripts"
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / (name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+render = _load("render_project_dashboard")
+
+
+def _live_context():
+    return render.build_context(REPO, probe=False)
+
+
+class PositiveRenderTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ctx = _live_context()
+        cls.html = render.render_html(cls.ctx)
+        cls.md = render.render_md(cls.ctx)
+        cls.snapshot = render.render_snapshot(cls.ctx)
+
+    def test_check_mode_passes_on_real_repo(self):
+        rc = render.main(["--repo-root", str(REPO), "--check"])
+        self.assertEqual(rc, 0)
+
+    def test_all_five_kpi_cards_render(self):
+        for label in ("JVM Warm Geomean (Temurin 25)",
+                      "Upstream GHC 9.14 Testsuite",
+                      "INV-QUAL-001 Island Consolidation",
+                      "Flag Sprawl and Roadmap Closure",
+                      "Live Fleet and 24h Velocity"):
+            self.assertIn(label, self.html)
+
+    def test_kpi_values_match_live_sources(self):
+        perf = self.ctx["perf"]
+        self.assertIsNotNone(perf["warm_geomean"])
+        self.assertGreaterEqual(perf["paired_cells"], 35)
+        self.assertIn(f"{perf['warm_geomean']:.2f}x", self.html)
+        px = self.ctx["pixel"]
+        self.assertGreater(px["stock_pass"], 0)
+        self.assertIn(f"{px['jvm_pass']:,}/{px['stock_pass']:,}", self.html)
+        self.assertIn(f"{px['parity_pct']:.1f}%", self.html)
+        isl = self.ctx["islands"]
+        live_dirs = sum(1 for p in (REPO / "native-hs").iterdir() if p.is_dir())
+        self.assertEqual(isl["current"], live_dirs)
+        self.assertIn(f"{isl['peak']} -&gt; {isl['current']} dirs", self.html)
+
+    def test_all_tracks_render_both_engine_and_prod_bars(self):
+        self.assertGreaterEqual(len(self.ctx["tracks"]), 11)
+        rows = self.html.count('class="track-row"')
+        self.assertEqual(rows, len(self.ctx["tracks"]))
+        for track in self.ctx["tracks"]:
+            if track["status"] == "ISOLATED":
+                continue
+            marker = f'data-eng="{float(track["engine_pct"]):.1f}"'
+            self.assertIn(marker, self.html)
+            marker_p = f'data-prod="{float(track["prod_pct"]):.1f}"'
+            self.assertIn(marker_p, self.html)
+        # Every summary row carries one teal engine bar and one prod bar.
+        self.assertGreaterEqual(self.html.count('class="bar engine"'),
+                                len(self.ctx["tracks"]))
+        self.assertGreaterEqual(self.html.count('class="bar prod"'),
+                                len(self.ctx["tracks"]) - 1)
+
+    def test_visual_contracts(self):
+        self.assertIn("--accent-engine: #0d9488", self.html)
+        self.assertIn('[data-theme="dark"]', self.html)
+        self.assertIn("ghcjvm-theme", self.html)
+        self.assertIn("font-variant-numeric: tabular-nums", self.html)
+        self.assertIn("<svg", self.html)
+        self.assertIn("viewBox=\"0 0 120 26\"", self.html)
+        self.assertIn("<details", self.html)
+        self.assertLessEqual(len(render.JS.splitlines()), 80)
+        self.assertNotIn("http://", self.html)
+        self.assertNotIn("https://", self.html)
+        self.assertIn("| Track | Status | Engine | Prod | Evidence | Blocker |",
+                      self.md)
+        for track in self.ctx["tracks"]:
+            self.assertIn(track["title"], self.md)
+
+    def test_breakdown_audit_strip(self):
+        b = self.ctx["breakdown"]
+        self.assertIn(f"{b['in_flight']} IN_FLIGHT", self.html)
+        self.assertIn(f"{b['ready_parallel']} READY_PARALLEL", self.html)
+        self.assertIn(f"{b['dep_gated']} DEP_GATED", self.html)
+        self.assertEqual(render.breakdown_audit(self.ctx["tracks"]), [])
+
+    def test_live_ops_zones_present(self):
+        self.assertIn("Remote Hosts", self.html)
+        self.assertIn("Local Worktrees", self.html)
+        self.assertIn("Recent master Landings", self.html)
+        self.assertIn("aarch64-darwin-3.lan", self.html)
+        self.assertIn("aarch64-darwin-4.lan", self.html)
+        self.assertIn("Currently In Progress", self.html)
+
+
+class NegativeValidationTest(unittest.TestCase):
+    def _base_track(self):
+        return {"id": "t1", "title": "T", "status": "ACTIVE", "engine_pct": 10,
+                "prod_pct": 20, "evidence": "e", "blocker": "b",
+                "missing_to_100": [{"id": "s1", "title": "S",
+                                    "state": "IN_FLIGHT"}]}
+
+    def test_missing_prod_pct_fails_closed(self):
+        track = self._base_track()
+        del track["prod_pct"]
+        self.assertTrue(render.validate_tracks([track]))
+
+    def test_out_of_range_pct_fails_closed(self):
+        for bad in (-1, 101, "50", None, True):
+            track = self._base_track()
+            track["engine_pct"] = bad
+            self.assertTrue(render.validate_tracks([track]),
+                            f"engine_pct={bad!r} must fail")
+
+    def test_duplicate_ids_fail_closed(self):
+        self.assertTrue(
+            render.validate_tracks([self._base_track(), self._base_track()]))
+
+    def test_unknown_status_fails_closed(self):
+        track = self._base_track()
+        track["status"] = "DONE"
+        self.assertTrue(render.validate_tracks([track]))
+
+    def test_unknown_slice_state_fails_closed(self):
+        track = self._base_track()
+        track["missing_to_100"] = [{"id": "s", "title": "S", "state": "SOON"}]
+        self.assertTrue(render.validate_tracks([track]))
+
+    def test_emoji_injection_fails_check(self):
+        ctx = _live_context()
+        html_text = render.render_html(ctx) + "\U0001F680"
+        problems = render.check_outputs(
+            html_text, render.render_md(ctx), render.render_snapshot(ctx))
+        self.assertTrue(any("emoji" in p for p in problems))
+
+    def test_external_script_url_fails_check(self):
+        ctx = _live_context()
+        html_text = render.render_html(ctx).replace(
+            "</body>", '<script src="https://example.com/x.js"></script></body>')
+        problems = render.check_outputs(
+            html_text, render.render_md(ctx), render.render_snapshot(ctx))
+        self.assertTrue(any("external" in p for p in problems))
+
+    def test_absent_optional_inputs_degrade_gracefully(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            remotes = render.collect_remotes(repo, probe=False)
+            self.assertEqual(
+                [h["state"] for h in remotes["hosts"]],
+                ["not probed", "not probed"])
+            perf = render.collect_perf(repo)
+            self.assertIsNone(perf["warm_geomean"])
+            pixel = render.collect_pixel(repo)
+            self.assertIsNone(pixel["parity_pct"])
+            todo = render.collect_todo(repo)
+            self.assertIsNone(todo["pct"])
+
+    def test_audit_breakdown_flags_empty_slices(self):
+        track = self._base_track()
+        track["missing_to_100"] = []
+        problems = render.breakdown_audit([track])
+        self.assertEqual(len(problems), 1)
+        isolated = self._base_track()
+        isolated.update({"status": "ISOLATED", "engine_pct": 90,
+                         "prod_pct": 90, "missing_to_100": []})
+        self.assertEqual(render.breakdown_audit([isolated]), [])
+
+
+class CanonicalHeadlineRegressionTest(unittest.TestCase):
+    """Partial A/B micro-slices must never clobber the canonical headline."""
+
+    def _fixture_repo(self, snapshots):
+        tmp = tempfile.TemporaryDirectory()
+        repo = Path(tmp.name)
+        reports = repo / "docs" / "reports"
+        reports.mkdir(parents=True)
+        history = {"schema_version": 1, "snapshots": snapshots}
+        (reports / "perf-history.json").write_text(json.dumps(history))
+        self.addCleanup(tmp.cleanup)
+        return repo
+
+    def _snapshot(self, snap_id, paired, geomean):
+        cells = {f"cell-{i}": {"warm_ratio": geomean} for i in range(paired)}
+        return {"id": snap_id, "suite_summary": {
+            "paired_cells": paired, "geomean_warm_ratio": geomean,
+            "geomean_cold_ratio": 6.0}, "cells": cells}
+
+    def test_partial_slice_does_not_clobber_canonical(self):
+        repo = self._fixture_repo([
+            self._snapshot("2026-11-24-post-wave39-darwin4", 35, 1.25),
+            self._snapshot("2026-11-25-post-wave40-darwin4", 34, 1.54),
+        ])
+        perf = render.collect_perf(repo)
+        self.assertEqual(perf["snapshot_id"], "2026-11-24-post-wave39-darwin4")
+        self.assertAlmostEqual(perf["warm_geomean"], 1.25)
+        self.assertEqual(perf["paired_cells"], 35)
+
+    def test_newer_full_snapshot_wins(self):
+        repo = self._fixture_repo([
+            self._snapshot("2026-11-24-post-wave39-darwin4", 35, 1.25),
+            self._snapshot("2026-11-26-post-wave41-darwin4", 35, 1.18),
+        ])
+        perf = render.collect_perf(repo)
+        self.assertEqual(perf["snapshot_id"], "2026-11-26-post-wave41-darwin4")
+        self.assertAlmostEqual(perf["warm_geomean"], 1.18)
+
+    def test_live_headline_is_canonical_not_partial(self):
+        ctx = _live_context()
+        perf = ctx["perf"]
+        data = json.loads((REPO / "docs/reports/perf-history.json")
+                           .read_text(encoding="utf-8"))
+        partial = [s for s in data["snapshots"]
+                   if (s.get("suite_summary", {}).get("paired_cells") or 0) < 35]
+        canonical_ids = [s["id"] for s in data["snapshots"]
+                         if (s.get("suite_summary", {}).get("paired_cells")
+                             or 0) >= 35]
+        self.assertIn(perf["snapshot_id"], canonical_ids)
+        self.assertGreaterEqual(perf["paired_cells"], 35)
+        self.assertIn(f"{perf['warm_geomean']:.2f}x", render.render_html(ctx))
+        _ = partial  # partial slices exist only as A/B context, never headline
+
+
+if __name__ == "__main__":
+    unittest.main()
