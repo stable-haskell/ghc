@@ -846,13 +846,13 @@ testDiagnostics ctx = do
 -- synthetic @.ws@ fixtures.
 
 hsDemoPath :: FilePath
-hsDemoPath = "native-hs/ghcd-mcp/HsDemo.hs"
+hsDemoPath = "native-hs/ghcd/HsDemo.hs"
 
 hsHolesPath :: FilePath
-hsHolesPath = "native-hs/ghcd-mcp/HsHoles.hs"
+hsHolesPath = "native-hs/ghcd/HsHoles.hs"
 
 hsBrokenPath :: FilePath
-hsBrokenPath = "native-hs/ghcd-mcp/HsBroken.hs"
+hsBrokenPath = "native-hs/ghcd/HsBroken.hs"
 
 -- | Build a single-file epoch from a real @.hs@ source text.
 hsEpoch :: FilePath -> String -> IO (Either String (MVar EpochStore))

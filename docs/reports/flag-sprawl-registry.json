@@ -35,12 +35,12 @@
     ]
   },
   "summary": {
-    "total": 398,
+    "total": 399,
     "keep-user": 46,
-    "keep-diagnostic": 73,
+    "keep-diagnostic": 74,
     "retire-commit-default": 62,
     "retire-dead": 217,
-    "sysprop": 118,
+    "sysprop": 119,
     "env": 266,
     "compiler-flag": 14
   },
@@ -958,7 +958,7 @@
         },
         {
           "file": "native-hs/clr-driver/ClrDriverAndFfiCheck.hs",
-          "line": 285,
+          "line": 289,
           "role": "read",
           "detail": "value=Acme.App"
         },
@@ -1018,13 +1018,13 @@
         },
         {
           "file": "native-hs/clr-driver/ClrDriverAndFfiCheck.hs",
-          "line": 289,
+          "line": 293,
           "role": "read",
           "detail": "value=Foo.dll"
         },
         {
           "file": "native-hs/clr-driver/ClrDriverAndFfiCheck.hs",
-          "line": 345,
+          "line": 349,
           "role": "read",
           "detail": "flag"
         }
@@ -1062,13 +1062,13 @@
         },
         {
           "file": "native-hs/clr-driver/ClrDriverAndFfiCheck.hs",
-          "line": 207,
+          "line": 211,
           "role": "read",
           "detail": "value=8"
         },
         {
           "file": "native-hs/clr-driver/ClrDriverAndFfiCheck.hs",
-          "line": 209,
+          "line": 213,
           "role": "read",
           "detail": "value=10"
         },
@@ -1638,7 +1638,7 @@
         },
         {
           "file": "native-hs/clr-driver/ClrDriverAndFfiCheck.hs",
-          "line": 293,
+          "line": 297,
           "role": "read",
           "detail": "flag"
         }
@@ -4795,8 +4795,8 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 1,
+      "production_mentions": 3,
+      "test_refs": 7,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -4809,8 +4809,62 @@
           "detail": "get="
         },
         {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 222,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 233,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 239,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
           "file": "jvm/compiler/test/ghcjvm/compiler/UpstreamTestsuiteBatchDriver.java",
           "line": 782,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 19,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 83,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 206,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 209,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 215,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 255,
           "role": "mention",
           "detail": "mention"
         }
@@ -6544,31 +6598,31 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 1720,
+          "line": 1733,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 1726,
+          "line": 1739,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 1727,
+          "line": 1740,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4139,
+          "line": 4527,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4149,
+          "line": 4537,
           "role": "mention",
           "detail": "mention"
         },
@@ -7184,13 +7238,13 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2600,
+          "line": 2645,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3229,
+          "line": 3275,
           "role": "mention",
           "detail": "mention"
         },
@@ -9100,25 +9154,25 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1957,
+          "line": 2030,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2790,
+          "line": 2835,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3932,
+          "line": 4290,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4176,
+          "line": 4564,
           "role": "mention",
           "detail": "mention"
         },
@@ -14452,9 +14506,9 @@
       "bucket": "keep-diagnostic",
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 1,
-      "test_refs": 0,
+      "production_reads": 1,
+      "production_mentions": 7,
+      "test_refs": 1,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -14465,6 +14519,54 @@
           "line": 433,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 8,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 12,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 65,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 70,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 71,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 115,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 127,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_runtests_ingestor.py",
+          "line": 370,
+          "role": "read",
+          "detail": "get"
         }
       ]
     },
@@ -15057,17 +15159,29 @@
     {
       "name": "GHC_SRC",
       "kind": "env",
-      "bucket": "retire-dead",
-      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "bucket": "keep-diagnostic",
+      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 0,
+      "production_mentions": 2,
       "test_refs": 7,
       "override_refs": 2,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 12,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 13,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
         {
           "file": "tests/test_demo_bootlib_index.py",
           "line": 37,
@@ -16019,7 +16133,7 @@
       "production_reads": 0,
       "production_mentions": 1,
       "test_refs": 3,
-      "override_refs": 20,
+      "override_refs": 21,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:127",
       "values_seen": [],
@@ -16098,37 +16212,43 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1148,
+          "line": 1190,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1957,
+          "line": 1208,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_native_vs_jvm_bench.py",
+          "line": 2030,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2028,
+          "line": 2042,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2791,
+          "line": 2836,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3932,
+          "line": 4290,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4177,
+          "line": 4565,
           "role": "override",
           "detail": "-D=false"
         },
@@ -16264,13 +16384,13 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1273,
+          "line": 1346,
           "role": "override",
           "detail": "-D=<program>"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1340,
+          "line": 1413,
           "role": "override",
           "detail": "-D={program}"
         },
@@ -16344,19 +16464,19 @@
       "defining": [
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1218,
+          "line": 1291,
           "role": "override",
           "detail": "-D=..."
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1239,
+          "line": 1312,
           "role": "override",
           "detail": "-D={text}"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1979,
+          "line": 2052,
           "role": "override",
           "detail": "-D=<per-fork-tmp>"
         }
@@ -16671,9 +16791,9 @@
       "rationale": "Namespace-prefix placeholder only (no exact read or override anywhere; concrete leaf flags are inventoried separately).",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 0,
-      "test_refs": 1,
-      "override_refs": 4,
+      "production_mentions": 1,
+      "test_refs": 3,
+      "override_refs": 10,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -16685,20 +16805,62 @@
           "detail": "-Dflag"
         },
         {
-          "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1143,
+          "file": "scripts/run_ab_reeval.py",
+          "line": 169,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 200,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 262,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 2090,
+          "line": 1185,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_native_vs_jvm_bench.py",
+          "line": 1213,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_native_vs_jvm_bench.py",
+          "line": 2163,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2024,
+          "line": 2037,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_nofib.py",
+          "line": 2065,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 4,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 24,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -17066,7 +17228,7 @@
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 95,
+          "line": 96,
           "role": "override",
           "detail": "-D=true"
         },
@@ -17124,19 +17286,19 @@
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 107,
+          "line": 108,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 52,
+          "line": 54,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 117,
+          "line": 122,
           "role": "mention",
           "detail": "literal"
         },
@@ -17221,7 +17383,7 @@
       "test_refs": 4,
       "override_refs": 7,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/GrinPointsToEvalDevirtPass.java:76",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/GrinPointsToEvalDevirtPass.java:79",
       "values_seen": [],
       "defining": [
         {
@@ -17232,7 +17394,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/GrinPointsToEvalDevirtPass.java",
-          "line": 76,
+          "line": 79,
           "role": "mention",
           "detail": "literal"
         },
@@ -17250,19 +17412,19 @@
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 103,
+          "line": 104,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 50,
+          "line": 52,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 116,
+          "line": 121,
           "role": "mention",
           "detail": "literal"
         },
@@ -17870,8 +18032,8 @@
       "default": "false",
       "production_reads": 2,
       "production_mentions": 0,
-      "test_refs": 6,
-      "override_refs": 9,
+      "test_refs": 10,
+      "override_refs": 13,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/SpeculativeEvalBootstrap.java:205",
       "values_seen": [],
@@ -17902,13 +18064,13 @@
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 83,
+          "line": 84,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 111,
+          "line": 112,
           "role": "override",
           "detail": "-D=true"
         },
@@ -17935,6 +18097,30 @@
           "line": 197,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 55,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 202,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 263,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 323,
+          "role": "override",
+          "detail": "-D=true"
         },
         {
           "file": "tests/bench/test_ab_epoch_reeval.py",
@@ -18436,8 +18622,8 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 1,
-      "test_refs": 1,
-      "override_refs": 4,
+      "test_refs": 2,
+      "override_refs": 5,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5469",
       "values_seen": [],
@@ -18462,7 +18648,13 @@
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 87,
+          "line": 88,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 54,
           "role": "override",
           "detail": "-D=true"
         },
@@ -18762,7 +18954,7 @@
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 91,
+          "line": 92,
           "role": "override",
           "detail": "-D=true"
         },
@@ -19051,7 +19243,7 @@
       "production_reads": 26,
       "production_mentions": 2,
       "test_refs": 233,
-      "override_refs": 103,
+      "override_refs": 104,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -19672,8 +19864,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 12,
-      "override_refs": 23,
+      "test_refs": 14,
+      "override_refs": 33,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/JarMain.java:83",
       "values_seen": [],
@@ -19698,67 +19890,127 @@
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 127,
+          "line": 128,
           "role": "mention",
           "detail": "literal"
         },
         {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 267,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_native_vs_jvm_bench.py",
+          "line": 1153,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_native_vs_jvm_bench.py",
+          "line": 1193,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_native_vs_jvm_bench.py",
+          "line": 1210,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_native_vs_jvm_bench.py",
+          "line": 1225,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
           "file": "scripts/run_nofib.py",
-          "line": 2599,
+          "line": 2045,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_nofib.py",
+          "line": 2061,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_nofib.py",
+          "line": 2077,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_nofib.py",
+          "line": 2644,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2629,
+          "line": 2674,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2678,
+          "line": 2723,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2682,
+          "line": 2727,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2900,
+          "line": 2946,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3082,
+          "line": 3128,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3209,
+          "line": 3255,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3791,
+          "line": 4149,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3952,
+          "line": 4310,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3955,
+          "line": 4313,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 59,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 197,
           "role": "override",
           "detail": "-D=true"
         },
@@ -20052,8 +20304,8 @@
       "default": "false",
       "production_reads": 2,
       "production_mentions": 0,
-      "test_refs": 6,
-      "override_refs": 11,
+      "test_refs": 8,
+      "override_refs": 16,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Dispatcher.java:905",
       "values_seen": [],
@@ -20084,25 +20336,43 @@
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 76,
+          "line": 77,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 99,
+          "line": 100,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1150,
+          "line": 1192,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_native_vs_jvm_bench.py",
+          "line": 1209,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_native_vs_jvm_bench.py",
+          "line": 1224,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2030,
+          "line": 2044,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_nofib.py",
+          "line": 2076,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -20123,6 +20393,18 @@
           "line": 38,
           "role": "override",
           "detail": "-D=true}"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 58,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 230,
+          "role": "override",
+          "detail": "-D=true"
         },
         {
           "file": "tests/bench/test_ab_epoch_reeval.py",
@@ -20151,9 +20433,9 @@
       "rationale": "Namespace-prefix placeholder only (no exact read or override anywhere; concrete leaf flags are inventoried separately).",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 0,
+      "production_mentions": 1,
       "test_refs": 0,
-      "override_refs": 3,
+      "override_refs": 7,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -20165,14 +20447,44 @@
           "detail": "-Dflag"
         },
         {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 170,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 200,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 262,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1147,
+          "line": 1189,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_native_vs_jvm_bench.py",
+          "line": 1213,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2027,
+          "line": 2041,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_nofib.py",
+          "line": 2065,
           "role": "override",
           "detail": "-Dflag"
         }
@@ -20485,18 +20797,94 @@
       "rationale": "Namespace-prefix placeholder only (no exact read or override anywhere; concrete leaf flags are inventoried separately).",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 0,
-      "test_refs": 0,
-      "override_refs": 1,
+      "production_mentions": 1,
+      "test_refs": 1,
+      "override_refs": 7,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
         {
-          "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1144,
+          "file": "scripts/run_ab_reeval.py",
+          "line": 170,
           "role": "override",
           "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 200,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 263,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_native_vs_jvm_bench.py",
+          "line": 1186,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_native_vs_jvm_bench.py",
+          "line": 1213,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_nofib.py",
+          "line": 2038,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_nofib.py",
+          "line": 2065,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 24,
+          "role": "override",
+          "detail": "-Dflag"
+        }
+      ]
+    },
+    {
+      "name": "ghcjvm.opt.demandWorker",
+      "kind": "sysprop",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 3,
+      "override_refs": 3,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 208,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 210,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
+          "line": 278,
+          "role": "override",
+          "detail": "-D=true"
         }
       ]
     },
@@ -21692,7 +22080,7 @@
         },
         {
           "file": "tests/bench/test_nofib.py",
-          "line": 2567,
+          "line": 2579,
           "role": "override",
           "detail": "-D=1"
         }
@@ -21804,43 +22192,43 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 960,
+          "line": 998,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1252,
+          "line": 1325,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1280,
+          "line": 1353,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 2756,
+          "line": 3045,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2317,
+          "line": 2362,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2338,
+          "line": 2383,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3767,
+          "line": 4125,
           "role": "override",
           "detail": "-D=true"
         },
@@ -21930,7 +22318,7 @@
         },
         {
           "file": "tests/bench/test_nofib.py",
-          "line": 2566,
+          "line": 2578,
           "role": "override",
           "detail": "-D=true"
         },
@@ -22165,7 +22553,7 @@
       "production_reads": 0,
       "production_mentions": 2,
       "test_refs": 5,
-      "override_refs": 2,
+      "override_refs": 3,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/finished/FinishedModuleReplay.java:4946",
       "values_seen": [],
@@ -22184,13 +22572,19 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1145,
+          "line": 1187,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_native_vs_jvm_bench.py",
+          "line": 1208,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2025,
+          "line": 2039,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -23260,13 +23654,13 @@
       "defining": [
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1146,
+          "line": 1188,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2026,
+          "line": 2040,
           "role": "override",
           "detail": "-Dflag"
         },

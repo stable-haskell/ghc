@@ -41,11 +41,8 @@
 --   -inative-hs/cli-help \
 --   -inative-hs/mstg-backend-bridge \
 --   -inative-hs/artifact-abi \
---   -inative-hs/ghcd-lsp \
---   -inative-hs/ghcd-cst \
---   -inative-hs/ghcd-dap \
+--   -inative-hs/ghcd \
 --   -inative-hs/got-info-table \
---   -inative-hs/ghcd-mcp \
 --   -inative-hs/decl-scc-frontend \
 --   -inative-hs/legacy-hi-projector \
 --   -inative-hs/pkg-cas \

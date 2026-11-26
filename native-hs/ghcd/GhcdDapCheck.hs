@@ -8,7 +8,7 @@
 --
 -- Run on @aarch64-darwin-3.lan@ (never on the local laptop):
 --
--- > timeout 60 ./scripts/remote_ssh.sh --rsync -r native-hs/ghcd-dap aarch64-darwin-3.lan:/private/tmp/ghcd-dap-wo30-src/ && \
+-- > timeout 60 ./scripts/remote_ssh.sh --rsync -r native-hs/ghcd aarch64-darwin-3.lan:/private/tmp/ghcd-dap-wo30-src/ && \
 -- > timeout 180 ./scripts/remote_ssh.sh --timeout 160 aarch64-darwin-3.lan \
 -- >   'PINNED_GHC/bin/ghc --make -O1 -Wall -Werror ... -o /tmp/ghcd-dap-check GhcdDapCheck.hs && /tmp/ghcd-dap-check'
 --

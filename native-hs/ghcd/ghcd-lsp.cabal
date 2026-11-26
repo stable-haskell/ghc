@@ -28,7 +28,6 @@ library
   import:           warnings
   hs-source-dirs:
       .
-      ../ghcd-cst
   build-depends:
       base >= 4.18 && < 5
     , containers
@@ -44,7 +43,6 @@ executable GhcdLspCheck
   import:           warnings
   hs-source-dirs:
       .
-      ../ghcd-cst
   main-is:          GhcdLspCheck.hs
   build-depends:
       base >= 4.18 && < 5
@@ -63,7 +61,6 @@ executable GreenCstCorpusFuzzCheck
   import:           warnings
   hs-source-dirs:
       .
-      ../ghcd-cst
   main-is:          GreenCstCorpusFuzzCheck.hs
   build-depends:
       base >= 4.18 && < 5

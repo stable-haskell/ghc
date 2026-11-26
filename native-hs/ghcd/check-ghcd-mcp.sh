@@ -10,7 +10,7 @@
 # A stdio end-to-end probe and the batch --diagnostics-json emitter are
 # exercised with byte-stability checks.
 #
-# Usage: native-hs/ghcd-mcp/check-ghcd-mcp.sh [--keep-going]
+# Usage: native-hs/ghcd/check-ghcd-mcp.sh [--keep-going]
 # Environment: PINNED_GHC (default: nix oracle ghc-9.14),
 #   BUILD_ROOT (default: <repo>/.build).
 set -euo pipefail
@@ -24,8 +24,8 @@ OUTDIR="${BUILD_ROOT}/native-cli/ghcdmcp-obj"
 BINDIR="${BUILD_ROOT}/native-cli/bin"
 SERVER="${BINDIR}/ghcd-mcp"
 CHECK="${BINDIR}/ghcd-mcp-check"
-SEED="${REPO_ROOT}/native-hs/ghcd-mcp/seed-demo.ws"
-DIAGWS="${REPO_ROOT}/native-hs/ghcd-mcp/demo-diag.ws"
+SEED="${REPO_ROOT}/native-hs/ghcd/seed-demo.ws"
+DIAGWS="${REPO_ROOT}/native-hs/ghcd/demo-diag.ws"
 
 if [ ! -x "${PINNED_GHC}" ]; then
   echo "check-ghcd-mcp: pinned GHC not found: ${PINNED_GHC}" >&2
@@ -60,17 +60,17 @@ echo "check-ghcd-mcp: building ghcd-mcp + ghcd-mcp-check with ${PINNED_GHC}"
 bounded "${PINNED_GHC}" --make -O1 ${STRICT_FLAGS} -threaded -rtsopts -hide-all-packages \
   -package base -package containers -package unix \
   -package ghc -package ghc-boot \
-  -inative-hs/ghcd-mcp \
+  -inative-hs/ghcd \
   -inative-hs/decl-scc-frontend \
-  native-hs/ghcd-mcp/GhcdMcpMain.hs \
+  native-hs/ghcd/GhcdMcpMain.hs \
   -outputdir "${OUTDIR}" -o "${SERVER}"
 # shellcheck disable=SC2086
 bounded "${PINNED_GHC}" --make -O1 ${STRICT_FLAGS} -threaded -rtsopts -hide-all-packages \
   -package base -package containers -package directory -package unix \
   -package ghc -package ghc-boot \
-  -inative-hs/ghcd-mcp \
+  -inative-hs/ghcd \
   -inative-hs/decl-scc-frontend \
-  native-hs/ghcd-mcp/GhcdMcpCheck.hs \
+  native-hs/ghcd/GhcdMcpCheck.hs \
   -outputdir "${OUTDIR}" -o "${CHECK}"
 
 run_gate() {
@@ -106,8 +106,8 @@ run_gate "hermetic" 500 "${CHECK}" +RTS -N2 -RTS
 run_gate "poisoned-path" 500 env "PATH=/nonexistent-poison" "${CHECK}" +RTS -N2 -RTS
 
 echo "check-ghcd-mcp: stdio end-to-end probe"
-SEED_REL="native-hs/ghcd-mcp/seed-demo.ws"
-REQ='{"jsonrpc":"2.0","id":1,"method":"ghcd.speculate_patch","params":{"base_epoch":0,"edits":[{"file":"native-hs/ghcd-mcp/seed-demo.ws","start_line":3,"end_line":3,"replacement":["def inc x = (+ x 9)"]}]}}'
+SEED_REL="native-hs/ghcd/seed-demo.ws"
+REQ='{"jsonrpc":"2.0","id":1,"method":"ghcd.speculate_patch","params":{"base_epoch":0,"edits":[{"file":"native-hs/ghcd/seed-demo.ws","start_line":3,"end_line":3,"replacement":["def inc x = (+ x 9)"]}]}}'
 RESP="$(printf '%s\n' "${REQ}" | "${SERVER}" --stdio --seed "${SEED_REL}")"
 printf '%s\n' "${RESP}"
 case "${RESP}" in
@@ -133,7 +133,7 @@ echo "${DIAG1}" | grep -q '"code":"GHC-00005"' || { echo "check-ghcd-mcp: expect
 echo "check-ghcd-mcp: diagnostics probe GREEN"
 
 echo "check-ghcd-mcp: stdio .hs probe (real GHC parser)"
-HS_RESP="$(printf '%s\n' '{"jsonrpc":"2.0","id":7,"method":"ghcd.inspect_holes","params":{"epoch":0}}' | "${SERVER}" --stdio --seed "native-hs/ghcd-mcp/HsHoles.hs")"
+HS_RESP="$(printf '%s\n' '{"jsonrpc":"2.0","id":7,"method":"ghcd.inspect_holes","params":{"epoch":0}}' | "${SERVER}" --stdio --seed "native-hs/ghcd/HsHoles.hs")"
 printf '%s\n' "${HS_RESP}"
 case "${HS_RESP}" in
   *'"id":"h0"'*'"expected":"Int"'*) echo "check-ghcd-mcp: stdio .hs probe GREEN" ;;
@@ -141,7 +141,7 @@ case "${HS_RESP}" in
 esac
 
 echo "check-ghcd-mcp: batch --diagnostics-json .hs probe (real GHC errors)"
-DIAGHS="$("${SERVER}" --diagnostics-json "native-hs/ghcd-mcp/HsBroken.hs")"
+DIAGHS="$("${SERVER}" --diagnostics-json "native-hs/ghcd/HsBroken.hs")"
 printf '%s\n' "${DIAGHS}"
 case "${DIAGHS}" in
   *'"code":"GHC-00013"'*'parse error'*) echo "check-ghcd-mcp: diagnostics .hs probe GREEN" ;;
