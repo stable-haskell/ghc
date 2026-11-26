@@ -2,14 +2,14 @@
 
 _Periodic anomaly & parity pass over `docs/reports/perf-history.json`: flags anything that sticks out or is off. Advisory: counts never fail ingestion; `--enforce-cadence` and `--fail-on-critical` opt into hard gates._
 
-Audited at 2026-11-25T15:56:45Z (HEAD `bf6838f79aee207555de2fc74fe93aef42bec21c`). Snapshots: `52` (latest `2026-11-25-post-wave40-darwin4`).
+Audited at 2026-11-26T02:09:03Z (HEAD `0be914269dc3cbdc6bea919d911762d3685cafc8`). Snapshots: `52` (latest `2026-11-25-post-wave40-darwin4`).
 
 ## Cadence
 
 | Probe | Commits | Status |
 | --- | --- | --- |
-| Since snapshot `2026-11-25-post-wave40-darwin4` (`41f279802`) | 48 | `FRESH` |
-| Since last audit (`ddae5bc5567a56f7cb28901138cefbc1341f4061`) | 4 | `FRESH` |
+| Since snapshot `2026-11-25-post-wave40-darwin4` (`41f279802`) | 62 | `FRESH` |
+| Since last audit (`bf6838f79aee207555de2fc74fe93aef42bec21c`) | 14 | `FRESH` |
 
 Cadence gate: `100` commits (`FRESH` = `< 100` commits since last audit/snapshot, `DUE` = `>= 100`). `--enforce-cadence` exits non-zero when the audit is `DUE`.
 
@@ -24,13 +24,13 @@ Cadence gate: `100` commits (`FRESH` = `< 100` commits since last audit/snapshot
 | `A5` | 63 |
 | `A6` | 13 |
 | `A7` | 0 |
-| `A8` | 3 |
-| Total | 105 |
+| `A8` | 0 |
+| Total | 102 |
 
 | Severity | Findings |
 | --- | --- |
 | `CRITICAL` | 0 |
-| `WARNING` | 102 |
+| `WARNING` | 99 |
 | `INFO` | 3 |
 
 ## Findings
@@ -143,15 +143,6 @@ Cadence gate: `100` commits (`FRESH` = `< 100` commits since last audit/snapshot
 - [`WARNING`] self-compile-hello:backend has no temurin warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
 - [`WARNING`] self-compile-hello:source_composite has no graalvm warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
 - [`WARNING`] self-compile-hello:source_composite has no temurin warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-
-### A8
-
-- [`WARNING`] A8: ab_experiment iso-02b-immediate-return-cont (verdict opt-in) is stale-needs-reeval: watched epoch component(s) advanced past its compiler_epoch (triggers: jstg-opt, codegen; last_eval_commit 5fa39064d); re-run the paired ABBA via scripts/run_ab_reeval.py
-- [`WARNING`] A8: ab_experiment iso-06-tmc (verdict opt-in) is stale-needs-reeval: watched epoch component(s) advanced past its compiler_epoch (triggers: jstg-opt, mstg-opt-general; last_eval_commit 2592a5cad); re-run the paired ABBA via scripts/run_ab_reeval.py
-- [`WARNING`] A8: ab_experiment iso-07c-generational-zgc (verdict opt-in) is stale-needs-reeval: watched epoch component(s) advanced past its compiler_epoch (triggers: fusion-scalar-boxing-strip, codegen; last_eval_commit d53e080c0); re-run the paired ABBA via scripts/run_ab_reeval.py
-
-### A6
-
 - [`INFO`] clr_nofib_summary is null on latest snapshot 2026-11-25-post-wave40-darwin4 and was never populated
 - [`INFO`] llvm_phaseb_nofib_summary is null on latest snapshot 2026-11-25-post-wave40-darwin4 and was never populated
 - [`INFO`] wasmgc_nofib_summary is null on latest snapshot 2026-11-25-post-wave40-darwin4 and was never populated

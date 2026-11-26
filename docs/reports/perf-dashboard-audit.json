@@ -3,24 +3,23 @@
     "by_detector": {
       "A3": 26,
       "A5": 63,
-      "A6": 13,
-      "A8": 3
+      "A6": 13
     },
     "by_severity": {
       "INFO": 3,
-      "WARNING": 102
+      "WARNING": 99
     },
-    "total": 105
+    "total": 102
   },
-  "audited_at_utc": "2026-11-25T15:56:45Z",
-  "audited_head_commit": "bf6838f79aee207555de2fc74fe93aef42bec21c",
+  "audited_at_utc": "2026-11-26T02:09:03Z",
+  "audited_head_commit": "0be914269dc3cbdc6bea919d911762d3685cafc8",
   "cadence": {
     "audit_status": "FRESH",
-    "audited_head_commit": "ddae5bc5567a56f7cb28901138cefbc1341f4061",
+    "audited_head_commit": "bf6838f79aee207555de2fc74fe93aef42bec21c",
     "cadence_commits": 100,
-    "commits_since_audit": 4,
-    "commits_since_snapshot": 48,
-    "head_commit": "bf6838f79aee207555de2fc74fe93aef42bec21c",
+    "commits_since_audit": 14,
+    "commits_since_snapshot": 62,
+    "head_commit": "0be914269dc3cbdc6bea919d911762d3685cafc8",
     "latest_snapshot_commit": "41f279802",
     "latest_snapshot_id": "2026-11-25-post-wave40-darwin4",
     "snapshot_status": "FRESH"
@@ -1123,24 +1122,6 @@
       "cell": "self-compile-hello:source_composite",
       "detector": "A6",
       "message": "self-compile-hello:source_composite has no temurin warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "cell": "iso-02b-immediate-return-cont",
-      "detector": "A8",
-      "message": "A8: ab_experiment iso-02b-immediate-return-cont (verdict opt-in) is stale-needs-reeval: watched epoch component(s) advanced past its compiler_epoch (triggers: jstg-opt, codegen; last_eval_commit 5fa39064d); re-run the paired ABBA via scripts/run_ab_reeval.py",
-      "severity": "WARNING"
-    },
-    {
-      "cell": "iso-06-tmc",
-      "detector": "A8",
-      "message": "A8: ab_experiment iso-06-tmc (verdict opt-in) is stale-needs-reeval: watched epoch component(s) advanced past its compiler_epoch (triggers: jstg-opt, mstg-opt-general; last_eval_commit 2592a5cad); re-run the paired ABBA via scripts/run_ab_reeval.py",
-      "severity": "WARNING"
-    },
-    {
-      "cell": "iso-07c-generational-zgc",
-      "detector": "A8",
-      "message": "A8: ab_experiment iso-07c-generational-zgc (verdict opt-in) is stale-needs-reeval: watched epoch component(s) advanced past its compiler_epoch (triggers: fusion-scalar-boxing-strip, codegen; last_eval_commit d53e080c0); re-run the paired ABBA via scripts/run_ab_reeval.py",
       "severity": "WARNING"
     },
     {
