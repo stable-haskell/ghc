@@ -13,13 +13,13 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | --- | --- | --- |
 | keep-user | 46 | Supported user-facing runtime/driver contract. |
 | keep-diagnostic | 74 | Load-bearing diagnostic/verification/profiling or harness switch. |
-| retire-commit-default | 38 | Experimental wave/ISO switch; commit to one default, delete the branch. |
-| retire-dead | 212 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **370** | across 921 production references |
+| retire-commit-default | 40 | Experimental wave/ISO switch; commit to one default, delete the branch. |
+| retire-dead | 213 | Unread/orphaned; delete lookup and plumbing. |
+| **total** | **373** | across 923 production references |
 
 | Kind | Count |
 | --- | --- |
-| sysprop | 89 |
+| sysprop | 92 |
 | env | 267 |
 | compiler-flag | 14 |
 
@@ -171,7 +171,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_GHC_LIBDIR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_GHC_ROOT` | env | keep-diagnostic | `unset` | 4 | 0 | 0 | 0 |
 | `GHC_JVM_GOAL_STATE` | env | keep-diagnostic | `str(ROOT` | 2 | 3 | 0 | 0 |
-| `GHC_JVM_HOME` | env | keep-user | `unset` | 46 | 71 | 2 | 3 |
+| `GHC_JVM_HOME` | env | keep-user | `unset` | 46 | 74 | 2 | 3 |
 | `GHC_JVM_INNER_TIMER_STDERR` | env | keep-diagnostic | `unset` | 7 | 1 | 0 | 3 |
 | `GHC_JVM_INSTALL_LAYOUT_MAKEFILE` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `GHC_JVM_INSTALL_PREFIX` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
@@ -310,7 +310,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_ORACLE_OUT` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_PACKAGE_PATH` | env | keep-diagnostic | `unset` | 4 | 0 | 0 | 0 |
 | `GHC_PINNED_SRC` | env | keep-diagnostic | `unset` | 4 | 11 | 1 | 0 |
-| `GHC_PKG` | env | keep-diagnostic | `unset` | 9 | 3 | 0 | 0 |
+| `GHC_PKG` | env | keep-diagnostic | `unset` | 9 | 5 | 1 | 0 |
 | `GHC_REV` | env | keep-diagnostic | `unset` | 4 | 15 | 3 | 0 |
 | `GHC_REVISION` | env | retire-dead | `unset` | 0 | 15 | 4 | 0 |
 | `GHC_REV_DEFAULT` | env | keep-diagnostic | `unset` | 2 | 0 | 1 | 0 |
@@ -364,8 +364,9 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.unboxedPrimThunk` | sysprop | retire-commit-default | `unset` | 1 | 3 | 6 | 1 |
 | `ghcjvm.codegen.wideConSubclasses` | sysprop | retire-dead | `unset` | 0 | 1 | 1 | 0 |
 | `ghcjvm.codegen.wideFlatThunk` | sysprop | retire-commit-default | `unset` | 1 | 3 | 2 | 1 |
+| `ghcjvm.compiler` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.dap.armed` | sysprop | retire-commit-default | `false` | 1 | 0 | 0 | 1 |
-| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 28 | 238 | 107 | 28 |
+| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 28 | 240 | 109 | 28 |
 | `ghcjvm.ffi.allowJavaFfi` | sysprop | retire-commit-default | `false` | 1 | 6 | 3 | 1 |
 | `ghcjvm.ffi.javaAllowlist` | sysprop | retire-commit-default | `unset` | 1 | 6 | 3 | 1 |
 | `ghcjvm.fixture` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
@@ -404,11 +405,13 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.rts.fastRuntime` | sysprop | retire-dead | `unset` | 0 | 2 | 2 | 0 |
 | `ghcjvm.rts.flatExactPic` | sysprop | retire-commit-default | `false` | 1 | 2 | 1 | 1 |
 | `ghcjvm.rts.flatPap` | sysprop | retire-commit-default | `unset` | 1 | 17 | 1 | 1 |
+| `ghcjvm.rts.prof` | sysprop | retire-commit-default | `false` | 1 | 6 | 9 | 1 |
 | `ghcjvm.rts.releaseBoundedTail` | sysprop | retire-commit-default | `unset` | 3 | 3 | 1 | 3 |
 | `ghcjvm.rts.selectorThunk` | sysprop | retire-commit-default | `unset` | 4 | 14 | 4 | 4 |
 | `ghcjvm.rts.topCache` | sysprop | retire-dead | `unset` | 0 | 1 | 1 | 0 |
 | `ghcjvm.rts.traceJit` | sysprop | retire-dead | `unset` | 0 | 3 | 3 | 0 |
 | `ghcjvm.rts.wideFlatThunk` | sysprop | retire-commit-default | `true` | 1 | 1 | 1 | 1 |
+| `ghcjvm.rts.xc` | sysprop | retire-commit-default | `false` | 1 | 7 | 13 | 1 |
 | `ghcjvm.sccSupermethod` | sysprop | retire-commit-default | `true` | 1 | 20 | 2 | 1 |
 | `ghcjvm.secretNewFlag` | sysprop | retire-dead | `false` | 0 | 2 | 0 | 0 |
 | `ghcjvm.startup.noop.trace` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
