@@ -6,7 +6,7 @@
     "incomplete_tracks": 11,
     "ready_parallel": 16
   },
-  "commits_24h": 94,
+  "commits_24h": 103,
   "dep_graph": {
     "layers": {
       "cas-declscc": 1,
@@ -39,19 +39,15 @@
       "testsuite-pixel",
       "zero-io-pkg-cas"
     ],
-    "working_now": {
-      "zero-io-pkg-cas": [
-        "wt-wasmgc-jsffi: b8_1a_wo_p1"
-      ]
-    }
+    "working_now": {}
   },
   "flags": {
     "keep": 120,
-    "retire": 253,
-    "total": 373
+    "retire": 254,
+    "total": 374
   },
-  "generated_utc": "2026-11-26 11:35 UTC",
-  "head": "944ce62f0",
+  "generated_utc": "2026-11-26 13:35 UTC",
+  "head": "a858d47a4",
   "islands": {
     "current": 43,
     "peak": 228,
@@ -257,76 +253,76 @@
   },
   "recent_commits": [
     {
-      "domain": "CAS/IR",
-      "sha": "944ce62f0",
-      "subject": "feat(pkg-cas): wire .pkg-cas verification/projection hook into phase seams",
-      "when": "2026-11-26 19:58"
-    },
-    {
-      "domain": "RTS",
-      "sha": "5693037e2",
-      "subject": "WO-OPTASM-COMPILE-BUCKET-8-3A: forward -package-db and -with-rtsopts to the pinned frontend",
-      "when": "2026-11-26 19:50"
-    },
-    {
-      "domain": "GEN",
-      "sha": "98ea75274",
-      "subject": "chore(dashboard): refresh live remotes and Batch-8 WORKING NOW graph",
-      "when": "2026-11-26 20:02"
-    },
-    {
-      "domain": "GEN",
-      "sha": "f8d185e9a",
-      "subject": "feat(dashboard): interactive layered SVG dependency graph + mermaid DAG",
-      "when": "2026-11-26 19:53"
-    },
-    {
-      "domain": "RTS",
-      "sha": "b2a249acf",
-      "subject": "feat(dashboard): add 8 completed DONE tracks and update today's PureTH/CCS/opt-O1/flagship progress",
-      "when": "2026-11-26 19:21"
-    },
-    {
       "domain": "CONSOLIDATION",
-      "sha": "3a88d59e0",
-      "subject": "chore(flag-sprawl): refresh registry after Batch-7 commits",
-      "when": "2026-11-26 19:21"
-    },
-    {
-      "domain": "CONSOLIDATION",
-      "sha": "70b52d0ad",
-      "subject": "chore(flag-sprawl): retire commit-default toggles (Batch P3)",
-      "when": "2026-11-26 18:50"
-    },
-    {
-      "domain": "GEN",
-      "sha": "1216c256e",
-      "subject": "test(compiler): 7-5B HotMethodOutliner budget audit across the emitter",
-      "when": "2026-11-26 19:10"
-    },
-    {
-      "domain": "RTS",
-      "sha": "a517f0344",
-      "subject": "w42-3c: outline MVar.tryTakeSlow + StmTxn.reset cold arms under C2 budget",
-      "when": "2026-11-26 18:54"
-    },
-    {
-      "domain": "GEN",
-      "sha": "924ced793",
-      "subject": "feat(ghcd): corpus commutation fuzz plus DapRuntimeGate schedule litmus",
-      "when": "2026-11-26 19:03"
+      "sha": "a858d47a4",
+      "subject": "w42-3d-fix+w42-3e: restore w42b-body-runs pin, fold SingleEntry instanceof (WO-11-3A)",
+      "when": "2026-11-26 22:03"
     },
     {
       "domain": "PIXEL",
-      "sha": "1c3f714f6",
-      "subject": "test(runtests-jvm): live -O2 & PureTH smoke triad for run_upstream_runtests + jvm driver (WO-7-4B)",
-      "when": "2026-11-26 19:00"
+      "sha": "ac8c11dcc",
+      "subject": "fix(pixel-matrix): merge successive ingest --out instead of clobbering (WO-11-2A)",
+      "when": "2026-11-26 22:02"
+    },
+    {
+      "domain": "CONSOLIDATION",
+      "sha": "61cd53178",
+      "subject": "chore(flag-sprawl): sync registry after Batch-10 commits",
+      "when": "2026-11-26 21:40"
+    },
+    {
+      "domain": "GEN",
+      "sha": "5310a6833",
+      "subject": "w42-3d: split forceDirectBodySlow per arm for Temurin C2 inlineability (WO-10-3A)",
+      "when": "2026-11-26 21:33"
+    },
+    {
+      "domain": "GEN",
+      "sha": "0a0fa2f79",
+      "subject": "fix(driver): typecheck-only success for effective -fno-code (WO-10-4A)",
+      "when": "2026-11-26 21:21"
+    },
+    {
+      "domain": "STACKAGE",
+      "sha": "7fe3563ce",
+      "subject": "test(stackage): link live closure to JVM run; add hs-boot mutual pair",
+      "when": "2026-11-26 21:15"
+    },
+    {
+      "domain": "STACKAGE",
+      "sha": "7ebaebed3",
+      "subject": "test(stackage): live multi-module closure smoke via frontend -c batch",
+      "when": "2026-11-26 21:04"
+    },
+    {
+      "domain": "CONSOLIDATION",
+      "sha": "da2020af9",
+      "subject": "chore(flag-sprawl): refresh registry after Batch-9 commits",
+      "when": "2026-11-26 20:52"
+    },
+    {
+      "domain": "GEN",
+      "sha": "f04672d4e",
+      "subject": "test(stg-mstg): real-corpus differential STG->MSTG seam lint suite (WO-B9-3A)",
+      "when": "2026-11-26 20:27"
+    },
+    {
+      "domain": "PIXEL",
+      "sha": "6fbcf2ffc",
+      "subject": "fix(matrix): strip C-input leak from JVM wrapper argv (WO-9-4A)",
+      "when": "2026-11-26 20:24"
     },
     {
       "domain": "RTS",
-      "sha": "6de0c6a44",
-      "subject": "feat(ccs-cli): wire -prof/-px/+RTS -p/-xc CLI and CcsProfPhaseHook (WO-7-4A)",
-      "when": "2026-11-26 18:54"
+      "sha": "958f5b4de",
+      "subject": "feat(ccs): Slice 2 -fprof-auto / CostCentreStack codegen attribution",
+      "when": "2026-11-26 20:16"
+    },
+    {
+      "domain": "GEN",
+      "sha": "b9cb21977",
+      "subject": "chore(dashboard): 20:35 JST 2h refresh with 4-host live telemetry",
+      "when": "2026-11-26 20:35"
     }
   ],
   "remotes": {
@@ -1242,20 +1238,8 @@
   ],
   "worktrees": [
     {
-      "ahead": 0,
-      "behind": 4,
-      "branch": "feat/b8-wo-p1",
-      "dirty": true,
-      "head": "b2a249acf",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
-      "running": true,
-      "stale": false,
-      "task": "b8_1a_wo_p1"
-    },
-    {
       "ahead": 11,
-      "behind": 411,
+      "behind": 423,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -1267,22 +1251,10 @@
     },
     {
       "ahead": 1,
-      "behind": 22,
-      "branch": "feat/b6-eco-cardano-simplex",
+      "behind": 2,
+      "branch": "feat/b11-runtests-stock-baseline",
       "dirty": false,
-      "head": "2904d7b6f",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 0,
-      "branch": "feat/b9-boot-stg-mstg-parity",
-      "dirty": false,
-      "head": "65a1d194b",
+      "head": "cacc21ce8",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
       "running": false,
@@ -1291,22 +1263,10 @@
     },
     {
       "ahead": 1,
-      "behind": 0,
-      "branch": "feat/b9-testsuite-next-bucket",
+      "behind": 2,
+      "branch": "feat/b11-w42-fix-and-next",
       "dirty": false,
-      "head": "86bd187db",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 0,
-      "branch": "feat/b9-ccs-codegen",
-      "dirty": false,
-      "head": "d3e391441",
+      "head": "d59b9357b",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
       "running": false,
@@ -1315,7 +1275,7 @@
     },
     {
       "ahead": 1,
-      "behind": 13,
+      "behind": 25,
       "branch": "feat/b7-flag-sprawl-p3",
       "dirty": false,
       "head": "7af3caf8d",
@@ -1327,7 +1287,7 @@
     },
     {
       "ahead": 1,
-      "behind": 4,
+      "behind": 16,
       "branch": "feat/dashboard-dep-graph",
       "dirty": false,
       "head": "8c5ce1adb",
@@ -1339,7 +1299,7 @@
     },
     {
       "ahead": 0,
-      "behind": 383,
+      "behind": 395,
       "branch": "feat/w35f-bignum-arith-show-fast",
       "dirty": false,
       "head": "1ab27baa1",
@@ -1351,7 +1311,7 @@
     },
     {
       "ahead": 0,
-      "behind": 142,
+      "behind": 154,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -1363,7 +1323,7 @@
     },
     {
       "ahead": 0,
-      "behind": 612,
+      "behind": 624,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -1375,7 +1335,7 @@
     },
     {
       "ahead": 0,
-      "behind": 340,
+      "behind": 352,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -1386,8 +1346,32 @@
       "task": ""
     },
     {
+      "ahead": 0,
+      "behind": 2,
+      "branch": "feat/b11-testsuite-fail-bucket",
+      "dirty": false,
+      "head": "61cd53178",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 0,
+      "behind": 7,
+      "branch": "feat/b10-wo-p1",
+      "dirty": false,
+      "head": "da2020af9",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
       "ahead": 1,
-      "behind": 108,
+      "behind": 120,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -1399,7 +1383,7 @@
     },
     {
       "ahead": 1,
-      "behind": 272,
+      "behind": 284,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -1411,7 +1395,7 @@
     },
     {
       "ahead": 1,
-      "behind": 133,
+      "behind": 145,
       "branch": "feat/p4-native-hs-cpp",
       "dirty": false,
       "head": "796bfa2a2",
@@ -1423,7 +1407,7 @@
     },
     {
       "ahead": 5,
-      "behind": 193,
+      "behind": 205,
       "branch": "feat/demo-highlights-full-cli-exes",
       "dirty": false,
       "head": "9e54788f4",
@@ -1435,7 +1419,7 @@
     },
     {
       "ahead": 1,
-      "behind": 193,
+      "behind": 205,
       "branch": "feat/w34az-integer-pow-intrinsic",
       "dirty": false,
       "head": "dce350357",
@@ -1447,7 +1431,7 @@
     },
     {
       "ahead": 1,
-      "behind": 98,
+      "behind": 110,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -1458,8 +1442,20 @@
       "task": ""
     },
     {
+      "ahead": 1,
+      "behind": 34,
+      "branch": "feat/b6-eco-cardano-simplex",
+      "dirty": false,
+      "head": "2904d7b6f",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
       "ahead": 5,
-      "behind": 623,
+      "behind": 635,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -1471,7 +1467,7 @@
     },
     {
       "ahead": 1,
-      "behind": 85,
+      "behind": 97,
       "branch": "fix/pixel-stderr-baseline-flags",
       "dirty": false,
       "head": "f5f05157c",
@@ -1483,7 +1479,7 @@
     },
     {
       "ahead": 1,
-      "behind": 108,
+      "behind": 120,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -1495,7 +1491,7 @@
     },
     {
       "ahead": 1,
-      "behind": 272,
+      "behind": 284,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

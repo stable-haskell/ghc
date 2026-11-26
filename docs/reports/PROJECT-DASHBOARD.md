@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `944ce62f0` - master - Generated 2026-11-26 11:35 UTC.
+HEAD `a858d47a4` - master - Generated 2026-11-26 13:35 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,8 +9,8 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
 - Island consolidation: 228 -> 43 dirs (85.6% retired)
-- TODO: 138 / 162 (85.2% [x]); flags: 120 permanent, 253 slated for retirement
-- Fleet: 94 commits / 24h; 22 worktrees tracked
+- TODO: 138 / 162 (85.2% [x]); flags: 120 permanent, 254 slated for retirement
+- Fleet: 103 commits / 24h; 22 worktrees tracked
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
@@ -41,18 +41,18 @@ Work-breakdown audit: 9 IN_FLIGHT, 16 READY_PARALLEL, 11 DEP_GATED across 11 inc
 
 ## Recent master Landings
 
-- `944ce62f0` 2026-11-26 19:58 [CAS/IR] feat(pkg-cas): wire .pkg-cas verification/projection hook into phase seams
-- `5693037e2` 2026-11-26 19:50 [RTS] WO-OPTASM-COMPILE-BUCKET-8-3A: forward -package-db and -with-rtsopts to the pinned frontend
-- `98ea75274` 2026-11-26 20:02 [GEN] chore(dashboard): refresh live remotes and Batch-8 WORKING NOW graph
-- `f8d185e9a` 2026-11-26 19:53 [GEN] feat(dashboard): interactive layered SVG dependency graph + mermaid DAG
-- `b2a249acf` 2026-11-26 19:21 [RTS] feat(dashboard): add 8 completed DONE tracks and update today's PureTH/CCS/opt-O1/flagship progress
-- `3a88d59e0` 2026-11-26 19:21 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-7 commits
-- `70b52d0ad` 2026-11-26 18:50 [CONSOLIDATION] chore(flag-sprawl): retire commit-default toggles (Batch P3)
-- `1216c256e` 2026-11-26 19:10 [GEN] test(compiler): 7-5B HotMethodOutliner budget audit across the emitter
-- `a517f0344` 2026-11-26 18:54 [RTS] w42-3c: outline MVar.tryTakeSlow + StmTxn.reset cold arms under C2 budget
-- `924ced793` 2026-11-26 19:03 [GEN] feat(ghcd): corpus commutation fuzz plus DapRuntimeGate schedule litmus
-- `1c3f714f6` 2026-11-26 19:00 [PIXEL] test(runtests-jvm): live -O2 & PureTH smoke triad for run_upstream_runtests + jvm driver (WO-7-4B)
-- `6de0c6a44` 2026-11-26 18:54 [RTS] feat(ccs-cli): wire -prof/-px/+RTS -p/-xc CLI and CcsProfPhaseHook (WO-7-4A)
+- `a858d47a4` 2026-11-26 22:03 [CONSOLIDATION] w42-3d-fix+w42-3e: restore w42b-body-runs pin, fold SingleEntry instanceof (WO-11-3A)
+- `ac8c11dcc` 2026-11-26 22:02 [PIXEL] fix(pixel-matrix): merge successive ingest --out instead of clobbering (WO-11-2A)
+- `61cd53178` 2026-11-26 21:40 [CONSOLIDATION] chore(flag-sprawl): sync registry after Batch-10 commits
+- `5310a6833` 2026-11-26 21:33 [GEN] w42-3d: split forceDirectBodySlow per arm for Temurin C2 inlineability (WO-10-3A)
+- `0a0fa2f79` 2026-11-26 21:21 [GEN] fix(driver): typecheck-only success for effective -fno-code (WO-10-4A)
+- `7fe3563ce` 2026-11-26 21:15 [STACKAGE] test(stackage): link live closure to JVM run; add hs-boot mutual pair
+- `7ebaebed3` 2026-11-26 21:04 [STACKAGE] test(stackage): live multi-module closure smoke via frontend -c batch
+- `da2020af9` 2026-11-26 20:52 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-9 commits
+- `f04672d4e` 2026-11-26 20:27 [GEN] test(stg-mstg): real-corpus differential STG->MSTG seam lint suite (WO-B9-3A)
+- `6fbcf2ffc` 2026-11-26 20:24 [PIXEL] fix(matrix): strip C-input leak from JVM wrapper argv (WO-9-4A)
+- `958f5b4de` 2026-11-26 20:16 [RTS] feat(ccs): Slice 2 -fprof-auto / CostCentreStack codegen attribution
+- `b9cb21977` 2026-11-26 20:35 [GEN] chore(dashboard): 20:35 JST 2h refresh with 4-host live telemetry
 
 ## Dependency Graph
 
@@ -110,18 +110,18 @@ flowchart LR
 
 ## Recent master Landings
 
-- `944ce62f0` 2026-11-26 19:58 [CAS/IR] feat(pkg-cas): wire .pkg-cas verification/projection hook into phase seams
-- `5693037e2` 2026-11-26 19:50 [RTS] WO-OPTASM-COMPILE-BUCKET-8-3A: forward -package-db and -with-rtsopts to the pinned frontend
-- `98ea75274` 2026-11-26 20:02 [GEN] chore(dashboard): refresh live remotes and Batch-8 WORKING NOW graph
-- `f8d185e9a` 2026-11-26 19:53 [GEN] feat(dashboard): interactive layered SVG dependency graph + mermaid DAG
-- `b2a249acf` 2026-11-26 19:21 [RTS] feat(dashboard): add 8 completed DONE tracks and update today's PureTH/CCS/opt-O1/flagship progress
-- `3a88d59e0` 2026-11-26 19:21 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-7 commits
-- `70b52d0ad` 2026-11-26 18:50 [CONSOLIDATION] chore(flag-sprawl): retire commit-default toggles (Batch P3)
-- `1216c256e` 2026-11-26 19:10 [GEN] test(compiler): 7-5B HotMethodOutliner budget audit across the emitter
-- `a517f0344` 2026-11-26 18:54 [RTS] w42-3c: outline MVar.tryTakeSlow + StmTxn.reset cold arms under C2 budget
-- `924ced793` 2026-11-26 19:03 [GEN] feat(ghcd): corpus commutation fuzz plus DapRuntimeGate schedule litmus
-- `1c3f714f6` 2026-11-26 19:00 [PIXEL] test(runtests-jvm): live -O2 & PureTH smoke triad for run_upstream_runtests + jvm driver (WO-7-4B)
-- `6de0c6a44` 2026-11-26 18:54 [RTS] feat(ccs-cli): wire -prof/-px/+RTS -p/-xc CLI and CcsProfPhaseHook (WO-7-4A)
+- `a858d47a4` 2026-11-26 22:03 [CONSOLIDATION] w42-3d-fix+w42-3e: restore w42b-body-runs pin, fold SingleEntry instanceof (WO-11-3A)
+- `ac8c11dcc` 2026-11-26 22:02 [PIXEL] fix(pixel-matrix): merge successive ingest --out instead of clobbering (WO-11-2A)
+- `61cd53178` 2026-11-26 21:40 [CONSOLIDATION] chore(flag-sprawl): sync registry after Batch-10 commits
+- `5310a6833` 2026-11-26 21:33 [GEN] w42-3d: split forceDirectBodySlow per arm for Temurin C2 inlineability (WO-10-3A)
+- `0a0fa2f79` 2026-11-26 21:21 [GEN] fix(driver): typecheck-only success for effective -fno-code (WO-10-4A)
+- `7fe3563ce` 2026-11-26 21:15 [STACKAGE] test(stackage): link live closure to JVM run; add hs-boot mutual pair
+- `7ebaebed3` 2026-11-26 21:04 [STACKAGE] test(stackage): live multi-module closure smoke via frontend -c batch
+- `da2020af9` 2026-11-26 20:52 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-9 commits
+- `f04672d4e` 2026-11-26 20:27 [GEN] test(stg-mstg): real-corpus differential STG->MSTG seam lint suite (WO-B9-3A)
+- `6fbcf2ffc` 2026-11-26 20:24 [PIXEL] fix(matrix): strip C-input leak from JVM wrapper argv (WO-9-4A)
+- `958f5b4de` 2026-11-26 20:16 [RTS] feat(ccs): Slice 2 -fprof-auto / CostCentreStack codegen attribution
+- `b9cb21977` 2026-11-26 20:35 [GEN] chore(dashboard): 20:35 JST 2h refresh with 4-host live telemetry
 
 ## Remote Hosts
 
