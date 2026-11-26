@@ -30,9 +30,9 @@ cd "$ROOT"
 COMMON="-O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
   -package base -package bytestring -package containers \
   -package directory -package filepath \
-  -inative-hs/host-vm-ffi -inative-hs/cil-writer \
+  -inative-hs/host-vm-ffi -inative-hs/clr \
   -inative-hs/codegen -inative-hs/jstg \
-  -inative-hs/wasmgc -inative-hs/wasmgc-writer"
+  -inative-hs/wasmgc"
 # shellcheck disable=SC2086
 timeout -k 10 600 "$GHC" --make $COMMON \
   -main-is Main native-hs/host-vm-ffi/HostVmFfiMain.hs \

@@ -60,7 +60,7 @@
 --   -package directory -package filepath -package process \\
 --   -inative-hs\/stg-to-mstg -inative-hs\/mstg -inative-hs\/jstg \\
 --   -inative-hs\/jstg \\
---   -inative-hs\/mstg -inative-hs\/cil-writer \\
+--   -inative-hs\/mstg -inative-hs\/clr \\
 --   -inative-hs\/codegen -inative-hs\/jstg \\
 --   -inative-hs\/got-info-table \\
 --   -main-is Main native-hs\/stg-to-mstg\/StgToMstgCheck.hs \\

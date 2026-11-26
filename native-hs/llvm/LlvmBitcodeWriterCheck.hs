@@ -16,7 +16,7 @@
 -- @
 -- GHC=\/nix\/store\/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14\/bin\/ghc
 -- $GHC -O1 -Wall -Werror -outputdir \/tmp\/wt-llvm-a1-build \\
---   -inative-hs\/llvm-bitcode --make native-hs\/llvm-bitcode\/LlvmBitcodeWriterCheck.hs \\
+--   -inative-hs\/llvm --make native-hs\/llvm\/LlvmBitcodeWriterCheck.hs \\
 --   -o \/tmp\/wt-llvm-a1-build\/check && \/tmp\/wt-llvm-a1-build\/check
 -- @
 module Main (main) where

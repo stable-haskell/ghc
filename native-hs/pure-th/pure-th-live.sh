@@ -78,15 +78,15 @@ INCLUDES="\
   -inative-hs/mstg \
   -inative-hs/mstg \
   -inative-hs/codegen \
-  -inative-hs/cil-writer \
+  -inative-hs/clr \
   -inative-hs/codegen \
   -inative-hs/codegen \
   -inative-hs/codegen \
   -inative-hs/arm32 \
   -inative-hs/arm32 \
   -inative-hs/got-info-table \
-  -inative-hs/wasmgc-writer \
-  -inative-hs/llvm-bitcode \
+  -inative-hs/wasmgc \
+  -inative-hs/llvm \
   -inative-hs/llvm \
   -inative-hs/jstg \
   -inative-hs/jstg \

@@ -42,7 +42,7 @@
 -- ghc --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \\
 --   -package base -package bytestring -package containers -package directory \\
 --   -package filepath -package process -package unix -package array \\
---   -inative-hs/stg-to-mstg -inative-hs/mstg -inative-hs/cil-writer \\
+--   -inative-hs/stg-to-mstg -inative-hs/mstg -inative-hs/clr \\
 --   -inative-hs/codegen -inative-hs/got-info-table \\
 --   -inative-hs/codegen -inative-hs/jstg \\
 --   -inative-hs/jstg \\

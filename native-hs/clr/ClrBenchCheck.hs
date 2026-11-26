@@ -39,7 +39,7 @@
 --   -package base -package bytestring -package containers \
 --   -package directory -package filepath -package process \
 --   -inative-hs/clr -inative-hs/mstg \
---   -inative-hs/mstg -inative-hs/cil-writer \
+--   -inative-hs/mstg -inative-hs/clr \
 --   -inative-hs/jstg \
 --   -main-is Main native-hs/clr/ClrBenchCheck.hs \
 --   -o bin/clr-bench-check

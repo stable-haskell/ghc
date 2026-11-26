@@ -34,9 +34,8 @@ library
       ../jstg
       ../jstg
       ../codegen
-      ../cil-writer
-      ../wasmgc-writer
-      ../llvm-bitcode
+      ../clr
+      ../wasmgc
       ../llvm
       ../got-info-table
       ../jstg

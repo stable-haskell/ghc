@@ -1831,13 +1831,13 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/llvm-bitcode/CmmLlvmToBitcodeCheck.hs",
+          "file": "native-hs/llvm/CmmLlvmToBitcodeCheck.hs",
           "line": 34,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/llvm-bitcode/CmmLlvmToBitcodeCheck.hs",
+          "file": "native-hs/llvm/CmmLlvmToBitcodeCheck.hs",
           "line": 99,
           "role": "mention",
           "detail": "mention"
@@ -21524,7 +21524,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 5689,
+          "line": 5710,
           "role": "override",
           "detail": "-Dflag"
         },

@@ -30,7 +30,7 @@
 --   -package base -package bytestring -package containers \\
 --   -package directory -package filepath -package process \\
 --   -outputdir "$TMP/obj" -o "$TMP/llvmproto-check" \\
---   -i/private/tmp/llvmproto-wo18-src/llvm-proto -inative-hs/llvm-bitcode \\
+--   -i/private/tmp/llvmproto-wo18-src/llvm-proto -inative-hs/llvm \\
 --   /private/tmp/llvmproto-wo18-src/llvm-proto/LlvmProtoCheck.hs
 -- @
 module Main (main) where

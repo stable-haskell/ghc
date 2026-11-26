@@ -637,7 +637,7 @@ class ListAdtValueConstructorContractTests(unittest.TestCase):
     list-ADT constructors as values.
 
     See Note [List ADT Value Constructors] in
-    ``native-hs/cil-writer/JstgToCil.hs``.
+    ``native-hs/clr/JstgToCil.hs``.
 
     Regression anchor: the P2-era emit-target refusal
     ``unbound variable: ghc-internal.GHC.Internal.Types.[] [in data case
@@ -691,7 +691,7 @@ class CStringUnpackContractTests(unittest.TestCase):
     ``CString`` string-literal unpack helpers.
 
     See Note [CString Unpacking] in
-    ``native-hs/llvm-bitcode/MstgToLlvmBitcode.hs``.
+    ``native-hs/llvm/MstgToLlvmBitcode.hs``.
 
     Regression anchor: the P2-era emit-target refusal
     ``MstgToLlvmBitcode: unknown callee (external calls unsupported):
@@ -823,7 +823,7 @@ class ForeignClockClrContractTests(unittest.TestCase):
     monotonic-clock ``ccall`` lowering.
 
     See Note [Foreign Clock Calls] in
-    ``native-hs/cil-writer/JstgToCil.hs`` and the ``clockDowncall``
+    ``native-hs/clr/JstgToCil.hs`` and the ``clockDowncall``
     descriptor in ``native-hs/clr/ClrFfiLowering.hs``.
 
     Regression anchor: the pre-fix emit-target refusal
@@ -902,7 +902,7 @@ class ForeignClockLlvmContractTests(unittest.TestCase):
     foreign monotonic-clock ``ccall`` lowering.
 
     See Note [Monotonic Clock Foreign Calls] in
-    ``native-hs/llvm-bitcode/MstgToLlvmBitcode.hs``.
+    ``native-hs/llvm/MstgToLlvmBitcode.hs``.
 
     Regression anchor: the pre-fix emit-target refusal
     ``MstgToLlvmBitcode: foreign static calls unsupported:

@@ -160,14 +160,13 @@ executable pure-th-live-probe
       ../mstg
       ../mstg
       ../codegen
-      ../cil-writer
+      ../clr
       ../codegen
       ../codegen
       ../codegen
       ../arm32
       ../got-info-table
-      ../wasmgc-writer
-      ../llvm-bitcode
+      ../wasmgc
       ../llvm
       ../jstg
       ../jstg

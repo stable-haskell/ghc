@@ -2,7 +2,7 @@
 -- | Phase-2 WasmGC AST layer: Wasm 3.0 tail-call helpers and the
 -- WASI Preview 1 linear-memory bridge.
 --
--- 'WasmModule' (from @native-hs\/wasmgc-writer\/@) has no memory or
+-- 'WasmModule' (from @native-hs\/wasmgc\/@) has no memory or
 -- table section: the WasmGC heap lives in GC objects, not linear
 -- memory. Phase 2 adds an /optional/ host bridge on top of an
 -- unchanged base module:

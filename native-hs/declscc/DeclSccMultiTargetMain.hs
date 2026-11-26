@@ -21,8 +21,8 @@
 --   -package directory -package filepath \\
 --   -inative-hs\/declscc \\
 --   -inative-hs\/mstg -inative-hs\/jstg \\
---   -inative-hs\/mstg -inative-hs\/cil-writer \\
---   -inative-hs\/codegen -inative-hs\/wasmgc-writer \\
+--   -inative-hs\/mstg -inative-hs\/clr \\
+--   -inative-hs\/codegen -inative-hs\/wasmgc \\
 --   -inative-hs\/codegen \\
 --   -inative-hs\/codegen \\
 --   -main-is Main native-hs\/declscc\/DeclSccMultiTargetMain.hs \\
