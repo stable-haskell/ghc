@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Unit and live-repo tests for the flag-sprawl audit (TODO.md lines 513-516).
 
-Covers Java/Haskell/Python/shell/Makefile extraction patterns, dead-flag vs
+Covers Java/Haskell/Python/shell/Makefile extraction patterns (including
+``static final String`` property-constant indirection), dead-flag vs
 test-only vs hot-path classification, ``--check`` drift detection, ``--write``
 determinism, and a live-repo ``--check`` green run.
 
@@ -564,6 +565,196 @@ class MentionOnlyPhantomTriadTest(unittest.TestCase):
         evil_names = {name for (kind, name) in evil if kind == "sysprop"}
         self.assertNotIn("ghcjvm.Fixture.Phantom", evil_names)
         self.assertNotIn(self._FIX[:-1], evil_names)
+
+
+class PropertyConstantTriadTest(unittest.TestCase):
+    """INV-QUAL-007 triad: indirect reads/writes via ``static final`` constants.
+
+    Defect: flags read only through a ``static final String <IDENT> =
+    "ghcjvm..."`` field (same-file ``PROPERTY`` or class-qualified
+    ``ClassName.PROPERTY``) reported ``0`` production readers and ``0`` test
+    references — live case: the codegen refusal-histogram path flag (prod
+    reads via ``System.getProperty(PROPERTY)``, test setup via a qualified
+    ``PROPERTY`` reference). Direct-literal flags such as the
+    import-bootstrap-force flag were unaffected and must not double count
+    once resolution lands.
+
+    regression leg: a synthetic tree replicating the exact indirect shape
+    (constant def, unqualified + qualified reads, set/clear/remove,
+    ``"-D" + CONST``) is counted exactly; the live repo shows nonzero
+    production and test references for the real indirect flag while the
+    direct-literal flag keeps its single production read.
+    positive (+) leg: valid general inputs across the repaired path —
+    unqualified reads with defaults, qualified reads, every override form,
+    same-``PROPERTY``-name disambiguation across classes, and exact metric
+    accuracy (reads/mentions/test/override counts plus default extraction).
+    negative (-) leg: non-constant fields, unknown identifiers, unqualified
+    names with no same-file definition, non-``ghcjvm`` values,
+    uppercase-segment values, and trailing-dot stems all fail closed with
+    zero reads and no crash.
+    """
+
+    # Fragment-built vocabulary (same convention as above): concatenations
+    # never form an exact leaf literal on one source line, so this module
+    # contributes zero live-registry rows itself.
+    _FIX = "ghcjvm.fixture."
+    _LEAF = _FIX + "constLeaf"
+    _OTHER = _FIX + "constOther"
+    _HIST_A = _FIX + "constHistA"
+    _HIST_B = _FIX + "constHistB"
+    _NEG = _FIX + "constNeg"
+    _NONPROP = "com.example." + "NotAProp"
+    _UP = "ghcjvm." + "Fixture.Widget"
+    _HIST_LEAF = "ghcjvm.codegen." + "refusalHistogram"
+    _IMP_LEAF = "ghcjvm.codegen." + "importBootstrapForce"
+
+    INDIRECT_TREE = {
+        "jvm/rts/src/fixture/rts/FixtureConst.java": (
+            "package fixture;\n"
+            "final class FixtureConst {\n"
+            f'  static final String INDIRECT_PROP = "{_LEAF}";\n'
+            f'  static final String OTHER_PROP = "{_OTHER}";\n'
+            "  static boolean readIt() { return Boolean.getBoolean(INDIRECT_PROP); }\n"
+            '  static String readOther() { return System.getProperty(OTHER_PROP, "dflt"); }\n'
+            "}\n"
+        ),
+        "jvm/rts/test/fixture/rts/FixtureConstCheck.java": (
+            "package fixture;\n"
+            "final class FixtureConstCheck {\n"
+            "  void t() {\n"
+            '    System.setProperty(FixtureConst.INDIRECT_PROP, "true");\n'
+            "    String v = System.getProperty(FixtureConst.INDIRECT_PROP);\n"
+            "    System.clearProperty(FixtureConst.INDIRECT_PROP);\n"
+            "    System.getProperties().remove(FixtureConst.INDIRECT_PROP);\n"
+            '    java.util.List<String> cmd = java.util.List.of("-D" + FixtureConst.INDIRECT_PROP + "=1");\n'
+            "    String key = FixtureConst.OTHER_PROP;\n"
+            "  }\n"
+            "}\n"
+        ),
+        "jvm/compiler/src/fixture/opt/FixtureHistA.java": (
+            "package fixture;\n"
+            "final class FixtureHistA {\n"
+            f'  static final String PROPERTY = "{_HIST_A}";\n'
+            "  static String readIt() { return System.getProperty(PROPERTY); }\n"
+            "}\n"
+        ),
+        "jvm/compiler/src/fixture/opt/FixtureHistB.java": (
+            "package fixture;\n"
+            "final class FixtureHistB {\n"
+            f'  static final String PROPERTY = "{_HIST_B}";\n'
+            "  static String readIt() { return System.getProperty(FixtureHistB.PROPERTY); }\n"
+            "}\n"
+        ),
+        "jvm/compiler/test/fixture/opt/FixtureHistCheck.java": (
+            "package fixture;\n"
+            "final class FixtureHistCheck {\n"
+            "  void t() {\n"
+            "    String v = System.getProperty(FixtureHistA.PROPERTY);\n"
+            "    String w = FixtureHistB.PROPERTY;\n"
+            "  }\n"
+            "}\n"
+        ),
+    }
+
+    NEGATIVE_TREE = {
+        "jvm/rts/src/fixture/rts/FixtureNeg.java": (
+            "package fixture;\n"
+            "final class FixtureNeg {\n"
+            f'  String dynamicField = "{_NEG}";\n'
+            "  static String readParam(String p) { return System.getProperty(p); }\n"
+            "  static String readBare() { return System.getProperty(PROPERTY); }\n"
+            f'  static final String WIDGET = "{_UP}";\n'
+            f'  static final String NS = "{_FIX}";\n'
+            "}\n"
+        ),
+        "jvm/rts/test/fixture/rts/FixtureNegCheck.java": (
+            "package fixture;\n"
+            "final class FixtureNegCheck {\n"
+            f'  static final String NOT_A_FLAG = "{_NONPROP}";\n'
+            "  void t() { System.getProperty(NOT_A_FLAG); }\n"
+            "}\n"
+        ),
+    }
+
+    def test_regression_indirect_tree_counts_exactly(self):
+        flags = scan_files(dict(self.INDIRECT_TREE))
+        idx = occ_index(flags)
+        entries = audit.build_inventory(flags)
+        by_name = {(e.kind, e.name): e for e in entries}
+        leaf = by_name[("sysprop", self._LEAF)]
+        # Prod: constant def (mention) + one unqualified getBoolean read.
+        self.assertEqual(leaf.prod_reads, 1)
+        self.assertEqual(leaf.prod_mentions, 1)
+        # Test: getProperty read + set/clear/remove/"-D"+const overrides.
+        self.assertEqual(leaf.test_refs, 5)
+        self.assertEqual(leaf.override_refs, 4)
+        self.assertEqual(leaf.default, "false")
+        self.assertEqual(leaf.bucket, "retire-commit-default")
+        roles = idx[("sysprop", self._LEAF)]
+        self.assertIn("read", roles)
+        self.assertIn("override", roles)
+        self.assertIn("mention", roles)
+
+    def test_regression_live_indirect_flag_has_readers(self):
+        flags = audit.scan_root(REPO)
+        entries = audit.build_inventory(flags)
+        by_name = {(e.kind, e.name): e for e in entries}
+        hist = by_name[("sysprop", self._HIST_LEAF)]
+        # The defect: these were 0 production reads / 0 test refs.
+        self.assertGreaterEqual(hist.prod_reads, 2)
+        self.assertGreaterEqual(hist.test_refs, 2)
+        self.assertGreaterEqual(hist.override_refs, 1)
+        self.assertIn(
+            "jvm/compiler/src/ghcjvm/compiler/RefusalHistogram.java",
+            {d["file"] for d in hist.defining},
+        )
+        # The direct-literal flag keeps exactly one production read: the
+        # constant pass must not duplicate or disturb literal accounting.
+        imp = by_name[("sysprop", self._IMP_LEAF)]
+        self.assertEqual(imp.prod_reads, 1)
+        self.assertGreaterEqual(imp.test_refs, 1)
+
+    def test_positive_defaults_qualified_and_disambiguated(self):
+        flags = scan_files(dict(self.INDIRECT_TREE))
+        entries = audit.build_inventory(flags)
+        by_name = {(e.kind, e.name): e for e in entries}
+        other = by_name[("sysprop", self._OTHER)]
+        self.assertEqual(other.prod_reads, 1)
+        self.assertEqual(other.test_refs, 1)
+        self.assertEqual(other.default, "dflt")
+        hist_a = by_name[("sysprop", self._HIST_A)]
+        hist_b = by_name[("sysprop", self._HIST_B)]
+        # Same simple name PROPERTY in two files resolves per qualifier.
+        self.assertEqual(hist_a.prod_reads, 1)
+        self.assertEqual(hist_a.test_refs, 1)
+        self.assertEqual(hist_b.prod_reads, 1)
+        self.assertEqual(hist_b.test_refs, 1)
+        files_a = {o.path for o in flags[("sysprop", self._HIST_A)].occurrences}
+        files_b = {o.path for o in flags[("sysprop", self._HIST_B)].occurrences}
+        self.assertIn("jvm/compiler/src/fixture/opt/FixtureHistA.java", files_a)
+        self.assertIn("jvm/compiler/src/fixture/opt/FixtureHistB.java", files_b)
+        self.assertNotIn("jvm/compiler/src/fixture/opt/FixtureHistB.java", files_a)
+        self.assertNotIn("jvm/compiler/src/fixture/opt/FixtureHistA.java", files_b)
+
+    def test_negative_non_constants_fail_closed(self):
+        flags = scan_files(dict(self.NEGATIVE_TREE))
+        names = {name for (kind, name) in flags if kind == "sysprop"}
+        # The dynamic field, parameter, undefined name, non-ghcjvm value,
+        # uppercase value, and trailing-dot stem contribute no flag at all:
+        # only the dynamic field's own literal mention survives.
+        self.assertEqual(set(flags), {("sysprop", self._NEG)})
+        entries = audit.build_inventory(flags)
+        by_name = {(e.kind, e.name): e for e in entries}
+        neg = by_name[("sysprop", self._NEG)]
+        self.assertEqual(neg.prod_reads, 0)
+        self.assertEqual(neg.prod_mentions, 1)
+        self.assertEqual(neg.test_refs, 0)
+        self.assertEqual(
+            [(o.path, o.line) for o in flags[("sysprop", self._NEG)].occurrences],
+            [("jvm/rts/src/fixture/rts/FixtureNeg.java", 3)],
+        )
+        self.assertNotIn("com.example.NotAProp", names)
+        self.assertNotIn(self._FIX[:-1], names)
 
 
 if __name__ == "__main__":

@@ -138,6 +138,60 @@ SYSPROP_PARSE_RE = re.compile(
     r"(?P<rest>\s*,[^)]*)?\)"
 )
 SYSPROP_LIT_RE = re.compile(r'"(?P<name>ghcjvm\.[A-Za-z0-9_.]+\.?)\"')
+SYSPROP_SET_LIT_RE = re.compile(
+    r"System\.setProperty\s*\(\s*\"(?P<name>ghcjvm\.[A-Za-z0-9_.]+)\""
+    r"(?P<rest>\s*,[^)]*)?\)"
+)
+SYSPROP_CLEAR_LIT_RE = re.compile(
+    r"System\.clearProperty\s*\(\s*\"(?P<name>ghcjvm\.[A-Za-z0-9_.]+)\"\s*\)"
+)
+SYSPROP_REMOVE_LIT_RE = re.compile(
+    r"System\.getProperties\s*\(\s*\)\s*\.\s*remove\s*"
+    r"\(\s*\"(?P<name>ghcjvm\.[A-Za-z0-9_.]+)\"\s*\)"
+)
+# Identifier (constant-reference) forms.  The referenced constant is resolved
+# through the repo-wide ``static final String`` table built by
+# ``collect_java_property_constants`` (same-file unqualified ``PROPERTY`` or
+# class-qualified ``ClassName.PROPERTY``); an unresolvable identifier (method
+# parameter, local alias, unknown name) never invents a flag.
+CONST_REF = r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*"
+SYSPROP_CONST_CALL_RE = re.compile(
+    r"(?P<acc>Boolean\.getBoolean|System\.getProperty"
+    r"|Integer\.getInteger|Long\.getLong)"
+    r"\s*\(\s*(?P<ref>" + CONST_REF + r")"
+    r"(?P<rest>\s*,[^)]*)?\)"
+)
+SYSPROP_CONST_PARSE_RE = re.compile(
+    r"Boolean\.parseBoolean\s*\(\s*System\.getProperty"
+    r"\s*\(\s*(?P<ref>" + CONST_REF + r")"
+    r"(?P<rest>\s*,[^)]*)?\)"
+)
+SYSPROP_CONST_SET_RE = re.compile(
+    r"System\.setProperty\s*\(\s*(?P<ref>" + CONST_REF + r")\s*,"
+)
+SYSPROP_CONST_CLEAR_RE = re.compile(
+    r"System\.clearProperty\s*\(\s*(?P<ref>" + CONST_REF + r")\s*\)"
+)
+SYSPROP_CONST_REMOVE_RE = re.compile(
+    r"System\.getProperties\s*\(\s*\)\s*\.\s*remove\s*"
+    r"\(\s*(?P<ref>" + CONST_REF + r")\s*\)"
+)
+DASHD_CONST_RE = re.compile(r"\"-D\"\s*\+\s*(?P<ref>" + CONST_REF + r")")
+# Java `static final String <IDENT> = "ghcjvm..."` property-constant fields.
+# Both declaration orders are accepted; arrays (`String[]`) never match.
+CONST_DEF_RE = re.compile(
+    r"\b(?:static\s+final|final\s+static)\s+String\s+"
+    r"(?P<ident>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*"
+    r"\"(?P<name>ghcjvm\.[A-Za-z0-9_.]+)\"\s*;"
+)
+TYPE_DECL_RE = re.compile(
+    r"^\s*(?:(?:public|protected|private|static|final|abstract|sealed|strictfp)\s+)*"
+    r"(?:class|interface|enum|@interface|record)\s+"
+    r"(?P<type>[A-Za-z_][A-Za-z0-9_]*)",
+    re.MULTILINE,
+)
+CONST_TOKEN_RE = re.compile(CONST_REF)
+JAVA_STRING_LIT_RE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"")
 CLI_FLAG_RE = re.compile(
     r"-D(?P<name>ghcjvm\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*\.?)"
     r"(?P<val>=[^\s\"'`,;\\)]*)?"
@@ -264,7 +318,7 @@ def iter_scan_files(root: Path):
     return sorted(set(rels))
 
 
-def _read_lines(path: Path) -> list[str] | None:
+def _read_lines(path: Path, rel: str | None = None) -> list[str] | None:
     try:
         raw = path.read_bytes()
     except OSError:
@@ -273,6 +327,9 @@ def _read_lines(path: Path) -> list[str] | None:
         return None
     # File-level prefilter: skip files that cannot contain any toggle. This is
     # purely a speed optimization; the line dispatch below decides everything.
+    # Java files that only reference a `static final String` property constant
+    # (`RefusalHistogram.PROPERTY`) without spelling the literal still count.
+    is_java = rel is not None and rel.endswith(".java")
     if not (
         b"ghcjvm" in raw
         or b"GHC_" in raw
@@ -284,6 +341,7 @@ def _read_lines(path: Path) -> list[str] | None:
         or b"optjvm" in raw
         or b"optclr" in raw
         or b"--pure-jvm-backend" in raw
+        or (is_java and (b"PROP" in raw or b"MARKER" in raw))
     ):
         return []
     return raw.decode("utf-8", errors="replace").splitlines()
@@ -319,6 +377,86 @@ def _compiler_name(prefix: str, match: re.Match) -> tuple[str, str]:
     return text, ""
 
 
+def collect_java_property_constants(
+    root: Path, rels: list[str]
+) -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], str]]:
+    """Map Java property-constant fields to their ``ghcjvm.*`` flag names.
+
+    Scans every scanned ``*.java`` file for ``static final String <IDENT> =
+    "ghcjvm..."`` fields.  Returns ``(by_file, by_qual)`` where ``by_file``
+    maps ``(rel, IDENT)`` (same-file unqualified use) and ``by_qual`` maps
+    ``(Qualifier, IDENT)`` (``ClassName.IDENT`` use; the qualifier is the
+    defining file's stem plus every top-level type declared in it) to the
+    flag name.  A key with conflicting values across the repo maps to no
+    flag (fail closed: the reference is left uncounted).  Values that are
+    not real toggles (Java class names, non-``ghcjvm`` strings) never enter
+    the table.
+    """
+    by_file: dict[tuple[str, str], str | None] = {}
+    by_qual: dict[tuple[str, str], str | None] = {}
+
+    def put(table: dict, key: tuple[str, str], name: str) -> None:
+        if key in table:
+            if table[key] != name:
+                table[key] = None  # conflicting definitions: unresolvable
+        else:
+            table[key] = name
+
+    for rel in rels:
+        if not rel.endswith(".java"):
+            continue
+        try:
+            raw = (root / rel).read_bytes()
+        except OSError:
+            continue
+        if b"\x00" in raw or b"ghcjvm" not in raw:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        quals = {Path(rel).stem}
+        quals.update(m.group("type") for m in TYPE_DECL_RE.finditer(text))
+        for m in CONST_DEF_RE.finditer(text):
+            if m.group("name").endswith("."):
+                continue  # namespace-prefix stem, never a concrete toggle
+            name = m.group("name")
+            if not name or name == "ghcjvm":
+                continue
+            if not _is_property_name(name):
+                continue
+            ident = m.group("ident")
+            put(by_file, (rel, ident), name)
+            for q in quals:
+                put(by_qual, (q, ident), name)
+    drop = lambda table: {k: v for k, v in table.items() if v is not None}
+    return drop(by_file), drop(by_qual)
+
+
+def _resolve_const_ref(
+    token: str,
+    rel: str,
+    by_file: dict[tuple[str, str], str],
+    by_qual: dict[tuple[str, str], str],
+) -> str | None:
+    """Resolve ``IDENT`` / ``Class.IDENT`` to a flag name, else None."""
+    token = token.strip()
+    if not token:
+        return None
+    if "." in token:
+        head, ident = token.rsplit(".", 1)
+        cands = set()
+        v = by_qual.get((head, ident))
+        if v is not None:
+            cands.add(v)
+        short = head.split(".")[-1]
+        if short != head:
+            v2 = by_qual.get((short, ident))
+            if v2 is not None:
+                cands.add(v2)
+        if len(cands) == 1:
+            return cands.pop()
+        return None
+    return by_file.get((rel, token))
+
+
 def scan_root(root: Path) -> dict[tuple[str, str], Flag]:
     """Scan *root* and return {(kind, name): Flag} with every occurrence."""
     flags: dict[tuple[str, str], Flag] = {}
@@ -329,13 +467,18 @@ def scan_root(root: Path) -> dict[tuple[str, str], Flag]:
             flags[key] = Flag(kind=kind, name=name)
         return flags[key]
 
-    for rel in iter_scan_files(root):
-        lines = _read_lines(root / rel)
+    rels = iter_scan_files(root)
+    const_by_file, const_by_qual = collect_java_property_constants(root, rels)
+    for rel in rels:
+        lines = _read_lines(root / rel, rel)
         if lines is None:
             continue
         for lineno, line in enumerate(lines, start=1):
             want_prop, want_env, want_flag = _line_kinds(line)
-            if not (want_prop or want_env or want_flag):
+            # Constant-reference lines name the field, not the literal:
+            # every collected identifier contains PROP, except MARKER*.
+            want_const = rel.endswith(".java") and ("PROP" in line or "MARKER" in line)
+            if not (want_prop or want_env or want_flag or want_const):
                 continue
             seen: set[tuple[str, str, str]] = set()  # (kind, name, role-class)
 
@@ -387,6 +530,19 @@ def scan_root(root: Path) -> dict[tuple[str, str], Flag]:
                         exact = False
                     val = (m.group("val") or "").lstrip("=")
                     add("sysprop", name, "override", exact, "-D" + ("=" + val if val else "flag"))
+                # --- literal setProperty/clearProperty/remove (overrides) ---
+                for m in SYSPROP_SET_LIT_RE.finditer(line):
+                    detail = "setProperty"
+                    rest = m.group("rest")
+                    if rest:
+                        dm = re.match(r'^\s*,\s*"((?:[^"\\]|\\.)*)"', rest)
+                        if dm:
+                            detail = "setProperty=" + dm.group(1)
+                    add("sysprop", m.group("name"), "override", True, detail)
+                for m in SYSPROP_CLEAR_LIT_RE.finditer(line):
+                    add("sysprop", m.group("name"), "override", True, "clearProperty")
+                for m in SYSPROP_REMOVE_LIT_RE.finditer(line):
+                    add("sysprop", m.group("name"), "override", True, "removeProperty")
                 # --- bare "ghcjvm.*" literals (constant defs, docs) ---
                 for m in SYSPROP_LIT_RE.finditer(line):
                     raw = m.group("name")
@@ -396,6 +552,58 @@ def scan_root(root: Path) -> dict[tuple[str, str], Flag]:
                     if ("sysprop", name, "read") in seen or ("sysprop", name, "override") in seen:
                         continue
                     add("sysprop", name, "mention", not raw.endswith("."), "literal")
+            if want_const:
+                # --- reads/writes through `static final String` constants ---
+                def resolve(token: str) -> str | None:
+                    return _resolve_const_ref(token, rel, const_by_file, const_by_qual)
+
+                for m in SYSPROP_CONST_PARSE_RE.finditer(line):
+                    name = resolve(m.group("ref"))
+                    if name is None:
+                        continue
+                    rest = m.group("rest")
+                    add("sysprop", name, "read", True,
+                        "parseBoolean(getProperty)=" + _default_for_call("System.getProperty", rest))
+                line_wo_cparse = SYSPROP_CONST_PARSE_RE.sub("", line)
+                for m in SYSPROP_CONST_CALL_RE.finditer(line_wo_cparse):
+                    name = resolve(m.group("ref"))
+                    if name is None:
+                        continue
+                    rest = m.group("rest")
+                    add("sysprop", name, "read", True,
+                        m.group("acc") + "=" + _default_for_call(m.group("acc"), rest))
+                for m in SYSPROP_CONST_SET_RE.finditer(line):
+                    name = resolve(m.group("ref"))
+                    if name is None:
+                        continue
+                    add("sysprop", name, "override", True, "setProperty")
+                for m in SYSPROP_CONST_CLEAR_RE.finditer(line):
+                    name = resolve(m.group("ref"))
+                    if name is None:
+                        continue
+                    add("sysprop", name, "override", True, "clearProperty")
+                for m in SYSPROP_CONST_REMOVE_RE.finditer(line):
+                    name = resolve(m.group("ref"))
+                    if name is None:
+                        continue
+                    add("sysprop", name, "override", True, "removeProperty")
+                for m in DASHD_CONST_RE.finditer(line):
+                    name = resolve(m.group("ref"))
+                    if name is None:
+                        continue
+                    add("sysprop", name, "override", True, "-D+const")
+                # --- bare constant references (e.g. `String key = C.PROP;`) ---
+                # Constant-definition lines are counted via their literal
+                # above; import lines never read a flag.
+                if not line.lstrip().startswith("import ") and not CONST_DEF_RE.search(line):
+                    code = JAVA_STRING_LIT_RE.sub('""', line)
+                    for m in CONST_TOKEN_RE.finditer(code):
+                        name = resolve(m.group(0))
+                        if name is None:
+                            continue
+                        if ("sysprop", name, "read") in seen or ("sysprop", name, "override") in seen:
+                            continue
+                        add("sysprop", name, "mention", True, "const-ref")
             if want_env:
                 # --- environment toggles ---
                 for rx in ENV_GET_RES:
@@ -851,7 +1059,14 @@ def render_report(entries: list[Entry]) -> str:
         "Java properties match `Boolean.getBoolean` / `System.getProperty` / "
         "`Integer.getInteger` / `Long.getLong` (1- and 2-arg forms), "
         "`Boolean.parseBoolean(System.getProperty(..))`, bare `\"ghcjvm.*\"` "
-        "literals (constant defs, docs), and `-Dghcjvm.*` CLI occurrences. "
+        "literals (constant defs, docs), `System.setProperty` / "
+        "`System.clearProperty` / `System.getProperties().remove` overrides, "
+        "and `-Dghcjvm.*` CLI occurrences (including `\"-D\" + CONST` "
+        "concatenations). Java `static final String <IDENT> = \"ghcjvm...\"` "
+        "constant fields are resolved to their flag (same-file unqualified "
+        "`PROPERTY` or class-qualified `ClassName.PROPERTY`; conflicting "
+        "definitions fail closed), so indirect reads, overrides, and "
+        "references count exactly once with no double counting. "
         "Trailing-dot namespace prefixes (`startsWith(\"ghcjvm.gen.\")`, "
         "`Class.forName(\"ghcjvm.compiler.\" + cls)`, `-Dghcjvm.codegen.` "
         "prefix tuples, `-Dghcjvm.opt.*` doc globs) name no concrete toggle "
