@@ -436,9 +436,11 @@ def normalize_opt_level(flag: str) -> str | None:
 # (real GHC) validates them loudly. ``-v0`` is the driver's quiet
 # default already, so it is dropped; ``-v<n>`` (n > 0) selects
 # driver chatter and rides along so the frontend chats too.
-# ``-prof`` rides so the frontend's own profiling refusal (which
-# names the unmeasured codegen boundary) fires instead of a driver
-# usage error; ``-px`` rides alongside as the compile-time half of
+# ``-prof`` rides verbatim: profiling/HPC only add ``StgTick``
+# cost-centre annotations that the JSTG pipeline carries transparently
+# (see Note [Profiling ticks are backend-transparent] in
+# ``frontend/app/Main.hs``), so the frontend accepts them exactly as
+# GHC does; ``-px`` rides alongside as the compile-time half of
 # ``+RTS -xc`` (``CcsProfPhaseHook`` maps both onto
 # ``-Dghcjvm.rts.xc=true`` at launch).
 _FRONTEND_BOOL_FLAGS = frozenset({

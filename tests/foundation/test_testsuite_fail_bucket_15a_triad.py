@@ -494,8 +494,11 @@ class DebugInfoNegativeTest(unittest.TestCase):
     def test_unmeasured_flags_still_refused(self):
         # Negative: genuinely unmeasured effects stay refused with
         # exit 2 -- the fix narrows the gate to ``-g``, never opens it.
-        # (``-j2`` parallel make, ``-prof`` profiling way.)
-        for flag in ("-j2", "-prof"):
+        # (``-j2`` parallel make, ``-fobject-determinism`` object
+        # determinism. ``-prof`` graduated out in bucket-15b: profiling
+        # ticks are backend-transparent per Note [Profiling ticks are
+        # backend-transparent] in frontend/app/Main.hs.)
+        for flag in ("-j2", "-fobject-determinism"):
             with self.subTest(flag=flag):
                 with tempfile.TemporaryDirectory() as tmp:
                     src = Path(tmp) / "M.hs"

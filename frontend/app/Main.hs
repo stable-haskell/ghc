@@ -100,7 +100,6 @@ import GHC.Driver.Session
   )
 import qualified GHC.LanguageExtensions.Type as LangExt
 import GHC.Platform (Platform)
-import GHC.Platform.Ways (Way (..), hasWay)
 import GHC.Types.SourceFile (HscSource (..))
 import GHC.StgToCmm (codeGen)
 import GHC.StgToCmm.Config (stgToCmmOmitIfPragmas, stgToCmmPlatform, stgToCmmThisModule)
@@ -168,12 +167,12 @@ usage msg = do
 
 -- | Flags whose effect on the hook path has not been measured (ADR 0010 §1).
 -- See Note [Debug info is backend-transparent] for why @-g@ is accepted.
+-- See Note [Profiling ticks are backend-transparent] for why @-prof@ and
+-- @-fhpc@ are accepted.
 refusedFlags :: Bool -> DynFlags -> [String]
 refusedFlags jstgOnly df =
   concat
     [ ["-fobject-determinism" | gopt Opt_ObjectDeterminism df]
-    , ["-prof" | hasWay (targetWays_ df) WayProf]
-    , ["-fhpc" | gopt Opt_Hpc df]
     , ["-j (more than one job)" | parallel (parMakeCount df)]
     , ["--jstg-only requires effective -no-link" | jstgOnly && not (isNoLink (ghcLink df))]
     , ["-dcmm-lint is unsupported with --jstg-only" | jstgOnly && gopt Opt_DoCmmLinting df]
@@ -209,6 +208,21 @@ refusedFlags jstgOnly df =
 -- 'isolateJstgOnlyArtifacts'). Refusing @-g@ failed every module carrying
 -- @{-# OPTIONS_GHC -g #-}@ or a @-g@ hc flag (bucket-15a) where the
 -- oracle exits 0.
+--
+-- Note [Profiling ticks are backend-transparent]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @-prof@ (profiling) and @-fhpc@ (HPC) are accepted, never refused: they
+-- only add 'StgTick' cost-centre annotations around the STG the hook
+-- exports, never the bindings themselves. The exporter renders every
+-- tickish ('ProfNote', 'HpcTick', 'Breakpoint', 'SourceNote') as a
+-- transparent @"tick"@ node over its body, the JSTG schema admits it, and
+-- the Java lowering peels it to the body; the hook chains to the default
+-- codegen, so profiling/HPC objects and interfaces are the oracle's own
+-- (ADR 0010 §1 transparency). Under @--jstg-only@ every artifact stays
+-- isolated to owned scratch (see 'isolateJstgOnlyArtifacts'). Refusing
+-- them failed every tick-flag row (bucket-15b) where the oracle
+-- proceeds: the @compile_fail@ row expects GHC's own @GHC-76176@ SCC
+-- error, not a refusal, and the @multimod_compile@ row exits 0.
 --
 -- | Effective-backend boundary for @--jstg-only@.
 -- The literal @-fno-code@ argv guard misses pragma and effective settings

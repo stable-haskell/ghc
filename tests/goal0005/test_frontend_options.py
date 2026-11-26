@@ -35,7 +35,12 @@ class OptionsPragma(unittest.TestCase):
                               "-outputdir", str(tmp / "ghc"), "Flagged.hs"], cwd=src, timeout=TIMEOUT, env=sanitize_env())
 
     def test_a_refused_flag_in_options_ghc_is_refused_naming_the_module(self) -> None:
-        for flag in ("-fhpc", "-g"):
+        # ``-g`` and ``-fhpc`` graduated out of the refusal set (accepted
+        # per Note [Debug info is backend-transparent] and Note [Profiling
+        # ticks are backend-transparent] in frontend/app/Main.hs);
+        # ``-fobject-determinism`` stays refused as the unmeasured-effects
+        # representative, still naming the module.
+        for flag in ("-fobject-determinism",):
             for level in ("-O0", "-O1"):
                 with self.subTest(flag=flag, level=level), tempfile.TemporaryDirectory() as tmp:
                     r = self.frontend(Path(tmp), f"{{-# OPTIONS_GHC {flag} #-}}\n" + BODY, level)

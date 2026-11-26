@@ -220,9 +220,11 @@ public final class SourceDriver {
    * root cause 1, extended by WO-STDERR-FRONTEND-GAP): standalone shapes
    * the pinned frontend (real GHC) validates loudly. {@code -v<n>}
    * verbosity is handled separately above; output-dir and package shapes
-   * live in {@link #FRONTEND_VALUE_FLAGS}. {@code -prof} rides so the
-   * frontend's own profiling refusal (which names the unmeasured
-   * codegen boundary) fires instead of a driver usage error.
+   * live in {@link #FRONTEND_VALUE_FLAGS}. {@code -prof} rides verbatim:
+   * profiling/HPC only add {@code StgTick} cost-centre annotations that the
+   * JSTG pipeline carries transparently (see Note [Profiling ticks are
+   * backend-transparent] in {@code frontend/app/Main.hs}), so the frontend
+   * accepts them exactly as GHC does.
    */
   public static final java.util.Set<String> FRONTEND_BOOL_FLAGS = java.util.Set.of(
       "-w", "-cpp", "-haddock", "-no-haddock", "-no-hs-main",
