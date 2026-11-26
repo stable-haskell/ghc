@@ -208,6 +208,39 @@ JVM_BASELINE_FLAGS = [
     "-dstg-lint",
 ]
 
+# Suffixes of non-Haskell compilation units (testlib ``c_src``: C,
+# assembly, C--, objects, archives). The JVM-wrapper drivers accept
+# exactly one Haskell source, so the matrix JVM branch strips these
+# from the entry argv -- mirroring how the native branch passes them
+# to GHC (which drives gcc/as for them) while the wrapper contract
+# is "never C inputs" (see ``ghc_compile_argv``). Matching is by
+# suffix plus exact staged name so an odd spelling never leaks a
+# second positional into the single-source driver (exit 2 ``only
+# one source file is supported``) where GHC compiles it with gcc.
+NON_HASKELL_UNIT_SUFFIXES = (".c", ".s", ".S", ".cmm", ".o", ".a")
+
+
+def jvm_entry_unique(hc_extra, entry, c_inputs):
+    """Entry-argv tokens for a JVM-wrapper compiler (unit-testable core).
+
+    ``hc_extra`` is the tokenized catalog ``hc`` line, ``entry`` the
+    single ``Path`` source the driver compiles, ``c_inputs`` the
+    staged non-Haskell inputs. Drops the entry file / bare stem
+    (the native no-double-source rule) and every non-Haskell
+    compilation unit -- by staged name and by suffix -- so a
+    ``hc``-named ``T11983.c`` never becomes a second positional
+    (driver exit 2 ``only one source file is supported``) where GHC
+    compiles it with gcc. Everything else rides through: the
+    single-source driver, not this filter, stays the loud judge of
+    unknown options and second Haskell sources.
+    """
+    entry_names = {entry.name, entry.stem}
+    c_names = {p.name for p in c_inputs}
+    return [t for t in hc_extra
+            if t not in entry_names
+            and t not in c_names
+            and Path(t).suffix not in NON_HASKELL_UNIT_SUFFIXES]
+
 # Runners whose action is compilation only, success expected.
 COMPILE_OK = {"compile", "multimod_compile", "multi_compile", "compile_and_link",
               "compile-only", "compile_artifact"}
@@ -971,9 +1004,14 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
             entry = top_source() or primary_source()
             # Same no-double-source rule as the native branch: a token
             # naming the entry file or its bare stem would re-pass the
-            # driver's single entry source.
-            entry_names = {entry.name, entry.stem}
-            entry_unique = [t for t in hc_extra if t not in entry_names]
+            # driver's single entry source. Non-Haskell compilation
+            # units (testlib c_src, staged above as ``c_inputs`` and
+            # also named in ``hc``, e.g. ``T11983.c``) are stripped:
+            # GHC compiles them with gcc, but the wrapper contract is
+            # one Haskell source and "never C inputs" -- a leaked
+            # ``.c`` dies as ``only one source file is supported``
+            # (exit 2) instead of compiling the entry.
+            entry_unique = jvm_entry_unique(hc_extra, entry, c_inputs)
             argv = ([args.compiler] + JVM_WRAPPER_OPT_FLAGS.get(way, [])
                     + JVM_BASELINE_FLAGS + entry_unique + [entry.name])
             if link:
