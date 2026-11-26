@@ -1499,26 +1499,36 @@ public final class MVar implements Blocker {
     return tryTakeSlow(f);
   }
 
+  /**
+   * Note [W42 Capability Inline Budget]
+   *
+   * <p>Wave 42 Pass 3 (HotMethodOutliner): the two editable in-scope methods
+   * over HotSpot C2 {@code FreqInlineSize} (325 B) were {@code tryTakeSlow}
+   * (332 B) and {@code StmTxn.reset} (360 B). {@code takeSlow} (473 B) is
+   * deliberately monolithic cold: it must stay above the inline budget so C2
+   * never inlines it into the uncontended {@code take} CAS fast path
+   * (INV-STACK-004: the park/block arms live out of line). {@code
+   * Capability.drainInbox} (42 B) and every {@code Stack} method were already
+   * under budget; the blackhole-claim/stack-push fast paths live in {@code
+   * Thunk}/{@code Fiber}, untouched by this pass.
+   *
+   * <p>The outlining keeps the flat-word fast prefix inline (volatile-gated
+   * monitor-only pre-claim, flat EMPTY/Contended fail arms) and moves the two
+   * cold arms out of line: the traced/production pre-claim block in {@code
+   * tryTakePreClaimSlow}, and the contended-FULL take with its putter-refill
+   * wake in {@code takeFullContendedLocked}. Both helpers run under the exact
+   * locks the inline code held (pre-claim: per-MVar monitor only; FULL take:
+   * {@link RtsLock#LOCK} then the monitor, never reversed), in the same
+   * order with identical trace lines and result-bank writes, so JMM VarHandle
+   * ordering (acquire/CAS/release), waiter FIFO, zero lost wakeups (O2T-4),
+   * and {@code INV-RTS-001..004} / {@code INV-STACK-001..005} are unchanged.
+   */
   private int tryTakeSlow(Fiber f) {
-    // W35B: volatile-gated monitor-only pre-claim for production as well as
-    // traced cells: flat EMPTY fails and flat FULL claims with one monitor
-    // instead of RtsLock + monitor. Same trace lines and bank writes.
-    Object pre = state;
-    if (pre == EMPTY || !(pre instanceof Contended)) {
-      synchronized (this) {
-        Object s2 = state;
-        if (s2 == EMPTY) {
-          f.w[0] = 0;
-          note("mvar-try-take-fail");
-          return Abi.CONTINUE;
-        }
-        if (!(s2 instanceof Contended) && STATE.compareAndSet(this, s2, EMPTY)) {
-          f.r[0] = decode(s2);
-          f.w[0] = 1;
-          note("mvar-try-take");
-          return Abi.CONTINUE;
-        }
-      }
+    // See Note [W42 Capability Inline Budget]: the monitor-only pre-claim
+    // and the contended-FULL wake arm are outlined so this method stays
+    // under C2 FreqInlineSize (325B).
+    if (tryTakePreClaimSlow(f)) {
+      return Abi.CONTINUE;
     }
     synchronized (RtsLock.LOCK) {
       synchronized (this) {
@@ -1535,13 +1545,7 @@ public final class MVar implements Blocker {
               note("mvar-try-take-fail");
               return Abi.CONTINUE;
             }
-            f.r[0] = decode(c.val);
-            c.val = null;
-            c.full = false;
-            f.w[0] = 1;
-            note("mvar-try-take");
-            wakePutterLocked(c);
-            maybeUninstallLocked(c);
+            takeFullContendedLocked(f, c);
             return Abi.CONTINUE;
           }
           if (STATE.compareAndSet(this, s, EMPTY)) {
@@ -1553,6 +1557,55 @@ public final class MVar implements Blocker {
         }
       }
     }
+  }
+
+  /**
+   * See Note [W42 Capability Inline Budget].
+   *
+   * <p>Cold pre-claim arm of {@link #tryTakeSlow}: volatile-gated
+   * monitor-only claim for flat cells (W35B shape, production and traced).
+   * Returns true when the op completed inline (same trace lines and bank
+   * writes as the pre-outline block); false falls through to the {@link
+   * RtsLock#LOCK} loop. Holds only the per-MVar monitor, exactly as before.
+   */
+  private boolean tryTakePreClaimSlow(Fiber f) {
+    Object pre = state;
+    if (pre == EMPTY || !(pre instanceof Contended)) {
+      synchronized (this) {
+        Object s2 = state;
+        if (s2 == EMPTY) {
+          f.w[0] = 0;
+          note("mvar-try-take-fail");
+          return true;
+        }
+        if (!(s2 instanceof Contended) && STATE.compareAndSet(this, s2, EMPTY)) {
+          f.r[0] = decode(s2);
+          f.w[0] = 1;
+          note("mvar-try-take");
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * See Note [W42 Capability Inline Budget].
+   *
+   * <p>Cold FULL-take arm of {@link #tryTakeSlow}: consume the episode value
+   * and refill from the oldest queued putter (GHC PerformPut, cell stays
+   * FULL). Caller holds {@link RtsLock#LOCK} then the per-MVar monitor;
+   * order, trace lines, and bank writes are identical to the pre-outline
+   * block.
+   */
+  private void takeFullContendedLocked(Fiber f, Contended c) {
+    f.r[0] = decode(c.val);
+    c.val = null;
+    c.full = false;
+    f.w[0] = 1;
+    note("mvar-take");
+    wakePutterLocked(c);
+    maybeUninstallLocked(c);
   }
 
   /**

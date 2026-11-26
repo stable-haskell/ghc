@@ -346,6 +346,15 @@ public final class StmTxn {
    * slots, not all 15 inline/overflow fields), plus the overflow maps only
    * when non-null. Write slots are cleared only when their {@link
    * #writeMask} bit is set.
+   *
+   * <p>See Note [W42 Capability Inline Budget] in {@link MVar}: the
+   * rarely-touched upper slots ({@code 2..7}, only 3+-TVar transactions)
+   * and the overflow scratch clear live out of line in {@link
+   * #resetUpperSlots} / {@link #clearFlatScratch}, so the common 1–2 TVar
+   * reset stays under C2 {@code FreqInlineSize} (325 B). Field order and
+   * nulling are identical to the pre-outline sequence (INV-HEAP-002: the
+   * pooled root retains zero guest references either way); fiber-private,
+   * no locks either way.
    */
   private void reset(List<String> trace) {
     this.trace = trace;
@@ -358,6 +367,45 @@ public final class StmTxn {
     // exactly 0..n-1; write slots only when the mask bit is set). Reference
     // snapshot payloads (sr) are always cleared so pooled transactions retain
     // zero guest references (INV-HEAP-002); versions (sv) are primitives.
+    // See Note [W42 Capability Inline Budget]: slots 2..7 are cold.
+    resetUpperSlots(n, wm);
+    if (n > 1) {
+      t1 = null;
+      s1 = null;
+      sr1 = null;
+      if ((wm & 2) != 0) {
+        w1 = null;
+      }
+    }
+    if (n > 0) {
+      t0 = null;
+      s0 = null;
+      sr0 = null;
+      if ((wm & 1) != 0) {
+        w0 = null;
+      }
+    }
+    writeMask = 0;
+    inlineSize = 0;
+    overflowReads = null;
+    overflowWrites = null;
+    overflowOrder = null;
+    // Wave 29BD: overflows nulled and pooled roots are parentless.
+    flatFast = (parent == null);
+    clearFlatScratch();
+    retryRequested = false;
+    condemned = false;
+  }
+
+  /**
+   * See Note [W42 Capability Inline Budget] in {@link MVar}.
+   *
+   * <p>Cold upper-slot arm of {@link #reset}: clears inline slots
+   * {@code 2..7} exactly as the pre-outline cascade (same order, same
+   * write-mask gating). Runs only for 3+-TVar transactions; fiber-private,
+   * no locks.
+   */
+  private void resetUpperSlots(int n, int wm) {
     if (n > 7) {
       t7 = null;
       s7 = null;
@@ -406,36 +454,20 @@ public final class StmTxn {
         w2 = null;
       }
     }
-    if (n > 1) {
-      t1 = null;
-      s1 = null;
-      sr1 = null;
-      if ((wm & 2) != 0) {
-        w1 = null;
-      }
-    }
-    if (n > 0) {
-      t0 = null;
-      s0 = null;
-      sr0 = null;
-      if ((wm & 1) != 0) {
-        w0 = null;
-      }
-    }
-    writeMask = 0;
-    inlineSize = 0;
-    overflowReads = null;
-    overflowWrites = null;
-    overflowOrder = null;
-    // Wave 29BD: overflows nulled and pooled roots are parentless.
-    flatFast = (parent == null);
+  }
+
+  /**
+   * See Note [W42 Capability Inline Budget] in {@link MVar}.
+   *
+   * <p>Cold scratch arm of {@link #reset}: nulls the reusable overflow flat
+   * scratch exactly as the pre-outline loop. Fiber-private, no locks.
+   */
+  private void clearFlatScratch() {
     if (flatScratch != null) {
       for (int i = 0; i < flatScratch.length; i++) {
         flatScratch[i] = null;
       }
     }
-    retryRequested = false;
-    condemned = false;
   }
 
   /**
