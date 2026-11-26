@@ -107,13 +107,11 @@ public final class SpeculativeIsLoopLowering {
   private SpeculativeIsLoopLowering() {}
 
   /**
-   * Master switch, on by default:
-   * {@code -Dghcjvm.speculativeIsLoop=false} keeps the boxed loop. Read
-   * dynamically on every hook so harnesses can A/B both modes in one JVM.
+   * Committed on (Wave 28F graduate; no kill switch): speculative unboxed
+   * IS loops always rewrite, with exact overflow deopt.
    */
   public static boolean isEnabled() {
-    return Boolean.parseBoolean(
-        System.getProperty("ghcjvm.speculativeIsLoop", "true"));
+    return true;
   }
 
   /** Per-hook rewrite counters (drained by tests via {@link #drainStats}). */

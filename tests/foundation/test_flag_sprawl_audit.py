@@ -323,6 +323,120 @@ class CheckWriteTest(unittest.TestCase):
             self.assertEqual(reg1.read_bytes(), reg2.read_bytes())
             self.assertEqual(rep1.read_bytes(), rep2.read_bytes())
 
+class NamespacePrefixExclusionTriadTest(unittest.TestCase):
+    """INV-QUAL-007 triad: trailing-dot namespace prefixes are not flags.
+
+    Defect: Java package/class prefixes (``startsWith("ghcjvm.gen.")``,
+    ``Class.forName("ghcjvm.compiler." + cls)``) and script prefix
+    placeholders (``-Dghcjvm.codegen.`` tuples, ``-Dghcjvm.opt.*`` doc
+    globs) were inventoried as phantom ``retire-dead`` flags
+    (``ghcjvm.gen``, ``ghcjvm.codegen``, ``ghcjvm.compiler``,
+    ``ghcjvm.loader``, ``ghcjvm.opt``, ``ghcjvm.rts``).
+
+    regression leg: a tree replicating those exact shapes inventories
+    zero stem flags.
+    positive (+) leg: real leaf toggles sharing those files/lines are
+    still detected with exact roles and counts (no weakening).
+    negative (-) leg: malformed/adversarial prefix-adjacent inputs
+    (bare ``ghcjvm.``, EOL-truncated ``-D``, uppercase segments, doc
+    globs, ``+ leaf`` concatenation) are excluded fail-closed with no
+    crash and no suppression of neighboring real flags.
+    """
+
+    # Fragment-built vocabulary: the raw file text below must contribute zero
+    # live-registry rows itself (only inexact trailing-dot literals and
+    # {PLACEHOLDERS}, never an exact leaf literal), matching the existing
+    # fixture-vocabulary convention of this module.
+    _FIX = "ghcjvm.fixture."
+    _GEN = _FIX + "gen"
+    _COMP = _FIX + "comp"
+    _FRTS = _FIX + "rts"
+    _CODEGEN = _FIX + "codegen"
+    _LOADER = _FIX + "loader"
+    _OPT = _FIX + "opt"
+    _LEAF = _FIX + "leaf"
+
+    STEMS = (
+        _FIX[:-1],
+        _GEN,
+        _CODEGEN,
+        _COMP,
+        _LOADER,
+        _FRTS,
+    )
+
+    LEAF = _LEAF
+
+    PREFIX_TREE = {
+        "jvm/rts/src/ghcjvm/rts/FixturePrefix.java": (
+            f"boolean r = cls.startsWith(\"{_GEN}.\");\n"
+            f"Object o = Class.forName(\"{_COMP}.\" + simple);\n"
+            f"ClassDesc cd = ClassDesc.of(\"{_FRTS}.\" + cn);\n"
+            f"boolean t = Boolean.getBoolean(\"{_LEAF}\");\n"
+        ),
+        "native-hs/fixture/FixturePrefix.hs": (
+            "checkRtsClass cls =\n"
+            f"  unless (cls == owner || \"{_FRTS}.\" `isPrefixOf` cls)\n"
+            "    (Left \"outside\")\n"
+        ),
+        "scripts/fixture_prefix.py": (
+            "PREFIXES = (\n"
+            f"    \"{_CODEGEN}.\", \"{_LOADER}.\",\n"
+            ")\n"
+            f'"""Feed ``-D{_CODEGEN}.*`` into the driver."""\n'
+            f"args = ['-D{_LEAF}=true']\n"
+        ),
+        "scripts/fixture_prefix_run.sh": (
+            f"if tok.startswith((\"-D{_CODEGEN}.\", \"-D{_FRTS}.\")); then\n"
+            f"  echo \"-D{_LEAF}=true\"\n"
+            "fi\n"
+        ),
+    }
+
+    def test_regression_prefix_shapes_inventory_no_stem(self):
+        flags = scan_files(dict(self.PREFIX_TREE))
+        names = {name for (kind, name) in flags if kind == "sysprop"}
+        for stem in self.STEMS:
+            self.assertNotIn(stem, names)
+
+    def test_positive_leaf_flags_beside_prefixes_still_detected(self):
+        flags = scan_files(dict(self.PREFIX_TREE))
+        idx = occ_index(flags)
+        self.assertIn(("sysprop", self.LEAF), idx)
+        roles = idx[("sysprop", self.LEAF)]
+        self.assertIn("read", roles)
+        self.assertIn("override", roles)
+        entries = audit.build_inventory(flags)
+        by_name = {e.name: e for e in entries if e.kind == "sysprop"}
+        self.assertEqual(by_name[self.LEAF].prod_reads, 1)
+        self.assertGreaterEqual(by_name[self.LEAF].override_refs, 1)
+
+    def test_negative_malformed_prefixes_fail_closed(self):
+        flags = scan_files(
+            {
+                "jvm/rts/src/ghcjvm/rts/FixturePrefixEvil.java": (
+                    'String a = "ghcjvm.";\n'
+                    f'String b = "{self._CODEGEN}." + leaf;\n'
+                    'String c = "GHCJVM.FIXTURE.";\n'
+                    'String d = "ghcjvm.Fixture.Leaf";\n'
+                    f'boolean t = Boolean.getBoolean("{self._LEAF}");\n'
+                ),
+                "scripts/fixture_prefix_evil.sh": (
+                    f"java -D{self._CODEGEN}. -jar app.jar\n"
+                    f'echo "-D{self._OPT}.{{leaf}}=true"\n'
+                    f"java -D{self._LEAF}=false -jar app.jar\n"
+                ),
+            }
+        )
+        names = {name for (kind, name) in flags if kind == "sysprop"}
+        for stem in ("ghcjvm", self._CODEGEN, self._OPT):
+            self.assertNotIn(stem, names)
+        # The neighboring real leaf survives the adversarial neighbors.
+        self.assertIn(("sysprop", self.LEAF), flags)
+        entries = audit.build_inventory(flags)
+        by_name = {e.name: e for e in entries if e.kind == "sysprop"}
+        self.assertEqual(by_name[self.LEAF].prod_reads, 1)
+
     def test_live_repo_check_passes(self):
         proc = subprocess.run(
             [sys.executable, str(SCRIPTS / "audit_flag_sprawl.py"), "--check"],

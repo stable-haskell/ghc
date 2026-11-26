@@ -281,12 +281,7 @@ public final class PapSpecializer {
 
   /** Set once {@link #MAX_SPECIALIZATIONS} classes exist; later shapes stay unspecialized. */
   private static volatile boolean capExhausted;
-  /**
-   * Master switch (startup A/B and test seam); default on unless
-   * {@code -Dghcjvm.papSpec=false}.
-   */
-  private static volatile boolean enabled =
-      Boolean.parseBoolean(System.getProperty("ghcjvm.papSpec", "true"));
+
 
   /**
    * Single-entry specialization cache: repeat observations of one hot shape
@@ -395,7 +390,7 @@ public final class PapSpecializer {
 
   /** Count one saturating observation of {@code pap}'s shape, synthesizing at threshold. */
   public static void observe(Pap pap) {
-    if (!enabled || capExhausted || pap == null) {
+    if (capExhausted || pap == null) {
       return;
     }
     Info fun = pap.fun;
@@ -498,7 +493,7 @@ public final class PapSpecializer {
 
   /** Count one observation of a bare function value (zero captures, no dictionary). */
   public static void observeFun(Info fun) {
-    if (!enabled || capExhausted || fun == null) {
+    if (capExhausted || fun == null) {
       return;
     }
     if (specFor(fun, 0, 0) != null) {
@@ -1470,11 +1465,6 @@ public final class PapSpecializer {
     purgeClearedDicts();
   }
 
-  /** Enable or disable hot-shape profiling (startup A/B and test seam). */
-  public static void setEnabledForTests(boolean on) {
-    enabled = on;
-  }
-
   /** Clear all profiler and specialization state (test seam). */
   public static void resetForTests() {
     synchronized (GEN_LOCK) {
@@ -1486,7 +1476,6 @@ public final class PapSpecializer {
       LAST_SPEC = null;
       HOT_SHAPE = null;
       capExhausted = false;
-      enabled = Boolean.parseBoolean(System.getProperty("ghcjvm.papSpec", "true"));
     }
   }
 

@@ -8,6 +8,9 @@ property, environment toggle, and compiler/codegen flag, computes exact
 ground-truth metrics (defining files and lines, defaults, production read
 counts versus test reference counts), classifies each toggle into one of
 four actionable buckets, and guards the classification against drift.
+Trailing-dot namespace prefixes (Java package/class prefixes in
+``startsWith``/``Class.forName`` position, script ``-Dghcjvm.<area>.``
+prefix placeholders) name no concrete toggle and are excluded outright.
 
 Only the Python standard library is used.  All output is deterministic:
 files are walked in sorted order, matches are recorded in file order, and
@@ -337,6 +340,18 @@ def scan_root(root: Path) -> dict[tuple[str, str], Flag]:
             seen: set[tuple[str, str, str]] = set()  # (kind, name, role-class)
 
             def add(kind: str, name: str, role: str, exact: bool, detail: str = ""):
+                if not exact:
+                    # Namespace-prefix placeholder, never a concrete toggle:
+                    # Java package/class prefixes in prefix position (e.g.
+                    # startsWith("ghcjvm.gen."), Class.forName("ghcjvm.compiler."
+                    # + cls), ClassDesc.of("ghcjvm.rts." + cn)) and script
+                    # prefix placeholders (e.g. "-Dghcjvm.codegen." prefix
+                    # tuples, "-Dghcjvm.opt.*" doc globs).  A trailing-dot
+                    # literal cannot name a toggle, so it is excluded from
+                    # the inventory entirely instead of inventoried as a
+                    # phantom flag.  Only sysprop mention/override matches
+                    # can be inexact; every read names an exact leaf.
+                    return
                 if kind == "sysprop" and not _is_property_name(name):
                     return  # Java class-name string (e.g. "ghcjvm.compiler.Foo"), not a toggle
                 if kind == "env" and (name.endswith("_") or name == "GHC_JVM"):
@@ -827,6 +842,10 @@ def render_report(entries: list[Entry]) -> str:
         "`Integer.getInteger` / `Long.getLong` (1- and 2-arg forms), "
         "`Boolean.parseBoolean(System.getProperty(..))`, bare `\"ghcjvm.*\"` "
         "literals (constant defs, docs), and `-Dghcjvm.*` CLI occurrences. "
+        "Trailing-dot namespace prefixes (`startsWith(\"ghcjvm.gen.\")`, "
+        "`Class.forName(\"ghcjvm.compiler.\" + cls)`, `-Dghcjvm.codegen.` "
+        "prefix tuples, `-Dghcjvm.opt.*` doc globs) name no concrete toggle "
+        "and are excluded from the inventory. "
         "Environment toggles match `System.getenv`, `lookupEnv`/`getEnv`, "
         "`os.environ`/`os.getenv`, shell `$VAR`/`${VAR}`, and `export`/`ifdef` "
         "sites. Compiler flags match `-fjvm-*`, `-fclr-*`, `--link-mode*`, "

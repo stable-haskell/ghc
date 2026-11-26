@@ -97,14 +97,6 @@ public final class Wave34FIntegerModPow2RingCheck {
     return ctx.statsFor(PeepholeLicmPass.NAME).counters().getOrDefault("rewrote/" + rule, 0L);
   }
 
-  private static void restoreProp(String key, String prev) {
-    if (prev == null) {
-      System.clearProperty(key);
-    } else {
-      System.setProperty(key, prev);
-    }
-  }
-
   private static Path firstExisting(String... names) {
     for (String n : names) {
       Path p = Paths.get(n);
@@ -150,22 +142,6 @@ public final class Wave34FIntegerModPow2RingCheck {
     check("w34f-rbtree.go1-and-mask",
         text.contains("andI#") && text.contains("2147483647"),
         "expected andI# with 2147483647 mask in rewritten text");
-    // Gate-off leg: the same document keeps its integerMod call site and the
-    // rule records no rewrite.
-    String prevGate = System.getProperty("ghcjvm.opt.integerModPow2Ring");
-    System.setProperty("ghcjvm.opt.integerModPow2Ring", "false");
-    try {
-      OptCtx offCtx = new OptCtx(true, 4);
-      Doc offPost = JstgOpt.run(doc, "default", offCtx);
-      JstgVerify.verify(offPost);
-      int offUses = countIntegerModUses(offPost);
-      System.out.println("info w34f-rbtree.gate-off-integerMod-uses=" + offUses);
-      check("w34f-rbtree.gate-off-keeps-integerMod", offUses >= 1, "got " + offUses);
-      check("w34f-rbtree.gate-off-no-ring-rewrite", rewrites(offCtx, "integer-mod-pow2-ring") == 0,
-          "rule fired while gated off");
-    } finally {
-      restoreProp("ghcjvm.opt.integerModPow2Ring", prevGate);
-    }
     // Full-program leg: optimized Main + BenchmarkHarness compile through
     // Main.run against the boot archive (plus the testsuite closure when the
     // build tree carries it) with every emitted class Loader-clean, and the
@@ -317,20 +293,7 @@ public final class Wave34FIntegerModPow2RingCheck {
     long fire = rewrites(onCtx, "integer-mod-pow2-ring");
     check("w34f-diff.ring-fires", fire >= 6,
         "expected >= 6 rewrites (4 IS + IP + IN), got " + fire);
-    String offPrev = System.getProperty("ghcjvm.opt.integerModPow2Ring");
-    System.setProperty("ghcjvm.opt.integerModPow2Ring", "false");
-    OptCtx offCtx;
-    try {
-      offCtx = new OptCtx(true, 4);
-      Doc offPost = JstgOpt.run(doc, "default", offCtx);
-      JstgVerify.verify(offPost);
-      check("w34f-diff.gate-off-no-ring-rewrite",
-          rewrites(offCtx, "integer-mod-pow2-ring") == 0, "rule fired while gated off");
-    } finally {
-      restoreProp("ghcjvm.opt.integerModPow2Ring", offPrev);
-    }
-    Map<String, byte[]> onFiles = compileSynth(doc, true);
-    Map<String, byte[]> offFiles = compileSynth(doc, false);
+    Map<String, byte[]> onFiles = compileSynth(doc);
     // Positive, zero, negative, and 64-bit-overflowing (s, i) inputs.
     long[][] pairs = {
         {-1L, 0L}, {-1_000_000_000L, -999_999L}, {Long.MIN_VALUE, Long.MAX_VALUE},
@@ -344,15 +307,14 @@ public final class Wave34FIntegerModPow2RingCheck {
       for (long[] p : pairs) {
         BigInteger expect = ghcMod(ringX(p[0], p[1]), mod);
         long gotOn = runIntEntry(onFiles, entry, new long[] {p[0], p[1]});
-        long gotOff = runIntEntry(offFiles, entry, new long[] {p[0], p[1]});
-        if (!expect.equals(BigInteger.valueOf(gotOn)) || !expect.equals(BigInteger.valueOf(gotOff))) {
+        if (!expect.equals(BigInteger.valueOf(gotOn))) {
           throw new AssertionError("FAIL w34f-diff-is-k" + k + ": s=" + p[0] + " i=" + p[1]
-              + " expect=" + expect + " on=" + gotOn + " off=" + gotOff);
+              + " expect=" + expect + " on=" + gotOn);
         }
         n++;
       }
     }
-    check("w34f-diff-is-exact", true, n + " (s, i, k) triples agree on+off+oracle");
+    check("w34f-diff-is-exact", true, n + " (s, i, k) triples agree on+oracle");
     // Multi-limb IP (> 2^64) and IN (< -2^64) lvl34 values into
     // integerMod(integerAdd(lvl34, integerMul(IS(i), IS(C))), IS(2^31)).
     BigInteger two66 = BigInteger.ONE.shiftLeft(66);
@@ -363,35 +325,31 @@ public final class Wave34FIntegerModPow2RingCheck {
       BigInteger x = two66.add(BigInteger.valueOf(i).multiply(BigInteger.valueOf(RING_C)));
       BigInteger expect = ghcMod(x, mod31);
       long gotOn = runIntEntry(onFiles, "goIp", new long[] {i});
-      long gotOff = runIntEntry(offFiles, "goIp", new long[] {i});
-      if (!expect.equals(BigInteger.valueOf(gotOn)) || !expect.equals(BigInteger.valueOf(gotOff))) {
+      if (!expect.equals(BigInteger.valueOf(gotOn))) {
         throw new AssertionError("FAIL w34f-diff-ip: i=" + i
-            + " expect=" + expect + " on=" + gotOn + " off=" + gotOff);
+            + " expect=" + expect + " on=" + gotOn);
       }
       BigInteger xn = two66.negate().add(BigInteger.valueOf(i).multiply(BigInteger.valueOf(RING_C)));
       BigInteger expectN = ghcMod(xn, mod31);
       long gotOnN = runIntEntry(onFiles, "goIn", new long[] {i});
-      long gotOffN = runIntEntry(offFiles, "goIn", new long[] {i});
-      if (!expectN.equals(BigInteger.valueOf(gotOnN))
-          || !expectN.equals(BigInteger.valueOf(gotOffN))) {
+      if (!expectN.equals(BigInteger.valueOf(gotOnN))) {
         throw new AssertionError("FAIL w34f-diff-in: i=" + i
-            + " expect=" + expectN + " on=" + gotOnN + " off=" + gotOffN);
+            + " expect=" + expectN + " on=" + gotOnN);
       }
       m += 2;
     }
-    check("w34f-diff-multilimb-exact", true, m + " IP/IN runs agree on+off+oracle");
+    check("w34f-diff-multilimb-exact", true, m + " IP/IN runs agree on+oracle");
     // Non-power-of-two modulus still executes exactly (but never folds).
     BigInteger bad = BigInteger.valueOf(2147483647L);
     for (long[] p : pairs) {
       BigInteger expect = ghcMod(ringX(p[0], p[1]), bad);
       long gotOn = runIntEntry(onFiles, "goModBad", new long[] {p[0], p[1]});
-      long gotOff = runIntEntry(offFiles, "goModBad", new long[] {p[0], p[1]});
-      if (!expect.equals(BigInteger.valueOf(gotOn)) || !expect.equals(BigInteger.valueOf(gotOff))) {
+      if (!expect.equals(BigInteger.valueOf(gotOn))) {
         throw new AssertionError("FAIL w34f-diff-badmod: s=" + p[0] + " i=" + p[1]
-            + " expect=" + expect + " on=" + gotOn + " off=" + gotOff);
+            + " expect=" + expect + " on=" + gotOn);
       }
     }
-    check("w34f-diff-badmod-exact", true, pairs.length + " runs agree on+off+oracle");
+    check("w34f-diff-badmod-exact", true, pairs.length + " runs agree on+oracle");
     // Negative modulus executes exactly (floor semantics, sign of divisor).
     BigInteger neg8 = BigInteger.valueOf(-8L);
     for (long[] p : pairs) {
@@ -404,8 +362,8 @@ public final class Wave34FIntegerModPow2RingCheck {
     }
     check("w34f-diff-negmod-exact", true, pairs.length + " runs agree on+oracle");
     // integerRem(-5, 8) stays -5 (never 3): execution proof of no-fold.
-    check("w34f-diff-rem-exact", runIntEntry(onFiles, "goRem", new long[] {0L}) == -5L
-        && runIntEntry(offFiles, "goRem", new long[] {0L}) == -5L, "integerRem(-5, 8) != -5");
+    check("w34f-diff-rem-exact", runIntEntry(onFiles, "goRem", new long[] {0L}) == -5L,
+        "integerRem(-5, 8) != -5");
   }
 
   /** GHC {@code integerMod} (floor) semantics, independent of the implementation. */
@@ -425,31 +383,24 @@ public final class Wave34FIntegerModPow2RingCheck {
 
   /**
    * Compile the synthetic doc through {@code Main.compile} (Admission +
-   * Codegen over the default pipeline) with the ring gate forced
-   * {@code gateOn}, Loader-check every emitted class, and link against the
+   * Codegen over the default pipeline; the ring rule is committed on),
+   * Loader-check every emitted class, and link against the
    * precompiled boot archive so cross-module Integer imports resolve.
    */
-  private static Map<String, byte[]> compileSynth(Doc doc, boolean gateOn) throws Exception {
+  private static Map<String, byte[]> compileSynth(Doc doc) throws Exception {
     Path work = Files.createTempDirectory("w34f-synth-");
     Path src = work.resolve(doc.module() + ".jstg.json");
     Files.write(src, Writer.write(doc).getBytes(StandardCharsets.UTF_8));
-    String prevGate = System.getProperty("ghcjvm.opt.integerModPow2Ring");
-    System.setProperty("ghcjvm.opt.integerModPow2Ring", gateOn ? "true" : "false");
     Map<String, byte[]> entries;
     Path jarPath = work.resolve("w34f-synth.jar");
     Path bootDocs = firstExisting(".build/boot-archive/docs", "../../.build/boot-archive/docs");
-    int rc;
-    try {
-      rc = Main.run(new String[] {
-          "--opt-jstg=default",
-          "--jar", jarPath.toString(),
-          "--boot-docs", bootDocs.toString(),
-          src.toString()
-      });
-    } finally {
-      restoreProp("ghcjvm.opt.integerModPow2Ring", prevGate);
-    }
-    check("w34f-diff.compile-" + (gateOn ? "on" : "off"), rc == 0, "rc=" + rc);
+    int rc = Main.run(new String[] {
+        "--opt-jstg=default",
+        "--jar", jarPath.toString(),
+        "--boot-docs", bootDocs.toString(),
+        src.toString()
+    });
+    check("w34f-diff.compile-on", rc == 0, "rc=" + rc);
     entries = new LinkedHashMap<>();
     try (var jf = new java.util.jar.JarFile(jarPath.toFile())) {
       var en = jf.entries();
@@ -471,7 +422,7 @@ public final class Wave34FIntegerModPow2RingCheck {
         throw new AssertionError("FAIL w34f-diff.loader-check " + internal + ": " + rej);
       }
     }
-    check("w34f-diff.loader-check-" + (gateOn ? "on" : "off"), true, "");
+    check("w34f-diff.loader-check-on", true, "");
     Map<String, byte[]> files = new LinkedHashMap<>(readBootArchiveJar());
     files.putAll(entries);
     return files;

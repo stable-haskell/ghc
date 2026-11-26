@@ -1728,23 +1728,15 @@ public final class Wave22BCrossModuleAndCondyCheck {
   }
 
   private static void withFlags(boolean caf, boolean condy, Runnable body) {
-    withFlagsAndStaticDirect(caf, condy, true, body);
-  }
-
-  private static void withFlagsAndStaticDirect(
-      boolean caf, boolean condy, boolean sdirect, Runnable body) {
     String oldCaf = System.getProperty("ghcjvm.codegen.cafBootstrap");
     String oldCondy = System.getProperty("ghcjvm.codegen.linkerCondy");
-    String oldSdirect = System.getProperty("ghcjvm.codegen.staticDirect");
     System.setProperty("ghcjvm.codegen.cafBootstrap", Boolean.toString(caf));
     System.setProperty("ghcjvm.codegen.linkerCondy", Boolean.toString(condy));
-    System.setProperty("ghcjvm.codegen.staticDirect", Boolean.toString(sdirect));
     try {
       body.run();
     } finally {
       setOrClear("ghcjvm.codegen.cafBootstrap", oldCaf);
       setOrClear("ghcjvm.codegen.linkerCondy", oldCondy);
-      setOrClear("ghcjvm.codegen.staticDirect", oldSdirect);
     }
   }
 
@@ -1856,14 +1848,12 @@ public final class Wave22BCrossModuleAndCondyCheck {
   private static void defaultFlagsSdirectSingleton() throws Exception {
     String oldCaf = System.getProperty("ghcjvm.codegen.cafBootstrap");
     String oldCondy = System.getProperty("ghcjvm.codegen.linkerCondy");
-    String oldSdirect = System.getProperty("ghcjvm.codegen.staticDirect");
     System.clearProperty("ghcjvm.codegen.cafBootstrap");
     System.clearProperty("ghcjvm.codegen.linkerCondy");
-    System.clearProperty("ghcjvm.codegen.staticDirect");
     try {
       check("w22b: bulk condy opt-in off by default", !LinkerCondyBootstrap.isEnabled(),
           "linkerCondy default on");
-      check("w22b: sdirect default on", Codegen.staticDirectEnabled(), "staticDirect default off");
+      check("w22b: sdirect committed on", Codegen.staticDirectEnabled(), "staticDirect off");
       byte[] bytes = classBytes(compileDoc("W22bDefaultSdirect"), "W22bDefaultSdirect");
       List<String> types = condyTypes(bytes);
       check("w22b: default bulk array-backed",
@@ -1884,7 +1874,6 @@ public final class Wave22BCrossModuleAndCondyCheck {
     } finally {
       setOrClear("ghcjvm.codegen.cafBootstrap", oldCaf);
       setOrClear("ghcjvm.codegen.linkerCondy", oldCondy);
-      setOrClear("ghcjvm.codegen.staticDirect", oldSdirect);
     }
   }
 

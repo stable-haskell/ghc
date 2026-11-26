@@ -57,8 +57,8 @@ import java.util.Map;
  *   <li>The {@code let} shapes fire {@code eq-take-prefix}, drop the thunk,
  *       and mint {@code cbs_eqTakePrefix} / {@code cbs_eqTakePrefixR} for
  *       the unflipped / flipped orders; multi-use, closure-boundary,
- *       shadowing, and non-{@code eqString} sites refuse, and
- *       {@code -Dghcjvm.opt.eqTakePrefix=false} disables the family.</li>
+ *       shadowing, and non-{@code eqString} sites refuse (the family is
+ *       committed on; Wave 34M graduate).</li>
  *   <li>Worker forcing order is asserted structurally (taken spine before
  *       needle before characters before {@code ww}; the {@code ww ==# 1#}
  *       arm never references the taken tail) and behaviorally by evaluating
@@ -1054,35 +1054,6 @@ public final class Wave34MEqTakePrefixAndListScratchCheck {
         "fired without C#");
   }
 
-  private static void checkKillSwitch() {
-    String key = "ghcjvm.opt.eqTakePrefix";
-    String prev = System.getProperty(key);
-    System.setProperty(key, "false");
-    try {
-      Tables t = tables();
-      OptCtx ctxLet = new OptCtx(true, 4);
-      runPass(ctxLet, letShapeDoc(t, false));
-      check("w34m-kill-let", rewrote(ctxLet, "eq-take-prefix") == 0,
-          "let shape fired while disabled");
-      OptCtx ctxCase = new OptCtx(true, 4);
-      runPass(ctxCase, caseShapeDoc(tables()));
-      check("w34m-kill-case", rewrote(ctxCase, "eq-take-prefix") == 0
-          && rewrote(ctxCase, "take-eq-prefix") == 0,
-          "case shape fired while disabled");
-    } finally {
-      if (prev == null) {
-        System.clearProperty(key);
-      } else {
-        System.setProperty(key, prev);
-      }
-    }
-    Tables t = tables();
-    OptCtx ctx = new OptCtx(true, 4);
-    runPass(ctx, letShapeDoc(t, false));
-    check("w34m-kill-restored", rewrote(ctx, "eq-take-prefix") >= 1,
-        "switch restore failed");
-  }
-
   // ------------------------------------------------------------------ main
 
   public static void main(String[] args) {
@@ -1090,7 +1061,6 @@ public final class Wave34MEqTakePrefixAndListScratchCheck {
     checkLetShape(false);
     checkLetShape(true);
     checkRefusals();
-    checkKillSwitch();
     System.out.println("w34m-checks " + checks + " failures=" + FAILURES.size());
     if (!FAILURES.isEmpty()) {
       throw new AssertionError("Wave34M failures: " + FAILURES);

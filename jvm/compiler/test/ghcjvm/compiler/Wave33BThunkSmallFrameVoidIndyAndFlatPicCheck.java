@@ -71,9 +71,9 @@ import java.util.Map;
  *   <li>Pillar 1: a sieve-style module with a local {@code Abi.THUNK} whose
  *   body makes a non-tail same-module call plus a {@code CaseE} emits the
  *   direct lane ({@code tryEnterDirect} plus a same-class {@code $direct}
- *   call) where {@code -Dghcjvm.codegen.localThunkSmallFrame=false} keeps
- *   the legacy shape; both pass {@code Loader.check} and compute the exact
- *   result. A produced local thunk forces synchronously inside {@code
+ *   call); the committed-on small-frame shape passes {@code Loader.check}
+ *   and computes the exact result. A produced local thunk forces
+ *   synchronously inside {@code
  *   Thunk.forceDirect} with zero dispatcher bounces for bounded depth, and
  *   a compiled non-tail countdown falls back gracefully past
  *   {@code MAX_DIRECT_DEPTH} with no {@code StackOverflowError}. A 24-deep
@@ -120,7 +120,6 @@ public final class Wave33BThunkSmallFrameVoidIndyAndFlatPicCheck {
     deepChainCompact();
     voidTailEmission();
     voidNonTailEpilogue();
-    voidKillSwitch();
     voidRtsParity();
     PropGuard optIn = new PropGuard("ghcjvm.rts.flatExactPic", "true");
     try {
@@ -622,33 +621,6 @@ public final class Wave33BThunkSmallFrameVoidIndyAndFlatPicCheck {
               + " direct=" + f.directDepth);
     } catch (Throwable t) {
       check("w33b: local thunk small frame", false, String.valueOf(t));
-    }
-    // Kill-switch control: legacy emission keeps the boxed lane.
-    PropGuard legacyGuard = new PropGuard("ghcjvm.codegen.localThunkSmallFrame", "false");
-    try {
-      Compiled c = compileSieve("W33BSieveLegacy", "main", "go1");
-      checkLoader(c, "legacy sieve module");
-      System.out.println("w33b direct-lane methods (off): "
-          + directLaneMethods(c.bytes(), c.cg().className));
-      check("w33b: legacy local thunk keeps the boxed lane",
-          !methodHasDirectLane(c.bytes(), c.cg().className), "unexpected direct lane");
-      Info entry =
-          linkSingle(c, "W33BSieveLegacy", "main", 1, List.of("lifted"), List.of("lifted"));
-      Fiber f = freshFiber();
-      if (!f.reserve(4, 8)) {
-        throw new IllegalStateException("reserve: " + f.faultMessage());
-      }
-      f.pushInfo(Stop.frame(0, 1));
-      f.r[0] = intCon(0);
-      f.next = entry;
-      int status = pump(f);
-      check("w33b: legacy sieve program runs exact",
-          status == Abi.DONE && conWord(f.r[0]) == 110L,
-          "status=" + status + " r0=" + f.r[0] + " fault=" + f.faultMessage());
-    } catch (Throwable t) {
-      check("w33b: local thunk legacy lane", false, String.valueOf(t));
-    } finally {
-      legacyGuard.close();
     }
   }
 
@@ -1183,34 +1155,6 @@ public final class Wave33BThunkSmallFrameVoidIndyAndFlatPicCheck {
           "refs=" + f2.stackDepthRefs() + " words=" + f2.stackDepthWords());
     } catch (Throwable t) {
       check("w33b: non-tail void epilogue", false, String.valueOf(t));
-    }
-  }
-
-  private static void voidKillSwitch() {
-    PropGuard voidGuard = new PropGuard("ghcjvm.codegen.voidUnknownIndy", "false");
-    try {
-      {
-        String module = "W33BVLegacy";
-        Map<String, byte[]> files = jcompile(module, voidDoc(module, "go", false));
-        byte[] bytes = classBytes(files, module);
-        new Loader(classesOnly(files)).verify("hs/main/" + module, "hs/main/" + module);
-        check("w33b: legacy void keeps applyVoids",
-            staticCalls(bytes, "ghcjvm/rts/Queue2VoidApply").contains("applyVoids"),
-            "calls=" + staticCalls(bytes, "ghcjvm/rts/Queue2VoidApply"));
-        check("w33b: legacy void emits no indy applyVoid",
-            !indyApplyCalls(bytes).contains("applyVoid"), "indy=" + indyApplyCalls(bytes));
-        Info entry =
-            new Linker(files).link(module, "go", 2, List.of("lifted"), List.of("lifted"));
-        Con expected = intCon(77);
-        ActionProbe probe = new ActionProbe(expected, 0, 0, 1, "w33b-v-legacy");
-        Fiber f = runVoidEntry(entry, Pap.ofFunction(probe.entry()));
-        check("w33b: legacy void runs exact",
-            probe.ran && f.r[0] == expected, "ran=" + probe.ran + " r0=" + f.r[0]);
-      }
-    } catch (Throwable t) {
-      check("w33b: void kill switch", false, String.valueOf(t));
-    } finally {
-      voidGuard.close();
     }
   }
 

@@ -127,8 +127,6 @@ public final class PeepholeLicmPass implements JstgPass {
    */
   private Ident curIntegerToInt;
   private Ident curIntegerIS;
-  /** W34F: {@code ghcjvm.opt.integerModPow2Ring} gate, read in {@link #apply}. */
-  private boolean pow2RingEnabled;
 
   /**
    * Wave 34Q fast-path kill switch: {@code -Dghcjvm.w34q.disable=true}
@@ -167,8 +165,6 @@ public final class PeepholeLicmPass implements JstgPass {
       }
     }
     topEnv = top;
-    pow2RingEnabled =
-        Boolean.parseBoolean(System.getProperty("ghcjvm.opt.integerModPow2Ring", "true"));
     curIntegerToInt = findIntegerExternal(doc, "integerToInt#");
     curIntegerIS = findIntegerConstructor(doc, "IS");
     computeTotalTopBindings(doc, top.keySet());
@@ -197,7 +193,6 @@ public final class PeepholeLicmPass implements JstgPass {
     topEnv = null;
     curIntegerToInt = null;
     curIntegerIS = null;
-    pow2RingEnabled = false;
     totalTopKeys = null;
     totalTopArities = null;
     loopWorkers = null;
@@ -711,11 +706,9 @@ public final class PeepholeLicmPass implements JstgPass {
             : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
       }
       CaseE rebuilt = changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : c;
-      if (pow2RingEnabled) {
-        Expr ringFolded = tryFoldIntegerModPow2Ring(ctx, rebuilt, env);
-        if (ringFolded != null) {
-          return ringFolded;
-        }
+      Expr ringFolded = tryFoldIntegerModPow2Ring(ctx, rebuilt, env);
+      if (ringFolded != null) {
+        return ringFolded;
       }
       Expr folded = tryFoldCase(ctx, rebuilt, env, boxThunks);
       if (folded == null) {
@@ -3308,7 +3301,6 @@ public final class PeepholeLicmPass implements JstgPass {
       }
     }
     p.topEnv = new HashMap<>();
-    p.pow2RingEnabled = false;
     p.curIntegerToInt = null;
     p.curIntegerIS = null;
     p.totalTopKeys = Set.of();

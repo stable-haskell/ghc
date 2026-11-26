@@ -1187,18 +1187,12 @@ public final class Wave21PureDictAndBinaryRecCheck {
     // compile gets a fresh Doc: the compiler consumes JSTG trees and must
     // never see another compile's output.
     ComprehensionSumLowering.drainStats();
-    Compiled on = withProp("ghcjvm.comprehensionSumFusion", "true",
-        () -> compileDoc(fusionDoc(module, ctors)));
+    Compiled on = compileDoc(fusionDoc(module, ctors));
     ComprehensionSumLowering.Stats stats = ComprehensionSumLowering.drainStats();
     String refusal = ComprehensionSumLowering.drainRefusal();
     checkLoader(on, "fusion module");
     check("w21: two loops fused (filter + map)", stats.fusedLoops() == 2,
         String.valueOf(stats) + " refusal=" + refusal);
-    Compiled off = withProp("ghcjvm.comprehensionSumFusion", "false",
-        () -> compileDoc(fusionDoc(module, ctors)));
-    checkLoader(off, "unfused module");
-    check("w21: kill switch fuses nothing at module scope",
-        ComprehensionSumLowering.drainStats().fusedLoops() == 0, "stats");
     long n = 2000L;
     Fiber built = runEntry(on, module, "w21build", 1, List.of("int"),
         List.of("lifted"), new long[] {n}, new Object[] {}, Abi.DEFAULT_FUEL, 1 << 20);
@@ -1295,15 +1289,7 @@ public final class Wave21PureDictAndBinaryRecCheck {
   // ------------------------------------------------- fusion unit refusals
 
   private static void fusionUnits(String module, Map<String, Constructor> ctors) {
-    check("w21: fusion is enabled by default", ComprehensionSumLowering.isEnabled(), "off");
-    try {
-      withProp("ghcjvm.comprehensionSumFusion", "false", () -> {
-        check("w21: kill switch disables fusion", !ComprehensionSumLowering.isEnabled(), "on");
-        return null;
-      });
-    } catch (Exception e) {
-      check("w21: kill switch disables fusion", false, String.valueOf(e));
-    }
+    check("w21: fusion is committed on", ComprehensionSumLowering.isEnabled(), "off");
     Set<String> avoid = Set.of();
     // Filter pair fuses (also covers the reversed bind order in sumM below).
     LetE filterLet = new LetE(true, true,
@@ -1344,17 +1330,6 @@ public final class Wave21PureDictAndBinaryRecCheck {
         fusionBody(lid("w21pm"), lid("w21smD"), lid("w21ux2")));
     check("w21: mapped shape with element default refuses",
         ComprehensionSumLowering.rewriteLet(mapDefault, ctors, avoid) == mapDefault, "fused");
-    // Kill switch returns the input unchanged.
-    try {
-      withProp("ghcjvm.comprehensionSumFusion", "false", () -> {
-        check("w21: kill switch returns input unchanged",
-            ComprehensionSumLowering.rewriteLet(filterLet, ctors, avoid) == filterLet,
-            "rewrote");
-        return null;
-      });
-    } catch (Exception e) {
-      check("w21: kill switch returns input unchanged", false, String.valueOf(e));
-    }
     // Unrelated shapes pass through: a single non-escaping closure.
     LetE other = new LetE(false, false,
         List.of(new Bind(localBinder(lid("w21o"), INT),

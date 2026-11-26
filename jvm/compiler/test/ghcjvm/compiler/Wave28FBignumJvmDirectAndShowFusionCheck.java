@@ -819,48 +819,36 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
   private static void runTailSumCases(Doc opt, String tag) throws Exception {
     BigInteger sum = tailSumExpected(BigInteger.ZERO, 100, 42);
     BigInteger big = tailSumExpected(BigInteger.valueOf(Long.MAX_VALUE - 5), 100, 42);
-    runTailSumCase(opt, BigInteger.ZERO, sum, tag + "-sum", true);
-    runTailSumCase(opt, BigInteger.ZERO, sum, tag + "-sum", false);
-    runTailSumCase(opt, BigInteger.valueOf(Long.MAX_VALUE - 5), big, tag + "-overflow", true);
-    runTailSumCase(opt, BigInteger.valueOf(Long.MAX_VALUE - 5), big, tag + "-overflow", false);
+    runTailSumCase(opt, BigInteger.ZERO, sum, tag + "-sum");
+    runTailSumCase(opt, BigInteger.valueOf(Long.MAX_VALUE - 5), big, tag + "-overflow");
   }
 
   /**
    * End-to-end: compile the optimized tail-sum doc ({@code --opt-jstg=none}
-   * so only the Codegen hook fuses), prove fusion fired exactly when
-   * enabled, then {@link Loader#verify}, {@link Linker}, and
+   * so only the Codegen hook fuses), prove fusion fired exactly once,
+   * then {@link Loader#verify}, {@link Linker}, and
    * {@link Dispatcher#run} the entry and compare the exact integer result.
    */
   private static void runTailSumCase(
-      Doc opt, BigInteger acc0, BigInteger expected, String tag, boolean fusionOn)
+      Doc opt, BigInteger acc0, BigInteger expected, String tag)
       throws Exception {
-    String mode = fusionOn ? "on" : "off";
-    String prev = System.getProperty("ghcjvm.speculativeIsLoop");
-    System.setProperty("ghcjvm.speculativeIsLoop", fusionOn ? "true" : "false");
+    String mode = "on";
     SpeculativeIsLoopLowering.drainStats();
     SpeculativeIsLoopLowering.drainRefusal();
     int status;
     Path jar;
-    try {
-      Path json = Files.createTempDirectory("w28f-tailsum-").resolve(SLO_M + ".jstg.json");
-      Files.writeString(json, Writer.write(opt));
-      jar = json.resolveSibling("tailsum.jar");
-      status = Main.run(new String[] {"--opt-jstg=none", "--jar", jar.toString(),
-          "--boot-docs", bootDocsDir.toString(), json.toString()});
-    } finally {
-      if (prev == null) {
-        System.clearProperty("ghcjvm.speculativeIsLoop");
-      } else {
-        System.setProperty("ghcjvm.speculativeIsLoop", prev);
-      }
-    }
+    Path json = Files.createTempDirectory("w28f-tailsum-").resolve(SLO_M + ".jstg.json");
+    Files.writeString(json, Writer.write(opt));
+    jar = json.resolveSibling("tailsum.jar");
+    status = Main.run(new String[] {"--opt-jstg=none", "--jar", jar.toString(),
+        "--boot-docs", bootDocsDir.toString(), json.toString()});
     check(status == 0, "w28f." + tag + "-compile-fuse" + mode);
     System.out.println("info w28f." + tag + "-coderefusal-fuse" + mode + "="
         + SpeculativeIsLoopLowering.drainRefusal());
     if (status != 0) {
       return;
     }
-    check(SpeculativeIsLoopLowering.drainStats().fusedLoops() == (fusionOn ? 1 : 0),
+    check(SpeculativeIsLoopLowering.drainStats().fusedLoops() == 1,
         "w28f." + tag + "-fused-fuse" + mode);
     Map<String, byte[]> files;
     try {

@@ -35,12 +35,12 @@
     ]
   },
   "summary": {
-    "total": 399,
+    "total": 383,
     "keep-user": 46,
     "keep-diagnostic": 74,
-    "retire-commit-default": 62,
-    "retire-dead": 217,
-    "sysprop": 119,
+    "retire-commit-default": 52,
+    "retire-dead": 211,
+    "sysprop": 103,
     "env": 266,
     "compiler-flag": 14
   },
@@ -15968,19 +15968,19 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 25510,
+          "line": 25454,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 26986,
+          "line": 26930,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30743,
+          "line": 30687,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -16845,94 +16845,6 @@
       ]
     },
     {
-      "name": "ghcjvm.codegen",
-      "kind": "sysprop",
-      "bucket": "retire-dead",
-      "rationale": "Namespace-prefix placeholder only (no exact read or override anywhere; concrete leaf flags are inventoried separately).",
-      "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 1,
-      "test_refs": 3,
-      "override_refs": 10,
-      "hot_reads": 0,
-      "first_hot_read": "",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "scripts/refresh_boot_archive.py",
-          "line": 355,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_ab_reeval.py",
-          "line": 169,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_ab_reeval.py",
-          "line": 200,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "scripts/run_ab_reeval.py",
-          "line": 262,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1185,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1213,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 2163,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_nofib.py",
-          "line": 2037,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_nofib.py",
-          "line": 2065,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
-          "line": 4,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
-          "line": 24,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "tests/foundation/test_flag_sprawl_audit.py",
-          "line": 148,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
       "name": "ghcjvm.codegen.boundedDirectTail",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
@@ -16948,7 +16860,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 14417,
+          "line": 14373,
           "role": "override",
           "detail": "-D=false."
         },
@@ -17088,37 +17000,37 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1736,
+          "line": 1731,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1739,
+          "line": 1733,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1745,
+          "line": 1738,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1857,
+          "line": 1849,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1860,
+          "line": 1851,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1885,
+          "line": 1875,
           "role": "mention",
           "detail": "literal"
         }
@@ -17135,18 +17047,18 @@
       "test_refs": 17,
       "override_refs": 4,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1283",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1282",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1270,
+          "line": 1269,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1283,
+          "line": 1282,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -17265,18 +17177,18 @@
       "test_refs": 2,
       "override_refs": 5,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5499",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5496",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5490,
+          "line": 5487,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5499,
+          "line": 5496,
           "role": "mention",
           "detail": "literal"
         },
@@ -17373,40 +17285,6 @@
           "line": 772,
           "role": "override",
           "detail": "-D=true"
-        }
-      ]
-    },
-    {
-      "name": "ghcjvm.codegen.directOversatVoid",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'true') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "true",
-      "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 1,
-      "override_refs": 1,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5755",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5746,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5755,
-          "role": "read",
-          "detail": "System.getProperty=true"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave33CSlimThunkAndOversatVoidDirectCheck.java",
-          "line": 1501,
-          "role": "mention",
-          "detail": "literal"
         }
       ]
     },
@@ -17774,7 +17652,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 20892,
+          "line": 20836,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -17810,25 +17688,25 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave28FBignumJvmDirectAndShowFusionCheck.java",
-          "line": 2162,
+          "line": 2150,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave28FBignumJvmDirectAndShowFusionCheck.java",
-          "line": 2164,
+          "line": 2152,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave28FBignumJvmDirectAndShowFusionCheck.java",
-          "line": 2171,
+          "line": 2159,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave28FBignumJvmDirectAndShowFusionCheck.java",
-          "line": 2173,
+          "line": 2161,
           "role": "mention",
           "detail": "literal"
         },
@@ -17974,83 +17852,43 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1737,
+          "line": 1732,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1740,
+          "line": 1734,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1746,
+          "line": 1739,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1829,
+          "line": 1821,
           "role": "override",
           "detail": "-D=true."
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1858,
+          "line": 1850,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1861,
+          "line": 1852,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1886,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
-      "name": "ghcjvm.codegen.localThunkSmallFrame",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'true') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "true",
-      "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 2,
-      "override_refs": 2,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5710",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5702,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5710,
-          "role": "read",
-          "detail": "System.getProperty=true"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave33BThunkSmallFrameVoidIndyAndFlatPicCheck.java",
-          "line": 74,
-          "role": "override",
-          "detail": "-D=false}"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave33BThunkSmallFrameVoidIndyAndFlatPicCheck.java",
-          "line": 627,
+          "line": 1876,
           "role": "mention",
           "detail": "literal"
         }
@@ -18268,25 +18106,25 @@
       "defining": [
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave28FBignumJvmDirectAndShowFusionCheck.java",
-          "line": 2163,
+          "line": 2151,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave28FBignumJvmDirectAndShowFusionCheck.java",
-          "line": 2165,
+          "line": 2153,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave28FBignumJvmDirectAndShowFusionCheck.java",
-          "line": 2176,
+          "line": 2164,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave28FBignumJvmDirectAndShowFusionCheck.java",
-          "line": 2178,
+          "line": 2166,
           "role": "mention",
           "detail": "literal"
         }
@@ -18336,13 +18174,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5466,
+          "line": 5463,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 11339,
+          "line": 11295,
           "role": "override",
           "detail": "-D=false"
         },
@@ -18502,13 +18340,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5456,
+          "line": 5453,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 11315,
+          "line": 11271,
           "role": "override",
           "detail": "-D=false."
         },
@@ -18611,70 +18449,6 @@
       ]
     },
     {
-      "name": "ghcjvm.codegen.staticDirect",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'true') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "true",
-      "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 6,
-      "override_refs": 1,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1265",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1259,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1265,
-          "role": "read",
-          "detail": "System.getProperty=true"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1738,
-          "role": "read",
-          "detail": "System.getProperty=unset"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1741,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1747,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1859,
-          "role": "read",
-          "detail": "System.getProperty=unset"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1862,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
-          "line": 1887,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
       "name": "ghcjvm.codegen.stingySelectorPeek",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
@@ -18685,18 +18459,18 @@
       "test_refs": 2,
       "override_refs": 5,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5482",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5479",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5475,
+          "line": 5472,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5482,
+          "line": 5479,
           "role": "mention",
           "detail": "literal"
         },
@@ -18818,7 +18592,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6340,
+          "line": 6300,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -19039,40 +18813,6 @@
       ]
     },
     {
-      "name": "ghcjvm.codegen.voidUnknownIndy",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'true') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "true",
-      "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 1,
-      "override_refs": 1,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5722",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5715,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5722,
-          "role": "read",
-          "detail": "System.getProperty=true"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave33BThunkSmallFrameVoidIndyAndFlatPicCheck.java",
-          "line": 1190,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
       "name": "ghcjvm.codegen.wideConSubclasses",
       "kind": "sysprop",
       "bucket": "retire-dead",
@@ -19105,168 +18845,42 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5737",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5711",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5727,
+          "line": 5701,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5734,
+          "line": 5708,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5737,
+          "line": 5711,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33CSlimThunkAndOversatVoidDirectCheck.java",
-          "line": 922,
+          "line": 921,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33CSlimThunkAndOversatVoidDirectCheck.java",
-          "line": 1014,
+          "line": 1013,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33CSlimThunkAndOversatVoidDirectCheck.java",
-          "line": 1167,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
-      "name": "ghcjvm.combSpec",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental combSpec wave/ISO switch: commit to a single default (in-repo default 'true') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "true",
-      "production_reads": 2,
-      "production_mentions": 0,
-      "test_refs": 0,
-      "override_refs": 0,
-      "hot_reads": 2,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/CombinatorSpecializer.java:118",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/rts/src/ghcjvm/rts/CombinatorSpecializer.java",
-          "line": 118,
-          "role": "read",
-          "detail": "parseBoolean(getProperty)=true"
-        },
-        {
-          "file": "jvm/rts/src/ghcjvm/rts/CombinatorSpecializer.java",
-          "line": 1172,
-          "role": "read",
-          "detail": "parseBoolean(getProperty)=true"
-        }
-      ]
-    },
-    {
-      "name": "ghcjvm.compiler",
-      "kind": "sysprop",
-      "bucket": "retire-dead",
-      "rationale": "Namespace-prefix placeholder only (no exact read or override anywhere; concrete leaf flags are inventoried separately).",
-      "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 0,
-      "test_refs": 4,
-      "override_refs": 0,
-      "hot_reads": 0,
-      "first_hot_read": "",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java",
-          "line": 878,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/VecArithProbe128Check.java",
-          "line": 173,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/Wave10MVarFastPathCheck.java",
-          "line": 933,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "tests/primops/test_spec_gen_s2b.py",
-          "line": 1278,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
-      "name": "ghcjvm.comprehensionSumFusion",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental comprehensionSumFusion wave/ISO switch: commit to a single default (in-repo default 'true') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "true",
-      "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 4,
-      "override_refs": 2,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ComprehensionSumLowering.java:118",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 10405,
-          "role": "override",
-          "detail": "-D=false."
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/ComprehensionSumLowering.java",
-          "line": 113,
-          "role": "override",
-          "detail": "-D=false}"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/ComprehensionSumLowering.java",
-          "line": 118,
-          "role": "read",
-          "detail": "parseBoolean(getProperty)=true"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave21PureDictAndBinaryRecCheck.java",
-          "line": 1190,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave21PureDictAndBinaryRecCheck.java",
-          "line": 1197,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave21PureDictAndBinaryRecCheck.java",
-          "line": 1300,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave21PureDictAndBinaryRecCheck.java",
-          "line": 1349,
+          "line": 1166,
           "role": "mention",
           "detail": "literal"
         }
@@ -19520,7 +19134,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/PapSpecializer.java",
-          "line": 307,
+          "line": 302,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -19889,28 +19503,6 @@
         {
           "file": "tests/foundation/test_flag_sprawl_audit.py",
           "line": 271,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
-      "name": "ghcjvm.gen",
-      "kind": "sysprop",
-      "bucket": "retire-dead",
-      "rationale": "Namespace-prefix placeholder only (no exact read or override anywhere; concrete leaf flags are inventoried separately).",
-      "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 1,
-      "test_refs": 0,
-      "override_refs": 0,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Info.java:624",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/rts/src/ghcjvm/rts/Info.java",
-          "line": 624,
           "role": "mention",
           "detail": "literal"
         }
@@ -20487,70 +20079,6 @@
       ]
     },
     {
-      "name": "ghcjvm.loader",
-      "kind": "sysprop",
-      "bucket": "retire-dead",
-      "rationale": "Namespace-prefix placeholder only (no exact read or override anywhere; concrete leaf flags are inventoried separately).",
-      "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 1,
-      "test_refs": 0,
-      "override_refs": 7,
-      "hot_reads": 0,
-      "first_hot_read": "",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "scripts/refresh_boot_archive.py",
-          "line": 355,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_ab_reeval.py",
-          "line": 170,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_ab_reeval.py",
-          "line": 200,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "scripts/run_ab_reeval.py",
-          "line": 262,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1189,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1213,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_nofib.py",
-          "line": 2041,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_nofib.py",
-          "line": 2065,
-          "role": "override",
-          "detail": "-Dflag"
-        }
-      ]
-    },
-    {
       "name": "ghcjvm.loader.condySpecialize",
       "kind": "sysprop",
       "bucket": "retire-dead",
@@ -20732,7 +20260,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 20824,
+          "line": 20768,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -20851,70 +20379,6 @@
       ]
     },
     {
-      "name": "ghcjvm.opt",
-      "kind": "sysprop",
-      "bucket": "retire-dead",
-      "rationale": "Namespace-prefix placeholder only (no exact read or override anywhere; concrete leaf flags are inventoried separately).",
-      "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 1,
-      "test_refs": 1,
-      "override_refs": 7,
-      "hot_reads": 0,
-      "first_hot_read": "",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "scripts/run_ab_reeval.py",
-          "line": 170,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_ab_reeval.py",
-          "line": 200,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "scripts/run_ab_reeval.py",
-          "line": 263,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1186,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1213,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_nofib.py",
-          "line": 2038,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_nofib.py",
-          "line": 2065,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "tests/bench/test_ab_compiler_java_opts_triad.py",
-          "line": 24,
-          "role": "override",
-          "detail": "-Dflag"
-        }
-      ]
-    },
-    {
       "name": "ghcjvm.opt.demandWorker",
       "kind": "sysprop",
       "bucket": "retire-dead",
@@ -20971,128 +20435,6 @@
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
           "line": 124,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
-      "name": "ghcjvm.opt.eqTakePrefix",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental opt wave/ISO switch: commit to a single default (in-repo default 'true') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "true",
-      "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 2,
-      "override_refs": 3,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/CharBuilderSinkPass.java:4220",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/opt/CharBuilderSinkPass.java",
-          "line": 192,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/opt/CharBuilderSinkPass.java",
-          "line": 4216,
-          "role": "override",
-          "detail": "-D=false}"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/opt/CharBuilderSinkPass.java",
-          "line": 4220,
-          "role": "read",
-          "detail": "System.getProperty=true"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34MEqTakePrefixAndListScratchCheck.java",
-          "line": 61,
-          "role": "override",
-          "detail": "-D=false}"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34MEqTakePrefixAndListScratchCheck.java",
-          "line": 1058,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
-      "name": "ghcjvm.opt.integerModPow2Ring",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental opt wave/ISO switch: commit to a single default (in-repo default 'true') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "true",
-      "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 9,
-      "override_refs": 0,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java:171",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
-          "line": 171,
-          "role": "read",
-          "detail": "parseBoolean(getProperty)=true"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34FIntegerModPow2RingCheck.java",
-          "line": 155,
-          "role": "read",
-          "detail": "System.getProperty=unset"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34FIntegerModPow2RingCheck.java",
-          "line": 156,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34FIntegerModPow2RingCheck.java",
-          "line": 167,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34FIntegerModPow2RingCheck.java",
-          "line": 320,
-          "role": "read",
-          "detail": "System.getProperty=unset"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34FIntegerModPow2RingCheck.java",
-          "line": 321,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34FIntegerModPow2RingCheck.java",
-          "line": 330,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34FIntegerModPow2RingCheck.java",
-          "line": 436,
-          "role": "read",
-          "detail": "System.getProperty=unset"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34FIntegerModPow2RingCheck.java",
-          "line": 437,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34FIntegerModPow2RingCheck.java",
-          "line": 450,
           "role": "mention",
           "detail": "literal"
         }
@@ -21300,7 +20642,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5731,
+          "line": 5705,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -21384,19 +20726,19 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33CSlimThunkAndOversatVoidDirectCheck.java",
-          "line": 923,
+          "line": 922,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33CSlimThunkAndOversatVoidDirectCheck.java",
-          "line": 1168,
+          "line": 1167,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33CSlimThunkAndOversatVoidDirectCheck.java",
-          "line": 1209,
+          "line": 1208,
           "role": "mention",
           "detail": "literal"
         },
@@ -21453,40 +20795,6 @@
           "line": 109,
           "role": "mention",
           "detail": "literal"
-        }
-      ]
-    },
-    {
-      "name": "ghcjvm.papSpec",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental papSpec wave/ISO switch: commit to a single default (in-repo default 'true') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "true",
-      "production_reads": 2,
-      "production_mentions": 0,
-      "test_refs": 0,
-      "override_refs": 1,
-      "hot_reads": 2,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/PapSpecializer.java:289",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/rts/src/ghcjvm/rts/PapSpecializer.java",
-          "line": 286,
-          "role": "override",
-          "detail": "-D=false}."
-        },
-        {
-          "file": "jvm/rts/src/ghcjvm/rts/PapSpecializer.java",
-          "line": 289,
-          "role": "read",
-          "detail": "parseBoolean(getProperty)=true"
-        },
-        {
-          "file": "jvm/rts/src/ghcjvm/rts/PapSpecializer.java",
-          "line": 1489,
-          "role": "read",
-          "detail": "parseBoolean(getProperty)=true"
         }
       ]
     },
@@ -22418,7 +21726,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 10455,
+          "line": 10411,
           "role": "override",
           "detail": "-D=false."
         },
@@ -22605,82 +21913,6 @@
       ]
     },
     {
-      "name": "ghcjvm.rts",
-      "kind": "sysprop",
-      "bucket": "retire-dead",
-      "rationale": "Namespace-prefix placeholder only (no exact read or override anywhere; concrete leaf flags are inventoried separately).",
-      "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 2,
-      "test_refs": 5,
-      "override_refs": 3,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/finished/FinishedModuleReplay.java:4946",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/finished/FinishedModuleReplay.java",
-          "line": 4946,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "native-hs/plan/FinishedMethod.hs",
-          "line": 3020,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1187,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1208,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "scripts/run_nofib.py",
-          "line": 2039,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
-          "line": 270,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
-          "line": 284,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/StackCloneCheck.java",
-          "line": 427,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "tests/e2e/test_hello_ffi_helpers.py",
-          "line": 43,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "tests/primops/test_static_read8_offaddr.py",
-          "line": 217,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
       "name": "ghcjvm.rts.directThunkForce",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
@@ -22691,18 +21923,18 @@
       "test_refs": 14,
       "override_refs": 4,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:24064",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:24008",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24059,
+          "line": 24003,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24064,
+          "line": 24008,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -22878,13 +22110,13 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33BThunkSmallFrameVoidIndyAndFlatPicCheck.java",
-          "line": 125,
+          "line": 124,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33BThunkSmallFrameVoidIndyAndFlatPicCheck.java",
-          "line": 1924,
+          "line": 1868,
           "role": "mention",
           "detail": "literal"
         }
@@ -23094,7 +22326,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5467,
+          "line": 5464,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -23332,7 +22564,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33CSlimThunkAndOversatVoidDirectCheck.java",
-          "line": 710,
+          "line": 709,
           "role": "mention",
           "detail": "literal"
         }
@@ -23511,58 +22743,6 @@
           "line": 303,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
-        }
-      ]
-    },
-    {
-      "name": "ghcjvm.speculativeIsLoop",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental speculativeIsLoop wave/ISO switch: commit to a single default (in-repo default 'true') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "true",
-      "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 4,
-      "override_refs": 1,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SpeculativeIsLoopLowering.java:116",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/SpeculativeIsLoopLowering.java",
-          "line": 111,
-          "role": "override",
-          "detail": "-D=false}"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/SpeculativeIsLoopLowering.java",
-          "line": 116,
-          "role": "read",
-          "detail": "System.getProperty=true"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave28FBignumJvmDirectAndShowFusionCheck.java",
-          "line": 838,
-          "role": "read",
-          "detail": "System.getProperty=unset"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave28FBignumJvmDirectAndShowFusionCheck.java",
-          "line": 839,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave28FBignumJvmDirectAndShowFusionCheck.java",
-          "line": 852,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave28FBignumJvmDirectAndShowFusionCheck.java",
-          "line": 854,
-          "role": "mention",
-          "detail": "literal"
         }
       ]
     },
@@ -24033,18 +23213,18 @@
       "test_refs": 20,
       "override_refs": 10,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:30172",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:30116",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30168,
+          "line": 30112,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30172,
+          "line": 30116,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -24080,13 +23260,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
-          "line": 134,
+          "line": 132,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
-          "line": 139,
+          "line": 137,
           "role": "read",
           "detail": "System.getProperty=false"
         },

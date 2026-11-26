@@ -188,8 +188,7 @@ import java.util.Set;
  *       shadowing on the path rewrites the single {@code eqString} call
  *       to the shared worker ({@code cbs_eqTakePrefixR} for the flipped
  *       order, which forces {@code ys} first exactly like {@code
- *       eqString}). The whole family honors {@code
- *       -Dghcjvm.opt.eqTakePrefix} (default {@code true}).
+ *       eqString}). The whole family is committed on (Wave 34M graduate).
  *       </li>
  *   <li value="12"><b>{@code elem-static}.</b> {@code elem dict x xs} with
  *       the standard character-equality dictionary, {@code x} a variable,
@@ -4210,15 +4209,7 @@ public final class CharBuilderSinkPass implements JstgPass {
     return new AltType("alg", 0, tycon, null);
   }
 
-  /**
-   * Wave 34M kill switch for the whole {@code take-eq-prefix} /
-   * {@code eq-take-prefix} family (default on): {@code
-   * -Dghcjvm.opt.eqTakePrefix=false} restores the reference take-then-compare
-   * allocation behavior for bisection and differential testing.
-   */
-  private static boolean eqTakePrefixEnabled() {
-    return !"false".equalsIgnoreCase(System.getProperty("ghcjvm.opt.eqTakePrefix", "true"));
-  }
+
 
   /**
    * {@code case (take# ww s) of p -> case (eqString p needle) of
@@ -4229,9 +4220,6 @@ public final class CharBuilderSinkPass implements JstgPass {
    * {@code ww} refuses the site: the taken prefix could exceed the needle.
    */
   private Expr tryTakeEqPrefix(OptCtx ctx, CaseE c) {
-    if (!eqTakePrefixEnabled()) {
-      return null;
-    }
     if (!(c.scrut() instanceof App take) || !isTakeFun(take)) {
       return null;
     }
@@ -4401,11 +4389,10 @@ public final class CharBuilderSinkPass implements JstgPass {
    * the flipped worker, then the paired characters, then {@code ww}. A
    * single use under a lazy thunk is value-identical to the call, and the
    * path guards rule out capture, so no binder on any path changes meaning.
-   * Refuses cleanly when any constructor, tycon, or worker is absent, and
-   * honors {@link #eqTakePrefixEnabled}.
+   * Refuses cleanly when any constructor, tycon, or worker is absent.
    */
   private Expr tryTakeEqPrefixLet(OptCtx ctx, LetE l, Set<String> nilVars) {
-    if (!eqTakePrefixEnabled() || l.rec()) {
+    if (l.rec()) {
       return null;
     }
     for (Bind tb : l.binds()) {

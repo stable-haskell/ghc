@@ -110,12 +110,11 @@ public final class ComprehensionSumLowering {
   private ComprehensionSumLowering() {}
 
   /**
-   * Master switch, on by default: {@code -Dghcjvm.comprehensionSumFusion=false}
-   * keeps producer and consumer separate (legacy spine allocation). Read
-   * dynamically on every hook so harnesses can A/B both modes in one JVM.
+   * Committed on (Wave 21 graduate; no kill switch): strict accumulator
+   * list-comprehension sum fusion always rewrites when the shape matches.
    */
   public static boolean isEnabled() {
-    return Boolean.parseBoolean(System.getProperty("ghcjvm.comprehensionSumFusion", "true"));
+    return true;
   }
 
   /** Per-hook rewrite counters (drained by tests via {@link #drainStats}). */
@@ -173,14 +172,11 @@ public final class ComprehensionSumLowering {
 
   /**
    * The single {@code Codegen} hook: total JSTG-to-JSTG fusion of one
-   * {@code let} group. Returns the input unchanged when disabled, on any
-   * refusal, or on any internal inconsistency (never throws).
+   * {@code let} group. Returns the input unchanged on any refusal or on
+   * any internal inconsistency (never throws).
    */
   public static LetE rewriteLet(
       LetE let, Map<String, Constructor> ctors, Set<String> avoid) {
-    if (!isEnabled()) {
-      return let;
-    }
     try {
       LetE out = fuse(let, ctors, avoid);
       if (out != null) {

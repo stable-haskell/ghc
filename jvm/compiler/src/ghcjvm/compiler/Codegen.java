@@ -1256,13 +1256,12 @@ final class Codegen {
 
   /**
    * Wave 22B Gate-2: the single module-singleton condy behind {@code b<N>$sdirect}
-   * forwarders stays default-on. Reads {@code -Dghcjvm.codegen.staticDirect}
-   * (default {@code true}); {@code false} drops the forwarders. Bulk
+   * forwarders is committed on (Wave 22B graduate; no kill switch). Bulk
    * {@code cons[]} / {@code infos[]} / {@code statics[]} condy stays behind
    * {@link ghcjvm.rts.LinkerCondyBootstrap#isEnabled} (opt-in).
    */
   static boolean staticDirectEnabled() {
-    return !"false".equals(System.getProperty("ghcjvm.codegen.staticDirect", "true"));
+    return true;
   }
 
   /**
@@ -3747,8 +3746,8 @@ final class Codegen {
       }
       // W17-3: one synthetic scc$<id> method per admitted plan.
       // Wave 22B Gate-2: every $direct entry adds one in-class $sdirect static
-      // forwarder (staticDirect-gated, default-on; bulk condy stays opt-in).
-      int sdirectCount = staticDirectEnabled() ? directCount : 0;
+      // forwarder (committed on; bulk condy stays opt-in).
+      int sdirectCount = directCount;
       ClassLimits.requireMethodCount(ownerPretty,
           blocks.size() + 3 + directCount + sdirectCount + runDirectCount + addr2Count
               + runDirectAddrCount + pureCount + unboxedCount + jvmDirectCount + sccPlans.size()); // b* + <init> + run + info
@@ -3871,15 +3870,13 @@ final class Codegen {
     // a direct invokestatic to the module's own class: every module still
     // emits exactly one .class file.
     sdirectEmitted = false;
-    if (staticDirectEnabled()) {
-      Set<Integer> topEntryLabels = new HashSet<>(entryLabel.values());
-      for (int i = 0; i < blocks.size(); i++) {
-        BlockSpec b = blocks.get(i);
-        if (b.directBody != null && topEntryLabels.contains(b.label)) {
-          owner = b.owner;
-          emitSdirectForwarder(clb, b);
-          sdirectEmitted = true;
-        }
+    Set<Integer> topEntryLabels = new HashSet<>(entryLabel.values());
+    for (int i = 0; i < blocks.size(); i++) {
+      BlockSpec b = blocks.get(i);
+      if (b.directBody != null && topEntryLabels.contains(b.label)) {
+        owner = b.owner;
+        emitSdirectForwarder(clb, b);
+        sdirectEmitted = true;
       }
     }
     // Wave 19 Track 4: outlined cold slow-path helpers (shared per shape
@@ -5066,7 +5063,7 @@ final class Codegen {
     for (BlockSpec b : blocks) {
       if (b.directBody != null) {
         directExtra++;
-        if (staticDirectEnabled() && topEntryLabels.contains(b.label)) {
+        if (topEntryLabels.contains(b.label)) {
           directExtra++;
         }
       }
@@ -5697,30 +5694,7 @@ final class Codegen {
         spec.get().targetKey(), null);
   }
 
-  /**
-   * Wave 33B: local-thunk small-frame gate: {@code
-   * -Dghcjvm.codegen.localThunkSmallFrame} (default {@code true}). When
-   * enabled, local {@code Abi.THUNK} bodies snapshot {@code
-   * spec.inCallSiteFallback} and set {@code tm.smallFrame =
-   * isSmallFrameTarget(cl)} plus {@code tm.allowInlineCase =
-   * !spec.inCallSiteFallback}; when {@code false}, both keep the legacy
-   * {@code false} (direct-call budget miss and boxed case dispatch).
-   */
-  static boolean localThunkSmallFrameEnabled() {
-    return !"false".equals(System.getProperty("ghcjvm.codegen.localThunkSmallFrame", "true"));
-  }
 
-  /**
-   * Wave 33B: single-void unknown-apply gate: {@code
-   * -Dghcjvm.codegen.voidUnknownIndy} (default {@code true}). When enabled,
-   * the exact single-{@code void#} unknown apply routes through {@code
-   * indyApply(..., "applyVoid", ...)} (plus the unknown-return epilogue on
-   * non-tail continuations); when {@code false}, it keeps the legacy {@code
-   * Queue2VoidApply.applyVoids} emission.
-   */
-  static boolean voidUnknownIndyEnabled() {
-    return !"false".equals(System.getProperty("ghcjvm.codegen.voidUnknownIndy", "true"));
-  }
 
   /**
    * Wave 33C: wide flat updating-thunk gate ({@code
@@ -5739,20 +5713,6 @@ final class Codegen {
       return !"false".equals(explicit);
     }
     return OptimisticEval.isEnabled();
-  }
-
-  /**
-   * Wave 33C: direct oversaturated-{@code [VOID]}-call gate ({@code
-   * -Dghcjvm.codegen.directOversatVoid}, default {@code true}). When
-   * enabled, a known call returning lifted with a single trailing
-   * zero-width actual routes through a bounded direct invocation with an
-   * inline {@code applyVoid} epilogue instead of the unconditional {@code
-   * Abi.CONTINUE} dispatcher bounce; when disabled, the legacy bounce is
-   * emitted byte-identically. Read live so test harnesses can toggle it
-   * around a single compile.
-   */
-  static boolean directOversatVoidEnabled() {
-    return !"false".equals(System.getProperty("ghcjvm.codegen.directOversatVoid", "true"));
   }
 
   /** Whether any directCapable entry has exactly {@code (words, refs)} lanes. */
@@ -10402,24 +10362,20 @@ final class Codegen {
     // rewrite, fail-closed): a local non-escaping recursive producer
     // consumed solely by a strict foldl' (+#) loop in the same scope fuses
     // into one unboxed accumulator loop with zero intermediate (:)/I#
-    // allocation. Disabled by -Dghcjvm.comprehensionSumFusion=false. Runs
+    // allocation (Wave 21 graduate, committed on). Runs
     // first so the fused loop (a recursive local, excluded from PapCoalesce
     // fusion below) keeps its producer/consumer shape; both this pass and
     // PapCoalesce are fail-closed, so either order preserves non-matching
     // shapes exactly.
-    LetE fused = ComprehensionSumLowering.isEnabled()
-        ? ComprehensionSumLowering.rewriteLet(let, doc.constructors(),
-            RegionEscapeLowering.scopeKeys(m))
-        : let;
+    LetE fused = ComprehensionSumLowering.rewriteLet(let, doc.constructors(),
+        RegionEscapeLowering.scopeKeys(m));
     // W21-5: speculative unboxed IS loop (strict Integer tail loops run
     // their accumulator/index in long registers with exact overflow deopt
     // to the kept boxed loop). Total and fail-closed like the pass above;
     // runs after it so an already-fused comprehension loop is never
     // re-matched (the IS recognizer only fires on boxed Integer updates).
-    LetE specFused = SpeculativeIsLoopLowering.isEnabled()
-        ? SpeculativeIsLoopLowering.rewriteLet(fused, doc.constructors(),
-            RegionEscapeLowering.scopeKeys(m))
-        : fused;
+    LetE specFused = SpeculativeIsLoopLowering.rewriteLet(fused, doc.constructors(),
+        RegionEscapeLowering.scopeKeys(m));
     // W21-5: strict foldl'-over-show consumer fusion (pure JSTG rewrite,
     // fail-closed): a foldl' whose list is a recognized show producer with a
     // provably nil tail becomes a recursive byte-index loop over
@@ -11454,9 +11410,9 @@ final class Codegen {
         // Wave 32D follow-up: cold return subtrees never re-fork.
         tm.inCallSiteFallback = spec.inCallSiteFallback;
         // Wave 33B: local thunks get the same small-frame direct-call budget
-        // and inline-case dispatch as top-level thunks (gated: legacy false).
-        tm.smallFrame = localThunkSmallFrameEnabled() && isSmallFrameTarget(cl);
-        tm.allowInlineCase = localThunkSmallFrameEnabled() && !spec.inCallSiteFallback;
+        // and inline-case dispatch as top-level thunks (committed on).
+        tm.smallFrame = isSmallFrameTarget(cl);
+        tm.allowInlineCase = !spec.inCallSiteFallback;
         tm.callerKey = m.callerKey;
         tm.topOwner = m.topOwner;
         Counter c = new Counter();
@@ -15030,9 +14986,7 @@ final class Codegen {
     if (List.of(Rep.LIFTED).equals(callee.typeReps())
         && surplus.size() == 1
         && zeroWidthArg(surplus.get(0), m)
-        && directOversatVoidEnabled()
-        && !m.inCallSiteFallback
-        && voidUnknownIndyEnabled()) {
+        && !m.inCallSiteFallback) {
       if (k instanceof Tail && boundedTailEligible(f, callee, vals, own, m.topOwner)) {
         emitDirectOversatVoidTail(f, callee, vals, target, own, m);
         return;
@@ -15510,16 +15464,6 @@ final class Codegen {
       // slots; the epilogue allocates one 2-slot {@code stSlot} local and an
       // inlined 1-result continuation loads at most 2 slots (covered).
       if (args.size() == 1 && target.ref()) {
-        if (!voidUnknownIndyEnabled()) {
-          pushReturnFrameIfNeeded(k, m);
-          CodeBuilder cb = m.cb;
-          cb.aload(1);
-          load(target, cb);
-          cb.ldc(1);
-          cb.invokestatic(CD_QUEUE2_VOID_APPLY, "applyVoids", MT_QUEUE2_VOID_APPLY);
-          cb.ireturn();
-          return;
-        }
         if (k instanceof Tail) {
           CodeBuilder cb = m.cb;
           cb.aload(1);

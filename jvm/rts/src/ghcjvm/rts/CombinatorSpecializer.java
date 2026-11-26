@@ -113,9 +113,7 @@ public final class CombinatorSpecializer {
   /** Set once {@link #MAX_CLONES} classes exist; later shapes stay uncloned. */
   private static volatile boolean capExhausted;
 
-  /** Master switch (startup A/B and test seam); default on. */
-  private static volatile boolean enabled =
-      Boolean.parseBoolean(System.getProperty("ghcjvm.combSpec", "true"));
+
 
   /**
    * Single-entry hot-pattern fast path: repeat observations of a fully hot
@@ -158,7 +156,7 @@ public final class CombinatorSpecializer {
    * Kind#EXTRACT} pattern counter.
    */
   public static void observePap(Pap pap) {
-    if (!enabled || capExhausted || pap == null) {
+    if (capExhausted || pap == null) {
       return;
     }
     Info comb = pap.fun;
@@ -185,7 +183,7 @@ public final class CombinatorSpecializer {
 
   /** Count one observation of an explicit {@code (combinator, dict, slot, method)} pattern. */
   public static void observeCombinator(Info comb, Info dictInfo, int slot, Info method) {
-    if (!enabled || capExhausted || comb == null || dictInfo == null || method == null || slot < 0) {
+    if (capExhausted || comb == null || dictInfo == null || method == null || slot < 0) {
       return;
     }
     observeCombinatorKey(new CloneKey(Kind.EXTRACT, comb, dictInfo, slot, method, 0, 1));
@@ -198,7 +196,7 @@ public final class CombinatorSpecializer {
    */
   public static void observeCombinatorWide(
       Info comb, Info dictInfo, int slot, Info method, int cw, int cr) {
-    if (!enabled || capExhausted || comb == null || dictInfo == null || method == null || slot < 0) {
+    if (capExhausted || comb == null || dictInfo == null || method == null || slot < 0) {
       return;
     }
     if (cw > 1 || cr < 1 || cr > 2) {
@@ -257,7 +255,7 @@ public final class CombinatorSpecializer {
     if (existing != null) {
       return existing;
     }
-    if (!enabled || capExhausted) {
+    if (capExhausted) {
       return null;
     }
     synchronized (GEN_LOCK) {
@@ -348,7 +346,7 @@ public final class CombinatorSpecializer {
    * callee throw propagates (never masked as {@link #MISS}).
    */
   public static int tryExtractRef(Fiber f, Pap pap, Object arg) {
-    if (!enabled || pap == null) {
+    if (pap == null) {
       return MISS;
     }
     Info comb = pap.fun;
@@ -1154,11 +1152,6 @@ public final class CombinatorSpecializer {
     }
   }
 
-  /** Enable or disable clone profiling/synthesis (test seam). */
-  public static void setEnabledForTests(boolean on) {
-    enabled = on;
-  }
-
   /** Clear all profiler and clone state (test seam). */
   public static void resetForTests() {
     synchronized (GEN_LOCK) {
@@ -1169,7 +1162,6 @@ public final class CombinatorSpecializer {
       NEXT_CLASS_ID.set(0);
       HOT = null;
       capExhausted = false;
-      enabled = Boolean.parseBoolean(System.getProperty("ghcjvm.combSpec", "true"));
     }
   }
 }

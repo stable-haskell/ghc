@@ -105,7 +105,6 @@ public final class Wave33CSlimThunkAndOversatVoidDirectCheck {
     oversatNonTailSameModule();
     oversatCrossModule();
     oversatCatchRaise();
-    oversatKillSwitch();
     oversatDeclineParity();
     oversatTryConsumeUnit();
     return FAILURES.size();
@@ -1493,32 +1492,6 @@ public final class Wave33CSlimThunkAndOversatVoidDirectCheck {
           "entry failed status=" + status + " fault=" + f.faultMessage());
     }
     return f.r[0];
-  }
-
-  private static void oversatKillSwitch() {
-    try {
-      Doc doc = oversatSameModule();
-      try (PropGuard g = new PropGuard("ghcjvm.codegen.directOversatVoid", "false")) {
-        Compiled c = compileDoc(doc, Map.of());
-        checkLoader(c, "oversat kill-switch module");
-        check("w33c: killed emits no tryConsumeVoidReturn",
-            !hasInvoke(c.bytes(), "ghcjvm/rts/Fiber", "tryConsumeVoidReturn"),
-            "fast path leaks");
-        // tryEnterBoundedTail is shared pre-existing infrastructure (bounded
-        // tail calls, enterThenCase): its presence does not indicate a
-        // direct-oversat-void fast path. tryConsumeVoidReturn above is the
-        // Pillar-2-specific marker.
-        Info goT = linkSingle(c, "W33CS", "goT", 3, List.of("lifted", "lifted"),
-            List.of("lifted"));
-        Object pap = new Object();
-        Object x = new Object();
-        Object boxed = runOversatEntry(goT, pap, x);
-        check("w33c: killed legacy result exact", checkPack(boxed, pap, x),
-            "r0=" + boxed);
-      }
-    } catch (Throwable t) {
-      check("w33c: oversat kill switch", false, String.valueOf(t));
-    }
   }
 
   /**
