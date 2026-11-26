@@ -24,8 +24,10 @@ the count. NOTE: shards are 1-based ``I/M``; ``0/M`` is rejected.
 
 Ways map to upstream GHC flags for native-oracle targets
 (``normal`` -> [], ``optasm`` -> [-O], ``O2`` -> [-O2],
-``threaded1`` -> [-threaded], ``threaded2`` -> [-threaded -O], plus
-``+RTS -N2 -RTS`` at program runtime for threaded ways). Upstream's
+``threaded1`` -> [-threaded], ``threaded2`` -> [-threaded -O],
+``threaded2_O2`` -> [-threaded -O2], plus ``+RTS -N2 -RTS`` at program
+runtime for threaded ways; ``--way O1``/``--way opt`` are aliases for
+``optasm``). Upstream's
 ``-debug`` threaded1 flag is intentionally not passed: the pinned
 oracle is not a debug build. Tests ineligible for --way via
 ``only_ways``/``omit_ways`` (catalog ``wl``) or ghci-way confinement
@@ -98,19 +100,35 @@ WAY_HC_FLAGS = {
     "O2": ["-O2"],
     "threaded1": ["-threaded"],
     "threaded2": ["-threaded", "-O"],
+    "threaded2_O2": ["-threaded", "-O2"],
 }
 # Runtime RTS flags appended to program argv for threaded ways.
 WAY_RTS_FLAGS = {
     "threaded1": ["+RTS", "-N2", "-RTS"],
     "threaded2": ["+RTS", "-N2", "-RTS"],
+    "threaded2_O2": ["+RTS", "-N2", "-RTS"],
 }
+
+# CLI aliases for matrix ways: bare -O level spellings map to the
+# upstream .T gate key they mean (optasm is the optimized batch way).
+WAY_ALIASES = {
+    "O1": "optasm",
+    "opt": "optasm",
+    "O0": "normal",
+}
+
+
+def canonical_way(way: str) -> str:
+    """Map a ``--way`` spelling to its canonical ``.T`` gate key."""
+    return WAY_ALIASES.get(way, way)
 
 # Targets whose compiler is a plain GHC binary invoked natively.
 NATIVE_ORACLE_TARGETS = {"stock-ghc-oracle"}
 
 # Opt flags for JVM-wrapper compilers (``jvm-unknown-java25-ghc`` and
 # siblings): the demo driver parses its documented subset (one source
-# file, ``-c`` for compile-only, ``-o``, ``-O0``/``-O1``), so GHC batch
+# file, ``-c`` for compile-only, ``-o``, ``-O0``/``-O1``/``-O2`` plus
+# the GHC spellings ``-O``/``-Onot``/``-O3+``), so GHC batch
 # flag ``--make`` and the matrix ``--target``/``--way`` pair must never
 # appear in its argv -- the driver rejects them with exit 2
 # (``unrecognized arguments``), which once turned every jvm-temurin
@@ -125,9 +143,12 @@ NATIVE_ORACLE_TARGETS = {"stock-ghc-oracle"}
 JVM_WRAPPER_OPT_FLAGS = {
     "normal": ["-O0"],
     "optasm": ["-O1"],
-    "O2": ["-O1"],
+    "O1": ["-O1"],
+    "opt": ["-O1"],
+    "O2": ["-O2"],
     "threaded1": ["-O0"],
     "threaded2": ["-O1"],
+    "threaded2_O2": ["-O2"],
 }
 
 # Baseline GHC flags for native-oracle targets, mirroring upstream
@@ -856,7 +877,7 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
 
             JVM-wrapper compilers take a different branch: only the
             driver's documented subset (one entry source, ``-c`` for
-            compile-only, ``-o``, ``-O0``/``-O1``) is passed -- never
+            compile-only, ``-o``, ``-O0``/``-O1``/``-O2``) is passed -- never
             ``--make``, never C inputs, and never the matrix
             ``--target``/``--way`` pair. ``-c`` selects the driver's
             compile-only lane (``.hs -> .jstg -> .class`` plus
@@ -1066,7 +1087,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="pinned GHC source root")
     ap.add_argument("--target", required=True, help="matrix target (e.g. jvm)")
     ap.add_argument("--compiler", required=True, help="compiler frontend command")
-    ap.add_argument("--way", default="normal", help="matrix way (default normal)")
+    ap.add_argument("--way", default="normal",
+                    help="matrix way (default normal; O1/opt alias optasm)")
     ap.add_argument("--commit", default="UNBOUND",
                     help="implementation commit key for matrix-run grouping")
     ap.add_argument("--band", action="append", default=[],
@@ -1194,6 +1216,10 @@ def merge_run_store(store_path: Path, catalog_path: Path, args,
 def main(argv: list[str] | None = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
+    # CLI aliases (--way O1/opt) resolve to the canonical .T gate key
+    # before anything reads the way, so gating, flags, and run records
+    # stay on upstream spellings.
+    args.way = canonical_way(args.way)
     catalog = load_catalog(Path(args.catalog))
     runner_types = [s for s in (args.runner_types or "").split(",") if s] if args.runner_types else []
     tests = select_tests(catalog, args.band or [], args.suite or [], runner_types)

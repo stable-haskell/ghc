@@ -75,7 +75,7 @@ select,input{background:#0b1120;color:#e2e8f0;border:1px solid #475569;border-ra
 <div class="card kpi"><div class="k">Latest Pass Rate</div><div id="kpiPass"><b>5729 / 10796</b><span>53.1%</span></div><div class="bar"><i id="kpiPassBar" style="width:53.1%"></i></div></div>
 <div class="card kpi"><div class="k">Stock GHC Parity<span class="q" title="Standalone .T execution leaves Makefile/GHCi/stage2 recipes BLOCKED, so stock-ghc-oracle is the apples-to-apples runnable ceiling, not full make-validate parity.">?</span></div><div id="kpiParity"><b>94.0%</b><span>of 6069 stock-passing</span></div></div>
 <div class="card kpi"><div class="k">Latest Commit</div><div id="kpiCommit"><b>eb61c3980</b><span>Forward upstream TEST_HC_OPTS baseline flags for JVM matrix row</span><b>+0 / -0</b><span>greening vs prior</span></div></div>
-<div class="card kpi"><div class="k">Current View / Scope</div><div id="kpiScopeWrap"><div id="kpiScope"><b>All 16 bands</b><span>10796 tests</span></div><button id="showAll" style="display:none">Show All</button></div></div>
+<div class="card kpi"><div class="k">Current View / Scope</div><div id="kpiScopeWrap"><div id="kpiScope"><b>All 16 bands</b><span>10796 tests</span><span title="GHC way: normal">jvm-temurin / normal (-O0)</span></div><button id="showAll" style="display:none">Show All</button></div></div>
 </div>
 <div id="legend" role="list" aria-label="Color legend with live latest-row score; the stock-ghc-oracle baseline row is pinned at the top of the matrix" title="Canvas color code: one pixel per test per commit; counts are the live latest-row score"><b>Color Legend:</b> <span class="legitem" data-status="P" title="test compiled &amp; matched expected output/behavior"><span class="swatch" style="background:#22c55e"></span><b>PASS</b> <b class="legcount">5729</b></span><span class="legitem" data-status="F" title="test failed (compile error, runtime error, or output/stderr mismatch)"><span class="swatch" style="background:#ef4444"></span><b>FAIL</b> <b class="legcount">2524</b></span><span class="legitem" data-status="E" title="marked expect_broken in upstream .T"><span class="swatch" style="background:#f59e0b"></span><b>EXPECTED_BROKEN</b> <b class="legcount">93</b></span><span class="legitem" data-status="U" title="marked expect_broken upstream but passed"><span class="swatch" style="background:#06b6d4"></span><b>UNEXPECTED_PASS</b> <b class="legcount">14</b></span><span class="legitem" data-status="B" title="requires harness features outside standalone .T runner (e.g. Makefile/GHCi/multi-stage)"><span class="swatch" style="background:#a855f7"></span><b>BLOCKED</b> <b class="legcount">2006</b></span><span class="legitem" data-status="S" title="skipped by platform/way predicate"><span class="swatch" style="background:#334155"></span><b>SKIPPED</b> <b class="legcount">430</b></span><span class="legitem" data-status="N" title="not executed in this run"><span class="swatch" style="background:#0f172a"></span><b>NOT_RUN</b> <b class="legcount">0</b></span></div>
 <div id="badges"><span class="badge broken" title="tests gated expect_broken/expect_broken_for">broken 217</span><span class="badge fragile" title="tests gated fragile">fragile 113</span><span class="badge extra" title="tests with extra_ways markers">extra-opts 273</span></div>
@@ -101,6 +101,23 @@ const PAY = window.PIXEL_MATRIX;
 const CHAR_RGB = {P:'#22c55e',F:'#ef4444',E:'#f59e0b',U:'#06b6d4',B:'#a855f7',S:'#334155',N:'#0f172a'};
 const CHAR_NAME = {P:'PASS',F:'FAIL',E:'EXPECTED_BROKEN',U:'UNEXPECTED_PASS',B:'BLOCKED',S:'SKIPPED',N:'NOT_RUN'};
 const STOCK_TARGET = 'stock-ghc-oracle';
+// Honest way labels: on managed/non-NCG targets (jvm*, clr*, wasm*,
+// llvm*) the upstream optasm way name would falsely imply emitted
+// native assembly, so render opt (-O1); on native NCG/stock targets
+// keep optasm (-O1). Gate keys (r.way) are never rewritten.
+const MANAGED_RE = /^(jvm|clr|wasm|llvm)/;
+function wayLabel(w, t) {
+  if (w === 'normal') return 'normal (-O0)';
+  if (w === 'optasm') return MANAGED_RE.test(t || '') ? 'opt (-O1)' : 'optasm (-O1)';
+  if (w === 'O1' || w === 'opt') return 'opt (-O1)';
+  if (w === 'O2') return 'O2 (-O2)';
+  if (w === 'threaded1') return 'threaded1 (-threaded -O0, -N2)';
+  if (w === 'threaded2') return 'threaded2 (-threaded -O1, -N2)';
+  if (w === 'threaded2_O2') return 'threaded2_O2 (-threaded -O2, -N2)';
+  return w;
+}
+function facetLabel(f) { return f.t + ' / ' + wayLabel(f.w, f.t); }
+function wayTip(w) { return 'GHC way: ' + w; }
 const BASELINE_GAP = 4; // divider gap between the pinned stock baseline row and the target rows
 const cols = PAY.columns, runs = PAY.runs, bands = PAY.bands;
 let view = {facet: 0, x0: 0, x1: cols.length, y0: 0, y1: 0, diff: -1, band: '_all_', onlyStock: false, highlight: 'off', hoverX: -1};
@@ -322,13 +339,18 @@ function updateKpis(fr, colIdx, base) {
   const sEl = document.getElementById('kpiScope');
   const showAll = document.getElementById('showAll');
   if (sEl) {
+    const f = facets()[view.facet];
+    const fl = f ? esc(facetLabel(f)) : '';
+    const ft = f ? esc(wayTip(f.w)) : '';
     if (view.band === '_all_') {
-      sEl.innerHTML = '<b>All ' + bands.length + ' bands</b><span>' + fmtInt(total) + ' tests</span>';
+      sEl.innerHTML = '<b>All ' + bands.length + ' bands</b><span>' + fmtInt(total) + ' tests</span>' +
+        '<span title="' + ft + '">' + fl + '</span>';
       if (showAll) showAll.style.display = 'none';
     } else {
       const b = bands.filter(bb => bb.order === view.band)[0];
       const nm = b ? b.id : ('band ' + view.band);
-      sEl.innerHTML = '<b>Band: ' + esc(nm) + '</b><span>' + fmtInt(total) + ' tests</span>';
+      sEl.innerHTML = '<b>Band: ' + esc(nm) + '</b><span>' + fmtInt(total) + ' tests</span>' +
+        '<span title="' + ft + '">' + fl + '</span>';
       if (showAll) showAll.style.display = '';
     }
   }
@@ -397,8 +419,11 @@ function rowCardHtml(row, colIdx, base, prev, isBaseline) {
     ? '<div class="tip-row"><span>stock</span><b>' + s.parity.toFixed(1) + '% of stock</b></div>' : '';
   let deltaLine = prev
     ? '<div class="tip-row"><span>delta</span><b>' + (s.dp >= 0 ? '+' + s.dp : String(s.dp)) + ' vs prior</b></div>' : '';
+  const rw = row.r.way || 'normal', rt = row.r.target || '';
   return '<div class="tip-head"><span class="tip-test">' + esc(shortHash(row.r.commit)) +
     '</span>' + (isBaseline ? '<span class="tip-runner">stock</span>' : '') + '</div>' +
+    '<div class="tip-row" title="' + esc(wayTip(rw)) + '"><span>facet</span><b>' +
+    esc(rt + ' / ' + wayLabel(rw, rt)) + '</b></div>' +
     '<div class="tip-commit"><span class="tip-subject">' + esc(row.r.commit_subject || '(no subject)') + '</span>' +
     '<span class="tip-ts">' + esc(row.r.timestamp || '') + '</span></div>' +
     '<div class="tip-row"><span>PASS</span><b>' + fmtInt(s.p) + ' (' + s.pctAll.toFixed(1) + '%)</b></div>' +
@@ -415,6 +440,8 @@ function pixelCardFor(x, row, y, fr, colIdx, base, prev) {
   const stockCh = stockCharFor(x, f.w);
   return '<div class="tip-head"><span class="tip-test">' + esc(c.s + ':' + c.n) + '</span>' +
     '<span class="tip-runner">' + esc(c.r || '') + '</span></div>' +
+    '<div class="tip-row" title="' + esc(wayTip(f.w)) + '"><span>facet</span><b>' +
+    esc(facetLabel(f)) + '</b></div>' +
     '<div class="tip-row"><span class="sw" style="background:' + CHAR_RGB[stockCh || 'N'] + '"></span>' +
     '<span>stock ' + esc(stockCh ? CHAR_NAME[stockCh] : 'n/a') + '</span></div>' +
     '<div class="tip-trend">' + trendHtml(x, fr, y) + '</div>' +
@@ -552,9 +579,11 @@ function buildFacets() {
   const t = document.getElementById('facet'), d = document.getElementById('difffacet');
   t.innerHTML = ''; d.innerHTML = '<option value="-1">no diff</option>';
   facets().forEach((f, i) => {
-    const o = document.createElement('option'); o.value = i; o.textContent = f.t + ' / ' + f.w;
+    const o = document.createElement('option'); o.value = i; o.textContent = facetLabel(f);
+    o.title = wayTip(f.w);
     t.appendChild(o);
-    const o2 = document.createElement('option'); o2.value = i; o2.textContent = f.t + ' / ' + f.w;
+    const o2 = document.createElement('option'); o2.value = i; o2.textContent = facetLabel(f);
+    o2.title = wayTip(f.w);
     d.appendChild(o2);
   });
   t.value = view.facet;

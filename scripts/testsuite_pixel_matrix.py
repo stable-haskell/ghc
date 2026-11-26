@@ -119,6 +119,53 @@ TARGETS = ("jvm", "jvm-temurin25", "jvm-graal25", "jvm-pure", "clr-net10",
 
 GHCI_WAYS = ("ghci", "ghci-opt")
 
+# Targets whose backend is managed/JVM-like or otherwise non-NCG: the
+# upstream ``optasm`` way name would falsely imply emitted native
+# assembly there, so the viewer renders the honest ``opt (-O1)``
+# label instead (the underlying ``.T`` gate key stays ``optasm``).
+MANAGED_TARGET_PREFIXES = ("jvm", "clr", "wasm", "llvm")
+
+
+def is_managed_target(target) -> bool:
+    """True for non-NCG targets where ``optasm`` must not imply asm."""
+    return str(target or "").startswith(MANAGED_TARGET_PREFIXES)
+
+
+def way_display_label(way, target=None) -> str:
+    """Human-truthful viewer label for a ``(target, way)`` facet.
+
+    ``normal`` is unoptimized (``-O0``); the optimized batch way is
+    ``opt (-O1)`` on managed targets and ``optasm (-O1)`` on native
+    NCG/stock targets; ``O2`` and the threaded ways name their real
+    flags. Unknown ways (``ghci``/``ghci-opt``) pass through
+    unchanged: labels never rewrite gate keys.
+    """
+    if way == "normal":
+        return "normal (-O0)"
+    if way == "optasm":
+        return "opt (-O1)" if is_managed_target(target) else "optasm (-O1)"
+    if way == "O1" or way == "opt":
+        return "opt (-O1)"
+    if way == "O2":
+        return "O2 (-O2)"
+    if way == "threaded1":
+        return "threaded1 (-threaded -O0, -N2)"
+    if way == "threaded2":
+        return "threaded2 (-threaded -O1, -N2)"
+    if way == "threaded2_O2":
+        return "threaded2_O2 (-threaded -O2, -N2)"
+    return str(way)
+
+
+def facet_display_label(target, way) -> str:
+    """Full ``Target x Way`` facet label for selectors and KPI cards."""
+    return "%s / %s" % (target, way_display_label(way, target))
+
+
+def way_tooltip(way) -> str:
+    """Tooltip attribution keeping the true ``.T`` gate key visible."""
+    return "GHC way: %s" % way
+
 
 # --------------------------------------------------------------------------
 # Catalog I/O
@@ -936,6 +983,23 @@ const PAY = window.PIXEL_MATRIX;
 const CHAR_RGB = {P:'#22c55e',F:'#ef4444',E:'#f59e0b',U:'#06b6d4',B:'#a855f7',S:'#334155',N:'#0f172a'};
 const CHAR_NAME = {P:'PASS',F:'FAIL',E:'EXPECTED_BROKEN',U:'UNEXPECTED_PASS',B:'BLOCKED',S:'SKIPPED',N:'NOT_RUN'};
 const STOCK_TARGET = 'stock-ghc-oracle';
+// Honest way labels: on managed/non-NCG targets (jvm*, clr*, wasm*,
+// llvm*) the upstream optasm way name would falsely imply emitted
+// native assembly, so render opt (-O1); on native NCG/stock targets
+// keep optasm (-O1). Gate keys (r.way) are never rewritten.
+const MANAGED_RE = /^(jvm|clr|wasm|llvm)/;
+function wayLabel(w, t) {
+  if (w === 'normal') return 'normal (-O0)';
+  if (w === 'optasm') return MANAGED_RE.test(t || '') ? 'opt (-O1)' : 'optasm (-O1)';
+  if (w === 'O1' || w === 'opt') return 'opt (-O1)';
+  if (w === 'O2') return 'O2 (-O2)';
+  if (w === 'threaded1') return 'threaded1 (-threaded -O0, -N2)';
+  if (w === 'threaded2') return 'threaded2 (-threaded -O1, -N2)';
+  if (w === 'threaded2_O2') return 'threaded2_O2 (-threaded -O2, -N2)';
+  return w;
+}
+function facetLabel(f) { return f.t + ' / ' + wayLabel(f.w, f.t); }
+function wayTip(w) { return 'GHC way: ' + w; }
 const BASELINE_GAP = 4; // divider gap between the pinned stock baseline row and the target rows
 const cols = PAY.columns, runs = PAY.runs, bands = PAY.bands;
 let view = {facet: 0, x0: 0, x1: cols.length, y0: 0, y1: 0, diff: -1, band: '_all_', onlyStock: false, highlight: 'off', hoverX: -1};
@@ -1157,13 +1221,18 @@ function updateKpis(fr, colIdx, base) {
   const sEl = document.getElementById('kpiScope');
   const showAll = document.getElementById('showAll');
   if (sEl) {
+    const f = facets()[view.facet];
+    const fl = f ? esc(facetLabel(f)) : '';
+    const ft = f ? esc(wayTip(f.w)) : '';
     if (view.band === '_all_') {
-      sEl.innerHTML = '<b>All ' + bands.length + ' bands</b><span>' + fmtInt(total) + ' tests</span>';
+      sEl.innerHTML = '<b>All ' + bands.length + ' bands</b><span>' + fmtInt(total) + ' tests</span>' +
+        '<span title="' + ft + '">' + fl + '</span>';
       if (showAll) showAll.style.display = 'none';
     } else {
       const b = bands.filter(bb => bb.order === view.band)[0];
       const nm = b ? b.id : ('band ' + view.band);
-      sEl.innerHTML = '<b>Band: ' + esc(nm) + '</b><span>' + fmtInt(total) + ' tests</span>';
+      sEl.innerHTML = '<b>Band: ' + esc(nm) + '</b><span>' + fmtInt(total) + ' tests</span>' +
+        '<span title="' + ft + '">' + fl + '</span>';
       if (showAll) showAll.style.display = '';
     }
   }
@@ -1232,8 +1301,11 @@ function rowCardHtml(row, colIdx, base, prev, isBaseline) {
     ? '<div class="tip-row"><span>stock</span><b>' + s.parity.toFixed(1) + '% of stock</b></div>' : '';
   let deltaLine = prev
     ? '<div class="tip-row"><span>delta</span><b>' + (s.dp >= 0 ? '+' + s.dp : String(s.dp)) + ' vs prior</b></div>' : '';
+  const rw = row.r.way || 'normal', rt = row.r.target || '';
   return '<div class="tip-head"><span class="tip-test">' + esc(shortHash(row.r.commit)) +
     '</span>' + (isBaseline ? '<span class="tip-runner">stock</span>' : '') + '</div>' +
+    '<div class="tip-row" title="' + esc(wayTip(rw)) + '"><span>facet</span><b>' +
+    esc(rt + ' / ' + wayLabel(rw, rt)) + '</b></div>' +
     '<div class="tip-commit"><span class="tip-subject">' + esc(row.r.commit_subject || '(no subject)') + '</span>' +
     '<span class="tip-ts">' + esc(row.r.timestamp || '') + '</span></div>' +
     '<div class="tip-row"><span>PASS</span><b>' + fmtInt(s.p) + ' (' + s.pctAll.toFixed(1) + '%)</b></div>' +
@@ -1250,6 +1322,8 @@ function pixelCardFor(x, row, y, fr, colIdx, base, prev) {
   const stockCh = stockCharFor(x, f.w);
   return '<div class="tip-head"><span class="tip-test">' + esc(c.s + ':' + c.n) + '</span>' +
     '<span class="tip-runner">' + esc(c.r || '') + '</span></div>' +
+    '<div class="tip-row" title="' + esc(wayTip(f.w)) + '"><span>facet</span><b>' +
+    esc(facetLabel(f)) + '</b></div>' +
     '<div class="tip-row"><span class="sw" style="background:' + CHAR_RGB[stockCh || 'N'] + '"></span>' +
     '<span>stock ' + esc(stockCh ? CHAR_NAME[stockCh] : 'n/a') + '</span></div>' +
     '<div class="tip-trend">' + trendHtml(x, fr, y) + '</div>' +
@@ -1387,9 +1461,11 @@ function buildFacets() {
   const t = document.getElementById('facet'), d = document.getElementById('difffacet');
   t.innerHTML = ''; d.innerHTML = '<option value="-1">no diff</option>';
   facets().forEach((f, i) => {
-    const o = document.createElement('option'); o.value = i; o.textContent = f.t + ' / ' + f.w;
+    const o = document.createElement('option'); o.value = i; o.textContent = facetLabel(f);
+    o.title = wayTip(f.w);
     t.appendChild(o);
-    const o2 = document.createElement('option'); o2.value = i; o2.textContent = f.t + ' / ' + f.w;
+    const o2 = document.createElement('option'); o2.value = i; o2.textContent = facetLabel(f);
+    o2.title = wayTip(f.w);
     d.appendChild(o2);
   });
   t.value = view.facet;
@@ -1775,9 +1851,14 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
               delta_g, delta_r)
            + "<div class=\"card kpi\"><div class=\"k\">Current View / Scope</div>"
            "<div id=\"kpiScopeWrap\"><div id=\"kpiScope\"><b>All %d bands</b>"
-           "<span>%s tests</span></div>"
+           "<span>%s tests</span>"
+           "<span title=\"%s\">%s</span></div>"
            "<button id=\"showAll\" style=\"display:none\">Show All</button>"
-           "</div></div>\n" % (nbands, "%d" % ntests)
+           "</div></div>\n" % (nbands, "%d" % ntests,
+                               html.escape(way_tooltip(_dway),
+                                           quote=True),
+                               html.escape(facet_display_label(_dtarget,
+                                                               _dway)))
            + "</div>\n"
            + legend_html(counts)
            + "<div id=\"badges\">"

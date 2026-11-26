@@ -221,6 +221,66 @@ public final class SourceDriver {
     return !"-O0".equals(opt);
   }
 
+  /**
+   * Normalize a GHC {@code -O} spelling to the canonical opt level this
+   * driver forwards to the frontend ({@code -O0}, {@code -O1}, or {@code
+   * -O2}), mirroring {@code DynFlags} semantics: bare {@code -O} means
+   * {@code -O1}, {@code -Onot}/{@code -O0} means {@code -O0}, and any
+   * {@code -O<n>} with {@code n >= 2} clamps to {@code -O2} (so {@code
+   * -O3+} behaves like GHC, which has no level above {@code -O2}).
+   * Returns {@code null} for spellings that are not an {@code -O} flag
+   * at all; malformed {@code -O} shapes (such as {@code -Ofoo} or {@code
+   * -O-1}) are rejected by {@link #checkMalformedOpt} instead of
+   * silently clamping.
+   */
+  static String normalizeOptLevel(String arg) {
+    if (arg.equals("-O0") || arg.equals("-Onot")) {
+      return "-O0";
+    }
+    if (arg.equals("-O") || arg.equals("-O1")) {
+      return "-O1";
+    }
+    if (arg.equals("-O2")) {
+      return "-O2";
+    }
+    if (arg.startsWith("-O") && arg.length() > 2) {
+      String rest = arg.substring(2);
+      boolean allDigits = !rest.isEmpty();
+      for (int i = 0; i < rest.length(); i++) {
+        if (!Character.isDigit(rest.charAt(i))) {
+          allDigits = false;
+          break;
+        }
+      }
+      if (allDigits) {
+        String stripped = rest.replaceFirst("^0+", "");
+        if (stripped.isEmpty()) {
+          return "-O0";
+        }
+        if (stripped.equals("1")) {
+          return "-O1";
+        }
+        // Anything else numeric (2+) clamps to -O2, including digit
+        // strings too large for int (still numerically >= 2).
+        return "-O2";
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Fail closed on malformed {@code -O} shapes ({@code -Ofoo}, {@code
+   * -O-1}, ...): anything starting with {@code -O} that
+   * {@link #normalizeOptLevel} does not accept is a usage error, never
+   * a silent default.
+   */
+  static String checkMalformedOpt(String arg) {
+    if (arg.startsWith("-O") && normalizeOptLevel(arg) == null) {
+      return "unknown option: " + arg;
+    }
+    return null;
+  }
+
   static int run(String[] argv) {
     String output = null;
     String opt = "-O1";
@@ -261,7 +321,9 @@ public final class SourceDriver {
         case "-O0":
         case "-O1":
         case "-O2":
-          opt = arg;
+        case "-O":
+        case "-Onot":
+          opt = normalizeOptLevel(arg);
           break;
         case "--frontend-cotune":
           frontendCotuneOpt = true;
@@ -299,6 +361,17 @@ public final class SourceDriver {
           prune = true;
           break;
         default:
+          // GHC -O spellings beyond the exact case labels above (such
+          // as -O3, which clamps to -O2 per DynFlags) normalize here;
+          // malformed -O shapes (-Ofoo, -O-1) fail closed with exit 2.
+          if (arg.startsWith("-O")) {
+            String bad = checkMalformedOpt(arg);
+            if (bad != null) {
+              return usageError(bad);
+            }
+            opt = normalizeOptLevel(arg);
+            break;
+          }
           // GHC-namespaced single-token flags (-d, -f, -W, -X) are not
           // driver options: they travel verbatim to the frontend (which
           // is GHC and validates them loudly). Everything else starting
@@ -379,6 +452,7 @@ public final class SourceDriver {
 
   private static final String USAGE =
       "usage: jvm-unknown-java25-ghc-java [--help] [--version] [-o OUT] [-O0|-O1|-O2]\n"
+          + "       (also: -O (= -O1), -Onot (= -O0), -O<n> with n >= 2 clamps to -O2)\n"
           + "       [-c|-fno-link] [-v] [--timeout S] [--timings] [--prune-metadata]\n"
           + "       [--frontend-cotune|--no-frontend-cotune] Main.hs\n"
           + "  Compile Haskell source to an executable JAR (target jvm-unknown-java25).\n"

@@ -191,7 +191,7 @@ class JvmArgvRegressionTest(unittest.TestCase):
             self.assertIn("-O0", argv)
 
     def test_jvm_temurin_argv_has_no_bogus_flags_opt_ways(self):
-        for way, opt in (("optasm", "-O1"), ("O2", "-O1")):
+        for way, opt in (("optasm", "-O1"), ("O2", "-O2")):
             with self.subTest(way=way):
                 with tempfile.TemporaryDirectory() as tmp:
                     rec, argv = self._run(tmp, way)
@@ -487,7 +487,7 @@ class JvmBaselineFlagsTriadTest(unittest.TestCase):
         # Positive (+): valid combinations keep the baseline and stay
         # green -- optimized ways, extra per-test -X/-W flags, and the
         # link lane (baseline plus -o, never -c).
-        for way, opt in (("optasm", "-O1"), ("O2", "-O1"),
+        for way, opt in (("optasm", "-O1"), ("O2", "-O2"),
                          ("threaded1", "-O0")):
             with self.subTest(way=way):
                 with tempfile.TemporaryDirectory() as tmp:

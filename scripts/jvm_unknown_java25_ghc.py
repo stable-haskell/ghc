@@ -156,6 +156,14 @@ def build_parser() -> argparse.ArgumentParser:
     level = parser.add_mutually_exclusive_group()
     level.add_argument("-O0", dest="opt", action="store_const", const="-O0")
     level.add_argument("-O1", dest="opt", action="store_const", const="-O1")
+    # Display-only (--help accuracy): real parsing lives in the shared
+    # ghc_jvm.executable_command, which normalizes -O/-Onot/-O2/-O3+.
+    level.add_argument("-O2", dest="opt", action="store_const", const="-O2",
+                       help="like GHC: no level above -O2 exists, so -O3+ clamps here")
+    level.add_argument("-O", dest="opt", action="store_const", const="-O1",
+                       help="bare -O means -O1, like GHC")
+    level.add_argument("-Onot", dest="opt", action="store_const", const="-O0",
+                       help="-Onot means -O0, like GHC")
     parser.add_argument("--timeout", type=float, default=TIMEOUT,
                         help="wall-clock seconds per pipeline step")
     parser.add_argument("--timings", action="store_true",

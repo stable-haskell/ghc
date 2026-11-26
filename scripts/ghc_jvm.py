@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """ghc_jvm: the Goal 0022 driver (ADR 0010-0012).
 
-  ghc_jvm.py build [--io] --out DIR --entry Module.name [-O0|-O1] [--timeout SECONDS]
+  ghc_jvm.py build [--io] --out DIR --entry Module.name [-O0|-O1|-O2] [--timeout SECONDS]
                    [--initial-unique N] [--unique-increment N] MODULE.hs...
   ghc_jvm.py run [LAUNCHER-OPTIONS] PROGRAM.jar Module.name N [--jvm OPTION]...
   ghc_jvm.py run [LAUNCHER-OPTIONS] --io PROGRAM.jar Module.main [--jvm OPTION]...
-  ghc_jvm.py bundle --bundle DIR --entry Module.name [-O0|-O1] --args=N --expected FILE MODULE.hs...
+  ghc_jvm.py bundle --bundle DIR --entry Module.name [-O0|-O1|-O2] --args=N --expected FILE MODULE.hs...
   ghc_jvm.py replay DIR
-  ghc_jvm.py executable [-o OUT] [-O0|-O1] [--timeout S] [--home DIR] [--version] Main.hs
+  ghc_jvm.py executable [-o OUT] [-O0|-O1|-O2] [--timeout S] [--home DIR] [--version] Main.hs
+
+  (-O also accepts bare -O (= -O1), -Onot (= -O0), and -O<n> with n >= 2
+  clamped to -O2, mirroring GHC DynFlags; malformed -O shapes exit 2.)
 
 `build` runs, in order: the frontend (`.build/frontend`), the JSTG v2
 validator (`jstg2`), the compiler (`.build/jvm/ghc-jvm-compiler.jar`), and a
@@ -382,6 +385,61 @@ def matched(result: dict, expected: bytes) -> bool:
     return result["status"] == {"build": 0, "run": 0, "ended": None} and result["stdout"] == expected
 
 
+_OPT_DIGITS_RE = re.compile(r"-O([0-9]+)$")
+
+
+def normalize_opt_level(flag: str) -> str | None:
+    """Canonicalize a GHC ``-O`` spelling to ``-O0``/``-O1``/``-O2``.
+
+    Mirrors GHC ``DynFlags`` semantics: ``-O0``/``-Onot`` is ``-O0``,
+    bare ``-O``/``-O1`` is ``-O1``, and any ``-O<n>`` with ``n >= 2``
+    clamps to ``-O2`` (GHC has no level above ``-O2``, so ``-O3+``
+    behaves as ``-O2``). Returns ``None`` when *flag* is not a valid
+    ``-O`` spelling at all (malformed shapes like ``-Ofoo`` or
+    ``-O-1`` fail closed at the call site with exit 2, never a
+    silent default).
+    """
+    if flag in ("-O0", "-Onot"):
+        return "-O0"
+    if flag in ("-O", "-O1"):
+        return "-O1"
+    if flag == "-O2":
+        return "-O2"
+    m = _OPT_DIGITS_RE.match(flag)
+    if m:
+        digits = m.group(1).lstrip("0") or "0"
+        if digits == "0":
+            return "-O0"
+        if digits == "1":
+            return "-O1"
+        return "-O2"
+    return None
+
+
+def extract_opt_level(argv: list[str]) -> tuple[list[str], str | None, str | None]:
+    """Split GHC ``-O`` spellings out of *argv* (last wins, like GHC).
+
+    Returns ``(cleaned_argv, opt, error)``: *cleaned_argv* without the
+    ``-O`` tokens, the canonical ``-O0``/``-O1``/``-O2`` level (or
+    ``None`` when no ``-O`` token was present), and an error message
+    (or ``None``) for the first malformed ``-O`` shape encountered.
+    """
+    opt: str | None = None
+    cleaned: list[str] = []
+    for tok in argv:
+        if tok.startswith("-O"):
+            # Every -O spelling normalizes here (last wins, like GHC)
+            # so argparse never sees one: its mutually exclusive
+            # -O0/-O1 group stays for --help display only.
+            level = normalize_opt_level(tok)
+            if level is None:
+                return argv, None, f"unrecognized arguments: {tok}"
+            opt = level
+        else:
+            cleaned.append(tok)
+    return cleaned, opt, None
+
+
 def bundle_command(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="ghc_jvm.py bundle")
     parser.add_argument("--bundle", required=True)
@@ -389,10 +447,22 @@ def bundle_command(argv: list[str]) -> int:
     level = parser.add_mutually_exclusive_group()
     level.add_argument("-O0", dest="opt", action="store_const", const="-O0")
     level.add_argument("-O1", dest="opt", action="store_const", const="-O1")
+    level.add_argument("-O2", dest="opt", action="store_const", const="-O2",
+                       help="like GHC: no level above -O2 exists, so -O3+ clamps here")
+    level.add_argument("-O", dest="opt", action="store_const", const="-O1",
+                       help="bare -O means -O1, like GHC")
+    level.add_argument("-Onot", dest="opt", action="store_const", const="-O0",
+                       help="-Onot means -O0, like GHC")
     parser.add_argument("--args", required=True, help="the program's argument; write --args=N")
     parser.add_argument("--expected", required=True)
     parser.add_argument("modules", nargs="+")
+    # Canonical -O handling lives in extract_opt_level (last wins,
+    # -O3+ clamps to -O2); the group above stays for --help display.
+    argv, pre_opt, opt_err = extract_opt_level(list(argv))
+    if opt_err is not None:
+        parser.error(opt_err)
     a = parser.parse_args(argv)
+    a.opt = pre_opt or a.opt
     target = Path(a.bundle)
     if target.exists() and any(target.iterdir()):
         print(f"ghc_jvm: {target} exists and is not empty", file=sys.stderr)
@@ -1197,6 +1267,15 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     level = parser.add_mutually_exclusive_group()
     level.add_argument("-O0", dest="opt", action="store_const", const="-O0")
     level.add_argument("-O1", dest="opt", action="store_const", const="-O1")
+    # Display-only: canonical -O handling lives in extract_opt_level
+    # below (last wins, -O/-Onot/-O2/-O3+ normalized); argparse never
+    # sees an -O token, so this group only documents the spellings.
+    level.add_argument("-O2", dest="opt", action="store_const", const="-O2",
+                       help="like GHC: no level above -O2 exists, so -O3+ clamps here")
+    level.add_argument("-O", dest="opt", action="store_const", const="-O1",
+                       help="bare -O means -O1, like GHC")
+    level.add_argument("-Onot", dest="opt", action="store_const", const="-O0",
+                       help="-Onot means -O0, like GHC")
     parser.add_argument("--timeout", type=float, default=TIMEOUT)
     parser.add_argument("--home", default=None, help="install prefix (default: GHC_JVM_HOME or prefix above install)")
     parser.add_argument("--prune-metadata", action="store_true",
@@ -1223,6 +1302,9 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
                         help="compiler-resolved target method for --plan-lowering "
                         "(re-verified at code generation; never a guessed name)")
     parser.add_argument("--version", action="store_true")
+    rest, pre_opt, opt_err = extract_opt_level(list(rest))
+    if opt_err is not None:
+        parser.error(opt_err)
     a, unknown = parser.parse_known_args(rest)
     # GHC-namespaced single-token flags (-d, -f, -W, -X) are not
     # driver options: they travel verbatim to the frontend (which
@@ -1265,7 +1347,7 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
         return 2
     if not a.output:
         a.output = (src.stem + ".jar") if a.compile_only else "Main.jar"
-    a.opt = a.opt or "-O1"
+    a.opt = pre_opt or a.opt or "-O1"
     home = install_home(a.home)
     tools, err = discover_executable_tools(home)
     if err:
@@ -1313,12 +1395,23 @@ def main() -> int:
     level = parser.add_mutually_exclusive_group()
     level.add_argument("-O0", dest="opt", action="store_const", const="-O0")
     level.add_argument("-O1", dest="opt", action="store_const", const="-O1")
+    level.add_argument("-O2", dest="opt", action="store_const", const="-O2",
+                       help="like GHC: no level above -O2 exists, so -O3+ clamps here")
+    level.add_argument("-O", dest="opt", action="store_const", const="-O1",
+                       help="bare -O means -O1, like GHC")
+    level.add_argument("-Onot", dest="opt", action="store_const", const="-O0",
+                       help="-Onot means -O0, like GHC")
     parser.add_argument("--timeout", type=float, default=TIMEOUT, help="wall-clock seconds per step")
     parser.add_argument("--initial-unique", type=int, help="pass -dinitial-unique=N to the frontend")
     parser.add_argument("--unique-increment", type=int, help="pass -dunique-increment=N to the frontend")
     parser.add_argument("modules", nargs="+")
-    args = parser.parse_args()
-    args.opt = args.opt or "-O0"
+    # Canonical -O handling lives in extract_opt_level (last wins,
+    # -O3+ clamps to -O2); the group above stays for --help display.
+    argv, pre_opt, opt_err = extract_opt_level(sys.argv[1:])
+    if opt_err is not None:
+        parser.error(opt_err)
+    args = parser.parse_args(argv)
+    args.opt = pre_opt or args.opt or "-O0"
     return build(args)
 
 
