@@ -270,6 +270,103 @@ public final class BigNatOps {
     buf[off + 3] = (byte) p;
   }
 
+  /**
+   * Lane 5D: medium-limb fast-path cap (general 64-bit limb window, zero
+   * benchmark-specific special-casing per INV-QUAL-006). {@code Con}-level
+   * add/sub/mul and {@code BigNat} square shapes at or below this size stay
+   * on the zero-input-copy scalar/schoolbook legs; {@code >= 32}-limb
+   * shapes keep the Karatsuba / intrinsified {@link BigInteger} legs.
+   * Pinned to {@code KARATSUBA_THRESHOLD - 1} so the pure-limb dispatcher
+   * below never disagrees with the {@code Con}-level guards above it.
+   */
+  private static final int MEDIUM_LIMB_CAP = KARATSUBA_THRESHOLD - 1;
+
+  /**
+   * Lane 5D: two-digit ASCII lookup ({@code '00'..'99'}) for base-
+   * {@code 10^9} half rendering. Each 19-digit base-{@code 10^19} chunk
+   * splits into one leading digit plus a below-{@code 10^18} remainder
+   * ({@link #POW10_18}), which itself splits into two below-{@code 10^9}
+   * halves ({@link #POW10_9}); every half renders as one leading digit
+   * plus four table-loaded pairs, so no {@code String} or
+   * {@link BigInteger#toString} allocation sits on the fast path.
+   */
+  private static final byte[] DEC_PAIRS = new byte[200];
+  static {
+    for (int i = 0; i < 100; i++) {
+      DEC_PAIRS[i << 1] = (byte) ('0' + i / 10);
+      DEC_PAIRS[(i << 1) + 1] = (byte) ('0' + i % 10);
+    }
+  }
+
+  /** Lane 5D: {@code 10^9} half modulus for {@link #write18}. */
+  private static final long POW10_9 = 1_000_000_000L;
+  /** Lane 5D: {@code 10^18} remainder modulus for {@link #write19}. */
+  private static final long POW10_18 = 1_000_000_000_000_000_000L;
+
+  /** Lane 5D: emit one {@link #DEC_PAIRS} pair (exactly 2 digits) at {@code buf[off]}. */
+  private static void putPair(byte[] buf, int off, int p) {
+    int o = p << 1;
+    buf[off] = DEC_PAIRS[o];
+    buf[off + 1] = DEC_PAIRS[o + 1];
+  }
+
+  /**
+   * Lane 5D: write exactly 9 decimal digits of {@code v} ({@code v < 10^9})
+   * via {@link #DEC_PAIRS}. One leading digit plus four two-digit table
+   * loads; callers hold the bound (every value is a {@link #POW10_9}
+   * remainder), so the head is a single digit and every pair below 100.
+   */
+  private static void write9(byte[] buf, int off, int v) {
+    int q1 = v / 100;
+    int r1 = v - q1 * 100;
+    int q2 = q1 / 100;
+    int r2 = q1 - q2 * 100;
+    int q3 = q2 / 100;
+    int r3 = q2 - q3 * 100;
+    int q4 = q3 / 100;
+    int r4 = q3 - q4 * 100;
+    buf[off] = (byte) ('0' + q4);
+    putPair(buf, off + 1, r4);
+    putPair(buf, off + 3, r3);
+    putPair(buf, off + 5, r2);
+    putPair(buf, off + 7, r1);
+  }
+
+  /**
+   * Lane 5D: write exactly 18 decimal digits of {@code v}
+   * ({@code v < 10^18}) as two base-{@code 10^9} halves via
+   * {@link #write9}. One unsigned division plus two multiply-subtract
+   * remainders replace nine {@code / 100} divisions plus nine
+   * {@code % 100} remainders; output is byte-identical to the quad-table
+   * rendering. Callers hold {@code v < 10^18} (every value is a
+   * {@link #POW10_18} remainder), so both halves fit {@code int}.
+   */
+  private static void write18(byte[] buf, int off, long v) {
+    long hi = Long.divideUnsigned(v, POW10_9);
+    long lo = v - hi * POW10_9;
+    write9(buf, off, (int) hi);
+    write9(buf, off + 9, (int) lo);
+  }
+
+  /**
+   * Lane 5D: reusable per-thread decimal rendering scratch (zero per-call
+   * allocation for stack-sized {@code <= 32}-limb shapes). Holds only
+   * primitive {@code long[]}/{@code byte[]} buffers, so no {@code Closure}/
+   * {@code Con} references are retained across calls (INV-HEAP-002). The
+   * work copy covers the in-place base-{@code 10^19} division, the chunk
+   * vector covers the worst case ({@code 2 * 32 + 8} nineteen-digit groups),
+   * and the 19-byte scratch renders the variable-width top chunk. Shapes
+   * past 32 limbs allocate exact-size buffers on the existing path.
+   */
+  private static final class ShowScratch {
+    final long[] work = new long[32];
+    final long[] chunks = new long[72];
+    final byte[] scratch19 = new byte[19];
+  }
+
+  private static final ThreadLocal<ShowScratch> SHOW_SCRATCH =
+      ThreadLocal.withInitial(ShowScratch::new);
+
   // ---------------- W28F-3F counted Integer recurrence loop runner -------
   //
   // One pre-trained, zero-per-round-allocation RTS loop runner for general
@@ -2984,6 +3081,32 @@ public final class BigNatOps {
       f.r[0] = addSmall(av, an, bv, bn);
       return true;
     }
+    // Lane 5D: medium-window (5..31-limb) zero-copy add. The loop below is
+    // read-only over its inputs, so read-only unpinned views are exact and
+    // save both staging copies; the pinned rarity copies as before. General
+    // limb-count window, zero per-shape special-casing (INV-QUAL-006).
+    if (Math.max(an, bn) <= MEDIUM_LIMB_CAP) {
+      long[] a = limbsDirect(av);
+      long[] b = limbsDirect(bv);
+      int al = Math.min(an, a.length);
+      int bl = Math.min(bn, b.length);
+      int n = Math.max(al, bl);
+      long[] out = new long[n + 1];
+      long carry = 0;
+      for (int i = 0; i < n; i++) {
+        long x = i < al ? a[i] : 0L;
+        long y = i < bl ? b[i] : 0L;
+        long s = x + y;
+        long c = Long.compareUnsigned(s, x) < 0 ? 1L : 0L;
+        s += carry;
+        c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+        out[i] = s;
+        carry = c;
+      }
+      out[n] = carry;
+      f.r[0] = pack(out, n + 1);
+      return true;
+    }
     long[] a = limbsOf(av);
     long[] b = limbsOf(bv);
     int n = Math.max(a.length, b.length);
@@ -3054,6 +3177,21 @@ public final class BigNatOps {
         return false;
       }
       f.r[0] = d;
+      return true;
+    }
+    // Lane 5D: medium-window (5..31-limb) zero-copy subtract. subMag is
+    // read-only over its inputs, so read-only unpinned views are exact and
+    // save a staging copy; the pinned rarity copies as before. General
+    // limb-count window, zero per-shape special-casing (INV-QUAL-006).
+    if (Math.max(rn, sn) <= MEDIUM_LIMB_CAP) {
+      long[] a = limbsDirect(av);
+      long[] b = limbsDirect(bv);
+      int an = effectiveLength(a, Math.min(rn, a.length));
+      int bn = effectiveLength(b, Math.min(sn, b.length));
+      if (compareLimbs(a, an, b, bn) < 0) {
+        return false;
+      }
+      f.r[0] = pack(subMag(a, an, b, bn), an);
       return true;
     }
     long[] a = limbsOf(av);
@@ -3196,6 +3334,24 @@ public final class BigNatOps {
       f.r[0] = fromBigInteger(toBigInteger(av).multiply(toBigInteger(bv)));
       return true;
     }
+    // Lane 5D: medium-window zero-copy multiply. At or below
+    // MEDIUM_LIMB_CAP the dispatcher below can only select the read-only
+    // schoolbook engine (Karatsuba needs >= 32, Toom-3 needs >= 64, the
+    // BigInteger leg needs >= 64), so read-only unpinned views are exact
+    // and save both staging copies; the pinned rarity copies as before.
+    if (Math.max(rn, sn) <= MEDIUM_LIMB_CAP) {
+      long[] a = limbsDirect(av);
+      long[] b = limbsDirect(bv);
+      int an = effectiveLength(a, Math.min(rn, a.length));
+      int bn = effectiveLength(b, Math.min(sn, b.length));
+      if (an == 0 || bn == 0) {
+        f.r[0] = new ByteArray(0);
+        return true;
+      }
+      long[] p = mulLimbs(a, an, b, bn);
+      f.r[0] = pack(p, p.length);
+      return true;
+    }
     long[] a = limbsOf(av);
     long[] b = limbsOf(bv);
     int an = effectiveLength(a, a.length);
@@ -3258,6 +3414,22 @@ public final class BigNatOps {
     if (rn >= BIGINTEGER_SQR_CROSSOVER) {
       BigInteger v = toBigInteger(av);
       f.r[0] = fromBigInteger(v.multiply(v));
+      return true;
+    }
+    // Lane 5D: medium-window (5..31-limb) zero-copy square. sqrLimbs is
+    // read-only over its input (diagonal plus doubled off-diagonal adds
+    // into a fresh accumulator), so a read-only unpinned view is exact and
+    // saves the staging copy; the pinned rarity copies as before. General
+    // limb-count window, zero per-shape special-casing (INV-QUAL-006).
+    if (rn > 4) {
+      long[] a = limbsDirect(av);
+      int an = effectiveLength(a, Math.min(rn, a.length));
+      if (an == 0) {
+        f.r[0] = new ByteArray(0);
+        return true;
+      }
+      long[] p = sqrLimbs(a, an);
+      f.r[0] = pack(p, p.length);
       return true;
     }
     long[] a = limbsOf(av);
@@ -8953,7 +9125,8 @@ public final class BigNatOps {
   }
 
   /**
-   * W28F: zero-input-copy magnitude add/sub for {@code <= 8}-limb operands
+   * W28F: zero-input-copy magnitude add/sub for {@code <= 31}-limb operands
+   * (Lane 5D medium window)
    * (the bignum-arith-show 2..4-limb kernel). Both magnitudes are read limb
    * by limb straight from their {@link Con}s (zero past each effective
    * length: no {@code magLimbsCons} clones). Subtraction folds in as
@@ -9081,7 +9254,8 @@ public final class BigNatOps {
   }
 
   /**
-   * W28F: zero-input-copy magnitude multiply for {@code <= 8}-limb operands
+   * W28F: zero-input-copy magnitude multiply for {@code <= 31}-limb operands
+   * (Lane 5D medium window)
    * (the bignum-arith-show 2-limb by 2-limb kernel). Both magnitudes are
    * read limb by limb straight from their {@link Con}s (no
    * {@code magLimbsCons} clones); {@code <= 2}-by-{@code <= 2} products run
@@ -9111,9 +9285,11 @@ public final class BigNatOps {
   }
 
   /**
-   * W28F-3E: cold general schoolbook leg of {@link #mulMagFast} (3..8 limbs
-   * per side). Outlined so the hot {@code <= 2}-by-{@code <= 2} entry stays
-   * under the inline budget.
+   * W28F-3E: cold general schoolbook leg of {@link #mulMagFast} (3..31 limbs
+   * per side in the Lane 5D medium window; the loops are fully general in
+   * {@code (an, bn)} with zero per-shape special-casing per INV-QUAL-006).
+   * Outlined so the hot {@code <= 2}-by-{@code <= 2} entry stays under the
+   * inline budget.
    */
   private static Con mulMagSchoolbook4x4(Fiber f, Con a, Con b, int aSign, int bSign,
       int an, int bn, Info infoIS, Info infoIP, Info infoIN) {
@@ -9195,10 +9371,12 @@ public final class BigNatOps {
       Info infoIS, Info infoIP, Info infoIN) {
     int aSign = intSignOfValid(a);
     int bSign = intSignOfValid(b);
-    // W28F: zero-input-copy fast path (no magLimbsCons clones).
+    // W28F: zero-input-copy fast path (no magLimbsCons clones). Lane 5D:
+    // the general loop legs below cover the full 4..31-limb medium window
+    // with no per-shape special-casing (INV-QUAL-006).
     int an = magEffOfValid(a);
     int bn = magEffOfValid(b);
-    if (an <= 8 && bn <= 8) {
+    if (an <= MEDIUM_LIMB_CAP && bn <= MEDIUM_LIMB_CAP) {
       return addMagFast(f, a, b, aSign, bSign, an, bn, infoIS, infoIP, infoIN);
     }
     long[] ma = magLimbsCons(a);
@@ -9236,9 +9414,11 @@ public final class BigNatOps {
     int bSign = intSignOfValid(b);
     int nbSign = -bSign;
     // W28F: zero-input-copy fast path (subtraction is addition of -b).
+    // Lane 5D: extended to the full 4..31-limb medium window, same
+    // general legs, zero per-shape special-casing (INV-QUAL-006).
     int an = magEffOfValid(a);
     int bn = magEffOfValid(b);
-    if (an <= 8 && bn <= 8) {
+    if (an <= MEDIUM_LIMB_CAP && bn <= MEDIUM_LIMB_CAP) {
       return addMagFast(f, a, b, aSign, nbSign, an, bn, infoIS, infoIP, infoIN);
     }
     // W28E-S2B: zero-copy single-pass `IP - IS` (the `modulus = 2^4096 -
@@ -9329,10 +9509,13 @@ public final class BigNatOps {
     if (aSign == 0 || bSign == 0) {
       return newIS(f, 0L, infoIS);
     }
-    // W28F: zero-input-copy fast path (no magLimbsCons clones).
+    // W28F: zero-input-copy fast path (no magLimbsCons clones). Lane 5D:
+    // the schoolbook legs below are fully general in (an, bn), so the
+    // 4..31-limb medium window rides them with zero per-shape
+    // special-casing (INV-QUAL-006).
     int an = magEffOfValid(a);
     int bn = magEffOfValid(b);
-    if (an <= 8 && bn <= 8) {
+    if (an <= MEDIUM_LIMB_CAP && bn <= MEDIUM_LIMB_CAP) {
       return mulMagFast(f, a, b, aSign, bSign, an, bn, infoIS, infoIP, infoIN);
     }
     long[] ma = magLimbsCons(a);
@@ -12456,21 +12639,10 @@ public final class BigNatOps {
    * remainder), so the head is below 1000 and every quad below 10000.
    */
   private static void write19(byte[] buf, int off, long v) {
-    long qHi = Long.divideUnsigned(v, 10000000000000000L);
-    long r = v - qHi * 10000000000000000L;
-    buf[off] = (byte) ('0' + (int) (qHi / 100));
-    buf[off + 1] = (byte) ('0' + (int) ((qHi / 10) % 10));
-    buf[off + 2] = (byte) ('0' + (int) (qHi % 10));
-    long q0 = Long.divideUnsigned(r, 10000L);
-    long r0 = r - q0 * 10000L;
-    long q1 = Long.divideUnsigned(q0, 10000L);
-    long r1 = q0 - q1 * 10000L;
-    long q2 = Long.divideUnsigned(q1, 10000L);
-    long r2 = q1 - q2 * 10000L;
-    putQuad(buf, off + 3, (int) q2);
-    putQuad(buf, off + 7, (int) r2);
-    putQuad(buf, off + 11, (int) r1);
-    putQuad(buf, off + 15, (int) r0);
+    long top = Long.divideUnsigned(v, POW10_18);
+    long rem = v - top * POW10_18;
+    buf[off] = (byte) ('0' + (int) top);
+    write18(buf, off + 1, rem);
   }
 
   /**
@@ -12592,10 +12764,16 @@ public final class BigNatOps {
    * the work copy and the exact-size output.
    */
   private static byte[] decimalBytesTiny(long[] mag, int eff) {
-    long[] w = new long[eff];
+    // Lane 5D: stack-sized shapes rent the per-thread scratch (zero
+    // work-copy, chunk-vector, and top-chunk scratch allocation); anything
+    // wider (unreachable here today: callers cap at 8) takes exact-size
+    // buffers on the same arithmetic.
+    ShowScratch s = SHOW_SCRATCH.get();
+    boolean rented = eff <= s.work.length;
+    long[] w = rented ? s.work : new long[eff];
     System.arraycopy(mag, 0, w, 0, eff);
     // `2^512 < 10^155`: at most 9 nineteen-digit chunks.
-    long[] chunks = new long[10];
+    long[] chunks = rented ? s.chunks : new long[10];
     int nc = 0;
     int top = eff;
     while (top > 0) {
@@ -12612,7 +12790,7 @@ public final class BigNatOps {
         top--;
       }
     }
-    byte[] scratch = new byte[19];
+    byte[] scratch = rented ? s.scratch19 : new byte[19];
     write19(scratch, 0, chunks[nc - 1]);
     int first = 0;
     while (first < 18 && scratch[first] == (byte) '0') {
@@ -12664,8 +12842,18 @@ public final class BigNatOps {
     if (eff >= 128) {
       return decimalBytesDC(mag, eff);
     }
-    long[] w = Arrays.copyOf(mag, eff);
-    long[] chunks = new long[2 * eff + 4];
+    // Lane 5D: stack-sized (`<= 32`-limb) shapes rent the per-thread work
+    // copy, chunk vector, and top-chunk scratch; wider shapes allocate
+    // exact-size buffers on the same arithmetic.
+    ShowScratch s = eff <= 32 ? SHOW_SCRATCH.get() : null;
+    long[] w;
+    if (s != null) {
+      w = s.work;
+      System.arraycopy(mag, 0, w, 0, eff);
+    } else {
+      w = Arrays.copyOf(mag, eff);
+    }
+    long[] chunks = s != null ? s.chunks : new long[2 * eff + 4];
     int nc = 0;
     int top = eff;
     while (top >= 2) {
@@ -12686,7 +12874,7 @@ public final class BigNatOps {
       }
     }
     // Minimal digits of the top chunk via a 19-digit scratch + strip.
-    byte[] scratch = new byte[19];
+    byte[] scratch = s != null ? s.scratch19 : new byte[19];
     write19(scratch, 0, chunks[nc - 1]);
     int first = 0;
     while (first < 18 && scratch[first] == (byte) '0') {
