@@ -320,6 +320,7 @@ class DoneFilterAndStaleWorktreeTest(unittest.TestCase):
         ctx = _live_context()
         t = dict(ctx["tracks"][0])
         t["id"] = "synthetic-done"
+        t["depends_on"] = []
         t["status"] = "DONE"
         t["engine_pct"] = 100
         t["prod_pct"] = 100
@@ -329,6 +330,80 @@ class DoneFilterAndStaleWorktreeTest(unittest.TestCase):
         html = render.render_html(ctx)
         self.assertIn('data-f="done">Done (1)<', html)
         self.assertIn(">DONE<", html)
+
+
+class DependencyGraphTriadTest(unittest.TestCase):
+    """+ / - / regression triad for WO-DASHBOARD-DEP-GRAPH (INV-QUAL-007)."""
+
+    @staticmethod
+    def _track(tid, deps, status="ACTIVE", short=None):
+        return {"id": tid, "title": f"Title {tid}", "short_title": short or tid[:12],
+                "status": status, "engine_pct": 50, "prod_pct": 40,
+                "evidence": "e", "blocker": "b", "depends_on": list(deps),
+                "missing_to_100": []}
+
+    def test_positive_track_dag_and_slices_render(self):
+        ctx = _live_context()
+        self.assertEqual(render.validate_tracks(ctx["tracks"]), [])
+        layers = render.dep_layers(ctx["tracks"])
+        self.assertEqual(len(layers), len(ctx["tracks"]))
+        # 4 readable columns: foundation + compiler + runtime + ecosystem.
+        cols = {render.dep_column(v) for v in layers.values()}
+        self.assertEqual(cols, {0, 1, 2, 3})
+        html = render.render_html(ctx)
+        self.assertIn('id="dag-tracks"', html)
+        self.assertIn('id="dag-slices"', html)
+        self.assertIn('viewBox="0 0 1320 ', html)
+        self.assertIn("<path", html)
+        self.assertIn("WORKING NOW", html)
+        self.assertIn('data-dag="tracks"', html)
+        self.assertIn('data-dag="slices"', html)
+        for t in ctx["tracks"]:
+            self.assertIn(f'id="track-{t["id"]}"', html)
+        # Live worktree cross-linkage: synthetic RUNNING ghcd worktree.
+        ctx2 = _live_context()
+        ctx2["worktrees"] = [{"path": "/repo/.worktrees/wt-w29c",
+                              "branch": "feat/b7_2a_ghcd_fuzz_litmus",
+                              "head": "abc123456", "running": True,
+                              "task": "b7_2a_ghcd_fuzz_litmus",
+                              "isolated": False, "ahead": 0, "behind": 0,
+                              "dirty": True, "stale": False}]
+        live = render.live_working_map(ctx2)
+        self.assertIn("ghcd-daemon", live)
+        html2 = render.render_html(ctx2)
+        self.assertIn("b7_2a_ghcd_fuzz_litmus", html2)
+        self.assertIn("WORKING NOW", html2)
+        md = render.render_md(ctx)
+        self.assertIn("## Dependency Graph", md)
+        self.assertIn("flowchart LR", md)
+
+    def test_negative_cycle_dangling_and_self_dep_fail_closed(self):
+        cyc = [self._track("a", ["b"]), self._track("b", ["a"])]
+        errs = render.validate_tracks(cyc)
+        self.assertTrue(any("cycle" in e for e in errs), errs)
+        dang = [self._track("a", ["ghost-track"]), self._track("b", [])]
+        errs = render.validate_tracks(dang)
+        self.assertTrue(any("dangling" in e for e in errs), errs)
+        selfe = [self._track("a", ["a"])]
+        errs = render.validate_tracks(selfe)
+        self.assertTrue(any("self-dependency" in e for e in errs), errs)
+
+    def test_regression_check_audit_and_determinism(self):
+        self.assertEqual(
+            render.main(["--repo-root", str(REPO), "--check",
+                         "--audit-breakdown"]), 0)
+        ctx = _live_context()
+        html = render.render_html(ctx)
+        md = render.render_md(ctx)
+        snap = render.render_snapshot(ctx)
+        problems = render.check_outputs(html, md, snap)
+        self.assertEqual(problems, [])
+        self.assertNotIn("linear-gradient", html)
+        self.assertNotIn("radial-gradient", html)
+        self.assertNotIn("http://", html)
+        self.assertNotIn("https://", html)
+        self.assertEqual(render.render_html(ctx), html)
+        self.assertEqual(render.render_md(ctx), md)
 
 
 if __name__ == "__main__":

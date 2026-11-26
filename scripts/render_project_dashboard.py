@@ -533,13 +533,19 @@ def load_tracks(repo: Path, tracks_rel: Path = TRACKS_REL) -> list[dict]:
 def validate_tracks(tracks: list[dict]) -> list[str]:
     errors = []
     seen: set[str] = set()
+    ids: set[str] = set()
+    for t in tracks:
+        if isinstance(t, dict) and isinstance(t.get("id"), str):
+            ids.add(t["id"])
+    depmap: dict[str, list[str]] = {}
     for i, t in enumerate(tracks):
         where = t.get("id", f"index {i}") if isinstance(t, dict) else f"index {i}"
         if not isinstance(t, dict):
             errors.append(f"{where}: track must be an object")
             continue
         for key in ("id", "title", "status", "engine_pct", "prod_pct",
-                    "evidence", "blocker", "missing_to_100"):
+                    "evidence", "blocker", "missing_to_100",
+                    "depends_on", "short_title"):
             if key not in t:
                 errors.append(f"{where}: missing {key}")
         tid = t.get("id")
@@ -566,6 +572,39 @@ def validate_tracks(tracks: list[dict]) -> list[str]:
             for key in ("id", "title", "state"):
                 if key not in m:
                     errors.append(f"{where}: slice missing {key}")
+        st = t.get("short_title")
+        if st is not None and (not isinstance(st, str) or not st.strip()
+                               or len(st) > 28):
+            errors.append(f"{where}: short_title must be 1..28 chars")
+        deps = t.get("depends_on")
+        if deps is None:
+            deps = []
+        if not isinstance(deps, list) or any(not isinstance(d, str) for d in deps):
+            errors.append(f"{where}: depends_on must be a list of track ids")
+            deps = []
+        for d in deps:
+            if d == tid:
+                errors.append(f"{where}: depends_on self-dependency {d!r}")
+            elif d not in ids:
+                errors.append(f"{where}: depends_on dangling track id {d!r}")
+        if isinstance(tid, str):
+            depmap[tid] = [d for d in deps if isinstance(d, str)]
+    # Acyclicity: fail closed on any depends_on cycle.
+    visiting: set[str] = set()
+    visited: set[str] = set()
+    def _visit(node: str, stack: list[str]) -> None:
+        if node in visited or node not in depmap:
+            return
+        if node in visiting:
+            errors.append("depends_on cycle: " + " -> ".join(stack + [node]))
+            return
+        visiting.add(node)
+        for dep in depmap.get(node, []):
+            _visit(dep, stack + [node])
+        visiting.discard(node)
+        visited.add(node)
+    for tid in sorted(depmap):
+        _visit(tid, [])
     return errors
 
 
@@ -595,6 +634,482 @@ def enrich_tracks(tracks: list[dict], ctx: dict) -> list[dict]:
                 f"({px['parity_pct']:.1f}%)")
         enriched.append(t)
     return enriched
+
+
+# ---------------------------------------------------------------------------
+# Dependency graph: layers, live working-now linkage, layered SVG, mermaid
+# ---------------------------------------------------------------------------
+
+DEP_COL_HEADERS = (
+    "L0 \u00b7 FOUNDATION (DONE)",
+    "L1 \u00b7 COMPILER CORE",
+    "L2 \u00b7 RUNTIME & QUALIFICATION",
+    "L3 \u00b7 ECOSYSTEM & FLAGSHIP APPS",
+)
+DEP_NODE_W = 250
+DEP_NODE_H = 56
+DEP_GAP_V = 14
+DEP_GAP_H = 70
+DEP_TOP = 50
+DEP_MARGIN_X = 55
+DEP_TOTAL_W = 1320
+
+# Ordered specific-first keyword rules mapping live branch/task text to tracks.
+_WORKING_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("ghcd-daemon", ("ghcd", "greencst", "green-cst", "sidecar", "dapruntime",
+                      "dap-runtime", "shadoweval", "--lsp", "--dap", "--mcp")),
+    ("ccs-profiling", ("ccs", "costcentre", "cost-centre", "costcenter",
+                        "thunkupdate", "prof-way", "profway", "ccs-frontend",
+                        "ccs_cli", "ccs-cli")),
+    ("pure-th", ("pureth", "pure-th", "iserv", "spliceth", "zero-iserv")),
+    ("zero-io-pkg-cas", ("pkg-cas", "pkgcas", "zero-io", "zeroio", "wo_p1",
+                          "wo-p1", "p1-cutover", "unlit", "hs-cpp", "hscpp",
+                          "dynamic-too", "legacy-hi", "projector")),
+    ("cas-declscc", ("declscc", "decl-scc", "coresem", "core-sem", "mstscc",
+                      "mstghasher", "h_sem")),
+    ("mstg-multibackend", ("multibackend", "multi-backend", "canon-mb",
+                            "canon_mb", "wasmgc", "wasm-gc", "llvm", "s390x",
+                            "mach-o", "direct-image", "naked-native", "dotnet",
+                            "boot.dll", "clr-phase")),
+    ("testsuite-pixel", ("pixel", "testsuite", "runtests", "run_upstream",
+                          "optasm", "opt-facet", "o2-facet", "graal")),
+    ("flagship-apps", ("flagship", "cardano", "simplex", "cabal-install",
+                        "ghcup", "pandoc", "shellcheck", "eco-cardano",
+                        "eco_cabal", "eco-cardano")),
+    ("stackage-conformance", ("stackage", "wave5", "wave-5", "topological",
+                               "package-plan", "c-ffi", "cborg", "sqlite")),
+    ("jvm-performance", ("jvm-perf", "jvm_perf", "perf-", "perf_", "bench",
+                          "bignum", "unwind", "jstgopt", "c2-budget",
+                          "c2_budget", "codegen", "hotmethod", "outliner",
+                          "geomean", "nofib", "tier-5", "tier5", "mvar",
+                          "unsafe-downcall")),
+    ("qual-consolidation", ("flag-sprawl", "flagsprawl", "sprawl", "island",
+                             "qual-", "qual_", "fold", "unified-ghc",
+                             "notes-linter", "flag_sprawl")),
+    ("dependent-haskell", ("dependent-haskell", "dependent_haskell")),
+)
+
+
+def match_worktree_track(text: str) -> str | None:
+    low = (text or "").lower()
+    for tid, keys in _WORKING_RULES:
+        if any(k in low for k in keys):
+            return tid
+    return None
+
+
+def dep_layers(tracks: list[dict]) -> dict[str, int]:
+    depmap = {t["id"]: list(t.get("depends_on") or [])
+              for t in tracks if isinstance(t, dict) and t.get("id")}
+    memo: dict[str, int] = {}
+
+    def _depth(node: str, stack: tuple[str, ...] = ()) -> int:
+        if node in memo:
+            return memo[node]
+        if node in stack or node not in depmap:
+            return 0
+        best = 0
+        for dep in depmap[node]:
+            best = max(best, _depth(dep, stack + (node,)))
+        memo[node] = best + (1 if depmap[node] else 0)
+        if not depmap[node]:
+            memo[node] = 0
+        return memo[node]
+
+    for tid in depmap:
+        _depth(tid)
+    return memo
+
+
+def dep_column(layer: int) -> int:
+    return 0 if layer <= 0 else (1 if layer == 1 else (2 if layer == 2 else 3))
+
+
+def dep_closure(depmap: dict[str, list[str]]) -> tuple[dict[str, set[str]],
+                                                       dict[str, set[str]]]:
+    up: dict[str, set[str]] = {k: set() for k in depmap}
+    for tid, deps in depmap.items():
+        seen: set[str] = set()
+        stack = list(deps)
+        while stack:
+            cur = stack.pop()
+            if cur in seen or cur not in depmap:
+                continue
+            seen.add(cur)
+            stack.extend(depmap.get(cur, []))
+        up[tid] = seen
+    down: dict[str, set[str]] = {k: set() for k in depmap}
+    for tid, ups in up.items():
+        for a in ups:
+            down[a].add(tid)
+    return up, down
+
+
+def live_working_map(ctx: dict) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for w in ctx.get("worktrees", []) or []:
+        if not isinstance(w, dict) or not w.get("running"):
+            continue
+        blob = f"{w.get('branch', '')} {w.get('task', '')} {w.get('path', '')}"
+        tid = match_worktree_track(blob)
+        if tid is None:
+            continue
+        label = Path(str(w.get("path", ""))).name or str(w.get("branch", ""))
+        task = str(w.get("task", "") or "").strip()
+        out.setdefault(tid, []).append(f"{label}: {task or w.get('branch', '')}")
+    for h in (ctx.get("remotes", {}) or {}).get("hosts", []) or []:
+        if not isinstance(h, dict) or h.get("state") != "active":
+            continue
+        detail = f"{h.get('host', '')} {h.get('detail', '')}"
+        tid = match_worktree_track(detail)
+        if tid is None:
+            host = str(h.get("host", ""))
+            if "darwin-3" in host:
+                tid = "testsuite-pixel"
+            elif "darwin-4" in host:
+                tid = "jvm-performance"
+        if tid is None:
+            continue
+        out.setdefault(tid, []).append(
+            f"{h.get('host', '')}: {h.get('detail', '')}".strip())
+    for tid in out:
+        out[tid] = sorted(set(out[tid]))
+    return out
+
+
+def dep_working_ids(tracks: list[dict], live: dict[str, list[str]]) -> set[str]:
+    working = set(live)
+    for t in tracks:
+        if not isinstance(t, dict):
+            continue
+        for m in t.get("missing_to_100", []) or []:
+            if isinstance(m, dict) and m.get("state") == "IN_FLIGHT":
+                working.add(t["id"])
+                break
+    return working
+
+
+def dep_node_kind(t: dict, working: set[str]) -> str:
+    status = t.get("status")
+    if status == "DONE":
+        return "done"
+    if status == "ISOLATED":
+        return "isolated"
+    if t.get("id") in working:
+        return "working"
+    if status == "PROD CUTOVER":
+        return "prod"
+    states = [m.get("state") for m in t.get("missing_to_100", []) or []
+              if isinstance(m, dict)]
+    if "READY_PARALLEL" in states:
+        return "ready"
+    if "DEP_GATED" in states:
+        return "gated"
+    return "ready"
+
+
+_DEP_KIND_ACCENT = {
+    "done": "var(--accent-complete)",
+    "working": "var(--accent-active)",
+    "prod": "var(--accent-prod)",
+    "ready": "var(--accent-prod)",
+    "gated": "var(--text-muted)",
+    "isolated": "var(--accent-isolated)",
+}
+
+
+def _trunc(text: object, limit: int = 28) -> str:
+    s = str(text or "")
+    return s if len(s) <= limit else s[: max(0, limit - 1)].rstrip() + "\u2026"
+
+
+def _dep_node_svg(x: int, y: int, nid: str, title: str, meta: str,
+                  badge: str, kind: str, tip: str,
+                  up: set[str], down: set[str]) -> str:
+    w, h = DEP_NODE_W, DEP_NODE_H
+    accent = _DEP_KIND_ACCENT.get(kind, "var(--border-strong)")
+    dashed = ' stroke-dasharray="4 3"' if kind in ("gated", "isolated") else ""
+    halo = ""
+    pill = ""
+    if kind == "working":
+        halo = (f'<rect x="{x - 2}" y="{y - 2}" width="{w + 4}" height="{h + 4}"'
+                ' rx="9" ry="9" fill="none" stroke="var(--accent-active)"'
+                ' stroke-width="2"/>')
+        pill = (
+            f'<g><rect x="{x + w - 104}" y="{y + 4}" width="98" height="15"'
+            ' rx="7.5" ry="7.5" fill="var(--pill-amber-bg)"'
+            ' stroke="var(--pill-amber-bd)" stroke-width="1"/>'
+            f'<circle cx="{x + w - 94}" cy="{y + 11.5}" r="3"'
+            ' fill="var(--accent-active)"/>'
+            f'<text x="{x + w - 87}" y="{y + 15.5}" font-size="8.5"'
+            ' font-weight="700" fill="var(--pill-amber-fg)"'
+            ' letter-spacing="0.04em">WORKING NOW</text></g>')
+    return (
+        f'<g class="dnode kind-{kind}" data-id="{_esc(nid)}"'
+        f' data-up="{_esc(" ".join(sorted(up)))}"'
+        f' data-down="{_esc(" ".join(sorted(down)))}" tabindex="0" role="button"'
+        f' aria-label="{_esc(tip)}"><title>{_esc(tip)}</title>{halo}'
+        f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="7" ry="7"'
+        f' fill="var(--bg-surface)" stroke="var(--border-strong)"'
+        f' stroke-width="1"{dashed}/>'
+        f'<rect x="{x + 1}" y="{y + 1}" width="3" height="{h - 2}" rx="1.5"'
+        f' ry="1.5" fill="{accent}" stroke="none"/>'
+        f'<text x="{x + 12}" y="{y + 21}" font-size="12" font-weight="700"'
+        f' fill="var(--text-primary)">{_esc(_trunc(title))}</text>'
+        f'<text x="{x + 12}" y="{y + 40}" font-size="10.5"'
+        ' font-family="ui-monospace,SFMono-Regular,Menlo,monospace"'
+        f' fill="var(--text-secondary)" style="font-variant-numeric:tabular-nums">'
+        f'{_esc(meta)}</text>'
+        f'<text x="{x + w - 8}" y="{y + 40}" font-size="9" font-weight="700"'
+        ' text-anchor="end"'
+        f' fill="var(--text-secondary)">{_esc(badge)}</text>{pill}</g>')
+
+
+def render_dep_tracks_svg(ctx: dict) -> str:
+    tracks = [t for t in ctx["tracks"] if t.get("status") != "ISOLATED"]
+    layers = dep_layers(ctx["tracks"])
+    cols: dict[int, list[dict]] = {0: [], 1: [], 2: [], 3: []}
+    for t in tracks:
+        cols[dep_column(layers.get(t["id"], 0))].append(t)
+    live = live_working_map(ctx)
+    working = dep_working_ids(ctx["tracks"], live)
+    by_id = {t["id"]: t for t in ctx["tracks"]}
+    depmap = {t["id"]: [d for d in (t.get("depends_on") or [])
+                        if d in by_id and by_id[d].get("status") != "ISOLATED"]
+              for t in tracks}
+    up, down = dep_closure(depmap)
+    pos: dict[str, tuple[int, int]] = {}
+    for ci in range(4):
+        for row, t in enumerate(cols[ci]):
+            pos[t["id"]] = (DEP_MARGIN_X + ci * (DEP_NODE_W + DEP_GAP_H),
+                             DEP_TOP + row * (DEP_NODE_H + DEP_GAP_V))
+    max_rows = max(1, max(len(v) for v in cols.values()))
+    main_bottom = DEP_TOP + max_rows * (DEP_NODE_H + DEP_GAP_V) + 10
+    iso = [t for t in ctx["tracks"] if t.get("status") == "ISOLATED"]
+    iso_y = main_bottom + 40
+    dyn_h = iso_y + (DEP_NODE_H + 64) + 20 if iso else main_bottom + 10
+    parts = [
+        f'<svg id="dag-tracks" viewBox="0 0 {DEP_TOTAL_W} {dyn_h}"'
+        ' style="width:100%;height:auto" role="img"'
+        ' aria-label="Track dependency graph">',
+        "<defs>"
+        '<marker id="dep-arrow" viewBox="0 0 6 6" refX="5" refY="3"'
+        ' markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+        '<path d="M0,0 L6,3 L0,6 z" fill="#94a3b8" stroke="none"/></marker>'
+        '<marker id="dep-arrow-active" viewBox="0 0 6 6" refX="5" refY="3"'
+        ' markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+        '<path d="M0,0 L6,3 L0,6 z" fill="#d97706" stroke="none"/></marker>'
+        "</defs>",
+    ]
+    for ci, header in enumerate(DEP_COL_HEADERS):
+        parts.append(
+            f'<text x="{DEP_MARGIN_X + ci * (DEP_NODE_W + DEP_GAP_H)}" y="22"'
+            ' font-size="11" font-weight="600" fill="var(--text-muted)"'
+            ' letter-spacing="0.05em">'
+            f'{_esc(header)} ({len(cols[ci])})</text>')
+    for (frm, to) in sorted((d, t["id"]) for t in tracks
+                            for d in depmap.get(t["id"], [])):
+        if frm not in pos or to not in pos:
+            continue
+        x1, y1 = pos[frm]
+        x2, y2 = pos[to]
+        sx, sy = x1 + DEP_NODE_W, y1 + DEP_NODE_H / 2
+        tx, ty = x2, y2 + DEP_NODE_H / 2
+        mx = (sx + tx) / 2
+        active = to in working
+        parts.append(
+            f'<path class="edge{" to-active" if active else ""}"'
+            f' data-from="{_esc(frm)}" data-to="{_esc(to)}"'
+            f' d="M {sx:.1f},{sy:.1f} C {mx:.1f},{sy:.1f} {mx:.1f},{ty:.1f}'
+            f' {tx:.1f},{ty:.1f}" fill="none"'
+            f' stroke="{"var(--accent-active)" if active else "var(--border-strong)"}"'
+            ' stroke-width="1.3" opacity="0.65"'
+            f' marker-end="url(#{ "dep-arrow-active" if active else "dep-arrow"})"/>')
+    for t in tracks:
+        tid = t["id"]
+        x, y = pos[tid]
+        kind = dep_node_kind(t, working)
+        n_in = sum(1 for m in t.get("missing_to_100", []) or []
+                   if isinstance(m, dict) and m.get("state") == "IN_FLIGHT")
+        n_ready = sum(1 for m in t.get("missing_to_100", []) or []
+                      if isinstance(m, dict) and m.get("state") == "READY_PARALLEL")
+        if kind == "done":
+            meta, badge = "DONE 100%", "DONE"
+        else:
+            meta = (f"Eng {float(t.get('engine_pct', 0)):.0f}% \u00b7 "
+                    f"Prod {float(t.get('prod_pct', 0)):.0f}%")
+            badge = (f"{n_in} IN_FLIGHT" if n_in else
+                     (f"{n_ready} READY" if n_ready else "GATED"))
+        labels = live.get(tid, [])
+        tip = f"{t.get('title', tid)} - {meta} - {badge}"
+        if labels:
+            tip += " - live: " + "; ".join(labels)
+        parts.append(_dep_node_svg(
+            x, y, tid, t.get("short_title") or t.get("title", tid),
+            meta, badge, kind, tip, up.get(tid, set()), down.get(tid, set())))
+    if iso:
+        bx, bw = DEP_TOTAL_W - DEP_MARGIN_X - 330, 330
+        bh = DEP_NODE_H + 64
+        parts.append(
+            f'<rect x="{bx}" y="{iso_y}" width="{bw}" height="{bh}" rx="8"'
+            ' ry="8" fill="none" stroke="var(--accent-isolated)"'
+            ' stroke-width="1" stroke-dasharray="6 4"/>')
+        parts.append(
+            f'<text x="{bx + 16}" y="{iso_y + 20}" font-size="11"'
+            ' font-weight="600" fill="var(--text-muted)"'
+            ' letter-spacing="0.05em">ISOLATED ADD-ON (NO MASTER MERGE)'
+            f" ({len(iso)})</text>")
+        for k, t in enumerate(iso):
+            x = bx + (bw - DEP_NODE_W) // 2
+            y = iso_y + 30 + k * (DEP_NODE_H + DEP_GAP_V)
+            tip = f"{t.get('title', t['id'])} - isolated add-on branch"
+            parts.append(_dep_node_svg(
+                x, y, t["id"], t.get("short_title") or t.get("title", t["id"]),
+                f"Eng {float(t.get('engine_pct', 0)):.0f}% \u00b7 "
+                f"Prod {float(t.get('prod_pct', 0)):.0f}%", "ISOLATED",
+                "isolated", tip, set(), set()))
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def render_dep_slices_svg(ctx: dict) -> str:
+    slices: list[dict] = []
+    for t in ctx["tracks"]:
+        if t.get("status") == "ISOLATED":
+            continue
+        for m in t.get("missing_to_100", []) or []:
+            if isinstance(m, dict):
+                slices.append({"track": t["id"], **m})
+    by_id = {s["id"]: s for s in slices if s.get("id")}
+    live = live_working_map(ctx)
+    working_tracks = dep_working_ids(ctx["tracks"], live)
+    state_col = {"READY_PARALLEL": 0, "IN_FLIGHT": 1, "DEP_GATED": 2}
+    headers = ("S0 \u00b7 READY_PARALLEL (RUN NOW)", "S1 \u00b7 IN_FLIGHT (WORKING)",
+               "S2 \u00b7 DEP_GATED (WAITING)")
+    cols: dict[int, list[dict]] = {0: [], 1: [], 2: []}
+    for s in sorted(slices, key=lambda s: (str(s.get("state", "")),
+                                            str(s.get("track", "")),
+                                            str(s.get("id", "")))):
+        cols[state_col.get(s.get("state"), 2)].append(s)
+    total_w = DEP_TOTAL_W
+    margin = (total_w - (3 * DEP_NODE_W + 2 * DEP_GAP_H)) // 2
+    max_rows = max(1, max(len(v) for v in cols.values()))
+    dyn_h = DEP_TOP + max_rows * (DEP_NODE_H + DEP_GAP_V) + 16
+    depmap: dict[str, list[str]] = {}
+    for s in slices:
+        dep = s.get("dep", "none")
+        depmap[s["id"]] = [dep] if isinstance(dep, str) and dep in by_id else []
+    up, down = dep_closure(depmap)
+    pos: dict[str, tuple[int, int]] = {}
+    for ci in range(3):
+        for row, s in enumerate(cols[ci]):
+            pos[s["id"]] = (margin + ci * (DEP_NODE_W + DEP_GAP_H),
+                             DEP_TOP + row * (DEP_NODE_H + DEP_GAP_V))
+    parts = [
+        f'<svg id="dag-slices" viewBox="0 0 {total_w} {dyn_h}"'
+        ' style="width:100%;height:auto;display:none" role="img"'
+        ' aria-label="Remaining slices dependency graph">',
+        "<defs>"
+        '<marker id="slice-arrow" viewBox="0 0 6 6" refX="5" refY="3"'
+        ' markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+        '<path d="M0,0 L6,3 L0,6 z" fill="#94a3b8" stroke="none"/></marker>'
+        '<marker id="slice-arrow-active" viewBox="0 0 6 6" refX="5" refY="3"'
+        ' markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+        '<path d="M0,0 L6,3 L0,6 z" fill="#d97706" stroke="none"/></marker>'
+        "</defs>",
+    ]
+    for ci, header in enumerate(headers):
+        parts.append(
+            f'<text x="{margin + ci * (DEP_NODE_W + DEP_GAP_H)}" y="22"'
+            ' font-size="11" font-weight="600" fill="var(--text-muted)"'
+            f' letter-spacing="0.05em">{_esc(header)} ({len(cols[ci])})</text>')
+    for s in slices:
+        for dep in depmap.get(s["id"], []):
+            if dep not in pos or s["id"] not in pos:
+                continue
+            x1, y1 = pos[dep]
+            x2, y2 = pos[s["id"]]
+            sx, sy = x1 + DEP_NODE_W, y1 + DEP_NODE_H / 2
+            tx, ty = x2, y2 + DEP_NODE_H / 2
+            mx = (sx + tx) / 2
+            active = s.get("state") == "IN_FLIGHT"
+            parts.append(
+                f'<path class="edge{" to-active" if active else ""}"'
+                f' data-from="{_esc(dep)}" data-to="{_esc(s["id"])}"'
+                f' d="M {sx:.1f},{sy:.1f} C {mx:.1f},{sy:.1f} {mx:.1f},{ty:.1f}'
+                f' {tx:.1f},{ty:.1f}" fill="none"'
+                ' stroke="var(--accent-active)"' if active else
+                f'<path class="edge" data-from="{_esc(dep)}"'
+                f' data-to="{_esc(s["id"])}"'
+                f' d="M {sx:.1f},{sy:.1f} C {mx:.1f},{sy:.1f} {mx:.1f},{ty:.1f}'
+                f' {tx:.1f},{ty:.1f}" fill="none"'
+                ' stroke="var(--border-strong)"')
+            parts.append(' stroke-width="1.3" opacity="0.65"'
+                         f' marker-end="url(#{ "slice-arrow-active" if active else "slice-arrow"})"/>')
+    for s in slices:
+        x, y = pos[s["id"]]
+        state = s.get("state", "DEP_GATED")
+        kind = {"IN_FLIGHT": "working", "READY_PARALLEL": "ready"}.get(
+            state, "gated")
+        tip = f"{s['track']}/{s['id']}: {s.get('title', '')} [{state}]"
+        if s["track"] in working_tracks and state == "IN_FLIGHT":
+            tip += " - WORKING NOW"
+        parts.append(_dep_node_svg(
+            x, y, s["id"], str(s.get("title", s["id"])),
+            f"{s['track']} \u00b7 {state}", state.replace("_", " "),
+            kind, tip, up.get(s["id"], set()), down.get(s["id"], set())))
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def render_dep_graph_section(ctx: dict) -> str:
+    n = sum(1 for t in ctx["tracks"] if t.get("status") != "ISOLATED")
+    n_slices = sum(len(t.get("missing_to_100", []) or [])
+                   for t in ctx["tracks"]
+                   if t.get("status") != "ISOLATED")
+    return (
+        '<section class="dep-section"><h2>Dependency Graph '
+        '<span class="side">layered DAG - hover highlights chains, '
+        "click jumps to track</span></h2>"
+        '<div class="controls dag-toggle">'
+        f'<button data-dag="tracks" class="on">Track DAG ({n})</button>'
+        f'<button data-dag="slices">Remaining Work DAG ({n_slices} Slices)</button>'
+        '<span class="legend"><span><span class="sw" '
+        'style="background:var(--accent-complete)"></span>DONE</span><span>'
+        '<span class="sw" style="background:var(--accent-active)"></span>'
+        "WORKING NOW</span><span>"
+        '<span class="sw" style="background:var(--accent-prod)"></span>'
+        "READY / CUTOVER</span><span>"
+        '<span class="sw" style="background:var(--text-muted)"></span>'
+        "DEP_GATED</span></span></div>"
+        f"{render_dep_tracks_svg(ctx)}{render_dep_slices_svg(ctx)}</section>")
+
+
+def render_dep_mermaid(ctx: dict) -> str:
+    live = live_working_map(ctx)
+    working = dep_working_ids(ctx["tracks"], live)
+    lines = ["```mermaid", "flowchart LR"]
+    for t in ctx["tracks"]:
+        tid = t["id"]
+        short = _trunc(t.get("short_title") or t.get("title", tid))
+        label = (f"{short} ({float(t.get('engine_pct', 0)):.0f}/"
+                 f"{float(t.get('prod_pct', 0)):.0f})")
+        safe = label.replace('"', "'").replace("[", "(").replace("]", ")")
+        lines.append(f'    {tid}["{safe}"]')
+    for t in ctx["tracks"]:
+        for d in t.get("depends_on", []) or []:
+            lines.append(f"    {d} --> {t['id']}")
+    done_ids = " ".join(t["id"] for t in ctx["tracks"]
+                        if t.get("status") == "DONE")
+    work_ids = " ".join(sorted(working))
+    lines.append("    classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534")
+    lines.append("    classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e")
+    if done_ids:
+        lines.append(f"    class {done_ids} doneC")
+    if work_ids:
+        lines.append(f"    class {work_ids} workC")
+    lines.append("```")
+    return "\n".join(lines)
 
 
 def breakdown_audit(tracks: list[dict]) -> list[str]:
@@ -820,6 +1335,17 @@ details.track-row[open] > summary .chev { transform: rotate(90deg); color: var(-
 .audit-strip { font-size: 12px; color: var(--text-secondary); background: var(--bg-surface);
   border: 1px solid var(--border-hairline); border-radius: 8px; padding: 8px 14px; margin-bottom: 10px;
   font-variant-numeric: tabular-nums; }
+.dep-section .card-wrap { background: var(--bg-surface); border: 1px solid var(--border-hairline);
+  border-radius: 8px; padding: 12px 14px; box-shadow: var(--shadow-card); }
+.dnode { cursor: pointer; }
+.dnode .dt, .dnode .dm { pointer-events: none; }
+.dnode:focus { outline: none; }
+.dnode:focus rect:first-of-type { stroke: var(--accent-prod); stroke-width: 2; }
+.edge.to-active { opacity: 0.9; }
+.dnode.dim, .edge.dim { opacity: 0.22; }
+.dnode.up rect:nth-of-type(2) { stroke: var(--accent-engine); stroke-width: 2; }
+.dnode.down rect:nth-of-type(2) { stroke: var(--accent-prod); stroke-width: 2; }
+.dag-toggle button { font-variant-numeric: tabular-nums; }
 footer { margin-top: 26px; color: var(--text-muted); font-size: 12px; }
 """
 
@@ -846,7 +1372,34 @@ b.classList.toggle('on',b.getAttribute('data-f')===cur)})}
 document.querySelectorAll('.controls button[data-f]').forEach(function(b){
 b.addEventListener('click',function(){cur=b.getAttribute('data-f');apply()})});
 var si=document.getElementById('q');if(si){si.addEventListener('input',function(){
-q=si.value.toLowerCase();apply()})}apply();"""
+q=si.value.toLowerCase();apply()})}apply();
+var dagMode='tracks';
+function setDag(m){dagMode=m;
+document.getElementById('dag-tracks').style.display=m==='tracks'?'':'none';
+document.getElementById('dag-slices').style.display=m==='slices'?'':'none';
+document.querySelectorAll('.dag-toggle button').forEach(function(b){
+b.classList.toggle('on',b.getAttribute('data-dag')===m)})}
+document.querySelectorAll('.dag-toggle button').forEach(function(b){
+b.addEventListener('click',function(){setDag(b.getAttribute('data-dag'))})});
+function dagKeep(n){var k={};k[n.getAttribute('data-id')]=1;
+(n.getAttribute('data-up')||'').split(' ').filter(Boolean).forEach(function(x){k[x]=1});
+(n.getAttribute('data-down')||'').split(' ').filter(Boolean).forEach(function(x){k[x]=1});
+return k}
+document.querySelectorAll('.dnode').forEach(function(n){
+n.addEventListener('mouseenter',function(){var k=dagKeep(n);
+var up=(n.getAttribute('data-up')||'').split(' ').filter(Boolean);
+var dn=(n.getAttribute('data-down')||'').split(' ').filter(Boolean);
+document.querySelectorAll('#dag-'+dagMode+' .dnode').forEach(function(m){
+var id=m.getAttribute('data-id');m.classList.toggle('dim',!k[id]);
+m.classList.toggle('up',up.indexOf(id)>=0);m.classList.toggle('down',dn.indexOf(id)>=0)});
+document.querySelectorAll('#dag-'+dagMode+' .edge').forEach(function(e){
+e.classList.toggle('dim',!(k[e.getAttribute('data-from')]&&k[e.getAttribute('data-to')]))})});
+n.addEventListener('mouseleave',function(){
+document.querySelectorAll('#dag-'+dagMode+' .dim').forEach(function(m){m.classList.remove('dim')});
+document.querySelectorAll('#dag-'+dagMode+' .up').forEach(function(m){m.classList.remove('up')});
+document.querySelectorAll('#dag-'+dagMode+' .down').forEach(function(m){m.classList.remove('down')})});
+n.addEventListener('click',function(){var t=document.getElementById('track-'+n.getAttribute('data-id'));
+if(t){t.open=true;t.scrollIntoView({behavior:'smooth',block:'start'})}})});"""
 
 
 def _fmt_float(value: object, digits: int = 2) -> str:
@@ -1097,7 +1650,8 @@ def render_tracks(ctx: dict) -> str:
         checks = "".join(f"<li><code>{_esc(c)}</code></li>"
                          for c in t.get("checks", []))
         rows.append(
-            f'<details class="track-row" data-status="{_esc(t["status"])}" '
+            f'<details class="track-row" id="track-{_esc(t["id"])}" '
+            f'data-status="{_esc(t["status"])}" '
             f'data-eng="{eng:.1f}" data-prod="{prod:.1f}">'
             "<summary>"
             f'<span><span class="t-title">{_esc(t["title"])}</span><br>'
@@ -1155,6 +1709,7 @@ def render_html(ctx: dict) -> str:
         f'<section class="tracks-section"><h2>All {len(ctx["tracks"])} Big-Ticket Architecture and '
         'Qualification Tracks <span class="side">click a row to expand</span></h2>'
         f"{render_tracks(ctx)}</section>")
+    dep = render_dep_graph_section(ctx)
     foot = (
         "<footer>Deterministic zero-LLM render from project-tracks.json plus live "
         "repo signals. Sibling views: perf-dashboard.html, testsuite-pixel-normal.html, "
@@ -1168,7 +1723,7 @@ def render_html(ctx: dict) -> str:
         "'data-theme',s)}}catch(e){}</script>\n"
         f'<div class="shell">{topbar}'
         f'<section><h2>Executive KPI Strip <span class="side">computed live from '
-        f"repo state</span></h2>{kpi}</section>{live}{tracks}{foot}</div>\n"
+        f"repo state</span></h2>{kpi}</section>{live}{dep}{tracks}{foot}</div>\n"
         "<script>\n" + JS + "\n</script>\n</body>\n</html>\n")
 
 
@@ -1217,6 +1772,15 @@ def render_md(ctx: dict) -> str:
     for cmt in ctx["commits"]["recent"][:12]:
         lines.append(f"- `{cmt['sha']}` {cmt['when']} [{cmt['domain']}] "
                      f"{cmt['subject']}")
+    lines += ["", "## Dependency Graph", ""]
+    lines.append("Track `depends_on` DAG with live WORKING NOW highlighting.")
+    lines.append("")
+    lines.append(render_dep_mermaid(ctx))
+    lines.append("")
+    lines += ["## Recent master Landings", ""]
+    for cmt in ctx["commits"]["recent"][:12]:
+        lines.append(f"- `{cmt['sha']}` {cmt['when']} [{cmt['domain']}] "
+                     f"{cmt['subject']}")
     lines += ["", "## Remote Hosts", ""]
     for hst in ctx["remotes"]["hosts"]:
         lines.append(f"- {hst['host']}: {hst['state']}"
@@ -1226,9 +1790,16 @@ def render_md(ctx: dict) -> str:
 
 
 def render_snapshot(ctx: dict) -> dict:
+    live = live_working_map(ctx)
     return {
         "schema_version": SCHEMA_VERSION,
         "generated_utc": ctx["generated_utc"],
+        "dep_graph": {
+            "layers": dict(sorted(dep_layers(ctx["tracks"]).items())),
+            "working_now": dict(sorted(
+                ((k, list(v)) for k, v in live.items()))),
+            "working_ids": sorted(dep_working_ids(ctx["tracks"], live)),
+        },
         "head": ctx["commits"]["head"],
         "branch": ctx["commits"]["branch"],
         "perf": ctx["perf"],

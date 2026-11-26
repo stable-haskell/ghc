@@ -48,7 +48,12 @@
         "native-hs/mstg"
       ],
       "status": "PROD CUTOVER",
-      "title": "Content-Addressed Core/MSTG (H_sem + H_mstg) and .hs-Boot-Free DeclSCC Frontend"
+      "title": "Content-Addressed Core/MSTG (H_sem + H_mstg) and .hs-Boot-Free DeclSCC Frontend",
+      "depends_on": [
+        "done-core-jvm-rts",
+        "done-resumable-irs"
+      ],
+      "short_title": "CAS + DeclSCC Frontend"
     },
     {
       "blocker": "Push CostCentreStack through the IR/RTS frame path and restore ThunkUpdate so -xc traces and .prof reports are real.",
@@ -90,7 +95,12 @@
         "jvm/rts"
       ],
       "status": "ACTIVE",
-      "title": "Cost-Centre Stacks (CCS), -prof Ways, and Causal Laziness JFR Telemetry"
+      "title": "Cost-Centre Stacks (CCS), -prof Ways, and Causal Laziness JFR Telemetry",
+      "depends_on": [
+        "done-core-jvm-rts",
+        "ghcd-daemon"
+      ],
+      "short_title": "CCS & -prof Ways"
     },
     {
       "blocker": "Splice PureTH hook directly into the jvm-unknown-java25-ghc driver and burn down the ~334 BLOCKED TH/QuasiQuote testsuite cells.",
@@ -132,7 +142,11 @@
         "frontend/app/Main.hs"
       ],
       "status": "PROD CUTOVER",
-      "title": "PureTH Hermetic IO-Free Template Haskell (Zero iserv)"
+      "title": "PureTH Hermetic IO-Free Template Haskell (Zero iserv)",
+      "depends_on": [
+        "done-core-jvm-rts"
+      ],
+      "short_title": "PureTH (Zero iserv)"
     },
     {
       "blocker": "Land the WO-P1 zero-/tmp PATH=\"\" unified driver cutover, then delete -dynamic-too.",
@@ -181,7 +195,12 @@
         "native-hs/legacy-hi-projector"
       ],
       "status": "ACTIVE",
-      "title": "Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas"
+      "title": "Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas",
+      "depends_on": [
+        "done-artifact-abi",
+        "done-resumable-irs"
+      ],
+      "short_title": "Zero-IO .pkg-cas Driver"
     },
     {
       "blocker": "Prove GreenCst edit-script commutation over all 207 boot modules and clear JCStress litmus on the DAP runtime gate.",
@@ -229,7 +248,11 @@
         "native-hs/probes"
       ],
       "status": "ACTIVE",
-      "title": "Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp)"
+      "title": "Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp)",
+      "depends_on": [
+        "done-resumable-irs"
+      ],
+      "short_title": "ghcd Daemon (LSP/DAP/MCP)"
     },
     {
       "blocker": "Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build.",
@@ -286,7 +309,12 @@
         "scripts/audit_flag_sprawl.py"
       ],
       "status": "QUALIFYING",
-      "title": "INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement"
+      "title": "INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement",
+      "depends_on": [
+        "done-artifact-abi",
+        "ghcd-daemon"
+      ],
+      "short_title": "Island + Flag Consolidation"
     },
     {
       "blocker": "Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x.",
@@ -347,7 +375,12 @@
         "scripts/run_nofib.py"
       ],
       "status": "QUALIFYING",
-      "title": "JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native)"
+      "title": "JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native)",
+      "depends_on": [
+        "cas-declscc",
+        "done-perf-provenance-auditor"
+      ],
+      "short_title": "JVM Perf (Waves <2x/<1x)"
     },
     {
       "blocker": "Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets.",
@@ -392,7 +425,12 @@
         "conformance"
       ],
       "status": "QUALIFYING",
-      "title": "Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix"
+      "title": "Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix",
+      "depends_on": [
+        "pure-th",
+        "zero-io-pkg-cas"
+      ],
+      "short_title": "Pixel Matrix (10,796)"
     },
     {
       "blocker": "Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns.",
@@ -443,7 +481,14 @@
         "native-hs/multiarch-native"
       ],
       "status": "PROD CUTOVER",
-      "title": "MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x)"
+      "title": "MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x)",
+      "depends_on": [
+        "done-llvm-bitcode-got",
+        "done-direct-native-images",
+        "done-host-vm-ffi",
+        "cas-declscc"
+      ],
+      "short_title": "Multibackend (CLR/Wasm/LLVM)"
     },
     {
       "blocker": "Climb the Wave 5+ topological package build order and shim the C-FFI surface (zlib/cborg/sqlite).",
@@ -490,7 +535,12 @@
         "docs/reports/stackage-914-conformance.json"
       ],
       "status": "ACTIVE",
-      "title": "Stackage 9.14 Snapshot Build and Differential test-suite Campaign"
+      "title": "Stackage 9.14 Snapshot Build and Differential test-suite Campaign",
+      "depends_on": [
+        "testsuite-pixel",
+        "mstg-multibackend"
+      ],
+      "short_title": "Stackage 9.14 Campaign"
     },
     {
       "blocker": "Bring cabal-install, ghcup and pandoc to green first; simplex-chat and cardano-node need the FFM crypto + networking shims.",
@@ -557,7 +607,12 @@
         "scripts/eco_pandoc.py"
       ],
       "status": "ACTIVE",
-      "title": "End-to-End Flagship Applications (cabal-install, ghcup, pandoc, simplex-chat, cardano-node, alex, happy, hscolour, ShellCheck)"
+      "title": "End-to-End Flagship Applications (cabal-install, ghcup, pandoc, simplex-chat, cardano-node, alex, happy, hscolour, ShellCheck)",
+      "depends_on": [
+        "stackage-conformance",
+        "mstg-multibackend"
+      ],
+      "short_title": "Flagship Apps (Cabal/Pandoc)"
     },
     {
       "blocker": "Kept strictly off master per repo policy; no cutover work scheduled.",
@@ -576,7 +631,9 @@
       "prod_pct": 90,
       "sources": [],
       "status": "ISOLATED",
-      "title": "Dependent Haskell (Isolated Add-On Branch)"
+      "title": "Dependent Haskell (Isolated Add-On Branch)",
+      "depends_on": [],
+      "short_title": "Dependent Haskell (Iso)"
     },
     {
       "blocker": "Complete.",
@@ -607,7 +664,9 @@
         "frontend"
       ],
       "status": "DONE",
-      "title": "Core JVM Compiler, RTS, Explicit Stack, STM/Async, Weak/Ephemerons, and FFM (Goals 0000-0035)"
+      "title": "Core JVM Compiler, RTS, Explicit Stack, STM/Async, Weak/Ephemerons, and FFM (Goals 0000-0035)",
+      "depends_on": [],
+      "short_title": "Core JVM RTS (DONE)"
     },
     {
       "blocker": "Complete.",
@@ -634,7 +693,9 @@
         "native-hs/mstg"
       ],
       "status": "DONE",
-      "title": "Resumable, Losslessly Round-Trippable Compiler IRs (Core | STG | USTG | MSTG | Cmm | Bitcode)"
+      "title": "Resumable, Losslessly Round-Trippable Compiler IRs (Core | STG | USTG | MSTG | Cmm | Bitcode)",
+      "depends_on": [],
+      "short_title": "Resumable IRs (DONE)"
     },
     {
       "blocker": "Complete.",
@@ -663,7 +724,9 @@
         "native-hs/got-info-table"
       ],
       "status": "DONE",
-      "title": "Pure-Haskell LLVM Binary Bitcode (.bc, Zero .ll) + Zero-Cast Prototypes and Post-TNTC GOT"
+      "title": "Pure-Haskell LLVM Binary Bitcode (.bc, Zero .ll) + Zero-Cast Prototypes and Post-TNTC GOT",
+      "depends_on": [],
+      "short_title": "LLVM Bitcode + GOT (DONE)"
     },
     {
       "blocker": "Complete.",
@@ -691,7 +754,9 @@
         "native-hs/arm32"
       ],
       "status": "DONE",
-      "title": "Direct Native Binary and Image Emission (Mach-O / ELF64 / PE32+ / ELF32 \u2014 Zero .S/.o/as/ld)"
+      "title": "Direct Native Binary and Image Emission (Mach-O / ELF64 / PE32+ / ELF32 \u2014 Zero .S/.o/as/ld)",
+      "depends_on": [],
+      "short_title": "Direct Native Images (DONE)"
     },
     {
       "blocker": "Complete.",
@@ -716,7 +781,9 @@
         "native-hs/artifact-abi"
       ],
       "status": "DONE",
-      "title": "Self-Describing ArtifactABI Stamps and Cross-Rebuild Product Reuse (--reuse-abi / --regen-codegen)"
+      "title": "Self-Describing ArtifactABI Stamps and Cross-Rebuild Product Reuse (--reuse-abi / --regen-codegen)",
+      "depends_on": [],
+      "short_title": "ArtifactABI Reuse (DONE)"
     },
     {
       "blocker": "Complete.",
@@ -744,7 +811,9 @@
         "native-hs/host-vm-ffi"
       ],
       "status": "DONE",
-      "title": "Zero-Table WasmGC JavaScriptFFI (externref) and Unified Managed Host-VM FFI (ADR 0032)"
+      "title": "Zero-Table WasmGC JavaScriptFFI (externref) and Unified Managed Host-VM FFI (ADR 0032)",
+      "depends_on": [],
+      "short_title": "Host-VM FFI (DONE)"
     },
     {
       "blocker": "Complete.",
@@ -772,7 +841,9 @@
         "scripts/perf_dashboard.py"
       ],
       "status": "DONE",
-      "title": "Perf Dashboard Anomaly Auditor (A1-A7), CompilerEpoch Re-Eval, and INV-TEST-004 Provenance Gate"
+      "title": "Perf Dashboard Anomaly Auditor (A1-A7), CompilerEpoch Re-Eval, and INV-TEST-004 Provenance Gate",
+      "depends_on": [],
+      "short_title": "Perf Auditor (DONE)"
     },
     {
       "blocker": "Complete.",
@@ -796,7 +867,9 @@
         "scripts/archive_agent_transcripts.py"
       ],
       "status": "DONE",
-      "title": "Sanitized Multi-Agent Transcript Archiver (Google Drive My Drive/jvm-ghc-agent-logs/, Zero Git Blobs)"
+      "title": "Sanitized Multi-Agent Transcript Archiver (Google Drive My Drive/jvm-ghc-agent-logs/, Zero Git Blobs)",
+      "depends_on": [],
+      "short_title": "Transcript Archiver (DONE)"
     }
   ]
 }

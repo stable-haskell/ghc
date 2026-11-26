@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `3a88d59e0` - master - Generated 2026-11-26 10:21 UTC.
+HEAD `b2a249acf` - feat/dashboard-dep-graph - Generated 2026-11-26 10:52 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -41,6 +41,7 @@ Work-breakdown audit: 9 IN_FLIGHT, 16 READY_PARALLEL, 11 DEP_GATED across 11 inc
 
 ## Recent master Landings
 
+- `b2a249acf` 2026-11-26 19:21 [RTS] feat(dashboard): add 8 completed DONE tracks and update today's PureTH/CCS/opt-O1/flagship progress
 - `3a88d59e0` 2026-11-26 19:21 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-7 commits
 - `70b52d0ad` 2026-11-26 18:50 [CONSOLIDATION] chore(flag-sprawl): retire commit-default toggles (Batch P3)
 - `1216c256e` 2026-11-26 19:10 [GEN] test(compiler): 7-5B HotMethodOutliner budget audit across the emitter
@@ -52,7 +53,75 @@ Work-breakdown audit: 9 IN_FLIGHT, 16 READY_PARALLEL, 11 DEP_GATED across 11 inc
 - `4c0b90130` 2026-11-26 18:35 [GEN] chore(dashboard): 18:35 JST 2h refresh with 4-host live telemetry
 - `a16f051aa` 2026-11-26 18:32 [PIXEL] chore(pixel-matrix): ingest full 10,796-test jvm-temurin opt (-O1) facet
 - `e2b681da5` 2026-11-26 18:30 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-6 Big-Ticket commits
-- `f0ed3b07f` 2026-11-26 18:28 [CAS/IR] test(pkg-cas,core-sem-cas): wire .pkg-cas projection and H_sem hook verification
+
+## Dependency Graph
+
+Track `depends_on` DAG with live WORKING NOW highlighting.
+
+```mermaid
+flowchart LR
+    cas-declscc["CAS + DeclSCC Frontend (100/65)"]
+    ccs-profiling["CCS & -prof Ways (75/55)"]
+    pure-th["PureTH (Zero iserv) (100/65)"]
+    zero-io-pkg-cas["Zero-IO .pkg-cas Driver (80/62)"]
+    ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (85/50)"]
+    qual-consolidation["Island + Flag Consolidation (86/86)"]
+    jvm-performance["JVM Perf (Waves <2x/<1x) (88/70)"]
+    testsuite-pixel["Pixel Matrix (10,796) (96/84)"]
+    mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (90/58)"]
+    stackage-conformance["Stackage 9.14 Campaign (45/28)"]
+    flagship-apps["Flagship Apps (Cabal/Pandoc) (45/28)"]
+    dependent-haskell["Dependent Haskell (Iso) (90/90)"]
+    done-core-jvm-rts["Core JVM RTS (DONE) (100/100)"]
+    done-resumable-irs["Resumable IRs (DONE) (100/100)"]
+    done-llvm-bitcode-got["LLVM Bitcode + GOT (DONE) (100/100)"]
+    done-direct-native-images["Direct Native Images (DONE) (100/100)"]
+    done-artifact-abi["ArtifactABI Reuse (DONE) (100/100)"]
+    done-host-vm-ffi["Host-VM FFI (DONE) (100/100)"]
+    done-perf-provenance-auditor["Perf Auditor (DONE) (100/100)"]
+    done-transcript-archiver["Transcript Archiver (DONE) (100/100)"]
+    done-core-jvm-rts --> cas-declscc
+    done-resumable-irs --> cas-declscc
+    done-core-jvm-rts --> ccs-profiling
+    ghcd-daemon --> ccs-profiling
+    done-core-jvm-rts --> pure-th
+    done-artifact-abi --> zero-io-pkg-cas
+    done-resumable-irs --> zero-io-pkg-cas
+    done-resumable-irs --> ghcd-daemon
+    done-artifact-abi --> qual-consolidation
+    ghcd-daemon --> qual-consolidation
+    cas-declscc --> jvm-performance
+    done-perf-provenance-auditor --> jvm-performance
+    pure-th --> testsuite-pixel
+    zero-io-pkg-cas --> testsuite-pixel
+    done-llvm-bitcode-got --> mstg-multibackend
+    done-direct-native-images --> mstg-multibackend
+    done-host-vm-ffi --> mstg-multibackend
+    cas-declscc --> mstg-multibackend
+    testsuite-pixel --> stackage-conformance
+    mstg-multibackend --> stackage-conformance
+    stackage-conformance --> flagship-apps
+    mstg-multibackend --> flagship-apps
+    classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
+    classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
+    class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
+    class ccs-profiling jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+```
+
+## Recent master Landings
+
+- `b2a249acf` 2026-11-26 19:21 [RTS] feat(dashboard): add 8 completed DONE tracks and update today's PureTH/CCS/opt-O1/flagship progress
+- `3a88d59e0` 2026-11-26 19:21 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-7 commits
+- `70b52d0ad` 2026-11-26 18:50 [CONSOLIDATION] chore(flag-sprawl): retire commit-default toggles (Batch P3)
+- `1216c256e` 2026-11-26 19:10 [GEN] test(compiler): 7-5B HotMethodOutliner budget audit across the emitter
+- `a517f0344` 2026-11-26 18:54 [RTS] w42-3c: outline MVar.tryTakeSlow + StmTxn.reset cold arms under C2 budget
+- `924ced793` 2026-11-26 19:03 [GEN] feat(ghcd): corpus commutation fuzz plus DapRuntimeGate schedule litmus
+- `1c3f714f6` 2026-11-26 19:00 [PIXEL] test(runtests-jvm): live -O2 & PureTH smoke triad for run_upstream_runtests + jvm driver (WO-7-4B)
+- `6de0c6a44` 2026-11-26 18:54 [RTS] feat(ccs-cli): wire -prof/-px/+RTS -p/-xc CLI and CcsProfPhaseHook (WO-7-4A)
+- `40f33e637` 2026-11-26 19:11 [GEN] fix(dashboard): add Done filter, show live Muse task names, and hide stale cherry-picked AHEAD(+1) worktrees
+- `4c0b90130` 2026-11-26 18:35 [GEN] chore(dashboard): 18:35 JST 2h refresh with 4-host live telemetry
+- `a16f051aa` 2026-11-26 18:32 [PIXEL] chore(pixel-matrix): ingest full 10,796-test jvm-temurin opt (-O1) facet
+- `e2b681da5` 2026-11-26 18:30 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-6 Big-Ticket commits
 
 ## Remote Hosts
 
