@@ -8,7 +8,7 @@
 -- No production dependency injection or substitute process adapter is added.
 --
 -- Compile -threaded -Wall -Werror with the existing base/directory/filepath/
--- unix/bytestring/text boot packages and -i paths for prune-stage, proc-adapter,
+-- unix/bytestring/text boot packages and -i paths for prune, proc-adapter,
 -- installed-resources and jstg. Run under the owned bounded sandbox:
 --
 -- > PruneStageCheck --supervisor ABSOLUTE_BOUND_SUPERVISOR --work ABSENT_OWNED_DIR

@@ -2,7 +2,7 @@
 
 This correctness migration ports the maintained Python pruner's `_roots` and
 `_reachable`, including their metadata indexing prerequisites. It makes no
-optimization or speed claim. Existing `native-hs/prune-core` remains unchanged.
+optimization or speed claim. Existing `native-hs/prune` remains unchanged.
 
 ```haskell
 analyzeReachability

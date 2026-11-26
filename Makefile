@@ -1065,7 +1065,7 @@ install-demo-java: install-demo ## Install experimental Java-owned CLI as bin/jv
 NATIVE_SEAM_INCLUDES := \
  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
  -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
- -inative-hs/proc-adapter -inative-hs/prune-stage \
+ -inative-hs/proc-adapter -inative-hs/prune \
  -inative-hs/plan -inative-hs/jstg \
  -inative-hs/jstg -inative-hs/worker-encoder \
  -inative-hs/resource-digest-batch \
@@ -1092,7 +1092,7 @@ native-cli-plan-pair-check-build: ## Build the native CLI two-method opt-in pars
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/resource-digest-batch \
@@ -1110,7 +1110,7 @@ native-plan-pair-sidecar-check-build: ## Strict pair-sidecar filesystem regressi
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/boot-phase-timing \
@@ -1825,7 +1825,7 @@ native-cli-verbosity-check-build: ## Build the native CLI parser/verbosity callb
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/resource-digest-batch \
@@ -1845,7 +1845,7 @@ native-cli-save-jstg-check-build: ## Build the native CLI --save-main-jstg parse
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/resource-digest-batch \
@@ -1865,7 +1865,7 @@ native-cli-frontend-checks-check-build: ## Build the native CLI frontend lint-op
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/resource-digest-batch \
@@ -1885,7 +1885,7 @@ native-cli-opt-level-check-build: ## Build the native CLI optimisation-level par
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/resource-digest-batch \
@@ -1903,7 +1903,7 @@ native-jar-check-build: ## Strict single-job build of the source-to-JAR check bi
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/boot-phase-timing \
@@ -1921,7 +1921,7 @@ native-jar-live-check-build: ## Strict single-job build of the native source-to-
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-cli -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/boot-phase-timing \
@@ -2279,7 +2279,7 @@ native-driver-at-use-check-build: ## Strict single-job build of the driver at-us
 	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/boot-phase-timing \
@@ -2297,7 +2297,7 @@ native-compiler-frontend-policy-check-build: ## Strict single-job build of the f
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/resource-digest-batch \
@@ -2326,7 +2326,7 @@ native-pipeline-verifier-check-build: ## Strict single-job build of the pipeline
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/boot-phase-timing \
@@ -2344,7 +2344,7 @@ native-boot-resource-verifier-check-build: ## Strict single-job build of the boo
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/resource-digest-batch \
@@ -2375,7 +2375,7 @@ native-jar-prunecheck-build: ## Strict single-job build of the pruned source-to-
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/boot-phase-timing \
@@ -2396,16 +2396,16 @@ native-jar-cliprunecheck-build: ## Strict single-job build of the public install
 	  native-hs/native-jar-accept/SourceToJarCliPruneCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-cliprunecheck"
 
-native-prune-stage-java-check-build: ## Strict single-job build of the real-tool prune-stage component check (same qualified argv/packages as native-jar-check-build; exact -i closure prune-stage, proc-adapter, installed-resources, native-driver, jstg, boot-phase-timing, native-pipeline per the module header; separate owned obj/dumps; caller binds JAVA/COMPILER_JAR/RTS_JAR/BCPROV_JAR/SUPERVISOR/SHA256SUM/ORIGINAL_NATIVE_JAR/FRESH_OWNED_DIR plus owned TMPDIR at run time)
+native-prune-stage-java-check-build: ## Strict single-job build of the real-tool prune-stage component check (same qualified argv/packages as native-jar-check-build; exact -i closure prune, proc-adapter, installed-resources, native-driver, jstg, boot-phase-timing, native-pipeline per the module header; separate owned obj/dumps; caller binds JAVA/COMPILER_JAR/RTS_JAR/BCPROV_JAR/SUPERVISOR/SHA256SUM/ORIGINAL_NATIVE_JAR/FRESH_OWNED_DIR plus owned TMPDIR at run time)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunestagejavacheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunestagejava-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/prune-stage -inative-hs/proc-adapter -inative-hs/installed-resources -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox \
+	 -inative-hs/prune -inative-hs/proc-adapter -inative-hs/installed-resources -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox \
 	 -inative-hs/jstg -inative-hs/boot-canonical-json -inative-hs/native-pipeline \
 	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-stage-java-check \
-	  native-hs/prune-stage/PruneStageJavaCheck.hs \
+	  native-hs/prune/PruneStageJavaCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-stage-java-check"
 
 # No documented fresh-build port exists for the 19-module production
@@ -5165,7 +5165,7 @@ native-jar-outcomecheck-build: ## Strict single-job build of the source-to-JAR o
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/boot-phase-timing \
@@ -5174,7 +5174,7 @@ native-jar-outcomecheck-build: ## Strict single-job build of the source-to-JAR o
 	  native-hs/native-jar-accept/SourceToJarOutcomeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-outcomecheck"
 
-native-plan-targetaccept-check-build: ## Strict single-job build of the recorded-target family acceptance check (same qualified argv/packages as native-jar-check-build; -i closure plan, jstg, worker-encoder, native-driver, native-pipeline, driver-slice, jstg, installed-resources, jstg, proc-adapter, prune-stage; separate owned obj/dumps; tools bound by the caller at run time)
+native-plan-targetaccept-check-build: ## Strict single-job build of the recorded-target family acceptance check (same qualified argv/packages as native-jar-check-build; -i closure plan, jstg, worker-encoder, native-driver, native-pipeline, driver-slice, jstg, installed-resources, jstg, proc-adapter, prune; separate owned obj/dumps; tools bound by the caller at run time)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/targetaccept-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/targetaccept-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
@@ -5183,7 +5183,7 @@ native-plan-targetaccept-check-build: ## Strict single-job build of the recorded
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	 -inative-hs/boot-phase-timing \
 	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix targetaccept-check \
@@ -5197,7 +5197,7 @@ native-jar-localmodulecheck-build: ## Strict single-job build of the local-modul
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix localmodule-check \
 	  native-hs/native-jar-accept/SourceToJarLocalModuleCheck.hs \
@@ -5210,7 +5210,7 @@ native-jar-clioutcomecheck-build: ## Strict single-job build of the public insta
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/proc-adapter -inative-hs/prune \
 	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix clioutcome-check \
 	  native-hs/native-jar-accept/SourceToJarCliOutcomeCheck.hs \
@@ -5223,7 +5223,7 @@ native-jar-autoplancheck-build: ## Strict single-job build of the public auto-pl
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
 	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot-canonical-json \
-	 -inative-hs/proc-adapter -inative-hs/prune-stage -inative-hs/plan \
+	 -inative-hs/proc-adapter -inative-hs/prune -inative-hs/plan \
 	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix autoplan-check \
 	  native-hs/native-jar-accept/SourceToJarAutoPlanCheck.hs \
@@ -6884,11 +6884,11 @@ native-prune-stage-native-check-build: ## Build native-planner stage ordering, e
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunestagenativecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunestagenative-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/prune-stage -inative-hs/proc-adapter -inative-hs/installed-resources -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox \
+	 -inative-hs/prune -inative-hs/proc-adapter -inative-hs/installed-resources -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox \
 	 -inative-hs/jstg -inative-hs/boot-canonical-json -inative-hs/native-pipeline \
 	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-stage-native-check \
-	  native-hs/prune-stage/NativePruneStageCheck.hs \
+	  native-hs/prune/NativePruneStageCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-stage-native-check"
 
 .PHONY: native-bytearray-lifecycle-lower-check-build
