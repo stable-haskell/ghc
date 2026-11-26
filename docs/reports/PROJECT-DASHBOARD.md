@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `a858d47a4` - master - Generated 2026-11-26 13:35 UTC.
+HEAD `0c4740671` - master - Generated 2026-11-26 15:35 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,7 +10,7 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
 - Island consolidation: 228 -> 43 dirs (85.6% retired)
 - TODO: 138 / 162 (85.2% [x]); flags: 120 permanent, 254 slated for retirement
-- Fleet: 103 commits / 24h; 22 worktrees tracked
+- Fleet: 102 commits / 24h; 22 worktrees tracked
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
@@ -41,6 +41,11 @@ Work-breakdown audit: 9 IN_FLIGHT, 16 READY_PARALLEL, 11 DEP_GATED across 11 inc
 
 ## Recent master Landings
 
+- `0c4740671` 2026-11-26 23:24 [GEN] feat(pureth): Slice 3 upstream TH shapes end to end
+- `22881716d` 2026-11-26 23:02 [PIXEL] fix(testsuite): harden standalone runtests runner against real 9.14 oracle
+- `1770aa928` 2026-11-26 22:59 [PIXEL] fix(testsuite): fail-fast warm-worker GHC_JVM_HOME discovery and probe
+- `748550b2c` 2026-11-26 22:49 [GEN] fix(frontend): attach 'on the commandline' span at parseDynamicFlags call site (WO-11-4A)
+- `524216054` 2026-11-26 22:35 [GEN] chore(dashboard): 22:35 JST 2h refresh with 4-host live telemetry
 - `a858d47a4` 2026-11-26 22:03 [CONSOLIDATION] w42-3d-fix+w42-3e: restore w42b-body-runs pin, fold SingleEntry instanceof (WO-11-3A)
 - `ac8c11dcc` 2026-11-26 22:02 [PIXEL] fix(pixel-matrix): merge successive ingest --out instead of clobbering (WO-11-2A)
 - `61cd53178` 2026-11-26 21:40 [CONSOLIDATION] chore(flag-sprawl): sync registry after Batch-10 commits
@@ -48,11 +53,6 @@ Work-breakdown audit: 9 IN_FLIGHT, 16 READY_PARALLEL, 11 DEP_GATED across 11 inc
 - `0a0fa2f79` 2026-11-26 21:21 [GEN] fix(driver): typecheck-only success for effective -fno-code (WO-10-4A)
 - `7fe3563ce` 2026-11-26 21:15 [STACKAGE] test(stackage): link live closure to JVM run; add hs-boot mutual pair
 - `7ebaebed3` 2026-11-26 21:04 [STACKAGE] test(stackage): live multi-module closure smoke via frontend -c batch
-- `da2020af9` 2026-11-26 20:52 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-9 commits
-- `f04672d4e` 2026-11-26 20:27 [GEN] test(stg-mstg): real-corpus differential STG->MSTG seam lint suite (WO-B9-3A)
-- `6fbcf2ffc` 2026-11-26 20:24 [PIXEL] fix(matrix): strip C-input leak from JVM wrapper argv (WO-9-4A)
-- `958f5b4de` 2026-11-26 20:16 [RTS] feat(ccs): Slice 2 -fprof-auto / CostCentreStack codegen attribution
-- `b9cb21977` 2026-11-26 20:35 [GEN] chore(dashboard): 20:35 JST 2h refresh with 4-host live telemetry
 
 ## Dependency Graph
 
@@ -105,11 +105,16 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ccs-profiling ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 ## Recent master Landings
 
+- `0c4740671` 2026-11-26 23:24 [GEN] feat(pureth): Slice 3 upstream TH shapes end to end
+- `22881716d` 2026-11-26 23:02 [PIXEL] fix(testsuite): harden standalone runtests runner against real 9.14 oracle
+- `1770aa928` 2026-11-26 22:59 [PIXEL] fix(testsuite): fail-fast warm-worker GHC_JVM_HOME discovery and probe
+- `748550b2c` 2026-11-26 22:49 [GEN] fix(frontend): attach 'on the commandline' span at parseDynamicFlags call site (WO-11-4A)
+- `524216054` 2026-11-26 22:35 [GEN] chore(dashboard): 22:35 JST 2h refresh with 4-host live telemetry
 - `a858d47a4` 2026-11-26 22:03 [CONSOLIDATION] w42-3d-fix+w42-3e: restore w42b-body-runs pin, fold SingleEntry instanceof (WO-11-3A)
 - `ac8c11dcc` 2026-11-26 22:02 [PIXEL] fix(pixel-matrix): merge successive ingest --out instead of clobbering (WO-11-2A)
 - `61cd53178` 2026-11-26 21:40 [CONSOLIDATION] chore(flag-sprawl): sync registry after Batch-10 commits
@@ -117,11 +122,6 @@ flowchart LR
 - `0a0fa2f79` 2026-11-26 21:21 [GEN] fix(driver): typecheck-only success for effective -fno-code (WO-10-4A)
 - `7fe3563ce` 2026-11-26 21:15 [STACKAGE] test(stackage): link live closure to JVM run; add hs-boot mutual pair
 - `7ebaebed3` 2026-11-26 21:04 [STACKAGE] test(stackage): live multi-module closure smoke via frontend -c batch
-- `da2020af9` 2026-11-26 20:52 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-9 commits
-- `f04672d4e` 2026-11-26 20:27 [GEN] test(stg-mstg): real-corpus differential STG->MSTG seam lint suite (WO-B9-3A)
-- `6fbcf2ffc` 2026-11-26 20:24 [PIXEL] fix(matrix): strip C-input leak from JVM wrapper argv (WO-9-4A)
-- `958f5b4de` 2026-11-26 20:16 [RTS] feat(ccs): Slice 2 -fprof-auto / CostCentreStack codegen attribution
-- `b9cb21977` 2026-11-26 20:35 [GEN] chore(dashboard): 20:35 JST 2h refresh with 4-host live telemetry
 
 ## Remote Hosts
 
