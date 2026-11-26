@@ -28,8 +28,9 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
 
 import GreenCst (chunkModule, renderGreenCst)
 import LspServer (handleJson, isExitRequest, newServer)
-import GhcdDapEngine (DapRequest (ReqThreads), DapResponse (RespError, RespOk),
-                      dispatch, emptySession, encodeFrame)
+import GhcdDapEngine (DapRequest (..), DapResponse (RespError, RespOk),
+                      Session, ThreadId, dispatch, emptySession, encodeFrame,
+                      parkLiveThread)
 import GhcdDapJson (Json)
 import qualified GhcdDapJson as DapJson
 import GhcdMcpEpoch (WorkspaceFile (..), baseEpoch, lookupEpoch,
@@ -64,7 +65,9 @@ import GhcdMcpTools (parseWorkspaceFile, toolNames)
 -- * @--dap@ speaks Content-Length-framed DAP with the same policy: a
 --   framing violation emits one @{"success":false}@ envelope and the
 --   loop terminates; well-framed parse failures and unknown commands
---   are answered in-band and the loop continues.
+--   are answered in-band and the loop continues. The loop threads a
+--   live session (See Note [DAP live session] in GhcdDapEngine), so one
+--   pipe drives pause -> inspect -> continue.
 -- * @--mcp@ speaks newline-delimited JSON-RPC 2.0 (see
 --   @GhcdMcpJsonRpc@ Note [JSON-RPC framing]): the standard MCP
 --   methods @initialize@, @notifications\/initialized@, @tools\/list@
@@ -343,14 +346,229 @@ dapMethod (DapJson.JDouble _) = Nothing
 dapMethod (DapJson.JBool _) = Nothing
 dapMethod DapJson.JNull = Nothing
 
--- | Answer one parsed DAP request with the real engine where applicable.
-answerDap :: sess -> Json -> (sess, DapResponse)
+-- | Object fields of a value: the empty list for non-objects (total,
+-- so every argument lookup below stays total on mistyped envelopes).
+objFields :: Json -> [(String, Json)]
+objFields (DapJson.JObj kvs) = kvs
+objFields (DapJson.JArr _) = []
+objFields (DapJson.JStr _) = []
+objFields (DapJson.JNum _) = []
+objFields (DapJson.JDouble _) = []
+objFields (DapJson.JBool _) = []
+objFields DapJson.JNull = []
+
+-- | The argument object of a DAP request: @arguments@, falling back to
+-- @params@ for JSON-RPC-shaped probes, then to the top-level object
+-- itself so bare @{"command": ...}@ probes keep working. A mistyped
+-- @arguments@ block reads as the empty object (fail-closed per field).
+reqArgs :: Json -> [(String, Json)]
+reqArgs req = case lookup "arguments" (objFields req) of
+  Just (DapJson.JObj kvs) -> kvs
+  Just _nonObj -> []
+  Nothing -> case lookup "params" (objFields req) of
+    Just (DapJson.JObj kvs) -> kvs
+    Just _nonObj -> []
+    Nothing -> objFields req
+
+-- | Total JSON number to 'Int': fractions and out-of-range magnitudes
+-- refuse ('Nothing') instead of truncating.
+asInt :: Json -> Maybe Int
+asInt (DapJson.JNum n)
+  | n >= fromIntegral (minBound :: Int)
+      && n <= fromIntegral (maxBound :: Int) = Just (fromIntegral n)
+  | otherwise = Nothing
+asInt (DapJson.JDouble _) = Nothing
+asInt (DapJson.JStr _) = Nothing
+asInt (DapJson.JBool _) = Nothing
+asInt (DapJson.JArr _) = Nothing
+asInt (DapJson.JObj _) = Nothing
+asInt DapJson.JNull = Nothing
+
+-- | One integer argument (total: missing or mistyped is 'Nothing').
+argInt :: [(String, Json)] -> String -> Maybe Int
+argInt kvs key = case lookup key kvs of
+  Just v -> asInt v
+  Nothing -> Nothing
+
+-- | The addressed thread: an absent @threadId@ addresses the single live
+-- thread 1 (still @unknown thread 1@ when nothing is parked); a present
+-- but non-integer @threadId@ refuses fail-closed.
+-- See Note [DAP live session] (in GhcdDapEngine).
+threadArg :: [(String, Json)] -> Either String ThreadId
+threadArg kvs = case lookup "threadId" kvs of
+  Nothing -> Right 1
+  Just v -> case asInt v of
+    Just tid -> Right tid
+    Nothing -> Left "bad threadId"
+
+-- | Whether an @evaluate@ forces in place: an explicit @forceInPlace@
+-- boolean, or a @repl@ context (the explicit user-gesture analogue);
+-- @watch@/@hover@ and missing contexts peek without forcing.
+forceArg :: [(String, Json)] -> Bool
+forceArg kvs = case lookup "forceInPlace" kvs of
+  Just (DapJson.JBool b) -> b
+  Just _nonBool -> False
+  Nothing -> case lookup "context" kvs of
+    Just (DapJson.JStr ctx) -> ctx == "repl"
+    Just _nonStr -> False
+    Nothing -> False
+
+-- | Breakpoint lines: VS Code @breakpoints: [{line}]@ (bare numbers
+-- accepted) or the simple @lines: [...]@ shape. Total: unparseable
+-- entries are skipped; a wholly missing list is @[]@ (clear).
+bpLines :: [(String, Json)] -> [Int]
+bpLines kvs = case lookup "breakpoints" kvs of
+  Just (DapJson.JArr xs) -> concatMap bpLine xs
+  Just _nonArr -> simpleLines kvs
+  Nothing -> simpleLines kvs
+  where
+    simpleLines kvs2 = case lookup "lines" kvs2 of
+      Just (DapJson.JArr ys) -> concatMap numLine ys
+      Just _nonArr -> []
+      Nothing -> []
+    bpLine (DapJson.JObj fs) = case lookup "line" fs of
+      Just v -> case asInt v of
+        Just l -> [l]
+        Nothing -> []
+      Nothing -> []
+    bpLine v = numLine v
+    numLine v = case asInt v of
+      Just l -> [l]
+      Nothing -> []
+
+-- | Breakpoint source: VS Code @source: {path|name}@ (or a bare string)
+-- or the simple @file@/@path@ shapes. Total: 'Nothing' refuses
+-- fail-closed (@missing source@); empty strings never name a file.
+bpSource :: [(String, Json)] -> Maybe String
+bpSource kvs = case lookup "source" kvs of
+  Just (DapJson.JObj fs) -> case lookup "path" fs of
+    Just (DapJson.JStr p) | not (null p) -> Just p
+    Just _nonPath -> namedSource fs
+    Nothing -> namedSource fs
+  Just (DapJson.JStr s) | not (null s) -> Just s
+  Just _nonObj -> simpleSource kvs
+  Nothing -> simpleSource kvs
+  where
+    namedSource fs = case lookup "name" fs of
+      Just (DapJson.JStr n) | not (null n) -> Just n
+      Just _nonName -> simpleSource kvs
+      Nothing -> simpleSource kvs
+    simpleSource kvs2 = case lookup "file" kvs2 of
+      Just (DapJson.JStr f) | not (null f) -> Just f
+      Just _nonFile -> pathOf kvs2
+      Nothing -> pathOf kvs2
+    pathOf kvs3 = case lookup "path" kvs3 of
+      Just (DapJson.JStr p) | not (null p) -> Just p
+      Just _nonPath -> Nothing
+      Nothing -> Nothing
+
+-- | Answer one parsed DAP request against the live session.
+-- See Note [DAP live session] (in GhcdDapEngine): the session threads
+-- through every request, so one framed pipe drives pause
+-- (@setBreakpoints@ parks the live fiber) -> inspect (@threads@,
+-- @stackTrace@, @scopes@, @variables@, @evaluate@, plus the
+-- @inspectPaused@/@tsoState@/@costTrace@ observers) -> resume
+-- (@continue@, @next@, @stepIn@, @stepOut@, @stepDemand@, @stepBack@,
+-- @toggleBreakpoint@). Every argument lookup is total and fail-closed:
+-- a missing or mistyped thread, frame, reference, expression, source,
+-- or breakpoint list refuses in-band with a stable message and leaves
+-- the session untouched. See Note [Unified CLI dispatch].
+answerDap :: Session -> Json -> (Session, DapResponse)
 answerDap sess req = case dapMethod req of
-  Just "threads" ->
-    let (_s2, resp) = dispatch emptySession ReqThreads
-    in (sess, resp)
   Just "initialize" ->
-    (sess, RespOk (DapJson.JObj [("capabilities", DapJson.JObj [])]))
+    (sess, RespOk (DapJson.JObj [("capabilities", DapJson.JObj
+      [("supportsStepBack", DapJson.JBool True)
+      , ("supportsEvaluateForHovers", DapJson.JBool True)])]))
+  Just "threads" -> dispatch sess ReqThreads
+  Just "setBreakpoints" ->
+    let args = reqArgs req
+    in case bpSource args of
+      Nothing -> (sess, RespError "missing source")
+      Just file ->
+        let ls = bpLines args
+            (sess2, resp) = dispatch sess (ReqSetBreakpoints file ls)
+        in (if null ls then sess2 else parkLiveThread sess2, resp)
+  Just "stackTrace" ->
+    let args = reqArgs req
+    in case threadArg args of
+      Left msg -> (sess, RespError msg)
+      Right tid -> dispatch sess (ReqStackTrace tid)
+  Just "scopes" ->
+    let args = reqArgs req
+    in case (threadArg args, argInt args "frameId") of
+      (Left msg, _) -> (sess, RespError msg)
+      (_, Nothing) -> (sess, RespError "missing frameId")
+      (Right tid, Just fid) -> dispatch sess (ReqScopes tid fid)
+  Just "variables" ->
+    let args = reqArgs req
+    in case argInt args "variablesReference" of
+      Nothing -> (sess, RespError "missing variablesReference")
+      Just ref -> dispatch sess (ReqVariables ref)
+  Just "evaluate" ->
+    let args = reqArgs req
+    in case lookup "expression" args of
+      Just (DapJson.JStr expr) -> case threadArg args of
+        Left msg -> (sess, RespError msg)
+        Right tid -> dispatch sess (ReqEvaluate tid expr (forceArg args))
+      Just _nonStr -> (sess, RespError "bad expression")
+      Nothing -> (sess, RespError "missing expression")
+  Just "continue" ->
+    let args = reqArgs req
+    in case threadArg args of
+      Left msg -> (sess, RespError msg)
+      Right tid -> dispatch sess (ReqContinue tid)
+  Just "next" ->
+    let args = reqArgs req
+    in case threadArg args of
+      Left msg -> (sess, RespError msg)
+      Right tid -> dispatch sess (ReqNext tid)
+  Just "stepIn" ->
+    let args = reqArgs req
+    in case threadArg args of
+      Left msg -> (sess, RespError msg)
+      Right tid -> dispatch sess (ReqStepIn tid)
+  Just "stepOut" ->
+    let args = reqArgs req
+    in case threadArg args of
+      Left msg -> (sess, RespError msg)
+      Right tid -> dispatch sess (ReqStepOut tid)
+  Just "stepDemand" ->
+    let args = reqArgs req
+    in case threadArg args of
+      Left msg -> (sess, RespError msg)
+      Right tid -> dispatch sess (ReqStepDemand tid)
+  Just "stepBack" -> dispatch sess ReqStepBack
+  Just "reverseContinue" -> dispatch sess ReqStepBack
+  Just "toggleBreakpoint" ->
+    let args = reqArgs req
+    in case argInt args "infoId" of
+      Nothing -> (sess, RespError "missing infoId")
+      Just raw -> dispatch sess (ReqToggleBp raw)
+  Just "inspectPaused" ->
+    let args = reqArgs req
+    in case threadArg args of
+      Left msg -> (sess, RespError msg)
+      Right tid -> dispatch sess (ReqInspectPaused tid)
+  Just "tsoState" ->
+    let args = reqArgs req
+    in case threadArg args of
+      Left msg -> (sess, RespError msg)
+      Right tid -> dispatch sess (ReqTsoState tid)
+  Just "costTrace" ->
+    let args = reqArgs req
+    in case threadArg args of
+      Left msg -> (sess, RespError msg)
+      Right tid -> dispatch sess (ReqCostTrace tid)
+  Just "pause" ->
+    let args = reqArgs req
+    in case threadArg args of
+      Left msg -> (sess, RespError msg)
+      Right tid -> case dispatch sess (ReqStackTrace tid) of
+        (_, RespError msg) -> (sess, RespError msg)
+        (_, RespOk _frames) ->
+          (sess, RespOk (DapJson.JObj [("paused", DapJson.JBool True)]))
+  Just "disconnect" ->
+    (emptySession, RespOk (DapJson.JObj [("disconnected", DapJson.JBool True)]))
   Just _unknown -> (sess, RespError "method not found")
   Nothing -> (sess, RespError "missing method")
 
@@ -652,6 +870,14 @@ selfCheck = do
       engineOk = case dapResp of
         RespOk _payload -> True
         RespError _msg -> False
+      (sessBp, dapBp) = dispatch emptySession (ReqSetBreakpoints "Live.hs" [9])
+      sessParked = parkLiveThread sessBp
+      bpOk = case dapBp of
+        RespOk _payload -> True
+        RespError _msg -> False
+      continueOk = case dispatch sessParked (ReqContinue 1) of
+        (_, RespOk _payload) -> True
+        (_, RespError _msg) -> False
       mcpPayload = jObj [("tools", jArr (map jStr toolNames))]
       mcpOk = case McpJson.parseJson (McpJson.renderJson mcpPayload) of
         Right v -> v == mcpPayload
@@ -660,6 +886,7 @@ selfCheck = do
       toolsOk = length toolNames == 10
       legs = [("green-cst-roundtrip", roundTrip), ("lsp-initialize", lspOk),
               ("dap-codec", dapOk), ("dap-engine-threads", engineOk),
+              ("dap-engine-continue", bpOk && continueOk),
               ("mcp-codec", mcpOk), ("mcp-store", storeOk),
               ("mcp-tools", toolsOk)]
   mapM_ (\(name, ok) -> putStrLn ("self-check " ++ name ++ ": " ++ if ok then "ok" else "FAIL")) legs

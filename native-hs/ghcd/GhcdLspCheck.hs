@@ -25,7 +25,7 @@
 -- tree is never written to.
 module Main (main) where
 
-import Control.Exception (SomeException, try)
+import Control.Exception (SomeException, evaluate, try)
 import Data.Char (isSpace)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf, sort)
@@ -189,10 +189,19 @@ checkRepairLatency ctx = do
       -- (forcing thunks and settling the allocator), then collect garbage
       -- and measure the median over a steady run. An un-warmed first
       -- request pays one-off code and heap costs that never recur; the
-      -- < 2 ms budget itself is unchanged.
-      warmup doc (5 :: Int)
+      -- < 2 ms budget itself is unchanged. GC hygiene (one 'performGC'
+      -- before every timed repair, outside the timed region) keeps a
+      -- stray major collection of the earlier samples' garbage from
+      -- landing inside one sample and tripping the tail bound under load;
+      -- the replacement lines are precomputed so per-iteration allocation
+      -- outside the timed region is just the sample cons.
+      warmup doc (10 :: Int)
       performGC
-      (timings, maxTouched) <- loop doc (50 :: Int) [] 0
+      let replacements =
+            [["f100 x = x + " ++ show (1000 + n)]
+            | n <- [(50 :: Int), 49 .. 1]]
+      _ <- evaluate (sum (map (sum . map length) replacements))
+      (timings, maxTouched) <- loop doc replacements [] 0
       let ordered = sort timings
           p50 = medianNs ordered
           pMax = lastNs ordered
@@ -217,19 +226,21 @@ checkRepairLatency ctx = do
           t2 = rsTouched s2
           l2 = length (docChunks d2)
       t2 `seq` l2 `seq` warmup d (n - 1)
-    loop _ 0 acc bestT = return (acc, bestT)
-    loop doc n acc bestT = do
+    loop _ [] acc bestT = return (acc, bestT)
+    loop doc (rep : reps) acc bestT = do
       -- One repair per iteration: the timed repair's own stats feed the
       -- touch bound (a second untimed repair per iteration only doubled
       -- allocation and GC pressure between measurements without changing
-      -- what is asserted). See Note [Checkpoint commutation].
-      let replacement = ["f100 x = x + " ++ show (1000 + n)]
+      -- what is asserted). 'performGC' runs before (never inside) the
+      -- timed region, so the max reports repair cost rather than a stray
+      -- collection. See Note [Checkpoint commutation].
+      performGC
       ((t2, _l2), ns) <- timeNs $ do
-        let (d2, s2) = applyEdit doc editLine (editLine + 1) replacement
+        let (d2, s2) = applyEdit doc editLine (editLine + 1) rep
             u2 = rsTouched s2
             v2 = length (docChunks d2)
         u2 `seq` v2 `seq` return (u2, v2)
-      loop doc (n - 1) (ns : acc) (max bestT t2)
+      loop doc reps (ns : acc) (max bestT t2)
     medianNs [] = 0
     medianNs xs = atNs xs (length xs `div` 2)
     lastNs [] = 0

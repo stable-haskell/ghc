@@ -1,10 +1,10 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Slice 4-6 verification for the @ghcd --dap@ protocol engine:
--- DAP JSON codec, @Content-Length@ framing, the fourteen engine requests
+-- DAP JSON codec, @Content-Length@ framing, the fifteen engine requests
 -- (@setBreakpoints@, @threads@, @stackTrace@, @scopes@, @variables@,
 -- @evaluate@, @stepIn@, @next@, @stepOut@, @stepDemand@, @stepBack@,
--- @inspectPaused@, @tsoState@, @costTrace@),
+-- @continue@, @inspectPaused@, @tsoState@, @costTrace@),
 -- transactional watch semantics, and the native GOT-slot toggle model.
 --
 -- Run on @aarch64-darwin-3.lan@ (never on the local laptop):
@@ -383,6 +383,74 @@ main = do
     Just (JObj [("stackFrames", _), ("totalFrames", JNum 3)]) ->
       check ref "positive-stepout-boundary" True
     _unexpected -> check ref "positive-stepout-boundary" False
+
+  -- Slice 6 live pause -> inspect -> continue (See Note [DAP live session]
+  -- in GhcdDapEngine): breakpoints park the live fiber, the observers
+  -- inspect it without forcing, and continue resumes read-only.
+  let (eLive, rLiveBp) = dispatch emptySession (ReqSetBreakpoints "Live.hs" [9])
+  check ref "live-setbp-ok" (isOk rLiveBp)
+  let eParked = parkLiveThread eLive
+  let (_, rLiveThreads) = dispatch eParked ReqThreads
+  case payload rLiveThreads of
+    Just (JObj [("threads", JArr ts)]) ->
+      checkEq ref "live-park-one-thread" 1 (length ts)
+    _unexpected -> check ref "live-park-threads-shape" False
+  let (_, rLiveSt) = dispatch eParked (ReqStackTrace 1)
+  case payload rLiveSt of
+    Just (JObj [("stackFrames", JArr frs), ("totalFrames", JNum 2)]) ->
+      checkEq ref "live-frames-count" 2 (length frs)
+    _unexpected -> check ref "live-stacktrace-shape" False
+  check ref "live-park-idempotent" (parkLiveThread eParked == eParked)
+  check ref "live-paused-session-shape"
+    (sessThreads eParked == sessThreads livePausedSession)
+  let (eCont, rCont) = dispatch eParked (ReqContinue 1)
+  check ref "live-continue-ok" (isOk rCont)
+  case payload rCont of
+    Just (JObj [("continued", JBool True), ("threadId", JNum 1)]) ->
+      check ref "live-continue-shape" True
+    _unexpected -> check ref "live-continue-shape" False
+  check ref "live-continue-read-only" (eCont == eParked)
+  let (_, rContBad) = dispatch eParked (ReqContinue 99)
+  check ref "live-continue-unknown-thread" (not (isOk rContBad))
+  let (eClear, rClear) = dispatch eParked (ReqSetBreakpoints "Live.hs" [])
+  check ref "live-clear-ok" (isOk rClear)
+  let (_, rClearThreads) = dispatch eClear ReqThreads
+  case payload rClearThreads of
+    Just (JObj [("threads", JArr ts)]) ->
+      checkEq ref "live-clear-keeps-thread" 1 (length ts)
+    _unexpected -> check ref "live-clear-threads-shape" False
+  let (_, rLiveTso) = dispatch eParked (ReqTsoState 1)
+  case payload rLiveTso of
+    Just (JObj kvs) ->
+      checkEq ref "live-tso-mask"
+        (Just (JStr "Unmasked")) (lookup "mask" kvs)
+    _unexpected -> check ref "live-tso-shape" False
+  let (_, rLiveEval) = dispatch eParked (ReqEvaluate 1 "Main.x" False)
+  checkEq ref "live-eval-thunk"
+    (RespOk (JObj [("result", JStr "<thunk: Main.x +env(1W,2R)>"), ("type", JStr "thunk")]))
+    rLiveEval
+  let (_, rLiveEvalBh) = dispatch eParked (ReqEvaluate 1 "Main.y" False)
+  checkEq ref "live-eval-blackholed"
+    (RespOk (JObj [("result", JStr "<blackholed by paused Fiber #1>"), ("type", JStr "thunk")]))
+    rLiveEvalBh
+  let (_, rLiveScopeBad) = dispatch eParked (ReqScopes 1 99)
+  check ref "live-scopes-unknown-frame" (not (isOk rLiveScopeBad))
+  let (_, rLiveEvalBad) = dispatch eParked (ReqEvaluate 1 "Nope.nope" False)
+  check ref "live-eval-unknown" (not (isOk rLiveEvalBad))
+  let (eStepped, rLiveStep) = dispatch eParked (ReqStepIn 1)
+  check ref "live-stepin-ok" (isOk rLiveStep)
+  let (_, rSteppedSt) = dispatch eStepped (ReqStackTrace 1)
+  case payload rSteppedSt of
+    Just (JObj [("stackFrames", _), ("totalFrames", JNum 3)]) ->
+      check ref "live-stepin-pushes" True
+    _unexpected -> check ref "live-stepin-pushes" False
+  let (eBack, rLiveBack) = dispatch eStepped ReqStepBack
+  check ref "live-stepback-ok" (isOk rLiveBack)
+  let (_, rBackSt) = dispatch eBack (ReqStackTrace 1)
+  case payload rBackSt of
+    Just (JObj [("stackFrames", _), ("totalFrames", JNum 2)]) ->
+      check ref "live-stepback-restores" True
+    _unexpected -> check ref "live-stepback-restores" False
 
   -- Summary.
   (passed, failed) <- readIORef ref

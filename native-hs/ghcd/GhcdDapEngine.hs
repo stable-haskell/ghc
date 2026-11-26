@@ -6,13 +6,16 @@
 --
 -- The engine implements @setBreakpoints@, @threads@, @stackTrace@, @scopes@,
 -- @variables@, @evaluate@, @stepIn@, @next@, @stepOut@, @stepDemand@,
--- @stepBack@, and a one-atomic-8-byte GOT toggle:
+-- @stepBack@, @continue@, and a one-atomic-8-byte GOT toggle:
 -- untrapped slots point at the direct entry, trapped slots at
 -- @rts_dap_trampoline@; @.text@ is never mutated (S7: toggle < 0.5ms).
+-- Slice 6 adds the live pause -> inspect -> continue session
+-- ('livePausedSession', 'parkLiveThread', 'ReqContinue') driven by
+-- @ghcd --dap@ over framed JSON-RPC.
 --
 -- See Note [DAP stepping semantics], See Note [DAP variable references],
--- See Note [DAP framing], See Note [Paused TSO inspection], and See Note
--- [DAP GOT slot model] below.
+-- See Note [DAP framing], See Note [Paused TSO inspection], See Note
+-- [DAP live session], and See Note [DAP GOT slot model] below.
 module GhcdDapEngine
   ( -- * Model session
     ThreadId
@@ -26,6 +29,10 @@ module GhcdDapEngine
   , addThread
   , withHeap
   , withRegistry
+  , livePausedFiber
+  , liveHeap
+  , livePausedSession
+  , parkLiveThread
     -- * Requests / responses
   , DapRequest (..)
   , DapResponse (..)
@@ -126,6 +133,34 @@ import GotInfoLayout
 -- machine-checkable error, never a fabricated slot. The 'IORef'-backed
 -- 'GotTable' mirrors the one-atomic-store toggle for the timing bound.
 -- See Note [DAP stepping semantics] for what a trapped slot triggers.
+--
+-- Note [DAP live session]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 6 drives a real pause -> inspect -> continue cycle over
+-- Content-Length-framed JSON-RPC against @ghcd --dap@ (see
+-- 'GhcdMain.answerDap', See Note [Unified CLI dispatch] there):
+-- 'ReqSetBreakpoints' with a non-empty line list arms the trap and parks
+-- the live paused fiber ('parkLiveThread', idempotent: a session that
+-- already pauses thread 1 is returned unchanged, and live heap ids are
+-- only installed when missing, so caller state is never clobbered);
+-- clearing every breakpoint leaves the parked fiber in place until an
+-- explicit @continue@ or @disconnect@. The 'ReqThreads' /
+-- 'ReqStackTrace' / 'ReqScopes' / 'ReqVariables' / 'ReqEvaluate'
+-- observers inspect the parked fiber without forcing (See Note [Paused
+-- TSO inspection], See Note [DAP variable references]), the stepping
+-- requests advance it with journal cover (See Note [DAP stepping
+-- semantics]), and 'ReqContinue' resumes it with a read-only
+-- acknowledgement (no journal entry: resume is not time travel).
+-- Every request is fail-closed: unknown threads, out-of-range frames,
+-- unresolvable references and expressions refuse with a stable message,
+-- never an exception. The field vocabulary (label, mask, blockedOn,
+-- depth, demandDepth, registers; frame name/kind/provenance/line/
+-- endLine/callTarget) matches @DapRuntimeGate.tsoStateOf@ /
+-- @costCentreTraceOf@ / @closureDescribe@ on the JVM side, so one client
+-- renders both halves. While the JVM gate is disarmed the whole debug
+-- path costs zero machine instructions (@DapRuntimeGate.isArmedFast@
+-- constant-folds); the Haskell observers likewise never force a model
+-- thunk.
 
 -- ------------------------------------------------------------- model session
 
@@ -249,14 +284,60 @@ restoreThreads s snap =
             Nothing -> fiberFrames f
     ]
 
+-- | The live paused fiber parked by 'parkLiveThread': @main@ stopped at
+-- a call line over @strictAdd@, mirroring the posted-snapshot vocabulary
+-- (See Note [DAP live session]). Total construction.
+livePausedFiber :: ModelFiber
+livePausedFiber = ModelFiber
+  { fiberLabel = "fib-1"
+  , fiberMask = Unmasked
+  , fiberBlockedOn = Nothing
+  , fiberFrames =
+      [ DapFrame "main" ActiveFrame "Main.main (Main.hs:1:1)" 9 20 (Just "strictAdd")
+      , DapFrame "strictAdd" ActiveFrame "Main.strictAdd (Main.hs:9:3)" 3 10 Nothing
+      ]
+  , fiberDemandChain = [11]
+  , fiberRegs = [("r0", "Main.x"), ("w0", "42")]
+  }
+
+-- | Heap behind the live paused fiber: an unevaluated thunk, a thunk
+-- blackholed by the paused fiber, a constructor over a thunk id, and a
+-- primitive. Total construction.
+liveHeap :: [(Int, HeapObj)]
+liveHeap =
+  [ (11, HThunk "Main.x" 1 2 Nothing)
+  , (12, HThunk "Main.y" 0 1 (Just 1))
+  , (13, HCon "Main.Cons" [11, 42])
+  , (14, HPrim 42)
+  ]
+
+-- | A session with exactly the live paused fiber parked (thread 1) over
+-- the live heap. Total construction. See Note [DAP live session].
+livePausedSession :: Session
+livePausedSession = addThread (withHeap emptySession liveHeap) 1 livePausedFiber
+
+-- | Park the live paused fiber (thread 1) when nothing is parked there.
+-- Idempotent and non-destructive: a session that already pauses thread 1
+-- is returned unchanged, and live heap ids are installed only when the
+-- session does not already bind them. See Note [DAP live session].
+parkLiveThread :: Session -> Session
+parkLiveThread s = case lookupThread s 1 of
+  Just _paused -> s
+  Nothing -> addThread (withHeap s (sessHeap s ++ missingLive)) 1 livePausedFiber
+  where
+    missingLive =
+      [kv | kv@(vid, _obj) <- liveHeap, lookup vid (sessHeap s) == Nothing]
+
 -- ------------------------------------------------------- requests/responses
 
--- | The fourteen DAP requests of the Slice 4-6 surface. 'ReqToggleBp'
+-- | The fifteen DAP requests of the Slice 4-6 surface. 'ReqToggleBp'
 -- models the native GOT-slot toggle (@ghcd --dap --toggle-bp <infoId>@).
 -- See Note [DAP GOT slot model]. The Slice 4 inspection requests
 -- ('ReqInspectPaused', 'ReqTsoState', 'ReqCostTrace') are read-only
 -- observers over a paused thread: frame bindings, TSO state, and the
--- cost-centre/eval trace. See Note [Paused TSO inspection].
+-- cost-centre/eval trace. See Note [Paused TSO inspection]. The Slice 6
+-- 'ReqContinue' request resumes a paused thread with a read-only
+-- acknowledgement (no journal entry). See Note [DAP live session].
 data DapRequest
   = ReqSetBreakpoints String [Int]
   | ReqThreads
@@ -269,6 +350,7 @@ data DapRequest
   | ReqStepOut ThreadId
   | ReqStepDemand ThreadId
   | ReqStepBack
+  | ReqContinue ThreadId
   | ReqToggleBp Int
   | ReqInspectPaused ThreadId
   | ReqTsoState ThreadId
@@ -673,6 +755,14 @@ dispatch s ReqStepBack = case sessJournal s of
     let s' = Session (sessBreakpoints s) (sessThreads s) (sessHeap s) rest
           (sessEffects s) (sessGotRegistry s) (sessGotTrapped s)
     in (restoreThreads s' snap, RespOk (JObj [("restored", jbool True)]))
+
+-- | 'ReqContinue': resume a paused thread with a read-only
+-- acknowledgement (no journal entry: resume is not time travel).
+-- Total: unknown threads refuse fail-closed. See Note [DAP live session].
+dispatch s (ReqContinue tid) = case lookupThread s tid of
+  Nothing -> (s, RespError ("unknown thread " ++ show tid))
+  Just _paused ->
+    (s, RespOk (JObj [("continued", jbool True), ("threadId", jnum tid)]))
 
 dispatch s (ReqInspectPaused tid) = case inspectPausedJson s tid of
   Nothing -> (s, RespError ("unknown thread " ++ show tid))
