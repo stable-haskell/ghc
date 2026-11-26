@@ -58,8 +58,8 @@ import java.util.Map;
  *   {@code or#}/{@code xor#}/{@code not#}, all wide shifts including counts
  *   {@code >= 64} and negative, plus {@code int2Word#}/{@code word2Int#}/
  *   {@code chr#}/{@code ord#}) compile to plain {@code $pure} workers (no
- *   abort cell) and match Java oracles plus the eager
- *   ({@code -Dghcjvm.noPureWorker}) leg bit-for-bit.</li>
+ *   abort cell) and match Java oracles plus a second committed compile
+ *   bit-for-bit (codegen determinism).</li>
  *   <li>{@code narrow8/16/32Int#} sign-extend and {@code
  *   narrow8/16/32Word#} zero-extend exactly (independent cast/mask
  *   oracles).</li>
@@ -68,8 +68,9 @@ import java.util.Map;
  *   quotWord64#}/{@code remWord64#} compile to abort-carrying {@code $pure}
  *   (and {@code $pureRec} in loops); nonzero divisors run inline; a zero
  *   divisor bails to the eager path and raises exactly the same exception
- *   the eager leg raises (raw {@code ArithmeticException}, the established
- *   scalar quot/rem fail-fast contract), with fallback frames engaged.</li>
+ *   on both committed compiles (raw {@code ArithmeticException}, the
+ *   established scalar quot/rem fail-fast contract), with fallback frames
+ *   engaged.</li>
  *   <li>{@code addIntC#}/{@code subIntC#}/{@code plusWord2#}/{@code
  *   subWordC#}/{@code timesWord2#} multi cases compile to {@code $pure}
  *   (leaves) and {@code $pureRec} (loops) and match independent {@code
@@ -178,25 +179,16 @@ public final class Wave20PureWorkerUnpoisonCheck {
     return new Compiled(cg, cg.compile(), new ArrayList<>(verdicts.values()));
   }
 
-  /** Compile under the compiler-side {@code ghcjvm.noPureWorker} switch when asked. */
-  private static Compiled compileSwitched(Doc doc, boolean disabled) {
-    String key = "ghcjvm.noPureWorker";
-    String prev = System.getProperty(key);
-    if (disabled) {
-      System.setProperty(key, "true");
-    } else {
-      System.clearProperty(key);
-    }
+  /**
+   * Compile on the committed worker pipeline (the {@code ghcjvm.noPureWorker}
+   * kill switch is retired: W16-5a graduate, committed on). Callers compile
+   * twice so cross-compile agreement still pins codegen determinism.
+   */
+  private static Compiled compileCommitted(Doc doc) {
     try {
       return compileDoc(doc);
     } catch (Exception e) {
       throw new RuntimeException(e);
-    } finally {
-      if (prev == null) {
-        System.clearProperty(key);
-      } else {
-        System.setProperty(key, prev);
-      }
     }
   }
 
@@ -513,10 +505,10 @@ public final class Wave20PureWorkerUnpoisonCheck {
         binds.add(mixedDriver("W20D", goName, wName, gformals, laneOf(row.res())));
       }
       Doc doc = docOf("W20D", binds, true);
-      Compiled c = compileSwitched(doc, false);
+      Compiled c = compileCommitted(doc);
       checkLoader(c, "detour module");
-      Compiled eager = compileSwitched(doc, true);
-      checkLoader(eager, "detour module ($pure disabled build)");
+      Compiled eager = compileCommitted(doc);
+      checkLoader(eager, "detour module (second committed compile)");
       check("w20: detour workers get plain $pure (no abort cell)",
           pureMethods(c.bytes()).size() == rows.size() + 2,
           "n=" + pureMethods(c.bytes()).size());
@@ -534,7 +526,7 @@ public final class Wave20PureWorkerUnpoisonCheck {
           hasWorkerInvoke(c.bytes(), c.cg().className, "$pure"), "no $pure call");
       // The detour chain: xor through the Word64 lane is the identity on
       // the combined value; shifts mask the count by & 63 exactly like
-      // the eager EmitterSupport leg (counts >= 64 wrap, never clamp).
+      // the second committed compile (counts >= 64 wrap, never clamp).
       for (long xv : DETOUR_EDGES) {
         for (long mv : new long[] {0L, 1L, -1L, 0x0102030405060708L}) {
           long want = xv ^ mv;
@@ -546,7 +538,7 @@ public final class Wave20PureWorkerUnpoisonCheck {
           Fiber fe = runEntry(eager, "W20D", "goDetourXor", 2, List.of("int64", "word64"),
               List.of("int64"), new long[] {xv, mv}, new Object[0], Abi.DEFAULT_FUEL,
               1 << 20);
-          check("w20: detourXor matches eager leg", fe.w[0] == f.w[0],
+          check("w20: detourXor matches second compile", fe.w[0] == f.w[0],
               "pure=" + f.w[0] + " eager=" + fe.w[0]);
         }
       }
@@ -561,7 +553,7 @@ public final class Wave20PureWorkerUnpoisonCheck {
           Fiber fe = runEntry(eager, "W20D", "goDetourShl", 2, List.of("int64", "int"),
               List.of("int64"), new long[] {xv, nv}, new Object[0], Abi.DEFAULT_FUEL,
               1 << 20);
-          check("w20: detourShl matches eager leg", fe.w[0] == f.w[0],
+          check("w20: detourShl matches second compile", fe.w[0] == f.w[0],
               "pure=" + f.w[0] + " eager=" + fe.w[0]);
         }
       }
@@ -571,7 +563,7 @@ public final class Wave20PureWorkerUnpoisonCheck {
           List.of("int64"), new long[] {1L, 64L}, new Object[0], Abi.DEFAULT_FUEL, 1 << 20);
       check("w20: shift 1 by 64 wraps to 1 (never clamps to 0)", pin.w[0] == 1L,
           "w0=" + pin.w[0]);
-      // Direct rows against Java oracles plus the eager leg.
+      // Direct rows against Java oracles plus the second compile.
       for (int i = 0; i < rows.size(); i++) {
         OpRow row = rows.get(i);
         List<String> argLinks = row.args().stream().map(Wave20PureWorkerUnpoisonCheck::linkOf)
@@ -668,10 +660,10 @@ public final class Wave20PureWorkerUnpoisonCheck {
         binds.add(goBind("W20N", "go" + i, "nw" + i, List.of("a"), laneOf(lane)));
       }
       Doc doc = docOf("W20N", binds, true);
-      Compiled c = compileSwitched(doc, false);
+      Compiled c = compileCommitted(doc);
       checkLoader(c, "narrow module");
-      Compiled eager = compileSwitched(doc, true);
-      checkLoader(eager, "narrow module ($pure disabled build)");
+      Compiled eager = compileCommitted(doc);
+      checkLoader(eager, "narrow module (second committed compile)");
       check("w20: narrow workers get plain $pure (no abort cell)",
           pureMethods(c.bytes()).size() == rows.size(),
           "n=" + pureMethods(c.bytes()).size());
@@ -794,10 +786,10 @@ public final class Wave20PureWorkerUnpoisonCheck {
               localBinder(gr, WORD), new AltType("prim", 0, null, Rep.WORD),
               List.of(new Alt("default", null, null, List.of(), new App(gr, List.of()))))));
       Doc doc = docOf("W20Q", binds, true);
-      Compiled c = compileSwitched(doc, false);
+      Compiled c = compileCommitted(doc);
       checkLoader(c, "guarded-division module");
-      Compiled eager = compileSwitched(doc, true);
-      checkLoader(eager, "guarded-division module ($pure disabled build)");
+      Compiled eager = compileCommitted(doc);
+      checkLoader(eager, "guarded-division module (second committed compile)");
       check("w20: eight guarded leaves get abort-carrying $pure",
           pureMethods(c.bytes()).size() == rows.size(),
           "n=" + pureMethods(c.bytes()).size());
@@ -830,7 +822,7 @@ public final class Wave20PureWorkerUnpoisonCheck {
               // exactly the same fail-fast exception (no raw leak with
               // dropped frames: the fallback engages the full explicit
               // stack).
-              check("w20: " + row.op() + " div-by-zero throws like eager",
+              check("w20: " + row.op() + " div-by-zero throws like second compile",
                   got.threw() && want.threw() && got.thrown().equals(want.thrown()),
                   "a=" + a + " pure=" + got.thrown() + " eager=" + want.thrown());
               check("w20: " + row.op() + " div-by-zero is ArithmeticException",
@@ -857,7 +849,7 @@ public final class Wave20PureWorkerUnpoisonCheck {
       check("w20: remInt# MIN_VALUE % -1 is 0", !rmin.threw() && rmin.word() == 0L,
           String.valueOf(rmin));
       // The $pureRec loop: nonzero divisors stay in one frame; a zero
-      // divisor bails out and raises exactly like the eager leg.
+      // divisor bails out and raises exactly like the second compile.
       // divLoop 100 7 over 3 steps: 100 -> 14 -> 2 -> 0.
       DivOutcome loop = runDiv(c, "W20Q", "goLoop", List.of("word", "word", "int"),
           100L, 7L, 3L);
@@ -1028,10 +1020,10 @@ public final class Wave20PureWorkerUnpoisonCheck {
           loopBody));
       binds.add(goBind("W20C", "goCarryLoop", "carryLoop", List.of("s", "x", "n"), INT));
       Doc doc = docOf("W20C", binds, true);
-      Compiled c = compileSwitched(doc, false);
+      Compiled c = compileCommitted(doc);
       checkLoader(c, "carry module");
-      Compiled eager = compileSwitched(doc, true);
-      checkLoader(eager, "carry module ($pure disabled build)");
+      Compiled eager = compileCommitted(doc);
+      checkLoader(eager, "carry module (second committed compile)");
       check("w20: five carry leaves get $pure",
           pureMethods(c.bytes()).size() == rows.size(),
           "n=" + pureMethods(c.bytes()).size());
@@ -1092,7 +1084,7 @@ public final class Wave20PureWorkerUnpoisonCheck {
       Fiber loopE = runEntry(eager, "W20C", "goCarryLoop", 3, List.of("int", "int", "int"),
           List.of("int"), new long[] {acc, xx, nn}, new Object[0], Abi.DEFAULT_FUEL,
           1 << 20);
-      check("w20: $pureRec carryLoop matches eager leg", loopE.w[0] == loop.w[0],
+      check("w20: $pureRec carryLoop matches second compile", loopE.w[0] == loop.w[0],
           "pure=" + loop.w[0] + " eager=" + loopE.w[0]);
       check("w20: carry differentials exact", true, "");
     } catch (Throwable t) {

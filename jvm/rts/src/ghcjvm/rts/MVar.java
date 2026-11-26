@@ -63,14 +63,10 @@ public final class MVar implements Blocker {
   /** FULL cell holding a null guest payload (never a guest value). */
   private static final Object NULL_VALUE = new Object();
 
-  /**
-   * Wave 29W kill switch: {@code -Dghcjvm.w29w.disable=true} bypasses the
-   * multi-cap park hint below, restoring the exact pre-29W probe behavior
-   * (every contended probe takes the locked decision trip) for A/B
-   * comparison. Single-capability and traced paths are bit-identical either
-   * way: the hint never fires there.
+  /*
+   * Wave 29W multi-cap park hint (graduate, committed on): single-capability
+   * and traced paths are bit-identical (the hint never fires there).
    */
-  static final boolean W29W_DISABLE = Boolean.getBoolean("ghcjvm.w29w.disable");
 
   /**
    * Slow-path cell: installed (by CAS under the monitor) before the first
@@ -1053,7 +1049,7 @@ public final class MVar implements Blocker {
    * keep the locked decision trip.
    */
   private boolean putParkHinted() {
-    if (W29W_DISABLE || trace != StmTxn.NO_TRACE) {
+    if (trace != StmTxn.NO_TRACE) {
       return false;
     }
     Object s = STATE.getAcquire(this);
@@ -1069,7 +1065,7 @@ public final class MVar implements Blocker {
    * Same miss-is-safe contract as the put hint.
    */
   private boolean takeParkHinted() {
-    if (W29W_DISABLE || trace != StmTxn.NO_TRACE) {
+    if (trace != StmTxn.NO_TRACE) {
       return false;
     }
     Object s = STATE.getAcquire(this);

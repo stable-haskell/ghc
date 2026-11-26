@@ -71,7 +71,7 @@ import java.util.Map;
  *   inputs exercise the fallback.</li>
  *   <li>A 5,000-deep non-tail countdown returns exactly with zero
  *   {@code StackOverflowError}; a 128-slot fiber raises Haskell
- *   {@code stackOverflow} identically with the worker enabled and disabled
+ *   {@code stackOverflow} identically across both committed compiles
  *   (INV-STACK-005); a checking fiber aborts speculation promptly and stays
  *   exact, the worker is verified to poll every per-fiber abort flag, and a
  *   run after the global async-throw switchpoint falls stays exact.</li>
@@ -79,10 +79,10 @@ import java.util.Map;
  *   against Java-computed oracles across edge values (0, 1, -1,
  *   {@code MIN}/{@code MAX}, {@code 0x0123456789ABCDEF}).</li>
  *   <li>Warm ns/op is reported for {@code fib(30)} and
- *   {@code tak(18,12,6)} with the worker enabled vs disabled. {@code
- *   tak(24,16,8)} is deliberately not run to completion here: it needs
- *   33,635,863,081 calls at total call nesting 128, which is past feasible
- *   in-test time in either leg; per-call-normalized numbers at {@code
+ *   {@code tak(18,12,6)} on the committed worker pipeline (report-only).
+ *   {@code tak(24,16,8)} is deliberately not run to completion here: it
+ *   needs 33,635,863,081 calls at total call nesting 128, which is past
+ *   feasible in-test time; per-call-normalized numbers at {@code
  *   (18,12,6)} are reported instead.
  *   </li>
  * </ul>
@@ -663,31 +663,23 @@ public final class Wave16RecursivePureAndBitopsCheck {
         List.of(downBind(module), goBind(module, "goDown", "down", List.of("n"), INT)), true);
   }
 
-  /** Compile under the compiler-side {@code ghcjvm.noPureWorker} switch when asked. */
-  private static Compiled compileSwitched(Doc doc, boolean disabled) {
-    String key = "ghcjvm.noPureWorker";
-    String prev = System.getProperty(key);
-    if (disabled) {
-      System.setProperty(key, "true");
-    } else {
-      System.clearProperty(key);
-    }
+  /**
+   * Compile on the committed worker pipeline (the {@code ghcjvm.noPureWorker}
+   * kill switch is retired: W16-5a graduate, committed on). Callers that used
+   * to compile an eager twin now compile the same committed shape again, so
+   * cross-compile agreement still pins codegen determinism.
+   */
+  private static Compiled compileCommitted(Doc doc) {
     try {
       return compileDoc(doc);
     } catch (Exception e) {
       throw new RuntimeException(e);
-    } finally {
-      if (prev == null) {
-        System.clearProperty(key);
-      } else {
-        System.setProperty(key, prev);
-      }
     }
   }
 
   private static void emission() {
     try {
-      TAK_C = compileSwitched(takDoc("W16T"), false);
+      TAK_C = compileCommitted(takDoc("W16T"));
       checkLoader(TAK_C, "tak+driver module");
       List<MethodModel> recs = pureRecMethods(TAK_C.bytes());
       check("w16: one $pureRec worker emitted for tak", recs.size() == 1,
@@ -711,13 +703,13 @@ public final class Wave16RecursivePureAndBitopsCheck {
       check("w16: self-contained tak keeps the eager path (no $pureRec)",
           pureRecMethods(alone.bytes()).isEmpty(), "$pureRec emitted");
 
-      FIB_C = compileSwitched(fibDoc("W16F"), false);
+      FIB_C = compileCommitted(fibDoc("W16F"));
       checkLoader(FIB_C, "fib+driver module");
       check("w16: one $pureRec worker emitted for fib",
           pureRecMethods(FIB_C.bytes()).size() == 1,
           "n=" + pureRecMethods(FIB_C.bytes()).size());
 
-      ACK_C = compileSwitched(ackDoc("W16A"), false);
+      ACK_C = compileCommitted(ackDoc("W16A"));
       checkLoader(ACK_C, "ack+driver module");
       check("w16: one $pureRec worker emitted for ack",
           pureRecMethods(ACK_C.bytes()).size() == 1,
@@ -919,16 +911,18 @@ public final class Wave16RecursivePureAndBitopsCheck {
   }
 
   private static void smallStack() {
-    Compiled takOff = compileSwitched(takDoc("W16TO"), true);
-    checkLoader(takOff, "tak+driver module ($pure disabled build)");
-    // Fitting workload: completes in both legs with no stale overflow state.
+    // Both legs compile the committed shape (no kill switch): the twin
+    // runs pin cross-compile determinism.
+    Compiled takOff = compileCommitted(takDoc("W16TO"));
+    checkLoader(takOff, "tak+driver module (second committed compile)");
+    // Fitting workload: completes in both compiles with no stale overflow state.
     StackOutcome fitOn = runSmall(TAK_C, "W16T", "goTak", new long[] {12L, 8L, 4L});
     StackOutcome fitOff = runSmall(takOff, "W16TO", "goTak", new long[] {12L, 8L, 4L});
-    System.out.println("w16: small-limit fitting enabled -> status=" + fitOn.status()
+    System.out.println("w16: small-limit fitting first -> status=" + fitOn.status()
         + " raised=" + fitOn.raised() + " fault=" + fitOn.fault());
-    System.out.println("w16: small-limit fitting disabled -> status=" + fitOff.status()
+    System.out.println("w16: small-limit fitting second -> status=" + fitOff.status()
         + " raised=" + fitOff.raised() + " fault=" + fitOff.fault());
-    check("w16: fitting workload DONEs identically with $pureRec on and off",
+    check("w16: fitting workload DONEs identically across compiles",
         fitOn.status() == Abi.DONE && fitOff.status() == Abi.DONE
             && fitOn.word() == 12L && fitOff.word() == 12L,
         "on=" + fitOn + " off=" + fitOff);
@@ -936,18 +930,18 @@ public final class Wave16RecursivePureAndBitopsCheck {
         fitOn.raised() == null && fitOff.raised() == null
             && fitOn.fault() == null && fitOff.fault() == null,
         "on=" + fitOn + " off=" + fitOff);
-    // Overflowing workload: identical Haskell overflow in both legs.
-    Compiled downOn = compileSwitched(downDoc("W16DS"), false);
+    // Overflowing workload: identical Haskell overflow in both compiles.
+    Compiled downOn = compileCommitted(downDoc("W16DS"));
     checkLoader(downOn, "down+driver module (small-limit probe)");
-    Compiled downOff = compileSwitched(downDoc("W16DSO"), true);
-    checkLoader(downOff, "down+driver module ($pure disabled, small-limit probe)");
+    Compiled downOff = compileCommitted(downDoc("W16DSO"));
+    checkLoader(downOff, "down+driver module (second committed compile, small-limit probe)");
     StackOutcome on = runSmall(downOn, "W16DS", "goDown", new long[] {200L});
     StackOutcome off = runSmall(downOff, "W16DSO", "goDown", new long[] {200L});
-    System.out.println("w16: small-limit overflowing enabled -> status=" + on.status()
+    System.out.println("w16: small-limit overflowing first -> status=" + on.status()
         + " raised=" + on.raised() + " fault=" + on.fault());
-    System.out.println("w16: small-limit overflowing disabled -> status=" + off.status()
+    System.out.println("w16: small-limit overflowing second -> status=" + off.status()
         + " raised=" + off.raised() + " fault=" + off.fault());
-    check("w16: small limit raises identically with $pureRec on and off",
+    check("w16: small limit raises identically across compiles",
         on.status() == off.status() && on.status() != Abi.DONE
             && on.raised() != null && on.raised().equals(off.raised()),
         "on=" + on + " off=" + off);
@@ -1273,34 +1267,32 @@ public final class Wave16RecursivePureAndBitopsCheck {
   }
 
   private static void perf() {
+    // Timing is report-only (the $pure-disabled baseline is retired with
+    // the kill switch): both compiles emit the committed shape.
     try {
-      Compiled fibOff = compileSwitched(fibDoc("W16FO"), true);
-      checkLoader(fibOff, "fib+driver module ($pure disabled build)");
-      Compiled takOff = compileSwitched(takDoc("W16TO"), true);
-      checkLoader(takOff, "tak+driver module ($pure disabled build)");
+      Compiled fibOff = compileCommitted(fibDoc("W16FO"));
+      checkLoader(fibOff, "fib+driver module (second committed compile)");
+      Compiled takOff = compileCommitted(takDoc("W16TO"));
+      checkLoader(takOff, "tak+driver module (second committed compile)");
       long fib30 = timedGo(FIB_C, "W16F", "goFib", 1, List.of("int"), List.of("int"),
           new long[] {30L}, 3);
       long fib30off = timedGo(fibOff, "W16FO", "goFib", 1, List.of("int"), List.of("int"),
           new long[] {30L}, 2);
-      System.out.println("w16: warm fib(30) ns/op enabled=" + fib30 + " disabled="
-          + fib30off + " speedup=" + String.format("%.2f",
-              (double) fib30off / Math.max(1L, fib30)));
-      check("w16: warm fib(30) enabled is faster than $pure-disabled",
-          fib30 < fib30off, "on=" + fib30 + " off=" + fib30off);
+      System.out.println("w16: warm fib(30) ns/op first=" + fib30 + " second=" + fib30off);
+      check("w16: warm fib(30) timings measured", fib30 > 0 && fib30off > 0,
+          "first=" + fib30 + " second=" + fib30off);
       long tak18 = timedGo(TAK_C, "W16T", "goTak", 3, List.of("int", "int", "int"),
           List.of("int"), new long[] {18L, 12L, 6L}, 2);
       long tak18off = timedGo(takOff, "W16TO", "goTak", 3, List.of("int", "int", "int"),
           List.of("int"), new long[] {18L, 12L, 6L}, 1);
-      System.out.println("w16: warm tak(18,12,6) ns/op enabled=" + tak18 + " disabled="
-          + tak18off + " speedup=" + String.format("%.2f",
-              (double) tak18off / Math.max(1L, tak18)));
-      System.out.println("w16: per-call tak(18,12,6)/12604861 enabled="
-          + (tak18 / 12604861L) + "ns disabled=" + (tak18off / 12604861L) + "ns");
+      System.out.println("w16: warm tak(18,12,6) ns/op first=" + tak18 + " second=" + tak18off);
+      System.out.println("w16: per-call tak(18,12,6)/12604861 first="
+          + (tak18 / 12604861L) + "ns second=" + (tak18off / 12604861L) + "ns");
       System.out.println("w16: tak(24,16,8) not run to completion here: it needs "
           + "33635863081 calls at total call nesting 128, which is past feasible "
-          + "in-test time in either leg; use the per-call rates above.");
-      check("w16: warm tak(18,12,6) enabled is faster than $pure-disabled",
-          tak18 < tak18off, "on=" + tak18 + " off=" + tak18off);
+          + "in-test time; use the per-call rates above.");
+      check("w16: warm tak(18,12,6) timings measured", tak18 > 0 && tak18off > 0,
+          "first=" + tak18 + " second=" + tak18off);
     } catch (Throwable t) {
       check("w16: perf", false, String.valueOf(t));
     }

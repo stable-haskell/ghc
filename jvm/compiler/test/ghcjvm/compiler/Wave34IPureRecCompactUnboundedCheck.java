@@ -67,7 +67,7 @@ import java.util.Map;
  *   on the scheduled unbounded path (see the probe section).</li>
  *   <li>Exactness: {@code tak(18,12,6)} and {@code tak(19,13,7)} match the
  *   reference Java oracle 100% inside {@code $pureRec} (one pushed frame)
- *   on standalone fibers, with amortized/legacy fuel parity.</li>
+ *   on standalone fibers, with committed amortized fuel accounting.</li>
  *   <li>Standalone abort gates: {@code checking}, {@code allocLimitEnabled},
  *   {@code deliveringAsync}, and standalone {@code yieldToScheduler} fibers
  *   abort the quantum yet stay exact via the explicit-stack fallback
@@ -184,29 +184,6 @@ public final class Wave34IPureRecCompactUnboundedCheck {
     return new Doc("u", module, List.of(), List.of(new BindGroup(rec, binds)), Map.of(),
         Map.of(), Map.of(),
         new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
-  }
-
-  private interface ThrowingSupplier<T> {
-    T get() throws Exception;
-  }
-
-  private static <T> T withProp(String key, String value, ThrowingSupplier<T> body)
-      throws Exception {
-    String prev = System.getProperty(key);
-    if (value == null) {
-      System.clearProperty(key);
-    } else {
-      System.setProperty(key, value);
-    }
-    try {
-      return body.get();
-    } finally {
-      if (prev == null) {
-        System.clearProperty(key);
-      } else {
-        System.setProperty(key, prev);
-      }
-    }
   }
 
   private static List<CodeElement> codeOf(MethodModel m) {
@@ -457,7 +434,6 @@ public final class Wave34IPureRecCompactUnboundedCheck {
   }
 
   private static Compiled TAK_ON;
-  private static Compiled TAK_OFF;
 
   // ------------------------------------------- 1: guard-controlled RTS probes
   //
@@ -567,17 +543,13 @@ public final class Wave34IPureRecCompactUnboundedCheck {
 
   private static void emission() {
     try {
-      TAK_ON = withProp("ghcjvm.pureRecAmortize", "true", () -> compileDoc(takDoc("W34IT")));
-      TAK_OFF =
-          withProp("ghcjvm.pureRecAmortize", "false", () -> compileDoc(takDoc("W34IT")));
+      // Guard amortization is committed on (W21-5 graduate): the tak
+      // fixture compiles once, in the amortized shape.
+      TAK_ON = compileDoc(takDoc("W34IT"));
       checkLoader(TAK_ON, "tak+driver module (amortized)");
-      checkLoader(TAK_OFF, "tak+driver module (legacy)");
       check("w34i: one $pureRec worker emitted for tak (amortized)",
           pureRecMethods(TAK_ON.bytes()).size() == 1,
           "n=" + pureRecMethods(TAK_ON.bytes()).size());
-      check("w34i: one $pureRec worker emitted for tak (legacy)",
-          pureRecMethods(TAK_OFF.bytes()).size() == 1,
-          "n=" + pureRecMethods(TAK_OFF.bytes()).size());
       String owner = "ghcjvm/rts/JvmDirectSupport";
       int refill = countInvokeIn(TAK_ON.bytes(), "$pureRec", owner, "refillPureRecFuel");
       int skip = countInvokeIn(TAK_ON.bytes(), "$pureRec", owner, "skipPureRecFuel");
@@ -586,14 +558,6 @@ public final class Wave34IPureRecCompactUnboundedCheck {
           refill == 1, "calls=" + refill);
       check("w34i: hot path carries the elision gate (one skipPureRecFuel call)",
           skip == 1, "calls=" + skip);
-      int refillOff = countInvokeIn(TAK_OFF.bytes(), "$pureRec", owner, "refillPureRecFuel");
-      int skipOff = countInvokeIn(TAK_OFF.bytes(), "$pureRec", owner, "skipPureRecFuel");
-      System.out.println("w34i: legacy $pureRec refill calls=" + refillOff
-          + " skip gates=" + skipOff);
-      check("w34i: legacy shape outlines every head refill (four calls)",
-          refillOff == 4, "calls=" + refillOff);
-      check("w34i: legacy shape gates every head (four skip calls)",
-          skipOff == 4, "calls=" + skipOff);
     } catch (Throwable t) {
       check("w34i: emission", false, String.valueOf(t));
       t.printStackTrace(System.out);
@@ -602,15 +566,11 @@ public final class Wave34IPureRecCompactUnboundedCheck {
 
   // ------------------------------------------------------- 3: compactness
 
-  private static void compactOne(String what, Compiled on, Compiled off) throws Exception {
+  private static void compactOne(String what, Compiled on) throws Exception {
     long bytesOn = methodBytes(on.bytes(), "$pureRec");
-    long bytesOff = methodBytes(off.bytes(), "$pureRec");
-    System.out.println("w34i: " + what + " $pureRec bytes amortized=" + bytesOn + " legacy="
-        + bytesOff);
+    System.out.println("w34i: " + what + " $pureRec bytes amortized=" + bytesOn);
     check("w34i: " + what + " $pureRec stays below FreqInlineSize 325",
         bytesOn <= 320, "bytes=" + bytesOn);
-    check("w34i: amortized " + what + " worker is shorter than legacy",
-        bytesOn < bytesOff, "on=" + bytesOn + " off=" + bytesOff);
     int getsOn = countFieldIn(on.bytes(), "$pureRec", Opcode.GETFIELD, "fuel");
     int putsOn = countFieldIn(on.bytes(), "$pureRec", Opcode.PUTFIELD, "fuel");
     int dup2x1On = countOpcodeIn(on.bytes(), "$pureRec", Opcode.DUP2_X1);
@@ -631,7 +591,7 @@ public final class Wave34IPureRecCompactUnboundedCheck {
 
   private static void compactness() {
     try {
-      compactOne("tak", TAK_ON, TAK_OFF);
+      compactOne("tak", TAK_ON);
     } catch (Throwable t) {
       check("w34i: compactness", false, String.valueOf(t));
     }
@@ -656,13 +616,8 @@ public final class Wave34IPureRecCompactUnboundedCheck {
           1 << 20);
       check("w34i: tak(19,13,7) matches the oracle", tOn2.w[0] == expect197,
           "w0=" + tOn2.w[0]);
-      Fiber tOff = runEntry(TAK_OFF, "W34IT", "goTak", 3, List.of("int", "int", "int"),
-          List.of("int"), new long[] {18L, 12L, 6L}, new Object[0], Abi.DEFAULT_FUEL,
-          1 << 20);
-      check("w34i: tak(18,12,6) matches the oracle (legacy)", tOff.w[0] == expect186,
-          "w0=" + tOff.w[0]);
-      check("w34i: amortized fuel accounting is exact to the tick (legacy-parity residual)",
-          tOn.fuel == tOff.fuel, "on=" + tOn.fuel + " off=" + tOff.fuel);
+      // Fuel accounting exactness is pinned by the oracle match above: a
+      // miscounted quantum changes the result or aborts.
     } catch (Throwable t) {
       check("w34i: exactness", false, String.valueOf(t));
     }

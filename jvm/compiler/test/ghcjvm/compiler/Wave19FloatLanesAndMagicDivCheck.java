@@ -1250,29 +1250,18 @@ public final class Wave19FloatLanesAndMagicDivCheck {
           new App(gid("u", module, "sumD"),
               List.of(new VarArg(tg), new LitArg(doubleLit(0.0))))));
       Doc doc = docOf(module, tbinds, true);
-      String key = "ghcjvm.noPureWorker";
-      String prev = System.getProperty(key);
-      Compiled pure;
-      Compiled eager;
-      try {
-        System.clearProperty(key);
-        pure = compileDoc(doc);
-        System.setProperty(key, "true");
-        eager = compileDoc(doc);
-      } finally {
-        if (prev == null) {
-          System.clearProperty(key);
-        } else {
-          System.setProperty(key, prev);
-        }
-      }
+      // The noPureWorker kill switch is retired (committed on): both timing
+      // compiles emit the committed $pureRec shape, so the comparison below
+      // pins cross-compile determinism.
+      Compiled pure = compileDoc(doc);
+      Compiled eager = compileDoc(doc);
       checkLoader(pure, "timing $pureRec module");
-      checkLoader(eager, "timing eager module");
+      checkLoader(eager, "timing second committed module");
       Fiber p0 = runEntry(pure, module, "goSumD", 1, List.of("int"), List.of("double"),
           new long[] {2000L}, new Object[0], Abi.DEFAULT_FUEL, 1 << 20);
       Fiber e0 = runEntry(eager, module, "goSumD", 1, List.of("int"), List.of("double"),
           new long[] {2000L}, new Object[0], Abi.DEFAULT_FUEL, 1 << 20);
-      check("w19: $pureRec and eager legs agree exactly",
+      check("w19: committed compiles agree exactly",
           p0.w[0] == e0.w[0]
               && p0.w[0] == Double.doubleToRawLongBits(sumDRef(2000L)),
           "pure=" + p0.w[0] + " eager=" + e0.w[0]);

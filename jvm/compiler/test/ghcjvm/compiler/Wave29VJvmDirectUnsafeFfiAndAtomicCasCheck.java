@@ -45,14 +45,12 @@ import java.util.concurrent.TimeUnit;
  *       $jvmDirect} methods ({@code fired > 0}) for the downcall loop,
  *       the CAS/fetch-add/read workers, and every narrow/tick/void edge
  *       driver except the firewall-refused replay loop.</li>
- *   <li>Differential gate: recompiling with {@code
- *       -Dghcjvm.w29v.disable=true} removes every W29V {@code $jvmDirect}
- *       method; end-to-end stdout stays byte-identical across the two
- *       pipelines with exit 0. The {@code callback} variant is the
+ *   <li>Admission gate: every W29V {@code $jvmDirect} worker fires
+ *       (committed on: W29V graduate, no kill switch); end-to-end runs
+ *       exit 0 with exact oracles. The {@code callback} variant is the
  *       documented exception: general {@code "wrapper"} imports have no
- *       backend upcall lowering, so both pipelines refuse identically
- *       (same exit, byte-identical stderr fault) before any worker
- *       executes.</li>
+ *       backend upcall lowering, so the pipeline refuses with a
+ *       byte-identical stderr fault before any worker executes.</li>
  *   <li>Behavioral gates: narrow-lane boundary values agree with
  *       independent Java wrapping oracles; the C tick counter advances
  *       exactly once per iteration even across the thunk bounce; a
@@ -62,7 +60,7 @@ import java.util.concurrent.TimeUnit;
  *       nothing).</li>
  *   <li>Micro-benchmark: {@code unsafe-downcall} and {@code
  *       foreignptr-finalize} at {@code calls=10000} print exact
- *       {@code ms/iter} and the disabled/default speedup ratio.</li>
+ *       {@code ms/iter} for the committed pipeline.</li>
  * </ul>
  *
  * <p>Run: {@code java -Xmx2g -cp <classes>:<ghc-jar>
@@ -104,29 +102,6 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
     Path w = Files.createTempDirectory(tag);
     w.toFile().deleteOnExit();
     return w;
-  }
-
-  private interface RunnableWithException {
-    void run() throws Exception;
-  }
-
-  private static void withProperty(String key, String value, RunnableWithException body)
-      throws Exception {
-    String prev = System.getProperty(key);
-    if (value == null) {
-      System.clearProperty(key);
-    } else {
-      System.setProperty(key, value);
-    }
-    try {
-      body.run();
-    } finally {
-      if (prev == null) {
-        System.clearProperty(key);
-      } else {
-        System.setProperty(key, prev);
-      }
-    }
   }
 
   // ------------------------------------------------------------ toolchain
@@ -906,24 +881,17 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
 
   // ------------------------------------------------------- benchmark gates
 
-  private record Pipelines(Path work, Path defRaw, Path disRaw) {}
+  private record Pipelines(Path work, Path defRaw) {}
 
   /**
-   * Compile app docs under the default and {@code ghcjvm.w29v.disable}
-   * pipelines. Closure libraries ({@code Text.Printf}, {@code GetOpt})
-   * ride the shared boot overlay, so no side jars are needed.
+   * Compile app docs under the single committed pipeline. Closure
+   * libraries ({@code Text.Printf}, {@code GetOpt}) ride the shared boot
+   * overlay, so no side jars are needed.
    */
   private static Pipelines compilePipelines(
-      List<Path> docs, Path work, String tag, boolean allowDisabled) throws Exception {
+      List<Path> docs, Path work, String tag) throws Exception {
     Path defRaw = compileApp(docs, "default", work.resolve(tag + "-def.raw.jar"));
-    Path disRaw = defRaw;
-    if (allowDisabled) {
-      final Path[] dis = new Path[1];
-      withProperty("ghcjvm.w29v.disable", "true",
-          () -> dis[0] = compileApp(docs, "default", work.resolve(tag + "-dis.raw.jar")));
-      disRaw = dis[0];
-    }
-    return new Pipelines(work, defRaw, disRaw);
+    return new Pipelines(work, defRaw);
   }
 
   private static String mainClass(Map<String, byte[]> entries, String module) {
@@ -959,17 +927,12 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
     Files.copy(harness, stage.resolve("BenchmarkHarness.hs"));
     List<Path> docs = exportJstg(stage,
         List.of(stage.resolve("Main.hs"), stage.resolve("BenchmarkHarness.hs")), "O2");
-    Pipelines pipes = compilePipelines(docs, work, "ffi", true);
+    Pipelines pipes = compilePipelines(docs, work, "ffi");
     Map<String, byte[]> defEntries = jarEntries(pipes.defRaw());
-    Map<String, byte[]> disEntries = jarEntries(pipes.disRaw());
     loaderCheckAll(defEntries, "ghcjvm/");
-    loaderCheckAll(disEntries, "ghcjvm/");
     // $jvmDirect fires on the tiled downcall loop (sff_jloop workers).
     checkFired(defEntries, "Main", "w29v-ffi-def", 1);
-    check(disEntries.isEmpty() || directMethods(
-        disEntries.get(mainClass(disEntries, "Main"))).isEmpty(), "w29v-ffi-dis-silent",
-        "w29v-disabled build must not fire $jvmDirect on the FFI loop");
-    // End-to-end across the runnable variants, both pipelines.
+    // End-to-end across the runnable variants, committed pipeline.
     String[][] variants = {
         {"unsafe-downcall", "--variant=unsafe-downcall"},
         {"safe-downcall", "--variant=safe-downcall"},
@@ -978,51 +941,29 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
     for (String[] v : variants) {
       Path defJar = packageProgram(pipes.defRaw(), "Main", ffiLib,
           work.resolve("ffi-" + v[0] + "-def.jar"));
-      Path disJar = packageProgram(pipes.disRaw(), "Main", ffiLib,
-          work.resolve("ffi-" + v[0] + "-dis.jar"));
       List<String> args = List.of("--warmup=0", "--iterations=2", "--seed=7",
           "--calls=500", v[1]);
       RunResult def = runProgramJar(defJar, args, 15);
-      RunResult dis = runProgramJar(disJar, args, 15);
       checkRunOk(def, "w29v-ffi-" + v[0] + "-def", defJar);
-      checkRunOk(dis, "w29v-ffi-" + v[0] + "-dis", disJar);
-      check(java.util.Arrays.equals(def.stdout(), dis.stdout()),
-          "w29v-ffi-" + v[0] + "-identical",
-          "defBytes=" + def.stdout().length + " disBytes=" + dis.stdout().length);
       String out = new String(def.stdout(), StandardCharsets.UTF_8);
       check(out.contains("checksum"), "w29v-ffi-" + v[0] + "-checksum", "no checksum line");
     }
     // The callback variant uses `foreign import ccall "wrapper"`
     // (mkCallback). General wrapper imports have no upcall lowering in
     // this backend (only dedicated POSIX wrapper shapes plus the
-    // RTS-intercepted "createAdjustor" spelling are supported), so both
-    // pipelines refuse identically at symbol resolution, before any
-    // $jvmDirect worker could execute. Assert the refusal itself is
-    // byte-identical across pipelines: Wave 29V changes nothing there.
+    // RTS-intercepted "createAdjustor" spelling are supported), so the
+    // pipeline refuses at symbol resolution, before any $jvmDirect worker
+    // could execute.
     {
       Path defJar = packageProgram(pipes.defRaw(), "Main", ffiLib,
           work.resolve("ffi-callback-def.jar"));
-      Path disJar = packageProgram(pipes.disRaw(), "Main", ffiLib,
-          work.resolve("ffi-callback-dis.jar"));
       List<String> args = List.of("--warmup=0", "--iterations=2", "--seed=7",
           "--calls=500", "--variant=callback");
       RunResult def = runProgramJar(defJar, args, 15);
-      RunResult dis = runProgramJar(disJar, args, 15);
       check(def.exit() != 0, "w29v-ffi-callback-def-refuses", "exit=" + def.exit());
-      check(dis.exit() != 0, "w29v-ffi-callback-dis-refuses", "exit=" + dis.exit());
-      check(def.exit() == dis.exit(), "w29v-ffi-callback-exit-identical",
-          "def=" + def.exit() + " dis=" + dis.exit());
       String defErr = new String(def.stderr(), StandardCharsets.UTF_8);
-      String disErr = new String(dis.stderr(), StandardCharsets.UTF_8);
       check(defErr.contains("unresolved C symbol"), "w29v-ffi-callback-def-fault",
           tail(defErr));
-      check(disErr.contains("unresolved C symbol"), "w29v-ffi-callback-dis-fault",
-          tail(disErr));
-      check(defErr.equals(disErr), "w29v-ffi-callback-stderr-identical",
-          "defBytes=" + def.stderr().length + " disBytes=" + dis.stderr().length);
-      check(java.util.Arrays.equals(def.stdout(), dis.stdout()),
-          "w29v-ffi-callback-stdout-identical",
-          "defBytes=" + def.stdout().length + " disBytes=" + dis.stdout().length);
     }
     ok("w29v-ffi-variants");
     return pipes;
@@ -1041,11 +982,9 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
     Files.copy(harness, stage.resolve("BenchmarkHarness.hs"));
     List<Path> docs = exportJstg(stage,
         List.of(stage.resolve("Main.hs"), stage.resolve("BenchmarkHarness.hs")), "O2");
-    Pipelines pipes = compilePipelines(docs, work, "atomic", true);
+    Pipelines pipes = compilePipelines(docs, work, "atomic");
     Map<String, byte[]> defEntries = jarEntries(pipes.defRaw());
-    Map<String, byte[]> disEntries = jarEntries(pipes.disRaw());
     loaderCheckAll(defEntries, "ghcjvm/");
-    loaderCheckAll(disEntries, "ghcjvm/");
     String cls = mainClass(defEntries, "Main");
     checkFired(defEntries, "Main", "w29v-atomic-def", 1);
     // The fired workers inline the atomic entry points (CAS loop, fetch-add,
@@ -1055,36 +994,13 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
         || asm.contains("casInt32"), "w29v-atomic-cas-inline", "no CAS in $jvmDirect class");
     check(asm.contains("fetchAddWord"), "w29v-atomic-fetchadd-inline", "no fetch-add");
     check(asm.contains("atomicReadWord"), "w29v-atomic-read-inline", "no atomic read");
-    // newCell (newByteArray# + writeIntArray#) already fires $jvmDirect
-    // on master, so the disabled build keeps firing workers: assert only
-    // that no fired worker inlines a W29V atomic entry point.
-    String disCls = mainClass(disEntries, "Main");
-    List<String> disFired = directMethods(disEntries.get(disCls));
-    System.out.println("info w29v-atomic-dis-fired=" + disFired.size());
-    String disAsm = disassemble(disEntries.get(disCls),
-        disCls.substring(0, disCls.length() - ".class".length()));
-    int disAtomicFired = 0;
-    for (String m : disFired) {
-      String body = methodBody(disAsm, m);
-      if (body != null && W29V_ATOMIC_TARGETS.stream().anyMatch(body::contains)) {
-        disAtomicFired++;
-      }
-    }
-    check(disAtomicFired == 0, "w29v-atomic-dis-silent",
-        "w29v-disabled build fired " + disAtomicFired + " atomic $jvmDirect workers");
-    // Multi-worker end-to-end: deterministic final value, both pipelines.
+    // Multi-worker end-to-end: deterministic final value, committed pipeline.
     List<String> args = List.of("--warmup=0", "--iterations=2", "--seed=11",
         "--workers=4", "--increments=300");
     Path defJar = packageProgram(pipes.defRaw(), "Main", null,
         work.resolve("atomic-def.jar"));
-    Path disJar = packageProgram(pipes.disRaw(), "Main", null,
-        work.resolve("atomic-dis.jar"));
     RunResult def = runProgramJar(defJar, args, 15);
-    RunResult dis = runProgramJar(disJar, args, 15);
     checkRunOk(def, "w29v-atomic-def", defJar);
-    checkRunOk(dis, "w29v-atomic-dis", disJar);
-    check(java.util.Arrays.equals(def.stdout(), dis.stdout()), "w29v-atomic-identical",
-        "defBytes=" + def.stdout().length + " disBytes=" + dis.stdout().length);
     String out = new String(def.stdout(), StandardCharsets.UTF_8);
     check(out.contains("checksum"), "w29v-atomic-checksum", "no checksum line");
     ok("w29v-atomic-e2e");
@@ -1119,25 +1035,19 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
     for (String[] c : cases) {
       Path defJar = packageProgram(ffiPipes.defRaw(), "Main",
           ffiLib, work.resolve("micro-" + c[0] + "-def.jar"));
-      Path disJar = packageProgram(ffiPipes.disRaw(), "Main",
-          ffiLib, work.resolve("micro-" + c[0] + "-dis.jar"));
       List<String> args = List.of("--warmup=1", "--iterations=3", "--seed=3",
           "--calls=10000", c[1]);
       double[] def = benchMicros(defJar, args);
-      double[] dis = benchMicros(disJar, args);
-      double speedup = dis[0] / def[0];
-      System.out.printf("info w29v-micro %s def=%.3fms/iter dis=%.3fms/iter speedup=%.3fx%n",
-          c[0], def[0], dis[0], speedup);
-      check(Double.isFinite(speedup) && speedup > 0, "w29v-micro-" + c[0] + "-reported",
-          "speedup=" + speedup);
+      System.out.printf("info w29v-micro %s def=%.3fms/iter%n", c[0], def[0]);
+      check(Double.isFinite(def[0]) && def[0] > 0, "w29v-micro-" + c[0] + "-reported",
+          "ms/iter=" + def[0]);
     }
     ok("w29v-micro-reported");
   }
 
   // ---------------------------------------------------------- edge gates
 
-  private record EdgeBuild(
-      Path defRaw, Path disRaw, Map<String, byte[]> defEntries, Map<String, byte[]> disEntries) {}
+  private record EdgeBuild(Path defRaw, Map<String, byte[]> defEntries) {}
 
   private static EdgeBuild edgeBuild(Path work, Path edgeDylib) throws Exception {
     Path stage = work.resolve("edge-stage");
@@ -1145,12 +1055,10 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
     Files.writeString(stage.resolve("W29VEdge.hs"), EDGE_HS);
     List<Path> docs = exportJstg(
         stage, List.of(stage.resolve("W29VEdge.hs")), "O2", List.of("-main-is", "W29VEdge"));
-    Pipelines pipes = compilePipelines(docs, work, "edge", true);
+    Pipelines pipes = compilePipelines(docs, work, "edge");
     Map<String, byte[]> defEntries = jarEntries(pipes.defRaw());
-    Map<String, byte[]> disEntries = jarEntries(pipes.disRaw());
     loaderCheckAll(defEntries, "ghcjvm/");
-    loaderCheckAll(disEntries, "ghcjvm/");
-    return new EdgeBuild(pipes.defRaw(), pipes.disRaw(), defEntries, disEntries);
+    return new EdgeBuild(pipes.defRaw(), defEntries);
   }
 
   /**
@@ -1234,12 +1142,6 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
     return n;
   }
 
-  /** W29V atomic RTS entry points inlined only by W29V workers. */
-  private static final List<String> W29V_ATOMIC_TARGETS = List.of("atomicReadWord",
-      "atomicWriteWord", "casWord", "casInt64", "casInt32", "casInt8", "casInt16",
-      "fetchAddWord", "fetchSubWord", "fetchAndWord", "fetchOrWord",
-      "fetchXorWord");
-
   // Narrow-lane Java oracles (two's-complement wrap, then lane extend).
   private static long i8(long a, long b) {
     // C sums then wraps to int8_t per call; model the wrap exactly.
@@ -1267,7 +1169,7 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
     return ((a & 0xFFFFFFFFL) + (b & 0xFFFFFFFFL)) & 0xFFFFFFFFL;
   }
 
-  private static void narrowGates(Map<String, byte[]> defMerged, Map<String, byte[]> disMerged)
+  private static void narrowGates(Map<String, byte[]> defMerged)
       throws Exception {
     // (driver, a, b, oracle-kind); drivers sum f(a,b) over n=2 iterations.
     record Vec(String entry, long a, long b, String lane) {}
@@ -1299,12 +1201,8 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
       long want = 2 * f;
       long def = runWordEntry(defMerged, "W29VEdge", v.entry(),
           new long[] {v.a(), v.b(), 2L});
-      long dis = runWordEntry(disMerged, "W29VEdge", v.entry(),
-          new long[] {v.a(), v.b(), 2L});
       check(def == want, "w29v-narrow-" + v.entry() + "-" + v.a() + "-" + v.b(),
           "def=" + def + " want=" + want);
-      check(dis == want, "w29v-narrow-dis-" + v.entry() + "-" + v.a() + "-" + v.b(),
-          "dis=" + dis + " want=" + want);
     }
     ok("w29v-narrow-values");
   }
@@ -1325,15 +1223,13 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
     ok(tag + "-exactly-once");
   }
 
-  private static void nonReplayGates(Map<String, byte[]> defMerged, Map<String, byte[]> disMerged)
+  private static void nonReplayGates(Map<String, byte[]> defMerged)
       throws Exception {
     // Structural: the replay loop (lifted case after the downcall) fires
     // no $jvmDirect worker of its own. Three tick users exist; exactly
     // the two straight-line ones fire.
     tickParity(defMerged, "replayDrv", 200L, 2L, -1, "w29v-replay-def");
-    tickParity(disMerged, "replayDrv", 200L, 2L, -1, "w29v-replay-dis");
     tickParity(defMerged, "tickDrv", 100L, 2L, -1, "w29v-tick-def");
-    tickParity(disMerged, "tickDrv", 100L, 2L, -1, "w29v-tick-dis");
   }
 
   /** Read the C tick counter via one tickDrv probe (see tickParity). */
@@ -1398,7 +1294,7 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
         f.raised != null, c0After - c0Before - 2);
   }
 
-  private static void asyncGates(Map<String, byte[]> defMerged, Map<String, byte[]> disMerged)
+  private static void asyncGates(Map<String, byte[]> defMerged)
       throws Exception {
     // Value/parity first: the async driver sums (tick + k) per iteration.
     tickParity(defMerged, "asyncDrv", 300L, 2L, 10, "w29v-async-values");
@@ -1439,52 +1335,30 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
       check(f.jvmDirectCommits > commitsBefore, "w29v-async-control-commits",
           "no $jvmDirect commit");
     }
-    // Raised runs, def vs dis differential parity: STOP has no Catch frame,
-    // so the delivered raise unwinds to FAULT (never RAISE) identically on
-    // both builds. Equal C-tick deltas prove the doomed speculation never
-    // executed C (no double-execution of c_tick).
+    // Raised runs: STOP has no Catch frame, so the delivered raise unwinds
+    // to FAULT (never RAISE). A zero C-tick delta proves the doomed
+    // speculation never executed C (no double-execution of c_tick).
     RaisedOutcome defRaised = raisedLeg(defMerged, "w29v-async-raised-def");
-    RaisedOutcome disRaised = raisedLeg(disMerged, "w29v-async-raised-dis");
-    check(defRaised.status() == Abi.FAULT && disRaised.status() == Abi.FAULT,
+    check(defRaised.status() == Abi.FAULT,
         "w29v-async-raised-delivered",
-        "def=" + defRaised.status() + " dis=" + disRaised.status());
-    check(defRaised.fault() != null && defRaised.fault().contains("stackOverflow")
-        && defRaised.fault().equals(disRaised.fault()),
+        "def=" + defRaised.status());
+    check(defRaised.fault() != null && defRaised.fault().contains("stackOverflow"),
         "w29v-async-raised-fault",
-        "def=" + defRaised.fault() + " dis=" + disRaised.fault());
-    check(defRaised.commitsDelta() == 0 && disRaised.commitsDelta() == 0,
+        "def=" + defRaised.fault());
+    check(defRaised.commitsDelta() == 0,
         "w29v-async-no-commit", "doomed speculation must not commit");
-    check(defRaised.raisedIntact() && disRaised.raisedIntact(),
+    check(defRaised.raisedIntact(),
         "w29v-async-raised-intact", "exception lost");
-    check(defRaised.tickDelta() == disRaised.tickDelta(),
+    check(defRaised.tickDelta() == 0,
         "w29v-async-raised-no-double-exec",
-        "defTicks=" + defRaised.tickDelta() + " disTicks=" + disRaised.tickDelta());
+        "defTicks=" + defRaised.tickDelta());
     ok("w29v-async-gates");
   }
 
   private static void edgeGates(EdgeBuild build, Path edgeDylib) throws Exception {
     Map<String, byte[]> defMerged = linkEntries(build.defRaw());
-    Map<String, byte[]> disMerged = linkEntries(build.disRaw());
     List<String> methods = checkFired(build.defEntries(), "W29VEdge", "w29v-edge-def", 9);
     System.out.println("info w29v-edge-def methods=" + methods);
-    // Master may fire $jvmDirect on pure workers even with w29v disabled;
-    // assert only that no fired worker inlines a W29V unsafe downcall
-    // (invokedynamic FFI site) or a W29V atomic.
-    String disEdgeCls = mainClass(build.disEntries(), "W29VEdge");
-    List<String> disEdgeFired = directMethods(build.disEntries().get(disEdgeCls));
-    System.out.println("info w29v-edge-dis-fired=" + disEdgeFired.size());
-    String disEdgeAsm = disassemble(build.disEntries().get(disEdgeCls),
-        disEdgeCls.substring(0, disEdgeCls.length() - ".class".length()));
-    int disEdgeW29v = 0;
-    for (String m : disEdgeFired) {
-      String body = methodBody(disEdgeAsm, m);
-      if (body != null && (body.contains("Dynamic")
-          || W29V_ATOMIC_TARGETS.stream().anyMatch(body::contains))) {
-        disEdgeW29v++;
-      }
-    }
-    check(disEdgeW29v == 0, "w29v-edge-dis-silent",
-        "w29v-disabled build fired " + disEdgeW29v + " W29V $jvmDirect workers");
     // Attribution by inlined symbol: 6 narrow lanes + 2 tick loops fire;
     // the replay loop (lifted case after the downcall) stays out.
     check(countFiredWith(build.defEntries(), "W29VEdge",
@@ -1510,23 +1384,17 @@ public final class Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck {
     // In-process execution needs the user library on the lookup path.
     System.setProperty("ghcjvm.user.libs", edgeDylib.toAbsolutePath().toString());
     System.setProperty("ghcjvm.allowUserFfi", "true");
-    narrowGates(defMerged, disMerged);
-    nonReplayGates(defMerged, disMerged);
-    asyncGates(defMerged, disMerged);
+    narrowGates(defMerged);
+    nonReplayGates(defMerged);
+    asyncGates(defMerged);
     ok("w29v-edge-gates");
   }
 
   private static void edgeE2EGates(Path work, EdgeBuild build, Path edgeDylib) throws Exception {
     Path defJar = packageProgram(build.defRaw(), "W29VEdge", edgeDylib,
         work.resolve("edge-def.jar"));
-    Path disJar = packageProgram(build.disRaw(), "W29VEdge", edgeDylib,
-        work.resolve("edge-dis.jar"));
     RunResult def = runProgramJar(defJar, List.of(), 15);
-    RunResult dis = runProgramJar(disJar, List.of(), 15);
     checkRunOk(def, "w29v-edge-e2e-def", defJar);
-    checkRunOk(dis, "w29v-edge-e2e-dis", disJar);
-    check(java.util.Arrays.equals(def.stdout(), dis.stdout()), "w29v-edge-e2e-identical",
-        "defBytes=" + def.stdout().length + " disBytes=" + dis.stdout().length);
     ok("w29v-edge-e2e");
   }
 

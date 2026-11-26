@@ -464,25 +464,13 @@ public final class JvmDirectSupport {
   // ---------------------------------------------------------- Wave 31 HO devirt
 
   /**
-   * Wave 31: kill switch for runtime profile-guided higher-order
-   * devirtualization inside {@code $jvmDirect} (default {@code true}).
-   * Disabled workers keep the legacy behavior (dynamic closure calls refuse
-   * the worker, which falls back to the explicit-stack path).
+   * Wave 31: runtime profile-guided higher-order devirtualization inside
+   * {@code $jvmDirect} (graduate, committed on).
+   *
+   * @return whether higher-order devirtualization inside {@code $jvmDirect} is enabled
    */
-  public static final String HO_DEVIRT_PROPERTY = "ghcjvm.jvmDirect.hoDevirt";
-
-  /**
-   * Whether higher-order devirtualization inside {@code $jvmDirect} is
-   * enabled. Cached in a {@code static final} so both the compiler-side
-   * admission and every runtime resolve consult one immutable bit (a
-   * mid-run property flip cannot half-enable devirtualization).
-   */
-  private static final boolean HO_DEVIRT = Boolean.parseBoolean(
-      System.getProperty(HO_DEVIRT_PROPERTY, "true"));
-
-  /** Whether higher-order devirtualization inside {@code $jvmDirect} is enabled. */
   public static boolean hoDevirtEnabled() {
-    return HO_DEVIRT;
+    return true;
   }
 
   /**
@@ -598,10 +586,8 @@ public final class JvmDirectSupport {
    * @return the bound target, or {@code null} to bounce
    */
   public static Object resolveHo(Object f, int nWords, int nRefs, boolean wordResult) {
-    // The kill switch is honored here (not only compiler-side): a disabled
-    // runtime misses every resolution, so no $jvmDirect worker can invoke
-    // a devirtualized edge even if it was compiled with the flag on.
-    if (!HO_DEVIRT || f == null) {
+    // Committed on (Wave 31 graduate): the runtime always resolves.
+    if (f == null) {
       return null;
     }
     Object w = Thunk.unwrapWhnf(f);

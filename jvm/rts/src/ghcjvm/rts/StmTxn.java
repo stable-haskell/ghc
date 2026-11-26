@@ -116,11 +116,10 @@ public final class StmTxn {
   private static final List<TVar.Watch> TRACED_ABORTED = List.of();
 
   /**
-   * Wave 29W kill switch: {@code -Dghcjvm.w29w.disable=true} restores every
-   * pre-29W path (full scrub on acquire, fenced version re-reads) for exact
-   * A/B comparison. Production enables the fast paths below.
+   * Wave 29W fast paths (graduate, committed on): pooled acquire installs
+   * only the new trace (finish() already scrubbed every live slot), and
+   * single-cap commits use the post-release census shape below.
    */
-  static final boolean W29W_DISABLE = Boolean.getBoolean("ghcjvm.w29w.disable");
 
   private final StmTxn parent;
   /**
@@ -280,7 +279,7 @@ public final class StmTxn {
     StmTxn t = fiber.stmTxnCache;
     if (t != null) {
       fiber.stmTxnCache = null;
-      if (!W29W_DISABLE && t.pooledClean) {
+      if (t.pooledClean) {
         // Wave 29W: finish() already scrubbed every live slot (the pool
         // retains zero TVar references either way), so install only the new
         // trace. The flag clears here: the handed-out transaction is about
@@ -2222,13 +2221,9 @@ public final class StmTxn {
    * and D-028 post-commit watcher wakeups.
    */
   private Outcome finishInlineSingleCap(int n) {
-    // Wave 29AX: the W29W kill-switch body lives in
-    // finishInlineSingleCapLegacy (exact pre-outline protocol); the hot
-    // entry keeps only the post-release census shape so it stays small
-    // enough to inline into finishInline.
-    if (W29W_DISABLE) {
-      return finishInlineSingleCapLegacy(n);
-    }
+    // Wave 29AX: the hot entry keeps only the post-release census shape
+    // (W29W graduate, committed on) so it stays small enough to inline
+    // into finishInline.
     if ((n > 0 && t0.versionPlain() != sv0)
         || (n > 1 && t1.versionPlain() != sv1)
         || (n > 2 && t2.versionPlain() != sv2)
@@ -2348,119 +2343,6 @@ public final class StmTxn {
       }
     }
     return deferred;
-  }
-
-  /**
-   * Wave 29AX outlined W29W kill-switch body of {@link
-   * #finishInlineSingleCap}: the exact pre-outline protocol (pre-release
-   * {@code hasWatchers} probe sizing the drain list) for {@code
-   * -Dghcjvm.w29w.disable=true} A/B comparison. Production never calls it.
-   */
-  private Outcome finishInlineSingleCapLegacy(int n) {
-    if ((n > 0 && t0.versionPlain() != sv0)
-        || (n > 1 && t1.versionPlain() != sv1)
-        || (n > 2 && t2.versionPlain() != sv2)
-        || (n > 3 && t3.versionPlain() != sv3)
-        || (n > 4 && t4.versionPlain() != sv4)
-        || (n > 5 && t5.versionPlain() != sv5)
-        || (n > 6 && t6.versionPlain() != sv6)
-        || (n > 7 && t7.versionPlain() != sv7)) {
-      return Outcome.ABORTED;
-    }
-    int wm = writeMask;
-    if (wm == 0) {
-      return Outcome.COMMITTED;
-    }
-    int census = Integer.bitCount(wm);
-    List<TVar.Watch> deferred = null;
-    if ((wm & 1) != 0) {
-      boolean watched = t0.hasWatchers();
-      if (watched && deferred == null) {
-        deferred = new ArrayList<>(Integer.bitCount(wm));
-      }
-      deferred = t0.applyWriteSingleCap(sv0, w0, deferred, census);
-      if (deferred == TVar.COMMIT_ABORTED) {
-        return Outcome.ABORTED;
-      }
-    }
-    if ((wm & 2) != 0) {
-      boolean watched = t1.hasWatchers();
-      if (watched && deferred == null) {
-        deferred = new ArrayList<>(Integer.bitCount(wm));
-      }
-      deferred = t1.applyWriteSingleCap(sv1, w1, deferred, census);
-      if (deferred == TVar.COMMIT_ABORTED) {
-        return Outcome.ABORTED;
-      }
-    }
-    if ((wm & 4) != 0) {
-      boolean watched = t2.hasWatchers();
-      if (watched && deferred == null) {
-        deferred = new ArrayList<>(Integer.bitCount(wm));
-      }
-      deferred = t2.applyWriteSingleCap(sv2, w2, deferred, census);
-      if (deferred == TVar.COMMIT_ABORTED) {
-        return Outcome.ABORTED;
-      }
-    }
-    if ((wm & 8) != 0) {
-      boolean watched = t3.hasWatchers();
-      if (watched && deferred == null) {
-        deferred = new ArrayList<>(Integer.bitCount(wm));
-      }
-      deferred = t3.applyWriteSingleCap(sv3, w3, deferred, census);
-      if (deferred == TVar.COMMIT_ABORTED) {
-        return Outcome.ABORTED;
-      }
-    }
-    if ((wm & 16) != 0) {
-      boolean watched = t4.hasWatchers();
-      if (watched && deferred == null) {
-        deferred = new ArrayList<>(Integer.bitCount(wm));
-      }
-      deferred = t4.applyWriteSingleCap(sv4, w4, deferred, census);
-      if (deferred == TVar.COMMIT_ABORTED) {
-        return Outcome.ABORTED;
-      }
-    }
-    if ((wm & 32) != 0) {
-      boolean watched = t5.hasWatchers();
-      if (watched && deferred == null) {
-        deferred = new ArrayList<>(Integer.bitCount(wm));
-      }
-      deferred = t5.applyWriteSingleCap(sv5, w5, deferred, census);
-      if (deferred == TVar.COMMIT_ABORTED) {
-        return Outcome.ABORTED;
-      }
-    }
-    if ((wm & 64) != 0) {
-      boolean watched = t6.hasWatchers();
-      if (watched && deferred == null) {
-        deferred = new ArrayList<>(Integer.bitCount(wm));
-      }
-      deferred = t6.applyWriteSingleCap(sv6, w6, deferred, census);
-      if (deferred == TVar.COMMIT_ABORTED) {
-        return Outcome.ABORTED;
-      }
-    }
-    if ((wm & 128) != 0) {
-      boolean watched = t7.hasWatchers();
-      if (watched && deferred == null) {
-        deferred = new ArrayList<>(Integer.bitCount(wm));
-      }
-      deferred = t7.applyWriteSingleCap(sv7, w7, deferred, census);
-      if (deferred == TVar.COMMIT_ABORTED) {
-        return Outcome.ABORTED;
-      }
-    }
-    if (deferred != null && !deferred.isEmpty()) {
-      List<MessageWakeup> pending = new ArrayList<>();
-      TVar.collectRetryWakes(deferred, pending);
-      if (!pending.isEmpty()) {
-        TVar.postRetryWakes(pending, trace);
-      }
-    }
-    return Outcome.COMMITTED;
   }
 
   private Outcome commitUnderLocks(Fiber fiber, List<TVar> locked, List<TVar.Watch> deferred) {

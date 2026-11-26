@@ -1536,22 +1536,8 @@ public final class Wave22BCrossModuleAndCondyCheck {
     } finally {
       Codegen.CrossJarWorkers.setActive(null);
     }
-    // inlineBaseIntWrappersEnabled: default on, toggleable in tests.
-    String old = System.getProperty("ghcjvm.codegen.inlineBaseIntWrappers");
-    try {
-      System.clearProperty("ghcjvm.codegen.inlineBaseIntWrappers");
-      check("w22b: wrappers default on", Codegen.inlineBaseIntWrappersEnabled(), "off");
-      System.setProperty("ghcjvm.codegen.inlineBaseIntWrappers", "false");
-      check("w22b: wrappers toggle off", !Codegen.inlineBaseIntWrappersEnabled(), "on");
-      System.setProperty("ghcjvm.codegen.inlineBaseIntWrappers", "true");
-      check("w22b: wrappers toggle on", Codegen.inlineBaseIntWrappersEnabled(), "off");
-    } finally {
-      if (old == null) {
-        System.clearProperty("ghcjvm.codegen.inlineBaseIntWrappers");
-      } else {
-        System.setProperty("ghcjvm.codegen.inlineBaseIntWrappers", old);
-      }
-    }
+    // inlineBaseIntWrappersEnabled: committed on (Wave 22B graduate).
+    check("w22b: wrappers committed on", Codegen.inlineBaseIntWrappersEnabled(), "off");
   }
 
   // ------------------------------------------------- compiler emission

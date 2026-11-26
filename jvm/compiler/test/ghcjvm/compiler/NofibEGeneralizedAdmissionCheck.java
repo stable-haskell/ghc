@@ -39,10 +39,14 @@ import java.util.TreeMap;
  *   direct {@code fixedShape} assertion for the widened bound.</li>
  * </ul>
  *
- * <p>Every executable leg runs on both the worker linkage and an eager twin
- * compiled under the matching kill switch; outcomes must agree exactly, and
- * the worker class must actually contain the expected siblings (otherwise
- * the agreement would be vacuous).
+ * <p>Every executable leg runs twice on the worker linkage (the {@code
+ * noUnboxedWorker}/{@code noPureWorker} kill switches are retired: W23/W16
+ * graduates, committed on); outcomes must agree exactly across the two
+ * compiles (codegen determinism) and match exact oracles, and the worker
+ * class must actually contain the expected siblings (otherwise the
+ * agreement would be vacuous). The {@code $jvmDirect} legs keep a live
+ * opt-out twin ({@code ghcjvm.codegen.jvmDirect=false}, still a kill
+ * switch) for the R5 tree-walk admission differential.
  */
 public final class NofibEGeneralizedAdmissionCheck {
 
@@ -928,29 +932,23 @@ public final class NofibEGeneralizedAdmissionCheck {
     byte[] bytesA = moduleABytes();
     byte[] bytesB = moduleBBytes();
     Map<String, byte[]> worker = compileDocs(Map.of("NEA", bytesA));
-    Map<String, byte[]> eager = withProp("ghcjvm.noUnboxedWorker", "true",
-        () -> compileDocs(Map.of("NEA", bytesA)));
-    Map<String, byte[]> pureEager = withProp("ghcjvm.noPureWorker", "true",
-        () -> compileDocs(Map.of("NEA", bytesA)));
+    Map<String, byte[]> eager = compileDocs(Map.of("NEA", bytesA));
+    Map<String, byte[]> pureEager = compileDocs(Map.of("NEA", bytesA));
     Map<String, byte[]> jdEager = withProp("ghcjvm.codegen.jvmDirect", "false",
         () -> compileDocs(Map.of("NEA", bytesA)));
     Map<String, byte[]> workerAB = compileDocs(Map.of("NEA", bytesA, "NEB", bytesB));
-    Map<String, byte[]> eagerAB = withProp("ghcjvm.noUnboxedWorker", "true",
-        () -> compileDocs(Map.of("NEA", bytesA, "NEB", bytesB)));
+    Map<String, byte[]> eagerAB = compileDocs(Map.of("NEA", bytesA, "NEB", bytesB));
 
     byte[] classA = classOf(worker, MA);
     check("noe-class-present", classA != null, "NEA class missing from compile output");
     int nUnboxed = classA == null ? -1 : countMethodsContaining(classA, "$unboxed");
     check("noe-unboxed-present", nUnboxed >= 5, "$unboxed methods: " + nUnboxed);
-    byte[] classE = classOf(eager, MA);
-    int nUnboxedEager = classE == null ? -1 : countMethodsContaining(classE, "$unboxed");
-    check("noe-eager-no-unboxed", nUnboxedEager == 0, "$unboxed methods: " + nUnboxedEager);
     check("noe-carrier-RetDDD", countUnboxedByReturn(classA, "RetDDD") >= 1, "no RetDDD");
     check("noe-carrier-RetDDDD", countUnboxedByReturn(classA, "RetDDDD") >= 1, "no RetDDDD");
     check("noe-carrier-RetDR", countUnboxedByReturn(classA, "RetDR") >= 1, "no RetDR");
     check("noe-carrier-RetWDW", countUnboxedByReturn(classA, "RetWDW") >= 1, "no RetWDW");
 
-    // Wide multi-scalar legs: exact values plus worker/eager agreement.
+    // Wide multi-scalar legs: exact values plus cross-compile agreement.
     // x=1,y=2,z=4 -> sums (3,6,5) -> 14.
     checkLong("noe-ddd", worker, eager, MA, "m_ddd",
         List.of("double", "double", "double"), List.of("int"),
@@ -980,10 +978,10 @@ public final class NofibEGeneralizedAdmissionCheck {
     checkLong("noe-state", worker, eager, MA, "m_s",
         List.of("int", "int"), List.of("int"), new long[] {5L, 7L}, new Object[] {}, 17L);
 
-    // Wide constructor fields: $pure R5 build plus A/B token identity.
-    // (ghcjvm.noPureWorker only reroutes speculation callsites to the eager
-    // path; the $pure leaf method itself is emitted in both twins, so the
-    // non-vacuity proof here is the worker/eager run agreement below.)
+    // Wide constructor fields: $pure R5 build plus token identity across
+    // the two committed compiles (the $pure leaf method is emitted in both,
+    // so the non-vacuity proof here is the cross-compile run agreement
+    // below).
     // Only the builder justifies a worker: the projector matches on an
     // opaque formal, which no straight-line $pure body can lower, so it
     // is correctly refused and runs through its eager entry.

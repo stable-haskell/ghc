@@ -71,8 +71,8 @@ public final class Capability {
    * recursion can never overflow the Java stack (INV-STACK-001/004/005).
    * {@link Dispatcher} re-arms it before every {@code code.run};
    * generated code consumes one unit per direct tail link via {@link
-   * Fiber#tryEnterBoundedTail}. Kill switch: {@code
-   * -Dghcjvm.codegen.boundedDirectTail=false}.
+   * Fiber#tryEnterBoundedTail} (bounded tail calls are committed on:
+   * Wave 22A graduate, no kill switch).
    */
   public static final int TAIL_BUDGET = resolveTailBudget();
 

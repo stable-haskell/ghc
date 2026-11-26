@@ -30,8 +30,7 @@ import java.util.Set;
  * #TAIL_BUDGET_MAX}); this class exposes a clamped reader so checks can
  * assert compiler/runtime agreement.
  *
- * <p>Enabled by default; kill switch {@code
- * -Dghcjvm.codegen.boundedDirectTail=false}. The tail budget rides
+ * <p>Committed on (Wave 22A graduate; no kill switch). The tail budget rides
  * {@code -Dghcjvm.codegen.tailBudget} (default 24).
  *
  * <p>ISO-02b ({@code immediateReturnCont}) rejoins in Wave 22C behind a
@@ -43,18 +42,15 @@ import java.util.Set;
 public final class ImmediateContAndTailLowering {
   private ImmediateContAndTailLowering() {}
 
-  /**
-   * Immediate-return continuation bypass (Wave 22C default true). On an
-   * immediate {@code Abi.RETURN} from a bounded {@code $direct} non-tail
-   * call, pop the pushed continuation frame and continue straight-line
-   * into a tiny inlined continuation instead of dispatching through
-   * {@code bReturn}. Gated by {@link #immediateReturnEligible} so
+  /*
+   * Immediate-return continuation bypass (Wave 22C graduate, committed on).
+   * On an immediate {@code Abi.RETURN} from a bounded {@code $direct}
+   * non-tail call, pop the pushed continuation frame and continue
+   * straight-line into a tiny inlined continuation instead of dispatching
+   * through {@code bReturn}. Gated by {@link #immediateReturnEligible} so
    * recursive multi-call functions see zero bytecode blowup.
    */
-  public static final String IMMEDIATE_RETURN_CONT_PROPERTY = "ghcjvm.codegen.immediateReturnCont";
-
-  /** Depth-bounded direct cross-function tail calls (default true). */
-  public static final String BOUNDED_DIRECT_TAIL_PROPERTY = "ghcjvm.codegen.boundedDirectTail";
+  /* Depth-bounded direct cross-function tail calls (Wave 22A graduate, committed on). */
 
   /** Shared budget property (RTS-resolved; compiler clamps identically). */
   public static final String TAIL_BUDGET_PROPERTY = "ghcjvm.codegen.tailBudget";
@@ -70,25 +66,22 @@ public final class ImmediateContAndTailLowering {
 
   /** Whether known tail calls may invoke {@code $direct} entries directly. */
   public static boolean boundedDirectTail() {
-    return Boolean.parseBoolean(
-        System.getProperty(BOUNDED_DIRECT_TAIL_PROPERTY, "true"));
+    return true;
   }
 
-  /** Whether tiny immediate-return continuations may inline (default true). */
+  /** Whether tiny immediate-return continuations may inline (committed on). */
   public static boolean immediateReturnCont() {
-    return Boolean.parseBoolean(
-        System.getProperty(IMMEDIATE_RETURN_CONT_PROPERTY, "true"));
+    return true;
   }
 
-  /**
-   * Wave 32D: loop-body return inlining (default true). In a self-tail-recursive
-   * loop (or a multi-function SCC loop), a non-tail call whose continuation is
-   * a short chain of single-alternative cases ending in the loop backedge may
-   * inline straight-line, so sequential sibling calls in a loop body all reach
-   * the backedge with zero {@code bReturn} exits. Kill switch {@code
-   * -Dghcjvm.codegen.loopReturnInline=false}.
+  /*
+   * Wave 32D: loop-body return inlining (graduate, committed on). In a
+   * self-tail-recursive loop (or a multi-function SCC loop), a non-tail call
+   * whose continuation is a short chain of single-alternative cases ending
+   * in the loop backedge may inline straight-line, so sequential sibling
+   * calls in a loop body all reach the backedge with zero {@code bReturn}
+   * exits.
    */
-  public static final String LOOP_RETURN_INLINE_PROPERTY = "ghcjvm.codegen.loopReturnInline";
 
   /** Maximum single-alternative case layers in a loop-inline continuation. */
   static final int LOOP_RETURN_MAX_LAYERS = 4;
@@ -99,10 +92,9 @@ public final class ImmediateContAndTailLowering {
   /** Maximum sibling loop inlines per method (bounds nested duplication). */
   static final int LOOP_RETURN_MAX_INLINE = 6;
 
-  /** Whether loop-body return continuations may inline (default true). */
+  /** Whether loop-body return continuations may inline (committed on). */
   public static boolean loopReturnInline() {
-    return Boolean.parseBoolean(
-        System.getProperty(LOOP_RETURN_INLINE_PROPERTY, "true"));
+    return true;
   }
 
   /**

@@ -331,16 +331,8 @@ public final class Wave32DLoopInlineBitopsAndUnwindCheck {
           !ImmediateContAndTailLowering.unknownReturnInlineEligible(multi, true,
               List.of(Rep.LIFTED)),
           "multi-alt must refuse");
-      check("w32d: loopReturnInline defaults on",
-          ImmediateContAndTailLowering.loopReturnInline(), "must default true");
-      String savedLoop = savedProp(ImmediateContAndTailLowering.LOOP_RETURN_INLINE_PROPERTY);
-      System.setProperty(ImmediateContAndTailLowering.LOOP_RETURN_INLINE_PROPERTY, "false");
-      try {
-        check("w32d: loopReturnInline kill switch",
-            !ImmediateContAndTailLowering.loopReturnInline(), "must honor false");
-      } finally {
-        restoreProp(ImmediateContAndTailLowering.LOOP_RETURN_INLINE_PROPERTY, savedLoop);
-      }
+      check("w32d: loopReturnInline committed on",
+          ImmediateContAndTailLowering.loopReturnInline(), "must be true");
       // Word-bit operator tables cover all twelve ops plus rejects.
       check("w32d: same-box table",
           WordBitCallSiteIntrinsic.sameBoxOp("byteSwap64") == WordBitCallSiteIntrinsic.BSWAP64
@@ -740,10 +732,10 @@ public final class Wave32DLoopInlineBitopsAndUnwindCheck {
    * sites) before the backedge. Wave 34AE admits each wrapper as a guarded
    * {@code $pure} leaf worker, so the caller prefers the frameless
    * {@code pureLeafCall} lane and the word-bit formulas fire inside each
-   * {@code b<N>$pure} (guarded by {@code unwrapIfCon}); the
-   * {@code LOOP_RETURN_INLINE} toggle wires into the
-   * {@code $direct}/unknown-return epilogues those calls never reach, so
-   * both toggle arms share the committed path. The loop still runs inside
+   * {@code b<N>$pure} (guarded by {@code unwrapIfCon}); committed-on
+   * loop-return inlining wires into the {@code $direct}/unknown-return
+   * epilogues those calls never reach, so the fixture keeps the committed
+   * path. The loop still runs inside
    * its {@code $direct} method under the bounded-tail discipline with zero
    * {@code bReturn} exits, and stays byte-exact over the edge inputs.
    */
@@ -909,36 +901,26 @@ public final class Wave32DLoopInlineBitopsAndUnwindCheck {
         String scc = savedProp("ghcjvm.sccSupermethod");
         System.setProperty("ghcjvm.sccSupermethod", "false");
         Compiled on;
-        Compiled off;
         try {
           on = compileDoc(loopDoc(), extra);
           checkLoader(on, "loop module");
-          final Compiled[] offBox = new Compiled[1];
-          withProp(ImmediateContAndTailLowering.LOOP_RETURN_INLINE_PROPERTY, "false", () -> {
-            offBox[0] = compileDoc(loopDoc(), extra);
-          });
-          off = offBox[0];
-          checkLoader(off, "loop module, loop-inline off");
         } finally {
           restoreProp("ghcjvm.sccSupermethod", scc);
         }
         // Wave 34AE owns this shape: the wrappers are guarded $pure leaf
         // workers (one lifted formal over a saturated word-bit call), so the
-        // caller prefers the frameless pureLeafCall lane in both arms. The
-        // LOOP_RETURN_INLINE toggle wires into the $direct/unknown-return
-        // epilogues, which this fixture's $pure-routed calls never reach,
-        // so both arms share the committed $pure path byte-identically (the
-        // same inert-toggle layering the tak pin below documents).
-        check("w32d: loop keeps $pure path with toggle off",
-            java.util.Arrays.equals(on.bytes(), off.bytes()),
-            "$pure lane must own both arms");
+        // caller prefers the frameless pureLeafCall lane. Loop-return
+        // inlining is committed on, and this fixture's $pure-routed calls
+        // never reach the $direct/unknown-return epilogues, so the module
+        // keeps the committed $pure path (the same layering the tak pin
+        // below documents).
         check("w32d: loop stays inside $direct (no bReturn exit)",
             !directMethodsInvokeReturnBlock(on.bytes(), on.cg().className),
             "loop must not invoke a return block");
-        // The shared bounded-tail release emission is pinned on the shared
-        // shape (both arms keep the canonical suspend/resume discipline).
+        // The bounded-tail release emission is pinned on the committed
+        // shape (the canonical suspend/resume discipline).
         check("w32d: loop releases bounded tails",
-            anyMethodInvokes(off.bytes(), "ghcjvm/rts/Fiber", "leaveBoundedTail"),
+            anyMethodInvokes(on.bytes(), "ghcjvm/rts/Fiber", "leaveBoundedTail"),
             "loop module must release tail budget");
         // The loop's $direct method serves the wrappers as frameless $pure
         // workers, each guarding with unwrapIfCon and inlining its word-bit
@@ -983,13 +965,8 @@ public final class Wave32DLoopInlineBitopsAndUnwindCheck {
         // Loader-clean and exact.
         Compiled takOn = compileSingle(takDocW());
         checkLoader(takOn, "tak module");
-        final Compiled[] takOffBox = new Compiled[1];
-        withProp(ImmediateContAndTailLowering.LOOP_RETURN_INLINE_PROPERTY, "false", () -> {
-          takOffBox[0] = compileSingle(takDocW());
-        });
-        check("w32d: tak never loop-inlines",
-            java.util.Arrays.equals(takOn.bytes(), takOffBox[0].bytes()),
-            "tak must keep the legacy path");
+        // Non-tail self-recursion never loop-inlines (committed on): tak
+        // keeps the legacy path, stays Loader-clean and exact.
         Info takEntry = linkSingle(takOn, "W32D", "tak", 3,
             List.of("int", "int", "int"), List.of("int"));
         // Reference values verified against an independent Python oracle.

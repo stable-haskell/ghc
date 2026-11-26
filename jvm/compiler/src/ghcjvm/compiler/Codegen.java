@@ -174,67 +174,14 @@ final class Codegen {
   static final MethodTypeDesc MT_MD5_UPDATE = MethodTypeDesc.of(CD_void, CD_ADDR, CD_ADDR, CD_int);
   static final MethodTypeDesc MT_MD5_FINISH = MethodTypeDesc.of(CD_void, CD_ADDR, CD_ADDR);
   /**
-   * W16-5a: compiler-side {@code $pureRec} kill switch. Read here, in the
-   * compiler process, because generated code may not reference {@code
-   * java/lang/System} (the Loader allowlist rejects it); generated code
-   * references only allowlisted {@code java.lang} shapes and {@code
-   * ghcjvm.rts.*}, never compiler classes, so shipped modules run without
-   * the compiler on the classpath.
-   */
-  static boolean noPureRecSpeculation() {
-    return Boolean.parseBoolean(
-        System.getProperty(PureWorkerLowering.NO_PURE_WORKER_PROPERTY, "false"));
-  }
-
-  /**
-   * W23: compiler-side {@code $unboxed} / carrier-{@code $pureRec} kill
-   * switch. When {@code -Dghcjvm.noUnboxedWorker=true}, multi case
-   * callsites compile straight to the eager explicit-stack path (same
-   * discipline as {@link #noPureRecSpeculation}), so A/B measurement
-   * compiles the module twice.
-   */
-  static final String NO_UNBOXED_WORKER_PROPERTY = "ghcjvm.noUnboxedWorker";
-
-  static boolean noUnboxedSpeculation() {
-    return Boolean.parseBoolean(System.getProperty(NO_UNBOXED_WORKER_PROPERTY, "false"));
-  }
-
-  /**
-   * Wave 19 Track 4: cold-tail outlining kill switch (test-only measurement
-   * knob; production default {@code true}). Read at emit time so the unit
-   * check can compile the same fixture with and without outlining and report
-   * the before/after {@code code_length} delta. Generated code never names
-   * this property (same discipline as {@link #noPureRecSpeculation}).
-   */
-  static final String OUTLINE_COLD_TAILS_PROPERTY = "ghcjvm.codegen.outlineColdTails";
-
-  static boolean outlineColdTails() {
-    return Boolean.parseBoolean(System.getProperty(OUTLINE_COLD_TAILS_PROPERTY, "true"));
-  }
-
-  /**
-   * Wave 26B mega-switch method splitting kill switch (test-only
-   * measurement knob; production default {@code true}). Read at compile
-   * time so the same fixture compiles with and without cold-arm outlining
-   * and the check can report the before/after {@code code_length} delta.
-   * Generated code never names this property (same discipline as
-   * {@link #noPureRecSpeculation}).
-   */
-  static final String OUTLINE_COLD_ARMS_PROPERTY = "ghcjvm.codegen.outlineColdArms";
-
-  static boolean outlineColdArms() {
-    return Boolean.parseBoolean(System.getProperty(OUTLINE_COLD_ARMS_PROPERTY, "true"));
-  }
-
-  /**
    * Wave 41-02 (iso-w41-02): unboxed scalar-result thunk gate. When {@code
    * -Dghcjvm.codegen.unboxedPrimThunk=true}, a dynamic thunk whose body
    * statically returns a single-field boxed scalar (see Note [Unboxed
    * PrimResult Thunk Gate]) allocates a {@code Thunk.PrimResult} and its
    * descriptor carries the scalar-result lane; default {@code false} emits
    * byte-identical bytecode to before. Read at emit time so A/B measurement
-   * compiles the module twice. Generated code never names this property
-   * (same discipline as {@link #noPureRecSpeculation}).
+   * compiles the module twice. Generated code never names compiler
+   * properties.
    *
    * <p>See Note [Unboxed PrimResult Thunk Gate].
    */
@@ -293,7 +240,7 @@ final class Codegen {
 
   /** Whether this method's cold tails delegate to {@link HotMethodOutliner}. */
   private static boolean useOutliner(Method m) {
-    return m.directLane && outlineColdTails();
+    return m.directLane;
   }
   static final ClassDesc CD_LIBDW = ClassDesc.of("ghcjvm.rts.LibdwDisabled");
   static final MethodTypeDesc MT_LIBDW_TAKE = MethodTypeDesc.of(CD_ADDR);
@@ -1247,11 +1194,10 @@ final class Codegen {
 
   /**
    * Wave 22B item (4): inline tiny settled {@code ghc-internal}/{@code base}
-   * {@code Int} wrappers. Reads {@code -Dghcjvm.codegen.inlineBaseIntWrappers}
-   * (default {@code true}); {@code false} keeps the normal imported call.
+   * {@code Int} wrappers (graduate, committed on).
    */
   static boolean inlineBaseIntWrappersEnabled() {
-    return Boolean.parseBoolean(System.getProperty("ghcjvm.codegen.inlineBaseIntWrappers", "true"));
+    return true;
   }
 
   /**
@@ -3619,11 +3565,9 @@ final class Codegen {
             // ops): a thin wrapper over b<label>$direct that builds the
             // carrier from the banks on RETURN and bounces (null +
             // f.unboxedStatus) otherwise. Skipped when a pure $unboxed
-            // or carrier $pureRec worker already owns the sibling name,
-            // and under the $unboxed kill switch (A/B measurement twins).
+            // or carrier $pureRec worker already owns the sibling name.
             if (!pv.unboxed() && !(pv.pureRec() && pv.multi() != null)
-                && unboxedEmitted(b.binder().id().key())
-                && !noUnboxedSpeculation()) {
+                && unboxedEmitted(b.binder().id().key())) {
               BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
               if (spec.pureUnboxedParams == null && spec.directCapable) {
                 List<Rep> lanes = PureWorkerLowering.multiResult(cl);
@@ -5472,7 +5416,7 @@ final class Codegen {
    * -Dghcjvm.codegen.stingySelectorPeek} (default {@code false} until the
    * A/B proves it out; per-compilation immutable {@link #stingySelectorPeek}
    * field below, never a mutable static). Generated code never names this
-   * property (same discipline as {@link #noPureRecSpeculation}).
+   * property; generated code never names compiler properties.
    *
    * <p>See Note [Stingy Allocation-Site Selector Peeking].
    */
@@ -14316,16 +14260,13 @@ final class Codegen {
     }
     // Wave 22B item (4): inline tiny settled ghc-internal/base Int wrappers
     // ($fNumInt $c+/$c-/$c*/$cnegate, $fIntegralInt $cquot/$crem) at exact
-    // arity on REP_REF Int boxes. Gated (default on); off keeps the normal
-    // imported call byte-identically.
-    if (!own && inlineBaseIntWrappersEnabled()
-        && emitBaseIntWrapperCallSite(f, top, callee, vals, k, m)) {
+    // arity on REP_REF Int boxes (committed on).
+    if (!own && emitBaseIntWrapperCallSite(f, top, callee, vals, k, m)) {
       return;
     }
     // Wave 22B item (4b): Bits/Word/Char wrappers (shiftL/shiftR/.|./.&./
     // xor/complement/popCount/byteSwap/ord) at exact scalar/boxed arity.
-    if (!own && inlineBaseIntWrappersEnabled()
-        && emitBaseBitsCallSite(f, top, callee, vals, k, m)) {
+    if (!own && emitBaseBitsCallSite(f, top, callee, vals, k, m)) {
       return;
     }
     // W17-HF2: a self tail call keeps the direct intra-method loop even
@@ -14370,7 +14311,6 @@ final class Codegen {
       // budget or fuel runs out the exact bounce below runs instead,
       // which re-arms the budget at the next dispatcher iteration and
       // bounds Java nesting to <= TAIL_BUDGET (INV-STACK-001/004/005).
-      // Kill switch: -Dghcjvm.codegen.boundedDirectTail=false.
       //
       // Wave 22C (ISO-02a) refinements: self-tail calls are excluded in
       // boundedTailEligible (dedicated loop/backedge handling instead);
@@ -14382,8 +14322,7 @@ final class Codegen {
       // check: at most one Java frame nests, and its non-tail nesting is
       // independently depth-bounded.
       boolean leafLink = own && leafTailCallees.contains(f.key());
-      if (ImmediateContAndTailLowering.boundedDirectTail()
-          && boundedTailEligible(f, callee, vals, own, m.callerKey)) {
+      if (boundedTailEligible(f, callee, vals, own, m.callerKey)) {
         int nw = 0;
         int nr = 0;
         for (Val v : vals) {
@@ -14580,8 +14519,7 @@ final class Codegen {
     // the universal return ABI is untouched.
     if (inlineSiteOk && k instanceof Scrut s && isMultiScrutiny(s.caseE()) && own
         && entryLabel.containsKey(f.key())
-        && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)
-        && !noUnboxedSpeculation()) {
+        && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)) {
       int lab = entryLabel.get(f.key());
       BlockSpec target = blocks.get(lab);
       List<Rep> callResults = valueReps(k);
@@ -14730,8 +14668,7 @@ final class Codegen {
     // sibling skips the register round-trip, anything else falls back to
     // the eager trampoline at link time, still correct.
     if (inlineSiteOk && !own && k instanceof Scrut s2 && isMultiScrutiny(s2.caseE())
-        && directCallBudgetOk(callee, vals, k, m) && importUnboxedShapeOk(callee, vals)
-        && !noUnboxedSpeculation()) {
+        && directCallBudgetOk(callee, vals, k, m) && importUnboxedShapeOk(callee, vals)) {
       unboxedImportCall(f, callee, vals, k, m);
       return;
     }
@@ -18668,7 +18605,7 @@ final class Codegen {
         MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean, CD_int, CD_INFO));
     Label skipReturn = cb.newLabel();
     cb.ifeq(skipReturn);
-    if (ImmediateContAndTailLowering.immediateReturnCont() && m.inlineReturnOk
+    if (m.inlineReturnOk
         && k instanceof Scrut s && s.outer() instanceof Tail
         && directReturnInlineEligible(s.caseE(), results)) {
       inlineImmediateReturn(returnLabel, results, k, m);
@@ -19531,8 +19468,7 @@ final class Codegen {
     // carrier from the banks on RETURN.
     if (spec.pureUnboxedBody == null && spec.directUnboxedBody
         && spec.pureUnboxedParams != null && spec.pureUnboxedLanes != null
-        && !v.unboxed() && !(v.pureRec() && v.multi() != null)
-        && !noUnboxedSpeculation()) {
+        && !v.unboxed() && !(v.pureRec() && v.multi() != null)) {
       Integer lab = entryLabel.get(fn.key());
       List<Rep> dParams = spec.pureUnboxedParams;
       List<Rep> dLanes = spec.pureUnboxedLanes;
@@ -20391,10 +20327,6 @@ final class Codegen {
    * carrier extracts into the multi continuation.
    */
   private void unboxedRecCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
-    if (noUnboxedSpeculation()) {
-      call(vals, infoLoad(targetLabel), k, m);
-      return;
-    }
     List<Ident> saved = List.copyOf(freeCont(k, m));
     CodeBuilder cb = m.cb;
     BlockSpec target = blocks.get(targetLabel);
@@ -20765,11 +20697,10 @@ final class Codegen {
    * eager: &lt;materialize the frame and registers, run the entry&gt;
    * </pre>
    *
-   * <p>When the compiler-side {@code -Dghcjvm.noPureWorker=true} kill switch
-   * is set, no speculation is emitted at all: the callsite compiles straight
-   * to the eager path. The switch is read by the compiler (generated code
-   * may not reference {@code java/lang/System}, which the Loader allowlist
-   * rejects), so A/B measurement compiles the module twice.
+   * <p>Speculation is committed on (W16-5a graduate; no kill switch): the
+   * callsite always emits the worker plus the eager fallback. Generated code
+   * never references {@code java/lang/System} (which the Loader allowlist
+   * rejects).
    *
    * <p>There is deliberately no explicit-stack headroom probe here. {@code
    * Fiber.reserve} records {@code raised}/{@code fault} when it fails and
@@ -20785,10 +20716,6 @@ final class Codegen {
    * (INV-RTS-001/002, INV-STACK-001).
    */
   private void pureRecCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
-    if (noPureRecSpeculation()) {
-      call(vals, infoLoad(targetLabel), k, m);
-      return;
-    }
     List<Rep> results = valueReps(k);
     CodeBuilder cb = m.cb;
     BlockSpec target = blocks.get(targetLabel);
@@ -22879,8 +22806,7 @@ final class Codegen {
     // its join with an empty gap.) Callers that need the wider shape must
     // inline under their own join.
     CodeBuilder cb = m.cb;
-    if (ImmediateContAndTailLowering.immediateReturnCont()
-        && m.inlineReturnOk
+    if (m.inlineReturnOk
         && m.next <= 160
         && k instanceof Scrut s
         && s.outer() instanceof Tail
@@ -23030,9 +22956,6 @@ final class Codegen {
     // never re-inlines a loop-return continuation (Tail stays enabled, and
     // loopReturnInlineEligible only ever admits non-tail Scrut chains).
     if (callSiteForkDeclined(k, m)) {
-      return false;
-    }
-    if (!ImmediateContAndTailLowering.loopReturnInline()) {
       return false;
     }
     if (!m.inlineReturnOk) {
@@ -23297,8 +23220,7 @@ final class Codegen {
     Label bounceRet = cb.newLabel();
     cb.ifeq(bounceRet);
     boolean inline = false;
-    if (ImmediateContAndTailLowering.immediateReturnCont()
-        && m.inlineReturnOk
+    if (m.inlineReturnOk
         && m.next <= 32
         && k instanceof Scrut s
         && s.outer() instanceof Tail
@@ -24016,7 +23938,7 @@ final class Codegen {
   private void enterThenCase(Val target, CaseE c, Cont outer, Method m) throws Failure {
     int returnLabel = enterThenCasePush(target, c, outer, m);
     CodeBuilder cb = m.cb;
-    if (!ImmediateContAndTailLowering.boundedDirectTail() || !directThunkForce()) {
+    if (!directThunkForce()) {
       cb.aload(1);
       cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
       cb.ldc(0);

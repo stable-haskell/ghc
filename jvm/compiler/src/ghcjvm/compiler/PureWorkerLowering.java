@@ -150,30 +150,11 @@ final class PureWorkerLowering {
    */
   static final int PURE_HEADROOM = 512;
 
-  /**
-   * W16-5a kill switch: when {@code -Dghcjvm.noPureWorker=true}, callsites
-   * skip {@code $pureRec} workers and compile straight to the eager
-   * explicit-stack path. Read by the compiler process (generated code may
-   * not reference {@code java/lang/System}), so A/B measurement compiles
-   * the module twice.
+  /*
+   * W21-5 binary-call guard amortization (graduate, committed on): one
+   * dominance-proven depth check is shared across sibling recursive calls
+   * on the same straight-line spine (see {@code Emitter#depthCheck}).
    */
-  static final String NO_PURE_WORKER_PROPERTY = "ghcjvm.noPureWorker";
-
-  /**
-   * W21-5 kill switch for binary-call guard amortization: when {@code
-   * -Dghcjvm.pureRecAmortize=false}, every recursive call in a {@code
-   * $pureRec} worker emits its own depth countdown check (legacy W16-5a
-   * shape). The default ({@code true}) shares one dominance-proven depth
-   * check across sibling recursive calls on the same straight-line spine
-   * (see {@code Emitter#depthCheck}). Read dynamically so harnesses can A/B
-   * both modes in one JVM.
-   */
-  static final String PURE_REC_AMORTIZE_PROPERTY = "ghcjvm.pureRecAmortize";
-
-  /** Whether binary-call guard amortization is enabled (default true). */
-  static boolean pureRecAmortizeEnabled() {
-    return Boolean.parseBoolean(System.getProperty(PURE_REC_AMORTIZE_PROPERTY, "true"));
-  }
 
   /**
    * W31: strip-mine inner-tile trip count. A tile runs exactly {@code
@@ -205,22 +186,13 @@ final class PureWorkerLowering {
     TILED_LOOPS.set(0);
   }
 
-  /**
-   * W21-5 kill switch for loop-invariant shuffle elision in {@code $pureRec}
-   * self-tail loop-backs: when {@code -Dghcjvm.pureRecInvariantElide=false},
-   * every self-tail actual is copied through a temporary (legacy W16-5a
-   * shape). The default ({@code true}) skips the copy for loop-invariant
-   * parameters (actual and formal already name the same JVM local, e.g. a
-   * dictionary/function reference threaded unchanged as {@code go dict ...
-   * -> go dict ...}). Read dynamically so harnesses can A/B both modes in
-   * one JVM.
+  /*
+   * W21-5 loop-invariant shuffle elision in {@code $pureRec} self-tail
+   * loop-backs (graduate, committed on): the copy through a temporary is
+   * skipped for loop-invariant parameters (actual and formal already name
+   * the same JVM local, e.g. a dictionary/function reference threaded
+   * unchanged as {@code go dict ... -> go dict ...}).
    */
-  static final String PURE_REC_INVARIANT_ELIDE_PROPERTY = "ghcjvm.pureRecInvariantElide";
-
-  /** Whether loop-invariant shuffle elision is enabled (default true). */
-  static boolean pureRecInvariantElideEnabled() {
-    return Boolean.parseBoolean(System.getProperty(PURE_REC_INVARIANT_ELIDE_PROPERTY, "true"));
-  }
 
   /**
    * W21-5: loop-invariant reference formals of a self-recursive closure
@@ -870,11 +842,8 @@ final class PureWorkerLowering {
     for (Map.Entry<String, Closure> e : fns.entrySet()) {
       List<Rep> decl = multiResult(e.getValue());
       multiDecl.put(e.getKey(), decl);
-      // The kill switch names the worker: under it no multi-result
-      // sibling is admitted, so the eager twin carries no $unboxed
-      // methods and every caller keeps the register path.
       multi.put(e.getKey(),
-          decl != null && !blocked.test(e.getKey()) && !Codegen.noUnboxedSpeculation());
+          decl != null && !blocked.test(e.getKey()));
       if (decl != null && blocked.test(e.getKey())) {
         layers.put(e.getKey(), "MULTI_BLOCKED");
       }
@@ -4719,8 +4688,8 @@ final class PureWorkerLowering {
      * Scoped exactly like {@link
      * #depthProven}: multi-arm forks reset it to zero in every arm and at the
      * join, and self-tail loop-backs reset it (every iteration pays its own
-     * tick). Only set for non-{@link #useLocalFuel} workers under {@link
-     * #pureRecAmortizeEnabled()}; multi-result workers never set it (their
+     * tick). Only set for non-{@link #useLocalFuel} workers (amortization is
+     * committed on); multi-result workers never set it (their
      * recursive sites always charge singly and clear it).
      */
     int fuelDebt;
@@ -5231,11 +5200,11 @@ final class PureWorkerLowering {
      * unchanged) skip the temporary copy and the write-back entirely. The
      * elision is parallel-assignment-safe: every non-invariant source is
      * still snapshotted before any write, and an invariant slot is never
-     * written, so no later source can observe a clobbered value. Disabled
-     * by {@code -Dghcjvm.pureRecInvariantElide=false} (legacy copy-all
-     * shape). INV-STACK-003 holds: the invariant reference already lives
+     * written, so no later source can observe a clobbered value.
+     * INV-STACK-003 holds: the invariant reference already lives
      * in the caller's JVM frame, so skipping its shuffle changes no live
-     * state on any path, including the slow-path bounce.
+     * state on any path, including the slow-path bounce. Elision is
+     * committed on (W21-5 graduate; no kill switch).
      */
     void callTail(App app) throws Codegen.Failure {
       // W34AE: a word-bit site in tail position evaluates inline and
@@ -5285,7 +5254,7 @@ final class PureWorkerLowering {
         List<Codegen.Local> tmps = new ArrayList<>();
         List<Boolean> invariant = new ArrayList<>();
         for (int i = 0; i < payload.size(); i++) {
-          if (pureRecInvariantElideEnabled() && isSelfLocal(payload.get(i), rec.formals().get(i))) {
+          if (isSelfLocal(payload.get(i), rec.formals().get(i))) {
             tmps.add(null);
             invariant.add(true);
             continue;
@@ -5737,11 +5706,10 @@ final class PureWorkerLowering {
      * with the mandatory per-call abort-flag propagation ({@code
      * flagPropagate}) kept exactly. The per-call fuel quantum is untouched:
      * fiber fuel is mutated by nested calls, so only the activation-local
-     * depth guard amortizes. Disabled by {@code -Dghcjvm.pureRecAmortize=
-     * false} (legacy per-call checks).
+     * depth guard amortizes (committed on: W21-5 graduate, no kill switch).
      */
     void depthCheck() {
-      if (depthProven && pureRecAmortizeEnabled()) {
+      if (depthProven) {
         return;
       }
       m.cb.iload(rec.depth().slot());
@@ -5749,9 +5717,7 @@ final class PureWorkerLowering {
       if (inTile) {
         tileAbortTaken = true;
       }
-      if (pureRecAmortizeEnabled()) {
-        depthProven = true;
-      }
+      depthProven = true;
     }
 
     /** W16-5a: after a non-tail recursive call, unwind at once if it bailed out. */
@@ -5932,7 +5898,7 @@ final class PureWorkerLowering {
      * additive refill keeps the completed-spine total exact to the tick.
      */
     void fuelSpineHead(CaseE c, boolean tail) {
-      if (rec == null || useLocalFuel || !pureRecAmortizeEnabled() || fuelDebt != 0) {
+      if (rec == null || useLocalFuel || fuelDebt != 0) {
         return;
       }
       int k = spineCalls(c, tail);
@@ -5949,7 +5915,7 @@ final class PureWorkerLowering {
      * The depth guard is untouched (it has its own amortization).
      */
     void fuelSpineSite() {
-      if (!useLocalFuel && pureRecAmortizeEnabled() && fuelDebt > 0) {
+      if (!useLocalFuel && fuelDebt > 0) {
         fuelDebt--;
         return;
       }

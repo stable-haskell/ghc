@@ -71,8 +71,7 @@ import java.util.function.Predicate;
  * tripping trial admission stay inline. Small arms stay inline so the
  * hot dispatch keeps direct-threaded shape.
  *
- * <p>Kill switch: {@code -Dghcjvm.codegen.outlineColdArms=false} disables
- * the rewrite (default {@code true}).
+ * <p>Committed on (Wave 26B graduate; no kill switch).
  */
 public final class ColdArmOutlining {
   private ColdArmOutlining() {}
@@ -91,15 +90,13 @@ public final class ColdArmOutlining {
 
   /**
    * Rewrite {@code doc}, lifting heavy arms of mega-cases into fresh
-   * top-level functions. Returns the input document unchanged when the
-   * kill switch is off or nothing qualifies. Added binds are trial-admitted
-   * and any refused lift is dropped (the arm stays inline), iterating to a
-   * fixpoint; a persistent failure returns the original document.
+   * top-level functions (committed on: Wave 26B graduate, no kill switch).
+   * Returns the input document unchanged when nothing qualifies. Added
+   * binds are trial-admitted and any refused lift is dropped (the arm stays
+   * inline), iterating to a fixpoint; a persistent failure returns the
+   * original document.
    */
   public static Result rewrite(Doc doc, Admission admission, Predicate<Ident> substituted) {
-    if (!Codegen.outlineColdArms()) {
-      return new Result(doc, List.of());
-    }
     Set<String> excluded = new LinkedHashSet<>();
     for (int round = 0; round < 4; round++) {
       Result attempt = rewriteOnce(doc, admission, substituted, excluded);

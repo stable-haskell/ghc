@@ -26,7 +26,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Wave 29W Gate-1 check: {@code MVar} multi-cap park-hint fast path
@@ -48,20 +47,18 @@ import java.util.concurrent.TimeUnit;
  * the backend with {@code Loader.check}.
  *
  * <p>Timing is report-only (never a gate): each kernel prints
- * {@code w29w-time key=<k> cap=<1|multi> mode=<on|off> probe=<fast|slow>
- * nsPerOp=<d>}. With {@code --ab} this process additionally spawns a child
- * with the opposite {@code -Dghcjvm.w29w.disable} value, matches timing
- * lines, and prints {@code w29w-speedup} ratios (off-ns / on-ns).
+ * {@code w29w-time key=<k> cap=<1|multi> mode=on probe=<fast|slow>
+ * nsPerOp=<d>} for the committed fast paths (W29W graduate, no kill
+ * switch).
  *
  * <p>Run: {@code java --enable-native-access=ALL-UNNAMED
  * -Dghcjvm.fastRuntime=true -Xmx1g -cp
- * <rts>:<rts-test>:<compiler> ghcjvm.compiler.Wave29WMVarAndStmFastCheck [--ab]}.
+ * <rts>:<rts-test>:<compiler> ghcjvm.compiler.Wave29WMVarAndStmFastCheck}.
  */
 public final class Wave29WMVarAndStmFastCheck {
   private Wave29WMVarAndStmFastCheck() {}
 
   private static final List<String> FAILURES = new ArrayList<>();
-  private static final List<String> TIMINGS = new ArrayList<>();
   private static final String MOD = "W29WMVarStm";
 
   private static void check(String name, boolean ok, String detail) {
@@ -71,13 +68,9 @@ public final class Wave29WMVarAndStmFastCheck {
     }
   }
 
-  /** True when the W29W fast paths are enabled in this JVM. */
-  private static boolean w29wOn() {
-    return !Boolean.getBoolean("ghcjvm.w29w.disable");
-  }
-
+  /** The W29W fast paths are committed on (no kill switch). */
   private static String modeTag() {
-    return w29wOn() ? "on" : "off";
+    return "on";
   }
 
   private static boolean fastProbes() {
@@ -221,84 +214,8 @@ public final class Wave29WMVarAndStmFastCheck {
             + " medNs=" + String.format("%.3f", samples[reps / 2])
             + " maxNs=" + String.format("%.3f", samples[reps - 1]);
     System.out.println(line);
-    TIMINGS.add(line);
   }
 
-  private static String timingVal(String line, String field) {
-    for (String part : line.split(" ")) {
-      if (part.startsWith(field + "=")) {
-        return part.substring(field.length() + 1);
-      }
-    }
-    return "";
-  }
-
-  /** Spawn the opposite-mode child and print off/on ratios for every timing key. */
-  private static void abRatios() {
-    boolean on = w29wOn();
-    try {
-      String javaBin = System.getProperty("java.home") + "/bin/java";
-      String cp = System.getProperty("java.class.path");
-      List<String> cmd = new ArrayList<>();
-      cmd.add(javaBin);
-      cmd.add("-Xmx1g");
-      cmd.add("--enable-native-access=ALL-UNNAMED");
-      cmd.add("-Dghcjvm.fastRuntime=" + Boolean.getBoolean("ghcjvm.fastRuntime"));
-      cmd.add("-Dghcjvm.allowUserFfi=" + Boolean.getBoolean("ghcjvm.allowUserFfi"));
-      cmd.add("-Dghcjvm.w29w.disable=" + (on ? "true" : "false"));
-      cmd.add("-cp");
-      cmd.add(cp);
-      cmd.add(Wave29WMVarAndStmFastCheck.class.getName());
-      cmd.add("--ab-child");
-      Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-      List<String> childLines = new ArrayList<>();
-      try (java.io.BufferedReader br =
-          new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()))) {
-        String line;
-        while ((line = br.readLine()) != null) {
-          if (line.startsWith("w29w-time ")) {
-            childLines.add(line);
-          }
-        }
-      }
-      boolean done = p.waitFor(300, TimeUnit.SECONDS);
-      if (!done) {
-        p.destroyForcibly();
-        System.out.println("w29w-ab-unavailable: child timed out");
-        return;
-      }
-      if (p.exitValue() != 0) {
-        System.out.println("w29w-ab-unavailable: child exit=" + p.exitValue());
-        return;
-      }
-      for (String mine : TIMINGS) {
-        String key = timingVal(mine, "key");
-        String cap = timingVal(mine, "cap");
-        String match = null;
-        for (String theirs : childLines) {
-          if (timingVal(theirs, "key").equals(key) && timingVal(theirs, "cap").equals(cap)) {
-            match = theirs;
-            break;
-          }
-        }
-        if (match == null) {
-          System.out.println("w29w-ab-unavailable: no child line for " + key + "/" + cap);
-          continue;
-        }
-        double myNs = Double.parseDouble(timingVal(mine, "nsPerOp"));
-        double childNs = Double.parseDouble(timingVal(match, "nsPerOp"));
-        double offNs = on ? childNs : myNs;
-        double onNs = on ? myNs : childNs;
-        double ratio = onNs > 0 ? offNs / onNs : Double.NaN;
-        System.out.println(
-            "w29w-speedup key=" + key + " cap=" + cap + " offNs="
-                + String.format("%.3f", offNs) + " onNs=" + String.format("%.3f", onNs)
-                + " ratio=" + String.format("%.3f", ratio));
-      }
-    } catch (Exception e) {
-      System.out.println("w29w-ab-unavailable: " + e);
-    }
-  }
 
   // ------------------------------------------------------------ cap modes
 
@@ -999,7 +916,6 @@ public final class Wave29WMVarAndStmFastCheck {
   /** Runs every section in-process; returns the failure count. */
   public static int run() {
     FAILURES.clear();
-    TIMINGS.clear();
     System.out.println("w29w-mode " + modeTag() + " probes=" + (fastProbes() ? "fast" : "slow"));
     compiledStmTransferKernel();
     mvarPingPong("single");
@@ -1021,22 +937,7 @@ public final class Wave29WMVarAndStmFastCheck {
   }
 
   public static void main(String[] args) {
-    boolean ab = false;
-    boolean abChild = false;
-    for (String a : args) {
-      if (a.equals("--ab")) {
-        ab = true;
-      }
-      if (a.equals("--ab-child")) {
-        abChild = true;
-      }
-    }
     int n = run();
-    if (ab && !abChild) {
-      abRatios();
-    } else if (!abChild) {
-      System.out.println("w29w-ab hint: re-run with --ab to print off/on speedup ratios");
-    }
     if (n != 0) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);

@@ -456,27 +456,19 @@ public final class Wave19UnboundedSwitchPointAndInlineBudgetCheck {
     return false;
   }
 
-  private record Budget(String fixture, String method, int before, int after) {}
+  private record Budget(String fixture, String method, int size) {}
 
   private static final List<Budget> BUDGETS = new ArrayList<>();
 
   private static void budgetFixture(String tag, Doc doc) throws Exception {
-    System.setProperty(Codegen.OUTLINE_COLD_TAILS_PROPERTY, "false");
-    Compiled plain;
-    try {
-      plain = compileDoc(doc);
-    } finally {
-      System.clearProperty(Codegen.OUTLINE_COLD_TAILS_PROPERTY);
-    }
+    // Cold-tail outlining is committed on (Wave 19 Track 4 graduate): the
+    // fixture compiles once and the outlined method keeps the budget.
     Compiled outlined = compileDoc(doc);
     for (String direct : directMethods(outlined.bytes())) {
-      int before = directBytes(plain.bytes(), direct);
       int after = directBytes(outlined.bytes(), direct);
-      BUDGETS.add(new Budget(tag, direct, before, after));
-      System.out.println(
-          "w19-budget " + tag + " " + direct + " before=" + before + " after=" + after);
+      BUDGETS.add(new Budget(tag, direct, after));
+      System.out.println("w19-budget " + tag + " " + direct + " after=" + after);
       check("w19: " + tag + " " + direct + " < 325B", after < 325);
-      check("w19: " + tag + " " + direct + " outlined<=plain", after <= before);
     }
     check("w19: " + tag + " has $direct", !directMethods(outlined.bytes()).isEmpty());
     check("w19: " + tag + " Loader.check clean",

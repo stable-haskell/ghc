@@ -55,15 +55,14 @@ import java.util.Set;
  * <ul>
  *   <li>Binary {@code $pureRec}: a {@code fib} worker with sibling recursive
  *   calls ({@code fib(n-1)} + {@code fib(n-2)}) emits one shared depth guard
- *   instead of one per sibling (measured by {@code IFLE} count and method
- *   bytes, A/B via {@code -Dghcjvm.pureRecAmortize}), while {@code fib(35)},
- *   {@code fuel = 1} (root eager path), quantum-churned runs, and depth
- *   exhaustion past {@code MAX_PURE_DEPTH = 64} stay exactly equal to the
- *   oracle and to the unfused build.</li>
+ *   (committed on: W21-5 graduate, pinned by {@code IFLE} count), while
+ *   {@code fib(35)}, {@code fuel = 1} (root eager path), quantum-churned
+ *   runs, and depth exhaustion past {@code MAX_PURE_DEPTH = 64} stay exactly
+ *   equal to the oracle.</li>
  *   <li>Loop-invariant references: a {@code go dict box n} worker threading
  *   an unchanged dictionary is admitted to {@code $pureRec}, skips the
- *   self-tail register shuffle for the invariant slot (A/B via {@code
- *   -Dghcjvm.pureRecInvariantElide}), classifies {@code {dict}} via
+ *   self-tail register shuffle for the invariant slot (committed on),
+ *   classifies {@code {dict}} via
  *   {@code loopInvariantRefParams}, and stays exact across worker, eager,
  *   and abort paths. A captured (free-variable) dictionary keeps the eager
  *   path (fail-closed). A mutually-recursive pair with an invariant dict
@@ -437,55 +436,44 @@ public final class Wave21PureDictAndBinaryRecCheck {
   // ------------------------------------------------------- 1: binary guards
 
   private static void binary() throws Exception {
-    Compiled on = withProp("ghcjvm.pureRecAmortize", "true", () -> compileDoc(fibDoc("W21B")));
-    Compiled off =
-        withProp("ghcjvm.pureRecAmortize", "false", () -> compileDoc(fibDoc("W21B")));
+    // Guard amortization is committed on (W21-5 graduate, no kill switch):
+    // the fib module compiles once, in the amortized shape.
+    Compiled on = compileDoc(fibDoc("W21B"));
     checkLoader(on, "fib module (amortized)");
-    checkLoader(off, "fib module (legacy guards)");
     check("w21: one $pureRec worker emitted (amortized)", pureRecMethods(on.bytes()).size() == 1,
         "n=" + pureRecMethods(on.bytes()).size());
-    check("w21: one $pureRec worker emitted (legacy)", pureRecMethods(off.bytes()).size() == 1,
-        "n=" + pureRecMethods(off.bytes()).size());
     // The second sibling depth check is provably redundant: one IFLE guard
     // covers fib(n-1) and fib(n-2). fib uses <# (IFLT), never IFLE, so the
     // IFLE count in $pureRec is exactly the depth-guard count.
     int ifleOn = countOpcodeIn(on.bytes(), "$pureRec", Opcode.IFLE);
-    int ifleOff = countOpcodeIn(off.bytes(), "$pureRec", Opcode.IFLE);
-    check("w21: legacy worker checks depth per sibling call", ifleOff == 2,
-        "ifle=" + ifleOff);
     check("w21: amortized worker shares one depth guard", ifleOn == 1, "ifle=" + ifleOn);
     long bytesOn = methodBytes(on.bytes(), "$pureRec");
-    long bytesOff = methodBytes(off.bytes(), "$pureRec");
-    check("w21: amortized hot path is shorter", bytesOn < bytesOff,
-        "on=" + bytesOn + " off=" + bytesOff);
-    System.out.println(
-        "w21: fib $pureRec bytes on=" + bytesOn + " off=" + bytesOff + " ifle on=" + ifleOn
-            + " off=" + ifleOff);
-    // Exactness across every execution mode, both guard shapes.
+    System.out.println("w21: fib $pureRec bytes on=" + bytesOn + " ifle on=" + ifleOn);
+    // Exactness across every execution mode.
     long expect35 = fibRef(35L);
     check("w21: oracle pins fib(35)", expect35 == 9227465L, "oracle=" + expect35);
-    for (String mode : List.of("amortized", "legacy")) {
-      Compiled c = mode.equals("amortized") ? on : off;
+    {
+      Compiled c = on;
       Fiber f35 = runEntry(c, "W21B", "goFib", 1, List.of("int"), List.of("int"),
           new long[] {35L}, new Object[] {}, Abi.DEFAULT_FUEL, 1 << 20);
-      check("w21: fib(35) is exact (" + mode + ")", f35.w[0] == expect35, "w0=" + f35.w[0]);
+      check("w21: fib(35) is exact", f35.w[0] == expect35, "w0=" + f35.w[0]);
       // fuel = 1: the root callsite is below PURE_MIN_FUEL, so the eager
       // explicit-stack path runs; still exact.
       Fiber f1 = runEntry(c, "W21B", "goFib", 1, List.of("int"), List.of("int"),
           new long[] {30L}, new Object[] {}, 1L, 1 << 20);
-      check("w21: fib(30) fuel=1 eager fallback is exact (" + mode + ")",
+      check("w21: fib(30) fuel=1 eager fallback is exact",
           f1.w[0] == fibRef(30L), "w0=" + f1.w[0]);
       // Quantum churn: tiny fiber fuel forces repeated quantum replenish
       // polls inside the worker.
       Fiber fq = runEntry(c, "W21B", "goFib", 1, List.of("int"), List.of("int"),
           new long[] {25L}, new Object[] {}, 4096L + 10L, 1 << 20);
-      check("w21: fib(25) quantum-churn run is exact (" + mode + ")",
+      check("w21: fib(25) quantum-churn run is exact",
           fq.w[0] == fibRef(25L), "w0=" + fq.w[0]);
     }
     // Abort gates stay exact: a checking fiber bails out of speculation at
     // once and finishes on the explicit stack.
-    for (String mode : List.of("amortized", "legacy")) {
-      Compiled c = mode.equals("amortized") ? on : off;
+    {
+      Compiled c = on;
       Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, true);
       Info info = linkEntry(c, "W21B", "goFib", 1, List.of("int"), List.of("int"));
       if (!f.reserve(4, 8)) {
@@ -495,28 +483,24 @@ public final class Wave21PureDictAndBinaryRecCheck {
       f.w[0] = 25L;
       f.next = info;
       runToDone(f);
-      check("w21: checking-fiber fib(25) is exact (" + mode + ")",
+      check("w21: checking-fiber fib(25) is exact",
           f.w[0] == fibRef(25L), "w0=" + f.w[0]);
     }
     // MAX_PURE_DEPTH bounce: a deep countdown exhausts the depth countdown
-    // and finishes exactly via the explicit-stack fallback in both modes.
-    Compiled downOn =
-        withProp("ghcjvm.pureRecAmortize", "true", () -> compileDoc(downDoc("W21D")));
-    Compiled downOff =
-        withProp("ghcjvm.pureRecAmortize", "false", () -> compileDoc(downDoc("W21D")));
-    for (String mode : List.of("amortized", "legacy")) {
-      Compiled c = mode.equals("amortized") ? downOn : downOff;
+    // and finishes exactly via the explicit-stack fallback.
+    Compiled downOn = compileDoc(downDoc("W21D"));
+    {
+      Compiled c = downOn;
       Fiber f = runEntry(c, "W21D", "goDown", 1, List.of("int"), List.of("int"),
           new long[] {5000L}, new Object[] {}, Abi.DEFAULT_FUEL, 1 << 20);
-      check("w21: 5000-deep countdown past MAX_PURE_DEPTH is exact (" + mode + ")",
+      check("w21: 5000-deep countdown past MAX_PURE_DEPTH is exact",
           f.w[0] == 5000L, "w0=" + f.w[0]);
     }
     // Wall time is reported (per-call normalized); the deterministic
     // improvement proof is the bytecode count above.
     long tOn = timeFib(on, "W21B");
-    long tOff = timeFib(off, "W21B");
-    System.out.println("w21: fib(30) ns/op amortized=" + tOn + " legacy=" + tOff);
-    check("w21: fib wall times measured", tOn > 0 && tOff > 0, tOn + "/" + tOff);
+    System.out.println("w21: fib(30) ns/op amortized=" + tOn);
+    check("w21: fib wall time measured", tOn > 0, String.valueOf(tOn));
   }
 
   /** Deep non-tail countdown: {@code down n = case n of 0 -> 0; _ -> down (n-1) +# 1#}. */
@@ -668,43 +652,39 @@ public final class Wave21PureDictAndBinaryRecCheck {
         verdicts2.getOrDefault(capBind.binder().id().key(), PureWorkerLowering.Verdict.NONE);
     check("w21: captured-dict loop is refused $pureRec (fail-closed)", !vc.pureRec(),
         String.valueOf(vc));
-    // Emission A/B: the invariant slot needs no temporary and no
-    // write-back on the self-tail loop-back.
-    Compiled on =
-        withProp("ghcjvm.pureRecInvariantElide", "true", () -> compileDoc(goDictDoc("W21G")));
-    Compiled off =
-        withProp("ghcjvm.pureRecInvariantElide", "false", () -> compileDoc(goDictDoc("W21G")));
+    // Emission: the invariant slot needs no temporary and no write-back
+    // on the self-tail loop-back (committed on: W21-5 graduate). The
+    // goDict loop-back passes (dict, dict, n1) for formals (dict, box,
+    // n): two non-invariant actuals (box <- dict, n <- n1) need at most a
+    // snapshot plus a write-back each, while the invariant dict actual
+    // needs none, so the committed $pureRec carries at most four ASTOREs.
+    Compiled on = compileDoc(goDictDoc("W21G"));
     checkLoader(on, "dict module (elided)");
-    checkLoader(off, "dict module (legacy shuffle)");
     check("w21: dict worker emitted (elided)", pureRecMethods(on.bytes()).size() == 1,
         "n=" + pureRecMethods(on.bytes()).size());
     int astoreOn = countOpcodeIn(on.bytes(), "$pureRec", Opcode.ASTORE);
-    int astoreOff = countOpcodeIn(off.bytes(), "$pureRec", Opcode.ASTORE);
-    check("w21: legacy shuffle stores the invariant slot", astoreOff >= 2,
-        "astore=" + astoreOff);
-    check("w21: elided loop skips the invariant shuffle", astoreOn < astoreOff,
-        "on=" + astoreOn + " off=" + astoreOff);
-    System.out.println(
-        "w21: dict $pureRec astore on=" + astoreOn + " off=" + astoreOff);
-    // Exactness across worker, eager, and abort paths, both shapes, with a
+    check("w21: elided loop skips the invariant shuffle", astoreOn <= 4,
+        "astore=" + astoreOn);
+    System.out.println("w21: dict $pureRec astore on=" + astoreOn);
+    // Exactness across worker, eager, and abort paths, with a
     // live reference payload threaded through.
     Object dictPayload = new Object();
     Object boxPayload = new Object();
-    for (String mode : List.of("elided", "legacy")) {
-      Compiled c = mode.equals("elided") ? on : off;
+    {
+      Compiled c = on;
       Fiber f = runEntry(c, "W21G", "goDictRun", 3,
           List.of("lifted", "lifted", "int"), List.of("int"), new long[] {1000L},
           new Object[] {dictPayload, boxPayload}, Abi.DEFAULT_FUEL, 1 << 20);
-      check("w21: dict loop is exact (" + mode + ")", f.w[0] == 0L, "w0=" + f.w[0]);
+      check("w21: dict loop is exact", f.w[0] == 0L, "w0=" + f.w[0]);
       Fiber f1 = runEntry(c, "W21G", "goDictRun", 3,
           List.of("lifted", "lifted", "int"), List.of("int"), new long[] {1000L},
           new Object[] {dictPayload, boxPayload}, 1L, 1 << 20);
-      check("w21: dict loop fuel=1 eager is exact (" + mode + ")", f1.w[0] == 0L,
+      check("w21: dict loop fuel=1 eager is exact", f1.w[0] == 0L,
           "w0=" + f1.w[0]);
       Fiber fq = runEntry(c, "W21G", "goDictRun", 3,
           List.of("lifted", "lifted", "int"), List.of("int"), new long[] {5000L},
           new Object[] {dictPayload, boxPayload}, 4096L + 10L, 1 << 20);
-      check("w21: dict loop quantum churn is exact (" + mode + ")", fq.w[0] == 0L,
+      check("w21: dict loop quantum churn is exact", fq.w[0] == 0L,
           "w0=" + fq.w[0]);
     }
     // The captured-dict variant still compiles and runs exactly on the

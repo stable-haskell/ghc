@@ -71,12 +71,10 @@ import java.util.Map;
  *   sequences, dispatch, and the three mandatory abort propagations alone
  *   exceed it); {@code <= 320} locks the measured floor plus margin and
  *   fails on every legacy shape.</li>
- *   <li>Straight-line sibling amortization: with
- *   {@code -Dghcjvm.pureRecAmortize=true} the worker charges
+ *   <li>Straight-line sibling amortization (committed on): the worker charges
  *   {@code fuelQuantum(4)} once for {@code tak}'s three value-position
  *   sibling calls plus the self-tail loop-back instead of four
- *   {@code fuelQuantum(1)} blocks, so the amortized worker is strictly
- *   shorter than the legacy ({@code =false}) shape while every abort gate
+ *   {@code fuelQuantum(1)} blocks, while every abort gate
  *   is still polled. Single-arm cases over pure steps (the interleaved
  *   {@code ww -# 1#} decrements of real GHC {@code $wtak}) pass the spine
  *   through instead of breaking it.</li>
@@ -192,29 +190,6 @@ public final class Wave34EPureRecCompactRefillCheck {
     return new Doc("u", module, List.of(), List.of(new BindGroup(rec, binds)), Map.of(),
         Map.of(), Map.of(),
         new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
-  }
-
-  private interface ThrowingSupplier<T> {
-    T get() throws Exception;
-  }
-
-  private static <T> T withProp(String key, String value, ThrowingSupplier<T> body)
-      throws Exception {
-    String prev = System.getProperty(key);
-    if (value == null) {
-      System.clearProperty(key);
-    } else {
-      System.setProperty(key, value);
-    }
-    try {
-      return body.get();
-    } finally {
-      if (prev == null) {
-        System.clearProperty(key);
-      } else {
-        System.setProperty(key, prev);
-      }
-    }
   }
 
   private static List<CodeElement> codeOf(MethodModel m) {
@@ -563,37 +538,24 @@ public final class Wave34EPureRecCompactRefillCheck {
   }
 
   private static Compiled TAK_ON;
-  private static Compiled TAK_OFF;
   private static Compiled TAK_INT_ON;
-  private static Compiled TAK_INT_OFF;
 
   // ------------------------------------------------------- 1: emission
 
   private static void emission() {
     try {
-      TAK_ON = withProp("ghcjvm.pureRecAmortize", "true", () -> compileDoc(takDoc("W34ET")));
-      TAK_OFF =
-          withProp("ghcjvm.pureRecAmortize", "false", () -> compileDoc(takDoc("W34ET")));
-      TAK_INT_ON = withProp("ghcjvm.pureRecAmortize", "true",
-          () -> compileDoc(interleavedTakDoc("W34EI")));
-      TAK_INT_OFF = withProp("ghcjvm.pureRecAmortize", "false",
-          () -> compileDoc(interleavedTakDoc("W34EI")));
+      // Guard amortization is committed on (W21-5 graduate): both tak
+      // fixtures compile once, in the amortized shape.
+      TAK_ON = compileDoc(takDoc("W34ET"));
+      TAK_INT_ON = compileDoc(interleavedTakDoc("W34EI"));
       checkLoader(TAK_ON, "tak+driver module (amortized)");
-      checkLoader(TAK_OFF, "tak+driver module (legacy)");
       checkLoader(TAK_INT_ON, "interleaved tak+driver module (amortized)");
-      checkLoader(TAK_INT_OFF, "interleaved tak+driver module (legacy)");
       check("w34e: one $pureRec worker emitted for tak (amortized)",
           pureRecMethods(TAK_ON.bytes()).size() == 1,
           "n=" + pureRecMethods(TAK_ON.bytes()).size());
-      check("w34e: one $pureRec worker emitted for tak (legacy)",
-          pureRecMethods(TAK_OFF.bytes()).size() == 1,
-          "n=" + pureRecMethods(TAK_OFF.bytes()).size());
       check("w34e: one $pureRec worker emitted for interleaved tak (amortized)",
           pureRecMethods(TAK_INT_ON.bytes()).size() == 1,
           "n=" + pureRecMethods(TAK_INT_ON.bytes()).size());
-      check("w34e: one $pureRec worker emitted for interleaved tak (legacy)",
-          pureRecMethods(TAK_INT_OFF.bytes()).size() == 1,
-          "n=" + pureRecMethods(TAK_INT_OFF.bytes()).size());
       check("w34e: driver invokes $pureRec",
           hasPureRecInvoke(TAK_ON.bytes(), TAK_ON.cg().className), "no $pureRec call");
       check("w34e: interleaved driver invokes $pureRec",
@@ -607,21 +569,16 @@ public final class Wave34EPureRecCompactRefillCheck {
 
   // ------------------------------------------------------- 2: compactness
 
-  private static void compactOne(String what, Compiled on, Compiled off) throws Exception {
+  private static void compactOne(String what, Compiled on) throws Exception {
     long bytesOn = methodBytes(on.bytes(), "$pureRec");
-    long bytesOff = methodBytes(off.bytes(), "$pureRec");
-    System.out.println("w34e: " + what + " $pureRec bytes amortized=" + bytesOn + " legacy="
-        + bytesOff);
+    System.out.println("w34e: " + what + " $pureRec bytes amortized=" + bytesOn);
     check("w34e: " + what + " $pureRec is compact (<= 320 bytes, below FreqInlineSize 325)",
         bytesOn <= 320, "bytes=" + bytesOn);
-    check("w34e: amortized " + what + " worker is shorter than legacy",
-        bytesOn < bytesOff, "on=" + bytesOn + " off=" + bytesOff);
     int getsOn = countFieldIn(on.bytes(), "$pureRec", Opcode.GETFIELD, "fuel");
-    int getsOff = countFieldIn(off.bytes(), "$pureRec", Opcode.GETFIELD, "fuel");
     int putsOn = countFieldIn(on.bytes(), "$pureRec", Opcode.PUTFIELD, "fuel");
     int dup2x1On = countOpcodeIn(on.bytes(), "$pureRec", Opcode.DUP2_X1);
     int laddOn = countOpcodeIn(on.bytes(), "$pureRec", Opcode.LADD);
-    System.out.println("w34e: " + what + " fuel getfield on=" + getsOn + " off=" + getsOff
+    System.out.println("w34e: " + what + " fuel getfield on=" + getsOn
         + " putfield on=" + putsOn + " dup2_x1=" + dup2x1On + " ladd=" + laddOn);
     check("w34e: " + what + " single-load fast path (one DUP2_X1 at the single head)",
         dup2x1On == 1, "dup2_x1=" + dup2x1On);
@@ -631,16 +588,14 @@ public final class Wave34EPureRecCompactRefillCheck {
         getsOn == 2, "gets=" + getsOn);
     check("w34e: " + what + " single compact refill (one head: 2 fuel stores)",
         putsOn == 2, "puts=" + putsOn);
-    check("w34e: " + what + " legacy shape repeats the reload per sibling call",
-        getsOff == 8, "gets=" + getsOff);
     check("w34e: " + what + " $pureRec worker polls all four abort gates at the quantum",
         pollsAbortFlags(on.bytes()), "missing a Fiber flag poll");
   }
 
   private static void compactness() {
     try {
-      compactOne("tak", TAK_ON, TAK_OFF);
-      compactOne("interleaved tak", TAK_INT_ON, TAK_INT_OFF);
+      compactOne("tak", TAK_ON);
+      compactOne("interleaved tak", TAK_INT_ON);
     } catch (Throwable t) {
       check("w34e: compactness", false, String.valueOf(t));
     }
@@ -670,13 +625,6 @@ public final class Wave34EPureRecCompactRefillCheck {
           1 << 20);
       check("w34e: tak(19,13,7) matches the oracle", tOn2.w[0] == expect197,
           "w0=" + tOn2.w[0]);
-      Fiber tOff = runEntry(TAK_OFF, "W34ET", "goTak", 3, List.of("int", "int", "int"),
-          List.of("int"), new long[] {18L, 12L, 6L}, new Object[0], Abi.DEFAULT_FUEL,
-          1 << 20);
-      check("w34e: tak(18,12,6) matches the oracle (legacy)", tOff.w[0] == expect186,
-          "w0=" + tOff.w[0]);
-      check("w34e: amortized fuel accounting is exact to the tick (legacy-parity residual)",
-          tOn.fuel == tOff.fuel, "on=" + tOn.fuel + " off=" + tOff.fuel);
       Fiber iOn = runEntry(TAK_INT_ON, "W34EI", "goTak", 3, List.of("int", "int", "int"),
           List.of("int"), new long[] {18L, 12L, 6L}, new Object[0], Abi.DEFAULT_FUEL,
           1 << 20);
@@ -684,13 +632,6 @@ public final class Wave34EPureRecCompactRefillCheck {
           iOn.w[0] == expect186, "w0=" + iOn.w[0]);
       check("w34e: interleaved tak(18,12,6) stays 100% inside $pureRec (one frame)",
           iOn.framesPushed == 1, "framesPushed=" + iOn.framesPushed);
-      Fiber iOff = runEntry(TAK_INT_OFF, "W34EI", "goTak", 3, List.of("int", "int", "int"),
-          List.of("int"), new long[] {18L, 12L, 6L}, new Object[0], Abi.DEFAULT_FUEL,
-          1 << 20);
-      check("w34e: interleaved tak(18,12,6) matches the oracle (legacy)",
-          iOff.w[0] == expect186, "w0=" + iOff.w[0]);
-      check("w34e: interleaved amortized fuel accounting is exact to the tick",
-          iOn.fuel == iOff.fuel, "on=" + iOn.fuel + " off=" + iOff.fuel);
     } catch (Throwable t) {
       check("w34e: exactness", false, String.valueOf(t));
     }
@@ -700,7 +641,7 @@ public final class Wave34EPureRecCompactRefillCheck {
 
   private static void fallback() {
     try {
-      Compiled c = withProp("ghcjvm.pureRecAmortize", "true", () -> compileDoc(downDoc("W34ED")));
+      Compiled c = compileDoc(downDoc("W34ED"));
       checkLoader(c, "deep countdown module");
       check("w34e: down gets a $pureRec worker", pureRecMethods(c.bytes()).size() == 1,
           "n=" + pureRecMethods(c.bytes()).size());

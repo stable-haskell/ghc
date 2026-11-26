@@ -508,17 +508,14 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
-   * Wave 31: kill switch for higher-order devirtualization inside {@code
-   * $jvmDirect} (default {@code true}). Read compiler-side so admission
-   * and emission agree: when {@code false}, dynamic {@code App(VarArg f,
-   * args)} sites refuse exactly like W24 (legacy behavior, byte shapes
-   * unchanged). The runtime honors the same flag independently (see
+   * Wave 31: higher-order devirtualization inside {@code $jvmDirect}
+   * (graduate, committed on). Admission and emission agree; dynamic {@code
+   * App(VarArg f, args)} sites devirtualize. The runtime honors the same
+   * committed behavior independently (see
    * {@link ghcjvm.rts.JvmDirectSupport#hoDevirtEnabled}).
    */
-  static final String JVM_DIRECT_HO_DEVIRT_PROPERTY = "ghcjvm.jvmDirect.hoDevirt";
-
   static boolean hoDevirtEnabled() {
-    return Boolean.parseBoolean(System.getProperty(JVM_DIRECT_HO_DEVIRT_PROPERTY, "true"));
+    return true;
   }
 
   /**
@@ -1281,8 +1278,8 @@ final class JvmDirectWorkerLowering {
     for (Lifted l : rawLifted.values()) {
       rawAlias.put(scopedLocalKey(l.ownerKey(), l.localKey()), l.key());
     }
-    // W31: one cached higher-order flag per analysis (the runtime honors
-    // the same flag independently via its own static final).
+    // W31: higher-order devirtualization is committed on (the runtime
+    // honors the same behavior independently via its own static final).
     boolean hoOn = hoDevirtEnabled();
     Map<String, Boolean> prelimPure = computePurity(rawAll, rawLifted, rawAlias,
         conFields, isTupleCon, staticRefs, hoOn,
@@ -3353,15 +3350,8 @@ final class JvmDirectWorkerLowering {
     return two ? (n == 2 || n == 3) : (n == 1 || n == 2);
   }
 
-  /** W29V: kill switch for the {@code $jvmDirect} unsafe-FFI scalar downcall
-   * and atomic {@code MutableByteArray#} CAS lowering (default on: the
-   * property reads dynamically on every admission probe, so clean A/B
-   * differential testing flips one flag with no rebuild). */
-  static final String W29V_DISABLE_PROPERTY = "ghcjvm.w29v.disable";
-
-  static boolean w29vDisabled() {
-    return Boolean.parseBoolean(System.getProperty(W29V_DISABLE_PROPERTY, "false"));
-  }
+  /* W29V: the {@code $jvmDirect} unsafe-FFI scalar downcall and atomic
+   * {@code MutableByteArray#} CAS lowering (graduate, committed on). */
 
   /**
    * W29V: labels owned by dedicated {@code Codegen.emitForeign} branches
@@ -3444,9 +3434,8 @@ final class JvmDirectWorkerLowering {
 
   /**
    * W29V: the {@code STATE_OPS} atomic {@code MutableByteArray#} rows are
-   * W29V additions (every name mirrored in the emitter's {@code atomicOp}
-   * switch). The kill switch restores master behavior (refused) for these
-   * rows when disabled; every other state op is untouched.
+   * switch). Committed on (W29V graduate); every other state op is
+   * untouched.
    */
   static final Set<String> ATOMIC_STATE_OPS = Set.of(
       "atomicReadIntArray#", "atomicWriteIntArray#",
@@ -3455,19 +3444,13 @@ final class JvmDirectWorkerLowering {
       "fetchAddIntArray#", "fetchSubIntArray#",
       "fetchAndIntArray#", "fetchOrIntArray#", "fetchXorIntArray#");
 
-  /** W29V: atomic state-primop admission honors the kill switch. */
+  /** W29V: atomic state-primop admission (committed on). */
   static boolean isDirectAtomicStateOp(String name) {
-    if (w29vDisabled()) {
-      return false;
-    }
     return ATOMIC_STATE_OPS.contains(name);
   }
 
-  /** W29V: atomic pair-case admission honors the kill switch. */
+  /** W29V: atomic pair-case admission (committed on). */
   static boolean isDirectAtomicPairOp(OpE op) {
-    if (w29vDisabled()) {
-      return false;
-    }
     return op != null && op.op() != null && "primop".equals(op.op().k())
         && ATOMIC_PAIR_OPS.contains(op.op().name());
   }
@@ -3495,11 +3478,8 @@ final class JvmDirectWorkerLowering {
       "casIntArray#", "casInt32Array#", "casInt64Array#",
       "casInt8Array#", "casInt16Array#");
 
-  /** W29V: win/loss CAS admission honors the kill switch. */
+  /** W29V: win/loss CAS admission (committed on). */
   static boolean isDirectCasWinLossOp(OpE op) {
-    if (w29vDisabled()) {
-      return false;
-    }
     return op != null && op.op() != null && "primop".equals(op.op().k())
         && CAS_WIN_LOSS_OPS.contains(op.op().name());
   }
@@ -3518,9 +3498,6 @@ final class JvmDirectWorkerLowering {
    * reuse the same predicate.
    */
   static boolean isDirectUserUnsafeForeignOp(OpE op) {
-    if (w29vDisabled()) {
-      return false;
-    }
     if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
       return false;
     }
@@ -3738,8 +3715,8 @@ final class JvmDirectWorkerLowering {
 
     /**
      * W31: the higher-order shape of a dynamic call site, or null when
-     * the site is not a devirtualizable call: the toggle is off, the
-     * function is not a scope-local reference (unknown globals stay
+     * the site is not a devirtualizable call: the function is not a
+     * scope-local reference (unknown globals stay
      * refused, exactly like W24), it resolves to a known static target
      * (handled by the fellow-worker path instead, mirroring the emitter's
      * {@code recTarget}/{@code isKnownFunction} exclusion), or any
@@ -4493,11 +4470,8 @@ final class JvmDirectWorkerLowering {
       if (def == null || op.args() == null) {
         return false;
       }
-      // W29V: the atomic MutableByteArray# rows are W29V additions; the
-      // kill switch restores master (refused) when disabled.
-      if (ATOMIC_STATE_OPS.contains(name) && !isDirectAtomicStateOp(name)) {
-        return false;
-      }
+      // W29V: the atomic MutableByteArray# rows are W29V additions
+      // (committed on).
       if (op.resultReps() == null || !op.resultReps().equals(def.results())) {
         return false;
       }
@@ -6063,10 +6037,8 @@ final class JvmDirectWorkerLowering {
     // A site the hoist skips (non-invariant function, unknowable lane)
     // resolves inline at the site instead; both paths share the miss
     // bounce below, so skipping is a missed optimization, never a
-    // miscompile. Disabled with the toggle (legacy byte shapes).
-    if (hoDevirtEnabled()) {
-      emitter.hoistInvariantHo(cl);
-    }
+    // miscompile (committed on: W31 graduate, no kill switch).
+    emitter.hoistInvariantHo(cl);
     emitter.emitBignumEntryRefWhnf(cl);
     // W24c: the header is fallthrough-live from the entry gates.
     emitter.live = true;

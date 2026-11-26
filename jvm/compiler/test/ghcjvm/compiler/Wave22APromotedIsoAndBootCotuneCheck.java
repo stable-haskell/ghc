@@ -63,20 +63,18 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Wave 22A promotion check, extended by Wave 22C Part 2 (forensic-audit
- * cleanup and {@code ISO-02b} salvage): the three already-proven
- * standalone ISO A/B winners (enabled by default, {@code -D} kill
- * switches intact), the Leyden {@code BigNatOps} warmup turn, and the
- * boot-archive {@code --frontend-cotune} recording.
+ * cleanup and {@code ISO-02b} salvage): the ISO A/B winners, committed on
+ * (Wave 22A/22C graduates, no kill switches), the Leyden {@code
+ * BigNatOps} warmup turn, and the boot-archive {@code --frontend-cotune}
+ * recording.
  *
  * <ul>
- *   <li>{@code boundedDirectTail} ({@code -Dghcjvm.codegen.boundedDirectTail},
- *       default true, {@code tailBudget} 24): compiler/runtime budget
- *       agreement, grant exhaustion (bounce), standalone-fiber refusal,
- *       and inbox-pending (async) refusal; Wave 22C refinements:
- *       self-tail exclusion, grant-free leaf-tail links, and a shared
- *       outlined slow-lane spill ({@code ISO-02a}).</li>
- *   <li>{@code immediateReturnCont} ({@code
- *       -Dghcjvm.codegen.immediateReturnCont}, default true): tiny
+ *   <li>{@code boundedDirectTail} (committed on, {@code tailBudget} 24):
+ *       compiler/runtime budget agreement, grant exhaustion (bounce),
+ *       standalone-fiber refusal, and inbox-pending (async) refusal; Wave
+ *       22C refinements: self-tail exclusion, grant-free leaf-tail links,
+ *       and a shared outlined slow-lane spill ({@code ISO-02a}).</li>
+ *   <li>{@code immediateReturnCont} (committed on): tiny
  *       single-alternative scalar/unbox continuations inline after an
  *       immediate {@code RETURN}; recursive multi-call shapes keep the
  *       exact legacy path with zero bytecode blowup ({@code ISO-02b}).
@@ -188,21 +186,15 @@ public final class Wave22APromotedIsoAndBootCotuneCheck {
   }
 
   private static void withTogglesOn(Runnable body) {
-    String irc = savedProp("ghcjvm.codegen.immediateReturnCont");
-    String bdt = savedProp("ghcjvm.codegen.boundedDirectTail");
     String se = savedProp("ghcjvm.codegen.singleEntryThunk");
     String stc = savedProp("ghcjvm.codegen.selectorThunk");
     String str_ = savedProp("ghcjvm.rts.selectorThunk");
     try {
-      System.setProperty("ghcjvm.codegen.immediateReturnCont", "true");
-      System.setProperty("ghcjvm.codegen.boundedDirectTail", "true");
       System.setProperty("ghcjvm.codegen.singleEntryThunk", "true");
       System.setProperty("ghcjvm.codegen.selectorThunk", "true");
       System.setProperty("ghcjvm.rts.selectorThunk", "true");
       body.run();
     } finally {
-      restoreProp("ghcjvm.codegen.immediateReturnCont", irc);
-      restoreProp("ghcjvm.codegen.boundedDirectTail", bdt);
       restoreProp("ghcjvm.codegen.singleEntryThunk", se);
       restoreProp("ghcjvm.codegen.selectorThunk", stc);
       restoreProp("ghcjvm.rts.selectorThunk", str_);
@@ -403,22 +395,18 @@ public final class Wave22APromotedIsoAndBootCotuneCheck {
   // ------------------------------------------------------------ toggles
 
   private static void toggleDefaults() {
-    String irc = savedProp("ghcjvm.codegen.immediateReturnCont");
-    String bdt = savedProp("ghcjvm.codegen.boundedDirectTail");
     String tb = savedProp("ghcjvm.codegen.tailBudget");
     String se = savedProp("ghcjvm.codegen.singleEntryThunk");
     String stc = savedProp("ghcjvm.codegen.selectorThunk");
     String str_ = savedProp("ghcjvm.rts.selectorThunk");
     try {
-      System.clearProperty("ghcjvm.codegen.immediateReturnCont");
-      System.clearProperty("ghcjvm.codegen.boundedDirectTail");
       System.clearProperty("ghcjvm.codegen.tailBudget");
       System.clearProperty("ghcjvm.codegen.singleEntryThunk");
       System.clearProperty("ghcjvm.codegen.selectorThunk");
       System.clearProperty("ghcjvm.rts.selectorThunk");
-      check("w22a-default-immediateReturnCont", ImmediateContAndTailLowering.immediateReturnCont(),
-          "must default true");
-      check("w22a-default-boundedDirectTail", ImmediateContAndTailLowering.boundedDirectTail(), "must default true");
+      check("w22a-committed-immediateReturnCont", ImmediateContAndTailLowering.immediateReturnCont(),
+          "must be true");
+      check("w22a-committed-boundedDirectTail", ImmediateContAndTailLowering.boundedDirectTail(), "must be true");
       check("w22a-default-tailBudget", ImmediateContAndTailLowering.tailBudget() == 24,
           "got " + ImmediateContAndTailLowering.tailBudget());
       check("w22a-default-singleEntry", SingleEntryThunkLowering.enabled()
@@ -440,12 +428,6 @@ public final class Wave22APromotedIsoAndBootCotuneCheck {
       check("w22a-budget-clamp-low", ImmediateContAndTailLowering.tailBudget() == 16, "unclamped");
       System.setProperty("ghcjvm.codegen.tailBudget", "bogus");
       check("w22a-budget-unparsable", ImmediateContAndTailLowering.tailBudget() == 24, "must fall back");
-      System.setProperty("ghcjvm.codegen.immediateReturnCont", "false");
-      check("w22a-kill-immediateReturnCont", !ImmediateContAndTailLowering.immediateReturnCont(),
-          "kill switch dead");
-      System.clearProperty("ghcjvm.codegen.immediateReturnCont");
-      System.setProperty("ghcjvm.codegen.boundedDirectTail", "false");
-      check("w22a-kill-boundedDirectTail", !ImmediateContAndTailLowering.boundedDirectTail(), "kill switch dead");
       System.setProperty("ghcjvm.codegen.singleEntryThunk", "false");
       check("w22a-kill-singleEntry", !SingleEntryThunkLowering.enabled()
           && !Thunk.isSingleEntryEnabled(), "kill switch dead");
@@ -458,8 +440,6 @@ public final class Wave22APromotedIsoAndBootCotuneCheck {
       check("w22a-kill-selector-rts", !SelectorThunkLowering.enabled()
           && !Thunk.isSelectorShorteningEnabled(), "rts kill switch dead");
     } finally {
-      restoreProp("ghcjvm.codegen.immediateReturnCont", irc);
-      restoreProp("ghcjvm.codegen.boundedDirectTail", bdt);
       restoreProp("ghcjvm.codegen.tailBudget", tb);
       restoreProp("ghcjvm.codegen.singleEntryThunk", se);
       restoreProp("ghcjvm.codegen.selectorThunk", stc);

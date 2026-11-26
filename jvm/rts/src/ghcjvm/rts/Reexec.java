@@ -142,10 +142,9 @@ public final class Reexec {
    * carries the opt-out (a user-supplied {@code DontCompileHugeMethods} of
    * either polarity wins and suppresses the default).
    *
-   * <p>Wave 26B keeps this default as a backstop: cold-arm outlining
-   * ({@code -Dghcjvm.codegen.outlineColdArms}, default on) splits
-   * mega-switch methods below the cliff, so the flag rarely changes
-   * behavior anymore, but removing it would regress any module whose
+   * <p>Wave 26B keeps this default as a backstop: committed-on cold-arm
+   * outlining splits mega-switch methods below the cliff, so the flag rarely
+   * changes behavior anymore, but removing it would regress any module whose
    * dispatch still exceeds the limit.
    */
   static final String HUGE_METHODS_FLAG = "-XX:-DontCompileHugeMethods";

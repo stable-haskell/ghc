@@ -85,9 +85,8 @@ import java.util.Map;
  * {@link Loader#check}, run exactly on {@code $jvmDirect}-capable callees
  * and bounce exactly on an unevaluated {@code Thunk} or a
  * non-{@code $jvmDirect} callee; a body holding {@code HO_BARRIER_OPS}
- * must refuse scrutinee devirtualization (fail-closed); and the
- * {@code ghcjvm.jvmDirect.hoDevirt} kill-switch must disable admission
- * while keeping exact legacy runs.
+ * must refuse scrutinee devirtualization (fail-closed); and committed-on
+ * higher-order devirtualization must keep admission and exact runs.
  */
 public final class Wave31SimdAndDevirtCheck {
   private Wave31SimdAndDevirtCheck() {}
@@ -735,23 +734,20 @@ public final class Wave31SimdAndDevirtCheck {
       check(workerEx != null,
           "w31 P1-3: in-tile guard aborts (raised="
               + (workerEx == null ? "none" : workerEx.getClass().getSimpleName()) + ")");
-      System.setProperty("ghcjvm.noPureWorker", "true");
-      Throwable eagerEx;
-      try {
-        Compiled legacy = compileDoc(doc);
-        eagerEx = runCatching(legacy, m, go, new long[] {10000}, 1 << 20);
-      } finally {
-        System.clearProperty("ghcjvm.noPureWorker");
-      }
-      if (workerEx != null && eagerEx != null) {
-        check(workerEx.getClass().equals(eagerEx.getClass()),
+      // The noPureWorker kill switch is retired (committed on): the second
+      // compile emits the same committed shape, so the parity below pins
+      // cross-compile determinism of the abort-then-raise path.
+      Compiled repeat = compileDoc(doc);
+      Throwable repeatEx = runCatching(repeat, m, go, new long[] {10000}, 1 << 20);
+      if (workerEx != null && repeatEx != null) {
+        check(workerEx.getClass().equals(repeatEx.getClass()),
             "w31 P1-3: abort-then-raise parity ("
                 + workerEx.getClass().getSimpleName() + " == "
-                + eagerEx.getClass().getSimpleName() + ")");
+                + repeatEx.getClass().getSimpleName() + ")");
       } else {
-        check(false, "w31 P1-3: both modes raise (worker="
+        check(false, "w31 P1-3: both compiles raise (first="
             + (workerEx == null ? "none" : workerEx.getClass().getSimpleName())
-            + " eager=" + (eagerEx == null ? "none" : eagerEx.getClass().getSimpleName())
+            + " repeat=" + (repeatEx == null ? "none" : repeatEx.getClass().getSimpleName())
             + ")");
       }
       if (workerEx != null) {
@@ -1766,9 +1762,7 @@ public final class Wave31SimdAndDevirtCheck {
 
   private static void pillar3HigherOrder() throws Exception {
     Ctors3 ct = ctors3();
-    // --- replay-gate units: barrier names, nesting, and the kill-switch.
-    check(JvmDirectSupport.HO_DEVIRT_PROPERTY.equals("ghcjvm.jvmDirect.hoDevirt"),
-        "w31: runtime and compiler share the hoDevirt property");
+    // --- replay-gate units: barrier names and nesting.
     java.util.Set<String> safe = JvmDirectWorkerLowering.HO_REPLAY_SAFE_PRIMOPS;
     boolean admitsPure = true;
     for (String op : List.of("+#", "-#", "==#", "<#", "<=#", "compareByteArrays#",
@@ -1821,34 +1815,6 @@ public final class Wave31SimdAndDevirtCheck {
     check(!v.direct().getOrDefault(gid(M3, "foldWb").key(),
         JvmDirectWorkerLowering.Verdict.NONE).jvmDirect(),
         "w31: barrier worker foldWb refused $jvmDirect (replay fail-closed)");
-
-    // --- kill-switch analysis gate: toggle off refuses every HO worker.
-    // The runtime caches its bit at class init (a mid-run flip cannot
-    // half-enable devirtualization); the compiler side re-reads per
-    // analysis, so mid-run the verdicts still refuse while the runtime bit
-    // stays put. The switch takes effect at JVM start.
-    String prop = "ghcjvm.jvmDirect.hoDevirt";
-    String saved = System.getProperty(prop);
-    System.setProperty(prop, "false");
-    try {
-      check(!JvmDirectWorkerLowering.hoDevirtEnabled(), "w31: kill-switch disables lowering");
-      check(JvmDirectSupport.hoDevirtEnabled(),
-          "w31: runtime bit immutable mid-run (cached at class init)");
-      Verdicts3 off = verdictsOf3(module3Binds(ct, false), ct);
-      boolean allOff = true;
-      for (String name : new String[] {"foldW", "retF", "lastHeadR", "retR"}) {
-        allOff &= !off.direct().getOrDefault(gid(M3, name).key(),
-            JvmDirectWorkerLowering.Verdict.NONE).jvmDirect();
-      }
-      check(allOff, "w31: kill-switch refuses every HO worker");
-    } finally {
-      if (saved == null) {
-        System.clearProperty(prop);
-      } else {
-        System.setProperty(prop, saved);
-      }
-    }
-    check(JvmDirectWorkerLowering.hoDevirtEnabled(), "w31: hoDevirt restored");
 
     // --- emission: clean module compiles, checks, and devirtualizes HO sites.
     Compiled c = compileDoc(docOf(M3, module3Binds(ct, false), ct.table()));
@@ -1938,28 +1904,6 @@ public final class Wave31SimdAndDevirtCheck {
         "w31: bounce takes the explicit stack (frames " + bw.framesPushed + " > "
             + fw.framesPushed + ")");
 
-    // --- kill-switch legacy run: same outputs with devirtualization off.
-    System.setProperty(prop, "false");
-    try {
-      Compiled legacy = compileDoc(docOf(M3, module3Binds(ct, false), ct.table()));
-      checkLoader(legacy, "w31 HO legacy module");
-      Info lsum = linkEntry(legacy, M3, "sumBox1", 1, List.of("int"), List.of("int"));
-      Fiber lw = runEntry(legacy, M3, "goFoldW", 3, List.of("lifted", "lifted", "int"),
-          List.of("int"), new long[] {10}, new Object[] {new Pap.C0(lsum, 1), xs},
-          1 << 20, 1 << 20);
-      check(lw.w[0] == foldWRef(xs, 10), "w31: kill-switch legacy run exact");
-      boolean noDevirt = true;
-      for (MethodModel m : jvmDirectMethods(legacy.bytes())) {
-        noDevirt &= !methodInvokes(m, "ghcjvm/rts/JvmDirectSupport", "resolveHo");
-      }
-      check(noDevirt, "w31: kill-switch emits zero HO devirtualization");
-    } finally {
-      if (saved == null) {
-        System.clearProperty(prop);
-      } else {
-        System.setProperty(prop, saved);
-      }
-    }
   }
 
   // -------------------------------------------- Pillar 3 regression probes

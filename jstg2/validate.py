@@ -267,29 +267,101 @@ def _closest_identity(node):
     return "localBinding"
 
 
+# Definitions whose instances are flat metadata (identity shapes excluded:
+# those go through identity() below): binders, arguments, literals, reps,
+# ops, alt heads, and table entries. Small enough to canonicalize for
+# memoization. Every other definition keeps today's uncached validation;
+# that is the safe default for node shapes that embed whole subtrees
+# (closures, expressions, alts, items), where serializing a cache key on
+# every nesting level would cost O(size times depth).
+_CACHEABLE_CHECK_DEFS = frozenset([
+    "binder", "topBinder", "reps", "rep", "arg", "lit", "op",
+    "altCon", "altType", "constructorEntry", "tyconEntry", "externalEntry",
+])
+
+# Upper bound on one cached canonical node (bytes) and on each memo table;
+# both bound memory on adversarial inputs without changing any finding.
+_CHECK_CACHE_MAX_BYTES = 8192
+_CHECK_CACHE_MAX_ENTRIES = 131072
+
+
+def _canonical_key(node):
+    """Canonical bytes of a node for memo lookup, or None when unsuitable."""
+    try:
+        text = json.dumps(node, sort_keys=True, separators=(",", ":"))
+    except (TypeError, ValueError):
+        return None
+    if len(text) > _CHECK_CACHE_MAX_BYTES:
+        return None
+    return text
+
+
 class _Structure:
     def __init__(self, findings):
         self.schema = schema()
         self.findings = findings
+        # Memo tables for this document only: (def, rule, key-rules, node)
+        # findings-suffixes for check(), (identity-kind, node) booleans for
+        # _is_valid(). Every entry is a pure function of the cached bytes,
+        # so a hit replays byte-identical findings at the current path.
+        self._check_cache = {}
+        self._valid_cache = {}
 
     def add(self, rule, path, message):
         self.findings.append(Finding(rule, path, message))
 
+    def _is_valid(self, kind, node):
+        """Memoized schema validity of one node against one definition."""
+        text = _canonical_key(node)
+        if text is None:
+            return self.schema.defs[kind].is_valid(node)
+        key = (kind, text)
+        hit = self._valid_cache.get(key)
+        if hit is None:
+            hit = self.schema.defs[kind].is_valid(node)
+            if len(self._valid_cache) < _CHECK_CACHE_MAX_ENTRIES:
+                self._valid_cache[key] = hit
+        return hit
+
     def check(self, name, node, path, rule, key_rules=None):
         """Validate node against its shallow definition. key_rules maps a key of
         node to the rule that owns an error on that key's value itself."""
+        frozen = tuple(sorted(key_rules.items())) if key_rules else None
+        ckey = None
+        if name in _CACHEABLE_CHECK_DEFS:
+            text = _canonical_key(node)
+            if text is not None:
+                ckey = (name, rule, frozen, text)
+                hit = self._check_cache.get(ckey)
+                if hit is not None:
+                    ok, cached = hit
+                    for owner, suffix, message in cached:
+                        self.add(owner, path + suffix, message)
+                    return ok
         errors = sorted(self.schema.defs[name].iter_errors(node), key=lambda e: [str(p) for p in e.path])
+        cached = []
         for error in errors:
             owner = rule
             if key_rules and len(error.path) == 1:
                 owner = key_rules.get(error.path[0], rule)
-            self.add(owner, path + _suffix(error.path), _describe(error))
-        return not errors
+            suffix = _suffix(error.path)
+            message = _describe(error)
+            cached.append((owner, suffix, message))
+            self.add(owner, path + suffix, message)
+        ok = not errors
+        if ckey is not None and len(self._check_cache) < _CHECK_CACHE_MAX_ENTRIES:
+            self._check_cache[ckey] = (ok, cached)
+        return ok
 
     def identity(self, node, path, allowed, wrong_rule):
-        kinds = [k for k in IDENTITY_KINDS if self.schema.defs[k].is_valid(node)]
-        if any(k in allowed for k in kinds):
-            return
+        allowed = tuple(allowed)
+        # Fast path first: an allowed kind that matches ends the call with
+        # no findings, exactly as the full scan below would. Only when no
+        # allowed kind matches is the remainder needed for the message.
+        for kind in allowed:
+            if self._is_valid(kind, node):
+                return
+        kinds = [k for k in IDENTITY_KINDS if k not in allowed and self._is_valid(k, node)]
         if kinds:
             wanted = " or ".join(KIND_LABEL[k] for k in allowed)
             self.add(wrong_rule, path, f"{KIND_LABEL[kinds[0]]} identity where {wanted} identity is required")
@@ -500,7 +572,35 @@ RANGES = {
 }
 MAX_CODE_POINT = 0x10FFFF
 
-R = canonical.rendering
+class _RenderingMemo:
+    """Memoized canonical rendering of identities (phase-3 hot path).
+
+    ``canonical.rendering`` is a pure-Python character loop (~75us per
+    identity); phase 3 renders every identity occurrence (100k+ on big
+    -O1 documents) while only thousands are distinct. The rendering is a
+    pure function of the input value, so a hit replays the byte-identical
+    string. The table is bounded and shared across documents in one
+    process; entries never go stale, and concurrent writers at worst
+    compute the same string twice (CPython dict stores are atomic).
+    """
+
+    def __init__(self):
+        self._cache = {}
+
+    def __call__(self, value):
+        try:
+            key = json.dumps(value, sort_keys=True, separators=(",", ":"))
+        except (TypeError, ValueError):
+            return canonical.rendering(value)
+        hit = self._cache.get(key)
+        if hit is None:
+            hit = canonical.rendering(value)
+            if len(self._cache) < _CHECK_CACHE_MAX_ENTRIES:
+                self._cache[key] = hit
+        return hit
+
+
+R = _RenderingMemo()
 
 # Revision 3 (SHOW-A1-SDR): versions older than 2.2-draft refuse the
 # empty-alts shape and the dead_end key (V6.4'c version gate).

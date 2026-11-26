@@ -744,56 +744,30 @@ public final class Wave26BBigNatDivAndMethodSplitCheck {
   }
 
   private static void methodSplitLeg() throws Exception {
-    String prop = Codegen.OUTLINE_COLD_ARMS_PROPERTY;
-    System.setProperty(prop, "true");
-    Compiled onPrim;
-    Compiled onAlg;
-    try {
-      onPrim = compileDoc(megaPrimDoc());
-      onAlg = compileDoc(megaAlgDoc());
-    } finally {
-      System.clearProperty(prop);
-    }
-    System.setProperty(prop, "false");
-    Compiled offPrim;
-    Compiled offAlg;
-    try {
-      offPrim = compileDoc(megaPrimDoc());
-      offAlg = compileDoc(megaAlgDoc());
-    } finally {
-      System.clearProperty(prop);
-    }
+    // Cold-arm outlining is committed on (Wave 26B graduate, no kill
+    // switch): both fixtures compile once, in the outlined shape.
+    Compiled onPrim = compileDoc(megaPrimDoc());
+    Compiled onAlg = compileDoc(megaAlgDoc());
 
     // Loader accepts the outlined shape (private static helpers included).
     check("w26b.split.on.prim.loader", loaderClean(onPrim.cg().className, onPrim.bytes()));
-    check("w26b.split.off.prim.loader", loaderClean(offPrim.cg().className, offPrim.bytes()));
     check("w26b.split.on.alg.loader", loaderClean(onAlg.cg().className, onAlg.bytes()));
-    check("w26b.split.off.alg.loader", loaderClean(offAlg.cg().className, offAlg.bytes()));
 
-    // Manifest signal: lifted $arm bindings exist only with outlining on.
+    // Manifest signal: lifted $arm bindings exist with outlining on.
     String onManifest = onPrim.cg().manifest(onPrim.order());
-    String offManifest = offPrim.cg().manifest(offPrim.order());
     check("w26b.split.on.prim.arm", onManifest.contains("$arm"));
-    check("w26b.split.off.prim.noarm", !offManifest.contains("$arm"));
     String onAlgManifest = onAlg.cg().manifest(onAlg.order());
     check("w26b.split.on.alg.arm", onAlgManifest.contains("$arm"));
 
-    // Dispatch stays compact with outlining; the inline baseline is large.
+    // Dispatch stays compact with outlining.
     String onDispatch = dispatchMethod(onPrim.bytes());
-    String offDispatch = dispatchMethod(offPrim.bytes());
     check("w26b.split.on.prim.dispatch.found", onDispatch != null);
-    check("w26b.split.off.prim.dispatch.found", offDispatch != null);
     int onBytes = onDispatch == null ? -1 : methodBytes(onPrim.bytes(), "b").get(onDispatch);
-    int offBytes = offDispatch == null ? -1 : methodBytes(offPrim.bytes(), "b").get(offDispatch);
     check("w26b.split.on.prim.cases", maxSwitchCases(onPrim.bytes(), onDispatch) == 10);
     check("w26b.split.on.prim.compact", onBytes >= 0 && onBytes < 800,
         onDispatch + "=" + onBytes);
-    check("w26b.split.off.prim.bloated", offBytes > onBytes,
-        "off=" + offBytes + " on=" + onBytes);
-    int onBlocks = methodBytes(onPrim.bytes(), "b").size();
-    int offBlocks = methodBytes(offPrim.bytes(), "b").size();
-    check("w26b.split.on.prim.outlined", onBlocks >= offBlocks + 8,
-        "on=" + onBlocks + " off=" + offBlocks);
+    // Outlining itself is pinned by the $arm manifest signal above plus
+    // the compact-dispatch budget (the inline baseline is larger).
 
     String onAlgDispatch = dispatchMethod(onAlg.bytes());
     check("w26b.split.on.alg.dispatch.found", onAlgDispatch != null);
@@ -802,9 +776,9 @@ public final class Wave26BBigNatDivAndMethodSplitCheck {
     check("w26b.split.on.alg.compact", onAlgBytes >= 0 && onAlgBytes < 800,
         onAlgDispatch + "=" + onAlgBytes);
 
-    // Exact runtime under normal execution, identically on and off. The
-    // scrutinee value selects the arm, so arm k runs with input k; any
-    // other tag falls to the passthrough default.
+    // Exact runtime under normal execution. The scrutinee value selects
+    // the arm, so arm k runs with input k; any other tag falls to the
+    // passthrough default.
     for (int k = 0; k < 10; k++) {
       if (k == 5) {
         continue; // Non-terminating spin arm: covered by the suspend leg.
@@ -819,15 +793,6 @@ public final class Wave26BBigNatDivAndMethodSplitCheck {
     for (int k = 0; k < 10; k++) {
       long field = 1000L + k;
       check("w26b.split.on.alg.exact." + k, runAlgDispatch(onAlg, k, field) == expectedAlg(k, field));
-      check("w26b.split.off.alg.exact." + k,
-          runAlgDispatch(offAlg, k, field) == expectedAlg(k, field));
-    }
-    for (int k = 0; k < 10; k++) {
-      if (k == 5) {
-        continue;
-      }
-      check("w26b.split.off.prim.exact." + k,
-          runIntDispatch(offPrim, "dispatch", k) == expectedPrim(k, k));
     }
     System.out.println("w26b: method split ok (" + checks + " checks)");
   }
@@ -894,23 +859,9 @@ public final class Wave26BBigNatDivAndMethodSplitCheck {
       e.printStackTrace(System.out);
     }
     try {
-      String prop = Codegen.OUTLINE_COLD_ARMS_PROPERTY;
-      System.setProperty(prop, "true");
-      Compiled on;
-      try {
-        on = compileDoc(megaPrimDoc());
-      } finally {
-        System.clearProperty(prop);
-      }
-      System.setProperty(prop, "false");
-      Compiled off;
-      try {
-        off = compileDoc(megaPrimDoc());
-      } finally {
-        System.clearProperty(prop);
-      }
-      suspendLeg(on, "on");
-      suspendLeg(off, "off");
+      // Outlining committed on: the suspend/unwind leg runs once, on the
+      // outlined shape.
+      suspendLeg(compileDoc(megaPrimDoc()), "on");
     } catch (Exception e) {
       FAILURES.add("w26b.suspend threw: " + e);
       e.printStackTrace(System.out);

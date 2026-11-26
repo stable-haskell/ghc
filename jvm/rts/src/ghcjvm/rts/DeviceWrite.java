@@ -149,10 +149,10 @@ public final class DeviceWrite {
   //
   // Small Haskell Handle writes to fd 1 (line-buffered NoFib text loops)
   // used to cost one FFM/host write(2) per chunk. When fd 1 is not a
-  // terminal (a pipe or regular file, as in benchmarks and captures) and
-  // the {@code ghcjvm.rts.stdoutBuffer} property is not {@code "false"},
+  // terminal (a pipe or regular file, as in benchmarks and captures),
   // up to 64 KiB coalesce in a plain Java buffer drained by the same lane
-  // worker with the same errno mapping. Flush rules (all cheap no-ops
+  // worker with the same errno mapping (buffering is committed on: W19-2
+  // graduate, no kill switch). Flush rules (all cheap no-ops
   // when the buffer is empty):
   // <ul>
   //   <li>before every fd-2 write (interleaved stdout/stderr ordering);</li>
@@ -163,7 +163,7 @@ public final class DeviceWrite {
   //   via a lazily-armed shutdown hook (covers forked probes that never
   //   enter Main).</li>
   // </ul>
-  // A terminal fd 1 (or the opt-out property) bypasses entirely: byte and
+  // A terminal fd 1 bypasses entirely: byte and
   // syscall behavior is then exactly today's. Large writes (at least the
   // buffer size with an empty buffer) also bypass with one native write
   // and exact short/EAGAIN semantics, preserving the blocked-pipe
@@ -180,10 +180,9 @@ public final class DeviceWrite {
 
   /**
    * Cached buffering decision (null until the first fd-1 write): buffer
-   * unless the opt-out property is set or fd 1 is a terminal. The
-   * {@code isatty} probe sets the device errno, so the decision saves and
-   * restores it; later writes reuse the bit with no probe and no errno
-   * contact.
+   * unless fd 1 is a terminal. The {@code isatty} probe sets the device
+   * errno, so the decision saves and restores it; later writes reuse the
+   * bit with no probe and no errno contact.
    */
   private static volatile Boolean stdoutBuffered;
 
@@ -198,11 +197,6 @@ public final class DeviceWrite {
    */
   private static long directWriteCount;
 
-  /** False only under {@code -Dghcjvm.rts.stdoutBuffer=false}. */
-  private static boolean stdoutBufferProp() {
-    return !"false".equals(System.getProperty("ghcjvm.rts.stdoutBuffer"));
-  }
-
   /** Whether fd-1 writes coalesce (decided once, errno-preserving). */
   private static boolean bufferingStdout() {
     Boolean b = stdoutBuffered;
@@ -215,7 +209,7 @@ public final class DeviceWrite {
         int savedErrno = DeviceErrno.get();
         boolean on;
         try {
-          on = stdoutBufferProp() && DeviceTty.isatty(1L) == 0L;
+          on = DeviceTty.isatty(1L) == 0L;
         } finally {
           DeviceErrno.set(savedErrno);
         }

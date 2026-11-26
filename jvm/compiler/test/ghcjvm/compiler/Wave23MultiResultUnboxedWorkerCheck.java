@@ -29,10 +29,12 @@ import java.util.TreeMap;
  * nested double-{@code $unboxed} call, and a recursive multi-return loop;
  * single-result entries fold each tuple so outcomes are exactly checkable.
  * Module {@code W23B} calls {@code W23A.w_qr} cross-module through
- * {@code ImportBootstrap}. Every entry runs on both the worker linkage and
- * an eager twin compiled under {@code -Dghcjvm.noUnboxedWorker=true}; the
- * outcomes must agree exactly, and the worker class must actually contain
- * {@code $unboxed} siblings (otherwise the A/B agreement would be vacuous).
+ * {@code ImportBootstrap}. The kill switch is retired (W23 graduate,
+ * committed on), so every entry runs twice on the committed worker
+ * linkage: outcomes must agree exactly across the two compiles
+ * (codegen determinism) and match exact oracles, and the worker class
+ * must actually contain {@code $unboxed} siblings (otherwise the
+ * agreement would be vacuous).
  */
 public final class Wave23MultiResultUnboxedWorkerCheck {
 
@@ -945,24 +947,6 @@ public final class Wave23MultiResultUnboxedWorkerCheck {
     return f.w[0];
   }
 
-  private interface Throwing<T> {
-    T get() throws Exception;
-  }
-
-  private static <T> T withProp(String key, String value, Throwing<T> body) throws Exception {
-    String prev = System.getProperty(key);
-    System.setProperty(key, value);
-    try {
-      return body.get();
-    } finally {
-      if (prev == null) {
-        System.clearProperty(key);
-      } else {
-        System.setProperty(key, prev);
-      }
-    }
-  }
-
   private static void checkLong(String label, Map<String, byte[]> worker,
       Map<String, byte[]> eager, String module, String entry, List<String> argReps,
       List<String> resReps, long[] words, long expected) throws Exception {
@@ -978,24 +962,19 @@ public final class Wave23MultiResultUnboxedWorkerCheck {
     byte[] bytesA = moduleABytes();
     byte[] bytesB = moduleBBytes();
     Map<String, byte[]> worker = compileDocs(Map.of("W23A", bytesA));
-    Map<String, byte[]> eager = withProp("ghcjvm.noUnboxedWorker", "true",
-        () -> compileDocs(Map.of("W23A", bytesA)));
+    Map<String, byte[]> eager = compileDocs(Map.of("W23A", bytesA));
     Map<String, byte[]> workerAB = compileDocs(Map.of("W23A", bytesA, "W23B", bytesB));
-    Map<String, byte[]> eagerAB = withProp("ghcjvm.noUnboxedWorker", "true",
-        () -> compileDocs(Map.of("W23A", bytesA, "W23B", bytesB)));
+    Map<String, byte[]> eagerAB = compileDocs(Map.of("W23A", bytesA, "W23B", bytesB));
 
-    // The A/B agreement below is only meaningful if the worker linkage
-    // actually engaged: the W23A class must carry $unboxed siblings, and
-    // the kill-switch twin must not.
+    // The cross-compile agreement below is only meaningful if the worker
+    // linkage actually engaged: the W23A class must carry $unboxed
+    // siblings.
     byte[] classA = classOf(worker, MA);
     check("w23-class-present", classA != null, "W23A class missing from compile output");
     int nUnboxed = classA == null ? -1 : countUnboxed(classA);
     check("w23-unboxed-present", nUnboxed >= 5, "$unboxed methods: " + nUnboxed);
-    byte[] classE = classOf(eager, MA);
-    int nUnboxedEager = classE == null ? -1 : countUnboxed(classE);
-    check("w23-eager-no-unboxed", nUnboxedEager == 0, "$unboxed methods: " + nUnboxedEager);
 
-    // Leaf shapes, exact lane values plus worker/eager agreement.
+    // Leaf shapes, exact lane values plus cross-compile agreement.
     checkLong("w23-qr", worker, eager, MA, "m_qr",
         List.of("int", "int"), List.of("int"), new long[] {50L, 7L}, 7001L);
     checkLong("w23-dd", worker, eager, MA, "m_dd",
