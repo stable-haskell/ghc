@@ -271,7 +271,8 @@ public final class DriverPipeline {
         Path staged = publishStage.resolve("out.jar");
         diagnostics.mark("compiler");
         Subprocess.Outcome compiledOnly = Subprocess.run(
-            compileArgv(resources, staged, userDocs, bootDocs, false),
+            compileArgv(resources, staged, userDocs, bootDocs, false,
+                compileJvmArgs(request, active)),
             resources.installHome(),
             request.timeout(),
             Map.of());
@@ -309,7 +310,8 @@ public final class DriverPipeline {
       Path programJar = tmp.resolve("program.jar");
       diagnostics.mark("compiler");
       Subprocess.Outcome compiled = Subprocess.run(
-          compileArgv(resources, programJar, allDocs, List.of(), true),
+          compileArgv(resources, programJar, allDocs, List.of(), true,
+              compileJvmArgs(request, active)),
           resources.installHome(),
           request.timeout(),
           Map.of());
@@ -595,9 +597,35 @@ public final class DriverPipeline {
   static List<String> compileArgv(
       Resources resources, Path programJar, List<Path> documents, List<Path> refDocs,
       boolean requireEntry) {
+    return compileArgv(resources, programJar, documents, refDocs, requireEntry, List.of());
+  }
+
+  /**
+   * Slice-2 profiling: backend build-JVM flags for this request,
+   * derived from the request's profiling spellings (see {@link
+   * CcsProfPhaseHook#compileJvmArgsFor}); empty unless {@code -prof}
+   * or {@code -fprof-auto*} was requested, so non-profiling backend
+   * argv stays byte-identical.
+   */
+  static List<String> compileJvmArgs(
+      SourceDriver.Request request, DriverPhaseHooks hooks) {
+    return CcsProfPhaseHook.compileJvmArgsFor(combinedExtraFrontendArgs(request, hooks));
+  }
+
+  /**
+   * Backend compile argv with extra JVM flags (see {@link
+   * #compileJvmArgs}); a null list contributes nothing, keeping the
+   * legacy argv byte-identical.
+   */
+  static List<String> compileArgv(
+      Resources resources, Path programJar, List<Path> documents, List<Path> refDocs,
+      boolean requireEntry, List<String> extraJvmArgs) {
     List<String> argv = new ArrayList<>();
     argv.add(resources.javaExe().toString());
     argv.addAll(BUILD_JVM_OPTS);
+    if (extraJvmArgs != null) {
+      argv.addAll(extraJvmArgs);
+    }
     argv.add("-cp");
     argv.add(PruneSeam.buildClasspath(resources));
     argv.add("ghcjvm.compiler.Main");

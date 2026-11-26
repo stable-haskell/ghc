@@ -139,6 +139,11 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/MaskFrame",
       "ghcjvm/rts/UnderflowFrame",
       "ghcjvm/rts/ProfileFrame",
+      // Slice 2 (-fprof-auto): profiling-compiled entry blocks name
+      // CostCentreStack.pushCcs plus the interned CostCentre carrier
+      // (See Note [Profiling Attribution in Codegen] in Codegen).
+      "ghcjvm/rts/CostCentreStack",
+      "ghcjvm/rts/CostCentreStack$CostCentre",
       "ghcjvm/rts/CaptureFrame",
       "ghcjvm/rts/StackCapture",
       "ghcjvm/rts/ApStack",

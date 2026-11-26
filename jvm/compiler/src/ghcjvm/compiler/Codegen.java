@@ -173,6 +173,68 @@ final class Codegen {
   static final MethodTypeDesc MT_MD5_INIT = MethodTypeDesc.of(CD_void, CD_ADDR);
   static final MethodTypeDesc MT_MD5_UPDATE = MethodTypeDesc.of(CD_void, CD_ADDR, CD_ADDR, CD_int);
   static final MethodTypeDesc MT_MD5_FINISH = MethodTypeDesc.of(CD_void, CD_ADDR, CD_ADDR);
+  // Slice 2 (-fprof-auto / CostCentreStack attribution): the only RTS
+  // entry points profiling bytecode may name
+  // (See Note [Profiling Attribution in Codegen]). Generated code never
+  // names compiler properties.
+  static final ClassDesc CD_CCS = ClassDesc.of("ghcjvm.rts.CostCentreStack");
+  static final ClassDesc CD_CC = ClassDesc.of("ghcjvm.rts.CostCentreStack$CostCentre");
+  static final ClassDesc CD_HSEXCEPTION = ClassDesc.of("ghcjvm.rts.HsException");
+  static final MethodTypeDesc MT_INTERN_CC =
+      MethodTypeDesc.of(CD_CC, CD_String, CD_String);
+  static final MethodTypeDesc MT_PUSH_CCS =
+      MethodTypeDesc.of(CD_boolean, CD_FIBER, CD_CC);
+  /**
+   * Slice 2 compile-time profiling gate. When {@code
+   * -Dghcjvm.codegen.prof=true}, top-level entry blocks push their
+   * auto-SCC ({@code module.name}) via {@link #emitCcsEntry} and
+   * {@code prof} ticks lower transparently; unset (the default) emits
+   * byte-identical bytecode to before. Read at emit time so A/B
+   * measurement compiles the module twice. The only production path
+   * that sets it is the backend build-JVM argv the driver derives
+   * from {@code CcsProfPhaseHook} ({@code -prof}/{@code -fprof-auto});
+   * generated code never names this property.
+   *
+   * <p>See Note [Profiling Attribution in Codegen].
+   */
+  static final String PROF_ATTRIBUTION_PROPERTY = "ghcjvm.codegen.prof";
+
+  static boolean profilingAttribution() {
+    return Boolean.getBoolean(PROF_ATTRIBUTION_PROPERTY);
+  }
+
+  /*
+   * Note [Profiling Attribution in Codegen]
+   *
+   * <p>Slice 2 wires {@code -fprof-auto} attribution into code
+   * generation behind {@link #PROF_ATTRIBUTION_PROPERTY} (default
+   * unset/off). JSTG carries only abstract CCS markers ({@code
+   * current/caf/singleton/dont-care}), never cost-centre names, so an
+   * auto-SCC names its top-level binding ({@code module.name} from the
+   * binding {@link Jstg.Ident}).
+   *
+   * <p>When the gate is ON, {@link #emitCcsEntry} runs once at the top
+   * of every top-level entry path ({@link #emitFunctionTail}, shared by
+   * {@code bN} and {@code bN$direct} so exactly one push executes per
+   * logical entry, ahead of the loop head so backedges never re-push),
+   * interning the centre and pushing it with {@code
+   * CostCentreStack.pushCcs} (an explicit {@code SetCcsFrame}: normal
+   * return and exceptional unwind both restore the enclosing CCS, so
+   * the push is LIFO-balanced on every exit). A {@code false} push
+   * with a non-null {@code Fiber.raised} returns {@code Abi.RAISE}
+   * (the {@link Fiber#reserve} contract); a {@code false} push with no
+   * payload (runtime profiling off) falls through untouched. Null or
+   * empty module/centre names emit nothing (fail-closed, zero
+   * overhead). {@code prof} ticks lower transparently onto the
+   * enclosing auto-SCC; every other tick keeps the legacy refusal.
+   *
+   * <p>When the gate is OFF, every emitter takes its legacy branch, so
+   * output is byte-identical to before (zero overhead, zero bytecode
+   * bloat, same refusals). The RTS half stays double-gated: {@code
+   * pushCcs} is inert unless runtime profiling is armed ({@code +RTS
+   * -p}), so profiling-compiled code run without {@code +RTS -p} is
+   * still correct.
+   */
   /**
    * Wave 41-02 (iso-w41-02): unboxed scalar-result thunk gate. When {@code
    * -Dghcjvm.codegen.unboxedPrimThunk=true}, a dynamic thunk whose body
@@ -6194,12 +6256,63 @@ final class Codegen {
   }
 
   /**
+   * Slice-2 attribution decision
+   * (See Note [Profiling Attribution in Codegen]): true exactly when
+   * the compile-time gate is armed and a non-empty {@code
+   * (module, name)} centre is available. Null or empty names refuse
+   * (fail-closed, zero overhead); the gate OFF refuses everything,
+   * keeping default bytecode byte-identical.
+   */
+  static boolean profilingAttributionFor(String module, String name) {
+    return profilingAttribution()
+        && module != null && !module.isEmpty()
+        && name != null && !name.isEmpty();
+  }
+
+  /**
+   * Slice 2 (-fprof-auto) entry attribution
+   * (See Note [Profiling Attribution in Codegen]). With the
+   * compile-time gate OFF (or a null/empty module or centre name) this
+   * emits nothing, so default bytecode stays byte-identical. With the
+   * gate ON it interns the
+   * binding's auto-SCC and pushes it with {@code
+   * CostCentreStack.pushCcs} ({@code (Fiber, CostCentre) -> boolean}).
+   * The fiber rides local 1 on every entry path ({@code bN}, {@code
+   * bN$direct}, THUNK blocks). A failed push with a raised payload
+   * returns {@code Abi.RAISE} (the {@link Fiber#reserve} contract); a
+   * failed push with no payload (runtime profiling off) falls through.
+   */
+  private void emitCcsEntry(Ident fn, Method m) {
+    if (!profilingAttributionFor(fn.module(), fn.name())) {
+      return;
+    }
+    String module = fn.module();
+    String cc = fn.name();
+    CodeBuilder cb = m.cb;
+    Label cont = cb.newLabel();
+    cb.aload(1);
+    cb.ldc(module);
+    cb.ldc(cc);
+    cb.invokestatic(CD_CC, "intern", MT_INTERN_CC);
+    // Stack: [fiber, centre], exactly the pushCcs operands.
+    cb.invokestatic(CD_CCS, "pushCcs", MT_PUSH_CCS);
+    cb.ifne(cont);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "raised", CD_HSEXCEPTION);
+    cb.ifnull(cont);
+    cb.ldc(Abi.RAISE);
+    cb.ireturn();
+    cb.labelBinding(cont);
+  }
+
+  /**
    * W11-1: the function body shared by {@code b<N>} (register prologue) and
    * {@code b<N>$direct} (scalar parameters). Loop anchors, fast-path
    * intrinsics and the STG body are identical; only parameter intake differs.
    */
   private void emitFunctionTail(Ident fn, Closure cl, WorkerBridge.Sub sub, BlockSpec spec,
       Method m, List<Local> params) throws Failure {
+    emitCcsEntry(fn, m);
     if (sub == null && TmcLowering.isEnabled()) {
       Optional<TmcLowering.Plan> tmc = TmcLowering.analyze(fn, cl, doc.constructors());
       if (tmc.isPresent()) {
@@ -7292,7 +7405,18 @@ final class Codegen {
           primop(op, k, m, slot);
         }
       }
-      case TickE t -> throw new Failure("tick reached code generation");
+      case TickE t -> {
+        // Slice 2 (-fprof-auto): a prof tick marks an SCC attribution
+        // scope, and the enclosing top-level binding already pushed its
+        // auto-SCC (See Note [Profiling Attribution in Codegen]), so the
+        // tick lowers transparently. Disabled or non-prof ticks keep the
+        // legacy refusal, byte-identical to before.
+        if (profilingAttribution() && "prof".equals(t.tick())) {
+          expr(t.body(), k, m, slot);
+        } else {
+          throw new Failure("tick reached code generation");
+        }
+      }
     }
   }
 

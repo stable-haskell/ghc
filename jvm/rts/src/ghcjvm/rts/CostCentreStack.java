@@ -37,13 +37,17 @@ import java.util.concurrent.ConcurrentHashMap;
  *       bytecode bloat. {@link SetCcsFrame} is a direct {@code return}/
  *       {@code unwind} override with no allocation, masking, scheduling,
  *       or JMM side effect beyond the single carrier store.</li>
- *   <li>Codegen emission of {@code scc} annotations as {@code SetCcsFrame}
+ *   <li>Codegen emission of {@code scc} attribution as {@code SetCcsFrame}
  *       pushes (including {@code -prof} / {@code -fprof-auto} frontend
- *       flags) is a later slice: Slice 1 covers the RTS carrier, the
- *       {@code +RTS -p} / {@code +RTS -xc} runtime gating
+ *       flags) is Slice 2: top-level entry blocks push their auto-SCC
+ *       behind the compile-time gate ({@code -Dghcjvm.codegen.prof},
+ *       armed from the frontend flags by the driver hook), and stay
+ *       byte-identical when it is off. Slice 1 covers the RTS carrier,
+ *       the {@code +RTS -p} / {@code +RTS -xc} runtime gating
  *       ({@link ProfReportEmitter#parseRtsArgs}), thunk-entry restoration
  *       ({@link #enterThunk}), {@code -xc} formatting, and the {@code .prof}
- *       writer. Compiler driver hooks stay untouched.</li>
+ *       writer. The Slice-2 entry attribution itself is documented in
+ *       the compiler's {@code Codegen}.</li>
  * </ul>
  *
  * <p>Fail-closed rules: null fibers, null centres, and null stacks make the

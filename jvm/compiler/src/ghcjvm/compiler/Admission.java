@@ -2161,7 +2161,19 @@ public final class Admission {
             rollbackScope(env, repLog, 0);
           }
         }
-        case TickE t -> needFeature("ticks", "tick " + t.tick());
+        case TickE t -> {
+          // Slice 2 (-fprof-auto): a prof tick is an SCC attribution
+          // scope whose centre is the enclosing top-level auto-SCC
+          // (See Note [Profiling Attribution in Codegen] in Codegen).
+          // With the compile-time gate armed it admits and checks the
+          // wrapped body; disabled or non-prof ticks keep the legacy
+          // refusal, byte-identical to before.
+          if (Codegen.profilingAttribution() && "prof".equals(t.tick())) {
+            expr(t.body(), env);
+          } else {
+            needFeature("ticks", "tick " + t.tick());
+          }
+        }
       }
     }
 

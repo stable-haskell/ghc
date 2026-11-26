@@ -13,8 +13,8 @@ import java.util.Optional;
  *
  * <p>Recognizes the Slice-1 profiling spellings wherever the driver
  * accepts flags — compile-time {@code -prof}, {@code -px}, {@code
- * -fprof-auto*} (recognition only; {@code scc} codegen emission is a
- * later slice), {@code -fno-prof*} (last-wins override that disarms),
+ * -fprof-auto*} (Slice-2 {@code scc} codegen emission via {@link
+ * #compileJvmArgs}), {@code -fno-prof*} (last-wins override that disarms),
  * and runtime {@code +RTS -p} / {@code +RTS -xc} / {@code -po} inside
  * {@code +RTS ... -RTS} brackets — and maps them consistently onto the
  * runtime system properties the RTS honors ({@code
@@ -47,9 +47,9 @@ public final class CcsProfPhaseHook implements DriverPhaseHooks {
    * Parsed Slice-1 profiling request. {@code prof} arms {@code .prof}
    * attribution, {@code xc} arms {@code -xc} exception traces, {@code
    * fprofAuto} records that a {@code -fprof-auto*} compile flag was
-   * seen (codegen emission is a later slice: recognition only), and
-   * {@code profOutput} is the {@code -po} output path, or null for
-   * the default.
+   * seen (Slice-2 codegen emission: the backend build JVM is armed via
+   * {@link #compileJvmArgs}), and {@code profOutput} is the {@code
+   * -po} output path, or null for the default.
    */
   public record CcsProfOptions(boolean prof, boolean xc, boolean fprofAuto, String profOutput) {}
 
@@ -215,6 +215,46 @@ public final class CcsProfPhaseHook implements DriverPhaseHooks {
   /** The runtime JVM properties for this hook's own options. */
   public List<String> runtimeJvmArgs() {
     return runtimeJvmArgs(options);
+  }
+
+  /**
+   * Maps parsed options onto the backend build-JVM system properties
+   * the compiler honors ({@code -Dghcjvm.codegen.prof=true}, read at
+   * emit time by the Slice-2 attribution in {@code Codegen}). Armed
+   * exactly when compile-time profiling was requested ({@code -prof}
+   * or {@code -fprof-auto*}); empty otherwise, so non-profiling
+   * backend argv stays byte-identical. Null options fail closed
+   * loudly. This arms the Slice-2 profiling-attribution gate documented
+   * in the compiler's {@code Codegen}.
+   */
+  public static List<String> compileJvmArgs(CcsProfOptions opts) {
+    Objects.requireNonNull(opts, "profiling options");
+    if (opts.prof() || opts.fprofAuto()) {
+      return List.of("-Dghcjvm.codegen.prof=true");
+    }
+    return List.of();
+  }
+
+  /** The backend build-JVM properties for this hook's own options. */
+  public List<String> compileJvmArgs() {
+    return compileJvmArgs(options);
+  }
+
+  /**
+   * Maps raw frontend args onto backend build-JVM args in one step.
+   * Invalid profiling spellings arm nothing (the {@link
+   * #beforeFrontend} gate already refused the build before any stage
+   * runs); a null input likewise arms nothing.
+   */
+  public static List<String> compileJvmArgsFor(List<String> frontendArgs) {
+    if (frontendArgs == null) {
+      return List.of();
+    }
+    try {
+      return compileJvmArgs(parse(frontendArgs));
+    } catch (IllegalArgumentException e) {
+      return List.of();
+    }
   }
 
   /**
