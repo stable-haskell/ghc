@@ -718,7 +718,7 @@ const cv = document.getElementById('raster'), ctx = cv.getContext('2d');
 ctx.imageSmoothingEnabled = false;
 const bandbar = document.getElementById('bands'), info = document.getElementById('info'),
       score = document.getElementById('score'), rowlabels = document.getElementById('rowlabels'),
-      progress = document.getElementById('progress'), baselineEl = document.getElementById('baseline'),
+      baselineEl = document.getElementById('baseline'),
       tip = document.getElementById('tip');
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
@@ -921,7 +921,6 @@ function pixelCardFor(x, row, y, fr, colIdx, base, prev) {
 }
 function renderRows(fr, colIdx, base) {
   rowlabels.innerHTML = '';
-  progress.innerHTML = '';
   hideTip();
   const W = colIdx.length;
   const rowH = Math.max(10, cv.height / Math.max(fr.length + (base ? 1 : 0), 1));
@@ -958,11 +957,6 @@ function renderRows(fr, colIdx, base) {
   let prev = null;
   fr.forEach((row) => {
     rowlabels.appendChild(labelDiv(shortHash(row.r.commit), row, base, prev, '', false));
-    const p = document.createElement('div');
-    p.className = 'progline';
-    p.textContent = shortHash(row.r.commit);
-    p.title = rowTip(row, colIdx, base, prev);
-    progress.appendChild(p);
     prev = row;
   });
   markBandButtons();
@@ -1212,8 +1206,6 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
            ".tip-summary{margin-top:6px;color:#f1f5f9}\n"
            ".sw{display:inline-block;width:12px;height:12px;border:1px solid #64748b;border-radius:2px}\n"
            ".rowlabel.basediv{border-top:1px solid #475569;color:#a3e635}\n"
-           "#progress{font-family:monospace;font-size:11px;margin:6px 0}\n"
-           ".progline{margin:1px 0}\n"
            "select,input{margin:2px}\n</style>\n</head>\n<body>\n"
            "<h2>" + html.escape(title) + "</h2>\n"
            + legend_html()
@@ -1239,7 +1231,6 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
            "<div id=\"matrixWrap\"><div id=\"rowlabels\"></div>"
            "<canvas id=\"raster\"></canvas></div>\n<div id=\"info\"></div>\n"
            "<div id=\"tip\" role=\"tooltip\"></div>\n"
-           "<div id=\"progress\"></div>\n"
            "<script>\nwindow.PIXEL_MATRIX = " + data + ";\n</script>\n"
            "<script>\n" + VIEWER_JS + "\n</script>\n</body>\n</html>\n")
     return doc
