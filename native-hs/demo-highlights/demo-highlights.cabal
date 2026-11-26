@@ -42,6 +42,7 @@ library
     , DemoHighlightsPins
     , DemoHighlightsBuilder
     , DemoHighlightsAccept
+    , DemoHighlightsCli
 
 executable ghc-demo-highlights
   import:           warnings

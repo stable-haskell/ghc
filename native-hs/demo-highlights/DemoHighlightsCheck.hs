@@ -50,6 +50,7 @@ import DemoHighlightsCatalog
   , knownPreprocessors
   , tarballPinned
   )
+import DemoHighlightsCli (triadChecks)
 import DemoHighlightsPins (lookupPin, pinTable)
 
 -- | One assertion outcome.
@@ -126,9 +127,10 @@ runAll srcDir lockPath nixPath outPath mdPath = do
   let md = renderSuiteMd (show now) ghcLabel jvmLabel jvmLabel2 verdicts cbitsPresent
   writeFile mdPath md
   schemaOut <- return (schemaChecks json verdicts)
+  let cliOut = [Outcome ("cli-triad " ++ label) ok | (label, ok) <- triadChecks]
   interpOut <- interpreterScan srcDir
   mdOut <- return (markdownChecks md verdicts)
-  let allOut = staticOut ++ poisonOut ++ pinOut ++ tamperOut ++ fst unpacked ++ concatMap snd sliceOut ++ cbitsOut ++ schemaOut ++ interpOut ++ mdOut
+  let allOut = staticOut ++ poisonOut ++ pinOut ++ tamperOut ++ fst unpacked ++ concatMap snd sliceOut ++ cbitsOut ++ schemaOut ++ cliOut ++ interpOut ++ mdOut
       fails = [ocLabel o | o <- allOut, not (ocPass o)]
   putStrLn ("assertions=" ++ show (length allOut) ++ " failures=" ++ show (length fails))
   mapM_ (\v -> putStrLn ("slice " ++ svSlice v ++ " native=" ++ show (svNativeMs v) ++ "ms temurin=" ++ show (svJvmMs v) ++ "ms graalvm=" ++ show (svJvm2Ms v) ++ "ms bytes=" ++ show (svBytes v) ++ " " ++ verdictLabel v)) verdicts
@@ -419,6 +421,7 @@ interpreterScan srcDir = do
         [ "DemoHighlightsCatalog.hs"
         , "DemoHighlightsBuilder.hs"
         , "DemoHighlightsAccept.hs"
+        , "DemoHighlightsCli.hs"
         , "DemoHighlightsMain.hs"
         , "DemoHighlightsCheck.hs"
         , "DemoHighlightsPins.hs"
