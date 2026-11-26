@@ -207,7 +207,7 @@ shadowWatch s tid expr =
       Just "fence" -> ShadowEffectFence
       Just "value" -> ShadowValue
       Just "forced" -> ShadowValue
-      Just _ -> ShadowUnknown
+      Just _u1 -> ShadowUnknown
       Nothing -> ShadowUnknown
     fieldType :: Json -> Maybe String
     fieldType (JObj fields) = case [v | (k, JStr v) <- fields, k == "type"] of

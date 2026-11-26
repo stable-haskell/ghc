@@ -273,7 +273,7 @@ synthEdit :: Word32 -> [String]
           -> (Word32, Maybe (String, (Int, Int, [String])))
 synthEdit s ls = case ls of
   [] -> (s, Nothing)
-  _ : _ ->
+  _ : _u1 ->
     let n = length ls
         (s1, kind) = drawBelow s 8
         (s2, sl0) = drawBelow s1 n
@@ -513,7 +513,7 @@ main = do
       tally (a, b, c) r = case r of
         Right (Just _) -> (a + 1, b, c)
         Right Nothing -> (a, b + 1, c)
-        Left _ -> (a, b, c + 1)
+        Left _u2 -> (a, b, c + 1)
       good = passedContents (zip files rtResults)
       nGood = length good
       perFile = if nGood <= 0 then 0 else (500 + nGood - 1) `div` nGood

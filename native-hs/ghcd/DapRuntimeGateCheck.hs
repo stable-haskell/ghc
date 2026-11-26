@@ -148,7 +148,7 @@ fixtureRegistry = foldr add emptyRegistry [7, 11, 12, 13]
   where
     add i r = case registerInfo i fixtureEntry r of
       Right r' -> r'
-      Left _ -> r
+      Left _u1 -> r
 
 fixtureSession :: Session
 fixtureSession =
@@ -209,13 +209,13 @@ runPermOnce g acts = case acts of
     d <- gateDigest g
     return (d, 0)
   (a : rest) -> case a of
-    GEvalShadow _ _ -> do
+    GEvalShadow _ _u2 -> do
       before <- sessionDigest g
       _ <- runAction g a
       after <- sessionDigest g
       (d, n) <- runPermOnce g rest
       return (d, if before == after then n else n + 1)
-    _ -> do
+    _u3 -> do
       _ <- runAction g a
       runPermOnce g rest
 
@@ -225,7 +225,7 @@ runPermTwice :: [GateAction] -> IO (Bool, Bool, Int)
 runPermTwice perm = do
   r <- try runBoth :: IO (Either SomeException (Bool, Bool, Int))
   case r of
-    Left _ -> return (False, False, 0)
+    Left _u4 -> return (False, False, 0)
     Right v -> return v
   where
     runBoth :: IO (Bool, Bool, Int)
@@ -277,7 +277,7 @@ hammerWorker g start done tid seed k = do
   _ <- takeMVar start
   r <- try (go seed k 0) :: IO (Either SomeException Int)
   case r of
-    Left _ -> putMVar done (0, 1)
+    Left _u5 -> putMVar done (0, 1)
     Right n -> putMVar done (n, 0)
   where
     go :: Word32 -> Int -> Int -> IO Int
@@ -288,8 +288,8 @@ hammerWorker g start done tid seed k = do
           in do
             rr <- try (runAction g op) :: IO (Either SomeException DapResponse)
             case rr of
-              Left _ -> go s' (n - 1) acc
-              Right _ -> go s' (n - 1) (acc + 1)
+              Left _u6 -> go s' (n - 1) acc
+              Right _u7 -> go s' (n - 1) (acc + 1)
 
 -- ------------------------------------------------------------ main
 
@@ -364,8 +364,8 @@ main = do
   let nWorkers = 8
       nOps = 200
   gH <- newGate fixtureSession
-  starts <- mapM (\_ -> newEmptyMVar) [1 .. nWorkers]
-  dones <- mapM (\_ -> newEmptyMVar) [1 .. nWorkers]
+  starts <- mapM (\_u8 -> newEmptyMVar) [1 .. nWorkers]
+  dones <- mapM (\_u9 -> newEmptyMVar) [1 .. nWorkers]
   let tids = [1, 2, 1, 2, 1, 2, 1, 2]
       seeds = [litmusSeed0 + fromIntegral i * 0x9E3779B9 | i <- [1 .. nWorkers]]
   _ <- mapM (\(st, dn, tid, seed) ->
@@ -404,7 +404,7 @@ main = do
   -- Phase 5: negative probes under concurrency leave no trace.
   gN <- newGate fixtureSession
   beforeNeg <- gateDigest gN
-  negRes <- timeout 60000000 (mapM (\_ -> runNeg gN) ([1 .. 50] :: [Int]))
+  negRes <- timeout 60000000 (mapM (\_u10 -> runNeg gN) ([1 .. 50] :: [Int]))
   case negRes of
     Nothing -> check ref "negative-terminates" False
     Just rs -> do

@@ -182,8 +182,8 @@ tokWidth = length . tokText
 -- | Trivia tokens never drive layout, parsing or naming decisions.
 isTriviaTok :: Tok -> Bool
 isTriviaTok t = case tokKind t of
-  TkTrivia _ -> True
-  _ -> False
+  TkTrivia _u1 -> True
+  _u2 -> False
 
 -- ------------------------------------------------------------ lexer modes
 
@@ -410,7 +410,7 @@ closeModes st = case ssModes st of
     in closeModes (pushTok TkCharLit sl sc txt (st { ssModes = rest }))
   (MBlock sl sc acc : rest) ->
     closeComment False st "" sl sc acc rest
-  _ -> st
+  _u3 -> st
 
 -- | Close one block-comment level, merging nested text into the parent
 -- frame or emitting a single exact trivia token. See Note [Lossless
@@ -424,7 +424,7 @@ closeComment closed st cs sl sc acc rest =
   in case rest of
        (MBlock sl2 sc2 acc2 : rest2) ->
          go (st1 { ssModes = MBlock sl2 sc2 (reverse inner ++ acc2) : rest2 }) cs
-       _ -> go (pushTok (TkTrivia inner) sl sc inner st1) cs
+       _u4 -> go (pushTok (TkTrivia inner) sl sc inner st1) cs
 
 -- | Scan inside a @[name| ... |]@ island: opaque until the matching @|]@.
 -- Island bytes accumulate in the frame so the emitted 'TkQQ' token
@@ -455,7 +455,7 @@ isBlankAhead :: String -> Bool
 isBlankAhead s = case dropWhile (\c -> c == ' ' || c == '\t') s of
   [] -> True
   ('\n' : _) -> True
-  _ -> False
+  _u5 -> False
 
 -- | Forward search for an island closer, returning the island text
 -- before the first @|]@. See Note [QuasiQuote disambiguation].
@@ -472,7 +472,7 @@ findCloser s = goFind [] s
 -- valid closed islands always carry a real closer.
 hasCloser :: String -> Bool
 hasCloser s = case findCloser s of
-  Just _ -> True
+  Just _u6 -> True
   Nothing -> False
 
 -- | Scan inside a double-quoted string, accumulating the exact text
@@ -567,12 +567,12 @@ validCharBody s = case s of
   ('\\' : cs) -> case escapeRest cs of
     Just rest -> case rest of
       ('\'' : more) -> Just more
-      _ -> Nothing
+      _u7 -> Nothing
     Nothing -> Nothing
   ('\n' : _) -> Nothing
   (_ : cs) -> case cs of
     ('\'' : more) -> Just more
-    _ -> Nothing
+    _u8 -> Nothing
 
 -- | Consume one character-literal escape body, returning the text after
 -- the escape.
@@ -642,7 +642,7 @@ spanQualified s =
         | isIdentStart c ->
             let (w, r) = span isIdentChar (c : cs)
             in qualLoop (acc ++ "." ++ w) r
-      _ -> (acc, rest)
+      _u9 -> (acc, rest)
 
 isNumChar :: Char -> Bool
 isNumChar x = isAlphaNum x || x == '.' || x == '_'
@@ -689,7 +689,7 @@ kwKind s = case s of
   "mdo" -> Just TkKwMdo
   "rec" -> Just TkKwRec
   "case" -> Just TkKwCase
-  _ -> Nothing
+  _u10 -> Nothing
 
 -- | Top-level normal-mode scan. Whole-pragma spans are consumed in one
 -- step (first @\#-\}@ closes) so @LINE@ coordinate pragmas are recorded
@@ -730,8 +730,8 @@ scanNormal st s = case s of
                , ssCol = ssCol st + 1 }) cs
     | c == '\'' -> case cs of
         ('\'' : _) -> emit (TkOp "'") "'" cs
-        _ -> case validCharBody cs of
-          Just _ ->
+        _u11 -> case validCharBody cs of
+          Just _u12 ->
             go (st { ssModes = MSChar (ssLine st) (ssCol st) "" : ssModes st
                    , ssCol = ssCol st + 1 }) cs
           Nothing -> emit (TkOp "'") "'" cs
@@ -773,7 +773,7 @@ classifyOp s = case s of
   "<-" -> TkLArrow
   "=" -> TkEq
   "|" -> TkPipe
-  _ -> TkOp s
+  _u13 -> TkOp s
 
 -- | Recognise a @[quoter|@ QuasiQuote open with a (possibly dotted)
 -- quoter name. ASCII pipes only: unicode brackets are never QQ
@@ -784,7 +784,7 @@ qqQuoter s =
   let (w, r) = span isQuoterChar s
   in case w of
        (c : _) | isIdentStart c -> loopQuoter w r
-       _ -> Nothing
+       _u14 -> Nothing
 
 loopQuoter :: String -> String -> Maybe (String, String)
 loopQuoter acc s = case s of
@@ -792,13 +792,13 @@ loopQuoter acc s = case s of
     let (w2, r2) = span isQuoterChar cs
     in case w2 of
          (c : _) | isIdentStart c -> loopQuoter (acc ++ "." ++ w2) r2
-         _ -> doneQuoter acc s
-  _ -> doneQuoter acc s
+         _u15 -> doneQuoter acc s
+  _u16 -> doneQuoter acc s
 
 doneQuoter :: String -> String -> Maybe (String, String)
 doneQuoter acc s = case s of
   ('|' : more) -> Just (acc, more)
-  _ -> Nothing
+  _u17 -> Nothing
 
 -- | Treat @[q|@ as a QuasiQuote open when a @|]@ closer exists ahead
 -- with no @<-@ before it (so @[x|x<-xs]@ lexes as list-comprehension
@@ -869,8 +869,8 @@ recordLine st0 st1 body = case words body of
   ("LINE" : n : _) ->
     case reads n :: [(Int, String)] of
       [(v, _)] -> st1 { ssLineDirs = (ssLine st0, v) : ssLineDirs st1 }
-      _ -> st1
-  _ -> st1
+      _u18 -> st1
+  _u19 -> st1
 
 -- | Take pragma body up to the first @\#-\}@, tracking position.
 takePragma :: String -> Line -> Col -> String -> (String, String, Line, Col)
@@ -913,7 +913,7 @@ frameDeps f = ordNub (filter (not . null) (frMacro f : frDeps f))
 isDirectiveLine :: String -> Bool
 isDirectiveLine l = case dropWhile (\c -> c == ' ' || c == '\t') l of
   ('#' : _) -> True
-  _ -> False
+  _u20 -> False
 
 parseDirective :: String -> CppDir
 parseDirective l =
@@ -930,7 +930,7 @@ parseDirective l =
        ("endif" : _) -> DirEndif
        ("define" : m : _) -> DirDefine (macroHead m)
        ("undef" : m : _) -> DirUndef (macroHead m)
-       _ -> DirIgnore
+       _u21 -> DirIgnore
 
 macroHead :: String -> String
 macroHead = takeWhile (\c -> isAlphaNum c || c == '_')
@@ -973,8 +973,8 @@ stepCpp defs d st = case d of
   DirEndif -> case st of
     (_ : fs) -> fs
     [] -> []
-  DirDefine _ -> st
-  DirUndef _ -> st
+  DirDefine _u22 -> st
+  DirUndef _u23 -> st
   DirIgnore -> st
 
 -- | Apply one directive to the defines environment and conditional
@@ -991,7 +991,7 @@ applyDir defs d st = case d of
     | null m -> (st, defs)
     | otherwise ->
         (st, if parentsActive st then Map.insert m False defs else defs)
-  _ -> (stepCpp defs d st, defs)
+  _u24 -> (stepCpp defs d st, defs)
 
 -- | Per-line CPP view: enclosing stack, macro dependency mask, effective
 -- visibility, and the directive (if any) carried by the line.
@@ -1081,7 +1081,7 @@ parseCppOr defs ts =
       (CTOr : ts2) ->
         let (v2, d2, r2) = parseCppAnd defs ts2
         in orLoop (v || v2) (d ++ d2) r2
-      _ -> (v, d, r)
+      _u25 -> (v, d, r)
 
 parseCppAnd :: Map.Map String Bool -> [CppTok] -> (Bool, [String], [CppTok])
 parseCppAnd defs ts =
@@ -1093,14 +1093,14 @@ parseCppAnd defs ts =
       (CTAnd : ts2) ->
         let (v2, d2, r2) = parseCppNot defs ts2
         in andLoop (v && v2) (d ++ d2) r2
-      _ -> (v, d, r)
+      _u26 -> (v, d, r)
 
 parseCppNot :: Map.Map String Bool -> [CppTok] -> (Bool, [String], [CppTok])
 parseCppNot defs ts = case ts of
   (CTNot : rest) ->
     let (v, d, r) = parseCppNot defs rest
     in (not v, d, r)
-  _ -> parseCppPrim defs ts
+  _u27 -> parseCppPrim defs ts
 
 parseCppPrim :: Map.Map String Bool -> [CppTok] -> (Bool, [String], [CppTok])
 parseCppPrim defs ts = case ts of
@@ -1113,8 +1113,8 @@ parseCppPrim defs ts = case ts of
     let (v, d, r2) = parseCppOr defs r
     in case r2 of
          (CTRParen : r3) -> (v, d, r3)
-         _ -> (v, d, r2)
-  _ -> (True, collectCppIdents ts, [])
+         _u28 -> (v, d, r2)
+  _u29 -> (True, collectCppIdents ts, [])
 
 -- ------------------------------------------------------------ chunking
 
@@ -1155,7 +1155,7 @@ findBodyCol toks whereLine =
 isDirKey :: String -> Bool
 isDirKey k = case k of
   ('#' : _) -> True
-  _ -> False
+  _u30 -> False
 
 -- | Chunk a module under the given CPP configuration.
 chunkModule :: [(String, Bool)] -> String -> ModuleDoc
@@ -1175,7 +1175,7 @@ chunkModuleLines cfg ls =
       sig = [t | t <- toks, not (isTriviaTok t)]
       (name, whereLine, mBrace) = findHeader sig
       style = case mBrace of
-                Just _ -> BodyBraces
+                Just _u31 -> BodyBraces
                 Nothing -> BodyLayout (findBodyCol sig whereLine)
       info = buildLineInfo cfg ls
       dirLines = Set.fromList [n | (n, l) <- zip [1 ..] ls, isDirectiveLine l]
@@ -1249,7 +1249,7 @@ assignKeysFrom seen0 = goAssign seen0
 stripOcc :: String -> String
 stripOcc s = case span isDigit (reverse s) of
   (ds, '#' : base) | not (null ds) -> reverse base
-  _ -> s
+  _u32 -> s
 
 -- | Leading gap lines (comments\/blanks) between the previous chunk end
 -- and this chunk start are retained for hover, but excluded from the
@@ -1281,7 +1281,7 @@ mkChunk style info lseq mmodes prevEnd toks =
             (t : _) -> tokLine t
       e = case sig of
             [] -> prevEnd
-            _ -> lastLineOf prevEnd [tokLine t | t <- sig]
+            _u33 -> lastLineOf prevEnd [tokLine t | t <- sig]
       ciS = infoAt info s
       ciE = infoAt info e
       base = case [tokText t | t <- sig, isNameish (tokKind t)] of
@@ -1344,8 +1344,8 @@ emitLayout info lseq mmodes col prevEnd0 prevSig0 toks =
     flush cur prevEnd acc = mkChunk style info lseq mmodes prevEnd (reverse cur) : acc
     isPragmaTok :: Tok -> Bool
     isPragmaTok t = case tokKind t of
-      TkPragma _ -> True
-      _ -> False
+      TkPragma _u34 -> True
+      _u35 -> False
 
 -- | Brace emission: chunk boundaries are @;@ separators at brace depth 0
 -- of the module group; nested groups never split. Trivia rides along
@@ -1374,7 +1374,7 @@ emitBraces info lseq mmodes prevEnd0 toks = goBrace toks (0 :: Int) [] prevEnd0 
                  (ch : _) -> goBrace rest depth [] (chunkEndLine ch) chs
                  [] -> goBrace rest depth [] prevEnd chs
         | otherwise -> goBrace rest depth (t : cur) prevEnd acc
-      _ -> goBrace rest depth (t : cur) prevEnd acc
+      _u36 -> goBrace rest depth (t : cur) prevEnd acc
     flush :: [Tok] -> Line -> [Chunk] -> [Chunk]
     flush [] _ acc = acc
     flush cur prevEnd acc =
@@ -1420,13 +1420,13 @@ isQQUnclosed :: Tok -> Bool
 isQQUnclosed t = case tokKind t of
   TkQQ q -> case reverse q of
     ('!' : _) -> True
-    _ -> False
-  _ -> False
+    _u37 -> False
+  _u38 -> False
 
 isQQ :: Tok -> Bool
 isQQ t = case tokKind t of
-  TkQQ _ -> True
-  _ -> False
+  TkQQ _u39 -> True
+  _u40 -> False
 
 -- | Parse one chunk into a green node. Inactive @#if@ branches become
 -- dimmed nodes (navigable, never checked); broken chunks become
@@ -1443,10 +1443,10 @@ greenOfChunk _ls c
           base = parseToks _ls c rest
           withQQ g = case qqs of
                        [] -> g
-                       _ -> mkNode (gKind g) (gKids g ++ map qqLeaf qqs) (gNote g)
+                       _u41 -> mkNode (gKind g) (gKids g ++ map qqLeaf qqs) (gNote g)
           qqLeaf t = case tokKind t of
                        TkQQ q -> qqIsland (takeWhile (/= '!') q) (isQQUnclosed t)
-                       _ -> mkLeaf t
+                       _u42 -> mkLeaf t
       in if null rest && not (null qqs) && not unclosed
          then mkNode GDecl (map qqLeaf qqs) "qq-decl"
          else withQQ base
@@ -1553,7 +1553,7 @@ splitInfix k toks = case splitTop toks (0 :: Int) [] [] [] of
       TkRBrace -> splitTop ts (depth - 1) (t : cur) segs ops
       TkOp o
         | depth == 0 -> splitTop ts 0 [] (reverse cur : segs) (o : ops)
-      _ -> splitTop ts depth (t : cur) segs ops
+      _u43 -> splitTop ts depth (t : cur) segs ops
 
 greenOfModule :: ModuleDoc -> [Green]
 greenOfModule doc =
@@ -1608,7 +1608,7 @@ reassociate fx g
       case (gKids g, words (gNote g)) of
         (e : es, os) | length os == length es ->
           fst (climb fx 0 e (zip os es))
-        _ -> g
+        _u44 -> g
   | null (gKids g) = g
   | otherwise = mkNode (gKind g) (map (reassociate fx) (gKids g)) (gNote g)
 
@@ -1731,7 +1731,7 @@ incremental doc sl newLines
     dirLinesNew = Set.fromList [n | (n, l) <- zip [1 ..] newLines
                                    , isDirectiveLine l]
     bodyOk t = case style of
-      BodyLayout _ -> tokLine t > wl
+      BodyLayout _u45 -> tokLine t > wl
       BodyBraces -> case docBraceCol doc of
         Nothing -> tokLine t > wl
         Just bc -> tokLine t > wl

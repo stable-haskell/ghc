@@ -17,6 +17,7 @@ library
   exposed-modules:
       PkgCasFormat
     , PkgCasHash
+    , PkgCasPhaseHook
     , PkgCasWriter
     , PkgCasReader
   build-depends:
