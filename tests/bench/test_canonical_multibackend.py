@@ -833,12 +833,12 @@ class ForeignClockClrContractTests(unittest.TestCase):
     """
 
     CLRW = ROOT / "native-hs" / "cil-writer" / "JstgToCil.hs"
-    FFID = ROOT / "native-hs" / "clr-driver" / "ClrFfiLowering.hs"
+    FFID = ROOT / "native-hs" / "clr" / "ClrFfiLowering.hs"
 
     @classmethod
     def _src(cls, path) -> str:
         if not path.is_file():
-            cls.fail(f"missing owned source: {path}")
+            raise AssertionError(f"missing owned source: {path}")
         return path.read_text(encoding="utf-8")
 
     def test_regression_clock_family_lowers(self) -> None:
@@ -895,6 +895,27 @@ class ForeignClockClrContractTests(unittest.TestCase):
         src = self._src(self.CLRW)
         self.assertIn("lowerForeignStub label args reps", src)
         self.assertNotIn("lowerForeignStub conv args reps", src)
+
+    def test_regression_folded_source_and_fail_closed_src(self) -> None:
+        """Regression (+/-/regression triad anchor for this repair): the
+        folded FFI source contract -- ``FFID`` names the real folded
+        ``native-hs/clr/ClrFfiLowering.hs`` (regression: the stale
+        ``clr-driver`` path errored every FFI assertion), valid owned
+        sources read back (positive: real files return content), and a
+        missing path fails closed with ``AssertionError`` (negative:
+        never an ``AttributeError`` crash from ``TestCase.fail`` via
+        ``cls``, never a silent pass)."""
+        self.assertEqual(
+            self.FFID,
+            ROOT / "native-hs" / "clr" / "ClrFfiLowering.hs")
+        self.assertNotIn("clr-driver", str(self.FFID))
+        self.assertTrue(self.FFID.is_file())
+        # Positive (+): valid owned sources read back.
+        self.assertTrue(self._src(self.CLRW))
+        self.assertTrue(self._src(self.FFID))
+        # Negative (-): missing sources fail closed.
+        with self.assertRaises(AssertionError):
+            self._src(ROOT / "native-hs" / "clr" / "NoSuchFfiModule.hs")
 
 
 class ForeignClockLlvmContractTests(unittest.TestCase):
