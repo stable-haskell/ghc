@@ -1661,6 +1661,44 @@ public abstract sealed class Pap
     return this.shapeTag;
   }
 
+  /*
+   * Note [W42 Pap Saturation Fast Path]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * WO-W42 (Wave 41 follow-up: higher-order-pap:fusion and the NoFib lazy
+   * AST workloads saturate PAPs in tight higher-order loops). The six
+   * Closure saturating arms below (apply1W/apply1R/apply2WW/apply2RR/
+   * apply2WR/apply2RW) must inline cleanly under HotSpot C2 FreqInlineSize
+   * (325 B, see HotMethodOutliner#FREQ_INLINE_SIZE): two changes keep them
+   * there.
+   *
+   * (1) Devirtualized lane counts. The arms used to read the capture size
+   * through the virtual wordCount()/refCount() accessors: a megamorphic
+   * call site across the ten sealed Pap subclasses, past the C2
+   * TypeProfileWidth=2 cliff the same way the ISO-05 virtual fan-out was
+   * (and the same cliff iso-w41-02 blamed for +11% on thunk-sieve when a
+   * third Thunk subclass arrived). They now read Apply.wordCountOf/
+   * Apply.refCountOf, the same sealed-shapeTag tableswitch Apply and
+   * enterFromStack (W32B-2a) already use: dense tags 0..9 select the
+   * constant or the N backing-array length, with the virtual call kept
+   * only as the unreachable forward-compatibility default. Same values,
+   * same (absence of) exceptions, zero dispatch.
+   *
+   * (2) Outlined bulk install. installCaptures used to carry the
+   * array-backed (TAG_N) bulk-copy default arm inline (336 B total, over
+   * the cliff, so C2 could never inline it into the six arms and every
+   * saturated apply paid a call). The default arm now lives in the cold
+   * installCapturesSlow helper (the same two bulk copies, same order,
+   * same lane semantics); every flat shape installs from final fields
+   * through the one jump table, at/under the budget.
+   *
+   * Preserved exactly: install order (captures, then new arguments),
+   * f.next upgrade via resolvedFun, fuel debit/YIELD, lane clearing
+   * (FAST_RUNTIME/checking parity), over-capacity fault, and the
+   * undersaturated drainApply/finishUnder tail.
+   * Wave42PapSaturationFastpathCheck pins the budgets, the
+   * devirtualization, and the end states.
+   */
+
   /**
    * W28 single flat polymorphic capture installer (ISO-05): one
    * {@code tableswitch} on {@code this.shapeTag} selects the unrolled install
@@ -1670,6 +1708,11 @@ public abstract sealed class Pap
    * and fuel are the caller's saturating contract (mirroring {@link
    * #enterWithWord} and friends exactly). Flat arms read their final fields
    * directly (no virtual dispatch); the array-backed arm bulk-copies.
+   * See Note [W42 Pap Saturation Fast Path].
+   *
+   * <p>W42: the array-backed arm is the cold {@link #installCapturesSlow}
+   * helper (out of line, at/under C2 {@code FreqInlineSize} for the hot
+   * table); behavior is identical to the inline bulk copy it replaces.
    */
   private void installCaptures(Fiber f) {
     switch (this.shapeTag) {
@@ -1710,10 +1753,22 @@ public abstract sealed class Pap
         f.r[1] = ((W2R2) this).r1;
         break;
       default:
-        copyWordsInto(f.w, 0);
-        copyRefsInto(f.r, 0);
+        installCapturesSlow(f);
         break;
     }
+  }
+
+  /**
+   * W42 cold bulk installer: the array-backed ({@link #TAG_N}) arm of
+   * {@link #installCaptures}, out of line so the hot jump table stays
+   * under C2 {@code FreqInlineSize} and inlines into the six saturating
+   * arms below. Same two bulk copies, same order, same lane semantics as
+   * the inline arm it replaces; cold unless C2 elects to inline it when
+   * hot. See Note [W42 Pap Saturation Fast Path].
+   */
+  private void installCapturesSlow(Fiber f) {
+    copyWordsInto(f.w, 0);
+    copyRefsInto(f.r, 0);
   }
 
   /**
@@ -1733,8 +1788,10 @@ public abstract sealed class Pap
       if (specialized != Integer.MIN_VALUE) {
         return specialized;
       }
-      int nw = wordCount();
-      int rLen = refCount();
+      // W42: sealed-shapeTag counts, no megamorphic dispatch.
+      // See Note [W42 Pap Saturation Fast Path].
+      int nw = Apply.wordCountOf(this);
+      int rLen = Apply.refCountOf(this);
       int wLen = nw + 1;
       if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
         return f.fault("PAP saturation exceeds register capacity");
@@ -1777,8 +1834,10 @@ public abstract sealed class Pap
       if (specialized != Integer.MIN_VALUE) {
         return specialized;
       }
-      int wLen = wordCount();
-      int nr = refCount();
+      // W42: sealed-shapeTag counts, no megamorphic dispatch.
+      // See Note [W42 Pap Saturation Fast Path].
+      int wLen = Apply.wordCountOf(this);
+      int nr = Apply.refCountOf(this);
       int rLen = nr + 1;
       if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
         return f.fault("PAP saturation exceeds register capacity");
@@ -1818,8 +1877,10 @@ public abstract sealed class Pap
       if (specialized != Integer.MIN_VALUE) {
         return specialized;
       }
-      int nw = wordCount();
-      int rLen = refCount();
+      // W42: sealed-shapeTag counts, no megamorphic dispatch.
+      // See Note [W42 Pap Saturation Fast Path].
+      int nw = Apply.wordCountOf(this);
+      int rLen = Apply.refCountOf(this);
       int wLen = nw + 2;
       if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
         return f.fault("PAP saturation exceeds register capacity");
@@ -1864,8 +1925,10 @@ public abstract sealed class Pap
       if (specialized != Integer.MIN_VALUE) {
         return specialized;
       }
-      int wLen = wordCount();
-      int nr = refCount();
+      // W42: sealed-shapeTag counts, no megamorphic dispatch.
+      // See Note [W42 Pap Saturation Fast Path].
+      int wLen = Apply.wordCountOf(this);
+      int nr = Apply.refCountOf(this);
       int rLen = nr + 2;
       if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
         return f.fault("PAP saturation exceeds register capacity");
@@ -1908,8 +1971,10 @@ public abstract sealed class Pap
       if (specialized != Integer.MIN_VALUE) {
         return specialized;
       }
-      int nw = wordCount();
-      int nr = refCount();
+      // W42: sealed-shapeTag counts, no megamorphic dispatch.
+      // See Note [W42 Pap Saturation Fast Path].
+      int nw = Apply.wordCountOf(this);
+      int nr = Apply.refCountOf(this);
       int wLen = nw + 1;
       int rLen = nr + 1;
       if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
@@ -1953,8 +2018,10 @@ public abstract sealed class Pap
       if (specialized != Integer.MIN_VALUE) {
         return specialized;
       }
-      int nw = wordCount();
-      int nr = refCount();
+      // W42: sealed-shapeTag counts, no megamorphic dispatch.
+      // See Note [W42 Pap Saturation Fast Path].
+      int nw = Apply.wordCountOf(this);
+      int nr = Apply.refCountOf(this);
       int wLen = nw + 1;
       int rLen = nr + 1;
       if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {

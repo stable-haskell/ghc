@@ -68,8 +68,13 @@ public final class Apply {
    * argReps}/{@code copyWordsInto} and friends). The {@code default} arms
    * keep the virtual fallback for forward compatibility; they are
    * unreachable for the sealed hierarchy.
+   *
+   * <p>W42: the two count readers are package-visible so the {@link Pap}
+   * saturating arms reuse this exact jump table instead of megamorphic
+   * virtual dispatch (see Note [W42 Pap Saturation Fast Path] in
+   * {@link Pap}); behavior is identical to the accessors.
    */
-  private static int wordCountOf(Pap pap) {
+  static int wordCountOf(Pap pap) {
     return switch (pap.shapeTag) {
       case Pap.TAG_C0, Pap.TAG_R1, Pap.TAG_R2 -> 0;
       case Pap.TAG_W1, Pap.TAG_W1R1, Pap.TAG_W1R2 -> 1;
@@ -79,7 +84,11 @@ public final class Apply {
     };
   }
 
-  private static int refCountOf(Pap pap) {
+  /**
+   * W42: reference-lane twin of {@link #wordCountOf}; see Note [W42 Pap
+   * Saturation Fast Path] in {@link Pap}.
+   */
+  static int refCountOf(Pap pap) {
     return switch (pap.shapeTag) {
       case Pap.TAG_C0, Pap.TAG_W1, Pap.TAG_W2 -> 0;
       case Pap.TAG_R1, Pap.TAG_W1R1, Pap.TAG_W2R1 -> 1;
