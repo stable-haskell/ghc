@@ -416,6 +416,101 @@ def normalize_opt_level(flag: str) -> str | None:
     return None
 
 
+# GHC flags the executable driver accepts verbatim for the pinned
+# frontend, beyond the ``-d``/``-f``/``-W``/``-X`` single tokens
+# (WO-COMPILE-TRIAGE root causes 1-2: the driver used to reject
+# valid GHC testsuite invocations with exit 2 -- 139 of 362
+# JVM-only ``FAIL:COMPILE`` rows carry only these shapes).
+#
+# Boolean (standalone) flags ride verbatim; the pinned frontend
+# (real GHC) validates them loudly. ``-v0`` is the driver's quiet
+# default already, so it is dropped; ``-v<n>`` (n > 0) selects
+# driver chatter and rides along so the frontend chats too.
+_FRONTEND_BOOL_FLAGS = frozenset({
+    "-w", "-cpp", "-haddock", "-no-haddock", "-no-hs-main",
+    "-static", "-hide-all-packages",
+})
+
+# Flags taking a separate value token (``-package base``,
+# ``-outputdir DIR``, ...). The value is consumed with the flag and
+# both ride verbatim -- literally, like GHC (even ``-optc -O2``,
+# whose value is dash-led); only a missing value is a usage error,
+# never a silent source-file misread. Output-dir shapes stay
+# confined: the driver's own owned ``-outputdir`` follows them in
+# the frontend argv, so artifacts never escape to the source tree.
+_FRONTEND_VALUE_FLAGS = frozenset({
+    "-package", "-package-id", "-hide-package", "-trust", "-distrust",
+    "-ignore-package", "-main-is", "-I", "-i",
+    "-outputdir", "-odir", "-hidir", "-stubdir", "-dumpdir",
+    "-hiedir", "-hpcdir", "-tmpdir",
+    "-ohi", "-osuf", "-odsuf",
+})
+
+_VERBOSITY_RE = re.compile(r"-v([0-9]+)$")
+
+
+def extract_frontend_passthrough(argv: list[str]) -> tuple[list[str], list[str], bool, str | None]:
+    """Split frontend-bound GHC flags out of *argv* (WO-COMPILE-TRIAGE).
+
+    Returns ``(cleaned_argv, extra, verbose, error)``: *cleaned_argv*
+    without the passthrough tokens, *extra* in original order for
+    the frontend, *verbose* when ``-v<n>`` (n > 0) was seen, and an
+    error message (or ``None``) when a value flag lacks its value.
+    Unknown dash tokens stay in *cleaned_argv* for the caller's
+    usage-error path -- this never invents acceptance.
+    """
+    cleaned: list[str] = []
+    extra: list[str] = []
+    verbose = False
+    i = 0
+    n = len(argv)
+    while i < n:
+        tok = argv[i]
+        m = _VERBOSITY_RE.match(tok)
+        if m:
+            if int(m.group(1)) > 0:
+                verbose = True
+                extra.append(tok)
+            i += 1
+            continue
+        if tok in _FRONTEND_BOOL_FLAGS:
+            extra.append(tok)
+            i += 1
+            continue
+        if (tok.startswith(("-D", "-U")) and len(tok) > 2) or (
+                tok.startswith(("-I", "-i")) and len(tok) > 2):
+            extra.append(tok)
+            i += 1
+            continue
+        if tok in _FRONTEND_VALUE_FLAGS:
+            if i + 1 >= n:
+                return argv, [], False, f"{tok} needs a value"
+            extra.extend((tok, argv[i + 1]))
+            i += 2
+            continue
+        if tok.startswith("-opt") and len(tok) > 4:
+            # ``-optc``/``-optP``/``-optl``/... pass one option to a
+            # downstream phase; the value rides along verbatim --
+            # literally like GHC (``-optc -O2`` keeps its dash-led
+            # value; the frontend validates it; inert under
+            # ``-no-link``).
+            if i + 1 >= n:
+                return argv, [], False, f"{tok} needs a value"
+            extra.extend((tok, argv[i + 1]))
+            i += 2
+            continue
+        if tok.startswith("-o") and len(tok) > 2:
+            # No other ``-o*`` shape may silently cluster into the
+            # driver's ``-o`` output option (``-outputdir`` used to
+            # set the jar name to ``utputdir``). Fail closed here;
+            # known shapes are consumed above, so this is unreachable
+            # for every documented flag.
+            return argv, [], False, f"unrecognized arguments: {tok}"
+        cleaned.append(tok)
+        i += 1
+    return cleaned, extra, verbose, None
+
+
 def extract_opt_level(argv: list[str]) -> tuple[list[str], str | None, str | None]:
     """Split GHC ``-O`` spellings out of *argv* (last wins, like GHC).
 
@@ -1043,13 +1138,20 @@ def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
 
     The pinned frontend runs with ``--jstg-out``, the bare opt level,
     ``-no-link``, a fresh owned ``-outputdir``, ``-i`` over the source's
-    own directory, and the resolved source path. Caller-supplied
-    GHC-namespaced flags (``extra_frontend_args``: ``-d``/``-f``/``-W``/
-    ``-X`` single tokens, e.g. the upstream ``TEST_HC_OPTS`` diagnostic
-    baseline) travel verbatim right after the opt level -- the frontend
-    (GHC) validates them loudly. An empty list keeps the argv
-    byte-identical to the plain form above (and ``-v0`` still gates the
-    ``[i of n] Compiling`` progress chatter unless verbose).
+    own directory, and the resolved source path. Caller-supplied GHC
+    flags (``extra_frontend_args``: ``-d``/``-f``/``-W``/``-X`` single
+    tokens such as the upstream ``TEST_HC_OPTS`` diagnostic baseline,
+    plus the WO-COMPILE-TRIAGE passthrough shapes -- boolean
+    ``-w``/``-haddock``/``-cpp``/``-no-hs-main``/``-static``/
+    ``-hide-all-packages``, joined ``-D``/``-U``/``-I``/``-i``,
+    ``-v<n>``, and value-taking ``-package``/``-main-is``/
+    ``-outputdir``/``-odir``/``-hidir``/``-stubdir``/``-dumpdir``/
+    ``-optc``/... pairs) travel verbatim right after the opt level --
+    the frontend (GHC) validates them loudly. The driver's own owned
+    ``-outputdir`` follows them, so caller output-dir shapes can never
+    redirect artifacts outside the owned scratch. An empty list keeps
+    the argv byte-identical to the plain form above (and ``-v0`` still
+    gates the ``[i of n] Compiling`` progress chatter unless verbose).
     """
     fe_argv = [str(tools["frontend"]), "--jstg-out", str(tmp / "jstg"),
                args.opt, *getattr(args, "extra_frontend_args", []),
@@ -1251,7 +1353,8 @@ def prune_validated_build(tools: dict[str, Path], assembled: Path, out: Path, ex
 
 def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     parser = argparse.ArgumentParser(prog=prog, description="Compile Haskell source to an executable JAR "
-                                     "(target jvm-unknown-java25).")
+                                     "(target jvm-unknown-java25).",
+                                     allow_abbrev=False)
     parser.add_argument("source", nargs="?", help="one Haskell source file (module Main, main :: IO ())")
     parser.add_argument("-o", "--output", default=None, help="output jar (default: Main.jar beside cwd; "
                                                              "<Stem>.jar beside cwd with -c)")
@@ -1302,7 +1405,20 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
                         help="compiler-resolved target method for --plan-lowering "
                         "(re-verified at code generation; never a guessed name)")
     parser.add_argument("--version", action="store_true")
-    rest, pre_opt, opt_err = extract_opt_level(list(rest))
+    # WO-COMPILE-TRIAGE: pull frontend-bound GHC flags out before
+    # anything else runs, so value-taking shapes (``-package base``,
+    # ``-outputdir DIR``, ``-optc -O2``) are consumed with their
+    # values instead of dying as ``unrecognized arguments`` -- or
+    # worse, being eaten as ``-o <rest>`` by short-option clustering
+    # (``-outputdir`` used to set the output jar to ``utputdir``),
+    # or having a dash-led value (``-optc -O2``) stolen by the -O
+    # extractor below (extraction order is load-bearing: passthrough
+    # pairs win over bare -O tokens). ``allow_abbrev`` is off, so
+    # surviving ``-o*`` shapes fail closed instead.
+    rest, pass_extra, pass_verbose, pass_err = extract_frontend_passthrough(rest)
+    if pass_err is not None:
+        parser.error(pass_err)
+    rest, pre_opt, opt_err = extract_opt_level(rest)
     if opt_err is not None:
         parser.error(opt_err)
     a, unknown = parser.parse_known_args(rest)
@@ -1314,9 +1430,14 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     # -fdiagnostics-color=never, -fno-warn-missed-specialisations,
     # -fno-dump-with-ways, -Werror=compat, -dno-debug-output,
     # -dcore-lint, -dstg-lint) reaches the frontend through this
-    # driver. Anything else unknown stays a usage error, exactly as
-    # before (exit 2, "unrecognized arguments").
-    extra_frontend: list[str] = []
+    # driver, alongside the WO-COMPILE-TRIAGE passthrough shapes
+    # (boolean -w/-haddock/-cpp/-no-hs-main/-static/
+    # -hide-all-packages, -v<n> verbosity, and value-taking
+    # -package/-main-is/-outputdir/-odir/-hidir/-stubdir/-dumpdir/
+    # -I/-D..., extracted before argparse so values are never
+    # misread as sources). Anything else unknown stays a usage
+    # error, exactly as before (exit 2, "unrecognized arguments").
+    extra_frontend: list[str] = list(pass_extra)
     for tok in unknown:
         if tok.startswith(("-d", "-f", "-W", "-X")):
             extra_frontend.append(tok)
@@ -1326,6 +1447,7 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
             print(f"{prog}: only one source file is supported, got: {tok}",
                   file=sys.stderr)
             return 2
+    a.verbose = bool(a.verbose or pass_verbose)
     a.extra_frontend_args = extra_frontend
     if a.version:
         print(f"{DEMO_VERSION}; java: {java()}")

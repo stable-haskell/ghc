@@ -65,9 +65,16 @@ public final class SourceDriver {
    * @param verbose when true ({@code -v}), progress chatter
    *     ({@code Compiling} / {@code Linking}) and stage output print;
    *     the default is quiet like {@code ghc}
-   * @param extraFrontendArgs caller-supplied GHC-namespaced flags
-   *     ({@code -d}, {@code -f}, {@code -W}, {@code -X} single tokens)
-   *     forwarded verbatim to the frontend after {@code opt}; never null
+   * @param extraFrontendArgs caller-supplied GHC flags forwarded
+   *     verbatim to the frontend after {@code opt}: {@code -d},
+   *     {@code -f}, {@code -W}, {@code -X} single tokens, the boolean
+   *     {@code -w}/{@code -cpp}/{@code -haddock}/{@code -no-hs-main}/
+   *     {@code -static}/{@code -hide-all-packages} shapes, joined
+   *     {@code -D}/{@code -U}/{@code -I}/{@code -i} spellings,
+   *     {@code -v<n>} verbosity, and value-taking
+   *     {@code -package}/{@code -main-is}/{@code -outputdir}/
+   *     {@code -odir}/{@code -hidir}/{@code -stubdir}/
+   *     {@code -dumpdir}/{@code -optc}/... pairs; never null
    *     (an empty list keeps the argv byte-identical to the plain form)
    */
   public record Request(
@@ -199,6 +206,33 @@ public final class SourceDriver {
    * {@code -O2}, off at {@code -O0}).
    */
   public static final String FRONTEND_COTUNE_ENV = "GHC_JVM_FRONTEND_COTUNE";
+
+  /**
+   * Boolean GHC flags forwarded verbatim to the frontend (WO-COMPILE-TRIAGE
+   * root cause 1): standalone shapes the pinned frontend (real GHC)
+   * validates loudly. {@code -v<n>} verbosity is handled separately
+   * above; output-dir and package shapes live in
+   * {@link #FRONTEND_VALUE_FLAGS}.
+   */
+  public static final java.util.Set<String> FRONTEND_BOOL_FLAGS = java.util.Set.of(
+      "-w", "-cpp", "-haddock", "-no-haddock", "-no-hs-main",
+      "-static", "-hide-all-packages");
+
+  /**
+   * Value-taking GHC flags forwarded verbatim with their value
+   * (WO-COMPILE-TRIAGE root cause 2): the value token is consumed
+   * with the flag, literally like GHC, so a directory or package
+   * name is never misread as the source file. The driver's own owned
+   * {@code -outputdir} follows them in the frontend argv, so artifacts
+   * stay confined. {@code -optc}/ {@code -optP}/... (length &gt; 4)
+   * are handled alongside these by prefix rule in {@link #run}.
+   */
+  public static final java.util.Set<String> FRONTEND_VALUE_FLAGS = java.util.Set.of(
+      "-package", "-package-id", "-hide-package", "-trust", "-distrust",
+      "-ignore-package", "-main-is", "-I", "-i",
+      "-outputdir", "-odir", "-hidir", "-stubdir", "-dumpdir",
+      "-hiedir", "-hpcdir", "-tmpdir",
+      "-ohi", "-osuf", "-odsuf");
 
   /**
    * Resolve whether the frontend receives the co-tuning passes. An
@@ -372,10 +406,46 @@ public final class SourceDriver {
             opt = normalizeOptLevel(arg);
             break;
           }
+          // WO-COMPILE-TRIAGE: frontend-bound GHC flags beyond the
+          // -d/-f/-W/-X single tokens. Boolean shapes (-w, -cpp,
+          // -haddock, -no-haddock, -no-hs-main, -static,
+          // -hide-all-packages), -v<n> verbosity (handled above),
+          // and joined -D/-U/-I/-i shapes ride verbatim -- the
+          // frontend (real GHC) validates them loudly. Value-taking
+          // shapes (-package/-main-is/-outputdir/-odir/-hidir/
+          // -stubdir/-dumpdir/-ohi/... and -optc/-optP/...) consume
+          // the next token with the flag, literally like GHC (even a
+          // dash-led value such as -optc -O2 rides along; the frontend
+          // validates it), so a directory or package name is never
+          // misread as the source file. Only a missing value, and any
+          // other unknown -o* shape that would otherwise cluster into
+          // -o, fail closed with exit 2.
+          if (FRONTEND_BOOL_FLAGS.contains(arg)
+              || (arg.startsWith("-D") && arg.length() > 2)
+              || (arg.startsWith("-U") && arg.length() > 2)
+              || (arg.startsWith("-I") && arg.length() > 2)
+              || (arg.startsWith("-i") && arg.length() > 2)) {
+            extraFrontendArgs.add(arg);
+            break;
+          }
+          if (FRONTEND_VALUE_FLAGS.contains(arg)
+              || (arg.startsWith("-opt") && arg.length() > 4)) {
+            if (i + 1 >= argv.length) {
+              return usageError(arg + " needs a value");
+            }
+            extraFrontendArgs.add(arg);
+            extraFrontendArgs.add(argv[++i]);
+            break;
+          }
+          if (arg.startsWith("-o") && arg.length() > 2) {
+            return usageError("unknown option: " + arg);
+          }
           // GHC-namespaced single-token flags (-d, -f, -W, -X) are not
           // driver options: they travel verbatim to the frontend (which
           // is GHC and validates them loudly). Everything else starting
           // with a dash stays a usage error, exactly as before.
+          // (-dumpdir takes a separate value, so it is consumed above,
+          // never here; the remaining -d shapes are single tokens.)
           if (arg.startsWith("-d")
               || arg.startsWith("-f")
               || arg.startsWith("-W")
@@ -462,9 +532,13 @@ public final class SourceDriver {
           + "  -v (or -v1+) prints progress chatter (Compiling/Linking); the\n"
           + "  default is quiet like ghc, and a frontend failure forwards the\n"
           + "  frontend's exact stdout/stderr verbatim.\n"
-          + "  GHC-namespaced flags (-d, -f, -W, -X single tokens) are\n"
-          + "  forwarded verbatim to the frontend, which validates them;\n"
-          + "  any other unknown option fails closed with exit 2.\n"
+          + "  GHC-namespaced flags (-d, -f, -W, -X single tokens), boolean\n"
+          + "  -w/-cpp/-haddock/-no-hs-main/-static/-hide-all-packages,\n"
+          + "  joined -D/-U/-I/-i, -v<n>, and value-taking -package/\n"
+          + "  -main-is/-outputdir/-odir/-hidir/-stubdir/-dumpdir/-ohi/\n"
+          + "  -optc/... (with values) are forwarded verbatim to the\n"
+          + "  frontend, which validates them; any other unknown option\n"
+          + "  fails closed with exit 2.\n"
           + "  --frontend-cotune (or GHC_JVM_FRONTEND_COTUNE=1) appends the W25\n"
           + "  selective passes -fdicts-strict -fspec-constr -flate-dmd-anal\n"
           + "  -funbox-small-strict-fields; --no-frontend-cotune (or\n"
