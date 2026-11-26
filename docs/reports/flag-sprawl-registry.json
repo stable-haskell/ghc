@@ -273,208 +273,208 @@
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
-          "line": 20,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
-          "line": 23,
-          "role": "read",
-          "detail": "value=none"
-        },
-        {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
-          "line": 24,
-          "role": "read",
-          "detail": "value=peephole"
-        },
-        {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
-          "line": 34,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
-          "line": 654,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
-          "line": 695,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
-          "line": 729,
-          "role": "read",
-          "detail": "value=none"
-        },
-        {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
-          "line": 732,
-          "role": "read",
-          "detail": "value=none"
-        },
-        {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
-          "line": 745,
-          "role": "read",
-          "detail": "value=peephole"
-        },
-        {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
-          "line": 752,
-          "role": "read",
-          "detail": "value=bogus-pass"
-        },
-        {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
-          "line": 811,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
-          "line": 819,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
-          "line": 885,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
-          "line": 900,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
-          "line": 910,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
-          "line": 142,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
-          "line": 452,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
-          "line": 638,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
-          "line": 703,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
-          "line": 970,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
-          "line": 2523,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/PureSourceToJar.hs",
-          "line": 1420,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/PureSourceToJar.hs",
-          "line": 1421,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/PureSourceToJar.hs",
-          "line": 1422,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/classfile-writer/PureSourceToJar.hs",
-          "line": 2558,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
-          "line": 319,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/cli-help/CliHelpAndCompletionsCheck.hs",
-          "line": 303,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/cli-help/CliHelpAndCompletionsCheck.hs",
-          "line": 316,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/image-writer/DirectNativeCompilerMain.hs",
+          "file": "native-hs/codegen/DirectNativeCompilerMain.hs",
           "line": 60,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/image-writer/MstgToArm64Atoms.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
+          "line": 20,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
+          "line": 23,
+          "role": "read",
+          "detail": "value=none"
+        },
+        {
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
+          "line": 24,
+          "role": "read",
+          "detail": "value=peephole"
+        },
+        {
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
+          "line": 34,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
+          "line": 654,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
+          "line": 695,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
+          "line": 729,
+          "role": "read",
+          "detail": "value=none"
+        },
+        {
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
+          "line": 732,
+          "role": "read",
+          "detail": "value=none"
+        },
+        {
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
+          "line": 745,
+          "role": "read",
+          "detail": "value=peephole"
+        },
+        {
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
+          "line": 752,
+          "role": "read",
+          "detail": "value=bogus-pass"
+        },
+        {
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
+          "line": 811,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
+          "line": 819,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
+          "line": 885,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
+          "line": 900,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
+          "line": 910,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/MstgToArm64Atoms.hs",
           "line": 612,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/intree-mstg-driver/InTreeMstgCutoverCheck.hs",
-          "line": 414,
+          "file": "native-hs/codegen/MstgToRv64Atoms.hs",
+          "line": 764,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/intree-mstg-driver/InTreeMstgCutoverCheck.hs",
-          "line": 415,
+          "file": "native-hs/codegen/MstgToX86_64Atoms.hs",
+          "line": 676,
           "role": "read",
-          "detail": "value=none"
+          "detail": "flag"
         },
         {
-          "file": "native-hs/intree-mstg-driver/InTreeMstgCutoverCheck.hs",
-          "line": 416,
+          "file": "native-hs/codegen/PureCompilerMain.hs",
+          "line": 142,
           "role": "read",
-          "detail": "value=all"
+          "detail": "flag"
         },
         {
-          "file": "native-hs/intree-mstg-driver/InTreeMstgCutoverCheck.hs",
-          "line": 437,
+          "file": "native-hs/codegen/PureCompilerMain.hs",
+          "line": 452,
           "role": "read",
-          "detail": "value=peephole"
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/PureCompilerMain.hs",
+          "line": 638,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/PureCompilerMain.hs",
+          "line": 703,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/PureCompilerMain.hs",
+          "line": 970,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/PureCompilerMain.hs",
+          "line": 2523,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/PureSourceToJar.hs",
+          "line": 1420,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/PureSourceToJar.hs",
+          "line": 1421,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/PureSourceToJar.hs",
+          "line": 1422,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/PureSourceToJar.hs",
+          "line": 2558,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/Rv64DirectCompilerMain.hs",
+          "line": 46,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/codegen/X86_64DirectCompilerMain.hs",
+          "line": 54,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/driver/CliHelpAndCompletions.hs",
+          "line": 319,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/driver/CliHelpAndCompletionsCheck.hs",
+          "line": 303,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/driver/CliHelpAndCompletionsCheck.hs",
+          "line": 316,
+          "role": "read",
+          "detail": "flag"
         }
       ]
     },
@@ -493,151 +493,151 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 13,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 29,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 361,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 365,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 563,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 768,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 774,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 785,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 796,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 801,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 142,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 661,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 662,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 712,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 715,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 718,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 721,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 724,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 727,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 730,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 3374,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureSourceToJar.hs",
+          "file": "native-hs/codegen/PureSourceToJar.hs",
           "line": 80,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureSourceToJar.hs",
+          "file": "native-hs/codegen/PureSourceToJar.hs",
           "line": 2445,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
+          "file": "native-hs/driver/CliHelpAndCompletions.hs",
           "line": 339,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletionsCheck.hs",
+          "file": "native-hs/driver/CliHelpAndCompletionsCheck.hs",
           "line": 312,
           "role": "read",
           "detail": "flag"
@@ -665,133 +665,133 @@
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 20,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 25,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 35,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 654,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 695,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 732,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 745,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 756,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 761,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 811,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 819,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 885,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 900,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
+          "file": "native-hs/codegen/MstgPhase0CutoverCheck.hs",
           "line": 910,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 143,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 456,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureSourceToJar.hs",
+          "file": "native-hs/codegen/PureSourceToJar.hs",
           "line": 1424,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureSourceToJar.hs",
+          "file": "native-hs/codegen/PureSourceToJar.hs",
           "line": 1443,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
+          "file": "native-hs/driver/CliHelpAndCompletions.hs",
           "line": 615,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
+          "file": "native-hs/driver/CliHelpAndCompletions.hs",
           "line": 629,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletionsCheck.hs",
+          "file": "native-hs/driver/CliHelpAndCompletionsCheck.hs",
           "line": 305,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletionsCheck.hs",
+          "file": "native-hs/driver/CliHelpAndCompletionsCheck.hs",
           "line": 316,
           "role": "read",
           "detail": "flag"
@@ -815,79 +815,79 @@
           "detail": "flag"
         },
         {
-          "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
+          "file": "native-hs/mstg/MstgBackendBridgeCheck.hs",
           "line": 931,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
+          "file": "native-hs/mstg/MstgBackendBridgeCheck.hs",
           "line": 932,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
+          "file": "native-hs/mstg/MstgBackendBridgeCheck.hs",
           "line": 933,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/mstg-backend-bridge/MstgDriverPipeline.hs",
+          "file": "native-hs/mstg/MstgDriverPipeline.hs",
           "line": 9,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/mstg-backend-bridge/MstgDriverPipeline.hs",
+          "file": "native-hs/mstg/MstgDriverPipeline.hs",
           "line": 163,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/mstg-backend-bridge/MstgDriverPipeline.hs",
+          "file": "native-hs/mstg/MstgDriverPipeline.hs",
           "line": 211,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/mstg-backend-bridge/MstgDriverPipeline.hs",
+          "file": "native-hs/mstg/MstgDriverPipeline.hs",
           "line": 286,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/mstg-ir/MstgLint.hs",
+          "file": "native-hs/mstg/MstgLint.hs",
           "line": 3,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/mstg-ir/MstgMetamorphicFuzzCheck.hs",
+          "file": "native-hs/mstg/MstgMetamorphicFuzzCheck.hs",
           "line": 6,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/mstg-ir/MstgMetamorphicFuzzCheck.hs",
+          "file": "native-hs/mstg/MstgMetamorphicFuzzCheck.hs",
           "line": 18,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/mstg-ir/MstgOpt.hs",
+          "file": "native-hs/mstg/MstgOpt.hs",
           "line": 4,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/mstg-ir/MstgOptW41Check.hs",
+          "file": "native-hs/mstg/MstgOptW41Check.hs",
           "line": 16,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/mstg-ir/MstgPipeMain.hs",
+          "file": "native-hs/mstg/MstgPipeMain.hs",
           "line": 9,
           "role": "read",
           "detail": "flag"
@@ -1113,85 +1113,85 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 135,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 509,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 512,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 610,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 611,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 614,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 615,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1128,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 2964,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureSourceToJar.hs",
+          "file": "native-hs/codegen/PureSourceToJar.hs",
           "line": 1932,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureSourceToJar.hs",
+          "file": "native-hs/codegen/PureSourceToJar.hs",
           "line": 1966,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
+          "file": "native-hs/driver/CliHelpAndCompletions.hs",
           "line": 473,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
+          "file": "native-hs/driver/CliHelpAndCompletions.hs",
           "line": 928,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletionsCheck.hs",
+          "file": "native-hs/driver/CliHelpAndCompletionsCheck.hs",
           "line": 307,
           "role": "read",
           "detail": "flag"
@@ -1231,97 +1231,97 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 138,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 513,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 682,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 685,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 688,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 724,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1261,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1263,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1957,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1968,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 3084,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 3086,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 3121,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 3125,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
+          "file": "native-hs/driver/CliHelpAndCompletions.hs",
           "line": 475,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletionsCheck.hs",
+          "file": "native-hs/driver/CliHelpAndCompletionsCheck.hs",
           "line": 307,
           "role": "read",
           "detail": "flag"
@@ -1437,109 +1437,109 @@
       ],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 135,
           "role": "read",
           "detail": "value=N]"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 300,
           "role": "read",
           "detail": "value=<N>@:"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 304,
           "role": "read",
           "detail": "value=25"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 306,
           "role": "read",
           "detail": "value=<N>"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 308,
           "role": "read",
           "detail": "value=<N>"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 505,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 508,
           "role": "read",
           "detail": "value=25"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 602,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 606,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1124,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureSourceToJar.hs",
+          "file": "native-hs/codegen/PureSourceToJar.hs",
           "line": 1917,
           "role": "read",
           "detail": "value=<N>@"
         },
         {
-          "file": "native-hs/classfile-writer/PureSourceToJar.hs",
+          "file": "native-hs/codegen/PureSourceToJar.hs",
           "line": 1923,
           "role": "read",
           "detail": "value=<N>:,25"
         },
         {
-          "file": "native-hs/classfile-writer/PureSourceToJar.hs",
+          "file": "native-hs/codegen/PureSourceToJar.hs",
           "line": 1925,
           "role": "read",
           "detail": "value=<N>:"
         },
         {
-          "file": "native-hs/classfile-writer/PureSourceToJar.hs",
+          "file": "native-hs/codegen/PureSourceToJar.hs",
           "line": 1927,
           "role": "read",
           "detail": "value=<N>:"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
+          "file": "native-hs/driver/CliHelpAndCompletions.hs",
           "line": 471,
           "role": "read",
           "detail": "value=N"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletionsCheck.hs",
+          "file": "native-hs/driver/CliHelpAndCompletionsCheck.hs",
           "line": 97,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletionsCheck.hs",
+          "file": "native-hs/driver/CliHelpAndCompletionsCheck.hs",
           "line": 106,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletionsCheck.hs",
+          "file": "native-hs/driver/CliHelpAndCompletionsCheck.hs",
           "line": 307,
           "role": "read",
           "detail": "flag"
@@ -1597,13 +1597,13 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 138,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletionsCheck.hs",
+          "file": "native-hs/driver/CliHelpAndCompletionsCheck.hs",
           "line": 307,
           "role": "read",
           "detail": "flag"
@@ -1677,91 +1677,91 @@
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 138,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 515,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 516,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 518,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 568,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 569,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 573,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1301,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1349,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1548,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1960,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1961,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
+          "file": "native-hs/driver/CliHelpAndCompletions.hs",
           "line": 479,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
+          "file": "native-hs/driver/CliHelpAndCompletions.hs",
           "line": 928,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/cli-help/CliHelpAndCompletionsCheck.hs",
+          "file": "native-hs/driver/CliHelpAndCompletionsCheck.hs",
           "line": 308,
           "role": "read",
           "detail": "flag"
@@ -1844,25 +1844,25 @@
         },
         {
           "file": "Makefile",
-          "line": 5406,
+          "line": 5410,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 5406,
+          "line": 5410,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "Makefile",
-          "line": 5407,
+          "line": 5411,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5408,
+          "line": 5412,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -2251,25 +2251,25 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 383,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 446,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 489,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 504,
           "role": "read",
           "detail": "get"
@@ -2507,19 +2507,19 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 484,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 495,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 518,
           "role": "mention",
           "detail": "mention"
@@ -2679,19 +2679,19 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 378,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 487,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 503,
           "role": "read",
           "detail": "get"
@@ -3173,19 +3173,19 @@
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1308,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1704,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1793,
           "role": "mention",
           "detail": "mention"
@@ -3347,49 +3347,49 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/CabalJvmSources.hs",
+          "file": "native-hs/codegen/CabalJvmSources.hs",
           "line": 11,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/CabalJvmSources.hs",
+          "file": "native-hs/codegen/CabalJvmSources.hs",
           "line": 74,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/CabalJvmSources.hs",
+          "file": "native-hs/codegen/CabalJvmSources.hs",
           "line": 84,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 1635,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 1640,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 1640,
           "role": "set",
           "detail": "set"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1059,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1067,
           "role": "read",
           "detail": "get"
@@ -3603,13 +3603,13 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 4523,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 4527,
           "role": "mention",
           "detail": "mention"
@@ -3631,13 +3631,13 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 4522,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 4527,
           "role": "mention",
           "detail": "mention"
@@ -3660,19 +3660,19 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4721,
+          "line": 4725,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4722,
+          "line": 4726,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4723,
+          "line": 4727,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3694,19 +3694,19 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4721,
+          "line": 4725,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4722,
+          "line": 4726,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4723,
+          "line": 4727,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3728,25 +3728,25 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4709,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 4710,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "Makefile",
-          "line": 4712,
+          "line": 4713,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
           "line": 4714,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "Makefile",
+          "line": 4716,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 4718,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3767,25 +3767,25 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 55,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 4484,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 4487,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 4489,
           "role": "mention",
           "detail": "mention"
@@ -3844,19 +3844,19 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4710,
+          "line": 4714,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4711,
+          "line": 4715,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4712,
+          "line": 4716,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3878,19 +3878,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4709,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 4710,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "Makefile",
-          "line": 4712,
+          "line": 4713,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -3898,23 +3886,35 @@
           "file": "Makefile",
           "line": 4714,
           "role": "mention",
-          "detail": "shell-ref"
+          "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4721,
+          "line": 4716,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4722,
+          "line": 4718,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 4725,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 4726,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4723,
+          "line": 4727,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3936,7 +3936,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6395,
+          "line": 6399,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -3970,7 +3970,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6395,
+          "line": 6399,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -3998,7 +3998,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6395,
+          "line": 6399,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -4885,13 +4885,13 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 3321,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 3329,
           "role": "read",
           "detail": "get"
@@ -4997,7 +4997,7 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 526,
           "role": "read",
           "detail": "get"
@@ -5031,7 +5031,7 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 534,
           "role": "read",
           "detail": "get"
@@ -5133,19 +5133,19 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 485,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 499,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 518,
           "role": "mention",
           "detail": "mention"
@@ -5318,235 +5318,235 @@
         },
         {
           "file": "Makefile",
-          "line": 1251,
+          "line": 1255,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1259,
+          "line": 1263,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1267,
+          "line": 1271,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1275,
+          "line": 1279,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1286,
+          "line": 1290,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1294,
+          "line": 1298,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1302,
+          "line": 1306,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1310,
+          "line": 1314,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1318,
+          "line": 1322,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1326,
+          "line": 1330,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1334,
+          "line": 1338,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1342,
+          "line": 1346,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1350,
+          "line": 1354,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1358,
+          "line": 1362,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1366,
+          "line": 1370,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1374,
+          "line": 1378,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1382,
+          "line": 1386,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1392,
+          "line": 1396,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1402,
+          "line": 1406,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1411,
+          "line": 1415,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1420,
+          "line": 1424,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1428,
+          "line": 1432,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1445,
+          "line": 1449,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5905,
+          "line": 5909,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5914,
+          "line": 5918,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5942,
+          "line": 5946,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5961,
+          "line": 5965,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5976,
+          "line": 5980,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6363,
+          "line": 6367,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6371,
+          "line": 6375,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6379,
+          "line": 6383,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6387,
+          "line": 6391,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6403,
+          "line": 6407,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6411,
+          "line": 6415,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6419,
+          "line": 6423,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6427,
+          "line": 6431,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6435,
+          "line": 6439,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6443,
+          "line": 6447,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6451,
+          "line": 6455,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -5925,31 +5925,31 @@
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1302,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1702,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1740,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1744,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1747,
           "role": "mention",
           "detail": "mention"
@@ -6567,31 +6567,31 @@
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 197,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 198,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 200,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 226,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 227,
           "role": "mention",
           "detail": "mention"
@@ -6969,73 +6969,103 @@
           "detail": "mention"
         },
         {
-          "file": "native-hs/driver-slice/DriverSlice.hs",
+          "file": "native-hs/driver/DriverAtUseCheck.hs",
+          "line": 11,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/driver/DriverAtUseCheck.hs",
+          "line": 61,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/driver/DriverAtUseCheck.hs",
+          "line": 298,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "native-hs/driver/DriverAtUseCheck.hs",
+          "line": 300,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/driver/DriverAtUseCheck.hs",
+          "line": 301,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/driver/DriverSlice.hs",
           "line": 13,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/driver-slice/DriverSlice.hs",
+          "file": "native-hs/driver/DriverSlice.hs",
           "line": 297,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/driver-slice/DriverSlice.hs",
+          "file": "native-hs/driver/DriverSlice.hs",
           "line": 303,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/driver-slice/DriverSlice.hs",
+          "file": "native-hs/driver/DriverSlice.hs",
           "line": 308,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/driver-slice/DriverSlice.hs",
+          "file": "native-hs/driver/DriverSlice.hs",
           "line": 316,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/driver-slice/DriverSlice.hs",
+          "file": "native-hs/driver/DriverSlice.hs",
           "line": 365,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/driver-slice/DriverSlice.hs",
+          "file": "native-hs/driver/DriverSlice.hs",
           "line": 392,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/driver-slice/DriverSlice.hs",
+          "file": "native-hs/driver/DriverSlice.hs",
           "line": 400,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/driver-slice/DriverSliceCheck.hs",
+          "file": "native-hs/driver/DriverSliceCheck.hs",
           "line": 262,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/driver-slice/DriverSliceCheck.hs",
+          "file": "native-hs/driver/DriverSliceCheck.hs",
           "line": 272,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/installed-resources/InstalledResources.hs",
+          "file": "native-hs/driver/InstalledResources.hs",
           "line": 146,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/installed-resources/InstalledResources.hs",
+          "file": "native-hs/driver/InstalledResources.hs",
           "line": 800,
           "role": "read",
           "detail": "get"
@@ -7091,36 +7121,6 @@
         {
           "file": "native-hs/native-cli/SourceToJarLocalModuleCheck.hs",
           "line": 246,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "native-hs/native-driver/DriverAtUseCheck.hs",
-          "line": 11,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "native-hs/native-driver/DriverAtUseCheck.hs",
-          "line": 61,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "native-hs/native-driver/DriverAtUseCheck.hs",
-          "line": 298,
-          "role": "read",
-          "detail": "get"
-        },
-        {
-          "file": "native-hs/native-driver/DriverAtUseCheck.hs",
-          "line": 300,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "native-hs/native-driver/DriverAtUseCheck.hs",
-          "line": 301,
           "role": "mention",
           "detail": "mention"
         },
@@ -7589,61 +7589,61 @@
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 54,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 4183,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 4232,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 4320,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 4338,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 4379,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 4401,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1488,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1490,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1758,
           "role": "mention",
           "detail": "mention"
@@ -8254,7 +8254,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6774,
+          "line": 6778,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -8288,7 +8288,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6774,
+          "line": 6778,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -8728,25 +8728,25 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1379,
+          "line": 1383,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 1384,
+          "line": 1388,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1393,
+          "line": 1397,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1403,
+          "line": 1407,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -8816,187 +8816,181 @@
         },
         {
           "file": "Makefile",
-          "line": 1250,
+          "line": 1254,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1258,
+          "line": 1262,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1266,
+          "line": 1270,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1274,
+          "line": 1278,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1285,
+          "line": 1289,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1293,
+          "line": 1297,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1301,
+          "line": 1305,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1309,
+          "line": 1313,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1317,
+          "line": 1321,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1325,
+          "line": 1329,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1333,
+          "line": 1337,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1341,
+          "line": 1345,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1349,
+          "line": 1353,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1357,
+          "line": 1361,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1365,
+          "line": 1369,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1373,
+          "line": 1377,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1381,
+          "line": 1385,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1391,
+          "line": 1395,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1401,
+          "line": 1405,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1410,
+          "line": 1414,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1419,
+          "line": 1423,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1427,
+          "line": 1431,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1435,
+          "line": 1439,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1444,
+          "line": 1448,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1780,
+          "line": 1784,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1781,
+          "line": 1785,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 1792,
+          "line": 1796,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1793,
+          "line": 1797,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4708,
+          "line": 4712,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4720,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 5851,
+          "line": 4724,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -9014,7 +9008,7 @@
         },
         {
           "file": "Makefile",
-          "line": 5865,
+          "line": 5863,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -9032,7 +9026,13 @@
         },
         {
           "file": "Makefile",
-          "line": 5879,
+          "line": 5877,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 5883,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -9117,13 +9117,13 @@
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1314,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1789,
           "role": "mention",
           "detail": "mention"
@@ -9259,19 +9259,19 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 324,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 329,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 338,
           "role": "read",
           "detail": "get"
@@ -10498,13 +10498,13 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6032,
+          "line": 6036,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 6033,
+          "line": 6037,
           "role": "mention",
           "detail": "mention"
         },
@@ -10914,25 +10914,25 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1379,
+          "line": 1383,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 1384,
+          "line": 1388,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1394,
+          "line": 1398,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1403,
+          "line": 1407,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -11011,13 +11011,13 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 4524,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
+          "file": "native-hs/codegen/ClassFileWriterCheck.hs",
           "line": 4527,
           "role": "mention",
           "detail": "mention"
@@ -11131,19 +11131,19 @@
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1309,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1705,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1795,
           "role": "mention",
           "detail": "mention"
@@ -11331,79 +11331,79 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 679,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 706,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 1096,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 1257,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/W18FastPathProbe.hs",
+          "file": "native-hs/codegen/W18FastPathProbe.hs",
           "line": 346,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/classfile-writer/W18FastPathProbe.hs",
+          "file": "native-hs/codegen/W18FastPathProbe.hs",
           "line": 347,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/W18FastPathProbe.hs",
+          "file": "native-hs/codegen/W18FastPathProbe.hs",
           "line": 347,
           "role": "set",
           "detail": "set"
         },
         {
-          "file": "native-hs/classfile-writer/W18FastPathProbe.hs",
+          "file": "native-hs/codegen/W18FastPathProbe.hs",
           "line": 350,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/W18FastPathProbe.hs",
+          "file": "native-hs/codegen/W18FastPathProbe.hs",
           "line": 350,
           "role": "set",
           "detail": "set"
         },
         {
-          "file": "native-hs/classfile-writer/W18FastPathProbe.hs",
+          "file": "native-hs/codegen/W18FastPathProbe.hs",
           "line": 354,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/W18FastPathProbe.hs",
+          "file": "native-hs/codegen/W18FastPathProbe.hs",
           "line": 354,
           "role": "set",
           "detail": "set"
         },
         {
-          "file": "native-hs/classfile-writer/W18FastPathProbe.hs",
+          "file": "native-hs/codegen/W18FastPathProbe.hs",
           "line": 355,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/W18FastPathProbe.hs",
+          "file": "native-hs/codegen/W18FastPathProbe.hs",
           "line": 355,
           "role": "set",
           "detail": "set"
@@ -11677,49 +11677,49 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/StockTestsuiteHc.hs",
+          "file": "native-hs/codegen/StockTestsuiteHc.hs",
           "line": 7,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/StockTestsuiteHc.hs",
+          "file": "native-hs/codegen/StockTestsuiteHc.hs",
           "line": 97,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/StockTestsuiteHc.hs",
+          "file": "native-hs/codegen/StockTestsuiteHc.hs",
           "line": 100,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/classfile-writer/StockTestsuiteHc.hs",
+          "file": "native-hs/codegen/StockTestsuiteHc.hs",
           "line": 106,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/StockTestsuiteHc.hs",
+          "file": "native-hs/codegen/StockTestsuiteHc.hs",
           "line": 136,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/classfile-writer/StockTestsuiteHc.hs",
+          "file": "native-hs/codegen/StockTestsuiteHc.hs",
           "line": 138,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/StockTestsuiteHc.hs",
+          "file": "native-hs/codegen/StockTestsuiteHc.hs",
           "line": 139,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/StockTestsuiteHc.hs",
+          "file": "native-hs/codegen/StockTestsuiteHc.hs",
           "line": 143,
           "role": "mention",
           "detail": "mention"
@@ -11777,7 +11777,7 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/StockTestsuiteHc.hs",
+          "file": "native-hs/codegen/StockTestsuiteHc.hs",
           "line": 1135,
           "role": "read",
           "detail": "get"
@@ -12009,13 +12009,13 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/CabalJvmSources.hs",
+          "file": "native-hs/codegen/CabalJvmSources.hs",
           "line": 14,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/CabalJvmSources.hs",
+          "file": "native-hs/codegen/CabalJvmSources.hs",
           "line": 80,
           "role": "mention",
           "detail": "mention"
@@ -12126,7 +12126,7 @@
         },
         {
           "file": "Makefile",
-          "line": 1436,
+          "line": 1440,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -12250,199 +12250,199 @@
         },
         {
           "file": "Makefile",
-          "line": 1251,
+          "line": 1255,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1259,
+          "line": 1263,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1267,
+          "line": 1271,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1275,
+          "line": 1279,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1286,
+          "line": 1290,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1294,
+          "line": 1298,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1302,
+          "line": 1306,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1310,
+          "line": 1314,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1318,
+          "line": 1322,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1326,
+          "line": 1330,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1334,
+          "line": 1338,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1342,
+          "line": 1346,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1350,
+          "line": 1354,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1358,
+          "line": 1362,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1366,
+          "line": 1370,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1374,
+          "line": 1378,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1402,
+          "line": 1406,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1411,
+          "line": 1415,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1420,
+          "line": 1424,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1428,
+          "line": 1432,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1436,
+          "line": 1440,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5905,
+          "line": 5909,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5914,
+          "line": 5918,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5942,
+          "line": 5946,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5961,
+          "line": 5965,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5976,
+          "line": 5980,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6363,
+          "line": 6367,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6371,
+          "line": 6375,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6379,
+          "line": 6383,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6387,
+          "line": 6391,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6403,
+          "line": 6407,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6411,
+          "line": 6415,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6419,
+          "line": 6423,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -12532,13 +12532,13 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1412,
+          "line": 1416,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1413,
+          "line": 1417,
           "role": "mention",
           "detail": "mention"
         },
@@ -12664,7 +12664,7 @@
         },
         {
           "file": "Makefile",
-          "line": 1437,
+          "line": 1441,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -13219,25 +13219,25 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 325,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 331,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 340,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 1624,
           "role": "mention",
           "detail": "mention"
@@ -13492,7 +13492,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1446,
+          "line": 1450,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -13550,7 +13550,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1449,
+          "line": 1453,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -13602,7 +13602,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1447,
+          "line": 1451,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -13654,7 +13654,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1448,
+          "line": 1452,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -14059,19 +14059,19 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 324,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 329,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 337,
           "role": "read",
           "detail": "get"
@@ -15501,19 +15501,19 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 325,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 331,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
+          "file": "native-hs/codegen/PureCompilerDaemon.hs",
           "line": 339,
           "role": "read",
           "detail": "get"
@@ -16205,13 +16205,13 @@
           "detail": "-D=false}."
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1315,
           "role": "override",
           "detail": "-D=false"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1779,
           "role": "override",
           "detail": "-D=false"
@@ -16377,13 +16377,13 @@
           "detail": "-Dflag"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1312,
           "role": "override",
           "detail": "-D=<jar>"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1810,
           "role": "override",
           "detail": "-D=%s"
@@ -16705,7 +16705,7 @@
           "detail": "Boolean.getBoolean=false"
         },
         {
-          "file": "native-hs/classfile-writer/StockTestsuiteHc.hs",
+          "file": "native-hs/codegen/StockTestsuiteHc.hs",
           "line": 984,
           "role": "override",
           "detail": "-D=true"
@@ -21555,7 +21555,7 @@
           "detail": "literal"
         },
         {
-          "file": "native-hs/classfile-writer/StockTestsuiteHc.hs",
+          "file": "native-hs/codegen/StockTestsuiteHc.hs",
           "line": 991,
           "role": "override",
           "detail": "-Dflag"
@@ -22179,13 +22179,13 @@
           "detail": "-D=true"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1304,
           "role": "override",
           "detail": "-D=true"
         },
         {
-          "file": "native-hs/classfile-writer/PureCompilerMain.hs",
+          "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 1837,
           "role": "override",
           "detail": "-D=true"
@@ -23745,7 +23745,7 @@
           "detail": "System.getProperty="
         },
         {
-          "file": "native-hs/classfile-writer/StockTestsuiteHc.hs",
+          "file": "native-hs/codegen/StockTestsuiteHc.hs",
           "line": 982,
           "role": "override",
           "detail": "-Dflag"
