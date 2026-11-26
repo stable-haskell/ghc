@@ -20,6 +20,7 @@ module PureThDerive
   , stagedPoly
   , blessedQuasiQuoters
   , expandQuasiQuoter
+  , expandQuasiPat
   , DeriveError (..)
   ) where
 
@@ -151,6 +152,17 @@ expandQuasiQuoter q raw = case q of
   "uri" -> Right (AppE (VarE (mkNameQ (Just "Network.URI") "parseURI")) (LitE (StringL raw)))
   "fmt" -> Right (AppE (VarE (mkNameQ (Just "Text.Fmt") "format")) (LitE (StringL raw)))
   _ -> Left ("unknown quasi-quoter: " ++ q ++ " (use one of sql, regex, uri, fmt)")
+
+-- | Expand a blessed quasi-quoter body in pattern position (the
+-- @quotePat@ direction of 'QuasiQuoter'): the pattern matches the
+-- literal body text. Like the expression direction this embeds only
+-- the author-written body as a string literal, so the expansion is
+-- pure, deterministic, and gate-clean; unknown quoters fail closed
+-- with the same remediation as 'expandQuasiQuoter'.
+expandQuasiPat :: String -> String -> Either String Pat
+expandQuasiPat q raw
+  | q `elem` blessedQuasiQuoters = Right (LitP (StringL raw))
+  | otherwise = Left ("unknown quasi-quoter: " ++ q ++ " (use one of sql, regex, uri, fmt)")
 
 -- | Staged integer power: @stagedPower x n@ unfolds to the typed
 -- multiplication chain @x * (x * (... * 1))@ with @n@ factors,

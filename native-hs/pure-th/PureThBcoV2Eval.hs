@@ -42,6 +42,7 @@ module PureThBcoV2Eval
   , usedPrimops
   , renderSpliceError
   , expandUnit
+  , expandUnitPat
   , expandExp
   ) where
 
@@ -51,7 +52,7 @@ import MstgToBcoV2 (compileMstgModule)
 import BcoV2Ast (BcoV2Module (..))
 import BcoV2Interp
 import PureThAst
-import PureThDerive (expandQuasiQuoter)
+import PureThDerive (expandQuasiQuoter, expandQuasiPat)
 import PureThImpurityGate (ImpurityDiagnosis, GateResult (..), checkExp, checkEvalTrace)
 import PureThParser (SpliceUnit (..))
 
@@ -483,6 +484,16 @@ expandUnit cfg unit = case unit of
   UnitQuasi q raw -> case expandQuasi q raw of
     Left err -> Left err
     Right e -> fmap renderExp (expandExp cfg e)
+
+-- | Expand a splice unit in pattern position: @[p| .. |@ quotes pass
+-- through, quasiquotes expand through the blessed @quotePat@
+-- direction ('expandQuasiPat'), and every other unit fails closed
+-- (only quotes and quasiquotes denote patterns).
+expandUnitPat :: SpliceUnit -> Either String Pat
+expandUnitPat unit = case unit of
+  UnitQuotePat p -> Right p
+  UnitQuasi q raw -> expandQuasiPat q raw
+  _other -> Left ("pattern expansion supports only [p| .. |] and blessed quasiquotes, got " ++ show _other)
 
 -- | Expand nested splices inside an expression: supported integer
 -- splices evaluate through BCOv2 and splice back as literals.

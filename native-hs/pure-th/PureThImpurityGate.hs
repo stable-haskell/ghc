@@ -25,6 +25,8 @@ module PureThImpurityGate
   , checkEvalTrace
   , gatePassed
   , renderDiagnosis
+  , isSandboxedDepPath
+  , stripSandboxedDeps
   , purePrimops
   , pureServices
   ) where
@@ -126,9 +128,105 @@ collect ds = GateRefused ds
 -- Static AST scan
 -- ---------------------------------------------------------------------------
 
+-- | Whether a @qAddDependentFile@ path stays inside the hermetic
+-- sandbox: a non-empty relative path with no parent-directory
+-- segments and no NUL bytes. Absolute paths, drive-qualified paths,
+-- @..@ escapes, and the empty path fail closed: dependency
+-- registration never reads, but an out-of-sandbox witness would let
+-- a splice smuggle host layout into the build graph.
+isSandboxedDepPath :: String -> Bool
+isSandboxedDepPath p =
+  not (null p) && not (any (== '\NUL') p)
+    && not (isAbsoluteDep p) && not (any (== "..") (splitDepPath p))
+  where
+    isAbsoluteDep s = case s of
+      ('/' : _) -> True
+      ('\\' : _) -> True
+      (c : ':' : _) -> isDriveLetter c
+      _other -> False
+    isDriveLetter c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    splitDepPath [] = [""]
+    splitDepPath s = case break (`elem` ("/\\" :: String)) s of
+      (seg, []) -> [seg]
+      (seg, _ : rest) -> seg : splitDepPath rest
+
+-- | Whether a rendered name denotes @qAddDependentFile@, bare or
+-- module-qualified (the same suffix rule 'scanBannedSymbol' refuses
+-- by, so allowing and refusing agree on which occurrences count).
+isDepFileName :: String -> Bool
+isDepFileName s =
+  s == "qAddDependentFile" || ".qAddDependentFile" `isSuffixOfDep` s
+  where
+    isSuffixOfDep suf str = reverse suf `isPrefixOfDep` reverse str
+    isPrefixOfDep [] _ = True
+    isPrefixOfDep _ [] = False
+    isPrefixOfDep (a : as) (b : bs) = a == b && isPrefixOfDep as bs
+
+-- | Blank sandboxed @qAddDependentFile "path"@ occurrences (with
+-- spaces, preserving length and positions): dependency registration
+-- on an in-sandbox relative path is hermetic metadata, so the banned
+-- table must not see it. Anything else -- a non-literal argument, an
+-- out-of-sandbox path, or a bare occurrence -- stays visible and
+-- fails closed through the normal scan.
+stripSandboxedDeps :: String -> String
+stripSandboxedDeps = go Nothing
+  where
+    sym = "qAddDependentFile"
+    go _ [] = []
+    go prev rest@(c : after)
+      | sym `isPrefixAt` rest
+      , boundary prev
+      , boundary (endChar rest) =
+          case stripDepArg (drop (length sym) rest) of
+            Just (spaces, tailAfter) -> spaces ++ go (Just ' ') tailAfter
+            Nothing -> c : go (Just c) after
+      | otherwise = c : go (Just c) after
+    isPrefixAt [] _ = True
+    isPrefixAt _ [] = False
+    isPrefixAt (a : as) (b : bs) = a == b && isPrefixAt as bs
+    boundary Nothing = True
+    boundary (Just d) = not (isDepTokenChar d)
+    endChar rest = case drop (length sym) rest of
+      (d : _) -> Just d
+      [] -> Nothing
+    isDepTokenChar d =
+      (d >= 'a' && d <= 'z')
+        || (d >= 'A' && d <= 'Z')
+        || (d >= '0' && d <= '9')
+        || d == '_'
+        || d == '\''
+        || d == '#'
+    -- A sandboxed literal argument yields blanking of the same total
+    -- length (the symbol plus blanks plus the literal); anything else
+    -- yields 'Nothing' and the occurrence stays visible.
+    stripDepArg tailAfter = case dropWhile isDepBlank tailAfter of
+      ('"' : lit) -> case takeDepLit lit of
+        Just (body, afterLit)
+          | isSandboxedDepPath body ->
+              let n = length sym
+                    + (length tailAfter - length (dropWhile isDepBlank tailAfter))
+                    + 1 + length body + 1
+              in Just (replicate n ' ', afterLit)
+        _other -> Nothing
+      _other -> Nothing
+    takeDepLit = lexDepLit []
+    lexDepLit acc s = case s of
+      [] -> Nothing
+      ('\\' : d : ds) -> lexDepLit (d : '\\' : acc) ds
+      ('\\' : []) -> Nothing
+      ('"' : ds) -> Just (reverse acc, ds)
+      (d : ds) -> lexDepLit (d : acc) ds
+    isDepBlank d = d == ' ' || d == '\t' || d == '\n' || d == '\r'
+
 -- | Scan an expression.
 scanExp :: Ctx -> Exp -> [ImpurityDiagnosis]
 scanExp ctx e = case e of
+  AppE (VarE n) (LitE (StringL p))
+    | isDepFileName (renderName n) ->
+        if isSandboxedDepPath p
+          then []
+          else [refuse ctx CatFileIO "qAddDependentFile" "out-of-sandbox dependency paths escape the hermetic build graph; depend only on in-project relative paths"]
   VarE n -> scanName ctx n
   ConE n -> scanName ctx n
   LitE _ -> []
@@ -345,9 +443,11 @@ scanName ctx n =
   in scanBannedSymbol ctx s
 
 -- | Raw text scan (quote bodies, pragmas): substring match over the
--- exact author-written source.
+-- exact author-written source, with sandboxed dependency
+-- registrations blanked first ('stripSandboxedDeps').
 scanRaw :: Ctx -> String -> [ImpurityDiagnosis]
-scanRaw ctx raw = concatMap (scanSubstring ctx raw) bannedSubstrings
+scanRaw ctx raw =
+  concatMap (scanSubstring ctx (stripSandboxedDeps raw)) bannedSubstrings
 
 -- | Scan one raw substring hit.
 scanSubstring :: Ctx -> String -> (ImpurityCategory, String, String) -> [ImpurityDiagnosis]

@@ -60,6 +60,18 @@ import java.util.Set;
  * multi-module shapes] in {@code
  * GhcJvm.Frontend.PureThSplice}.
  *
+ * <p>Slice 6 deepens the quasiquote and dependency coverage and
+ * threads header defines across dependent modules: the {@code
+ * quotePat} direction expands blessed quasiquotes in pattern
+ * position, {@code qAddTopDecls} is named as the pure
+ * declaration-metadata vocabulary it already is, {@code
+ * qAddDependentFile} passes on in-sandbox relative paths and fails
+ * closed everywhere else, and header {@code #define}s thread into
+ * the including file's gate environment the way the oracle's textual
+ * inclusion does. See Note [PureTH Slice 6 quasiquote directions and
+ * header defines] in {@code
+ * GhcJvm.Frontend.PureThSplice}.
+ *
  * <p>See Note [Frontend PhaseHooks Seam] in PhaseHooks.
  *
  * <p>See Note [DriverPhaseHooks Composition Order] in
@@ -281,6 +293,28 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   private static final List<String> PURE_ENV_QUERIES =
       List.of("qReifyInstances", "qLocation", "qLookupName", "qReify");
 
+  /**
+   * Quasiquote-direction vocabulary covered by Slice 6 (See Note
+   * [PureTH Slice 6 quasiquote directions and header defines] in
+   * {@code GhcJvm.Frontend.PureThSplice}): blessed quasiquotes
+   * expand in expression position ({@code quoteExp}) and in pattern
+   * position ({@code quotePat}). Naming one alongside a splice
+   * marker stays pure; only a banned token or an unknown quoter
+   * refuses.
+   */
+  private static final List<String> PURE_QUASI_DIRECTIONS =
+      List.of("quoteExp", "quotePat");
+
+  /**
+   * Top-level declaration vocabulary covered by Slice 6 (See Note
+   * [PureTH Slice 6 quasiquote directions and header defines] in
+   * {@code GhcJvm.Frontend.PureThSplice}): {@code qAddTopDecls} is
+   * pure declaration metadata lowered like any quoted declaration
+   * group. Naming it alongside a splice marker stays pure; only a
+   * banned token refuses.
+   */
+  private static final List<String> PURE_TOP_DECLS = List.of("qAddTopDecls");
+
   /** Column-zero CPP directive words: the vocabulary the oracle honours. */
   private static final List<String> CPP_DIRECTIVE_WORDS = List.of(
       "define", "undef", "ifdef", "ifndef", "if", "elif", "else", "endif",
@@ -289,6 +323,12 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
 
   /** Bound on sibling sources classified per build: termination, never a pass. */
   private static final int MAX_SIBLING_FILES = 128;
+
+  /** Bound on headers folded into one compilation unit: termination, never a pass. */
+  private static final int MAX_THREADED_HEADERS = 128;
+
+  /** Depth cap for nested header threading: termination, never a pass. */
+  private static final int MAX_THREAD_DEPTH = 8;
 
   /** One conditional-group frame: outer conjunction, taken, else-seen, live. */
   private record CondFrame(boolean outer, boolean taken, boolean sawElse, boolean active) {}
@@ -1004,6 +1044,112 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   }
 
   /**
+   * Whether a {@code qAddDependentFile} path stays inside the
+   * hermetic sandbox: a non-empty relative path with no
+   * parent-directory segments and no NUL bytes. Absolute paths,
+   * drive-qualified paths, {@code ..} escapes, and the empty path
+   * fail closed. See Note [PureTH Slice 6 quasiquote directions and
+   * header defines] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  static boolean isSandboxedDepPath(String path) {
+    Objects.requireNonNull(path, "path");
+    if (path.isEmpty() || path.indexOf('\0') >= 0) {
+      return false;
+    }
+    char first = path.charAt(0);
+    if (first == '/' || first == '\\') {
+      return false;
+    }
+    if (path.length() >= 2 && path.charAt(1) == ':' && isDriveLetter(path.charAt(0))) {
+      return false;
+    }
+    for (String segment : path.split("[/\\\\]", -1)) {
+      if (segment.equals("..")) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Drive letters for the uniform cross-platform sandbox rule. */
+  private static boolean isDriveLetter(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+  }
+
+  /**
+   * Blanks sandboxed {@code qAddDependentFile "path"} occurrences
+   * (with spaces, preserving length so neighbors cannot fuse).
+   * Anything else -- a non-literal argument, an out-of-sandbox path,
+   * or a bare mention -- stays visible and fails closed through the
+   * banned table. See Note [PureTH Slice 6 quasiquote directions and
+   * header defines] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  static String stripSandboxedDeps(String source) {
+    Objects.requireNonNull(source, "source");
+    String token = "qAddDependentFile";
+    StringBuilder out = new StringBuilder(source.length());
+    int i = 0;
+    while (i < source.length()) {
+      if (source.startsWith(token, i) && boundaryBefore(source, i)
+          && boundaryAfter(source, i + token.length())) {
+        int end = blankedEnd(source, i + token.length());
+        if (end >= 0) {
+          for (int k = i; k < end; k++) {
+            out.append(' ');
+          }
+          i = end;
+          continue;
+        }
+      }
+      out.append(source.charAt(i));
+      i++;
+    }
+    return out.toString();
+  }
+
+  /** Token boundary before an occurrence: start or a non-token char. */
+  private static boolean boundaryBefore(String source, int at) {
+    return at == 0 || !isTokenChar(source.charAt(at - 1));
+  }
+
+  /** Token boundary after an occurrence: end or a non-token char. */
+  private static boolean boundaryAfter(String source, int end) {
+    return end >= source.length() || !isTokenChar(source.charAt(end));
+  }
+
+  /**
+   * End offset (exclusive) of a sandboxed dependency registration
+   * opening at {@code open}, or {@code -1} when no sandboxed string
+   * literal follows.
+   */
+  private static int blankedEnd(String source, int open) {
+    int k = open;
+    while (k < source.length() && isBlank(source.charAt(k))) {
+      k++;
+    }
+    if (k >= source.length() || source.charAt(k) != '"') {
+      return -1;
+    }
+    StringBuilder body = new StringBuilder();
+    int p = k + 1;
+    while (p < source.length()) {
+      char c = source.charAt(p);
+      if (c == '\\' && p + 1 < source.length()) {
+        body.append(source, p, p + 2);
+        p += 2;
+      } else if (c == '"') {
+        return isSandboxedDepPath(body.toString()) ? p + 1 : -1;
+      } else {
+        body.append(c);
+        p++;
+      }
+    }
+    return -1;
+  }
+
+  /**
    * The first impurity finding in deterministic scan order, if any:
    * banned tokens first, then unknown quasi-quoters, then ill-scoped
    * splice shapes (See Note [PureTH Slice 3 splice shapes] in {@code
@@ -1016,6 +1162,12 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    * verdicts stay byte-identical. See Note [PureTH Slice 5 CPP and
    * multi-module shapes] in {@code
    * GhcJvm.Frontend.PureThSplice}.
+   *
+   * <p>Slice 6 blanks sandboxed dependency registrations first (see
+   * {@link #stripSandboxedDeps}), so only out-of-sandbox or
+   * non-literal dependency edges reach the banned table. See Note
+   * [PureTH Slice 6 quasiquote directions and header defines] in
+   * {@code GhcJvm.Frontend.PureThSplice}.
    */
   public static Optional<ImpurityHit> findImpurity(String source) {
     Objects.requireNonNull(source, "source");
@@ -1032,8 +1184,13 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       CppDefineEnv predefined, String source) {
     Objects.requireNonNull(predefined, "predefined");
     Objects.requireNonNull(source, "source");
-    String gate =
-        hasCppDirectives(source) ? expandCppForGate(predefined, source) : source;
+    // Always expanded under the environment: the oracle applies
+    // predefined and header macros to every file, whether or not the
+    // file itself carries directives. With an empty environment this
+    // agrees with the Slice 5 file-local reading verdict-for-verdict.
+    // See Note [PureTH Slice 6 quasiquote directions and header
+    // defines] in {@code GhcJvm.Frontend.PureThSplice}.
+    String gate = stripSandboxedDeps(expandCppForGate(predefined, source));
     for (BannedToken banned : BANNED_TOKENS) {
       if (tokenHit(banned.token(), gate)) {
         return Optional.of(
@@ -1207,9 +1364,13 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    * sources the oracle compiles with it (same-directory
    * {@code import}s and quote-/angle-{@code #include}s, transitively
    * to a bound), and fails closed on impure splices before resource
-   * discovery. An unreadable source passes: the frontend owns the
-   * genuine missing-file diagnostic and this gate must not mask it.
-   * See Note [PureTH Slice 5 CPP and multi-module shapes] in {@code
+   * discovery. Every classified file is judged under its
+   * header-threaded environment, so a macro-fed splice sees the same
+   * defines the oracle parses. An unreadable source passes: the
+   * frontend owns the genuine missing-file diagnostic and this gate
+   * must not mask it. See Note [PureTH Slice 5 CPP and multi-module
+   * shapes] and Note [PureTH Slice 6 quasiquote directions and
+   * header defines] in {@code
    * GhcJvm.Frontend.PureThSplice}.
    */
   @Override
@@ -1230,6 +1391,23 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
         evaluateSourceWithEnv(topModule, text, predefined, "");
     if (top.isPresent()) {
       return top;
+    }
+    // Slice 6: thread header defines into the top unit before the
+    // sibling walk, so a macro-fed splice is judged by what the
+    // oracle parses (see the Slice 6 Note in
+    // GhcJvm.Frontend.PureThSplice). A pure header changes nothing;
+    // an impure one refuses here with direct attribution.
+    Path topParent = source.toAbsolutePath().normalize().getParent();
+    List<Path> topIncludeDirs = new ArrayList<>();
+    if (topParent != null) {
+      topIncludeDirs.add(topParent);
+    }
+    topIncludeDirs.addAll(
+        includeDirsFromFlags(extraArgs, context.request().invocationCwd()));
+    Optional<HookRefusal> threadedTop = evaluateFileWithHeaders(
+        topModule, source, text, predefined, topIncludeDirs, "");
+    if (threadedTop.isPresent()) {
+      return threadedTop;
     }
     return checkSiblingSources(context, source, text, predefined, topModule);
   }
@@ -1277,8 +1455,12 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       } catch (IOException | RuntimeException e) {
         continue;
       }
-      Optional<HookRefusal> refused = evaluateSourceWithEnv(
-          next.label(), depText, predefined, " (via " + topModule + ")");
+      // Slice 6: each sibling is classified under its own
+      // header-threaded environment, exactly like the top unit (see
+      // the Slice 6 Note in GhcJvm.Frontend.PureThSplice).
+      Optional<HookRefusal> refused = evaluateFileWithHeaders(
+          next.label(), next.path(), depText, predefined, includeDirs,
+          " (via " + topModule + ")");
       if (refused.isPresent()) {
         return refused;
       }
@@ -1335,6 +1517,136 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
         }
       }
     }
+  }
+
+  /**
+   * The defines one header contributes under the includer's
+   * environment: the accumulated environment after the gate pass,
+   * which already folds the header's own {@code #define} /
+   * {@code #undef} and conditional decisions over the incoming
+   * defines. See Note [PureTH Slice 6 quasiquote directions and
+   * header defines] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  static CppDefineEnv headerDefinesOf(CppDefineEnv predefined, String headerText) {
+    Objects.requireNonNull(predefined, "predefined");
+    Objects.requireNonNull(headerText, "headerText");
+    return runGatePass(predefined.copy(), headerText).env;
+  }
+
+  /**
+   * Threads transitively included header defines (depth-first, source
+   * order, bounded) into the includer's environment, starting from
+   * the command-line predefined defines. Each file's active includes
+   * are enumerated once under the environment threaded from the
+   * headers that precede it; unreadable headers pass (the frontend
+   * owns the genuine missing-file diagnostic). Deterministic for
+   * fixed build inputs; bounded by {@link #MAX_THREADED_HEADERS}
+   * files and {@link #MAX_THREAD_DEPTH} nesting. See Note [PureTH
+   * Slice 6 quasiquote directions and header defines] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  static CppDefineEnv threadHeaderDefines(
+      CppDefineEnv predefined,
+      Path parent,
+      String topText,
+      List<Path> includeDirs) {
+    Objects.requireNonNull(predefined, "predefined");
+    Objects.requireNonNull(parent, "parent");
+    Objects.requireNonNull(topText, "topText");
+    Objects.requireNonNull(includeDirs, "includeDirs");
+    CppDefineEnv threaded = predefined.copy();
+    Set<Path> visited = new LinkedHashSet<>();
+    int[] budget = {MAX_THREADED_HEADERS};
+    threadHeadersInto(threaded, parent, topText, includeDirs, visited, 0, budget);
+    return threaded;
+  }
+
+  /** Folds one file's active includes into the threaded environment. */
+  private static void threadHeadersInto(
+      CppDefineEnv threaded,
+      Path parent,
+      String text,
+      List<Path> includeDirs,
+      Set<Path> visited,
+      int depth,
+      int[] budget) {
+    if (depth > MAX_THREAD_DEPTH || budget[0] <= 0) {
+      return;
+    }
+    GatePass probe = runGatePass(threaded.copy(), text);
+    for (String include : probe.includes) {
+      if (budget[0] <= 0) {
+        return;
+      }
+      Path candidate = resolveInclude(includeDirs, include);
+      if (candidate == null || !visited.add(candidate)) {
+        continue;
+      }
+      String headerText;
+      try {
+        headerText = Files.readString(candidate, StandardCharsets.UTF_8);
+      } catch (IOException | RuntimeException e) {
+        continue;
+      }
+      budget[0]--;
+      GatePass header = runGatePass(threaded.copy(), headerText);
+      replaceEnv(threaded, header.env);
+      Path headerParent = candidate.toAbsolutePath().normalize().getParent();
+      threadHeadersInto(threaded, headerParent == null ? parent : headerParent,
+          headerText, includeDirs, visited, depth + 1, budget);
+    }
+  }
+
+  /** Replaces the threaded environment with the header pass result. */
+  private static void replaceEnv(CppDefineEnv threaded, CppDefineEnv folded) {
+    threaded.objects.clear();
+    threaded.objects.putAll(folded.objects);
+    threaded.functionLike.clear();
+    threaded.functionLike.addAll(folded.functionLike);
+    for (String name : folded.order) {
+      if (!threaded.order.contains(name)) {
+        threaded.order.add(name);
+      }
+    }
+  }
+
+  /** Resolves an include against the include dirs, in order. */
+  private static Path resolveInclude(List<Path> includeDirs, String include) {
+    for (Path dir : includeDirs) {
+      Path candidate = dir.resolve(include).toAbsolutePath().normalize();
+      if (Files.isRegularFile(candidate)) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Classifies one file's text under its header-threaded environment:
+   * the same verdict the including compilation unit carries, with
+   * the caller's attribution. Unreadable state is impossible here
+   * (the text is already in hand); only the verdict is computed.
+   */
+  static Optional<HookRefusal> evaluateFileWithHeaders(
+      String label,
+      Path file,
+      String text,
+      CppDefineEnv predefined,
+      List<Path> includeDirs,
+      String via) {
+    Objects.requireNonNull(label, "label");
+    Objects.requireNonNull(file, "file");
+    Objects.requireNonNull(text, "text");
+    Objects.requireNonNull(predefined, "predefined");
+    Objects.requireNonNull(includeDirs, "includeDirs");
+    Objects.requireNonNull(via, "via");
+    Path parent = file.toAbsolutePath().normalize().getParent();
+    CppDefineEnv threaded =
+        parent == null
+            ? predefined.copy()
+            : threadHeaderDefines(predefined, parent, text, includeDirs);
+    return evaluateSourceWithEnv(label, text, threaded, via);
   }
 
   /** Derives a module name from the source spelling for attribution. */
@@ -1441,6 +1753,23 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   static List<String> pureEnvQueriesForCheck() {
     return List.copyOf(PURE_ENV_QUERIES);
+  }
+
+  /**
+   * Quasiquote directions covered by Slice 6, for the check harness.
+   * The returned list is a copy; mutating it never affects the gate.
+   */
+  static List<String> pureQuasiDirectionsForCheck() {
+    return List.copyOf(PURE_QUASI_DIRECTIONS);
+  }
+
+  /**
+   * Top-level declaration vocabulary covered by Slice 6, for the
+   * check harness. The returned list is a copy; mutating it never
+   * affects the gate.
+   */
+  static List<String> pureTopDeclsForCheck() {
+    return List.copyOf(PURE_TOP_DECLS);
   }
 
   /**

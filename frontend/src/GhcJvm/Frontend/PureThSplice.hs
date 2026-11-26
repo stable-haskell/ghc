@@ -27,6 +27,18 @@
 -- sources ('import's, quote-'#include's) are named for the driver
 -- gate to classify.
 --
+-- Slice 6 deepens the quasiquote and dependency coverage and threads
+-- header defines across dependent modules
+-- (See Note [PureTH Slice 6 quasiquote directions and header defines]):
+-- the @quotePat@ direction expands blessed quasiquotes in pattern
+-- position, @qAddTopDecls@ is named as the pure declaration-metadata
+-- vocabulary it already is, @qAddDependentFile@ passes on in-sandbox
+-- relative paths and fails closed everywhere else, and header
+-- @#define@s thread into the including file's gate environment the
+-- way the oracle's textual inclusion does -- so a macro-fed splice
+-- is judged by what the oracle parses, including macros that arrive
+-- through @#include@.
+--
 -- See Note [Frontend PhaseHooks Seam] in PhaseHooks.
 module GhcJvm.Frontend.PureThSplice
   ( ImpurityHit (..)
@@ -36,6 +48,14 @@ module GhcJvm.Frontend.PureThSplice
   , hasNestedTyped
   , pureDeclBuilders
   , pureEnvQueries
+  , pureQuasiDirections
+  , pureTopDecls
+  , isSandboxedDepPath
+  , stripSandboxedDeps
+  , headerDefinesOf
+  , threadHeaderDefines
+  , expandCppForGateEnv
+  , findImpurityWithEnvDefines
   , hasCppDirectives
   , hasCppPragma
   , cppFileDefines
@@ -294,12 +314,84 @@ bannedTokens =
 findImpurity :: String -> Maybe ImpurityHit
 findImpurity = findImpurityWithDefines []
 
+-- | Whether a 'qAddDependentFile' path stays inside the hermetic
+-- sandbox: a non-empty relative path with no parent-directory
+-- segments and no NUL bytes. Absolute paths, drive-qualified paths,
+-- @..@ escapes, and the empty path fail closed.
+-- See Note [PureTH Slice 6 quasiquote directions and header defines].
+isSandboxedDepPath :: String -> Bool
+isSandboxedDepPath p =
+  not (null p) && not (any (== '\NUL') p)
+    && not (isAbsoluteDep p) && not (any (== "..") (splitDepPath p))
+  where
+    isAbsoluteDep s = case s of
+      ('/' : _) -> True
+      ('\\' : _) -> True
+      (c : ':' : _) -> isDriveLetter c
+      _other -> False
+    isDriveLetter c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    splitDepPath [] = [""]
+    splitDepPath s = case break (`elem` ("/\\" :: String)) s of
+      (seg, []) -> [seg]
+      (seg, _ : rest) -> seg : splitDepPath rest
+
+-- | Blank sandboxed @qAddDependentFile "path"@ occurrences (with
+-- spaces, preserving length so neighbors cannot fuse). Anything
+-- else -- a non-literal argument, an out-of-sandbox path, or a bare
+-- mention -- stays visible and fails closed through the banned table.
+-- See Note [PureTH Slice 6 quasiquote directions and header defines].
+stripSandboxedDeps :: String -> String
+stripSandboxedDeps = go Nothing
+  where
+    sym = "qAddDependentFile"
+    go _ [] = []
+    go prev rest@(c : after)
+      | sym `isPrefixOf` rest
+      , boundary prev
+      , boundary (endChar rest) =
+          case stripDepArg (drop (length sym) rest) of
+            Just (spaces, tailAfter) -> spaces ++ go (Just ' ') tailAfter
+            Nothing -> c : go (Just c) after
+      | otherwise = c : go (Just c) after
+    boundary Nothing = True
+    boundary (Just d) = not (isTokenChar d)
+    endChar rest = case drop (length sym) rest of
+      (d : _) -> Just d
+      [] -> Nothing
+    stripDepArg tailAfter = case dropWhile isBlank tailAfter of
+      ('"' : lit) -> case takeDepLit lit of
+        Just (body, afterLit)
+          | isSandboxedDepPath body ->
+              let n = length sym
+                    + (length tailAfter - length (dropWhile isBlank tailAfter))
+                    + 1 + length body + 1
+              in Just (replicate n ' ', afterLit)
+        _other -> Nothing
+      _other -> Nothing
+    takeDepLit = lexDepLit []
+    lexDepLit acc s = case s of
+      [] -> Nothing
+      ('\\' : d : ds) -> lexDepLit (d : '\\' : acc) ds
+      ('\\' : []) -> Nothing
+      ('"' : ds) -> Just (reverse acc, ds)
+      (d : ds) -> lexDepLit (d : acc) ds
+
 -- | 'findImpurity' over caller-supplied command-line defines
 -- (@-DNAME@, @-DNAME=body@): predefined names decide '#ifdef' /
 -- '#ifndef' exactly as the oracle's command line does. The empty
 -- list is the file-local reading (command-line defines unknown).
 findImpurityWithDefines :: [(String, String)] -> String -> Maybe ImpurityHit
-findImpurityWithDefines predefined source = case firstTokenHit bannedTokens gate of
+findImpurityWithDefines predefined =
+  findImpurityWithEnvDefines [(name, Just body) | (name, body) <- predefined]
+
+-- | 'findImpurityWithDefines' over a full define environment where
+-- 'Nothing' marks a function-like name (defined for conditionals,
+-- never expanded): the vocabulary 'threadHeaderDefines' produces
+-- when it folds @#include@d headers into the includer's environment.
+-- See Note [PureTH Slice 6 quasiquote directions and header defines].
+findImpurityWithEnvDefines :: [(String, Maybe String)] -> String -> Maybe ImpurityHit
+findImpurityWithEnvDefines predefined source = case firstTokenHit bannedTokens gate of
   Just hit -> Just hit
   Nothing -> case findQuasi gate of
     Just name ->
@@ -308,9 +400,13 @@ findImpurityWithDefines predefined source = case firstTokenHit bannedTokens gate
         else Just (ImpurityHit "CatRunIO" ("quasiquoter " ++ name) "unknown quasi-quoters may run arbitrary IO at compile time; use one of sql, regex, uri, fmt")
     Nothing -> findIllScoped gate
   where
-    gate
-      | hasCppDirectives source = expandCppForGate predefined source
-      | otherwise = source
+    -- Always expanded under the threaded environment: the oracle
+    -- applies predefined and header macros to every file, whether or
+    -- not the file itself carries directives. With an empty
+    -- environment this agrees with the Slice 5 file-local reading
+    -- verdict-for-verdict.
+    -- See Note [PureTH Slice 6 quasiquote directions and header defines].
+    gate = stripSandboxedDeps (expandCppForGateEnv predefined source)
 
 -- | Ill-scoped splice shapes (See Note [PureTH Slice 3 splice shapes]):
 -- the empty splice and the unclosed quasi-quote. Neither occurs in a
@@ -382,6 +478,21 @@ pureDeclBuilders = ["instanceD", "dataD", "newtypeD", "tySynD"]
 pureEnvQueries :: [String]
 pureEnvQueries = ["qReifyInstances", "qLocation", "qLookupName", "qReify"]
 
+-- | Quasiquote-direction vocabulary covered by Slice 6:
+-- blessed quasiquotes expand in expression position
+-- (@quoteExp@) and in pattern position (@quotePat@). Naming one
+-- alongside a splice marker stays pure; only a banned token or an
+-- unknown quoter refuses.
+pureQuasiDirections :: [String]
+pureQuasiDirections = ["quoteExp", "quotePat"]
+
+-- | Top-level declaration vocabulary covered by Slice 6:
+-- @qAddTopDecls@ is pure declaration metadata lowered
+-- like any quoted declaration group. Naming it alongside a splice
+-- marker stays pure; only a banned token refuses.
+pureTopDecls :: [String]
+pureTopDecls = ["qAddTopDecls"]
+
 -- | Whether the source nests typed quotation or typed splicing
 -- (See Note [PureTH Slice 4 declaration and environment shapes]):
 -- two typed brackets, two typed splices, or a mixed typed
@@ -434,6 +545,49 @@ hasNestedTyped source =
 -- the source carries directives and the raw source otherwise. The
 -- verdict still comes from the banned table alone. The pass-through
 -- value of a passing source is always the original text.
+--
+-- Note [PureTH Slice 6 quasiquote directions and header defines]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 6 closes the two gaps Slice 5 left against the native oracle
+-- @ghc@ when quasiquotes appear in pattern position, when splices
+-- register file dependencies, and when a splice-fed macro is defined
+-- in a @#include@d header rather than in the including file:
+--
+-- * Quasiquote directions (@quoteExp@, @quotePat@): the blessed
+--   quoters (@sql@, @regex@, @uri@, @fmt@) expand in both directions
+--   -- expressions embed the body as a string literal argument and
+--   patterns match the literal body text (see @PureThDerive@).
+--   'pureQuasiDirections' names the covered directions; the verdict
+--   still comes from 'findImpurity' alone, which fails closed on
+--   unknown quoters.
+-- * @qAddTopDecls@ is pure declaration metadata (a @[Dec]@ group the
+--   frontend splices back like any quoted declaration), so it passes
+--   like the Slice 4 builders; 'pureTopDecls' names it. Only a
+--   banned token refuses.
+-- * @qAddDependentFile@ registers a build-graph edge without
+--   reading: an application to a string literal that stays inside
+--   the sandbox ('isSandboxedDepPath': non-empty, relative, no @..@
+--   segments, no NUL, no drive qualification) passes; every other
+--   occurrence -- a non-literal argument, an absolute or escaping
+--   path, or a bare mention -- stays visible to the banned table
+--   and fails closed under @CatFileIO@. 'stripSandboxedDeps' blanks
+--   the passing occurrences (length-preserving, so neighbors cannot
+--   fuse) before the banned-table scan.
+-- * Header @#define@ threading: the oracle textually includes
+--   @#include@d headers before compiling, so a header-defined macro
+--   decides conditionals and feeds splices in the including file.
+--   'headerDefinesOf' runs the gate pass over one header under the
+--   includer's environment and returns the accumulated defines;
+--   'threadHeaderDefines' folds headers in inclusion order; and
+--   'findImpurityWithEnvDefines' classifies the including source
+--   under the threaded environment. The threaded verdict always
+--   expands under the threaded environment -- even for directive-free
+--   includers, because the oracle applies predefined macros to every
+--   file. A pure header changes nothing; an impure macro-fed splice
+--   refuses under the same category the oracle would compile.
+--   File-content resolution itself (bounded, visited, depth-capped,
+--   in-sandbox) lives in the driver that owns the filesystem; these
+--   helpers stay pure.
 --
 -- | Column-zero CPP directive words: the vocabulary the oracle's
 -- preprocessor honours on Haskell sources.
@@ -642,10 +796,17 @@ pushGate st cond =
 -- multi-module shapes]). Total: malformed directives are dropped
 -- without failing, so the frontend still owns the genuine error.
 runGatePass :: [(String, String)] -> String -> GateAccum
-runGatePass predefined source = foldLines initial (lines source)
+runGatePass predefined source =
+  runGatePassEnv [(name, Just body) | (name, body) <- predefined] source
+
+-- | 'runGatePass' over a full define environment where 'Nothing'
+-- marks a function-like name (defined for conditionals, never
+-- expanded): the vocabulary headers thread into the includer.
+-- See Note [PureTH Slice 6 quasiquote directions and header defines].
+runGatePassEnv :: [(String, Maybe String)] -> String -> GateAccum
+runGatePassEnv predefined source = foldLines initial (lines source)
   where
-    initial =
-      GateAccum [] [] [] [(name, Just body) | (name, body) <- predefined] []
+    initial = GateAccum [] [] [] predefined []
     foldLines st [] = st
     foldLines st (ln : rest) = foldLines (gateLine st ln) rest
 
@@ -756,6 +917,29 @@ parseGateInclude expr = case dropWhile isBlank expr of
 expandCppForGate :: [(String, String)] -> String -> String
 expandCppForGate predefined source =
   unlines (reverse (accOut (runGatePass predefined source)))
+
+-- | 'expandCppForGate' over a full define environment.
+-- See Note [PureTH Slice 6 quasiquote directions and header defines].
+expandCppForGateEnv :: [(String, Maybe String)] -> String -> String
+expandCppForGateEnv predefined source =
+  unlines (reverse (accOut (runGatePassEnv predefined source)))
+
+-- | The defines one header contributes under the includer's
+-- environment: the accumulated environment after the gate pass,
+-- which already folds the header's own @#define@\/@#undef@ and
+-- conditional decisions over the incoming defines. The driver feeds
+-- header contents in inclusion order (bounded, visited,
+-- depth-capped); this helper stays pure.
+-- See Note [PureTH Slice 6 quasiquote directions and header defines].
+headerDefinesOf :: [(String, Maybe String)] -> String -> [(String, Maybe String)]
+headerDefinesOf env content = accDefines (runGatePassEnv env content)
+
+-- | Fold header contents (in inclusion order) into one threaded
+-- environment, starting from the command-line predefined defines.
+threadHeaderDefines :: [(String, Maybe String)] -> [String] -> [(String, Maybe String)]
+threadHeaderDefines env [] = env
+threadHeaderDefines env (content : rest) =
+  threadHeaderDefines (headerDefinesOf env content) rest
 
 -- | Active includes in source order (quote and angle alike; the
 -- driver resolves them against the source parent and @-I@ dirs).

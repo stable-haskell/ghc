@@ -68,6 +68,7 @@ main = do
   sTyped ref
   sLoopFuel ref
   sGateExtra ref
+  sSlice6 ref
   sCrossTarget ref
   sDriver ref
   Counts pass nFail _ <- readIORef ref
@@ -1142,6 +1143,105 @@ sGateExtra ref = do
       Left err -> check r (q ++ " expands (" ++ err ++ ")") False
     checkDyn r (label, svc, cat) =
       checkGate r ("dynamic " ++ label) (1, 1) cat (checkEvalTrace (1, 1) [svc])
+
+-- ---------------------------------------------------------------------------
+-- Slice 6: quasiquote pattern direction and sandboxed dependencies
+-- ---------------------------------------------------------------------------
+
+sSlice6 :: IORef Counts -> IO ()
+sSlice6 ref = do
+  -- quotePat direction: every blessed quoter matches the literal body.
+  mapM_ (checkPatExp ref) ["sql", "regex", "uri", "fmt"]
+  -- unknown quoters fail closed in the pattern direction too.
+  case expandQuasiPat "evil" "runIO" of
+    Left _err -> check ref "unknown quoter pat rejected" True
+    Right _got -> check ref "unknown quoter pat rejected" False
+  -- pattern expansions are gate-clean.
+  mapM_ (checkPatClean ref) ["sql", "regex", "uri", "fmt"]
+  -- pattern-position units: [p| .. |] passes through, blessed
+  -- quasiquotes expand, and splice units fail closed.
+  case parseSpliceUnit "[p| x |]" of
+    Right u -> case expandUnitPat u of
+      Right (VarP _) -> check ref "quote-pat unit expands" True
+      Right p -> check ref ("quote-pat shape (got " ++ show p ++ ")") False
+      Left err -> check ref ("quote-pat expands (" ++ err ++ ")") False
+    Left err -> check ref ("quote-pat parses (" ++ show err ++ ")") False
+  mapM_ (checkUnitQuasiPat ref) ["sql", "regex", "uri", "fmt"]
+  case parseSpliceUnit "$(f x)" of
+    Right u -> case expandUnitPat u of
+      Left _err -> check ref "splice unit refused in patterns" True
+      Right p -> check ref ("splice unit refused in patterns (got " ++ show p ++ ")") False
+    Left err -> check ref ("splice parses (" ++ show err ++ ")") False
+  case expandUnitPat (UnitQuasi "evil" "x") of
+    Left _err -> check ref "evil quasi refused in patterns" True
+    Right _got -> check ref "evil quasi refused in patterns" False
+  -- sandboxed dependency paths: relative literals pass, escapes fail.
+  mapM_ (checkDepPath ref)
+    [ ("dep-plain", "data/vals.txt", True)
+    , ("dep-nested", "a/b/c.h", True)
+    , ("dep-dot", "./x.txt", True)
+    , ("dep-absolute", "/etc/passwd", False)
+    , ("dep-parent", "../evil.txt", False)
+    , ("dep-inner-parent", "a/../evil.txt", False)
+    , ("dep-empty", "", False)
+    , ("dep-drive", "C:evil.txt", False)
+    ]
+  -- sandboxed registrations pass the expression gate ...
+  do e <- mustParseExp ref "dep-sandboxed" "qAddDependentFile \"data/vals.txt\""
+     check ref "dep-sandboxed clean" (gatePassed (checkExp (2, 5) e))
+  do e <- mustParseExp ref "dep-qualified" "Q.qAddDependentFile \"data/vals.txt\""
+     check ref "dep-qualified clean" (gatePassed (checkExp (2, 5) e))
+  -- ... while out-of-sandbox registrations fail closed by category.
+  mapM_ (checkDepRefused ref)
+    [ ("dep-abs-refused", "qAddDependentFile \"/etc/passwd\"")
+    , ("dep-parent-refused", "qAddDependentFile \"../evil.txt\"")
+    , ("dep-empty-refused", "qAddDependentFile \"\"")
+    , ("dep-nonlit-refused", "qAddDependentFile x")
+    ]
+  -- qAddTopDecls is pure declaration metadata: gate-clean.
+  do e <- mustParseExp ref "qAddTopDecls" "qAddTopDecls ds"
+     check ref "qAddTopDecls clean" (gatePassed (checkExp (2, 5) e))
+  -- stripping is conservative: impure company still refuses, and the
+  -- blanked text keeps its length so neighbors cannot fuse.
+  do e <- mustParseExp ref "dep-with-runio" "(qAddDependentFile \"a.txt\", runIO x)"
+     checkGate ref "dep-with-runio" (2, 5) CatRunIO (checkExp (2, 5) e)
+  checkEq ref "strip sandboxed"
+    (replicate 25 ' ') (stripSandboxedDeps "qAddDependentFile \"a.txt\"")
+  checkEq ref "strip keeps absolute"
+    "qAddDependentFile \"/x\"" (stripSandboxedDeps "qAddDependentFile \"/x\"")
+  checkEq ref "strip keeps identifier prefix"
+    "myqAddDependentFile \"a\"" (stripSandboxedDeps "myqAddDependentFile \"a\"")
+  -- quote bodies inherit the sandbox: sandboxed registrations pass,
+  -- out-of-sandbox ones fail closed as CatFileIO.
+  case parseSpliceUnit "[| qAddDependentFile \"a.txt\" |]" of
+    Right unit ->
+      check ref "quote dep sandboxed clean"
+        (gatePassed (checkSpliceUnit (1, 1) unit))
+    Left err -> check ref ("quote dep parses (" ++ show err ++ ")") False
+  case parseSpliceUnit "[| qAddDependentFile \"/etc/passwd\" |]" of
+    Right unit ->
+      checkGate ref "quote dep absolute" (1, 1) CatFileIO
+        (checkSpliceUnit (1, 1) unit)
+    Left err -> check ref ("quote dep abs parses (" ++ show err ++ ")") False
+  where
+    checkPatExp r q = case expandQuasiPat q "body" of
+      Right (LitP (StringL b)) -> do
+        check r (q ++ " pat expands") True
+        checkEq r (q ++ " pat body") "body" b
+      Right p -> check r (q ++ " pat shape (got " ++ show p ++ ")") False
+      Left err -> check r (q ++ " pat expands (" ++ err ++ ")") False
+    checkPatClean r q = case expandQuasiPat q "x" of
+      Right p -> check r (q ++ " pat gate clean") (gatePassed (checkPat (1, 1) p))
+      Left err -> check r (q ++ " pat expands (" ++ err ++ ")") False
+    checkUnitQuasiPat r q = case expandUnitPat (UnitQuasi q "body") of
+      Right (LitP (StringL b)) -> checkEq r (q ++ " unit pat body") "body" b
+      Right p -> check r (q ++ " unit pat shape (got " ++ show p ++ ")") False
+      Left err -> check r (q ++ " unit pat expands (" ++ err ++ ")") False
+    checkDepPath r (label, path, want) =
+      checkEq r ("sandboxed " ++ label) want (isSandboxedDepPath path)
+    checkDepRefused r (label, src) = case parseExp src of
+      Left err -> check r (label ++ " parses (" ++ show err ++ ")") False
+      Right e -> checkGate r label (2, 5) CatFileIO (checkExp (2, 5) e)
 
 -- ---------------------------------------------------------------------------
 -- Zero-iserv cross-target pipeline (PureThCrossTarget)
