@@ -245,7 +245,18 @@ def query(option: str, target: InstalledTarget) -> str:
 
 
 def compile_arguments(argv: list[str]) -> list[str]:
-    """Translate structural link mode only; never drop an explicit GHC flag."""
+    """Translate structural link mode only; never drop an explicit GHC flag.
+
+    Exact spelling allowlist only: the four hiefile-cluster spellings
+    (the typecheck-only spelling, the two IDE-info spellings, and the
+    HIE-dump spelling) ride verbatim to the installed native CLI --
+    the pinned real-GHC frontend validates them loudly (typecheck-only
+    success with no documents, ``.hie`` files written and validated).
+    Deliberately no generic namespace escape: spelling variants such
+    as ``-dcore-lint=yes`` or ``-ddump-simpl`` still refuse here (see
+    ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``),
+    exactly like the pre-existing ``-dcore-lint``/``-v0`` exact entries.
+    """
     forwarded, sources = [], []
     output, make_seen, opt_seen = None, False, False
     index = 0
@@ -267,6 +278,9 @@ def compile_arguments(argv: list[str]) -> list[str]:
             forwarded.append(arg)  # preserve order: per-test levels follow default -O0
         elif arg in ('-v0', '-dcore-lint', '-dstg-lint', '-dcmm-lint'):
             forwarded.append(arg)  # exact native options, including order/repeats
+        elif arg in ('-fno-code', '-fwrite-ide-info',
+                     '-fvalidate-ide-info', '-ddump-hie'):
+            forwarded.append(arg)  # exact hiefile spellings; real GHC validates
         elif arg.startswith('-'):
             raise AdapterError(f'unsupported compiler flag {arg!r}; not dropped or translated')
         elif arg.endswith('.hs') and not any(c in arg for c in '\0\r\n'):
