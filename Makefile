@@ -1068,7 +1068,7 @@ NATIVE_SEAM_INCLUDES := \
  -inative-hs/proc-adapter -inative-hs/prune \
  -inative-hs/plan -inative-hs/jstg \
  -inative-hs/jstg -inative-hs/worker-encoder \
- -inative-hs/resource-digest-batch \
+ -inative-hs/probes \
  -inative-hs/boot-phase-timing \
  -inative-hs/boot-validation
 NATIVE_JAR_BIN_DEFAULT := $(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-native
@@ -1095,7 +1095,7 @@ native-cli-plan-pair-check-build: ## Build the native CLI two-method opt-in pars
 	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	 -inative-hs/resource-digest-batch \
+	 -inative-hs/probes \
 	 -inative-hs/boot-phase-timing \
 	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-plan-pair \
@@ -1828,7 +1828,7 @@ native-cli-verbosity-check-build: ## Build the native CLI parser/verbosity callb
 	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	 -inative-hs/resource-digest-batch \
+	 -inative-hs/probes \
 	 -inative-hs/boot-phase-timing \
 	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-verbosity \
@@ -1848,7 +1848,7 @@ native-cli-save-jstg-check-build: ## Build the native CLI --save-main-jstg parse
 	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	 -inative-hs/resource-digest-batch \
+	 -inative-hs/probes \
 	 -inative-hs/boot-phase-timing \
 	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-save-jstg \
@@ -1868,7 +1868,7 @@ native-cli-frontend-checks-check-build: ## Build the native CLI frontend lint-op
 	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	 -inative-hs/resource-digest-batch \
+	 -inative-hs/probes \
 	 -inative-hs/boot-phase-timing \
 	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-frontend-checks \
@@ -1888,7 +1888,7 @@ native-cli-opt-level-check-build: ## Build the native CLI optimisation-level par
 	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	 -inative-hs/resource-digest-batch \
+	 -inative-hs/probes \
 	 -inative-hs/boot-phase-timing \
 	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-opt-level \
@@ -1957,7 +1957,7 @@ native-jar-cli-reuse-build: ## Strict CLI-only production build reusing the seal
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
-	  native-hs/resource-digest-batch/ResourceDigestBatch.hs \
+	  native-hs/probes/ResourceDigestBatch.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ResourceDigestBatch.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
@@ -2300,7 +2300,7 @@ native-compiler-frontend-policy-check-build: ## Strict single-job build of the f
 	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	 -inative-hs/resource-digest-batch \
+	 -inative-hs/probes \
 	 -inative-hs/boot-phase-timing \
 	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix frontend-policy-check \
@@ -2347,7 +2347,7 @@ native-boot-resource-verifier-check-build: ## Strict single-job build of the boo
 	 -inative-hs/proc-adapter -inative-hs/prune \
 	  -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	 -inative-hs/resource-digest-batch \
+	 -inative-hs/probes \
 	 -inative-hs/boot-phase-timing \
 	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-resource-verifier-check \
@@ -2361,7 +2361,7 @@ native-pipeline-digest-batch-check-build: ## Strict single-job build of the pipe
 	OUTDIR="$(BUILD_ROOT)/native-cli/digestbatchcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/digestbatch-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/resource-digest-batch -inative-hs/native-pipeline -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter \
+	 -inative-hs/probes -inative-hs/native-pipeline -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter \
 	 -inative-hs/installed-resources -inative-hs/jstg \
 	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix pipeline-digest-batch-check \
@@ -3712,10 +3712,10 @@ native-stage-policy-os-probe-check-build: ## Strict single-job build of the stag
 	OUTDIR="$(BUILD_ROOT)/native-cli/stagepolicyosprobecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stage-policy-os-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/stage-policy-os-probe -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/installed-resources -inative-hs/jstg -inative-hs/native-pipeline \
+	 -inative-hs/probes -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/installed-resources -inative-hs/jstg -inative-hs/native-pipeline \
 	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stage-policy-os-probe-check \
-	  native-hs/stage-policy-os-probe/StagePolicyOsProbeCheck.hs \
+	  native-hs/probes/StagePolicyOsProbeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stage-policy-os-probe-check"
 
 native-boot-validator-snapshot-timing-check-build: ## Strict single-job build of the snapshot phase-timing check (same qualified argv as native-boot-validator-run-check-build with the base/directory/filepath/unix package set; exact -i closure boot-validator-cli + native-pipeline; separate owned obj/dumps; timing IO legs use owned temp dirs, no tools needed; source lands via the snapshot-phase-timing loan intake, do NOT wire into aggregates before then)
@@ -4589,11 +4589,11 @@ native-resource-digest-batch-check-build: ## Strict single-job build of the reso
 	OUTDIR="$(BUILD_ROOT)/native-cli/resourcedigestbatchcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/resourcedigestbatch-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/resource-digest-batch -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter \
+	 -inative-hs/probes -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter \
 	 -inative-hs/installed-resources -inative-hs/jstg -inative-hs/native-pipeline \
 	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix resource-digest-batch-check \
-	  native-hs/resource-digest-batch/ResourceDigestBatchCheck.hs \
+	  native-hs/probes/ResourceDigestBatchCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/resource-digest-batch-check"
 
 native-pipeline-timing-check-build: ## Strict single-job build of the pipeline timing helper check (same qualified argv as native-jar-check-build but base-only packages; exact -i closure native-pipeline; separate owned obj/dumps; pure legs, no tools needed)
@@ -4681,10 +4681,10 @@ native-schema-probe-build: ## Strict single-job build of the recurring schema-ev
 	OUTDIR="$(BUILD_ROOT)/native-cli/schemaprobe-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/schemaprobe-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text \
-	 -inative-hs/schema-probe -inative-hs/jstg -inative-hs/boot-canonical-json \
+	 -inative-hs/probes -inative-hs/jstg -inative-hs/boot-canonical-json \
 	 -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix schema-probe \
-	  native-hs/schema-probe/SchemaProbe.hs \
+	  native-hs/probes/SchemaProbe.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/schema-probe"
 
 native-schema-probecheck-build: ## Strict single-job build of the schema probe check (same qualified argv/packages/closure as native-schema-probe-build; separate owned obj/dumps; pure legs, no tools needed)
@@ -4692,10 +4692,10 @@ native-schema-probecheck-build: ## Strict single-job build of the schema probe c
 	OUTDIR="$(BUILD_ROOT)/native-cli/schemaprobecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/schemaprobecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text \
-	 -inative-hs/schema-probe -inative-hs/jstg -inative-hs/boot-canonical-json \
+	 -inative-hs/probes -inative-hs/jstg -inative-hs/boot-canonical-json \
 	 -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix schema-probecheck \
-	  native-hs/schema-probe/SchemaProbeCheck.hs \
+	  native-hs/probes/SchemaProbeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/schema-probecheck"
 
 .PHONY: native-boot-pipeline-probecheck-run
@@ -4727,10 +4727,10 @@ native-schema-workcheck-build: ## Strict single-job build of the schema tail-ref
 	OUTDIR="$(BUILD_ROOT)/native-cli/schemaworkcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/schemaworkcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text \
-	 -inative-hs/schema-probe -inative-hs/jstg -inative-hs/boot-canonical-json \
+	 -inative-hs/probes -inative-hs/jstg -inative-hs/boot-canonical-json \
 	 -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix schema-workcheck \
-	  native-hs/schema-probe/SchemaWorkCheck.hs \
+	  native-hs/probes/SchemaWorkCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/schema-workcheck"
 
 .PHONY: native-boot-envelope-census-check-build
