@@ -6,7 +6,7 @@
     "incomplete_tracks": 11,
     "ready_parallel": 16
   },
-  "commits_24h": 102,
+  "commits_24h": 106,
   "dep_graph": {
     "layers": {
       "cas-declscc": 1,
@@ -54,12 +54,12 @@
     "retire": 254,
     "total": 374
   },
-  "generated_utc": "2026-11-26 15:35 UTC",
-  "head": "0c4740671",
+  "generated_utc": "2026-11-26 15:36 UTC",
+  "head": "2ac3cb533",
   "islands": {
-    "current": 43,
+    "current": 40,
     "peak": 228,
-    "retired_pct": 85.64814814814815
+    "retired_pct": 87.03703703703704
   },
   "perf": {
     "cold_geomean": 5.965137772376424,
@@ -261,6 +261,30 @@
   },
   "recent_commits": [
     {
+      "domain": "PIXEL",
+      "sha": "2ac3cb533",
+      "subject": "feat(lane7): flagship-apps differential/FFM matrix + triad (WO-FLAGSHIP-APPS-FFM-AND-DIFF)",
+      "when": "2026-11-26 22:54"
+    },
+    {
+      "domain": "CONSOLIDATION",
+      "sha": "2f5bcc8ed",
+      "subject": "Fold backend writer micro-islands into domain packages (WO-QUAL-ISLANDS-AND-FLAGS-B12)",
+      "when": "2026-11-26 23:07"
+    },
+    {
+      "domain": "GEN",
+      "sha": "617fb6117",
+      "subject": "Lane 5: GreenCst three-root corpus fuzz plus unified ghcd CLI",
+      "when": "2026-11-26 23:12"
+    },
+    {
+      "domain": "GEN",
+      "sha": "069176256",
+      "subject": "chore(dashboard): 00:35 JST 2h refresh with 4-host live telemetry",
+      "when": "2026-11-27 00:36"
+    },
+    {
       "domain": "GEN",
       "sha": "0c4740671",
       "subject": "feat(pureth): Slice 3 upstream TH shapes end to end",
@@ -307,30 +331,6 @@
       "sha": "61cd53178",
       "subject": "chore(flag-sprawl): sync registry after Batch-10 commits",
       "when": "2026-11-26 21:40"
-    },
-    {
-      "domain": "GEN",
-      "sha": "5310a6833",
-      "subject": "w42-3d: split forceDirectBodySlow per arm for Temurin C2 inlineability (WO-10-3A)",
-      "when": "2026-11-26 21:33"
-    },
-    {
-      "domain": "GEN",
-      "sha": "0a0fa2f79",
-      "subject": "fix(driver): typecheck-only success for effective -fno-code (WO-10-4A)",
-      "when": "2026-11-26 21:21"
-    },
-    {
-      "domain": "STACKAGE",
-      "sha": "7fe3563ce",
-      "subject": "test(stackage): link live closure to JVM run; add hs-boot mutual pair",
-      "when": "2026-11-26 21:15"
-    },
-    {
-      "domain": "STACKAGE",
-      "sha": "7ebaebed3",
-      "subject": "test(stackage): live multi-module closure smoke via frontend -c batch",
-      "when": "2026-11-26 21:04"
     }
   ],
   "remotes": {
@@ -364,7 +364,7 @@
         "state": "idle"
       }
     ],
-    "probed": true
+    "probed": false
   },
   "schema_version": 1,
   "todo": {
@@ -642,8 +642,8 @@
         "done-artifact-abi",
         "ghcd-daemon"
       ],
-      "engine_pct": 85.6,
-      "evidence": "228 -> 43 dirs (85.6% retired toward GHC.* hierarchy)",
+      "engine_pct": 87.0,
+      "evidence": "228 -> 40 dirs (87.0% retired toward GHC.* hierarchy)",
       "id": "qual-consolidation",
       "invariants": [
         "INV-QUAL-001",
@@ -678,7 +678,7 @@
           "title": "Unify into single GHC.* cabal hierarchy"
         }
       ],
-      "prod_pct": 85.6,
+      "prod_pct": 87.0,
       "short_title": "Island + Flag Consolidation",
       "sources": [
         "native-hs",
@@ -1247,7 +1247,7 @@
   "worktrees": [
     {
       "ahead": 1,
-      "behind": 0,
+      "behind": 4,
       "branch": "feat/b13-cas-and-ghcd",
       "dirty": true,
       "head": "42be3d0db",
@@ -1259,7 +1259,7 @@
     },
     {
       "ahead": 1,
-      "behind": 4,
+      "behind": 8,
       "branch": "feat/b12-ccs-and-perf",
       "dirty": true,
       "head": "967e1d512",
@@ -1271,7 +1271,7 @@
     },
     {
       "ahead": 11,
-      "behind": 428,
+      "behind": 432,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -1283,7 +1283,7 @@
     },
     {
       "ahead": 1,
-      "behind": 4,
+      "behind": 8,
       "branch": "feat/lane7-flagship-apps",
       "dirty": false,
       "head": "86bc07c7d",
@@ -1295,7 +1295,7 @@
     },
     {
       "ahead": 4,
-      "behind": 7,
+      "behind": 11,
       "branch": "feat/b11-testsuite-fail-bucket",
       "dirty": false,
       "head": "4838b6da4",
@@ -1307,7 +1307,7 @@
     },
     {
       "ahead": 1,
-      "behind": 4,
+      "behind": 8,
       "branch": "feat/lane6-q5-island-fold",
       "dirty": false,
       "head": "facbe0934",
@@ -1319,7 +1319,7 @@
     },
     {
       "ahead": 1,
-      "behind": 4,
+      "behind": 8,
       "branch": "feat/lane5-ghcd-corpus-cli",
       "dirty": false,
       "head": "cb3d408a4",
@@ -1331,7 +1331,7 @@
     },
     {
       "ahead": 2,
-      "behind": 0,
+      "behind": 4,
       "branch": "feat/b13-flag-and-audit",
       "dirty": false,
       "head": "742f55792",
@@ -1343,7 +1343,7 @@
     },
     {
       "ahead": 0,
-      "behind": 400,
+      "behind": 404,
       "branch": "feat/w35f-bignum-arith-show-fast",
       "dirty": false,
       "head": "1ab27baa1",
@@ -1355,7 +1355,7 @@
     },
     {
       "ahead": 0,
-      "behind": 159,
+      "behind": 163,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -1367,7 +1367,7 @@
     },
     {
       "ahead": 0,
-      "behind": 629,
+      "behind": 633,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -1379,7 +1379,7 @@
     },
     {
       "ahead": 0,
-      "behind": 357,
+      "behind": 361,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -1391,7 +1391,7 @@
     },
     {
       "ahead": 1,
-      "behind": 125,
+      "behind": 129,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -1403,7 +1403,7 @@
     },
     {
       "ahead": 1,
-      "behind": 289,
+      "behind": 293,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -1415,7 +1415,7 @@
     },
     {
       "ahead": 1,
-      "behind": 150,
+      "behind": 154,
       "branch": "feat/p4-native-hs-cpp",
       "dirty": false,
       "head": "796bfa2a2",
@@ -1427,7 +1427,7 @@
     },
     {
       "ahead": 5,
-      "behind": 210,
+      "behind": 214,
       "branch": "feat/demo-highlights-full-cli-exes",
       "dirty": false,
       "head": "9e54788f4",
@@ -1439,7 +1439,7 @@
     },
     {
       "ahead": 1,
-      "behind": 210,
+      "behind": 214,
       "branch": "feat/w34az-integer-pow-intrinsic",
       "dirty": false,
       "head": "dce350357",
@@ -1451,7 +1451,7 @@
     },
     {
       "ahead": 1,
-      "behind": 115,
+      "behind": 119,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -1463,7 +1463,7 @@
     },
     {
       "ahead": 5,
-      "behind": 640,
+      "behind": 644,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -1475,7 +1475,7 @@
     },
     {
       "ahead": 1,
-      "behind": 102,
+      "behind": 106,
       "branch": "fix/pixel-stderr-baseline-flags",
       "dirty": false,
       "head": "f5f05157c",
@@ -1487,7 +1487,7 @@
     },
     {
       "ahead": 1,
-      "behind": 125,
+      "behind": 129,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -1499,7 +1499,7 @@
     },
     {
       "ahead": 1,
-      "behind": 289,
+      "behind": 293,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

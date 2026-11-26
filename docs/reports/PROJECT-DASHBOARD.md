@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `0c4740671` - master - Generated 2026-11-26 15:35 UTC.
+HEAD `2ac3cb533` - master - Generated 2026-11-26 15:36 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,9 +8,9 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
-- Island consolidation: 228 -> 43 dirs (85.6% retired)
+- Island consolidation: 228 -> 40 dirs (87.0% retired)
 - TODO: 138 / 162 (85.2% [x]); flags: 120 permanent, 254 slated for retirement
-- Fleet: 102 commits / 24h; 22 worktrees tracked
+- Fleet: 106 commits / 24h; 22 worktrees tracked
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
@@ -21,7 +21,7 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | PROD CUTOVER | 100% | 65% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired (e04200dbe, d57a93f4f) | Splice PureTH hook directly into the jvm-unknown-java25-ghc driver and burn down the ~334 BLOCKED TH/QuasiQuote testsuite cells. |
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | ACTIVE | 80% | 62% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector | Land the WO-P1 zero-/tmp PATH="" unified driver cutover, then delete -dynamic-too. |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | ACTIVE | 85% | 50% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack | Prove GreenCst edit-script commutation over all 207 boot modules and clear JCStress litmus on the DAP runtime gate. |
-| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 86% | 86% | 228 -> 43 dirs (85.6% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
+| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 87% | 87% | 228 -> 40 dirs (87.0% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | QUALIFYING | 88% | 70% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x. |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 96% | 84% | 5,729/6,069 stock (94.4%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 90% | 58% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images | Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns. |
@@ -41,6 +41,10 @@ Work-breakdown audit: 9 IN_FLIGHT, 16 READY_PARALLEL, 11 DEP_GATED across 11 inc
 
 ## Recent master Landings
 
+- `2ac3cb533` 2026-11-26 22:54 [PIXEL] feat(lane7): flagship-apps differential/FFM matrix + triad (WO-FLAGSHIP-APPS-FFM-AND-DIFF)
+- `2f5bcc8ed` 2026-11-26 23:07 [CONSOLIDATION] Fold backend writer micro-islands into domain packages (WO-QUAL-ISLANDS-AND-FLAGS-B12)
+- `617fb6117` 2026-11-26 23:12 [GEN] Lane 5: GreenCst three-root corpus fuzz plus unified ghcd CLI
+- `069176256` 2026-11-27 00:36 [GEN] chore(dashboard): 00:35 JST 2h refresh with 4-host live telemetry
 - `0c4740671` 2026-11-26 23:24 [GEN] feat(pureth): Slice 3 upstream TH shapes end to end
 - `22881716d` 2026-11-26 23:02 [PIXEL] fix(testsuite): harden standalone runtests runner against real 9.14 oracle
 - `1770aa928` 2026-11-26 22:59 [PIXEL] fix(testsuite): fail-fast warm-worker GHC_JVM_HOME discovery and probe
@@ -49,10 +53,6 @@ Work-breakdown audit: 9 IN_FLIGHT, 16 READY_PARALLEL, 11 DEP_GATED across 11 inc
 - `a858d47a4` 2026-11-26 22:03 [CONSOLIDATION] w42-3d-fix+w42-3e: restore w42b-body-runs pin, fold SingleEntry instanceof (WO-11-3A)
 - `ac8c11dcc` 2026-11-26 22:02 [PIXEL] fix(pixel-matrix): merge successive ingest --out instead of clobbering (WO-11-2A)
 - `61cd53178` 2026-11-26 21:40 [CONSOLIDATION] chore(flag-sprawl): sync registry after Batch-10 commits
-- `5310a6833` 2026-11-26 21:33 [GEN] w42-3d: split forceDirectBodySlow per arm for Temurin C2 inlineability (WO-10-3A)
-- `0a0fa2f79` 2026-11-26 21:21 [GEN] fix(driver): typecheck-only success for effective -fno-code (WO-10-4A)
-- `7fe3563ce` 2026-11-26 21:15 [STACKAGE] test(stackage): link live closure to JVM run; add hs-boot mutual pair
-- `7ebaebed3` 2026-11-26 21:04 [STACKAGE] test(stackage): live multi-module closure smoke via frontend -c batch
 
 ## Dependency Graph
 
@@ -65,7 +65,7 @@ flowchart LR
     pure-th["PureTH (Zero iserv) (100/65)"]
     zero-io-pkg-cas["Zero-IO .pkg-cas Driver (80/62)"]
     ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (85/50)"]
-    qual-consolidation["Island + Flag Consolidation (86/86)"]
+    qual-consolidation["Island + Flag Consolidation (87/87)"]
     jvm-performance["JVM Perf (Waves <2x/<1x) (88/70)"]
     testsuite-pixel["Pixel Matrix (10,796) (96/84)"]
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (90/58)"]
@@ -110,6 +110,10 @@ flowchart LR
 
 ## Recent master Landings
 
+- `2ac3cb533` 2026-11-26 22:54 [PIXEL] feat(lane7): flagship-apps differential/FFM matrix + triad (WO-FLAGSHIP-APPS-FFM-AND-DIFF)
+- `2f5bcc8ed` 2026-11-26 23:07 [CONSOLIDATION] Fold backend writer micro-islands into domain packages (WO-QUAL-ISLANDS-AND-FLAGS-B12)
+- `617fb6117` 2026-11-26 23:12 [GEN] Lane 5: GreenCst three-root corpus fuzz plus unified ghcd CLI
+- `069176256` 2026-11-27 00:36 [GEN] chore(dashboard): 00:35 JST 2h refresh with 4-host live telemetry
 - `0c4740671` 2026-11-26 23:24 [GEN] feat(pureth): Slice 3 upstream TH shapes end to end
 - `22881716d` 2026-11-26 23:02 [PIXEL] fix(testsuite): harden standalone runtests runner against real 9.14 oracle
 - `1770aa928` 2026-11-26 22:59 [PIXEL] fix(testsuite): fail-fast warm-worker GHC_JVM_HOME discovery and probe
@@ -118,10 +122,6 @@ flowchart LR
 - `a858d47a4` 2026-11-26 22:03 [CONSOLIDATION] w42-3d-fix+w42-3e: restore w42b-body-runs pin, fold SingleEntry instanceof (WO-11-3A)
 - `ac8c11dcc` 2026-11-26 22:02 [PIXEL] fix(pixel-matrix): merge successive ingest --out instead of clobbering (WO-11-2A)
 - `61cd53178` 2026-11-26 21:40 [CONSOLIDATION] chore(flag-sprawl): sync registry after Batch-10 commits
-- `5310a6833` 2026-11-26 21:33 [GEN] w42-3d: split forceDirectBodySlow per arm for Temurin C2 inlineability (WO-10-3A)
-- `0a0fa2f79` 2026-11-26 21:21 [GEN] fix(driver): typecheck-only success for effective -fno-code (WO-10-4A)
-- `7fe3563ce` 2026-11-26 21:15 [STACKAGE] test(stackage): link live closure to JVM run; add hs-boot mutual pair
-- `7ebaebed3` 2026-11-26 21:04 [STACKAGE] test(stackage): live multi-module closure smoke via frontend -c batch
 
 ## Remote Hosts
 
