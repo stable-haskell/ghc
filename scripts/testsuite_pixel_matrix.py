@@ -712,13 +712,13 @@ const PAY = window.PIXEL_MATRIX;
 const CHAR_RGB = {P:'#22c55e',F:'#ef4444',E:'#f59e0b',U:'#06b6d4',B:'#a855f7',S:'#334155',N:'#0f172a'};
 const CHAR_NAME = {P:'PASS',F:'FAIL',E:'EXPECTED_BROKEN',U:'UNEXPECTED_PASS',B:'BLOCKED',S:'SKIPPED',N:'NOT_RUN'};
 const STOCK_TARGET = 'stock-ghc-oracle';
+const BASELINE_GAP = 4; // divider gap between the pinned stock baseline row and the target rows
 const cols = PAY.columns, runs = PAY.runs, bands = PAY.bands;
-let view = {facet: 0, x0: 0, x1: cols.length, y0: 0, y1: 0, diff: -1, band: '_all_', onlyStock: false, highlight: 'off'};
+let view = {facet: 0, x0: 0, x1: cols.length, y0: 0, y1: 0, diff: -1, band: '_all_', onlyStock: false, highlight: 'off', hoverX: -1};
 const cv = document.getElementById('raster'), ctx = cv.getContext('2d');
 ctx.imageSmoothingEnabled = false;
-const bandbar = document.getElementById('bands'), info = document.getElementById('info'),
-      score = document.getElementById('score'), rowlabels = document.getElementById('rowlabels'),
-      baselineEl = document.getElementById('baseline'),
+const bandbar = document.getElementById('bands'),
+      rowlabels = document.getElementById('rowlabels'),
       tip = document.getElementById('tip');
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
@@ -770,32 +770,62 @@ function stockPassSet(base) {
   cols.forEach((c, i) => { if ((base.r.outcomes[String(i)] || 'N') === 'P') s.add(i); });
   return s;
 }
+function bandCols() {
+  if (view.band === '_all_') return cols.map((c, i) => i);
+  return cols.map((c, i) => i).filter(i => cols[i].b === view.band);
+}
 function visibleCols() {
-  if (!view.onlyStock) return cols.map((c, i) => i);
+  const bc = bandCols();
+  if (!view.onlyStock) return bc;
   const f = facets()[view.facet];
   const base = stockBaseline(f ? f.w : 'normal');
-  if (!base) return cols.map((c, i) => i);
+  if (!base) return bc;
   const pass = stockPassSet(base);
-  const out = cols.map((c, i) => i).filter(i => pass.has(i));
-  return out.length ? out : cols.map((c, i) => i);
+  const out = bc.filter(i => pass.has(i));
+  return out.length ? out : bc;
+}
+function rowHeightFor(n) {
+  if (n <= 10) return 24;
+  if (n >= 50) return 8;
+  return Math.max(8, Math.round(24 - (n - 10) * 0.4));
 }
 function rowPass(row, colIdx) {
   let p = 0;
   for (const c of colIdx) if (cellStatus(row, c) === 'P') p++;
   return p;
 }
+// latest-row score (NOT a total across rows): live counts for the newest
+// commit row over the current scope; the legend bar renders these.
+function latestCounts(fr, colIdx) {
+  const counts = {P:0,F:0,E:0,U:0,B:0,S:0,N:0};
+  const row = fr[fr.length - 1];
+  if (!row) return counts;
+  for (const c of colIdx) counts[cellStatus(row, c)]++;
+  return counts;
+}
 function render() {
   const fr = facetRuns(view.facet);
   const colIdx = visibleCols();
-  const H = Math.max(fr.length, 1), W = colIdx.length;
-  view.y1 = H;
-  const off = document.createElement('canvas'); off.width = W; off.height = H;
-  const octx = off.getContext('2d');
-  const img = octx.createImageData(W, H);
-  const counts = {P:0,F:0,E:0,U:0,B:0,S:0,N:0};
   const f = facets()[view.facet];
   const base = f ? stockBaseline(f.w) : null;
+  const showBase = !!(base && f && f.t !== STOCK_TARGET);
+  const H = Math.max(fr.length, 1), W = Math.max(colIdx.length, 1);
+  view.y1 = H;
+  const off = document.createElement('canvas');
+  off.width = W; off.height = H + 1;
+  const octx = off.getContext('2d');
+  const img = octx.createImageData(W, H + 1);
   const baseOut = base ? base.r.outcomes : {};
+  for (let vx = 0; vx < W; vx++) {
+    const x = colIdx[vx];
+    const bch = baseOut[String(x)] || 'N';
+    const brgb = CHAR_RGB[bch];
+    const o = vx * 4;
+    img.data[o] = parseInt(brgb.slice(1, 3), 16);
+    img.data[o+1] = parseInt(brgb.slice(3, 5), 16);
+    img.data[o+2] = parseInt(brgb.slice(5, 7), 16);
+    img.data[o+3] = 255;
+  }
   for (let y = 0; y < H; y++) {
     const row = fr[y];
     const prev = y > 0 ? fr[y - 1] : null;
@@ -809,7 +839,6 @@ function render() {
         else if (ch === 'P' && oc === 'F') ch = 'U';
         else if (ch === 'F' && oc === 'P') ch = 'F';
       }
-      counts[ch]++;
       let rgb = CHAR_RGB[ch];
       if (view.highlight !== 'off' && ch === 'P' && view.diff < 0) {
         let ref = 'P';
@@ -817,7 +846,7 @@ function render() {
         else if (view.highlight === 'vs stock') ref = baseOut[String(x)] || 'N';
         if (ref !== 'P') rgb = '#a3e635';
       }
-      const o = (y * W + vx) * 4;
+      const o = ((y + 1) * W + vx) * 4;
       img.data[o] = parseInt(rgb.slice(1, 3), 16);
       img.data[o+1] = parseInt(rgb.slice(3, 5), 16);
       img.data[o+2] = parseInt(rgb.slice(5, 7), 16);
@@ -825,31 +854,117 @@ function render() {
     }
   }
   octx.putImageData(img, 0, 0);
-  const vw = Math.max(1, view.x1 - view.x0), vh = Math.max(1, view.y1 - view.y0);
-  cv.width = Math.min(vw, 1600); cv.height = Math.min(vh * 8, 640);
-  ctx.imageSmoothingEnabled = false;
-  ctx.clearRect(0, 0, cv.width, cv.height);
-  ctx.drawImage(off, view.x0, view.y0, vw, vh, 0, 0, cv.width, cv.height);
-  score.textContent = 'Total ' + (W*H) + ' | ' + Object.keys(counts).map(k => CHAR_NAME[k] + ' ' + counts[k]).join(' | ');
-  renderSparks(fr);
-  renderRows(fr, colIdx, base);
+  drawFrame(off, W, H, showBase, view.hoverX);
+  updateLegend(latestCounts(fr, colIdx));
+  updateKpis(fr, colIdx, base);
+  updateBandBars(fr);
+  renderRows(fr, colIdx, base, showBase);
+  last = {off, W, H, showBase, fr, colIdx, base};
   return {fr, off};
 }
-function renderSparks(fr) {
+// Blit the offscreen raster at the current zoom plus the pinned stock
+// baseline row (row 0), a divider gap, 1px row dividers, and the vertical
+// hover crosshair for the hovered column.
+function drawFrame(off, W, H, showBase, hoverVx) {
+  const n = H + (showBase ? 1 : 0);
+  const rowH = rowHeightFor(Math.max(n, 1));
+  const gap = showBase ? BASELINE_GAP : 0;
+  const vw = Math.max(1, view.x1 - view.x0);
+  cv.width = Math.min(vw, 1600);
+  cv.height = rowH * n + gap;
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = '#0b1120';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  if (showBase) {
+    ctx.drawImage(off, view.x0, 0, vw, 1, 0, 0, cv.width, rowH);
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(0, rowH, cv.width, gap);
+  }
+  ctx.drawImage(off, view.x0, 1, vw, H, 0, rowH + gap, cv.width, rowH * H);
+  ctx.fillStyle = 'rgba(148,163,184,0.20)';
+  for (let k = 1; k < H; k++) ctx.fillRect(0, rowH + gap + k * rowH - 1, cv.width, 1);
+  if (hoverVx >= view.x0 && hoverVx < view.x1) {
+    const cx = Math.floor((hoverVx - view.x0) / vw * cv.width);
+    const cw = Math.max(1, Math.floor(cv.width / vw));
+    ctx.fillStyle = 'rgba(226,232,240,0.16)';
+    ctx.fillRect(cx, 0, cw, cv.height);
+  }
+  return rowH;
+}
+function updateLegend(counts) {
+  document.querySelectorAll('#legend .legitem').forEach(el => {
+    const st = el.getAttribute('data-status');
+    const b = el.querySelector('.legcount');
+    if (b && st && counts[st] != null) b.textContent = fmtInt(counts[st]);
+  });
+}
+function updateKpis(fr, colIdx, base) {
+  const row = fr[fr.length - 1], prev = fr.length > 1 ? fr[fr.length - 2] : null;
+  const p = row ? rowPass(row, colIdx) : 0;
+  const total = colIdx.length;
+  const pct = total ? (100 * p / total) : 0;
+  const passEl = document.getElementById('kpiPass');
+  if (passEl) passEl.innerHTML = '<b>' + fmtInt(p) + ' / ' + fmtInt(total) + '</b><span>' + pct.toFixed(1) + '%</span>';
+  const bar = document.getElementById('kpiPassBar');
+  if (bar) bar.style.width = pct.toFixed(1) + '%';
+  let ptxt = 'n/a', pden = 0;
+  if (base && row) {
+    const bset = stockPassSet(base);
+    const scoped = colIdx.filter(c => bset.has(c));
+    pden = scoped.length;
+    const hit = scoped.filter(c => cellStatus(row, c) === 'P').length;
+    ptxt = (pden ? (100 * hit / pden) : 0).toFixed(1) + '%';
+  }
+  const parEl = document.getElementById('kpiParity');
+  if (parEl) parEl.innerHTML = '<b>' + ptxt + '</b><span>of ' + fmtInt(pden) + ' stock-passing</span>';
+  let dhtml = '<b>only row</b><span>no prior commit</span>';
+  if (row && prev) {
+    let g = 0, r = 0;
+    for (const c of colIdx) {
+      const a = cellStatus(prev, c), b2 = cellStatus(row, c);
+      if (a !== 'P' && b2 === 'P') g++;
+      else if (a === 'P' && b2 !== 'P') r++;
+    }
+    dhtml = '<b>+' + g + ' / -' + r + '</b><span>greening vs prior</span>';
+  }
+  const cEl = document.getElementById('kpiCommit');
+  if (cEl && row) cEl.innerHTML = '<b>' + esc(shortHash(row.r.commit)) + '</b>' +
+    '<span>' + esc(row.r.commit_subject || '(no subject)') + '</span>' + dhtml;
+  const sEl = document.getElementById('kpiScope');
+  const showAll = document.getElementById('showAll');
+  if (sEl) {
+    if (view.band === '_all_') {
+      sEl.innerHTML = '<b>All ' + bands.length + ' bands</b><span>' + fmtInt(total) + ' tests</span>';
+      if (showAll) showAll.style.display = 'none';
+    } else {
+      const b = bands.filter(bb => bb.order === view.band)[0];
+      const nm = b ? b.id : ('band ' + view.band);
+      sEl.innerHTML = '<b>Band: ' + esc(nm) + '</b><span>' + fmtInt(total) + ' tests</span>';
+      if (showAll) showAll.style.display = '';
+    }
+  }
+}
+function updateBandBars(fr) {
+  const row = fr[fr.length - 1];
   const agg = {};
   cols.forEach((c, x) => {
     const o = agg[c.b] || (agg[c.b] = {p: 0, t: 0});
-    for (let y = 0; y < fr.length; y++) {
-      const ch = cellStatus(fr[y], x);
-      if (ch !== 'N') { o.t++; if (ch === 'P') o.p++; }
-    }
+    if (row && cellStatus(row, x) === 'P') o.p++;
+    o.t++;
   });
-  document.querySelectorAll('#sparkbars .spark').forEach(el => {
-    const o = agg[+el.getAttribute('data-band')];
-    const pct = o && o.t ? Math.round(100 * o.p / o.t) : 100;
-    el.style.background = 'linear-gradient(90deg,#22c55e ' + pct + '%,#ef4444 ' + pct + '%)';
-    el.title = el.textContent + ' | facet pass ' + pct + '%';
+  document.querySelectorAll('#bands .band').forEach(el => {
+    const o = agg[el.getAttribute('data-band')];
+    if (!o) return;
+    const pct = o.t ? Math.round(100 * o.p / o.t) : 0;
+    const bar = el.querySelector('.bandbar i');
+    if (bar) bar.style.width = pct + '%';
+    el.title = (bndsName(el.getAttribute('data-band'))) + ' | ' + o.t + ' tests | latest pass ' + pct + '%';
   });
+}
+function bndsName(order) {
+  if (String(order) === '_all_') return 'All bands';
+  const b = bands.filter(bb => String(bb.order) === String(order))[0];
+  return b ? b.id : ('band ' + order);
 }
 let last = null;
 function rowSummary(row, colIdx, base, prev) {
@@ -919,17 +1034,18 @@ function pixelCardFor(x, row, y, fr, colIdx, base, prev) {
     '<span class="tip-ts">' + esc(row.r.timestamp || '') + ' \u00b7 ' + esc(CHAR_NAME[ch]) + '</span></div>' +
     '<div class="tip-summary">' + esc(rowSummaryLine(row, colIdx, base, prev)) + '</div>';
 }
-function renderRows(fr, colIdx, base) {
+function renderRows(fr, colIdx, base, showBase) {
   rowlabels.innerHTML = '';
   hideTip();
-  const W = colIdx.length;
-  const rowH = Math.max(10, cv.height / Math.max(fr.length + (base ? 1 : 0), 1));
-  function labelDiv(text, row, rbase, rprev, cls, isBaseline) {
+  const n = fr.length + (showBase ? 1 : 0);
+  const rowH = rowHeightFor(Math.max(n, 1));
+  function labelDiv(text, row, rbase, rprev, cls, isBaseline, stockPill) {
     const d = document.createElement('div');
     d.className = 'rowlabel' + (cls ? ' ' + cls : '');
     d.style.height = rowH + 'px';
     d.style.lineHeight = rowH + 'px';
-    d.textContent = text;
+    if (stockPill) d.innerHTML = '<span>' + esc(text) + '</span><span class="stockpill">stock</span>';
+    else d.textContent = text;
     d.title = rowTip(row, colIdx, rbase, rprev);
     d.addEventListener('mousemove', (ev) => {
       showTip(rowCardHtml(row, colIdx, rbase, rprev, !!isBaseline), ev.clientX, ev.clientY);
@@ -937,44 +1053,55 @@ function renderRows(fr, colIdx, base) {
     d.addEventListener('mouseleave', hideTip);
     return d;
   }
-  let stockP = 0, stockDenom = 0;
-  if (base) {
-    const bcols = stockPassSet(base);
-    stockP = bcols.size;
-    stockDenom = W;
-    baselineEl.textContent = 'stock-ghc-oracle (baseline): PASS ' + fmtInt(stockP) +
-      ' — standalone .T execution without Hadrian full make-validate harness leaves' +
-      ' Makefile/GHCi/stage2 recipes BLOCKED, so this is the apples-to-apples runnable ceiling.';
-    baselineEl.title = (base.r.timestamp || '') + ' ' + (base.r.commit_subject || '(no subject)') +
-      ' commit=' + base.r.commit;
-    if (facets()[view.facet].t !== STOCK_TARGET) {
-      rowlabels.appendChild(labelDiv(shortHash(base.r.commit) + ' stock',
-        base, null, null, 'basediv', true));
-    }
-  } else {
-    baselineEl.textContent = 'stock-ghc-oracle (baseline): no stock run in this payload.';
+  if (showBase) {
+    rowlabels.appendChild(labelDiv(shortHash(base.r.commit) + ' stock',
+      base, null, null, 'basediv', true, true));
+    const gap = document.createElement('div');
+    gap.className = 'rowgap';
+    gap.style.height = BASELINE_GAP + 'px';
+    rowlabels.appendChild(gap);
   }
   let prev = null;
   fr.forEach((row) => {
-    rowlabels.appendChild(labelDiv(shortHash(row.r.commit), row, base, prev, '', false));
+    rowlabels.appendChild(labelDiv(shortHash(row.r.commit), row, base, prev, '', false, false));
     prev = row;
   });
   markBandButtons();
 }
 function inspect(ev) {
   const r = cv.getBoundingClientRect();
-  const fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
-  const colIdx = visibleCols();
-  const vx = Math.floor(view.x0 + fx * (view.x1 - view.x0));
   const fr = facetRuns(view.facet);
-  const y = Math.floor(view.y0 + fy * (view.y1 - view.y0));
-  if (vx < 0 || vx >= colIdx.length || y < 0 || y >= fr.length) { hideTip(); return; }
-  const x = colIdx[vx], c = cols[x], row = fr[y];
-  const prev = y > 0 ? fr[y - 1] : null;
   const f = facets()[view.facet];
-  const base = stockBaseline(f.w);
-  info.textContent = c.s + ':' + c.n + ' [' + (c.r || '') + '] ' +
-    CHAR_NAME[cellStatus(row, x)] + ' @ ' + shortHash(row.r.commit);
+  const base = f ? stockBaseline(f.w) : null;
+  const showBase = !!(base && f && f.t !== STOCK_TARGET);
+  const n = fr.length + (showBase ? 1 : 0);
+  const rowH = rowHeightFor(Math.max(n, 1));
+  const px = (ev.clientX - r.left) * (cv.width / Math.max(r.width, 1));
+  const py = (ev.clientY - r.top) * (cv.height / Math.max(r.height, 1));
+  const colIdx = visibleCols();
+  const vx = Math.floor(view.x0 + px / Math.max(cv.width, 1) * (view.x1 - view.x0));
+  let y = -1, isBase = false;
+  if (showBase && py < rowH) { isBase = true; }
+  else {
+    const yy = showBase ? py - rowH - BASELINE_GAP : py;
+    if (yy >= 0) y = Math.floor(yy / rowH);
+  }
+  if (vx < 0 || vx >= colIdx.length || (!isBase && (y < 0 || y >= fr.length))) {
+    if (view.hoverX !== -1 && last) {
+      view.hoverX = -1;
+      drawFrame(last.off, last.W, last.H, last.showBase, -1);
+    }
+    hideTip(); return;
+  }
+  const x = colIdx[vx];
+  view.hoverX = x;
+  if (last) drawFrame(last.off, last.W, last.H, last.showBase, x);
+  if (isBase) {
+    showTip(rowCardHtml(base, colIdx, null, null, true), ev.clientX, ev.clientY);
+    return;
+  }
+  const row = fr[y];
+  const prev = y > 0 ? fr[y - 1] : null;
   showTip(pixelCardFor(x, row, y, fr, colIdx, base, prev), ev.clientX, ev.clientY);
 }
 function resetBand() {
@@ -991,14 +1118,14 @@ function markBandButtons() {
 function buildBar() {
   bandbar.innerHTML = '';
   const all = document.createElement('button');
-  all.textContent = 'All bands (Reset)';
+  all.className = 'band allbands';
   all.setAttribute('data-band', '_all_');
   all.title = 'Reset selection to _all_ (show all tests). Clicking the active band or pressing Escape does the same.';
   all.onclick = resetBand;
   bandbar.appendChild(all);
   bands.forEach(b => {
     const d = document.createElement('button');
-    d.textContent = b.id;
+    d.className = 'band';
     d.setAttribute('data-band', String(b.order));
     d.onclick = () => {
       if (view.band === b.order) { resetBand(); return; }
@@ -1010,6 +1137,16 @@ function buildBar() {
     };
     bandbar.appendChild(d);
   });
+  // Label and mini pass-rate bar per chip; counts refresh in updateBandBars.
+  bandbar.querySelectorAll('.band').forEach(el => {
+    const order = el.getAttribute('data-band');
+    const nm = bndsName(order);
+    const n = order === '_all_' ? cols.length : cols.filter(c => c.b === +order).length;
+    el.innerHTML = '<span class="bname">' + esc(nm) + '</span>' +
+      '<span class="bcount">' + fmtInt(n) + '</span>' +
+      '<span class="bandbar"><i></i></span>';
+  });
+  updateBandBars(facetRuns(view.facet));
   markBandButtons();
 }
 function defaultFacet() {
@@ -1035,19 +1172,58 @@ function buildFacets() {
   t.onchange = () => { view.facet = +t.value; render(); };
   d.onchange = () => { view.diff = +d.value; render(); };
 }
-document.getElementById('search').onchange = (ev) => {
-  const q = ev.target.value;
-  const i = cols.findIndex(c => c.n === q || c.id === q);
-  if (i >= 0) { const w = Math.max(50, Math.floor(cols.length / 40)); view.x0 = Math.max(0, i - 8); view.x1 = Math.min(cols.length, view.x0 + w); render(); }
+const searchEl = document.getElementById('search');
+if (searchEl) searchEl.addEventListener('input', (ev) => {
+  const q = ev.target.value.trim().toLowerCase();
+  const countEl = document.getElementById('searchCount');
+  const clearBtn = document.getElementById('searchClear');
+  if (!q) {
+    if (countEl) countEl.textContent = '';
+    if (clearBtn) clearBtn.style.display = 'none';
+    return;
+  }
+  const hits = cols.map((c, i) => i)
+    .filter(i => cols[i].n.toLowerCase().indexOf(q) >= 0 || cols[i].id.toLowerCase().indexOf(q) >= 0);
+  if (countEl) countEl.textContent = hits.length
+    ? (fmtInt(hits.length) + ' match' + (hits.length === 1 ? '' : 'es')) : 'no matches';
+  if (clearBtn) clearBtn.style.display = '';
+  if (hits.length) {
+    const i = hits[0];
+    const w = Math.max(50, Math.floor(cols.length / 40));
+    view.x0 = Math.max(0, i - 8); view.x1 = Math.min(cols.length, view.x0 + w);
+    render();
+  }
+});
+const searchClearBtn = document.getElementById('searchClear');
+if (searchClearBtn) searchClearBtn.onclick = () => {
+  const s = document.getElementById('search');
+  if (s) s.value = '';
+  const countEl = document.getElementById('searchCount');
+  if (countEl) countEl.textContent = '';
+  searchClearBtn.style.display = 'none';
+  view.x0 = 0; view.x1 = cols.length; render();
 };
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') resetBand();
 });
-document.getElementById('onlyStock').onchange = (ev) => { view.onlyStock = ev.target.checked; render(); };
+const onlyStockEl = document.getElementById('onlyStock');
+if (onlyStockEl) onlyStockEl.onclick = () => {
+  view.onlyStock = !view.onlyStock;
+  onlyStockEl.setAttribute('aria-pressed', String(view.onlyStock));
+  if (view.onlyStock) onlyStockEl.classList.add('on');
+  else onlyStockEl.classList.remove('on');
+  render();
+};
+const showAllEl = document.getElementById('showAll');
+if (showAllEl) showAllEl.onclick = resetBand;
 document.getElementById('highlight').onchange = (ev) => { view.highlight = ev.target.value; render(); };
 cv.addEventListener('mousemove', inspect);
 cv.addEventListener('click', inspect);
-cv.addEventListener('mouseleave', hideTip);
+cv.addEventListener('mouseleave', () => {
+  view.hoverX = -1;
+  if (last) drawFrame(last.off, last.W, last.H, last.showBase, -1);
+  hideTip();
+});
 cv.addEventListener('wheel', (ev) => {
   ev.preventDefault();
   const w = view.x1 - view.x0, cx = (view.x0 + view.x1) / 2;
@@ -1126,18 +1302,107 @@ def _stock_baseline_pass(catalog, runs_data):
     return scoreboard(matrix)["PASS"]
 
 
-def legend_html():
-    """Color-code legend; swatches reuse the exact canvas ``RGB`` values."""
+def legend_html(counts=None):
+    """Color-code legend; swatches reuse the exact canvas ``RGB`` values.
+
+    Counts are the live latest-commit-row cells over the current scope
+    (never a total across rows); the viewer refreshes them on every
+    filter change via ``updateLegend``.
+    """
     items = "".join(
-        "<span class=\"legitem\" title=\"%s\">"
+        "<span class=\"legitem\" data-status=\"%s\" title=\"%s\">"
         "<span class=\"swatch\" style=\"background:#%02x%02x%02x\"></span>"
-        "<b>%s</b> — %s</span>" % (
-            html.escape(STATUS_DESCRIPTIONS[s]),
+        "<b>%s</b> <b class=\"legcount\">%s</b></span>" % (
+            _STATUS_CHAR[s], html.escape(STATUS_DESCRIPTIONS[s]),
             RGB[s][0], RGB[s][1], RGB[s][2],
-            html.escape(s), html.escape(STATUS_DESCRIPTIONS[s]))
+            html.escape(s),
+            ("%d" % counts[s]) if counts and s in counts else "–")
         for s in STATUSES)
-    return ("<div id=\"legend\" title=\"Canvas color code: one pixel per test per commit\">"
+    return ("<div id=\"legend\" role=\"list\" aria-label=\"Color legend with live "
+            "latest-row score; the stock-ghc-oracle baseline row is pinned at "
+            "the top of the matrix\" title=\"Canvas color code: one pixel per "
+            "test per commit; counts are the live latest-row score\">"
             "<b>Color Legend:</b> " + items + "</div>\n")
+
+
+def _default_facet_target_way(runs_data):
+    """Mirror the viewer's ``defaultFacet``: most rows wins, else non-stock."""
+    seen = []
+    for r in runs_data.get("runs", []):
+        key = (r.get("target"), r.get("way"))
+        if key not in seen:
+            seen.append(key)
+    best, best_n = (("jvm", "normal") if not seen else seen[0]), -1
+    for key in seen:
+        n = sum(1 for r in runs_data.get("runs", [])
+                if (r.get("target"), r.get("way")) == key)
+        score = n + (0 if key[0] == "stock-ghc-oracle" else 0.5)
+        if score > best_n:
+            best_n, best = score, key
+    return best
+
+
+def _sorted_facet_runs(runs_data, target, way):
+    """Oldest-commit-first runs for one facet (mirrors ``facetRuns``)."""
+    sel = [r for r in runs_data.get("runs", [])
+           if r.get("target") == target and r.get("way") == way]
+    sel.sort(key=lambda r: (r.get("timestamp", ""), r.get("commit", ""),
+                            r.get("run_id", "")))
+    return sel
+
+
+def _latest_scope_stats(catalog, runs_data):
+    """Static-scope stats for the default facet's newest row.
+
+    Returns ``(counts, parity_pct, parity_denom, delta_g, delta_r,
+    latest_run, prev_run, base_run)`` over all catalog columns so the
+    server-rendered KPI cards match the viewer's first paint.
+    """
+    target, way = _default_facet_target_way(runs_data)
+    fruns = _sorted_facet_runs(runs_data, target, way)
+    stock = sorted(
+        (r for r in runs_data.get("runs", [])
+         if r.get("target") == "stock-ghc-oracle"),
+        key=lambda r: (r.get("timestamp", ""), r.get("commit", ""),
+                       r.get("run_id", "")))
+    base = None
+    for cand in stock:
+        if cand.get("way") == way:
+            base = cand
+            break
+    if base is None and stock:
+        base = stock[0]
+    matrix = facet_matrix(catalog, fruns) if fruns else []
+    counts = {s: 0 for s in STATUSES}
+    if matrix:
+        for status in matrix[-1]:
+            counts[canonical_status(status)] += 1
+    parity_pct, parity_denom = 0.0, 0
+    base_matrix = facet_matrix(catalog, [base]) if base else []
+    if base_matrix and matrix:
+        stock_pass = {i for i, s in enumerate(base_matrix[0]) if s == "PASS"}
+        parity_denom = len(stock_pass)
+        hit = sum(1 for i in stock_pass if matrix[-1][i] == "PASS")
+        parity_pct = 100.0 * hit / parity_denom if parity_denom else 0.0
+    delta_g = delta_r = 0
+    if len(matrix) > 1:
+        for a, b in zip(matrix[-2], matrix[-1]):
+            if a != "PASS" and b == "PASS":
+                delta_g += 1
+            elif a == "PASS" and b != "PASS":
+                delta_r += 1
+    latest = fruns[-1] if fruns else None
+    prev = fruns[-2] if len(fruns) > 1 else None
+    return (counts, parity_pct, parity_denom, delta_g, delta_r,
+            latest, prev, base, target, way)
+
+
+def _short_hash(commit):
+    if not commit:
+        return "?"
+    if commit.startswith("UNBOUND:"):
+        return commit
+    return commit[:12]
 
 
 def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
@@ -1146,91 +1411,178 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
     data = json.dumps(payload, separators=(",", ":"))
     badges = catalog_badges(catalog)
     sizes = band_sizes(catalog)
-    peak = max((n for _, _, n in sizes), default=1)
-    sparks = "".join(
-        "<span class=\"spark\" data-band=\"%d\" style=\"width:%dpx\" "
-        "title=\"%s: %d tests\">%s</span>" % (
-            o, max(8, round(160 * n / peak)),
-            html.escape("%s" % bid), n, html.escape("%s" % bid))
-        for o, bid, n in sizes)
-    stock_pass = _stock_baseline_pass(catalog, runs_data)
-    if stock_pass is None:
-        baseline_static = ("<div id=\"baseline\">stock-ghc-oracle (baseline): "
-                           "no stock run in this payload.</div>\n")
-        stock_note = ""
-    else:
-        baseline_static = (
-            "<div id=\"baseline\">stock-ghc-oracle (baseline): PASS %d — "
-            "standalone .T execution without Hadrian's full make validate "
-            "harness leaves Makefile/GHCi/stage2 recipes BLOCKED, so this is "
-            "the apples-to-apples runnable ceiling.</div>\n" % stock_pass)
-        stock_note = ("<label><input type=\"checkbox\" id=\"onlyStock\">"
-                      "Only stock-passing (%d)</label>\n" % stock_pass)
+    ntests = len(catalog.get("tests", []))
+    nbands = len(catalog.get("bands", [])) or len(sizes)
+    (counts, parity_pct, parity_denom, delta_g, delta_r,
+     latest, _prev, _base, _dtarget, _dway) = _latest_scope_stats(
+         catalog, runs_data)
+    total = sum(counts.values()) or ntests
+    passed = counts.get("PASS", 0)
+    pass_pct = 100.0 * passed / total if total else 0.0
+    latest_hash = _short_hash((latest or {}).get("commit", ""))
+    latest_subject = ((latest or {}).get("commit_subject")
+                      or _commit_subject((latest or {}).get("commit", "")))
+    band_rates = {}
+    if latest is not None:
+        matrix = facet_matrix(
+            catalog, _sorted_facet_runs(
+                runs_data, latest.get("target"), latest.get("way")))
+        if matrix:
+            row = matrix[-1]
+            for o, _bid, _n in sizes:
+                cols = [i for i, t in enumerate(catalog["tests"])
+                        if t["b"] == o]
+                hits = sum(1 for i in cols if row[i] == "PASS")
+                band_rates[o] = round(100 * hits / len(cols)) if cols else 0
+    chips = (
+        "<button class=\"band allbands\" data-band=\"_all_\" "
+        "title=\"Reset selection to _all_ (show all tests). Clicking the "
+        "active band or pressing Escape does the same.\">"
+        "<span class=\"bname\">All bands</span>"
+        "<span class=\"bcount\">%d</span>"
+        "<span class=\"bandbar\"><i style=\"width:%d%%\"></i></span></button>"
+        % (ntests, round(100 * passed / total) if total else 0))
+    for o, bid, n in sizes:
+        chips += (
+            "<button class=\"band\" data-band=\"%d\" title=\"%s | %d tests | "
+            "latest pass %d%%\">"
+            "<span class=\"bname\">%s</span><span class=\"bcount\">%d</span>"
+            "<span class=\"bandbar\"><i style=\"width:%d%%\"></i></span>"
+            "</button>" % (o, html.escape("%s" % bid), n,
+                           band_rates.get(o, 0),
+                           html.escape("%s" % bid), n,
+                           band_rates.get(o, 0)))
     doc = ("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
            "<title>" + html.escape(title) + "</title>\n<style>\n"
-           "body{background:#0f172a;color:#e2e8f0;font-family:sans-serif;margin:8px}\n"
-           "#raster{image-rendering:pixelated;border:1px solid #334155;cursor:crosshair;max-width:100%}\n"
-           "#bands button{margin:1px;font-size:11px}\n"
-           "#bands button.active{outline:2px solid #e2e8f0}\n"
-           "#info{font-family:monospace;font-size:12px;margin:6px 0;min-height:2em}\n"
-           "#score{font-size:12px;margin:4px 0}\n"
-           "#badges{font-size:12px;margin:4px 0}\n"
+           "body{background:#0b1120;color:#e2e8f0;font-family:system-ui,-apple-system,"
+           "'Segoe UI',Roboto,sans-serif;margin:0}\n"
+           ".page{max-width:1480px;margin:0 auto;padding:24px}\n"
+           "header h1{font-size:22px;margin:0 0 4px}\n"
+           ".explainer{color:#94a3b8;font-size:13px;margin:0 0 16px}\n"
+           ".card{background:#111827;border:1px solid #1f2937;border-radius:10px;padding:12px 14px}\n"
+           ".kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:12px}\n"
+           ".kpi .k{font-size:11px;color:#94a3b8;margin-bottom:6px}\n"
+           ".kpi b{font-size:18px;font-variant-numeric:tabular-nums}\n"
+           ".kpi span{display:block;font-size:12px;color:#94a3b8;margin-top:2px}\n"
+           ".kpi .bar{height:6px;background:#1f2937;border-radius:3px;margin-top:8px;overflow:hidden}\n"
+           ".kpi .bar i{display:block;height:100%;background:#22c55e}\n"
+           ".q{display:inline-block;width:16px;height:16px;line-height:16px;text-align:center;"
+           "border:1px solid #475569;border-radius:50%;font-size:11px;color:#cbd5e1;cursor:help;margin-left:4px}\n"
+           "#kpiScopeWrap{display:flex;align-items:center;justify-content:space-between;gap:8px}\n"
+           "#showAll{background:#1f2937;color:#e2e8f0;border:1px solid #475569;border-radius:999px;"
+           "font-size:11px;padding:4px 12px;cursor:pointer;white-space:nowrap}\n"
+           "#bands{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}\n"
+           "#bands .band{position:relative;background:#111827;border:1px solid #1f2937;border-radius:10px;"
+           "color:#e2e8f0;padding:8px 12px 12px;font-size:12px;cursor:pointer;min-width:110px;text-align:left}\n"
+           "#bands .band .bname{display:block;font-weight:600}\n"
+           "#bands .band .bcount{display:block;color:#94a3b8;font-size:11px;font-variant-numeric:tabular-nums}\n"
+           "#bands .band .bandbar{position:absolute;left:10px;right:10px;bottom:5px;height:4px;"
+           "background:#1f2937;border-radius:2px;overflow:hidden}\n"
+           "#bands .band .bandbar i{display:block;height:100%;background:linear-gradient(90deg,#22c55e,#4ade80)}\n"
+           "#bands .band.active{outline:2px solid #e2e8f0}\n"
+           "#bands .allbands{border-style:dashed}\n"
+           ".controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px;"
+           "background:#111827;border:1px solid #1f2937;border-radius:10px;padding:10px 14px;font-size:12px}\n"
+           ".controls .search{display:flex;align-items:center;gap:6px}\n"
+           "#searchCount{color:#94a3b8;min-width:70px}\n"
+           "#searchClear{background:#1f2937;color:#e2e8f0;border:1px solid #475569;border-radius:6px;cursor:pointer}\n"
+           "#onlyStock{background:#1f2937;color:#94a3b8;border:1px solid #475569;border-radius:999px;"
+           "font-size:12px;padding:5px 14px;cursor:pointer}\n"
+           "#onlyStock.on{background:#14532d;color:#dcfce7;border-color:#22c55e}\n"
+           "#raster{image-rendering:pixelated;border:1px solid #1f2937;border-radius:6px;cursor:crosshair;max-width:100%}\n"
+           "#badges{font-size:12px;margin:0 0 12px;color:#94a3b8}\n"
            ".badge{display:inline-block;margin:1px 2px;padding:1px 8px;border-radius:8px;font-size:11px}\n"
            ".broken{background:#f59e0b;color:#0f172a}\n"
            ".fragile{background:#a855f7;color:#fff}\n"
            ".extra{background:#06b6d4;color:#0f172a}\n"
-           "#sparkbars{margin:4px 0}\n"
-           ".spark{display:inline-block;height:10px;margin:1px;background:#334155;overflow:hidden;"
-           "font-size:9px;color:#0f172a;vertical-align:middle}\n"
-           "#legend{font-size:12px;margin:6px 0;padding:6px;border:1px solid #334155}\n"
-           ".legitem{white-space:nowrap;margin-right:10px}\n"
-           ".swatch{display:inline-block;width:12px;height:12px;margin-right:4px;vertical-align:-1px;border:1px solid #64748b}\n"
-           "#baseline{font-size:12px;margin:6px 0;padding:6px;border:1px solid #475569;background:#1e293b}\n"
-           "#matrixWrap{display:flex;align-items:flex-start;gap:6px}\n"
-           "#rowlabels{display:flex;flex-direction:column}\n"
-           ".rowlabel{font-family:monospace;font-size:10px;white-space:nowrap;overflow:hidden;color:#e2e8f0;cursor:default}\n"
-           "#tip{position:fixed;display:none;z-index:50;max-width:340px;background:#0b1220;"
+           "#legend{font-size:12px;margin:0 0 12px;padding:10px 14px;background:#111827;"
+           "border:1px solid #1f2937;border-radius:10px}\n"
+           ".legitem{white-space:nowrap;margin-right:12px}\n"
+           ".legitem .legcount{font-variant-numeric:tabular-nums}\n"
+           ".swatch{display:inline-block;width:12px;height:12px;margin-right:4px;vertical-align:-1px;border:1px solid #64748b;border-radius:2px}\n"
+           "#matrixWrap{display:flex;align-items:flex-start;gap:8px;background:#111827;"
+           "border:1px solid #1f2937;border-radius:10px;padding:12px}\n"
+           "#rowlabels{display:flex;flex-direction:column;width:96px;flex:0 0 96px;overflow:hidden}\n"
+           ".rowlabel{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;"
+           "font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;color:#e2e8f0;cursor:default}\n"
+           ".rowlabel.basediv{color:#a3e635}\n"
+           ".rowgap{height:4px}\n"
+           ".stockpill{display:inline-block;font-size:9px;color:#0b1120;background:#a3e635;"
+           "border-radius:999px;padding:0 6px;margin-left:4px;vertical-align:1px}\n"
+           ".hint{color:#64748b;font-size:11px;margin:8px 2px 0}\n"
+           "#tip{position:fixed;display:none;z-index:50;max-width:340px;background:#0b1120;"
            "border:1px solid #475569;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.55);"
            "padding:10px 12px;font-size:12px;line-height:1.45;pointer-events:none}\n"
            ".tip-head{display:flex;align-items:center;gap:6px;margin-bottom:6px}\n"
-           ".tip-test{font-family:monospace;font-weight:700;color:#f8fafc;overflow-wrap:anywhere}\n"
+           ".tip-test{font-family:ui-monospace,Menlo,monospace;font-weight:700;color:#f8fafc;overflow-wrap:anywhere}\n"
            ".tip-runner{font-size:10px;color:#cbd5e1;border:1px solid #475569;border-radius:999px;padding:0 7px}\n"
            ".tip-row{display:flex;align-items:center;gap:6px;margin:3px 0;color:#cbd5e1}\n"
-           ".tip-row b{color:#f1f5f9}\n"
+           ".tip-row b{color:#f1f5f9;font-variant-numeric:tabular-nums}\n"
            ".tip-trend{display:flex;gap:4px;margin:6px 0}\n"
            ".trend{display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid #64748b}\n"
            ".trend.ring{outline:2px solid #f8fafc;outline-offset:1px}\n"
            ".tip-commit{display:flex;flex-direction:column;gap:2px;margin:6px 0;color:#e2e8f0}\n"
            ".tip-subject{white-space:normal;overflow-wrap:anywhere;color:#cbd5e1}\n"
            ".tip-ts{color:#94a3b8;font-size:11px}\n"
-           ".tip-summary{margin-top:6px;color:#f1f5f9}\n"
+           ".tip-summary{margin-top:6px;color:#f1f5f9;font-variant-numeric:tabular-nums}\n"
            ".sw{display:inline-block;width:12px;height:12px;border:1px solid #64748b;border-radius:2px}\n"
-           ".rowlabel.basediv{border-top:1px solid #475569;color:#a3e635}\n"
-           "select,input{margin:2px}\n</style>\n</head>\n<body>\n"
-           "<h2>" + html.escape(title) + "</h2>\n"
-           + legend_html()
-           + baseline_static +
-           "<div id=\"badges\">"
+           "select,input{background:#0b1120;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:4px 8px;font-size:12px}\n"
+           "@media (max-width:900px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}\n"
+           "</style>\n</head>\n<body>\n<div class=\"page\">\n"
+           "<header><h1>" + html.escape(title) + "</h1>\n"
+           "<p class=\"explainer\">Each pixel column is one upstream GHC 9.14 test "
+           "(%d total); each row is a commit from oldest to newest — greener means "
+           "closer to stock GHC parity.</p></header>\n" % ntests
+           + "<div class=\"kpis\">\n"
+           "<div class=\"card kpi\"><div class=\"k\">Latest Pass Rate</div>"
+           "<div id=\"kpiPass\"><b>%s / %s</b><span>%.1f%%</span></div>"
+           "<div class=\"bar\"><i id=\"kpiPassBar\" style=\"width:%.1f%%\"></i></div></div>\n"
+           % ("%d" % passed, "%d" % total, pass_pct, pass_pct)
+           + "<div class=\"card kpi\"><div class=\"k\">Stock GHC Parity"
+           "<span class=\"q\" title=\"Standalone .T execution leaves Makefile/GHCi/stage2 "
+           "recipes BLOCKED, so stock-ghc-oracle is the apples-to-apples runnable ceiling, "
+           "not full make-validate parity.\">?</span></div>"
+           "<div id=\"kpiParity\"><b>%.1f%%</b><span>of %d stock-passing</span></div></div>\n"
+           % (parity_pct, parity_denom)
+           + "<div class=\"card kpi\"><div class=\"k\">Latest Commit</div>"
+           "<div id=\"kpiCommit\"><b>%s</b><span>%s</span>"
+           "<b>+%d / -%d</b><span>greening vs prior</span></div></div>\n"
+           % (html.escape(latest_hash), html.escape(latest_subject),
+              delta_g, delta_r)
+           + "<div class=\"card kpi\"><div class=\"k\">Current View / Scope</div>"
+           "<div id=\"kpiScopeWrap\"><div id=\"kpiScope\"><b>All %d bands</b>"
+           "<span>%s tests</span></div>"
+           "<button id=\"showAll\" style=\"display:none\">Show All</button>"
+           "</div></div>\n" % (nbands, "%d" % ntests)
+           + "</div>\n"
+           + legend_html(counts)
+           + "<div id=\"badges\">"
            "<span class=\"badge broken\" title=\"tests gated expect_broken/expect_broken_for\">"
            "broken " + str(badges["broken"]) + "</span>"
            "<span class=\"badge fragile\" title=\"tests gated fragile\">"
            "fragile " + str(badges["fragile"]) + "</span>"
            "<span class=\"badge extra\" title=\"tests with extra_ways markers\">"
            "extra-opts " + str(badges["extra_opts"]) + "</span></div>\n"
-           "<div id=\"sparkbars\" title=\"per-band test counts; recolored by facet pass rate\">"
-           + sparks + "</div>\n"
-           "<div><label>Target x Way <select id=\"facet\"></select></label>\n"
-           "<label>XOR diff against <select id=\"difffacet\"></select></label>\n"
-           "<label>Search test <input id=\"search\" placeholder=\"T12345 or suite:name\"></label>\n"
-           "<label>Highlight newly green <select id=\"highlight\">"
-           "<option value=\"off\">off</option>"
-           "<option value=\"vs prior row\">vs prior row</option>"
+           "<nav id=\"bands\" aria-label=\"Band filter\">" + chips + "</nav>\n"
+           "<div class=\"controls\">\n"
+           "<label>Target × Way <select id=\"facet\"></select></label>\n"
+           "<label class=\"search\">Search test <input id=\"search\" "
+           "placeholder=\"T12345 or suite:name\"><span id=\"searchCount\"></span>"
+           "<button id=\"searchClear\" style=\"display:none\" title=\"Clear search\">×</button></label>\n"
+           "<button id=\"onlyStock\" aria-pressed=\"false\">Only stock-passing "
+           "(%d)</button>\n" % parity_denom
+           + "<label>Highlight newly green <select id=\"highlight\">"
+           "<option value=\"off\">Off</option>"
+           "<option value=\"vs prior row\">vs prior</option>"
            "<option value=\"vs stock\">vs stock</option></select></label>\n"
-           + stock_note + "</div>\n"
-           "<div id=\"bands\"></div>\n<div id=\"score\"></div>\n"
+           "<label>XOR diff <select id=\"difffacet\"></select></label>\n"
+           "</div>\n"
            "<div id=\"matrixWrap\"><div id=\"rowlabels\"></div>"
-           "<canvas id=\"raster\"></canvas></div>\n<div id=\"info\"></div>\n"
+           "<canvas id=\"raster\"></canvas></div>\n"
+           "<p class=\"hint\">Hover any pixel or commit hash for details · "
+           "Click a band to zoom · Esc to reset</p>\n"
            "<div id=\"tip\" role=\"tooltip\"></div>\n"
+           "</div>\n"
            "<script>\nwindow.PIXEL_MATRIX = " + data + ";\n</script>\n"
            "<script>\n" + VIEWER_JS + "\n</script>\n</body>\n</html>\n")
     return doc

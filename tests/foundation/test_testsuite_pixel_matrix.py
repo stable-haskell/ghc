@@ -496,9 +496,12 @@ class HtmlUxTest(unittest.TestCase):
         catalog, runs_data = self._mini()
         doc = tpm.render_html(catalog, runs_data)
         self.assertIn("_all_", doc)
-        self.assertIn("All bands (Reset)", doc)
+        self.assertIn("All bands", doc)
+        self.assertIn("Show All", doc)
+        self.assertIn("showAll", tpm.VIEWER_JS)
         self.assertIn("Reset", doc)
         self.assertIn("Escape", doc)
+        self.assertIn("Esc to reset", doc)
         self.assertIn("defaultFacet", doc)
 
     def test_left_gutter_hash_and_hover_metadata(self):
@@ -605,6 +608,139 @@ class HtmlUxTest(unittest.TestCase):
         self.assertEqual(
             tpm._commit_subject("0000000000000000000000000000000000000000"),
             "")
+
+
+class HtmlUx3Test(unittest.TestCase):
+    """WO-PIXEL-HTML-UX-3: clean layout, KPI cards, unified band strip,
+    merged legend, pinned canvas baseline row, hash-only gutter."""
+
+    def _mini(self):
+        catalog = {"bands": [{"order": 1, "id": "b-one"}],
+                   "tests": [
+                       {"id": "s:a", "b": 1, "s": "s", "f": "s/all.T",
+                        "l": 1, "n": "a", "r": "compile", "col": 0},
+                       {"id": "s:b", "b": 1, "s": "s", "f": "s/all.T",
+                        "l": 2, "n": "b", "r": "compile", "col": 1},
+                       {"id": "s:c", "b": 1, "s": "s", "f": "s/all.T",
+                        "l": 3, "n": "c", "r": "compile", "col": 2},
+                   ]}
+        runs_data = {"runs": [
+            {"run_id": "stock", "commit": "UNBOUND:stock-oracle",
+             "timestamp": "2026-01-01T00:00:00+00:00",
+             "target": "stock-ghc-oracle", "way": "normal",
+             "outcomes": {"s:a": "PASS", "s:b": "PASS", "s:c": "FAIL"}},
+            {"run_id": "jvm", "commit": "UNBOUND:jvm-row",
+             "timestamp": "2026-01-02T00:00:00+00:00",
+             "target": "jvm", "way": "normal",
+             "outcomes": {"s:a": "PASS", "s:b": "FAIL"}},
+        ]}
+        return catalog, runs_data
+
+    def test_kpi_cards_present_and_live(self):
+        catalog, runs_data = self._mini()
+        doc = tpm.render_html(catalog, runs_data)
+        for token in ("kpiPass", "kpiPassBar", "kpiParity", "kpiCommit",
+                      "kpiScope", "Latest Pass Rate", "Stock GHC Parity",
+                      "Latest Commit", "Current View / Scope", "Show All",
+                      "Each pixel column is one upstream GHC 9.14 test",
+                      "from oldest to newest",
+                      "max-width:1480px", "#0b1120", "#111827",
+                      "tabular-nums"):
+            self.assertIn(token, doc)
+        # Static first paint matches the newest jvm row: 1/3 PASS, stock
+        # parity 1/2 (a green, b red, c not stock-passing), scope all bands.
+        self.assertIn("<b>1 / 3</b>", doc)
+        self.assertIn("<b>50.0%</b><span>of 2 stock-passing</span>", doc)
+        self.assertIn("All 1 bands", doc)
+        for token in ("updateKpis", "updateLegend", "latestCounts",
+                      "greening vs prior"):
+            self.assertIn(token, tpm.VIEWER_JS)
+
+    def test_unified_band_strip_replaces_sparkbars(self):
+        catalog, runs_data = self._mini()
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn('<nav id="bands"', doc)
+        self.assertIn('data-band="_all_"', doc)
+        self.assertIn('data-band="1"', doc)
+        self.assertIn("bname", doc)
+        self.assertIn("bcount", doc)
+        self.assertIn("bandbar", doc)
+        self.assertNotIn('id="sparkbars"', doc)
+        self.assertNotIn('id="score"', doc)
+        self.assertNotIn('id="info"', doc)
+        for token in ("updateBandBars", "bandCols", "bndsName",
+                      "markBandButtons"):
+            self.assertIn(token, tpm.VIEWER_JS)
+
+    def test_legend_shows_latest_row_counts(self):
+        catalog, runs_data = self._mini()
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn("Color Legend", doc)
+        self.assertIn("legcount", doc)
+        # Newest jvm row over the full scope: P/F/N exactly once each.
+        self.assertIn("<b>PASS</b> <b class=\"legcount\">1</b>", doc)
+        self.assertIn("<b>FAIL</b> <b class=\"legcount\">1</b>", doc)
+        self.assertIn("<b>NOT_RUN</b> <b class=\"legcount\">1</b>", doc)
+        for status in ("EXPECTED_BROKEN", "UNEXPECTED_PASS", "BLOCKED",
+                       "SKIPPED"):
+            self.assertIn("<b>%s</b> <b class=\"legcount\">0</b>" % status,
+                          doc)
+
+    def test_pinned_baseline_row_on_canvas(self):
+        catalog, runs_data = self._mini()
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn("stockpill", doc)
+        self.assertIn("rowgap", doc)
+        js = tpm.VIEWER_JS
+        for token in ("BASELINE_GAP", "drawFrame", "rowHeightFor",
+                      "drawImage(off, view.x0, 0, vw, 1",
+                      "rgba(226,232,240,0.16)", "hoverX"):
+            self.assertIn(token, js)
+        # Generous rows for few commits, compact rows for long histories.
+        self.assertIn("n <= 10", js)
+        self.assertIn("n >= 50", js)
+
+    def test_search_count_and_clear(self):
+        catalog, runs_data = self._mini()
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn('id="search"', doc)
+        self.assertIn('id="searchCount"', doc)
+        self.assertIn('id="searchClear"', doc)
+        self.assertIn("Search test", doc)
+        self.assertIn("no matches", tpm.VIEWER_JS)
+
+    def test_latest_scope_stats_helper(self):
+        catalog, runs_data = self._mini()
+        self.assertEqual(tpm._default_facet_target_way(runs_data),
+                         ("jvm", "normal"))
+        (counts, parity_pct, parity_denom, delta_g, delta_r, latest,
+         _prev, _base, target, way) = tpm._latest_scope_stats(
+             catalog, runs_data)
+        self.assertEqual((target, way), ("jvm", "normal"))
+        self.assertEqual(
+            counts, {"PASS": 1, "FAIL": 1, "EXPECTED_BROKEN": 0,
+                     "UNEXPECTED_PASS": 0, "BLOCKED": 0, "SKIPPED": 0,
+                     "NOT_RUN": 1})
+        self.assertEqual(parity_denom, 2)
+        self.assertAlmostEqual(parity_pct, 50.0)
+        # Newest jvm row vs the missing (empty) prior row: no greening yet
+        # on this fixture (single target row); the helper still reports
+        # the newest run.
+        self.assertEqual(latest["run_id"], "jvm")
+        self.assertIsNone(_prev)
+        self.assertEqual((delta_g, delta_r), (0, 0))
+
+    def test_real_page_kpi_numbers(self):
+        catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+        runs_data = json.loads(
+            (REPO / "docs" / "reports" / "testsuite-pixel-normal.json")
+            .read_text(encoding="utf-8"))
+        (counts, parity_pct, parity_denom, _g, _r, _latest, _prev,
+         _base, _t, _w) = tpm._latest_scope_stats(catalog, runs_data)
+        self.assertEqual(sum(counts.values()), len(catalog["tests"]))
+        self.assertEqual(parity_denom, 6069)
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn("of 6069 stock-passing", doc)
 
 
 if __name__ == "__main__":
