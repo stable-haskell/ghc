@@ -21,7 +21,14 @@ refused (nonzero frontend exit, no usable ``.jstg.json``).
 Usage:
   python3 scripts/run_stackage_live_closure.py [--workdir DIR]
       [--frontend BIN] [--ghc BIN] [--build-root DIR] [--skip-jvm]
-      [--write-report]
+      [--fixture {closure,slice4}] [--write-report]
+
+``--fixture closure`` runs the diamond + ``.hs-boot`` pair smoke;
+``--fixture slice4`` runs the flagship-feature closure (STM/MVar/
+async exceptions, ``DerivingVia``/``Generic``, ``ByteArray#``
+primops, unboxed tuples/sums, ``TypeFamilies``/``DataKinds``, plus
+the ``.hs-boot`` pair) backing the simplex-chat / cardano-node
+admission claims with live JVM-vs-native differential evidence.
 
 Exit status: 0 all green; 1 mismatch/refusal failure; 2 missing inputs.
 """
@@ -169,16 +176,276 @@ def fixture_sources() -> dict[str, str]:
     return dict(FIXTURE)
 
 
-def write_closure(src_dir: Path) -> list[Path]:
+#: Slice-4 flagship-feature closure: the diamond/typeclass/GADT/
+#: strict-data/``.hs-boot`` shape of ``FIXTURE`` extended with the
+#: multi-module language features the simplex-chat / cardano-node
+#: admission models classify as admitted — STM transactions (ledger
+#: + ``retry`` coordination across ``forkIO``), ``MVar`` + ``mask``/
+#: ``bracket``-style async ``throwTo`` interruption, ``DerivingVia``/
+#: ``Generic`` dictionaries, ``ByteArray#`` primops (new/write/
+#: freeze/index/sizeof/copy), unboxed tuples/sums, and a
+#: ``TypeFamilies``/``DataKinds``/``PolyKinds`` GADT module — all
+#: compiled as one frontend ``-c`` batch and run live on Temurin
+#: byte-identically against the pinned native oracle.
+FIXTURE_SLICE4: dict[str, str] = {
+    "SliceBase.hs": """{-# LANGUAGE DerivingVia #-}
+{-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE StrictData #-}
+module SliceBase (Item(..), Count(..), Summable(..), mkItem, total, ctotal, gtag) where
+
+import GHC.Generics (Generic, datatypeName, from)
+
+data Item = Item { itemName :: !String, itemQty :: !Int }
+  deriving (Show, Eq, Generic)
+
+class Summable a where weight :: a -> Int
+
+instance Summable Item where weight (Item _ q) = q
+
+mkItem :: String -> Int -> Item
+mkItem = Item
+
+total :: [Item] -> Int
+total = sum . map weight
+
+newtype Count = Count Int deriving (Show, Eq, Generic)
+  deriving (Semigroup, Monoid) via (Sum Int)
+
+newtype Sum a = Sum a
+instance Num a => Semigroup (Sum a) where Sum x <> Sum y = Sum (x + y)
+instance Num a => Monoid (Sum a) where mempty = Sum 0
+
+ctotal :: [Count] -> Count
+ctotal = mconcat
+
+gtag :: Item -> String
+gtag = datatypeName . from
+""",
+    "SliceLedger.hs": """module SliceLedger (runLedger, runCoord) where
+
+import Control.Concurrent (forkIO, threadDelay)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
+import Control.Concurrent.STM
+
+runLedger :: IO Int
+runLedger = do
+  a <- newTVarIO (10 :: Int)
+  b <- newTVarIO (20 :: Int)
+  atomically (do { x <- readTVar a; y <- readTVar b; writeTVar a (x + 1); writeTVar b (y + 2) })
+  x <- readTVarIO a
+  y <- readTVarIO b
+  return (x + y)
+
+runCoord :: IO Int
+runCoord = do
+  gate <- newTVarIO False
+  val <- newTVarIO (0 :: Int)
+  ready <- newEmptyMVar
+  _ <- forkIO (do { threadDelay 200000; atomically (do { writeTVar gate True; writeTVar val 7 }); putMVar ready () })
+  n <- atomically (do { g <- readTVar gate; if g then readTVar val else retry })
+  takeMVar ready
+  return n
+""",
+    "SliceWorker.hs": """module SliceWorker (runVictim, runPool) where
+
+import Control.Concurrent (forkIO, threadDelay)
+import Control.Concurrent.MVar
+import Control.Concurrent.STM
+import Control.Exception
+
+runVictim :: IO String
+runVictim = do
+  done <- newEmptyMVar
+  out <- newEmptyMVar
+  tid <- forkIO (mask_ (do
+    r <- try (threadDelay 5000000) :: IO (Either SomeException ())
+    case r of
+      Left e -> putMVar out ("interrupted:" ++ show (fromException e == Just ThreadKilled))
+      Right _ -> putMVar out "slept-through"
+    putMVar done ()))
+  threadDelay 100000
+  throwTo tid ThreadKilled
+  takeMVar done
+  takeMVar out
+
+runPool :: IO Int
+runPool = do
+  t <- newTVarIO (0 :: Int)
+  done <- newEmptyMVar
+  _ <- forkIO (do { atomically (modifyTVar' t (+21)); putMVar done () })
+  takeMVar done
+  atomically (modifyTVar' t (*2))
+  readTVarIO t
+""",
+    "SliceBuf.hs": """{-# LANGUAGE MagicHash #-}
+{-# LANGUAGE UnboxedTuples #-}
+module SliceBuf (bufSum, bufSize, bufCopy) where
+
+import GHC.Exts
+
+toInt :: Word8# -> Int
+toInt w = I# (word2Int# (word8ToWord# w))
+
+bufSum :: Int
+bufSum = case newByteArray# 8# realWorld# of
+  (# s1, mb #) -> case writeWord8Array# mb 0# (wordToWord8# 7##) s1 of
+    s2 -> case writeWord8Array# mb 1# (wordToWord8# 8##) s2 of
+      s3 -> case unsafeFreezeByteArray# mb s3 of
+        (# _, ba #) -> toInt (indexWord8Array# ba 0#) + toInt (indexWord8Array# ba 1#)
+
+bufSize :: Int
+bufSize = I# (sizeofByteArray# frozen)
+  where frozen = case newByteArray# 4# realWorld# of
+          (# s1, mb #) -> case unsafeFreezeByteArray# mb s1 of
+            (# _, ba #) -> ba
+
+bufCopy :: Int
+bufCopy = case newByteArray# 4# realWorld# of
+  (# s1, src #) -> case writeWord8Array# src 0# (wordToWord8# 42##) s1 of
+    s2 -> case newByteArray# 4# s2 of
+      (# s3, dst #) -> case copyMutableByteArray# src 0# dst 0# 4# s3 of
+        s4 -> case unsafeFreezeByteArray# dst s4 of
+          (# _, ba #) -> toInt (indexWord8Array# ba 0#)
+""",
+    "SliceUnboxed.hs": """{-# LANGUAGE MagicHash #-}
+{-# LANGUAGE UnboxedTuples #-}
+{-# LANGUAGE UnboxedSums #-}
+module SliceUnboxed (getFst, showPick) where
+
+import GHC.Exts (Int(..))
+
+pair :: Int -> (# Int, Int #)
+pair (I# x) = (# I# x, I# x #)
+
+getFst :: Int -> Int
+getFst n = case pair n of (# a, _ #) -> a
+
+pick :: Bool -> (# Int | String #)
+pick True = (# 7 | #)
+pick False = (# | "seven" #)
+
+showPick :: Bool -> String
+showPick b = case pick b of
+  (# n | #) -> "n=" ++ show n
+  (# | s #) -> s
+""",
+    "SliceFam.hs": """{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE KindSignatures #-}
+{-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE PolyKinds #-}
+{-# LANGUAGE GADTs #-}
+module SliceFam (Tag(..), Count(..), count, gbox, describe) where
+
+import Data.Kind (Type)
+
+data Tag = A | B
+
+type family Count (t :: Tag) :: Type where
+  Count 'A = Int
+  Count 'B = String
+
+count :: Count 'A -> Count 'B -> String
+count n s = show (n + length s)
+
+data GBox where
+  MkGBox :: [Int] -> GBox
+
+gbox :: GBox -> Int
+gbox (MkGBox xs) = sum xs
+
+describe :: String
+describe = count (41 :: Int) "!" ++ "/gbox=" ++ show (gbox (MkGBox [1, 2, 3]))
+""",
+    "SlicePing.hs-boot": """module SlicePing where
+
+pingVal :: Int
+""",
+    "SlicePing.hs": """module SlicePing (pingVal) where
+
+import SlicePong (pongVal)
+
+pingVal :: Int
+pingVal = pongVal + 1
+""",
+    "SlicePong.hs": """module SlicePong (pongVal, pingPlusPong) where
+
+import {-# SOURCE #-} SlicePing (pingVal)
+
+pongVal :: Int
+pongVal = 10
+
+pingPlusPong :: Int
+pingPlusPong = pingVal + pongVal
+""",
+    "SliceTop.hs": """module SliceTop (report) where
+
+import SliceBase (Item, mkItem, total, ctotal, gtag, Count(..))
+import SliceLedger (runLedger, runCoord)
+import SliceWorker (runVictim, runPool)
+import SliceBuf (bufSum, bufSize, bufCopy)
+import SliceUnboxed (getFst, showPick)
+import SliceFam (describe)
+import SlicePong (pingPlusPong)
+
+report :: IO [String]
+report = do
+  let items = [mkItem "s4-a" 5, mkItem "s4-b" 6]
+  ledger <- runLedger
+  coord <- runCoord
+  victim <- runVictim
+  pool <- runPool
+  return
+    [ "base=" ++ show (total items)
+    , "via=" ++ show (ctotal [Count 1, Count 2, Count 3]) ++ "/tag=" ++ gtag (mkItem "t" 1)
+    , "ledger=" ++ show ledger ++ "/coord=" ++ show coord
+    , "victim=" ++ victim ++ "/pool=" ++ show pool
+    , "buf=" ++ show bufSum ++ "/" ++ show bufSize ++ "/" ++ show bufCopy
+    , "unboxed=" ++ show (getFst 41) ++ "/" ++ showPick True ++ "/" ++ showPick False
+    , "fam=" ++ describe
+    , "boot=" ++ show pingPlusPong
+    ]
+""",
+    "Main.hs": """module Main (main) where
+
+import SliceTop (report)
+
+main :: IO ()
+main = do
+  lines_ <- report
+  mapM_ putStrLn lines_
+""",
+}
+
+EXPECTED_SLICE4_LINES = (
+    "base=11",
+    "via=Count 6/tag=Item",
+    "ledger=33/coord=7",
+    "victim=interrupted:True/pool=42",
+    "buf=15/4/42",
+    "unboxed=41/n=7/seven",
+    "fam=42/gbox=6",
+    "boot=21",
+)
+
+
+def fixture_slice4_sources() -> dict[str, str]:
+    """Return the slice-4 flagship closure (module file -> source text)."""
+    return dict(FIXTURE_SLICE4)
+
+
+def write_closure(src_dir: Path,
+                  fixture: dict[str, str] | None = None) -> list[Path]:
     """Write the fixture into ``src_dir``; return compiled units (.hs).
 
-    The mutual ``ClosurePing.hs-boot`` interface ships beside the
-    sources so GHC (and the frontend) resolve the Ping/Pong cycle
-    through it; only ``.hs`` files are passed on the compile argv.
+    The mutual ``.hs-boot`` interface (``ClosurePing``/``SlicePing``)
+    ships beside the sources so GHC (and the frontend) resolve the
+    Ping/Pong cycle through it; only ``.hs`` files are passed on the
+    compile argv. ``fixture`` defaults to the diamond closure.
     """
     src_dir.mkdir(parents=True, exist_ok=True)
     paths = []
-    for name, text in fixture_sources().items():
+    for name, text in (fixture if fixture is not None
+                       else fixture_sources()).items():
         path = src_dir / name
         path.write_text(text, encoding="utf-8")
         if path.suffix == ".hs":
@@ -250,17 +517,39 @@ def resolve_ghc(explicit: str | None) -> Path | None:
     return None
 
 
+def _build_root_complete(candidate: Path) -> bool:
+    """True when ``candidate`` can serve the live JVM leg.
+
+    The link driver needs the compiler/RTS jars *and* the boot
+    archive (``boot-archive.jar`` plus its boot docs); a partial
+    ``.build`` shadow — fresh jars but no boot data, as produced
+    inside a worktree that never ran ``prepare-demo-stage`` — must
+    not win over a complete toolchain root.
+    """
+    jars = ("ghc-jvm-compiler.jar", "ghc-jvm-rts.jar")
+    if not all((candidate / "jvm" / jar).is_file() for jar in jars):
+        return False
+    return (candidate / "boot-archive" / "boot-archive.jar").is_file()
+
+
 def resolve_build_root(explicit: str | None) -> Path | None:
-    """Locate the built JVM toolchain dir (``jvm/`` jars), else None."""
+    """Locate the built JVM toolchain dir (``jvm/`` jars), else None.
+
+    Explicit roots (``--build-root`` / ``JVM_GHC_BUILD_ROOT``) are
+    honored verbatim. Auto-discovery prefers a *complete* root —
+    jars plus the boot archive the link driver requires — so a
+    partial worktree ``.build`` shadow falls through to the
+    complete toolchain instead of failing deep inside the driver.
+    """
     if explicit:
         cand = Path(explicit)
         return cand if cand.is_dir() else None
     env = os.environ.get("JVM_GHC_BUILD_ROOT", "")
     if env and Path(env).is_dir():
         return Path(env)
-    if (ROOT / ".build" / "jvm").is_dir():
+    if _build_root_complete(ROOT / ".build"):
         return ROOT / ".build"
-    if DEFAULT_BUILD_ROOT.is_dir():
+    if _build_root_complete(DEFAULT_BUILD_ROOT):
         return DEFAULT_BUILD_ROOT
     return None
 
@@ -575,11 +864,15 @@ def run_live_closure(workdir: Path, frontend: Path | None,
                      ghc: Path | None,
                      build_root: Path | None = None,
                      java_bin: str | None = None,
-                     skip_jvm: bool = False) -> dict[str, object]:
+                     skip_jvm: bool = False,
+                     fixture: dict[str, str] | None = None,
+                     expected_lines: tuple[str, ...] | None = None
+                     ) -> dict[str, object]:
     """Run the full smoke: ``-c`` batch + link + JVM vs native differential.
 
     Stages: (1) one frontend ``-c`` batch over the whole closure
-    (diamond + mutual ``.hs-boot`` pair); (2) native oracle compile +
+    (diamond + mutual ``.hs-boot`` pair, or the slice-4 flagship
+    closure when ``fixture`` is given); (2) native oracle compile +
     run; (3) real driver link of the emitted docs + real RTS run, with
     JVM stdout compared byte-for-byte against the native stdout;
     (4) corrupt/cycle refusal probes. Never synthesizes outputs:
@@ -596,11 +889,17 @@ def run_live_closure(workdir: Path, frontend: Path | None,
         record["reason"] = (
             f"missing toolchain: frontend={frontend} ghc={ghc}")
         return record
+    if fixture is None:
+        fixture = fixture_sources()
+    if expected_lines is None:
+        expected_lines = EXPECTED_LINES
     src_dir = workdir / "src"
-    modules = write_closure(src_dir)
+    modules = write_closure(src_dir, fixture)
     stems = [p.stem for p in modules]
-    record["boot_interface"] = "ClosurePing.hs-boot"
-    record["boot_present"] = (src_dir / "ClosurePing.hs-boot").is_file()
+    boots = sorted(n for n in fixture if n.endswith(".hs-boot"))
+    record["boot_interface"] = boots[0] if boots else ""
+    record["boot_present"] = bool(boots) and all(
+        (src_dir / name).is_file() for name in boots)
     jstg_dir, obj_dir = workdir / "jstg", workdir / "obj"
     rc, err = compile_frontend_batch(frontend, src_dir, jstg_dir,
                                      obj_dir, modules)
@@ -617,7 +916,7 @@ def run_live_closure(workdir: Path, frontend: Path | None,
     text = out_nat.decode("utf-8", "replace")
     record["native_stdout"] = text
     record["byte_identical_expected"] = all(
-        line in text for line in EXPECTED_LINES)
+        line in text for line in expected_lines)
     jvm_ok = False
     jvm_identical = False
     if skip_jvm:
@@ -666,14 +965,22 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ghc", default=None)
     ap.add_argument("--build-root", default=None)
     ap.add_argument("--skip-jvm", action="store_true")
+    ap.add_argument("--fixture", default="closure",
+                    choices=("closure", "slice4"),
+                    help="closure fixture to run live (default: closure)")
     ap.add_argument("--write-report", action="store_true")
     args = ap.parse_args(argv)
     frontend = resolve_frontend(args.frontend)
     ghc = resolve_ghc(args.ghc)
+    if args.fixture == "slice4":
+        fixture, expected = fixture_slice4_sources(), EXPECTED_SLICE4_LINES
+    else:
+        fixture, expected = fixture_sources(), EXPECTED_LINES
     record = run_live_closure(Path(args.workdir), frontend, ghc,
                               build_root=(Path(args.build_root)
                                           if args.build_root else None),
-                              skip_jvm=args.skip_jvm)
+                              skip_jvm=args.skip_jvm,
+                              fixture=fixture, expected_lines=expected)
     print(json.dumps(record, indent=1, sort_keys=True))
     if args.write_report:
         out = Path(args.workdir) / "live-closure.json"
