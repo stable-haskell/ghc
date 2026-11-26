@@ -6,18 +6,18 @@
     "incomplete_tracks": 11,
     "ready_parallel": 18
   },
-  "commits_24h": 79,
+  "commits_24h": 84,
   "flags": {
     "keep": 120,
-    "retire": 263,
-    "total": 383
+    "retire": 264,
+    "total": 384
   },
-  "generated_utc": "2026-11-26 07:36 UTC",
-  "head": "d7819e88a",
+  "generated_utc": "2026-11-26 09:35 UTC",
+  "head": "a16f051aa",
   "islands": {
-    "current": 53,
+    "current": 43,
     "peak": 228,
-    "retired_pct": 81.01851851851852
+    "retired_pct": 85.64814814814815
   },
   "perf": {
     "cold_geomean": 5.965137772376424,
@@ -219,76 +219,76 @@
   },
   "recent_commits": [
     {
-      "domain": "PERF",
-      "sha": "d7819e88a",
-      "subject": "test(canon-mb5): tier2 + NoFib-kernel live canonical triad (WO-CANON-MB-PHASE5)",
-      "when": "2026-11-26 16:18"
-    },
-    {
       "domain": "PIXEL",
-      "sha": "55e224864",
-      "subject": "Pixel warm batch worker: resident compile JVM + matrix wiring",
-      "when": "2026-11-26 15:50"
-    },
-    {
-      "domain": "GEN",
-      "sha": "9d8444e79",
-      "subject": "feat(driver): add modular FrontendPhaseHooks and DriverPhaseHooks seams (WO-DRIVER-PHASE-HOOKS)",
-      "when": "2026-11-26 15:38"
+      "sha": "a16f051aa",
+      "subject": "chore(pixel-matrix): ingest full 10,796-test jvm-temurin opt (-O1) facet",
+      "when": "2026-11-26 18:32"
     },
     {
       "domain": "CONSOLIDATION",
-      "sha": "87aa4db50",
-      "subject": "chore(flag-sprawl): sync registry metrics after Batch-3 commits",
-      "when": "2026-11-26 15:29"
+      "sha": "e2b681da5",
+      "subject": "chore(flag-sprawl): refresh registry after Batch-6 Big-Ticket commits",
+      "when": "2026-11-26 18:30"
     },
     {
-      "domain": "PIXEL",
-      "sha": "ea581375b",
-      "subject": "fix(testsuite-matrix): link only the primary source and canonicalize runner spellings",
-      "when": "2026-11-26 15:15"
+      "domain": "CAS/IR",
+      "sha": "f0ed3b07f",
+      "subject": "test(pkg-cas,core-sem-cas): wire .pkg-cas projection and H_sem hook verification",
+      "when": "2026-11-26 18:28"
     },
     {
-      "domain": "PERF",
-      "sha": "bc5a83ff9",
-      "subject": "chore(flag-sprawl): retire committed-on Wave 21/22B/28F/33B/33C/34F/34M kill switches",
-      "when": "2026-11-26 15:00"
-    },
-    {
-      "domain": "PIXEL",
-      "sha": "c677788bd",
-      "subject": "test(canon-mb4): full-tier1-matrix live canonical triad (WO-CANON-MB-PHASE4)",
-      "when": "2026-11-26 15:00"
-    },
-    {
-      "domain": "PERF",
-      "sha": "bd548f820",
-      "subject": "feat(canon-mb4/stackage-w4): constructor-priority lowering, prune-externals fix, wave4 triage triad",
-      "when": "2026-11-26 14:59"
+      "domain": "GEN",
+      "sha": "d85a05457",
+      "subject": "w42-3b: outline forceDirect body arms + saveAndUnmount overflow under C2 budget",
+      "when": "2026-11-26 18:12"
     },
     {
       "domain": "RTS",
-      "sha": "4e7b0429c",
-      "subject": "rts(w42): Pap saturation fast path (devirtualized counts + outlined bulk install)",
-      "when": "2026-11-26 14:55"
+      "sha": "8a00c36a7",
+      "subject": "WO-CCS-PROF-SLICE1: cost-centre stacks, -xc traces, and .prof reports",
+      "when": "2026-11-26 17:52"
     },
     {
       "domain": "GEN",
-      "sha": "9c363a508",
-      "subject": "feat(dashboard): add aarch64-darwin-1.lan and aarch64-darwin-5.lan to remote fleet",
-      "when": "2026-11-26 14:52"
+      "sha": "d57a93f4f",
+      "subject": "test(pureth): compile and verify PureTH phase hook on upstream TH/QQ patterns (6-1B)",
+      "when": "2026-11-26 18:05"
     },
     {
       "domain": "GEN",
-      "sha": "e0afbfc4e",
-      "subject": "chore(dashboard): refresh live fleet, Batch-3 slots, and remote progress",
-      "when": "2026-11-26 14:38"
+      "sha": "e04200dbe",
+      "subject": "feat(pureth): wire PureTH into DriverPhaseHooks and fphSplicePureTh (WO-PURETH-DRIVER-HOOK)",
+      "when": "2026-11-26 17:57"
+    },
+    {
+      "domain": "STACKAGE",
+      "sha": "35e5b0993",
+      "subject": "feat(eco): flagship admission closures for simplex-chat and cardano-node",
+      "when": "2026-11-26 17:43"
+    },
+    {
+      "domain": "PERF",
+      "sha": "381bf0b64",
+      "subject": "chore(perf): ingest Wave 41 Round-2 A/B results (iso-w41-01 & iso-w41-05)",
+      "when": "2026-11-26 17:33"
     },
     {
       "domain": "CONSOLIDATION",
-      "sha": "53e8f2832",
-      "subject": "chore(flag-sprawl): refresh metric refs after Batch-2 cherry-picks",
-      "when": "2026-11-26 14:32"
+      "sha": "6a2ff9c5c",
+      "subject": "chore(flag-sprawl): refresh registry after Batch-5 domain folds and W42",
+      "when": "2026-11-26 17:26"
+    },
+    {
+      "domain": "GEN",
+      "sha": "539297c22",
+      "subject": "WO-STDERR-FRONTEND-DIAGNOSTICS: ghc-identical CLI diagnostics in frontend and drivers",
+      "when": "2026-11-26 16:45"
+    },
+    {
+      "domain": "CONSOLIDATION",
+      "sha": "2d4fbf24b",
+      "subject": "WO-Q5-DOMAIN-FINAL: bank 2A Q5 domain fold (native-hs domain layout + triad)",
+      "when": "2026-11-26 16:29"
     }
   ],
   "remotes": {
@@ -301,11 +301,11 @@
         "state": "idle"
       },
       {
-        "detail": "jvm-temurin-optasm: 8,611/10,796 (79.8%)",
+        "detail": "reachable, queue idle",
         "eta": "",
         "host": "aarch64-darwin-3.lan",
-        "progress_pct": 79.8,
-        "state": "active"
+        "progress_pct": null,
+        "state": "idle"
       },
       {
         "detail": "reachable, queue idle",
@@ -588,8 +588,8 @@
         "Flag-sprawl registry v1 with keep/retire buckets enforced by --check",
         "Q5 batch folds (F/H/I) landed with path-sync fixups"
       ],
-      "engine_pct": 81.0,
-      "evidence": "228 -> 53 dirs (81.0% retired toward GHC.* hierarchy)",
+      "engine_pct": 85.6,
+      "evidence": "228 -> 43 dirs (85.6% retired toward GHC.* hierarchy)",
       "id": "qual-consolidation",
       "invariants": [
         "INV-QUAL-001",
@@ -624,7 +624,7 @@
           "title": "Unify into single GHC.* cabal hierarchy"
         }
       ],
-      "prod_pct": 81.0,
+      "prod_pct": 85.6,
       "sources": [
         "native-hs",
         "docs/reports/flag-sprawl-registry.json",
@@ -935,38 +935,8 @@
   ],
   "worktrees": [
     {
-      "ahead": 1,
-      "behind": 3,
-      "branch": "feat/b4-slot2-q5-stderr",
-      "dirty": true,
-      "head": "1b14f21ae",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
-      "running": true
-    },
-    {
-      "ahead": 0,
-      "behind": 3,
-      "branch": "feat/b4-slot4-optasm-timeout",
-      "dirty": false,
-      "head": "87aa4db50",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
-      "running": true
-    },
-    {
-      "ahead": 0,
-      "behind": 3,
-      "branch": "feat/b4-slot1-p1",
-      "dirty": true,
-      "head": "87aa4db50",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
-      "running": true
-    },
-    {
       "ahead": 11,
-      "behind": 383,
+      "behind": 397,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -976,7 +946,7 @@
     },
     {
       "ahead": 1,
-      "behind": 80,
+      "behind": 94,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -986,7 +956,7 @@
     },
     {
       "ahead": 1,
-      "behind": 244,
+      "behind": 258,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -996,7 +966,7 @@
     },
     {
       "ahead": 1,
-      "behind": 105,
+      "behind": 119,
       "branch": "feat/p4-native-hs-cpp",
       "dirty": false,
       "head": "796bfa2a2",
@@ -1006,7 +976,7 @@
     },
     {
       "ahead": 5,
-      "behind": 165,
+      "behind": 179,
       "branch": "feat/demo-highlights-full-cli-exes",
       "dirty": false,
       "head": "9e54788f4",
@@ -1016,7 +986,7 @@
     },
     {
       "ahead": 1,
-      "behind": 165,
+      "behind": 179,
       "branch": "feat/w34az-integer-pow-intrinsic",
       "dirty": false,
       "head": "dce350357",
@@ -1026,7 +996,7 @@
     },
     {
       "ahead": 1,
-      "behind": 70,
+      "behind": 84,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -1036,17 +1006,17 @@
     },
     {
       "ahead": 1,
-      "behind": 9,
-      "branch": "feat/driver-phase-hooks",
+      "behind": 8,
+      "branch": "feat/b6-eco-cardano-simplex",
       "dirty": false,
-      "head": "5e00cbf30",
+      "head": "2904d7b6f",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
       "running": false
     },
     {
       "ahead": 5,
-      "behind": 595,
+      "behind": 609,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -1056,7 +1026,7 @@
     },
     {
       "ahead": 1,
-      "behind": 57,
+      "behind": 71,
       "branch": "fix/pixel-stderr-baseline-flags",
       "dirty": false,
       "head": "f5f05157c",
@@ -1066,17 +1036,17 @@
     },
     {
       "ahead": 1,
-      "behind": 23,
-      "branch": "feat/runtests-stock-baseline-polish",
+      "behind": 8,
+      "branch": "feat/b6-ghcd-litmus",
       "dirty": false,
-      "head": "0488b6d21",
+      "head": "4ba1e56b5",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
       "running": false
     },
     {
       "ahead": 1,
-      "behind": 80,
+      "behind": 94,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -1086,17 +1056,27 @@
     },
     {
       "ahead": 2,
-      "behind": 3,
-      "branch": "feat/b4-slot3-w42-alloc",
+      "behind": 8,
+      "branch": "feat/b6-pureth-driver-hook",
       "dirty": false,
-      "head": "7ac6b4324",
+      "head": "ff03456b0",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
+      "running": false
+    },
+    {
+      "ahead": 2,
+      "behind": 8,
+      "branch": "feat/b6-ccs-prof-slice1",
+      "dirty": false,
+      "head": "a8676f289",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
       "running": false
     },
     {
       "ahead": 1,
-      "behind": 3,
+      "behind": 17,
       "branch": "feat/pixel-warm-worker",
       "dirty": false,
       "head": "ca4743cd6",
@@ -1106,7 +1086,7 @@
     },
     {
       "ahead": 1,
-      "behind": 244,
+      "behind": 258,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",
@@ -1116,7 +1096,7 @@
     },
     {
       "ahead": 0,
-      "behind": 355,
+      "behind": 369,
       "branch": "feat/w35f-bignum-arith-show-fast",
       "dirty": false,
       "head": "1ab27baa1",
@@ -1126,7 +1106,7 @@
     },
     {
       "ahead": 0,
-      "behind": 114,
+      "behind": 128,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -1136,7 +1116,7 @@
     },
     {
       "ahead": 0,
-      "behind": 584,
+      "behind": 598,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -1146,12 +1126,32 @@
     },
     {
       "ahead": 0,
-      "behind": 312,
+      "behind": 326,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c-base",
+      "running": false
+    },
+    {
+      "ahead": 0,
+      "behind": 17,
+      "branch": "feat/b4-slot4-optasm-timeout",
+      "dirty": false,
+      "head": "87aa4db50",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
+      "running": false
+    },
+    {
+      "ahead": 0,
+      "behind": 17,
+      "branch": "feat/b4-slot1-p1",
+      "dirty": false,
+      "head": "87aa4db50",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
       "running": false
     }
   ]
