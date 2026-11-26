@@ -67,6 +67,9 @@ import java.util.Set;
  * document identically, so the default pipeline stays byte-identical.
  * See Note [Split f$cpr and f$strictFields Producer Cloning] in
  * {@code MstgOptGeneral} for the companion Wave 41 producer-side pass.
+ *
+ * <p>See Note [GrinPointsToEvalDevirt Direct-Loop Guard] for why
+ * {@code $jvmDirect} / tight scalar worker loops are skipped.
  */
 public final class GrinPointsToEvalDevirtPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -91,6 +94,127 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
     return NAME;
   }
 
+  /*
+   * Note [GrinPointsToEvalDevirt Direct-Loop Guard]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Wave 41 iso-w41-05 showed GRIN eval devirtualization regressing tight
+   * scalar loops (NoFib real/parser, bytestring-builder): materializing a
+   * direct ConE scrutinee inside a $jvmDirect / strict unboxed worker loop
+   * perturbs the exact scrutinee/value-lane and case-tree footprint that
+   * $jvmDirect admission and emission rely on, so the loop falls off the
+   * direct path even though strict/lazy Haskell semantics are preserved.
+   *
+   * Guard (fail-closed, 100% general structural check with zero
+   * benchmark-name special-casing per INV-QUAL-006): a binding is left
+   * byte-identical when either clause holds:
+   * (1) its binder name ends with "$jvmDirect" (a compiler-generated
+   *     direct worker, e.g. jd<N>$jvmDirect methods), regardless of shape;
+   * (2) it is a tight scalar worker loop: a function closure whose
+   *     non-void formals are all strictly unboxed scalar lanes (INT/WORD
+   *     families, FLOAT, DOUBLE; never LIFTED/UNLIFTED/BOXED/ADDR/VEC/VOID)
+   *     and whose body calls itself (or, inside a recursive group, a group
+   *     sibling). This covers GHC $w workers ($wgo, $wlimb, ...) and any
+   *     future scalar loop by structure alone, never by module or benchmark
+   *     name. Lazy heap-constructor / thunk bindings (lifted formals, ConRhs
+   *     values, non-recursive bodies) never match, so normal GRIN
+   *     devirtualization on real/parser-style lazy traversals is unaffected.
+   */
+  private static boolean isDirectLoopBind(Bind b, Set<String> groupKeys, boolean groupRec) {
+    String name = b.binder().id().name();
+    if (name != null && name.endsWith("$jvmDirect")) {
+      return true;
+    }
+    if (!(b.rhs() instanceof Closure c) || c.args().isEmpty()) {
+      return false;
+    }
+    if (!hasStrictUnboxedScalarFormals(c)) {
+      return false;
+    }
+    String self = b.binder().id().key();
+    if (containsCall(c.body(), self)) {
+      return true;
+    }
+    if (groupRec && groupKeys != null) {
+      for (String k : groupKeys) {
+        if (!k.equals(self) && containsCall(c.body(), k)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** True when every non-void formal rides one strictly unboxed scalar lane. */
+  private static boolean hasStrictUnboxedScalarFormals(Closure c) {
+    boolean seen = false;
+    for (Binder a : c.args()) {
+      if (isVoidFormal(a)) {
+        continue;
+      }
+      if (a.reps() == null || a.reps().size() != 1
+          || !isUnboxedScalarRep(a.reps().get(0))) {
+        return false;
+      }
+      seen = true;
+    }
+    return seen;
+  }
+
+  private static boolean isVoidFormal(Binder b) {
+    return b.reps() == null || b.reps().isEmpty()
+        || (b.reps().size() == 1 && b.reps().get(0) != null && b.reps().get(0).isVoid());
+  }
+
+  /**
+   * Strictly unboxed scalar lanes: JVM primitive-carried value lanes. ADDR
+   * rides the Object lane (like UNLIFTED) and LIFTED/UNLIFTED/BOXED/VEC are
+   * reference lanes, so none of them counts as scalar here.
+   */
+  private static boolean isUnboxedScalarRep(Rep r) {
+    if (r == null || r.isVoid()) {
+      return false;
+    }
+    return switch (r.kind()) {
+      case INT, INT8, INT16, INT32, INT64,
+          WORD, WORD8, WORD16, WORD32, WORD64,
+          FLOAT, DOUBLE -> true;
+      default -> false;
+    };
+  }
+
+  /** True when {@code e} contains a call to the binding keyed {@code target}. */
+  private static boolean containsCall(Expr e, String target) {
+    if (e instanceof App a) {
+      if (a.fun() != null && target.equals(a.fun().key())) {
+        return true;
+      }
+      return false;
+    }
+    if (e instanceof CaseE c) {
+      if (containsCall(c.scrut(), target)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (containsCall(a.rhs(), target)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c && containsCall(c.body(), target)) {
+          return true;
+        }
+      }
+      return containsCall(l.body(), target);
+    }
+    if (e instanceof TickE t) {
+      return containsCall(t.body(), target);
+    }
+    return false;
+  }
+
   @Override
   public Doc apply(OptCtx ctx, Doc doc) {
     if (!isEnabled()) {
@@ -101,9 +225,18 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
+        // See Note [GrinPointsToEvalDevirt Direct-Loop Guard].
+        Set<String> groupKeys = new HashSet<>();
+        for (Bind b : g.binds()) {
+          groupKeys.add(b.binder().id().key());
+        }
         List<Bind> binds = new ArrayList<>(g.binds().size());
         boolean groupChanged = false;
         for (Bind b : g.binds()) {
+          if (isDirectLoopBind(b, groupKeys, g.rec())) {
+            binds.add(b);
+            continue;
+          }
           Bind nb = rw.rewriteTopBind(b);
           binds.add(nb);
           groupChanged |= nb != b;
@@ -199,8 +332,17 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
         boolean changed = false;
         int mark = markScope();
         if (l.rec()) {
+          // See Note [GrinPointsToEvalDevirt Direct-Loop Guard].
+          Set<String> letKeys = new HashSet<>();
+          for (Bind b : l.binds()) {
+            letKeys.add(b.binder().id().key());
+          }
           enterBindValues(l.binds());
           for (Bind b : l.binds()) {
+            if (isDirectLoopBind(b, letKeys, true)) {
+              binds.add(b);
+              continue;
+            }
             Bind nb = rewriteLocalBind(b);
             binds.add(nb);
             changed |= nb != b;

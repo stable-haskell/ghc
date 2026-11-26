@@ -21,6 +21,8 @@ import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.Op;
+import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.TyConEntry;
 import ghcjvm.compiler.Jstg.VarArg;
@@ -92,6 +94,9 @@ public final class Wave41GrinCprOptGateCheck {
     negativePolymorphicUnknown();
     negativeRecursiveCyclic();
     negativeDeepChainTerminates();
+    regressionDirectLoopUntouched();
+    positiveGuardMixedModule();
+    negativeGuardPrecision();
     return FAILURES.size();
   }
 
@@ -918,6 +923,287 @@ public final class Wave41GrinCprOptGateCheck {
       }
     } catch (Throwable e) {
       check("w41: negative deep chain", false, String.valueOf(e));
+    } finally {
+      restoreProps(prev);
+    }
+  }
+
+  // ----------------------- WO-W41-05 direct-loop guard triad (INV-QUAL-007)
+
+  private static Op primop(String name) {
+    return new Op("primop", name, null, null, null, null, null);
+  }
+
+  private static AltType primInt() {
+    return new AltType("prim", 0, null, Rep.INT);
+  }
+
+  /**
+   * Shared fixture: a known top-level constructor value ({@code tG}, the
+   * GRIN devirtualization bait) cased over by two tight scalar worker
+   * loops (a {@code $jvmDirect}-suffixed two-argument loop and a GHC
+   * {@code $w}-style one-argument prim-case loop), a mutually-recursive
+   * scalar pair in a {@code rec} group, and one lazy lifted control
+   * binding. Every loop body cases over the known constructor, so without
+   * the guard each loop would devirtualize exactly like the lazy control.
+   */
+  private static Doc directGuardDoc(String module) {
+    FixtureCtors fx = fixtureCtors(module);
+    Ident t = gid(UNIT, module, "tG");
+    Ident one = gid(UNIT, module, "oneG");
+    Ident two = gid(UNIT, module, "twoG");
+    Ident goDirect = gid(UNIT, module, "go$jvmDirect");
+    Ident wgo = gid(UNIT, module, "$wgo");
+    Ident ping = gid(UNIT, module, "mPing");
+    Ident pong = gid(UNIT, module, "mPong");
+    Ident run = gid(UNIT, module, "runG");
+    Ident x = lid("w41d-x");
+    Ident y = lid("w41d-y");
+    Ident n = lid("w41d-n");
+    Ident px = lid("w41d-px");
+    Ident qx = lid("w41d-qx");
+    Ident dum = lid("w41d-dum");
+    Ident a = lid("w41d-a");
+    Ident b = lid("w41d-b");
+    Ident cb = lid("w41d-cb");
+    Ident ci = lid("w41d-ci");
+    Bind oneBind = new Bind(localBinder(one, LIFTED),
+        new ConRhs("none", intBoxId(), List.of(new LitArg(intLit("3"))), List.of()));
+    Bind twoBind = new Bind(localBinder(two, LIFTED),
+        new ConRhs("none", intBoxId(), List.of(new LitArg(intLit("4"))), List.of()));
+    Bind tBind = conBind(t, fx.pairId(), List.of(new VarArg(one), new VarArg(two)));
+    Bind goBind = new Bind(topBinder(goDirect, INT),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(x, INT), localBinder(y, INT)),
+            new CaseE(new App(t, List.of()), localBinder(cb, LIFTED),
+                new AltType("alg", 0, null, null),
+                List.of(new Alt("data", fx.pairId(), null,
+                    List.of(localBinder(a, LIFTED), localBinder(b, LIFTED)),
+                    new App(goDirect, List.of(new VarArg(x), new VarArg(y)))))),
+            INT, false));
+    Expr wgoBait = new CaseE(new App(t, List.of()), localBinder(cb, LIFTED),
+        new AltType("alg", 0, null, null),
+        List.of(new Alt("data", fx.pairId(), null,
+            List.of(localBinder(a, LIFTED), localBinder(b, LIFTED)),
+            new App(wgo, List.of(new VarArg(n))))));
+    Bind wgoBind = new Bind(topBinder(wgo, INT),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(n, INT)),
+            new CaseE(
+                new OpE(primop("==#"), List.of(new VarArg(n), new LitArg(intLit("0"))),
+                    INT, null),
+                localBinder(ci, INT), primInt(), List.of(
+                    new Alt("lit", null, intLit("1"), List.of(), wgoBait),
+                    new Alt("default", null, null, List.of(), wgoBait))),
+            INT, false));
+    Bind pingBind = new Bind(topBinder(ping, INT),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(px, INT)),
+            new CaseE(new App(t, List.of()), localBinder(cb, LIFTED),
+                new AltType("alg", 0, null, null),
+                List.of(new Alt("data", fx.pairId(), null,
+                    List.of(localBinder(a, LIFTED), localBinder(b, LIFTED)),
+                    new App(pong, List.of(new VarArg(px)))))),
+            INT, false));
+    Bind pongBind = new Bind(topBinder(pong, INT),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(qx, INT)),
+            new CaseE(new App(t, List.of()), localBinder(cb, LIFTED),
+                new AltType("alg", 0, null, null),
+                List.of(new Alt("data", fx.pairId(), null,
+                    List.of(localBinder(a, LIFTED), localBinder(b, LIFTED)),
+                    new App(ping, List.of(new VarArg(qx)))))),
+            INT, false));
+    Bind runBind = fun(run, List.of(localBinder(dum, LIFTED)), LIFTED,
+        new CaseE(new App(t, List.of()), localBinder(cb, LIFTED),
+            new AltType("alg", 0, null, null),
+            List.of(new Alt("data", fx.pairId(), null,
+                List.of(localBinder(a, LIFTED), localBinder(b, LIFTED)),
+                new App(a, List.of())))));
+    List<Item> items = new ArrayList<>();
+    items.add(new BindGroup(false, List.of(oneBind, twoBind, tBind, goBind, wgoBind, runBind)));
+    items.add(new BindGroup(true, List.of(pingBind, pongBind)));
+    return new Doc(UNIT, module, List.of(), items,
+        fx.ctors(), fx.tycons(), Map.of(),
+        new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+  }
+
+  /**
+   * INV-QUAL-007 regression leg: with the GRIN gate on, every
+   * {@code $jvmDirect} / tight scalar worker-loop binding is left
+   * byte-identical (structurally equal before/after), even though each
+   * loop body cases over a known constructor value that devirtualizes
+   * cleanly outside loops (see {@code positiveGrinCaseKnownCon}, which
+   * proves the same scrutinee shape rewrites without the guard, so this
+   * reproducer fails first on the unguarded pass).
+   */
+  private static void regressionDirectLoopUntouched() {
+    Map<String, String> prev = saveProps();
+    try {
+      System.setProperty(GRIN_PROP, "true");
+      System.clearProperty(CLONE_PROP);
+      String module = "W41DirectRegr";
+      Doc doc = directGuardDoc(module);
+      OptCtx ctx = new OptCtx();
+      Doc out = JstgOpt.runPasses(doc,
+          List.of(new GrinPointsToEvalDevirtPass()), ctx);
+      for (String name : List.of("go$jvmDirect", "$wgo", "mPing", "mPong")) {
+        Bind before = findTop(doc, gid(UNIT, module, name).key());
+        Bind after = findTop(out, gid(UNIT, module, name).key());
+        check("w41: regression direct loop " + name + " untouched",
+            before != null && before.equals(after), "loop was rewritten");
+      }
+      try {
+        JstgVerify.verify(out);
+        check("w41: regression direct-loop output verifies", true, "");
+      } catch (Throwable e) {
+        check("w41: regression direct-loop output verifies", false, String.valueOf(e));
+      }
+    } catch (Throwable e) {
+      check("w41: regression direct loop", false, String.valueOf(e));
+    } finally {
+      restoreProps(prev);
+    }
+  }
+
+  /**
+   * INV-QUAL-007 positive ({@code +}) leg: in a module mixing guarded
+   * scalar loops with ordinary lazy heap-constructor bindings, the lazy
+   * binding STILL devirtualizes (exactly one rewrite, direct {@link ConE}
+   * scrutinee) while every loop stays identical; the whole output
+   * verifies, compiles, passes {@link Loader#check}, and evaluates the
+   * lazy entry to the exact gate-off value.
+   */
+  private static void positiveGuardMixedModule() {
+    Map<String, String> prev = saveProps();
+    try {
+      System.setProperty(GRIN_PROP, "true");
+      System.clearProperty(CLONE_PROP);
+      String module = "W41DirectPos";
+      Doc doc = directGuardDoc(module);
+      OptCtx ctx = new OptCtx();
+      Doc out = JstgOpt.runPasses(doc,
+          List.of(new GrinPointsToEvalDevirtPass()), ctx);
+      check("w41: positive guard rewrites only the lazy control",
+          ctx.statsFor(GrinPointsToEvalDevirtPass.NAME).rewrittenSites() == 1,
+          "rewrote=" + ctx.statsFor(GrinPointsToEvalDevirtPass.NAME).rewrittenSites());
+      Bind run = findTop(out, gid(UNIT, module, "runG").key());
+      boolean scrutIsCon = run != null && run.rhs() instanceof Closure c
+          && c.body() instanceof CaseE k && k.scrut() instanceof ConE;
+      check("w41: positive guard lazy scrutinee is a direct ConE", scrutIsCon,
+          "no ConE scrutinee");
+      for (String name : List.of("go$jvmDirect", "$wgo", "mPing", "mPong")) {
+        Bind before = findTop(doc, gid(UNIT, module, name).key());
+        Bind after = findTop(out, gid(UNIT, module, name).key());
+        check("w41: positive guard loop " + name + " unchanged",
+            before != null && before.equals(after), "loop was rewritten");
+      }
+      try {
+        JstgVerify.verify(out);
+        check("w41: positive guard output verifies", true, "");
+      } catch (Throwable e) {
+        check("w41: positive guard output verifies", false, String.valueOf(e));
+      }
+      try {
+        Compiled on = compileDoc(out);
+        checkLoader(on, "guard on");
+        Compiled off = compileDoc(doc);
+        checkLoader(off, "guard off");
+        Info onInfo = linkEntry(on, module, "runG", 1, lifted(1), lifted(1));
+        Info offInfo = linkEntry(off, module, "runG", 1, lifted(1), lifted(1));
+        long onV = runEntryN(onInfo, intCon(0));
+        long offV = runEntryN(offInfo, intCon(0));
+        check("w41: positive guard evaluates the first field", onV == 3L, "got=" + onV);
+        check("w41: positive guard preserves exact semantics", onV == offV,
+            "on=" + onV + " off=" + offV);
+      } catch (Throwable e) {
+        check("w41: positive guard compiles and runs", false, String.valueOf(e));
+      }
+    } catch (Throwable e) {
+      check("w41: positive guard", false, String.valueOf(e));
+    } finally {
+      restoreProps(prev);
+    }
+  }
+
+  /**
+   * INV-QUAL-007 negative ({@code -}) leg: the guard is precise, not a
+   * blanket recursion exemption. Lifted self-recursive functions,
+   * mutually-recursive lifted producers, cyclic thunk delegations, and
+   * polymorphic/unknown scrutinees are NOT scalar loops, so they still
+   * fail closed through the existing UNKNOWN rules (never
+   * mis-devirtualized): the document is left identically alone with zero
+   * rewrites, resolution terminates, and the output verifies. Corrupt or
+   * adversarial recursive shapes are refused, never rewritten.
+   */
+  private static void negativeGuardPrecision() {
+    Map<String, String> prev = saveProps();
+    try {
+      System.setProperty(GRIN_PROP, "true");
+      System.clearProperty(CLONE_PROP);
+      String module = "W41DirectNeg";
+      FixtureCtors fx = fixtureCtors(module);
+      Ident f = gid(UNIT, module, "fLift");
+      Ident g = gid(UNIT, module, "gLift");
+      Ident ca = gid(UNIT, module, "caN");
+      Ident cbT = gid(UNIT, module, "cbN");
+      Ident poly = gid(UNIT, module, "polyN");
+      Ident runU = gid(UNIT, module, "runN");
+      Ident x = lid("w41n-x");
+      Ident v = lid("w41n-v");
+      Ident pf = lid("w41n-pf");
+      Ident a = lid("w41n-a");
+      Ident b = lid("w41n-b");
+      Ident cb = lid("w41n-cb");
+      // Lifted self-recursion: scalar-guard must NOT match (lifted formal),
+      // and points-to must refuse the known-function target (fail closed).
+      Bind fBind = fun(f, List.of(localBinder(x, LIFTED)), LIFTED,
+          new CaseE(new App(f, List.of(new VarArg(x))), localBinder(cb, LIFTED),
+              new AltType("alg", 0, null, null),
+              List.of(new Alt("data", fx.pairId(), null,
+                  List.of(localBinder(a, LIFTED), localBinder(b, LIFTED)),
+                  new App(a, List.of())))));
+      Bind gBind = fun(g, List.of(localBinder(x, LIFTED)), LIFTED,
+          new CaseE(new App(f, List.of(new VarArg(x))), localBinder(cb, LIFTED),
+              new AltType("alg", 0, null, null),
+              List.of(new Alt("data", fx.pairId(), null,
+                  List.of(localBinder(a, LIFTED), localBinder(b, LIFTED)),
+                  new App(b, List.of())))));
+      Bind caBind = topThunk(localBinder(ca, LIFTED), List.of(),
+          new App(cbT, List.of()));
+      Bind cbBind = topThunk(localBinder(cbT, LIFTED), List.of(),
+          new App(ca, List.of()));
+      Bind polyBind = fun(poly,
+          List.of(localBinder(pf, LIFTED), localBinder(x, LIFTED)), LIFTED,
+          new App(pf, List.of(new VarArg(x))));
+      Bind runBind = fun(runU, List.of(localBinder(v, LIFTED)), LIFTED,
+          new CaseE(new App(v, List.of()), localBinder(cb, LIFTED),
+              new AltType("alg", 0, null, null),
+              List.of(new Alt("data", fx.pairId(), null,
+                  List.of(localBinder(a, LIFTED), localBinder(b, LIFTED)),
+                  new App(a, List.of())))));
+      List<Item> items = new ArrayList<>();
+      items.add(new BindGroup(true, List.of(fBind, gBind)));
+      items.add(new BindGroup(true, List.of(caBind, cbBind)));
+      items.add(new BindGroup(false, List.of(polyBind, runBind)));
+      Doc doc = new Doc(UNIT, module, List.of(), items,
+          fx.ctors(), fx.tycons(), Map.of(),
+          new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+      OptCtx ctx = new OptCtx();
+      Doc grinOut = JstgOpt.runPasses(doc,
+          List.of(new GrinPointsToEvalDevirtPass()), ctx);
+      check("w41: negative guard leaves non-scalar recursion alone", grinOut == doc,
+          "mis-rewrite of lifted/cyclic/polymorphic input");
+      check("w41: negative guard records no rewrites", ctx.totalRewrites() == 0,
+          "rewrites=" + ctx.totalRewrites());
+      try {
+        JstgVerify.verify(doc);
+        check("w41: negative guard input verifies", true, "");
+      } catch (Throwable e) {
+        check("w41: negative guard input verifies", false, String.valueOf(e));
+      }
+    } catch (Throwable e) {
+      check("w41: negative guard", false, String.valueOf(e));
     } finally {
       restoreProps(prev);
     }
