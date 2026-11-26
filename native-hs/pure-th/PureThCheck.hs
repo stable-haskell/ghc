@@ -337,6 +337,7 @@ negativePlants =
   , ("readProcess", "readProcess x", CatProcessIO)
   , ("createProcess", "createProcess x", CatProcessIO)
   , ("foreign-ptr", "Foreign.Ptr.castPtr x", CatForeignPtr)
+  , ("staticptr", "StaticPtr x", CatForeignPtr)
   , ("funptr", "FunPtr x", CatForeignPtr)
   , ("addr", "Addr# x", CatForeignPtr)
   , ("storable", "Storable x", CatStorable)

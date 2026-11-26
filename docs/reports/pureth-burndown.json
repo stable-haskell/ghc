@@ -1,0 +1,4947 @@
+{
+  "catalog": {
+    "path": "docs/testing/testsuite-catalog.json",
+    "sha256": "fe702fc544e9b64d6f72e1c431281509b74bcd660135a73a7cf6fa94ac4b8c70",
+    "tests": 10796
+  },
+  "categories": {
+    "impure-refused-by-design": {
+      "count": 14,
+      "test_ids": [
+        "driver/fat-iface:T22807_ghci",
+        "driver/multipleHomeUnits/th-deps:multipleHomeUnits_th-deps",
+        "ghci/linking:T25155",
+        "ghci/recompTHghci:recompTHghci",
+        "th/TH_linker:path_with_commas",
+        "th:TH_Depends",
+        "th:TH_StaticPointers",
+        "th:TH_StaticPointers02",
+        "th:TH_finalizer",
+        "th:TH_finalizer2",
+        "th:TH_foreignCallingConventions",
+        "th:TH_foreignInterruptible",
+        "th:TH_ghci1",
+        "th:TH_runIO"
+      ]
+    },
+    "needs-reify-extension": {
+      "count": 23,
+      "test_ids": [
+        "roles/should_compile:T16718",
+        "th:TH_Roles1",
+        "th:TH_Roles2",
+        "th:TH_Roles3",
+        "th:TH_Roles4",
+        "th:TH_TyInstWhere1",
+        "th:TH_TyInstWhere2",
+        "th:TH_implicitParams",
+        "th:TH_implicitParamsErr1",
+        "th:TH_implicitParamsErr2",
+        "th:TH_implicitParamsErr3",
+        "th:TH_lookupName",
+        "th:TH_namePackage",
+        "th:TH_nameSpace",
+        "th:TH_overlaps",
+        "th:TH_reifyDecl1",
+        "th:TH_reifyDecl2",
+        "th:TH_reifyExplicitForAllFams",
+        "th:TH_reifyInstances",
+        "th:TH_reifyLinear",
+        "th:TH_reifyLocalDefs",
+        "th:TH_reifyLocalDefs2",
+        "th:TH_reifyMkName"
+      ]
+    },
+    "pure-admitted": {
+      "count": 620,
+      "test_ids": [
+        "annotations/should_compile:T14129",
+        "annotations/should_compile:T19374a",
+        "annotations/should_compile:ann01",
+        "annotations/should_fail:T10826",
+        "annotations/should_fail:T19374b",
+        "annotations/should_fail:T19374c",
+        "annotations/should_fail:annfail01",
+        "annotations/should_fail:annfail02",
+        "annotations/should_fail:annfail03",
+        "annotations/should_fail:annfail04",
+        "annotations/should_fail:annfail05",
+        "annotations/should_fail:annfail06",
+        "annotations/should_fail:annfail07",
+        "annotations/should_fail:annfail08",
+        "annotations/should_fail:annfail09",
+        "annotations/should_fail:annfail10",
+        "annotations/should_fail:annfail11",
+        "annotations/should_fail:annfail12",
+        "annotations/should_fail:annfail13",
+        "annotations/should_run:annrun01",
+        "bytecode/T24634:T24634a",
+        "bytecode/T24634:T24634b",
+        "bytecode/T25090:T25090a",
+        "bytecode/T25090:T25090b",
+        "bytecode/T25510:T25510",
+        "bytecode/T25510:T25510c",
+        "dependent/should_compile:KindEqualities2",
+        "dependent/should_compile:RAE_T32b",
+        "dependent/should_compile:Rae31",
+        "dependent/should_compile:T13910",
+        "dependent/should_compile:T13938",
+        "dependent/should_fail:RAE_T32a",
+        "deriving/should_compile:T18321",
+        "dmdanal/should_compile:T25196",
+        "driver/T12983:T12983",
+        "driver/T20604:T20604",
+        "driver/fat-iface:T22807",
+        "driver/fat-iface:fat008",
+        "driver/fat-iface:fat010",
+        "driver/fat-iface:fat011",
+        "driver/fat-iface:fat012",
+        "driver/fat-iface:fat013",
+        "driver/fat-iface:fat014",
+        "driver/fat-iface:fat015",
+        "driver/multipleHomeUnits:multipleHomeUnits_single5",
+        "driver/recomp009:recomp009",
+        "driver/recompTH:recompTH",
+        "driver/recompTHpackage:recompTHpackage",
+        "driver/th-new-test:th-new-test",
+        "driver:OneShotTH",
+        "ffi/should_compile:cc017",
+        "hiefile/should_run:SpliceTypes",
+        "indexed-types/should_fail:T9160",
+        "layout:layout007",
+        "libraries/template-haskell/tests:dataToCodeQUnit",
+        "libraries/template-haskell/tests:dataToExpQUnit",
+        "libraries/template-haskell/tests:pragCompletePpr",
+        "linear/should_compile:LinearTH4",
+        "overloadedrecflds/should_compile:NoFieldSelectors",
+        "overloadedrecflds/should_compile:T11103",
+        "overloadedrecflds/should_compile:T14848",
+        "overloadedrecflds/should_compile:T17551",
+        "overloadedrecflds/should_compile:T21720",
+        "overloadedrecflds/should_compile:T22424",
+        "overloadedrecflds/should_compile:T23220",
+        "overloadedrecflds/should_compile:T24293",
+        "overloadedrecflds/should_compile:T24293b",
+        "overloadedrecflds/should_compile:T24293c",
+        "overloadedrecflds/should_run:T17551b",
+        "overloadedrecflds/should_run:overloadedlabelsrun04",
+        "overloadedrecflds/should_run:overloadedrecfldsrun04",
+        "parser/should_compile:T16619",
+        "parser/should_compile:proposal-229f",
+        "parser/unicode:T18225A",
+        "partial-sigs/should_compile:PatternSplice",
+        "partial-sigs/should_compile:SplicesUsed",
+        "partial-sigs/should_fail:ExtraConstraintsWildcardInPatternSplice",
+        "partial-sigs/should_fail:ExtraConstraintsWildcardInTypeSpliceUsed",
+        "patsyn/should_run:T13688",
+        "perf/compiler:T16190",
+        "perf/compiler:T24471",
+        "plugins:test-hole-plugin",
+        "plugins:test-hooks-plugin",
+        "polykinds:T7022",
+        "printer:Ppr027",
+        "printer:Ppr040",
+        "printer:Ppr043",
+        "printer:T13199",
+        "printer:T13550",
+        "printer:T13942",
+        "printer:T14289",
+        "printer:T14289b",
+        "printer:T14289c",
+        "qualifieddo/should_run:qdorun006",
+        "quasiquotation/T13863:T13863",
+        "quasiquotation/T4491:T4491",
+        "quasiquotation/qq001:qq001",
+        "quasiquotation/qq002:qq002",
+        "quasiquotation/qq003:qq003",
+        "quasiquotation/qq004:qq004",
+        "quasiquotation/qq005:qq005",
+        "quasiquotation/qq006:qq006",
+        "quasiquotation/qq007:qq007",
+        "quasiquotation/qq008:qq008",
+        "quasiquotation/qq009:qq009",
+        "quasiquotation:T14028",
+        "quasiquotation:T3953",
+        "quasiquotation:T4150",
+        "quasiquotation:T5204",
+        "quasiquotation:T7918",
+        "quotes/TH_spliceViewPat:TH_spliceViewPat",
+        "quotes:T16384",
+        "quotes:T18263",
+        "rename/should_compile:T22067",
+        "rename/should_compile:T22478a",
+        "rename/should_compile:T22513i",
+        "rename/should_compile:T23240",
+        "rename/should_compile:T24621_th",
+        "rename/should_fail:RnPatternSynonymFail",
+        "rename/should_fail:T17594b_th",
+        "rename/should_fail:T23740i",
+        "rename/should_fail:rnfail043",
+        "rep-poly:T18170a",
+        "safeHaskell/safeLanguage:SafeLang11",
+        "saks/should_compile:T17164",
+        "saks/should_compile:saks027",
+        "saks/should_compile:saks028",
+        "showIface/should_fail:THPutDocExternal",
+        "showIface/should_fail:THPutDocNonExistent",
+        "showIface:DocsInHiFileTH",
+        "simd/should_run:simd009",
+        "simplCore/should_compile:OpaqueNoSpecConstr",
+        "simplCore/should_compile:T19168",
+        "simplCore/should_compile:T25197",
+        "simplCore/should_compile:T5550",
+        "tcplugins:T11462",
+        "tcplugins:T11525",
+        "tcplugins:TcPlugin_Args",
+        "tcplugins:TcPlugin_CtId",
+        "tcplugins:TcPlugin_EmitWanted",
+        "tcplugins:TcPlugin_Nullary",
+        "tcplugins:TcPlugin_Rewrite",
+        "tcplugins:TcPlugin_RewritePerf",
+        "tcplugins:TcPlugin_TyFam",
+        "th/T2014:T2014",
+        "th/T20674:T20674",
+        "th/TH_import_loop:TH_import_loop",
+        "th/overloaded:T17839",
+        "th/overloaded:TH_overloaded_constraints",
+        "th/overloaded:TH_overloaded_constraints_fail",
+        "th/overloaded:TH_overloaded_csp",
+        "th/overloaded:TH_overloaded_extract",
+        "th/overloaded:TH_overloaded_no_instance",
+        "th/should_compile/T13949:T13949",
+        "th/should_compile/T24081:T24081",
+        "th/should_compile/T24870:T24870",
+        "th/should_compile/T8025:T8025",
+        "th/wasm:T25473",
+        "th:ClosedFam1TH",
+        "th:ClosedFam2TH",
+        "th:CodeQ_HKD",
+        "th:EmptyGuard",
+        "th:EmptyParStmt",
+        "th:FunNameTH",
+        "th:GadtConSigs_th_dump1",
+        "th:GadtConSigs_th_pprint1",
+        "th:Lift_ByteArray",
+        "th:ListTuplePunsTH",
+        "th:QQInQuote",
+        "th:QQTopError",
+        "th:T10019",
+        "th:T10047",
+        "th:T10267",
+        "th:T10279",
+        "th:T10306",
+        "th:T10596",
+        "th:T10598_TH",
+        "th:T10603",
+        "th:T10620",
+        "th:T10638",
+        "th:T10697_decided_1",
+        "th:T10697_decided_2",
+        "th:T10697_decided_3",
+        "th:T10697_source",
+        "th:T10704",
+        "th:T10734",
+        "th:T10796a",
+        "th:T10796b",
+        "th:T10810",
+        "th:T10811",
+        "th:T10819",
+        "th:T10820",
+        "th:T10828",
+        "th:T10828a",
+        "th:T10828b",
+        "th:T10891",
+        "th:T10945",
+        "th:T10946",
+        "th:T11046",
+        "th:T11145",
+        "th:T11341",
+        "th:T11342b",
+        "th:T11345",
+        "th:T11452",
+        "th:T11463",
+        "th:T11484",
+        "th:T11629",
+        "th:T11680",
+        "th:T11721_TH",
+        "th:T11797",
+        "th:T11809",
+        "th:T11941",
+        "th:T12045TH1",
+        "th:T12045TH2",
+        "th:T12073",
+        "th:T12130",
+        "th:T12387",
+        "th:T12387a",
+        "th:T12403",
+        "th:T12407",
+        "th:T12411",
+        "th:T12478_1",
+        "th:T12478_2",
+        "th:T12478_3",
+        "th:T12478_4",
+        "th:T12478_5",
+        "th:T12503",
+        "th:T12513",
+        "th:T12530",
+        "th:T12646",
+        "th:T12788",
+        "th:T12977",
+        "th:T12993",
+        "th:T13018",
+        "th:T13098",
+        "th:T13123",
+        "th:T13366C",
+        "th:T13366Cxx",
+        "th:T13473",
+        "th:T13587",
+        "th:T13618",
+        "th:T13642",
+        "th:T13776",
+        "th:T13781",
+        "th:T13782",
+        "th:T13837",
+        "th:T13856",
+        "th:T13885",
+        "th:T13887",
+        "th:T13968",
+        "th:T14032a",
+        "th:T14032e",
+        "th:T14060",
+        "th:T14204",
+        "th:T14298",
+        "th:T14471",
+        "th:T14627",
+        "th:T14646",
+        "th:T14681",
+        "th:T14741",
+        "th:T1476",
+        "th:T1476b",
+        "th:T14817",
+        "th:T14843",
+        "th:T14869",
+        "th:T14875",
+        "th:T14885a",
+        "th:T14885b",
+        "th:T14885c",
+        "th:T14888",
+        "th:T15243",
+        "th:T15270A",
+        "th:T15270B",
+        "th:T15321",
+        "th:T15324",
+        "th:T15331",
+        "th:T15360a",
+        "th:T15360b",
+        "th:T15362",
+        "th:T15365",
+        "th:T1541",
+        "th:T15433a",
+        "th:T15433b",
+        "th:T15437",
+        "th:T15471",
+        "th:T15481",
+        "th:T15502",
+        "th:T15518",
+        "th:T15550",
+        "th:T15572",
+        "th:T15738",
+        "th:T15783",
+        "th:T15792",
+        "th:T15815",
+        "th:T15843",
+        "th:T15845",
+        "th:T15985",
+        "th:T16133",
+        "th:T16180",
+        "th:T16183",
+        "th:T16195",
+        "th:T16293b",
+        "th:T16326_TH",
+        "th:T16666",
+        "th:T16881",
+        "th:T16895a",
+        "th:T16895b",
+        "th:T16895c",
+        "th:T16895d",
+        "th:T16895e",
+        "th:T16976",
+        "th:T16976f",
+        "th:T16976z",
+        "th:T16980",
+        "th:T16980a",
+        "th:T17270a",
+        "th:T17270b",
+        "th:T17296",
+        "th:T17305",
+        "th:T17380",
+        "th:T17394",
+        "th:T17461",
+        "th:T17511",
+        "th:T17608",
+        "th:T17688a",
+        "th:T17688b",
+        "th:T17804",
+        "th:T17820a",
+        "th:T17820b",
+        "th:T17820c",
+        "th:T17820d",
+        "th:T17820e",
+        "th:T18097",
+        "th:T18102",
+        "th:T18102b",
+        "th:T18121",
+        "th:T18123",
+        "th:T1830_3",
+        "th:T1835",
+        "th:T18388",
+        "th:T1849",
+        "th:T18612",
+        "th:T18740c",
+        "th:T18740d",
+        "th:T19363",
+        "th:T19373",
+        "th:T19377",
+        "th:T19470",
+        "th:T19709c",
+        "th:T19709d",
+        "th:T19737",
+        "th:T19759",
+        "th:T20060",
+        "th:T20179",
+        "th:T20185",
+        "th:T20454",
+        "th:T20590",
+        "th:T20711",
+        "th:T20773",
+        "th:T20842",
+        "th:T20868",
+        "th:T20884",
+        "th:T21038",
+        "th:T21050",
+        "th:T21077",
+        "th:T21463",
+        "th:T21547",
+        "th:T21723",
+        "th:T21920",
+        "th:T21942",
+        "th:T2222",
+        "th:T22559a",
+        "th:T22559b",
+        "th:T22559c",
+        "th:T22784",
+        "th:T22818",
+        "th:T22819",
+        "th:T23036",
+        "th:T23203",
+        "th:T23309",
+        "th:T23378",
+        "th:T23525",
+        "th:T23719",
+        "th:T23748",
+        "th:T23796",
+        "th:T23829_hasty",
+        "th:T23829_hasty_b",
+        "th:T23829_tardy",
+        "th:T23829_timely",
+        "th:T2386",
+        "th:T23927",
+        "th:T23954",
+        "th:T23962",
+        "th:T23968",
+        "th:T23971",
+        "th:T23986",
+        "th:T24046",
+        "th:T24074",
+        "th:T24111",
+        "th:T24190",
+        "th:T24299",
+        "th:T24308",
+        "th:T24557a",
+        "th:T24557b",
+        "th:T24557c",
+        "th:T24557d",
+        "th:T24557e",
+        "th:T24559",
+        "th:T24571",
+        "th:T24572a",
+        "th:T24572b",
+        "th:T24572c",
+        "th:T24572d",
+        "th:T24702a",
+        "th:T24702b",
+        "th:T24837",
+        "th:T24894",
+        "th:T24911",
+        "th:T24997",
+        "th:T25083",
+        "th:T25174",
+        "th:T25179",
+        "th:T25209",
+        "th:T25252",
+        "th:T25256",
+        "th:T2597a",
+        "th:T2597b",
+        "th:T26568",
+        "th:T2674",
+        "th:T2685",
+        "th:T2700",
+        "th:T2713",
+        "th:T2817",
+        "th:T3100",
+        "th:T3177",
+        "th:T3177a",
+        "th:T3319",
+        "th:T3395",
+        "th:T3467",
+        "th:T3600",
+        "th:T3845",
+        "th:T3899",
+        "th:T3920",
+        "th:T4124",
+        "th:T4128",
+        "th:T4135",
+        "th:T4135a",
+        "th:T4188",
+        "th:T4233",
+        "th:T4364",
+        "th:T4436",
+        "th:T4949",
+        "th:T5037",
+        "th:T5126",
+        "th:T5217",
+        "th:T5290",
+        "th:T5358",
+        "th:T5362",
+        "th:T5379",
+        "th:T5404",
+        "th:T5410",
+        "th:T5434",
+        "th:T5452",
+        "th:T5508",
+        "th:T5555",
+        "th:T5597",
+        "th:T5665",
+        "th:T5700",
+        "th:T5737",
+        "th:T5795",
+        "th:T5882",
+        "th:T5883",
+        "th:T5886",
+        "th:T5968",
+        "th:T5971",
+        "th:T5976",
+        "th:T5984",
+        "th:T6005",
+        "th:T6005a",
+        "th:T6018th",
+        "th:T6114",
+        "th:T7021",
+        "th:T7064",
+        "th:T7092",
+        "th:T7241",
+        "th:T7276",
+        "th:T7276a",
+        "th:T7445",
+        "th:T7477",
+        "th:T7484",
+        "th:T7532",
+        "th:T7667",
+        "th:T7667a",
+        "th:T7681",
+        "th:T7910",
+        "th:T8028",
+        "th:T8031",
+        "th:T8100",
+        "th:T8186",
+        "th:T8333",
+        "th:T8412",
+        "th:T8499",
+        "th:T8507",
+        "th:T8540",
+        "th:T8577",
+        "th:T8624",
+        "th:T8625",
+        "th:T8759",
+        "th:T8761",
+        "th:T8807",
+        "th:T8884",
+        "th:T8932",
+        "th:T8953",
+        "th:T8954",
+        "th:T8987",
+        "th:T9022",
+        "th:T9064",
+        "th:T9066",
+        "th:T9081",
+        "th:T9084",
+        "th:T9199",
+        "th:T9209",
+        "th:T9262",
+        "th:T9692",
+        "th:T9693",
+        "th:T9738",
+        "th:TH_1tuple",
+        "th:TH_BytesShowEqOrd",
+        "th:TH_ExplicitForAllRules",
+        "th:TH_Lift",
+        "th:TH_MultilineStrings",
+        "th:TH_NestedSplices",
+        "th:TH_NestedSplicesFail1",
+        "th:TH_NestedSplicesFail2",
+        "th:TH_NestedSplicesFail3",
+        "th:TH_NestedSplicesFail4",
+        "th:TH_NestedSplicesFail5",
+        "th:TH_NestedSplicesFail6",
+        "th:TH_NestedSplicesFail7",
+        "th:TH_NestedSplicesFail8",
+        "th:TH_PprStar",
+        "th:TH_Promoted1Tuple",
+        "th:TH_PromotedList",
+        "th:TH_PromotedTuple",
+        "th:TH_RichKinds",
+        "th:TH_RichKinds2",
+        "th:TH_StringLift",
+        "th:TH_StringPrimL",
+        "th:TH_class1",
+        "th:TH_dataD1",
+        "th:TH_dupdecl",
+        "th:TH_emptycase",
+        "th:TH_exn1",
+        "th:TH_exn2",
+        "th:TH_fail",
+        "th:TH_fun_par",
+        "th:TH_genEx",
+        "th:TH_invalid_add_top_decl",
+        "th:TH_linePragma",
+        "th:TH_mkName",
+        "th:TH_overloadedlabels",
+        "th:TH_pragma",
+        "th:TH_rebindableAdo",
+        "th:TH_recover",
+        "th:TH_recover_warns",
+        "th:TH_recursiveDo",
+        "th:TH_repE2",
+        "th:TH_repGuard",
+        "th:TH_repGuardOutput",
+        "th:TH_repPatSig",
+        "th:TH_repPatSigTVar",
+        "th:TH_repPrim",
+        "th:TH_repPrim2",
+        "th:TH_repPrimOutput",
+        "th:TH_repPrimOutput2",
+        "th:TH_repUnboxedTuples",
+        "th:TH_scopedTvs",
+        "th:TH_sections",
+        "th:TH_spliceD1",
+        "th:TH_spliceD2",
+        "th:TH_spliceDecl1",
+        "th:TH_spliceDecl2",
+        "th:TH_spliceDecl3",
+        "th:TH_spliceDecl4",
+        "th:TH_spliceE1",
+        "th:TH_spliceE3",
+        "th:TH_spliceE4",
+        "th:TH_spliceE5",
+        "th:TH_spliceE5_prof",
+        "th:TH_spliceE5_prof_ext",
+        "th:TH_spliceE6",
+        "th:TH_spliceExpr1",
+        "th:TH_spliceGuard",
+        "th:TH_spliceInst",
+        "th:TH_tf1",
+        "th:TH_tf3",
+        "th:TH_tuple1",
+        "th:TH_typed1",
+        "th:TH_typed2",
+        "th:TH_typed3",
+        "th:TH_typed4",
+        "th:TH_typed5",
+        "th:TH_unboxedSingleton",
+        "th:TH_unresolvedInfix",
+        "th:TH_unresolvedInfix2",
+        "th:TH_viewPatPrint",
+        "th:TH_where",
+        "type-data/should_compile:TD_TH_splice",
+        "typecheck/should_compile:T14441",
+        "typecheck/should_compile:T17594a",
+        "typecheck/should_fail:T12921",
+        "typecheck/should_fail:T15648",
+        "unboxedsums:UnboxedSumsTH",
+        "unboxedsums:UnboxedSumsTH_Fail",
+        "vdq-rta/should_compile:T22326_th_dump1",
+        "vdq-rta/should_compile:T22326_th_pprint1",
+        "vdq-rta/should_compile:T23738_th",
+        "vdq-rta/should_compile:T23739_th_dump1",
+        "vdq-rta/should_compile:T23739_th_pprint1",
+        "vdq-rta/should_compile:T24159_th_type_syntax"
+      ]
+    }
+  },
+  "generator": "scripts/run_pureth_burndown.py",
+  "notes": [
+    "The work order cites ~334 req_th tests; the live catalog carries 161 req_th-gated tests plus the 480-test th suite, 16 quasiquotation tests and 3 template-haskell library tests (657 universe tests after overlap). The classifier covers the full TH/QQ universe, a superset of every req_th-gated test.",
+    "T-numbered tests carry no effect signal in catalog metadata, so they default to pure-admitted candidate. Enforcement is the fail-closed PureThImpurityGate: the verification phase proves every impure probe shape refuses with its gate category.",
+    "needs-reify-extension covers reification queries beyond the Slice 3 snapshot (reify families, name lookup, roles, instance heads); basic reify type/constructor lookups are pure-admitted.",
+    "Only the blessed quasi-quoters (sql, regex, uri, fmt) are pure; unknown quoters refuse fail-closed (refuse-unknown-quoter).",
+    "StaticPtr names refused since this lane (burndown triage found the native-hs gate admitted them; regression plant added to pure-th-check). The frontend/Java hook mirrors share the prior gap and are recorded as residual work outside this lane."
+  ],
+  "rules": [
+    {
+      "bucket": "impure-refused-by-design",
+      "pattern": "runio",
+      "reason": "runio"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "pattern": "runq",
+      "reason": "runq-escape"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "pattern": "depends|adddependent|tempfile|foreignfile|coreplugin|th[-_]deps",
+      "reason": "dependent-file"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "pattern": "storab|peek|poke|sizeof|alignof|alignment",
+      "reason": "storable-layout"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "pattern": "ptr|funptr|addr#|stableptr",
+      "reason": "pointer"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "pattern": "finaliz|finalis",
+      "reason": "finalizer"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "pattern": "foreign|interruptible|ccall",
+      "reason": "foreign-import"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "pattern": "linker|iserv|dlsym|dlopen|ghci",
+      "reason": "linker-iserv"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "pattern": "unsafe",
+      "reason": "unsafe-io"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "pattern": "staticpointers|staticptr",
+      "reason": "static-pointers"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "pattern": "system\\.?info|endianness|byteorder|wordsize|bitsize",
+      "reason": "system-probe"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "pattern": "getenv|lookupenv|setenv|getcurrenttime|getposixtime|getcputime|readprocess|callprocess|createprocess|getaddrinfo|socket|readdirectory|listdirectory|getcurrentdirectory|readfile|writefile|doesfileexist|withfile|openfile|hgetcontents",
+      "reason": "os-io"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "pattern": "reify",
+      "reason": "reify"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "pattern": "lookupname|lookupvalue|lookuptype|namespace|namepackage",
+      "reason": "name-lookup"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "pattern": "roles",
+      "reason": "roles"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "pattern": "tyinstwhere|instances|implicitparams|overlaps",
+      "reason": "instance-heads"
+    }
+  ],
+  "schema": 1,
+  "tests": [
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_compile:T14129",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_compile:T19374a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_compile:ann01",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:T10826",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:T19374b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:T19374c",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:annfail01",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:annfail02",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:annfail03",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:annfail04",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:annfail05",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:annfail06",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:annfail07",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:annfail08",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:annfail09",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:annfail10",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:annfail11",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:annfail12",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_fail:annfail13",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "annotations/should_run:annrun01",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "bytecode/T24634:T24634a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "bytecode/T24634:T24634b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "bytecode/T25090:T25090a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "bytecode/T25090:T25090b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "bytecode/T25510:T25510",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "bytecode/T25510:T25510c",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "dependent/should_compile:KindEqualities2",
+      "reason": "shape-default",
+      "shape_hint": "quote-type"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "dependent/should_compile:RAE_T32b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "dependent/should_compile:Rae31",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "dependent/should_compile:T13910",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "dependent/should_compile:T13938",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "dependent/should_fail:RAE_T32a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "deriving/should_compile:T18321",
+      "reason": "shape-default",
+      "shape_hint": "decl-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "dmdanal/should_compile:T25196",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver/T12983:T12983",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver/T20604:T20604",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver/fat-iface:T22807",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "id": "driver/fat-iface:T22807_ghci",
+      "reason": "linker-iserv"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver/fat-iface:fat008",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver/fat-iface:fat010",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver/fat-iface:fat011",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver/fat-iface:fat012",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver/fat-iface:fat013",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver/fat-iface:fat014",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver/fat-iface:fat015",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "id": "driver/multipleHomeUnits/th-deps:multipleHomeUnits_th-deps",
+      "reason": "dependent-file"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver/multipleHomeUnits:multipleHomeUnits_single5",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver/recomp009:recomp009",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver/recompTH:recompTH",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver/recompTHpackage:recompTHpackage",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver/th-new-test:th-new-test",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "driver:OneShotTH",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "ffi/should_compile:cc017",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "id": "ghci/linking:T25155",
+      "reason": "linker-iserv"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "id": "ghci/recompTHghci:recompTHghci",
+      "reason": "linker-iserv"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "hiefile/should_run:SpliceTypes",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "indexed-types/should_fail:T9160",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "layout:layout007",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "libraries/template-haskell/tests:dataToCodeQUnit",
+      "reason": "shape-default",
+      "shape_hint": "typed-quote"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "libraries/template-haskell/tests:dataToExpQUnit",
+      "reason": "shape-default",
+      "shape_hint": "decl-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "libraries/template-haskell/tests:pragCompletePpr",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "linear/should_compile:LinearTH4",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "overloadedrecflds/should_compile:NoFieldSelectors",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "overloadedrecflds/should_compile:T11103",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "overloadedrecflds/should_compile:T14848",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "overloadedrecflds/should_compile:T17551",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "overloadedrecflds/should_compile:T21720",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "overloadedrecflds/should_compile:T22424",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "overloadedrecflds/should_compile:T23220",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "overloadedrecflds/should_compile:T24293",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "overloadedrecflds/should_compile:T24293b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "overloadedrecflds/should_compile:T24293c",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "overloadedrecflds/should_run:T17551b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "overloadedrecflds/should_run:overloadedlabelsrun04",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "overloadedrecflds/should_run:overloadedrecfldsrun04",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "parser/should_compile:T16619",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "parser/should_compile:proposal-229f",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "parser/unicode:T18225A",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "partial-sigs/should_compile:PatternSplice",
+      "reason": "shape-default",
+      "shape_hint": "quote-pat"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "partial-sigs/should_compile:SplicesUsed",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "partial-sigs/should_fail:ExtraConstraintsWildcardInPatternSplice",
+      "reason": "shape-default",
+      "shape_hint": "quote-pat"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "partial-sigs/should_fail:ExtraConstraintsWildcardInTypeSpliceUsed",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "patsyn/should_run:T13688",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "perf/compiler:T16190",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "perf/compiler:T24471",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "plugins:test-hole-plugin",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "plugins:test-hooks-plugin",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "polykinds:T7022",
+      "reason": "shape-default",
+      "shape_hint": "quote-type"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "printer:Ppr027",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "printer:Ppr040",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "printer:Ppr043",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "printer:T13199",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "printer:T13550",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "printer:T13942",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "printer:T14289",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "printer:T14289b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "printer:T14289c",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "qualifieddo/should_run:qdorun006",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation/T13863:T13863",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation/T4491:T4491",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation/qq001:qq001",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation/qq002:qq002",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation/qq003:qq003",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation/qq004:qq004",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation/qq005:qq005",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation/qq006:qq006",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation/qq007:qq007",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation/qq008:qq008",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation/qq009:qq009",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation:T14028",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation:T3953",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation:T4150",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation:T5204",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quasiquotation:T7918",
+      "reason": "shape-default",
+      "shape_hint": "blessed-qq"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quotes/TH_spliceViewPat:TH_spliceViewPat",
+      "reason": "shape-default",
+      "shape_hint": "quote-pat"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quotes:T16384",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "quotes:T18263",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "rename/should_compile:T22067",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "rename/should_compile:T22478a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "rename/should_compile:T22513i",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "rename/should_compile:T23240",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "rename/should_compile:T24621_th",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "rename/should_fail:RnPatternSynonymFail",
+      "reason": "shape-default",
+      "shape_hint": "quote-pat"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "rename/should_fail:T17594b_th",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "rename/should_fail:T23740i",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "rename/should_fail:rnfail043",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "rep-poly:T18170a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "roles/should_compile:T16718",
+      "reason": "roles"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "safeHaskell/safeLanguage:SafeLang11",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "saks/should_compile:T17164",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "saks/should_compile:saks027",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "saks/should_compile:saks028",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "showIface/should_fail:THPutDocExternal",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "showIface/should_fail:THPutDocNonExistent",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "showIface:DocsInHiFileTH",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "simd/should_run:simd009",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "simplCore/should_compile:OpaqueNoSpecConstr",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "simplCore/should_compile:T19168",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "simplCore/should_compile:T25197",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "simplCore/should_compile:T5550",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "tcplugins:T11462",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "tcplugins:T11525",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "tcplugins:TcPlugin_Args",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "tcplugins:TcPlugin_CtId",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "tcplugins:TcPlugin_EmitWanted",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "tcplugins:TcPlugin_Nullary",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "tcplugins:TcPlugin_Rewrite",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "tcplugins:TcPlugin_RewritePerf",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "tcplugins:TcPlugin_TyFam",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th/T2014:T2014",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th/T20674:T20674",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th/TH_import_loop:TH_import_loop",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "id": "th/TH_linker:path_with_commas",
+      "reason": "linker-iserv"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th/overloaded:T17839",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th/overloaded:TH_overloaded_constraints",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th/overloaded:TH_overloaded_constraints_fail",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th/overloaded:TH_overloaded_csp",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th/overloaded:TH_overloaded_extract",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th/overloaded:TH_overloaded_no_instance",
+      "reason": "shape-default",
+      "shape_hint": "decl-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th/should_compile/T13949:T13949",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th/should_compile/T24081:T24081",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th/should_compile/T24870:T24870",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th/should_compile/T8025:T8025",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th/wasm:T25473",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:ClosedFam1TH",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:ClosedFam2TH",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:CodeQ_HKD",
+      "reason": "shape-default",
+      "shape_hint": "typed-quote"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:EmptyGuard",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:EmptyParStmt",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:FunNameTH",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:GadtConSigs_th_dump1",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:GadtConSigs_th_pprint1",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:Lift_ByteArray",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:ListTuplePunsTH",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:QQInQuote",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:QQTopError",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10019",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10047",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10267",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10279",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10306",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10596",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10598_TH",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10603",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10620",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10638",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10697_decided_1",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10697_decided_2",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10697_decided_3",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10697_source",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10704",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10734",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10796a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10796b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10810",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10811",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10819",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10820",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10828",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10828a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10828b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10891",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10945",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T10946",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T11046",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T11145",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T11341",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T11342b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T11345",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T11452",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T11463",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T11484",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T11629",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T11680",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T11721_TH",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T11797",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T11809",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T11941",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12045TH1",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12045TH2",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12073",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12130",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12387",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12387a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12403",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12407",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12411",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12478_1",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12478_2",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12478_3",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12478_4",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12478_5",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12503",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12513",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12530",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12646",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12788",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12977",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T12993",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13018",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13098",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13123",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13366C",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13366Cxx",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13473",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13587",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13618",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13642",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13776",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13781",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13782",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13837",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13856",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13885",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13887",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T13968",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14032a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14032e",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14060",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14204",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14298",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14471",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14627",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14646",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14681",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14741",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T1476",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T1476b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14817",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14843",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14869",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14875",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14885a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14885b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14885c",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T14888",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15243",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15270A",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15270B",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15321",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15324",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15331",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15360a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15360b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15362",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15365",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T1541",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15433a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15433b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15437",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15471",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15481",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15502",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15518",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15550",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15572",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15738",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15783",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15792",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15815",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15843",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15845",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T15985",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16133",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16180",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16183",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16195",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16293b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16326_TH",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16666",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16881",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16895a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16895b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16895c",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16895d",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16895e",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16976",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16976f",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16976z",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16980",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T16980a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17270a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17270b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17296",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17305",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17380",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17394",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17461",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17511",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17608",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17688a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17688b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17804",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17820a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17820b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17820c",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17820d",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T17820e",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T18097",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T18102",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T18102b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T18121",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T18123",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T1830_3",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T1835",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T18388",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T1849",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T18612",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T18740c",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T18740d",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T19363",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T19373",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T19377",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T19470",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T19709c",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T19709d",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T19737",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T19759",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T20060",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T20179",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T20185",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T20454",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T20590",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T20711",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T20773",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T20842",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T20868",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T20884",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T21038",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T21050",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T21077",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T21463",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T21547",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T21723",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T21920",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T21942",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T2222",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T22559a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T22559b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T22559c",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T22784",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T22818",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T22819",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23036",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23203",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23309",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23378",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23525",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23719",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23748",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23796",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23829_hasty",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23829_hasty_b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23829_tardy",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23829_timely",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T2386",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23927",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23954",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23962",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23968",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23971",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T23986",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24046",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24074",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24111",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24190",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24299",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24308",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24557a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24557b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24557c",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24557d",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24557e",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24559",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24571",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24572a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24572b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24572c",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24572d",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24702a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24702b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24837",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24894",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24911",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T24997",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T25083",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T25174",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T25179",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T25209",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T25252",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T25256",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T2597a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T2597b",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T26568",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T2674",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T2685",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T2700",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T2713",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T2817",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T3100",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T3177",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T3177a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T3319",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T3395",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T3467",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T3600",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T3845",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T3899",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T3920",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T4124",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T4128",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T4135",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T4135a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T4188",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T4233",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T4364",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T4436",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T4949",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5037",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5126",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5217",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5290",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5358",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5362",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5379",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5404",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5410",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5434",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5452",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5508",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5555",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5597",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5665",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5700",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5737",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5795",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5882",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5883",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5886",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5968",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5971",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5976",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T5984",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T6005",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T6005a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T6018th",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T6114",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T7021",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T7064",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T7092",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T7241",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T7276",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T7276a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T7445",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T7477",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T7484",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T7532",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T7667",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T7667a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T7681",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T7910",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8028",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8031",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8100",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8186",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8333",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8412",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8499",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8507",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8540",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8577",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8624",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8625",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8759",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8761",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8807",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8884",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8932",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8953",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8954",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T8987",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T9022",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T9064",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T9066",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T9081",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T9084",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T9199",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T9209",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T9262",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T9692",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T9693",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:T9738",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_1tuple",
+      "reason": "shape-default",
+      "shape_hint": "typed-quote"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_BytesShowEqOrd",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "id": "th:TH_Depends",
+      "reason": "dependent-file"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_ExplicitForAllRules",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_Lift",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_MultilineStrings",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_NestedSplices",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_NestedSplicesFail1",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_NestedSplicesFail2",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_NestedSplicesFail3",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_NestedSplicesFail4",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_NestedSplicesFail5",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_NestedSplicesFail6",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_NestedSplicesFail7",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_NestedSplicesFail8",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_PprStar",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_Promoted1Tuple",
+      "reason": "shape-default",
+      "shape_hint": "typed-quote"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_PromotedList",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_PromotedTuple",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_RichKinds",
+      "reason": "shape-default",
+      "shape_hint": "quote-type"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_RichKinds2",
+      "reason": "shape-default",
+      "shape_hint": "quote-type"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_Roles1",
+      "reason": "roles"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_Roles2",
+      "reason": "roles"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_Roles3",
+      "reason": "roles"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_Roles4",
+      "reason": "roles"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "id": "th:TH_StaticPointers",
+      "reason": "static-pointers"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "id": "th:TH_StaticPointers02",
+      "reason": "static-pointers"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_StringLift",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_StringPrimL",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_TyInstWhere1",
+      "reason": "instance-heads"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_TyInstWhere2",
+      "reason": "instance-heads"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_class1",
+      "reason": "shape-default",
+      "shape_hint": "decl-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_dataD1",
+      "reason": "shape-default",
+      "shape_hint": "decl-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_dupdecl",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_emptycase",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_exn1",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_exn2",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_fail",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "id": "th:TH_finalizer",
+      "reason": "finalizer"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "id": "th:TH_finalizer2",
+      "reason": "finalizer"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "id": "th:TH_foreignCallingConventions",
+      "reason": "foreign-import"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "id": "th:TH_foreignInterruptible",
+      "reason": "foreign-import"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_fun_par",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_genEx",
+      "reason": "shape-default",
+      "shape_hint": "decl-splice"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "id": "th:TH_ghci1",
+      "reason": "linker-iserv"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_implicitParams",
+      "reason": "instance-heads"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_implicitParamsErr1",
+      "reason": "instance-heads"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_implicitParamsErr2",
+      "reason": "instance-heads"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_implicitParamsErr3",
+      "reason": "instance-heads"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_invalid_add_top_decl",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_linePragma",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_lookupName",
+      "reason": "name-lookup"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_mkName",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_namePackage",
+      "reason": "name-lookup"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_nameSpace",
+      "reason": "name-lookup"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_overlaps",
+      "reason": "instance-heads"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_overloadedlabels",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_pragma",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_rebindableAdo",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_recover",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_recover_warns",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_recursiveDo",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_reifyDecl1",
+      "reason": "reify"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_reifyDecl2",
+      "reason": "reify"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_reifyExplicitForAllFams",
+      "reason": "reify"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_reifyInstances",
+      "reason": "reify"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_reifyLinear",
+      "reason": "reify"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_reifyLocalDefs",
+      "reason": "reify"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_reifyLocalDefs2",
+      "reason": "reify"
+    },
+    {
+      "bucket": "needs-reify-extension",
+      "id": "th:TH_reifyMkName",
+      "reason": "reify"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_repE2",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_repGuard",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_repGuardOutput",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_repPatSig",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_repPatSigTVar",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_repPrim",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_repPrim2",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_repPrimOutput",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_repPrimOutput2",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_repUnboxedTuples",
+      "reason": "shape-default",
+      "shape_hint": "typed-quote"
+    },
+    {
+      "bucket": "impure-refused-by-design",
+      "id": "th:TH_runIO",
+      "reason": "runio"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_scopedTvs",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_sections",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceD1",
+      "reason": "shape-default",
+      "shape_hint": "decl-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceD2",
+      "reason": "shape-default",
+      "shape_hint": "decl-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceDecl1",
+      "reason": "shape-default",
+      "shape_hint": "decl-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceDecl2",
+      "reason": "shape-default",
+      "shape_hint": "decl-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceDecl3",
+      "reason": "shape-default",
+      "shape_hint": "decl-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceDecl4",
+      "reason": "shape-default",
+      "shape_hint": "decl-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceE1",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceE3",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceE4",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceE5",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceE5_prof",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceE5_prof_ext",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceE6",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceExpr1",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceGuard",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_spliceInst",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_tf1",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_tf3",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_tuple1",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_typed1",
+      "reason": "shape-default",
+      "shape_hint": "typed-quote"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_typed2",
+      "reason": "shape-default",
+      "shape_hint": "typed-quote"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_typed3",
+      "reason": "shape-default",
+      "shape_hint": "typed-quote"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_typed4",
+      "reason": "shape-default",
+      "shape_hint": "typed-quote"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_typed5",
+      "reason": "shape-default",
+      "shape_hint": "typed-quote"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_unboxedSingleton",
+      "reason": "shape-default",
+      "shape_hint": "typed-quote"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_unresolvedInfix",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_unresolvedInfix2",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_viewPatPrint",
+      "reason": "shape-default",
+      "shape_hint": "quote-pat"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "th:TH_where",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "type-data/should_compile:TD_TH_splice",
+      "reason": "shape-default",
+      "shape_hint": "decl-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "typecheck/should_compile:T14441",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "typecheck/should_compile:T17594a",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "typecheck/should_fail:T12921",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "typecheck/should_fail:T15648",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "unboxedsums:UnboxedSumsTH",
+      "reason": "shape-default",
+      "shape_hint": "typed-quote"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "unboxedsums:UnboxedSumsTH_Fail",
+      "reason": "shape-default",
+      "shape_hint": "typed-quote"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "vdq-rta/should_compile:T22326_th_dump1",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "vdq-rta/should_compile:T22326_th_pprint1",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "vdq-rta/should_compile:T23738_th",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "vdq-rta/should_compile:T23739_th_dump1",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "vdq-rta/should_compile:T23739_th_pprint1",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    },
+    {
+      "bucket": "pure-admitted",
+      "id": "vdq-rta/should_compile:T24159_th_type_syntax",
+      "reason": "shape-default",
+      "shape_hint": "expr-splice"
+    }
+  ],
+  "universe": {
+    "req_th_gated": 161,
+    "th_family": 519,
+    "total": 657
+  },
+  "verification": {
+    "check_binary": ".build/native-cli/bin/pure-th-check",
+    "driver": ".build/native-cli/bin/ghc-pure-th",
+    "poisoned_path": "<shimdir>:/nonexistent-poison",
+    "probes": [
+      {
+        "deterministic": true,
+        "expand_exit": 0,
+        "expand_stdout": "(1 + 2)",
+        "gate_exit": 0,
+        "label": "expr-quote",
+        "mode": "pure"
+      },
+      {
+        "deterministic": true,
+        "expand_exit": 0,
+        "expand_stdout": "(f x)",
+        "gate_exit": 0,
+        "label": "expr-quote-e",
+        "mode": "pure"
+      },
+      {
+        "deterministic": true,
+        "expand_exit": 0,
+        "expand_stdout": "f x = (x + 1) where \ng :: ((->) Int Int)",
+        "gate_exit": 0,
+        "label": "decl-quote",
+        "mode": "pure"
+      },
+      {
+        "deterministic": true,
+        "expand_exit": 0,
+        "expand_stdout": "((->) Int Bool)",
+        "gate_exit": 0,
+        "label": "type-quote",
+        "mode": "pure"
+      },
+      {
+        "deterministic": true,
+        "expand_exit": 0,
+        "expand_stdout": "(Just y)",
+        "gate_exit": 0,
+        "label": "pat-quote",
+        "mode": "pure"
+      },
+      {
+        "deterministic": true,
+        "expand_exit": 0,
+        "expand_stdout": "[|| (1 + 2) ||]",
+        "gate_exit": 0,
+        "label": "typed-quote",
+        "mode": "pure"
+      },
+      {
+        "deterministic": "gate-only",
+        "expand_exit": null,
+        "expand_stdout": null,
+        "gate_exit": 0,
+        "label": "untyped-splice",
+        "mode": "pure"
+      },
+      {
+        "deterministic": "gate-only",
+        "expand_exit": null,
+        "expand_stdout": null,
+        "gate_exit": 0,
+        "label": "typed-splice",
+        "mode": "pure"
+      },
+      {
+        "deterministic": true,
+        "expand_exit": 0,
+        "expand_stdout": "map",
+        "gate_exit": 0,
+        "label": "var-quote",
+        "mode": "pure"
+      },
+      {
+        "deterministic": true,
+        "expand_exit": 0,
+        "expand_stdout": "'Maybe",
+        "gate_exit": 0,
+        "label": "type-quote-name",
+        "mode": "pure"
+      },
+      {
+        "deterministic": true,
+        "expand_exit": 0,
+        "expand_stdout": "(Database.query \"select 1\")",
+        "gate_exit": 0,
+        "label": "blessed-qq-sql",
+        "mode": "pure"
+      },
+      {
+        "deterministic": true,
+        "expand_exit": 0,
+        "expand_stdout": "(Text.Regex.compile \"a+b\")",
+        "gate_exit": 0,
+        "label": "blessed-qq-regex",
+        "mode": "pure"
+      },
+      {
+        "deterministic": true,
+        "expand_exit": 0,
+        "expand_stdout": "(Network.URI.parseURI \"https://x\")",
+        "gate_exit": 0,
+        "label": "blessed-qq-uri",
+        "mode": "pure"
+      },
+      {
+        "deterministic": true,
+        "expand_exit": 0,
+        "expand_stdout": "(Text.Fmt.format \"{x}\")",
+        "gate_exit": 0,
+        "label": "blessed-qq-fmt",
+        "mode": "pure"
+      },
+      {
+        "category": "CatRunIO",
+        "gate_exit": 1,
+        "label": "refuse-runio",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatRunIO",
+        "gate_exit": 1,
+        "label": "refuse-runq",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatFileIO",
+        "gate_exit": 1,
+        "label": "refuse-dependent-file",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatFileIO",
+        "gate_exit": 1,
+        "label": "refuse-readfile",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatDirIO",
+        "gate_exit": 1,
+        "label": "refuse-listdir",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatEnvIO",
+        "gate_exit": 1,
+        "label": "refuse-getenv",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatClockIO",
+        "gate_exit": 1,
+        "label": "refuse-clock",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatNetworkIO",
+        "gate_exit": 1,
+        "label": "refuse-socket",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatProcessIO",
+        "gate_exit": 1,
+        "label": "refuse-process",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatForeignPtr",
+        "gate_exit": 1,
+        "label": "refuse-ptr",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatForeignPtr",
+        "gate_exit": 1,
+        "label": "refuse-static-ptr",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatStorable",
+        "gate_exit": 1,
+        "label": "refuse-storable",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatStorable",
+        "gate_exit": 1,
+        "label": "refuse-storable-off",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatWordSizeProbe",
+        "gate_exit": 1,
+        "label": "refuse-wordsize",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatEndiannessProbe",
+        "gate_exit": 1,
+        "label": "refuse-endianness",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatSystemInfo",
+        "gate_exit": 1,
+        "label": "refuse-sysinfo",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatIservRpc",
+        "gate_exit": 1,
+        "label": "refuse-iserv",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatIservRpc",
+        "gate_exit": 1,
+        "label": "refuse-dlsym",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatUnsafePerform",
+        "gate_exit": 1,
+        "label": "refuse-unsafe",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatForeignImport",
+        "gate_exit": 1,
+        "label": "refuse-foreign-import",
+        "mode": "refusal"
+      },
+      {
+        "category": "CatRunIO",
+        "gate_exit": 1,
+        "label": "refuse-unknown-quoter",
+        "mode": "refusal"
+      },
+      {
+        "category": "parse error",
+        "gate_exit": 1,
+        "label": "refuse-empty",
+        "mode": "refusal"
+      },
+      {
+        "category": "parse error",
+        "gate_exit": 1,
+        "label": "refuse-unclosed-quasi",
+        "mode": "refusal"
+      }
+    ],
+    "pure_th_check": {
+      "assertions": 1051,
+      "failures": 0,
+      "skips": 0
+    },
+    "shim_invocations": 0
+  }
+}
