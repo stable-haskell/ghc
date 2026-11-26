@@ -15,11 +15,11 @@
       "state": "idle"
     },
     {
-      "detail": "reachable, queue idle",
+      "detail": "scripts/run_nofib.py --speed norm --only anna,bernouilli,boyer,bspt,cacheprof,circsim,constraints,knights,para,parser,re",
       "eta": "",
       "host": "aarch64-darwin-4.lan",
       "progress_pct": null,
-      "state": "idle"
+      "state": "active"
     },
     {
       "detail": "reachable, queue idle",

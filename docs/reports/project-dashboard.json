@@ -1,12 +1,12 @@
 {
-  "branch": "feat/dashboard-dep-graph",
+  "branch": "master",
   "breakdown": {
     "dep_gated": 11,
     "in_flight": 9,
     "incomplete_tracks": 11,
     "ready_parallel": 16
   },
-  "commits_24h": 91,
+  "commits_24h": 92,
   "dep_graph": {
     "layers": {
       "cas-declscc": 1,
@@ -43,8 +43,10 @@
       "ccs-profiling": [
         "wt-w31: b8_4a_ccs_codegen"
       ],
+      "jvm-performance": [
+        "aarch64-darwin-4.lan: scripts/run_nofib.py --speed norm --only anna,bernouilli,boyer,bspt,cacheprof,circsim,constraints,knights,para,parser,re"
+      ],
       "zero-io-pkg-cas": [
-        "wt-w29c: b8_2a_pkg_cas_wire",
         "wt-wasmgc-jsffi: b8_1a_wo_p1"
       ]
     }
@@ -54,8 +56,8 @@
     "retire": 253,
     "total": 373
   },
-  "generated_utc": "2026-11-26 10:52 UTC",
-  "head": "b2a249acf",
+  "generated_utc": "2026-11-26 11:02 UTC",
+  "head": "f8d185e9a",
   "islands": {
     "current": 43,
     "peak": 228,
@@ -261,6 +263,12 @@
   },
   "recent_commits": [
     {
+      "domain": "GEN",
+      "sha": "f8d185e9a",
+      "subject": "feat(dashboard): interactive layered SVG dependency graph + mermaid DAG",
+      "when": "2026-11-26 19:53"
+    },
+    {
       "domain": "RTS",
       "sha": "b2a249acf",
       "subject": "feat(dashboard): add 8 completed DONE tracks and update today's PureTH/CCS/opt-O1/flagship progress",
@@ -325,12 +333,6 @@
       "sha": "a16f051aa",
       "subject": "chore(pixel-matrix): ingest full 10,796-test jvm-temurin opt (-O1) facet",
       "when": "2026-11-26 18:32"
-    },
-    {
-      "domain": "CONSOLIDATION",
-      "sha": "e2b681da5",
-      "subject": "chore(flag-sprawl): refresh registry after Batch-6 Big-Ticket commits",
-      "when": "2026-11-26 18:30"
     }
   ],
   "remotes": {
@@ -350,11 +352,11 @@
         "state": "idle"
       },
       {
-        "detail": "reachable, queue idle",
+        "detail": "scripts/run_nofib.py --speed norm --only anna,bernouilli,boyer,bspt,cacheprof,circsim,constraints,knights,para,parser,re",
         "eta": "",
         "host": "aarch64-darwin-4.lan",
         "progress_pct": null,
-        "state": "idle"
+        "state": "active"
       },
       {
         "detail": "reachable, queue idle",
@@ -364,7 +366,7 @@
         "state": "idle"
       }
     ],
-    "probed": false
+    "probed": true
   },
   "schema_version": 1,
   "todo": {
@@ -1247,19 +1249,7 @@
   "worktrees": [
     {
       "ahead": 0,
-      "behind": 0,
-      "branch": "feat/b8-pkg-cas-hook",
-      "dirty": true,
-      "head": "b2a249acf",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
-      "running": true,
-      "stale": false,
-      "task": "b8_2a_pkg_cas_wire"
-    },
-    {
-      "ahead": 0,
-      "behind": 0,
+      "behind": 1,
       "branch": "feat/b8-ccs-codegen",
       "dirty": true,
       "head": "b2a249acf",
@@ -1271,19 +1261,7 @@
     },
     {
       "ahead": 0,
-      "behind": 0,
-      "branch": "feat/dashboard-dep-graph",
-      "dirty": true,
-      "head": "b2a249acf",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w34b-jd",
-      "running": true,
-      "stale": false,
-      "task": "WO_DASHBOARD_DEP_GRAPH"
-    },
-    {
-      "ahead": 0,
-      "behind": 0,
+      "behind": 1,
       "branch": "feat/b8-wo-p1",
       "dirty": true,
       "head": "b2a249acf",
@@ -1295,7 +1273,7 @@
     },
     {
       "ahead": 11,
-      "behind": 407,
+      "behind": 408,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -1307,7 +1285,7 @@
     },
     {
       "ahead": 1,
-      "behind": 18,
+      "behind": 19,
       "branch": "feat/b6-eco-cardano-simplex",
       "dirty": false,
       "head": "2904d7b6f",
@@ -1319,7 +1297,19 @@
     },
     {
       "ahead": 1,
-      "behind": 0,
+      "behind": 1,
+      "branch": "feat/b8-pkg-cas-hook",
+      "dirty": false,
+      "head": "7ce4d44c9",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 1,
       "branch": "feat/b8-optasm-compile-bucket",
       "dirty": false,
       "head": "a744e275c",
@@ -1331,7 +1321,7 @@
     },
     {
       "ahead": 1,
-      "behind": 9,
+      "behind": 10,
       "branch": "feat/b7-flag-sprawl-p3",
       "dirty": false,
       "head": "7af3caf8d",
@@ -1342,8 +1332,20 @@
       "task": ""
     },
     {
+      "ahead": 1,
+      "behind": 1,
+      "branch": "feat/dashboard-dep-graph",
+      "dirty": false,
+      "head": "8c5ce1adb",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w34b-jd",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
       "ahead": 0,
-      "behind": 379,
+      "behind": 380,
       "branch": "feat/w35f-bignum-arith-show-fast",
       "dirty": false,
       "head": "1ab27baa1",
@@ -1355,7 +1357,7 @@
     },
     {
       "ahead": 0,
-      "behind": 138,
+      "behind": 139,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -1367,7 +1369,7 @@
     },
     {
       "ahead": 0,
-      "behind": 608,
+      "behind": 609,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -1379,7 +1381,7 @@
     },
     {
       "ahead": 0,
-      "behind": 336,
+      "behind": 337,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -1391,7 +1393,7 @@
     },
     {
       "ahead": 1,
-      "behind": 104,
+      "behind": 105,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -1403,7 +1405,7 @@
     },
     {
       "ahead": 1,
-      "behind": 268,
+      "behind": 269,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -1415,7 +1417,7 @@
     },
     {
       "ahead": 1,
-      "behind": 129,
+      "behind": 130,
       "branch": "feat/p4-native-hs-cpp",
       "dirty": false,
       "head": "796bfa2a2",
@@ -1427,7 +1429,7 @@
     },
     {
       "ahead": 5,
-      "behind": 189,
+      "behind": 190,
       "branch": "feat/demo-highlights-full-cli-exes",
       "dirty": false,
       "head": "9e54788f4",
@@ -1439,7 +1441,7 @@
     },
     {
       "ahead": 1,
-      "behind": 189,
+      "behind": 190,
       "branch": "feat/w34az-integer-pow-intrinsic",
       "dirty": false,
       "head": "dce350357",
@@ -1451,7 +1453,7 @@
     },
     {
       "ahead": 1,
-      "behind": 94,
+      "behind": 95,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -1463,7 +1465,7 @@
     },
     {
       "ahead": 5,
-      "behind": 619,
+      "behind": 620,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -1475,7 +1477,7 @@
     },
     {
       "ahead": 1,
-      "behind": 81,
+      "behind": 82,
       "branch": "fix/pixel-stderr-baseline-flags",
       "dirty": false,
       "head": "f5f05157c",
@@ -1487,7 +1489,7 @@
     },
     {
       "ahead": 1,
-      "behind": 104,
+      "behind": 105,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -1499,7 +1501,7 @@
     },
     {
       "ahead": 1,
-      "behind": 268,
+      "behind": 269,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

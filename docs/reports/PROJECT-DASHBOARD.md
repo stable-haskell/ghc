@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `b2a249acf` - feat/dashboard-dep-graph - Generated 2026-11-26 10:52 UTC.
+HEAD `f8d185e9a` - master - Generated 2026-11-26 11:02 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,7 +10,7 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
 - Island consolidation: 228 -> 43 dirs (85.6% retired)
 - TODO: 138 / 162 (85.2% [x]); flags: 120 permanent, 253 slated for retirement
-- Fleet: 91 commits / 24h; 22 worktrees tracked
+- Fleet: 92 commits / 24h; 22 worktrees tracked
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
@@ -41,6 +41,7 @@ Work-breakdown audit: 9 IN_FLIGHT, 16 READY_PARALLEL, 11 DEP_GATED across 11 inc
 
 ## Recent master Landings
 
+- `f8d185e9a` 2026-11-26 19:53 [GEN] feat(dashboard): interactive layered SVG dependency graph + mermaid DAG
 - `b2a249acf` 2026-11-26 19:21 [RTS] feat(dashboard): add 8 completed DONE tracks and update today's PureTH/CCS/opt-O1/flagship progress
 - `3a88d59e0` 2026-11-26 19:21 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-7 commits
 - `70b52d0ad` 2026-11-26 18:50 [CONSOLIDATION] chore(flag-sprawl): retire commit-default toggles (Batch P3)
@@ -52,7 +53,6 @@ Work-breakdown audit: 9 IN_FLIGHT, 16 READY_PARALLEL, 11 DEP_GATED across 11 inc
 - `40f33e637` 2026-11-26 19:11 [GEN] fix(dashboard): add Done filter, show live Muse task names, and hide stale cherry-picked AHEAD(+1) worktrees
 - `4c0b90130` 2026-11-26 18:35 [GEN] chore(dashboard): 18:35 JST 2h refresh with 4-host live telemetry
 - `a16f051aa` 2026-11-26 18:32 [PIXEL] chore(pixel-matrix): ingest full 10,796-test jvm-temurin opt (-O1) facet
-- `e2b681da5` 2026-11-26 18:30 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-6 Big-Ticket commits
 
 ## Dependency Graph
 
@@ -110,6 +110,7 @@ flowchart LR
 
 ## Recent master Landings
 
+- `f8d185e9a` 2026-11-26 19:53 [GEN] feat(dashboard): interactive layered SVG dependency graph + mermaid DAG
 - `b2a249acf` 2026-11-26 19:21 [RTS] feat(dashboard): add 8 completed DONE tracks and update today's PureTH/CCS/opt-O1/flagship progress
 - `3a88d59e0` 2026-11-26 19:21 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-7 commits
 - `70b52d0ad` 2026-11-26 18:50 [CONSOLIDATION] chore(flag-sprawl): retire commit-default toggles (Batch P3)
@@ -121,11 +122,10 @@ flowchart LR
 - `40f33e637` 2026-11-26 19:11 [GEN] fix(dashboard): add Done filter, show live Muse task names, and hide stale cherry-picked AHEAD(+1) worktrees
 - `4c0b90130` 2026-11-26 18:35 [GEN] chore(dashboard): 18:35 JST 2h refresh with 4-host live telemetry
 - `a16f051aa` 2026-11-26 18:32 [PIXEL] chore(pixel-matrix): ingest full 10,796-test jvm-temurin opt (-O1) facet
-- `e2b681da5` 2026-11-26 18:30 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-6 Big-Ticket commits
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
 - aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-4.lan: active - scripts/run_nofib.py --speed norm --only anna,bernouilli,boyer,bspt,cacheprof,circsim,constraints,knights,para,parser,re
 - aarch64-darwin-5.lan: idle - reachable, queue idle
