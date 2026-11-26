@@ -52,6 +52,9 @@ import ClrFfiLowering
   , FfiMode (..)
   , FfiPrim (..)
   , FfiSafety (..)
+  , clockDowncall
+  , clockEntryNames
+  , isClockDowncall
   , lowerFfi
   , pinvokeSupportsLastError
   , suppressGcTransitionType
@@ -117,6 +120,7 @@ main = do
         , argChecks
         , bundleChecks
         , ffiChecks
+        , ffiClockChecks
         , cabalChecks
         , daemonChecks
         , live
@@ -512,6 +516,62 @@ ffiChecks =
             Right f -> any ("MaskFrame" `isInfixOf`) (loweredNotes f)
             _ -> False)
      ]
+
+-- | Foreign monotonic-clock downcall triad (INV-QUAL-007; See Note
+-- [Foreign Clock Calls] in 'JstgToCil'): regression (the exact
+-- pre-fix shape now lowers to a framework call), positive (+)
+-- boundary spellings, and negative (-) out-of-contract refusals that
+-- stay on the P\/Invoke path or fail closed.
+ffiClockChecks :: [Check]
+ffiClockChecks =
+  [ ok "ffi:clock-regression-framework-call"
+      (case lowerFfi (FfiDowncall FfiUnsafe "base" "getMonotonicNSec"
+                       [] FfiWord False) of
+         Right f -> not (loweredHasSuppressGc f)
+           && not (loweredSupportsLastError f)
+           && not (loweredEnterSafe f)
+           && not (loweredReversePInvoke f)
+           && "Stopwatch" `isInfixOf` loweredCalli f
+           && loweredEntryPoint f == "getMonotonicNSec"
+         _ -> False)
+  , ok "ffi:clock-entry-family"
+      (clockEntryNames == ["getMonotonicNSec", "clock_gettime", "ghcjvm_monotonic_ns"])
+  , ok "ffi:clock-int-result"
+      (case lowerFfi (FfiDowncall FfiUnsafe "base" "clock_gettime"
+                       [] FfiInt False) of
+         Right f -> "GetTimestamp" `isInfixOf` loweredCalli f
+         _ -> False)
+  , ok "ffi:clock-no-unmanaged-transition"
+      (any ("no unmanaged transition" `isInfixOf`)
+        (loweredNotes (clockDowncall "getMonotonicNSec")))
+  , ok "ffi:clock-payload-stays-pinvoke"
+      (case lowerFfi (FfiDowncall FfiUnsafe "libc" "clock_gettime"
+                       [FfiInt, FfiAddr] FfiInt False) of
+         Right f -> "calli" `isInfixOf` loweredCalli f
+           && "cdecl" `isInfixOf` loweredCalli f
+         _ -> False)
+  , ok "ffi:clock-safe-stays-bracketed"
+      (case lowerFfi (FfiDowncall FfiSafe "base" "getMonotonicNSec"
+                       [] FfiWord False) of
+         Right f -> loweredEnterSafe f
+           && not ("Stopwatch" `isInfixOf` loweredCalli f)
+         _ -> False)
+  , ok "ffi:clock-unknown-label-stays-pinvoke"
+      (case lowerFfi (FfiDowncall FfiUnsafe "base" "getMonotonicBogus"
+                       [] FfiWord False) of
+         Right f -> "calli" `isInfixOf` loweredCalli f
+         _ -> False)
+  , ok "ffi:clock-double-result-stays-pinvoke"
+      (case lowerFfi (FfiDowncall FfiUnsafe "base" "getMonotonicNSec"
+                       [] FfiDouble False) of
+         Right f -> "calli" `isInfixOf` loweredCalli f
+         _ -> False)
+  , ok "ffi:clock-classifier-exact"
+      (isClockDowncall FfiUnsafe "ghcjvm_monotonic_ns" [] FfiWord
+        && not (isClockDowncall FfiSafe "getMonotonicNSec" [] FfiWord)
+        && not (isClockDowncall FfiUnsafe "getMonotonicNSec" [FfiInt] FfiWord)
+        && not (isClockDowncall FfiUnsafe "nope" [] FfiWord))
+  ]
 
 -- ------------------------------------------------------------ cabal
 

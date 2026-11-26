@@ -46,9 +46,29 @@ import Control.Monad (unless, when)
 import Data.Either (isLeft, isRight)
 import Data.List (isInfixOf, isPrefixOf)
 import Jstg.Json (JVal (..))
+import qualified Data.Map.Strict as Map
+import Jstg.Ast
+  ( AstArg (..)
+  , AstBind (..)
+  , AstBinder (..)
+  , AstDoc (..)
+  , AstExpr (..)
+  , AstIdent (..)
+  , AstItem (..)
+  , AstOperation (..)
+  , AstRep (..)
+  , AstRhs (..)
+  , Entity (..)
+  )
 import LlvmBitcodeAst
+import LlvmBitcodeWriter (encodeModule)
 import MstgLlvmMultiLink (LinkMember (..), sealLinkUnit)
-import MstgToLlvmBitcode (normalizeDocVersion)
+import MstgToLlvmBitcode
+  ( InfoLayout (..)
+  , lowerDocWith
+  , lowerDocWithLayoutTarget
+  , normalizeDocVersion
+  )
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import System.Directory
   ( createDirectoryIfMissing
@@ -835,6 +855,99 @@ sealUnitTests = do
   return (and [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8])
 
 -- ---------------------------------------------------------------------------
+-- * Monotonic-clock foreign-call unit tests (INV-QUAL-007 triad)
+-- ---------------------------------------------------------------------------
+--
+-- See Note [Monotonic Clock Foreign Calls] in 'MstgToLlvmBitcode':
+-- the exact-shape @getMonotonicNSec@ family lowers to a libc
+-- @clock_gettime@-based nanosecond readout instead of refusing as
+-- @foreign static calls unsupported: ...@. Pure tests (no tools).
+
+-- | Zero-width void actual the pinned frontend emits for the clock call.
+clockVoidArg :: AstArg
+clockVoidArg = AstVar (AstIdent BindingEntity (Just "ghc-internal")
+  (Just "GHC.Internal.Prim") "v" "void#" Nothing Nothing)
+
+-- | Real-world state token spelling (accepted wherever @void#@ is).
+clockStateArg :: AstArg
+clockStateArg = AstVar (AstIdent BindingEntity (Just "ghc-internal")
+  (Just "GHC.Internal.Prim") "v" "realWorld#" Nothing Nothing)
+
+-- | One synthetic doc whose entry closure body is a single foreign
+-- operation with the given conv\/safety\/label\/function flag,
+-- arguments and result reps.
+clockProbeDoc :: String -> String -> String -> Bool -> [AstArg] -> [AstRep]
+  -> AstDoc
+clockProbeDoc conv safety label isFunc args reps = AstDoc
+  "2.2-draft" "main" "Main" []
+  [AstBindGroup False [AstBind binder rhs]] [] [] []
+  where
+    binder = AstBinder
+      (AstIdent BindingEntity (Just "main") (Just "Main") "v" "clockProbe"
+        Nothing Nothing)
+      [AstRep "word64"] (Just True)
+    rhs = AstClosure "reentrant" "current" [] []
+      (AstOp (ForeignStatic conv safety label isFunc) args reps Nothing)
+      (Just [AstRep "word64"]) Nothing
+
+-- | Lower the probe as the @clockProbe@ entry point.
+lowerClockProbe :: AstDoc -> Either String LlvmModule
+lowerClockProbe = lowerDocWith (Just "clockProbe")
+
+-- | The lowered module declares @clock_gettime@ and calls it: both
+-- the shown module and the encoded @.bc@ bytes carry the symbol
+-- (the external @opt -passes=verify@ proof runs in the live legs and
+-- the canonical campaign).
+clockDeclPresent :: LlvmModule -> Bool
+clockDeclPresent modul =
+  "clock_gettime" `isInfixOf` show modul
+    && "clock_gettime" `isInfixOf` show (encodeModule modul)
+
+-- | Positive (+): every valid boundary spelling of the family lowers
+-- with the @clock_gettime@ declaration present.
+clockPositiveDocs :: [AstDoc]
+clockPositiveDocs =
+  [ clockProbeDoc "ccall" "unsafe" "getMonotonicNSec" True [clockVoidArg] [AstRep "word64"]
+  , clockProbeDoc "ccall" "unsafe" "getMonotonicNSec" True [clockStateArg] [AstRep "word64"]
+  , clockProbeDoc "ccall" "unsafe" "getMonotonicNSec" True [] [AstRep "word64"]
+  , clockProbeDoc "ccall" "unsafe" "getMonotonicNSec" True [clockVoidArg] [AstRep "int64"]
+  , clockProbeDoc "ccall" "unsafe" "clock_gettime" True [clockVoidArg] [AstRep "word64"]
+  , clockProbeDoc "ccall" "unsafe" "ghcjvm_monotonic_ns" True [clockVoidArg] [AstRep "word64"]
+  ]
+
+-- | Negative (-): every out-of-contract spelling stays a loud
+-- refusal, never a silent stub.
+clockNegativeDocs :: [AstDoc]
+clockNegativeDocs =
+  [ clockProbeDoc "ccall" "unsafe" "getMonotonicNSecBogus" True [clockVoidArg] [AstRep "word64"]
+  , clockProbeDoc "capi" "unsafe" "getMonotonicNSec" True [clockVoidArg] [AstRep "word64"]
+  , clockProbeDoc "ccall" "safe" "getMonotonicNSec" True [clockVoidArg] [AstRep "word64"]
+  , clockProbeDoc "ccall" "unsafe" "getMonotonicNSec" False [clockVoidArg] [AstRep "word64"]
+  , clockProbeDoc "ccall" "unsafe" "getMonotonicNSec" True [clockVoidArg] [AstRep "double"]
+  , clockProbeDoc "ccall" "unsafe" "getMonotonicNSec" True [clockVoidArg] []
+  ]
+
+clockUnitTests :: IO Bool
+clockUnitTests = do
+  okReg <- check "clock-unit: regression getMonotonicNSec lowers with clock_gettime decl" $
+    return $ case lowerClockProbe (clockProbeDoc "ccall" "unsafe"
+                "getMonotonicNSec" True [clockVoidArg] [AstRep "word64"]) of
+      Right modul -> clockDeclPresent modul
+      _ -> False
+  okPos <- check "clock-unit: positive family spellings lower" $
+    return $ all (\doc -> case lowerClockProbe doc of
+      Right modul -> clockDeclPresent modul
+      _ -> False) clockPositiveDocs
+  okNeg <- check "clock-unit: negative spellings refused" $
+    return $ all isLeft (map lowerClockProbe clockNegativeDocs)
+  okTriple <- check "clock-unit: unknown triple refused" $
+    return $ isLeft (lowerDocWithLayoutTarget InfoFatSlot (Just "clockProbe")
+      ("wasi-unknown-unknown", "e-m:e") Map.empty Map.empty
+      (clockProbeDoc "ccall" "unsafe" "getMonotonicNSec" True
+        [clockVoidArg] [AstRep "word64"]))
+  return (and [okReg, okPos, okNeg, okTriple])
+
+-- ---------------------------------------------------------------------------
 -- * Multi-module Lib + Main ThinLTO test (live tools)
 -- ---------------------------------------------------------------------------
 
@@ -1102,6 +1215,8 @@ main = do
   unless okVer exitFailure
   okSealUnit <- sealUnitTests
   unless okSealUnit exitFailure
+  okClock <- clockUnitTests
+  unless okClock exitFailure
   prodOk <- case prod of
     (bin : _) -> requireFile "hs producer" bin
     [] -> report "hs producer present" False
@@ -1130,7 +1245,7 @@ main = do
   okBench <- benchTest l21 llc
   okNursery <- nurseryCheck (l16 </> "llvm-dis") (tmpRoot </> "scalar" </> "out" </> "Main.bc")
   okMulti <- multiThinLtoTest drv l21 l16 clang fe ghc
-  let ok = and [okVer, okSealUnit, okScalar, okLoops, okAdt, okUnboxed, okSharing, okBench, okNursery, okMulti]
+  let ok = and [okVer, okSealUnit, okClock, okScalar, okLoops, okAdt, okUnboxed, okSharing, okBench, okNursery, okMulti]
   _ <- report "OVERALL" ok
   if ok
     then exitSuccess

@@ -21,6 +21,9 @@ module ClrFfiLowering
   , pinvokeSupportsLastError
   , suppressGcTransitionType
   , unmanagedCallersOnlyType
+  , clockEntryNames
+  , isClockDowncall
+  , clockDowncall
   , lowerFfi
   , ppFfi
   ) where
@@ -97,12 +100,57 @@ refusedRts entry =
   "stgclosure" `isInfixOf` map toLower entry
   || "foreign import prim" `isInfixOf` map toLower entry
 
+-- | Monotonic-clock RTS entry points admitted for direct
+-- framework lowering (See Note [Foreign Clock Calls] in JstgToCil):
+-- the exact zero-payload @(void) -> Word64@ C ABI members of the
+-- family, nothing else.
+clockEntryNames :: [String]
+clockEntryNames =
+  ["getMonotonicNSec", "clock_gettime", "ghcjvm_monotonic_ns"]
+
+-- | Exact-shape clock-downcall admission (See Note [Foreign Clock
+-- Calls] in JstgToCil): an unsafe leaf with no address payload and a
+-- 64-bit integer result. Mirrors 'JstgToCil.isClockMonotonicCall'
+-- (same family, same shape); payload-carrying, safe, or
+-- non-integral spellings stay on the P\/Invoke path (or its loud
+-- refusals).
+isClockDowncall :: FfiSafety -> String -> [FfiPrim] -> FfiPrim -> Bool
+isClockDowncall FfiUnsafe entry args ret =
+  entry `elem` clockEntryNames
+    && null args
+    && (ret == FfiWord || ret == FfiInt)
+isClockDowncall _ _ _ _ = False
+
+-- | Framework-call descriptor for an admitted monotonic-clock
+-- downcall (See Note [Foreign Clock Calls] in JstgToCil): direct
+-- @System.Diagnostics.Stopwatch@ readout with no unmanaged
+-- transition, so no @PInvokeMap@, no @SuppressGCTransition@, no
+-- safe-bracketing, and no errno channel.
+clockDowncall :: String -> FfiLowered
+clockDowncall entry = FfiLowered
+  { loweredHasSuppressGc = False
+  , loweredSupportsLastError = False
+  , loweredEntryPoint = entry
+  , loweredCalli =
+      "framework call [System.Runtime]System.Diagnostics.Stopwatch"
+        ++ "::GetTimestamp scaled by get_Frequency (no unmanaged transition)"
+  , loweredEnterSafe = False
+  , loweredReversePInvoke = False
+  , loweredNotes =
+      [ "monotonic nanoseconds via Stopwatch.GetTimestamp/get_Frequency"
+      , "no PInvokeMap, no SuppressGCTransition: no unmanaged transition occurs"
+      , "errno channel not applicable to the framework clock"
+      ]
+  }
+
 -- | Lower one FFI mode to its CIL metadata descriptor.
 lowerFfi :: FfiMode -> Either String FfiLowered
 lowerFfi mode = case mode of
   FfiDowncall safety _lib entry args ret errno
     | refusedRts entry ->
         Left ("refuses private GHC RTS symbol: " ++ entry)
+    | isClockDowncall safety entry args ret ->
+        Right (clockDowncall entry)
     | otherwise ->
         Right FfiLowered
           { loweredHasSuppressGc = safety == FfiUnsafe

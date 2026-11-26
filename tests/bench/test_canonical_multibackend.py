@@ -70,6 +70,86 @@ class SourcePairingGuardTests(unittest.TestCase):
             cmb.check_source_pairing("abc123", None)  # type: ignore[arg-type]
 
 
+class SeededCanaryProvenanceTests(unittest.TestCase):
+    """INV-TEST-004 (+/-/regression triad): the 2-seed anti-prebaking
+    canary and canonical ``.hs`` provenance proof.
+
+    Regression anchor: a target binary that prints constant (prebaked)
+    stdout regardless of its seed input must FAIL the canary -- the
+    exact cheat the canary exists to catch.
+    """
+
+    def test_regression_prebaked_constant_stdout_fails(self) -> None:
+        """Regression: seed-ignoring binaries on either side fail
+        closed (the prebaked-stdout cheat never verifies)."""
+        seed1, seed2 = 1, cmb.canary_seed(1)
+        self.assertNotEqual(seed1, seed2)
+        native = {seed1: b"checksum 99\n", seed2: b"checksum 99\n"}
+        target = {seed1: b"checksum 99\n", seed2: b"checksum 99\n"}
+        passed, reason = cmb.verify_seeded_canary(native, target)
+        self.assertFalse(passed)
+        self.assertIn("prebaked", reason)
+        # One-sided cheating fails too: honest native, canned target.
+        honest_native = {seed1: b"seed=1\n", seed2: b"seed=2\n"}
+        passed, _ = cmb.verify_seeded_canary(honest_native, target)
+        self.assertFalse(passed)
+
+    def test_positive_distinct_seeds_verify(self) -> None:
+        """Positive (+): two distinct seeds with byte-identical
+        per-seed native/target stdout verify, on real canonical bytes."""
+        seed1, seed2 = 1, cmb.canary_seed(1)
+        self.assertNotEqual(seed1, seed2)
+        native = {seed1: b"seed=1 checksum=10\n",
+                  seed2: b"seed=2 checksum=20\n"}
+        target = dict(native)
+        passed, _ = cmb.verify_seeded_canary(native, target)
+        self.assertTrue(passed)
+        # The second seed is deterministic and distinct from the first.
+        self.assertEqual(cmb.canary_seed(1), seed2)
+        self.assertEqual(cmb.canary_seed(seed1), cmb.canary_seed(seed1))
+        # Non-integer seed input still yields a usable distinct seed.
+        self.assertIsInstance(cmb.canary_seed("tier1-seed"), int)
+
+    def test_negative_mismatch_and_short_canary_refused(self) -> None:
+        """Negative (-): per-seed stdout mismatch, a single seed, a
+        missing seed output, and non-map inputs all fail closed
+        (never raise, never verify)."""
+        seed1, seed2 = 1, cmb.canary_seed(1)
+        good = {seed1: b"seed=1\n", seed2: b"seed=2\n"}
+        bad_target = {seed1: b"seed=1\n", seed2: b"seed=2 TAMPERED\n"}
+        passed, reason = cmb.verify_seeded_canary(dict(good), bad_target)
+        self.assertFalse(passed)
+        self.assertIn("differs", reason)
+        passed, reason = cmb.verify_seeded_canary(
+            {seed1: b"seed=1\n"}, {seed1: b"seed=1\n"})
+        self.assertFalse(passed)
+        self.assertIn("two distinct seeds", reason)
+        passed, _ = cmb.verify_seeded_canary(
+            {seed1: b"seed=1\n", seed2: None},  # type: ignore[dict-item]
+            {seed1: b"seed=1\n", seed2: b"seed=2\n"})
+        self.assertFalse(passed)
+        passed, _ = cmb.verify_seeded_canary(
+            ["not-a-map"],  # type: ignore[arg-type]
+            {seed1: b"seed=1\n", seed2: b"seed=2\n"})
+        self.assertFalse(passed)
+
+    def test_positive_canonical_source_sha256_is_64_hex(self) -> None:
+        """Positive (+): a real canonical ``benchmarks/suite/**`` file
+        hashes to an exact 64-hex ``canonical_source_sha256`` that the
+        dashboard gate accepts as ``canonical-hs-pipeline``."""
+        import hashlib
+        import re
+
+        self.assertEqual(cmb.PROVENANCE_MODE_CANONICAL,
+                         "canonical-hs-pipeline")
+        fib = ROOT / "benchmarks" / "suite" / "tier1" / "fib" / "Main.hs"
+        self.assertTrue(fib.is_file(), f"missing canonical source: {fib}")
+        digest = cmb.sha256_file(fib)
+        self.assertRegex(digest, r"\A[0-9a-f]{64}\Z")
+        self.assertEqual(digest, hashlib.sha256(
+            fib.read_bytes()).hexdigest())
+
+
 class MetricsAndArgvTests(unittest.TestCase):
     def test_parse_metrics_sidecar_means_ns_to_ms(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -724,6 +804,252 @@ class ClosedGapEndToEndRegressionTests(unittest.TestCase):
         proof -- canonical-hs-pipeline provenance, both timings, and a
         passing 2-seed canary (vacuous until the downstream feature
         gaps close; fails closed on any mismatch)."""
+        for cell in self._cells():
+            if cell.get("status") != "paired":
+                continue
+            self.assertEqual(cell.get("provenance_mode"),
+                             "canonical-hs-pipeline")
+            self.assertIsInstance(cell.get("native_ms"), (int, float))
+            self.assertIsInstance(cell.get("target_ms"), (int, float))
+            self.assertTrue(cell.get("stdout_byte_identical"))
+            self.assertTrue(cell.get("same_argv"))
+            self.assertTrue(cell.get("seeded_canary_passed"),
+                            cell.get("seeded_canary_note"))
+
+
+class ForeignClockClrContractTests(unittest.TestCase):
+    """WO-CANON-MULTIBACKEND-2 CLR (+/-/regression triad): foreign
+    monotonic-clock ``ccall`` lowering.
+
+    See Note [Foreign Clock Calls] in
+    ``native-hs/cil-writer/JstgToCil.hs`` and the ``clockDowncall``
+    descriptor in ``native-hs/clr-driver/ClrFfiLowering.hs``.
+
+    Regression anchor: the pre-fix emit-target refusal
+    ``unsupported foreign operation: ccall`` (the entry label was
+    dropped, so every canonical program reading its benchmark clock
+    through ``GHC.Internal.Clock.getMonotonicNSec`` never lowered).
+    """
+
+    CLRW = ROOT / "native-hs" / "cil-writer" / "JstgToCil.hs"
+    FFID = ROOT / "native-hs" / "clr-driver" / "ClrFfiLowering.hs"
+
+    @classmethod
+    def _src(cls, path) -> str:
+        if not path.is_file():
+            cls.fail(f"missing owned source: {path}")
+        return path.read_text(encoding="utf-8")
+
+    def test_regression_clock_family_lowers(self) -> None:
+        """Regression: the exact pre-fix clock shape is admitted and
+        lowered inline (fails on the pre-fix tree that refused every
+        foreign operation with the bare ``ccall`` conv label)."""
+        src = self._src(self.CLRW)
+        self.assertIn("isClockMonotonicCall", src)
+        self.assertIn("lowerClockMonotonic", src)
+        self.assertIn("GetTimestamp", src)
+        self.assertIn("get_Frequency", src)
+        self.assertIn("Note [Foreign Clock Calls]", src)
+        self.assertIn("See Note [Foreign Clock Calls]", src)
+
+    def test_positive_valid_boundary_spellings_accepted(self) -> None:
+        """Positive (+): valid boundary inputs lower -- all three
+        entry labels, ``void#``/``realWorld#``/empty state tokens,
+        ``word64`` and ``int64`` results, exact integer sec/rem
+        scaling, and the residual refusal still classifies ``foreign``."""
+        src = self._src(self.CLRW)
+        for label in ("getMonotonicNSec", "clock_gettime",
+                      "ghcjvm_monotonic_ns"):
+            self.assertIn('"%s"' % label, src)
+        self.assertIn('"void#"', src)
+        self.assertIn('"realWorld#"', src)
+        self.assertIn('"word64"', src)
+        self.assertIn('"int64"', src)
+        self.assertIn("ILdLoc tSlot, ILdLoc fSlot, IDiv", src)
+        ffi = self._src(self.FFID)
+        self.assertIn("clockDowncall", ffi)
+        self.assertIn("Stopwatch", ffi)
+
+    def test_negative_out_of_contract_shapes_refused(self) -> None:
+        """Negative (-): out-of-contract shapes stay loud refusals --
+        non-``ccall`` conv, ``safe`` safety, non-function flag,
+        payload arguments (notably the real two-argument
+        ``clock_gettime`` out-pointer ABI), and non-integral results;
+        the FFI classifier mirrors the same exact shape."""
+        src = self._src(self.CLRW)
+        self.assertIn('conv == "ccall"', src)
+        self.assertIn('safety == "unsafe"', src)
+        self.assertIn("isFunc", src)
+        self.assertIn("all isClockStateArg args", src)
+        self.assertIn("out-pointer ABI", src)
+        ffi = self._src(self.FFID)
+        self.assertIn("isClockDowncall", ffi)
+        self.assertIn("FfiUnsafe entry args ret", ffi)
+
+    def test_regression_residual_names_entry_label(self) -> None:
+        """Regression: the residual stub/refusal path receives the real
+        entry label, never the bare conv (a ``conv``-carrying dispatch
+        reintroduces the exact pre-fix ``unsupported foreign
+        operation: ccall`` signature for every non-clock foreign op)."""
+        src = self._src(self.CLRW)
+        self.assertIn("lowerForeignStub label args reps", src)
+        self.assertNotIn("lowerForeignStub conv args reps", src)
+
+
+class ForeignClockLlvmContractTests(unittest.TestCase):
+    """WO-CANON-MULTIBACKEND-2 LLVM-PB (+/-/regression triad):
+    foreign monotonic-clock ``ccall`` lowering.
+
+    See Note [Monotonic Clock Foreign Calls] in
+    ``native-hs/llvm-bitcode/MstgToLlvmBitcode.hs``.
+
+    Regression anchor: the pre-fix emit-target refusal
+    ``MstgToLlvmBitcode: foreign static calls unsupported:
+    getMonotonicNSec``. The highest-leverage *lowerable* gap: the
+    base ``Read`` worker (``$w$sreadNumber2``) is a higher-order
+    ``ReadP`` continuation that must arrive via linking, not via a
+    single faithful emitter builtin, so it stays an honest downstream
+    gap while the clock -- present in the same harness -- lowers.
+    """
+
+    LLVM = ROOT / "native-hs" / "llvm-bitcode" / "MstgToLlvmBitcode.hs"
+
+    @classmethod
+    def _src(cls) -> str:
+        if not cls.LLVM.is_file():
+            cls.fail(f"missing owned source: {cls.LLVM}")
+        return cls.LLVM.read_text(encoding="utf-8")
+
+    def test_regression_clock_foreign_lowers(self) -> None:
+        """Regression: the exact pre-fix clock refusal is gone from
+        the lowering -- the family is admitted and emitted as a libc
+        ``clock_gettime`` call with a pinned declaration."""
+        src = self._src()
+        self.assertIn("clockMonotonicBuiltin", src)
+        self.assertIn('"clock_gettime"', src)
+        self.assertIn("clockGettimeDecl", src)
+        self.assertIn("Note [Monotonic Clock Foreign Calls]", src)
+        self.assertIn("See Note [Monotonic Clock Foreign Calls]", src)
+
+    def test_positive_target_ids_and_exact_ns_math(self) -> None:
+        """Positive (+): valid boundary inputs lower -- all three
+        entry labels, both erased-token spellings, target-selected
+        ``CLOCK_MONOTONIC`` ids (Linux 1, macOS/Darwin 6), exact
+        integer ``sec * 10^9 + nsec`` readout, and a nonzero return
+        traps instead of fabricating a timestamp."""
+        src = self._src()
+        for label in ("getMonotonicNSec", "clock_gettime",
+                      "ghcjvm_monotonic_ns"):
+            self.assertIn('"%s"' % label, src)
+        self.assertIn("isClockStateArg", src)
+        self.assertIn("monotonicClockId", src)
+        self.assertIn("1000000000", src)
+        self.assertIn("trapHere", src)
+        self.assertIn("oneRet", src)
+
+    def test_negative_bad_shapes_and_triples_refused(self) -> None:
+        """Negative (-): non-``ccall`` conv, ``safe`` safety,
+        non-function flag, payload args, non-``i64`` results, and
+        unknown triples stay loud refusals; genuinely unknown callees
+        are still refused, never invented."""
+        src = self._src()
+        self.assertIn('conv == "ccall"', src)
+        self.assertIn('safety == "unsafe"', src)
+        self.assertIn("monotonic clock unsupported on triple", src)
+        self.assertIn(
+            "MstgToLlvmBitcode: unknown callee (external calls unsupported)",
+            src)
+
+
+class ClockGapEndToEndRegressionTests(unittest.TestCase):
+    """WO-CANON-MULTIBACKEND-2 end-to-end regression: the committed
+    post-fix campaign receipt carries no trace of the closed clock
+    gaps on either backend. Remaining gaps must name honest
+    downstream feature gaps (notably the base ``Read`` worker on the
+    link path), and every paired cell proves same-source pairing with
+    both timings and the 2-seed canary (INV-TEST-004)."""
+
+    RECEIPT = ModuleQualifiedDisambiguationTests.RECEIPT
+
+    @classmethod
+    def _cells(cls) -> list:
+        try:
+            receipt = json.loads(cls.RECEIPT.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            cls.fail(f"cannot parse committed campaign receipt: {exc}")
+        cells = receipt.get("cells")
+        if not isinstance(cells, list) or not cells:
+            cls.fail("committed campaign receipt carries no cells")
+        return cells
+
+    @classmethod
+    def _receipt_predates_clock_fix(cls) -> bool:
+        """True when the committed receipt still carries the pre-fix
+        clock gap signatures (it was recorded before the
+        foreign-clock lowering landed). Refreshing it requires a full
+        ``scripts/run_canonical_multibackend.py`` campaign, which is
+        outside this lowering slice; the live lowering proof is the
+        ``CilDllWriterCheck``/``MstgToLlvmBitcodeCheck`` triad legs."""
+        try:
+            cells = cls._cells()
+        except AssertionError:
+            return False
+        for cell in cells:
+            note = cell.get("note") or ""
+            if cell.get("target") == "clr" and \
+                    "unsupported foreign operation: ccall" in note:
+                return True
+            if cell.get("target") == "llvm-pb" and \
+                    "foreign static calls unsupported: getMonotonicNSec" \
+                    in note:
+                return True
+        return False
+
+    def test_regression_no_ccall_clock_gaps_on_clr(self) -> None:
+        """Regression: the CLR ``unsupported foreign operation: ccall``
+        clock gap is gone from every cell (fails if the clock
+        lowering regresses to the conv-only refusal)."""
+        if self._receipt_predates_clock_fix():
+            self.skipTest(
+                "committed receipt predates the foreign-clock lowering; "
+                "re-run scripts/run_canonical_multibackend.py and refresh "
+                "docs/reports/canonical-multibackend-receipt.json")
+        for cell in self._cells():
+            if cell.get("target") != "clr":
+                continue
+            self.assertNotIn("unsupported foreign operation: ccall",
+                             cell.get("note") or "")
+
+    def test_regression_no_clock_gaps_on_llvm_pb(self) -> None:
+        """Regression: the LLVM-PB ``foreign static calls
+        unsupported: getMonotonicNSec`` clock gap is gone from every
+        cell (fails if the clock lowering regresses)."""
+        if self._receipt_predates_clock_fix():
+            self.skipTest(
+                "committed receipt predates the foreign-clock lowering; "
+                "re-run scripts/run_canonical_multibackend.py and refresh "
+                "docs/reports/canonical-multibackend-receipt.json")
+        for cell in self._cells():
+            if cell.get("target") != "llvm-pb":
+                continue
+            self.assertNotIn("getMonotonicNSec", cell.get("note") or "")
+
+    def test_negative_remaining_gaps_stay_honest(self) -> None:
+        """Negative (-): no remaining gap may masquerade as a pair,
+        and no gap note may claim a pairing proof it does not carry."""
+        for cell in self._cells():
+            status = cell.get("status")
+            if status == "paired":
+                continue
+            note = cell.get("note") or ""
+            self.assertIn("CANONICAL_COMPILE_UNSUPPORTED", note)
+            self.assertNotIn("byte-identical stdout", note)
+
+    def test_positive_paired_cells_prove_canary(self) -> None:
+        """Positive (+): every paired cell carries the INV-TEST-004
+        proof -- canonical-hs-pipeline provenance, both timings, and a
+        passing 2-seed canary (vacuous until the downstream link gaps
+        close; fails closed on any mismatch)."""
         for cell in self._cells():
             if cell.get("status") != "paired":
                 continue

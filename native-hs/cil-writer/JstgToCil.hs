@@ -79,6 +79,7 @@ import CilAst
   , FieldRefSite (..)
   , Label (..)
   , mscorlibRef
+  , rtStopwatch
   , sysConsole
   , sysObject
   , version0000
@@ -1780,6 +1781,92 @@ stubRetTag TInt64 = "i8"
 stubRetTag TFloat64 = "r8"
 stubRetTag _ = "o"
 
+-- Note [Foreign Clock Calls]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Canonical benchmark drivers (and any Haskell program measuring
+-- elapsed time) read the monotonic clock through GHC's RTS helper
+-- @getMonotonicNSec :: IO Word64@: the pinned frontend spells it as
+-- @ForeignStatic "ccall" "unsafe" "getMonotonicNSec" True@ with a
+-- single erased state argument (@void#@\/@realWorld#@) and
+-- @result_reps ["word64"]@ (see the @GHC.Internal.Clock@ boot-archive
+-- document). The old dispatch dropped the entry label and refused
+-- every foreign operation as @unsupported foreign operation: ccall@,
+-- so no canonical program using the clock ever lowered.
+--
+-- The admitted family is exactly the zero-payload monotonic-clock
+-- entry points whose C ABI is @(void) -> Word64@: @getMonotonicNSec@
+-- (GHC RTS, observed), @clock_gettime@ (POSIX simplified binding),
+-- and @ghcjvm_monotonic_ns@ (JVM-hosted RTS twin). Admission is
+-- exact-shape (See 'isClockMonotonicCall'): @ccall@, @unsafe@,
+-- function, no runtime arguments, single 64-bit integer result. Any
+-- other conv, safety, payload shape (notably the real two-argument
+-- @(clockid, timespec*)@ @clock_gettime@ out-pointer ABI, which this
+-- backend's 'TObject' address model cannot write through), or result
+-- rep stays a loud refusal naming the real entry label.
+--
+-- Lowering reads @System.Diagnostics.Stopwatch.GetTimestamp()@ and
+-- scales by @Stopwatch.Frequency@ with exact integer arithmetic
+-- (@sec = t \`div\` f@, @ns = sec * 10^9 + (t \`rem\` f) * 10^9 \`div\`
+-- f@): monotonic by construction, exact on every platform whose tick
+-- frequency is at most 10^9\/s with fewer than ~292 years of
+-- counter uptime (all registered .NET targets), and free of the
+-- millisecond quantization that would make an
+-- @Environment.TickCount64@-based readout useless for benchmark
+-- timing. The shared-framework @System.Runtime@ scope already covers
+-- the call (see 'CilDllWriter.supportedExts'), and the residual
+-- refusal path still classifies as @foreign@ (see 'refusalClass').
+-- See Note [Foreign Clock Calls] at the 'Ast.ForeignStatic' dispatch
+-- and in 'ClrFfiLowering.clockDowncall'.
+
+-- | Monotonic-clock RTS entry points admitted for direct Stopwatch
+-- lowering (See Note [Foreign Clock Calls]): the exact zero-payload
+-- @(void) -> Word64@ C ABI members of the family, nothing else.
+clockMonotonicLabels :: [String]
+clockMonotonicLabels =
+  ["getMonotonicNSec", "clock_gettime", "ghcjvm_monotonic_ns"]
+
+-- | Whether the state\/void argument carries no runtime content.
+isClockStateArg :: Ast.AstArg -> Bool
+isClockStateArg (Ast.AstVar v) =
+  Ast.identName v == "void#" || Ast.identName v == "realWorld#"
+isClockStateArg _ = False
+
+-- | Exact-shape admission for the foreign monotonic-clock family
+-- (See Note [Foreign Clock Calls]).
+isClockMonotonicCall :: String -> String -> String -> Bool -> [Ast.AstArg]
+  -> [Ast.AstRep] -> Bool
+isClockMonotonicCall conv safety label isFunc args reps =
+  conv == "ccall"
+    && safety == "unsafe"
+    && isFunc
+    && label `elem` clockMonotonicLabels
+    && all isClockStateArg args
+    && case reps of
+      [rep] ->
+        Ast.repSpelling rep == "word64" || Ast.repSpelling rep == "int64"
+      _ -> False
+
+-- | Lower an admitted monotonic-clock foreign call to a
+-- @Stopwatch@-based nanosecond readout (See Note [Foreign Clock
+-- Calls]): the result rides the bare 'TInt64' lane, so the
+-- surrounding @MkSolo#@ multi-case binds it directly (see
+-- 'multiScalar').
+lowerClockMonotonic :: Lower (CilType, [CilInstr])
+lowerClockMonotonic = do
+  tSlot <- freshSlot TInt64
+  fSlot <- freshSlot TInt64
+  let getTicks = ICall (CallSite rtStopwatch "GetTimestamp" False [] TInt64 [])
+      getFreq = ICall (CallSite rtStopwatch "get_Frequency" False [] TInt64 [])
+      billion = ILdcI8 1000000000
+  return
+    ( TInt64
+    , [ getTicks, IStLoc tSlot, getFreq, IStLoc fSlot
+      , ILdLoc tSlot, ILdLoc fSlot, IDiv, billion, IMul
+      , ILdLoc tSlot, ILdLoc fSlot, IRem, billion, IMul, ILdLoc fSlot
+      , IDiv, IAdd
+      ]
+    )
+
 lowerPrimStub :: String -> [Ast.AstRep] -> [(CilType, [CilInstr])] -> Bool
   -> Lower (CilType, [CilInstr])
 lowerPrimStub name reps lowered hadNull = do
@@ -2591,8 +2678,13 @@ lowerExpr expr = case expr of
       lowerForeignStub (label ++ "@" ++ unit) args reps
     Ast.ForeignDynamic conv safety ->
       lowerForeignStub ("dyndispatch_" ++ conv ++ "_" ++ safety) args reps
-    Ast.ForeignStatic label _ _ _ ->
-      lowerForeignStub label args reps
+    -- See Note [Foreign Clock Calls]: the monotonic-clock family
+    -- lowers to direct @Stopwatch@ calls; every other foreign
+    -- operation keeps the residual stub\/refusal path.
+    Ast.ForeignStatic conv safety label isFunc ->
+      if isClockMonotonicCall conv safety label isFunc args reps
+        then lowerClockMonotonic
+        else lowerForeignStub label args reps
   Ast.AstCase scrut binder altType alts ->
     lowerCase scrut binder altType alts
   Ast.AstLet isRec binds body -> lowerLets isRec binds body

@@ -106,7 +106,9 @@
 -- higher-order values (closures with arguments used as values or
 -- passed as arguments, except 'ShowS'-shaped functions captured in
 -- constructor fragments), partial application and arity mismatches,
--- foreign imports, primcalls, vector representations, multi-value
+-- foreign imports (other than the admitted monotonic-clock family;
+-- See Note [Monotonic Clock Foreign Calls]), primcalls, vector
+-- representations, multi-value
 -- thunks, recursive constructor RHSs, primops outside the
 -- implemented integer/word/address/float/double/tag/state-token set
 -- (now including the symbol 'Int#' comparisons, 'Int#'/'Word#'
@@ -150,7 +152,7 @@ import LlvmProtoTable
 
 import qualified Data.ByteString as BS
 import Data.Char (isAlphaNum, ord)
-import Data.List (find, isPrefixOf)
+import Data.List (find, isInfixOf, isPrefixOf)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word32, Word64)
@@ -551,6 +553,7 @@ rtsInterface :: InterfaceProtoMap
 rtsInterface = Map.fromList
   [ entry "malloc" TyPtr [i64] CCC
   , entry "calloc" TyPtr [i64, i64] CCC
+  , entry "clock_gettime" i32 [i32, TyPtr] CCC
   , entry "putchar" i32 [i32] CCC
   , entry "ecvt" TyPtr [TyDouble, i32, TyPtr, TyPtr] CCC
   , entry "strtod" TyDouble [TyPtr, TyPtr] CCC
@@ -2369,9 +2372,15 @@ lowerVal ctx expr = case expr of
           ("MstgToLlvmBitcode: primcall unsupported: " ++ label ++ " (" ++ unit ++ ")")
       ForeignDynamic _ _ ->
         lowerFail "MstgToLlvmBitcode: foreign dynamic calls unsupported"
-      ForeignStatic _ _ label _ ->
-        lowerFail
-          ("MstgToLlvmBitcode: foreign static calls unsupported: " ++ label)
+      ForeignStatic conv safety label isFunc
+        | isMonotonicClockCall conv safety label isFunc args retTys ->
+            -- See Note [Monotonic Clock Foreign Calls].
+            clockMonotonicBuiltin retTys
+        | otherwise ->
+            lowerFail
+              ("MstgToLlvmBitcode: foreign static calls unsupported: "
+                ++ label
+              )
   AstCase scrut binder alttype alts -> lowerCaseVal ctx scrut binder alttype alts
   AstLet rec binds body -> do
     lowerLetBinds ctx rec binds
@@ -3720,6 +3729,13 @@ callocDecl :: LlvmFunc
 callocDecl =
   mkDecl "calloc" LExternal CCC TyPtr [(i64, []), (i64, [])] [] []
 
+-- | External @clock_gettime@ declaration (See Note [Monotonic Clock
+-- Foreign Calls]): POSIX monotonic\/wall clock read through an
+-- out-pointer @struct timespec@.
+clockGettimeDecl :: LlvmFunc
+clockGettimeDecl =
+  mkDecl "clock_gettime" LExternal CCC i32 [(i32, []), (TyPtr, [])] [] []
+
 -- | External @ecvt@ declaration: correctly-rounded decimal digits plus
 -- decimal-point position and sign for a non-negative finite 'Double'.
 ecvtDecl :: LlvmFunc
@@ -4144,6 +4160,120 @@ emitRtHelpers ctx = do
 -- See Note [CString Unpacking] at 'lowerBuiltinApp',
 -- 'unpackCStringBuiltin', 'unpackAppendCStringBuiltin',
 -- 'emitUnpackAppendCStringHelp' and 'emitUnpackAppendCStringUtf8Help'.
+
+-- Note [Monotonic Clock Foreign Calls]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Canonical benchmark drivers (and any Haskell program measuring
+-- elapsed time) read the monotonic clock through GHC's RTS helper
+-- @getMonotonicNSec :: IO Word64@: the pinned frontend spells it as
+-- @ForeignStatic "ccall" "unsafe" "getMonotonicNSec" True@ with
+-- erased state\/void arguments and a single @word64@ result (see the
+-- @GHC.Internal.Clock@ boot-archive document). The old lowering
+-- refused every foreign static call as @foreign static calls
+-- unsupported: ...@, so no canonical program using the clock ever
+-- lowered.
+--
+-- The admitted family is exactly the zero-payload monotonic-clock
+-- entry points whose C ABI is @(void) -> Word64@: @getMonotonicNSec@
+-- (GHC RTS, observed), @clock_gettime@ (POSIX simplified binding),
+-- and @ghcjvm_monotonic_ns@ (JVM-hosted RTS twin). Admission is
+-- exact-shape (see 'isMonotonicClockCall'): @ccall@, @unsafe@,
+-- function, erased state\/void arguments only, single @i64@ result.
+-- Any other conv, safety, payload shape (notably the real
+-- two-argument @(clockid, timespec*)@ @clock_gettime@ out-pointer
+-- ABI), or result rep stays a loud refusal naming the real label.
+--
+-- Lowering (see 'clockMonotonicBuiltin') calls libc @clock_gettime@
+-- with a target-selected @CLOCK_MONOTONIC@ id (see
+-- 'monotonicClockId': Linux 1, macOS\/Darwin 6; unknown triples fail
+-- closed, since another platform's id would read the wrong clock)
+-- into a stack @struct timespec@ and computes @sec * 10^9 + nsec@
+-- with exact integer arithmetic: monotonic by construction, exact
+-- for fewer than ~292 years of counter uptime, and linkable with
+-- plain @clang@\/libc on every registered triple. A nonzero return
+-- traps loudly ('trapHere', never a fabricated timestamp). The
+-- declaration is pinned in 'rtsInterface' (prototype agreement) and
+-- emitted beside @calloc@\/@ecvt@\/@strtod@ (see
+-- 'clockGettimeDecl'). The single @i64@ result rides the bare lane,
+-- exactly like single-rep primops (see 'oneRet').
+-- See Note [Monotonic Clock Foreign Calls] at the 'ForeignStatic'
+-- case of 'lowerVal', 'isMonotonicClockCall', 'clockMonotonicBuiltin',
+-- 'monotonicClockId' and 'clockGettimeDecl'.
+
+-- | Monotonic-clock RTS entry points admitted for direct
+-- @clock_gettime@ lowering (See Note [Monotonic Clock Foreign
+-- Calls]): the exact zero-payload @(void) -> Word64@ C ABI members of
+-- the family, nothing else.
+monotonicClockLabels :: [String]
+monotonicClockLabels =
+  ["getMonotonicNSec", "clock_gettime", "ghcjvm_monotonic_ns"]
+
+-- | Whether a foreign argument carries no runtime content for the
+-- clock family: the erased state token and the zero-width void
+-- actual (both spellings the pinned frontend emits).
+isClockStateArg :: AstArg -> Bool
+isClockStateArg (AstVar ident) = isVoidPrim ident || isRealWorldPrim ident
+isClockStateArg _ = False
+
+-- | Target-selected @CLOCK_MONOTONIC@ clock id (See Note [Monotonic
+-- Clock Foreign Calls]).
+monotonicClockId :: String -> Either String Integer
+monotonicClockId triple
+  | "linux" `isInfixOf` triple = Right 1
+  | "macosx" `isInfixOf` triple = Right 6
+  | "darwin" `isInfixOf` triple = Right 6
+  | otherwise =
+      Left
+        ("MstgToLlvmBitcode: monotonic clock unsupported on triple: "
+          ++ triple
+        )
+
+-- | Exact-shape admission for the foreign monotonic-clock family
+-- (See Note [Monotonic Clock Foreign Calls]).
+isMonotonicClockCall :: String -> String -> String -> Bool -> [AstArg]
+  -> [LlvmType] -> Bool
+isMonotonicClockCall conv safety label isFunc args retTys =
+  conv == "ccall"
+    && safety == "unsafe"
+    && isFunc
+    && label `elem` monotonicClockLabels
+    && all isClockStateArg args
+    && retTys == [i64]
+
+-- | Lower an admitted monotonic-clock foreign call to a libc
+-- @clock_gettime@-based nanosecond readout (See Note [Monotonic
+-- Clock Foreign Calls]).
+clockMonotonicBuiltin :: [LlvmType] -> M (LlvmValue, LlvmType)
+clockMonotonicBuiltin retTys = do
+  ret <- oneRet retTys "getMonotonicNSec"
+  triple <- getTriple
+  clkId <- eitherFail (monotonicClockId triple)
+  let tsTy = TyStruct False [i64, i64]
+  slot <- emitV (IAlloca tsTy (intConst i64 1) (Just 8))
+  let clockTy = TyFun i32 [i32, TyPtr] False
+  rc <-
+    emitV
+      (ICall TailNone CCC clockTy (ValGlobal "clock_gettime")
+        [intConst i32 clkId, slot] [])
+  ok <- emitV (ICmp ICmpEq i32 rc (intConst i32 0))
+  tBad <- fresh "clock.bad"
+  tOk <- fresh "clock.ok"
+  _ <- emit (ICondBr ok tOk tBad)
+  beginBlock tBad
+  trapHere
+  beginBlock tOk
+  secPtr <-
+    emitV
+      (IGetElementPtr True tsTy slot [intConst i64 0, intConst i32 0])
+  sec <- emitV (ILoad i64 secPtr Nothing False)
+  nsecPtr <-
+    emitV
+      (IGetElementPtr True tsTy slot [intConst i64 0, intConst i32 1])
+  nsec <- emitV (ILoad i64 nsecPtr Nothing False)
+  hi <- emitV (IBinop BMul [] i64 sec (intConst i64 1000000000))
+  ns <- emitV (IBinop BAdd [] i64 hi nsec)
+  out <- coerceTo (ns, i64) ret
+  pure (out, ret)
 
 -- | Attempt to lower an application of a recognized base-library
 -- function ('Nothing' = ordinary callee; the normal resolution path
@@ -5797,7 +5927,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
       mainFunc <- lowerMain ctx (Just (astModule doc)) mainName keptBinds
       st <- M $ \s -> Right (s, s)
       let funcs =
-            [mallocDecl, trapDecl, putcharDecl, callocDecl, ecvtDecl, strtodDecl]
+            [mallocDecl, trapDecl, putcharDecl, callocDecl, clockGettimeDecl, ecvtDecl, strtodDecl]
               ++ [mstgAbort, mstgAlloc, mstgAllocSlow, mstgForce, printU64, printI64]
               ++ map bswapDecl (stBswap st)
               ++ map coalesceAllocSlabsFunc (stFuncs st)

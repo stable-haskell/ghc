@@ -2476,6 +2476,134 @@ legLowerSmoke
         Right _ -> pass "lower-smoke" "lowerDoc accepts the hello doc"
 
 -- ---------------------------------------------------------------------------
+-- Foreign monotonic-clock family (INV-QUAL-007 triad)
+-- ---------------------------------------------------------------------------
+--
+-- See Note [Foreign Clock Calls] in 'JstgToCil': the exact-shape
+-- @getMonotonicNSec@ family lowers to @Stopwatch@ calls instead of
+-- refusing as @unsupported foreign operation: ccall@.
+
+-- | Zero-width void actual the pinned frontend emits for the clock call.
+clockVoidArg :: AstArg
+clockVoidArg = AstVar (AstIdent BindingEntity (Just "ghc-internal")
+  (Just "GHC.Internal.Prim") "v" "void#" Nothing Nothing)
+
+-- | Real-world state token spelling (accepted wherever @void#@ is).
+clockStateArg :: AstArg
+clockStateArg = AstVar (AstIdent BindingEntity (Just "ghc-internal")
+  (Just "GHC.Internal.Prim") "v" "realWorld#" Nothing Nothing)
+
+-- | One synthetic doc whose body is a single foreign operation with
+-- the given conv\/safety\/label\/function flag, arguments and result
+-- reps (a bare-lane integer method, so no tables are needed).
+clockProbeDoc :: String -> String -> String -> Bool -> [AstArg] -> [String]
+  -> AstDoc
+clockProbeDoc conv safety label isFunc args reps =
+  AstDoc "2.2-draft" "clr-kernels" "Kernels" []
+    [AstBindGroup False [AstBind binder rhs]] [] [] []
+  where
+    binder = AstBinder (gIdent "clockProbe") [AstRep "word64"] (Just True)
+    rhs = AstClosure "reentrant" "current" [] []
+      (AstOp (ForeignStatic conv safety label isFunc) args
+        (map AstRep reps) Nothing)
+      (Just [AstRep "word64"]) Nothing
+
+-- | Regression: the exact pre-fix refusal shape
+-- (@ccall@\/@unsafe@\/@getMonotonicNSec@, @void#@, @word64@) now
+-- lowers, the emitted assembly calls @Stopwatch.GetTimestamp@
+-- scaled by @get_Frequency@, and the assembly encodes to a DLL.
+clockRegression :: IO (Either String ByteString)
+clockRegression =
+  case lowerDoc (clockProbeDoc "ccall" "unsafe" "getMonotonicNSec" True
+                  [clockVoidArg] ["word64"]) of
+    Left why -> return (Left ("regression: clock probe refused: " ++ why))
+    Right asm ->
+      let text = show asm
+       in if "GetTimestamp" `isInfixOf` text
+            && "get_Frequency" `isInfixOf` text
+            then case writeDll asm of
+              Left why ->
+                return (Left ("regression: probe DLL encoding: " ++ why))
+              Right dll -> return (Right dll)
+            else return
+              (Left "regression: probe assembly lacks Stopwatch call sites")
+
+-- | Positive (+): every valid boundary spelling of the family lowers
+-- (all three entry labels; @void#@, @realWorld#@, and empty state
+-- tokens; @word64@ and @int64@ results).
+clockPositiveCases :: [(String, [AstArg], [String])]
+clockPositiveCases =
+  [ ("getMonotonicNSec", [clockVoidArg], ["word64"])
+  , ("getMonotonicNSec", [clockStateArg], ["word64"])
+  , ("getMonotonicNSec", [], ["word64"])
+  , ("getMonotonicNSec", [clockVoidArg], ["int64"])
+  , ("clock_gettime", [clockVoidArg], ["word64"])
+  , ("ghcjvm_monotonic_ns", [clockVoidArg], ["word64"])
+  ]
+
+-- | Negative (-): every out-of-contract spelling stays a loud
+-- @foreign@ refusal (unknown labels, non-@ccall@ conv, @safe@
+-- safety, non-function flag, payload arguments, non-integral
+-- results), never a silent stub.
+clockNegativeCases
+  :: [(String, String, String, String, Bool, [AstArg], [String])]
+clockNegativeCases =
+  [ ("unknown label", "ccall", "unsafe", "getMonotonicNSecBogus", True, [clockVoidArg], ["word64"])
+  , ("non-ccall conv", "capi", "unsafe", "getMonotonicNSec", True, [clockVoidArg], ["word64"])
+  , ("safe safety", "ccall", "safe", "getMonotonicNSec", True, [clockVoidArg], ["word64"])
+  , ("non-function", "ccall", "unsafe", "getMonotonicNSec", False, [clockVoidArg], ["word64"])
+  , ("payload arg", "ccall", "unsafe", "getMonotonicNSec", True, [intArg 1], ["word64"])
+  , ("non-integral result", "ccall", "unsafe", "getMonotonicNSec", True, [clockVoidArg], ["double"])
+  , ("empty result", "ccall", "unsafe", "getMonotonicNSec", True, [clockVoidArg], [])
+  ]
+
+-- | The full triad leg: regression, then every positive case, then
+-- every negative case, then the external @ilverify@ proof over the
+-- regression DLL (SKIP when the tool is absent).
+legForeignClock :: IO Status
+legForeignClock
+  | not siblingPresent = skip "foreign-clock" "JstgToCil not landed"
+  | otherwise = do
+      reg <- clockRegression
+      case reg of
+        Left why -> failLeg "foreign-clock" why
+        Right dll -> case checkPositives clockPositiveCases of
+          Left why -> failLeg "foreign-clock" why
+          Right _ -> case checkNegatives clockNegativeCases of
+            Left why -> failLeg "foreign-clock" why
+            Right _ -> do
+              proved <- probeIlverify [("clockProbe", dll)]
+              case proved of
+                Nothing -> skip "foreign-clock"
+                  "positive+negative+regression lower; ilverify absent"
+                Just True -> pass "foreign-clock"
+                  "clock family lowers; ilverify accepted the probe DLL"
+                Just False -> failLeg "foreign-clock"
+                  "ilverify rejected the clock probe DLL (see above)"
+  where
+    checkPositives [] = return (Right ())
+    checkPositives ((label, args, reps) : rest) =
+      case lowerDoc (clockProbeDoc "ccall" "unsafe" label True args reps) of
+        Left why -> return
+          (Left ("positive: " ++ label ++ " refused: " ++ why))
+        Right _ -> checkPositives rest
+    checkNegatives [] = return (Right ())
+    checkNegatives ((tag, conv, safety, label, isFunc, args, reps) : rest) =
+      case lowerDoc (clockProbeDoc conv safety label isFunc args reps) of
+        Right _ -> return (Left ("negative accepted (" ++ tag ++ ")"))
+        Left why
+          -- Regression pin: the residual refusal must name the real
+          -- entry label, never the bare conv (the pre-fix dispatch
+          -- dropped the label and refused every foreign operation as
+          -- @unsupported foreign operation: ccall@).
+          | refusalClass why == "foreign" && label `isInfixOf` why ->
+              checkNegatives rest
+          | refusalClass why == "foreign" -> return
+              (Left ("negative misnames entry (" ++ tag ++ "): " ++ why))
+          | otherwise -> return
+              (Left ("negative misclassified (" ++ tag ++ "): " ++ why))
+
+-- ---------------------------------------------------------------------------
 -- Boot-archive probe: real GHC '.jstg.json' documents
 -- ---------------------------------------------------------------------------
 
@@ -3247,13 +3375,14 @@ main = do
   r5 <- runLeg "rts-assembly" legRts
   r5b <- runLeg "rts-phase2b" legRtsPhase2b
   r6 <- runLeg "lower-smoke" legLowerSmoke
+  r6b <- runLeg "foreign-clock" legForeignClock
   (r7, r8, r9, r10, liveDlls) <- siblingLegs
   r10b <- runLeg "phase2b-kernels" legPhase2bKernels
   r11 <- runLeg "live-tools" (legLive liveDlls)
   r12 <- runLeg "boot-probe" legBootProbe
   r13 <- runLeg "boot-207-dll" (legBoot207 cfg)
   let results =
-        [r1, r2, r3, r3b, r4, r5, r5b, r6, r7, r8, r9, r10, r10b, r11, r12, r13]
+        [r1, r2, r3, r3b, r4, r5, r5b, r6, r6b, r7, r8, r9, r10, r10b, r11, r12, r13]
       fails = length [() | Fail <- results]
       passes = length [() | Pass <- results]
       skips = length [() | Skip <- results]
