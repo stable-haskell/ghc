@@ -1012,7 +1012,20 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
             # ``.c`` dies as ``only one source file is supported``
             # (exit 2) instead of compiling the entry.
             entry_unique = jvm_entry_unique(hc_extra, entry, c_inputs)
+            # Fidelity for warm compiles: the resident worker co-tunes
+            # the frontend at -O1/-O2 by default (FRONTEND_COTUNE_FLAGS
+            # plus the -O2 unfolding flags), which upstream GHC never
+            # passes -- so -ddump-* goldens produced by upstream at the
+            # test's own flags mismatch. The cold lane never adds them,
+            # so warm must opt out to reproduce upstream's flag
+            # environment exactly. Gated on the live pool (mirroring
+            # run_compile's route): the cold driver rejects the flag
+            # with exit 2, so it must never ride a cold argv.
+            warm_fidelity = (["--no-frontend-cotune"]
+                             if getattr(args, "warm_pool", None) is not None
+                             else [])
             argv = ([args.compiler] + JVM_WRAPPER_OPT_FLAGS.get(way, [])
+                    + warm_fidelity
                     + JVM_BASELINE_FLAGS + entry_unique + [entry.name])
             if link:
                 argv += ["-o", prog_name]
