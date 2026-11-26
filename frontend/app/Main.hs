@@ -77,6 +77,7 @@ import qualified GHC as G
 import GHC.Driver.Backend (backendName)
 import GHC.Driver.Backend.Internal (BackendName (..))
 import GHC.Driver.Config.Diagnostic (initDiagOpts, initPrintConfig)
+import GHC.Driver.Config.Logger (initLogFlags)
 import GHC.Driver.Env (hsc_HUG, hsc_all_home_unit_ids, hsc_hooks, hsc_logger, hsc_tmpfs)
 import GHC.Driver.Errors (printOrThrowDiagnostics)
 import qualified GHC.Driver.Make as Make
@@ -112,6 +113,7 @@ import GHC.Types.Id (Id, idName, idType)
 import GHC.Types.Name.Env (mkNameEnv)
 import GHC.Types.Unique.Supply (initUniqSupply)
 import GHC.Types.Var.Set (isEmptyDVarSet)
+import GHC.Utils.Logger (setLogFlags)
 import GHC.Utils.Outputable (ppr, text, (<+>))
 import GHC.Utils.Panic (GhcException (..), assertPpr, handleGhcException, throwGhcException)
 import GHC.Utils.TmpFs (TempDir (..))
@@ -395,8 +397,10 @@ main = do
     df0 <- G.getSessionDynFlags
     let allowedBackend = backendName (backend df0)
     (df1, files, flagWarns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map (mkGeneralLocated "on the commandline") (optRest opts))
-    -- See Note [Frontend GHC command-line diagnostics].
-    liftIO $ printOrThrowDiagnostics (hsc_logger env0) (initPrintConfig df1) (initDiagOpts df1)
+    -- See Notes [Frontend GHC command-line diagnostics],
+    -- [Flag warnings use the post-parse logger].
+    let logger1 = setLogFlags (hsc_logger env0) (initLogFlags df1)
+    liftIO $ printOrThrowDiagnostics logger1 (initPrintConfig df1) (initDiagOpts df1)
       (GhcDriverMessage <$> flagWarns)
     -- See Note [Frontend GHC command-line diagnostics].
     liftIO $ refuseUnknownFlags (map unLoc files)
@@ -547,6 +551,22 @@ main = do
 --   so the rendering can never drift from the flag table.
 --   Deterministic and crash-free, covered by the diagnostics triad
 --   (tests/foundation/test_frontend_cli_diagnostics_triad.py).
+-- Note [Flag warnings use the post-parse logger]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Flag warnings must render through a logger refreshed from the
+-- post-parse 'DynFlags', exactly like @ghc/Main.hs@ does
+-- (@setLogFlags logger (initLogFlags dflags)@ before
+-- @printOrThrowDiagnostics@). The JSON switch
+-- ('log_diagnostics_as_json'), warn-group suffixes
+-- ('log_show_warn_groups'), carets, and the 'SDoc' print context all
+-- live in the logger's 'LogFlags', so printing with the pre-parse
+-- session logger renders flag warnings differently from the @ghc@
+-- binary: warn-group suffixes go missing under
+-- @-fshow-warning-groups@ (testsuite @rename:T17244A@) and warnings
+-- stay text under @-ddump-json@/@-fdiagnostics-as-json@ (testsuite
+-- @driver:json2@). The call-site span (see Note [Frontend GHC
+-- command-line diagnostics]) is orthogonal: the location comes from
+-- the 'Located' tokens, the rendering from this logger.
 refuseUnknownFlags :: [String] -> IO ()
 refuseUnknownFlags args =
   unless (null unknown) $ throwGhcException (UsageError (concatMap oneError unknown))
