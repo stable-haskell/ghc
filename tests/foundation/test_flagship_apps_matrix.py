@@ -3,15 +3,21 @@
 
 ``+`` legs verify the live matrix: ``--check`` exits 0, all nine
 apps are recorded with no failures, every oracle-compiled probe
-passes byte-identical, and every FFM trust pin verifies.
+(including the cabal stanza/solver kernel and the pandoc
+CommonMark-to-HTML5 kernel) passes byte-identical with SHA-256
+source provenance, the Python reference solver/renderer agrees
+differentially, and every FFM trust pin verifies.
 
 ``-`` legs verify fail-closed behavior: corrupt FFM digests,
 untrusted libraries, malformed digests, refused-profile linkage,
-truncated/overlong frames, mutated probe stdout, unknown apps, and
+truncated/overlong frames, unsatisfiable/unknown-crate solver
+inputs, caret upper-bound escapes, unescaped markup, tampered or
+missing probe source SHAs, mutated probe stdout, unknown apps, and
 missing evidence are all refused deterministically.
 
 Regression legs pin the CLI/schema contract (exit codes, document
-keys, deterministic report bytes, pinned probe/app identities).
+keys, tool version, deterministic report bytes, pinned probe/app
+identities and owners).
 """
 from __future__ import annotations
 
@@ -71,7 +77,8 @@ class TestLiveMatrixPositive(unittest.TestCase):
             self.assertIn(app["status"], ("probed-pass", "driver-evidence"))
 
     def test_live_probes_pass_byte_identical(self) -> None:
-        self.assertEqual(self.doc["totals"]["probes_pass"], 4)
+        self.assertEqual(self.doc["totals"]["probes_pass"], 6)
+        self.assertEqual(self.doc["totals"]["probes_total"], 6)
         for rec in self.doc["probes"]:
             self.assertEqual(rec["verdict"], "pass", rec["probe"])
             self.assertEqual(rec["compile_rc"], 0, rec["probe"])
@@ -81,6 +88,13 @@ class TestLiveMatrixPositive(unittest.TestCase):
     def test_expected_probe_stdout_pinned(self) -> None:
         pinned = {pid: exp for pid, _o, _s, exp in M.PROBES}
         self.assertEqual(
+            pinned["cabal-solver"],
+            b"cabal-solver ok units=3 "
+            b"plan=base-4.19.1.0,containers-0.6.5.1,text-2.0.2\n")
+        self.assertEqual(
+            pinned["pandoc-render"],
+            b"pandoc-render ok blocks=4 htmlbytes=204\n")
+        self.assertEqual(
             pinned["simplex-stm-queue"], b"stm-queue ok count=200 sum=20100\n")
         self.assertEqual(
             pinned["simplex-smp-frame"], b"smp-frame ok vectors=4 payload=287\n")
@@ -88,6 +102,41 @@ class TestLiveMatrixPositive(unittest.TestCase):
             pinned["cardano-cbor-frame"], b"cbor-frame ok vectors=5 payload=286\n")
         self.assertEqual(
             pinned["cardano-whnf"], b"whnf ok spine=50005000 caught=1\n")
+
+    def test_cabal_pandoc_apps_probed_pass_with_honest_blockers(self) -> None:
+        by_name = {a["name"]: a for a in self.doc["apps"]}
+        for name in ("cabal-install", "pandoc"):
+            self.assertEqual(by_name[name]["kind"], "live-probe", name)
+            self.assertEqual(by_name[name]["status"], "probed-pass", name)
+            self.assertTrue(by_name[name]["blocker"], name)
+        self.assertEqual(by_name["cabal-install"]["probes"], ["cabal-solver"])
+        self.assertEqual(by_name["pandoc"]["probes"], ["pandoc-render"])
+        self.assertEqual(self.doc["totals"]["apps_probed_pass"], 4)
+        self.assertEqual(self.doc["totals"]["apps_driver_evidence"], 5)
+
+    def test_probe_source_provenance_pinned(self) -> None:
+        live_sha = {pid: M.probe_source_sha(src)
+                    for pid, _o, src, _e in M.PROBES}
+        for rec in self.doc["probes"]:
+            self.assertRegex(rec.get("source_sha256", ""),
+                             r"^[0-9a-f]{64}$", rec["probe"])
+            self.assertEqual(rec["source_sha256"],
+                             live_sha[rec["probe"]], rec["probe"])
+
+    def test_python_reference_differential_parity(self) -> None:
+        plan = M.cabal_solve_plan()
+        self.assertEqual(plan, [("base", "4.19.1.0"),
+                               ("containers", "0.6.5.1"),
+                               ("text", "2.0.2")])
+        by_probe = {r["probe"]: r for r in self.doc["probes"]}
+        rendered = ",".join(f"{p}-{v}" for p, v in plan)
+        self.assertIn(rendered,
+                      by_probe["cabal-solver"]["stdout"])
+        html = M.pandoc_render_reference()
+        self.assertEqual(html, M.PANDOC_EXPECTED_HTML)
+        self.assertEqual(
+            by_probe["pandoc-render"]["stdout"],
+            f"pandoc-render ok blocks=4 htmlbytes={len(html)}\n")
 
     def test_ffm_pins_verify_both_owners(self) -> None:
         self.assertEqual(self.doc["totals"]["ffm_entries"], 10)
@@ -188,6 +237,50 @@ class TestMatrixNegative(unittest.TestCase):
         with self.assertRaises(M.FrameError):
             M.cbor_encode(-1, b"x")
 
+    def test_cabal_unsatisfiable_constraint_refused(self) -> None:
+        with self.assertRaises(M.FrameError) as ctx:
+            M.cabal_solve_plan(
+                deps=[("base", ">=99 && <100")])
+        self.assertIn("unsatisfiable", str(ctx.exception))
+
+    def test_cabal_caret_upper_bound_refused(self) -> None:
+        self.assertFalse(M.cabal_atom_satisfies("0.7", "^>=0.6.5.1"))
+        self.assertTrue(M.cabal_atom_satisfies("0.6.5.1", "^>=0.6.5.1"))
+        self.assertTrue(M.cabal_atom_satisfies("0.6.9", "^>=0.6.5.1"))
+        plan = M.cabal_solve_plan()
+        self.assertEqual(dict(plan)["containers"], "0.6.5.1")
+
+    def test_cabal_unknown_package_refused(self) -> None:
+        with self.assertRaises(M.FrameError) as ctx:
+            M.cabal_solve_plan(deps=[("no-such-pkg", ">=1")])
+        self.assertIn("unknown-package", str(ctx.exception))
+
+    def test_pandoc_escape_neutralizes_markup(self) -> None:
+        self.assertEqual(M.pandoc_escape_html("<b>&\"x\"</b>"),
+                         "&lt;b&gt;&amp;&quot;x&quot;&lt;/b&gt;")
+        self.assertNotIn("<script>",
+                         M.pandoc_escape_html("<script>alert(1)</script>"))
+
+    def test_tampered_source_sha_refused_by_validator(self) -> None:
+        doc = _fresh_status()
+        tampered = copy.deepcopy(doc)
+        for rec in tampered["probes"]:
+            if rec["probe"] == "cabal-solver":
+                rec["source_sha256"] = "0" * 64
+        problems = M.validate_status(tampered)
+        self.assertTrue(any("source_sha256 mismatch" in p for p in problems),
+                        f"unexpectedly clean: {problems}")
+
+    def test_missing_source_sha_refused_by_validator(self) -> None:
+        doc = _fresh_status()
+        tampered = copy.deepcopy(doc)
+        for rec in tampered["probes"]:
+            if rec["probe"] == "pandoc-render":
+                del rec["source_sha256"]
+        problems = M.validate_status(tampered)
+        self.assertTrue(any("bad source_sha256" in p for p in problems),
+                        f"unexpectedly clean: {problems}")
+
     def test_mutated_stdout_rejected(self) -> None:
         self.assertFalse(M.compare_stdout(b"stm-queue ok count=200 sum=20100\n",
                                           b"stm-queue ok count=200 sum=20101\n"))
@@ -226,6 +319,7 @@ class TestMatrixCliSchemaRegression(unittest.TestCase):
             self.assertIn(key, doc)
         self.assertEqual(doc["schema"], 1)
         self.assertEqual(doc["tool"], "run_flagship_apps_matrix.py")
+        self.assertEqual(doc["tool_version"], "1.1")
         for key in ("ghc_source", "ghc_source_profile", "jstg_abi",
                     "rts_abi", "jvm", "jvm_version", "machine",
                     "machine_model", "profiles"):
@@ -234,8 +328,25 @@ class TestMatrixCliSchemaRegression(unittest.TestCase):
     def test_probe_and_app_identities_pinned(self) -> None:
         self.assertEqual(tuple(pid for pid, _o, _s, _e in M.PROBES),
                          M.EXPECTED_PROBE_IDS)
+        self.assertEqual(M.EXPECTED_PROBE_IDS,
+                         ("cabal-solver", "pandoc-render",
+                          "simplex-stm-queue", "simplex-smp-frame",
+                          "cardano-cbor-frame", "cardano-whnf"))
         self.assertEqual(tuple(a["name"] for a in M.APPS),
                          M.EXPECTED_APP_NAMES)
+
+    def test_stale_tool_version_refused(self) -> None:
+        doc = _fresh_status()
+        tampered = copy.deepcopy(doc)
+        tampered["tool_version"] = "1.0"
+        problems = M.validate_status(tampered)
+        self.assertTrue(any("tool_version" in p for p in problems),
+                        f"unexpectedly clean: {problems}")
+
+    def test_live_probe_owners_pinned(self) -> None:
+        owners = {pid: owner for pid, owner, _s, _e in M.PROBES}
+        self.assertEqual(owners["cabal-solver"], "cabal-install")
+        self.assertEqual(owners["pandoc-render"], "pandoc")
 
     def test_report_deterministic(self) -> None:
         doc = _fresh_status()

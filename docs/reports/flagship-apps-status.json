@@ -1,12 +1,14 @@
 {
   "apps": [
     {
-      "blocker": "zlib/ed25519 companion libs need allowlisted native handles before the full executable links",
-      "kind": "library-driver",
+      "blocker": "kernel solver probe passes; zlib/ed25519 companion libs still need allowlisted native handles before the full executable links",
+      "kind": "live-probe",
       "name": "cabal-install",
       "package": "cabal-install",
-      "probes": [],
-      "status": "driver-evidence",
+      "probes": [
+        "cabal-solver"
+      ],
+      "status": "probed-pass",
       "version": "3.17.0.0"
     },
     {
@@ -19,12 +21,14 @@
       "version": "0.2.6.2"
     },
     {
-      "blocker": "citeproc/skylighting fringe stays a static audit until linked",
-      "kind": "library-driver",
+      "blocker": "renderer kernel probe passes; citeproc/skylighting fringe stays a static audit until linked",
+      "kind": "live-probe",
       "name": "pandoc",
       "package": "pandoc",
-      "probes": [],
-      "status": "driver-evidence",
+      "probes": [
+        "pandoc-render"
+      ],
+      "status": "probed-pass",
       "version": "3.7.0.2"
     },
     {
@@ -220,8 +224,18 @@
     {
       "compile_rc": 0,
       "detail": "byte-identical stdout",
+      "probe": "cabal-solver",
+      "run_rc": 0,
+      "source_sha256": "d4f67d08472af5cd3a52c6bef6c6b688ff35cc7f17c21222d6b44b79fcb11a29",
+      "stdout": "cabal-solver ok units=3 plan=base-4.19.1.0,containers-0.6.5.1,text-2.0.2\n",
+      "verdict": "pass"
+    },
+    {
+      "compile_rc": 0,
+      "detail": "byte-identical stdout",
       "probe": "cardano-cbor-frame",
       "run_rc": 0,
+      "source_sha256": "df350d93a563a6681a7bb2d12e92874b80467eb950010401dd9942814710e547",
       "stdout": "cbor-frame ok vectors=5 payload=286\n",
       "verdict": "pass"
     },
@@ -230,7 +244,17 @@
       "detail": "byte-identical stdout",
       "probe": "cardano-whnf",
       "run_rc": 0,
+      "source_sha256": "e4af3ec69dc3149be7a2f438455c3d1aa8bcfc5b3abe115237266ba3b2969620",
       "stdout": "whnf ok spine=50005000 caught=1\n",
+      "verdict": "pass"
+    },
+    {
+      "compile_rc": 0,
+      "detail": "byte-identical stdout",
+      "probe": "pandoc-render",
+      "run_rc": 0,
+      "source_sha256": "867f0cda65697c0d2297646da6d4d1d93c43e9a55ec1090e3ec5fadbc4c5ad13",
+      "stdout": "pandoc-render ok blocks=4 htmlbytes=204\n",
       "verdict": "pass"
     },
     {
@@ -238,6 +262,7 @@
       "detail": "byte-identical stdout",
       "probe": "simplex-smp-frame",
       "run_rc": 0,
+      "source_sha256": "8e85b733c6f1b1e90080051b8ccb178e8d8658b183595d13d051a57ef9b994e4",
       "stdout": "smp-frame ok vectors=4 payload=287\n",
       "verdict": "pass"
     },
@@ -246,20 +271,21 @@
       "detail": "byte-identical stdout",
       "probe": "simplex-stm-queue",
       "run_rc": 0,
+      "source_sha256": "7be266c790898bb8b4d7ff51fe221f2c97d10bbc2298c751637a2524664338ff",
       "stdout": "stm-queue ok count=200 sum=20100\n",
       "verdict": "pass"
     }
   ],
   "schema": 1,
   "tool": "run_flagship_apps_matrix.py",
-  "tool_version": "1.0",
+  "tool_version": "1.1",
   "totals": {
-    "apps_driver_evidence": 7,
+    "apps_driver_evidence": 5,
     "apps_failed": 0,
-    "apps_probed_pass": 2,
+    "apps_probed_pass": 4,
     "apps_total": 9,
     "ffm_entries": 10,
-    "probes_pass": 4,
-    "probes_total": 4
+    "probes_pass": 6,
+    "probes_total": 6
   }
 }

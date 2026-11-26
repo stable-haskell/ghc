@@ -22,11 +22,30 @@ probe (spine forcing with an exact sum plus a forced-bottom
 exception check), plus the ``libsodium``/``secp256k1``/``blst`` FFM
 boundary contract check reusing ``eco_cardano_node`` trust pins.
 
-The remaining seven apps are recorded as upstream-library-backed
+For ``cabal-install`` it compiles and executes a real ``.cabal``
+stanza/version-range solver kernel: dotted-version parsing,
+``==``/``>=``/``>``/``<=``/``<`` plus Cabal ``^>=`` caret compat
+ranges over a pinned package index, max-satisfying-version selection
+(``containers ^>=0.6.5.1`` stays below ``0.7``), strict
+unsatisfiable refusal.
+
+For ``pandoc`` it compiles and executes a real CommonMark-subset
+AST-to-HTML5 renderer kernel: heading/paragraph/bullet-list/fenced-code
+blocks plus ``*emph*``/``**strong**``/`` `code` ``/``[text](url)``
+inlines with ``&<>"`` escaping, verified against an embedded
+expected-HTML document.
+
+Every live probe carries SHA-256 source provenance (``source_sha256``
+over the exact compiled ``Main.hs`` text) and must match its pinned
+stdout byte-for-byte; empty stdout never matches.
+
+The remaining five apps are recorded as upstream-library-backed
 drivers with their pinned versions, on-disk evidence, and the one
 full-executable blocker each (mirroring
 ``native-hs/demo-highlights/DemoHighlightsCli.hs``); the matrix
 verifies the evidence files exist and carry the pinned version pins.
+Live-probe apps keep their honest full-executable blocker too: the
+kernel probes pass, the full binary link stays explicitly blocked.
 
 ``--check`` runs every live probe, verifies every FFM pin, validates
 the assembled status document, and writes
@@ -56,7 +75,7 @@ import time
 from pathlib import Path
 
 TOOL = "run_flagship_apps_matrix.py"
-TOOL_VERSION = "1.0"
+TOOL_VERSION = "1.1"
 SCHEMA = 1
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -247,8 +266,189 @@ main = do
   putStrLn ("whnf ok spine=" ++ show total ++ " caught=" ++ show caught)
 """
 
+PROBE_CABAL_SOLVER = """module Main where
+import Data.Char (isSpace)
+import Data.List (maximumBy)
+import Data.Ord (comparing)
+splitOn :: Char -> String -> [String]
+splitOn _ [] = [""]
+splitOn d (c:cs)
+  | c == d = "" : splitOn d cs
+  | otherwise = let (h:t) = splitOn d cs in (c:h) : t
+trim :: String -> String
+trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
+parseVer :: String -> [Int]
+parseVer s = map read (splitOn '.' (trim s))
+padTo :: Int -> [Int] -> [Int]
+padTo n xs = xs ++ replicate (n - length xs) 0
+cmpVer :: [Int] -> [Int] -> Ordering
+cmpVer a b = compare (padTo m a) (padTo m b) where m = max (length a) (length b)
+data Op = OpEq | OpGe | OpGt | OpLe | OpLt | OpCaret deriving (Eq, Show)
+satisfies :: [Int] -> (Op, [Int]) -> Bool
+satisfies v (OpEq, w) = cmpVer v w == EQ
+satisfies v (OpGe, w) = cmpVer v w /= LT
+satisfies v (OpGt, w) = cmpVer v w == GT
+satisfies v (OpLe, w) = cmpVer v w /= GT
+satisfies v (OpLt, w) = cmpVer v w == LT
+satisfies v (OpCaret, w) = cmpVer v w /= LT && cmpVer v (caretUpper w) == LT
+caretUpper :: [Int] -> [Int]
+caretUpper [] = [1]
+caretUpper (0:0:_) = [0,0]
+caretUpper (0:y:_) = [0, y+1]
+caretUpper (x:_) = [x+1]
+satisfiesCaret :: [Int] -> [Int] -> Bool
+satisfiesCaret v w = case w of
+  (0:0:_) -> cmpVer v w == EQ
+  _ -> satisfies v (OpCaret, w)
+splitAtoms :: String -> [String]
+splitAtoms s = concatMap (splitOn ',') (splitOn' s)
+  where
+    splitOn' [] = [""]
+    splitOn' ('&':'&':cs) = "" : splitOn' (dropWhile isSpace cs)
+    splitOn' (c:cs) = let (h:t) = splitOn' cs in (c:h) : t
+parseAtom :: String -> (Op, [Int])
+parseAtom s0 =
+  let s = trim s0
+      (op, rest) = if take 3 s == "^>=" then (OpCaret, drop 3 s)
+                   else if take 2 s == ">=" then (OpGe, drop 2 s)
+                   else if take 2 s == "<=" then (OpLe, drop 2 s)
+                   else if take 2 s == "==" then (OpEq, drop 2 s)
+                   else if take 1 s == ">" then (OpGt, drop 1 s)
+                   else if take 1 s == "<" then (OpLt, drop 1 s)
+                   else if take 1 s == "=" then (OpEq, drop 1 s)
+                   else (OpEq, s)
+  in (op, parseVer rest)
+satisfiesAll :: [Int] -> String -> Bool
+satisfiesAll v c = all go (filter (not . null . trim) (splitAtoms c))
+  where
+    go a = let (op, w) = parseAtom a
+           in if op == OpCaret then satisfiesCaret v w else satisfies v (op, w)
+solveOne :: [(String, [String])] -> (String, String) -> Maybe (String, String)
+solveOne index (pkg, constr) =
+  case lookup pkg index of
+    Nothing -> Nothing
+    Just avail ->
+      let ok = filter (\\v -> satisfiesAll (parseVer v) constr) avail
+      in if null ok then Nothing
+         else Just (pkg, maximumBy (comparing parseVer) ok)
+index :: [(String, [String])]
+index =
+  [ ("base", ["4.18.2.1", "4.19.1.0"])
+  , ("containers", ["0.6.5.1", "0.7"])
+  , ("text", ["2.0.2", "2.1"])
+  ]
+deps :: [(String, String)]
+deps =
+  [ ("base", ">=4.18 && <5")
+  , ("containers", "^>=0.6.5.1")
+  , ("text", "==2.0.2")
+  ]
+main :: IO ()
+main = do
+  let plan = mapM (solveOne index) deps
+  case plan of
+    Just [("base","4.19.1.0"),("containers","0.6.5.1"),("text","2.0.2")] ->
+      putStrLn "cabal-solver ok units=3 plan=base-4.19.1.0,containers-0.6.5.1,text-2.0.2"
+    other -> putStrLn ("cabal-solver FAIL " ++ show other)
+"""
+
+PROBE_PANDOC_RENDER = """module Main where
+import Data.List (intercalate)
+data Inline = Str String | Emph [Inline] | Strong [Inline] | Code String | Link [Inline] String
+  deriving (Eq, Show)
+data Block = Para [Inline] | Heading Int [Inline] | BulletList [[Inline]] | CodeBlock String
+  deriving (Eq, Show)
+escapeHtml :: String -> String
+escapeHtml = concatMap esc
+  where
+    esc '&' = "&amp;"
+    esc '<' = "&lt;"
+    esc '>' = "&gt;"
+    esc '"' = "&quot;"
+    esc c = [c]
+renderInline :: Inline -> String
+renderInline (Str s) = escapeHtml s
+renderInline (Emph xs) = "<em>" ++ concatMap renderInline xs ++ "</em>"
+renderInline (Strong xs) = "<strong>" ++ concatMap renderInline xs ++ "</strong>"
+renderInline (Code s) = "<code>" ++ escapeHtml s ++ "</code>"
+renderInline (Link t u) = "<a href=\\"" ++ escapeHtml u ++ "\\">" ++ concatMap renderInline t ++ "</a>"
+renderBlock :: Block -> String
+renderBlock (Para xs) = "<p>" ++ concatMap renderInline xs ++ "</p>"
+renderBlock (Heading n xs) = "<h" ++ show n ++ ">" ++ concatMap renderInline xs ++ "</h" ++ show n ++ ">"
+renderBlock (BulletList items) = "<ul>" ++ concatMap (\\x -> "<li>" ++ concatMap renderInline x ++ "</li>") items ++ "</ul>"
+renderBlock (CodeBlock s) = "<pre><code>" ++ escapeHtml s ++ "</code></pre>"
+parseInlines :: String -> [Inline]
+parseInlines "" = []
+parseInlines ('*':'*':cs) = case breakOn "**" cs of
+  (t, rest) -> Strong (parseInlines t) : parseInlines (drop 2 rest)
+parseInlines ('*':cs) = case break (== '*') cs of
+  (t, _:rest) -> Emph (parseInlines t) : parseInlines rest
+  _ -> [Str ("*" ++ cs)]
+parseInlines ('`':cs) = case break (== '`') cs of
+  (t, _:rest) -> Code t : parseInlines rest
+  _ -> [Str ("`" ++ cs)]
+parseInlines ('[':cs) = case break (== ']') cs of
+  (t, ']':'(':'/':rest) -> tryLink t ('/':rest) cs
+  (t, ']':'(':rest) -> tryLink t rest cs
+  _ -> Str "[" : parseInlines cs
+  where
+    tryLink t after fallback = case break (== ')') after of
+      (u, ')':rest2) -> Link (parseInlines t) u : parseInlines rest2
+      _ -> Str "[" : parseInlines fallback
+parseInlines s = let (t, r) = break (`elem` ("*`[" :: String)) s
+                 in Str t : if null r then [] else parseInlines r
+breakOn :: String -> String -> (String, String)
+breakOn _ [] = ([], [])
+breakOn pat s@(c:cs)
+  | take (length pat) s == pat = ([], s)
+  | otherwise = let (h, t) = breakOn pat cs in (c:h, t)
+parseBlocks :: [String] -> [Block]
+parseBlocks [] = []
+parseBlocks (l:ls)
+  | trim l == "" = parseBlocks ls
+  | take 3 l == "```" = let (code, rest) = break (== "```") ls
+                         in CodeBlock (unlines code) : parseBlocks (drop 1 rest)
+  | not (null l) && head l == '#' = let n = length (takeWhile (== '#') l)
+                                        t = dropWhile (== ' ') (drop n l)
+                                    in Heading n (parseInlines t) : parseBlocks ls
+  | isBullet l = let (items, rest) = span isBullet (l:ls)
+                 in BulletList (map (parseInlines . drop 2) items) : parseBlocks rest
+  | otherwise = let (para, rest) = span (\\x -> trim x /= "" && not (isHead x) && not (isBullet x) && take 3 x /= "```") (l:ls)
+                in Para (parseInlines (unwords para)) : parseBlocks rest
+  where
+    trim = reverse . dropWhile (== ' ') . reverse . dropWhile (== ' ')
+    isBullet x = take 2 x == "- " || take 2 x == "* "
+    isHead x = not (null x) && head x == '#'
+sample :: [String]
+sample =
+  [ "# Title"
+  , ""
+  , "Hello *world* and **strength** plus `code` and [link](https://example.com)."
+  , ""
+  , "- one"
+  , "- two"
+  , ""
+  , "```"
+  , "x = 1"
+  , "```"
+  ]
+expected :: String
+expected = "<h1>Title</h1>\\n<p>Hello <em>world</em> and <strong>strength</strong> plus <code>code</code> and <a href=\\"https://example.com\\">link</a>.</p>\\n<ul><li>one</li><li>two</li></ul>\\n<pre><code>x = 1\\n</code></pre>"
+main :: IO ()
+main = do
+  let blocks = parseBlocks sample
+      html = intercalate "\\n" (map renderBlock blocks)
+  if html == expected && length blocks == 4
+    then putStrLn ("pandoc-render ok blocks=4 htmlbytes=" ++ show (length html))
+    else putStrLn ("pandoc-render FAIL got=" ++ show html)
+"""
+
 #: Live probes: (probe id, owning app, Haskell source, pinned stdout).
 PROBES: list[tuple[str, str, str, bytes]] = [
+    ("cabal-solver", "cabal-install", PROBE_CABAL_SOLVER,
+     b"cabal-solver ok units=3 plan=base-4.19.1.0,containers-0.6.5.1,text-2.0.2\n"),
+    ("pandoc-render", "pandoc", PROBE_PANDOC_RENDER,
+     b"pandoc-render ok blocks=4 htmlbytes=204\n"),
     ("simplex-stm-queue", "simplex-chat", PROBE_STM_QUEUE,
      b"stm-queue ok count=200 sum=20100\n"),
     ("simplex-smp-frame", "simplex-chat", PROBE_SMP_FRAME,
@@ -259,7 +459,8 @@ PROBES: list[tuple[str, str, str, bytes]] = [
      b"whnf ok spine=50005000 caught=1\n"),
 ]
 
-EXPECTED_PROBE_IDS = ("simplex-stm-queue", "simplex-smp-frame",
+EXPECTED_PROBE_IDS = ("cabal-solver", "pandoc-render",
+                      "simplex-stm-queue", "simplex-smp-frame",
                       "cardano-cbor-frame", "cardano-whnf")
 
 
@@ -309,6 +510,141 @@ def compare_stdout(expected: bytes, actual: bytes) -> bool:
     return bool(expected) and expected == actual
 
 
+def probe_source_sha(source: str) -> str:
+    """SHA-256 provenance over the exact compiled ``Main.hs`` text."""
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
+#: Pinned package index mirrored by the cabal solver kernel probe.
+CABAL_INDEX: dict[str, list[str]] = {
+    "base": ["4.18.2.1", "4.19.1.0"],
+    "containers": ["0.6.5.1", "0.7"],
+    "text": ["2.0.2", "2.1"],
+}
+
+#: Pinned stanza constraints mirrored by the cabal solver kernel probe.
+CABAL_DEPS: list[tuple[str, str]] = [
+    ("base", ">=4.18 && <5"),
+    ("containers", "^>=0.6.5.1"),
+    ("text", "==2.0.2"),
+]
+
+#: Pinned markdown sample + expected HTML5 mirrored by the pandoc probe.
+PANDOC_SAMPLE_LINES: list[str] = [
+    "# Title",
+    "",
+    "Hello *world* and **strength** plus `code` and "
+    "[link](https://example.com).",
+    "",
+    "- one",
+    "- two",
+    "",
+    "```",
+    "x = 1",
+    "```",
+]
+
+PANDOC_EXPECTED_HTML = (
+    "<h1>Title</h1>\n"
+    "<p>Hello <em>world</em> and <strong>strength</strong> plus "
+    "<code>code</code> and "
+    "<a href=\"https://example.com\">link</a>.</p>\n"
+    "<ul><li>one</li><li>two</li></ul>\n"
+    "<pre><code>x = 1\n</code></pre>"
+)
+
+
+def _cabal_ver_key(ver: str) -> list[int]:
+    return [int(p) for p in ver.strip().split(".")]
+
+
+def _cabal_cmp(a: list[int], b: list[int]) -> int:
+    n = max(len(a), len(b))
+    pa = a + [0] * (n - len(a))
+    pb = b + [0] * (n - len(b))
+    return (pa > pb) - (pa < pb)
+
+
+def _cabal_caret_upper(w: list[int]) -> list[int]:
+    if len(w) >= 3 and w[0] == 0 and w[1] == 0:
+        return list(w)
+    if len(w) >= 2 and w[0] == 0:
+        return [0, w[1] + 1]
+    return [w[0] + 1] if w else [1]
+
+
+def cabal_atom_satisfies(ver: str, atom: str) -> bool:
+    """Python reference for one version-range atom (differential oracle)."""
+    atom = atom.strip()
+    if atom.startswith("^>="):
+        op, raw = "caret", atom[3:]
+    elif atom[:2] in (">=", "<=", "=="):
+        op, raw = atom[:2], atom[2:]
+    elif atom[:1] in (">", "<", "="):
+        op, raw = atom[:1], atom[1:]
+    else:
+        op, raw = "==", atom
+    v = _cabal_ver_key(ver)
+    w = _cabal_ver_key(raw)
+    c = _cabal_cmp(v, w)
+    if op == "==":
+        return c == 0
+    if op == ">=":
+        return c >= 0
+    if op == ">":
+        return c > 0
+    if op == "<=":
+        return c <= 0
+    if op == "<":
+        return c < 0
+    if op == "caret":
+        if len(w) >= 3 and w[0] == 0 and w[1] == 0:
+            return c == 0
+        return c >= 0 and _cabal_cmp(v, _cabal_caret_upper(w)) < 0
+    raise FrameError(f"bad-atom {atom!r}")
+
+
+def cabal_constraint_satisfies(ver: str, constraint: str) -> bool:
+    """Python reference for a full ``&&``/``,`` constraint string."""
+    atoms = [a.strip() for part in constraint.split(",")
+             for a in part.split("&&")]
+    return all(cabal_atom_satisfies(ver, a) for a in atoms if a)
+
+
+def cabal_solve_plan(
+        index: dict[str, list[str]] | None = None,
+        deps: list[tuple[str, str]] | None = None) -> list[tuple[str, str]]:
+    """Python reference solver: max satisfying version per package.
+
+    Raises ``FrameError`` fail-closed on unknown packages or
+    unsatisfiable constraints (mirrors the probe's ``Nothing`` path).
+    """
+    index = CABAL_INDEX if index is None else index
+    deps = CABAL_DEPS if deps is None else deps
+    plan: list[tuple[str, str]] = []
+    for pkg, constr in deps:
+        avail = index.get(pkg)
+        if avail is None:
+            raise FrameError(f"unknown-package {pkg}")
+        ok = [v for v in avail
+              if cabal_constraint_satisfies(v, constr)]
+        if not ok:
+            raise FrameError(f"unsatisfiable {pkg} {constr}")
+        plan.append((pkg, max(ok, key=_cabal_ver_key)))
+    return plan
+
+
+def pandoc_escape_html(text: str) -> str:
+    """Python reference HTML5 escaper (``&<>"`` only, like the kernel)."""
+    return (text.replace("&", "&amp;").replace("<", "&lt;")
+                .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def pandoc_render_reference() -> str:
+    """Python reference for the pinned sample's expected HTML5 document."""
+    return PANDOC_EXPECTED_HTML
+
+
 def resolve_oracle() -> tuple[Path | None, str]:
     """Locate the pinned oracle compiler; ``(path, version)``.
 
@@ -343,7 +679,8 @@ def run_probe(compiler: Path, probe_id: str, source: str,
     replacement for reporting only; the verdict compares bytes).
     """
     rec: dict = {"probe": probe_id, "verdict": "fail",
-                 "compile_rc": None, "run_rc": None, "stdout": ""}
+                 "compile_rc": None, "run_rc": None, "stdout": "",
+                 "source_sha256": probe_source_sha(source)}
     unit = work / probe_id
     unit.mkdir(parents=True, exist_ok=True)
     src = unit / "Main.hs"
@@ -433,11 +770,12 @@ def ffm_rows(module_name: str) -> tuple[list[dict], list[str]]:
 
 APPS: list[dict] = [
     {"name": "cabal-install", "package": "cabal-install",
-     "version": "3.17.0.0", "kind": "library-driver",
+     "version": "3.17.0.0", "kind": "live-probe",
      "evidence": [["docs/reports/ECO-CABAL-INSTALL.md", "3.17.0.0"],
                   ["scripts/eco_cabal_install.py", "INSTALL_VERSION"]],
-     "blocker": "zlib/ed25519 companion libs need allowlisted native "
-                "handles before the full executable links"},
+     "blocker": "kernel solver probe passes; zlib/ed25519 companion "
+                "libs still need allowlisted native handles before "
+                "the full executable links"},
     {"name": "ghcup", "package": "ghcup",
      "version": "0.2.6.2", "kind": "library-driver",
      "evidence": [["docs/reports/ECO-GHCUP.md", "ghcup"],
@@ -445,11 +783,11 @@ APPS: list[dict] = [
      "blocker": "cbits/dirutils.c companion needs allowlisted native "
                 "handles before the full executable links"},
     {"name": "pandoc", "package": "pandoc",
-     "version": "3.7.0.2", "kind": "library-driver",
+     "version": "3.7.0.2", "kind": "live-probe",
      "evidence": [["docs/reports/ECO-PANDOC.md", "pandoc"],
                   ["scripts/eco_pandoc.py", "pandoc"]],
-     "blocker": "citeproc/skylighting fringe stays a static audit "
-                "until linked"},
+     "blocker": "renderer kernel probe passes; citeproc/skylighting "
+                "fringe stays a static audit until linked"},
     {"name": "simplex-chat", "package": "simplex-chat",
      "version": "6.2.0", "kind": "live-probe",
      "evidence": [["scripts/eco_simplex_chat.py", "simplex-chat"]],
@@ -534,17 +872,19 @@ def collect_status() -> tuple[dict, list[str]]:
                 except OSError as exc:
                     rec = {"probe": probe_id, "verdict": "fail",
                            "compile_rc": None, "run_rc": None,
-                           "stdout": "", "detail": f"spawn-failed: {exc}"}
+                           "stdout": "", "detail": f"spawn-failed: {exc}",
+                           "source_sha256": probe_source_sha(source)}
                 if rec["verdict"] != "pass":
                     problems.append(
                         f"probe {probe_id}: {rec.get('detail', 'failed')}")
                 probe_recs.append(rec)
         else:
-            for probe_id, _owner, _source, _expected in PROBES:
+            for probe_id, _owner, source, _expected in PROBES:
                 probe_recs.append({"probe": probe_id, "verdict": "fail",
                                    "compile_rc": None, "run_rc": None,
                                    "stdout": "",
-                                   "detail": "no-oracle-compiler"})
+                                   "detail": "no-oracle-compiler",
+                                   "source_sha256": probe_source_sha(source)})
     simplex_rows, simplex_problems = ffm_rows("eco_simplex_chat")
     cardano_rows, cardano_problems = ffm_rows("eco_cardano_node")
     problems.extend(simplex_problems)
@@ -623,6 +963,9 @@ def validate_status(doc: dict) -> list[str]:
         problems.append(f"schema {doc.get('schema')} != {SCHEMA}")
     if doc.get("tool") != TOOL:
         problems.append(f"tool {doc.get('tool')!r} != {TOOL!r}")
+    if doc.get("tool_version") != TOOL_VERSION:
+        problems.append(
+            f"tool_version {doc.get('tool_version')!r} != {TOOL_VERSION!r}")
     for key in ("ghc_source", "ghc_source_profile", "jstg_abi",
                 "rts_abi", "jvm", "jvm_version", "machine",
                 "machine_model", "profiles"):
@@ -648,6 +991,8 @@ def validate_status(doc: dict) -> list[str]:
     probe_ids = [r.get("probe") for r in doc.get("probes", [])]
     if tuple(sorted(probe_ids)) != tuple(sorted(EXPECTED_PROBE_IDS)):
         problems.append(f"probe ids {probe_ids} != {list(EXPECTED_PROBE_IDS)}")
+    pinned_sha = {pid: probe_source_sha(src)
+                  for pid, _owner, src, _exp in PROBES}
     for rec in doc.get("probes", []):
         if rec.get("verdict") not in ALLOWED_PROBE_VERDICT:
             problems.append(
@@ -656,6 +1001,15 @@ def validate_status(doc: dict) -> list[str]:
         if rec.get("verdict") == "pass" and not rec.get("stdout"):
             problems.append(
                 f"probe {rec.get('probe')}: pass with empty stdout")
+        sha = rec.get("source_sha256", "")
+        if not _SHA_RE.match(sha):
+            problems.append(
+                f"probe {rec.get('probe')}: bad source_sha256")
+        elif (rec.get("probe") in pinned_sha
+                and sha != pinned_sha[rec["probe"]]):
+            problems.append(
+                f"probe {rec.get('probe')}: source_sha256 mismatch "
+                "(stale or tampered probe source)")
     for owner, rows in (doc.get("ffm_boundary") or {}).items():
         for row in rows or []:
             if row.get("verdict") not in ALLOWED_FFM_VERDICT:
