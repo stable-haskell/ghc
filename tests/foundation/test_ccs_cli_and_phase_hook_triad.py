@@ -156,7 +156,8 @@ public final class CcsCliProbe {
       check("xc maps to -D",
           CcsProfPhaseHook.runtimeJvmArgs(oPx).equals(List.of("-Dghcjvm.rts.xc=true")));
       check("both map to both",
-          CcsProfPhaseHook.runtimeJvmArgs(new CcsProfPhaseHook.CcsProfOptions(true, true, false, null))
+          CcsProfPhaseHook.runtimeJvmArgs(new CcsProfPhaseHook.CcsProfOptions(
+                  true, true, false, CcsProfPhaseHook.ProfAutoScope.NONE, null))
               .equals(List.of("-Dghcjvm.rts.prof=true", "-Dghcjvm.rts.xc=true")));
       var off = CcsProfPhaseHook.parse(List.of("-O2"));
       check("off maps to nothing", CcsProfPhaseHook.runtimeJvmArgs(off).isEmpty());

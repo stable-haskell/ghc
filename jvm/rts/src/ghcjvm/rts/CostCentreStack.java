@@ -68,6 +68,15 @@ import java.util.concurrent.ConcurrentHashMap;
  *       the exception was raised even after the unwind restores every
  *       enclosing CCS. Upstream prints at raise time; we keep the
  *       uncaught-only policy and render the same site.</li>
+ *   <li>Slice 5 attributes allocation bytes to the current head centre
+ *       ({@link #noteAlloc}, no tick/entry/frame) from compiler-emitted
+ *       allocation sites behind the compile-time gate, so per-centre and
+ *       {@code TOTAL alloc} are genuine attributed estimates; the live
+ *       {@code .prof} writer sorts top cost-centres first. Every
+ *       top-level entry push satisfies {@code -fprof-auto-top} by
+ *       construction (each push site <em>is</em> a top-level binding, as
+ *       documented in the compiler's {@code Codegen}); nested-tick scoping
+ *       awaits frontend {@code ProfNote} identity and is unchanged.</li>
  * </ul>
  *
  * <p>Fail-closed rules: null fibers, null centres, and null stacks make the
@@ -315,6 +324,29 @@ public final class CostCentreStack {
     }
     f.currentCcs = prev.append(papCcs);
     ProfReportEmitter.noteEntry(papCcs.head(), CCS_NODE_ALLOC_BYTES * papCcs.depth());
+    return true;
+  }
+
+  /**
+   * Slice-5 allocation-site attribution: add {@code bytes} to the live
+   * counters of the fiber's <em>current</em> head centre (no tick, no
+   * entry, no frame — allocation is not an entry). Fed by compiler-emitted
+   * allocation sites behind the compile-time profiling gate, so
+   * per-centre and {@code TOTAL alloc} in the {@code .prof} report are
+   * genuine attributed estimates. Strictly gated: with profiling OFF (or
+   * a null fiber, a null/empty current CCS, or a non-positive size) this
+   * touches nothing and returns {@code false}; {@code true} only after the
+   * bytes land in {@link ProfReportEmitter#noteAlloc}.
+   */
+  public static boolean noteAlloc(Fiber f, long bytes) {
+    if (!RtsSwitchPoints.isProfilingEnabled() || f == null || bytes <= 0) {
+      return false;
+    }
+    CostCentreStack cur = f.currentCcs;
+    if (cur == null || cur.isEmpty() || cur.head == null) {
+      return false;
+    }
+    ProfReportEmitter.noteAlloc(cur.head, bytes);
     return true;
   }
 

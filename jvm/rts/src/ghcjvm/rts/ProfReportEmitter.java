@@ -51,6 +51,18 @@ import java.util.concurrent.ConcurrentHashMap;
  * the same entry-sampled counters. The tree ({@code individual/inherited})
  * section and per-binding source spans stay later work and are documented
  * on the writer, never fabricated.
+ *
+ * <p>Slice 5 records genuine per-centre allocation bytes from allocation
+ * sites ({@link #noteAlloc}, fed by {@link CostCentreStack#noteAlloc} from
+ * compiler-emitted {@code noteAlloc} calls behind the compile-time
+ * profiling gate): the live counters' alloc lane now mixes the Slice-3 CCS
+ * node bytes with real constructor estimates, the live {@code .prof} writer
+ * sorts top cost-centres first (ticks desc, then alloc desc, then
+ * {@code (module, centre)} — the same order contract as {@link
+ * #writeGhcProfReport}), and {@code TOTAL alloc} is the exact sum of every
+ * attributed byte. Thunk/PAP/fun-value allocations stay later work (the
+ * same boundary the compiler's constructor charge documents), never
+ * fabricated.
  */
 public final class ProfReportEmitter {
   private ProfReportEmitter() {}
@@ -170,10 +182,34 @@ public final class ProfReportEmitter {
   }
 
   /**
+   * Slice-5 allocation-site attribution: add {@code bytes} to {@code cc}'s
+   * alloc lane without recording a tick or an entry (allocation is not an
+   * entry). Fed by {@link CostCentreStack#noteAlloc} from compiler-emitted
+   * allocation sites behind the compile-time profiling gate, so the
+   * per-centre and {@code TOTAL alloc} numbers in the {@code .prof} report
+   * are genuine attributed estimates alongside the entry-sampled
+   * {@code %time}. Strictly gated like {@link #noteEntry}; a null centre
+   * or a non-positive size records nothing (non-positive sizes are
+   * fail-closed to silence, never subtracted from the totals).
+   */
+  public static void noteAlloc(CostCentreStack.CostCentre cc, long bytes) {
+    if (!RtsSwitchPoints.isProfilingEnabled() || cc == null || bytes <= 0) {
+      return;
+    }
+    long[] cell = LIVE.computeIfAbsent(cc, k -> new long[3]);
+    synchronized (cell) {
+      cell[1] += bytes;
+    }
+  }
+
+  /**
    * A deterministic snapshot of the live counters as {@link ProfSample}s,
-   * sorted by {@code (module, centre)}. Empty when nothing was recorded
-   * (profiling OFF, or an unprofiled binary that pushed no centres —
-   * attribution is never fabricated). The returned list is a copy.
+   * sorted top cost-centres first: ticks desc, then alloc bytes desc, then
+   * {@code (module, centre)} asc — the same order contract as {@link
+   * #writeGhcProfReport}, so the heaviest centres head the report. Empty
+   * when nothing was recorded (profiling OFF, or an unprofiled binary that
+   * pushed no centres — attribution is never fabricated). The returned
+   * list is a copy.
    */
   public static List<ProfSample> snapshotSamples() {
     List<ProfSample> out = new ArrayList<>(LIVE.size());
@@ -190,7 +226,10 @@ public final class ProfReportEmitter {
       }
       out.add(new ProfSample(cc.module(), cc.name(), ticks, alloc, entries));
     }
-    out.sort(Comparator.comparing(ProfSample::module).thenComparing(ProfSample::centre));
+    out.sort(Comparator.comparingLong(ProfSample::ticks).reversed()
+        .thenComparing(Comparator.comparingLong(ProfSample::allocBytes).reversed())
+        .thenComparing(ProfSample::module)
+        .thenComparing(ProfSample::centre));
     return out;
   }
 
@@ -223,16 +262,16 @@ public final class ProfReportEmitter {
   }
 
   /**
-   * Write the Slice-3 live {@code .prof} summary over the current
+   * Write the Slice-5 live {@code .prof} summary over the current
    * {@link #snapshotSamples}: fixed header (no timestamps), one row per
-   * centre sorted by {@code (module, centre)} with {@code %TIME} /
-   * {@code %ALLOC} shares plus exact counts, then totals. Returns
-   * {@code false} and creates nothing when {@code +RTS -p} did not arm
-   * this runtime. An empty snapshot still writes a valid totals-only
-   * report (all zeros): an unprofiled binary run under {@code +RTS -p}
-   * records no centres and fabricates none. Null inputs fail closed
-   * loudly. Two writes over unchanged counters render byte-identical
-   * text.
+   * centre sorted top-first (ticks desc, then alloc desc, then
+   * {@code (module, centre)}) with {@code %TIME} / {@code %ALLOC} shares
+   * plus exact counts, then totals. Returns {@code false} and creates
+   * nothing when {@code +RTS -p} did not arm this runtime. An empty
+   * snapshot still writes a valid totals-only report (all zeros): an
+   * unprofiled binary run under {@code +RTS -p} records no centres and
+   * fabricates none. Null inputs fail closed loudly. Two writes over
+   * unchanged counters render byte-identical text.
    */
   public static boolean writeLiveProfReport(Path out, String progName) throws IOException {
     if (!RtsSwitchPoints.isProfilingEnabled()) {
@@ -252,7 +291,7 @@ public final class ProfReportEmitter {
       totalEntries += s.entries();
     }
     StringBuilder sb = new StringBuilder();
-    sb.append("GHC-JVM live .prof report (Slice 3, deterministic, entry-sampled)\n");
+    sb.append("GHC-JVM live .prof report (Slice 5, deterministic, entry-sampled, top-first)\n");
     sb.append("program: ").append(progName).append('\n');
     sb.append("COST CENTRE\tMODULE\t%TIME\t%ALLOC\tTICKS\tALLOC(B)\tENTRIES\n");
     for (ProfSample s : sorted) {

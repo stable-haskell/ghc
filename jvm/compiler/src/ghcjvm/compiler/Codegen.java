@@ -184,6 +184,8 @@ final class Codegen {
       MethodTypeDesc.of(CD_CC, CD_String, CD_String);
   static final MethodTypeDesc MT_PUSH_CCS =
       MethodTypeDesc.of(CD_boolean, CD_FIBER, CD_CC);
+  static final MethodTypeDesc MT_NOTE_ALLOC =
+      MethodTypeDesc.of(CD_boolean, CD_FIBER, CD_long);
   /**
    * Slice 2 compile-time profiling gate. When {@code
    * -Dghcjvm.codegen.prof=true}, top-level entry blocks push their
@@ -305,6 +307,25 @@ final class Codegen {
    * nothing to name yet). The RTS half gains the raise-site snapshot
    * ({@code CostCentreStack.stampRaiseSite}) so {@code +RTS -xc} renders
    * the raising CCS, plus the GHC-shaped canonical summary writer.
+   *
+   * <p>Slice 5 attributes per-CC allocation bytes from constructor sites:
+   * every {@link #chargeOrAccumulate} site adds the same {@link
+   * #constructorChargeBytes} estimate to {@link Method#pendingProfAllocBytes}
+   * (compile-time gated — default builds accumulate and emit nothing), and
+   * {@link #flushProfAlloc} flushes one batched {@code
+   * CostCentreStack.noteAlloc(fiber, bytes)} call at every {@link
+   * #flushAllocCharge} boundary, attributing the run's bytes to the flushing
+   * caller's current head centre. Batching matches the W27 charge it rides
+   * with (one call per basic block, not per allocation). Honest boundaries,
+   * documented rather than faked: the estimate is guest-logical GHC heap
+   * bytes (same sites and function as the allocation counter; the shared
+   * INTLIKE/CHARLIKE cache-hit legs attribute their logical bytes to the
+   * requesting centre); Thunk/PAP/fun-value, static, and synthetic
+   * allocations are not attributed (the counter's own boundary); the live
+   * {@code .prof} writer sorts top cost-centres first so the heaviest
+   * centres head the report. Every entry push satisfies
+   * {@code -fprof-auto-top} by construction — each push site is a top-level
+   * binding — so TOP needs no separate emission leg.
    */
   /**
    * Wave 41-02 (iso-w41-02): unboxed scalar-result thunk gate. When {@code
@@ -3092,6 +3113,20 @@ final class Codegen {
      * accumulated sum always matches exactly the allocations that ran.
      */
     long pendingAllocChargeBytes = 0;
+    /**
+     * Slice 5: accumulated per-CC allocation bytes for the current
+     * straight-line run of this block method. Every {@link
+     * Codegen#chargeOrAccumulate} site adds the same compile-time estimate
+     * here (behind the compile-time profiling gate, so the default build
+     * accumulates nothing at host time and emits nothing); {@link
+     * Codegen#flushProfAlloc} emits the single combined {@code noteAlloc}
+     * attribution at the next basic-block boundary and resets the
+     * accumulator. Same merge discipline as {@code pendingAllocChargeBytes}:
+     * in-method merges pass through a boundary flush, and loop backedges
+     * re-execute their allocations, so the flushed sum always matches
+     * exactly the allocations that ran under the flushing CCS.
+     */
+    long pendingProfAllocBytes = 0;
     /**
      * P2: cumulative transitive node cost of proven-WHNF dispatches inlined
      * into this method. Each successful {@link Codegen#allowProvenSkip}
@@ -30202,7 +30237,18 @@ final class Codegen {
    * one {@code chargeAfterSuccess}).
    */
   private void chargeOrAccumulate(List<Rep> fields, Method m) throws Failure {
-    m.pendingAllocChargeBytes += constructorChargeBytes(fields);
+    long bytes = constructorChargeBytes(fields);
+    m.pendingAllocChargeBytes += bytes;
+    // Slice 5: the same compile-time estimate feeds per-CC allocation
+    // attribution, behind the compile-time profiling gate (default OFF, so
+    // the default build accumulates nothing and emits zero extra
+    // instructions). The estimate is guest-logical GHC heap bytes (the
+    // same function the allocation counter debits — header word, pointer /
+    // payload packing, unit floor); JVM object layout differs, so the
+    // .prof numbers are documented estimates, deterministic per binary.
+    if (profilingAttribution()) {
+      m.pendingProfAllocBytes += bytes;
+    }
   }
 
   /**
@@ -30222,6 +30268,32 @@ final class Codegen {
       cb.aload(1); // running fiber (ByteArrayFamily charged-emitter precedent)
       cb.ldc(total);
       cb.invokestatic(CD_CHARGE, "chargeAfterSuccess", MT_CHARGE_AFTER_SUCCESS);
+    }
+    flushProfAlloc(m);
+  }
+
+  /**
+   * Slice 5: emit the accumulated per-CC allocation attribution, if any,
+   * as one {@code CostCentreStack.noteAlloc(fiber, bytes)} call attributing
+   * the straight-line run's constructor bytes to the flushing (caller's)
+   * current head centre, then reset the accumulator. With the compile-time
+   * profiling gate OFF this emits zero instructions (the accumulator is
+   * already empty — {@link #chargeOrAccumulate} skips it — and the gate
+   * refuses again here, so a profiled binary run without {@code +RTS -p}
+   * still pays only the runtime gate inside {@code noteAlloc}). The
+   * boolean result is popped: a failed attribution (runtime profiling OFF
+   * or an empty CCS) skips silently — the allocation already happened and
+   * stays correct; only its profiling estimate is dropped.
+   */
+  static void flushProfAlloc(Method m) {
+    long total = m.pendingProfAllocBytes;
+    m.pendingProfAllocBytes = 0;
+    if (total != 0 && profilingAttribution()) {
+      CodeBuilder cb = m.cb;
+      cb.aload(1); // running fiber, same slot the charge debit uses
+      cb.ldc(total);
+      cb.invokestatic(CD_CCS, "noteAlloc", MT_NOTE_ALLOC);
+      cb.pop();
     }
   }
 
