@@ -126,7 +126,11 @@ data Span = Span
 -- 'chunkMaxLine' (trailing trivia included) and 'splitKeep' additionally
 -- re-emits the last kept chunk when the next chunk starts after the edit
 -- line, since fresh trailing trivia would otherwise extend into the
--- edited lines. 'dropOverlap' skips the kept leading trivia by
+-- edited lines. 'splitKeep' pops through trailing directive chunks to
+-- the last kept declaration chunk: fresh trivia attribution skips
+-- directive lines, so an edit below @#endif@\/@#if@ can still extend the
+-- kept declaration's trailing trivia, and an edit can turn the next line
+-- into its continuation. 'dropOverlap' skips the kept leading trivia by
 -- full-token equality, so the first body token is the boundary token a
 -- fresh parse flushes on; 'emitLayout' resumes with the
 -- kept emitter state ('prevEnd'\/'prevSig') and occurrence keys stay
@@ -1760,9 +1764,17 @@ incremental doc sl newLines
             BodyLayout col ->
               emitLayout info lseq mmodes col prevEnd prevSig bodyToks
             BodyBraces -> emitBraces info lseq mmodes prevEnd bodyToks
+          -- Directive chunks regenerate from the restart line, not the
+          -- edit line: 'splitKeep' pops trailing directives (with lines
+          -- below 'sl') back into the re-emitted suffix, and every popped
+          -- directive must come back with its post-edit conditional stack
+          -- (See Note [Checkpoint commutation]). Kept directives all start
+          -- strictly before the restart line (a declaration and a
+          -- directive never share a start line), so nothing regenerates
+          -- twice.
           dirChunksNew = [mkDirChunk info lmodes n l
                          | (n, l) <- zip [1 ..] newLines
-                         , n >= sl, isDirectiveLine l]
+                         , n >= restartLine, isDirectiveLine l]
           newAssigned = assignKeysFrom prefixCounts
                           (mergeByLine dirChunksNew newDecl)
           newDirs = [(p, v) | (p, v) <- docLineDirs doc, p < sl]
@@ -1802,16 +1814,33 @@ unsnoc (x : xs) = case unsnoc xs of
   Nothing -> Nothing
   Just (ys, y) -> Just (x : ys, y)
 
--- | Always re-emit the last kept chunk: the edit can remove its
--- successor's boundary token (a replaced declaration line turning into a
--- comment), in which case fresh trailing trivia of the kept chunk extends
--- into the edited lines. Directive chunks carry no tokens and are never
--- shortened. See Note [Checkpoint commutation].
+-- | Always re-emit the last kept declaration chunk: the edit can remove
+-- its successor's boundary token (a replaced declaration line turning
+-- into a comment), in which case fresh trailing trivia of the kept chunk
+-- extends into the edited lines. Trailing directive chunks never block
+-- the pop: fresh trivia attribution skips directive lines, so an edit
+-- below @#endif@\/@#if@ can still extend the kept declaration's trailing
+-- trivia, and an edit can turn the next line into its continuation (an
+-- operator-led line after a removed binder). Directive chunks carry no
+-- tokens and are re-emitted verbatim. See Note [Checkpoint commutation].
 splitKeep :: ([Chunk], [Chunk]) -> ([Chunk], [Chunk])
 splitKeep ([], rest) = ([], rest)
-splitKeep (keep, rest) = case unsnoc keep of
-  Just (ki, kl) | not (isDirKey (chunkKey kl)) -> (ki, kl : rest)
-  _ -> (keep, rest)
+splitKeep (keep, rest) = case popDecl keep of
+  Just (ki, popped) -> (ki, popped ++ rest)
+  Nothing -> (keep, rest)
+  where
+    -- | Pop the last declaration chunk plus any trailing directive chunks.
+    -- 'Nothing' when the kept prefix holds no declaration chunk (all
+    -- directives): there is nothing to re-emit, keep the old split.
+    popDecl :: [Chunk] -> Maybe ([Chunk], [Chunk])
+    popDecl ks = case unsnoc ks of
+      Just (ki, kl)
+        | isDirKey (chunkKey kl) ->
+            case popDecl ki of
+              Just (ki2, popped) -> Just (ki2, popped ++ [kl])
+              Nothing -> Nothing
+        | otherwise -> Just (ki, [kl])
+      Nothing -> Nothing
 
 -- | Drop the longest prefix of the fresh token stream that already ends
 -- the kept token stream (full-token equality, positions included, so

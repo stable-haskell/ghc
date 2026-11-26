@@ -34,6 +34,7 @@ library
   exposed-modules:
       GhcdDapJson
     , GhcdDapEngine
+    , DapRuntimeGate
 
 executable ghcd-dap-check
   import:           warnings
