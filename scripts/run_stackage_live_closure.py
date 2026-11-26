@@ -3,20 +3,25 @@
 """Live multi-module package-closure smoke probe (WO 10-2A).
 
 Compiles a small diamond dependency graph (Base <- Left/Right <- Top
-<- Main exercising typeclasses, GADTs, strict data) as ONE frontend
-batch -- the ``-c`` (``-no-link``) lane ``SourceDriver``/``DriverPipeline``
-uses (``.hs -> .jstg -> .class`` + ``Loader.check``) -- via the real
-``ghc-jvm-frontend --jstg-out`` binary, then runs the same sources with
-the pinned native oracle ``ghc`` and compares stdout byte-for-byte
+<- Main exercising typeclasses, GADTs, strict data, plus a mutual
+``ClosurePing``/``ClosurePong`` pair joined by a real ``.hs-boot``
+interface file) as ONE frontend batch -- the ``-c`` (``-no-link``) lane
+``SourceDriver``/``DriverPipeline`` uses (``.hs -> .jstg -> .class`` +
+``Loader.check``) -- via the real ``ghc-jvm-frontend --jstg-out``
+binary, links the emitted documents through the real
+``UpstreamTestsuiteBatchDriver`` into a program JAR, runs it under
+``ghcjvm.rts.Main`` on Temurin 25, and compares JVM stdout
+byte-for-byte against the pinned native oracle ``ghc`` run
 (``INV-QUAL-001``/``INV-QUAL-002`` differential oracle).
 
 Negative probes (fail-closed, ``INV-QUAL-007`` ``-`` leg): a corrupt
-module and a two-module import cycle must both be refused (nonzero
-frontend exit, no usable ``.jstg.json``).
+module and a two-module import cycle (no ``.hs-boot``) must both be
+refused (nonzero frontend exit, no usable ``.jstg.json``).
 
 Usage:
   python3 scripts/run_stackage_live_closure.py [--workdir DIR]
-      [--frontend BIN] [--ghc BIN] [--write-report]
+      [--frontend BIN] [--ghc BIN] [--build-root DIR] [--skip-jvm]
+      [--write-report]
 
 Exit status: 0 all green; 1 mismatch/refusal failure; 2 missing inputs.
 """
@@ -27,15 +32,17 @@ import argparse
 import hashlib
 import json
 import os
+import queue
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 TOOL = "run_stackage_live_closure.py"
-TOOL_VERSION = "1.0"
+TOOL_VERSION = "2.0"
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -49,9 +56,16 @@ ORACLE_GHC = Path(
 
 FRONTEND_TIMEOUT = 300
 ORACLE_TIMEOUT = 300
+DRIVER_TIMEOUT = 300
+RUNTIME_TIMEOUT = 120
+
+DEFAULT_BUILD_ROOT = Path("/Users/angerman/Projects/zw3rk/jvm-ghc/.build")
 
 # ---------------------------------------------------------------------------
-# Fixture: diamond closure with typeclass + GADT + strict data.
+# Fixture: diamond closure with typeclass + GADT + strict data, plus a
+# mutual ClosurePing/ClosurePong pair joined by a real .hs-boot interface
+# (boot-style mutual interface: Pong imports {-# SOURCE #-} Ping, Ping
+# imports Pong normally; GHC resolves the cycle via ClosurePing.hs-boot).
 # ---------------------------------------------------------------------------
 
 FIXTURE: dict[str, str] = {
@@ -93,10 +107,32 @@ rightItems = [mkItem "right-a" 5, mkItem "right-b" 6]
 rightTotal :: Int
 rightTotal = total rightItems
 """,
+    "ClosurePing.hs-boot": """module ClosurePing where
+
+pingVal :: Int
+""",
+    "ClosurePing.hs": """module ClosurePing (pingVal) where
+
+import ClosurePong (pongVal)
+
+pingVal :: Int
+pingVal = pongVal + 1
+""",
+    "ClosurePong.hs": """module ClosurePong (pongVal, pingPlusPong) where
+
+import {-# SOURCE #-} ClosurePing (pingVal)
+
+pongVal :: Int
+pongVal = 10
+
+pingPlusPong :: Int
+pingPlusPong = pingVal + pongVal
+""",
     "ClosureTop.hs": """{-# LANGUAGE GADTs #-}
 module ClosureTop (Box(..), boxTotal, describe) where
 
 import ClosureBase (Item)
+import ClosurePong (pingPlusPong)
 import ClosureLeft (leftItems, leftTotal)
 import ClosureRight (rightItems, rightTotal)
 import ClosureBase (total)
@@ -112,6 +148,7 @@ describe (MkBox items) =
   "left=" ++ show leftTotal
   ++ " right=" ++ show rightTotal
   ++ " total=" ++ show (total items)
+  ++ " pingpong=" ++ show pingPlusPong
 """,
     "Main.hs": """module Main (main) where
 
@@ -124,7 +161,7 @@ main = do
 """,
 }
 
-EXPECTED_LINES = ("left=7 right=11 total=18",)
+EXPECTED_LINES = ("left=7 right=11 total=18 pingpong=21",)
 
 
 def fixture_sources() -> dict[str, str]:
@@ -133,13 +170,19 @@ def fixture_sources() -> dict[str, str]:
 
 
 def write_closure(src_dir: Path) -> list[Path]:
-    """Write the fixture into ``src_dir``; return module paths (.hs)."""
+    """Write the fixture into ``src_dir``; return compiled units (.hs).
+
+    The mutual ``ClosurePing.hs-boot`` interface ships beside the
+    sources so GHC (and the frontend) resolve the Ping/Pong cycle
+    through it; only ``.hs`` files are passed on the compile argv.
+    """
     src_dir.mkdir(parents=True, exist_ok=True)
     paths = []
     for name, text in fixture_sources().items():
         path = src_dir / name
         path.write_text(text, encoding="utf-8")
-        paths.append(path)
+        if path.suffix == ".hs":
+            paths.append(path)
     return sorted(paths)
 
 
@@ -205,6 +248,219 @@ def resolve_ghc(explicit: str | None) -> Path | None:
     if ORACLE_GHC.is_file():
         return ORACLE_GHC
     return None
+
+
+def resolve_build_root(explicit: str | None) -> Path | None:
+    """Locate the built JVM toolchain dir (``jvm/`` jars), else None."""
+    if explicit:
+        cand = Path(explicit)
+        return cand if cand.is_dir() else None
+    env = os.environ.get("JVM_GHC_BUILD_ROOT", "")
+    if env and Path(env).is_dir():
+        return Path(env)
+    if (ROOT / ".build" / "jvm").is_dir():
+        return ROOT / ".build"
+    if DEFAULT_BUILD_ROOT.is_dir():
+        return DEFAULT_BUILD_ROOT
+    return None
+
+
+def resolve_java() -> str | None:
+    """Locate the Temurin 25 ``java`` launcher, else None."""
+    home = os.environ.get("JAVA_HOME", "")
+    if home and Path(home, "bin/java").is_file():
+        return str(Path(home, "bin/java"))
+    import glob
+    for cand in sorted(glob.glob("/nix/store/*-temurin-bin-25*/bin/java")):
+        if Path(cand).is_file():
+            return cand
+    return None
+
+
+class BatchDriver:
+    """Persistent warm-JVM link driver (``UpstreamTestsuiteBatchDriver``).
+
+    One JVM serves the whole closure link (``-c`` objects -> program
+    JAR); startup reads the ``ready`` banner carrying ``rts_jar``,
+    ``bc_jar``, and ``posi_lib`` for the later ``ghcjvm.rts.Main`` run.
+    """
+
+    def __init__(self, build_root: Path, java_bin: str) -> None:
+        self.build_root = build_root
+        self.java_bin = java_bin
+        self.proc: subprocess.Popen[str] | None = None
+        self.info: dict[str, object] = {}
+
+    def start(self) -> dict[str, object]:
+        """Start the driver JVM and return its ``ready`` record."""
+        cp = (f"{self.build_root}/jvm/rts:{self.build_root}/jvm/compiler:"
+              f"{self.build_root}/jvm/compiler-test")
+        try:
+            self.proc = subprocess.Popen(
+                [self.java_bin, "-Xmx4g", "-XX:ActiveProcessorCount=4",
+                 "-cp", cp, "ghcjvm.compiler.UpstreamTestsuiteBatchDriver"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, bufsize=1,
+                start_new_session=True, env=_sanitized_env())
+            line = self._readline(DRIVER_TIMEOUT)
+            ready = json.loads(line)
+            if ready.get("event") != "ready":
+                raise RuntimeError(f"driver fatal at startup: {ready}")
+        except Exception:
+            self.stop()
+            raise
+        self.info = ready
+        return ready
+
+    def _readline(self, timeout: float) -> str:
+        assert self.proc is not None and self.proc.stdout is not None
+        holder: queue.Queue[str] = queue.Queue()
+        threading.Thread(
+            target=lambda: holder.put(self.proc.stdout.readline()),
+            daemon=True).start()
+        try:
+            line = holder.get(timeout=timeout)
+        except queue.Empty:
+            raise RuntimeError("driver read timed out")
+        if line == "":
+            raise RuntimeError("driver exited (EOF on stdout)")
+        return line
+
+    def compile(self, slice_id: str, jstg: list[Path],
+                out_jar: Path) -> dict[str, object]:
+        """Link one program; returns the driver's result object."""
+        assert self.proc is not None and self.proc.stdin is not None
+        req = json.dumps({"id": slice_id,
+                          "jstg": [str(p) for p in jstg],
+                          "out": str(out_jar)})
+        self.proc.stdin.write(req + "\n")
+        self.proc.stdin.flush()
+        res = json.loads(self._readline(DRIVER_TIMEOUT))
+        if res.get("id") != slice_id:
+            raise RuntimeError(f"driver id mismatch: {res.get('id')!r}")
+        return res
+
+    def stop(self) -> None:
+        """Terminate the owned driver process group (cleanup only)."""
+        proc, self.proc = self.proc, None
+        if proc is None:
+            return
+        pgid = proc.pid
+        try:
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.write(json.dumps({"cmd": "quit"}) + "\n")
+                    proc.stdin.flush()
+                except (OSError, ValueError):
+                    pass
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+        deadline = time.time() + 1.0
+        alive = True
+        while time.time() < deadline:
+            try:
+                os.killpg(pgid, 0)
+            except (ProcessLookupError, PermissionError, OSError):
+                alive = False
+                break
+            time.sleep(0.05)
+        if alive:
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+        try:
+            if proc.poll() is None:
+                proc.wait(timeout=5)
+        except Exception:
+            pass
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except Exception:
+                pass
+
+
+def run_rts_jvm(java_bin: str, info: dict[str, object],
+                program_jar: Path, entry: str,
+                rundir: Path) -> tuple[int | None, bytes, str]:
+    """Run a linked program under ``ghcjvm.rts.Main`` (bounded).
+
+    Returns (rc, stdout, detail). ``--profile native`` matches the
+    campaign slice legs; ``--io`` selects the IO program runner.
+    """
+    rundir.mkdir(parents=True, exist_ok=True)
+    argv = [java_bin, "--enable-native-access=ALL-UNNAMED",
+            f"-Dghcjvm.posi.lib={info['posi_lib']}", "-Xmx1g",
+            "-XX:ActiveProcessorCount=4",
+            "-cp", f"{info['rts_jar']}:{info['bc_jar']}",
+            "ghcjvm.rts.Main",
+            "--profile", "native", "--io", str(program_jar), entry]
+    try:
+        proc = _run_child(argv, timeout=RUNTIME_TIMEOUT, cwd=rundir)
+    except subprocess.TimeoutExpired:
+        return None, b"", f"JVM runtime timeout after {RUNTIME_TIMEOUT}s"
+    out = proc.stdout
+    out_b = out.encode("utf-8", "replace") if isinstance(out, str) else out
+    if proc.returncode != 0:
+        err = proc.stderr
+        detail = (err if isinstance(err, str) else "")[-500:]
+        return proc.returncode, out_b, f"rts rc={proc.returncode}: {detail}"
+    return proc.returncode, out_b, ""
+
+
+def link_and_run_jvm(jstg_dir: Path, stems: list[str], workdir: Path,
+                     build_root: Path, java_bin: str,
+                     entry: str = "Main.main") -> dict[str, object]:
+    """Link the closure docs to a JAR and run it; return the JVM record.
+
+    Uses the real driver ``-c`` objects -> program JAR lane plus
+    ``Loader.check`` inside the driver, then the real RTS. Failures
+    carry their stage (``link``/``run``) instead of passing silently.
+    """
+    record: dict[str, object] = {}
+    docs = [jstg_dir / f"{stem}.jstg.json" for stem in sorted(stems)]
+    missing = [str(p) for p in docs if not p.is_file()]
+    if missing:
+        return {"stage": "link", "ok": False,
+                "detail": f"missing docs for link: {missing}"}
+    jar = workdir / "jvm" / "program.jar"
+    jar.parent.mkdir(parents=True, exist_ok=True)
+    driver = BatchDriver(build_root, java_bin)
+    try:
+        info = driver.start()
+        res = driver.compile("live-closure", docs, jar)
+    except (RuntimeError, OSError, ValueError) as exc:
+        return {"stage": "link", "ok": False,
+                "detail": f"driver link failed: {exc}"}
+    finally:
+        driver.stop()
+    record["link_status"] = res.get("status")
+    record["link_refused"] = res.get("refused", [])
+    record["link_modules"] = res.get("modules", [])
+    if res.get("status") != "ok" or not jar.is_file():
+        return {"stage": "link", "ok": False,
+                "detail": f"lower: {res.get('status')}: "
+                f"{str(res.get('message', ''))[:300]}",
+                "link_status": res.get("status"),
+                "link_refused": res.get("refused", []),
+                "link_modules": res.get("modules", [])}
+    rc, out, detail = run_rts_jvm(java_bin, driver.info, jar, entry,
+                                 workdir / "jvm" / "run")
+    record.update({"stage": "run", "ok": rc == 0, "jvm_rc": rc,
+                   "jvm_stdout_sha256": hashlib.sha256(out).hexdigest(),
+                   "jvm_stdout": out.decode("utf-8", "replace"),
+                   "detail": detail})
+    return record
 
 
 def compile_frontend_batch(frontend: Path, src_dir: Path,
@@ -316,16 +572,25 @@ def check_negative_refusals(frontend: Path,
 
 
 def run_live_closure(workdir: Path, frontend: Path | None,
-                     ghc: Path | None) -> dict[str, object]:
-    """Run the full smoke: frontend ``-c`` batch + native differential.
+                     ghc: Path | None,
+                     build_root: Path | None = None,
+                     java_bin: str | None = None,
+                     skip_jvm: bool = False) -> dict[str, object]:
+    """Run the full smoke: ``-c`` batch + link + JVM vs native differential.
 
-    Never synthesizes outputs: missing toolchain legs are recorded as
-    skipped with their reason instead of passing silently.
+    Stages: (1) one frontend ``-c`` batch over the whole closure
+    (diamond + mutual ``.hs-boot`` pair); (2) native oracle compile +
+    run; (3) real driver link of the emitted docs + real RTS run, with
+    JVM stdout compared byte-for-byte against the native stdout;
+    (4) corrupt/cycle refusal probes. Never synthesizes outputs:
+    missing toolchain legs are recorded as skipped with their reason
+    instead of passing silently.
     """
     workdir = workdir.resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     record: dict[str, object] = {"tool": TOOL,
-                                 "tool_version": TOOL_VERSION}
+                                 "tool_version": TOOL_VERSION,
+                                 "skip_jvm": skip_jvm}
     if frontend is None or ghc is None:
         record["status"] = "skipped"
         record["reason"] = (
@@ -334,6 +599,8 @@ def run_live_closure(workdir: Path, frontend: Path | None,
     src_dir = workdir / "src"
     modules = write_closure(src_dir)
     stems = [p.stem for p in modules]
+    record["boot_interface"] = "ClosurePing.hs-boot"
+    record["boot_present"] = (src_dir / "ClosurePing.hs-boot").is_file()
     jstg_dir, obj_dir = workdir / "jstg", workdir / "obj"
     rc, err = compile_frontend_batch(frontend, src_dir, jstg_dir,
                                      obj_dir, modules)
@@ -351,13 +618,42 @@ def run_live_closure(workdir: Path, frontend: Path | None,
     record["native_stdout"] = text
     record["byte_identical_expected"] = all(
         line in text for line in EXPECTED_LINES)
+    jvm_ok = False
+    jvm_identical = False
+    if skip_jvm:
+        record["jvm"] = {"stage": "skipped", "ok": False,
+                         "detail": "skipped by --skip-jvm"}
+    elif rc != 0 or bad or not ok_nat:
+        record["jvm"] = {"stage": "skipped", "ok": False,
+                         "detail": "skipped: frontend or oracle leg failed"}
+    else:
+        if build_root is None:
+            build_root = resolve_build_root(None)
+        if java_bin is None:
+            java_bin = resolve_java()
+        record["build_root"] = str(build_root) if build_root else None
+        if build_root is None or java_bin is None:
+            record["jvm"] = {"stage": "skipped", "ok": False,
+                             "detail": "missing JVM toolchain: "
+                             f"build_root={build_root} java={java_bin}"}
+        else:
+            jvm_rec = link_and_run_jvm(jstg_dir, sorted(ok), workdir,
+                                       build_root, java_bin)
+            record["jvm"] = jvm_rec
+            jvm_ok = bool(jvm_rec.get("ok"))
+            jvm_out = jvm_rec.get("jvm_stdout")
+            record["jvm_byte_identical_native"] = (
+                jvm_ok and isinstance(jvm_out, str)
+                and jvm_out.encode("utf-8", "replace") == out_nat)
+            jvm_identical = bool(record["jvm_byte_identical_native"])
     record["negatives"] = check_negative_refusals(frontend, workdir)
     neg = record["negatives"]
     assert isinstance(neg, dict)
     refused = all(isinstance(v, dict) and v.get("refused")
                   for v in neg.values())
     green = (rc == 0 and not bad and ok_nat
-             and record["byte_identical_expected"] and refused)
+             and record["byte_identical_expected"] and refused
+             and (skip_jvm or (jvm_ok and jvm_identical)))
     record["status"] = "pass" if green else "fail"
     return record
 
@@ -368,11 +664,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workdir", default=".build/stackage-live-closure")
     ap.add_argument("--frontend", default=None)
     ap.add_argument("--ghc", default=None)
+    ap.add_argument("--build-root", default=None)
+    ap.add_argument("--skip-jvm", action="store_true")
     ap.add_argument("--write-report", action="store_true")
     args = ap.parse_args(argv)
     frontend = resolve_frontend(args.frontend)
     ghc = resolve_ghc(args.ghc)
-    record = run_live_closure(Path(args.workdir), frontend, ghc)
+    record = run_live_closure(Path(args.workdir), frontend, ghc,
+                              build_root=(Path(args.build_root)
+                                          if args.build_root else None),
+                              skip_jvm=args.skip_jvm)
     print(json.dumps(record, indent=1, sort_keys=True))
     if args.write_report:
         out = Path(args.workdir) / "live-closure.json"
