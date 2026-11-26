@@ -34,7 +34,13 @@ stdenv.mkDerivation {
       'ghcLibdir :: Maybe FilePath' \
       'ghcLibdir = Just "${oracle}/lib"' \
       > src/GhcJvm/Frontend/Paths.hs
-    ${oracle}/bin/ghc -O1 -Wall -package ghc -package exceptions -isrc -outputdir build \
+    # Link with -rtsopts (like upstream ghc-bin, which links
+    # -rtsopts=all): both JVM drivers forward +RTS ... -RTS brackets
+    # verbatim to the frontend, and without an rtsopts-linked RTS the
+    # binary refuses every such argv at startup (``Most RTS options are
+    # disabled``) where ghc compiles it -- e.g. testsuite rows passing
+    # a harmless heap cap or a tiny-heap overflow cap.
+    ${oracle}/bin/ghc -O1 -Wall -rtsopts -package ghc -package exceptions -isrc -outputdir build \
       -o ghc-jvm-frontend app/Main.hs
     runHook postBuild
   '';
