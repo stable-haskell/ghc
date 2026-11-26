@@ -58,12 +58,10 @@
 -- ghc --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \\
 --   -package base -package bytestring -package containers \\
 --   -package directory -package filepath -package process \\
---   -inative-hs\/stg-to-mstg -inative-hs\/mstg -inative-hs\/jstg \\
---   -inative-hs\/jstg \\
---   -inative-hs\/mstg -inative-hs\/clr \\
+--   -inative-hs\/mstg -inative-hs\/jstg -inative-hs\/clr \\
 --   -inative-hs\/codegen -inative-hs\/jstg \\
 --   -inative-hs\/got-info-table \\
---   -main-is Main native-hs\/stg-to-mstg\/StgToMstgCheck.hs \\
+--   -main-is Main native-hs\/mstg\/StgToMstgCheck.hs \\
 --   -o stg-to-mstg-check
 -- @
 --

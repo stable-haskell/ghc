@@ -445,10 +445,10 @@ class CanonicalDisambiguationContractTests(unittest.TestCase):
     of rewriting them, and link with ``-dmstg-lint`` on.
     """
 
-    PIPELINE = ROOT / "native-hs" / "stg-to-mstg" / "StgMultiTargetPipeline.hs"
+    PIPELINE = ROOT / "native-hs" / "mstg" / "StgMultiTargetPipeline.hs"
     DRIVER = (ROOT / "native-hs" / "canonical-multibackend"
               / "CanonicalMultibackendCompile.hs")
-    LINK = (ROOT / "native-hs" / "unified-mstg-driver"
+    LINK = (ROOT / "native-hs" / "mstg"
             / "UnifiedMultiTargetLink.hs")
 
     @classmethod
@@ -599,7 +599,7 @@ class CanonicalDisambiguationNegativeTests(unittest.TestCase):
     ``-dmstg-lint`` (``mergeForLink True``).
     """
 
-    INTREE = (ROOT / "native-hs" / "intree-mstg-driver"
+    INTREE = (ROOT / "native-hs" / "mstg"
               / "InTreeMstgPipeline.hs")
 
     def test_adversarial_collision_rejected_when_disambiguation_bypassed(

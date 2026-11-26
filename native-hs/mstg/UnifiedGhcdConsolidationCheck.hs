@@ -37,7 +37,7 @@
 --   -package base -package bytestring -package containers \
 --   -package directory -package filepath -package process \
 --   -package unix -package time -package ghc -package ghc-boot \
---   -inative-hs/unified-mstg-driver \
+--   -inative-hs/mstg \
 --   -inative-hs/driver \
 --   -inative-hs/mstg \
 --   -inative-hs/artifact-abi \
@@ -47,7 +47,7 @@
 --   -inative-hs/legacy-hi-projector \
 --   -inative-hs/pkg-cas \
 --   -inative-hs/hs-cpp \
---   native-hs/unified-mstg-driver/UnifiedGhcdConsolidationCheck.hs \
+--   native-hs/mstg/UnifiedGhcdConsolidationCheck.hs \
 --   -o /tmp/ghcd-consolidation-check
 -- @
 --

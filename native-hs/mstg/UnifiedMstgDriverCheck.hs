@@ -34,7 +34,7 @@
 -- ghc --make -O1 -Wall -Werror -threaded -package base -package bytestring \\
 --   -package containers -package directory -package filepath -package process \\
 --   -package unix [all -i dirs...] -main-is Main \\
---   native-hs\/unified-mstg-driver\/UnifiedMstgDriverCheck.hs -o bin\/check
+--   native-hs\/mstg\/UnifiedMstgDriverCheck.hs -o bin\/check
 -- @
 --
 -- Run (on @aarch64-darwin-4.lan@):

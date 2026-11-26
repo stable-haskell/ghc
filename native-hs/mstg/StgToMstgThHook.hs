@@ -37,7 +37,7 @@
 -- lowering refusal), never into execution.
 --
 -- Build-context constraint: this module must stay free of the GHC API
--- (@GHC.*@). It lives in @native-hs\/stg-to-mstg@ but compiles inside
+-- (@GHC.*@). It lives in @native-hs\/mstg@ but compiles inside
 -- the @pure-th@ @--make@ closure (@-i@ over @pure-th@, @bcov2@,
 -- @mstg-ir@, @jstg@, @jstg@, @jstg@), exactly like the
 -- @PureThPipelineCheck@ binary that drives it.

@@ -2,7 +2,7 @@
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
 -- | Direct in-memory @GHC.Driver.Pipeline@ MSTG 3.0 backend hook
--- (@native-hs/unified-mstg-driver@).
+-- (@native-hs/mstg@).
 --
 -- This module is the auditable in-tree cutover target: instead of
 -- serializing @.jstg.json@ and shelling out to an external @java@

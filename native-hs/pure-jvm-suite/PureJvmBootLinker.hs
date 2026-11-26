@@ -28,7 +28,7 @@
 --   -hide-all-packages -package base -package bytestring \\
 --   -package containers -package directory -package filepath \\
 --   -package process -package ghc -package ghc-boot \\
---   -inative-hs\/pure-jvm-suite -inative-hs\/stg-to-mstg \\
+--   -inative-hs\/pure-jvm-suite \\
 --   -inative-hs\/mstg \\
 --   -inative-hs\/codegen -inative-hs\/jstg \\
 --   -inative-hs\/jstg \\

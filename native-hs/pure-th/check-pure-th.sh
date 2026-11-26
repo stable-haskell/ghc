@@ -74,7 +74,7 @@ bounded "${PINNED_GHC}" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-pa
 # shellcheck disable=SC2086
 bounded "${PINNED_GHC}" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
   -package base -package bytestring -package containers -package directory -package filepath \
-  -inative-hs/pure-th -inative-hs/bcov2 -inative-hs/mstg -inative-hs/stg-to-mstg -inative-hs/jstg \
+  -inative-hs/pure-th -inative-hs/bcov2 -inative-hs/mstg -inative-hs/jstg \
   native-hs/pure-th/PureThPipelineCheck.hs \
   ${CRYPTO} \
   -outputdir "${OUTDIR}" -o "${PIPELINE_CHECK}"

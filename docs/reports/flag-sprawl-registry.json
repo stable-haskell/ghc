@@ -655,7 +655,7 @@
       "test_refs": 8,
       "override_refs": 0,
       "hot_reads": 2,
-      "first_hot_read": "native-hs/stg-to-mstg/StgMultiTargetPipeline.hs:137",
+      "first_hot_read": "native-hs/mstg/StgMultiTargetPipeline.hs:137",
       "values_seen": [],
       "defining": [
         {
@@ -797,19 +797,19 @@
           "detail": "flag"
         },
         {
-          "file": "native-hs/intree-mstg-driver/InTreeMstgCutoverCheck.hs",
+          "file": "native-hs/mstg/InTreeMstgCutoverCheck.hs",
           "line": 412,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/intree-mstg-driver/InTreeMstgDriverMain.hs",
+          "file": "native-hs/mstg/InTreeMstgDriverMain.hs",
           "line": 134,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/intree-mstg-driver/InTreeMstgDriverMain.hs",
+          "file": "native-hs/mstg/InTreeMstgDriverMain.hs",
           "line": 185,
           "role": "read",
           "detail": "flag"
@@ -893,7 +893,7 @@
           "detail": "flag"
         },
         {
-          "file": "native-hs/stg-to-mstg/StgMultiTargetPipeline.hs",
+          "file": "native-hs/mstg/StgMultiTargetPipeline.hs",
           "line": 137,
           "role": "read",
           "detail": "flag"
@@ -915,7 +915,7 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/intree-mstg-driver/InTreeMstgCutoverCheck.hs",
+          "file": "native-hs/mstg/InTreeMstgCutoverCheck.hs",
           "line": 461,
           "role": "read",
           "detail": "flag"
@@ -1850,25 +1850,25 @@
         },
         {
           "file": "Makefile",
-          "line": 5418,
+          "line": 5417,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 5418,
+          "line": 5417,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "Makefile",
-          "line": 5419,
+          "line": 5418,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5420,
+          "line": 5419,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -2287,13 +2287,13 @@
           "detail": "get"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 510,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 514,
           "role": "read",
           "detail": "get"
@@ -2429,13 +2429,13 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 645,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 649,
           "role": "read",
           "detail": "get"
@@ -2457,19 +2457,19 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 658,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 663,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "file": "native-hs/mstg/UnifiedMstgDriverCheck.hs",
           "line": 1484,
           "role": "mention",
           "detail": "mention"
@@ -2491,13 +2491,13 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 658,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 664,
           "role": "read",
           "detail": "get"
@@ -2537,31 +2537,31 @@
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 24,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 454,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 537,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 1337,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 1338,
           "role": "mention",
           "detail": "mention"
@@ -2709,7 +2709,7 @@
           "detail": "get"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 545,
           "role": "read",
           "detail": "get"
@@ -3672,19 +3672,19 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4733,
+          "line": 4732,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4734,
+          "line": 4733,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4735,
+          "line": 4734,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3706,19 +3706,19 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4733,
+          "line": 4732,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4734,
+          "line": 4733,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4735,
+          "line": 4734,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3740,25 +3740,25 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4721,
+          "line": 4720,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4722,
+          "line": 4721,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4724,
+          "line": 4723,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4726,
+          "line": 4725,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3856,19 +3856,19 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4722,
+          "line": 4721,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4723,
+          "line": 4722,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4724,
+          "line": 4723,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3890,25 +3890,31 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4721,
+          "line": 4720,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4722,
+          "line": 4721,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4724,
+          "line": 4723,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4726,
+          "line": 4725,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 4732,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -3916,17 +3922,11 @@
           "file": "Makefile",
           "line": 4733,
           "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 4734,
-          "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4735,
+          "line": 4734,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3948,7 +3948,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6422,
+          "line": 6421,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -3982,7 +3982,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6422,
+          "line": 6421,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -4010,7 +4010,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6422,
+          "line": 6421,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -5015,13 +5015,13 @@
           "detail": "get"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 645,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 650,
           "role": "read",
           "detail": "get"
@@ -5049,13 +5049,13 @@
           "detail": "get"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 659,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 665,
           "role": "read",
           "detail": "get"
@@ -5163,19 +5163,19 @@
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 25,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 455,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 541,
           "role": "read",
           "detail": "get"
@@ -5330,235 +5330,235 @@
         },
         {
           "file": "Makefile",
-          "line": 1263,
+          "line": 1262,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1271,
+          "line": 1270,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1279,
+          "line": 1278,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1287,
+          "line": 1286,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1298,
+          "line": 1297,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1306,
+          "line": 1305,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1314,
+          "line": 1313,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1322,
+          "line": 1321,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1330,
+          "line": 1329,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1338,
+          "line": 1337,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1346,
+          "line": 1345,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1354,
+          "line": 1353,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1362,
+          "line": 1361,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1370,
+          "line": 1369,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1378,
+          "line": 1377,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1386,
+          "line": 1385,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1394,
+          "line": 1393,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1404,
+          "line": 1403,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1414,
+          "line": 1413,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1423,
+          "line": 1422,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1432,
+          "line": 1431,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1440,
+          "line": 1439,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1457,
+          "line": 1456,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5932,
+          "line": 5931,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5941,
+          "line": 5940,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5969,
+          "line": 5968,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5988,
+          "line": 5987,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6003,
+          "line": 6002,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6390,
+          "line": 6389,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6398,
+          "line": 6397,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6406,
+          "line": 6405,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6414,
+          "line": 6413,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6430,
+          "line": 6429,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6438,
+          "line": 6437,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6446,
+          "line": 6445,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6454,
+          "line": 6453,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6462,
+          "line": 6461,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6470,
+          "line": 6469,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6478,
+          "line": 6477,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -8634,7 +8634,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6801,
+          "line": 6800,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -8668,7 +8668,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6801,
+          "line": 6800,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -9108,25 +9108,25 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1391,
+          "line": 1390,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 1396,
+          "line": 1395,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1405,
+          "line": 1404,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1415,
+          "line": 1414,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -9196,145 +9196,151 @@
         },
         {
           "file": "Makefile",
-          "line": 1262,
+          "line": 1261,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1270,
+          "line": 1269,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1278,
+          "line": 1277,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1286,
+          "line": 1285,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1297,
+          "line": 1296,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1305,
+          "line": 1304,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1313,
+          "line": 1312,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1321,
+          "line": 1320,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1329,
+          "line": 1328,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1337,
+          "line": 1336,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1345,
+          "line": 1344,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1353,
+          "line": 1352,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1361,
+          "line": 1360,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1369,
+          "line": 1368,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1377,
+          "line": 1376,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1385,
+          "line": 1384,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1393,
+          "line": 1392,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1403,
+          "line": 1402,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1413,
+          "line": 1412,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1422,
+          "line": 1421,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1431,
+          "line": 1430,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1439,
+          "line": 1438,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1447,
+          "line": 1446,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1456,
+          "line": 1455,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 1791,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -9342,77 +9348,71 @@
           "file": "Makefile",
           "line": 1792,
           "role": "mention",
-          "detail": "shell-ref"
+          "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 1793,
+          "line": 1803,
           "role": "mention",
-          "detail": "mention"
+          "detail": "shell-ref"
         },
         {
           "file": "Makefile",
           "line": 1804,
           "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 1805,
-          "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4720,
+          "line": 4719,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4732,
+          "line": 4731,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5878,
+          "line": 5877,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5882,
+          "line": 5881,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5886,
+          "line": 5885,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5892,
+          "line": 5891,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5896,
+          "line": 5895,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5900,
+          "line": 5899,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5906,
+          "line": 5905,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -9657,31 +9657,31 @@
           "detail": "get"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 618,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 626,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "file": "native-hs/mstg/UnifiedMstgDriverCheck.hs",
           "line": 1875,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "file": "native-hs/mstg/UnifiedMstgDriverCheck.hs",
           "line": 1879,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "file": "native-hs/mstg/UnifiedMstgDriverCheck.hs",
           "line": 1883,
           "role": "mention",
           "detail": "mention"
@@ -10878,13 +10878,13 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6059,
+          "line": 6058,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 6060,
+          "line": 6059,
           "role": "mention",
           "detail": "mention"
         },
@@ -11364,25 +11364,25 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1391,
+          "line": 1390,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 1396,
+          "line": 1395,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1406,
+          "line": 1405,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1415,
+          "line": 1414,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -12576,7 +12576,7 @@
         },
         {
           "file": "Makefile",
-          "line": 1448,
+          "line": 1447,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -12700,199 +12700,199 @@
         },
         {
           "file": "Makefile",
-          "line": 1263,
+          "line": 1262,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1271,
+          "line": 1270,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1279,
+          "line": 1278,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1287,
+          "line": 1286,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1298,
+          "line": 1297,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1306,
+          "line": 1305,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1314,
+          "line": 1313,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1322,
+          "line": 1321,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1330,
+          "line": 1329,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1338,
+          "line": 1337,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1346,
+          "line": 1345,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1354,
+          "line": 1353,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1362,
+          "line": 1361,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1370,
+          "line": 1369,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1378,
+          "line": 1377,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1386,
+          "line": 1385,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1414,
+          "line": 1413,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1423,
+          "line": 1422,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1432,
+          "line": 1431,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1440,
+          "line": 1439,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1448,
+          "line": 1447,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5932,
+          "line": 5931,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5941,
+          "line": 5940,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5969,
+          "line": 5968,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5988,
+          "line": 5987,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6003,
+          "line": 6002,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6390,
+          "line": 6389,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6398,
+          "line": 6397,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6406,
+          "line": 6405,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6414,
+          "line": 6413,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6430,
+          "line": 6429,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6438,
+          "line": 6437,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6446,
+          "line": 6445,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -12982,13 +12982,13 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1424,
+          "line": 1423,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1425,
+          "line": 1424,
           "role": "mention",
           "detail": "mention"
         },
@@ -13114,7 +13114,7 @@
         },
         {
           "file": "Makefile",
-          "line": 1449,
+          "line": 1448,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -13693,31 +13693,31 @@
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 620,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 628,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "file": "native-hs/mstg/UnifiedMstgDriverCheck.hs",
           "line": 1875,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "file": "native-hs/mstg/UnifiedMstgDriverCheck.hs",
           "line": 1879,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "file": "native-hs/mstg/UnifiedMstgDriverCheck.hs",
           "line": 1883,
           "role": "mention",
           "detail": "mention"
@@ -13942,7 +13942,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1458,
+          "line": 1457,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -14000,7 +14000,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1461,
+          "line": 1460,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -14052,7 +14052,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1459,
+          "line": 1458,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -14104,7 +14104,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1460,
+          "line": 1459,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -14527,31 +14527,31 @@
           "detail": "get"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 618,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 625,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "file": "native-hs/mstg/UnifiedMstgDriverCheck.hs",
           "line": 1874,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "file": "native-hs/mstg/UnifiedMstgDriverCheck.hs",
           "line": 1878,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "file": "native-hs/mstg/UnifiedMstgDriverCheck.hs",
           "line": 1882,
           "role": "mention",
           "detail": "mention"
@@ -16071,31 +16071,31 @@
           "detail": "get"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 620,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 627,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "file": "native-hs/mstg/UnifiedMstgDriverCheck.hs",
           "line": 1874,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "file": "native-hs/mstg/UnifiedMstgDriverCheck.hs",
           "line": 1878,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "file": "native-hs/mstg/UnifiedMstgDriverCheck.hs",
           "line": 1882,
           "role": "mention",
           "detail": "mention"

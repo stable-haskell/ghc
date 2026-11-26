@@ -207,7 +207,7 @@ class RegressionIdentityAgreementTest(unittest.TestCase):
         self.assertIn('"ord", JNum k', internal)
 
     def test_direct_internal_top_level_carries_unit_module_ord(self):
-        src = self._read("native-hs/stg-to-mstg/StgToMstg.hs")
+        src = self._read("native-hs/mstg/StgToMstg.hs")
         internal = src[src.index("if isExternalName n"):]
         branch = internal[: internal.index("recordCallee")]
         self.assertIn("MstgIdent (Just unit) (Just modName)", branch)

@@ -4,7 +4,7 @@
 --
 -- Proves the complete in-tree pure-Haskell
 -- @GHC -> StgToMstg -> MstgOpt -> Multi-Backend@ driver pipeline
--- (@frontend@ 'MstgPlugin' + @native-hs/intree-mstg-driver@):
+-- (@frontend@ 'MstgPlugin' + @native-hs/mstg@):
 --
 -- * single-module (@Fib.hs@, @result = fib 20 = 6765@) and multi-module
 --   (@LibA.hs -> LibB.hs -> AppMain.hs@ with @.hi@ + @.bmstg@ interface
@@ -32,13 +32,13 @@
 -- ghc --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \\
 --   -package base -package bytestring -package containers -package directory \\
 --   -package filepath -package process -package unix -package ghc -package ghc-boot \\
---   -inative-hs/intree-mstg-driver -inative-hs/stg-to-mstg -inative-hs/mstg \\
+--   -inative-hs/mstg -inative-hs/mstg -inative-hs/mstg \\
 --   -inative-hs/mstg -inative-hs/clr \\
 --   -inative-hs/codegen -inative-hs/got-info-table \\
 --   -inative-hs/jstg \\
 --   -inative-hs/llvm -inative-hs/wasmgc \\
 --   -ifrontend/src \\
---   -main-is Main native-hs/intree-mstg-driver/InTreeMstgCutoverCheck.hs \\
+--   -main-is Main native-hs/mstg/InTreeMstgCutoverCheck.hs \\
 --   -outputdir OBJ -o bin/intree-mstg-cutover-check
 -- @
 --

@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE LambdaCase #-}
--- | In-tree unified MSTG 3.0 pipeline (@native-hs/intree-mstg-driver@).
+-- | In-tree unified MSTG 3.0 pipeline (@native-hs/mstg@).
 --
 -- The complete pure-Haskell @GHC -> StgToMstg -> MstgOpt -> Multi-Backend@
 -- driver pipeline that the @MstgPlugin@ hook feeds in-process:

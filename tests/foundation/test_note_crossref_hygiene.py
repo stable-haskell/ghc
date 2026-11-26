@@ -51,7 +51,7 @@ REPAIRED = [
     "native-hs/hs-cpp/NativeHsCpp.hs",
     "native-hs/legacy-hi-projector/RealGhcHi.hs",
     "native-hs/legacy-hi-projector/WayDynShim.hs",
-    "native-hs/stg-to-mstg/StgToMstg.hs",
+    "native-hs/mstg/StgToMstg.hs",
     "native-hs/plan/ModuleStmEntrySeqHandlerCheck.hs",
 ]
 

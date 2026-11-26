@@ -27,7 +27,7 @@
 --   -package process -package ghc -package ghc-boot \\
 --   -inative-hs\/bcov2 -inative-hs\/mstg -inative-hs\/jstg \\
 --   -inative-hs\/jstg \\
---   -inative-hs\/stg-to-mstg -main-is BcoV2Main \\
+--   -main-is BcoV2Main \\
 --   native-hs\/bcov2\/BcoV2Main.hs \\
 --   -outputdir ... -o ...\/ghc-bcov2
 -- @

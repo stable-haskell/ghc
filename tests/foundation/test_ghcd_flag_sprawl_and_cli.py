@@ -35,7 +35,7 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "scripts"
 REGISTRY = REPO / "docs/reports/flag-sprawl-registry.json"
 REPORT = REPO / "docs/reports/FLAG-SPRAWL-AUDIT.md"
-DRIVER_DIR = REPO / "native-hs/unified-mstg-driver"
+DRIVER_DIR = REPO / "native-hs/mstg"
 W41_RIG = SCRIPTS / "run_ab_reeval.py"
 
 

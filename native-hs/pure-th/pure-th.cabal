@@ -29,7 +29,6 @@ library
       .
       ../bcov2
       ../mstg
-      ../stg-to-mstg
       ../jstg
       ../jstg
       ../jstg
@@ -121,7 +120,6 @@ executable pure-th-pipeline-check
       .
       ../bcov2
       ../mstg
-      ../stg-to-mstg
       ../jstg
       ../jstg
       ../jstg
