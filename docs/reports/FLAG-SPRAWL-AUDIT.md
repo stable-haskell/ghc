@@ -170,7 +170,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_FULL_VALIDATION_RESULTDIR` | env | retire-dead | `unset` | 0 | 2 | 1 | 0 |
 | `GHC_JVM_GHC_ROOT` | env | keep-diagnostic | `unset` | 4 | 0 | 0 | 0 |
 | `GHC_JVM_GOAL_STATE` | env | keep-diagnostic | `str(ROOT` | 2 | 3 | 0 | 0 |
-| `GHC_JVM_HOME` | env | keep-user | `unset` | 46 | 68 | 2 | 3 |
+| `GHC_JVM_HOME` | env | keep-user | `unset` | 46 | 69 | 2 | 3 |
 | `GHC_JVM_INNER_TIMER_STDERR` | env | keep-diagnostic | `unset` | 7 | 1 | 0 | 3 |
 | `GHC_JVM_INSTALL_LAYOUT_MAKEFILE` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `GHC_JVM_INSTALL_PREFIX` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
@@ -182,7 +182,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_IO_MANAGER_STORE_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_JVM_JARS` | env | keep-diagnostic | `unset` | 2 | 0 | 0 | 0 |
 | `GHC_JVM_JAVA` | env | keep-user | `unset` | 13 | 5 | 0 | 0 |
-| `GHC_JVM_JAVA_DRIVER` | env | retire-dead | `unset` | 0 | 13 | 0 | 0 |
+| `GHC_JVM_JAVA_DRIVER` | env | retire-dead | `unset` | 0 | 18 | 0 | 0 |
 | `GHC_JVM_JAVA_TOOLCHAIN_CMD` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
 | `GHC_JVM_JSTG_SCALAR_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 1 | 0 |
 | `GHC_JVM_JSTG_SCALAR_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
