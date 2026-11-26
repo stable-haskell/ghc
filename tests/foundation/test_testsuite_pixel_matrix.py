@@ -511,6 +511,62 @@ class IngestionTest(unittest.TestCase):
                          37)
 
 
+class IngestMergeTest(unittest.TestCase):
+    """Triad companion: ``ingest --out`` merges, never clobbers.
+
+    Regression: a second ingest into an existing store used to drop
+    the first run.  Positive: ledger re-ingest is idempotent and
+    matrix shards append chronologically.  Negative: a foreign
+    catalog revision refuses with guidance.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+        cls.by_id = {t["id"]: t for t in cls.catalog["tests"]}
+
+    def test_regression_second_ingest_preserves_first(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            out = str(Path(tmp) / "runs.json")
+            tpm.main(["ingest", "--catalog", str(CATALOG),
+                      "--ledger", str(LEDGER), "--out", out])
+            first = json.loads(Path(out).read_text(encoding="utf-8"))
+            self.assertGreater(len(first["runs"]), 0)
+            tpm.main(["ingest", "--catalog", str(CATALOG),
+                      "--stock", str(STOCK), "--out", out])
+            merged = json.loads(Path(out).read_text(encoding="utf-8"))
+            self.assertEqual(len(merged["runs"]),
+                             len(first["runs"]) + 1)
+            stamps = [(r.get("timestamp", ""), r.get("commit", ""),
+                       r.get("run_id", "")) for r in merged["runs"]]
+            self.assertEqual(stamps, sorted(stamps))
+            # Re-ingesting the same ledger is idempotent: same run_ids
+            # replace in place, the row count stays flat.
+            tpm.main(["ingest", "--catalog", str(CATALOG),
+                      "--ledger", str(LEDGER), "--out", out])
+            again = json.loads(Path(out).read_text(encoding="utf-8"))
+            self.assertEqual(len(again["runs"]), len(merged["runs"]))
+
+    def test_negative_foreign_catalog_refused(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = str(root / "runs.json")
+            tpm.main(["ingest", "--catalog", str(CATALOG),
+                      "--ledger", str(LEDGER), "--out", out])
+            trimmed = dict(self.catalog)
+            trimmed["tests"] = trimmed["tests"][:10]
+            foreign = root / "foreign.json"
+            foreign.write_text(json.dumps(trimmed), encoding="utf-8")
+            with self.assertRaises(SystemExit) as ctx:
+                tpm.main(["ingest", "--catalog", str(foreign),
+                          "--stock", str(STOCK), "--out", out])
+            self.assertIn("different catalog", str(ctx.exception))
+            kept = json.loads(Path(out).read_text(encoding="utf-8"))
+            self.assertGreater(len(kept["runs"]), 0)
+
+
 class HtmlViewerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

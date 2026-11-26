@@ -710,5 +710,182 @@ class O2ProfPureTHRefusalNegativeTest(unittest.TestCase):
             os.environ.update(old)
 
 
+class RuntestsStoreMergeTest(unittest.TestCase):
+    """Triad: successive ``--from-runtests`` ingests merge, never clobber.
+
+    The stock-baseline workflow ingests ``normal`` / ``optasm`` / ``O2``
+    successively into one store; a second ingest into the same ``--out``
+    must preserve earlier rows in chronological order, stay idempotent
+    on re-ingest, and refuse incompatible existing files loudly.
+    """
+
+    WAY_JUNIT = (
+        "<testsuites><testsuite id=\"0\">"
+        "<testcase classname=\"{way}\" name=\"T1789_2({way})\"/>"
+        "<testcase classname=\"{way}\" name=\"ColumnPragma({way})\"/>"
+        "</testsuite></testsuites>")
+
+    def _ingest_way(self, root, way, commit, mtime, catalog_text=None):
+        catalog = root / "catalog.json"
+        if catalog_text is None:
+            catalog_text = json.dumps(_triad_catalog())
+        catalog.write_text(catalog_text, encoding="utf-8")
+        junit = root / ("junit-%s.xml" % way)
+        junit.write_text(self.WAY_JUNIT.format(way=way), encoding="utf-8")
+        os.utime(junit, (mtime, mtime))
+        out = root / "runs.json"
+        tpm.main(["ingest", "--catalog", str(catalog),
+                  "--from-runtests", str(junit),
+                  "--target", "stock-ghc-oracle", "--way", way,
+                  "--commit", commit, "--out", str(out)])
+        return json.loads(out.read_text(encoding="utf-8"))
+
+    def test_regression_successive_ingests_preserve_all_rows(self):
+        # Regression: the second ingest into the same --out used to
+        # overwrite the first run (only 1 row survived).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._ingest_way(root, "normal", "aaaa-normal", 1700000000)
+            store = self._ingest_way(root, "optasm", "bbbb-optasm",
+                                     1700000100)
+            self.assertEqual(len(store["runs"]), 2)
+            self.assertEqual(
+                [(r["target"], r["way"]) for r in store["runs"]],
+                [("stock-ghc-oracle", "normal"),
+                 ("stock-ghc-oracle", "optasm")])
+
+    def test_positive_multiway_chronology_and_labels(self):
+        # Positive (+): normal/optasm/O2 merge oldest-first and every
+        # stock oracle facet labels distinctly alongside a standalone
+        # row; the combined store renders and scores.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._ingest_way(root, "O2", "cccc-o2", 1700000200)
+            self._ingest_way(root, "normal", "aaaa-normal", 1700000000)
+            store = self._ingest_way(root, "optasm", "bbbb-optasm",
+                                     1700000100)
+            self.assertEqual(
+                [r["way"] for r in store["runs"]],
+                ["normal", "optasm", "O2"])
+            store["runs"].append(
+                {"run_id": "matrix:abc:jvm:normal", "source": "matrix",
+                 "commit": "abcabcabcabc",
+                 "timestamp": "2026-01-04T00:00:00Z",
+                 "target": "jvm", "way": "normal", "outcomes": {}})
+            (root / "runs.json").write_text(json.dumps(store),
+                                           encoding="utf-8")
+            facets = sorted({(r["target"], r["way"])
+                             for r in store["runs"]})
+            self.assertEqual(len(facets), 4)
+            labels = [tpm.facet_display_label(t, w) for t, w in facets]
+            self.assertEqual(len(set(labels)), 4)
+            self.assertIn("stock-ghc-oracle / normal (-O0)", labels)
+            self.assertIn("stock-ghc-oracle / optasm (-O1)", labels)
+            self.assertIn("stock-ghc-oracle / O2 (-O2)", labels)
+            self.assertIn("jvm / normal (-O0)", labels)
+            for target, way in facets:
+                fruns = tpm.facet_runs(store["runs"], target, way)
+                stamps = [r["timestamp"] for r in fruns]
+                self.assertEqual(stamps, sorted(stamps))
+            catalog = _triad_catalog()
+            tpm.render_html(catalog, store)
+            tpm.scoreboard(tpm.facet_matrix(
+                catalog, tpm.facet_runs(store["runs"],
+                                        "stock-ghc-oracle", "normal")))
+            # Re-ingesting an unchanged way is idempotent: same run_id
+            # replaces in place, the row count stays flat.
+            rerun = self._ingest_way(root, "normal", "aaaa-normal",
+                                     1700000000)
+            self.assertEqual(len(rerun["runs"]), 4)
+
+    def test_negative_incompatible_existing_store_refused(self):
+        # Negative (-): corrupt JSON, non-store JSON, schema drift, and
+        # a foreign catalog revision all fail closed with guidance.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog = root / "catalog.json"
+            catalog.write_text(json.dumps(_triad_catalog()),
+                               encoding="utf-8")
+            junit = root / "junit.xml"
+            junit.write_text(self.WAY_JUNIT.format(way="normal"),
+                             encoding="utf-8")
+            base = ["ingest", "--catalog", str(catalog),
+                    "--from-runtests", str(junit),
+                    "--target", "stock-ghc-oracle", "--way", "normal",
+                    "--out", str(root / "runs.json")]
+            out = root / "runs.json"
+            out.write_text("{not json", encoding="utf-8")
+            with self.assertRaises(SystemExit) as ctx:
+                tpm.main(base)
+            self.assertIn("cannot merge", str(ctx.exception))
+            out.write_text(json.dumps({"runs": "nope"}), encoding="utf-8")
+            with self.assertRaises(SystemExit) as ctx:
+                tpm.main(base)
+            self.assertIn("not a run store", str(ctx.exception))
+            out.write_text(json.dumps({"schema": 999, "runs": []}),
+                           encoding="utf-8")
+            with self.assertRaises(SystemExit) as ctx:
+                tpm.main(base)
+            self.assertIn("schema", str(ctx.exception))
+            foreign = dict(_triad_catalog())
+            foreign["tests"] = foreign["tests"][:1]
+            foreign_path = root / "foreign.json"
+            foreign_path.write_text(json.dumps(foreign), encoding="utf-8")
+            foreign_store = root / "foreign-runs.json"
+            foreign_junit = root / "foreign-junit.xml"
+            foreign_junit.write_text(
+                "<testsuites><testsuite id=\"0\">"
+                "<testcase classname=\"normal\" name=\"T1789_2(normal)\"/>"
+                "</testsuite></testsuites>", encoding="utf-8")
+            tpm.main(["ingest", "--catalog", str(foreign_path),
+                      "--from-runtests", str(foreign_junit),
+                      "--target", "stock-ghc-oracle", "--way", "normal",
+                      "--out", str(foreign_store)])
+            foreign_store.rename(out)
+            with self.assertRaises(SystemExit) as ctx:
+                tpm.main(base)
+            self.assertIn("different catalog", str(ctx.exception))
+
+    @unittest.skipUnless(LIVE is not None, LIVE_REASON)
+    def test_live_multidir_two_way_smoke_merges(self):
+        # Live: the real 3-directory subset passes under both ways and
+        # both rows land in one merged store via --ingest-into chaining.
+        hc, ghc_pkg, ghc_src = LIVE
+        rootdirs = [
+            str(Path(ghc_src) / "testsuite" / "tests" / d)
+            for d in ("rename/should_compile", "parser/should_compile",
+                      "typecheck/should_compile")]
+        for d in rootdirs:
+            self.assertTrue(Path(d).is_dir(), d)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = str(root / "runs.json")
+            for way in ("normal", "optasm"):
+                rc = runner.main([
+                    "--ghc-src", ghc_src, "--hc", hc, "--ghc-pkg", ghc_pkg,
+                    "--top", str(Path(ghc_src) / "testsuite"),
+                    *(a for rd in rootdirs for a in ("--rootdir", rd)),
+                    "--way", way, "--threads", "8",
+                    "--junit", str(root / ("junit-%s.xml" % way)),
+                    "--summary-file",
+                    str(root / ("summary-%s.txt" % way)),
+                    "--only", "T1789_2", "--only", "ColumnPragma",
+                    "--only", "tc001", "--ingest-into", store,
+                    "--catalog", str(CATALOG),
+                    "--commit", "live-%s" % way])
+                self.assertEqual(rc, 0, way)
+            merged = json.loads(Path(store).read_text(encoding="utf-8"))
+            self.assertEqual(len(merged["runs"]), 2)
+            by_way = {r["way"]: r for r in merged["runs"]}
+            for way in ("normal", "optasm"):
+                outcomes = by_way[way]["outcomes"]
+                self.assertEqual(
+                    outcomes["rename/should_compile:T1789_2"], "PASS")
+                self.assertEqual(
+                    outcomes["parser/should_compile:ColumnPragma"], "PASS")
+                self.assertEqual(
+                    outcomes["typecheck/should_compile:tc001"], "PASS")
+
+
 if __name__ == "__main__":
     unittest.main()

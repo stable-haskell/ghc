@@ -1914,8 +1914,40 @@ def cmd_ingest(args):
                           commit=args.commit)
     except ValueError as exc:
         raise SystemExit("ingest: %s" % exc)
-    Path(args.out).write_text(json.dumps(runs, separators=(",", ":")),
-                              encoding="utf-8")
+    out = Path(args.out)
+    if out.is_file():
+        # Merge into the existing store instead of clobbering it: the
+        # multi-way stock workflow ingests normal/optasm/O2 successively
+        # into one store, and re-ingesting the same evidence must be
+        # idempotent (same run_id replaces in place).  Fail closed when
+        # the existing file is not a compatible run store.
+        try:
+            existing = json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise SystemExit("ingest: cannot merge into existing %s: %s"
+                             % (args.out, exc))
+        if (not isinstance(existing, dict)
+                or not isinstance(existing.get("runs"), list)):
+            raise SystemExit("ingest: existing %s is not a run store "
+                             "(object with a runs list)" % args.out)
+        if existing.get("schema") != SCHEMA:
+            raise SystemExit("ingest: existing %s has schema %r, want %r"
+                             % (args.out, existing.get("schema"), SCHEMA))
+        if existing.get("catalog_sha256") != runs["catalog_sha256"]:
+            raise SystemExit(
+                "ingest: existing %s came from a different catalog "
+                "revision; move it aside or re-ingest from scratch"
+                % args.out)
+        incoming_ids = {r.get("run_id") for r in runs["runs"]}
+        merged = [r for r in existing["runs"]
+                  if r.get("run_id") not in incoming_ids]
+        merged.extend(runs["runs"])
+        merged.sort(key=lambda r: (r.get("timestamp", ""),
+                                   r.get("commit", ""),
+                                   r.get("run_id", "")))
+        runs["runs"] = merged
+    out.write_text(json.dumps(runs, separators=(",", ":")),
+                   encoding="utf-8")
     print("runs=%d out=%s" % (len(runs["runs"]), args.out))
 
 
@@ -2035,7 +2067,10 @@ def main(argv=None):
                    help="matrix way label for --from-runtests")
     p.add_argument("--commit", default="UNKNOWN",
                    help="implementation commit for --from-runtests")
-    p.add_argument("--out", required=True)
+    p.add_argument("--out", required=True,
+                   help="run store to write; when the file already holds "
+                        "a compatible store, new runs merge in (same "
+                        "run_id replaces, else appended chronologically)")
     p.set_defaults(func=cmd_ingest)
 
     p = sub.add_parser("render", help="render one (target, way) facet to PNG")
