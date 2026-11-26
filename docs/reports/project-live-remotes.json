@@ -1,18 +1,18 @@
 {
   "hosts": [
     {
-      "detail": "jvm-temurin-normal: 10,796/10,796 (100.0%)",
+      "detail": "jvm-temurin-optasm: 6,584/10,796 (61.0%)",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
-      "progress_pct": 100.0,
+      "progress_pct": 61.0,
       "state": "active"
     },
     {
-      "detail": "",
+      "detail": "scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --jvm both --opt O1 --reuse-native-from /private/tmp/w41-tru",
       "eta": "",
       "host": "aarch64-darwin-4.lan",
       "progress_pct": null,
-      "state": "offline"
+      "state": "active"
     }
   ],
   "probed": true

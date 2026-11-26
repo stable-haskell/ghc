@@ -433,13 +433,19 @@ def probe_remote(repo: Path, host: str) -> dict | None:
     if not ssh_script.exists():
         return {"host": host, "state": "offline", "detail": "remote_ssh.sh missing",
                 "progress_pct": None, "eta": ""}
+    # Important: remote login shell may be zsh (where unmatched globs exit 1)
+    # and hosts without /private/tmp/pixel-runs (e.g. darwin-4) must still exit 0
+    # so _run() does not misclassify an online host as offline.
     cmd = (
-        "ps aux | grep -E '[r]un_full_testsuite_matrix|[r]un_ab_reeval|[r]un_nofib|[r]un_native_vs_jvm' | head -n 2; "
-        "for f in /private/tmp/pixel-runs/*/outcomes.jsonl; do "
-        "[ -f \"$f\" ] && echo PIXEL_OUT:$f:$(wc -l < \"$f\") && break; done"
+        "/bin/sh -c '"
+        "echo HOST_UP; "
+        "ps aux | grep -E \"[r]un_full_testsuite_matrix|[r]un_ab_reeval|[r]un_nofib|[r]un_native_vs_jvm\" | head -n 2; "
+        "f=$(ls -t /private/tmp/pixel-runs/*/outcomes.jsonl 2>/dev/null | head -n 1); "
+        "if [ -n \"$f\" ] && [ -f \"$f\" ]; then echo PIXEL_OUT:$f:$(wc -l < \"$f\"); fi; "
+        "true'"
     )
-    out = _run(["timeout", "5", str(ssh_script), host, cmd], cwd=repo, timeout=8)
-    if out is None:
+    out = _run(["timeout", "6", str(ssh_script), host, cmd], cwd=repo, timeout=9)
+    if out is None or "HOST_UP" not in out:
         return {"host": host, "state": "offline", "detail": "",
                 "progress_pct": None, "eta": ""}
     job_lines = []
@@ -447,7 +453,7 @@ def probe_remote(repo: Path, host: str) -> dict | None:
     pct = None
     for raw_ln in out.splitlines():
         ln = raw_ln.strip()
-        if not ln:
+        if not ln or ln == "HOST_UP":
             continue
         if ln.startswith("PIXEL_OUT:"):
             parts = ln.split(":")

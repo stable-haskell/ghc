@@ -6,14 +6,14 @@
     "incomplete_tracks": 11,
     "ready_parallel": 18
   },
-  "commits_24h": 82,
+  "commits_24h": 81,
   "flags": {
     "keep": 120,
     "retire": 279,
     "total": 399
   },
-  "generated_utc": "2026-11-26 04:46 UTC",
-  "head": "7f3c79ef1",
+  "generated_utc": "2026-11-26 05:31 UTC",
+  "head": "40aa0a803",
   "islands": {
     "current": 53,
     "peak": 228,
@@ -219,6 +219,30 @@
   },
   "recent_commits": [
     {
+      "domain": "PIXEL",
+      "sha": "40aa0a803",
+      "subject": "Pixel matrix multi-way UX: legend decodes FAIL:* codes + 4-facet triad (WO-PIXEL-MULTIWAY-UX)",
+      "when": "2026-11-26 14:10"
+    },
+    {
+      "domain": "GEN",
+      "sha": "5dce2728a",
+      "subject": "Clean Note cross-refs and partial functions across tree (WO-QUAL-004-NOTE-LINT)",
+      "when": "2026-11-26 14:05"
+    },
+    {
+      "domain": "PIXEL",
+      "sha": "3149ffada",
+      "subject": "fix(driver): forward testsuite GHC flag shapes instead of exit-2 rejection",
+      "when": "2026-11-26 13:58"
+    },
+    {
+      "domain": "GEN",
+      "sha": "9660df92e",
+      "subject": "feat(dashboard): add project progress and live-operations cockpit (WO-PROJECT-PROGRESS-DASHBOARD)",
+      "when": "2026-11-26 13:47"
+    },
+    {
       "domain": "GEN",
       "sha": "7f3c79ef1",
       "subject": "docs(todo): add simplex-chat and cardano-node to flagship application suite",
@@ -265,47 +289,23 @@
       "sha": "c1e516aa2",
       "subject": "chore(flag-sprawl): refresh registry paths after Q5F/Q5H/Q5I island folds",
       "when": "2026-11-26 12:13"
-    },
-    {
-      "domain": "CONSOLIDATION",
-      "sha": "5173865fe",
-      "subject": "Fold arm32-* and declscc-* micro-islands into native-hs/arm32 and native-hs/declscc (WO-Q5I)",
-      "when": "2026-11-26 12:08"
-    },
-    {
-      "domain": "CONSOLIDATION",
-      "sha": "302a400a1",
-      "subject": "Fold boot micro-islands into native-hs/boot (WO-Q5H)",
-      "when": "2026-11-26 12:09"
-    },
-    {
-      "domain": "CONSOLIDATION",
-      "sha": "b31407b45",
-      "subject": "Fold native CLI/pipeline islands into native-hs/native-cli (WO-Q5F)",
-      "when": "2026-11-26 12:03"
-    },
-    {
-      "domain": "PIXEL",
-      "sha": "08d6d866c",
-      "subject": "fix(pixel-matrix,cli): target-aware way labels, unclamp O2, full GHC -O/-Onot/-O2/-O3+ support",
-      "when": "2026-11-26 12:12"
     }
   ],
   "remotes": {
     "hosts": [
       {
-        "detail": "jvm-temurin-normal: 10,796/10,796 (100.0%)",
+        "detail": "jvm-temurin-optasm: 6,584/10,796 (61.0%)",
         "eta": "",
         "host": "aarch64-darwin-3.lan",
-        "progress_pct": 100.0,
+        "progress_pct": 61.0,
         "state": "active"
       },
       {
-        "detail": "",
+        "detail": "scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --jvm both --opt O1 --reuse-native-from /private/tmp/w41-tru",
         "eta": "",
         "host": "aarch64-darwin-4.lan",
         "progress_pct": null,
-        "state": "offline"
+        "state": "active"
       }
     ],
     "probed": true
@@ -921,48 +921,18 @@
   ],
   "worktrees": [
     {
-      "ahead": 0,
-      "behind": 1,
-      "branch": "feat/w30-batch2",
-      "dirty": true,
-      "head": "2702710f7",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
-      "running": true
-    },
-    {
-      "ahead": 0,
-      "behind": 1,
-      "branch": "feat/w31-batch2",
-      "dirty": true,
-      "head": "2702710f7",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
-      "running": true
-    },
-    {
-      "ahead": 0,
-      "behind": 1,
+      "ahead": 2,
+      "behind": 5,
       "branch": "feat/b2-slot4-sprawl-lint-ux",
       "dirty": true,
-      "head": "2702710f7",
+      "head": "c3f19433d",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
       "running": true
     },
     {
-      "ahead": 0,
-      "behind": 1,
-      "branch": "feat/p1-intree-mstg-cutover-r2",
-      "dirty": true,
-      "head": "2702710f7",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
-      "running": true
-    },
-    {
       "ahead": 11,
-      "behind": 366,
+      "behind": 370,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -972,7 +942,7 @@
     },
     {
       "ahead": 1,
-      "behind": 63,
+      "behind": 67,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -982,7 +952,7 @@
     },
     {
       "ahead": 1,
-      "behind": 227,
+      "behind": 231,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -992,7 +962,7 @@
     },
     {
       "ahead": 1,
-      "behind": 88,
+      "behind": 92,
       "branch": "feat/p4-native-hs-cpp",
       "dirty": false,
       "head": "796bfa2a2",
@@ -1002,7 +972,7 @@
     },
     {
       "ahead": 5,
-      "behind": 148,
+      "behind": 152,
       "branch": "feat/demo-highlights-full-cli-exes",
       "dirty": false,
       "head": "9e54788f4",
@@ -1012,7 +982,7 @@
     },
     {
       "ahead": 1,
-      "behind": 148,
+      "behind": 152,
       "branch": "feat/w34az-integer-pow-intrinsic",
       "dirty": false,
       "head": "dce350357",
@@ -1022,7 +992,7 @@
     },
     {
       "ahead": 1,
-      "behind": 53,
+      "behind": 57,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -1032,7 +1002,7 @@
     },
     {
       "ahead": 1,
-      "behind": 15,
+      "behind": 19,
       "branch": "feat/q5g-fold-probes-frontend",
       "dirty": false,
       "head": "4ad552a95",
@@ -1042,7 +1012,7 @@
     },
     {
       "ahead": 5,
-      "behind": 578,
+      "behind": 582,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -1052,7 +1022,7 @@
     },
     {
       "ahead": 1,
-      "behind": 40,
+      "behind": 44,
       "branch": "fix/pixel-stderr-baseline-flags",
       "dirty": false,
       "head": "f5f05157c",
@@ -1062,7 +1032,7 @@
     },
     {
       "ahead": 1,
-      "behind": 6,
+      "behind": 10,
       "branch": "feat/runtests-stock-baseline-polish",
       "dirty": false,
       "head": "0488b6d21",
@@ -1072,7 +1042,7 @@
     },
     {
       "ahead": 1,
-      "behind": 63,
+      "behind": 67,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -1082,7 +1052,17 @@
     },
     {
       "ahead": 1,
-      "behind": 0,
+      "behind": 5,
+      "branch": "feat/w30-batch2",
+      "dirty": false,
+      "head": "16566f0a5",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
+      "running": false
+    },
+    {
+      "ahead": 1,
+      "behind": 4,
       "branch": "feat/project-dashboard",
       "dirty": false,
       "head": "c00e914e3",
@@ -1092,7 +1072,7 @@
     },
     {
       "ahead": 1,
-      "behind": 227,
+      "behind": 231,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",
@@ -1102,7 +1082,7 @@
     },
     {
       "ahead": 0,
-      "behind": 338,
+      "behind": 342,
       "branch": "feat/w35f-bignum-arith-show-fast",
       "dirty": false,
       "head": "1ab27baa1",
@@ -1112,7 +1092,7 @@
     },
     {
       "ahead": 0,
-      "behind": 97,
+      "behind": 101,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -1122,7 +1102,7 @@
     },
     {
       "ahead": 0,
-      "behind": 567,
+      "behind": 571,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -1132,12 +1112,32 @@
     },
     {
       "ahead": 0,
-      "behind": 295,
+      "behind": 299,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c-base",
+      "running": false
+    },
+    {
+      "ahead": 0,
+      "behind": 5,
+      "branch": "feat/w31-batch2",
+      "dirty": false,
+      "head": "2702710f7",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
+      "running": false
+    },
+    {
+      "ahead": 0,
+      "behind": 5,
+      "branch": "feat/p1-intree-mstg-cutover-r2",
+      "dirty": false,
+      "head": "2702710f7",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
       "running": false
     }
   ]

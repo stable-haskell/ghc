@@ -249,5 +249,51 @@ class CanonicalHeadlineRegressionTest(unittest.TestCase):
         _ = partial  # partial slices exist only as A/B context, never headline
 
 
+class RemoteProbeTriadTest(unittest.TestCase):
+    """+ / - / regression triad for probe_remote (INV-QUAL-007)."""
+
+    def _make_stub_repo(self, script_body: str) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = Path(tmp.name)
+        scripts = repo / "scripts"
+        scripts.mkdir(parents=True)
+        ssh = scripts / "remote_ssh.sh"
+        ssh.write_text(script_body, encoding="utf-8")
+        ssh.chmod(0o755)
+        return repo
+
+    def test_regression_zsh_host_without_pixel_dir_is_not_offline(self):
+        # Regression: darwin-4 login shell is zsh and lacks /private/tmp/pixel-runs;
+        # previously an unmatched glob / false `[ -f "$f" ]` exited 1 -> "offline".
+        repo = self._make_stub_repo(
+            "#!/bin/zsh\n"
+            "shift\n"
+            "eval \"$@\"\n"
+        )
+        res = render.probe_remote(repo, "aarch64-darwin-4.lan")
+        self.assertIsNotNone(res)
+        self.assertIn(res["state"], ("active", "idle"))
+        self.assertNotEqual(res["state"], "offline")
+
+    def test_positive_newest_pixel_facet_and_bench_job_parsed(self):
+        repo = self._make_stub_repo(
+            "#!/bin/sh\n"
+            "echo HOST_UP\n"
+            "echo 'angerman 68672 0.0 0.2 python3 -B scripts/run_full_testsuite_matrix.py --way optasm'\n"
+            "echo 'PIXEL_OUT:/private/tmp/pixel-runs/jvm-temurin-optasm/outcomes.jsonl:  6579'\n"
+        )
+        res = render.probe_remote(repo, "aarch64-darwin-3.lan")
+        self.assertEqual(res["state"], "active")
+        self.assertIn("jvm-temurin-optasm: 6,579/10,796 (60.9%)", res["detail"])
+        self.assertAlmostEqual(res["progress_pct"], 60.9)
+
+    def test_negative_unreachable_ssh_fails_closed_to_offline(self):
+        repo = self._make_stub_repo("#!/bin/sh\nexit 255\n")
+        res = render.probe_remote(repo, "aarch64-darwin-4.lan")
+        self.assertEqual(res["state"], "offline")
+        self.assertIsNone(res["progress_pct"])
+
+
 if __name__ == "__main__":
     unittest.main()
