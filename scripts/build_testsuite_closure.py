@@ -270,6 +270,17 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("GHC.Internal.OverloadedLabels.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.OverloadedLabels"),
     ("GHC.Internal.Records.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Records"),
     ("GHC.Internal.StaticPtr.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.StaticPtr"),
+    # GHC.Internal.Types defines GHC's wired-in shared KindReps
+    # (krep$*, krep$*Arr*, krep$Constraint, krep$*->*->*) and the boot
+    # TyCon representations ($tcInt, $tcDouble, ...). GHC generates the
+    # shared bindings while compiling exactly this module
+    # (GHC.Tc.Instance.Typeable builtInKindReps/mkExportedKindReps), so
+    # every module whose STG mentions a TyCon or KindRep -- any
+    # Typeable-generating module, including all `type data` modules --
+    # references values defined here. Without this document Admission
+    # refuses those references as "not in the program" and the compiler
+    # silently drops the $tc/$krep statics.
+    ("GHC.Internal.Types.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Types"),
     # base-4.22.0.0 (prefixed filenames)
     ("base-4.22.0.0_Control.Applicative.jstg.json", "base-4.22.0.0", "libraries/base/src", "Control.Applicative"),
     ("base-4.22.0.0_Data.Array.Byte.jstg.json", "base-4.22.0.0", "libraries/base/src", "Data.Array.Byte"),
