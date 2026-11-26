@@ -12,12 +12,18 @@ INV-QUAL-007 triad layout:
 * positive (+): sequential requests share one worker JVM; recycle,
   crash/timeout/garbage respawn, matching-store load, and the
   matrix reusing compile-only verdicts while running ``*_run`` live;
+  ``env=`` reaches the worker JVM and the startup probe passes clean;
 * negative (-): missing/malformed/mismatched/forged reuse stores fail
   closed; ``main`` exits 2 on every half-wired flag combination;
-  unknown and run runners are never reusable;
+  unknown and run runners are never reusable; a missing/broken
+  ``GHC_JVM_HOME`` or a dead worker fails the startup probe (exit 2)
+  before one outcome is written;
 * regression: warm responses carry the exact cold ``(rc, stdout,
   stderr)`` (no pool verdict of its own), and one bad line never
-  poisons later requests on the same logical worker.
+  poisons later requests on the same logical worker; ``--warm-worker``
+  without ``GHC_JVM_HOME`` infers the home from
+  ``<prefix>/bin/jvm-unknown-java25-ghc*`` and appends
+  ``deps/*.jar`` (the darwin-3 5,410-compile discovery failure).
 
 The pool tests speak to a stub worker over the same JSONL protocol
 (the real ``ResidentSourceWorker`` JVM is covered by
@@ -28,12 +34,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import stat
 import sys
 import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "scripts"
@@ -537,6 +545,288 @@ class WarmColdEquivalenceTest(unittest.TestCase):
                 self.assertGreater(pool.spawn_count, first_spawns)
             finally:
                 pool.close()
+
+
+# Stub worker variant that reports its own environment: the compile
+# echo carries GHC_JVM_HOME (and a merge marker) so tests observe
+# exactly what the spawned JVM received.
+ENV_STUB_WORKER = """#!/usr/bin/env python3
+import json
+import os
+import sys
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        req = json.loads(line)
+    except Exception:
+        sys.stdout.write(json.dumps({"id": None, "rc": 2, "stdout": "",
+                                     "stderr": "malformed request",
+                                     "elapsed_ms": 0}) + "\\n")
+        sys.stdout.flush()
+        continue
+    if not isinstance(req, dict):
+        sys.stdout.write("[]\\n")
+        sys.stdout.flush()
+        continue
+    if req.get("op") == "ping":
+        sys.stdout.write(json.dumps({"ok": True,
+                                     "id": req.get("id")}) + "\\n")
+        sys.stdout.flush()
+        continue
+    sys.stdout.write(json.dumps({"id": req.get("id"), "rc": 0,
+                                 "stdout": "HOME=" + os.environ.get("GHC_JVM_HOME", "") + ";MARKER=" + os.environ.get("WARM_PROBE_MARKER", ""),
+                                 "stderr": "", "elapsed_ms": 0}) + "\\n")
+    sys.stdout.flush()
+"""
+
+
+def _env_pool(tmp, home, **kwargs):
+    worker = _executable(Path(tmp) / "env-worker", ENV_STUB_WORKER)
+    kwargs.setdefault("worker_argv", [sys.executable, str(worker)])
+    kwargs.setdefault("env", {"GHC_JVM_HOME": str(home)})
+    return warm.WarmCompilerPool(**kwargs)
+
+
+def _clean_env():
+    """os.environ without GHC_JVM_HOME (the darwin-3 starting state)."""
+    return {k: v for k, v in os.environ.items() if k != "GHC_JVM_HOME"}
+
+
+def _prefix_tree(tmp):
+    """Fake install tree: <prefix>/bin/jvm-unknown-java25-ghc-java + deps."""
+    prefix = Path(tmp) / "pixel-prefix"
+    (prefix / "bin").mkdir(parents=True)
+    comp = _executable(prefix / "bin" / "jvm-unknown-java25-ghc-java",
+                       "#!/bin/sh\nexit 0\n")
+    deps = prefix / "libexec" / "ghc-jvm" / "deps"
+    deps.mkdir(parents=True)
+    (deps / "b.jar").write_text("b", encoding="utf-8")
+    (deps / "a.jar").write_text("a", encoding="utf-8")
+    return prefix, comp
+
+
+class WarmEnvProbePositiveTest(unittest.TestCase):
+    """+ : ``env=`` reaches the worker JVM; the startup probe passes clean."""
+
+    def test_env_propagates_ghc_jvm_home_to_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "prefix"
+            home.mkdir()
+            pool = _env_pool(tmp, home)
+            try:
+                pool.probe(timeout_ms=5000, cwd=tmp)
+                rc, out, _ = pool.compile(["--version"], tmp, 5000)
+            finally:
+                pool.close()
+            self.assertEqual(rc, 0)
+            self.assertIn("HOME=" + str(home), out)
+
+    def test_pool_env_merges_onto_process_env(self):
+        # env= overrides merge: ambient entries survive, the pinned
+        # home wins.
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "prefix"
+            home.mkdir()
+            with mock.patch.dict(os.environ, {"WARM_PROBE_MARKER": "m1"}):
+                pool = _env_pool(tmp, home)
+                try:
+                    rc, out, _ = pool.compile(["--version"], tmp, 5000)
+                finally:
+                    pool.close()
+            self.assertEqual(rc, 0)
+            self.assertIn("HOME=" + str(home), out)
+            self.assertIn("MARKER=m1", out)
+
+    def test_no_env_inherits_process_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "prefix"
+            home.mkdir()
+            worker = _executable(Path(tmp) / "env-worker", ENV_STUB_WORKER)
+            with mock.patch.dict(os.environ, {"GHC_JVM_HOME": str(home)}):
+                pool = warm.WarmCompilerPool(
+                    worker_argv=[sys.executable, str(worker)])
+                try:
+                    pool.probe(timeout_ms=5000, cwd=tmp)
+                    rc, out, _ = pool.compile(["--version"], tmp, 5000)
+                finally:
+                    pool.close()
+            self.assertEqual(rc, 0)
+            self.assertIn("HOME=" + str(home), out)
+
+
+class WarmEnvProbeNegativeTest(unittest.TestCase):
+    """- : missing/broken home or dead worker fails the probe, exit 2."""
+
+    def test_probe_refuses_missing_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = _executable(Path(tmp) / "env-worker", ENV_STUB_WORKER)
+            with mock.patch.dict(os.environ, _clean_env(), clear=True):
+                pool = warm.WarmCompilerPool(
+                    worker_argv=[sys.executable, str(worker)],
+                    spawn_timeout_s=5.0)
+                try:
+                    with self.assertRaises(warm.WarmWorkerError):
+                        pool.probe(timeout_ms=5000, cwd=tmp)
+                finally:
+                    pool.close()
+
+    def test_probe_refuses_broken_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pool = _env_pool(tmp, Path(tmp) / "absent-prefix")
+            try:
+                with self.assertRaises(warm.WarmWorkerError):
+                    pool.probe(timeout_ms=5000, cwd=tmp)
+            finally:
+                pool.close()
+
+    def test_probe_refuses_unstartable_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "prefix"
+            home.mkdir()
+            pool = warm.WarmCompilerPool(
+                worker_argv=["/nonexistent-warm-worker-binary-xyz"],
+                env={"GHC_JVM_HOME": str(home)}, spawn_timeout_s=5.0)
+            try:
+                with self.assertRaises(warm.WarmWorkerError):
+                    pool.probe(timeout_ms=5000, cwd=tmp)
+            finally:
+                pool.close()
+
+    def test_matrix_probe_failure_exits_2_without_outcomes(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "prefix"
+            home.mkdir()
+            src = _ghcsource_with(tmp, "s", ["A"])
+            comp = _executable(Path(tmp) / "compiler", EXIT_ZERO_COMPILER)
+            catalog = _write(Path(tmp) / "catalog.json",
+                             json.dumps(_mini_catalog(
+                                 [("A", "compile", [], None)])))
+            out = Path(tmp) / "out"
+            argv = ["--catalog", str(catalog), "--ghc-source", str(src),
+                    "--target", "jvm", "--compiler", str(comp),
+                    "--way", "normal", "--commit", "abc123",
+                    "--out-dir", str(out), "--jobs", "1",
+                    "--warm-worker", "--worker-classpath", "no-such-cp"]
+            with mock.patch.dict(os.environ, {"GHC_JVM_HOME": str(home)}):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = runner.main(argv)
+            # Fail closed before one test runs: no per-test results,
+            # no checkpoint stream, no summary or shard doc.
+            self.assertEqual(rc, 2)
+            self.assertIn("startup probe failed", err.getvalue())
+            self.assertEqual(list(out.rglob("result.json")), [])
+            self.assertFalse((out / "summary.json").exists())
+            self.assertFalse((out / "matrix-run.json").exists())
+            self.assertFalse((out / "outcomes.jsonl").exists())
+
+
+class WarmDiscoveryRegressionTest(unittest.TestCase):
+    """regression: darwin-3 --warm-worker infers home + deps, else exits 2."""
+
+    def _matrix(self, tmp, compiler, classpath, way="normal"):
+        src = _ghcsource_with(tmp, "s", ["A"])
+        catalog = _write(Path(tmp) / "catalog.json",
+                         json.dumps(_mini_catalog(
+                             [("A", "compile", [], None)])))
+        out = Path(tmp) / "out"
+        return (["--catalog", str(catalog), "--ghc-source", str(src),
+                 "--target", "jvm", "--compiler", str(compiler),
+                 "--way", way, "--commit", "abc123",
+                 "--out-dir", str(out), "--jobs", "1",
+                 "--warm-worker", "--worker-classpath", classpath], out)
+
+    def test_infers_home_and_appends_deps_sorted_deduped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix, comp = _prefix_tree(tmp)
+            deps = prefix / "libexec" / "ghc-jvm" / "deps"
+            # b.jar is already on the classpath: it must not duplicate,
+            # and a.jar joins in sorted order after the existing entries.
+            argv, out = self._matrix(
+                tmp, comp, os.pathsep.join(["base", str(deps / "b.jar")]))
+            seen: dict = {}
+
+            class RecPool:
+                def __init__(self, **kwargs):
+                    seen.update(kwargs)
+
+                def probe(self):
+                    seen["probed"] = True
+
+                def compile(self, argv, cwd, timeout_ms):
+                    return 0, "", ""
+
+                def close(self):
+                    seen["closed"] = True
+
+            real_pool = runner._warm.WarmCompilerPool
+            runner._warm.WarmCompilerPool = RecPool
+            try:
+                with mock.patch.dict(os.environ, _clean_env(), clear=True):
+                    rc = runner.main(argv)
+                    self.assertEqual(os.environ["GHC_JVM_HOME"], str(prefix))
+            finally:
+                runner._warm.WarmCompilerPool = real_pool
+            self.assertEqual(rc, 0)
+            self.assertTrue(seen.get("probed"))
+            self.assertEqual(seen.get("env"), {"GHC_JVM_HOME": str(prefix)})
+            self.assertEqual(seen.get("classpath"),
+                             os.pathsep.join(["base", str(deps / "b.jar"),
+                                              str(deps / "a.jar")]))
+            # The campaign ran live on the worker: exactly one PASS.
+            summary = json.loads((out / "summary.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(summary["summary"], {"PASS": 1})
+
+    def test_no_env_no_prefix_exits_2_without_outcomes(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as tmp:
+            # A bare compiler name carries no install prefix to infer.
+            comp = _executable(Path(tmp) / "compiler", EXIT_ZERO_COMPILER)
+            argv, out = self._matrix(tmp, comp, "base-cp")
+            with mock.patch.dict(os.environ, _clean_env(), clear=True):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = runner.main(argv)
+            self.assertEqual(rc, 2)
+            self.assertIn("GHC_JVM_HOME", err.getvalue())
+            self.assertEqual(list(out.rglob("result.json")), [])
+            self.assertFalse((out / "summary.json").exists())
+            self.assertFalse((out / "matrix-run.json").exists())
+
+    def test_infer_prefix_helpers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix, comp = _prefix_tree(tmp)
+            self.assertEqual(runner.infer_install_prefix(str(comp)), prefix)
+            # Wrong driver name, missing bin/ parent, or missing
+            # libexec/ghc-jvm all refuse (None) instead of guessing.
+            self.assertIsNone(runner.infer_install_prefix(
+                str(Path(tmp) / "compiler")))
+            self.assertIsNone(runner.infer_install_prefix(
+                str(prefix / "jvm-unknown-java25-ghc-java")))
+            bare = Path(tmp) / "other-prefix" / "bin"
+            bare.mkdir(parents=True)
+            other = _executable(bare / "jvm-unknown-java25-ghc",
+                                "#!/bin/sh\nexit 0\n")
+            self.assertIsNone(runner.infer_install_prefix(str(other)))
+
+    def test_augment_classpath_helpers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix, _ = _prefix_tree(tmp)
+            deps = prefix / "libexec" / "ghc-jvm" / "deps"
+            self.assertEqual(
+                runner.augment_worker_classpath("base", prefix),
+                os.pathsep.join(["base", str(deps / "a.jar"),
+                                 str(deps / "b.jar")]))
+            # Absent deps dir: unchanged, never a crash.
+            self.assertEqual(
+                runner.augment_worker_classpath("base", Path(tmp) / "nope"),
+                "base")
 
 
 if __name__ == "__main__":

@@ -1362,6 +1362,49 @@ def merge_run_store(store_path: Path, catalog_path: Path, args,
     return store
 
 
+def infer_install_prefix(compiler: str) -> Path | None:
+    """Infer ``<prefix>`` from a ``<prefix>/bin/jvm-unknown-java25-ghc*`` path.
+
+    Returns the prefix only when ``<prefix>/libexec/ghc-jvm`` exists;
+    otherwise None so the caller fails closed with an actionable error
+    instead of launching a campaign whose compiles all die at
+    resource discovery (``GHC_JVM_HOME is not set``).
+    """
+    comp = Path(compiler)
+    if not comp.name.startswith("jvm-unknown-java25-ghc"):
+        return None
+    if comp.parent.name != "bin":
+        return None
+    prefix = comp.parent.parent
+    if not (prefix / "libexec" / "ghc-jvm").is_dir():
+        return None
+    return prefix
+
+
+def augment_worker_classpath(classpath: str, prefix: Path) -> str:
+    """Append ``<prefix>/libexec/ghc-jvm/deps/*.jar`` to a classpath.
+
+    Sorted and deterministic, never duplicating entries already
+    present. Returns the classpath unchanged when the deps directory
+    is absent (a worker spawned without e.g. ``bcprov`` fails every
+    compile, so the matrix always augments a known install tree).
+    """
+    deps = prefix / "libexec" / "ghc-jvm" / "deps"
+    if not deps.is_dir():
+        return classpath
+    jars = sorted(deps.glob("*.jar"))
+    if not jars:
+        return classpath
+    parts = classpath.split(os.pathsep) if classpath else []
+    have = set(parts)
+    for jar in jars:
+        entry = str(jar)
+        if entry not in have:
+            parts.append(entry)
+            have.add(entry)
+    return os.pathsep.join(parts)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
@@ -1388,6 +1431,30 @@ def main(argv: list[str] | None = None) -> int:
         print("matrix: --warm-worker requires --worker-classpath",
               file=sys.stderr)
         return 2
+    # Warm-worker resource discovery fails closed here (exit 2): the
+    # resident JVM discovers its install tree from GHC_JVM_HOME alone,
+    # so when the variable is unset the prefix is inferred from
+    # --compiler (<prefix>/bin/jvm-unknown-java25-ghc*) and exported;
+    # otherwise the campaign aborts before any test runs instead of
+    # failing every compile at resource discovery.
+    warm_home: Path | None = None
+    if args.warm_worker:
+        raw_home = (os.environ.get("GHC_JVM_HOME") or "").strip()
+        if raw_home:
+            warm_home = Path(raw_home)
+        else:
+            inferred = infer_install_prefix(args.compiler)
+            if inferred is None:
+                print("matrix: --warm-worker needs GHC_JVM_HOME: it is not set "
+                      f"and --compiler {args.compiler!r} is not a "
+                      "<prefix>/bin/jvm-unknown-java25-ghc* path with "
+                      "<prefix>/libexec/ghc-jvm present; set GHC_JVM_HOME "
+                      "to the install prefix", file=sys.stderr)
+                return 2
+            warm_home = inferred
+            os.environ["GHC_JVM_HOME"] = str(inferred)
+        args.worker_classpath = augment_worker_classpath(
+            args.worker_classpath, warm_home)
     reuse_map = None
     if args.reuse_compile_from:
         try:
@@ -1445,12 +1512,25 @@ def main(argv: list[str] | None = None) -> int:
     warm_pool = None
     if args.warm_worker:
         assert _warm is not None  # guarded above
+        assert warm_home is not None  # set by the discovery guard above
         try:
             warm_pool = _warm.WarmCompilerPool(
                 java=args.worker_java, classpath=args.worker_classpath,
-                recycle_every=args.worker_recycle_every)
+                recycle_every=args.worker_recycle_every,
+                env={"GHC_JVM_HOME": str(warm_home)})
         except ValueError as exc:
             print(f"matrix: {exc}", file=sys.stderr)
+            return 2
+        # Fail-fast startup probe (exit 2, pool closed): a worker that
+        # cannot start or lacks GHC_JVM_HOME must never see one test,
+        # let alone blast out thousands of bogus outcomes.
+        try:
+            warm_pool.probe()
+        except Exception as exc:  # noqa: BLE001 -- fail closed, exit 2
+            print(f"matrix: warm worker startup probe failed: {exc}",
+                  file=sys.stderr)
+            warm_pool.close()
+            args.warm_pool = None
             return 2
         args.warm_pool = warm_pool
     try:

@@ -33,6 +33,7 @@ Standard library only.
 from __future__ import annotations
 
 import json
+import os
 import select
 import subprocess
 import sys
@@ -126,12 +127,23 @@ def _is_matrix_status(value: str) -> bool:
 class _Worker:
     """One persistent resident-worker subprocess (single-flight)."""
 
-    def __init__(self, argv: list[str], spawn_timeout_s: float) -> None:
+    def __init__(self, argv: list[str], spawn_timeout_s: float,
+                 env: dict[str, str] | None = None) -> None:
+        # ``env`` overrides merge onto ``os.environ``: the worker JVM
+        # discovers its install tree from ``GHC_JVM_HOME`` (never
+        # ambient tools), so a pool spawned without it would fail every
+        # later compile at resource discovery. Callers that need a
+        # pinned home pass it here; ``None`` inherits the process env.
+        if env is None:
+            spawn_env: dict[str, str] | None = None
+        else:
+            spawn_env = dict(os.environ)
+            spawn_env.update(env)
         try:
             self.proc = subprocess.Popen(
                 argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, text=True, encoding="utf-8",
-                errors="replace", start_new_session=True)
+                errors="replace", start_new_session=True, env=spawn_env)
         except OSError as exc:
             raise WarmWorkerError(f"worker spawn failed: {exc}") from exc
         self._stderr_tail: deque[str] = deque(maxlen=32)
@@ -231,12 +243,14 @@ class WarmCompilerPool:
     ``[java, "-cp", classpath, RESIDENT_WORKER_MAIN]``. ``classpath``
     is required for the production spawn. ``recycle_every`` bounds how
     many requests one JVM serves before proactive retirement; values
-    below 1 are rejected.
+    below 1 are rejected. ``env`` pins worker-subprocess environment
+    entries (notably ``GHC_JVM_HOME``) merged onto ``os.environ``.
     """
 
     def __init__(self, java: str = "java", classpath: str | None = None,
                  recycle_every: int = 500, spawn_timeout_s: float = 120.0,
-                 worker_argv: list[str] | None = None) -> None:
+                 worker_argv: list[str] | None = None,
+                 env: dict[str, str] | None = None) -> None:
         if recycle_every < 1:
             raise ValueError(
                 f"recycle_every must be >= 1, got {recycle_every}")
@@ -245,6 +259,9 @@ class WarmCompilerPool:
                 raise ValueError("classpath is required to spawn the worker JVM")
             worker_argv = [java, "-cp", classpath, RESIDENT_WORKER_MAIN]
         self._argv = list(worker_argv)
+        # Pinned worker-subprocess entries (notably GHC_JVM_HOME)
+        # merged onto os.environ at spawn; None inherits the process env.
+        self._env = dict(env) if env is not None else None
         self._recycle_every = recycle_every
         self._spawn_timeout_s = spawn_timeout_s
         self._local = threading.local()
@@ -265,7 +282,7 @@ class WarmCompilerPool:
             return self._id
 
     def _spawn(self) -> _Worker:
-        worker = _Worker(list(self._argv), self._spawn_timeout_s)
+        worker = _Worker(list(self._argv), self._spawn_timeout_s, self._env)
         with self._lock:
             self.spawn_count += 1
             self._all.add(worker)
@@ -321,6 +338,42 @@ class WarmCompilerPool:
                 return None, "", f"warm worker failed: {exc}"
         return self._finish(worker, response)
 
+    def probe(self, timeout_ms: int = 60000,
+              cwd: str | Path | None = None) -> None:
+        """Fail-fast startup health check; raises on any misconfiguration.
+
+        Verifies the worker's effective environment names a real
+        ``GHC_JVM_HOME`` install prefix (the JVM discovers its install
+        tree from that variable alone -- neither the spawn-time ping
+        nor ``--version`` reaches resource discovery, so a smoke
+        request without this check would pass and defer the failure
+        to every later compile), then serves one trivial ``--version``
+        request through the pool. Raises :class:`WarmWorkerError` when
+        the home is missing/broken, the worker cannot start, or the
+        smoke request is not served cleanly. Callers fail closed
+        (exit 2) instead of launching a campaign on a dead pool.
+        """
+        effective = dict(os.environ)
+        if self._env:
+            effective.update(self._env)
+        home = (effective.get("GHC_JVM_HOME") or "").strip()
+        if not home:
+            raise WarmWorkerError(
+                "worker startup probe refused: GHC_JVM_HOME is not set; "
+                "the driver discovers an install tree, never ambient tools")
+        if not Path(home).is_dir():
+            raise WarmWorkerError(
+                f"worker startup probe refused: GHC_JVM_HOME={home!r} "
+                "is not an existing directory")
+        rc, _out, err = self.compile(["--version"], cwd or os.getcwd(),
+                                     timeout_ms)
+        if rc is None:
+            raise WarmWorkerError(
+                f"worker startup probe failed to serve --version: {err}")
+        if rc != 0:
+            raise WarmWorkerError(
+                f"worker startup probe refused --version: rc={rc} {err!r}")
+
     def _finish(self, worker: _Worker,
                 response: dict) -> tuple[int | None, str, str]:
         try:
@@ -375,16 +428,33 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--classpath", default=None)
     ap.add_argument("--worker-argv", nargs=argparse.REMAINDER, default=None,
                     help="explicit worker spawn command (overrides --java/--classpath)")
+    ap.add_argument("--env", action="append", default=[],
+                    metavar="KEY=VALUE",
+                    help="extra worker-subprocess environment entry "
+                    "(repeatable; notably GHC_JVM_HOME)")
     parsed = ap.parse_args(argv)
     worker_argv = parsed.worker_argv or None
+    env: dict[str, str] = {}
+    for item in parsed.env:
+        if "=" not in item:
+            print(f"testsuite_warm_worker: --env needs KEY=VALUE, got {item!r}",
+                  file=sys.stderr)
+            return 2
+        key, value = item.split("=", 1)
+        env[key] = value
     try:
         pool = WarmCompilerPool(java=parsed.java, classpath=parsed.classpath,
-                                worker_argv=worker_argv)
+                                worker_argv=worker_argv,
+                                env=env or None)
     except ValueError as exc:
         print(f"testsuite_warm_worker: {exc}", file=sys.stderr)
         return 2
     try:
+        pool.probe()
         rc, out, err = pool.compile(["--help"], ".", 60000)
+    except WarmWorkerError as exc:
+        print(f"testsuite_warm_worker: {exc}", file=sys.stderr)
+        return 2
     finally:
         pool.close()
     print(f"warm worker smoke: rc={rc} stdout={len(out)}B stderr={len(err)}B")
