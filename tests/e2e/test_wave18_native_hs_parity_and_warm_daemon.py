@@ -292,8 +292,8 @@ class TestFastPathSources(unittest.TestCase):
 BASE_INCLUDE_DIRS = (
     "native-hs/classfile-writer",
     "native-hs/plan",
-    "native-hs/jstg-reader",
-    "native-hs/jstg-ast",
+    "native-hs/jstg",
+    "native-hs/jstg",
     "native-hs/link-metadata",
     "native-hs/metadata-reachability",
 )
@@ -495,7 +495,7 @@ class TestRealHaskellFastPathProbe(HaskellProbeBase):
         cls.classes.mkdir(parents=True, exist_ok=True)
         cls._ghc_build(cls.ghc, cls.workdir, cls.env,
                        FASTPATH_PROBE_HS, cls.probe,
-                       extra_dirs=["native-hs/jstg-lowerer",
+                       extra_dirs=["native-hs/jstg",
                                    "native-hs/worker-encoder"],
                        extra_pkgs=["unix"],
                        extra_files=[str(DAEMON_C)])

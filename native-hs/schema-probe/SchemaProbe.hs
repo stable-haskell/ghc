@@ -17,8 +17,8 @@
 -- text-2.1.3 (BSD-2-Clause). Reuses BoundedInput and Jstg.Json read-only.
 -- Suggested strict build (owned -outputdir/-dumpdir required by caller):
 -- ghc --make -Wall -Werror -threaded -rtsopts -hide-all-packages
---   -package base -package bytestring -package text -inative-hs/jstg-input
---   -inative-hs/jstg-reader -inative-hs/jstg-validate
+--   -package base -package bytestring -package text -inative-hs/jstg
+--   -inative-hs/jstg
 --   -inative-hs/boot-canonical-json -inative-hs/schema-probe SchemaProbe.hs
 {-# LANGUAGE BangPatterns #-}
 module Main (main) where

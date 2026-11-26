@@ -485,10 +485,10 @@ def resolve_cell_source(cell: dict, build_dir: Path) -> Path:
 
 
 def harness_include_dirs(cell: dict) -> list[Path]:
-    """Extra GHC -i roots: harness always, jstg-reader for json-parse-render."""
+    """Extra GHC -i roots: harness always, jstg for json-parse-render."""
     dirs = [HARNESS_DIR]
     if cell["id"] == "json-parse-render":
-        dirs.append(ROOT / "native-hs" / "jstg-reader")
+        dirs.append(ROOT / "native-hs" / "jstg")
     return dirs
 
 
@@ -571,7 +571,7 @@ def _stage_full_backend_sources(
         for extra in sorted(src_dir.glob("*.c")):
             _shutil.copy2(extra, staging / extra.name)
     if cell["id"] == "json-parse-render":
-        json_hs = ROOT / "native-hs" / "jstg-reader" / "Jstg" / "Json.hs"
+        json_hs = ROOT / "native-hs" / "jstg" / "Jstg" / "Json.hs"
         if json_hs.is_file():
             dest = staging / "Jstg" / "Json.hs"
             dest.parent.mkdir(parents=True, exist_ok=True)

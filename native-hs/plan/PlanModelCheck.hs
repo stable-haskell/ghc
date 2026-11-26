@@ -3,7 +3,7 @@
 --
 -- Run from the repository root (fixture paths are repo-root-relative):
 --
--- > ghc --make native-hs/plan/PlanModelCheck.hs -o /tmp/planmodelcheck -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer
+-- > ghc --make native-hs/plan/PlanModelCheck.hs -o /tmp/planmodelcheck -inative-hs/plan -inative-hs/jstg
 -- > /tmp/planmodelcheck
 --
 -- Accept leg: the two-raw-int MVP worker (signed @<#@ branch,

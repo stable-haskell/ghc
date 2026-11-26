@@ -21,7 +21,7 @@
 -- their existing behavior. This checks Validate, not full native admission.
 --
 -- Build: pinned GHC 9.14, -Wall -Werror -hide-all-packages -package base,
--- with the existing jstg-reader and jstg-validate import paths and owned
+-- with the existing jstg and jstg import paths and owned
 -- output/dump directories. Native execution remains separately leased.
 module Main (main) where
 

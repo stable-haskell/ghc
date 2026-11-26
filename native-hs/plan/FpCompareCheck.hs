@@ -20,7 +20,7 @@
 --
 -- Build with pinned GHC, -Wall -Werror -hide-all-packages -package base
 -- and -i paths for plan, plan-model (PlanAdmission only),
--- jstg-reader, jstg-lowerer and worker-encoder. Run the resulting check
+-- jstg and worker-encoder. Run the resulting check
 -- under the existing bounded sandbox. Makefile wiring is the
 -- integrator's seam dependency (this directory is unwired pre-freeze).
 module Main (main) where

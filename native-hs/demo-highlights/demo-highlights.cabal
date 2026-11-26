@@ -28,7 +28,7 @@ library
   import:           warnings
   hs-source-dirs:
       .
-      ../jstg-cas
+      ../jstg
   build-depends:
       base >= 4.18 && < 5
     , bytestring
@@ -48,7 +48,7 @@ executable ghc-demo-highlights
   main-is:          DemoHighlightsMain.hs
   hs-source-dirs:
       .
-      ../jstg-cas
+      ../jstg
   build-depends:
       base >= 4.18 && < 5
     , bytestring
@@ -64,7 +64,7 @@ executable demo-highlights-check
   main-is:          DemoHighlightsCheck.hs
   hs-source-dirs:
       .
-      ../jstg-cas
+      ../jstg
   build-depends:
       base >= 4.18 && < 5
     , bytestring

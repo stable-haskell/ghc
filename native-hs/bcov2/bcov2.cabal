@@ -29,7 +29,7 @@ library
   import:           warnings
   hs-source-dirs:
       .
-      ../jstg-cas
+      ../jstg
   build-depends:
       base >= 4.18 && < 5
     , bytestring

@@ -120,10 +120,10 @@ SINGLE_DOC = "Main"
 
 # Committed read-only bridge sources this lane consumes (never edits).
 BRIDGE_SOURCES = [
-    "native-hs/jstg-reader/GateCheck.hs",
-    "native-hs/jstg-reader/Jstg/Gate.hs",
-    "native-hs/jstg-reader/Jstg/Json.hs",
-    "native-hs/jstg-lowerer/Lowerer.hs",
+    "native-hs/jstg/GateCheck.hs",
+    "native-hs/jstg/Jstg/Gate.hs",
+    "native-hs/jstg/Jstg/Json.hs",
+    "native-hs/jstg/Lowerer.hs",
     "native-hs/worker-encoder/EncoderMain.hs",
     "native-hs/worker-encoder/T1Encoder.hs",
     "jvm/compiler/test/ghcjvm/compiler/ir/T1Program.java",

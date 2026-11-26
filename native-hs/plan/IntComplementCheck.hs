@@ -9,7 +9,7 @@
 --
 -- Future strict build: pinned GHC -Wall -Werror -hide-all-packages -package base
 -- with -i plan, plan-int-negate,
--- plan-int-bit, plan-model, jstg-reader, jstg-lowerer, worker-encoder.
+-- plan-int-bit, plan-model, jstg, worker-encoder.
 -- Existing bounded sandbox/guard only; no production/shared wiring here.
 module Main (main) where
 

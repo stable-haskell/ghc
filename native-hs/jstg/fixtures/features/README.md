@@ -8,7 +8,7 @@ mismatches are `Fail`, while walk-critical malformed or unsupported syntax is
 Run the independent check from the repository root:
 
 ```
-python3 native-hs/jstg-validate/fixtures/features/check_oracle.py --actual /PATH/TO/ae554/Main.jstg.json
+python3 native-hs/jstg/fixtures/features/check_oracle.py --actual /PATH/TO/ae554/Main.jstg.json
 ```
 
 The script binds the exact actual document, protected Python/schema/spec bytes,
@@ -32,8 +32,8 @@ vectors intentionally violate another semantic rule (notably nonempty con
 18 `uncovered` vectors violate schema/header/walk prerequisites and are not
 claimed as V2.5-positive documents.
 
-Compile with the pinned GHC, `-Wall -Werror`, both `native-hs/jstg-reader` and
-`native-hs/jstg-validate` import directories, and owned output directories.
+Compile with the pinned GHC, `-Wall -Werror`, both `native-hs/jstg` and
+`native-hs/jstg` import directories, and owned output directories.
 `FeatureValidateCheck ACTUAL CORPUS` checks 162 predicates. `check_oracle.py`
 also accepts `--native /PATH/TO/feature-check` to run that checker through the
 existing filesystem/network/CPU/wall-bound sandbox (60 CPU / 120 wall seconds).

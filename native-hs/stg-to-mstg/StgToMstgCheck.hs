@@ -51,17 +51,17 @@
 -- nonzero exit plus stderr.
 --
 -- Build (mirrors the @check-mstg-ir@ recipe flags plus the bridge and
--- image dirs; @jstg-cas@ and @got-info-table@ are transitive needs of
+-- image dirs; @jstg@ and @got-info-table@ are transitive needs of
 -- 'MachOWriter'\/'MstgToArm64Atoms'):
 --
 -- @
 -- ghc --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \\
 --   -package base -package bytestring -package containers \\
 --   -package directory -package filepath -package process \\
---   -inative-hs\/stg-to-mstg -inative-hs\/mstg-ir -inative-hs\/jstg-ast \\
---   -inative-hs\/jstg-reader -inative-hs\/jstg-input \\
+--   -inative-hs\/stg-to-mstg -inative-hs\/mstg-ir -inative-hs\/jstg \\
+--   -inative-hs\/jstg -inative-hs\/jstg \\
 --   -inative-hs\/mstg-backend-bridge -inative-hs\/cil-writer \\
---   -inative-hs\/image-writer -inative-hs\/jstg-cas \\
+--   -inative-hs\/image-writer -inative-hs\/jstg \\
 --   -inative-hs\/got-info-table \\
 --   -main-is Main native-hs\/stg-to-mstg\/StgToMstgCheck.hs \\
 --   -o stg-to-mstg-check

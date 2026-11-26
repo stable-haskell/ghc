@@ -40,7 +40,7 @@
 --   -package directory -package filepath -package process \
 --   -inative-hs/clr-bench -inative-hs/mstg-ir \
 --   -inative-hs/mstg-backend-bridge -inative-hs/cil-writer \
---   -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+--   -inative-hs/jstg \
 --   -main-is Main native-hs/clr-bench/ClrBenchCheck.hs \
 --   -o bin/clr-bench-check
 -- @

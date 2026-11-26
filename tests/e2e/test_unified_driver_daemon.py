@@ -851,8 +851,8 @@ DAEMON_ENV_KEYS = (
 INCLUDE_DIRS = (
     "native-hs/classfile-writer",
     "native-hs/plan",
-    "native-hs/jstg-reader",
-    "native-hs/jstg-ast",
+    "native-hs/jstg",
+    "native-hs/jstg",
     "native-hs/link-metadata",
     "native-hs/metadata-reachability",
 )

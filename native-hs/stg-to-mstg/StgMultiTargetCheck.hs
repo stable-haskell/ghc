@@ -44,8 +44,8 @@
 --   -package filepath -package process -package unix -package array \\
 --   -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/cil-writer \\
 --   -inative-hs/image-writer -inative-hs/got-info-table \\
---   -inative-hs/x86_64-codegen -inative-hs/jstg-ast -inative-hs/jstg-reader \\
---   -inative-hs/jstg-input -inative-hs/jstg-cas \\
+--   -inative-hs/x86_64-codegen -inative-hs/jstg \\
+--   -inative-hs/jstg \\
 --   -main-is Main native-hs/stg-to-mstg/StgMultiTargetCheck.hs \\
 --   -o stg-multi-target-check
 -- @

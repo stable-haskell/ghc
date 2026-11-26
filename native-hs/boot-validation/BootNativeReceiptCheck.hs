@@ -13,8 +13,8 @@
 -- Usage: boot-native-receipt-check
 --
 -- Strict pinned GHC -Wall -Werror, base, bytestring, directory, filepath,
--- text and unix, with -i boot-validation, installed-resources, jstg-input,
--- jstg-validate, boot-canonical-json and jstg-reader.
+-- text and unix, with -i boot-validation, installed-resources, jstg,
+-- jstg, boot-canonical-json and jstg.
 module Main (main) where
 
 import BootNativeGate

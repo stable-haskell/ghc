@@ -1876,7 +1876,7 @@ public final class WaveCasSlice1MstgHasherCheck {
   //
   // Hand-built fixtures with wire-canonical spellings (lowercase rep/literal
   // types, primop kinds) mirrored one-for-one in
-  // native-hs/jstg-cas/MstgCasHasherCheck.hs. Both sides must print the same
+  // native-hs/jstg/MstgCasHasherCheck.hs. Both sides must print the same
   // 256-bit H_mstg hex digests.
 
   static Jstg.Doc svecSingleton() {

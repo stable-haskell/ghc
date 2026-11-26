@@ -54,7 +54,7 @@ exactly-one overlap, object/numeric equality, and resource refusals.
 Run the protected pure oracle with the pinned Python interpreter:
 
 ```
-python3 -B native-hs/jstg-validate/fixtures/schema-native/check_oracle.py \
+python3 -B native-hs/jstg/fixtures/schema-native/check_oracle.py \
   --actual /absolute/path/to/producer/jstg/Main.jstg.json
 ```
 

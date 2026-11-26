@@ -33,7 +33,7 @@
 -- sanitized pinned SDK/otool PATH. Controller and guests use C.UTF-8 as the
 -- protected manifest requires. No network, fixture/oracle change or new runner.
 -- Build -Wall -Werror -threaded -rtsopts with the existing six boot packages
--- and native-driver/installed-resources/jstg-input/jstg-reader/proc-adapter.
+-- and native-driver/installed-resources/jstg/proc-adapter.
 -- Tool wall120s/CPU60 (CLI wall300s), bounded capture, adapter +15s; an outer
 -- cumulative wall cap and owned-tree cleanup remain mandatory.
 --

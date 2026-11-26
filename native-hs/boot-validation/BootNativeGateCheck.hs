@@ -32,8 +32,8 @@
 -- read exactly like the installed driver snapshot.
 --
 -- Strict pinned GHC -Wall -Werror, base, bytestring, directory and
--- filepath, with -i boot-validation, jstg-input, jstg-validate,
--- jstg-reader.
+-- filepath, with -i boot-validation, jstg,
+-- jstg.
 module Main (main) where
 
 import BootNativeGate

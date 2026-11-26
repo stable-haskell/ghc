@@ -3,9 +3,9 @@
 --
 -- Pinned GHC 9.14, base only:
 -- ghc --make -Wall -Werror -hide-all-packages -package base
---   -inative-hs/jstg-reader -inative-hs/jstg-validate
---   native-hs/jstg-validate/LiteralValidateCheck.hs -outputdir OWNED -o OWNED/check
--- check ACTUAL_AE554.json native-hs/jstg-validate/fixtures/literals
+--   -inative-hs/jstg
+--   native-hs/jstg/LiteralValidateCheck.hs -outputdir OWNED -o OWNED/check
+-- check ACTUAL_AE554.json native-hs/jstg/fixtures/literals
 -- Companion check_oracle.py binds all protected references and byte-identical
 -- real captures; this executable checks their same fixed V7.2 expectations.
 module Main where

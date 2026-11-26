@@ -3,7 +3,7 @@
 -- Synthetic source-admission, physical-plan and independent signed-width
 -- oracle checks. They are not frontend capture or runtime qualification.
 -- Future strict build uses the bounded native-hs source-check driver with
--- plan-sized-int-arithmetic-literal, plan-model, jstg-reader/jstg-lowerer,
+-- plan-sized-int-arithmetic-literal, plan-model, jstg,
 -- worker-encoder and plan-int8-arithmetic on the include path. GHC/native/JAR
 -- execution is UNRUN.
 module Main (main) where

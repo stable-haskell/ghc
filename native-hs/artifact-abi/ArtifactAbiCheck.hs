@@ -813,7 +813,7 @@ candidateDirs =
   , ".build/testsuite-closure"
   , "/private/tmp/ts-chk/jstg"
   , "/private/tmp/ts-chk/opt"
-  , "native-hs/jstg-input/fixtures"
+  , "native-hs/jstg/fixtures"
   ]
 
 -- | Live proofs over real boot documents (or a labeled skip).

@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | V2.5-only second-checker corpus driver; never the independent oracle.
 --
--- ghc --make -Wall -Werror -inative-hs/jstg-reader
---   -inative-hs/jstg-validate native-hs/jstg-validate/FeatureValidateCheck.hs
+-- ghc --make -Wall -Werror -inative-hs/jstg
+--   -inative-hs/jstg native-hs/jstg/FeatureValidateCheck.hs
 --   -outputdir OWNED -o OWNED/feature-check
--- feature-check ACTUAL_AE554.json native-hs/jstg-validate/fixtures/features
+-- feature-check ACTUAL_AE554.json native-hs/jstg/fixtures/features
 --
 -- The companion check_oracle.py binds ACTUAL bytes and protected reference
 -- hashes, checks schema/header prerequisites, and verifies the independent

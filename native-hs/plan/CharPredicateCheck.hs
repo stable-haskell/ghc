@@ -8,7 +8,7 @@
 --
 -- Build with pinned GHC, -Wall -Werror -hide-all-packages -package base and
 -- -i paths for plan, plan-int-predicate,
--- plan-model, jstg-reader, jstg-lowerer and worker-encoder. Run the resulting
+-- plan-model, jstg and worker-encoder. Run the resulting
 -- check under the existing bounded sandbox.
 module Main (main) where
 

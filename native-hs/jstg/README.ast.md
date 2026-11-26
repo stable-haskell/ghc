@@ -54,10 +54,10 @@ document semantic rules (for example duplicate table IDs) to test that the
 data reader preserves evidence rather than silently overwriting it. Resource
 vectors use opaque metadata and are not accepted-program fixtures.
 
-Maintained strict build: `make native-jstg-ast-check-build` uses the pinned GHC, `--make -Wall -Werror -threaded
+Maintained strict build: `make native-jstg-check-build` uses the pinned GHC, `--make -Wall -Werror -threaded
 -rtsopts -hide-all-packages`, packages `base bytestring text`, include roots
-`native-hs/jstg-ast`, `native-hs/jstg-reader`, `native-hs/jstg-input`,
-`native-hs/jstg-validate`, this `AstCheck.hs`, and separate owned object/dump/
+`native-hs/jstg`, `native-hs/jstg`, `native-hs/jstg`,
+`native-hs/jstg`, this `AstCheck.hs`, and separate owned object/dump/
 binary paths. `make native-canonical-reader-check SCHEMA_JSON=<bound-schema> ACTUAL_JSTG=<bound-document>` also runs the canonical pipeline and decoder boundary checks. Run under
 the existing admitted resource/sandbox guard with `+RTS -M384m -RTS`.
 

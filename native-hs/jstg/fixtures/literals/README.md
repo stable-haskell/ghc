@@ -20,7 +20,7 @@ retains byte-identical real F2 literal and F1 FFI documents plus six in-place
 F2 boundary mutants. `sources.json` binds their protected source paths/hashes.
 
 ```
-python3 native-hs/jstg-validate/fixtures/literals/check_oracle.py --actual /PATH/TO/ae554/Main.jstg.json
+python3 native-hs/jstg/fixtures/literals/check_oracle.py --actual /PATH/TO/ae554/Main.jstg.json
 ```
 
 This non-writing independent check binds Python/schema/spec bytes, checks

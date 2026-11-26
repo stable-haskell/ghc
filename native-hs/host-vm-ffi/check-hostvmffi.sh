@@ -31,7 +31,7 @@ COMMON="-O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
   -package base -package bytestring -package containers \
   -package directory -package filepath \
   -inative-hs/host-vm-ffi -inative-hs/cil-writer \
-  -inative-hs/classfile-writer -inative-hs/jstg-cas \
+  -inative-hs/classfile-writer -inative-hs/jstg \
   -inative-hs/wasmgc-jsffi -inative-hs/wasmgc-writer"
 # shellcheck disable=SC2086
 timeout -k 10 600 "$GHC" --make $COMMON \

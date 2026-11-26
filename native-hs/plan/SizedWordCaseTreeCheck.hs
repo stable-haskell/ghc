@@ -10,7 +10,7 @@
 -- hand-computed high-bit edges.
 --
 -- Future strict build: pinned GHC -Wall -Werror -hide-all-packages -package base
--- with -i plan, jstg-reader, jstg-lowerer.
+-- with -i plan, jstg.
 -- GHC compilation, fresh fixture capture and native/JAR execution are UNRUN.
 module Main (main) where
 

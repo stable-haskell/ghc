@@ -16,7 +16,7 @@
 -- crash or skip: every check below is a total Boolean over a closed list.
 --
 -- Future strict build: pinned GHC -Wall -Werror -hide-all-packages -package base
--- with -i plan, jstg-reader, jstg-lowerer.
+-- with -i plan, jstg.
 -- GHC compilation, fresh fixture capture and native/JAR execution are UNRUN.
 -- This checker performs zero child-process, network, or file-write attempts:
 -- results go only to stdout/stderr.

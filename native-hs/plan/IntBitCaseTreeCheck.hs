@@ -8,7 +8,7 @@
 -- All reps are machine int under the pinned 64-bit profile. Bitwise leaves
 -- use v1.1; Integer bit decomposition is independent of the physical Int64 model.
 -- Build with -Wall -Werror -hide-all-packages -package base, and -i paths for
--- this directory, plan-model, jstg-ast, jstg-reader, jstg-lowerer and
+-- this directory, plan-model, jstg and
 -- worker-encoder and plan-int-case-tree for disjointness controls. No frontend is needed for the pure Check; the original
 -- fixture needs fresh GHC -O1/JAR acceptance.
 module Main (main) where

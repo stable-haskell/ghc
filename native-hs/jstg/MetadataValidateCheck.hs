@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | ONLY V6.4 dead_end declarations and V6.6; full schema/header prerequisite.
 -- ghc --make -Wall -Werror -hide-all-packages -package base
--- -inative-hs/jstg-reader -inative-hs/jstg-validate
--- native-hs/jstg-validate/MetadataValidateCheck.hs -outputdir OWNED -o OWNED/check
+-- -inative-hs/jstg
+-- native-hs/jstg/MetadataValidateCheck.hs -outputdir OWNED -o OWNED/check
 -- Run: check FIXTURE_DIR [BOUND_DOCUMENT ...]
 module Main (main) where
 

@@ -7,7 +7,7 @@
 -- and native/JAR differential remain owed, including minBound wrap.
 --
 -- Build with pinned GHC -Wall -Werror -hide-all-packages -package base and
--- -i paths for plan, jstg-reader, jstg-lowerer and
+-- -i paths for plan, jstg and
 -- worker-encoder. Run the check under the existing bounded sandbox.
 module Main (main) where
 

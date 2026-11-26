@@ -3,7 +3,7 @@
 --
 -- The embedded accept worker mirrors the captured O1 @$wplusOne@
 -- binding body field-for-field as embedded in
--- @native-hs/jstg-reader/GateCheck.hs@ (@baseWorker@); the real
+-- @native-hs/jstg/GateCheck.hs@ (@baseWorker@); the real
 -- captured document is NOT visible in this checkout, so no real-file
 -- acceptance is claimed here -- the integrator runs that leg at
 -- intake. Each of the six mutated negatives must refuse with no
@@ -17,7 +17,7 @@ import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
 -- | Minimal worker mirroring the captured O1 @$wplusOne@ binding body
--- (source: @native-hs/jstg-reader/GateCheck.hs@ @baseWorker@; compact
+-- (source: @native-hs/jstg/GateCheck.hs@ @baseWorker@; compact
 -- JSON, no spaces, so the negative mutations below match exactly one
 -- site each).
 baseWorker :: String

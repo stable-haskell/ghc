@@ -32,8 +32,8 @@
 --   "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages
 --     -package base -package bytestring -package text -inative-hs/plan
 --     -inative-hs/plan -inative-hs/link-metadata
---     -inative-hs/jstg-ast -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json
---     -inative-hs/jstg-reader
+--     -inative-hs/jstg -inative-hs/boot-canonical-json
+--     -inative-hs/jstg
 --     -main-is Main native-hs/plan/ByteArrayLifecycleLowerCheck.hs
 -- and then run the resulting binary under the existing bounded sandbox.
 module Main (main) where

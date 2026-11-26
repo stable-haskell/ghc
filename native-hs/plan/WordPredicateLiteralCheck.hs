@@ -7,7 +7,7 @@
 -- Strict pinned GHC -Wall -Werror, base, and existing module import paths:
 -- plan-word-predicate-literal, plan-word-order, plan-word-equality,
 -- plan-word-bit-literal, plan-word-literal, plan-word, plan-model,
--- jstg-reader, jstg-lowerer, worker-encoder. No new library or alternate
+-- jstg, worker-encoder. No new library or alternate
 -- validation/lowering pipeline.
 module Main (main) where
 

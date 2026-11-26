@@ -37,7 +37,7 @@
 -- JAR ONLY, plain java -jar, denied Nix/network/fork, empty owned HOME/TMPDIR.
 -- Genuine async propagates. Nothing is deleted; caller owns final cleanup.
 -- Build -Wall -Werror -threaded -rtsopts; existing six boot packages and
--- native-driver/installed-resources/jstg-input/jstg-reader/proc-adapter/plan-model.
+-- native-driver/installed-resources/jstg/proc-adapter/plan-model.
 module Main (main) where
 
 import BoundedInput (BoundedInput (..), readBoundedInput)

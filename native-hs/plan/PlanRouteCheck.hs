@@ -4,7 +4,7 @@
 --
 -- Run from the repository root (fixture paths are repo-root-relative):
 --
--- > ghc --make native-hs/plan/PlanRouteCheck.hs -o /tmp/planroutecheck -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder
+-- > ghc --make native-hs/plan/PlanRouteCheck.hs -o /tmp/planroutecheck -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder
 -- > /tmp/planroutecheck
 --
 -- What this proves, using the committed Eq synthetic fixture plus a

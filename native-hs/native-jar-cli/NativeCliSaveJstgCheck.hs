@@ -126,10 +126,10 @@ refusalControls = do
 positiveControls :: FilePath -> IO [Control]
 positiveControls owned = bracket
   (do
-    fresh <- try (createDirectory (owned ++ "/save-jstg-case")) :: IO (Either IOError ())
+    fresh <- try (createDirectory (owned ++ "/save-jstge")) :: IO (Either IOError ())
     case fresh of
       Left err -> ioError err
-      Right () -> return (owned ++ "/save-jstg-case"))
+      Right () -> return (owned ++ "/save-jstge"))
   removeDirectoryRecursive
   (\casedir -> do
     defaults <- parsed [source]

@@ -51,7 +51,7 @@ It reads raw bytes with the protected oracle, never Python's permissive JSON
 reader, and never rewrites expectations.
 
 ```
-python3 -B native-hs/jstg-validate/fixtures/canonical-native/check_oracle.py \
+python3 -B native-hs/jstg/fixtures/canonical-native/check_oracle.py \
   --actual /absolute/path/to/producer/jstg/Main.jstg.json
 ```
 

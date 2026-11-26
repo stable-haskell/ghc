@@ -758,12 +758,12 @@ owned obj\/dumps (pure legs, no tools needed):
 
     .PHONY: native-stm-entry-seq-forward-check-build
     .NOTPARALLEL: native-stm-entry-seq-forward-check-build
-    native-stm-entry-seq-forward-check-build: ## Strict int-forward wrapper checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+    native-stm-entry-seq-forward-check-build: ## Strict int-forward wrapper checks (exact -i closure plan, jstg, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
     	@set -eu; \
     	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqforwardcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-forward-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
     	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
     	  -package base \
-    	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+    	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
     	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-forward-check \
     	  -main-is Main \
     	  native-hs/plan/ModuleStmEntrySeqForwardCheck.hs \

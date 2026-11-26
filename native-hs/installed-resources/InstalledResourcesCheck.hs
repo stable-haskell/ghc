@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Standalone, bounded real-IO checks. Compile with provisioned GHC 9.14:
 -- ghc -Wall -Werror -hide-all-packages -package base -package directory
---     -package filepath -package unix -inative-hs/jstg-reader
+--     -package filepath -package unix -inative-hs/jstg
 --     -inative-hs/installed-resources -outputdir OWNED_DIR
 --     native-hs/installed-resources/InstalledResourcesCheck.hs -o OWNED_DIR/check
 -- Run: check /tmp/jvm-ghc-null-install-ef4a3343-bcofix-20261016

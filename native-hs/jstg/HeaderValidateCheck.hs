@@ -3,9 +3,9 @@
 --
 -- Pinned GHC 9.14, base only:
 -- ghc --make -Wall -Werror -hide-all-packages -package base
---   -inative-hs/jstg-reader -inative-hs/jstg-validate
---   native-hs/jstg-validate/HeaderValidateCheck.hs -outputdir OWNED -o OWNED/check
--- check ACTUAL_AE554.json native-hs/jstg-validate/fixtures/header-native
+--   -inative-hs/jstg
+--   native-hs/jstg/HeaderValidateCheck.hs -outputdir OWNED -o OWNED/check
+-- check ACTUAL_AE554.json native-hs/jstg/fixtures/header-native
 -- Compare verdict classes AND owned-rule finding counts with the independent
 -- protected header.py oracle. Canonical bytes/full schema/program semantics
 -- are separate prerequisites, deliberately not claimed by these checks.

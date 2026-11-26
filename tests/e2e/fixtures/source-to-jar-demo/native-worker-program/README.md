@@ -11,7 +11,7 @@ Int -> Int` (`applySucc n = n + 1`); `Main.hs` prints
 `applySucc 41`, so a correct build prints exactly `42\n`. The worker
 shape is gate-compatible by construction (one `Int` argument, `+# 1`
 body, no free variables; cf. the strict structural gate in
-`native-hs/jstg-reader/Jstg/Gate.hs`), but gate passage itself is
+`native-hs/jstg/Jstg/Gate.hs`), but gate passage itself is
 proven only by the leased run, never by this note.
 
 ## Provenance and license (honest record)

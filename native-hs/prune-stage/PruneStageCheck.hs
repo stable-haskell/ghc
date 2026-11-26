@@ -9,7 +9,7 @@
 --
 -- Compile -threaded -Wall -Werror with the existing base/directory/filepath/
 -- unix/bytestring/text boot packages and -i paths for prune-stage, proc-adapter,
--- installed-resources and jstg-reader. Run under the owned bounded sandbox:
+-- installed-resources and jstg. Run under the owned bounded sandbox:
 --
 -- > PruneStageCheck --supervisor ABSOLUTE_BOUND_SUPERVISOR --work ABSENT_OWNED_DIR
 --

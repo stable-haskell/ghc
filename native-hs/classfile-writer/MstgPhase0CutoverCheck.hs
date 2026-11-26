@@ -383,8 +383,8 @@ purePathSources =
   , "native-hs/mstg-ir/MstgLint.hs"
   , "native-hs/mstg-ir/MstgCodec.hs"
   , "native-hs/mstg-ir/MstgAst.hs"
-  , "native-hs/jstg-ast/Jstg/Ast.hs"
-  , "native-hs/jstg-reader/Jstg/Json.hs"
+  , "native-hs/jstg/Jstg/Ast.hs"
+  , "native-hs/jstg/Jstg/Json.hs"
   ]
 
 -- | Host-tool tokens that must not appear in executable positions

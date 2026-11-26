@@ -32,8 +32,8 @@ library
   hs-source-dirs:
       .
       ../mstg-ir
-      ../jstg-ast
-      ../jstg-reader
+      ../jstg
+      ../jstg
       ../mstg-backend-bridge
       ../classfile-writer
       ../cil-writer
@@ -44,7 +44,7 @@ library
       ../x86_64-codegen
       ../riscv64-codegen
       ../got-info-table
-      ../jstg-cas
+      ../jstg
   exposed-modules:
     -- Omni fan-out surface.
       MstgOmniTarget

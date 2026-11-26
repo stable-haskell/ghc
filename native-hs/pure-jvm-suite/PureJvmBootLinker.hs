@@ -30,8 +30,8 @@
 --   -package process -package ghc -package ghc-boot \\
 --   -inative-hs\/pure-jvm-suite -inative-hs\/stg-to-mstg \\
 --   -inative-hs\/mstg-ir -inative-hs\/mstg-backend-bridge \\
---   -inative-hs\/classfile-writer -inative-hs\/jstg-ast \\
---   -inative-hs\/jstg-reader -inative-hs\/jstg-input -inative-hs\/jstg-cas \\
+--   -inative-hs\/classfile-writer -inative-hs\/jstg \\
+--   -inative-hs\/jstg -inative-hs\/jstg -inative-hs\/jstg \\
 --   -main-is Main native-hs\/pure-jvm-suite\/PureJvmSuiteRunner.hs \\
 --   -outputdir ... -o ...\/ghc-pure-jvm-suite
 -- @

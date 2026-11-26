@@ -88,9 +88,9 @@ INCLUDES="\
   -inative-hs/wasmgc-writer \
   -inative-hs/llvm-bitcode \
   -inative-hs/llvm-proto \
-  -inative-hs/jstg-ast \
-  -inative-hs/jstg-reader \
-  -inative-hs/jstg-cas"
+  -inative-hs/jstg \
+  -inative-hs/jstg \
+  -inative-hs/jstg"
 
 PACKAGES="\
   -package base \

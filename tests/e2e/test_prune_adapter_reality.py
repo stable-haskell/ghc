@@ -83,7 +83,7 @@ def check_binary() -> Path:
             "-Werror",
             "-O2",
             "-inative-hs/prune-core",
-            "-inative-hs/jstg-reader",
+            "-inative-hs/jstg",
             "-outputdir",
             str(build_dir),
             "-o",

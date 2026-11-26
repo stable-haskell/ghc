@@ -12,8 +12,8 @@
 --
 -- Remote build mirrors @PureJvmBootLinker@: @-package ghc -package
 -- ghc-boot@ plus the @pure-jvm-suite@, @stg-to-mstg@, @mstg-ir@,
--- @mstg-backend-bridge@, @classfile-writer@, @jstg-ast@,
--- @jstg-reader@, @jstg-input@ and @jstg-cas@ include dirs, with
+-- @mstg-backend-bridge@, @classfile-writer@, @jstg@,
+-- @jstg@, @jstg@ and @jstg@ include dirs, with
 -- @-main-is Main@ on this file. Never run locally: build and run via
 -- @scripts\/remote_ssh.sh@ on @aarch64-darwin-3.lan@.
 module Main (main) where

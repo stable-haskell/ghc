@@ -5,7 +5,7 @@
 -- Original full-document validation, hashes and actual target binding remain
 -- caller prerequisites. Fresh fixture shape/native/JAR execution is UNRUN.
 -- Strict pinned GHC -Wall -Werror, base, and existing module import paths:
--- plan-int64-arithmetic-literal, plan-model, jstg-reader, jstg-lowerer,
+-- plan-int64-arithmetic-literal, plan-model, jstg,
 -- worker-encoder. No new library or alternate validation/lowering pipeline.
 -- Cross-lane separation is covered by refusal cases here (Int reps, Int
 -- operator names, var/var, non-canonical literals); no sibling projector is

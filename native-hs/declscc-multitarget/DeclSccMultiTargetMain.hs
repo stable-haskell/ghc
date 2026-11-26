@@ -20,7 +20,7 @@
 --   -package base -package bytestring -package containers \\
 --   -package directory -package filepath \\
 --   -inative-hs\/declscc-multitarget -inative-hs\/decl-scc-frontend \\
---   -inative-hs\/mstg-ir -inative-hs\/jstg-ast -inative-hs\/jstg-cas \\
+--   -inative-hs\/mstg-ir -inative-hs\/jstg -inative-hs\/jstg \\
 --   -inative-hs\/mstg-backend-bridge -inative-hs\/cil-writer \\
 --   -inative-hs\/classfile-writer -inative-hs\/wasmgc-writer \\
 --   -inative-hs\/image-writer -inative-hs\/x86_64-codegen \\

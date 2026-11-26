@@ -35,7 +35,7 @@
 --   -inative-hs/intree-mstg-driver -inative-hs/stg-to-mstg -inative-hs/mstg-ir \\
 --   -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/clr-driver \\
 --   -inative-hs/classfile-writer -inative-hs/image-writer -inative-hs/got-info-table \\
---   -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \\
+--   -inative-hs/jstg \\
 --   -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/wasmgc-writer \\
 --   -ifrontend/src \\
 --   -main-is Main native-hs/intree-mstg-driver/InTreeMstgCutoverCheck.hs \\

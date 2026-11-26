@@ -13,7 +13,7 @@
 -- Python is TEST ONLY profile construction, never the production driver.
 --
 -- Build -Wall -Werror -threaded -rtsopts with the existing native-driver,
--- installed-resources, jstg-input, jstg-reader and proc-adapter include paths;
+-- installed-resources, jstg and proc-adapter include paths;
 -- packages base, directory, filepath, unix, bytestring, text only. The caller
 -- binds the complete immutable prefix, pinned tools/JDK/helper closure and
 -- sources before/after, provides the established sanitized SDK environment

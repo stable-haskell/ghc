@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | V9.1/V9.2/V9.3 only; schema/header caller prerequisite.
 -- ghc --make -Wall -Werror -hide-all-packages -package base
--- -inative-hs/jstg-reader -inative-hs/jstg-validate
--- native-hs/jstg-validate/TableValidateCheck.hs -outputdir OWNED -o OWNED/check
+-- -inative-hs/jstg
+-- native-hs/jstg/TableValidateCheck.hs -outputdir OWNED -o OWNED/check
 -- Run: check FIXTURE_DIR [REAL_DOCUMENT ...]
 module Main (main) where
 

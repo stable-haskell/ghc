@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Worker-gate acceptance regression (thin orchestration wrapper).
 
-Compiles the COMMITTED ``native-hs/jstg-reader/GateCheck.hs`` (plus
+Compiles the COMMITTED ``native-hs/jstg/GateCheck.hs`` (plus
 ``Jstg/Gate.hs`` and ``Jstg/Json.hs``, read-only) with the pinned oracle
 GHC only -- ``ghc --make`` into an owned ``/tmp`` dir, base-only, no
 cabal -- then runs the resulting binary against the real captured O1
@@ -22,7 +22,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-READER_DIR = ROOT / "native-hs" / "jstg-reader"
+READER_DIR = ROOT / "native-hs" / "jstg"
 GATECHECK_SRC = READER_DIR / "GateCheck.hs"
 GHC_BIN = Path(
     "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14"

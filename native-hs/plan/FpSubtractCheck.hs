@@ -2,8 +2,8 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 {-# LANGUAGE LambdaCase #-}
 -- | Synthetic typed source and full physical-plan checks, not capture oracles.
--- Pinned GHC strict compilation needs this directory, plan-model, jstg-ast,
--- jstg-reader, jstg-lowerer and worker-encoder; base only.
+-- Pinned GHC strict compilation needs this directory, plan-model, jstg,
+-- jstg and worker-encoder; base only.
 -- Haskell execution and fresh original native/JAR qualification remain UNRUN.
 module Main (main) where
 

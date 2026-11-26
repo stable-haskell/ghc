@@ -26,7 +26,7 @@ guess the new worker name: the test harness records
 identity from the leased compile. The worker shape is gate-compatible
 by construction (one `Int` argument, `+# 1` body, no free variables;
 cf. the strict structural gate in
-`native-hs/jstg-reader/Jstg/Gate.hs`), but gate passage itself is
+`native-hs/jstg/Jstg/Gate.hs`), but gate passage itself is
 proven only by the leased run, never by this note.
 
 ## Provenance and license (honest record)

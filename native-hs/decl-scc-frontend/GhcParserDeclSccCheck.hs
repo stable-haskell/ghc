@@ -33,7 +33,7 @@
 -- >   -package directory -package filepath -package process \
 -- >   -package ghc -package ghc-boot \
 -- >   -inative-hs/decl-scc-frontend -inative-hs/declscc-multitarget \
--- >   -inative-hs/core-sem-cas -inative-hs/mstg-ir -inative-hs/jstg-cas \
+-- >   -inative-hs/core-sem-cas -inative-hs/mstg-ir -inative-hs/jstg \
 -- >   -main-is Main native-hs/decl-scc-frontend/GhcParserDeclSccCheck.hs \
 -- >   -outputdir "$BUILD_ROOT/native-cli/declscc-ghc-parser-obj" \
 -- >   -o "$BUILD_ROOT/native-cli/bin/declscc-ghc-parser-check"

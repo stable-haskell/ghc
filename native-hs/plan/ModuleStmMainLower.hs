@@ -269,7 +269,7 @@ in any Main method.
 4. Makefile: no change. The existing native-stm-main-lower-check
 targets already build native-hs\/plan\/ModuleStmMainLowerCheck.hs
 with the exact -i closure this module keeps (plan-model,
-jstg-ast, jstg-reader, link-metadata); the rewritten check file
+jstg, link-metadata); the rewritten check file
 keeps the same Main module name and file path.
 
 5. Round-2 additions (rebox, driver, unit; same files as above).

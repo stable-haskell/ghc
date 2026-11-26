@@ -24,7 +24,7 @@ common warnings
 
 library
   import:           warnings
-  hs-source-dirs:   ., ../jstg-cas
+  hs-source-dirs:   ., ../jstg
   exposed-modules:
       StackageSnapshotModel
     , StackageCabalParser

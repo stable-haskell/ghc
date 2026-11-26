@@ -355,12 +355,12 @@ the action method under the private row.
 
 .PHONY: native-stm-app-lower-check-build
 .NOTPARALLEL: native-stm-app-lower-check-build
-native-stm-app-lower-check-build: ## Strict STM application lowering checks (exact -i closure plan, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-app-lower-check-build: ## Strict STM application lowering checks (exact -i closure plan, jstg, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmapplowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stmapp-lower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-app-lower-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmAppLowerCheck.hs \

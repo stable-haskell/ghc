@@ -39,7 +39,7 @@
 -- Build-context constraint: this module must stay free of the GHC API
 -- (@GHC.*@). It lives in @native-hs\/stg-to-mstg@ but compiles inside
 -- the @pure-th@ @--make@ closure (@-i@ over @pure-th@, @bcov2@,
--- @mstg-ir@, @jstg-ast@, @jstg-reader@, @jstg-cas@), exactly like the
+-- @mstg-ir@, @jstg@, @jstg@, @jstg@), exactly like the
 -- @PureThPipelineCheck@ binary that drives it.
 module StgToMstgThHook
   ( ThPolicy (..)

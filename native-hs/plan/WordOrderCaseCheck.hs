@@ -7,7 +7,7 @@
 -- The real fixture has no golden: a fresh pinned native run must supply it.
 --
 -- Build with pinned GHC, -Wall -Werror -hide-all-packages -package base and
--- -i paths for plan, jstg-reader, jstg-lowerer and
+-- -i paths for plan, jstg and
 -- worker-encoder. Run the resulting check under the existing bounded sandbox.
 module Main (main) where
 

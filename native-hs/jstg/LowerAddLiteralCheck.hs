@@ -3,7 +3,7 @@
 --
 -- The embedded accept worker mirrors the captured O1 @$wplusOne@
 -- binding body field-for-field as embedded in
--- @native-hs/jstg-reader/GateCheck.hs@ (@baseWorker@); the real
+-- @native-hs/jstg/GateCheck.hs@ (@baseWorker@); the real
 -- captured document is NOT visible in this checkout, so no real-file
 -- acceptance is claimed here -- the integrator runs that leg at
 -- intake (compiles with pinned GHC 9.14 @--make -Wall@, base-only,
@@ -22,7 +22,7 @@ import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
 -- | Minimal worker mirroring the captured O1 @$wplusOne@ binding body
--- (source: @native-hs/jstg-lowerer/LowererCheck.hs@ @baseWorker@;
+-- (source: @native-hs/jstg/LowererCheck.hs@ @baseWorker@;
 -- compact JSON, no spaces, so the mutations below match exactly one
 -- site each). Place @LIT@ where the literal text goes.
 workerWith :: String -> String

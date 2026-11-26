@@ -3,7 +3,7 @@
 -- with provisioned GHC 9.14:
 -- ghc -Wall -Werror -hide-all-packages -package base -package directory
 --     -package filepath -package unix -inative-hs/installed-resources
---     -inative-hs/jstg-reader -outputdir OWNED_DIR
+--     -inative-hs/jstg -outputdir OWNED_DIR
 --     native-hs/installed-resources/BootArchiveReuseCheck.hs -o OWNED_DIR/check
 -- Run: check
 -- No installed tree, no digest helper, no Java and no network are

@@ -6,7 +6,7 @@
 -- Fresh original direct eqWord#/neWord# envelopes remain a SHAPE BET.
 --
 -- Build later with pinned GHC -Wall -Werror -hide-all-packages -package base
--- and -i plan-word-equality, plan-model, jstg-reader, jstg-lowerer and
+-- and -i plan-word-equality, plan-model, jstg and
 -- worker-encoder. Run only inside the existing bounded helper sandbox.
 module Main (main) where
 

@@ -76,8 +76,8 @@ SOURCE_PINS = {
     "jstg2/canonical.py": "9721cde84dfc74187e789bab2de1fe3778f1018b8a34fe74eee5f61445322974",
     "jstg2/header.py": "9666d45b29642fd8e19168cacbe28accc45ec0a94274dcc581b0cb32b25ac337",
     "jstg2/finding.py": "591819d27dbbda7ba79fb578ea35ea6c0ccb946e06e8e9cf62c0c12cb936d0fa",
-    "native-hs/jstg-validate/FullValidation.hs": "23b40150294f2ac8b8d5c18fae03ffb124e5bf033e48982d8483c2b4bb312c5e",
-    "native-hs/jstg-validate/FullValidationCheck.hs": "4c6d61fc940f62e193209703e31158d6340d4ff56fa73a4204cddd2f0713016f",
+    "native-hs/jstg/FullValidation.hs": "23b40150294f2ac8b8d5c18fae03ffb124e5bf033e48982d8483c2b4bb312c5e",
+    "native-hs/jstg/FullValidationCheck.hs": "4c6d61fc940f62e193209703e31158d6340d4ff56fa73a4204cddd2f0713016f",
 }
 
 
@@ -108,13 +108,13 @@ CASES = (
     fixture("IO-refusal", "jvm/compiler/test/ghcjvm/compiler/fixtures/sched-io-startup/SchedIoMain.jstg.json",
             "ed44ef1c5f311a50fcfbc360296c5ea31b0f5a7c720456cd28110b81c07b1a44",
             ("V5.1",), "fail", "composed"),
-    fixture("canonical-space", "native-hs/jstg-validate/fixtures/canonical-native/neg-whitespace-00.json",
+    fixture("canonical-space", "native-hs/jstg/fixtures/canonical-native/neg-whitespace-00.json",
             "19ad4f109270169ad234dd5d2a951fe4c7f3c16b9357c1bd4ccef8525d676f64",
             ("V1.1",), "fail", "canonical"),
     fixture("schema-rep", "jstg2/fixtures/V8.1.neg.unknown-rep.json",
             "804731f9f3956ac1330b131de2331c734781203a6e5faf95b75716e3822440c5",
             ("V8.1",), "fail", "schema"),
-    fixture("header-order", "native-hs/jstg-validate/fixtures/header-native/neg-order-opt_flags-138.json",
+    fixture("header-order", "native-hs/jstg/fixtures/header-native/neg-order-opt_flags-138.json",
             "aa6ef3b127e690d3e7f81c08d03722900864c7c191c5a71fdffd59c6ddaa8dff",
             ("V2.3",), "fail", "header"),
     fixture("features", "jstg2/fixtures/V2.5.neg.extra-feature.json",
@@ -126,7 +126,7 @@ CASES = (
     fixture("metadata", "jstg2/fixtures/V6.6.neg.tagtoenum-two-args.json",
             "486b04212be974f43bc666fd9c76a5066335b70e9d5c146ac4a850eb8f994fc1",
             ("V6.6",), "fail", "metadata"),
-    fixture("literals", "native-hs/jstg-validate/fixtures/literals/neg-int8-below.json",
+    fixture("literals", "native-hs/jstg/fixtures/literals/neg-int8-below.json",
             "988ddb1c93fb9b81be3f11ba85fc9869fbb55d937110d1b6f85fda0208905beb",
             ("V7.2",), "fail", "literals"),
     fixture("tables", "jstg2/fixtures/V9.1.neg.used-constructor-missing.json",
@@ -135,7 +135,7 @@ CASES = (
     fixture("composed-scope", "jstg2/fixtures/V4.1.neg.non-recursive-let-self-reference.json",
             "1161584d4250139be294dae422cc703379d0eb14aea69ff3be17315547dbd964",
             ("V4.1",), "fail", "composed"),
-    fixture("depth-129-covered", "native-hs/jstg-validate/fixtures/canonical-native/depth-129.json",
+    fixture("depth-129-covered", "native-hs/jstg/fixtures/canonical-native/depth-129.json",
             "e1b6a767efda695ed26993a0a7ddd323c19c0cc20f97685ee2a8e203e531f766",
             ("V1.3",), "fail", "schema"),
 )
@@ -270,8 +270,8 @@ def settings(env) -> tuple[Path, str, Path, Path]:
 
 def bindings(cases, binary, expected):
     paths = {ROOT / relative for relative in SOURCE_PINS}
-    paths.update(ROOT / "native-hs/jstg-validate" / (name + ".hs") for name in NATIVE_MODULES)
-    paths.add(ROOT / "native-hs/jstg-reader/Jstg/Json.hs")
+    paths.update(ROOT / "native-hs/jstg" / (name + ".hs") for name in NATIVE_MODULES)
+    paths.add(ROOT / "native-hs/jstg/Jstg/Json.hs")
     paths.update({ROOT / "scripts/jvm_sandbox.py", Path(__file__).resolve(), binary})
     paths.update(case.path for case in cases)
     for relative, pin in SOURCE_PINS.items():
@@ -393,7 +393,7 @@ class PureControls(unittest.TestCase):
                                      + header.interface(doc) + header.header(doc), [])
 
     def test_invalid_utf8_transport_excluded(self):
-        path = ROOT / "native-hs/jstg-validate/fixtures/canonical-native/byte-only-invalid-utf8-0.json"
+        path = ROOT / "native-hs/jstg/fixtures/canonical-native/byte-only-invalid-utf8-0.json"
         with self.assertRaises(UnicodeDecodeError):
             strict_input(path, digest(path))
 

@@ -28,7 +28,7 @@ profile strings, phase precedence, duplicate root keys and object key order.
 Three real pinned captures remain byte-identical (`sources.json`).
 
 ```
-python3 native-hs/jstg-validate/fixtures/header-native/check_oracle.py --actual /PATH/TO/ae554/Main.jstg.json
+python3 native-hs/jstg/fixtures/header-native/check_oracle.py --actual /PATH/TO/ae554/Main.jstg.json
 ```
 
 The non-writing independent check binds protected reference/spec bytes and

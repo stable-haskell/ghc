@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Maintained V4.2-only checks. Pinned GHC 9.14/base 4.22, no extra deps.
 -- Compile: ghc --make -Wall -Werror -hide-all-packages -package base
---   -inative-hs/jstg-reader -inative-hs/jstg-validate
---   native-hs/jstg-validate/FreeValidateCheck.hs -outputdir OWNED -o OWNED/check
+--   -inative-hs/jstg
+--   native-hs/jstg/FreeValidateCheck.hs -outputdir OWNED -o OWNED/check
 -- Run: check FIXTURE_DIR [PRODUCTION_MAIN REAL_CAPTURE_DOCUMENT ...]
 -- Fixture expectations are fixed independently from protected Python V4.2.
 -- Uncovered means malformed walk prerequisite; it never means acceptance.

@@ -6,8 +6,8 @@
 -- including NaN payload/sign/signaling bits. A separate Int64 stack machine
 -- executes the complete emitted bank/local/return traffic.
 -- Build with pinned GHC -Wall -Werror -hide-all-packages -package base and
--- import dirs plan-fp-bitcast, plan-fp-negate, plan-model, jstg-ast,
--- jstg-reader, jstg-lowerer and worker-encoder. All Haskell execution and
+-- import dirs plan-fp-bitcast, plan-fp-negate, plan-model, jstg,
+-- jstg and worker-encoder. All Haskell execution and
 -- original fixture capture/native/JAR qualification are UNRUN under HOLD.
 module Main (main) where
 
