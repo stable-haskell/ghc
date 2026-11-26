@@ -57,14 +57,25 @@ public final class WordFamily implements PrimopFamilySpi {
     out.put("leWord#", EmitterSupport.unsignedCompare(CodeBuilder::ifle));
     out.put("gtWord#", EmitterSupport.unsignedCompare(CodeBuilder::ifgt));
     out.put("geWord#", EmitterSupport.unsignedCompare(CodeBuilder::ifge));
+    // Simultaneous unsigned divmod in one division: q = divideUnsigned(n, d)
+    // first (a zero divisor raises here, before any result store, exactly
+    // like the two-division shape), then r = n - q*d via lmul/lsub. Java
+    // longs wrap mod 2^64 and q*d + r == n holds over the integers with
+    // 0 <= r < d, so the multiply-subtract remainder is exact for every
+    // dividend/divisor pair. Same discipline as
+    // EmitterSupport.emitQuotRemIntConst and BigNatOps.quotRemMagSmall:
+    // callers needing both halves halve the division work, while the
+    // single-need quotWord#/remWord# legs keep their lone call.
     out.put("quotRemWord#", (cb, a, r) -> {
       cb.lload(a[0]);
       cb.lload(a[1]);
       cb.invokestatic(CD_Long, "divideUnsigned", EmitterSupport.JJ_J);
       cb.lstore(r[0]);
       cb.lload(a[0]);
+      cb.lload(r[0]);
       cb.lload(a[1]);
-      cb.invokestatic(CD_Long, "remainderUnsigned", EmitterSupport.JJ_J);
+      cb.lmul();
+      cb.lsub();
       cb.lstore(r[1]);
     });
     // The pinned machine model gives Word# exactly 64 bits. GHC's narrow

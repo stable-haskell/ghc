@@ -89,13 +89,20 @@ public final class WordQuotRem2Family implements PrimopFamilySpi {
       cb.lconst_0();
       cb.lcmp();
       cb.ifne(fullLoop);
+      // Single-division fast path (same discipline as WordFamily.quotRemWord#):
+      // q = divideUnsigned(low, d), then r = low - q*d. The zero-divisor and
+      // high-word guards above already fired, so both divisions of the old
+      // shape would succeed; one division plus a multiply-subtract is exact
+      // and halves the division work on the Integer/BigNat 1-limb path.
       cb.lload(a[1]);
       cb.lload(a[2]);
       cb.invokestatic(CD_Long, "divideUnsigned", MethodTypeDesc.of(CD_long, CD_long, CD_long));
       cb.lstore(r[0]);
       cb.lload(a[1]);
+      cb.lload(r[0]);
       cb.lload(a[2]);
-      cb.invokestatic(CD_Long, "remainderUnsigned", MethodTypeDesc.of(CD_long, CD_long, CD_long));
+      cb.lmul();
+      cb.lsub();
       cb.lstore(r[1]);
       cb.goto_(done);
       cb.labelBinding(fullLoop);
