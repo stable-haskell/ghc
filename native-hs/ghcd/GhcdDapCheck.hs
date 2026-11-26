@@ -12,9 +12,9 @@
 -- > timeout 180 ./scripts/remote_ssh.sh --timeout 160 aarch64-darwin-3.lan \
 -- >   'PINNED_GHC/bin/ghc --make -O1 -Wall -Werror ... -o /tmp/ghcd-dap-check GhcdDapCheck.hs && /tmp/ghcd-dap-check'
 --
--- See Note [DAP stepping semantics], Note [DAP variable references],
--- Note [DAP framing], and Note [DAP GOT slot model] (in GhcdDapEngine),
--- and Note [DAP JSON codec] (in GhcdDapJson).
+-- See Note [DAP stepping semantics], See Note [DAP variable references],
+-- See Note [DAP framing], and See Note [DAP GOT slot model] (in GhcdDapEngine),
+-- and See Note [DAP JSON codec] (in GhcdDapJson).
 module Main (main) where
 
 import qualified Data.ByteString as B
@@ -34,8 +34,8 @@ import GotInfoLayout
 -- plus a four-descriptor GOT registry. Expectations below pin the
 -- stepping semantics (step-in pushes at calls, next never pushes,
 -- step-out pops), the variable-reference scheme, and the registry-backed
--- toggle. See Note [DAP stepping semantics], Note [DAP variable
--- references], and Note [DAP GOT slot model].
+-- toggle. See Note [DAP stepping semantics], See Note [DAP variable
+-- references], and See Note [DAP GOT slot model].
 
 -- ------------------------------------------------------------ harness
 
@@ -226,7 +226,7 @@ main = do
     (RespOk (JObj [("result", JStr "Main.Cons(11,42)"), ("type", JStr "value")]))
     rEvalCon
 
-  -- stepping: distinct depth semantics (Note [DAP stepping semantics]).
+  -- stepping: distinct depth semantics (See Note [DAP stepping semantics]).
   let (sStep, rIn) = dispatch s1 (ReqStepIn 1)
   check ref "stepin-ok" (isOk rIn)
   let (_, rSt2) = dispatch sStep (ReqStackTrace 1)

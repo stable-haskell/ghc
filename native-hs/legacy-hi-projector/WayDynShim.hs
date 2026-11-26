@@ -9,7 +9,7 @@
 -- @.dyn_o@\/@.dyn_hi@ file is treated as evidence of a forbidden second
 -- pass and refused loudly instead of overwritten.
 --
--- See Note [DynToo shim atomicity] and Note [Relative shim targets].
+-- See Note [DynToo shim atomicity] and See Note [Relative shim targets].
 module WayDynShim
   ( DynTooShim (..)
   , DynTooPaths (..)

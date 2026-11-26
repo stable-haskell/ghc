@@ -686,7 +686,7 @@ isPrefixOfStr (a : as) (b : bs) = a == b && isPrefixOfStr as bs
 -- arity labels plus @: inferred@ and never @\@a@ labels; the strictness
 -- code action fires only where the declaration's seeded Stage-B facts
 -- carry a refusal; @semanticTokens\/full@ emits LSP 3.17 @uinteger[]@
--- 5-tuples with an @epoch-N@ result id (see Note [Semantic Token Shape]).
+-- 5-tuples with an @epoch-N@ result id (See Note [Semantic Token Shape]).
 -- Every assertion below cites this Note at its use site.
 
 -- Note [Semantic Token Shape]

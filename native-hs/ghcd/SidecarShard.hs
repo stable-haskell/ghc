@@ -7,7 +7,7 @@
 -- so refs stay valid with zero re-indexing).
 --
 -- Per-file spans are stored as a 'Data.Sequence' sorted by @(start,
--- end)@ with binary-search stabbing (see Note [Interval stabbing]); each
+-- end)@ with binary-search stabbing (See Note [Interval stabbing]); each
 -- span carries its precomputed area so cursor resolution is a total
 -- minimum with no partial functions.
 module SidecarShard
@@ -66,8 +66,8 @@ data AstNode = AstNode
   } deriving (Eq, Show)
 
 -- | One indexed span: the source span, the cursor target, and the
--- precomputed area used for innermost selection (see
--- Note [Interval stabbing]). Not exported: readers go through
+-- precomputed area used for innermost selection.
+-- See Note [Interval stabbing]. Not exported: readers go through
 -- 'lookupDef', 'lookupRefs' and 'stabCursor'.
 data SpanEntry = SpanEntry
   { seSpan :: !SourceSpan
@@ -147,8 +147,7 @@ lookupRefs idx k =
 -- | Cursor stab: the innermost node covering @(file, line, col)@, or
 -- 'Nothing' outside every span. The per-file sequence is binary-searched
 -- on its start coordinate; covering candidates resolve by precomputed
--- area (see Note [Interval stabbing]).
--- See Note [Interval stabbing].
+-- area (See Note [Interval stabbing]).
 stabCursor :: EpochIndex -> FileId -> Int -> Int -> Maybe AstNode
 stabCursor idx f l c =
   case [e | s <- Map.elems (epochShards idx)

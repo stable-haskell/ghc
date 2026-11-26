@@ -11,7 +11,7 @@
 -- files load in every real GHC 9.14 consumer.
 --
 -- See Note [Real GHC interface projection] and
--- Note [Vanilla WayDyn-erased profile].
+-- See Note [Vanilla WayDyn-erased profile].
 module RealGhcHi
   ( GhcIfaceError (..)
   , renderGhcIfaceError

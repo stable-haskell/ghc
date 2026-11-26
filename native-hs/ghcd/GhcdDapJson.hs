@@ -7,7 +7,7 @@
 -- only (INV-COMP-006: zero Python, no JSON sidecar): objects render keys in
 -- the given order so DAP transcripts are byte-stable for golden tests.
 --
--- See Note [DAP JSON codec] for the totality contract, and Note [DAP
+-- See Note [DAP JSON codec] for the totality contract, and See Note [DAP
 -- framing] (in GhcdDapEngine) for how values meet the wire.
 module GhcdDapJson
   ( Json (..)
@@ -240,7 +240,7 @@ goEscape bs j acc = case at bs j of
   Just 0x75 -> goUnicode bs (j + 1) acc
   _ -> Nothing
 
--- | '\uXXXX' with surrogate-pair combining; see Note [DAP JSON codec].
+-- | '\uXXXX' with surrogate-pair combining; See Note [DAP JSON codec].
 goUnicode :: B.ByteString -> Int -> [Char] -> Maybe (String, Int)
 goUnicode bs j acc = case parseHex4 bs j of
   Nothing -> Nothing
@@ -291,7 +291,7 @@ parseHex4 bs o =
 -- | Strict UTF-8 decode of one scalar value: rejects overlongs (C0/C1 and
 -- short E0/F0 heads), surrogates (ED A0..BF heads), and out-of-range
 -- (F5..FF, F4 90..BF tails). Mirrors the strict bounds in
--- UnifiedGhcdDaemon; see Note [DAP JSON codec].
+-- UnifiedGhcdDaemon; See Note [DAP JSON codec].
 decodeUtf8 :: B.ByteString -> Int -> Maybe (Char, Int)
 decodeUtf8 bs i = case at bs i of
   Just b0

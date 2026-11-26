@@ -55,12 +55,32 @@ import ModuleRequest
   )
 import ModuleStmEntrySeqHandler
 
+-- Note [Total terminal-op checks]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Method shapes are pinned by their terminal op ('FIReturn'), but the
+-- lowering under test may legitimately produce zero methods on refusal
+-- paths. 'last' is partial and would crash the check on @[]@, turning a
+-- clean assertion failure into an exception. 'endsOp' compares
+-- @take 1 (reverse ops)@ against the expected terminal instead, which
+-- agrees with @last@ on every non-empty list and yields 'False' on @[]@.
+
+-- | Total terminal-op check: 'True' iff the op list ends in the expected
+-- terminal op (See Note [Total terminal-op checks]).
+endsOp :: FinishedOp -> [FinishedOp] -> Bool
+endsOp want ops = take 1 (reverse ops) == [want]
+
+-- | Negative leg: 'endsOp' refuses the empty method list with 'False'
+-- instead of crashing like 'last'.
+endsOpTotal :: IO Bool
+endsOpTotal = assert "endsOp is total on empty code" (not (endsOp FIReturn []))
+
 main :: IO ()
 main = do
   ok <- and <$> sequence
     [ positiveShape
     , positiveLower
     , forceBeforeUnbox
+    , endsOpTotal
     , joinRoundTrip
     , refusalTable
     , lowerRefusalTable
@@ -213,7 +233,7 @@ positiveLower =
       , assert "entry installs the force point and ENTERs the staged box"
           (all (`isInfixOf` concatMap show (fmCode entry))
             ["pushInfo", "FArrayStore"]
-            && last (fmCode entry) == FIReturn
+            && endsOp FIReturn (fmCode entry)
             && FLdcInt 1 `elem` fmCode entry)
       , assert "entry carries no STM transaction frame and no worker transfer"
           (not (any (`isInfixOf` concatMap show (fmCode entry))
@@ -225,7 +245,7 @@ positiveLower =
           (all (`isInfixOf` concatMap show (fmCode force))
             ["descriptor", "pushInfo", "applyWord", "applyVoid"])
       , assert "force returns the void-transfer status"
-          (last (fmCode force) == FIReturn)
+          (endsOp FIReturn (fmCode force))
       , assert "force guards the prefix word apply to RETURN"
           (let code = fmCode force
            in FDup `elem` code
@@ -243,7 +263,7 @@ positiveLower =
       , assert "result roots the box and returns status 1"
           (all (`isInfixOf` concatMap show (fmCode resume))
             ["FArrayStore"]
-            && last (fmCode resume) == FIReturn
+            && endsOp FIReturn (fmCode resume)
             && FLdcInt 1 `elem` fmCode resume)
       ]
     Right _ -> assert "discard-handler lowers exactly three methods" False
@@ -297,7 +317,7 @@ forceBeforeUnbox = and <$> sequence
             , assert ("entry ENTERs the staged box " ++ label)
                 (all (`isInfixOf` entryCode) ["pushInfo", "FArrayStore"]
                   && FLdcInt 1 `elem` fmCode entry
-                  && last (fmCode entry) == FIReturn)
+                  && endsOp FIReturn (fmCode entry))
             , assert ("force unboxes exactly once after the marker pop " ++ label)
                 (all (`isInfixOf` forceCode) ["popR", "Con$W1"]
                   && length [() | FCheckCast _ <- fmCode force] == 1)

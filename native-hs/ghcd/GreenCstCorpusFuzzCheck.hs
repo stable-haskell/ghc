@@ -8,13 +8,13 @@
 --
 -- * Round-trip: @renderGreenCst (chunkModule [] content) == content@
 --   for 200+ files. Files where @unlines (lines content) /= content@
---   are skipped and counted (see Note [Round-Trip Scope]).
+--   are skipped and counted (See Note [Round-Trip Scope]).
 -- * Metamorphic commutation: @>= 500@ deterministic LCG-seeded
 --   small-span edits (replace \/ delete \/ insert from the file's own
 --   lines) must satisfy @fst (applyEdit doc sl el newLines)@ equals a
 --   fresh @chunkModule [] (unlines newFull)@ on the chunk projection
 --   @(chunkKey, tokText spine, chunkEntry, chunkExit)@, with equal
---   renders (see Note [Commutation Projection]).
+--   renders (See Note [Commutation Projection]).
 --
 -- Reports files-checked \/ edits-run \/ skips; 'exitFailure' on any
 -- divergence, 'exitSuccess' otherwise.

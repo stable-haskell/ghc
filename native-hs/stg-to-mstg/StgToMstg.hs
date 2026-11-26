@@ -10,7 +10,7 @@
 --
 -- @exportMstgModule profile input == (fromJstgDoc profile <=< readAstDocWithEnvelope bootArchiveAstEnvelope <=< normalize <=< parseJson <=< render) (exportModule (toExportInput input))@
 --
--- where @normalize@ is 'Note [Direct MSTG emission normalizations]'.
+-- where @normalize@ is specified by See Note [Direct MSTG emission normalizations].
 module StgToMstg
   ( StgInput (..)
   , EmptyCaseTrigger
@@ -359,7 +359,7 @@ exportMstgModule profile si = case reverse (stErr final) of
           j <- topRef i
           reps <- idReps i
           rj <- rhsTop i r
-          -- No optFactsFields: see Note [Direct MSTG emission normalizations].
+          -- No optFactsFields: See Note [Direct MSTG emission normalizations].
           pure (MstgBind (MstgBinder j reps (Just (isExportedId i))) rj)
         pure (MBindGroup isRec binds)
 
@@ -945,7 +945,7 @@ exprExp mTail = \case
         bj <- exprExp mTailLet body
         pure (binders, rhss, bj)
       let binds = zipWith MstgBind binders rhss
-      -- No optFactsFields: see Note [Direct MSTG emission normalizations].
+      -- No optFactsFields: See Note [Direct MSTG emission normalizations].
       pure (if tag == "let" then MLet isRec binds bj else MLetNoEscape isRec binds bj)
     alt mTailAlt (GenStgAlt con bs r) = do
       cj <- altCon con

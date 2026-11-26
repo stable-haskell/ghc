@@ -93,7 +93,7 @@ data Span = Span
 -- the next blank line ('arrowBeforeBlank'); otherwise @[@ lexes as
 -- 'TkLBracket' so @[x|x<-xs]@ stays ordinary list-comprehension tokens.
 -- Island bytes accumulate in the 'MQQ' frame and are emitted as a single
--- 'TkQQ' token, preserving Note [Lossless trivia]. A closer-less island
+-- 'TkQQ' token (See Note [Lossless trivia]). A closer-less island
 -- is bounded at the next blank line (or EOF) and marked with a @!@
 -- suffix.
 --
@@ -148,7 +148,7 @@ data Span = Span
 -- | Lexical token kinds. Layout keywords are classified so hole recovery
 -- can recognise dangling 'do' blocks and operator sections. 'TkTrivia'
 -- carries whitespace, newlines and comments with their exact source text
--- (see Note [Lossless trivia]).
+-- (See Note [Lossless trivia]).
 data TokKind
   = TkIdent String
   | TkOp String
@@ -188,15 +188,15 @@ isTriviaTok t = case tokKind t of
 -- whole-pragma spans, strings with @\\ ... \\@ gaps, and @[qq|...|]@
 -- islands each suspend layout. String, character, comment and island
 -- frames carry their start position plus the exact reversed text scanned
--- so far, keeping Note [Lossless trivia] while prefix scans still yield
--- truthful restart stacks (see Note [Checkpoint commutation]).
+-- so far (See Note [Lossless trivia]), while prefix scans still yield
+-- truthful restart stacks (See Note [Checkpoint commutation]).
 data LexMode
   = MNormal
   | MBlock !Line !Col !String
   | MDString !Line !Col !String
   | MSChar !Line !Col !String
   -- | QuasiQuote island: quoter name, whether the island is bounded
-  -- (see Note [QuasiQuote disambiguation]), start position and reversed
+  -- (See Note [QuasiQuote disambiguation]), start position and reversed
   -- island text. An island with no @|]@ closer anywhere ahead is bounded
   -- at the next blank line, so an unclosed @[qq|@ can never swallow
   -- sibling chunks.
@@ -215,7 +215,7 @@ modeTag (MQQ q b _ _ _) = "Q" ++ q ++ if b then "!" else ""
 -- | Layout checkpoint recorded at every chunk entry: the module-body
 -- layout column (or brace-group marker), the lexical mode stack, and the
 -- CPP conditional stack. Damage repair stops at the first chunk whose
--- entry checkpoint is unchanged (see Note [Checkpoint commutation]).
+-- entry checkpoint is unchanged (See Note [Checkpoint commutation]).
 data Checkpoint = Checkpoint
   { cpLayout :: !String
   , cpModes :: ![String]
@@ -334,7 +334,7 @@ data ScanOut = ScanOut
   } deriving (Show)
 
 -- | Emit a token and record the current mode-tag stack at its position
--- (see Note [Checkpoint commutation]).
+-- (See Note [Checkpoint commutation]).
 pushTok :: TokKind -> Line -> Col -> String -> ScanState -> ScanState
 pushTok k l c t st = st
   { ssToks = Tok k l c t : ssToks st
@@ -473,7 +473,7 @@ hasCloser s = case findCloser s of
 
 -- | Scan inside a double-quoted string, accumulating the exact text
 -- including quotes, escapes and gaps. A backslash-newline string gap
--- advances the line (see Note [Lossless trivia]); a bare newline is
+-- advances the line (See Note [Lossless trivia]); a bare newline is
 -- illegal Haskell, so it terminates the literal as error recovery instead
 -- of swallowing sibling chunks. A trailing 'MagicHash' @#@ run is
 -- absorbed into the same token.
@@ -535,7 +535,7 @@ scanSChar st s sl sc acc rest = case s of
 -- | Nested block comments: depth counted, and @{\-\#@ openers inside a
 -- comment are consumed as comment text, so pragmas nested inside
 -- comments (or vice versa) never confuse the mode stack. The whole
--- comment is one exact 'TkTrivia' token (see Note [Lossless trivia]).
+-- comment is one exact 'TkTrivia' token (See Note [Lossless trivia]).
 scanBlock :: ScanState -> String -> Line -> Col -> String -> [LexMode] -> ScanState
 scanBlock st s sl sc acc rest = case s of
   ('{' : '-' : cs) ->
@@ -690,7 +690,7 @@ kwKind s = case s of
 -- | Top-level normal-mode scan. Whole-pragma spans are consumed in one
 -- step (first @\#-\}@ closes) so @LINE@ coordinate pragmas are recorded
 -- exactly once, at the pragma that carries them. Every character lands
--- in exactly one token (see Note [Lossless trivia]): @--@ always starts
+-- in exactly one token (See Note [Lossless trivia]): @--@ always starts
 -- a line comment (Haskell Report) but is emitted as trivia, and any
 -- otherwise unclassified character becomes single-character trivia
 -- rather than being dropped.
@@ -880,7 +880,7 @@ takePragma s l c acc = case s of
 
 -- | Preprocessing directives that affect chunk visibility and macro
 -- dependency masks. @#if@\/@#elif@ carry the raw expression text;
--- 'evalCppExpr' parses it (see Note [CPP expression evaluation]).
+-- 'evalCppExpr' parses it (See Note [CPP expression evaluation]).
 -- @NativeHsCpp@ runs as a real stage: inactive @#if@ branches are
 -- retained as dimmed nodes, and a @#define@ edit invalidates exactly the
 -- chunks whose mask intersects the macro.
@@ -1060,7 +1060,7 @@ afterParen (_ : ts) = afterParen ts
 
 -- | Evaluate a @#if@\/@#elif@ expression against the defines
 -- environment, returning the effective value and every macro referenced
--- (see Note [CPP expression evaluation]). Malformed input evaluates
+-- (See Note [CPP expression evaluation]). Malformed input evaluates
 -- active with the referenced macros recorded; evaluation is total.
 evalCppExpr :: Map.Map String Bool -> String -> (Bool, [String])
 evalCppExpr defs s =
@@ -1200,7 +1200,7 @@ chunkModuleLines cfg ls =
 -- (a block comment opened after the last token). The fixed-up exits are
 -- what make suffix-only repair sound: the exit of the last kept chunk
 -- is exactly the restart state of the re-lexed suffix, so 'applyEdit'
--- needs no prefix scan (see Note [Checkpoint commutation]).
+-- needs no prefix scan (See Note [Checkpoint commutation]).
 fixupExits :: [String] -> [Chunk] -> [Chunk]
 fixupExits finals = goFix
   where
@@ -1318,7 +1318,7 @@ mkDirChunk info lmodes n l =
 -- | Layout emission: a new chunk starts at a significant (non-trivia)
 -- token on the module-body layout column that is the first significant
 -- token of its line. Pragma tokens never start chunks. Trivia rides
--- along inside the current chunk (see Note [Lossless trivia]).
+-- along inside the current chunk (See Note [Lossless trivia]).
 emitLayout :: Map.Map Line CppInfo -> Seq.Seq String -> Map.Map (Line, Col) [String]
            -> Col -> Line -> Line -> [Tok] -> [Chunk]
 emitLayout info lseq mmodes col prevEnd0 prevSig0 toks =
@@ -1345,7 +1345,7 @@ emitLayout info lseq mmodes col prevEnd0 prevSig0 toks =
 
 -- | Brace emission: chunk boundaries are @;@ separators at brace depth 0
 -- of the module group; nested groups never split. Trivia rides along
--- (see Note [Lossless trivia]).
+-- (See Note [Lossless trivia]).
 emitBraces :: Map.Map Line CppInfo -> Seq.Seq String -> Map.Map (Line, Col) [String]
            -> Line -> [Tok] -> [Chunk]
 emitBraces info lseq mmodes prevEnd0 toks = goBrace toks (0 :: Int) [] prevEnd0 []
@@ -1427,7 +1427,7 @@ isQQ t = case tokKind t of
 -- | Parse one chunk into a green node. Inactive @#if@ branches become
 -- dimmed nodes (navigable, never checked); broken chunks become
 -- @DeclErrorStub@s preserving span, prefix and the first error. Trivia
--- is filtered before parsing (see Note [Lossless trivia]).
+-- is filtered before parsing (See Note [Lossless trivia]).
 greenOfChunk :: [String] -> Chunk -> Green
 greenOfChunk _ls c
   | isDirKey (chunkKey c) = mkNode GDecl [] ("cpp:" ++ chunkKey c)

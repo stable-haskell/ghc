@@ -20,10 +20,10 @@
 --
 -- Output is byte-compatible with the reference tool: one output line per
 -- input line (directives become blank lines), modulo the end-of-file
--- spans documented in Note [Linemarker emission]; linemarker emission
+-- spans documented in See Note [Linemarker emission]; linemarker emission
 -- on file transitions and @#line@ directives, and the fixed @\<built-in\>@ /
 -- @\<command line\>@ prologue.  See Note [Linemarker emission] and
--- Note [Toolchain built-in padding].
+-- See Note [Toolchain built-in padding].
 --
 -- Unsupported surface (deliberately untested, fails closed or passes
 -- through without crashing): unterminated character literals inside
@@ -89,7 +89,7 @@ import System.Directory (doesFileExist, getCurrentDirectory)
 -- @#line@ / GNU @# N \"file\"@ directives (which show the newly set
 -- position).  The fixed prologue references @\<built-in\>@ and
 -- @\<command line\>@; the blank run inside it is toolchain-version
--- dependent, see Note [Toolchain built-in padding].  A @#pragma once@
+-- dependent, See Note [Toolchain built-in padding].  A @#pragma once@
 -- file that is included again (like a repeated @#import@) contributes a
 -- single blank line and no markers.  At file end the reference tool
 -- drops the empty span implied by a trailing newline after a
@@ -330,7 +330,7 @@ data LineCtx = LineCtx
 -- | Expand all macros in one raw text line while deleting @\/\* ... \*\/@
 -- comments.  Call detection (the @(@ immediately after a function-like
 -- name) is decided on the raw text, so @F\/\*c\*\/ (1)@ is not a call
--- (see Note [Column-zero directives]).  Unterminated comments are fatal.
+-- (See Note [Column-zero directives]).  Unterminated comments are fatal.
 -- When the @defined@ operator is enabled (@#if@\/@#elif@ lines),
 -- @defined FOO@ and @defined(FOO)@ expand to @1@\/@0@ without expanding
 -- @FOO@ itself.
@@ -460,8 +460,8 @@ takeCallArgs ctx = go (0 :: Int) ""
       _ : rest -> skipComment rest
 
 -- | Substitute bound parameters into a function body, honouring strings
--- and character literals, with the padding of
--- Note [Traditional entry spacing]: a space is appended after the
+-- and character literals, with entry-spacing padding
+-- (See Note [Traditional entry spacing]): a space is appended after the
 -- argument when the next body character is @+ - . /@, and prepended when
 -- the previous body character is @.@ or would otherwise merge with the
 -- argument's first character into @\/\/@, @\/\*@, @--@ or @++@.
@@ -1641,7 +1641,7 @@ processFileLines config baseDir st frames lls = case lls of
 -- The output always ends each emitted line (including the last) with a
 -- newline, and opens with the fixed @\<built-in\>@\/@\<command line\>@
 -- prologue.  See Note [Linemarker emission] and
--- Note [Toolchain built-in padding].
+-- See Note [Toolchain built-in padding].
 cppPreprocess :: CppConfig -> FilePath -> String -> IO (Either CppError String)
 cppPreprocess config displayName content = do
   baseDir <- getCurrentDirectory
@@ -1699,7 +1699,7 @@ cppPreprocess config displayName content = do
 
 -- | Parse a @#define@ remainder (text after the word @define@) into a
 -- name and definition.  A @(@ immediately after the name introduces a
--- function-like macro (see Note [Column-zero directives]); anything else
+-- function-like macro (See Note [Column-zero directives]); anything else
 -- is object-like with the rest of the line as its body.
 parseDefine :: FilePath -> Integer -> String -> Either CppError (String, MacroDef)
 parseDefine file line rest = case parseName (skipSpaces rest) of

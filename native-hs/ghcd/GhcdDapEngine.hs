@@ -10,8 +10,8 @@
 -- untrapped slots point at the direct entry, trapped slots at
 -- @rts_dap_trampoline@; @.text@ is never mutated (S7: toggle < 0.5ms).
 --
--- See Note [DAP stepping semantics], Note [DAP variable references],
--- Note [DAP framing], and Note [DAP GOT slot model] below.
+-- See Note [DAP stepping semantics], See Note [DAP variable references],
+-- See Note [DAP framing], and See Note [DAP GOT slot model] below.
 module GhcdDapEngine
   ( -- * Model session
     ThreadId
@@ -71,7 +71,7 @@ import GotInfoLayout
 --
 -- Every mutating step pushes a journal entry first, so 'ReqStepBack'
 -- restores the recorded depth. See Note [DAP variable references] for how
--- a stopped frame's state is inspected, and Note [DAP JSON codec] (in
+-- a stopped frame's state is inspected, and See Note [DAP JSON codec] (in
 -- GhcdDapJson) for the value grammar underneath.
 --
 -- Note [DAP variable references]
@@ -235,8 +235,8 @@ restoreThreads s snap =
 -- ------------------------------------------------------- requests/responses
 
 -- | The eleven DAP requests of the Slice 5-6 surface. 'ReqToggleBp' models
--- the native GOT-slot toggle (@ghcd --dap --toggle-bp <infoId>@); see
--- Note [DAP GOT slot model].
+-- the native GOT-slot toggle (@ghcd --dap --toggle-bp <infoId>@).
+-- See Note [DAP GOT slot model].
 data DapRequest
   = ReqSetBreakpoints String [Int]
   | ReqThreads
@@ -410,7 +410,7 @@ matchWatch s expr
     tailsW [] = [[]]
     tailsW xs@(_ : rest) = xs : tailsW rest
 
--- | Resolve a variables reference per Note [DAP variable references]:
+-- | Resolve a variables reference (See Note [DAP variable references]):
 -- frame scopes, fiber registers, then heap objects; 'Nothing' is an
 -- unknown reference (the caller reports it).
 resolveVariables :: Session -> Int -> Maybe [Json]
@@ -599,7 +599,7 @@ dispatch s (ReqToggleBp rawId) = case toInfoId rawId of
 -- ------------------------------------------------------------------- framing
 
 -- | Encode a DAP body with @Content-Length@ framing. The count is UTF-8
--- bytes ('B.length'), never 'Char' units; see Note [DAP framing].
+-- bytes ('B.length'), never 'Char' units; See Note [DAP framing].
 encodeFrame :: B.ByteString -> B.ByteString
 encodeFrame body =
   BL.toStrict
@@ -611,7 +611,7 @@ encodeFrame body =
 
 -- | Decode one @Content-Length@ frame; 'Left' names the framing violation.
 -- Parses every @\r\n@-delimited header until @\r\n\r\n@, tolerating
--- companions like @Content-Type@; see Note [DAP framing].
+-- companions like @Content-Type@; See Note [DAP framing].
 decodeFrame :: B.ByteString -> Either String B.ByteString
 decodeFrame bs =
   let (hdr, rest) = B.breakSubstring "\r\n\r\n" bs

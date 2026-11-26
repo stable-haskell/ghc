@@ -4,11 +4,11 @@
 -- in-memory: @0 B@ of @.hie@ disk churn ('hieBytesWritten' is always 0;
 -- there is no SQLite process, no file write on any path).
 --
--- Requests are decoded by a total 'JVal' recursive-descent parser (see
--- Note [JSON-RPC parsing]); malformed input is answered with @-32700@
+-- Requests are decoded by a total 'JVal' recursive-descent parser.
+-- See Note [JSON-RPC parsing]; malformed input is answered with @-32700@
 -- and never crashes the handler. Responses use LSP 3.17 shapes,
--- including delta-encoded semantic tokens (see
--- Note [Semantic tokens delta encoding]).
+-- including delta-encoded semantic tokens.
+-- See Note [Semantic tokens delta encoding].
 --
 -- Supported surface (normative, PRD @3.3): @publishDiagnostics@ (push) +
 -- @diagnostic@ (pull), @hover@ (Stage-A facts immediately, Stage-B
@@ -132,7 +132,7 @@ occsOf doc world =
 
 -- | Definition rows for one binder: one row per chunk carrying the
 -- binder's incoming reference sites on the first row. Incoming sites are
--- passed in pre-grouped by callee (see Note [Occurrence grouping]).
+-- passed in pre-grouped by callee (See Note [Occurrence grouping]).
 defRowsOf :: ModuleDoc -> World -> Map.Map String [(String, Tok)] -> String
           -> [(SourceSpan, [RefSite], AstNode)]
 defRowsOf doc world byCallee b =
@@ -147,8 +147,8 @@ defRowsOf doc world byCallee b =
 
 -- | Occurrence cursor rows for one binder's chunks: token spans carrying
 -- the referenced callee's node, so use sites resolve across 'DeclSCC's.
--- Chunk occurrences are passed in pre-grouped (see
--- Note [Occurrence grouping]); row numbers restart per binder and are
+-- Chunk occurrences are passed in pre-grouped.
+-- See Note [Occurrence grouping]; row numbers restart per binder and are
 -- internal only.
 occRowsOf :: ModuleDoc -> World -> [(String, Tok)]
           -> [(SourceSpan, AstNode)]
@@ -230,8 +230,8 @@ orderedNub = go Set.empty
       | x `Set.member` seen = go seen xs
       | otherwise = x : go (Set.insert x seen) xs
 
--- | Slice one chunk's body out of the per-refresh line lookup (see
--- Note [Occurrence grouping]).
+-- | Slice one chunk's body out of the per-refresh line lookup.
+-- See Note [Occurrence grouping].
 chunkBody :: Seq.Seq String -> Chunk -> String
 chunkBody sq c = unlines (takeLines sq (chunkStartLine c) (chunkEndLine c))
 
@@ -465,8 +465,8 @@ parseElems s0 = case dropWhile isSpace s0 of
       _ -> Nothing
     Nothing -> Nothing
 
--- | Total renderer matching the parser above (see
--- Note [JSON-RPC parsing]); control characters escape as @\u00XX@.
+-- | Total renderer matching the parser above.
+-- See Note [JSON-RPC parsing]; control characters escape as @\u00XX@.
 renderJson :: JVal -> String
 renderJson JNull = "null"
 renderJson (JBool True) = "true"

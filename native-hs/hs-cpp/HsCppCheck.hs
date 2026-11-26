@@ -21,7 +21,7 @@
 -- triad: it pins the traditional verbatim-argument-spacing behaviour
 -- (@ADD(1, 2)@ expanding to @((1)+( 2))@) that a past collapse bug got
 -- wrong.  See Note [HsCppCheck differential oracle] and
--- Note [HsCppCheck refusal triad].
+-- See Note [HsCppCheck refusal triad].
 --
 -- Usage (run from @native-hs\/hs-cpp@):
 --
@@ -41,7 +41,7 @@
 -- in-process implementation reads those same bytes with the process
 -- working directory pointed at the same root, so include search and
 -- linemarker display paths agree.  The only calibrated input is the
--- toolchain-version padding run (see Note [Toolchain built-in padding]
+-- toolchain-version padding run (See Note [Toolchain built-in padding]
 -- in NativeHsCpp): it is measured from the reference output on every
 -- run, reported, sanity-bounded, and every other byte is still compared
 -- exactly.  Flag spellings come from @manifest.txt@ in clang form and
