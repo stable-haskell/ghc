@@ -1231,15 +1231,13 @@ canonical-multibackend-build: ## Build the Track F canonical multibackend compil
 	timeout -k 60 1800 "$(PINNED_GHC)" --make -O1 -Wall -Werror \
 	  -package ghc -package ghc-boot -package ghc-boot-th \
 	  -package base -package bytestring -package containers -package directory -package filepath \
-	 -inative-hs/canonical-multibackend -inative-hs/mstg \
+	 -inative-hs/driver -inative-hs/mstg \
 	 -inative-hs/clr -inative-hs/wasmgc \
 	 -inative-hs/llvm \
 	 -inative-hs/jstg -inative-hs/codegen \
-	 -inative-hs/codegen \
-	 -inative-hs/jstg -inative-hs/got-info-table \
 	 -ifrontend/src \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix canonical-multibackend-compile \
-	  native-hs/canonical-multibackend/CanonicalMultibackendCompile.hs \
+	  native-hs/driver/CanonicalMultibackendCompile.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/canonical-multibackend-compile"
 
 .PHONY: canonical-multibackend-check
@@ -6974,7 +6972,7 @@ check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package process -package unix \
-	 -inative-hs/codegen -inative-hs/got-info-table -inative-hs/jstg \
+	 -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/DirectImageWriterCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/direct-image-writer-check"; \
@@ -7080,8 +7078,8 @@ check-got-info-table: ## Build and run the Post-TNTC Split Info-Table & GOT-Inde
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	 -inative-hs/got-info-table -inative-hs/llvm -inative-hs/codegen -inative-hs/jstg \
-	  -main-is Main native-hs/got-info-table/GotSplitInfoTableCheck.hs \
+	 -inative-hs/llvm -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/codegen/GotSplitInfoTableCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/got-info-table-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/got-info-table-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/got-info-table-check" +RTS -M384m -RTS
@@ -7137,13 +7135,13 @@ check-mstg-canonical-rts: ## Build and run the MSTG 3.0 canonical ghcjvm.rts.* i
 	@set -eu; \
 	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot \
-	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/got-info-table -inative-hs/metadata -inative-hs/wasmgc -inative-hs/host-vm-ffi -inative-hs/driver -inative-hs/pure-th -inative-hs/bcov2 \
+	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/metadata -inative-hs/wasmgc -inative-hs/host-vm-ffi -inative-hs/driver -inative-hs/pure-th -inative-hs/bcov2 \
 	  -main-is Main native-hs/mstg/UnifiedMstgDriverMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-drv-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-canonical"; \
 	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot \
-	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/got-info-table -inative-hs/metadata -inative-hs/wasmgc -inative-hs/host-vm-ffi -inative-hs/driver -inative-hs/pure-th -inative-hs/bcov2 \
+	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/metadata -inative-hs/wasmgc -inative-hs/host-vm-ffi -inative-hs/driver -inative-hs/pure-th -inative-hs/bcov2 \
 	  -main-is Main native-hs/mstg/MstgCanonicalRtsCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-rts-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-canonical-rts-check"; \
@@ -7173,13 +7171,13 @@ check-mstg-direct-native: ## Build and run the General MSTG 3.0 -> CAS CodeAtom 
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath \
-	 -inative-hs/codegen -inative-hs/got-info-table -inative-hs/mstg -inative-hs/jstg -inative-hs/llvm \
+	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg -inative-hs/llvm \
 	  -main-is Main native-hs/codegen/DirectNativeCompilerMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-direct-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-direct-native"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	 -inative-hs/codegen -inative-hs/got-info-table -inative-hs/mstg -inative-hs/jstg -inative-hs/llvm \
+	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg -inative-hs/llvm \
 	  -main-is Main native-hs/codegen/MstgDirectNativeCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-direct-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-direct-native-check"; \
@@ -7198,7 +7196,7 @@ check-stg-to-mstg: ## Build and run the direct in-memory GHC.StgToMstg post-unar
 	  -o "$(BUILD_ROOT)/native-cli/bin/stg-to-mstg"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package ghc -package ghc-boot -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	 -inative-hs/mstg -inative-hs/clr -inative-hs/codegen -inative-hs/got-info-table -inative-hs/jstg -inative-hs/llvm -ifrontend/src \
+	 -inative-hs/mstg -inative-hs/clr -inative-hs/codegen -inative-hs/jstg -inative-hs/llvm -ifrontend/src \
 	  -main-is Main native-hs/mstg/StgToMstgCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stg-to-mstg-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/stg-to-mstg-check"; \
@@ -7209,13 +7207,13 @@ check-x86_64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> x86-64 CodeA
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package unix -package array \
-	 -inative-hs/codegen -inative-hs/got-info-table -inative-hs/mstg -inative-hs/jstg \
+	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/X86_64DirectCompilerMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/x86_64-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-x86_64-native"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
-	 -inative-hs/codegen -inative-hs/got-info-table -inative-hs/mstg -inative-hs/jstg \
+	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/X86_64CodegenCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/x86_64-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/x86_64-codegen-check"; \
@@ -7228,13 +7226,13 @@ check-riscv64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> RISC-V RV64
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package unix \
-	 -inative-hs/codegen -inative-hs/got-info-table -inative-hs/mstg -inative-hs/jstg \
+	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/Rv64DirectCompilerMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/rv64-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-rv64-native"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	 -inative-hs/codegen -inative-hs/got-info-table -inative-hs/mstg -inative-hs/jstg \
+	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/codegen/Rv64CodegenCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/rv64-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/rv64-codegen-check"; \
@@ -7280,13 +7278,13 @@ check-multiarch-native: ## Build and run the unified 6-target multi-architecture
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package unix -package array \
-	 -inative-hs/multiarch-native -inative-hs/codegen -inative-hs/got-info-table -inative-hs/mstg -inative-hs/jstg \
+	 -inative-hs/multiarch-native -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/multiarch-native/MultiArchNativeMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/multiarch-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-multiarch-native"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
-	 -inative-hs/multiarch-native -inative-hs/codegen -inative-hs/got-info-table -inative-hs/mstg -inative-hs/jstg \
+	 -inative-hs/multiarch-native -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/multiarch-native/MultiArchNativeCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/multiarch-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/multiarch-native-check"; \
@@ -7298,13 +7296,13 @@ check-stg-multitarget: ## Build and run the unified GHC.StgToMstg -> 6-target pu
 	@set -eu; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package ghc -package ghc-boot -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
-	 -inative-hs/mstg -inative-hs/clr -inative-hs/codegen -inative-hs/got-info-table -inative-hs/jstg \
+	 -inative-hs/mstg -inative-hs/clr -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/mstg/StgMultiTargetDriver.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stg-mt-drv-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-stg-multitarget"; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package ghc -package ghc-boot -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
-	 -inative-hs/mstg -inative-hs/clr -inative-hs/codegen -inative-hs/got-info-table -inative-hs/jstg \
+	 -inative-hs/mstg -inative-hs/clr -inative-hs/codegen -inative-hs/jstg \
 	  -main-is Main native-hs/mstg/StgMultiTargetCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stg-mt-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/stg-multitarget-check"; \
@@ -7318,13 +7316,13 @@ check-arm32-mstg-direct: ## Build and run the pure-Haskell MSTG 3.0 -> ARMv7-A P
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	 -inative-hs/arm32 -inative-hs/got-info-table -inative-hs/mstg -inative-hs/jstg \
+	 -inative-hs/arm32 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/arm32/Arm32DirectCompilerMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/arm32-direct-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-arm32-direct"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	 -inative-hs/arm32 -inative-hs/got-info-table -inative-hs/mstg -inative-hs/jstg \
+	 -inative-hs/arm32 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/arm32/Arm32DirectCodegenCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/arm32-direct-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/arm32-direct-codegen-check"; \
@@ -7352,13 +7350,13 @@ check-mstg-omni: ## Build and run the pure-Haskell 8-target MSTG 3.0 omni-compil
 	@set -eu; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
-	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/wasmgc -inative-hs/llvm -inative-hs/got-info-table -inative-hs/jstg \
+	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/wasmgc -inative-hs/llvm -inative-hs/jstg \
 	  -main-is Main native-hs/mstg/MstgOmniMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-omni-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-mstg-omni"; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
-	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/wasmgc -inative-hs/llvm -inative-hs/got-info-table -inative-hs/jstg \
+	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/wasmgc -inative-hs/llvm -inative-hs/jstg \
 	  -main-is Main native-hs/mstg/MstgOmniCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-omni-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-omni-check"; \
@@ -7370,12 +7368,12 @@ check-bitcode-pipe: check-llvm-phase-b-build ## Build and run the pure-Haskell L
 	@mkdir -p "$(BUILD_ROOT)/native-cli/bc-pipe-cli-obj" "$(BUILD_ROOT)/native-cli/bc-pipe-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
-	 -inative-hs/llvm -inative-hs/got-info-table -inative-hs/mstg -inative-hs/jstg \
+	 -inative-hs/llvm -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/llvm/BitcodePipeMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/bc-pipe-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-bc-pipe"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
-	 -inative-hs/llvm -inative-hs/got-info-table -inative-hs/mstg -inative-hs/jstg \
+	 -inative-hs/llvm -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
 	  -main-is Main native-hs/llvm/BitcodePipeCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/bc-pipe-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/bitcode-pipe-check"; \
@@ -7411,13 +7409,13 @@ check-declscc-multitarget: ## Build and run the module-free DeclSCC -> ArtifactA
 	@set -eu; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	 -inative-hs/declscc -inative-hs/artifact-abi -inative-hs/mstg -inative-hs/jstg -inative-hs/clr -inative-hs/codegen -inative-hs/wasmgc -inative-hs/got-info-table \
+	 -inative-hs/declscc -inative-hs/artifact-abi -inative-hs/mstg -inative-hs/jstg -inative-hs/clr -inative-hs/codegen -inative-hs/wasmgc \
 	  -main-is Main native-hs/declscc/DeclSccMultiTargetMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-mt-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-declscc-build"; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	 -inative-hs/declscc -inative-hs/artifact-abi -inative-hs/mstg -inative-hs/jstg -inative-hs/clr -inative-hs/codegen -inative-hs/wasmgc -inative-hs/got-info-table \
+	 -inative-hs/declscc -inative-hs/artifact-abi -inative-hs/mstg -inative-hs/jstg -inative-hs/clr -inative-hs/codegen -inative-hs/wasmgc \
 	  -main-is Main native-hs/declscc/DeclSccMultiTargetCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-mt-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-multitarget-check"; \

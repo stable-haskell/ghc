@@ -39,6 +39,9 @@ RETIRED = (
     "native-hs/native-driver",
     "native-hs/cli-help",
     "native-hs/installed-resources",
+    "native-hs/canonical-multibackend",
+    "native-hs/got-info-table",
+    "native-hs/legacy-hi-projector",
 )
 
 # Every file moved by the fold, grouped by unified directory.
@@ -55,6 +58,10 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "README.md",
     ),
     "native-hs/mstg": (
+        "LegacyHiProjector.hs",
+        "LegacyHiProjectorCheck.hs",
+        "RealGhcHi.hs",
+        "WayDynShim.hs",
         "JvmBootArchiveLower.hs",
         "JvmBootVerifyCheck.hs",
         "JvmClosureLower.hs",
@@ -98,6 +105,10 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "ElfWriter.hs",
         "EnvelopePackager.hs",
         "ExecutableJarAssembler.hs",
+        "GotInfoLayout.hs",
+        "GotInfoLlvmEmitter.hs",
+        "GotInfoMachOPatcher.hs",
+        "GotSplitInfoTableCheck.hs",
         "ghcd_posix_ipc.c",
         "GotImageSection.hs",
         "JarWriter.hs",
@@ -131,6 +142,7 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "X86_64SimOracle.hs",
     ),
     "native-hs/driver": (
+        "CanonicalMultibackendCompile.hs",
         "AtomicOutput.hs",
         "AtomicOutputCheck.hs",
         "BootArchiveReuse.hs",
@@ -158,7 +170,8 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
 OLD_ALTERNATION = (
     "frontend-exec-binding|frontend-producer|mstg-ir|mstg-backend-bridge|"
     "mstg-omni|classfile-writer|image-writer|x86_64-codegen|riscv64-codegen|"
-    "driver-slice|native-driver|cli-help|installed-resources"
+    "driver-slice|native-driver|cli-help|installed-resources|"
+    "canonical-multibackend|got-info-table|legacy-hi-projector"
 )
 
 STALE_RES = (
@@ -219,6 +232,9 @@ class RemainingIslandFoldTests(unittest.TestCase):
             "native-driver",
             "cli-help",
             "installed-resources",
+            "canonical-multibackend",
+            "got-info-table",
+            "legacy-hi-projector",
         ):
             self.assertNotRegex(text, r"-inative-hs/" + old + r"(?![A-Za-z0-9_-])")
 
@@ -230,8 +246,10 @@ class RemainingIslandFoldTests(unittest.TestCase):
             "native-hs/mstg/MstgPipeMain.hs",
             "native-hs/codegen/ClassFileWriterCheck.hs",
             "native-hs/codegen/DirectImageWriterCheck.hs",
+            "native-hs/codegen/GotSplitInfoTableCheck.hs",
             "native-hs/driver/InstalledResourcesCheck.hs",
             "native-hs/driver/SourceToJarCheck.hs",
+            "native-hs/driver/CanonicalMultibackendCompile.hs",
         ):
             self.assertIn(entry, text)
 

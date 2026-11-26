@@ -126,7 +126,7 @@ class GhcdSlice3TriadTests(unittest.TestCase):
                 STRICT_FLAGS
                 + ["--make", "-threaded",
                    "native-hs/ghcd/DapRuntimeGateCheck.hs",
-                   "-inative-hs/ghcd", "-inative-hs/got-info-table",
+                   "-inative-hs/ghcd", "-inative-hs/codegen",
                    "-o", str(BIN / "dap-limus")],
                 600,
             ),

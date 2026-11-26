@@ -51,7 +51,7 @@ GHCD_SUBJECTS = (
     GHCD / "DapRuntimeGate.hs",
     GHCD / "DapRuntimeGateCheck.hs",
 )
-GOT_INFO_TABLE = ROOT / "native-hs" / "got-info-table"
+GOT_INFO_TABLE = ROOT / "native-hs" / "codegen"
 DECLSCC = ROOT / "native-hs" / "declscc"
 OUT = Path("/tmp/wo-b6-ghcd")
 BIN = OUT / "bin"
@@ -164,7 +164,7 @@ class GhcdCorpusAndLitmusTests(unittest.TestCase):
                 STRICT_FLAGS
                 + ["--make", "-threaded",
                    "native-hs/ghcd/DapRuntimeGateCheck.hs",
-                   "-inative-hs/ghcd", "-inative-hs/got-info-table",
+                   "-inative-hs/ghcd", "-inative-hs/codegen",
                    "-o", str(BIN / "dap-limus")],
                 600,
             ),
@@ -172,7 +172,7 @@ class GhcdCorpusAndLitmusTests(unittest.TestCase):
                 "dap-check",
                 STRICT_FLAGS
                 + ["--make", "native-hs/ghcd/GhcdDapCheck.hs",
-                   "-inative-hs/ghcd", "-inative-hs/got-info-table",
+                   "-inative-hs/ghcd", "-inative-hs/codegen",
                    "-o", str(BIN / "dap-check")],
                 600,
             ),

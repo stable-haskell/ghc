@@ -21,7 +21,7 @@
 --   \/nix\/store\/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14\/bin\/ghc \\
 --   -O1 -Wall -Werror \\
 --   -inative-hs\/arm32 \\
---   -inative-hs\/got-info-table -inative-hs\/mstg \\
+--   -inative-hs\/codegen -inative-hs\/mstg \\
 --   --make native-hs\/arm32\/Arm32ElfSimRunner.hs \\
 --   -outputdir \/tmp\/arm32sim-obj -o \/tmp\/arm32sim.o -c
 -- @

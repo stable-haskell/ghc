@@ -446,7 +446,7 @@ class CanonicalDisambiguationContractTests(unittest.TestCase):
     """
 
     PIPELINE = ROOT / "native-hs" / "mstg" / "StgMultiTargetPipeline.hs"
-    DRIVER = (ROOT / "native-hs" / "canonical-multibackend"
+    DRIVER = (ROOT / "native-hs" / "driver"
               / "CanonicalMultibackendCompile.hs")
     LINK = (ROOT / "native-hs" / "mstg"
             / "UnifiedMultiTargetLink.hs")

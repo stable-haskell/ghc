@@ -27,7 +27,7 @@ executable ghcd
   import:           warnings
   main-is:          GhcdMain.hs
   hs-source-dirs:   .
-                    ../got-info-table
+                    ../codegen
                     ../declscc
   build-depends:
       base >= 4.18 && < 5

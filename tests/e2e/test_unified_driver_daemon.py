@@ -32,9 +32,9 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DAEMON_HS = ROOT / "native-hs" / "classfile-writer" / "PureCompilerDaemon.hs"
-DAEMON_C = ROOT / "native-hs" / "classfile-writer" / "ghcd_posix_ipc.c"
-CLASSFILE_WRITER_DIR = ROOT / "native-hs" / "classfile-writer"
+DAEMON_HS = ROOT / "native-hs" / "codegen" / "PureCompilerDaemon.hs"
+DAEMON_C = ROOT / "native-hs" / "codegen" / "ghcd_posix_ipc.c"
+CLASSFILE_WRITER_DIR = ROOT / "native-hs" / "codegen"
 
 sys.path.insert(0, str(ROOT / "scripts"))
 from agent_env import sanitize_env  # noqa: E402

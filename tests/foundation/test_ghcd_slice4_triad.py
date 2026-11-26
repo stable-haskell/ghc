@@ -257,7 +257,7 @@ class GhcdSlice4TriadTests(unittest.TestCase):
                 "dap-check",
                 STRICT_FLAGS
                 + ["--make", "native-hs/ghcd/GhcdDapCheck.hs",
-                   "-inative-hs/ghcd", "-inative-hs/got-info-table",
+                   "-inative-hs/ghcd", "-inative-hs/codegen",
                    "-o", str(BIN / "dap-check")],
                 str(OUT / "dap-obj"),
                 600,
@@ -267,7 +267,7 @@ class GhcdSlice4TriadTests(unittest.TestCase):
                 STRICT_FLAGS
                 + ["--make", "-threaded",
                    "native-hs/ghcd/DapRuntimeGateCheck.hs",
-                   "-inative-hs/ghcd", "-inative-hs/got-info-table",
+                   "-inative-hs/ghcd", "-inative-hs/codegen",
                    "-o", str(BIN / "dap-limus")],
                 str(OUT / "limus-obj"),
                 600,

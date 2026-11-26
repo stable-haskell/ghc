@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Declarative description of the ghcd --dap protocol package (REM-P7).
 -- The repository builds these units with direct pinned-GHC invocations
--- (ghc --make with -i closure over . and ../got-info-table); this file
+-- (ghc --make with -i closure over . and ../codegen); this file
 -- records the same module/package shape for Cabal consumers.
 cabal-version:      2.4
 name:               ghcd-dap
@@ -26,7 +26,7 @@ library
   import:           warnings
   hs-source-dirs:
       .
-      ../got-info-table
+      ../codegen
   build-depends:
       base >= 4.18 && < 5
     , bytestring
@@ -41,7 +41,7 @@ executable ghcd-dap-check
   main-is:          GhcdDapCheck.hs
   hs-source-dirs:
       .
-      ../got-info-table
+      ../codegen
   build-depends:
       base >= 4.18 && < 5
     , bytestring

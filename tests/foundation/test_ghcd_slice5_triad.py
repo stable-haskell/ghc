@@ -234,7 +234,7 @@ class GhcdSlice5TriadTests(unittest.TestCase):
                 GHCD_FLAGS
                 + ["--make", "native-hs/ghcd/GhcdMain.hs",
                    "-inative-hs/ghcd", "-inative-hs/declscc",
-                   "-inative-hs/got-info-table",
+                   "-inative-hs/codegen",
                    "-outputdir", str(OUT / "ghcd-obj"),
                    "-o", str(BIN / "ghcd")],
                 900,

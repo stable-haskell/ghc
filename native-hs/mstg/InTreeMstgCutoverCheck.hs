@@ -34,7 +34,7 @@
 --   -package filepath -package process -package unix -package ghc -package ghc-boot \\
 --   -inative-hs/mstg -inative-hs/mstg -inative-hs/mstg \\
 --   -inative-hs/mstg -inative-hs/clr \\
---   -inative-hs/codegen -inative-hs/got-info-table \\
+--   -inative-hs/codegen \\
 --   -inative-hs/jstg \\
 --   -inative-hs/llvm -inative-hs/wasmgc \\
 --   -ifrontend/src \\

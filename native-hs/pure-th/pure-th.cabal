@@ -163,7 +163,7 @@ executable pure-th-live-probe
       ../codegen
       ../codegen
       ../arm32
-      ../got-info-table
+      ../codegen
       ../wasmgc
       ../llvm
       ../jstg

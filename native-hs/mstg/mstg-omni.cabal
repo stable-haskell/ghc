@@ -37,7 +37,7 @@ library
       ../clr
       ../wasmgc
       ../llvm
-      ../got-info-table
+      ../codegen
       ../jstg
   exposed-modules:
     -- Omni fan-out surface.

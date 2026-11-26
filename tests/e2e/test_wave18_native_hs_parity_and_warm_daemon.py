@@ -25,7 +25,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CLASSFILE_WRITER_DIR = ROOT / "native-hs" / "classfile-writer"
+CLASSFILE_WRITER_DIR = ROOT / "native-hs" / "codegen"
 CONTRACT_HS = CLASSFILE_WRITER_DIR / "ModuleFastPathMethods.hs"
 WRITER_HS = CLASSFILE_WRITER_DIR / "ClassFileWriter.hs"
 DAEMON_HS = CLASSFILE_WRITER_DIR / "PureCompilerDaemon.hs"
@@ -34,7 +34,7 @@ DAEMON_C = CLASSFILE_WRITER_DIR / "ghcd_posix_ipc.c"
 SELFHOSTED_HS = ROOT / "native-hs" / "self-hosted" / "SelfHostedCompilerMain.hs"
 CONTRACT_PROBE_HS = CLASSFILE_WRITER_DIR / "W18ContractProbe.hs"
 FASTPATH_PROBE_HS = CLASSFILE_WRITER_DIR / "W18FastPathProbe.hs"
-FINISHED_HS = ROOT / "native-hs" / "plan-model" / "FinishedMethod.hs"
+FINISHED_HS = ROOT / "native-hs" / "plan" / "FinishedMethod.hs"
 
 sys.path.insert(0, str(ROOT / "scripts"))
 from agent_env import sanitize_env  # noqa: E402
@@ -291,6 +291,7 @@ class TestFastPathSources(unittest.TestCase):
 
 BASE_INCLUDE_DIRS = (
     "native-hs/codegen",
+    "native-hs/mstg",
     "native-hs/plan",
     "native-hs/jstg",
     "native-hs/jstg",
@@ -446,7 +447,7 @@ class TestRealHaskellContractProbe(HaskellProbeBase):
         cls.env = sanitize_env()
         cls.ghc = cls._find_working_ghc(cls.workdir, cls.env)
         cls.probe = cls.workdir / "w18-contract-probe"
-        # NOTE: only classfile-writer is on the include path here;
+        # NOTE: only codegen is on the include path here;
         # the contract module keeps a distinct name precisely so it
         # can never shadow the legacy plan-model module.
         cls._ghc_build(cls.ghc, cls.workdir, cls.env,

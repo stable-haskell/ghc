@@ -33,7 +33,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 GHCD = ROOT / "native-hs" / "ghcd"
-GOT_INFO = ROOT / "native-hs" / "got-info-table"
+GOT_INFO = ROOT / "native-hs" / "codegen"
 OUT = Path("/tmp/wo-lane5-ghcd")
 BIN = OUT / "bin"
 

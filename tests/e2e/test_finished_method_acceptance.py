@@ -227,7 +227,7 @@ class FinishedMethodAcceptanceTest(unittest.TestCase):
 
     def test_carrier_refusal_contracts(self):
         carrier = (
-            ROOT / "native-hs" / "plan-model" / "FinishedMethod.hs"
+            ROOT / "native-hs" / "plan" / "FinishedMethod.hs"
         ).read_text(encoding="utf-8")
         self.assertEqual(set(EXPECTED_REFUSAL), {
             "unknown-op.json",

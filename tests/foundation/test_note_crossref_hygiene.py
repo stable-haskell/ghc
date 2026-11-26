@@ -49,8 +49,8 @@ REPAIRED = [
     "native-hs/ghcd/SidecarShard.hs",
     "native-hs/hs-cpp/HsCppCheck.hs",
     "native-hs/hs-cpp/NativeHsCpp.hs",
-    "native-hs/legacy-hi-projector/RealGhcHi.hs",
-    "native-hs/legacy-hi-projector/WayDynShim.hs",
+    "native-hs/mstg/RealGhcHi.hs",
+    "native-hs/mstg/WayDynShim.hs",
     "native-hs/mstg/StgToMstg.hs",
     "native-hs/plan/ModuleStmEntrySeqHandlerCheck.hs",
 ]

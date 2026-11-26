@@ -51,7 +51,7 @@
 -- nonzero exit plus stderr.
 --
 -- Build (mirrors the @check-mstg-ir@ recipe flags plus the bridge and
--- image dirs; @jstg@ and @got-info-table@ are transitive needs of
+-- image dirs; @jstg@ and @codegen@ are transitive needs of
 -- 'MachOWriter'\/'MstgToArm64Atoms'):
 --
 -- @
@@ -60,7 +60,6 @@
 --   -package directory -package filepath -package process \\
 --   -inative-hs\/mstg -inative-hs\/jstg -inative-hs\/clr \\
 --   -inative-hs\/codegen -inative-hs\/jstg \\
---   -inative-hs\/got-info-table \\
 --   -main-is Main native-hs\/mstg\/StgToMstgCheck.hs \\
 --   -o stg-to-mstg-check
 -- @
