@@ -19,13 +19,13 @@
 -- ghc --make -O1 -Wall -Werror -threaded \\
 --   -package base -package bytestring -package containers \\
 --   -package directory -package filepath \\
---   -inative-hs\/declscc-multitarget -inative-hs\/decl-scc-frontend \\
+--   -inative-hs\/declscc \\
 --   -inative-hs\/mstg-ir -inative-hs\/jstg -inative-hs\/jstg \\
 --   -inative-hs\/mstg-backend-bridge -inative-hs\/cil-writer \\
 --   -inative-hs\/classfile-writer -inative-hs\/wasmgc-writer \\
 --   -inative-hs\/image-writer -inative-hs\/x86_64-codegen \\
 --   -inative-hs\/riscv64-codegen \\
---   -main-is Main native-hs\/declscc-multitarget\/DeclSccMultiTargetMain.hs \\
+--   -main-is Main native-hs\/declscc\/DeclSccMultiTargetMain.hs \\
 --   -o bin\/ghc-declscc-build
 -- @
 module Main (main) where

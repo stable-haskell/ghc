@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Surface syntax AST for the module-free declaration-SCC frontend.
 --
--- This is the shared vocabulary of the whole @decl-scc-frontend@
+-- This is the shared vocabulary of the whole @declscc@
 -- engine: the multi-file Haskell subset accepted by
 -- 'ParallelUnitParser', resolved by 'UnitSymbolResolver', partitioned by
 -- 'DeclSccGraph', typechecked by 'HindleyMilnerTc', and scheduled by

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | @arm32-mstg-direct@: standalone pure-Haskell @MSTG 3.0 -> A32
+-- | @arm32@: standalone pure-Haskell @MSTG 3.0 -> A32
 -- CodeAtom -> direct ELF32 PIE@ compiler.
 --
 -- Reads @.mstg@ and @.bmstg@ modules (several link together), runs the
@@ -11,8 +11,8 @@
 -- Remote build (pinned GHC; the worktree Makefile is never modified):
 --
 -- @
--- .\/scripts\/remote_ssh.sh --rsync -az native-hs\/arm32-mstg-direct\/ native-hs\/arm32-ncg\/ native-hs\/got-info-table\/ native-hs\/mstg-ir\/ native-hs\/jstg\/ native-hs\/jstg\/ aarch64-darwin-3.lan:\/tmp\/arm32x\/
--- .\/scripts\/remote_ssh.sh aarch64-darwin-3.lan -- \/nix\/store\/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14\/bin\/ghc -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages -package base -package bytestring -package containers -package directory -package filepath -i\/tmp\/arm32x\/arm32-mstg-direct -i\/tmp\/arm32x\/arm32-ncg -i\/tmp\/arm32x\/got-info-table -i\/tmp\/arm32x\/mstg-ir -i\/tmp\/arm32x\/jstg -i\/tmp\/arm32x\/jstg --make \/tmp\/arm32x\/arm32-mstg-direct\/Arm32DirectCompilerMain.hs -outputdir \/tmp\/arm32x\/cli-obj -o \/tmp\/arm32x\/mstg-arm32-direct
+-- .\/scripts\/remote_ssh.sh --rsync -az native-hs\/arm32\/ native-hs\/got-info-table\/ native-hs\/mstg-ir\/ native-hs\/jstg\/ native-hs\/jstg\/ aarch64-darwin-3.lan:\/tmp\/arm32x\/
+-- .\/scripts\/remote_ssh.sh aarch64-darwin-3.lan -- \/nix\/store\/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14\/bin\/ghc -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages -package base -package bytestring -package containers -package directory -package filepath -i\/tmp\/arm32x\/arm32 -i\/tmp\/arm32x\/got-info-table -i\/tmp\/arm32x\/mstg-ir -i\/tmp\/arm32x\/jstg -i\/tmp\/arm32x\/jstg --make \/tmp\/arm32x\/arm32\/Arm32DirectCompilerMain.hs -outputdir \/tmp\/arm32x\/cli-obj -o \/tmp\/arm32x\/mstg-arm32-direct
 -- @
 --
 -- The same recipe works locally with the same pinned @ghc@ binary.
@@ -106,7 +106,7 @@ entryArity mm name =
 -- ------------------------------------------------------------ main
 
 failWith :: String -> IO a
-failWith msg = hPutStrLn stderr ("arm32-mstg-direct: " ++ msg) >> exitFailure
+failWith msg = hPutStrLn stderr ("arm32: " ++ msg) >> exitFailure
 
 readInput :: FilePath -> IO MstgModule
 readInput path = do
@@ -139,14 +139,14 @@ runCompile opts = do
     then failWith ("entry takes " ++ show arity ++ " arguments (want none)")
     else return ()
   prog <- either failWith return (lowerMstg mm entry)
-  mapM_ (hPutStrLn stderr . ("arm32-mstg-direct: note: " ++)) (atomRefuses prog)
+  mapM_ (hPutStrLn stderr . ("arm32: note: " ++)) (atomRefuses prog)
   img <- either failWith return (emitImage mm prog)
   case verifyElf32 img of
     (v : _) -> failWith ("emitted image failed verification: " ++ v)
     [] -> return ()
   B.writeFile out img
   setFileMode out 0o755
-  hPutStrLn stderr ("arm32-mstg-direct: wrote " ++ out)
+  hPutStrLn stderr ("arm32: wrote " ++ out)
 
 -- | Compose the linked image: cold table bytes, absolute GOT slots,
 -- and @.dynsym@ globals in lowering order.

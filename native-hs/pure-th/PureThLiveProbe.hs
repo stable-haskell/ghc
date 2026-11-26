@@ -9,7 +9,7 @@
 --    BCOv2 evaluation) to its integer value;
 -- 2. stamps the per-target MSTG 3.0 module ('mstgForTarget');
 -- 3. lowers each module through the genuine backend writer
---    ('MstgOmniTarget.omniEmit', plus the @arm32-mstg-direct@ chain for
+--    ('MstgOmniTarget.omniEmit', plus the @arm32@ chain for
 --    @armv7a@) with zero @iserv@ round-trips;
 -- 4. passes every artifact through its named verifier;
 -- 5. executes every artifact on its live runner (Temurin 25 and GraalVM

@@ -164,8 +164,7 @@ executable pure-th-live-probe
       ../image-writer
       ../x86_64-codegen
       ../riscv64-codegen
-      ../arm32-mstg-direct
-      ../arm32-ncg
+      ../arm32
       ../got-info-table
       ../wasmgc-writer
       ../llvm-bitcode

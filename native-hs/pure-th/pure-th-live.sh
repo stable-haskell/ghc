@@ -82,8 +82,8 @@ INCLUDES="\
   -inative-hs/image-writer \
   -inative-hs/x86_64-codegen \
   -inative-hs/riscv64-codegen \
-  -inative-hs/arm32-mstg-direct \
-  -inative-hs/arm32-ncg \
+  -inative-hs/arm32 \
+  -inative-hs/arm32 \
   -inative-hs/got-info-table \
   -inative-hs/wasmgc-writer \
   -inative-hs/llvm-bitcode \

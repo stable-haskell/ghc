@@ -7017,9 +7017,9 @@ check-decl-scc-frontend: ## Build and run the Module-Free Declaration-SCC Fronte
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package stm \
-	 -inative-hs/decl-scc-frontend -inative-hs/core-sem-cas -inative-hs/jstg -inative-hs/cil-writer \
+	 -inative-hs/declscc -inative-hs/core-sem-cas -inative-hs/jstg -inative-hs/cil-writer \
 	 -inative-hs/jstg \
-	  -main-is Main native-hs/decl-scc-frontend/DeclSccFrontendCheck.hs \
+	  -main-is Main native-hs/declscc/DeclSccFrontendCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/decl-scc-frontend-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/decl-scc-frontend-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/decl-scc-frontend-check" +RTS -N4 -M512m -RTS
@@ -7045,8 +7045,8 @@ check-arm32-ncg: ## Build and run the ARMv7-A (A32) Native Code Generator suite 
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers \
-	 -inative-hs/arm32-ncg \
-	  -main-is Main native-hs/arm32-ncg/Arm32NcgCheck.hs \
+	 -inative-hs/arm32 \
+	  -main-is Main native-hs/arm32/Arm32NcgCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/arm32-ncg-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/arm32-ncg-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/arm32-ncg-check" +RTS -M384m -RTS
@@ -7113,13 +7113,13 @@ check-mstg-canonical-rts: ## Build and run the MSTG 3.0 canonical ghcjvm.rts.* i
 	@set -eu; \
 	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot \
-	 -inative-hs/mstg-backend-bridge -inative-hs/mstg-ir -inative-hs/unified-mstg-driver -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/jstg -inative-hs/declscc-multitarget -inative-hs/decl-scc-frontend -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/stg-to-mstg -inative-hs/link-metadata -inative-hs/wasmgc-writer -inative-hs/host-vm-ffi -inative-hs/cli-help -inative-hs/pure-th -inative-hs/bcov2 \
+	 -inative-hs/mstg-backend-bridge -inative-hs/mstg-ir -inative-hs/unified-mstg-driver -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/jstg -inative-hs/declscc -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/stg-to-mstg -inative-hs/link-metadata -inative-hs/wasmgc-writer -inative-hs/host-vm-ffi -inative-hs/cli-help -inative-hs/pure-th -inative-hs/bcov2 \
 	  -main-is Main native-hs/unified-mstg-driver/UnifiedMstgDriverMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-drv-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-canonical"; \
 	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot \
-	 -inative-hs/mstg-backend-bridge -inative-hs/mstg-ir -inative-hs/unified-mstg-driver -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/jstg -inative-hs/declscc-multitarget -inative-hs/decl-scc-frontend -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/stg-to-mstg -inative-hs/link-metadata -inative-hs/wasmgc-writer -inative-hs/host-vm-ffi -inative-hs/cli-help -inative-hs/pure-th -inative-hs/bcov2 \
+	 -inative-hs/mstg-backend-bridge -inative-hs/mstg-ir -inative-hs/unified-mstg-driver -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/jstg -inative-hs/declscc -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/stg-to-mstg -inative-hs/link-metadata -inative-hs/wasmgc-writer -inative-hs/host-vm-ffi -inative-hs/cli-help -inative-hs/pure-th -inative-hs/bcov2 \
 	  -main-is Main native-hs/mstg-backend-bridge/MstgCanonicalRtsCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-rts-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-canonical-rts-check"; \
@@ -7294,14 +7294,14 @@ check-arm32-mstg-direct: ## Build and run the pure-Haskell MSTG 3.0 -> ARMv7-A P
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	 -inative-hs/arm32-mstg-direct -inative-hs/arm32-ncg -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg \
-	  -main-is Main native-hs/arm32-mstg-direct/Arm32DirectCompilerMain.hs \
+	 -inative-hs/arm32 -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg \
+	  -main-is Main native-hs/arm32/Arm32DirectCompilerMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/arm32-direct-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-arm32-direct"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	 -inative-hs/arm32-mstg-direct -inative-hs/arm32-ncg -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg \
-	  -main-is Main native-hs/arm32-mstg-direct/Arm32DirectCodegenCheck.hs \
+	 -inative-hs/arm32 -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg \
+	  -main-is Main native-hs/arm32/Arm32DirectCodegenCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/arm32-direct-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/arm32-direct-codegen-check"; \
 	MSTG_ARM32_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-arm32-direct" \
@@ -7387,14 +7387,14 @@ check-declscc-multitarget: ## Build and run the module-free DeclSCC -> ArtifactA
 	@set -eu; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	 -inative-hs/declscc-multitarget -inative-hs/decl-scc-frontend -inative-hs/artifact-abi -inative-hs/mstg-ir -inative-hs/jstg -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/classfile-writer -inative-hs/wasmgc-writer -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table \
-	  -main-is Main native-hs/declscc-multitarget/DeclSccMultiTargetMain.hs \
+	 -inative-hs/declscc -inative-hs/artifact-abi -inative-hs/mstg-ir -inative-hs/jstg -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/classfile-writer -inative-hs/wasmgc-writer -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table \
+	  -main-is Main native-hs/declscc/DeclSccMultiTargetMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-mt-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-declscc-build"; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	 -inative-hs/declscc-multitarget -inative-hs/decl-scc-frontend -inative-hs/artifact-abi -inative-hs/mstg-ir -inative-hs/jstg -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/classfile-writer -inative-hs/wasmgc-writer -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table \
-	  -main-is Main native-hs/declscc-multitarget/DeclSccMultiTargetCheck.hs \
+	 -inative-hs/declscc -inative-hs/artifact-abi -inative-hs/mstg-ir -inative-hs/jstg -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/classfile-writer -inative-hs/wasmgc-writer -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table \
+	  -main-is Main native-hs/declscc/DeclSccMultiTargetCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-mt-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-multitarget-check"; \
 	timeout -k 5 240 "$(BUILD_ROOT)/native-cli/bin/declscc-multitarget-check" \

@@ -32,9 +32,9 @@
 -- >   -package base -package bytestring -package containers \
 -- >   -package directory -package filepath -package process \
 -- >   -package ghc -package ghc-boot \
--- >   -inative-hs/decl-scc-frontend -inative-hs/declscc-multitarget \
+-- >   -inative-hs/declscc \
 -- >   -inative-hs/core-sem-cas -inative-hs/mstg-ir -inative-hs/jstg \
--- >   -main-is Main native-hs/decl-scc-frontend/GhcParserDeclSccCheck.hs \
+-- >   -main-is Main native-hs/declscc/GhcParserDeclSccCheck.hs \
 -- >   -outputdir "$BUILD_ROOT/native-cli/declscc-ghc-parser-obj" \
 -- >   -o "$BUILD_ROOT/native-cli/bin/declscc-ghc-parser-check"
 -- > PINNED_LIBDIR="$("$PINNED_GHC" --print-libdir)"

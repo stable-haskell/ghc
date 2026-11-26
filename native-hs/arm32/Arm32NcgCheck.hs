@@ -1748,7 +1748,7 @@ main = do
       total = length allChecks
       fails = [n | (n, False) <- allChecks]
   mapM_ (hPutStrLn stderr . ("FAIL " ++)) fails
-  putStrLn ("arm32-ncg: " ++ show (total - length fails) ++ "/" ++ show total ++ " checks passed")
+  putStrLn ("arm32: " ++ show (total - length fails) ++ "/" ++ show total ++ " checks passed")
   mapM_
     (\(g, cs) -> putStrLn ("  " ++ g ++ ": " ++ show (length (filter snd cs)) ++ "/" ++ show (length cs)))
     allGroups

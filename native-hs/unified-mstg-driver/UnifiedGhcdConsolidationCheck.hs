@@ -43,7 +43,7 @@
 --   -inative-hs/artifact-abi \
 --   -inative-hs/ghcd \
 --   -inative-hs/got-info-table \
---   -inative-hs/decl-scc-frontend \
+--   -inative-hs/declscc \
 --   -inative-hs/legacy-hi-projector \
 --   -inative-hs/pkg-cas \
 --   -inative-hs/hs-cpp \

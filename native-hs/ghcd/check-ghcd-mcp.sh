@@ -61,7 +61,7 @@ bounded "${PINNED_GHC}" --make -O1 ${STRICT_FLAGS} -threaded -rtsopts -hide-all-
   -package base -package containers -package unix \
   -package ghc -package ghc-boot \
   -inative-hs/ghcd \
-  -inative-hs/decl-scc-frontend \
+  -inative-hs/declscc \
   native-hs/ghcd/GhcdMcpMain.hs \
   -outputdir "${OUTDIR}" -o "${SERVER}"
 # shellcheck disable=SC2086
@@ -69,7 +69,7 @@ bounded "${PINNED_GHC}" --make -O1 ${STRICT_FLAGS} -threaded -rtsopts -hide-all-
   -package base -package containers -package directory -package unix \
   -package ghc -package ghc-boot \
   -inative-hs/ghcd \
-  -inative-hs/decl-scc-frontend \
+  -inative-hs/declscc \
   native-hs/ghcd/GhcdMcpCheck.hs \
   -outputdir "${OUTDIR}" -o "${CHECK}"
 
