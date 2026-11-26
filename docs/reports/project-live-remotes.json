@@ -8,18 +8,18 @@
       "state": "idle"
     },
     {
-      "detail": "reachable, queue idle",
+      "detail": "jvm-temurin-O2: 3,914/10,796 (36.3%)",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
-      "progress_pct": null,
-      "state": "idle"
+      "progress_pct": 36.3,
+      "state": "active"
     },
     {
-      "detail": "reachable, queue idle",
+      "detail": "scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --jvm both --opt O1 --reuse-native-from /private/tmp/w42-run",
       "eta": "",
       "host": "aarch64-darwin-4.lan",
       "progress_pct": null,
-      "state": "idle"
+      "state": "active"
     },
     {
       "detail": "reachable, queue idle",

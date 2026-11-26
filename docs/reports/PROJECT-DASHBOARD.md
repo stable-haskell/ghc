@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `2ac3cb533` - master - Generated 2026-11-26 15:36 UTC.
+HEAD `906e8b3cc` - master - Generated 2026-11-26 17:35 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,8 +9,8 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
 - Island consolidation: 228 -> 40 dirs (87.0% retired)
-- TODO: 138 / 162 (85.2% [x]); flags: 120 permanent, 254 slated for retirement
-- Fleet: 106 commits / 24h; 22 worktrees tracked
+- TODO: 138 / 162 (85.2% [x]); flags: 122 permanent, 254 slated for retirement
+- Fleet: 117 commits / 24h; 22 worktrees tracked
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
@@ -41,18 +41,18 @@ Work-breakdown audit: 9 IN_FLIGHT, 16 READY_PARALLEL, 11 DEP_GATED across 11 inc
 
 ## Recent master Landings
 
-- `2ac3cb533` 2026-11-26 22:54 [PIXEL] feat(lane7): flagship-apps differential/FFM matrix + triad (WO-FLAGSHIP-APPS-FFM-AND-DIFF)
-- `2f5bcc8ed` 2026-11-26 23:07 [CONSOLIDATION] Fold backend writer micro-islands into domain packages (WO-QUAL-ISLANDS-AND-FLAGS-B12)
-- `617fb6117` 2026-11-26 23:12 [GEN] Lane 5: GreenCst three-root corpus fuzz plus unified ghcd CLI
-- `069176256` 2026-11-27 00:36 [GEN] chore(dashboard): 00:35 JST 2h refresh with 4-host live telemetry
-- `0c4740671` 2026-11-26 23:24 [GEN] feat(pureth): Slice 3 upstream TH shapes end to end
-- `22881716d` 2026-11-26 23:02 [PIXEL] fix(testsuite): harden standalone runtests runner against real 9.14 oracle
-- `1770aa928` 2026-11-26 22:59 [PIXEL] fix(testsuite): fail-fast warm-worker GHC_JVM_HOME discovery and probe
-- `748550b2c` 2026-11-26 22:49 [GEN] fix(frontend): attach 'on the commandline' span at parseDynamicFlags call site (WO-11-4A)
-- `524216054` 2026-11-26 22:35 [GEN] chore(dashboard): 22:35 JST 2h refresh with 4-host live telemetry
-- `a858d47a4` 2026-11-26 22:03 [CONSOLIDATION] w42-3d-fix+w42-3e: restore w42b-body-runs pin, fold SingleEntry instanceof (WO-11-3A)
-- `ac8c11dcc` 2026-11-26 22:02 [PIXEL] fix(pixel-matrix): merge successive ingest --out instead of clobbering (WO-11-2A)
-- `61cd53178` 2026-11-26 21:40 [CONSOLIDATION] chore(flag-sprawl): sync registry after Batch-10 commits
+- `906e8b3cc` 2026-11-27 02:35 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Lanes 5B-7B
+- `f0bcf6b72` 2026-11-27 00:45 [CAS/IR] feat(lane7b): opt-in CAS phase-hook wire (CoreSemCasHook + CasPhaseHookAdapter + triad)
+- `5de79e0ec` 2026-11-27 00:47 [GEN] feat(lane6b): PureTH TH/QQ burndown classifier and zero-iserv verification runner
+- `462fb0ec2` 2026-11-27 00:45 [PERF] feat(lane5b): O(1) catch-unwind triad Wave42O1CatchUnwindCheck (WO-RTS-O1-CATCH-UNWIND)
+- `b233d2f2f` 2026-11-27 01:45 [GEN] feat(pureth): Slice 4 instance/reify/location splices in PureThPhaseHook
+- `cb9200fcc` 2026-11-27 01:49 [GEN] fix(driver): caller-relative frontend source spelling (bucket-14b)
+- `4d0455454` 2026-11-27 01:24 [GEN] fix(frontend): entity-keyed JSTG ns for type-data constructors (bucket-14a)
+- `9683748b1` 2026-11-27 01:01 [CONSOLIDATION] fix(tests,flag-sprawl): register profOutput and update folded native-hs test paths
+- `ca79117dd` 2026-11-27 00:10 [RTS] feat(rts,prof): Slice 3 multi-module CCS/-p/-xc attribution and reporting
+- `50321048c` 2026-11-27 00:42 [GEN] feat(ghcd): harden Slice 3 latency, workspace navigation, conditional pause
+- `3ace7bb86` 2026-11-27 00:16 [CAS/IR] feat(pkg-cas): deterministic multi-module .pkg-cas build cache (Slice 3)
+- `c42f0d1ff` 2026-11-27 00:31 [RTS] fix(frontend): link frontend with -rtsopts for +RTS argv (WO-13-1A)
 
 ## Dependency Graph
 
@@ -110,22 +110,22 @@ flowchart LR
 
 ## Recent master Landings
 
-- `2ac3cb533` 2026-11-26 22:54 [PIXEL] feat(lane7): flagship-apps differential/FFM matrix + triad (WO-FLAGSHIP-APPS-FFM-AND-DIFF)
-- `2f5bcc8ed` 2026-11-26 23:07 [CONSOLIDATION] Fold backend writer micro-islands into domain packages (WO-QUAL-ISLANDS-AND-FLAGS-B12)
-- `617fb6117` 2026-11-26 23:12 [GEN] Lane 5: GreenCst three-root corpus fuzz plus unified ghcd CLI
-- `069176256` 2026-11-27 00:36 [GEN] chore(dashboard): 00:35 JST 2h refresh with 4-host live telemetry
-- `0c4740671` 2026-11-26 23:24 [GEN] feat(pureth): Slice 3 upstream TH shapes end to end
-- `22881716d` 2026-11-26 23:02 [PIXEL] fix(testsuite): harden standalone runtests runner against real 9.14 oracle
-- `1770aa928` 2026-11-26 22:59 [PIXEL] fix(testsuite): fail-fast warm-worker GHC_JVM_HOME discovery and probe
-- `748550b2c` 2026-11-26 22:49 [GEN] fix(frontend): attach 'on the commandline' span at parseDynamicFlags call site (WO-11-4A)
-- `524216054` 2026-11-26 22:35 [GEN] chore(dashboard): 22:35 JST 2h refresh with 4-host live telemetry
-- `a858d47a4` 2026-11-26 22:03 [CONSOLIDATION] w42-3d-fix+w42-3e: restore w42b-body-runs pin, fold SingleEntry instanceof (WO-11-3A)
-- `ac8c11dcc` 2026-11-26 22:02 [PIXEL] fix(pixel-matrix): merge successive ingest --out instead of clobbering (WO-11-2A)
-- `61cd53178` 2026-11-26 21:40 [CONSOLIDATION] chore(flag-sprawl): sync registry after Batch-10 commits
+- `906e8b3cc` 2026-11-27 02:35 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Lanes 5B-7B
+- `f0bcf6b72` 2026-11-27 00:45 [CAS/IR] feat(lane7b): opt-in CAS phase-hook wire (CoreSemCasHook + CasPhaseHookAdapter + triad)
+- `5de79e0ec` 2026-11-27 00:47 [GEN] feat(lane6b): PureTH TH/QQ burndown classifier and zero-iserv verification runner
+- `462fb0ec2` 2026-11-27 00:45 [PERF] feat(lane5b): O(1) catch-unwind triad Wave42O1CatchUnwindCheck (WO-RTS-O1-CATCH-UNWIND)
+- `b233d2f2f` 2026-11-27 01:45 [GEN] feat(pureth): Slice 4 instance/reify/location splices in PureThPhaseHook
+- `cb9200fcc` 2026-11-27 01:49 [GEN] fix(driver): caller-relative frontend source spelling (bucket-14b)
+- `4d0455454` 2026-11-27 01:24 [GEN] fix(frontend): entity-keyed JSTG ns for type-data constructors (bucket-14a)
+- `9683748b1` 2026-11-27 01:01 [CONSOLIDATION] fix(tests,flag-sprawl): register profOutput and update folded native-hs test paths
+- `ca79117dd` 2026-11-27 00:10 [RTS] feat(rts,prof): Slice 3 multi-module CCS/-p/-xc attribution and reporting
+- `50321048c` 2026-11-27 00:42 [GEN] feat(ghcd): harden Slice 3 latency, workspace navigation, conditional pause
+- `3ace7bb86` 2026-11-27 00:16 [CAS/IR] feat(pkg-cas): deterministic multi-module .pkg-cas build cache (Slice 3)
+- `c42f0d1ff` 2026-11-27 00:31 [RTS] fix(frontend): link frontend with -rtsopts for +RTS argv (WO-13-1A)
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - jvm-temurin-O2: 3,914/10,796 (36.3%)
+- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --jvm both --opt O1 --reuse-native-from /private/tmp/w42-run
 - aarch64-darwin-5.lan: idle - reachable, queue idle
