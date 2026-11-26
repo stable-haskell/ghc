@@ -223,9 +223,14 @@ public final class DriverPhaseHooksCheck {
           new Probe(new ArrayList<>(), "f", Optional.empty(), false, List.of("-a"), null),
           new Probe(new ArrayList<>(), "s", Optional.empty(), false, List.of("-b"), null));
       assertEquals(List.of("-a", "-b"), flags.extraFrontendArgs(), "flags concatenate in order");
-      // The ambient lease scopes and restores.
-      try (DriverPhaseHooks.Binding ignored = DriverPhaseHooks.bind(chained)) {
+      // The ambient lease scopes and restores (explicit close: a
+      // try-with-resources variable never referenced in its body
+      // trips -Xlint:try under -Werror).
+      DriverPhaseHooks.Binding lease = DriverPhaseHooks.bind(chained);
+      try {
         assertTrue(DriverPhaseHooks.boundOrNoop() == chained, "bound hooks are visible");
+      } finally {
+        lease.close();
       }
       assertTrue(DriverPhaseHooks.boundOrNoop() == DriverPhaseHooks.NOOP,
           "lease close restores NOOP");

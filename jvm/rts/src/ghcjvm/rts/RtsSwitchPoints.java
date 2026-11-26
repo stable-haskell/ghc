@@ -114,6 +114,45 @@ public final class RtsSwitchPoints {
   private static volatile boolean profilingEnabled = false;
   private static volatile boolean xcEnabled = false;
 
+  static {
+    // Launch seam for the driver profiling flags: the CLI maps
+    // -prof / +RTS -p onto -Dghcjvm.rts.prof=true (and -px /
+    // +RTS -xc onto -Dghcjvm.rts.xc=true); honoring them here keeps
+    // every launcher consistent without touching hot paths (one
+    // class-init read; the gates stay plain volatiles). Arming only:
+    // a false/absent property never disarms an apply() decision, and
+    // resetForTests() still restores both gates to false.
+    applySystemProperties();
+  }
+
+  /**
+   * Arms the Slice-1 profiling gates from the launch properties
+   * (see the static initializer). Idempotent and monotonic: only
+   * ever arms, never disarms. Test-only callers pair explicit
+   * arming with {@link #resetForTests} afterwards.
+   */
+  public static void applySystemProperties() {
+    boolean prof;
+    boolean xc;
+    try {
+      prof = Boolean.parseBoolean(System.getProperty("ghcjvm.rts.prof", "false"));
+      xc = Boolean.parseBoolean(System.getProperty("ghcjvm.rts.xc", "false"));
+    } catch (SecurityException e) {
+      return;
+    }
+    if (!prof && !xc) {
+      return;
+    }
+    synchronized (LOCK) {
+      if (prof) {
+        profilingEnabled = true;
+      }
+      if (xc) {
+        xcEnabled = true;
+      }
+    }
+  }
+
   /** True once {@code -prof} / {@code +RTS -p} (or tests) armed profiling. */
   public static boolean isProfilingEnabled() {
     return profilingEnabled;

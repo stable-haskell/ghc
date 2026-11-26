@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.driver;
+
+import ghcjvm.compiler.SourceDriver;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * Profiling (CCS / {@code .prof} / {@code -xc}) phase hook for the
+ * source-build driver (WO-7-4A).
+ *
+ * <p>Recognizes the Slice-1 profiling spellings wherever the driver
+ * accepts flags — compile-time {@code -prof}, {@code -px}, {@code
+ * -fprof-auto*} (recognition only; {@code scc} codegen emission is a
+ * later slice), {@code -fno-prof*} (last-wins override that disarms),
+ * and runtime {@code +RTS -p} / {@code +RTS -xc} / {@code -po} inside
+ * {@code +RTS ... -RTS} brackets — and maps them consistently onto the
+ * runtime system properties the RTS honors ({@code
+ * -Dghcjvm.rts.prof=true}, {@code -Dghcjvm.rts.xc=true}; see {@link
+ * ghcjvm.rts.RtsSwitchPoints#applySystemProperties}). The frontend
+ * still receives every compile-time spelling verbatim (so the pinned
+ * GHC reports its own unmeasured-codegen-boundary refusal loudly);
+ * this hook injects no frontend flags, keeping the default argv
+ * byte-identical.
+ *
+ * <p>Fail-closed rules: an invalid {@code -p...} token (anything
+ * starting with {@code -p} that is not {@code -prof}, {@code -px},
+ * {@code -po*}, or a value-flag head the driver consumes with its
+ * value, such as {@code -package}), a {@code -po} with an empty or
+ * missing path, and an unterminated {@code +RTS} bracket all throw
+ * {@link IllegalArgumentException} from {@link #parse}; the {@link
+ * #beforeFrontend} gate turns that into an attributed {@link
+ * DriverPhaseHooks.HookRefusal}, so a bound hook refuses the build
+ * before resource discovery and publishes nothing. Unrecognized
+ * non-profiling tokens (other RTS flags such as {@code -N4}, machine
+ * flags, unknown {@code -d}/{-f}/{-W}/{-X} shapes) are ignored here:
+ * their owners validate them.
+ *
+ * <p>See Note [Cost-Centre Stacks and -xc Exception Traces] in {@link
+ * ghcjvm.rts.CostCentreStack}. See Note [DriverPhaseHooks Composition Order]
+ * in {@link DriverPhaseHooks}.
+ */
+public final class CcsProfPhaseHook implements DriverPhaseHooks {
+  /**
+   * Parsed Slice-1 profiling request. {@code prof} arms {@code .prof}
+   * attribution, {@code xc} arms {@code -xc} exception traces, {@code
+   * fprofAuto} records that a {@code -fprof-auto*} compile flag was
+   * seen (codegen emission is a later slice: recognition only), and
+   * {@code profOutput} is the {@code -po} output path, or null for
+   * the default.
+   */
+  public record CcsProfOptions(boolean prof, boolean xc, boolean fprofAuto, String profOutput) {}
+
+  private final CcsProfOptions options;
+
+  private CcsProfPhaseHook(CcsProfOptions options) {
+    this.options = Objects.requireNonNull(options, "options");
+  }
+
+  /** The parsed options this hook carries. */
+  public CcsProfOptions options() {
+    return options;
+  }
+
+  /**
+   * Parses already-validated options into a hook. Null options fail
+   * closed loudly.
+   */
+  public static CcsProfPhaseHook of(CcsProfOptions options) {
+    return new CcsProfPhaseHook(options);
+  }
+
+  /**
+   * Parses one request's frontend flags into a hook. Invalid
+   * profiling spellings fail closed via {@link IllegalArgumentException}.
+   */
+  public static CcsProfPhaseHook fromRequest(SourceDriver.Request request) {
+    Objects.requireNonNull(request, "request");
+    return of(parse(request.extraFrontendArgs()));
+  }
+
+  /**
+   * Recognizes Slice-1 profiling tokens in a raw frontend-args list
+   * (both bare spellings and {@code +RTS ... -RTS} wrapped runs).
+   * Null input fails closed loudly.
+   *
+   * @throws IllegalArgumentException on an invalid {@code -p...}
+   *     token, an empty or missing {@code -po} path, or an
+   *     unterminated {@code +RTS} bracket.
+   */
+  public static CcsProfOptions parse(List<String> args) {
+    if (args == null) {
+      throw new IllegalArgumentException("profiling args must not be null");
+    }
+    boolean prof = false;
+    boolean xc = false;
+    boolean fprofAuto = false;
+    String out = null;
+    for (int i = 0; i < args.size(); i++) {
+      String a = args.get(i);
+      if (a == null) {
+        continue;
+      }
+      if (a.equals("+RTS")) {
+        int end = i + 1;
+        while (end < args.size() && !args.get(end).equals("-RTS")) {
+          end++;
+        }
+        if (end >= args.size()) {
+          throw new IllegalArgumentException("unterminated +RTS bracket; refusing");
+        }
+        for (int j = i + 1; j < end; j++) {
+          String r = args.get(j);
+          if (r == null) {
+            continue;
+          }
+          switch (r) {
+            case "-p", "-prof" -> prof = true;
+            case "-xc" -> xc = true;
+            default -> {
+              if (r.startsWith("-fprof-auto")) {
+                fprofAuto = true;
+              } else if (r.equals("-po")) {
+                if (j + 1 >= end || args.get(j + 1) == null || args.get(j + 1).isEmpty()) {
+                  throw new IllegalArgumentException("-po needs a non-empty path");
+                }
+                out = args.get(++j);
+              } else if (r.startsWith("-po")) {
+                String path = r.substring(3);
+                if (path.isEmpty()) {
+                  throw new IllegalArgumentException("-po needs a non-empty path");
+                }
+                out = path;
+              } else if (r.startsWith("-p")) {
+                throw new IllegalArgumentException("unknown profiling option: " + r);
+              }
+              // Any other RTS token belongs to another consumer.
+            }
+          }
+        }
+        i = end;
+        continue;
+      }
+      if (a.equals("-RTS")) {
+        // A lone -RTS closes no bracket; GHC accepts it. Not ours.
+        continue;
+      }
+      if (SourceDriver.FRONTEND_VALUE_FLAGS.contains(a)) {
+        // A value flag consumes its value: the value is never a
+        // profiling token, even when dash-led (e.g. -package -p).
+        i++;
+        continue;
+      }
+      if (a.indexOf('=') >= 0
+          && SourceDriver.FRONTEND_VALUE_FLAGS.contains(a.substring(0, a.indexOf('=')))) {
+        continue;
+      }
+      if ((a.startsWith("-opt") && a.length() > 4 && a.indexOf('=') < 0)) {
+        // -optc <value>: the value rides along, never parsed.
+        i++;
+        continue;
+      }
+      switch (a) {
+        case "-prof" -> prof = true;
+        case "-px" -> xc = true;
+        default -> {
+          if (a.startsWith("-fno-prof")) {
+            // Last-wins disarm: -fno-prof* after -prof (or before;
+            // order decides) leaves profiling off.
+            prof = false;
+            fprofAuto = false;
+          } else if (a.startsWith("-fprof-auto")) {
+            fprofAuto = true;
+          } else if (a.equals("-po")) {
+            if (i + 1 >= args.size() || args.get(i + 1) == null || args.get(i + 1).isEmpty()) {
+              throw new IllegalArgumentException("-po needs a non-empty path");
+            }
+            out = args.get(++i);
+          } else if (a.startsWith("-po") && a.length() > 3) {
+            out = a.substring(3);
+          } else if (a.startsWith("-p")) {
+            throw new IllegalArgumentException("unknown profiling option: " + a);
+          }
+          // Any other token belongs to another consumer.
+        }
+      }
+    }
+    if (out != null && out.isEmpty()) {
+      throw new IllegalArgumentException("-po needs a non-empty path");
+    }
+    return new CcsProfOptions(prof, xc, fprofAuto, out);
+  }
+
+  /**
+   * Maps parsed options onto the runtime JVM system properties the
+   * RTS honors ({@code -Dghcjvm.rts.prof=true}, {@code
+   * -Dghcjvm.rts.xc=true}). Empty unless profiling was requested, so
+   * non-profiling launches stay byte-identical. Null options fail
+   * closed loudly.
+   */
+  public static List<String> runtimeJvmArgs(CcsProfOptions opts) {
+    Objects.requireNonNull(opts, "profiling options");
+    List<String> argv = new ArrayList<>(2);
+    if (opts.prof()) {
+      argv.add("-Dghcjvm.rts.prof=true");
+    }
+    if (opts.xc()) {
+      argv.add("-Dghcjvm.rts.xc=true");
+    }
+    return List.copyOf(argv);
+  }
+
+  /** The runtime JVM properties for this hook's own options. */
+  public List<String> runtimeJvmArgs() {
+    return runtimeJvmArgs(options);
+  }
+
+  /**
+   * Pre-frontend gate: validates the request's frontend flags and
+   * fails closed with attribution on invalid profiling spellings,
+   * before resource discovery. Injects nothing either way.
+   */
+  @Override
+  public Optional<HookRefusal> beforeFrontend(FrontendStageContext context) {
+    Objects.requireNonNull(context, "context");
+    try {
+      parse(context.request().extraFrontendArgs());
+    } catch (IllegalArgumentException e) {
+      return Optional.of(new HookRefusal("beforeFrontend", e.getMessage()));
+    }
+    return Optional.empty();
+  }
+}

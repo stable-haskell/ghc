@@ -72,10 +72,42 @@ def _classes_dir() -> Path | None:
     return None
 
 
+def _test_classes_dir() -> Path | None:
+    """The compiled RTS *test* classes (``CcsProfAndXcCheck`` et al.).
+
+    Standard ``make rts-build-fast rts-test-build-fast`` builds split
+    main classes (``.build/jvm/rts``) from test classes
+    (``.build/jvm/rts-test``); the check lives in the latter, so live
+    legs need both on ``-cp``. ``WO_B6_CCS_TEST_CLASSES`` overrides
+    the discovery, exactly like ``WO_B6_CCS_CLASSES`` does for main.
+    """
+    env = os.environ.get("WO_B6_CCS_TEST_CLASSES")
+    if env:
+        cand = Path(env)
+        if (cand / "ghcjvm" / "rts" / "CcsProfAndXcCheck.class").exists():
+            return cand
+        return None
+    for cand in (
+        REPO_ROOT / ".build" / "jvm" / "rts-test",
+        Path(tempfile.gettempdir()) / "wo-b6-ccs-test",
+    ):
+        if (cand / "ghcjvm" / "rts" / "CcsProfAndXcCheck.class").exists():
+            return cand
+    return None
+
+
 def _run_java_check(classes: Path, main: str) -> subprocess.CompletedProcess[str]:
     java = Path(str(JAVA_HOME)) / "bin" / "java" if JAVA_HOME else Path("java")
+    # The check class itself ships in the test-classes tree, so the
+    # classpath always carries it alongside the main RTS classes;
+    # without it the JVM dies with ClassNotFoundException even when
+    # the RTS classes are present.
+    parts = [str(classes)]
+    test_classes = _test_classes_dir()
+    if test_classes is not None and Path(test_classes) != Path(classes):
+        parts.append(str(test_classes))
     return subprocess.run(
-        [str(java), "-cp", str(classes), main],
+        [str(java), "-cp", os.pathsep.join(parts), main],
         capture_output=True,
         text=True,
         timeout=300,

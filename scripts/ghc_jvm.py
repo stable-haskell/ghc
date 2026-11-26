@@ -424,7 +424,7 @@ def normalize_opt_level(flag: str) -> str | None:
 # FRONTEND-GAP extends the set below with the further shapes the
 # testsuite matrix carries: ``-rtsopts``/``-rtsopts=``,
 # ``+RTS ... -RTS``, ``-j``/``-j<n>``, ``-m`` machine flags,
-# ``-g``/``-g<n>``, ``-prof``, ``-fplugin*``/``-ffrontend-opt``,
+# ``-g``/``-g<n>``, ``-prof``/``-px``, ``-fplugin*``/``-ffrontend-opt``,
 # ``-dinline-check``/``-drule-check``, and ``-I``/``-i`` lone-shape
 # corrections -- every one grounded in the pinned GHC flag table
 # (``compiler/GHC/Driver/Session.hs``) and oracle probes).
@@ -435,10 +435,12 @@ def normalize_opt_level(flag: str) -> str | None:
 # driver chatter and rides along so the frontend chats too.
 # ``-prof`` rides so the frontend's own profiling refusal (which
 # names the unmeasured codegen boundary) fires instead of a driver
-# usage error.
+# usage error; ``-px`` rides alongside as the compile-time half of
+# ``+RTS -xc`` (``CcsProfPhaseHook`` maps both onto
+# ``-Dghcjvm.rts.xc=true`` at launch).
 _FRONTEND_BOOL_FLAGS = frozenset({
     "-w", "-cpp", "-haddock", "-no-haddock", "-no-hs-main",
-    "-static", "-hide-all-packages", "-prof",
+    "-static", "-hide-all-packages", "-prof", "-px",
 })
 
 # Flags taking a separate value token (``-package base``,

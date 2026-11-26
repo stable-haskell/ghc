@@ -51,7 +51,7 @@ single-token flags (``-d`` / ``-f`` / ``-W`` / ``-X``, e.g. the
 upstream ``TEST_HC_OPTS`` diagnostic/lint baseline) pass through
 verbatim to the pinned frontend, which validates them loudly, as do
 the extended GHC shapes: boolean ``-w``/``-cpp``/``-haddock``/
-``-no-hs-main``/``-static``/``-hide-all-packages``/``-prof``, joined
+``-no-hs-main``/``-static``/``-hide-all-packages``/``-prof``/``-px``, joined
 and lone ``-D``/``-U``/``-I``/``-i`` (plus lone ``-RTS``),
 ``-v<n>``, value-taking ``-package``/``-main-is``/``-outputdir``/
 ``-odir``/``-hidir``/``-stubdir``/``-dumpdir``/``-fplugin``/

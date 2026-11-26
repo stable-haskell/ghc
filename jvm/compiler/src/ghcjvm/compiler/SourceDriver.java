@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import ghcjvm.compiler.driver.CcsProfPhaseHook;
 import ghcjvm.compiler.driver.DriverPipeline;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -497,6 +498,14 @@ public final class SourceDriver {
             extraFrontendArgs.add(arg);
             break;
           }
+          if (arg.equals("-px")) {
+            // -px arms CCS-annotated exception traces (the
+            // compile-time half of +RTS -xc): it rides verbatim to
+            // the frontend like -prof, which validates loudly, and
+            // CcsProfPhaseHook maps it onto -Dghcjvm.rts.xc=true.
+            extraFrontendArgs.add(arg);
+            break;
+          }
           if (FRONTEND_VALUE_FLAGS.contains(arg)) {
             if (i + 1 >= argv.length) {
               extraFrontendArgs.add(arg);
@@ -626,6 +635,15 @@ public final class SourceDriver {
             extraFrontendArgs.add(arg);
             break;
           }
+          if (arg.startsWith("-p")) {
+            // Fail closed on invalid profiling spellings (anything
+            // -p-led that is not -prof, -px, or a value flag
+            // consumed above, such as -package): never silently
+            // accept a profiling request the hook cannot route.
+            // (-po travels inside +RTS ... -RTS, never bare.)
+            return usageError("unknown profiling option: " + arg
+                + " (want -prof, -px, -fprof-auto*, -fno-prof*, or +RTS -p/-xc/-po)");
+          }
           if (arg.startsWith("-")) {
             return usageError("unknown option: " + arg);
           }
@@ -635,6 +653,14 @@ public final class SourceDriver {
           source = arg;
           break;
       }
+    }
+    // Profiling validation fails closed with exit 2: an invalid
+    // -p... token or a malformed +RTS bracket in the collected
+    // frontend flags never reaches the frontend.
+    try {
+      CcsProfPhaseHook.parse(extraFrontendArgs);
+    } catch (IllegalArgumentException e) {
+      return usageError(e.getMessage());
     }
     if (source == null) {
       return usageError("need one existing .hs file");
@@ -707,7 +733,7 @@ public final class SourceDriver {
           + "  frontend's exact stdout/stderr verbatim.\n"
           + "  GHC-namespaced flags (-d, -f, -W, -X single tokens), boolean\n"
           + "  -w/-cpp/-haddock/-no-hs-main/-static/-hide-all-packages/\n"
-          + "  -prof, joined -D/-U/-I/-i and lone -I/-i/-D/-U/-RTS, -v<n>,\n"
+          + "  -prof/-px, joined -D/-U/-I/-i and lone -I/-i/-D/-U/-RTS, -v<n>,\n"
           + "  value-taking -package/-main-is/-outputdir/-odir/-hidir/\n"
           + "  -stubdir/-dumpdir/-ohi/-fplugin/-dinline-check/-optc/...\n"
           + "  (with values, plus =-joined spellings), +RTS...-RTS,\n"
@@ -715,6 +741,13 @@ public final class SourceDriver {
           + "  invalid -j0), -m machine flags, and -g/-g<n> are forwarded\n"
           + "  verbatim to the frontend, which validates them; any other\n"
           + "  unknown option fails closed with exit 2.\n"
+          + "  Profiling: -prof arms .prof attribution, -px arms -xc\n"
+          + "  exception traces, -fprof-auto* is recognized (scc codegen\n"
+          + "  is a later slice), -fno-prof* disarms last-wins, and\n"
+          + "  +RTS -p/-xc/-po ride in the RTS bracket (mapped onto\n"
+          + "  -Dghcjvm.rts.prof/-Dghcjvm.rts.xc at launch). Invalid -p...\n"
+          + "  spellings and malformed +RTS brackets fail closed with\n"
+          + "  exit 2.\n"
           + "  --frontend-cotune (or GHC_JVM_FRONTEND_COTUNE=1) appends the W25\n"
           + "  selective passes -fdicts-strict -fspec-constr -flate-dmd-anal\n"
           + "  -funbox-small-strict-fields; --no-frontend-cotune (or\n"
