@@ -1,33 +1,35 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""INV-QUAL-007 triad for WO-10-3A (Wave 42 Pass 3 Temurin C2 follow-up).
+"""INV-QUAL-007 triad for W42 regression repair (Wave 42 Pass 5 re-fused).
 
 Pass 2 fused both ``Thunk.forceDirect`` body-running arms into one 531 B
-``forceDirectBodySlow`` helper that HotSpot C2 can never inline at any heat
-(over ``FreqInlineSize``), while GraalVM inlines it routinely -- the measured
-Graal-win/C2-flat asymmetry behind the Temurin warm regression on
-tak/bytestring-builder/atomic-primops-cas. Pass 3 splits the helper into a
-tiny dispatch trampoline (same entry point) plus the
-``forceDirectSingleEntrySlow`` / ``forceDirectUpdateSlow`` halves, mirroring
-the Pass 1 ``forceApply*`` split, so C2 can inline the SingleEntry half at
-hot sites. Hot loop, gates, order, return codes, and the ``FORCE_CHAIN``
-protocol are unchanged.
+``forceDirectBodySlow`` helper (over ``FreqInlineSize``). Pass 3 split the
+helper into a tiny dispatch trampoline plus the
+``forceDirectSingleEntrySlow`` / ``forceDirectUpdateSlow`` halves -- but the
+darwin-4 6-SHA warm bisect proved the split regressed C2 on hot
+updating-thunk loops (bytestring-builder-binary +22.6%,
+stm-contended-bank +56.9%, Temurin +1.85% overall) by letting C2 inline cold
+body arms into ``forceDirect``. Pass 5 re-fuses the helper: it stays over
+``FreqInlineSize`` by design (cold, never inlined) while ``forceDirect``
+stays compact (~311 B). Hot loop, gates, order, return codes, and the
+``FORCE_CHAIN`` protocol are unchanged.
 
 Positive (+): every method C2 must inline on the hot force/Pap/apply paths
-stays at/under 325 B, the trampoline stays tiny, both arm halves exist and
-stay under budget, the dispatch structure pins hold, and settled /
+stays at/under 325 B, the fused helper stays cold over budget, the split
+halves stay absent, the dispatch structure pins hold, and settled /
 SingleEntry / updating / chained forces plus flat Pap saturation still
 resolve with exact pre-split end states -- all green live via
 ``ghcjvm.rts.Wave42HotPathC2BudgetCheck`` (default and fastRuntime modes).
 
-Negative (-): the hot loops still run no bodies and copy no banks, the
-trampoline runs no body itself, measurement of missing methods fails closed,
-and null scrutinees plus disturbed stacks resolve deterministically with the
-grant released and no leak.
+Negative (-): the hot loops still run no bodies and copy no banks, the fused
+helper runs the bodies out-of-line, measurement of missing methods (plus the
+absent split halves) fails closed, and null scrutinees plus disturbed stacks
+resolve deterministically with the grant released and no leak.
 
-Regression: ``Wave42HotPathC2BudgetCheck`` plus the neighboring
-``Wave42DirectForceBudgetCheck`` (shares the trampoline entry point, the
-FORCE_CHAIN signal, and the claim discipline),
+Regression: ``Wave42HotPathC2BudgetCheck`` (fused ``w42c-budget-fused-cold``
++ ``w42c-no-split-*`` + ``w42c-fused-runs`` pins, failing-first on the Pass 3
+split shape) plus the neighboring ``Wave42DirectForceBudgetCheck`` (shares
+the fused entry point, the FORCE_CHAIN signal, and the claim discipline),
 ``Wave42ApplyDirectForceBudgetCheck`` (Pass 1 split),
 ``Wave42PapSaturationFastpathCheck`` (devirtualized counts),
 ``ThunkClaimReserveFailureCheck`` (claim/reserve paths), and
@@ -92,7 +94,7 @@ def _run_java_check(
 
 
 class Pass3SourcesPresent(unittest.TestCase):
-    """Positive (+): the Pass-3 split exists with the required shape."""
+    """Positive (+): the Pass-5 fused shape exists with the required pins."""
 
     def test_sources_exist(self) -> None:
         self.assertTrue((RTS_TEST / "Wave42HotPathC2BudgetCheck.java").is_file())
@@ -100,9 +102,12 @@ class Pass3SourcesPresent(unittest.TestCase):
     def test_note_extended_with_pass3(self) -> None:
         text = _read("Thunk.java")
         self.assertIn("Note [" + NOTE_TITLE + "]", text)
-        self.assertIn("Pass 3", text)
-        self.assertIn("forceDirectSingleEntrySlow", text)
-        self.assertIn("forceDirectUpdateSlow", text)
+        self.assertIn("Pass 5", text)
+        self.assertIn("forceDirectBodySlow", text)
+        # Regression: the Pass 3 split halves must stay absent (negative:
+        # their return fails closed in the Java checks).
+        self.assertNotIn("private static int forceDirectSingleEntrySlow(", text)
+        self.assertNotIn("private static int forceDirectUpdateSlow(", text)
 
     def test_see_note_references(self) -> None:
         self.assertIn("See Note [" + NOTE_TITLE + "]", _read("Thunk.java"))
@@ -115,21 +120,25 @@ class Pass3SourcesPresent(unittest.TestCase):
         thunk = _read("Thunk.java")
         for token in (
             "forceDirectBodySlow",
-            "forceDirectSingleEntrySlow",
-            "forceDirectUpdateSlow",
             "FORCE_CHAIN",
             "forceApplySingleEntrySlow",
             "forceApplyUpdateSlow",
         ):
             self.assertIn(token, thunk, token)
+        # Negative: the Pass 3 split halves must stay absent (regression:
+        # their return would reintroduce the C2 inline-budget blowup).
+        for token in (
+            "private static int forceDirectSingleEntrySlow(",
+            "private static int forceDirectUpdateSlow(",
+        ):
+            self.assertNotIn(token, thunk, token)
         check = _read("Wave42HotPathC2BudgetCheck.java", RTS_TEST)
         # Budget pins are emitted via budgetAtMost(table, descriptor, label):
         # assert the literal descriptor keys plus the literal check names.
         for token in (
             "forceDirect(Lghcjvm/rts/Fiber;Ljava/lang/Object;Lghcjvm/rts/Info;I)I",
             "forceForApplyDirect(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk;Lghcjvm/rts/Info;I)I",
-            "forceDirectSingleEntrySlow(",
-            "forceDirectUpdateSlow(",
+            "forceDirectBodySlow(",
             "forceApplySingleEntrySlow(",
             "forceApplyUpdateSlow(",
             "apply1W(Lghcjvm/rts/Fiber;J)I",
@@ -139,12 +148,11 @@ class Pass3SourcesPresent(unittest.TestCase):
             "refCountOf(Lghcjvm/rts/Pap;)I",
             "enterThenApplyWord(",
             "saveAndUnmount()V",
-            "w42c-present-trampoline",
-            "w42c-budget-trampoline",
-            "w42c-trampoline-dispatches",
-            "w42c-trampoline-no-runner",
-            "w42c-se-runs",
-            "w42c-update-runs",
+            "w42c-present-fused",
+            "w42c-budget-fused-cold",
+            "w42c-no-split-se",
+            "w42c-no-split-update",
+            "w42c-fused-runs",
             "w42c-hot-delegates-body",
             "w42c-apply-hot-no-runner",
             "-devirtualized",
@@ -171,10 +179,10 @@ class Pass3GatesIntact(unittest.TestCase):
             "private static int forceDirectBodySlow("
         )[0]
 
-    def _trampoline(self) -> str:
+    def _fused(self) -> str:
         text = _read("Thunk.java")
         return text.split("private static int forceDirectBodySlow(")[1].split(
-            "private static int forceDirectSingleEntrySlow("
+            "/*\n   * Note [W42 ApplyDirect Force Budget]"
         )[0]
 
     def test_hot_loop_keeps_gates(self) -> None:
@@ -189,21 +197,18 @@ class Pass3GatesIntact(unittest.TestCase):
         self.assertNotIn("runBodyBoundedContinue", hot)
 
     def test_trampoline_runs_no_bodies(self) -> None:
-        cold = self._trampoline()
-        self.assertIn("forceDirectSingleEntrySlow", cold)
-        self.assertIn("forceDirectUpdateSlow", cold)
-        self.assertNotIn("runBodyBoundedContinue", cold)
+        # Pass 5 (regression repair): the fused helper runs the bodies
+        # out-of-line (positive); the Pass 3 split halves stay absent
+        # (negative: fail closed on return).
+        fused = self._fused()
+        self.assertIn("runBodyBoundedContinue", fused)
+        self.assertIn("SingleEntry", fused)
+        self.assertNotIn("forceDirectSingleEntrySlow", fused)
 
     def test_halves_run_bodies(self) -> None:
-        text = _read("Thunk.java")
-        se_half = text.split("private static int forceDirectSingleEntrySlow(")[1].split(
-            "private static int forceDirectUpdateSlow("
-        )[0]
-        self.assertIn("runBodyBoundedContinue", se_half)
-        update_half = text.split("private static int forceDirectUpdateSlow(")[1].split(
-            "Note [W42 ApplyDirect Force Budget]"
-        )[0]
-        self.assertIn("runBodyBoundedContinue", update_half)
+        fused = self._fused()
+        self.assertIn("runBodyBoundedContinue", fused)
+        self.assertIn("FORCE_CHAIN", fused)
 
     def test_no_benchmark_special_casing(self) -> None:
         # INV-QUAL-006: the outlined regions dispatch only on closure/stack
@@ -211,10 +216,7 @@ class Pass3GatesIntact(unittest.TestCase):
         text = _read("Thunk.java")
         regions = (
             self._hot(),
-            self._trampoline(),
-            text.split("private static int forceDirectSingleEntrySlow(")[1].split(
-                "private static int forceDirectUpdateSlow("
-            )[0],
+            self._fused(),
         )
         for region in regions:
             for token in ("nofib", "NoFib", "benchmark", "Benchmark", "getName()"):

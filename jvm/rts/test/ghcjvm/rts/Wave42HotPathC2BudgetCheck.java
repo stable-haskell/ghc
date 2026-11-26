@@ -13,39 +13,39 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * WO-10-3A: Temurin C2 hot-path budget check for the Wave-42 Pass 3 split.
+ * W42 regression repair (Pass 5): Temurin C2 hot-path budget check for the
+ * re-fused cold helper.
  *
- * <p>Wave 42 kept every hot force/Pap/apply method at/under HotSpot C2
- * {@code FreqInlineSize} (325 B), but Pass 2 fused both {@code forceDirect}
- * body-running arms into one 531 B {@code forceDirectBodySlow} helper that
- * C2 can never inline at any heat, while GraalVM inlines it routinely —
- * the measured Graal-win/C2-flat asymmetry behind the Temurin warm
- * regression on tak/bytestring-builder/atomic-primops-cas (one extra
- * static call plus the {@code f.r[0]} chain spill per body-running step,
- * on C2 only). Pass 3 splits the helper into a tiny dispatch trampoline
- * plus the {@code forceDirectSingleEntrySlow} / {@code
- * forceDirectUpdateSlow} halves, mirroring the Pass 1 {@code forceApply*}
- * split. See Note [W42 ApplyDirect Force Budget] in {@link Thunk}.
+ * <p>Wave 42 keeps every hot force/Pap/apply method at/under HotSpot C2
+ * {@code FreqInlineSize} (325 B). Pass 3 split the fused {@code
+ * forceDirectBodySlow} helper into a dispatch trampoline plus per-arm halves
+ * under budget, but the darwin-4 6-SHA warm bisect proved the split let C2
+ * inline cold body arms into {@code forceDirect}, blowing its inline budget
+ * on hot updating-thunk loops (bytestring-builder-binary +22.6%,
+ * stm-contended-bank +56.9%, Temurin +1.85% overall). Pass 5 re-fuses the
+ * helper: it stays over {@code FreqInlineSize} by design (cold, never
+ * inlined) while {@code forceDirect} stays compact (~311 B).
+ * See Note [W42 ApplyDirect Force Budget] in {@link Thunk}.
  *
  * <p>Mandatory INV-QUAL-007 {@code +} / {@code -} / regression test triad:
  *
  * <ul>
  *   <li>Regression: every method C2 must inline on the hot force/Pap/apply
- *   paths measures at/under {@code FreqInlineSize}; the trampoline stays
- *   tiny; both arm halves exist and stay under budget (failing-first: the
- *   pre-split 531 B helper fails the half-budget pins); the dispatch
- *   structure pins hold (hot loops run no bodies, halves run bodies, the
- *   trampoline dispatches to both halves and runs none, Pap arms read
- *   counts through the sealed tableswitch, the N-backed install delegates
- *   to {@code installCapturesSlow}).
+ *   paths measures at/under {@code FreqInlineSize}; the fused {@code
+ *   forceDirectBodySlow} helper stays over budget (cold by design, failing
+ *   on the Pass 3 split trampoline/halves and on any re-split); the split
+ *   halves stay absent; the dispatch structure pins hold (hot loops run no
+ *   bodies, the fused helper runs bodies, Pap arms read counts through the
+ *   sealed tableswitch, the N-backed install delegates to {@code
+ *   installCapturesSlow}).
  *   <li>Positive ({@code +}): settled, SingleEntry, updating, and
- *   SingleEntry-chain forces still resolve synchronously through the
- *   trampoline, and flat Pap saturation still installs lanes, with exact
+ *   SingleEntry-chain forces still resolve synchronously through the fused
+ *   helper, and flat Pap saturation still installs lanes, with exact
  *   pre-split end states.
  *   <li>Negative ({@code -}): measurement of a missing method fails
- *   closed (absent, never a crash or bogus zero); null scrutinees and
- *   disturbed stacks decline deterministically with the grant released
- *   and no leak.
+ *   closed (absent, never a crash or bogus zero); the split halves measure
+ *   absent; null scrutinees and disturbed stacks decline deterministically
+ *   with the grant released and no leak.
  * </ul>
  *
  * <p>Run: {@code java -cp <rts>:<rts-test>
@@ -69,9 +69,6 @@ public final class Wave42HotPathC2BudgetCheck {
 
   /** C2 {@code FreqInlineSize}: methods above this never inline when hot. */
   private static final int FREQ_INLINE_SIZE = 325;
-
-  /** Trampoline ceiling: dispatches must inline even at cold call sites. */
-  private static final int TRAMPOLINE_BUDGET = 64;
 
   public static int run() {
     FAILURES.clear();
@@ -232,21 +229,27 @@ public final class Wave42HotPathC2BudgetCheck {
     budgetAtMost(thunk,
         "forceForApplyDirect(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk;Lghcjvm/rts/Info;I)I",
         "forceForApplyDirect");
-    // Pass 3: trampoline tiny, both arm halves C2-inlineable (the pre-split
-    // 531 B helper fails the half pins).
-    Integer trampoline = thunk.get(
+    // Pass 5: fused helper stays cold out-of-line (over FreqInlineSize by
+    // design) so C2 never inlines cold body machinery into forceDirect.
+    // Regression: fails on the Pass 3 split trampoline (30 B) and on any
+    // re-split half under budget. Negative: the split halves measure absent.
+    Integer fused = thunk.get(
         "forceDirectBodySlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk;Lghcjvm/rts/Info;I)I");
-    check("w42c-present-trampoline", trampoline != null, "no forceDirectBodySlow");
-    if (trampoline != null) {
-      check("w42c-budget-trampoline", trampoline <= TRAMPOLINE_BUDGET,
-          "forceDirectBodySlow=" + trampoline + "B");
+    check("w42c-present-fused", fused != null, "no forceDirectBodySlow");
+    if (fused != null) {
+      check("w42c-budget-fused-cold", fused > FREQ_INLINE_SIZE,
+          "forceDirectBodySlow=" + fused + "B (expected cold fused >325B)");
     }
-    budgetAtMost(thunk,
-        "forceDirectSingleEntrySlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk$SingleEntry;Lghcjvm/rts/Info;I)I",
-        "forceDirectSingleEntrySlow");
-    budgetAtMost(thunk,
-        "forceDirectUpdateSlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk;Lghcjvm/rts/Info;I)I",
-        "forceDirectUpdateSlow");
+    check("w42c-no-split-se",
+        thunk.get(
+                "forceDirectSingleEntrySlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk$SingleEntry;Lghcjvm/rts/Info;I)I")
+            == null,
+        "split half forceDirectSingleEntrySlow returned");
+    check("w42c-no-split-update",
+        thunk.get(
+                "forceDirectUpdateSlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk;Lghcjvm/rts/Info;I)I")
+            == null,
+        "split half forceDirectUpdateSlow returned");
     budgetAtMost(thunk,
         "forceApplySingleEntrySlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk$SingleEntry;Lghcjvm/rts/Info;I)I",
         "forceApplySingleEntrySlow");
@@ -291,24 +294,15 @@ public final class Wave42HotPathC2BudgetCheck {
     check("w42c-apply-hot-no-runner", countInvokes(
         Thunk.class, "forceForApplyDirect", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") == 0,
         "forceForApplyDirect runs bodies inline");
-    // The Pass 3 trampoline dispatches to both halves and runs nothing.
-    check("w42c-trampoline-dispatches", countInvokes(
-        Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "forceDirectSingleEntrySlow") > 0
-        && countInvokes(
-            Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "forceDirectUpdateSlow") > 0,
-        "trampoline does not dispatch to both halves");
-    check("w42c-trampoline-no-runner", countInvokes(
-        Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") == 0,
-        "trampoline runs bodies inline");
-    // Both arm halves run bodies (the pre-split single-helper behavior,
-    // preserved per arm).
-    check("w42c-se-runs", countInvokes(
-        Thunk.class, "forceDirectSingleEntrySlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue")
-        > 0, "SingleEntry half lost its body run");
-    check("w42c-update-runs", countInvokes(
-        Thunk.class, "forceDirectUpdateSlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") > 0,
-        "updating half lost its body run");
-    // Hot loops still delegate body arms through the trampoline entry point.
+    // Pass 5 fused shape: the single cold helper runs bodies (both arms
+    // live inside it). Regression: fails when body running is re-inlined
+    // into the hot loop or dropped from the cold helper. Positive: both
+    // arms present in the one helper; negative: re-split halves stay absent
+    // (pinned in methodBudgets above, failing closed).
+    check("w42c-fused-runs", countInvokes(
+        Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") > 0,
+        "fused helper lost its body run");
+    // Hot loops still delegate body arms through the fused entry point.
     check("w42c-hot-delegates-body", countInvokes(
         Thunk.class, "forceDirect", "ghcjvm/rts/Thunk", "forceDirectBodySlow") > 0,
         "forceDirect does not delegate body arms");
@@ -357,7 +351,7 @@ public final class Wave42HotPathC2BudgetCheck {
     if (!FAST_RUNTIME) {
       check("w42c-bodies-skip-nonfast", true, "body runs need FAST_RUNTIME gates");
     } else {
-      // SingleEntry through the trampoline: env cleared, Con fast return.
+      // SingleEntry through the fused helper: env cleared, Con fast return.
       {
         Con con = oneWordCon("single");
         Thunk root = singleEntryThunk(con);
@@ -368,7 +362,7 @@ public final class Wave42HotPathC2BudgetCheck {
         check("w42c-single-con", st == Integer.MIN_VALUE && f.r[0] == con
             && f.stackDepthRefs() == depthBefore && grantReleased(f), "st=" + st);
       }
-      // Ordinary updating thunk through the trampoline: claim, run,
+      // Ordinary updating thunk through the fused helper: claim, run,
       // publish, Con fast return.
       {
         Con con = oneWordCon("update");

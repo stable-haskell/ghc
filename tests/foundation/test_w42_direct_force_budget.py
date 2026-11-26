@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""INV-QUAL-007 triad for WO-W42-HOTSPOT-PHASE2 Pass 2 (Wave 42 Size follow-up).
+"""INV-QUAL-007 triad for WO-W42-HOTSPOT-PHASE2 Pass 2 (Wave 42 Size follow-up),
+Pass 5 re-fused (W42 regression repair).
 
 Pass 1 outlined the two body-running arms of ``Thunk.forceForApplyDirect``
 under HotSpot C2 ``FreqInlineSize`` (325 B). Pass 2 does the same for the two
@@ -11,6 +12,12 @@ hot) and the dispatch-turn detach ``Fiber.saveAndUnmount`` (356 B ->
 ``Stack``, and the message/TSO carriers were already under budget; the other
 over-budget methods (``enterForCaseReturnSlow``, ``parkWaiter``, unwind
 walks, debug snapshots, async paths) are cold-by-design slow lanes.
+Pass 3 split the fused helper into a trampoline plus per-arm halves, but the
+darwin-4 6-SHA warm bisect proved the split regressed C2 on hot
+updating-thunk loops (bytestring-builder-binary +22.6%,
+stm-contended-bank +56.9%). Pass 5 re-fuses the helper: it stays over
+``FreqInlineSize`` by design (cold, never inlined) while ``forceDirect``
+stays compact (~311 B).
 
 Positive (+): the hot methods stay under budget with their gates intact,
 settled/chain/SingleEntry/updating shapes still force synchronously, and the
@@ -20,11 +27,14 @@ with neighboring claim/unwind/apply checks green.
 
 Negative (-): fuel/drain/refusal gates still decline without taking the
 direct grant, BLOCK/RAISE/disturbed paths propagate with exact
-grant/stack discipline, reserve failure reverts the blackhole, and
-pre-blackholed contention plus claim races fail closed deterministically
-(live legs); statically, the hot loop runs no body and copies no banks.
+grant/stack discipline, reserve failure reverts the blackhole, pre-blackholed
+contention plus claim races fail closed deterministically (live legs), the
+Pass 3 split halves measure absent (fail closed, never silently re-split),
+and statically the hot loop runs no body and copies no banks.
 
-Regression: ``Wave42DirectForceBudgetCheck`` plus the neighboring
+Regression: ``Wave42DirectForceBudgetCheck`` (fused ``w42b-body-runs`` +
+``w42b-budget-fused-cold`` + ``w42b-no-split-*`` + ``w42e-se-single-test``
+pins, failing-first on the Pass 3 split shape) plus the neighboring
 ``Wave42ApplyDirectForceBudgetCheck`` (shares the FORCE_CHAIN signal and the
 claim discipline), ``ThunkClaimReserveFailureCheck`` (claim/reserve paths),
 and ``Wave20ThunkOptimisticAndUnwindCheck`` (unwind paths) stay green.
@@ -97,6 +107,7 @@ class Pass2SourcesPresent(unittest.TestCase):
         text = _read("Thunk.java")
         self.assertIn("Note [" + NOTE_TITLE + "]", text)
         self.assertIn("Pass 2", text)
+        self.assertIn("Pass 5", text)
         self.assertIn("forceDirectBodySlow", text)
 
     def test_see_note_references(self) -> None:
@@ -112,15 +123,18 @@ class Pass2SourcesPresent(unittest.TestCase):
         for token in (
             "forceDirectBodySlow",
             "FORCE_CHAIN",
-            "forceDirectSingleEntrySlow",
-            "forceDirectUpdateSlow",
             "forceApplySingleEntrySlow",
             "forceApplyUpdateSlow",
         ):
-            # Pass 3 (WO-10-3A) splits the forceDirect helper per arm like
-            # Pass 1 did for forceForApplyDirect; the trampoline keeps the
-            # forceDirectBodySlow entry point.
+            # Pass 5 (regression repair) re-fuses the forceDirect helper into
+            # one cold body (Pass 2 shape, Pass 4 fold kept); the Pass 3
+            # split halves must stay absent (negative: fail closed on return).
             self.assertIn(token, thunk, token)
+        for token in (
+            "forceDirectSingleEntrySlow",
+            "forceDirectUpdateSlow",
+        ):
+            self.assertNotIn(token, thunk, token)
         fiber = _read("Fiber.java")
         for token in (
             "saveUnmountOverflowBanks",
@@ -130,12 +144,13 @@ class Pass2SourcesPresent(unittest.TestCase):
         check = _read("Wave42DirectForceBudgetCheck.java", RTS_TEST)
         for token in (
             "w42b-budget-hot",
+            "w42b-budget-fused-cold",
+            "w42b-no-split-se",
+            "w42b-no-split-update",
             "w42b-hot-no-runner",
             '"w42b-body-runs"',
-            "w42b-body-runs-se",
-            "w42b-body-runs-update",
-            "w42b-trampoline-dispatches",
-            "w42b-trampoline-no-runner",
+            "w42b-fused-se-dispatch",
+            "w42b-fused-se-fold",
             "w42e-se-single-test",
             "w42b-unmount-no-copy",
             "w42b-settled-con",
@@ -167,23 +182,19 @@ class Pass2GatesIntact(unittest.TestCase):
         self.assertNotIn("runBodyBoundedContinue", hot)
 
     def test_cold_helper_runs_bodies(self) -> None:
-        # Pass 3 (WO-10-3A): forceDirectBodySlow is a dispatch trampoline
-        # onto the SingleEntry / updating halves; the halves run the bodies.
+        # Pass 5 (regression repair): forceDirectBodySlow is a single fused
+        # cold helper; both arms (SingleEntry dispatch + updating claim/run)
+        # live inside it and it runs the bodies. The Pass 3 split halves must
+        # stay absent (negative: fail closed on return).
         text = _read("Thunk.java")
-        trampoline = text.split("private static int forceDirectBodySlow(")[1].split(
-            "private static int forceDirectSingleEntrySlow("
+        fused = text.split("private static int forceDirectBodySlow(")[1].split(
+            "/*\n   * Note [W42 ApplyDirect Force Budget]"
         )[0]
-        self.assertIn("forceDirectSingleEntrySlow", trampoline)
-        self.assertIn("forceDirectUpdateSlow", trampoline)
-        self.assertNotIn("runBodyBoundedContinue", trampoline)
-        se_half = text.split("private static int forceDirectSingleEntrySlow(")[1].split(
-            "private static int forceDirectUpdateSlow("
-        )[0]
-        self.assertIn("runBodyBoundedContinue", se_half)
-        update_half = text.split("private static int forceDirectUpdateSlow(")[1].split(
-            "Note [W42 ApplyDirect Force Budget]"
-        )[0]
-        self.assertIn("runBodyBoundedContinue", update_half)
+        self.assertIn("runBodyBoundedContinue", fused)
+        self.assertIn("SingleEntry", fused)
+        self.assertIn("FORCE_CHAIN", fused)
+        self.assertNotIn("forceDirectSingleEntrySlow", fused)
+        self.assertNotIn("private static int forceDirectUpdateSlow(", text)
 
     def test_unmount_keeps_detach(self) -> None:
         text = _read("Fiber.java")

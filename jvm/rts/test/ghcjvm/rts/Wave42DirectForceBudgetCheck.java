@@ -28,18 +28,20 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>See Note [W42 ApplyDirect Force Budget] in {@link Thunk} for the
  * optimization contract: settled shapes inline, SingleEntry and ordinary
- * updating-thunk bodies run in the cold {@code forceDirectBodySlow}
- * trampoline ({@code forceDirectSingleEntrySlow} / {@code
- * forceDirectUpdateSlow} halves, Pass 3 split so the SingleEntry half
- * stays C2-inlineable) chained through the private {@code FORCE_CHAIN}
+ * updating-thunk bodies run in the single fused cold {@code
+ * forceDirectBodySlow} helper (Pass 5 re-fused: stays over {@code
+ * FreqInlineSize} by design so C2 never inlines cold body machinery into
+ * {@code forceDirect}) chained through the private {@code FORCE_CHAIN}
  * signal with the next thunk in {@code f.r[0]}; the above-two-lane
  * live-extent banks materialize in the cold {@code
  * saveUnmountOverflowBanks} helper.
  *
  * <p>Cover: (regression) per-method {@code Code} budgets plus structural
  * outlining pins that fail on the pre-fix 816 B / 356 B shapes and pass
- * after, the restored {@code w42b-body-runs} dispatch-structure pin (fails
- * on the pre-split single-helper shape and on any re-fusing), and the
+ * after, the fused {@code w42b-body-runs} pin (fails when the cold helper
+ * stops running bodies), the {@code w42b-budget-fused-cold} pin (fails on
+ * the Pass 3 split trampoline/halves and on any re-split), the {@code
+ * w42b-no-split-*} absence pins (fail if the split halves return), and the
  * {@code w42e-se-single-test} Pass 4 fold pin (fails on the doubled
  * {@code instanceof}); (+) settled Con values, Thunk chains, SingleEntry runs (direct and
  * chained), updating-thunk runs (publish, Thunk-chain decline, Con fast
@@ -357,30 +359,28 @@ public final class Wave42DirectForceBudgetCheck {
                 "forceDirectBodySlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk;Lghcjvm/rts/Info;I)I")
             != null,
         "no forceDirectBodySlow");
-    // Pass 3 split: the trampoline stays tiny (inlines even at cold sites)
-    // and each arm half stays at/under FreqInlineSize (C2-inlineable hot).
-    // Strictly stronger than the old single-helper presence pin: it fails on
-    // the pre-split 531 B shape as well as on any future re-fusing.
-    Integer trampoline = thunk.get(
+    // Pass 5 (regression repair): the fused helper stays cold out-of-line
+    // (over FreqInlineSize by design) so C2 never inlines cold body
+    // machinery into forceDirect. This regression pin fails on the Pass 3
+    // split (30 B trampoline) and on any future re-split half under budget.
+    Integer fused = thunk.get(
         "forceDirectBodySlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk;Lghcjvm/rts/Info;I)I");
-    if (trampoline != null) {
-      check("w42b-budget-trampoline", trampoline <= 64,
-          "forceDirectBodySlow=" + trampoline + "B");
+    if (fused != null) {
+      check("w42b-budget-fused-cold", fused > FREQ_INLINE_SIZE,
+          "forceDirectBodySlow=" + fused + "B (expected cold fused >325B)");
     }
-    Integer seHalf = thunk.get(
-        "forceDirectSingleEntrySlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk$SingleEntry;Lghcjvm/rts/Info;I)I");
-    check("w42b-helper-present-se", seHalf != null, "no forceDirectSingleEntrySlow");
-    if (seHalf != null) {
-      check("w42b-budget-se", seHalf <= FREQ_INLINE_SIZE,
-          "forceDirectSingleEntrySlow=" + seHalf + "B");
-    }
-    Integer updateHalf = thunk.get(
-        "forceDirectUpdateSlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk;Lghcjvm/rts/Info;I)I");
-    check("w42b-helper-present-update", updateHalf != null, "no forceDirectUpdateSlow");
-    if (updateHalf != null) {
-      check("w42b-budget-update", updateHalf <= FREQ_INLINE_SIZE,
-          "forceDirectUpdateSlow=" + updateHalf + "B");
-    }
+    // Negative regression guard: the Pass 3 split halves must stay absent.
+    // Their return fails closed here (absent) instead of silently re-splitting.
+    check("w42b-no-split-se",
+        thunk.get(
+                "forceDirectSingleEntrySlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk$SingleEntry;Lghcjvm/rts/Info;I)I")
+            == null,
+        "split half forceDirectSingleEntrySlow returned");
+    check("w42b-no-split-update",
+        thunk.get(
+                "forceDirectUpdateSlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk;Lghcjvm/rts/Info;I)I")
+            == null,
+        "split half forceDirectUpdateSlow returned");
     check("w42b-helper-present-overflow",
         fib.get("saveUnmountOverflowBanks([J[Ljava/lang/Object;II)V") != null,
         "no saveUnmountOverflowBanks");
@@ -407,50 +407,32 @@ public final class Wave42DirectForceBudgetCheck {
     check("w42b-hot-no-runner", countInvokes(
         Thunk.class, "forceDirect", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") == 0,
         "hot loop still runs bodies inline");
-    // The running moved out, not away: both cold arm halves run bodies
-    // (Pass 3 split of the old single-helper pin, which the trampoline
-    // would fail since it only dispatches).
-    check("w42b-body-runs-se", countInvokes(
-        Thunk.class, "forceDirectSingleEntrySlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue")
-        > 0, "SingleEntry half lost its body run");
-    check("w42b-body-runs-update", countInvokes(
-        Thunk.class, "forceDirectUpdateSlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") > 0,
-        "updating half lost its body run");
-    // The trampoline dispatches but runs nothing itself.
-    check("w42b-trampoline-dispatches", countInvokes(
-        Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "forceDirectSingleEntrySlow") > 0
-        && countInvokes(
-            Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "forceDirectUpdateSlow") > 0,
-        "trampoline does not dispatch to both halves");
-    check("w42b-trampoline-no-runner", countInvokes(
-        Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") == 0,
-        "trampoline runs bodies inline");
-    // Regression (w42b-body-runs): the old single-helper pin failed on the
-    // Pass 3 split because the trampoline only dispatches. The restored pin
-    // asserts the new dispatch structure end to end: the trampoline reaches
-    // both halves, both halves run bodies, and the trampoline itself runs
-    // none — so body running moved out, not away.
-    // Negative guard: the w42b-trampoline-no-runner pin beside it refuses
-    // any future re-inlining of body runs into the trampoline (fails closed
-    // with a nonzero exit instead of silently re-bloating the cold path).
+    // Regression (w42b-body-runs): the running moved out, not away — the
+    // single fused cold helper runs bodies (both arms live inside it).
+    // Fails when body running is re-inlined or dropped.
     check("w42b-body-runs", countInvokes(
-        Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "forceDirectSingleEntrySlow") > 0
-        && countInvokes(
-            Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "forceDirectUpdateSlow") > 0
-        && countInvokes(
-            Thunk.class, "forceDirectSingleEntrySlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue")
-            > 0
-        && countInvokes(
-            Thunk.class, "forceDirectUpdateSlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") > 0
-        && countInvokes(
-            Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") == 0,
+        Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") > 0,
         "body helper lost its body run");
-    // W42-3e (WO-11-3A): each SingleEntry half tests `val instanceof Thunk`
-    // once (folded null check), not twice. Two instanceof sites would mean
-    // the Pass 4 fold regressed.
+    // The fused helper dispatches on closure shape: it still tests
+    // SingleEntry so both arms live in the one cold helper (positive: both
+    // arms present; negative: a missing shape test fails closed here).
+    check("w42b-fused-se-dispatch", countTypeChecks(
+        Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk$SingleEntry") > 0,
+        "fused helper lost its SingleEntry dispatch");
+    // W42-3e fold, preserved in Pass 5 (WO-11-3A): the SingleEntry tail
+    // inside the fused helper plus the ordinary updating-thunk decline give
+    // exactly two `val instanceof Thunk` sites in the fused helper (one
+    // folded null check in the SingleEntry branch, one decline test in the
+    // updating half). Three sites would mean the Pass 4 fold regressed;
+    // one site would mean an arm lost its decline. The hot apply sibling
+    // keeps its own single-test fold. Positive: fold present; negative:
+    // doubled tests fail closed; regression: exact count pins the shape.
     check("w42e-se-single-test", countTypeChecks(
-        Thunk.class, "forceDirectSingleEntrySlow", "ghcjvm/rts/Thunk") == 1,
-        "SingleEntry half lost the instanceof fold");
+        Thunk.class, "forceApplySingleEntrySlow", "ghcjvm/rts/Thunk") == 1,
+        "apply SingleEntry half lost the instanceof fold");
+    check("w42b-fused-se-fold", countTypeChecks(
+        Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk") == 2,
+        "fused helper lost the SingleEntry instanceof fold");
     // The budget was not bought by deleting gates: the hot loop still takes
     // the direct grant, still consults the drain gate, and still releases.
     check("w42b-hot-grant", countInvokes(

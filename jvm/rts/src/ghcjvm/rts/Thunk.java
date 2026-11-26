@@ -5158,48 +5158,41 @@ public sealed class Thunk implements Blocker
 
   /**
    * Cold body-running arms of {@link #forceDirect} (Pass 2 of the Note below,
-   * split per arm in Pass 3 for C2 inlineability).
+   * re-fused in Pass 5 for C2 register budget; see Note [W42 ApplyDirect
+   * Force Budget]).
    *
-   * <p>Pass 3 (WO-10-3A) keeps this exact entry point, signature, gates,
-   * order, and return codes — the hot loop above calls it unchanged — but
-   * the method itself is only a dispatch trampoline onto {@link
-   * #forceDirectSingleEntrySlow} (SingleEntry half) and {@link
-   * #forceDirectUpdateSlow} (ordinary updating-thunk half). Rationale: the
-   * combined helper measured 531 B of {@code code_length}, so HotSpot C2
-   * could never inline it at any heat (over {@code FreqInlineSize}), while
-   * GraalVM inlines it routinely — the measured Graal-win/C2-flat
-   * asymmetry on tak/builder/CAS loops, whose per-element body steps paid
-   * a call plus the {@code f.r[0]} chain spill on C2 only. The Pass 1
-   * {@code forceApply*} split proved the SingleEntry half fits well under
-   * the budget (244 B); the trampoline stays tiny so it inlines everywhere
-   * (even at cold sites) and each half stays under {@code FreqInlineSize}
-   * so C2 can inline the hot SingleEntry half at hot sites. The updating
-   * half stays a plain cold call. Same preserved-exactly contract as Pass
-   * 2. See Note [W42 ApplyDirect Force Budget].
+   * <p>Verbatim out-of-line halves of the old hot loop, dispatched on {@code
+   * cur} exactly as the inline arms were. SingleEntry half: same env
+   * load/clear, fuel debit, bounded run, BLOCK propagation,
+   * disturbed-stack propagation, Con fast return (popping {@code
+   * expectedReturnInfo} on synchronous success), drain/fuel gating,
+   * chain-or-decline tail, and direct-grant release on every exit except
+   * {@link Abi#BLOCK}. Returns a terminal {@link Abi} status (or {@link
+   * Integer#MIN_VALUE} on synchronous {@link Con} forcing) exactly like the
+   * inline arm, or {@link #FORCE_CHAIN} with the next thunk in {@code
+   * f.r[0]} for the single chain step. The SingleEntry tail keeps the Pass 4
+   * fold ({@code Thunk next = (val instanceof Thunk t) ? t : null}: one
+   * {@code instanceof} plus a null check).
+   *
+   * <p>Ordinary updating-thunk half: verbatim claim/run/publish half of the
+   * old hot loop — the same claim as {@link #claimUnevaluated} (zero-CAS
+   * plain store on the registered single-capability carrier, else the
+   * single-word CAS) with the update frame managed inline (instead of {@link
+   * #beginEvaluation}) so the body runs as a bounded leaf call; a lost claim
+   * means another claimant won (park on its black hole) or a concurrent
+   * publish landed (share it). Same reserve/revert discipline, {@code
+   * ThunkUpdate} push/pop/publish pairing, BLOCK propagation,
+   * disturbed-stack propagation, Con fast return (popping {@code
+   * expectedReturnInfo} on synchronous success), and direct-grant release on
+   * every exit except {@link Abi#BLOCK}. Every exit of this half is terminal
+   * for the hot loop. The fused helper stays over {@code FreqInlineSize} by
+   * design so C2 never inlines cold body machinery into {@link
+   * #forceDirect}.
    */
   private static int forceDirectBodySlow(
       Fiber f, Thunk cur, Info expectedReturnInfo, int expectedReturnDepth) {
     if (cur instanceof SingleEntry se) {
-      return forceDirectSingleEntrySlow(f, se, expectedReturnInfo, expectedReturnDepth);
-    }
-    return forceDirectUpdateSlow(f, cur, expectedReturnInfo, expectedReturnDepth);
-  }
-
-  /**
-   * Cold SingleEntry arm of {@link #forceDirect} (Pass 3 split of {@link
-   * #forceDirectBodySlow}): same env load/clear, fuel debit, bounded run,
-   * BLOCK propagation, disturbed-stack propagation, Con fast return
-   * (popping {@code expectedReturnInfo} on synchronous success),
-   * drain/fuel gating, chain-or-decline tail, and direct-grant release on
-   * every exit except {@link Abi#BLOCK}. Returns a terminal {@link Abi}
-   * status (or {@link Integer#MIN_VALUE} on synchronous {@link Con}
-   * forcing) exactly like the inline arm, or {@link #FORCE_CHAIN} with the
-   * next thunk in {@code f.r[0]} for the single chain step. Small enough
-   * to inline at C2 hot sites; see the Pass 3 paragraph above.
-   */
-  private static int forceDirectSingleEntrySlow(
-      Fiber f, SingleEntry se, Info expectedReturnInfo, int expectedReturnDepth) {
-    se.loadEnv(f);
+      se.loadEnv(f);
     se.clearEnv();
     --f.fuel;
     int st = runBodyBoundedContinue(f, se.info.code, se.info.label, expectedReturnDepth);
@@ -5235,26 +5228,9 @@ public sealed class Thunk implements Blocker
     }
     f.leaveDirect();
     return (next != null) ? Abi.ENTER : Abi.RETURN;
-  }
-
-  /**
-   * Cold ordinary updating-thunk arm of {@link #forceDirect} (Pass 3 split
-   * of {@link #forceDirectBodySlow}): verbatim claim/run/publish half of
-   * the old hot loop — the same claim as {@link #claimUnevaluated}
-   * (zero-CAS plain store on the registered single-capability carrier,
-   * else the single-word CAS) with the update frame managed inline
-   * (instead of {@link #beginEvaluation}) so the body runs as a bounded
-   * leaf call; a lost claim means another claimant won (park on its black
-   * hole) or a concurrent publish landed (share it). Same reserve/revert
-   * discipline, {@code ThunkUpdate} push/pop/publish pairing, BLOCK
-   * propagation, disturbed-stack propagation, Con fast return (popping
-   * {@code expectedReturnInfo} on synchronous success), and direct-grant
-   * release on every exit except {@link Abi#BLOCK}. Every exit of this
-   * half is terminal for the hot loop. Cold by size; see the Pass 3
-   * paragraph above.
-   */
-  private static int forceDirectUpdateSlow(
-      Fiber f, Thunk cur, Info expectedReturnInfo, int expectedReturnDepth) {
+    }
+    // Fused ordinary updating-thunk half: control reaches here only for
+    // non-SingleEntry thunks (the SingleEntry arm above always returns).
     if (RtsSwitchPoints.isSingleCarrierFast()) {
       if (cur.stateOrPayload != UNEVAL_SENTINEL) {
         f.leaveDirect();
@@ -5367,36 +5343,38 @@ public sealed class Thunk implements Blocker
    * with the next thunk in f.r[0]. Same preserved-exactly contract as
    * Pass 1.
    *
-   * <p>Pass 3 (WO-10-3A, Temurin C2 follow-up): the single combined {@code
-   * forceDirectBodySlow} helper measured 531 B of {@code code_length},
-   * over HotSpot C2 {@code FreqInlineSize} at every heat, so C2 kept a
-   * call (plus the {@code f.r[0]} chain spill) on every body-running
-   * step while GraalVM inlined the same helper — the measured
-   * Graal-win/C2-flat asymmetry behind the Temurin warm regression on
-   * tak/bytestring-builder/atomic-primops-cas. The helper is now only a
-   * dispatch trampoline onto {@code forceDirectSingleEntrySlow} (the
-   * SingleEntry half) and {@code forceDirectUpdateSlow} (the ordinary
-   * updating-thunk half), mirroring the Pass 1 {@code forceApply*}
-   * split: the trampoline inlines everywhere, the SingleEntry half stays
-   * under {@code FreqInlineSize} so C2 can inline it at hot sites, and
-   * the updating half stays a plain cold call. Hot loop, gates, order,
-   * return codes, and the {@code FORCE_CHAIN} protocol are unchanged;
-   * 100% general-purpose, no benchmark, symbol, or posture
-   * special-casing (INV-QUAL-006), INV-STACK-001..005 intact (the chain
-   * value still travels in {@code f.r[0]}, never in a new Java local
-   * across a safe point).
+   * <p>Pass 3 (WO-10-3A, Temurin C2 follow-up, SUPERSEDED by Pass 5):
+   * split the fused helper into a dispatch trampoline plus per-arm halves
+   * under {@code FreqInlineSize} so C2 could inline the SingleEntry half at
+   * hot sites. The 6-SHA warm bisect (darwin-4) proved this wrong: the split
+   * let C2 inline the SingleEntry (and/or updating) cold body arm directly
+   * into {@code forceDirect}, blowing its inline/register budget on hot
+   * updating-thunk loops (bytestring-builder-binary +22.6%,
+   * stm-contended-bank +56.9%, Temurin +1.85% overall). Pass 3 is retained
+   * here only as history; do not re-split.
    *
    * <p>Pass 4 (WO-11-3A, w42-3e): fold the doubled {@code val instanceof
-   * Thunk} tail test in both SingleEntry halves ({@code
-   * forceDirectSingleEntrySlow}, {@code forceApplySingleEntrySlow}) into one
+   * Thunk} tail test in the SingleEntry paths (the {@code forceDirectBodySlow}
+   * SingleEntry branch and {@code forceApplySingleEntrySlow}) into one
    * {@code instanceof} plus a null check. The old shape tested the type once
    * with the drain/fuel gate and again for the ENTER/RETURN verdict; the
    * folded {@code Thunk next = (val instanceof Thunk t) ? t : null} answers
    * both, saving one {@code instanceof} + branch of bytecode in each
-   * near-budget half (javap -c: two {@code instanceof #Thunk} down to one).
+   * near-budget path (javap -c: two {@code instanceof #Thunk} down to one).
    * Truth table, gate order, grant release, and {@code FORCE_CHAIN} chaining
    * are unchanged; the fold triggers on closure shape only, never on a
    * benchmark, symbol, or posture name (INV-QUAL-006).
+   *
+   * <p>Pass 5 (W42 regression repair): re-fuse the cold body arms into the
+   * single {@code forceDirectBodySlow} helper (Pass 2 shape, Pass 4 fold
+   * kept). The fused helper stays over {@code FreqInlineSize} by design so
+   * C2 never pulls cold updating-thunk machinery into {@code forceDirect};
+   * {@code forceDirect} itself stays compact (~311 B) and never inlines body
+   * arms into updating-thunk callers. Hot loop, gates, order, return codes,
+   * and the {@code FORCE_CHAIN} protocol are unchanged; 100% general-purpose,
+   * no benchmark, symbol, or posture special-casing (INV-QUAL-006),
+   * INV-STACK-001..005 intact (the chain value still travels in {@code
+   * f.r[0]}, never in a new Java local across a safe point).
    */
   /**
    * Wave 32C: bounded direct forcing of an apply target to a {@link Pap} or
