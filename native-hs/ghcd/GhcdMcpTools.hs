@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE GHC2021 #-}
--- | The six normative @ghcd --mcp@ tools (PRD §5.1–§5.5) plus
--- @ghcd.commit_overlay@.
+-- | The ten normative @ghcd --mcp@ tools (PRD §5.1–§5.5 plus Slice 4
+-- code-intelligence and inspection tools) plus @ghcd.commit_overlay@.
 --
 -- Workspace file format (one declaration = two text lines):
 --
@@ -30,14 +30,20 @@ module GhcdMcpTools
   , auditPerfFacts
   , EquivResult (..)
   , checkEquiv
+  , lookupDeclRecord
+  , lookupDeclByName
+  , mcpDiagnostics
+  , mcpReferences
+  , dapInspectSnapshot
   , toolNames
   ) where
 
 import Control.Concurrent.MVar (MVar)
-import Data.List (nub, sort, isPrefixOf, isSuffixOf)
+import Data.List (nub, sort, sortOn, isPrefixOf, isSuffixOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
+import GhcDiagnosticsJson
 import GhcdMcpCore
 import GhcdMcpEpoch
 import GhcdMcpHs (HsLoadError (..), hsHoleInfoAt, hsReparseFile, hsSpliceLines, renderHsExpr, renderHsLoadError)
@@ -613,7 +619,10 @@ checkEquiv mv oldE newE name numTests seed = do
     splitTop4 (TFun a r) = let (as, res) = splitTop4 r in (a : as, res)
     splitTop4 t = ([], t)
 
--- | The six normative MCP method names.
+-- | The ten normative MCP method names: the six speculation tools plus
+-- the Slice 4 code-intelligence tools (@ghcd.diagnostics@,
+-- @ghcd.definition@, @ghcd.references@) and the posted-snapshot paused
+-- inspection (@ghcd.dap_inspect@).
 toolNames :: [String]
 toolNames =
   [ "ghcd.speculate_patch"
@@ -622,4 +631,268 @@ toolNames =
   , "ghcd.fill_hole"
   , "ghcd.audit_perf_facts"
   , "ghcd.check_equiv"
+  , "ghcd.diagnostics"
+  , "ghcd.definition"
+  , "ghcd.references"
+  , "ghcd.dap_inspect"
   ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 4 code-intelligence tools
+-- ---------------------------------------------------------------------------
+--
+-- Note [Slice 4 code intelligence]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @ghcd.diagnostics@ replays the batch @--diagnostics-json@ mapping
+-- (See 'GhcDiagnosticsJson') over one epoch: arity mismatches, unparsable
+-- bodies, type mismatches, typed holes, and impurity-gate refusals, with
+-- the same codes, severities, and ranked fixes as the batch emitter, in
+-- @(file, startLine)@ order. @ghcd.definition@ resolves a symbol (stable
+-- 'SymId' or plain declaration name) to its declaration span.
+-- @ghcd.references@ reports the callers and callees of a symbol with
+-- their declaration spans, depth-bounded like 'getDeclSlice'.
+-- @ghcd.dap_inspect@ canonicalizes a caller-posted paused snapshot (the
+-- DAP side posts the stopped thread's frames, TSO header, demand ids,
+-- closure renders, and cost-centre chain captured at the breakpoint): it
+-- validates every shape fail-closed, cross-checks demand ids against the
+-- posted closures, and renders the canonical inspection — the same field
+-- spec as engine 'ReqInspectPaused' (See Note [Paused TSO inspection] in
+-- 'GhcdDapEngine'). The MCP surface holds no live debug session, so the
+-- tool never fabricates threads: every frame, binding, and closure is
+-- caller-supplied and validated.
+
+-- | Resolve a stable symbol to its declaration record, if present.
+lookupDeclRecord :: WorkspaceEpoch -> SymId -> Maybe DeclRecord
+lookupDeclRecord ep sym = Map.lookup sym (epDecls ep)
+
+-- | Resolve a plain declaration name to its first record, if present.
+lookupDeclByName :: WorkspaceEpoch -> String -> Maybe DeclRecord
+lookupDeclByName ep name =
+  case filter ((== name) . declName) (Map.elems (epDecls ep)) of
+    (d : _) -> Just d
+    [] -> Nothing
+
+-- | Epoch diagnostics for one epoch (optionally one file), in @(file,
+-- startLine)@ order. Total: unknown files simply contribute nothing.
+mcpDiagnostics :: MVar EpochStore -> EpochId -> Maybe String -> IO (Either String [Diagnostic])
+mcpDiagnostics mv eid mfile = do
+  mep <- lookupEpoch mv eid
+  case mep of
+    Nothing -> pure (Left "unknown epoch")
+    Just ep ->
+      let decls = [d | d <- Map.elems (epDecls ep), maybe True (== declFile d) mfile]
+          tenv = topEnvOf ep
+      in pure (Right (sortOn (\dg -> (diagFile dg, spanStartLine (diagSpan dg)))
+        (concatMap (diagOne tenv) decls)))
+  where
+    diagOne tenv d =
+      let file = declFile d
+          defSp = declSpan d
+          name = declName d
+          sig = parseSig (declSig d)
+          (argTs, resT) = splitTopSig sig
+          params = declParams d
+      in if length argTs /= length params
+         then [ Diagnostic GhcArityMismatch SevError file defSp
+                  ("arity mismatch for " ++ name) (Just (declSig d))
+                  (Just ("params: " ++ unwords params)) []
+                  [FixEdit file defSp (declBody d) 0]
+              ]
+         else case parseExpr (declBody d) of
+           Left e ->
+             [ Diagnostic GhcUnboundVar SevError file defSp
+                 ("cannot parse body of " ++ name ++ ": " ++ e) (Just (declSig d)) Nothing []
+                 [FixEdit file defSp ("def " ++ name ++ " " ++ unwords params ++ " = 0") 0]
+             ]
+           Right body ->
+             let env = Map.union (Map.fromList (zip params argTs)) tenv
+             in case checkDecl tenv params body sig of
+               Left te ->
+                 [ Diagnostic GhcTypeMismatch SevError file defSp
+                     ("type mismatch in " ++ name ++ ": " ++ teNote te)
+                     (Just (teExpected te)) (Just (teActual te))
+                     [(v, sigVarSpan (declSig d) defSp v) | v <- sigTypeVars sig]
+                     [ FixAstPatch name (declSym d) (canonExpr body) 0
+                     , FixEdit file defSp ("def " ++ name ++ " " ++ unwords params ++ " = 0") 1
+                     ]
+                 ]
+               Right () ->
+                 let holes = collectHoles env body resT
+                 in map (holeDiagOne file defSp name (declSig d)) holes
+                    ++ gateDiagsOne file defSp name (declBody d)
+    holeDiagOne file defSp name sigStr (i, want, _) =
+      let hid = "h" ++ show (i :: Int)
+      in Diagnostic GhcHoleFound SevWarning file defSp
+        ("typed hole " ++ hid ++ " in " ++ name) (Just (canonSig want)) Nothing
+        [(v, sigVarSpan sigStr defSp v) | v <- sigTypeVars (parseSig sigStr)]
+        [ FixEdit file defSp ("def " ++ name ++ " = 0 -- " ++ hid) 0
+        , FixAstPatch name (symIdOf "main" "Main" name NsValue) ("(fill " ++ hid ++ " 0)") 1
+        ]
+    gateDiagsOne file defSp name bodyStr =
+      case checkEditPure bodyStr (spanStartLine defSp) of
+        Left rej ->
+          [ Diagnostic GhcImpurityBlocked SevError file defSp
+              ("impurity gate refusal in " ++ name ++ ": " ++ rejSymbol rej)
+              Nothing Nothing []
+              [FixEdit file defSp ("-- blocked: " ++ show (rejCategory rej)) 0]
+          ]
+        Right () -> []
+
+-- | Callers and callees of a symbol with declaration spans, depth-bounded
+-- like 'getDeclSlice'. Total: unknown symbols give 'Nothing'.
+mcpReferences :: WorkspaceEpoch -> SymId -> Int -> Maybe ([(String, Span)], [(String, Span)])
+mcpReferences ep sym depth = case Map.lookup sym (epDecls ep) of
+  Nothing -> Nothing
+  Just d ->
+    let allDecls = Map.elems (epDecls ep)
+        bodyE = either (const (Hole Nothing)) id (parseExpr (declBody d))
+        callees0 = nub (freeFunRefs bodyE)
+        callers0 = nub [declName c | c <- allDecls, declName d `elem` freeFunRefsE c]
+        n = max 0 depth
+        spanOf n2 = case lookupDeclByName ep n2 of
+          Just r -> declSpan r
+          Nothing -> nullSpan (declFile d)
+    in Just ( [(c, spanOf c) | c <- take n callers0]
+            , [(c, spanOf c) | c <- take n callees0] )
+  where
+    freeFunRefsE c = either (const []) freeFunRefs (parseExpr (declBody c))
+
+-- | Canonicalize a caller-posted paused snapshot (See Note [Slice 4 code
+-- intelligence]). Every shape violation fails closed with a stable
+-- message; demand ids must resolve against the posted closures.
+dapInspectSnapshot :: JVal -> Either String JVal
+dapInspectSnapshot v = case v of
+  JObject kvs -> do
+    tid <- reqThread kvs
+    frames <- reqFrames kvs
+    (label, mask, blocked) <- reqTso kvs
+    demand <- reqDemand kvs
+    closures <- reqClosures kvs demand
+    costs <- reqCosts kvs
+    let n = length frames
+        tso = jObj
+          [ ("thread", jNum tid)
+          , ("label", jStr label)
+          , ("mask", jStr mask)
+          , ("blocked_on", maybe jNull jStr blocked)
+          , ("depth", jNum (toInteger n))
+          , ("demand_depth", jNum (toInteger (length demand)))
+          ]
+        frs = [ jObj [ ("id", jNum i)
+                     , ("name", jStr fName)
+                     , ("kind", jStr fKind)
+                     , ("provenance", jStr fProv)
+                     , ("line", jNum fLine)
+                     , ("endLine", jNum fEnd)
+                     , ("callTarget", maybe jNull jStr fCall)
+                     ]
+              | (i, (fName, fKind, fProv, fLine, fEnd, fCall)) <- zip [1 :: Integer ..] frames
+              ]
+        binds = jArr (concat
+          [ [ bindRow i "name" fName
+            , bindRow i "kind" fKind
+            , bindRow i "provenance" fProv
+            , bindRow i "line" (show fLine)
+            , bindRow i "callTarget" (maybe "<none>" id fCall)
+            ]
+          | (i, (fName, fKind, fProv, fLine, _end, fCall)) <- zip [1 :: Integer ..] frames
+          ])
+    pure (jObj [ ("thread", jNum tid)
+               , ("tso", tso)
+               , ("frames", jArr frs)
+               , ("bindings", binds)
+               , ("closures", jArr closures)
+               , ("cost_trace", jArr (map jStr costs))
+               ])
+  _nonObject -> Left "dap_inspect needs an object snapshot"
+  where
+    bindRow i n2 val = jObj [ ("frame", jNum i)
+                            , ("name", jStr n2)
+                            , ("value", jStr val)
+                            , ("variablesReference", jNum 0)
+                            ]
+    reqThread tkvs = case lookup "thread" tkvs of
+      Just (JNumber tid) | tid >= 1 -> Right tid
+      Just _badThread -> Left "dap_inspect needs a positive integer thread"
+      Nothing -> Left "dap_inspect needs a positive integer thread"
+    reqFrames fkvs = case lookup "frames" fkvs of
+      Just (JArray frs) -> mapM frameOf frs
+      Just _badFrames -> Left "dap_inspect needs a frames array"
+      Nothing -> Left "dap_inspect needs a frames array"
+    frameOf f = case f of
+      JObject fvs -> do
+        fName <- reqStr "name" fvs
+        fKind <- reqKind fvs
+        fProv <- reqStr "provenance" fvs
+        fLine <- reqLine "line" fvs
+        fEnd <- reqLine "endLine" fvs
+        fCall <- reqCall fvs
+        if fLine >= 1 && fEnd >= fLine
+          then Right (fName, fKind, fProv, fLine, fEnd, fCall)
+          else Left "dap_inspect frame lines must satisfy 1 <= line <= endLine"
+      _badFrame -> Left "dap_inspect frames must be objects"
+    reqStr k fvs = case lookup k fvs of
+      Just (JString s2) -> Right s2
+      Just _badField -> Left ("dap_inspect frame needs string " ++ k)
+      Nothing -> Left ("dap_inspect frame needs string " ++ k)
+    reqKind fvs = case lookup "kind" fvs of
+      Just (JString k2)
+        | k2 == "ActiveFrame" || k2 == "ThunkUpdateFrame" || k2 == "CatchFrame" -> Right k2
+      Just _badKind -> Left "dap_inspect frame kind must name a frame kind"
+      Nothing -> Left "dap_inspect frame kind must name a frame kind"
+    reqLine k fvs = case lookup k fvs of
+      Just (JNumber n2) -> Right n2
+      Just _badLine -> Left ("dap_inspect frame needs integer " ++ k)
+      Nothing -> Left ("dap_inspect frame needs integer " ++ k)
+    reqCall fvs = case lookup "callTarget" fvs of
+      Just JNull -> Right Nothing
+      Just (JString s2) -> Right (Just s2)
+      Just _badCall -> Left "dap_inspect callTarget must be a string or null"
+      Nothing -> Right Nothing
+    reqTso tkvs = case lookup "tso" tkvs of
+      Just (JObject tvs) -> do
+        label <- case lookup "label" tvs of
+          Just (JString s2) -> Right s2
+          Just _badLabel -> Left "dap_inspect tso needs a string label"
+          Nothing -> Left "dap_inspect tso needs a string label"
+        mask <- case lookup "mask" tvs of
+          Just (JString m2)
+            | m2 == "Unmasked" || m2 == "MaskedInterruptible" || m2 == "MaskedUninterruptible" -> Right m2
+          Just _badMask -> Left "dap_inspect tso mask must name a mask state"
+          Nothing -> Left "dap_inspect tso mask must name a mask state"
+        blocked <- case lookup "blocked_on" tvs of
+          Just JNull -> Right Nothing
+          Just (JString s2) -> Right (Just s2)
+          Just _badBlocked -> Left "dap_inspect blocked_on must be a string or null"
+          Nothing -> Right Nothing
+        pure (label, mask, blocked)
+      Just _badTso -> Left "dap_inspect needs a tso object"
+      Nothing -> Left "dap_inspect needs a tso object"
+    reqDemand dkvs = case lookup "demand" dkvs of
+      Just (JArray ds) -> mapM demandOf ds
+      Just _badDemand -> Left "dap_inspect needs a demand id array"
+      Nothing -> Left "dap_inspect needs a demand id array"
+    demandOf d = case d of
+      JNumber n2 | n2 >= 0 -> Right n2
+      _badDemand -> Left "dap_inspect demand ids must be non-negative integers"
+    reqClosures ckvs demand = case lookup "closures" ckvs of
+      Just (JArray cs) -> do
+        parsed <- mapM closureOf cs
+        let have = [i | (i, _r) <- parsed]
+        case [i | i <- demand, not (i `elem` have)] of
+          (dangling : _) -> Left ("dap_inspect dangling demand id " ++ show dangling)
+          [] -> pure [ jObj [("id", jNum i), ("rendered", jStr r)] | (i, r) <- parsed]
+      Just _badClosures -> Left "dap_inspect needs a closures array"
+      Nothing -> Left "dap_inspect needs a closures array"
+    closureOf c = case c of
+      JObject cvs -> case (lookup "id" cvs, lookup "rendered" cvs) of
+        (Just (JNumber i), Just (JString r)) | i >= 0 -> Right (i, r)
+        _badClosure -> Left "dap_inspect closures need non-negative id and string rendered"
+      _badClosure -> Left "dap_inspect closures need non-negative id and string rendered"
+    reqCosts ckvs = case lookup "cost_trace" ckvs of
+      Just (JArray cs) -> mapM costOf cs
+      Just _badCosts -> Left "dap_inspect needs a cost_trace string array"
+      Nothing -> Left "dap_inspect needs a cost_trace string array"
+    costOf c = case c of
+      JString s2 -> Right s2
+      _badCost -> Left "dap_inspect cost_trace entries must be strings"

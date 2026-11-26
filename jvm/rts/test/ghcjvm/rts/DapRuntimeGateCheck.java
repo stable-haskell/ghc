@@ -969,6 +969,131 @@ public final class DapRuntimeGateCheck {
     check("journal-cleared", journal.size() == 0 && journal.sequence() == 0, "leak");
   }
 
+  // ---------------------------------------------------------------- Slice 4: paused-TSO
+  // frame and closure inspection (PRD Part II, Slice 4). Observers only:
+  // disarmed calls return constants with no fiber field read, armed calls
+  // render TSO state, cost-centre/eval traces, and closure descriptions
+  // without forcing, claiming, or mutating anything.
+
+  private static void inspectDisarmedFastPath() {
+    DapRuntimeGate.setArmed(false);
+    DapRuntimeGate.untrapAll();
+    Fiber f = freshFiber();
+    f.mask = Abi.UNMASKED;
+    check(
+        "inspect-disarmed-tso",
+        DapRuntimeGate.tsoStateOf(f).equals(DapRuntimeGate.INSPECT_DISARMED),
+        "got: " + DapRuntimeGate.tsoStateOf(f));
+    check(
+        "inspect-disarmed-cc",
+        DapRuntimeGate.costCentreTraceOf(f).equals(DapRuntimeGate.INSPECT_DISARMED),
+        "leak");
+    check(
+        "inspect-disarmed-eval",
+        DapRuntimeGate.evalTraceOf(f).equals(DapRuntimeGate.INSPECT_DISARMED),
+        "leak");
+    ValueBlock b = new ValueBlock(intBox(1), "DapCheck.inspDis");
+    Thunk t = new Thunk(b.self);
+    check(
+        "inspect-disarmed-closure",
+        DapRuntimeGate.closureDescribe(t).equals(DapRuntimeGate.INSPECT_DISARMED),
+        "leak");
+    check(
+        "inspect-disarmed-table",
+        DapRuntimeGate.pausedTsoTable(List.of(f)).isEmpty(),
+        "non-empty while disarmed");
+    check(
+        "inspect-disarmed-null-fiber",
+        DapRuntimeGate.tsoStateOf(null).equals(DapRuntimeGate.INSPECT_DISARMED),
+        "null fiber read while disarmed");
+    // Null inputs fail closed even while disarmed.
+    check(
+        "inspect-null-table",
+        DapRuntimeGate.pausedTsoTable(null).isEmpty(),
+        "null table threw or leaked");
+  }
+
+  private static void inspectArmedSnapshots() {
+    DapRuntimeGate.setArmed(true);
+    try {
+      Fiber f = freshFiber();
+      f.mask = Abi.UNMASKED;
+      f.currentCostCenterId = 4242L;
+      String tso = DapRuntimeGate.tsoStateOf(f);
+      check("inspect-tso-id", tso.contains("tso id=" + f.id), "got: " + tso);
+      check("inspect-tso-mask", tso.contains("mask=Unmasked"), "got: " + tso);
+      check("inspect-tso-cc", tso.contains("cc=4242"), "got: " + tso);
+      check("inspect-tso-blocked", tso.contains("blockedOn=<none>"), "got: " + tso);
+      String cc = DapRuntimeGate.costCentreTraceOf(f);
+      check("inspect-cc-path", cc.startsWith("cc id="), "got: " + cc);
+      check("inspect-cc-depth", cc.contains("thunkUpdateDepth=0"), "got: " + cc);
+      String eval = DapRuntimeGate.evalTraceOf(f);
+      check("inspect-eval-fuel", eval.contains("eval fuel="), "got: " + eval);
+      check(
+          "inspect-eval-no-claim",
+          f.debugStepping == false && (f.pollFlags & DapRuntimeGate.POLL_DEBUG_BIT) == 0,
+          "inspection marked the fiber");
+      check(
+          "inspect-null-fiber",
+          DapRuntimeGate.tsoStateOf(null).equals(DapRuntimeGate.INSPECT_NO_FIBER),
+          "null fiber not refused");
+      check(
+          "inspect-null-closure",
+          DapRuntimeGate.closureDescribe(null).equals("<unknown var null>"),
+          "null closure not refused");
+
+      // Unevaluated thunk renders without claiming; state is unchanged.
+      ValueBlock b = new ValueBlock(intBox(3), "DapCheck.inspThunk");
+      Thunk t = new Thunk(b.self);
+      String desc = DapRuntimeGate.closureDescribe(t);
+      check("inspect-thunk-renders", desc.contains("thunk"), "got: " + desc);
+      check(
+          "inspect-thunk-no-claim",
+          t.stateAcquire() == Thunk.UNEVALUATED && t.blackholeOwner() == null,
+          "inspection claimed the thunk");
+
+      // Blackholed thunk names the paused owner fiber by id.
+      Fiber owner = freshFiber();
+      Thunk bh = new Thunk(b.self);
+      check("inspect-bh-setup", bh.tryClaimUnevaluated(owner), "claim failed");
+      String bhDesc = DapRuntimeGate.closureDescribe(bh);
+      check(
+          "inspect-bh-names-owner",
+          bhDesc.equals("<blackholed by paused Fiber #" + owner.id + ">"),
+          "got: " + bhDesc);
+      bh.revertBlackhole();
+
+      // Constructor renders its tag; plain values render their class.
+      String conDesc = DapRuntimeGate.closureDescribe(intBox(9));
+      check("inspect-con-tag", conDesc.contains("tag=1"), "got: " + conDesc);
+
+      // Multi-fiber table is id-sorted and deterministic.
+      Fiber g = freshFiber();
+      List<String> rows = DapRuntimeGate.pausedTsoTable(List.of(g, f));
+      check("inspect-table-size", rows.size() == 2, "rows=" + rows.size());
+      int first = rows.get(0).indexOf("tso id=");
+      int second = rows.get(1).indexOf("tso id=");
+      check(
+          "inspect-table-sorted",
+          rows.get(0).contains("tso id=" + Math.min(f.id, g.id))
+              && rows.get(1).contains("tso id=" + Math.max(f.id, g.id)),
+          "unsorted: " + rows);
+      check("inspect-table-deterministic", first >= 0 && second >= 0, "shape");
+      // Input order must not matter: the table sorts by fiber id, so both
+      // input orders render the same id-sorted row set.
+      List<String> again = DapRuntimeGate.pausedTsoTable(List.of(f, g));
+      List<String> sortedRows = new ArrayList<>(rows);
+      List<String> sortedAgain = new ArrayList<>(again);
+      sortedRows.sort(null);
+      sortedAgain.sort(null);
+      check("inspect-table-stable", sortedRows.equals(sortedAgain), "order-dependent");
+    } finally {
+      DapRuntimeGate.untrapAll();
+      DapRuntimeGate.setArmed(false);
+    }
+    check("inspect-reset-quiet", !DapRuntimeGate.isArmedFast(), "still armed");
+  }
+
   // ---------------------------------------------------------------- main
 
   public static void main(String[] args) {
@@ -992,6 +1117,8 @@ public final class DapRuntimeGateCheck {
     journalUndo();
     singleEntryRevert();
     reclaimedSuspensionRevert();
+    inspectDisarmedFastPath();
+    inspectArmedSnapshots();
     System.out.println("checks=" + checks + " failures=" + FAILURES.size());
     if (!FAILURES.isEmpty()) {
       System.out.println("FAILED: " + FAILURES);

@@ -11,7 +11,8 @@
 -- @rts_dap_trampoline@; @.text@ is never mutated (S7: toggle < 0.5ms).
 --
 -- See Note [DAP stepping semantics], See Note [DAP variable references],
--- See Note [DAP framing], and See Note [DAP GOT slot model] below.
+-- See Note [DAP framing], See Note [Paused TSO inspection], and See Note
+-- [DAP GOT slot model] below.
 module GhcdDapEngine
   ( -- * Model session
     ThreadId
@@ -88,6 +89,22 @@ import GotInfoLayout
 -- (quotient by 1000 naming a live thread with an in-range remainder);
 -- the fixture heap uses small ids.
 -- See Note [DAP stepping semantics] for how frames come to be stopped.
+--
+-- Note [Paused TSO inspection]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'ReqTsoState', 'ReqCostTrace', and 'ReqInspectPaused' are read-only
+-- observers over one paused thread (Slice 4): they never push a journal
+-- entry, never force a heap object, and never log an effect. TSO state
+-- is the fiber's label, mask ('show' of 'MaskState'), blocker, frame
+-- depth, demand-chain length, and staged registers. The cost-centre
+-- trace is the innermost-first provenance chain ('frameProvenance' per
+-- frame, mirroring the runtime @CostCentreStack.ccsPath@ order) plus
+-- the active thunk-update depth; the eval trace is the demand chain,
+-- the journal depth, and the logged-effects count. The runtime half of
+-- this contract lives in @DapRuntimeGate.tsoStateOf@ /
+-- @costCentreTraceOf@ / @evalTraceOf@ / @closureDescribe@ (same field
+-- names, same fail-closed sentinels). Unknown threads refuse with a
+-- stable @"unknown thread N"@ error; nothing else can fail.
 --
 -- Note [DAP framing]
 -- ~~~~~~~~~~~~~~~~~~~
@@ -234,9 +251,12 @@ restoreThreads s snap =
 
 -- ------------------------------------------------------- requests/responses
 
--- | The eleven DAP requests of the Slice 5-6 surface. 'ReqToggleBp' models
--- the native GOT-slot toggle (@ghcd --dap --toggle-bp <infoId>@).
--- See Note [DAP GOT slot model].
+-- | The fourteen DAP requests of the Slice 4-6 surface. 'ReqToggleBp'
+-- models the native GOT-slot toggle (@ghcd --dap --toggle-bp <infoId>@).
+-- See Note [DAP GOT slot model]. The Slice 4 inspection requests
+-- ('ReqInspectPaused', 'ReqTsoState', 'ReqCostTrace') are read-only
+-- observers over a paused thread: frame bindings, TSO state, and the
+-- cost-centre/eval trace. See Note [Paused TSO inspection].
 data DapRequest
   = ReqSetBreakpoints String [Int]
   | ReqThreads
@@ -250,6 +270,9 @@ data DapRequest
   | ReqStepDemand ThreadId
   | ReqStepBack
   | ReqToggleBp Int
+  | ReqInspectPaused ThreadId
+  | ReqTsoState ThreadId
+  | ReqCostTrace ThreadId
   deriving (Eq, Show)
 
 -- | 'RespOk' carries the response payload; 'RespError' carries a stable
@@ -461,8 +484,79 @@ resolveHeap s vid = case lookup vid (sessHeap s) of
     heapVar n v r =
       JObj [("name", jstr n), ("value", jstr v), ("variablesReference", jnum r)]
     fieldVar i fid = case lookup fid (sessHeap s) of
-      Just _ -> heapVar ("field" ++ show i) (peekHeap s fid) fid
+      Just _found -> heapVar ("field" ++ show i) (peekHeap s fid) fid
       Nothing -> heapVar ("field" ++ show i) (show fid) 0
+
+-- ------------------------------------------------- paused TSO inspection
+
+-- | TSO snapshot of one fiber (total: 'Nothing' for an unknown thread).
+-- See Note [Paused TSO inspection].
+tsoStateJson :: Session -> ThreadId -> Maybe Json
+tsoStateJson s tid = case lookupThread s tid of
+  Nothing -> Nothing
+  Just f -> Just (JObj
+    [ ("thread", jnum tid)
+    , ("label", jstr (fiberLabel f))
+    , ("mask", jstr (show (fiberMask f)))
+    , ("blockedOn", case fiberBlockedOn f of
+        Just b -> jstr b
+        Nothing -> JNull)
+    , ("depth", jnum (length (fiberFrames f)))
+    , ("demandDepth", jnum (length (fiberDemandChain f)))
+    , ("registers", JArr
+        [ JObj [("name", jstr n), ("value", jstr v)]
+        | (n, v) <- fiberRegs f ])
+    ])
+
+-- | Cost-centre/eval trace of one fiber (total: 'Nothing' for an unknown
+-- thread). See Note [Paused TSO inspection].
+costTraceJson :: Session -> ThreadId -> Maybe Json
+costTraceJson s tid = case lookupThread s tid of
+  Nothing -> Nothing
+  Just f -> Just (JObj
+    [ ("thread", jnum tid)
+    , ("costCentres", JArr (map (jstr . frameProvenance) (fiberFrames f)))
+    , ("current", case fiberFrames f of
+        (fr : _) -> jstr (frameProvenance fr)
+        [] -> JNull)
+    , ("evalTrace", JObj
+        [ ("demandChain", JArr (map jnum (fiberDemandChain f)))
+        , ("journalDepth", jnum (length (sessJournal s)))
+        , ("effectsLogged", jnum (length (sessEffects s))) ])
+    ])
+
+-- | Full paused-thread inspection: TSO state, per-frame bindings, the
+-- peek-without-forcing renders of the demand-chain closures, and the
+-- cost-centre/eval trace. Total: 'Nothing' for an unknown thread.
+-- See Note [Paused TSO inspection].
+inspectPausedJson :: Session -> ThreadId -> Maybe Json
+inspectPausedJson s tid = case lookupThread s tid of
+  Nothing -> Nothing
+  Just f -> case (tsoStateJson s tid, costTraceJson s tid) of
+    (Just tso, Just cost) -> Just (JObj
+      [ ("thread", jnum tid)
+      , ("tso", tso)
+      , ("frames", JArr (zipWith frameToJson [1 ..] (fiberFrames f)))
+      , ("bindings", JArr (concatMap frameBindings (zip [1 ..] (fiberFrames f))))
+      , ("closures", JArr (map closureJson (fiberDemandChain f)))
+      , ("costTrace", cost)
+      ])
+    _missing -> Nothing
+  where
+    frameBindings (i, fr) =
+      [ JObj [ ("frame", jnum i)
+             , ("name", jstr n)
+             , ("value", jstr v)
+             , ("variablesReference", JNum r) ]
+      | JObj fields <- localsVars fr
+      , Just (JStr n) <- [lookup "name" fields]
+      , Just (JStr v) <- [lookup "value" fields]
+      , Just (JNum r) <- [lookup "variablesReference" fields]
+      ]
+    closureJson vid = JObj
+      [ ("id", jnum vid)
+      , ("rendered", jstr (peekHeap s vid))
+      ]
 
 -- | Nonnegative DAP info id to dense 'InfoId' (total: negatives refuse).
 toInfoId :: Int -> Maybe InfoId
@@ -519,7 +613,7 @@ dispatch s (ReqVariables ref) = case resolveVariables s ref of
 -- watch aborts deterministically with a 'PureFenceAbort'-style message.
 dispatch s (ReqEvaluate tid expr forceInPlace) = case lookupThread s tid of
   Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just _ -> case matchWatch s expr of
+  Just _thread -> case matchWatch s expr of
     WatchBlackholed k ->
       if forceInPlace
       then (s, RespOk (JObj [("result", jstr ("<forced in place on Fiber #" ++ show k ++ ">"))
@@ -580,11 +674,23 @@ dispatch s ReqStepBack = case sessJournal s of
           (sessEffects s) (sessGotRegistry s) (sessGotTrapped s)
     in (restoreThreads s' snap, RespOk (JObj [("restored", jbool True)]))
 
+dispatch s (ReqInspectPaused tid) = case inspectPausedJson s tid of
+  Nothing -> (s, RespError ("unknown thread " ++ show tid))
+  Just j -> (s, RespOk j)
+
+dispatch s (ReqTsoState tid) = case tsoStateJson s tid of
+  Nothing -> (s, RespError ("unknown thread " ++ show tid))
+  Just j -> (s, RespOk j)
+
+dispatch s (ReqCostTrace tid) = case costTraceJson s tid of
+  Nothing -> (s, RespError ("unknown thread " ++ show tid))
+  Just j -> (s, RespOk j)
+
 dispatch s (ReqToggleBp rawId) = case toInfoId rawId of
   Nothing -> (s, RespError ("bad info id " ++ show rawId))
   Just iid -> case lookupCold iid (sessGotRegistry s) of
     Nothing -> (s, RespError ("unknown info id " ++ show rawId))
-    Just _ ->
+    Just _known ->
       let trapped = sessGotTrapped s
           isTrapped = iid `elem` trapped
           trapped' =
@@ -630,7 +736,7 @@ splitHeaders hdr = map stripCR (B.split 0x0A hdr)
   where
     stripCR l = case B.unsnoc l of
       Just (pre, 0x0D) -> pre
-      _ -> l
+      _noCR -> l
 
 findContentLength :: [B.ByteString] -> Maybe Int
 findContentLength [] = Nothing

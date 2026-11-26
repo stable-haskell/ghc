@@ -86,7 +86,10 @@ data Gate = Gate
 
 -- | Every operation the litmus schedules across debugger threads.
 -- 'GEvalShadow' is observationally pure (See Note [Shadow evaluation]);
--- stepping and force-evaluation constructors go through the writer lock.
+-- the Slice 4 inspection constructors ('GInspectPaused', 'GTsoState',
+-- 'GCostTrace') are likewise read-only snapshots (See Note [Paused TSO
+-- inspection] in GhcdDapEngine); stepping and force-evaluation
+-- constructors go through the writer lock.
 -- See Note [Conditional pause] for the conditional constructors.
 data GateAction
   = GStepIn ThreadId
@@ -102,6 +105,9 @@ data GateAction
   | GToggleBp Int
   | GStackTrace ThreadId
   | GVariables Int
+  | GInspectPaused ThreadId
+  | GTsoState ThreadId
+  | GCostTrace ThreadId
   | GSetCondBp String Int String
   | GClearCondBp String Int
   | GHitCondBp ThreadId String Int
@@ -165,6 +171,18 @@ runAction g act = case act of
   GVariables ref -> do
     s <- readMVar (gateSession g)
     let (_, resp) = dispatch s (ReqVariables ref)
+    return resp
+  GInspectPaused tid -> do
+    s <- readMVar (gateSession g)
+    let (_, resp) = dispatch s (ReqInspectPaused tid)
+    return resp
+  GTsoState tid -> do
+    s <- readMVar (gateSession g)
+    let (_, resp) = dispatch s (ReqTsoState tid)
+    return resp
+  GCostTrace tid -> do
+    s <- readMVar (gateSession g)
+    let (_, resp) = dispatch s (ReqCostTrace tid)
     return resp
   GSetCondBp file line expr ->
     modifyMVar (gateConds g)

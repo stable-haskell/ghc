@@ -1,9 +1,10 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- SPDX-License-Identifier: Apache-2.0
--- | Slice 5-6 verification for the @ghcd --dap@ protocol engine:
--- DAP JSON codec, @Content-Length@ framing, the eleven engine requests
+-- | Slice 4-6 verification for the @ghcd --dap@ protocol engine:
+-- DAP JSON codec, @Content-Length@ framing, the fourteen engine requests
 -- (@setBreakpoints@, @threads@, @stackTrace@, @scopes@, @variables@,
--- @evaluate@, @stepIn@, @next@, @stepOut@, @stepDemand@, @stepBack@),
+-- @evaluate@, @stepIn@, @next@, @stepOut@, @stepDemand@, @stepBack@,
+-- @inspectPaused@, @tsoState@, @costTrace@),
 -- transactional watch semantics, and the native GOT-slot toggle model.
 --
 -- Run on @aarch64-darwin-3.lan@ (never on the local laptop):
@@ -88,7 +89,7 @@ fixtureRegistry = foldr add emptyRegistry [7, 11, 12, 13]
   where
     add i r = case registerInfo i fixtureEntry r of
       Right r' -> r'
-      Left _ -> r
+      Left _fixtureErr -> r
 
 fixtureSession :: Session
 fixtureSession =
@@ -108,6 +109,12 @@ isOk _ = False
 payload :: DapResponse -> Maybe Json
 payload (RespOk j) = Just j
 payload (RespError _) = Nothing
+
+-- | Field lookup with a 'JNull' fallback for shape comparisons.
+lookupOrNull :: String -> [(String, Json)] -> Json
+lookupOrNull k kvs = case lookup k kvs of
+  Just v -> v
+  Nothing -> JNull
 
 -- ------------------------------------------------------------ main
 
@@ -173,7 +180,7 @@ main = do
   case payload rSt of
     Just (JObj [("stackFrames", JArr frs), ("totalFrames", JNum 4)]) ->
       checkEq ref "stacktrace-count" 4 (length frs)
-    _ -> check ref "stacktrace-shape" False
+    _unexpected -> check ref "stacktrace-shape" False
   let (_, rStBad) = dispatch s1 (ReqStackTrace 99)
   check ref "stacktrace-unknown-thread" (not (isOk rStBad))
 
@@ -186,17 +193,17 @@ main = do
   case payload rLocals of
     Just (JObj [("variables", JArr vs)]) ->
       check ref "variables-locals-frame2" (length vs == 5)
-    _ -> check ref "variables-locals-shape" False
+    _unexpected -> check ref "variables-locals-shape" False
   let (_, rRegs) = dispatch s1 (ReqVariables 1502)
   case payload rRegs of
     Just (JObj [("variables", JArr vs)]) ->
       checkEq ref "variables-regs" 2 (length vs)
-    _ -> check ref "variables-regs-shape" False
+    _unexpected -> check ref "variables-regs-shape" False
   let (_, rHeap) = dispatch s1 (ReqVariables 13)
   case payload rHeap of
     Just (JObj [("variables", JArr vs)]) ->
       check ref "variables-heap-con" (length vs == 3)
-    _ -> check ref "variables-heap-shape" False
+    _unexpected -> check ref "variables-heap-shape" False
   let (_, rHeapNav) = dispatch s1 (ReqVariables 11)
   check ref "variables-heap-thunk" (isOk rHeapNav)
   let (_, rVarsBad) = dispatch s1 (ReqVariables 999999)
@@ -233,19 +240,19 @@ main = do
   case payload rSt2 of
     Just (JObj [("stackFrames", _), ("totalFrames", JNum 5)]) ->
       check ref "stepin-pushes-depth" True
-    _ -> check ref "stepin-pushes-depth" False
+    _unexpected -> check ref "stepin-pushes-depth" False
   let (sNext, _) = dispatch sStep (ReqNext 1)
   let (_, rSt3) = dispatch sNext (ReqStackTrace 1)
   case payload rSt3 of
     Just (JObj [("stackFrames", _), ("totalFrames", JNum 4)]) ->
       check ref "next-completes-callee" True
-    _ -> check ref "next-completes-callee" False
+    _unexpected -> check ref "next-completes-callee" False
   let (sOut, _) = dispatch sNext (ReqStepOut 1)
   let (_, rSt4) = dispatch sOut (ReqStackTrace 1)
   case payload rSt4 of
     Just (JObj [("stackFrames", _), ("totalFrames", JNum 3)]) ->
       check ref "stepout-depth" True
-    _ -> check ref "stepout-depth" False
+    _unexpected -> check ref "stepout-depth" False
   let (_, rStepBad) = dispatch s1 (ReqStepIn 77)
   check ref "stepin-unknown-thread" (not (isOk rStepBad))
 
@@ -254,7 +261,7 @@ main = do
   case payload rDemand of
     Just (JObj [("atEnd", JBool False), ("demand", JStr d)]) ->
       checkEq ref "stepdemand-target" "demand: force x <- Main.x (Main.hs:2:5)" d
-    _ -> check ref "stepdemand-shape" False
+    _unexpected -> check ref "stepdemand-shape" False
   -- stepBack with an empty journal refuses loudly.
   let (_, rBackEmpty) = dispatch s1 ReqStepBack
   check ref "stepback-empty-refuses" (not (isOk rBackEmpty))
@@ -265,7 +272,50 @@ main = do
   case payload rStBack of
     Just (JObj [("stackFrames", _), ("totalFrames", JNum 4)]) ->
       check ref "stepback-depth" True
-    _ -> check ref "stepback-depth" False
+    _unexpected -> check ref "stepback-depth" False
+
+  -- Slice 4 paused-TSO inspection (See Note [Paused TSO inspection] in
+  -- GhcdDapEngine): TSO state, cost-centre/eval trace, and the full
+  -- paused inspection over the four-frame fixture, all read-only.
+  let (sTso, rTso) = dispatch s1 (ReqTsoState 1)
+  check ref "inspect-read-only" (sTso == s1)
+  case payload rTso of
+    Just (JObj kvs) ->
+      checkEq ref "inspect-tso-fields"
+        [JStr "fib-1", JStr "Unmasked", JNum 4, JNum 2]
+        [ lookupOrNull "label" kvs, lookupOrNull "mask" kvs
+        , lookupOrNull "depth" kvs, lookupOrNull "demandDepth" kvs ]
+    _unexpected -> check ref "inspect-tso-shape" False
+  let (sCost, rCost) = dispatch s1 (ReqCostTrace 1)
+  check ref "inspect-cost-read-only" (sCost == s1)
+  case payload rCost of
+    Just (JObj kvs) -> case lookup "costCentres" kvs of
+      Just (JArr ccs) -> do
+        checkEq ref "inspect-cc-count" 4 (length ccs)
+        checkEq ref "inspect-cc-current"
+          (Just (JStr "Main.main (Main.hs:1:1)")) (lookup "current" kvs)
+      _unexpected -> check ref "inspect-cc-shape" False
+    _unexpected -> check ref "inspect-cost-shape" False
+  let (sInsp, rInsp) = dispatch s1 (ReqInspectPaused 1)
+  check ref "inspect-paused-read-only" (sInsp == s1)
+  case payload rInsp of
+    Just (JObj kvs) -> do
+      case lookup "frames" kvs of
+        Just (JArr frs) -> checkEq ref "inspect-frames-count" 4 (length frs)
+        _unexpected -> check ref "inspect-frames-shape" False
+      case lookup "bindings" kvs of
+        Just (JArr bs) -> checkEq ref "inspect-bindings-count" 20 (length bs)
+        _unexpected -> check ref "inspect-bindings-shape" False
+      case lookup "closures" kvs of
+        Just (JArr cs) -> checkEq ref "inspect-closures-demand" 2 (length cs)
+        _unexpected -> check ref "inspect-closures-shape" False
+    _unexpected -> check ref "inspect-paused-shape" False
+  let (_, rInspBad) = dispatch s1 (ReqInspectPaused 99)
+  check ref "inspect-unknown-thread" (not (isOk rInspBad))
+  let (_, rTsoBad) = dispatch s1 (ReqTsoState 99)
+  check ref "inspect-tso-unknown" (not (isOk rTsoBad))
+  let (_, rCostBad) = dispatch s1 (ReqCostTrace 99)
+  check ref "inspect-cost-unknown" (not (isOk rCostBad))
 
   -- GOT-slot toggle model: one atomic store per toggle, < 0.5 ms, and the
   -- registry-backed request toggle actually flips (Note [DAP GOT slot
@@ -288,12 +338,12 @@ main = do
   case payload rToggle of
     Just (JObj [("infoId", _), ("slot", _), ("trapped", JBool True)]) ->
       check ref "toggle-bp-traps" True
-    _ -> check ref "toggle-bp-traps" False
+    _unexpected -> check ref "toggle-bp-traps" False
   let (sT2, rToggle2) = dispatch sT1 (ReqToggleBp 7)
   case payload rToggle2 of
     Just (JObj [("infoId", _), ("slot", _), ("trapped", JBool False)]) ->
       check ref "toggle-bp-untraps" True
-    _ -> check ref "toggle-bp-untraps" False
+    _unexpected -> check ref "toggle-bp-untraps" False
   check ref "toggle-bp-trapped-state" (sessGotTrapped sT2 == [])
   let (_, rToggleBad) = dispatch s1 (ReqToggleBp 999)
   check ref "toggle-bp-unknown-info" (not (isOk rToggleBad))
@@ -318,21 +368,21 @@ main = do
   case payload rPosStIn of
     Just (JObj [("stackFrames", _), ("totalFrames", JNum 5)]) ->
       check ref "positive-stepin-boundary" True
-    _ -> check ref "positive-stepin-boundary" False
+    _unexpected -> check ref "positive-stepin-boundary" False
   let (sPosNext, rPosNext) = dispatch sPosIn (ReqNext 1)
   check ref "positive-next-valid" (isOk rPosNext)
   let (_, rPosStNext) = dispatch sPosNext (ReqStackTrace 1)
   case payload rPosStNext of
     Just (JObj [("stackFrames", _), ("totalFrames", JNum 4)]) ->
       check ref "positive-next-boundary" True
-    _ -> check ref "positive-next-boundary" False
+    _unexpected -> check ref "positive-next-boundary" False
   let (sPosOut, rPosOut) = dispatch sPosNext (ReqStepOut 1)
   check ref "positive-stepout-valid" (isOk rPosOut)
   let (_, rPosStOut) = dispatch sPosOut (ReqStackTrace 1)
   case payload rPosStOut of
     Just (JObj [("stackFrames", _), ("totalFrames", JNum 3)]) ->
       check ref "positive-stepout-boundary" True
-    _ -> check ref "positive-stepout-boundary" False
+    _unexpected -> check ref "positive-stepout-boundary" False
 
   -- Summary.
   (passed, failed) <- readIORef ref

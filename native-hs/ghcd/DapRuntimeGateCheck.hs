@@ -442,6 +442,82 @@ main = do
   rCleared <- runAction gC (GHitCondBp 1 "Main.hs" 9)
   checkEq ref "cond-cleared-no-pause" (RespOk (JBool False)) rCleared
 
+  -- Phase 7: Slice 4 paused-TSO inspection (See Note [Paused TSO
+  -- inspection] in GhcdDapEngine). Read-only observers over a paused
+  -- thread: exact renders, unknown-thread refusals, digest stability
+  -- across inspections, and concurrent inspection purity.
+  gI <- newGate fixtureSession
+  beforeInspect <- sessionDigest gI
+  rInsp <- runAction gI (GInspectPaused 1)
+  case rInsp of
+    RespOk (JObj kvs) -> do
+      checkEq ref "inspect-paused-thread" (Just (JNum 1)) (lookup "thread" kvs)
+      case lookup "tso" kvs of
+        Just (JObj tso) -> do
+          checkEq ref "inspect-tso-label" (Just (JStr "fib-1")) (lookup "label" tso)
+          checkEq ref "inspect-tso-mask" (Just (JStr "Unmasked")) (lookup "mask" tso)
+          checkEq ref "inspect-tso-depth" (Just (JNum 3)) (lookup "depth" tso)
+          checkEq ref "inspect-tso-demand" (Just (JNum 1)) (lookup "demandDepth" tso)
+        _missing -> check ref "inspect-tso-shape" False
+      case lookup "frames" kvs of
+        Just (JArr frs) -> checkEq ref "inspect-frames-count" 3 (length frs)
+        _missing -> check ref "inspect-frames-shape" False
+      case lookup "bindings" kvs of
+        Just (JArr bs) -> checkEq ref "inspect-bindings-count" 15 (length bs)
+        _missing -> check ref "inspect-bindings-shape" False
+      case lookup "closures" kvs of
+        Just (JArr [JObj c]) -> do
+          checkEq ref "inspect-closure-id" (Just (JNum 11)) (lookup "id" c)
+          checkEq ref "inspect-closure-render"
+            (Just (JStr "<thunk: Main.x +env(1W,2R)>")) (lookup "rendered" c)
+        _missing -> check ref "inspect-closures-shape" False
+      case lookup "costTrace" kvs of
+        Just (JObj ct) -> do
+          checkEq ref "inspect-current-cc"
+            (Just (JStr "Main.main (Main.hs:1:1)")) (lookup "current" ct)
+          case lookup "costCentres" ct of
+            Just (JArr ccs) -> checkEq ref "inspect-cc-count" 3 (length ccs)
+            _missing -> check ref "inspect-cc-shape" False
+        _missing -> check ref "inspect-cost-shape" False
+    _unexpected -> check ref "inspect-paused-ok" False
+  rTso <- runAction gI (GTsoState 2)
+  case rTso of
+    RespOk (JObj tso) -> do
+      checkEq ref "inspect-tso2-label" (Just (JStr "fib-2")) (lookup "label" tso)
+      checkEq ref "inspect-tso2-mask" (Just (JStr "MaskedInterruptible")) (lookup "mask" tso)
+      checkEq ref "inspect-tso2-blocked" (Just (JStr "MVar#")) (lookup "blockedOn" tso)
+      checkEq ref "inspect-tso2-depth" (Just (JNum 2)) (lookup "depth" tso)
+    _unexpected -> check ref "inspect-tso2-ok" False
+  rCost <- runAction gI (GCostTrace 1)
+  case rCost of
+    RespOk (JObj ct) -> case lookup "evalTrace" ct of
+      Just (JObj ev) -> do
+        checkEq ref "inspect-eval-demand"
+          (Just (JArr [JNum 11])) (lookup "demandChain" ev)
+        checkEq ref "inspect-eval-journal" (Just (JNum 0)) (lookup "journalDepth" ev)
+      _missing -> check ref "inspect-eval-shape" False
+    _unexpected -> check ref "inspect-cost-ok" False
+  rInspBad <- runAction gI (GInspectPaused 99)
+  checkEq ref "inspect-unknown-thread" (RespError "unknown thread 99") rInspBad
+  rTsoBad <- runAction gI (GTsoState 99)
+  checkEq ref "inspect-tso-unknown" (RespError "unknown thread 99") rTsoBad
+  rCostBad <- runAction gI (GCostTrace 99)
+  checkEq ref "inspect-cost-unknown" (RespError "unknown thread 99") rCostBad
+  afterInspect <- sessionDigest gI
+  checkEq ref "inspect-digest-stable" beforeInspect afterInspect
+  -- Concurrent inspections stay pure: 2 threads x 100 reads each, all
+  -- fine, digest unchanged.
+  inspDones <- mapM (\_u -> newEmptyMVar) ([1 .. 2] :: [Int])
+  _ <- mapM (\(done, tid) -> forkIO (do
+    rs <- mapM (\_i -> runAction gI (GInspectPaused tid)) ([1 .. 100] :: [Int])
+    putMVar done (length [() | r <- rs, isOk r]))) (zip inspDones [1, 2])
+  rInspRace <- timeout 60000000 (mapM takeMVar inspDones)
+  case rInspRace of
+    Nothing -> check ref "inspect-race-joins" False
+    Just counts -> checkEq ref "inspect-race-all-ok" [100, 100] counts
+  afterRace <- sessionDigest gI
+  checkEq ref "inspect-race-digest-stable" beforeInspect afterRace
+
   -- Summary.
   (passed, failed) <- readIORef ref
   putStrLn ("checks=" ++ show (passed + failed) ++ " failures=" ++ show failed)

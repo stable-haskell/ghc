@@ -53,7 +53,7 @@ ghcdVersion = "ghcd 0.1.0.0 (GHC 9.14, JSTG 3.0, RTS 1.0, JVM 25)"
 usage :: String
 usage = "usage: ghcd (--lsp | --dap | --mcp | --version | --self-check)"
 
--- | The six normative MCP method names, mirroring
+-- | The ten normative MCP method names, mirroring
 -- @GhcdMcpTools.toolNames@ without importing the GHC-API layer.
 mcpToolNames :: [String]
 mcpToolNames =
@@ -63,6 +63,10 @@ mcpToolNames =
   , "ghcd.fill_hole"
   , "ghcd.audit_perf_facts"
   , "ghcd.check_equiv"
+  , "ghcd.diagnostics"
+  , "ghcd.definition"
+  , "ghcd.references"
+  , "ghcd.dap_inspect"
   ]
 
 main :: IO ()
@@ -325,7 +329,7 @@ selfCheck = do
         Right v -> v == mcpPayload
         Left _e -> False
       storeOk = epoch == 0 && (case found of Just _ep -> True; Nothing -> False)
-      toolsOk = length mcpToolNames == 6
+      toolsOk = length mcpToolNames == 10
       legs = [("green-cst-roundtrip", roundTrip), ("lsp-initialize", lspOk),
               ("dap-codec", dapOk), ("dap-engine-threads", engineOk),
               ("mcp-codec", mcpOk), ("mcp-store", storeOk),

@@ -30,6 +30,7 @@ module GhcdMcpJsonRpc
 import Control.Concurrent.MVar (MVar)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
+import GhcDiagnosticsJson (diagnosticToJson)
 import GhcdMcpEpoch
 import GhcdMcpJson
 import GhcdMcpTools
@@ -84,24 +85,85 @@ symIdFromString s = case reverse (splitDot s) of
     toNs _ = NsValue
 
 -- | Dispatch one parsed request object. Returns 'Nothing' for
--- notifications (no @id@).
+-- notifications (no @id@). Framing is validated fail-closed (See Note
+-- [Strict JSON-RPC framing]): the @jsonrpc@ member must be exactly
+-- @"2.0"@, @params@ must be an object when present, and @id@ must be a
+-- string, number, or null when present; violations answer @-32600@ (or
+-- @-32602@ for a non-object @params@) and never dispatch.
 dispatchOne :: RpcEnv -> JVal -> IO (Maybe JVal)
 dispatchOne env req = case req of
-  JObject kvs -> case lookup "method" kvs of
-    Just (JString m) -> do
-      let params = maybe (JObject []) id (lookup "params" kvs)
-          mid = lookup "id" kvs
-      res <- callMethod env m params
-      case mid of
-        Nothing -> pure Nothing
-        Just i -> pure (Just (envelope i res))
-    Just _nonString -> pure (mkErr JNull (-32600) "invalid request: missing method" Nothing)
-    Nothing -> pure (mkErr JNull (-32600) "invalid request: missing method" Nothing)
+  JObject kvs -> case lookup "jsonrpc" kvs of
+    Just (JString v2) | v2 == "2.0" -> dispatchVersioned env kvs
+    _badVersion ->
+      pure (mkErr (idOrNull kvs) (-32600) "invalid request: bad jsonrpc version" Nothing)
   JArray _xs -> pure (mkErr JNull (-32600) "invalid request: not an object" Nothing)
   JString _s -> pure (mkErr JNull (-32600) "invalid request: not an object" Nothing)
   JNumber _n -> pure (mkErr JNull (-32600) "invalid request: not an object" Nothing)
   JBool _b -> pure (mkErr JNull (-32600) "invalid request: not an object" Nothing)
   JNull -> pure (mkErr JNull (-32600) "invalid request: not an object" Nothing)
+
+-- Note [Strict JSON-RPC framing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every transport speaks newline-delimited JSON-RPC 2.0 with one object
+-- per line (See Note [JSON-RPC framing] above), and 'dispatchOne'
+-- validates the envelope before any method runs: @jsonrpc@ must be
+-- exactly @"2.0"@ (a missing or foreign version is @-32600@, never a
+-- silent dispatch), @params@ must be an object when present (@-32602@
+-- otherwise), @method@ must be a string (@-32600@ otherwise), and @id@
+-- must be a string, number, or null when present (a boolean, array, or
+-- object id is @-32600@ with a null id, per §5.1). Error envelopes echo
+-- a valid id and use null otherwise. Responses stay single-line via
+-- 'renderJson', so one input line always yields at most one output line.
+
+-- | Version-checked envelope dispatch (See Note [Strict JSON-RPC framing]).
+dispatchVersioned :: RpcEnv -> [(String, JVal)] -> IO (Maybe JVal)
+dispatchVersioned env kvs = case lookup "params" kvs of
+  Just p | not (isObj p) ->
+    pure (mkErr (idOrNull kvs) (-32602) "invalid params: params must be an object" Nothing)
+  _okParams ->
+    let params = case lookup "params" kvs of
+          Just p@(JObject _) -> p
+          Just _nonObject -> JObject []
+          Nothing -> JObject []
+    in case lookup "method" kvs of
+      Just (JString m) -> do
+        res <- callMethod env m params
+        case lookup "id" kvs of
+          Nothing -> pure Nothing
+          Just i | isValidId i -> pure (Just (envelope i res))
+          Just _badId ->
+            pure (mkErr JNull (-32600) "invalid request: bad id" Nothing)
+      Just _nonString ->
+        pure (mkErr (idOrNull kvs) (-32600) "invalid request: missing method" Nothing)
+      Nothing ->
+        pure (mkErr (idOrNull kvs) (-32600) "invalid request: missing method" Nothing)
+
+-- | A valid JSON-RPC id (string, number, or null).
+isValidId :: JVal -> Bool
+isValidId v = case v of
+  JString _s -> True
+  JNumber _n -> True
+  JNull -> True
+  JObject _kvs -> False
+  JArray _xs -> False
+  JBool _b -> False
+
+-- | An object-typed value.
+isObj :: JVal -> Bool
+isObj v = case v of
+  JObject _kvs -> True
+  JArray _xs -> False
+  JString _s -> False
+  JNumber _n -> False
+  JBool _b -> False
+  JNull -> False
+
+-- | Echo a valid id, else null (a bad id cannot be echoed).
+idOrNull :: [(String, JVal)] -> JVal
+idOrNull kvs = case lookup "id" kvs of
+  Just i | isValidId i -> i
+  Just _badId -> JNull
+  Nothing -> JNull
 
 envelope :: JVal -> Either (Integer, String, Maybe JVal) JVal -> JVal
 envelope i res = case res of
@@ -127,7 +189,7 @@ type RpcResult = Either (Integer, String, Maybe JVal) JVal
 srvErr :: String -> RpcResult
 srvErr msg = Left (-32000, msg, Nothing)
 
--- | Method table: the six tools + commit_overlay + status.
+-- | Method table: the ten tools + commit_overlay + status.
 callMethod :: RpcEnv -> String -> JVal -> IO RpcResult
 callMethod env m params = case m of
   "ghcd.speculate_patch" -> doSpeculate env params
@@ -136,6 +198,10 @@ callMethod env m params = case m of
   "ghcd.fill_hole" -> doFill env params
   "ghcd.audit_perf_facts" -> doAudit env params
   "ghcd.check_equiv" -> doEquiv env params
+  "ghcd.diagnostics" -> doDiagnostics env params
+  "ghcd.definition" -> doDefinition env params
+  "ghcd.references" -> doReferences env params
+  "ghcd.dap_inspect" -> doDapInspect params
   "ghcd.commit_overlay" -> doCommit env params
   "ghcd.status" -> doStatus env
   _unknown -> pure (Left (-32601, "method not found: " ++ m, Nothing))
@@ -311,6 +377,69 @@ resolveDeclName mv eid sym = do
         Just sid -> case filter ((== sid) . declSym) decls of
           (d : _) -> Just (declName d)
           [] -> Nothing
+
+-- | Resolve a definition symbol: a plain declaration name first, then a
+-- stable 'SymId' string (the same order as 'resolveDeclName').
+resolveDeclRecordByString :: WorkspaceEpoch -> String -> Maybe DeclRecord
+resolveDeclRecordByString wep symS = case lookupDeclByName wep symS of
+  Just d -> Just d
+  Nothing -> case symIdFromString symS of
+    Just sid -> lookupDeclRecord wep sid
+    Nothing -> Nothing
+
+doDiagnostics :: RpcEnv -> JVal -> IO RpcResult
+doDiagnostics env params = case getNum "epoch" params of
+  Just e -> do
+    r <- mcpDiagnostics (rpcStore env) (ep e) (getStr "file" params)
+    case r of
+      Left err -> pure (srvErr err)
+      Right ds -> pure (Right (jArr (map diagnosticToJson ds)))
+  Nothing -> pure (Left (-32602, "diagnostics needs epoch", Nothing))
+
+doDefinition :: RpcEnv -> JVal -> IO RpcResult
+doDefinition env params = case (getNum "epoch" params, getStr "symbol" params) of
+  (Just e, Just symS) -> do
+    mep <- lookupEpoch (rpcStore env) (ep e)
+    case mep of
+      Nothing -> pure (srvErr "unknown epoch")
+      Just wep -> case resolveDeclRecordByString wep symS of
+        Nothing -> pure (srvErr "unknown symbol")
+        Just d -> pure (Right (jObj
+          [ ("file", jStr (declFile d))
+          , ("span", jStr (spanToString (declSpan d)))
+          ]))
+  (Nothing, _sym) -> pure (Left (-32602, "definition needs epoch/symbol", Nothing))
+  (Just _e, Nothing) -> pure (Left (-32602, "definition needs epoch/symbol", Nothing))
+
+doReferences :: RpcEnv -> JVal -> IO RpcResult
+doReferences env params = case (getNum "epoch" params, getStr "symbol" params) of
+  (Just e, Just symS) -> do
+    mep <- lookupEpoch (rpcStore env) (ep e)
+    case mep of
+      Nothing -> pure (srvErr "unknown epoch")
+      Just wep -> case resolveDeclRecordByString wep symS of
+        Nothing -> pure (srvErr "unknown symbol")
+        Just d ->
+          let depth = maybe 4 fromInteger (getNum "depth" params)
+          in case mcpReferences wep (declSym d) depth of
+            Nothing -> pure (srvErr "unknown symbol")
+            Just (callers, callees) -> pure (Right (jObj
+              [ ("symbol", jStr symS)
+              , ("callers", jArr (map refJson callers))
+              , ("callees", jArr (map refJson callees))
+              ]))
+  (Nothing, _sym) -> pure (Left (-32602, "references needs epoch/symbol", Nothing))
+  (Just _e, Nothing) -> pure (Left (-32602, "references needs epoch/symbol", Nothing))
+  where
+    refJson (n2, sp) = jObj [ ("name", jStr n2)
+                            , ("file", jStr (spanFile sp))
+                            , ("span", jStr (spanToString sp))
+                            ]
+
+doDapInspect :: JVal -> IO RpcResult
+doDapInspect params = case dapInspectSnapshot params of
+  Left err -> pure (Left (-32602, err, Nothing))
+  Right j -> pure (Right j)
 
 doCommit :: RpcEnv -> JVal -> IO RpcResult
 doCommit env params = case getNum "epoch" params of

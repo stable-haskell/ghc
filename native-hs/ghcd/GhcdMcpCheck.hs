@@ -625,11 +625,11 @@ testRpc ctx = do
   -- Notification gets no response.
   rN <- call "{\"jsonrpc\":\"2.0\",\"method\":\"ghcd.status\",\"params\":{}}"
   check ctx (rN == Nothing) "notification silent"
-  -- status lists all six tools.
+  -- status lists all ten tools.
   rS <- call "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ghcd.status\",\"params\":{}}"
   case rS >>= getResult of
     Just (JObject kvs) -> case lookup "tools" kvs of
-      Just (JArray ts) -> check ctx (length ts == 6) "six tools listed"
+      Just (JArray ts) -> check ctx (length ts == 10) "ten tools listed"
       Just _nonArray -> check ctx False "tools array present"
       Nothing -> check ctx False "tools array present"
     Just _nonObject -> check ctx False "status responds"
@@ -990,7 +990,7 @@ testHsWorkspace ctx = do
       rSt <- call "{\"jsonrpc\":\"2.0\",\"id\":101,\"method\":\"ghcd.status\",\"params\":{}}"
       case rSt >>= getResult of
         Just (JObject kvs) -> case lookup "tools" kvs of
-          Just (JArray ts) -> check ctx (length ts == 6) "hs rpc six tools"
+          Just (JArray ts) -> check ctx (length ts == 10) "hs rpc ten tools"
           Just _nonArray -> check ctx False "hs rpc tools array"
           Nothing -> check ctx False "hs rpc tools array"
         Just _nonObject -> check ctx False "hs rpc status"

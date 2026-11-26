@@ -278,4 +278,195 @@ public final class DapRuntimeGate {
       h.onDebugTrap(f, at);
     }
   }
+
+  // ------------------------------------------------------------ Slice 4:
+  // paused-TSO frame and closure inspection (PRD Part II, Slice 4).
+  //
+  // Every method below is a pure observer: it never mutates fiber or
+  // closure state, never forces a thunk, never installs a blackhole, and
+  // never touches the trap tables. While the gate is disarmed each method
+  // returns its constant fast-path value after the single constant-folded
+  // {@link #isArmedFast} check, without reading a single fiber or closure
+  // field (S6: zero overhead off the debug path). All inputs are
+  // fail-closed: null fibers, null closures, and unknown ids yield stable
+  // sentinel strings or empty lists, never an exception. The rendering
+  // vocabulary (mask names, thunk states, CCS paths) is shared with the
+  // model {@code Note [Paused TSO inspection]} in {@code GhcdDapEngine}.
+
+  /** Disarmed fast-path sentinel for every inspection string. */
+  public static final String INSPECT_DISARMED = "<disarmed>";
+
+  /** Fail-closed sentinel for a null fiber argument. */
+  public static final String INSPECT_NO_FIBER = "<no-fiber>";
+
+  /** Mask word rendered with the normative {@link Abi} vocabulary. */
+  public static String maskName(int mask) {
+    if (mask == Abi.UNMASKED) {
+      return "Unmasked";
+    }
+    if (mask == Abi.MASKED_INTERRUPTIBLE) {
+      return "MaskedInterruptible";
+    }
+    if (mask == Abi.MASKED_UNINTERRUPTIBLE) {
+      return "MaskedUninterruptible";
+    }
+    return "Mask(" + mask + ")";
+  }
+
+  /** Thunk state word rendered without touching the payload. */
+  static String thunkStateName(int state) {
+    if (state == Thunk.UNEVALUATED) {
+      return "UNEVALUATED";
+    }
+    if (state == Thunk.INDIRECTION) {
+      return "INDIRECTION";
+    }
+    return "BLACKHOLE";
+  }
+
+  /**
+   * One-line TSO snapshot for {@code f}: label, mask, blocker, stack
+   * depths, current cost-centre id, thunk-update depth, fuel, and the
+   * stepping mark. Disarmed: {@link #INSPECT_DISARMED} with no fiber
+   * field read. Never throws.
+   */
+  public static String tsoStateOf(Fiber f) {
+    if (!isArmedFast()) {
+      return INSPECT_DISARMED;
+    }
+    if (f == null) {
+      return INSPECT_NO_FIBER;
+    }
+    try {
+      String at = f.next == null ? "<none>" : f.next.toString();
+      Object blocked = f.blockedOn;
+      return "tso id=" + f.id
+          + " at=" + at
+          + " mask=" + maskName(f.mask)
+          + " blockedOn=" + (blocked == null ? "<none>" : blocked.getClass().getSimpleName())
+          + " depthW=" + f.stackDepthWords()
+          + " depthR=" + f.stackDepthRefs()
+          + " cc=" + f.currentCostCenterId
+          + " stepping=" + f.debugStepping;
+    } catch (RuntimeException e) {
+      return "<tso-unreadable>";
+    }
+  }
+
+  /**
+   * Cost-centre and evaluation trace for {@code f}: the lexical
+   * cost-centre id of the current closure, the live {@link
+   * CostCentreStack} path, and the active thunk-update depth.
+   * Disarmed: {@link #INSPECT_DISARMED}. Never throws.
+   */
+  public static String costCentreTraceOf(Fiber f) {
+    if (!isArmedFast()) {
+      return INSPECT_DISARMED;
+    }
+    if (f == null) {
+      return INSPECT_NO_FIBER;
+    }
+    try {
+      long cc = f.next == null ? f.currentCostCenterId : f.next.lexicalCostCenterId;
+      return "cc id=" + cc
+          + " path=" + CostCentreStack.currentOf(f)
+          + " thunkUpdateDepth=" + f.activeThunkUpdateDepth;
+    } catch (RuntimeException e) {
+      return "<cc-unreadable>";
+    }
+  }
+
+  /**
+   * Evaluation trace for {@code f}: remaining fuel, thunk-update depth,
+   * and the stepping mark. Disarmed: {@link #INSPECT_DISARMED}. Never
+   * throws.
+   */
+  public static String evalTraceOf(Fiber f) {
+    if (!isArmedFast()) {
+      return INSPECT_DISARMED;
+    }
+    if (f == null) {
+      return INSPECT_NO_FIBER;
+    }
+    try {
+      return "eval fuel=" + f.fuel
+          + " thunkUpdateDepth=" + f.activeThunkUpdateDepth
+          + " stepping=" + f.debugStepping;
+    } catch (RuntimeException e) {
+      return "<eval-unreadable>";
+    }
+  }
+
+  /**
+   * Peek-without-forcing closure description (model {@code peekHeap}).
+   * Thunks render their state and blackhole owner, constructors their
+   * tag; nothing is forced and no blackhole is installed. Disarmed:
+   * {@link #INSPECT_DISARMED}. Never throws.
+   */
+  public static String closureDescribe(Object closure) {
+    if (!isArmedFast()) {
+      return INSPECT_DISARMED;
+    }
+    if (closure == null) {
+      return "<unknown var null>";
+    }
+    try {
+      if (closure instanceof Thunk t) {
+        int state = t.stateAcquire();
+        if (state == Thunk.INDIRECTION) {
+          return "<indirection>";
+        }
+        Object owner = t.blackholeOwner();
+        if (owner instanceof Fiber of) {
+          return "<blackholed by paused Fiber #" + of.id + ">";
+        }
+        if (owner != null) {
+          return "<blackholed by running fiber>";
+        }
+        String name;
+        try {
+          name = t.getClass().getSimpleName();
+        } catch (RuntimeException e) {
+          name = "thunk";
+        }
+        return "<thunk: " + name + " state=" + thunkStateName(state) + ">";
+      }
+      if (closure instanceof Con c) {
+        return "<con tag=" + c.tag() + ">";
+      }
+      return "<value " + closure.getClass().getSimpleName() + ">";
+    } catch (RuntimeException e) {
+      return "<closure-unreadable>";
+    }
+  }
+
+  /**
+   * Multi-fiber paused-TSO table: one {@link #tsoStateOf} line per fiber,
+   * sorted by fiber id for determinism. The input is never retained
+   * (administrative snapshot, ADR 0019). Disarmed: empty list. Never
+   * throws; null entries and unreadable fibers contribute sentinels.
+   */
+  public static java.util.List<String> pausedTsoTable(Iterable<Fiber> fibers) {
+    java.util.List<String> rows = new java.util.ArrayList<>();
+    if (!isArmedFast() || fibers == null) {
+      return rows;
+    }
+    try {
+      java.util.List<Fiber> sorted = new java.util.ArrayList<>();
+      for (Fiber f : fibers) {
+        sorted.add(f);
+      }
+      sorted.sort((a, b) -> {
+        int ai = a == null ? Integer.MAX_VALUE : a.id;
+        int bi = b == null ? Integer.MAX_VALUE : b.id;
+        return Integer.compare(ai, bi);
+      });
+      for (Fiber f : sorted) {
+        rows.add(tsoStateOf(f));
+      }
+    } catch (RuntimeException e) {
+      rows.add("<tso-table-unreadable>");
+    }
+    return rows;
+  }
 }
