@@ -533,10 +533,64 @@ class HtmlUxTest(unittest.TestCase):
         self.assertIn("stock-ghc-oracle", doc)
         self.assertIn("baseline", doc)
         self.assertIn("apples-to-apples", doc)
-        self.assertIn("stock-parity", doc)
+        # Compact floating-card wording (numbers live in the hover card,
+        # not the gutter text).
+        self.assertIn("% of stock", doc)
         self.assertIn("vs prior", doc)
         self.assertIn("Only stock-passing", doc)
         self.assertIn("Highlight newly green", doc)
+        # Old noisy gutter phrases are gone from gutter + tooltip code.
+        self.assertNotIn("stock-parity", tpm.VIEWER_JS)
+        self.assertNotIn("green vs prior", tpm.VIEWER_JS)
+
+    def test_gutter_hash_only_no_verbose(self):
+        # Regression: left gutter labels carry only the short hash (plus a
+        # compact stock badge on the pinned baseline row); PASS counts,
+        # parity %, and green/red deltas moved into the hover card.
+        js = tpm.VIEWER_JS
+        self.assertIn("shortHash(base.r.commit) + ' stock'", js)
+        self.assertIn("labelDiv(shortHash(row.r.commit)", js)
+        self.assertNotIn("stock-parity", js)
+        self.assertNotIn("green vs prior", js)
+        # Old gutter noise markers (counts/span colors baked into the
+        # label text) are gone; the 'vs prior row' highlight *option*
+        # value stays as a legitimate control value.
+        self.assertNotIn(" green'", js)
+        self.assertNotIn(" red'", js)
+
+    def test_floating_tooltip_card_structured(self):
+        # Positive: floating hover card exists with test name, runner pill,
+        # stock swatch, last-5 trend markers, commit section, row summary.
+        catalog, runs_data = self._mini()
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn('<div id="tip"', doc)
+        self.assertIn("tip-head", doc)
+        self.assertIn("tip-runner", doc)
+        self.assertIn("tip-trend", doc)
+        js = tpm.VIEWER_JS
+        for token in ("tip-head", "tip-runner", "tip-trend", "trendHtml",
+                      "rowSummaryLine", "rowCardHtml", "pixelCardFor",
+                      "showTip", "placeTip", "commit_subject", "timestamp",
+                      "ring", "% of stock", "vs prior"):
+            self.assertIn(token, js)
+        # Trend markers cap at five squares with the hovered row ringed.
+        self.assertIn("fr.length - 5", js)
+
+    def test_tooltip_degrades_without_stock(self):
+        # Negative: payloads without a stock baseline still render the
+        # floating card shell and degrade the stock slot to n/a.
+        catalog = {"bands": [], "tests": [
+            {"id": "s:a", "b": 1, "s": "s", "f": "s/all.T",
+             "l": 1, "n": "a", "r": "compile", "col": 0}]}
+        runs_data = {"runs": [
+            {"run_id": "jvm", "commit": "UNBOUND:jvm-row",
+             "timestamp": "2026-01-02T00:00:00+00:00",
+             "target": "jvm", "way": "normal",
+             "outcomes": {"s:a": "PASS"}},
+        ]}
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn('<div id="tip"', doc)
+        self.assertIn("n/a", tpm.VIEWER_JS)
 
     def test_real_stock_ceiling_pass_count(self):
         catalog = json.loads(CATALOG.read_text(encoding="utf-8"))

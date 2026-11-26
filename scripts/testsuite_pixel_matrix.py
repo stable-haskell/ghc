@@ -718,7 +718,28 @@ const cv = document.getElementById('raster'), ctx = cv.getContext('2d');
 ctx.imageSmoothingEnabled = false;
 const bandbar = document.getElementById('bands'), info = document.getElementById('info'),
       score = document.getElementById('score'), rowlabels = document.getElementById('rowlabels'),
-      progress = document.getElementById('progress'), baselineEl = document.getElementById('baseline');
+      progress = document.getElementById('progress'), baselineEl = document.getElementById('baseline'),
+      tip = document.getElementById('tip');
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
+    {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function fmtInt(n) { return Number(n).toLocaleString('en-US'); }
+function placeTip(x, y) {
+  if (!tip) return;
+  tip.style.display = 'block';
+  const w = tip.offsetWidth || 280, h = tip.offsetHeight || 120;
+  let lx = x + 14, ly = y + 14;
+  if (lx + w > window.innerWidth - 8) lx = Math.max(8, x - w - 12);
+  if (ly + h > window.innerHeight - 8) ly = Math.max(8, y - h - 12);
+  tip.style.left = lx + 'px'; tip.style.top = ly + 'px';
+}
+function showTip(html, x, y) {
+  if (!tip) return;
+  tip.innerHTML = html; tip.style.display = 'block';
+  placeTip(x, y);
+}
+function hideTip() { if (tip) { tip.style.display = 'none'; } }
 function facets() {
   const seen = [];
   runs.forEach((r, i) => { if (!seen.some(s => s.t === r.target && s.w === r.way)) seen.push({t: r.target, w: r.way, i}); });
@@ -843,28 +864,78 @@ function rowSummary(row, colIdx, base, prev) {
   const dp = prev ? p - rowPass(prev, colIdx) : 0;
   return {p, pctAll, parity, dp};
 }
-function rowTip(row, colIdx, base, prev) {
+function rowSummaryLine(row, colIdx, base, prev) {
   const s = rowSummary(row, colIdx, base, prev);
-  let t = row.r.timestamp + ' ' + (row.r.commit_subject || '(no subject)') +
-    ' commit=' + row.r.commit + ' target=' + row.r.target + ' way=' + row.r.way +
-    ' PASS=' + s.p + ' (' + s.pctAll.toFixed(1) + '% of all tests';
-  if (s.parity !== null) t += ', ' + s.parity.toFixed(1) + '% of stock-passing baseline';
-  t += ')';
-  if (prev) t += ' delta vs prior row ' + (s.dp >= 0 ? '+' + s.dp : s.dp);
+  let t = 'PASS ' + fmtInt(s.p) + ' (' + s.pctAll.toFixed(1) + '%)';
+  if (s.parity !== null) t += ' \u00b7 ' + s.parity.toFixed(1) + '% of stock';
+  if (prev) t += ' \u00b7 ' + (s.dp >= 0 ? '+' + s.dp : String(s.dp)) + ' vs prior';
   return t;
+}
+function trendHtml(x, fr, y) {
+  const start = Math.max(0, fr.length - 5);
+  let cells = '';
+  for (let i = start; i < fr.length; i++) {
+    const ch = cellStatus(fr[i], x);
+    const ring = (i === y) ? ' ring' : '';
+    cells += '<span class="trend' + ring + '" style="background:' + CHAR_RGB[ch] + '" title="' +
+      esc(CHAR_NAME[ch]) + '"></span>';
+  }
+  return cells;
+}
+function stockCharFor(x, way) {
+  const base = stockBaseline(way);
+  if (!base) return null;
+  return base.r.outcomes[String(x)] || 'N';
+}
+function rowCardHtml(row, colIdx, base, prev, isBaseline) {
+  const s = rowSummary(row, colIdx, base, prev);
+  let parityLine = s.parity !== null
+    ? '<div class="tip-row"><span>stock</span><b>' + s.parity.toFixed(1) + '% of stock</b></div>' : '';
+  let deltaLine = prev
+    ? '<div class="tip-row"><span>delta</span><b>' + (s.dp >= 0 ? '+' + s.dp : String(s.dp)) + ' vs prior</b></div>' : '';
+  return '<div class="tip-head"><span class="tip-test">' + esc(shortHash(row.r.commit)) +
+    '</span>' + (isBaseline ? '<span class="tip-runner">stock</span>' : '') + '</div>' +
+    '<div class="tip-commit"><span class="tip-subject">' + esc(row.r.commit_subject || '(no subject)') + '</span>' +
+    '<span class="tip-ts">' + esc(row.r.timestamp || '') + '</span></div>' +
+    '<div class="tip-row"><span>PASS</span><b>' + fmtInt(s.p) + ' (' + s.pctAll.toFixed(1) + '%)</b></div>' +
+    parityLine + deltaLine;
+}
+function rowTip(row, colIdx, base, prev) {
+  // Compact accessible title for gutter labels (detailed numbers live in
+  // the floating hover card, not the gutter text itself).
+  return shortHash(row.r.commit) + ' | ' + rowSummaryLine(row, colIdx, base, prev);
+}
+function pixelCardFor(x, row, y, fr, colIdx, base, prev) {
+  const c = cols[x], f = facets()[view.facet];
+  const ch = cellStatus(row, x);
+  const stockCh = stockCharFor(x, f.w);
+  return '<div class="tip-head"><span class="tip-test">' + esc(c.s + ':' + c.n) + '</span>' +
+    '<span class="tip-runner">' + esc(c.r || '') + '</span></div>' +
+    '<div class="tip-row"><span class="sw" style="background:' + CHAR_RGB[stockCh || 'N'] + '"></span>' +
+    '<span>stock ' + esc(stockCh ? CHAR_NAME[stockCh] : 'n/a') + '</span></div>' +
+    '<div class="tip-trend">' + trendHtml(x, fr, y) + '</div>' +
+    '<div class="tip-commit"><b>' + esc(shortHash(row.r.commit)) + '</b>' +
+    '<span class="tip-subject">' + esc(row.r.commit_subject || '(no subject)') + '</span>' +
+    '<span class="tip-ts">' + esc(row.r.timestamp || '') + ' \u00b7 ' + esc(CHAR_NAME[ch]) + '</span></div>' +
+    '<div class="tip-summary">' + esc(rowSummaryLine(row, colIdx, base, prev)) + '</div>';
 }
 function renderRows(fr, colIdx, base) {
   rowlabels.innerHTML = '';
   progress.innerHTML = '';
+  hideTip();
   const W = colIdx.length;
   const rowH = Math.max(10, cv.height / Math.max(fr.length + (base ? 1 : 0), 1));
-  function labelDiv(text, tip, cls) {
+  function labelDiv(text, row, rbase, rprev, cls, isBaseline) {
     const d = document.createElement('div');
     d.className = 'rowlabel' + (cls ? ' ' + cls : '');
     d.style.height = rowH + 'px';
     d.style.lineHeight = rowH + 'px';
     d.textContent = text;
-    d.title = tip;
+    d.title = rowTip(row, colIdx, rbase, rprev);
+    d.addEventListener('mousemove', (ev) => {
+      showTip(rowCardHtml(row, colIdx, rbase, rprev, !!isBaseline), ev.clientX, ev.clientY);
+    });
+    d.addEventListener('mouseleave', hideTip);
     return d;
   }
   let stockP = 0, stockDenom = 0;
@@ -872,29 +943,24 @@ function renderRows(fr, colIdx, base) {
     const bcols = stockPassSet(base);
     stockP = bcols.size;
     stockDenom = W;
-    baselineEl.textContent = 'stock-ghc-oracle (baseline): PASS ' + stockP +
+    baselineEl.textContent = 'stock-ghc-oracle (baseline): PASS ' + fmtInt(stockP) +
       ' — standalone .T execution without Hadrian full make-validate harness leaves' +
       ' Makefile/GHCi/stage2 recipes BLOCKED, so this is the apples-to-apples runnable ceiling.';
     baselineEl.title = (base.r.timestamp || '') + ' ' + (base.r.commit_subject || '(no subject)') +
       ' commit=' + base.r.commit;
     if (facets()[view.facet].t !== STOCK_TARGET) {
-      const s = rowSummary(base, colIdx, null, null);
-      rowlabels.appendChild(labelDiv(shortHash(base.r.commit) + ' P' + s.p + ' (baseline)',
-        rowTip(base, colIdx, null, null) + ' | pinned stock-ghc-oracle baseline row', 'basediv'));
+      rowlabels.appendChild(labelDiv(shortHash(base.r.commit) + ' stock',
+        base, null, null, 'basediv', true));
     }
   } else {
     baselineEl.textContent = 'stock-ghc-oracle (baseline): no stock run in this payload.';
   }
   let prev = null;
   fr.forEach((row) => {
-    const s = rowSummary(row, colIdx, base, prev);
-    let line = shortHash(row.r.commit) + ' P' + s.p + ' ' + s.pctAll.toFixed(1) + '%';
-    if (s.parity !== null) line += ' | stock-parity ' + s.parity.toFixed(1) + '%';
-    if (prev) line += ' | ' + (s.dp >= 0 ? '+' + s.dp + ' green' : s.dp + ' red') + ' vs prior';
-    rowlabels.appendChild(labelDiv(line, rowTip(row, colIdx, base, prev), ''));
+    rowlabels.appendChild(labelDiv(shortHash(row.r.commit), row, base, prev, '', false));
     const p = document.createElement('div');
     p.className = 'progline';
-    p.textContent = line;
+    p.textContent = shortHash(row.r.commit);
     p.title = rowTip(row, colIdx, base, prev);
     progress.appendChild(p);
     prev = row;
@@ -908,14 +974,14 @@ function inspect(ev) {
   const vx = Math.floor(view.x0 + fx * (view.x1 - view.x0));
   const fr = facetRuns(view.facet);
   const y = Math.floor(view.y0 + fy * (view.y1 - view.y0));
-  if (vx < 0 || vx >= colIdx.length || y < 0 || y >= fr.length) return;
+  if (vx < 0 || vx >= colIdx.length || y < 0 || y >= fr.length) { hideTip(); return; }
   const x = colIdx[vx], c = cols[x], row = fr[y];
   const prev = y > 0 ? fr[y - 1] : null;
   const f = facets()[view.facet];
-  info.textContent = rowTip(row, colIdx, stockBaseline(f.w), prev) +
-    ' | col=' + x + ' band=' + c.b + ' suite=' + c.s + ' test=' + c.n +
-    ' runner=' + c.r + ' status=' + CHAR_NAME[cellStatus(row, x)] + ' elig=' + (c.e || 'eligible_now') +
-    ' gates=' + (c.g ? c.g.join(',') : '-') + ' tickets=' + (c.tickets ? c.tickets.join(',') : '-');
+  const base = stockBaseline(f.w);
+  info.textContent = c.s + ':' + c.n + ' [' + (c.r || '') + '] ' +
+    CHAR_NAME[cellStatus(row, x)] + ' @ ' + shortHash(row.r.commit);
+  showTip(pixelCardFor(x, row, y, fr, colIdx, base, prev), ev.clientX, ev.clientY);
 }
 function resetBand() {
   view.band = '_all_';
@@ -987,6 +1053,7 @@ document.getElementById('onlyStock').onchange = (ev) => { view.onlyStock = ev.ta
 document.getElementById('highlight').onchange = (ev) => { view.highlight = ev.target.value; render(); };
 cv.addEventListener('mousemove', inspect);
 cv.addEventListener('click', inspect);
+cv.addEventListener('mouseleave', hideTip);
 cv.addEventListener('wheel', (ev) => {
   ev.preventDefault();
   const w = view.x1 - view.x0, cx = (view.x0 + view.x1) / 2;
@@ -1127,7 +1194,23 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
            "#baseline{font-size:12px;margin:6px 0;padding:6px;border:1px solid #475569;background:#1e293b}\n"
            "#matrixWrap{display:flex;align-items:flex-start;gap:6px}\n"
            "#rowlabels{display:flex;flex-direction:column}\n"
-           ".rowlabel{font-family:monospace;font-size:10px;white-space:nowrap;overflow:hidden;color:#e2e8f0}\n"
+           ".rowlabel{font-family:monospace;font-size:10px;white-space:nowrap;overflow:hidden;color:#e2e8f0;cursor:default}\n"
+           "#tip{position:fixed;display:none;z-index:50;max-width:340px;background:#0b1220;"
+           "border:1px solid #475569;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.55);"
+           "padding:10px 12px;font-size:12px;line-height:1.45;pointer-events:none}\n"
+           ".tip-head{display:flex;align-items:center;gap:6px;margin-bottom:6px}\n"
+           ".tip-test{font-family:monospace;font-weight:700;color:#f8fafc;overflow-wrap:anywhere}\n"
+           ".tip-runner{font-size:10px;color:#cbd5e1;border:1px solid #475569;border-radius:999px;padding:0 7px}\n"
+           ".tip-row{display:flex;align-items:center;gap:6px;margin:3px 0;color:#cbd5e1}\n"
+           ".tip-row b{color:#f1f5f9}\n"
+           ".tip-trend{display:flex;gap:4px;margin:6px 0}\n"
+           ".trend{display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid #64748b}\n"
+           ".trend.ring{outline:2px solid #f8fafc;outline-offset:1px}\n"
+           ".tip-commit{display:flex;flex-direction:column;gap:2px;margin:6px 0;color:#e2e8f0}\n"
+           ".tip-subject{white-space:normal;overflow-wrap:anywhere;color:#cbd5e1}\n"
+           ".tip-ts{color:#94a3b8;font-size:11px}\n"
+           ".tip-summary{margin-top:6px;color:#f1f5f9}\n"
+           ".sw{display:inline-block;width:12px;height:12px;border:1px solid #64748b;border-radius:2px}\n"
            ".rowlabel.basediv{border-top:1px solid #475569;color:#a3e635}\n"
            "#progress{font-family:monospace;font-size:11px;margin:6px 0}\n"
            ".progline{margin:1px 0}\n"
@@ -1155,6 +1238,7 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
            "<div id=\"bands\"></div>\n<div id=\"score\"></div>\n"
            "<div id=\"matrixWrap\"><div id=\"rowlabels\"></div>"
            "<canvas id=\"raster\"></canvas></div>\n<div id=\"info\"></div>\n"
+           "<div id=\"tip\" role=\"tooltip\"></div>\n"
            "<div id=\"progress\"></div>\n"
            "<script>\nwindow.PIXEL_MATRIX = " + data + ";\n</script>\n"
            "<script>\n" + VIEWER_JS + "\n</script>\n</body>\n</html>\n")
