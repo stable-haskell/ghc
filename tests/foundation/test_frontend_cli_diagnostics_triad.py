@@ -40,11 +40,9 @@ Negative (-) leg: corrupt/adversarial inputs fail closed
 deterministically -- unknown flags exit 1 with GHC's ``unrecognised
 flag`` wording, ``-Werror`` turns the warning into exit 1, and a bare
 ``-I`` (like ``-j0``) keeps GHC's message and ``Usage`` trailer with
-exit 1: GHC logs those driver errors itself, so only the location
-prefix differs (``<no location info>`` here vs ``on the commandline``
-in the ``ghc`` binary -- GHC-plumbing-owned, deterministic, and left
-alone rather than rewriting GHC-generated diagnostic spans). Zero
-crashes, zero ``HasCallStack`` backtraces, zero faked passes.
+exit 1, located exactly like the ``ghc`` binary (``on the
+commandline`` via the call-site span; WO-11-4A). Zero crashes, zero
+``HasCallStack`` backtraces, zero faked passes.
 """
 
 import os
@@ -194,6 +192,7 @@ class FrontendDiagnosticsPositiveTest(unittest.TestCase):
                 tmp, extra=("-Wunrecognised-warning-flags", "-Wfoobar"))
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertIn("arning flag", proc.stderr)
+            self.assertIn("on the commandline: warning", proc.stderr)
             for marker in CRASH_MARKERS:
                 self.assertNotIn(marker, proc.stdout + proc.stderr,
                                  marker)
@@ -258,12 +257,13 @@ class FrontendDiagnosticsNegativeTest(unittest.TestCase):
         # itself and aborts before compilation, so the message and
         # ``Usage`` trailer match the ``ghc`` binary with exit 1 --
         # the driver never invents wording for a condition GHC
-        # defines. Only the location prefix differs (``<no location
-        # info>`` vs ``on the commandline``); see the Note.
+        # defines. The location prefix is byte-identical too (``on
+        # the commandline`` via the call-site span; WO-11-4A).
         with tempfile.TemporaryDirectory() as tmp:
             proc, _ = _run_frontend(tmp, extra=("-I",))
             self.assertEqual(proc.returncode, 1, proc)
-            self.assertIn("missing argument for flag: -I", proc.stderr)
+            self.assertIn("ghc: on the commandline: "
+                          "missing argument for flag: -I", proc.stderr)
             self.assertIn("Usage:", proc.stderr)
             for marker in CRASH_MARKERS:
                 self.assertNotIn(marker, proc.stdout + proc.stderr,
@@ -276,11 +276,13 @@ class FrontendDiagnosticsNegativeTest(unittest.TestCase):
         # Negative (-): ``-j0`` is GHC's own malformed-integer
         # condition (``OptIntSuffix`` needs ``n > 0``): same
         # logged-error shape as the bare-``-I`` leg -- GHC's message
-        # and ``Usage`` trailer with exit 1, location prefix aside.
+        # and ``Usage`` trailer with exit 1, location prefix
+        # byte-identical (``on the commandline``; WO-11-4A).
         with tempfile.TemporaryDirectory() as tmp:
             proc, _ = _run_frontend(tmp, extra=("-j0",))
             self.assertEqual(proc.returncode, 1, proc)
-            self.assertIn("Syntax: -j[n] where n > 0", proc.stderr)
+            self.assertIn("ghc: on the commandline: "
+                          "Syntax: -j[n] where n > 0", proc.stderr)
             self.assertIn("Usage:", proc.stderr)
             for marker in CRASH_MARKERS:
                 self.assertNotIn(marker, proc.stdout + proc.stderr,

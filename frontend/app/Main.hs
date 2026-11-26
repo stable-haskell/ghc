@@ -106,7 +106,7 @@ import GHC.StgToCmm.Config (stgToCmmOmitIfPragmas, stgToCmmPlatform, stgToCmmThi
 import GHC.StgToCmm.Closure (mkConLFInfo, mkLFReEntrant, mkLFStringLit, mkLFThunk)
 import GHC.StgToCmm.Layout (mkArgDescr)
 import GHC.StgToCmm.Types (LambdaFormInfo (..), ModuleLFInfos)
-import GHC.Types.SrcLoc (noLoc, unLoc)
+import GHC.Types.SrcLoc (mkGeneralLocated, unLoc)
 import GHC.Types.Basic (TopLevelFlag (TopLevel))
 import GHC.Types.Id (Id, idName, idType)
 import GHC.Types.Name.Env (mkNameEnv)
@@ -394,7 +394,7 @@ main = do
     env0 <- getSession
     df0 <- G.getSessionDynFlags
     let allowedBackend = backendName (backend df0)
-    (df1, files, flagWarns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc (optRest opts))
+    (df1, files, flagWarns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map (mkGeneralLocated "on the commandline") (optRest opts))
     -- See Note [Frontend GHC command-line diagnostics].
     liftIO $ printOrThrowDiagnostics (hsc_logger env0) (initPrintConfig df1) (initDiagOpts df1)
       (GhcDriverMessage <$> flagWarns)
@@ -536,15 +536,16 @@ main = do
 --   the parser. Exit status is 1, like @ghc@. Genuine compiler bugs
 --   ('Panic' and friends) keep their loud rendering; only the
 --   framing prefix changes.
--- * Logged driver errors (a bare @-I@, @-j0@: GHC logs the missing
---   argument / malformed integer itself and aborts before
---   compilation) keep GHC's message and @Usage@ trailer with exit 1;
---   only the location differs (@\<no location info\>@ here, @on the
---   commandline@ in the @ghc@ binary -- GHC's own plumbing attaches
---   that span at its call site, and rewriting GHC-generated
---   diagnostic spans would couple this frontend to pinned-GHC
---   internals). Deterministic and crash-free, covered by the
---   diagnostics triad
+-- * Command-line diagnostics locate at @on the commandline@,
+--   exactly like the @ghc@ binary: @parseDynamicFlags@ receives each
+--   command-line token wrapped in 'mkGeneralLocated "on the
+--   commandline"', the same call-site span the @ghc@ binary attaches
+--   (testsuite @driver:T12625@, @driver:T11429a/c@: the
+--   missing-argument error and the dynamic-flag warnings render
+--   byte-identically). No GHC-generated span is rewritten -- the span
+--   is attached at this call site through the public 'Located' API,
+--   so the rendering can never drift from the flag table.
+--   Deterministic and crash-free, covered by the diagnostics triad
 --   (tests/foundation/test_frontend_cli_diagnostics_triad.py).
 refuseUnknownFlags :: [String] -> IO ()
 refuseUnknownFlags args =
