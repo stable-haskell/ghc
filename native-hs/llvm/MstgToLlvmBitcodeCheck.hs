@@ -68,7 +68,9 @@ import MstgToLlvmBitcode
   , lowerDocWith
   , lowerDocWithLayoutTarget
   , normalizeDocVersion
+  , rtsInterface
   )
+import LlvmProtoTable (CanonicalFuncProto (..))
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import System.Directory
   ( createDirectoryIfMissing
@@ -948,6 +950,100 @@ clockUnitTests = do
   return (and [okReg, okPos, okNeg, okTriple])
 
 -- ---------------------------------------------------------------------------
+-- * Boxed Char-head contract unit tests (INV-QUAL-007 triad)
+-- ---------------------------------------------------------------------------
+--
+-- See Note [CString Unpacking] in 'MstgToLlvmBitcode': every
+-- base-subsystem ':' producer builds its cells through 'mstg.consChar'
+-- (a genuine @C#@ box in the pointer lane, exactly what 'lowerCon'
+-- builds for source applications and the unpack helpers for
+-- literals), and every ':' head consumer ('mstg.putStr', the
+-- 'showDouble' copy loop) forces the head box, checks the @C#@ tag,
+-- and traps loudly on any other shape instead of printing a
+-- fabricated byte. Pure tests (no tools): the runtime helpers emit
+-- unconditionally for every document, so lowering the clock probe doc
+-- pins the contract end to end.
+
+-- | The lowered probe module (helpers emit unconditionally).
+consCharProbeMod :: Either String LlvmModule
+consCharProbeMod = lowerDocWith (Just "clockProbe")
+  (clockProbeDoc "ccall" "unsafe" "getMonotonicNSec" True [clockVoidArg]
+    [AstRep "word64"])
+
+-- | Lowered module text plus encoded bytes (a refusal carries the
+-- error instead).
+consCharTexts :: Either String (String, String)
+consCharTexts = case consCharProbeMod of
+  Right modul -> Right (show modul, show (encodeModule modul))
+  Left err -> Left err
+
+-- | Occurrences of a needle in text.
+countNeedle :: String -> String -> Int
+countNeedle needle hay
+  | null needle = 0
+  | otherwise = go hay 0
+  where
+    go [] n = n
+    go s@(_ : cs) n
+      | needle `isPrefixOf` s = go (drop (length needle) s) (n + 1)
+      | otherwise = go cs n
+
+-- | A zero-argument application of an unknown identifier (JSTG spells
+-- a variable use in expression position as a nullary 'App').
+unknownIdentDoc :: AstDoc
+unknownIdentDoc = AstDoc
+  "2.2-draft" "main" "Main" []
+  [AstBindGroup False [AstBind binder rhs]] [] [] []
+  where
+    binder = AstBinder
+      (AstIdent BindingEntity (Just "main") (Just "Main") "v" "clockProbe"
+        Nothing Nothing)
+      [AstRep "lifted"] (Just True)
+    rhs = AstClosure "reentrant" "current" [] []
+      (AstApp (AstIdent BindingEntity (Just "evil") (Just "Evil") "v"
+        "madeUp" Nothing Nothing) [])
+      (Just [AstRep "lifted"]) Nothing
+
+consCharUnitTests :: IO Bool
+consCharUnitTests = do
+  okReg <- check "conschar-unit: regression consChar emitted and putStr checks the Char tag" $
+    return $ case consCharTexts of
+      Right (text, bytes) ->
+        "mstg.consChar" `isInfixOf` text
+          && "put.charbad" `isInfixOf` text
+          && "mstg.consChar" `isInfixOf` bytes
+      _ -> False
+  okPos <- check "conschar-unit: positive digit/show/tuple producers route through consChar" $
+    return $ case consCharTexts of
+      Right (text, _) ->
+        all (`isInfixOf` text)
+          [ "mstg.itos", "mstg.showWord", "mstg.showDouble"
+          , "mstg.tupleGo", "mstg.putStr", "mstg.consChars"
+          , "mstg.intPartPad", "mstg.zerosFill"
+          , "showdbl.charbad"
+          ]
+          && countNeedle "mstg.consChar" text >= 9
+      _ -> False
+  okProto <- check "conschar-unit: positive rtsInterface pins consChar at (i64, ptr) -> ptr" $
+    return $ case Map.lookup "mstg.consChar" rtsInterface of
+      Just proto ->
+        cfpParams proto == [TyInt 64, TyPtr]
+          && cfpRet proto == TyPtr
+          && not (cfpVarArgs proto)
+          && cfpCC proto == CCFast
+      _ -> False
+  okNeg <- check "conschar-unit: negative malformed Char head fails closed" $
+    return $ case consCharTexts of
+      Right (text, _) ->
+        "put.charbad" `isInfixOf` text
+          && "showdbl.charbad" `isInfixOf` text
+          && "mstg.abort" `isInfixOf` text
+      _ -> False
+  okAdversarial <- check "conschar-unit: negative unknown identifier refused" $
+    return $ isLeft (lowerDocWith (Just "clockProbe") unknownIdentDoc)
+  return (and [okReg, okPos, okProto, okNeg, okAdversarial])
+
+-- ---------------------------------------------------------------------------
 -- * Multi-module Lib + Main ThinLTO test (live tools)
 -- ---------------------------------------------------------------------------
 
@@ -1217,6 +1313,8 @@ main = do
   unless okSealUnit exitFailure
   okClock <- clockUnitTests
   unless okClock exitFailure
+  okConsChar <- consCharUnitTests
+  unless okConsChar exitFailure
   prodOk <- case prod of
     (bin : _) -> requireFile "hs producer" bin
     [] -> report "hs producer present" False

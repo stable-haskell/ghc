@@ -573,6 +573,7 @@ rtsInterface = Map.fromList
   , entry "mstg.revAppend" TyPtr [TyPtr, TyPtr] CCFast
   , entry "mstg.unpackAppendCString" TyPtr [TyPtr, TyPtr] CCFast
   , entry "mstg.unpackAppendCStringUtf8" TyPtr [TyPtr, TyPtr] CCFast
+  , entry "mstg.consChar" TyPtr [i64, TyPtr] CCFast
   , entry "mstg.printU64" TyVoid [i64] CCFast
   , entry "mstg.printI64" TyVoid [i64] CCFast
   ]
@@ -3689,6 +3690,32 @@ consCell consTag headVal tailVal = do
   (obj, _) <- allocObject (intConst i64 consTag) [headVal, tailVal]
   pure obj
 
+-- | Cons one character ahead of a list: the character rides in a
+-- genuine @C#@ box in the pointer lane (See Note [CString
+-- Unpacking]), so every consumer observes the same list any other
+-- producer builds. Callers pass the character as @i64@.
+consCharCell :: LlvmValue -> LlvmValue -> M LlvmValue
+consCharCell ch rest =
+  emitV
+    (ICall TailNone CCFast (TyFun TyPtr [i64, TyPtr] False)
+      (ValGlobal "mstg.consChar") [ch, rest] [])
+
+-- | @mstg.consChar(ch, rest)@: one @C#@ box for @ch@ ahead of @rest@
+-- (See Note [CString Unpacking]).
+emitConsCharHelp :: Integer -> Integer -> M ()
+emitConsCharHelp consTag charTag = do
+  let name = "mstg.consChar"
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let ch = ValArg 0
+        rest = ValArg 1
+    (box, _) <- allocObject (intConst i64 charTag) [(ch, i64)]
+    cell <- consCell consTag (box, TyPtr) (rest, TyPtr)
+    _ <- emit (IRet (Just (TyPtr, cell)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast TyPtr [(i64, []), (TyPtr, [])] [] [] blocks)
+
 -- | Emit a trap block and terminate the current block with it.
 trapHere :: M ()
 trapHere = do
@@ -3751,8 +3778,8 @@ strtodDecl =
 -- fragments call through; specialized 'sshowSignedFloat' fragments
 -- interpret the captured sign/precedence/value exactly per base
 -- ('-' plus parentheses when the precedence exceeds 6).
-showSApply :: Integer -> LlvmValue -> LlvmValue -> M (LlvmValue, LlvmType)
-showSApply consTag frag rest = do
+showSApply :: LlvmValue -> LlvmValue -> M (LlvmValue, LlvmType)
+showSApply frag rest = do
   kind <- loadWord frag 0
   isFun <- emitV (ICmp ICmpEq i64 kind (intConst i64 showsKindFun))
   v <- branchVal TyPtr isFun
@@ -3789,22 +3816,18 @@ showSApply consTag frag rest = do
         parens <- emitV (ICmp ICmpSgt i64 prec (intConst i64 6))
         useParens <- emitV (IBinop BAnd [] (TyInt 1) neg parens)
         vParen <- branchVal TyPtr useParens
-          (do closeR <- consCell consTag (ValConst (ConstInt i32 41), i32)
-                 (rest, TyPtr)
+          (do closeR <- consCharCell (intConst i64 41) rest
               inner <- emitV
                 (ICall TailNone CCFast (TyFun TyPtr [i64, TyPtr] False)
                   (ValGlobal "mstg.showDouble") [xmag, closeR] [])
-              dash <- consCell consTag (ValConst (ConstInt i32 45), i32)
-                (inner, TyPtr)
-              d <- consCell consTag (ValConst (ConstInt i32 40), i32)
-                (dash, TyPtr)
+              dash <- consCharCell (intConst i64 45) inner
+              d <- consCharCell (intConst i64 40) dash
               pure (d, TyPtr))
           (do inner <- emitV
                  (ICall TailNone CCFast (TyFun TyPtr [i64, TyPtr] False)
                    (ValGlobal "mstg.showDouble") [xmag, rest] [])
               vNeg <- branchVal TyPtr neg
-                (do d <- consCell consTag (ValConst (ConstInt i32 45), i32)
-                      (inner, TyPtr)
+                (do d <- consCharCell (intConst i64 45) inner
                     pure (d, TyPtr))
                 (pure (inner, TyPtr))
               pure (vNeg, TyPtr))
@@ -3848,12 +3871,11 @@ emitTupleGoHelp tags = do
           tailTag <- loadTag nextTail
           tailNil <- emitV (ICmp ICmpEq i64 tailTag (intConst i64 (rtNil tags)))
           v <- branchVal TyPtr tailNil
-            (showSApply consTag frag rest)
+            (showSApply frag rest)
             (do r2 <- emitV
                   (ICall TailNone CCFast sig (ValGlobal name) [nextTail, rest] [])
-                comma <- consCell consTag (ValConst (ConstInt i32 44), i32)
-                  (r2, TyPtr)
-                showSApply consTag frag comma)
+                comma <- consCharCell (intConst i64 44) r2
+                showSApply frag comma)
           pure (v, TyPtr))
     _ <- emit (IRet (Just (TyPtr, out)))
     pure ()
@@ -3889,7 +3911,17 @@ emitPutStrHelp tags = do
           beginBlock tBad
           trapHere
           beginBlock tCons
-          headW <- loadWord obj 0
+          headBox <- loadPtr obj 0
+          headForced <- forceObj headBox
+          headTag <- loadTag headForced
+          isChar <- emitV (ICmp ICmpEq i64 headTag (intConst i64 (rtChar tags)))
+          tCharBad <- fresh "put.charbad"
+          tCharOk <- fresh "put.charok"
+          _ <- emit (ICondBr isChar tCharBad tCharOk)
+          beginBlock tCharBad
+          trapHere
+          beginBlock tCharOk
+          headW <- loadWord headForced 0
           ch <- emitV (ICast CTrunc headW i32)
           _ <- emit
             (ICall TailNone CCC (TyFun i32 [i32] False)
@@ -4119,11 +4151,12 @@ emitUnpackAppendCStringUtf8Help consTag charTag = do
 emitRtHelpers :: Ctx -> M ()
 emitRtHelpers ctx = do
   tags <- resolveRtTags ctx
-  emitItosHelp (rtCons tags)
-  emitShowWordHelp (rtCons tags)
-  emitConsCharsHelp (rtCons tags)
-  emitIntPartPadHelp (rtCons tags)
-  emitZerosFillHelp (rtCons tags)
+  emitItosHelp
+  emitShowWordHelp
+  emitConsCharsHelp
+  emitIntPartPadHelp
+  emitZerosFillHelp
+  emitConsCharHelp (rtCons tags) (rtChar tags)
   emitUnpackAppendCStringHelp (rtCons tags) (rtChar tags)
   emitUnpackAppendCStringUtf8Help (rtCons tags) (rtChar tags)
   emitShowDoubleHelp ctx tags
@@ -4157,8 +4190,19 @@ emitRtHelpers ctx = do
 -- pinned in 'rtsInterface'); the two non-appending primops call the
 -- matching helper with the shared @[]@ global ('nilGlobal'). No call
 -- site ever casts: addresses, boxes and cells are all opaque 'TyPtr'.
+-- The boxed-head contract is enforced, never assumed. Every
+-- base-subsystem @:@ producer ('mstg.itos', 'mstg.showWord',
+-- 'mstg.consChars', 'mstg.intPartPad', 'mstg.zerosFill',
+-- 'mstg.showDouble' digits, 'mstg.tupleGo' separators, 'showSApply'
+-- punctuation) builds its cells through 'mstg.consChar' (pinned in
+-- 'rtsInterface'), which allocates the @C#@ box itself, so digit
+-- cells and unpacked literal cells share one layout. Every @:@ head
+-- consumer ('mstg.putStr', 'copyChars') forces the head box, checks
+-- its tag against the @C#@ box tag, and traps loudly ('trapHere')
+-- on any other shape instead of printing a fabricated byte.
 -- See Note [CString Unpacking] at 'lowerBuiltinApp',
 -- 'unpackCStringBuiltin', 'unpackAppendCStringBuiltin',
+-- 'emitConsCharHelp' and 'emitPutStrHelp'.
 -- 'emitUnpackAppendCStringHelp' and 'emitUnpackAppendCStringUtf8Help'.
 
 -- Note [Monotonic Clock Foreign Calls]
@@ -4656,8 +4700,8 @@ stackSlot (val, ty) = do
 
 -- | @mstg.itos(n, rest)@: exact decimal rendering of any 'Int#'
 -- (unsigned negate is exact for 'minBound'), appended to @rest@.
-emitItosHelp :: Integer -> M ()
-emitItosHelp consTag = do
+emitItosHelp :: M ()
+emitItosHelp = do
   let name = "mstg.itos"
       sig = TyFun TyPtr [i64, TyPtr] False
   ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
@@ -4671,17 +4715,17 @@ emitItosHelp consTag = do
     out <- branchVal TyPtr neg
       (do mag <- emitV (IBinop BSub [] i64 (intConst i64 0) n)
           r <- call mag rest
-          d <- consCell consTag (ValConst (ConstInt i32 45), i32) (r, TyPtr)
+          d <- consCharCell (intConst i64 45) r
           pure (d, TyPtr))
       (do small <- emitV (ICmp ICmpUlt i64 n (intConst i64 10))
           vSmall <- branchVal TyPtr small
             (do ch <- digit n
-                d <- consCell consTag (ch, i64) (rest, TyPtr)
+                d <- consCharCell ch rest
                 pure (d, TyPtr))
             (do q <- emitV (IBinop BUDiv [] i64 n (intConst i64 10))
                 r <- emitV (IBinop BURem [] i64 n (intConst i64 10))
                 ch <- digit r
-                inner <- consCell consTag (ch, i64) (rest, TyPtr)
+                inner <- consCharCell ch rest
                 v <- call q inner
                 pure (v, TyPtr))
           pure (vSmall, TyPtr))
@@ -4691,8 +4735,8 @@ emitItosHelp consTag = do
   addFunc (mkFunc name LInternal CCFast TyPtr [(i64, []), (TyPtr, [])] [] [] blocks)
 
 -- | @mstg.showWord(w, rest)@: exact decimal rendering of any 'Word#'.
-emitShowWordHelp :: Integer -> M ()
-emitShowWordHelp consTag = do
+emitShowWordHelp :: M ()
+emitShowWordHelp = do
   let name = "mstg.showWord"
       sig = TyFun TyPtr [i64, TyPtr] False
   ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
@@ -4705,12 +4749,12 @@ emitShowWordHelp consTag = do
     small <- emitV (ICmp ICmpUlt i64 w (intConst i64 10))
     out <- branchVal TyPtr small
       (do ch <- digit w
-          d <- consCell consTag (ch, i64) (rest, TyPtr)
+          d <- consCharCell ch rest
           pure (d, TyPtr))
       (do q <- emitV (IBinop BUDiv [] i64 w (intConst i64 10))
           r <- emitV (IBinop BURem [] i64 w (intConst i64 10))
           ch <- digit r
-          inner <- consCell consTag (ch, i64) (rest, TyPtr)
+          inner <- consCharCell ch rest
           v <- call q inner
           pure (v, TyPtr))
     _ <- emit (IRet (Just (TyPtr, out)))
@@ -4720,8 +4764,8 @@ emitShowWordHelp consTag = do
 
 -- | @mstg.consChars(dig, idx, nd, rest)@: cons-chain of bytes
 -- @dig[idx..nd)@ ahead of @rest@.
-emitConsCharsHelp :: Integer -> M ()
-emitConsCharsHelp consTag = do
+emitConsCharsHelp :: M ()
+emitConsCharsHelp = do
   let name = "mstg.consChars"
       sig = TyFun TyPtr [TyPtr, i64, i64, TyPtr] False
   ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
@@ -4738,7 +4782,8 @@ emitConsCharsHelp consTag = do
           ch <- emitV (ILoad (TyInt 8) addr Nothing False)
           next <- emitV (IBinop BAdd [] i64 idx (intConst i64 1))
           r <- call next
-          d <- consCell consTag (ch, TyInt 8) (r, TyPtr)
+          ch64 <- emitV (ICast CZExt ch i64)
+          d <- consCharCell ch64 r
           pure (d, TyPtr))
       (pure (rest, TyPtr))
     _ <- emit (IRet (Just (TyPtr, out)))
@@ -4750,8 +4795,8 @@ emitConsCharsHelp consTag = do
 
 -- | @mstg.intPartPad(e, dig, idx, nd, rest)@: @e@ integer digits from
 -- @dig[idx..]@ (zero-padded) ahead of @rest@.
-emitIntPartPadHelp :: Integer -> M ()
-emitIntPartPadHelp consTag = do
+emitIntPartPadHelp :: M ()
+emitIntPartPadHelp = do
   let name = "mstg.intPartPad"
       sig = TyFun TyPtr [i64, TyPtr, i64, i64, TyPtr] False
   ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
@@ -4775,7 +4820,8 @@ emitIntPartPadHelp consTag = do
           e1 <- emitV (IBinop BSub [] i64 e (intConst i64 1))
           iNext <- emitV (IBinop BAdd [] i64 idx (intConst i64 1))
           r <- call e1 iNext
-          d <- consCell consTag (ch, TyInt 8) (r, TyPtr)
+          ch64 <- emitV (ICast CZExt ch i64)
+          d <- consCharCell ch64 r
           pure (d, TyPtr))
     _ <- emit (IRet (Just (TyPtr, out)))
     pure ()
@@ -4785,8 +4831,8 @@ emitIntPartPadHelp consTag = do
       [(i64, []), (TyPtr, []), (i64, []), (i64, []), (TyPtr, [])] [] [] blocks)
 
 -- | @mstg.zerosFill(k, rest)@: @k@ @\'0\'@ bytes ahead of @rest@.
-emitZerosFillHelp :: Integer -> M ()
-emitZerosFillHelp consTag = do
+emitZerosFillHelp :: M ()
+emitZerosFillHelp = do
   let name = "mstg.zerosFill"
       sig = TyFun TyPtr [i64, TyPtr] False
   ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
@@ -4794,13 +4840,12 @@ emitZerosFillHelp consTag = do
         rest = ValArg 1
         call nk =
           emitV (ICall TailNone CCFast sig (ValGlobal name) [nk, rest] [])
-        zero8 = ValConst (ConstInt (TyInt 8) 48)
     done <- emitV (ICmp ICmpEq i64 k (intConst i64 0))
     out <- branchVal TyPtr done
       (pure (rest, TyPtr))
       (do k1 <- emitV (IBinop BSub [] i64 k (intConst i64 1))
           r <- call k1
-          d <- consCell consTag (zero8, TyInt 8) (r, TyPtr)
+          d <- consCharCell (intConst i64 48) r
           pure (d, TyPtr))
     _ <- emit (IRet (Just (TyPtr, out)))
     pure ()
@@ -4820,7 +4865,6 @@ emitZerosFillHelp consTag = do
 emitShowDoubleHelp :: Ctx -> RtTags -> M ()
 emitShowDoubleHelp ctx tags = do
   let name = "mstg.showDouble"
-      consTag = rtCons tags
       itosSig = TyFun TyPtr [i64, TyPtr] False
       itos n r =
         emitV (ICall TailNone CCFast itosSig (ValGlobal "mstg.itos") [n, r] [])
@@ -4856,8 +4900,7 @@ emitShowDoubleHelp ctx tags = do
           go [] = pure tailPtr
           go (c : restCs) = do
             inner <- go restCs
-            consCell consTag (ValConst (ConstInt i32 (fromIntegral c)), i32)
-              (inner, TyPtr)
+            consCharCell (intConst i64 (fromIntegral c)) inner
   nil <- nilGlobal ctx
   ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
     let bits = ValArg 0
@@ -4906,7 +4949,17 @@ emitShowDoubleHelp ctx tags = do
           isCons <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtCons tags)))
           _ <- emit (ICondBr isCons lCons lDone)
           beginBlock lCons
-          headW <- loadWord obj 0
+          headBox <- loadPtr obj 0
+          headForced <- forceObj headBox
+          headTag <- loadTag headForced
+          isChar <- emitV (ICmp ICmpEq i64 headTag (intConst i64 (rtChar tags)))
+          tCharBad <- fresh "showdbl.charbad"
+          tCharOk <- fresh "showdbl.charok"
+          _ <- emit (ICondBr isChar tCharBad tCharOk)
+          beginBlock tCharBad
+          trapHere
+          beginBlock tCharOk
+          headW <- loadWord headForced 0
           ch <- emitV (ICast CTrunc headW i32)
           ch8 <- emitV (ICast CTrunc ch (TyInt 8))
           pos <- emitV (ILoad i64 posSlot Nothing False)
@@ -4962,25 +5015,22 @@ emitShowDoubleHelp ctx tags = do
           plain <- branchVal TyPtr expForm
             (do em1 <- emitV (IBinop BSub [] i64 eVal (intConst i64 1))
                 eshow <- itos em1 rest0
-                eCons <- consCell consTag
-                  (ValConst (ConstInt i32 101), i32) (eshow, TyPtr)
+                eCons <- consCharCell (intConst i64 101) eshow
                 single <- emitV (ICmp ICmpEq i64 ndUse (intConst i64 1))
                 vSingle <- branchVal TyPtr single
                   (do d0Addr <- byteAddr dig (intConst i64 0)
                       d0 <- emitV (ILoad (TyInt 8) d0Addr Nothing False)
                       d0w <- emitV (ICast CZExt d0 i64)
                       zeroShow <- itos (intConst i64 0) eCons
-                      dotZero <- consCell consTag
-                        (ValConst (ConstInt i32 46), i32) (zeroShow, TyPtr)
-                      d <- consCell consTag (d0w, i64) (dotZero, TyPtr)
+                      dotZero <- consCharCell (intConst i64 46) zeroShow
+                      d <- consCharCell d0w dotZero
                       pure (d, TyPtr))
                   (do d0Addr <- byteAddr dig (intConst i64 0)
                       d0 <- emitV (ILoad (TyInt 8) d0Addr Nothing False)
                       d0w <- emitV (ICast CZExt d0 i64)
                       mantTail <- consChars dig (intConst i64 1) ndUse eCons
-                      dotted <- consCell consTag
-                        (ValConst (ConstInt i32 46), i32) (mantTail, TyPtr)
-                      d <- consCell consTag (d0w, i64) (dotted, TyPtr)
+                      dotted <- consCharCell (intConst i64 46) mantTail
+                      d <- consCharCell d0w dotted
                       pure (d, TyPtr))
                 pure (vSingle, TyPtr))
             (do nonpos <- emitV (ICmp ICmpSle i64 eVal (intConst i64 0))
@@ -4988,26 +5038,21 @@ emitShowDoubleHelp ctx tags = do
                   (do neg <- emitV (IBinop BSub [] i64 (intConst i64 0) eVal)
                       frac <- consChars dig (intConst i64 0) ndUse rest0
                       z <- zeros neg frac
-                      dotted <- consCell consTag
-                        (ValConst (ConstInt i32 46), i32) (z, TyPtr)
-                      d <- consCell consTag
-                        (ValConst (ConstInt i32 48), i32) (dotted, TyPtr)
+                      dotted <- consCharCell (intConst i64 46) z
+                      d <- consCharCell (intConst i64 48) dotted
                       pure (d, TyPtr))
                   (do hasFrac <- emitV (ICmp ICmpSlt i64 eVal ndUse)
                       frac <- branchVal TyPtr hasFrac
                         (do c <- consChars dig eVal ndUse rest0
                             pure (c, TyPtr))
-                        (do z <- consCell consTag
-                              (ValConst (ConstInt i32 48), i32) (rest0, TyPtr)
+                        (do z <- consCharCell (intConst i64 48) rest0
                             pure (z, TyPtr))
-                      dotted <- consCell consTag
-                        (ValConst (ConstInt i32 46), i32) (frac, TyPtr)
+                      dotted <- consCharCell (intConst i64 46) frac
                       vInt <- intPart eVal dig (intConst i64 0) ndUse dotted
                       pure (vInt, TyPtr))
                 pure (vNonpos, TyPtr))
           branchVal TyPtr sign
-            (do d <- consCell consTag (ValConst (ConstInt i32 45), i32)
-                  (plain, TyPtr)
+            (do d <- consCharCell (intConst i64 45) plain
                 pure (d, TyPtr))
             (pure (plain, TyPtr))
     sign <- emitV (ICmp ICmpSlt i64 bits (intConst i64 0))
@@ -5021,8 +5066,7 @@ emitShowDoubleHelp ctx tags = do
           vMz <- branchVal TyPtr mz
             (do istr <- chars ([73, 110, 102, 105, 110, 105, 116, 121] :: [Integer]) rest0
                 vSign <- branchVal TyPtr sign
-                  (do d <- consCell consTag
-                            (ValConst (ConstInt i32 45), i32) (istr, TyPtr)
+                  (do d <- consCharCell (intConst i64 45) istr
                       pure (d, TyPtr))
                   (pure (istr, TyPtr))
                 pure (vSign, TyPtr))
