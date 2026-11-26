@@ -14,7 +14,7 @@ module StackageClassifier
   ) where
 
 import Data.Char (toLower)
-import Data.List (isInfixOf, isSuffixOf)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf)
 import StackageCabalParser (RawStanza (..), stanzaDepNames, stanzaFieldList)
 
 data Profile
@@ -102,9 +102,13 @@ classifyPackage pkgName stanzas
         ++ concatMap (`stanzaFieldList` "pkgconfig-depends") stanzas
     cSrcs = concatMap (`stanzaFieldList` "c-sources") stanzas
     posixDeps = filter (`elem` systemLibDeps) allDeps
+    -- Beyond the extension fields, @ghc-options: -XFoo@ tokens count: the
+    -- builder compiles with them (via @sanitizedGhcOptions@), so a stanza
+    -- enabling @TemplateHaskell@ that way is @pure-th@, never @pure@.
     exts rs =
       map (map toLower)
-        (stanzaFieldList rs "default-extensions" ++ stanzaFieldList rs "other-extensions")
+        (stanzaFieldList rs "default-extensions" ++ stanzaFieldList rs "other-extensions"
+          ++ stanzaFieldList rs "extensions" ++ ghcOptionExts rs)
     hasTH rs =
       any (`elem` ["templatehaskell", "quasiquotes"]) (exts rs)
         || "template-haskell" `elem` map (map toLower) (stanzaDepNames rs)
@@ -124,3 +128,13 @@ classifyPackage pkgName stanzas
       any (`elem` ghcInternalDeps) (map (map toLower) (stanzaDepNames rs))
     hasWin32Only rs =
       any (isInfixOf "win32") (map (map toLower) (stanzaDepNames rs))
+    -- | @-X@ extensions enabled via @ghc-options:@ (joined @-XFoo@ spelling
+    -- only). A lone @-X@ carries no extension, and @-XNoFoo@ disables @Foo@
+    -- so it never matches @foo@.
+    ghcOptionExts rs =
+      [ drop 2 w
+      | line <- stanzaFieldList rs "ghc-options"
+      , w <- words line
+      , "-X" `isPrefixOf` w
+      , length w > 2
+      ]

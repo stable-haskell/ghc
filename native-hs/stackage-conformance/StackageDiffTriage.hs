@@ -106,6 +106,16 @@ classifyLegs (Just nat) (Just tgt)
   , lrExit nat == 0 && lrExit tgt == 0
   , normalizeOutput (lrStdout nat) == normalizeOutput (lrStdout tgt) =
       TriagePass
+  -- Failure parity: identical nonzero exits with identical normalized
+  -- output are agreement ('TriagePass'), matching 'compareLegs'
+  -- 'DiffTestFailureParity'; the @(pass_count, fail_count)@ tuple still
+  -- records the failures. Exits must match: the same stdout with
+  -- different exits is still a divergence.
+  | not (lrTimedOut nat) && not (lrTimedOut tgt)
+  , lrExit nat /= 0
+  , lrExit nat == lrExit tgt
+  , normalizeOutput (lrStdout nat) == normalizeOutput (lrStdout tgt) =
+      TriagePass
 classifyLegs Nothing _ = TriageCompileFrontend
 classifyLegs _ Nothing = TriageCompileFrontend
 classifyLegs (Just nat) (Just tgt)

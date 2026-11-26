@@ -359,6 +359,18 @@ unboxIntEntry entry mm = case entryBinders of
 -- same-named @main@ binders by design. When several tops share the
 -- entry occurrence name, the single @:Main@-module candidate wins;
 -- anything else stays an ambiguity failure (fail closed).
+--
+-- Note [Prune Keeps Referenced Externals]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'reachable' follows only home top-level binders ('deps' intersects
+-- with 'topSet'), so it never holds a cross-module library identity:
+-- deriving the kept-external set from it keeps nothing and every
+-- backend then refuses the dangling reference ('unbound variable' on
+-- CLR, 'unknown callee' on LLVM Phase B). The referenced externals are
+-- instead the non-home, non-local free variables of the reachable
+-- slice ('allFree' minus 'topSet', locals excluded since an external
+-- row is always module-qualified). Unreferenced externals are still
+-- dropped.
 pruneDeadFromEntry :: String -> MstgModule -> Either String MstgModule
 pruneDeadFromEntry entry mm = do
   entryIdent <- case [ident | (ident, _) <- topBinds, miName ident == entry] of
@@ -392,7 +404,11 @@ pruneDeadFromEntry entry mm = do
         ]
       conSet = Set.fromList [con | MstgDataCon con _ _ _ _ <- mstgDataCons mm, con `Set.member` reachCons]
       tyconSet = Set.fromList [tc | MstgDataCon _ tc _ _ _ <- mstgDataCons mm, tc `Set.member` reachConsTcs conSet]
-      extSet = Set.fromList [ident | ident <- Set.toList reach, ident `Set.notMember` topSet]
+      -- See Note [Prune Keeps Referenced Externals]: 'reach' only ever
+      -- holds home top-level binders, so deriving the external set from
+      -- it keeps nothing. The referenced externals are the non-home,
+      -- non-local free variables of the reachable slice ('allFree').
+      extSet = Set.filter (\ident -> ident `Set.notMember` topSet && not (isLocalIdent ident)) allFree
   Right
     ( mm
         { mstgItems = items
@@ -428,6 +444,13 @@ reachable topSet rhss entry = go (Set.singleton entry)
 
 -- | Constructor identities referenced by one right-hand side (tycons
 -- resolve through the constructor table in 'pruneDeadFromEntry').
+-- Value-position references ('MVar', 'MApp' function and argument
+-- spots) are collected as candidates as well: GHC STG uses nullary
+-- constructors such as @[]@ as first-class values, and the producer
+-- spells those as 'MVar' (see Note [List ADT Value Constructors] in
+-- @JstgToCil@). Candidates are safe: 'pruneDeadFromEntry' intersects
+-- with the declared constructors, and a module-local binder can never
+-- match a module-qualified constructor declaration.
 conIdentsOf :: MstgRhs -> Set.Set MstgIdent
 conIdentsOf = \case
   MClosure _ _ _ _ body _ _ -> conIdentsOfExpr body
@@ -438,8 +461,8 @@ conIdentsOf = \case
 
 conIdentsOfExpr :: MstgExpr -> Set.Set MstgIdent
 conIdentsOfExpr = \case
-  MApp _ _ -> Set.empty
-  MVar _ -> Set.empty
+  MApp fun args -> Set.unions (Set.singleton fun : map conIdentsOfArg args)
+  MVar ident -> Set.singleton ident
   MLit _ -> Set.empty
   MCon con args -> Set.insert con (Set.unions (map conIdentsOfArg args))
   MOp _ _ _ _ -> Set.empty
@@ -466,7 +489,7 @@ conIdentsOfExpr = \case
     conIdentsOfAlt (MstgAlt (MDataAlt con) _ rhs) = [Set.insert con (conIdentsOfExpr rhs)]
 
 conIdentsOfArg :: MstgArg -> Set.Set MstgIdent
-conIdentsOfArg (MVarArg _) = Set.empty
+conIdentsOfArg (MVarArg ident) = Set.singleton ident
 conIdentsOfArg (MLitArg _) = Set.empty
 
 -- ---------------------------------------------------------------------------

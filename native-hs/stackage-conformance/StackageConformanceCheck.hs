@@ -455,6 +455,21 @@ testClassifier ctx = do
   check ctx (profS "os-string" ["base"] ["TemplateHaskell"] == "pure-th") "profile TH ext"
   check ctx (profS "zlib" ["base", "z"] ["ForeignFunctionInterface"] == "system-c-lib" || profS "zlib" ["base", "z"] ["ForeignFunctionInterface"] == "c-ffi") "profile zlib ffi"
   check ctx (profS "bytestring" ["base"] ["CApiFFI"] == "c-ffi") "profile capi"
+  -- regression (wave4): -X from the legacy "extensions" field and from
+  -- "ghc-options: -XFoo" classify like the builder compiles them
+  let ghcOpts opts =
+        [RawStanza "library" "" [("build-depends", ["base"]), ("ghc-options", opts)]]
+      legacyExt exts =
+        [RawStanza "library" "" [("build-depends", ["base"]), ("extensions", exts)]]
+  check ctx (fst (classifyPackage "p" (ghcOpts ["-XTemplateHaskell -O2"])) == ProfilePureTH) "profile ghc-options TH"
+  check ctx (profileLabel (fst (classifyPackage "p" (legacyExt ["ForeignFunctionInterface"]))) == "c-ffi") "profile legacy extensions ffi"
+  -- positive: ghc-options FFI spellings land in the c-ffi bucket too
+  check ctx (profileLabel (fst (classifyPackage "p" (ghcOpts ["-XCApiFFI"]))) == "c-ffi") "profile ghc-options capi"
+  check ctx (profS "os-string" ["base"] ["TemplateHaskell"] == "pure-th") "profile TH ext again"
+  -- negative: -XNoFoo disables Foo (never pure-th), a lone -X and plain
+  -- -O2 enable nothing
+  check ctx (fst (classifyPackage "p" (ghcOpts ["-XNoTemplateHaskell"])) == ProfilePure) "profile ghc-options NoTH pure"
+  check ctx (fst (classifyPackage "p" (ghcOpts ["-X -O2"])) == ProfilePure) "profile ghc-options bare flags pure"
   check ctx (profS "unix" ["base", "unix"] [] == "posix-unix") "profile unix dep"
   check ctx (profS "time" ["base"] [] == "pure" || profS "time" ["base"] [] == "c-ffi") "profile time"
   mapM_
@@ -641,6 +656,17 @@ testRunner ctx = do
   check ctx (parseFrameworkSummary 1 "All 12 tests passed\n" == SumTasty 12) "parse tasty ignores exit"
   check ctx (parseFrameworkSummary 0 "5 examples, 1 failure\n" == SumHspec 5 1) "parse hspec singular failure"
   check ctx (parseFrameworkSummary 0 "Cases: 3 Tried: 3 Errors: 1 Failures: 0\n" == SumHUnit 3 3 1) "parse hunit errors"
+  -- regression (wave4 live legs): binary-prefixed hspec lines must not
+  -- count embedded digit runs (old scan read the 4 in "wave4-probe" and
+  -- reported (0, 7) on a passing leg)
+  check ctx (parseFrameworkSummary 0 "wave4-probe: 7 examples, 0 failures\n" == SumHspec 7 0) "parse hspec ignores binary digits"
+  -- positive: volatile timing tokens never become counts
+  check ctx (parseFrameworkSummary 0 "+++ OK, passed 100 tests (3.2s).\n" == SumQuickCheck 100) "parse quickcheck ignores timing"
+  check ctx (parseFrameworkSummary 0 "All 12 tests passed (0.42s)\n" == SumTasty 12) "parse tasty ignores timing"
+  -- negative: count-shaped words without standalone digits fall back
+  -- to exit-only instead of crashing or inventing counts
+  check ctx (parseFrameworkSummary 2 "examples, failures\n" == SumExitOnly 2) "parse hspec no digits exit-only"
+  check ctx (parseFrameworkSummary 1 "wave4-probe hive\nno counts here\n" == SumExitOnly 1) "parse garbage exit-only"
   check ctx (verdictLabel (compareLegs (Just (qcLeg {lrTimedOut = True})) Nothing) == "compile-failure:target-backend-unavailable") "missing leg beats native timeout"
   check ctx (verdictLabel (compareLegs (Just qcLeg) (Just qcLeg)) == "pass-exact") "verdict exact"
   check ctx (verdictLabel (compareLegs (Just qcLeg) (Just tastyLeg)) == "semantic-mismatch:native-exit=0 target-exit=0") "verdict stdout-diff mismatch"
@@ -737,6 +763,23 @@ testDiffTriage ctx = do
       liveCmp = compareDiffTriage (Just liveA) (Just liveB) "/bin/echo" "/bin/echo" "42"
   check ctx (dcClassification liveCmp == TriagePass) "live echo legs pass"
   check ctx (dcRepro liveCmp == "") "live echo no reproducer"
+  -- regression (wave4 live legs): identical nonzero exits with identical
+  -- output are failure parity (pass), not output-diff
+  let failA = triageLeg 1 False "wave4-probe: 7 examples, 1 failure\n" "" (SumExitOnly 1)
+      parity = compareDiffTriage (Just failA) (Just failA) "nat" "tgt" "42"
+  check ctx (classifyLegs (Just failA) (Just failA) == TriagePass) "failure parity pass"
+  check ctx (dcTargetRc parity == Just 1 && dcFailCount parity == 1) "parity tuple keeps rc+counts"
+  check ctx (dcRepro parity == "") "parity no reproducer"
+  check ctx ("\"classification\":\"pass\"" `isInfixOf` emitDiffComparisonJson "p" "s" parity) "parity json pass"
+  -- positive: identical failing legs agree even when the shared output
+  -- names an RTS primitive (markers explain divergence, never agreement)
+  let mvarA = triageLeg 1 False "thread blocked indefinitely in an MVar operation\n" "" (SumExitOnly 1)
+  check ctx (classifyLegs (Just mvarA) (Just mvarA) == TriagePass) "failure parity with markers pass"
+  -- negative: same stdout with different exits is still a divergence
+  let failB = triageLeg 2 False "wave4-probe: 7 examples, 1 failure\n" "" (SumExitOnly 1)
+      rcDiv = compareDiffTriage (Just failA) (Just failB) "nat" "tgt" "42"
+  check ctx (dcClassification rcDiv == TriageOutputDiff) "exit-mismatch output-diff"
+  check ctx (not (null (dcRepro rcDiv))) "exit-mismatch reproducer"
   -- negative: exit divergence fails closed with bucket + reproducer
   let failLeg = triageLeg 1 False "expected X but got Y\n" "" (SumExitOnly 1)
       exDiv = compareDiffTriage (Just qcTriageLeg) (Just failLeg) "nat" "tgt" "42"

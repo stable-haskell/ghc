@@ -2609,14 +2609,20 @@ lowerExpr expr = case expr of
             Just v | null args -> return v
             _ -> case Map.lookup key (leCallees env) of
               Just cal -> lowerKnownCall env fun args cal
-              Nothing -> case Map.lookup (key, length args) (leExts env) of
-                Just cal -> lowerExtCall env fun args cal
-                -- See Note [List ADT Value Constructors]: a
-                -- constructor-headed application (e.g. a saturated
-                -- @(:)@ or a nullary @[]@ scrutinee) allocates;
-                -- anything else dispatches through 'PapApplyK'.
-                Nothing -> case Map.lookup (conKey fun) (leCons env) of
-                  Just _ -> lowerConValue fun args
+              -- See Note [List ADT Value Constructors]: a declared
+              -- constructor resolves through the constructor table
+              -- even when an external row names the same identity
+              -- (cross-module constructor references such as
+              -- @ghc-internal.GHC.Internal.Types.[]@ are externals
+              -- AND constructors; the constructor wins, so saturated
+              -- applications allocate and underapplied ones refuse
+              -- loudly instead of emitting a dangling external call).
+              -- Anything else falls through to the external and
+              -- higher-order ('PapApplyK') paths.
+              Nothing -> case Map.lookup (conKey fun) (leCons env) of
+                Just _ -> lowerConValue fun args
+                Nothing -> case Map.lookup (key, length args) (leExts env) of
+                  Just cal -> lowerExtCall env fun args cal
                   Nothing -> lowerHigherOrder env fun args
     where
       consoleSite :: CallSite

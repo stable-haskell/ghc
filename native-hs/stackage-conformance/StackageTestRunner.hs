@@ -172,13 +172,22 @@ firstInt s = case allInts s of
   (n:_) -> n
   [] -> 0
 
+-- | Integers as standalone whitespace-separated tokens (surrounding
+-- punctuation stripped). Digit runs embedded in words are never counts:
+-- the old substring scan read the @4@ in @wave4-probe: 7 examples,
+-- 0 failures@ and reported @(0, 7)@ on a passing leg. An optional
+-- leading @-@ is accepted so @-1@ still reads as @1@ (signs normalize
+-- downstream via 'nonNeg' in the counts layer).
 allInts :: String -> [Int]
-allInts [] = []
-allInts s@(c:cs)
-  | isDigit c =
-      let (ds, rest) = span isDigit s
-       in read ds : allInts rest
-  | otherwise = allInts cs
+allInts s = [read ds | w <- words s, Just ds <- [tokInt w]]
+  where
+    tokInt w = case stripPunct w of
+      ('-':ds) | not (null ds) && all isDigit ds -> Just ds
+      t | not (null t) && all isDigit t -> Just t
+      _ -> Nothing
+    stripPunct w = reverse (dropWhile isCloser (reverse (dropWhile (== '(') w)))
+    isCloser c = c `elem` closeChars
+    closeChars = ",.):;"
 
 -- | Differential comparison. @Nothing@ native leg means the native build
 -- itself failed (compile bucket carried separately by the caller).
