@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `906e8b3cc` - master - Generated 2026-11-26 17:35 UTC.
+HEAD `94bcfd9d9` - master - Generated 2026-11-26 19:35 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,9 +8,9 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
-- Island consolidation: 228 -> 40 dirs (87.0% retired)
+- Island consolidation: 228 -> 34 dirs (89.8% retired)
 - TODO: 138 / 162 (85.2% [x]); flags: 122 permanent, 254 slated for retirement
-- Fleet: 117 commits / 24h; 22 worktrees tracked
+- Fleet: 128 commits / 24h; 22 worktrees tracked
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
@@ -21,7 +21,7 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | PROD CUTOVER | 100% | 65% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired (e04200dbe, d57a93f4f) | Splice PureTH hook directly into the jvm-unknown-java25-ghc driver and burn down the ~334 BLOCKED TH/QuasiQuote testsuite cells. |
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | ACTIVE | 80% | 62% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector | Land the WO-P1 zero-/tmp PATH="" unified driver cutover, then delete -dynamic-too. |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | ACTIVE | 85% | 50% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack | Prove GreenCst edit-script commutation over all 207 boot modules and clear JCStress litmus on the DAP runtime gate. |
-| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 87% | 87% | 228 -> 40 dirs (87.0% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
+| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 90% | 90% | 228 -> 34 dirs (89.8% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | QUALIFYING | 88% | 70% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x. |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 96% | 84% | 5,729/6,069 stock (94.4%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 90% | 58% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images | Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns. |
@@ -41,18 +41,18 @@ Work-breakdown audit: 9 IN_FLIGHT, 16 READY_PARALLEL, 11 DEP_GATED across 11 inc
 
 ## Recent master Landings
 
-- `906e8b3cc` 2026-11-27 02:35 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Lanes 5B-7B
-- `f0bcf6b72` 2026-11-27 00:45 [CAS/IR] feat(lane7b): opt-in CAS phase-hook wire (CoreSemCasHook + CasPhaseHookAdapter + triad)
-- `5de79e0ec` 2026-11-27 00:47 [GEN] feat(lane6b): PureTH TH/QQ burndown classifier and zero-iserv verification runner
-- `462fb0ec2` 2026-11-27 00:45 [PERF] feat(lane5b): O(1) catch-unwind triad Wave42O1CatchUnwindCheck (WO-RTS-O1-CATCH-UNWIND)
-- `b233d2f2f` 2026-11-27 01:45 [GEN] feat(pureth): Slice 4 instance/reify/location splices in PureThPhaseHook
-- `cb9200fcc` 2026-11-27 01:49 [GEN] fix(driver): caller-relative frontend source spelling (bucket-14b)
-- `4d0455454` 2026-11-27 01:24 [GEN] fix(frontend): entity-keyed JSTG ns for type-data constructors (bucket-14a)
-- `9683748b1` 2026-11-27 01:01 [CONSOLIDATION] fix(tests,flag-sprawl): register profOutput and update folded native-hs test paths
-- `ca79117dd` 2026-11-27 00:10 [RTS] feat(rts,prof): Slice 3 multi-module CCS/-p/-xc attribution and reporting
-- `50321048c` 2026-11-27 00:42 [GEN] feat(ghcd): harden Slice 3 latency, workspace navigation, conditional pause
-- `3ace7bb86` 2026-11-27 00:16 [CAS/IR] feat(pkg-cas): deterministic multi-module .pkg-cas build cache (Slice 3)
-- `c42f0d1ff` 2026-11-27 00:31 [RTS] fix(frontend): link frontend with -rtsopts for +RTS argv (WO-13-1A)
+- `94bcfd9d9` 2026-11-27 02:46 [CONSOLIDATION] feat(lane7c): native-hs CPP differential oracle with joinDir verbatim fix (WO-NATIVE-HS-CPP-ORACLE)
+- `b6c87dbc4` 2026-11-27 02:59 [CONSOLIDATION] Fold MSTG pipeline micro-islands into native-hs/mstg/ (WO-QUAL-ISLANDS-40-TO-30)
+- `ca3013650` 2026-11-27 03:18 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-15 commits
+- `92fd8a760` 2026-11-27 02:51 [STACKAGE] feat(ecosystem): Stackage multi-module closure live JVM admission Slice 4
+- `2f5a33b06` 2026-11-27 03:04 [PERF] fix(bench): portable harness decimal/argv surface for multibackend live exec
+- `04617ad0a` 2026-11-27 03:04 [MULTIBACKEND] fix(clr): erased (##) token and constructor-table precedence in varRef
+- `0ded41f71` 2026-11-27 03:04 [MULTIBACKEND] fix(llvm): boxed Char-head contract via mstg.consChar
+- `3b4a38251` 2026-11-27 02:42 [GEN] feat(ghcd): Slice 4 multi-fiber DAP inspection and MCP tool parity
+- `97d0a60b5` 2026-11-27 03:03 [GEN] fix(frontend): accept tick-transparent profiling flags (bucket-15b)
+- `21555ab74` 2026-11-27 02:32 [GEN] fix(frontend): accept backend-transparent debug info (bucket-15a)
+- `f9dada473` 2026-11-27 02:33 [CONSOLIDATION] fix(audit): resolve static final PROPERTY constants in flag-sprawl scanner
+- `5949d5fc3` 2026-11-27 02:20 [RTS] fix(rts,w42): fuse cold forceDirectBodySlow to eliminate +57% C2 regression
 
 ## Dependency Graph
 
@@ -65,7 +65,7 @@ flowchart LR
     pure-th["PureTH (Zero iserv) (100/65)"]
     zero-io-pkg-cas["Zero-IO .pkg-cas Driver (80/62)"]
     ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (85/50)"]
-    qual-consolidation["Island + Flag Consolidation (87/87)"]
+    qual-consolidation["Island + Flag Consolidation (90/90)"]
     jvm-performance["JVM Perf (Waves <2x/<1x) (88/70)"]
     testsuite-pixel["Pixel Matrix (10,796) (96/84)"]
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (90/58)"]
@@ -105,27 +105,27 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ccs-profiling jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 ## Recent master Landings
 
-- `906e8b3cc` 2026-11-27 02:35 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Lanes 5B-7B
-- `f0bcf6b72` 2026-11-27 00:45 [CAS/IR] feat(lane7b): opt-in CAS phase-hook wire (CoreSemCasHook + CasPhaseHookAdapter + triad)
-- `5de79e0ec` 2026-11-27 00:47 [GEN] feat(lane6b): PureTH TH/QQ burndown classifier and zero-iserv verification runner
-- `462fb0ec2` 2026-11-27 00:45 [PERF] feat(lane5b): O(1) catch-unwind triad Wave42O1CatchUnwindCheck (WO-RTS-O1-CATCH-UNWIND)
-- `b233d2f2f` 2026-11-27 01:45 [GEN] feat(pureth): Slice 4 instance/reify/location splices in PureThPhaseHook
-- `cb9200fcc` 2026-11-27 01:49 [GEN] fix(driver): caller-relative frontend source spelling (bucket-14b)
-- `4d0455454` 2026-11-27 01:24 [GEN] fix(frontend): entity-keyed JSTG ns for type-data constructors (bucket-14a)
-- `9683748b1` 2026-11-27 01:01 [CONSOLIDATION] fix(tests,flag-sprawl): register profOutput and update folded native-hs test paths
-- `ca79117dd` 2026-11-27 00:10 [RTS] feat(rts,prof): Slice 3 multi-module CCS/-p/-xc attribution and reporting
-- `50321048c` 2026-11-27 00:42 [GEN] feat(ghcd): harden Slice 3 latency, workspace navigation, conditional pause
-- `3ace7bb86` 2026-11-27 00:16 [CAS/IR] feat(pkg-cas): deterministic multi-module .pkg-cas build cache (Slice 3)
-- `c42f0d1ff` 2026-11-27 00:31 [RTS] fix(frontend): link frontend with -rtsopts for +RTS argv (WO-13-1A)
+- `94bcfd9d9` 2026-11-27 02:46 [CONSOLIDATION] feat(lane7c): native-hs CPP differential oracle with joinDir verbatim fix (WO-NATIVE-HS-CPP-ORACLE)
+- `b6c87dbc4` 2026-11-27 02:59 [CONSOLIDATION] Fold MSTG pipeline micro-islands into native-hs/mstg/ (WO-QUAL-ISLANDS-40-TO-30)
+- `ca3013650` 2026-11-27 03:18 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-15 commits
+- `92fd8a760` 2026-11-27 02:51 [STACKAGE] feat(ecosystem): Stackage multi-module closure live JVM admission Slice 4
+- `2f5a33b06` 2026-11-27 03:04 [PERF] fix(bench): portable harness decimal/argv surface for multibackend live exec
+- `04617ad0a` 2026-11-27 03:04 [MULTIBACKEND] fix(clr): erased (##) token and constructor-table precedence in varRef
+- `0ded41f71` 2026-11-27 03:04 [MULTIBACKEND] fix(llvm): boxed Char-head contract via mstg.consChar
+- `3b4a38251` 2026-11-27 02:42 [GEN] feat(ghcd): Slice 4 multi-fiber DAP inspection and MCP tool parity
+- `97d0a60b5` 2026-11-27 03:03 [GEN] fix(frontend): accept tick-transparent profiling flags (bucket-15b)
+- `21555ab74` 2026-11-27 02:32 [GEN] fix(frontend): accept backend-transparent debug info (bucket-15a)
+- `f9dada473` 2026-11-27 02:33 [CONSOLIDATION] fix(audit): resolve static final PROPERTY constants in flag-sprawl scanner
+- `5949d5fc3` 2026-11-27 02:20 [RTS] fix(rts,w42): fuse cold forceDirectBodySlow to eliminate +57% C2 regression
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - jvm-temurin-O2: 3,914/10,796 (36.3%)
-- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --jvm both --opt O1 --reuse-native-from /private/tmp/w42-run
+- aarch64-darwin-3.lan: active - jvm-temurin-O2: 6,564/10,796 (60.8%)
+- aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: idle - reachable, queue idle
