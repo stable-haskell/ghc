@@ -4,9 +4,9 @@
 -- One executable exposes all three resident surfaces plus machine-readable
 -- identity and a deterministic offline self-check:
 --
--- > ghcd --lsp         stdio LSP 3.17 loop ('LspServer.handleJson')
+-- > ghcd --lsp         Content-Length-framed LSP 3.17 loop ('LspServer.handleJson')
 -- > ghcd --dap         Content-Length-framed DAP loop ('GhcdDapEngine')
--- > ghcd --mcp         newline-delimited JSON-RPC loop ('GhcdMcpJson')
+-- > ghcd --mcp [--seed FILE]...  newline-delimited MCP loop ('GhcdMcpJsonRpc')
 -- > ghcd --version     print the version line and exit 0
 -- > ghcd --self-check   deterministic offline smoke test, exit 0 or 1
 --
@@ -15,35 +15,75 @@
 -- See Note [Unified CLI dispatch].
 module Main (main) where
 
-import Control.Concurrent.MVar (MVar)
-import Control.Exception (SomeException, try)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
-import Data.List (isPrefixOf)
+import qualified Data.Map.Strict as Map
+import Control.Exception (SomeException, try)
+import Data.List (isPrefixOf, isSuffixOf, partition)
 import System.Environment (getArgs)
 import System.Exit (exitFailure, exitSuccess)
 import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
-                  hSetBuffering, isEOF, stdin, stdout, stderr, hPutStrLn)
+                  hGetLine, hPutStrLn, hSetBuffering,
+                  isEOF, stdin, stdout, stderr, hPutStr)
 
 import GreenCst (chunkModule, renderGreenCst)
-import LspServer (handleJson, newServer)
+import LspServer (handleJson, isExitRequest, newServer)
 import GhcdDapEngine (DapRequest (ReqThreads), DapResponse (RespError, RespOk),
                       dispatch, emptySession, encodeFrame)
 import GhcdDapJson (Json)
 import qualified GhcdDapJson as DapJson
-import GhcdMcpEpoch (EpochId, EpochStore, baseEpoch, lookupEpoch, newStore)
-import GhcdMcpJson (JVal (JArray, JBool, JNull, JNumber, JObject, JString),
+import GhcdMcpEpoch (WorkspaceFile (..), baseEpoch, lookupEpoch,
+                     newStore, epFiles)
+import GhcdMcpHs (hswDecls, loadHsWorkspace, renderHsLoadError)
+import GhcdMcpJson (JVal (JNumber, JObject, JString),
                     jArr, jBool, jNull, jNum, jObj, jStr)
 import qualified GhcdMcpJson as McpJson
+import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
+import GhcdMcpTools (parseWorkspaceFile, toolNames)
 
 -- Note [Unified CLI dispatch]
--- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- The five accepted argv shapes are matched exactly: one flag, no extra
--- arguments. Anything else (unknown flags, extra positionals, combined
--- modes like @--lsp --dap@) is refused fail-closed with a usage line on
--- stderr and a nonzero exit. Each mode loop is total over its input:
--- malformed frames get a protocol error reply (or a clean EOF shutdown),
--- never an exception or a hang.
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The accepted argv shapes are exactly one mode flag, with @--mcp@
+-- additionally accepting any number of @--seed FILE@ pairs. Anything
+-- else (unknown flags, extra positionals, combined modes like
+-- @--lsp --dap@, a bare @--seed@ without @--mcp@) is refused
+-- fail-closed with a usage line on stderr and a nonzero exit.
+--
+-- Framing per surface:
+--
+-- * @--lsp@ speaks Content-Length-framed LSP 3.17: one framed body in,
+--   one or more framed bodies out (a result plus, for edits, a
+--   @publishDiagnostics@ notification). A header block without a valid
+--   @Content-Length@, or a body shorter than declared, is a framing
+--   violation: the loop emits one @-32700@ error frame and terminates
+--   (fail-closed: the stream cannot be resynchronised, so it never
+--   guesses). A well-framed body that is not JSON is @-32700@ and the
+--   loop continues, since framing stays intact. The @exit@
+--   notification ends the loop; every response is flushed before the
+--   next read, so pipelined requests are answered in order.
+-- * @--dap@ speaks Content-Length-framed DAP with the same policy: a
+--   framing violation emits one @{"success":false}@ envelope and the
+--   loop terminates; well-framed parse failures and unknown commands
+--   are answered in-band and the loop continues.
+-- * @--mcp@ speaks newline-delimited JSON-RPC 2.0 (see
+--   @GhcdMcpJsonRpc@ Note [JSON-RPC framing]): the standard MCP
+--   methods @initialize@, @notifications\/initialized@, @tools\/list@
+--   and @tools\/call@, plus the native @ghcd.*@ dialect passed
+--   straight to the real dispatcher, and the legacy @ghcd.status@
+--   and @ping@ probes. @tools\/call@ takes @{"name", "arguments"}@:
+--   an unknown tool name, a non-object @arguments@, or missing
+--   @name@\/@arguments@ is @-32602@, an unknown @file@ argument is
+--   @-32602@, and a tool-level failure (unknown epoch or symbol)
+--   keeps its dispatcher code (@-32000@\/@-32602@). The envelope
+--   itself is validated before any method runs (see 'answerMcp'):
+--   a foreign @jsonrpc@ version is @-32600@ (never a silent
+--   dispatch), a non-object @params@ is @-32602@, a missing or
+--   non-string @method@ is @-32600@, and a non-scalar @id@ is
+--   @-32600@ with a null id. Every reply line is flushed, so
+--   multi-request batches are answered in order.
+--
+-- Every loop is total over abrupt pipe closes: a throw on read or
+-- write ends the loop quietly instead of crashing the process.
 
 -- | Version line printed by @--version@.
 ghcdVersion :: String
@@ -51,23 +91,11 @@ ghcdVersion = "ghcd 0.1.0.0 (GHC 9.14, JSTG 3.0, RTS 1.0, JVM 25)"
 
 -- | Usage line printed on fail-closed refusal.
 usage :: String
-usage = "usage: ghcd (--lsp | --dap | --mcp | --version | --self-check)"
+usage = "usage: ghcd (--lsp | --dap | --mcp [--seed FILE]... | --version | --self-check)"
 
--- | The ten normative MCP method names, mirroring
--- @GhcdMcpTools.toolNames@ without importing the GHC-API layer.
-mcpToolNames :: [String]
-mcpToolNames =
-  [ "ghcd.speculate_patch"
-  , "ghcd.get_decl_slice"
-  , "ghcd.inspect_holes"
-  , "ghcd.fill_hole"
-  , "ghcd.audit_perf_facts"
-  , "ghcd.check_equiv"
-  , "ghcd.diagnostics"
-  , "ghcd.definition"
-  , "ghcd.references"
-  , "ghcd.dap_inspect"
-  ]
+-- | MCP protocol version spoken by @--mcp@ @initialize@.
+mcpProtocolVersion :: String
+mcpProtocolVersion = "2025-06-18"
 
 main :: IO ()
 main = do
@@ -77,35 +105,148 @@ main = do
     ["--self-check"] -> selfCheck
     ["--lsp"] -> serveLsp
     ["--dap"] -> serveDap
-    ["--mcp"] -> serveMcp
-    _other -> do
-      hPutStrLn stderr ("ghcd: refusing unknown mode " ++ show args)
+    ("--mcp" : rest) -> case seedsOf rest of
+      Just seeds -> serveMcp seeds
+      Nothing -> refuse args
+    _other -> refuse args
+  where
+    refuse got = do
+      hPutStrLn stderr ("ghcd: refusing unknown mode " ++ show got)
       hPutStrLn stderr usage
       exitFailure
 
+-- | Parse @[--seed FILE]...@; 'Nothing' on any other shape.
+seedsOf :: [String] -> Maybe [FilePath]
+seedsOf [] = Just []
+seedsOf ("--seed" : f : xs) = (f :) <$> seedsOf xs
+seedsOf _noPair = Nothing
+
 -- ------------------------------------------------------------ LSP
 
--- | Resident stdio LSP loop over the real 'handleJson' handler.
+-- | Resident Content-Length-framed LSP loop over the real 'handleJson'
+-- handler. See Note [Unified CLI dispatch].
 serveLsp :: IO ()
 serveLsp = do
-  hSetBuffering stdin LineBuffering
-  hSetBuffering stdout LineBuffering
+  hSetBuffering stdin NoBuffering
+  hSetBuffering stdout NoBuffering
   loop (newServer "" [] [] [] [])
   where
     loop srv = do
-      done <- isEOF
-      if done
-        then return ()
-        else do
-          line <- getLine
-          let (srv2, outs) = handleJson srv line
-          mapM_ putStrLn outs
-          loop srv2
+      mframe <- readFrameLsp
+      case mframe of
+        Nothing -> return ()
+        Just (Left errOut) -> do
+          _ok <- tryEmitLsp errOut
+          return ()
+        Just (Right body) -> do
+          let (srv2, outs) = handleJson srv body
+          ok <- tryEmitAll outs
+          if ok && not (isExitRequest body)
+            then loop srv2
+            else return ()
+    tryEmitAll [] = return True
+    tryEmitAll (o : os) = do
+      ok <- tryEmitLsp o
+      if ok then tryEmitAll os else return False
+
+-- | Emit one framed LSP response; 'False' when the pipe is gone.
+tryEmitLsp :: String -> IO Bool
+tryEmitLsp out = do
+  r <- try (do
+    B.hPut stdout (encodeFrameLsp (B8.pack out))
+    hFlush stdout) :: IO (Either SomeException ())
+  case r of
+    Left _e -> return False
+    Right () -> return True
+
+-- | Frame a body with its byte length.
+encodeFrameLsp :: B.ByteString -> B.ByteString
+encodeFrameLsp body = B.concat
+  [ B8.pack "Content-Length: "
+  , B8.pack (show (B.length body))
+  , B8.pack "\r\n\r\n"
+  , body
+  ]
+
+-- | One framed JSON-RPC parse error body (id is null: no id survived).
+frameErr :: String -> String
+frameErr msg =
+  "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\""
+  ++ msg ++ "\"}}"
+
+-- | Read one framed body. 'Nothing' is a clean EOF at a frame
+-- boundary; @Just (Left _)@ is a framing violation (one error frame
+-- is emitted and the loop terminates); @Just (Right _)@ is a body.
+-- See Note [Unified CLI dispatch].
+readFrameLsp :: IO (Maybe (Either String String))
+readFrameLsp = do
+  hdr <- try readHdr :: IO (Either SomeException (Maybe (Either String Int)))
+  case hdr of
+    Left _e -> return Nothing
+    Right Nothing -> return Nothing
+    Right (Just (Left e)) -> return (Just (Left e))
+    Right (Just (Right n)) -> do
+      body <- try (B.hGet stdin n) :: IO (Either SomeException B.ByteString)
+      case body of
+        Left _e2 -> return Nothing
+        Right bs
+          | B.length bs < n -> return (Just (Left (frameErr "short body")))
+          | otherwise -> return (Just (Right (B8.unpack bs)))
+  where
+    readHdr :: IO (Maybe (Either String Int))
+    readHdr = go []
+      where
+        go acc = do
+          done <- isEOF
+          if done
+            then return Nothing
+            else do
+              line <- B8.hGetLine stdin
+              let stripped = stripCR line
+              if B.null stripped
+                then return (Just (contentLengthOf acc))
+                else go (stripped : acc)
+    contentLengthOf :: [B.ByteString] -> Either String Int
+    contentLengthOf hs = case [n | Just n <- map parseCL hs] of
+      (n : _) -> Right n
+      [] -> Left (frameErr "missing Content-Length")
+    parseCL :: B.ByteString -> Maybe Int
+    parseCL line =
+      case stripPrefixCI clPrefix line of
+        Nothing -> Nothing
+        Just rest ->
+          case B8.readInt (dropSpaces rest) of
+            Just (n, trail) | n >= 0 && B.all (== 32) trail -> Just n
+            _other -> Nothing
+    clPrefix = B8.pack "Content-Length:"
+    dropSpaces bs = case B.uncons bs of
+      Just (w, rest) | w == 32 || w == 9 -> dropSpaces rest
+      _otherwise -> bs
+
+-- | Drop one trailing carriage return, so @Content-Length: 3\\r\\n@
+-- headers compare without it.
+stripCR :: B.ByteString -> B.ByteString
+stripCR bs = case B.unsnoc bs of
+  Just (ini, w) | w == 13 -> ini
+  _otherwise -> bs
+
+-- | Case-insensitive byte-prefix strip (header field names are
+-- case-insensitive; the DAP loop keeps its exact historical match).
+stripPrefixCI :: B.ByteString -> B.ByteString -> Maybe B.ByteString
+stripPrefixCI pre bs
+  | B.length bs < B.length pre = Nothing
+  | B.map toLower (B.take (B.length pre) bs) == B.map toLower pre =
+      Just (B.drop (B.length pre) bs)
+  | otherwise = Nothing
+  where
+    toLower w | w >= 65 && w <= 90 = w + 32
+              | otherwise = w
 
 -- ------------------------------------------------------------ DAP
 
 -- | Resident Content-Length-framed DAP loop using the real codec and the
 -- real engine 'dispatch' for @threads@; @initialize@ gets capabilities.
+-- See Note [Unified CLI dispatch].
 serveDap :: IO ()
 serveDap = do
   hSetBuffering stdin NoBuffering
@@ -116,38 +257,47 @@ serveDap = do
       mbody <- readFrameDap
       case mbody of
         Nothing -> return ()
-        Just body ->
+        Just (Left errMsg) -> do
+          _ok <- tryEmit (respEnvelope False (DapJson.JStr errMsg))
+          return ()
+        Just (Right body) ->
           case DapJson.parseJson body of
             Left _e -> do
-              emitFrame (respEnvelope False (DapJson.JStr "parse error"))
-              loop sess
+              ok <- tryEmit (respEnvelope False (DapJson.JStr "parse error"))
+              if ok then loop sess else return ()
             Right req -> do
               let (sess2, resp) = answerDap sess req
-              emitFrame (dapWire resp)
-              loop sess2
-    emitFrame payload = do
-      B.hPut stdout (encodeFrame (DapJson.renderJson payload))
-      hFlush stdout
+              ok <- tryEmit (dapWire resp)
+              if ok then loop sess2 else return ()
+    tryEmit payload = do
+      r <- try (do
+        B.hPut stdout (encodeFrame (DapJson.renderJson payload))
+        hFlush stdout) :: IO (Either SomeException ())
+      case r of
+        Left _e -> return False
+        Right () -> return True
 
 -- | Read one framed body: header lines up to the blank terminator, then
--- the declared byte count. 'Nothing' on clean EOF or any framing
--- violation (fail-closed: the loop ends without throwing).
-readFrameDap :: IO (Maybe B.ByteString)
+-- the declared byte count. 'Nothing' is a clean EOF at a frame
+-- boundary; @Just (Left _)@ is a framing violation (one error
+-- envelope is emitted and the loop terminates); @Just (Right _)@ is a
+-- body. See Note [Unified CLI dispatch].
+readFrameDap :: IO (Maybe (Either String B.ByteString))
 readFrameDap = do
-  hdr <- try readHdr :: IO (Either SomeException (Maybe Int))
+  hdr <- try readHdr :: IO (Either SomeException (Maybe (Either String Int)))
   case hdr of
     Left _e -> return Nothing
     Right Nothing -> return Nothing
-    Right (Just n) -> do
+    Right (Just (Left e)) -> return (Just (Left e))
+    Right (Just (Right n)) -> do
       body <- try (B.hGet stdin n) :: IO (Either SomeException B.ByteString)
       case body of
         Left _e2 -> return Nothing
-        Right bs ->
-          if B.length bs < n
-            then return Nothing
-            else return (Just bs)
+        Right bs
+          | B.length bs < n -> return (Just (Left "short body"))
+          | otherwise -> return (Just (Right bs))
   where
-    readHdr :: IO (Maybe Int)
+    readHdr :: IO (Maybe (Either String Int))
     readHdr = go []
       where
         go acc = do
@@ -157,12 +307,12 @@ readFrameDap = do
             else do
               line <- B8.hGetLine stdin
               if line == B.pack [13] || B.null line
-                then return (contentLengthOf acc)
+                then return (Just (contentLengthOf acc))
                 else go (line : acc)
-    contentLengthOf :: [B.ByteString] -> Maybe Int
+    contentLengthOf :: [B.ByteString] -> Either String Int
     contentLengthOf hs = case [ n | Just n <- map parseCL hs ] of
-      (n : _) -> Just n
-      [] -> Nothing
+      (n : _) -> Right n
+      [] -> Left "missing Content-Length"
     parseCL :: B.ByteString -> Maybe Int
     parseCL line =
       case B.stripPrefix clPrefix line of
@@ -219,80 +369,258 @@ respEnvelope ok payload
 
 -- ------------------------------------------------------------ MCP
 
--- | Resident newline-delimited JSON-RPC loop over the real MCP codec and
--- a real epoch store (base epoch 0 installed at startup).
-serveMcp :: IO ()
-serveMcp = do
+-- | Install seed files as committed base epoch 0: real @.hs@ seeds load
+-- through the real GHC parser, @.ws@ seeds through the workspace
+-- parser (mirroring @GhcdMcpMain@; the reads are the operator's own
+-- inputs, not speculation output). An unreadable seed is refused
+-- fail-closed (one stderr line, nonzero exit) before any surface
+-- starts: a lazy-IO throw must never escape as an uncaught exception.
+initStore :: [FilePath] -> IO RpcEnv
+initStore seeds = do
+  store <- newStore
+  texts <- mapM readSeed seeds
+  let files = [(f, lines t) | (f, t) <- texts]
+      (hsTexts, wsTexts) =
+        partition (\p -> ".hs" `isSuffixOf` fst p) texts
+      step m (p, t) =
+        foldl (\acc (k, v) -> Map.insert k v acc) m
+          (parseWorkspaceFile (WorkspaceFile p (lines t)) m)
+      mWs = foldl step Map.empty wsTexts
+  eHs <- loadHsWorkspace Nothing hsTexts
+  mHs <- case eHs of
+    Left err -> do
+      hPutStr stderr ("seed " ++ renderHsLoadError err)
+      exitFailure
+    Right ws -> pure (Map.fromList (hswDecls ws))
+  let m0 = Map.union mWs mHs
+  _ <- baseEpoch store files (Map.toList m0)
+  pure (RpcEnv store)
+
+-- | Strictly read one seed file. The length forces the lazy read, so a
+-- missing or unreadable file raises here, inside 'try', and is
+-- reported on stderr instead of escaping mid-serve as an uncaught
+-- exception. See Note [Unified CLI dispatch].
+readSeed :: FilePath -> IO (FilePath, String)
+readSeed f = do
+  et <- try (do t <- readFile f
+                length t `seq` return t) :: IO (Either SomeException String)
+  case et of
+    Left e -> do
+      hPutStrLn stderr ("ghcd: cannot read seed " ++ show f ++ ": " ++ show e)
+      exitFailure
+    Right t -> return (f, t)
+
+-- | Resident newline-delimited MCP loop over the real dispatcher and a
+-- real epoch store (base epoch 0 installed at startup).
+-- See Note [Unified CLI dispatch].
+serveMcp :: [FilePath] -> IO ()
+serveMcp seeds = do
   hSetBuffering stdin LineBuffering
   hSetBuffering stdout LineBuffering
-  store <- newStore
-  epoch <- baseEpoch store [] []
-  loop epoch store
+  env <- initStore seeds
+  loop env
   where
-    loop epoch store = do
-      done <- isEOF
-      if done
-        then return ()
-        else do
-          line <- getLine
-          reply <- answerMcp store epoch line
-          case reply of
-            Nothing -> loop epoch store
-            Just out -> do
-              putStrLn (McpJson.renderJson out)
-              loop epoch store
+    loop env = do
+      mdone <- try isEOF :: IO (Either SomeException Bool)
+      case mdone of
+        Left _e -> return ()
+        Right True -> return ()
+        Right False -> do
+          mline <- try (hGetLine stdin) :: IO (Either SomeException String)
+          case mline of
+            Left _e2 -> return ()
+            Right line -> do
+              reply <- try (answerMcp env line)
+                :: IO (Either SomeException (Maybe JVal))
+              case reply of
+                Left _e3 -> return ()
+                Right Nothing -> loop env
+                Right (Just out) -> do
+                  ok <- tryEmitLine (McpJson.renderJson out)
+                  if ok then loop env else return ()
+    tryEmitLine s = do
+      r <- try (do
+        hPutStr stdout (s ++ "\n")
+        hFlush stdout) :: IO (Either SomeException ())
+      case r of
+        Left _e -> return False
+        Right () -> return True
 
 -- | Answer one JSON-RPC frame; 'Nothing' for notifications (no @id@).
-answerMcp :: MVar EpochStore -> EpochId -> String -> IO (Maybe JVal)
-answerMcp store epoch line = case McpJson.parseJson line of
+-- The envelope is validated fail-closed before any method runs,
+-- mirroring 'GhcdMcpJsonRpc.dispatchOne' (See Note [Strict JSON-RPC
+-- framing] there): @jsonrpc@ must be exactly @"2.0"@ (@-32600@,
+-- never a silent dispatch), @params@ must be an object when present
+-- (@-32602@), @method@ must be a string (@-32600@), and @id@ must be
+-- a string, number, or null when present (a boolean, array, or
+-- object id is @-32600@ with a null id). Error envelopes echo a
+-- valid id and use null otherwise.
+answerMcp :: RpcEnv -> String -> IO (Maybe JVal)
+answerMcp env line = case McpJson.parseJson line of
   Left _e -> return (Just (jObj [("jsonrpc", jStr "2.0"), ("id", jNull),
                                  ("error", jObj [("code", jNum (-32700)),
                                                  ("message", jStr "parse error")])]))
   Right req -> case req of
-    JObject kvs -> do
-      let mid = lookup "id" kvs
-          method = case lookup "method" kvs of
-            Just (JString m) -> Just m
-            Just _nonStr -> Nothing
-            Nothing -> Nothing
-      case (mid, method) of
-        (Nothing, _noId) -> return Nothing
-        (Just i, Just m) -> Just <$> callMcp store epoch i m
-        (Just i, Nothing) -> return (Just (errObj i (-32600) "missing method"))
-    JArray _xs -> return (Just notObject)
-    JString _s -> return (Just notObject)
-    JNumber _n -> return (Just notObject)
-    JBool _b -> return (Just notObject)
-    JNull -> return Nothing
-  where
-    notObject = jObj [("jsonrpc", jStr "2.0"), ("id", jNull),
+    JObject kvs -> case lookup "jsonrpc" kvs of
+      Just (JString v2) | v2 == "2.0" -> answerVersioned env kvs
+      _badVersion -> return (Just (errObj (idOrNull kvs) (-32600)
+        "invalid request: bad jsonrpc version"))
+    _nonObject -> return (Just (jObj [("jsonrpc", jStr "2.0"), ("id", jNull),
                       ("error", jObj [("code", jNum (-32600)),
-                                      ("message", jStr "not an object")])]
+                                      ("message", jStr "not an object")])]))
 
--- | Dispatch one MCP method against the live store.
-callMcp :: MVar EpochStore -> EpochId -> JVal -> String -> IO JVal
-callMcp store epoch i m
+-- | Version-checked envelope dispatch. See 'answerMcp'.
+answerVersioned :: RpcEnv -> [(String, JVal)] -> IO (Maybe JVal)
+answerVersioned env kvs = case lookup "params" kvs of
+  Just p | not (isObjP p) -> return (Just (errObj (idOrNull kvs) (-32602)
+    "invalid params: params must be an object"))
+  _okParams ->
+    let params = case lookup "params" kvs of
+          Just p@(JObject _) -> p
+          _otherwise -> jObj []
+    in case lookup "method" kvs of
+      Just (JString m) -> case lookup "id" kvs of
+        Nothing -> return Nothing
+        Just i | isValidId i -> callMcp env i m params
+        Just _badId -> return (Just (errObj jNull (-32600)
+          "invalid request: bad id"))
+      _badMethod -> return (Just (errObj (idOrNull kvs) (-32600)
+        "missing method"))
+  where
+    isObjP (JObject _) = True
+    isObjP _notObj = False
+
+-- | Dispatch one MCP method. Standard MCP methods first, then the
+-- native @ghcd.*@ dialect passed to the real dispatcher, then the
+-- legacy probes; anything else is @-32601@.
+-- See Note [Unified CLI dispatch].
+callMcp :: RpcEnv -> JVal -> String -> JVal -> IO (Maybe JVal)
+callMcp env i m params
   | m == "initialize" =
-      return (jObj [("jsonrpc", jStr "2.0"), ("id", i),
-                    ("result", jObj [("version", jStr ghcdVersion)])])
+      return (Just (jObj [("jsonrpc", jStr "2.0"), ("id", i),
+        ("result", jObj [("protocolVersion", jStr mcpProtocolVersion),
+                         ("capabilities", jObj [("tools", jObj [])]),
+                         ("serverInfo", jObj [("name", jStr "ghcd"),
+                                              ("version", jStr ghcdVersion)])])]))
+  | m == "notifications/initialized" = return Nothing
   | m == "tools/list" =
-      return (jObj [("jsonrpc", jStr "2.0"), ("id", i),
-                    ("result", jObj [("tools", jArr (map jStr mcpToolNames))])])
+      return (Just (jObj [("jsonrpc", jStr "2.0"), ("id", i),
+        ("result", jObj [("tools", jArr (map toolEntry toolNames))])]))
+  | m == "tools/call" = fmap Just (callTool env i params)
   | m == "ghcd.status" = do
-      found <- lookupEpoch store epoch
+      found <- lookupEpoch (rpcStore env) 0
       let live = case found of
                    Just _ep -> True
                    Nothing -> False
-      return (jObj [("jsonrpc", jStr "2.0"), ("id", i),
-                    ("result", jObj [("epoch", jNum (fromIntegral epoch)),
-                                     ("live", jBool live)])])
+      return (Just (jObj [("jsonrpc", jStr "2.0"), ("id", i),
+                    ("result", jObj [("epoch", jNum 0),
+                                     ("live", jBool live)])]))
   | m == "ping" =
-      return (jObj [("jsonrpc", jStr "2.0"), ("id", i),
-                    ("result", jObj [("pong", jBool True)])])
-  | "ghcd." `isPrefixOf` m =
-      return (errObj i (-32601) ("method not found: " ++ m))
+      return (Just (jObj [("jsonrpc", jStr "2.0"), ("id", i),
+                    ("result", jObj [("pong", jBool True)])]))
+  | "ghcd." `isPrefixOf` m = dispatchOne env
+      (jObj [("jsonrpc", jStr "2.0"), ("id", i),
+             ("method", jStr m), ("params", params)])
   | otherwise =
-      return (errObj i (-32601) ("method not found: " ++ m))
+      return (Just (errObj i (-32601) ("method not found: " ++ m)))
+
+-- | One @tools/list@ entry: the normative name, a one-line
+-- description, and a generic object schema (per-tool argument shapes
+-- are validated by the dispatcher, @-32602@ on misuse).
+toolEntry :: String -> JVal
+toolEntry name = jObj
+  [ ("name", jStr name)
+  , ("description", jStr (toolDesc name))
+  , ("inputSchema", jObj [("type", jStr "object")])
+  ]
+
+-- | One-line description per normative tool.
+toolDesc :: String -> String
+toolDesc name
+  | name == "ghcd.speculate_patch" = "Branch the base epoch with text edits and re-check the damaged cone"
+  | name == "ghcd.get_decl_slice" = "Minimal self-contained context for one declaration"
+  | name == "ghcd.inspect_holes" = "Typed holes with expected types, locals and candidates"
+  | name == "ghcd.fill_hole" = "Fill a typed hole with a type-checked candidate"
+  | name == "ghcd.audit_perf_facts" = "Stage-B lowered performance facts for one declaration"
+  | name == "ghcd.check_equiv" = "Differential equivalence check between two epochs"
+  | name == "ghcd.diagnostics" = "Workspace diagnostics for an epoch, optionally filtered by file"
+  | name == "ghcd.definition" = "Goto-definition span for a symbol in an epoch"
+  | name == "ghcd.references" = "Caller and callee references for a symbol in an epoch"
+  | name == "ghcd.dap_inspect" = "Validate and canonicalize a posted paused-thread snapshot"
+  | otherwise = "ghcd tool"
+
+-- | Dispatch one @tools/call@: @{"name", "arguments"}@ against the real
+-- dispatcher. An unknown tool name, a non-object @arguments@, or
+-- missing @name@\/@arguments@ is @-32602@, and a @file@ argument
+-- naming no loaded file is @-32602@; a tool-level failure keeps its
+-- dispatcher code (@-32000@ unknown epoch or symbol, @-32602@ bad
+-- tool params).
+-- See Note [Unified CLI dispatch].
+callTool :: RpcEnv -> JVal -> JVal -> IO JVal
+callTool env i params = case params of
+  JObject kvs -> case (lookup "name" kvs, lookup "arguments" kvs) of
+    (Just (JString name), Just args@(JObject _))
+      | name `elem` toolNames -> do
+          bad <- checkFileArg env args
+          case bad of
+            Just msg -> return (errObj i (-32602) msg)
+            Nothing -> do
+              r <- dispatchOne env (jObj [("jsonrpc", jStr "2.0"), ("id", i),
+                                         ("method", jStr name),
+                                         ("params", args)])
+              case r of
+                Just env' -> return (toolResult i env')
+                Nothing -> return (errObj i (-32600) "missing id")
+      | otherwise -> return (errObj i (-32602) ("unknown tool: " ++ name))
+    (Just (JString _name), Just _nonObject) ->
+      return (errObj i (-32602) "tools/call arguments must be an object")
+    (Just (JString _name), _) ->
+      return (errObj i (-32602) "tools/call needs name and arguments")
+    (Just _nonString, _) ->
+      return (errObj i (-32602) "tools/call needs a string name")
+    (Nothing, _) ->
+      return (errObj i (-32602) "tools/call needs name and arguments")
+  _nonObject ->
+    return (errObj i (-32602) "tools/call params must be an object")
+
+-- | A @file@ argument must name a file loaded in the target epoch
+-- (default epoch 0); anything else is @-32602@ instead of a silently
+-- empty diagnostic list. An unknown epoch is left for the dispatcher
+-- (@-32000@). See Note [Unified CLI dispatch].
+checkFileArg :: RpcEnv -> JVal -> IO (Maybe String)
+checkFileArg env (JObject kvs) = case lookup "file" kvs of
+  Just (JString f) -> do
+    let eid = case lookup "epoch" kvs of
+                Just (JNumber n) -> n
+                Just _nonNumber -> 0
+                Nothing -> 0
+    mep <- lookupEpoch (rpcStore env) (fromInteger eid)
+    case mep of
+      Nothing -> return Nothing
+      Just ep
+        | f `elem` Map.keys (epFiles ep) -> return Nothing
+        | otherwise -> return (Just ("unknown file: " ++ f))
+  Just _nonString -> return (Just "file must be a string")
+  Nothing -> return Nothing
+checkFileArg _ _ = return Nothing
+
+-- | Wrap a dispatcher envelope as a @tools/call@ result: a @result@
+-- becomes @content@ text, an @error@ keeps its code and message as a
+-- JSON-RPC error. See Note [Unified CLI dispatch].
+toolResult :: JVal -> JVal -> JVal
+toolResult i env' = case env' of
+  JObject kvs -> case lookup "result" kvs of
+    Just v -> jObj [("jsonrpc", jStr "2.0"), ("id", i),
+                    ("result", jObj
+                      [ ("content", jArr [jObj [("type", jStr "text"),
+                                               ("text", jStr (McpJson.renderJson v))]])
+                      , ("isError", jBool False)])]
+    Nothing -> case lookup "error" kvs of
+      Just (JObject eks) -> jObj [("jsonrpc", jStr "2.0"), ("id", i),
+                                  ("error", jObj eks)]
+      Just _nonObject -> errObj i (-32600) "bad dispatcher error"
+      Nothing -> errObj i (-32600) "bad dispatcher envelope"
+  _nonObject -> errObj i (-32600) "bad dispatcher envelope"
 
 -- | JSON-RPC error envelope through the real codec.
 errObj :: JVal -> Integer -> String -> JVal
@@ -324,12 +652,12 @@ selfCheck = do
       engineOk = case dapResp of
         RespOk _payload -> True
         RespError _msg -> False
-      mcpPayload = jObj [("tools", jArr (map jStr mcpToolNames))]
+      mcpPayload = jObj [("tools", jArr (map jStr toolNames))]
       mcpOk = case McpJson.parseJson (McpJson.renderJson mcpPayload) of
         Right v -> v == mcpPayload
         Left _e -> False
       storeOk = epoch == 0 && (case found of Just _ep -> True; Nothing -> False)
-      toolsOk = length mcpToolNames == 10
+      toolsOk = length toolNames == 10
       legs = [("green-cst-roundtrip", roundTrip), ("lsp-initialize", lspOk),
               ("dap-codec", dapOk), ("dap-engine-threads", engineOk),
               ("mcp-codec", mcpOk), ("mcp-store", storeOk),

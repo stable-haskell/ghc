@@ -24,6 +24,8 @@ module GhcdMcpJsonRpc
   ( dispatch
   , dispatchOne
   , symIdFromString
+  , isValidId
+  , idOrNull
   , RpcEnv (..)
   ) where
 

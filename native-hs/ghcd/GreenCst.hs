@@ -322,8 +322,15 @@ data ScanState = ScanState
   , ssModes :: ![LexMode]
   , ssToks :: ![Tok]
   , ssLineDirs :: ![(Line, Line)]
-  , ssTokMode :: !(Map.Map (Line, Col) [String])
-  , ssLineMode :: !(Map.Map Line [String])
+  -- Mode side channels accumulate as prepended association lists during
+  -- the scan (O(1) cons per token/line) and are frozen into 'Map's once
+  -- in 'scanOut' via 'Map.fromList' over the chronology-restored list:
+  -- identical maps to per-step 'Map.insert' (same key order, same
+  -- last-wins resolution) at a fraction of the allocation, since the
+  -- scan no longer threads ever-larger map thunks through every
+  -- character step. See Note [Checkpoint commutation].
+  , ssTokMode :: ![((Line, Col), [String])]
+  , ssLineMode :: ![(Line, [String])]
   } deriving (Show)
 
 -- | Full single-pass scan result: the token stream, coordinate rewrites,
@@ -342,7 +349,7 @@ data ScanOut = ScanOut
 pushTok :: TokKind -> Line -> Col -> String -> ScanState -> ScanState
 pushTok k l c t st = st
   { ssToks = Tok k l c t : ssToks st
-  , ssTokMode = Map.insert (l, c) (map modeTag (ssModes st)) (ssTokMode st)
+  , ssTokMode = ((l, c), map modeTag (ssModes st)) : ssTokMode st
   }
 
 -- | Advance past a newline already accounted inside a mode accumulator
@@ -352,7 +359,7 @@ stepLine :: ScanState -> ScanState
 stepLine st = st
   { ssLine = ssLine st + 1
   , ssCol = 0
-  , ssLineMode = Map.insert (ssLine st + 1) (map modeTag (ssModes st)) (ssLineMode st)
+  , ssLineMode = ((ssLine st + 1), map modeTag (ssModes st)) : ssLineMode st
   }
 
 -- | Emit a newline trivia token and advance. See Note [Lossless trivia].
@@ -370,11 +377,12 @@ scanToks src = let o = scanOut [MNormal] 1 src in (soToks o, soDirs o)
 -- commutation].
 scanOut :: [LexMode] -> Line -> String -> ScanOut
 scanOut modes ln src =
-  let st0 = ScanState ln 0 modes [] [] Map.empty
-              (Map.singleton ln (map modeTag modes))
+  let st0 = ScanState ln 0 modes [] [] [] [(ln, map modeTag modes)]
       st1 = go st0 src
   in ScanOut (reverse (ssToks st1)) (ordNub (reverse (ssLineDirs st1)))
-       (ssTokMode st1) (ssLineMode st1) (map modeTag (ssModes st1))
+       (Map.fromList (reverse (ssTokMode st1)))
+       (Map.fromList (reverse (ssLineMode st1)))
+       (map modeTag (ssModes st1))
 
 -- | Restartable scan entry: lex a (possibly suffix) source text from the
 -- given lexer-mode stack at the given absolute start line. The fresh
@@ -1003,7 +1011,15 @@ data CppInfo = CppInfo
   } deriving (Show)
 
 buildLineInfo :: [(String, Bool)] -> [String] -> Map.Map Line CppInfo
-buildLineInfo cfg ls = Map.fromList (goLines ls [] (Map.fromList cfg) 1)
+buildLineInfo cfg ls
+  -- Fast path: with no configured macros and no directive lines, every
+  -- line carries the identical default 'CppInfo' (empty stack, no deps,
+  -- active, no directive), so the map is empty and 'infoAt' answers the
+  -- default for every line. Bit-for-bit identical to the full build,
+  -- skipping an O(N) map construction on the overwhelmingly common
+  -- directive-free file. See Note [Checkpoint commutation].
+  | null cfg && not (any isDirectiveLine ls) = Map.empty
+  | otherwise = Map.fromList (goLines ls [] (Map.fromList cfg) 1)
   where
     goLines :: [String] -> CppStack -> Map.Map String Bool -> Line -> [(Line, CppInfo)]
     goLines [] _ _ _ = []
@@ -1728,8 +1744,11 @@ incremental doc sl newLines
       [] -> sl
     lseq = Seq.fromList newLines
     info = buildLineInfo cfg newLines
-    dirLinesNew = Set.fromList [n | (n, l) <- zip [1 ..] newLines
-                                   , isDirectiveLine l]
+    hasDirs = any isDirectiveLine newLines
+    dirLinesNew
+      | hasDirs = Set.fromList [n | (n, l) <- zip [1 ..] newLines
+                                  , isDirectiveLine l]
+      | otherwise = Set.empty
     bodyOk t = case style of
       BodyLayout _u45 -> tokLine t > wl
       BodyBraces -> case docBraceCol doc of
@@ -1772,17 +1791,37 @@ incremental doc sl newLines
           -- strictly before the restart line (a declaration and a
           -- directive never share a start line), so nothing regenerates
           -- twice.
-          dirChunksNew = [mkDirChunk info lmodes n l
-                         | (n, l) <- zip [1 ..] newLines
-                         , n >= restartLine, isDirectiveLine l]
+          dirChunksNew
+            | hasDirs = [mkDirChunk info lmodes n l
+                        | (n, l) <- zip [1 ..] newLines
+                        , n >= restartLine, isDirectiveLine l]
+            | otherwise = []
           newAssigned = assignKeysFrom prefixCounts
                           (mergeByLine dirChunksNew newDecl)
           newDirs = [(p, v) | (p, v) <- docLineDirs doc, p < sl]
                     ++ [(p, v) | (p, v) <- soDirs sufOut, p >= sl]
-          chunks = fixupExits (soFinalModes sufOut) (keepPrefix ++ newAssigned)
+          chunks = fixBoundary (soFinalModes sufOut) keepPrefix newAssigned
           newDoc = ModuleDoc (docName doc) style newLines chunks
                      newDirs cfg (docWhereLine doc) (docBraceCol doc)
       in (newDoc, diffStats doc newDoc)
+
+-- | Boundary-only exit fixup: 'fixupExits' rewrites every chunk exit to
+-- the next chunk entry, but every kept chunk except the last already
+-- carries that value (kept chunks are shared by pointer with identical
+-- successors, so their exits are unchanged). Only the last kept chunk
+-- (its successor is now the re-emitted suffix) and the fresh suffix
+-- chain need fixing: O(suffix) with a bit-for-bit identical result.
+-- See Note [Checkpoint commutation].
+fixBoundary :: [String] -> [Chunk] -> [Chunk] -> [Chunk]
+fixBoundary finals keep newAssigned =
+  case unsnoc keep of
+    Nothing -> fixupExits finals newAssigned
+    Just (ki, kl) ->
+      let firstEntry = case newAssigned of
+            (c : _) -> cpModes (chunkEntry c)
+            [] -> finals
+          kl' = kl { chunkExit = (chunkExit kl) { cpModes = firstEntry } }
+      in ki ++ [kl'] ++ fixupExits finals newAssigned
 
 -- | Total last-chunk projection.
 lastChunk :: [Chunk] -> Maybe Chunk

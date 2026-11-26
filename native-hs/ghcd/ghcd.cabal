@@ -28,10 +28,13 @@ executable ghcd
   main-is:          GhcdMain.hs
   hs-source-dirs:   .
                     ../got-info-table
+                    ../declscc
   build-depends:
       base >= 4.18 && < 5
     , bytestring
     , containers
+    , ghc
+    , ghc-boot
   other-modules:
       GreenCst
     , IncrementalChecker
@@ -44,3 +47,12 @@ executable ghcd
     , GhcdMcpTypes
     , GhcdMcpCore
     , GhcdMcpEpoch
+    , GhcdMcpTools
+    , GhcdMcpHs
+    , GhcdMcpJsonRpc
+    , GhcDiagnosticsJson
+    , GhcParserExtractor
+    , SurfaceSyntax
+  -- IncrementalChecker seals HSig/HSem with OS SHA-256: OpenSSL on Linux.
+  if os(linux)
+    extra-libraries: crypto

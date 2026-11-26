@@ -30,6 +30,7 @@ module LspServer
   , hieBytesWritten
   , serverDiagnostics
   , jsonEscape
+  , isExitRequest
   , mkSym
   , declStartOf
   , declRangeOf
@@ -919,7 +920,32 @@ handleJson srv msg = case parseJson msg of
       Nothing -> (srv, [respErr (reqId v) (-32600) "missing method"])
     Nothing -> (srv, [respErr (reqId v) (-32600) "missing method"])
 
+-- | Session predicate for the stdio framing loop: @True@ exactly for
+-- the @exit@ notification, after which the server terminates the
+-- process. 'parseJson' is total, so probing arbitrary bytes is safe.
 -- See Note [JSON-RPC parsing].
+isExitRequest :: String -> Bool
+isExitRequest s = case parseJson s of
+  Just v -> jField v "method" == Just (JStr "exit")
+  Nothing -> False
+
+-- Note [Stdio session methods]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The resident stdio loop speaks Content-Length-framed LSP 3.17, so the
+-- handler also serves the session lifecycle: @initialized@ (a
+-- notification, answered with nothing), @textDocument/didOpen@ (full
+-- text install, in real @textDocument.text@ shape or the flat legacy
+-- @text@ shape, followed by a @publishDiagnostics@ push),
+-- @textDocument/didChange@ (legacy flat @startLine@\/@endLine@\/@text@
+-- span edits, or a full-document @contentChanges@ @[{text}]@ replace),
+-- @shutdown@ (acked with a @null@ result) and @exit@ (a notification
+-- answered with nothing; the framing loop observes 'isExitRequest' and
+-- terminates the process).
+--
+-- See Note [Stdio session methods] at 'dispatch', 'openDoc',
+-- 'didChange' and 'isExitRequest'.
+
+-- See Note [JSON-RPC parsing]. See Note [Stdio session methods].
 dispatch :: ServerState -> String -> JVal -> (ServerState, [String])
 dispatch srv m msg = case m of
   "initialize" -> (srv, [respOk rid caps])
@@ -934,7 +960,11 @@ dispatch srv m msg = case m of
              ++ "[\"keyword\",\"variable\",\"operator\",\"string\","
              ++ "\"macro\",\"comment\"],\"tokenModifiers\":"
              ++ "[\"declaration\"]},\"full\":true,\"delta\":true}}}"
+  "initialized" -> (srv, [])
+  "textDocument/didOpen" -> openDoc srv msg
   "textDocument/didChange" -> didChange srv msg
+  "shutdown" -> (srv, [respOk (reqId msg) "null"])
+  "exit" -> (srv, [])
   "textDocument/diagnostic" -> (srv, [respOk rid body])
     where
       rid = reqId msg
@@ -967,23 +997,102 @@ diagJson :: (Int, String) -> String
 diagJson (l, d) =
   "{\"line\":" ++ show l ++ ",\"message\":\"" ++ jsonEscape d ++ "\"}"
 
--- | @didChange@: bounded CST repair + Wave-2 cone recheck + push
--- @publishDiagnostics@. Nothing touches the disk.
-didChange :: ServerState -> JVal -> (ServerState, [String])
-didChange srv msg =
-  let sl = fromMaybe 1 (optInt msg "startLine")
-      el = fromMaybe 1 (optInt msg "endLine")
-      txt = fromMaybe "" (optStr msg "text")
-      (doc', _stats) = applyEdit (srvDoc srv) sl el (lines txt)
-      srv' = refreshWorld (srvDoc srv) (srv { srvDoc = doc' })
+-- | Document text of an open/change notification: the real LSP
+-- @textDocument.text@ shape first, then the flat legacy @text@ shape
+-- (both via 'scopeOf', so @params@-wrapped and top-level forms work).
+-- See Note [Stdio session methods].
+docTextOf :: JVal -> Maybe String
+docTextOf v = case jField (scopeOf v) "textDocument" of
+  Just (JObj fs) -> case lookup "text" fs of
+    Just t -> case jStr t of
+      Just s -> Just s
+      Nothing -> optStr v "text"
+    Nothing -> optStr v "text"
+  _noDoc -> optStr v "text"
+
+-- | Full-document replacement text: @contentChanges@ holding one
+-- @[{text}]@ item replaces the whole document (LSP full sync). 'Nothing'
+-- when the notification carries a legacy span edit instead.
+-- See Note [Stdio session methods].
+fullChangeText :: JVal -> Maybe String
+fullChangeText v = case jField (scopeOf v) "contentChanges" of
+  Just (JArr (JObj fs : _rest)) -> case lookup "text" fs of
+    Just t -> jStr t
+    Nothing -> Nothing
+  _otherwise -> Nothing
+
+-- | Minimal decl metadata synthesized from one opened document's
+-- chunks: one decl per binder (signature unknown, body sliced from the
+-- chunk lines, no call edges or fixities), so an opened file is
+-- navigable without a build driver. Hover reports @inferred@ types;
+-- definition, references and diagnostics resolve file-wide from the
+-- token index. Directive chunks never become decls.
+-- See Note [Stdio session methods].
+declsOfDoc :: ModuleDoc -> [Decl]
+declsOfDoc doc =
+  [ Decl base Nothing SigComplete False body Nothing [] False False False
+  | (base, body) <- Map.toList bodies ]
+  where
+    ls0 = docLines doc
+    bodies = Map.fromListWith (\a b -> a ++ "\n" ++ b)
+      [ (baseKeyOf c, unlines (slice (chunkStartLine c) (chunkEndLine c)))
+      | c <- docChunks doc, not (take 1 (chunkKey c) == "#") ]
+    slice s e = take (max 0 (hi - lo + 1)) (drop (lo - 1) ls0)
+      where
+        lo = max 1 s
+        hi = min (length ls0) e
+
+-- | @didOpen@: install the full document text and push
+-- @publishDiagnostics@, acking when the notification carries an id.
+-- See Note [Stdio session methods].
+openDoc :: ServerState -> JVal -> (ServerState, [String])
+openDoc srv msg =
+  let txt = fromMaybe "" (docTextOf msg)
+      f = srvFile srv
+      doc0 = chunkModule [] txt
+      decls0 = declsOfDoc doc0
+      world0 = buildWorld decls0 [] []
+      srv' = ServerState doc0 world0 (buildIndex f doc0 world0) Map.empty 0
+                         (diagsOf doc0) f (symNamesOf (docName doc0) world0)
+                         (lineRangesOf doc0) Set.empty
       body = "{\"uri\":\"file://1\",\"diagnostics\":["
              ++ intercalate "," (map diagJson (srvDiags srv')) ++ "]}"
       ack = case jField msg "id" of
               Just v -> case jInt v of
-                Just i -> [respOk i "{\"applied\":true}"]
+                Just i -> [respOk i "{\"opened\":true}"]
                 Nothing -> []
               Nothing -> []
   in (srv', notif "textDocument/publishDiagnostics" body : ack)
+
+-- | @didChange@: bounded CST repair + Wave-2 cone recheck + push
+-- @publishDiagnostics@. Nothing touches the disk.
+-- See Note [Stdio session methods].
+didChange :: ServerState -> JVal -> (ServerState, [String])
+didChange srv msg =
+  case fullChangeText msg of
+    Just txt ->
+      let old = srvDoc srv
+          n = length (docLines old)
+          (doc', _stats) = applyEdit old 1 (n + 1) (lines txt)
+          srv' = refreshWorld old (srv { srvDoc = doc' })
+      in (srv', pushAndAck srv' msg)
+    Nothing ->
+      let sl = fromMaybe 1 (optInt msg "startLine")
+          el = fromMaybe 1 (optInt msg "endLine")
+          txt = fromMaybe "" (optStr msg "text")
+          (doc', _stats) = applyEdit (srvDoc srv) sl el (lines txt)
+          srv' = refreshWorld (srvDoc srv) (srv { srvDoc = doc' })
+      in (srv', pushAndAck srv' msg)
+  where
+    pushAndAck srv' m =
+      let body = "{\"uri\":\"file://1\",\"diagnostics\":["
+                 ++ intercalate "," (map diagJson (srvDiags srv')) ++ "]}"
+          ack = case jField m "id" of
+                  Just v -> case jInt v of
+                    Just i -> [respOk i "{\"applied\":true}"]
+                    Nothing -> []
+                  Nothing -> []
+      in notif "textDocument/publishDiagnostics" body : ack
 
 hoverJson :: ServerState -> JVal -> String
 hoverJson srv msg =

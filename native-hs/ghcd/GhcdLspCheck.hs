@@ -219,14 +219,17 @@ checkRepairLatency ctx = do
       t2 `seq` l2 `seq` warmup d (n - 1)
     loop _ 0 acc bestT = return (acc, bestT)
     loop doc n acc bestT = do
+      -- One repair per iteration: the timed repair's own stats feed the
+      -- touch bound (a second untimed repair per iteration only doubled
+      -- allocation and GC pressure between measurements without changing
+      -- what is asserted). See Note [Checkpoint commutation].
       let replacement = ["f100 x = x + " ++ show (1000 + n)]
-      (_, ns) <- timeNs $ do
+      ((t2, _l2), ns) <- timeNs $ do
         let (d2, s2) = applyEdit doc editLine (editLine + 1) replacement
-            t2 = rsTouched s2
-            l2 = length (docChunks d2)
-        t2 `seq` l2 `seq` return (t2, l2)
-      let (_, stats) = applyEdit doc editLine (editLine + 1) replacement
-      loop doc (n - 1) (ns : acc) (max bestT (rsTouched stats))
+            u2 = rsTouched s2
+            v2 = length (docChunks d2)
+        u2 `seq` v2 `seq` return (u2, v2)
+      loop doc (n - 1) (ns : acc) (max bestT t2)
     medianNs [] = 0
     medianNs xs = atNs xs (length xs `div` 2)
     lastNs [] = 0
