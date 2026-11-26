@@ -332,6 +332,22 @@ batchMessager = do
         else batchMsg
     )
 
+-- Note [No-code backend is typecheck-only success]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Effective @NoBackend@ (spelled @-fno-code@ on the command line or via
+-- an @OPTIONS_GHC@ pragma) means GHC typechecks but runs no codegen, so
+-- the codegen hook never fires and no JSTG document exists. A successful
+-- load is then success -- exit 0 with no documents -- exactly like
+-- @ghc -fno-code@ (testsuite @hiefile/should_compile@, @driver:T8101@,
+-- @parser/should_compile:read039@: the oracle exits 0, so the wrapper
+-- must too). Diagnostics still print verbatim, so @.stderr@ goldens keep
+-- verifying. The drivers consume this outcome through the shared
+-- contract "frontend rc 0 with no documents is typecheck-only success"
+-- (@executable_build@ in @scripts/ghc_jvm.py@,
+-- @DriverPipeline.run@): no validator, compiler, assembly, or publish
+-- stage runs and no artifact is produced. @--jstg-only@ keeps its own
+-- stricter boundary (literal and effective @-fno-code@ are refused
+-- loudly there); this Note governs the hook/driver route only.
 main :: IO ()
 main = do
   opts <- either usage pure . parseOpts =<< getArgs
@@ -374,7 +390,7 @@ main = do
   -- 'HasCallStack' backtrace (the handler runs inside 'Ghc', where the
   -- session logger and DynFlags 'printException' needs are available).
   let onSourceError e = G.printException e >> liftIO (exitWith (ExitFailure 1))
-  (ok, compiled) <- G.runGhc (Just libdir) $ G.handleSourceError onSourceError $ handleGhcException onGhcCommandError $ do
+  (ok, noCode, compiled) <- G.runGhc (Just libdir) $ G.handleSourceError onSourceError $ handleGhcException onGhcCommandError $ do
     env0 <- getSession
     df0 <- G.getSessionDynFlags
     let allowedBackend = backendName (backend df0)
@@ -471,13 +487,16 @@ main = do
           Nothing -> modifyIORef' failures ((name, ["no interface after compilation"]) :)
           Just h -> writeDocument dir written name (withInterface h (nubSort deps) doc)
     finalGraph <- G.getModuleGraph
-    pure (res, map (moduleNameString . ms_mod_name) (mgModSummaries finalGraph))
+    -- See Note [No-code backend is typecheck-only success].
+    dfFinal <- G.getSessionDynFlags
+    let noCode = backendName (backend dfFinal) == NoBackend
+    pure (res, noCode, map (moduleNameString . ms_mod_name) (mgModSummaries finalGraph))
   unless (G.succeeded ok) (exitWith (ExitFailure 1))
   fails <- readIORef failures
   forM_ (reverse fails) $ \(m, msgs) -> forM_ msgs $ \msg -> hPutStrLn stderr ("ghc-jvm-frontend: " ++ m ++ ": " ++ msg)
   docs <- readIORef written
   let docSet = Set.fromList docs
-      missing = if optHook opts then filter (`Set.notMember` docSet) compiled else []
+      missing = if optHook opts && not noCode then filter (`Set.notMember` docSet) compiled else []
   forM_ missing $ \m -> hPutStrLn stderr ("ghc-jvm-frontend: " ++ m ++ ": no JSTG document was written")
   when (not (null fails) || not (null missing)) (exitWith (ExitFailure 3))
   -- Quiet by default like @ghc -c@: the progress line prints only when

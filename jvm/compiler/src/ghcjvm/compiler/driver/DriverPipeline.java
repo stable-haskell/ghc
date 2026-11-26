@@ -212,7 +212,21 @@ public final class DriverPipeline {
       }
       List<Path> freshDocs = collectDocuments(jstgDir);
       if (freshDocs.isEmpty()) {
-        return failed(request, diagnostics, "frontend produced no JSTG document");
+        // Typecheck-only outcome (effective -fno-code, from argv or an
+        // OPTIONS_GHC pragma; see Note [No-code backend is typecheck-only
+        // success] in frontend/app/Main.hs): the frontend typechecked
+        // successfully and, exactly like `ghc -fno-code`, emitted no
+        // documents. There is nothing to validate, compile, or publish,
+        // so frontend success (rc 0, diagnostics forwarded verbatim above
+        // for oracle matching) is the whole result. The CLI maps OK to a
+        // quiet exit 0 with no artifact.
+        return new SourceDriver.Result(
+            SourceDriver.Status.OK,
+            null,
+            null,
+            "typecheck only: frontend produced no JSTG document",
+            request.timings() ? diagnostics.timings() : Map.of(),
+            0);
       }
 
       List<Path> bootDocs = bootPaths(resources);

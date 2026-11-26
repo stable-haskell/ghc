@@ -1275,6 +1275,22 @@ def lower_plan(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list[s
     return 0
 
 
+def frontend_typecheck_only(returncode: int, user_docs: list[str]) -> bool:
+    """True when a successful frontend run emitted no JSTG documents.
+
+    The only producer of this outcome is the frontend's NoBackend lane
+    (effective ``-fno-code``, from argv or an ``OPTIONS_GHC`` pragma;
+    see Note [No-code backend is typecheck-only success] in
+    ``frontend/app/Main.hs``): GHC typechecked successfully and emitted
+    no code, exactly like ``ghc -fno-code``. A nonzero frontend status
+    is never typecheck-only (diagnostics failed the compile), and
+    documents present always take the normal validator/compiler lane
+    (even when ``-fno-code`` merely rides along as a downstream-phase
+    value, e.g. ``-optc -fno-code``).
+    """
+    return returncode == 0 and not user_docs
+
+
 def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
                              src: Path, tmp: Path) -> list[str]:
     """Frontend argv for the executable pipeline.
@@ -1367,6 +1383,16 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         if fe.returncode != 0:
             return fe.returncode
         user_docs = sorted(str(p) for p in jstg.glob("*.jstg.json"))
+        if frontend_typecheck_only(fe.returncode, user_docs):
+            # Typecheck-only outcome (effective -fno-code): the frontend
+            # typechecked successfully and, exactly like `ghc -fno-code`,
+            # emitted no documents. There is nothing for the
+            # validator/compiler to consume, so frontend success (rc 0,
+            # diagnostics already forwarded verbatim above for oracle
+            # matching) is the whole result -- no downstream stage runs,
+            # no artifact publishes. See Note [No-code backend is
+            # typecheck-only success] in frontend/app/Main.hs.
+            return 0
         if not user_docs:
             print(f"{DEMO_PROG}: frontend produced no JSTG document", file=sys.stderr)
             return 1
