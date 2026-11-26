@@ -20,6 +20,13 @@
 -- alias for arbitrary @IO@ now fails closed under @CatRunIO@ like
 -- @runIO@ itself.
 --
+-- Slice 5 carries @-XCPP@ through the file gate and across module
+-- boundaries (See Note [PureTH Slice 5 CPP and multi-module shapes]):
+-- inactive conditional groups are dropped the way the oracle drops
+-- them, object-like macros expand before the scan, and sibling
+-- sources ('import's, quote-'#include's) are named for the driver
+-- gate to classify.
+--
 -- See Note [Frontend PhaseHooks Seam] in PhaseHooks.
 module GhcJvm.Frontend.PureThSplice
   ( ImpurityHit (..)
@@ -29,8 +36,18 @@ module GhcJvm.Frontend.PureThSplice
   , hasNestedTyped
   , pureDeclBuilders
   , pureEnvQueries
+  , hasCppDirectives
+  , hasCppPragma
+  , cppFileDefines
+  , expandCppForGate
+  , activeIncludes
+  , importsOfText
+  , importedModules
+  , includedFiles
   , findImpurity
+  , findImpurityWithDefines
   , pureThSpliceHook
+  , pureThSpliceHookWithDefines
   , pureThSpliceHooks
   ) where
 
@@ -269,15 +286,31 @@ bannedTokens =
 -- banned tokens first, then unknown quasi-quoters, then ill-scoped
 -- splice shapes (See Note [PureTH Slice 3 splice shapes]). 'Nothing'
 -- means the source is clean for hermetic splice expansion.
+--
+-- Slice 5 classifies the gate text ('expandCppForGate') when the
+-- source carries column-zero directives and the raw source
+-- otherwise, so directive-free verdicts stay byte-identical
+-- (See Note [PureTH Slice 5 CPP and multi-module shapes]).
 findImpurity :: String -> Maybe ImpurityHit
-findImpurity source = case firstTokenHit bannedTokens source of
+findImpurity = findImpurityWithDefines []
+
+-- | 'findImpurity' over caller-supplied command-line defines
+-- (@-DNAME@, @-DNAME=body@): predefined names decide '#ifdef' /
+-- '#ifndef' exactly as the oracle's command line does. The empty
+-- list is the file-local reading (command-line defines unknown).
+findImpurityWithDefines :: [(String, String)] -> String -> Maybe ImpurityHit
+findImpurityWithDefines predefined source = case firstTokenHit bannedTokens gate of
   Just hit -> Just hit
-  Nothing -> case findQuasi source of
+  Nothing -> case findQuasi gate of
     Just name ->
       if name `elem` blessedQuoters
-        then findIllScoped source
+        then findIllScoped gate
         else Just (ImpurityHit "CatRunIO" ("quasiquoter " ++ name) "unknown quasi-quoters may run arbitrary IO at compile time; use one of sql, regex, uri, fmt")
-    Nothing -> findIllScoped source
+    Nothing -> findIllScoped gate
+  where
+    gate
+      | hasCppDirectives source = expandCppForGate predefined source
+      | otherwise = source
 
 -- | Ill-scoped splice shapes (See Note [PureTH Slice 3 splice shapes]):
 -- the empty splice and the unclosed quasi-quote. Neither occurs in a
@@ -360,6 +393,491 @@ hasNestedTyped source =
     || countToken "$$(" source >= 2
     || ("[||" `isInfixOf` source && "$$(" `isInfixOf` source)
 
+-- Note [PureTH Slice 5 CPP and multi-module shapes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 5 closes the two divergences Slice 4 left against the native
+-- oracle @ghc@ when @-XCPP@ meets @-XTemplateHaskell@ or when a build
+-- spans several modules:
+--
+-- * Directives are column-zero: only a @#@ that is the very first
+--   character of the line starts a directive (an indented @#@ is
+--   ordinary source, and a column-zero @(#@ unboxed tuple is not a
+--   directive word). The gate keeps the no-CPP verdict
+--   byte-identical: sources without a column-zero directive word are
+--   classified exactly as before.
+-- * Directive lines never carry Haskell code the oracle parses
+--   (@#ifdef@, @#include@, @#line@, @#error@ and friends become blank
+--   lines after preprocessing), so they are dropped from the scan --
+--   except @#define@ lines, which are kept: a macro body can inject
+--   any identifier into the splice stream, and keeping the definition
+--   fails closed on impure bodies (including function-like bodies the
+--   gate does not expand) instead of hiding them.
+-- * Inactive conditional groups are dropped the way the oracle drops
+--   them: @#if 0@ is inactive, @#if 1@ is active, and @#ifdef@ /
+--   @#ifndef@ decide over the defined set (command-line @-D@ names
+--   plus the file's own active @#define@s). An undecidable @#if@
+--   expression stays active on every branch, so the gate never drops
+--   code the oracle might compile: a false refusal is fixed, a false
+--   pass is never introduced.
+-- * Object-like macro uses in active code expand before the scan (to a
+--   bounded fixpoint, string and character literals shielded), so a
+--   @#define@ that feeds a splice is judged by what the oracle parses,
+--   not by the macro name. Function-like bodies stay unexpanded but
+--   visible (see above), which is conservative in the same direction.
+-- * 'importedModules' / 'includedFiles' name the sibling sources the
+--   oracle compiles as part of the build (same-directory 'import's
+--   and active quote-'#include's); the driver gate classifies each
+--   one, so an impure helper can no longer bypass the file gate
+--   behind an innocent-looking top module.
+--
+-- 'findImpurity' classifies the gate text ('expandCppForGate') when
+-- the source carries directives and the raw source otherwise. The
+-- verdict still comes from the banned table alone. The pass-through
+-- value of a passing source is always the original text.
+--
+-- | Column-zero CPP directive words: the vocabulary the oracle's
+-- preprocessor honours on Haskell sources.
+cppDirectiveWords :: [String]
+cppDirectiveWords =
+  [ "define", "undef", "ifdef", "ifndef", "if", "elif", "else", "endif"
+  , "include", "import", "line", "error", "warning", "pragma"
+  , "ident", "sccs", "assert", "unassert"
+  ]
+
+-- | Whether the source carries a column-zero CPP directive: a @#@
+-- that is the very first character of a line, followed by a known
+-- directive word. A column-zero @(#@ tuple or a GNU @# 1@ linemarker
+-- is not a directive word, and an indented @#@ never counts.
+hasCppDirectives :: String -> Bool
+hasCppDirectives source = any isDirectiveLine (lines source)
+
+-- | Whether one line is a column-zero CPP directive line.
+isDirectiveLine :: String -> Bool
+isDirectiveLine ('#' : rest) = case directiveWordAfter rest of
+  (word, _) -> word `elem` cppDirectiveWords
+isDirectiveLine _ = False
+
+-- | Split a directive word off the text after @#@: leading blanks,
+-- then a macro-name-shaped word. Anything else is not a directive.
+directiveWordAfter :: String -> (String, String)
+directiveWordAfter rest =
+  let trimmed = dropWhile isBlank rest
+      (word, after) = spanWhile isGateNameChar trimmed
+  in (word, after)
+
+-- | Whether the source enables CPP through a @LANGUAGE@ pragma
+-- (the upstream @{-# LANGUAGE CPP #-}@ pattern, also honoured via
+-- @-XCPP@ \/ @-cpp@ on the command line, which only the driver sees).
+hasCppPragma :: String -> Bool
+hasCppPragma source = any pragmaEnablesCpp (lines source)
+  where
+    pragmaEnablesCpp ln =
+      "{-#" `isInfixOf` ln
+        && "LANGUAGE" `elem` words ln
+        && "CPP" `elem` map stripComma (words ln)
+    stripComma word = filter (/= ',') word
+
+-- | Macro-name characters: letters, @_@, @$@ (which the oracle
+-- accepts in identifiers), then digits as well. A tick is not a
+-- macro-name character (it belongs to Haskell identifiers, where it
+-- keeps @f'@ distinct from @f@ during expansion).
+isGateNameStart :: Char -> Bool
+isGateNameStart c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$'
+
+-- | Macro-name continuation characters.
+isGateNameChar :: Char -> Bool
+isGateNameChar c = isGateNameStart c || (c >= '0' && c <= '9')
+
+-- | Identifier characters for expansion: macro-name characters plus
+-- a tick, so a @#define f@ never fires inside @f'@.
+isGateIdentStart :: Char -> Bool
+isGateIdentStart = isGateNameStart
+
+-- | Identifier continuation characters for expansion.
+isGateIdentChar :: Char -> Bool
+isGateIdentChar c = isGateNameChar c || c == '\''
+
+-- | Parse a macro name at the head of the string.
+parseGateName :: String -> Maybe (String, String)
+parseGateName s = case s of
+  (c : rest)
+    | isGateNameStart c ->
+        let (name, after) = spanWhile isGateNameChar rest
+        in Just (c : name, after)
+  _other -> Nothing
+
+-- | Strip a fixed prefix, if present.
+stripGatePrefix :: String -> String -> Maybe String
+stripGatePrefix [] ys = Just ys
+stripGatePrefix _ [] = Nothing
+stripGatePrefix (p : ps) (y : ys)
+  | p == y = stripGatePrefix ps ys
+  | otherwise = Nothing
+
+-- | Trim blank edges.
+trimGate :: String -> String
+trimGate s = reverse (dropWhile isBlank (reverse (dropWhile isBlank s)))
+
+-- | One conditional-group frame: the conjunction above the group,
+-- whether a branch was taken, whether @#else@ was seen, and whether
+-- the current branch is live.
+data CppFrame = CppFrame
+  { frameOuter :: Bool
+  , frameTaken :: Bool
+  , frameSawElse :: Bool
+  , frameActive :: Bool
+  }
+
+-- | The gate-pass accumulator: emitted lines, collected active
+-- quote-includes, first-seen define order, the define environment
+-- (@Nothing@ marks a function-like name: defined for conditionals,
+-- never expanded), and the conditional stack.
+data GateAccum = GateAccum
+  { accOut :: [String]
+  , accIncludes :: [String]
+  , accDefineOrder :: [String]
+  , accDefines :: [(String, Maybe String)]
+  , accCond :: [CppFrame]
+  }
+
+-- | Whether the current position is live (every enclosing branch is).
+gateLive :: GateAccum -> Bool
+gateLive st = all frameActive (accCond st)
+
+-- | Replace the conditional stack, keeping every other field.
+withCond :: GateAccum -> [CppFrame] -> GateAccum
+withCond st frames =
+  GateAccum (accOut st) (accIncludes st) (accDefineOrder st) (accDefines st) frames
+
+-- | Whether a name is defined (object-like, function-like, or
+-- command-line predefined).
+isGateDefined :: [(String, Maybe String)] -> String -> Bool
+isGateDefined defs name = any (\(n, _) -> n == name) defs
+
+-- | The object-like environment only (function-like names never expand).
+objectDefines :: [(String, Maybe String)] -> [(String, String)]
+objectDefines defs = case defs of
+  [] -> []
+  ((name, Just body) : rest) -> (name, body) : objectDefines rest
+  ((_, Nothing) : rest) -> objectDefines rest
+
+-- | Insert or replace a define, recording first-seen order.
+insertGateDefine :: GateAccum -> String -> Maybe String -> GateAccum
+insertGateDefine st name body =
+  GateAccum
+    (accOut st)
+    (accIncludes st)
+    (if name `elem` accDefineOrder st then accDefineOrder st else accDefineOrder st ++ [name])
+    (insertAssoc name body (accDefines st))
+    (accCond st)
+  where
+    insertAssoc _ _ [] = [(name, body)]
+    insertAssoc key val ((k, v) : rest)
+      | k == key = (key, val) : rest
+      | otherwise = (k, v) : insertAssoc key val rest
+
+-- | Delete a define, keeping first-seen order for reporting.
+deleteGateDefine :: GateAccum -> String -> GateAccum
+deleteGateDefine st name =
+  GateAccum
+    (accOut st)
+    (accIncludes st)
+    (accDefineOrder st)
+    (filter (\(n, _) -> n /= name) (accDefines st))
+    (accCond st)
+
+-- | Parse a @#define@ payload: the name, and the object body unless a
+-- @(@ immediately follows the name (function-like, exactly as the
+-- oracle decides it).
+parseGateDefine :: String -> Maybe (String, Maybe String)
+parseGateDefine expr = case parseGateName (dropWhile isBlank expr) of
+  Nothing -> Nothing
+  Just (name, after) -> case after of
+    ('(' : _) -> Just (name, Nothing)
+    _other -> Just (name, Just (trimGate (dropWhile isBlank after)))
+
+-- | Decide an @#if@ expression: @1@ is live, @0@ is dead, and
+-- @defined@ queries (bare or parenthesised) decide over the
+-- environment. Anything else is undecidable ('Nothing'), which the
+-- caller keeps live on every branch.
+evalGateIf :: [(String, Maybe String)] -> String -> Maybe Bool
+evalGateIf defs expr =
+  let s = dropWhile isBlank expr
+  in if s == "1"
+    then Just True
+    else if s == "0"
+      then Just False
+      else evalGateDefined defs s
+
+-- | Decide a @defined@ query, if one opens here.
+evalGateDefined :: [(String, Maybe String)] -> String -> Maybe Bool
+evalGateDefined defs s = case stripGatePrefix "defined" s of
+  Nothing -> Nothing
+  Just after ->
+    let u = dropWhile isBlank after
+    in case u of
+      ('(' : rest) -> case parseGateName (dropWhile isBlank rest) of
+        Just (name, afterName) -> case dropWhile isBlank afterName of
+          (')' : _) -> Just (isGateDefined defs name)
+          _other -> Nothing
+        Nothing -> Nothing
+      _other -> case parseGateName u of
+        Just (name, _) -> Just (isGateDefined defs name)
+        Nothing -> Nothing
+
+-- | Push a conditional frame: a decided-true branch is live and
+-- taken; a decided-false branch under a live outer is dead; an
+-- undecidable or malformed condition stays live on every branch
+-- (taken stays clear so @#else@ stays live too).
+pushGate :: GateAccum -> Maybe Bool -> GateAccum
+pushGate st cond =
+  let outer = gateLive st
+      live = outer && cond == Just True
+      taken = cond == Just True
+  in withCond st (CppFrame outer taken False live : accCond st)
+
+-- | The single gate pass: directive-aware filtering with macro
+-- expansion on live content lines (see Note [PureTH Slice 5 CPP and
+-- multi-module shapes]). Total: malformed directives are dropped
+-- without failing, so the frontend still owns the genuine error.
+runGatePass :: [(String, String)] -> String -> GateAccum
+runGatePass predefined source = foldLines initial (lines source)
+  where
+    initial =
+      GateAccum [] [] [] [(name, Just body) | (name, body) <- predefined] []
+    foldLines st [] = st
+    foldLines st (ln : rest) = foldLines (gateLine st ln) rest
+
+-- | Classify one line: directives drive the conditional stack and
+-- the define environment; live content lines expand and emit.
+gateLine :: GateAccum -> String -> GateAccum
+gateLine st ln = case ln of
+  ('#' : after) -> case directiveWordAfter after of
+    (word, expr)
+      | word `elem` cppDirectiveWords -> gateDirective st ln word expr
+      | otherwise -> gateContent st ln
+  _other -> gateContent st ln
+
+-- | Emit a content line when live, expanding object-like macros.
+gateContent :: GateAccum -> String -> GateAccum
+gateContent st ln
+  | gateLive st =
+      GateAccum
+        (expandGateLine (objectDefines (accDefines st)) ln : accOut st)
+        (accIncludes st)
+        (accDefineOrder st)
+        (accDefines st)
+        (accCond st)
+  | otherwise = st
+
+-- | Handle one known directive (the line is dropped from the scan,
+-- except @#define@ lines, which stay visible so impure macro bodies
+-- fail closed even when the gate does not expand them).
+gateDirective :: GateAccum -> String -> String -> String -> GateAccum
+gateDirective st ln word expr = case word of
+  "define" ->
+    if gateLive st
+      then case parseGateDefine expr of
+        Nothing -> GateAccum (ln : accOut st) (accIncludes st) (accDefineOrder st) (accDefines st) (accCond st)
+        Just (name, body) ->
+          let st2 = insertGateDefine st name body
+          in GateAccum (ln : accOut st2) (accIncludes st2) (accDefineOrder st2) (accDefines st2) (accCond st2)
+      else st
+  "undef" ->
+    if gateLive st
+      then case parseGateName (dropWhile isBlank expr) of
+        Just (name, _) -> deleteGateDefine st name
+        Nothing -> st
+      else st
+  "ifdef" -> case parseGateName (dropWhile isBlank expr) of
+    Just (name, _) -> pushGate st (Just (isGateDefined (accDefines st) name))
+    Nothing -> pushGate st Nothing
+  "ifndef" -> case parseGateName (dropWhile isBlank expr) of
+    Just (name, _) -> pushGate st (Just (not (isGateDefined (accDefines st) name)))
+    Nothing -> pushGate st Nothing
+  "if" -> pushGate st (evalGateIf (accDefines st) expr)
+  "elif" -> elifGate st expr
+  "else" -> elseGate st
+  "endif" -> withCond st (drop 1 (accCond st))
+  "include" -> includeGate st expr
+  "import" -> includeGate st expr
+  _other -> st
+
+-- | An @#elif@: decided under a live, untaken, @#else@-free frame;
+-- undecidable keeps the branch live without taking it.
+elifGate :: GateAccum -> String -> GateAccum
+elifGate st expr = case accCond st of
+  [] -> st
+  (fr : rest)
+    | frameSawElse fr -> st
+    | not (frameOuter fr) -> st
+    | frameTaken fr ->
+        withCond st (CppFrame (frameOuter fr) True (frameSawElse fr) False : rest)
+    | otherwise -> case evalGateIf (accDefines st) expr of
+        Just True ->
+          withCond st (CppFrame (frameOuter fr) True (frameSawElse fr) (frameOuter fr) : rest)
+        Just False ->
+          withCond st (CppFrame (frameOuter fr) False (frameSawElse fr) False : rest)
+        Nothing ->
+          withCond st (CppFrame (frameOuter fr) False (frameSawElse fr) (frameOuter fr) : rest)
+
+-- | An @#else@: live exactly when the outer is live and nothing was taken.
+elseGate :: GateAccum -> GateAccum
+elseGate st = case accCond st of
+  [] -> st
+  (fr : rest)
+    | frameSawElse fr -> st
+    | otherwise ->
+        let live = frameOuter fr && not (frameTaken fr)
+        in withCond st (CppFrame (frameOuter fr) True True live : rest)
+
+-- | Collect an active quote- or angle-include for the driver to classify.
+includeGate :: GateAccum -> String -> GateAccum
+includeGate st expr = case parseGateInclude expr of
+  Just name
+    | gateLive st ->
+        GateAccum (accOut st) (name : accIncludes st) (accDefineOrder st) (accDefines st) (accCond st)
+  _other -> st
+
+-- | Parse an include payload: @"..."@ or @<...>@.
+parseGateInclude :: String -> Maybe String
+parseGateInclude expr = case dropWhile isBlank expr of
+  ('"' : rest) -> case break (== '"') rest of
+    (name, _ : _) -> Just name
+    _other -> Nothing
+  ('<' : rest) -> case break (== '>') rest of
+    (name, _ : _) -> Just name
+    _other -> Nothing
+  _other -> Nothing
+
+-- | The gate text: live content lines with macros expanded, joined
+-- back for the banned-table scan.
+expandCppForGate :: [(String, String)] -> String -> String
+expandCppForGate predefined source =
+  unlines (reverse (accOut (runGatePass predefined source)))
+
+-- | Active includes in source order (quote and angle alike; the
+-- driver resolves them against the source parent and @-I@ dirs).
+activeIncludes :: [(String, String)] -> String -> [String]
+activeIncludes predefined source =
+  reverse (accIncludes (runGatePass predefined source))
+
+-- | Quote- and angle-includes active under the file-local defines.
+includedFiles :: String -> [String]
+includedFiles = activeIncludes []
+
+-- | File-local defines in first-seen order (object-like and
+-- function-like alike): the vocabulary a @#define@-fed splice may use.
+cppFileDefines :: String -> [String]
+cppFileDefines source =
+  let final = runGatePass [] source
+      live = map fst (accDefines final)
+  in filter (`elem` live) (accDefineOrder final)
+
+-- | Take a @"..."@ literal (escapes honoured; an unterminated
+-- string runs to end of line).
+takeGateString :: String -> (String, String)
+takeGateString s = case s of
+  ('"' : rest) -> goGateString "\"" rest
+  _other -> ("", s)
+  where
+    goGateString acc t = case t of
+      [] -> (acc, [])
+      ('\\' : d : ds) -> goGateString (acc ++ ['\\', d]) ds
+      ('\\' : []) -> (acc ++ "\\", [])
+      ('"' : ds) -> (acc ++ "\"", ds)
+      (d : ds) -> goGateString (acc ++ [d]) ds
+
+-- | Take a @'..'@ character literal when one opens here; a lone
+-- tick (as in @f'@) is not a literal and yields 'Nothing'.
+takeGateCharLit :: String -> Maybe (String, String)
+takeGateCharLit s = case s of
+  ('\'' : rest) -> case rest of
+    [] -> Nothing
+    _other -> lexGateChar "'" rest
+  _other -> Nothing
+  where
+    lexGateChar acc t = case t of
+      [] -> Nothing
+      ('\'' : ds) -> Just (acc ++ "'", ds)
+      ('\\' : d : ds) -> lexGateChar (acc ++ ['\\', d]) ds
+      ('\\' : []) -> Nothing
+      (d : ds) -> lexGateChar (acc ++ [d]) ds
+
+-- | Expand object-like macros on one line (literals shielded) to a
+-- bounded fixpoint, so recursive defines terminate.
+expandGateLine :: [(String, String)] -> String -> String
+expandGateLine defs ln = expandFix 64 ln
+  where
+    expandFix :: Int -> String -> String
+    expandFix n cur
+      | n <= 0 = cur
+      | otherwise =
+          let nxt = expandOnce cur
+          in if nxt == cur then cur else expandFix (n - 1) nxt
+    expandOnce s = case s of
+      [] -> []
+      ('"' : _) ->
+        let (lit, rest) = takeGateString s
+        in lit ++ expandOnce rest
+      ('\'' : _) -> case takeGateCharLit s of
+        Just (lit, rest) -> lit ++ expandOnce rest
+        Nothing -> '\'' : expandOnce (drop 1 s)
+      (c : rest)
+        | isGateIdentStart c ->
+            let (name, after) = spanWhile isGateIdentChar rest
+                full = c : name
+            in case lookup full defs of
+              Just body -> body ++ expandOnce after
+              Nothing -> full ++ expandOnce after
+        | otherwise -> c : expandOnce rest
+
+-- | Cut a @--@ line comment, respecting string and character
+-- literals (a commented-out @import@ names nothing).
+stripGateComment :: String -> String
+stripGateComment = strip
+  where
+    strip s = case s of
+      [] -> []
+      ('"' : _) ->
+        let (lit, rest) = takeGateString s
+        in lit ++ strip rest
+      ('\'' : _) -> case takeGateCharLit s of
+        Just (lit, rest) -> lit ++ strip rest
+        Nothing -> '\'' : strip (drop 1 s)
+      ('-' : '-' : _) -> []
+      (c : rest) -> c : strip rest
+
+-- | Whether a word is a Haskell module name (capitalised, dotted).
+isModuleName :: String -> Bool
+isModuleName s = case s of
+  (c : rest) -> c >= 'A' && c <= 'Z' && all isModChar rest
+  [] -> False
+  where
+    isModChar d = isGateNameChar d || d == '.' || d == '\''
+
+-- | 'import' declarations of already gate-filtered text, in source
+-- order: @import [qualified] [safe] [{-# SOURCE #-}] Mod.Name@.
+importsOfText :: String -> [String]
+importsOfText text = concatMap importOfLine (lines text)
+  where
+    importOfLine ln = case words (stripGateComment ln) of
+      ("import" : rest) -> case dropImportQual rest of
+        (modName : _) | isModuleName modName -> [modName]
+        _other -> []
+      _other -> []
+    dropImportQual ("qualified" : xs) = dropImportSafe xs
+    dropImportQual xs = dropImportSafe xs
+    dropImportSafe ("safe" : xs) = dropImportSource xs
+    dropImportSafe xs = dropImportSource xs
+    dropImportSource ("{-#" : "SOURCE" : "#-}" : xs) = xs
+    dropImportSource xs = xs
+
+-- | 'import's of the source after file-local gate filtering.
+importedModules :: String -> [String]
+importedModules source = importsOfText (expandCppForGate [] source)
+
 -- | The first banned token hit in table order, if any.
 firstTokenHit :: [(String, String, String)] -> String -> Maybe ImpurityHit
 firstTokenHit [] _ = Nothing
@@ -402,10 +920,20 @@ isTokenChar c =
 -- through untouched, pure splice sources pass through for frontend
 -- expansion, and impure sources fail closed with an attributed
 -- refusal. Never throws and never performs I\/O.
+--
+-- Slice 5 keeps the pass-through value byte-identical: a passing
+-- source is returned unchanged (the gate text is classification-only,
+-- never a rewrite).
+-- (See Note [PureTH Slice 5 CPP and multi-module shapes]).
 pureThSpliceHook :: SpliceHook
-pureThSpliceHook modName source
+pureThSpliceHook = pureThSpliceHookWithDefines []
+
+-- | 'pureThSpliceHook' over caller-supplied command-line defines
+-- (See 'findImpurityWithDefines').
+pureThSpliceHookWithDefines :: [(String, String)] -> SpliceHook
+pureThSpliceHookWithDefines predefined modName source
   | not (hasSpliceMarkers source) = Right source
-  | otherwise = case findImpurity source of
+  | otherwise = case findImpurityWithDefines predefined source of
       Nothing -> Right source
       Just hit -> Left (PhaseHookRefusal "fphSplicePureTh" (renderHit modName hit))
 

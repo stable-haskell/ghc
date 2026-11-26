@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler.driver;
 
+import ghcjvm.compiler.SourceDriver;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Opt-in {@code PureTH} splice gate for the source-build driver.
@@ -43,6 +50,14 @@ import java.util.Optional;
  * qLocation} / {@code qLookupName}, nested typed brackets and
  * splices) and closes the {@code qRunIO} gap. See Note [PureTH Slice
  * 4 declaration and environment shapes] in {@code
+ * GhcJvm.Frontend.PureThSplice}.
+ *
+ * <p>Slice 5 carries {@code -XCPP} through the file gate and across
+ * module boundaries: inactive conditional groups are dropped the way
+ * the oracle drops them, object-like macros expand before the scan,
+ * and sibling sources ({@code import}s, quote-{@code #include}s)
+ * are classified too. See Note [PureTH Slice 5 CPP and
+ * multi-module shapes] in {@code
  * GhcJvm.Frontend.PureThSplice}.
  *
  * <p>See Note [Frontend PhaseHooks Seam] in PhaseHooks.
@@ -266,6 +281,714 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   private static final List<String> PURE_ENV_QUERIES =
       List.of("qReifyInstances", "qLocation", "qLookupName", "qReify");
 
+  /** Column-zero CPP directive words: the vocabulary the oracle honours. */
+  private static final List<String> CPP_DIRECTIVE_WORDS = List.of(
+      "define", "undef", "ifdef", "ifndef", "if", "elif", "else", "endif",
+      "include", "import", "line", "error", "warning", "pragma",
+      "ident", "sccs", "assert", "unassert");
+
+  /** Bound on sibling sources classified per build: termination, never a pass. */
+  private static final int MAX_SIBLING_FILES = 128;
+
+  /** One conditional-group frame: outer conjunction, taken, else-seen, live. */
+  private record CondFrame(boolean outer, boolean taken, boolean sawElse, boolean active) {}
+
+  /**
+   * The gate define environment: object-like bodies expand, function-like
+   * names are only defined for conditionals, and insertion order reports
+   * file-local defines deterministically.
+   */
+  static final class CppDefineEnv {
+    final Map<String, String> objects = new LinkedHashMap<>();
+    final Set<String> functionLike = new LinkedHashSet<>();
+    final List<String> order = new ArrayList<>();
+
+    boolean isDefined(String name) {
+      return objects.containsKey(name) || functionLike.contains(name);
+    }
+
+    void defineObject(String name, String body) {
+      if (!objects.containsKey(name) && !functionLike.contains(name)) {
+        order.add(name);
+      }
+      functionLike.remove(name);
+      objects.put(name, body);
+    }
+
+    void defineFunction(String name) {
+      if (!objects.containsKey(name) && !functionLike.contains(name)) {
+        order.add(name);
+      }
+      objects.remove(name);
+      functionLike.add(name);
+    }
+
+    void undefine(String name) {
+      objects.remove(name);
+      functionLike.remove(name);
+    }
+
+    CppDefineEnv copy() {
+      CppDefineEnv dup = new CppDefineEnv();
+      dup.objects.putAll(objects);
+      dup.functionLike.addAll(functionLike);
+      dup.order.addAll(order);
+      return dup;
+    }
+  }
+
+  /** One gate pass: emitted lines, active includes, env, conditional stack. */
+  private static final class GatePass {
+    final List<String> out = new ArrayList<>();
+    final List<String> includes = new ArrayList<>();
+    final CppDefineEnv env;
+    final Deque<CondFrame> stack = new ArrayDeque<>();
+
+    GatePass(CppDefineEnv env) {
+      this.env = env;
+    }
+
+    boolean live() {
+      for (CondFrame frame : stack) {
+        if (!frame.active()) {
+          return false;
+        }
+      }
+      return true;
+    }
+  }
+
+  /**
+   * Whether the source carries a column-zero CPP directive: a {@code #}
+   * that is the very first character of a line, followed by a known
+   * directive word. Mirrors the Haskell {@code hasCppDirectives}.
+   */
+  public static boolean hasCppDirectives(String source) {
+    Objects.requireNonNull(source, "source");
+    for (String line : linesOf(source)) {
+      if (isDirectiveLine(line)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether one line is a column-zero CPP directive line. */
+  static boolean isDirectiveLine(String line) {
+    if (line.isEmpty() || line.charAt(0) != '#') {
+      return false;
+    }
+    String[] word = directiveWordAfter(line.substring(1));
+    return CPP_DIRECTIVE_WORDS.contains(word[0]);
+  }
+
+  /** Splits the directive word off the text after {@code #}. */
+  static String[] directiveWordAfter(String rest) {
+    int i = 0;
+    while (i < rest.length() && isBlank(rest.charAt(i))) {
+      i++;
+    }
+    int j = i;
+    while (j < rest.length() && isGateNameChar(rest.charAt(j))) {
+      j++;
+    }
+    return new String[] {rest.substring(i, j), rest.substring(j)};
+  }
+
+  /**
+   * Whether the source enables CPP through a {@code LANGUAGE} pragma
+   * (the upstream {@code {-# LANGUAGE CPP #-}} pattern).
+   */
+  public static boolean hasCppPragma(String source) {
+    Objects.requireNonNull(source, "source");
+    for (String line : linesOf(source)) {
+      if (line.contains("{-#")) {
+        boolean language = false;
+        boolean cpp = false;
+        for (String token : line.split("\\s+")) {
+          if (token.equals("LANGUAGE")) {
+            language = true;
+          }
+          if (token.replace(",", "").equals("CPP")) {
+            cpp = true;
+          }
+        }
+        if (language && cpp) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * File-local defines in first-seen order (object-like and
+   * function-like alike).
+   */
+  public static List<String> cppFileDefines(String source) {
+    Objects.requireNonNull(source, "source");
+    GatePass pass = runGatePass(new CppDefineEnv(), source);
+    List<String> live = new ArrayList<>();
+    for (String name : pass.env.order) {
+      if (pass.env.isDefined(name)) {
+        live.add(name);
+      }
+    }
+    return List.copyOf(live);
+  }
+
+  /**
+   * The gate text: live content lines with object-like macros expanded,
+   * joined back for the banned-table scan. Directive-free sources are
+   * returned with normalized line breaks only.
+   */
+  public static String expandCppForGate(CppDefineEnv predefined, String source) {
+    Objects.requireNonNull(predefined, "predefined");
+    Objects.requireNonNull(source, "source");
+    GatePass pass = runGatePass(predefined.copy(), source);
+    return String.join("\n", pass.out) + (pass.out.isEmpty() ? "" : "\n");
+  }
+
+  /**
+   * Active includes in source order (quote and angle alike; the driver
+   * resolves them against the source parent and {@code -I} dirs).
+   */
+  public static List<String> activeIncludes(CppDefineEnv predefined, String source) {
+    Objects.requireNonNull(predefined, "predefined");
+    Objects.requireNonNull(source, "source");
+    GatePass pass = runGatePass(predefined.copy(), source);
+    return List.copyOf(pass.includes);
+  }
+
+  /** Quote- and angle-includes active under the file-local defines. */
+  public static List<String> includedFiles(String source) {
+    Objects.requireNonNull(source, "source");
+    return activeIncludes(new CppDefineEnv(), source);
+  }
+
+  /** Runs the single gate pass over every line. */
+  static GatePass runGatePass(CppDefineEnv env, String source) {
+    GatePass pass = new GatePass(env);
+    for (String line : linesOf(source)) {
+      gateLine(pass, line);
+    }
+    return pass;
+  }
+
+  /** Classifies one line: directives drive the stack, live lines expand. */
+  static void gateLine(GatePass pass, String line) {
+    if (!line.isEmpty() && line.charAt(0) == '#') {
+      String[] word = directiveWordAfter(line.substring(1));
+      if (CPP_DIRECTIVE_WORDS.contains(word[0])) {
+        gateDirective(pass, line, word[0], word[1]);
+      } else {
+        gateContent(pass, line);
+      }
+    } else {
+      gateContent(pass, line);
+    }
+  }
+
+  /** Emits a content line when live, expanding object-like macros. */
+  static void gateContent(GatePass pass, String line) {
+    if (pass.live()) {
+      pass.out.add(expandGateLine(pass.env.objects, line));
+    }
+  }
+
+  /** Handles one known directive (see the Haskell Note for the policy). */
+  static void gateDirective(GatePass pass, String line, String word, String expr) {
+    switch (word) {
+      case "define" -> {
+        if (pass.live()) {
+          String[] parsed = parseGateDefine(expr);
+          if (parsed == null) {
+            pass.out.add(line);
+          } else if (parsed[1] == null) {
+            pass.env.defineFunction(parsed[0]);
+            pass.out.add(line);
+          } else {
+            pass.env.defineObject(parsed[0], parsed[1]);
+            pass.out.add(line);
+          }
+        }
+      }
+      case "undef" -> {
+        if (pass.live()) {
+          String[] parsed = parseGateName(skipBlanks(expr));
+          if (parsed != null) {
+            pass.env.undefine(parsed[0]);
+          }
+        }
+      }
+      case "ifdef" -> {
+        String[] parsed = parseGateName(skipBlanks(expr));
+        pushGate(pass, parsed == null ? null : pass.env.isDefined(parsed[0]));
+      }
+      case "ifndef" -> {
+        String[] parsed = parseGateName(skipBlanks(expr));
+        pushGate(pass, parsed == null ? null : !pass.env.isDefined(parsed[0]));
+      }
+      case "if" -> pushGate(pass, evalGateIf(pass.env, expr));
+      case "elif" -> elifGate(pass, expr);
+      case "else" -> elseGate(pass);
+      case "endif" -> {
+        if (!pass.stack.isEmpty()) {
+          pass.stack.pop();
+        }
+      }
+      case "include", "import" -> {
+        String name = parseGateInclude(expr);
+        if (name != null && pass.live()) {
+          pass.includes.add(name);
+        }
+      }
+      default -> {
+        // #line, #error, #warning and friends: dropped from the scan.
+      }
+    }
+  }
+
+  /** Pushes a conditional frame (undecidable stays live, untaken). */
+  static void pushGate(GatePass pass, Boolean cond) {
+    boolean outer = pass.live();
+    boolean live = outer && Boolean.TRUE.equals(cond);
+    boolean taken = Boolean.TRUE.equals(cond);
+    pass.stack.push(new CondFrame(outer, taken, false, live));
+  }
+
+  /** An {@code #elif}: decided under a live, untaken, else-free frame. */
+  static void elifGate(GatePass pass, String expr) {
+    if (pass.stack.isEmpty()) {
+      return;
+    }
+    CondFrame frame = pass.stack.pop();
+    if (frame.sawElse() || !frame.outer()) {
+      pass.stack.push(frame);
+      return;
+    }
+    if (frame.taken()) {
+      pass.stack.push(new CondFrame(frame.outer(), true, frame.sawElse(), false));
+      return;
+    }
+    Boolean cond = evalGateIf(pass.env, expr);
+    if (Boolean.TRUE.equals(cond)) {
+      pass.stack.push(new CondFrame(frame.outer(), true, frame.sawElse(), frame.outer()));
+    } else if (Boolean.FALSE.equals(cond)) {
+      pass.stack.push(new CondFrame(frame.outer(), false, frame.sawElse(), false));
+    } else {
+      pass.stack.push(new CondFrame(frame.outer(), false, frame.sawElse(), frame.outer()));
+    }
+  }
+
+  /** An {@code #else}: live exactly when the outer is live and untaken. */
+  static void elseGate(GatePass pass) {
+    if (pass.stack.isEmpty()) {
+      return;
+    }
+    CondFrame frame = pass.stack.pop();
+    if (frame.sawElse()) {
+      pass.stack.push(frame);
+      return;
+    }
+    pass.stack.push(new CondFrame(
+        frame.outer(), true, true, frame.outer() && !frame.taken()));
+  }
+
+  /** Parses an include payload: {@code "..."} or {@code <...>}. */
+  static String parseGateInclude(String expr) {
+    String rest = skipBlanks(expr);
+    if (rest.startsWith("\"")) {
+      int end = rest.indexOf('"', 1);
+      return end < 0 ? null : rest.substring(1, end);
+    }
+    if (rest.startsWith("<")) {
+      int end = rest.indexOf('>', 1);
+      return end < 0 ? null : rest.substring(1, end);
+    }
+    return null;
+  }
+
+  /**
+   * Parses a {@code #define} payload: {@code [name, body]}, where a
+   * null body marks a function-like name (defined, never expanded).
+   * Null means malformed.
+   */
+  static String[] parseGateDefine(String expr) {
+    String[] parsed = parseGateName(skipBlanks(expr));
+    if (parsed == null) {
+      return null;
+    }
+    String after = parsed[1];
+    if (after.startsWith("(")) {
+      return new String[] {parsed[0], null};
+    }
+    return new String[] {parsed[0], trimGate(skipBlanks(after))};
+  }
+
+  /** Decides an {@code #if} expression; null means undecidable (live). */
+  static Boolean evalGateIf(CppDefineEnv env, String expr) {
+    String rest = skipBlanks(expr);
+    if (rest.equals("1")) {
+      return Boolean.TRUE;
+    }
+    if (rest.equals("0")) {
+      return Boolean.FALSE;
+    }
+    return evalGateDefined(env, rest);
+  }
+
+  /** Decides a {@code defined} query; null when no query opens here. */
+  static Boolean evalGateDefined(CppDefineEnv env, String rest) {
+    if (!rest.startsWith("defined")) {
+      return null;
+    }
+    String after = skipBlanks(rest.substring("defined".length()));
+    if (after.startsWith("(")) {
+      String[] parsed = parseGateName(skipBlanks(after.substring(1)));
+      if (parsed == null || !skipBlanks(parsed[1]).startsWith(")")) {
+        return null;
+      }
+      return env.isDefined(parsed[0]);
+    }
+    String[] parsed = parseGateName(after);
+    return parsed == null ? null : env.isDefined(parsed[0]);
+  }
+
+  /** Parses a macro name at the head: {@code [name, rest]}, or null. */
+  static String[] parseGateName(String text) {
+    if (text.isEmpty() || !isGateNameStart(text.charAt(0))) {
+      return null;
+    }
+    int j = 1;
+    while (j < text.length() && isGateNameChar(text.charAt(j))) {
+      j++;
+    }
+    return new String[] {text.substring(0, j), text.substring(j)};
+  }
+
+  /** Expands object-like macros on one line to a bounded fixpoint. */
+  static String expandGateLine(Map<String, String> objects, String line) {
+    String current = line;
+    for (int n = 0; n < 64; n++) {
+      String next = expandOnce(objects, current);
+      if (next.equals(current)) {
+        return current;
+      }
+      current = next;
+    }
+    return current;
+  }
+
+  /** One identifier-substitution sweep, literals shielded. */
+  static String expandOnce(Map<String, String> objects, String line) {
+    StringBuilder out = new StringBuilder(line.length() + 16);
+    int i = 0;
+    while (i < line.length()) {
+      char c = line.charAt(i);
+      if (c == '"') {
+        String[] lit = takeGateString(line.substring(i));
+        out.append(lit[0]);
+        i += lit[0].length();
+      } else if (c == '\'') {
+        String lit = takeGateCharLit(line.substring(i));
+        if (lit == null) {
+          out.append('\'');
+          i++;
+        } else {
+          out.append(lit);
+          i += lit.length();
+        }
+      } else if (isGateIdentStart(c)) {
+        int j = i + 1;
+        while (j < line.length() && isGateIdentChar(line.charAt(j))) {
+          j++;
+        }
+        String name = line.substring(i, j);
+        String body = objects.get(name);
+        out.append(body == null ? name : body);
+        i = j;
+      } else {
+        out.append(c);
+        i++;
+      }
+    }
+    return out.toString();
+  }
+
+  /** Takes a {@code "..."} literal with escapes; runs to end of line. */
+  static String[] takeGateString(String text) {
+    StringBuilder lit = new StringBuilder("\"");
+    int i = 1;
+    while (i < text.length()) {
+      char c = text.charAt(i);
+      if (c == '\\' && i + 1 < text.length()) {
+        lit.append(c).append(text.charAt(i + 1));
+        i += 2;
+      } else if (c == '"') {
+        lit.append('"');
+        return new String[] {lit.toString(), text.substring(i + 1)};
+      } else {
+        lit.append(c);
+        i++;
+      }
+    }
+    return new String[] {lit.toString(), ""};
+  }
+
+  /** Takes a {@code '..'} literal; null when no literal opens here. */
+  static String takeGateCharLit(String text) {
+    if (text.length() < 2 || text.charAt(0) != '\'') {
+      return null;
+    }
+    StringBuilder lit = new StringBuilder("'");
+    int i = 1;
+    while (i < text.length()) {
+      char c = text.charAt(i);
+      if (c == '\\' && i + 1 < text.length()) {
+        lit.append(c).append(text.charAt(i + 1));
+        i += 2;
+      } else if (c == '\'') {
+        lit.append('\'');
+        return lit.toString();
+      } else {
+        lit.append(c);
+        i++;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * {@code import} declarations of already gate-filtered text, in
+   * source order. Comments are stripped first, so commented-out
+   * imports name nothing.
+   */
+  public static List<String> importsOfText(String text) {
+    Objects.requireNonNull(text, "text");
+    List<String> modules = new ArrayList<>();
+    for (String line : linesOf(text)) {
+      String code = stripGateComment(line);
+      String[] tokens = code.split("\\s+");
+      List<String> words = new ArrayList<>();
+      for (String token : tokens) {
+        if (!token.isEmpty()) {
+          words.add(token);
+        }
+      }
+      if (words.isEmpty() || !words.get(0).equals("import")) {
+        continue;
+      }
+      int k = 1;
+      if (k < words.size() && words.get(k).equals("qualified")) {
+        k++;
+      }
+      if (k < words.size() && words.get(k).equals("safe")) {
+        k++;
+      }
+      if (k + 2 < words.size()
+          && words.get(k).equals("{-#")
+          && words.get(k + 1).equals("SOURCE")
+          && words.get(k + 2).equals("#-")) {
+        k += 3;
+      }
+      if (k < words.size() && isModuleName(words.get(k))) {
+        modules.add(words.get(k));
+      }
+    }
+    return List.copyOf(modules);
+  }
+
+  /**
+   * {@code import}s of the source after file-local gate filtering.
+   */
+  public static List<String> importedModules(String source) {
+    Objects.requireNonNull(source, "source");
+    return importsOfText(expandCppForGate(new CppDefineEnv(), source));
+  }
+
+  /** Cuts a {@code --} line comment, respecting string literals. */
+  static String stripGateComment(String line) {
+    StringBuilder out = new StringBuilder(line.length());
+    int i = 0;
+    while (i < line.length()) {
+      char c = line.charAt(i);
+      if (c == '"') {
+        String[] lit = takeGateString(line.substring(i));
+        out.append(lit[0]);
+        i += lit[0].length();
+      } else if (c == '\'') {
+        String lit = takeGateCharLit(line.substring(i));
+        if (lit == null) {
+          out.append('\'');
+          i++;
+        } else {
+          out.append(lit);
+          i += lit.length();
+        }
+      } else if (c == '-' && i + 1 < line.length() && line.charAt(i + 1) == '-') {
+        break;
+      } else {
+        out.append(c);
+        i++;
+      }
+    }
+    return out.toString();
+  }
+
+  /** Whether a word is a Haskell module name (capitalised, dotted). */
+  static boolean isModuleName(String word) {
+    if (word.isEmpty()
+        || word.charAt(0) < 'A'
+        || word.charAt(0) > 'Z') {
+      return false;
+    }
+    for (int i = 1; i < word.length(); i++) {
+      char c = word.charAt(i);
+      if (!isGateNameChar(c) && c != '.' && c != '\'') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Splits text into lines, tolerating carriage returns. */
+  static List<String> linesOf(String text) {
+    List<String> lines = new ArrayList<>();
+    int start = 0;
+    for (int i = 0; i < text.length(); i++) {
+      if (text.charAt(i) == '\n') {
+        lines.add(stripCr(text.substring(start, i)));
+        start = i + 1;
+      }
+    }
+    if (start < text.length()) {
+      lines.add(stripCr(text.substring(start)));
+    } else if (text.endsWith("\n")) {
+      lines.add("");
+    }
+    return lines;
+  }
+
+  /** Drops one trailing carriage return, if present. */
+  private static String stripCr(String line) {
+    return line.endsWith("\r") ? line.substring(0, line.length() - 1) : line;
+  }
+
+  /** Skips blanks (space, tab, newline, carriage return). */
+  static String skipBlanks(String text) {
+    int i = 0;
+    while (i < text.length() && isBlank(text.charAt(i))) {
+      i++;
+    }
+    return text.substring(i);
+  }
+
+  /** Trims blank edges. */
+  static String trimGate(String text) {
+    int end = text.length();
+    while (end > 0 && isBlank(text.charAt(end - 1))) {
+      end--;
+    }
+    return skipBlanks(text.substring(0, end));
+  }
+
+  /** Macro-name start characters: letters, {@code _}, {@code $}. */
+  static boolean isGateNameStart(char c) {
+    return (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || c == '_'
+        || c == '$';
+  }
+
+  /** Macro-name continuation characters. */
+  static boolean isGateNameChar(char c) {
+    return isGateNameStart(c) || (c >= '0' && c <= '9');
+  }
+
+  /** Identifier start characters for expansion. */
+  static boolean isGateIdentStart(char c) {
+    return isGateNameStart(c);
+  }
+
+  /** Identifier continuation characters for expansion (tick included). */
+  static boolean isGateIdentChar(char c) {
+    return isGateNameChar(c) || c == '\'';
+  }
+
+  /**
+   * Command-line defines as a gate environment: joined {@code -D}
+   * spellings (bare, {@code =body}, or function-like) define, {@code
+   * -U} undefines, later flags win. Mirrors the oracle's command
+   * line; value-taking flags are skipped with their value.
+   */
+  static CppDefineEnv definedFromFlags(List<String> extraArgs) {
+    CppDefineEnv env = new CppDefineEnv();
+    for (int i = 0; i < extraArgs.size(); i++) {
+      String arg = extraArgs.get(i);
+      if (SourceDriver.FRONTEND_VALUE_FLAGS.contains(arg)) {
+        i++;
+      } else if (arg.startsWith("-D") && arg.length() > 2) {
+        parseDefineFlag(arg.substring(2), env);
+      } else if (arg.startsWith("-U") && arg.length() > 2) {
+        env.undefine(arg.substring(2));
+      }
+    }
+    return env;
+  }
+
+  /** Parses one joined {@code -D} payload into the environment. */
+  static void parseDefineFlag(String payload, CppDefineEnv env) {
+    String[] parsed = parseGateName(payload);
+    if (parsed == null) {
+      return;
+    }
+    String after = parsed[1];
+    if (after.startsWith("(")) {
+      env.defineFunction(parsed[0]);
+    } else if (after.startsWith("=")) {
+      env.defineObject(parsed[0], after.substring(1));
+    } else if (after.isEmpty()) {
+      env.defineObject(parsed[0], "1");
+    }
+  }
+
+  /**
+   * Include dirs from joined {@code -I} spellings, resolved against
+   * the invocation directory. A bare {@code -I} rides verbatim to the
+   * frontend (never consumed), exactly like GHC.
+   */
+  static List<Path> includeDirsFromFlags(List<String> extraArgs, Path invocationCwd) {
+    List<Path> dirs = new ArrayList<>();
+    for (int i = 0; i < extraArgs.size(); i++) {
+      String arg = extraArgs.get(i);
+      if (SourceDriver.FRONTEND_VALUE_FLAGS.contains(arg)) {
+        i++;
+      } else if (arg.startsWith("-I") && arg.length() > 2) {
+        dirs.add(invocationCwd.resolve(arg.substring(2)));
+      }
+    }
+    return List.copyOf(dirs);
+  }
+
+  /**
+   * Import dirs from joined {@code -i} spellings, resolved against
+   * the invocation directory. Exact-value flags (such as {@code
+   * -ignore-package}) are skipped with their value first.
+   */
+  static List<Path> importDirsFromFlags(List<String> extraArgs, Path invocationCwd) {
+    List<Path> dirs = new ArrayList<>();
+    for (int i = 0; i < extraArgs.size(); i++) {
+      String arg = extraArgs.get(i);
+      if (SourceDriver.FRONTEND_VALUE_FLAGS.contains(arg)) {
+        i++;
+      } else if (arg.startsWith("-i") && arg.length() > 2) {
+        dirs.add(invocationCwd.resolve(arg.substring(2)));
+      }
+    }
+    return List.copyOf(dirs);
+  }
+
   /**
    * Whether the source carries any splice or quotation marker. A
    * quasi-quote {@code [name|...|]} counts as a marker as well.
@@ -286,22 +1009,44 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    * splice shapes (See Note [PureTH Slice 3 splice shapes] in {@code
    * GhcJvm.Frontend.PureThSplice}). Empty means the source is clean
    * for hermetic splice expansion.
+   *
+   * <p>Slice 5 classifies the gate text (see {@link
+   * #expandCppForGate}) when the source carries column-zero
+   * directives and the raw source otherwise, so directive-free
+   * verdicts stay byte-identical. See Note [PureTH Slice 5 CPP and
+   * multi-module shapes] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
    */
   public static Optional<ImpurityHit> findImpurity(String source) {
     Objects.requireNonNull(source, "source");
+    return findImpurityWithDefines(new CppDefineEnv(), source);
+  }
+
+  /**
+   * {@link #findImpurity} over caller-supplied command-line defines
+   * ({@code -DNAME}, {@code -DNAME=body}): predefined names decide
+   * {@code #ifdef} / {@code #ifndef} exactly as the oracle's command
+   * line does. An empty environment is the file-local reading.
+   */
+  public static Optional<ImpurityHit> findImpurityWithDefines(
+      CppDefineEnv predefined, String source) {
+    Objects.requireNonNull(predefined, "predefined");
+    Objects.requireNonNull(source, "source");
+    String gate =
+        hasCppDirectives(source) ? expandCppForGate(predefined, source) : source;
     for (BannedToken banned : BANNED_TOKENS) {
-      if (tokenHit(banned.token(), source)) {
+      if (tokenHit(banned.token(), gate)) {
         return Optional.of(
             new ImpurityHit(banned.category(), banned.token(), banned.remediation()));
       }
     }
-    String quoter = findQuasiQuoter(source);
+    String quoter = findQuasiQuoter(gate);
     if (quoter != null && !BLESSED_QUOTERS.contains(quoter)) {
       return Optional.of(new ImpurityHit("CatRunIO", "quasiquoter " + quoter,
           "unknown quasi-quoters may run arbitrary IO at compile time;"
               + " use one of sql, regex, uri, fmt"));
     }
-    return findIllScoped(source);
+    return findIllScoped(gate);
   }
 
   /**
@@ -419,29 +1164,53 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
 
   /**
    * Classifies one source text: marker-free and pure-splice sources
-   * pass; impure sources fail closed with an attributed refusal.
+   * pass; impure sources fail closed with an attributed refusal. The
+   * pass-through value is unaffected: only the verdict is computed.
    */
   public static Optional<HookRefusal> evaluateSource(String moduleName, String source) {
     Objects.requireNonNull(moduleName, "moduleName");
     Objects.requireNonNull(source, "source");
+    return evaluateSourceWithEnv(moduleName, source, new CppDefineEnv(), "");
+  }
+
+  /**
+   * {@link #evaluateSource} over caller-supplied command-line defines
+   * (joined {@code -D} spellings): {@code #ifdef} / {@code #ifndef}
+   * decide exactly as the oracle's command line does.
+   */
+  public static Optional<HookRefusal> evaluateSourceWithFlags(
+      String moduleName, String source, List<String> extraArgs) {
+    Objects.requireNonNull(moduleName, "moduleName");
+    Objects.requireNonNull(source, "source");
+    Objects.requireNonNull(extraArgs, "extraArgs");
+    return evaluateSourceWithEnv(moduleName, source, definedFromFlags(extraArgs), "");
+  }
+
+  /** Classifies one source text with an explicit define environment. */
+  static Optional<HookRefusal> evaluateSourceWithEnv(
+      String moduleName, String source, CppDefineEnv predefined, String via) {
     if (!hasSpliceMarkers(source)) {
       return Optional.empty();
     }
-    Optional<ImpurityHit> hit = findImpurity(source);
+    Optional<ImpurityHit> hit = findImpurityWithDefines(predefined, source);
     if (hit.isEmpty()) {
       return Optional.empty();
     }
     ImpurityHit found = hit.get();
     return Optional.of(new HookRefusal("beforeFrontend",
         "pureth: module " + moduleName + " refused [" + found.category() + "] "
-            + found.symbol() + " -- " + found.remediation() + " (no iserv)"));
+            + found.symbol() + " -- " + found.remediation() + via + " (no iserv)"));
   }
 
   /**
-   * Pre-frontend gate: classifies the request source and fails closed
-   * on impure splices before resource discovery. An unreadable source
-   * passes: the frontend owns the genuine missing-file diagnostic and
-   * this gate must not mask it.
+   * Pre-frontend gate: classifies the request source plus the sibling
+   * sources the oracle compiles with it (same-directory
+   * {@code import}s and quote-/angle-{@code #include}s, transitively
+   * to a bound), and fails closed on impure splices before resource
+   * discovery. An unreadable source passes: the frontend owns the
+   * genuine missing-file diagnostic and this gate must not mask it.
+   * See Note [PureTH Slice 5 CPP and multi-module shapes] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
    */
   @Override
   public Optional<HookRefusal> beforeFrontend(FrontendStageContext context) {
@@ -454,7 +1223,118 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     } catch (IOException | RuntimeException e) {
       return Optional.empty();
     }
-    return evaluateSource(moduleNameOf(context.request().sourceSpelling()), text);
+    String topModule = moduleNameOf(context.request().sourceSpelling());
+    List<String> extraArgs = context.request().extraFrontendArgs();
+    CppDefineEnv predefined = definedFromFlags(extraArgs);
+    Optional<HookRefusal> top =
+        evaluateSourceWithEnv(topModule, text, predefined, "");
+    if (top.isPresent()) {
+      return top;
+    }
+    return checkSiblingSources(context, source, text, predefined, topModule);
+  }
+
+  /** One sibling worklist entry: the file, its attribution, and depth. */
+  private record Sibling(Path path, String label, int depth) {}
+
+  /**
+   * Follows same-directory imports and include-dir includes from the
+   * top source (transitively, visited, bounded): the oracle compiles
+   * every one of them, so each is classified with the same
+   * flags-aware verdict. Unreadable siblings pass (the frontend owns
+   * the diagnostic); the first impurity refuses with a {@code via}
+   * attribution naming the top module.
+   */
+  static Optional<HookRefusal> checkSiblingSources(
+      FrontendStageContext context,
+      Path topPath,
+      String topText,
+      CppDefineEnv predefined,
+      String topModule) {
+    Path parent = topPath.toAbsolutePath().normalize().getParent();
+    if (parent == null) {
+      return Optional.empty();
+    }
+    List<String> extraArgs = context.request().extraFrontendArgs();
+    Path cwd = context.request().invocationCwd();
+    List<Path> importDirs = new ArrayList<>();
+    importDirs.add(parent);
+    importDirs.addAll(importDirsFromFlags(extraArgs, cwd));
+    List<Path> includeDirs = new ArrayList<>();
+    includeDirs.add(parent);
+    includeDirs.addAll(includeDirsFromFlags(extraArgs, cwd));
+    Set<Path> visited = new LinkedHashSet<>();
+    visited.add(topPath.toAbsolutePath().normalize());
+    Deque<Sibling> work = new ArrayDeque<>();
+    enqueueSiblings(work, visited, importDirs, includeDirs, topText, predefined, 0);
+    int classified = 0;
+    while (!work.isEmpty() && classified < MAX_SIBLING_FILES) {
+      Sibling next = work.removeFirst();
+      classified++;
+      String depText;
+      try {
+        depText = Files.readString(next.path(), StandardCharsets.UTF_8);
+      } catch (IOException | RuntimeException e) {
+        continue;
+      }
+      Optional<HookRefusal> refused = evaluateSourceWithEnv(
+          next.label(), depText, predefined, " (via " + topModule + ")");
+      if (refused.isPresent()) {
+        return refused;
+      }
+      if (next.depth() < 8) {
+        enqueueSiblings(
+            work, visited, importDirs, includeDirs, depText, predefined, next.depth() + 1);
+      }
+    }
+    return Optional.empty();
+  }
+
+  /** Enqueues a source's resolvable imports and includes, in order. */
+  static void enqueueSiblings(
+      Deque<Sibling> work,
+      Set<Path> visited,
+      List<Path> importDirs,
+      List<Path> includeDirs,
+      String text,
+      CppDefineEnv predefined,
+      int depth) {
+    CppDefineEnv fileEnv = predefined.copy();
+    String gate = hasCppDirectives(text) ? expandCppForGate(fileEnv, text) : text;
+    for (String module : importsOfText(gate)) {
+      String rel = module.replace('.', '/');
+      boolean resolved = false;
+      for (Path dir : importDirs) {
+        if (resolved) {
+          break;
+        }
+        for (String ext : List.of(".hs", ".lhs")) {
+          Path candidate = dir.resolve(rel + ext).toAbsolutePath().normalize();
+          if (!visited.add(candidate)) {
+            resolved = true;
+            break;
+          }
+          if (Files.isRegularFile(candidate)) {
+            work.addLast(new Sibling(candidate, module, depth));
+            resolved = true;
+            break;
+          }
+        }
+      }
+    }
+    CppDefineEnv includeEnv = predefined.copy();
+    for (String include : activeIncludes(includeEnv, text)) {
+      for (Path dir : includeDirs) {
+        Path candidate = dir.resolve(include).toAbsolutePath().normalize();
+        if (!visited.add(candidate)) {
+          break;
+        }
+        if (Files.isRegularFile(candidate)) {
+          work.addLast(new Sibling(candidate, moduleNameOf(include), depth));
+          break;
+        }
+      }
+    }
   }
 
   /** Derives a module name from the source spelling for attribution. */
@@ -561,5 +1441,13 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   static List<String> pureEnvQueriesForCheck() {
     return List.copyOf(PURE_ENV_QUERIES);
+  }
+
+  /**
+   * Directive words covered by Slice 5, for the check harness. The
+   * returned list is a copy; mutating it never affects the gate.
+   */
+  static List<String> cppDirectiveWordsForCheck() {
+    return List.copyOf(CPP_DIRECTIVE_WORDS);
   }
 }
