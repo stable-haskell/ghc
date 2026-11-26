@@ -371,17 +371,15 @@ public final class Wave15OptimisticEvalCheck {
   // ------------------------------------------------------- 1: profiler policy
 
   /**
-   * The {@code ghcjvm.optimisticEval} master switch (plus the legacy
-   * {@code ghcjvm.noOptimisticEval} escape hatch): on by default, read
+   * The {@code ghcjvm.optimisticEval} master switch: on by default, read
    * dynamically per classification so harnesses and {@code ghcd} workers can
-   * toggle both modes in one JVM.
+   * toggle both modes in one JVM. The retired legacy escape hatch is gone:
+   * only the master switch disables evaluation.
    */
   private static void gate() {
     String optPrev = System.getProperty("ghcjvm.optimisticEval");
-    String legacyPrev = System.getProperty("ghcjvm.noOptimisticEval");
     try {
       System.clearProperty("ghcjvm.optimisticEval");
-      System.clearProperty("ghcjvm.noOptimisticEval");
       check("w15: optimistic evaluation is enabled by default", OptimisticEval.isEnabled(),
           "disabled by default");
       System.setProperty("ghcjvm.optimisticEval", "false");
@@ -390,20 +388,11 @@ public final class Wave15OptimisticEvalCheck {
       System.setProperty("ghcjvm.optimisticEval", "true");
       check("w15: ghcjvm.optimisticEval=true enables", OptimisticEval.isEnabled(),
           "disabled when true");
-      System.clearProperty("ghcjvm.optimisticEval");
-      System.setProperty("ghcjvm.noOptimisticEval", "true");
-      check("w15: legacy noOptimisticEval hatch still disables", !OptimisticEval.isEnabled(),
-          "still enabled");
     } finally {
       if (optPrev == null) {
         System.clearProperty("ghcjvm.optimisticEval");
       } else {
         System.setProperty("ghcjvm.optimisticEval", optPrev);
-      }
-      if (legacyPrev == null) {
-        System.clearProperty("ghcjvm.noOptimisticEval");
-      } else {
-        System.setProperty("ghcjvm.noOptimisticEval", legacyPrev);
       }
     }
   }
@@ -1174,14 +1163,15 @@ public final class Wave15OptimisticEvalCheck {
 
   private static void pipeline() {
     boolean restore = false;
-    String previous = System.getProperty("ghcjvm.noOptimisticEval");
+    String previous = System.getProperty("ghcjvm.optimisticEval");
     try {
-      // Baseline: the same document with optimistic evaluation disabled.
-      System.setProperty("ghcjvm.noOptimisticEval", "true");
+      // Baseline: the same document with optimistic evaluation disabled via
+      // the master switch (the retired legacy hatch is gone).
+      System.setProperty("ghcjvm.optimisticEval", "false");
       restore = true;
       Compiled base = pipeDoc("W15B");
       checkLoader(base, "pipeline baseline module");
-      System.clearProperty("ghcjvm.noOptimisticEval");
+      System.clearProperty("ghcjvm.optimisticEval");
       restore = false;
       Compiled opt = pipeDoc("W15O");
       checkLoader(opt, "pipeline optimized module");
@@ -1256,9 +1246,9 @@ public final class Wave15OptimisticEvalCheck {
     } finally {
       if (restore) {
         if (previous == null) {
-          System.clearProperty("ghcjvm.noOptimisticEval");
+          System.clearProperty("ghcjvm.optimisticEval");
         } else {
-          System.setProperty("ghcjvm.noOptimisticEval", previous);
+          System.setProperty("ghcjvm.optimisticEval", previous);
         }
       }
     }

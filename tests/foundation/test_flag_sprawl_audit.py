@@ -448,5 +448,113 @@ class NamespacePrefixExclusionTriadTest(unittest.TestCase):
         self.assertIn("--check OK", proc.stdout)
 
 
+class MentionOnlyPhantomTriadTest(unittest.TestCase):
+    """INV-QUAL-007 triad: mention-only engine/package literals are not switches.
+
+    Defect: the ``ghcjvm.validator`` engine ID (``Validator.ENGINE_ID`` plus
+    boot-CLI contract strings) was inventoried as a ``retire-commit-default``
+    flag although no ``System.getProperty``/``getBoolean`` read and no ``-D``
+    override exists anywhere: there is no lookup or branch to commit.
+
+    regression leg: a synthetic tree replicating that exact shape (bare
+    literal in prod-side sources, zero reads, zero overrides) classifies
+    ``retire-dead`` with the phantom rationale, and the live registry row
+    for the real engine ID sits in ``retire-dead`` (not
+    ``retire-commit-default``).
+    positive (+) leg: a real leaf toggle beside the phantom (one prod read
+    plus one ``-D`` override) still lands in ``retire-commit-default`` with
+    exact roles and counts (no weakening).
+    negative (-) leg: mention-only inputs that gain an override stay
+    committable, ``env`` mention-only names keep their bucket (the rule is
+    ``sysprop``-scoped), and malformed literals (uppercase segments,
+    trailing dot) stay excluded with no crash.
+    """
+
+    # Fragment-built vocabulary (same convention as above): concatenations
+    # never form an exact leaf literal on one source line, so this module
+    # contributes zero live-registry rows itself.
+    _FIX = "ghcjvm.fixture."
+    _PHANTOM = _FIX + "phantomEngine"
+    _LEAF = _FIX + "phantomLeaf"
+    _ENV = "GHC_JVM_FIXTURE_" + "PHANTOM"
+
+    PHANTOM_TREE = {
+        "jvm/validator/src/ghcjvm/validator/FixtureEngine.java": (
+            "package ghcjvm.fixture;\n"
+            f'  public static final String ENGINE_ID = "{_FIX + "phantomEngine"}";\n'
+        ),
+        "native-hs/boot/FixtureEngine.hs": (
+            "module FixtureEngine where\n"
+            f'engineId = "{_FIX + "phantomEngine"}"\n'
+        ),
+        "jvm/rts/src/ghcjvm/rts/FixtureLeaf.java": (
+            f'boolean v = Boolean.getBoolean("{_FIX + "phantomLeaf"}");\n'
+        ),
+        "scripts/fixture_phantom_run.sh": (
+            f'java "-D{_FIX + "phantomLeaf"}=true" -jar app.jar\n'
+            f'echo "home=${{{_ENV}}}"\n'
+        ),
+    }
+
+    def test_regression_phantom_classifies_retire_dead(self):
+        flags = scan_files(dict(self.PHANTOM_TREE))
+        entries = audit.build_inventory(flags)
+        by_name = {e.name: e for e in entries if e.kind == "sysprop"}
+        self.assertIn(self._PHANTOM, by_name)
+        self.assertEqual(by_name[self._PHANTOM].bucket, "retire-dead")
+        self.assertIn("phantom", by_name[self._PHANTOM].rationale)
+        reg = json.loads(
+            (REPO / "docs/reports/flag-sprawl-registry.json").read_text(encoding="utf-8")
+        )
+        live = {f["name"]: f for f in reg["flags"]}
+        self.assertIn("ghcjvm.validator", live)
+        self.assertEqual(live["ghcjvm.validator"]["bucket"], "retire-dead")
+
+    def test_positive_leaf_beside_phantom_stays_commit_default(self):
+        flags = scan_files(dict(self.PHANTOM_TREE))
+        idx = occ_index(flags)
+        self.assertIn("read", idx[("sysprop", self._LEAF)])
+        self.assertIn("override", idx[("sysprop", self._LEAF)])
+        entries = audit.build_inventory(flags)
+        by_name = {e.name: e for e in entries if e.kind == "sysprop"}
+        self.assertEqual(by_name[self._LEAF].bucket, "retire-commit-default")
+        self.assertEqual(by_name[self._LEAF].prod_reads, 1)
+        self.assertGreaterEqual(by_name[self._LEAF].override_refs, 1)
+
+    def test_negative_override_keeps_commit_default_and_env_untouched(self):
+        flags = scan_files(
+            {
+                "jvm/rts/src/ghcjvm/rts/FixturePhantomOverridden.java": (
+                    f'static final String P = "{self._PHANTOM}";\n'
+                ),
+                "scripts/fixture_phantom_extra.sh": (
+                    f'java "-D{self._PHANTOM}=true" -jar app.jar\n'
+                ),
+                "scripts/fixture_phantom_env.sh": f'echo "home=${{{self._ENV}}}"\n',
+            }
+        )
+        entries = audit.build_inventory(flags)
+        by_kind_name = {(e.kind, e.name): e for e in entries}
+        # A mention that gains a real -D override stays committable.
+        self.assertEqual(
+            by_kind_name[("sysprop", self._PHANTOM)].bucket, "retire-commit-default"
+        )
+        # The rule is sysprop-scoped: env mention-only names keep their bucket.
+        env_entry = by_kind_name[("env", self._ENV)]
+        self.assertIn(env_entry.bucket, ("keep-user", "keep-diagnostic", "retire-dead"))
+        # Malformed literals stay excluded with no crash.
+        evil = scan_files(
+            {
+                "jvm/rts/src/ghcjvm/rts/FixturePhantomEvil.java": (
+                    'String c = "ghcjvm.Fixture.Phantom";\n'
+                    f'String d = "{self._FIX}";\n'
+                ),
+            }
+        )
+        evil_names = {name for (kind, name) in evil if kind == "sysprop"}
+        self.assertNotIn("ghcjvm.Fixture.Phantom", evil_names)
+        self.assertNotIn(self._FIX[:-1], evil_names)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -763,7 +763,7 @@ public final class Wave32E33BSpeculativeAndValhallaCheck {
       String propBase = "ghc" + "jvm" + ".";
       Map<String, Set<String>> expected = Map.of(
           "jvm/compiler/src/ghcjvm/compiler/OptimisticEval.java",
-          Set.of(propBase + "optimisticEval", propBase + "noOptimisticEval"),
+          Set.of(propBase + "optimisticEval"),
           "jvm/rts/src/ghcjvm/rts/Loader.java",
           Set.of(propBase + "allowUserFfi"));
       boolean clean = true;

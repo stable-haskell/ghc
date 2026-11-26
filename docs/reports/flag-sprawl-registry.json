@@ -35,12 +35,12 @@
     ]
   },
   "summary": {
-    "total": 374,
+    "total": 372,
     "keep-user": 46,
     "keep-diagnostic": 74,
-    "retire-commit-default": 41,
-    "retire-dead": 213,
-    "sysprop": 93,
+    "retire-commit-default": 38,
+    "retire-dead": 214,
+    "sysprop": 91,
     "env": 267,
     "compiler-flag": 14
   },
@@ -18917,28 +18917,6 @@
       ]
     },
     {
-      "name": "ghcjvm.dap.armed",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental dap wave/ISO switch: commit to a single default (in-repo default 'false') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "false",
-      "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 0,
-      "override_refs": 0,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/DapRuntimeGate.java:68",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/rts/src/ghcjvm/rts/DapRuntimeGate.java",
-          "line": 68,
-          "role": "read",
-          "detail": "Boolean.getBoolean=false"
-        }
-      ]
-    },
-    {
       "name": "ghcjvm.fastRuntime",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
@@ -20147,94 +20125,6 @@
       ]
     },
     {
-      "name": "ghcjvm.noOptimisticEval",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental noOptimisticEval wave/ISO switch: commit to a single default (in-repo default 'false') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "false",
-      "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 10,
-      "override_refs": 1,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/OptimisticEval.java:104",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/OptimisticEval.java",
-          "line": 97,
-          "role": "override",
-          "detail": "-D=true}"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/OptimisticEval.java",
-          "line": 104,
-          "role": "read",
-          "detail": "Boolean.getBoolean=false"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 381,
-          "role": "read",
-          "detail": "System.getProperty=unset"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 384,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 394,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 404,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 406,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 1177,
-          "role": "read",
-          "detail": "System.getProperty=unset"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 1180,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 1184,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 1259,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 1261,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
       "name": "ghcjvm.opt.demandWorker",
       "kind": "sysprop",
       "bucket": "retire-dead",
@@ -20490,7 +20380,7 @@
       "default": "true",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 23,
+      "test_refs": 27,
       "override_refs": 2,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/OptimisticEval.java:103",
@@ -20522,19 +20412,19 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 383,
+          "line": 382,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 387,
+          "line": 385,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 390,
+          "line": 388,
           "role": "mention",
           "detail": "literal"
         },
@@ -20546,37 +20436,61 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 399,
+          "line": 395,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 401,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 844,
+          "line": 833,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 845,
+          "line": 834,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 942,
+          "line": 931,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
-          "line": 944,
+          "line": 933,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
+          "line": 1166,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
+          "line": 1170,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
+          "line": 1174,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
+          "line": 1249,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave15OptimisticEvalCheck.java",
+          "line": 1251,
           "role": "mention",
           "detail": "literal"
         },
@@ -22931,12 +22845,12 @@
     {
       "name": "ghcjvm.validator",
       "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental validator wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "bucket": "retire-dead",
+      "rationale": "Mention-only phantom (no System.getProperty/getBoolean read and no -D override anywhere): bare engine/package literal, not a committable switch. No lookup or branch exists.",
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 3,
-      "test_refs": 0,
+      "test_refs": 2,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -22957,6 +22871,18 @@
         {
           "file": "native-hs/boot/BootValidatorCliCheck.hs",
           "line": 33,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_flag_sprawl_audit.py",
+          "line": 510,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_flag_sprawl_audit.py",
+          "line": 511,
           "role": "mention",
           "detail": "literal"
         }

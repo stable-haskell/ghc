@@ -63,15 +63,12 @@ public final class DapRuntimeGate {
     CONTINUE
   }
 
-  private static boolean startupArmed() {
-    try {
-      return Boolean.getBoolean("ghcjvm.dap.armed");
-    } catch (SecurityException e) {
-      return false;
-    }
-  }
-
-  private static final boolean STARTUP_ARMED = startupArmed();
+  /**
+   * Startup-armed constant. The retired launch override is gone (nothing
+   * passed it): the gate always starts disarmed and a {@code ghcd --dap}
+   * session arms it at runtime via {@link #setArmed}.
+   */
+  private static final boolean STARTUP_ARMED = false;
 
   private static volatile boolean armed = STARTUP_ARMED;
 

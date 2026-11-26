@@ -602,6 +602,15 @@ def classify(flag: Flag) -> tuple[str, str]:
             "Unread in production: referenced only in tests/Makefile or via bare "
             "mentions with no production reader. Delete the lookup/plumbing.",
         )
+    if flag.kind == "sysprop" and not any(
+        o.role in ("read", "override", "set") for o in flag.occurrences
+    ):
+        return (
+            "retire-dead",
+            "Mention-only phantom (no System.getProperty/getBoolean read and "
+            "no -D override anywhere): bare engine/package literal, not a "
+            "committable switch. No lookup or branch exists.",
+        )
     if flag.name in KEEP_USER_EXACT:
         if flag.name == "ghcjvm.allowUserFfi":
             return (

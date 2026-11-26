@@ -94,14 +94,13 @@ public final class OptimisticEval {
   /**
    * Master switch, on by default in production compilation, {@code ghcd} and
    * CLI {@code Codegen}: {@code -Dghcjvm.optimisticEval=false} keeps every
-   * thunk lazy. The legacy {@code -Dghcjvm.noOptimisticEval=true} escape
-   * hatch is honored too. Read dynamically on every classification (never
-   * cached in {@code <clinit>}) so in-JVM harnesses and {@code ghcd} workers
-   * can toggle or A/B both modes in one JVM.
+   * thunk lazy (the retired legacy escape hatch always reads as unset).
+   * Read dynamically on every classification
+   * (never cached in {@code <clinit>}) so in-JVM harnesses and {@code ghcd}
+   * workers can toggle or A/B both modes in one JVM.
    */
   public static boolean isEnabled() {
-    return Boolean.parseBoolean(System.getProperty("ghcjvm.optimisticEval", "true"))
-        && !Boolean.getBoolean("ghcjvm.noOptimisticEval");
+    return Boolean.parseBoolean(System.getProperty("ghcjvm.optimisticEval", "true"));
   }
 
   /** Classification outcome for one thunk right-hand side. */

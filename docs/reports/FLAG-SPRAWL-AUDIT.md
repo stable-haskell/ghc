@@ -13,13 +13,13 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | --- | --- | --- |
 | keep-user | 46 | Supported user-facing runtime/driver contract. |
 | keep-diagnostic | 74 | Load-bearing diagnostic/verification/profiling or harness switch. |
-| retire-commit-default | 41 | Experimental wave/ISO switch; commit to one default, delete the branch. |
-| retire-dead | 213 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **374** | across 947 production references |
+| retire-commit-default | 38 | Experimental wave/ISO switch; commit to one default, delete the branch. |
+| retire-dead | 214 | Unread/orphaned; delete lookup and plumbing. |
+| **total** | **372** | across 945 production references |
 
 | Kind | Count |
 | --- | --- |
-| sysprop | 93 |
+| sysprop | 91 |
 | env | 267 |
 | compiler-flag | 14 |
 
@@ -366,7 +366,6 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.wideConSubclasses` | sysprop | retire-dead | `unset` | 0 | 1 | 1 | 0 |
 | `ghcjvm.codegen.wideFlatThunk` | sysprop | retire-commit-default | `unset` | 1 | 3 | 2 | 1 |
 | `ghcjvm.compiler` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
-| `ghcjvm.dap.armed` | sysprop | retire-commit-default | `false` | 1 | 0 | 0 | 1 |
 | `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 28 | 244 | 112 | 28 |
 | `ghcjvm.ffi.allowJavaFfi` | sysprop | retire-commit-default | `false` | 1 | 6 | 3 | 1 |
 | `ghcjvm.ffi.javaAllowlist` | sysprop | retire-commit-default | `unset` | 1 | 6 | 3 | 1 |
@@ -387,13 +386,12 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.loader.condySpecialize` | sysprop | retire-dead | `unset` | 0 | 1 | 1 | 0 |
 | `ghcjvm.nativeCache` | sysprop | keep-user | `unset` | 1 | 0 | 1 | 1 |
 | `ghcjvm.nativeCacheRoot` | sysprop | keep-user | `unset` | 1 | 0 | 1 | 1 |
-| `ghcjvm.noOptimisticEval` | sysprop | retire-commit-default | `false` | 1 | 10 | 1 | 1 |
 | `ghcjvm.opt.demandWorker` | sysprop | retire-dead | `unset` | 0 | 3 | 3 | 0 |
 | `ghcjvm.opt.emitDir` | sysprop | keep-user | `unset` | 1 | 0 | 1 | 1 |
 | `ghcjvm.opt.jstg` | sysprop | retire-commit-default | `default` | 2 | 6 | 0 | 2 |
 | `ghcjvm.opt.lint` | sysprop | keep-diagnostic | `true` | 3 | 9 | 2 | 3 |
 | `ghcjvm.opt.statsJson` | sysprop | keep-user | `unset` | 1 | 0 | 1 | 1 |
-| `ghcjvm.optimisticEval` | sysprop | retire-commit-default | `true` | 1 | 23 | 2 | 1 |
+| `ghcjvm.optimisticEval` | sysprop | retire-commit-default | `true` | 1 | 27 | 2 | 1 |
 | `ghcjvm.pinnedBignatJstg` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.pinnedJstgDir` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.posi.lib` | sysprop | keep-user | `unset` | 1 | 41 | 42 | 1 |
@@ -421,7 +419,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.tracejit` | sysprop | keep-diagnostic | `unset` | 0 | 1 | 3 | 0 |
 | `ghcjvm.unapproved` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.user.libs` | sysprop | keep-user | `unset` | 1 | 17 | 2 | 1 |
-| `ghcjvm.validator` | sysprop | retire-commit-default | `unset` | 3 | 0 | 0 | 0 |
+| `ghcjvm.validator` | sysprop | retire-dead | `unset` | 3 | 2 | 0 | 0 |
 | `ghcjvm.w34q.disable` | sysprop | retire-commit-default | `false` | 8 | 20 | 10 | 8 |
 
 Regenerate deterministically with `python3 scripts/audit_flag_sprawl.py --write`; verify with `--check`.
