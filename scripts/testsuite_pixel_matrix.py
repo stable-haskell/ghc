@@ -17,9 +17,11 @@ import gzip
 import hashlib
 import html
 import json
+import re
 import struct
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -427,6 +429,214 @@ def ingest_stock(stock_path, by_id):
     }]
 
 
+# --------------------------------------------------------------------------
+# Upstream runtests.py evidence ingestion (zero-Hadrian JUnit + summary)
+# --------------------------------------------------------------------------
+
+# Upstream ``--summary-file`` verdict sections mapped to raw source verdicts
+# (fed through :func:`classify_ingested`).  The driver only lists unexpected
+# outcomes per test; expected failures stay count-only upstream, so an
+# explicit ``Expected failures:``/``Expected broken:`` section (same
+# ``<dir>  <test> [<reason>] (<way>)`` line shape) carries EXPECTED_BROKEN
+# evidence when the caller has it.  ``Framework warnings:`` is informational
+# (it never fails the driver) and records no outcome.
+_RUNTESTS_SUMMARY_SECTIONS = {
+    "unexpected passes": "unexpected_pass",
+    "unexpected failures": "FAIL",
+    "unexpected stat failures": "FAIL",
+    "framework failures": "FAIL",
+    "expected failures": "fail_expected",
+    "expected broken": "fail_expected",
+}
+
+# Upstream summary entry: ``   <directory>  <testname> [<reason>] (<way>)``.
+_RUNTESTS_ENTRY_RE = re.compile(
+    r"^\s*(?P<dir>\S+)\s+(?P<test>\S+)\s+\[.*\]\s+\((?P<way>[^()]+)\)\s*$")
+
+# Upstream JUnit testcase name: ``<testname>(<way>)``; the ``classname``
+# attribute repeats the way, never the suite directory.
+_TESTCASE_NAME_RE = re.compile(r"^(?P<test>.+)\((?P<way>[^()]+)\)\s*$")
+
+
+def parse_runtests_junit(junit_path):
+    """Parse upstream JUnit XML into ``(dir, test, way, raw)`` entries.
+
+    ``dir`` is always ``None``: upstream ``junit()`` emits only
+    ``classname=<way>`` + ``name=<testname>(<way>)``, so suite-directory
+    disambiguation comes from the summary file (see
+    :func:`parse_runtests_summary`).  Bare testcases are ``PASS``;
+    ``<skipped/>`` is ``SKIPPED``; a ``<failure>``/``<error>`` whose
+    ``type`` names an unexpected pass is ``unexpected_pass`` (an expected
+    failure is ``fail_expected``); any other failure is ``FAIL``.
+    Malformed XML or a wrong root raises ``ValueError``.
+    """
+    try:
+        tree = ET.parse(str(junit_path))
+    except ET.ParseError as exc:
+        raise ValueError("malformed JUnit XML %s: %s" % (junit_path, exc))
+    except OSError as exc:
+        raise ValueError("cannot read JUnit XML %s: %s" % (junit_path, exc))
+    root = tree.getroot()
+    if root.tag not in ("testsuites", "testsuite"):
+        raise ValueError("malformed JUnit XML %s: root is <%s>, want "
+                         "<testsuites>" % (junit_path, root.tag))
+    entries = []
+    for tc in root.iter("testcase"):
+        name = tc.get("name")
+        if not name:
+            raise ValueError("malformed JUnit XML %s: testcase without "
+                             "a name" % (junit_path,))
+        match = _TESTCASE_NAME_RE.match(name)
+        if match:
+            test, way = match.group("test"), match.group("way")
+        else:
+            test, way = name, tc.get("classname") or "normal"
+        raw = "PASS"
+        for child in tc:
+            if child.tag == "skipped":
+                raw = "SKIPPED"
+                break
+            if child.tag in ("failure", "error"):
+                ftype = (child.get("type") or "").casefold()
+                if "unexpected pass" in ftype:
+                    raw = "unexpected_pass"
+                    break
+                if "expected fail" in ftype:
+                    raw = "fail_expected"
+                    break
+                raw = "FAIL"
+        entries.append((None, test, way, raw))
+    return entries
+
+
+def parse_runtests_summary(summary_path):
+    """Parse upstream ``--summary-file`` verdict sections.
+
+    Returns ``(dir, test, way, raw)`` entries for the known verdict
+    sections (see ``_RUNTESTS_SUMMARY_SECTIONS``); count-only lines and
+    ``Framework warnings:`` record nothing.  Unreadable files raise
+    ``ValueError``.
+    """
+    try:
+        text = Path(summary_path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ValueError("cannot read summary %s: %s" % (summary_path, exc))
+    except UnicodeDecodeError as exc:
+        raise ValueError("malformed summary %s: %s" % (summary_path, exc))
+    entries, current = [], None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.endswith(":"):
+            section = _RUNTESTS_SUMMARY_SECTIONS.get(stripped[:-1].casefold())
+            if section is not None:
+                current = section
+                continue
+        match = _RUNTESTS_ENTRY_RE.match(line)
+        if match and current is not None:
+            entries.append((match.group("dir"), match.group("test"),
+                            match.group("way"), current))
+    return entries
+
+
+def _runtests_resolve(directory, testname, by_id, by_name):
+    """Resolve ``(directory, testname)`` to a catalog id or ``None``.
+
+    An exact ``suite:name`` hit wins; otherwise a test name unique across
+    the catalog resolves by name.  Ambiguous or unknown names return
+    ``None`` so the caller can fail closed with the full list.
+    """
+    if directory:
+        cid = "%s:%s" % (directory, testname)
+        if cid in by_id:
+            return cid
+    cands = by_name.get(testname, [])
+    if len(cands) == 1:
+        return cands[0]
+    return None
+
+
+def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
+                    way="normal", commit="UNKNOWN", timestamp=None):
+    """Ingest one upstream ``runtests.py`` run (JUnit XML + summary).
+
+    Entries whose way differs from *way* belong to other facets and are
+    ignored.  Summary verdicts override JUnit verdicts for the same test:
+    the summary is the driver's final word (and the only source carrying
+    suite directories and EXPECTED_BROKEN evidence).  Unknown or
+    directory-ambiguous test IDs raise ``ValueError`` instead of silently
+    dropping tests; tests with no evidence at all stay ``NOT_RUN`` via
+    :func:`facet_matrix` (they are simply absent from ``outcomes``).
+    Raw verdicts flow through :func:`classify_ingested`, so a JUnit ``PASS``
+    on an ``expect_broken``-gated test still lands ``UNEXPECTED_PASS``.
+    """
+    if not target or not way:
+        raise ValueError("--from-runtests requires --target and --way")
+    by_name = {}
+    for tid, test in by_id.items():
+        by_name.setdefault(test.get("n", ""), []).append(tid)
+    raws, unknown = {}, []
+    pending = []
+    for directory, test, entry_way, raw in parse_runtests_junit(junit_path):
+        if entry_way != way:
+            continue
+        tid = _runtests_resolve(directory, test, by_id, by_name)
+        if tid is None:
+            pending.append((test, raw))
+        else:
+            raws[tid] = raw
+    seen = set()
+    if summary_path:
+        for directory, test, entry_way, raw in parse_runtests_summary(
+                summary_path):
+            if entry_way != way:
+                continue
+            seen.add(test)
+            tid = _runtests_resolve(directory, test, by_id, by_name)
+            if tid is None:
+                unknown.append("%s:%s" % (directory, test))
+            else:
+                raws[tid] = raw
+    for test, raw in pending:
+        if test in seen:
+            continue
+        tid = _runtests_resolve(None, test, by_id, by_name)
+        if tid is None:
+            unknown.append(test)
+        else:
+            raws[tid] = raw
+    if unknown:
+        raise ValueError("unknown runtests test IDs (%d): %s"
+                         % (len(unknown),
+                            ", ".join(sorted(set(unknown))[:12])))
+    if timestamp is None:
+        mtimes = []
+        for path in (junit_path, summary_path):
+            if path is None:
+                continue
+            try:
+                mtimes.append(Path(path).stat().st_mtime)
+            except OSError:
+                pass
+        stamp = max(mtimes) if mtimes else None
+        timestamp = (datetime.fromtimestamp(stamp, timezone.utc)
+                     .strftime("%Y-%m-%dT%H:%M:%SZ") if stamp is not None
+                     else datetime.now(timezone.utc)
+                     .strftime("%Y-%m-%dT%H:%M:%SZ"))
+    outcomes = {tid: classify_ingested(raw, by_id[tid], way)
+                for tid, raw in raws.items()}
+    return [{
+        "run_id": "runtests:%s:%s:%s" % (target, way, commit[:12]),
+        "source": "runtests",
+        "commit": commit,
+        "timestamp": timestamp,
+        "target": target,
+        "way": way,
+        "ghc_rev": "",
+        "outcomes": outcomes,
+        "attempts": len(raws),
+    }]
+
+
 def _as_shard_list(doc):
     """Normalize one matrix-run shard file into a list of shard dicts."""
     if isinstance(doc, list):
@@ -531,7 +741,8 @@ def ingest_matrix_runs(shard_paths, by_id):
 
 
 def build_runs(catalog_path, ledger_path=None, campaign_path=None,
-               stock_path=None, matrix_run_paths=None):
+               stock_path=None, matrix_run_paths=None, runtests_junit=None,
+               runtests_summary=None, target=None, way=None, commit=None):
     """Ingest all evidence sources into a run store (lossless, read-only)."""
     catalog, by_id = load_catalog(catalog_path)
     runs = []
@@ -543,6 +754,13 @@ def build_runs(catalog_path, ledger_path=None, campaign_path=None,
         runs.extend(ingest_stock(stock_path, by_id))
     if matrix_run_paths:
         runs.extend(ingest_matrix_runs(matrix_run_paths, by_id))
+    if runtests_junit is not None or runtests_summary is not None:
+        if runtests_junit is None:
+            raise ValueError("--runtests-summary requires --from-runtests")
+        runs.extend(ingest_runtests(runtests_junit, by_id,
+                                    summary_path=runtests_summary,
+                                    target=target, way=way,
+                                    commit=commit or "UNKNOWN"))
     return {"schema": SCHEMA, "catalog_sha256": _file_sha256(catalog_path),
             "runs": runs}
 
@@ -1599,9 +1817,18 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
 # --------------------------------------------------------------------------
 
 def cmd_ingest(args):
-    runs = build_runs(args.catalog, ledger_path=args.ledger,
-                      campaign_path=args.campaign, stock_path=args.stock,
-                      matrix_run_paths=args.matrix_run)
+    if args.from_runtests is not None and (not args.target or not args.way):
+        raise SystemExit("ingest: --from-runtests requires --target and --way")
+    try:
+        runs = build_runs(args.catalog, ledger_path=args.ledger,
+                          campaign_path=args.campaign, stock_path=args.stock,
+                          matrix_run_paths=args.matrix_run,
+                          runtests_junit=args.from_runtests,
+                          runtests_summary=args.runtests_summary,
+                          target=args.target, way=args.way,
+                          commit=args.commit)
+    except ValueError as exc:
+        raise SystemExit("ingest: %s" % exc)
     Path(args.out).write_text(json.dumps(runs, separators=(",", ":")),
                               encoding="utf-8")
     print("runs=%d out=%s" % (len(runs["runs"]), args.out))
@@ -1711,6 +1938,18 @@ def main(argv=None):
     p.add_argument("--matrix-run", default=None, action="append",
                    help="sharded matrix-run JSON file (repeatable); shards "
                         "sharing commit/target/way merge into one row")
+    p.add_argument("--from-runtests", default=None, metavar="JUNIT_XML",
+                   help="upstream runtests.py JUnit XML for one "
+                        "(target, way) run (requires --target/--way)")
+    p.add_argument("--runtests-summary", default=None, metavar="SUMMARY_TXT",
+                   help="upstream runtests.py --summary-file text "
+                        "(requires --from-runtests)")
+    p.add_argument("--target", default=None,
+                   help="matrix target label for --from-runtests")
+    p.add_argument("--way", default=None,
+                   help="matrix way label for --from-runtests")
+    p.add_argument("--commit", default="UNKNOWN",
+                   help="implementation commit for --from-runtests")
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_ingest)
 
