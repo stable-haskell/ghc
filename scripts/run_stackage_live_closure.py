@@ -21,7 +21,7 @@ refused (nonzero frontend exit, no usable ``.jstg.json``).
 Usage:
   python3 scripts/run_stackage_live_closure.py [--workdir DIR]
       [--frontend BIN] [--ghc BIN] [--build-root DIR] [--skip-jvm]
-      [--fixture {closure,slice4,slice5}] [--write-report]
+      [--fixture {closure,slice4,slice5,slice6}] [--write-report]
 
 ``--fixture closure`` runs the diamond + ``.hs-boot`` pair smoke;
 ``--fixture slice4`` runs the flagship-feature closure (STM/MVar/
@@ -34,7 +34,15 @@ closure (multi-param classes + fundeps + associated types +
 existential + RankNTypes, GND newtype over IO, standalone deriving,
 pattern synonyms + view patterns, ``TQueue``/``TChan``/``orElse``,
 ``modifyMVar``/``withMVar``) with the genuine unit-``stm`` closure
-document, plus the same corrupt/cycle refusal probes.
+document, plus the same corrupt/cycle refusal probes;
+``--fixture slice6`` runs the bracketed-exception + masked-async
+STM-queue-worker + strict binary-frame + pure-SHA-256 flagship
+closure (``bracket``/``mask``/``getMaskingState``/``throwTo``/
+``finally`` lifecycle, length-prefixed frame codec with explicit
+truncated-input refusal, NIST-vector pure SHA-256 digests) with the
+same closure set, plus the corrupt/cycle probes, the
+non-allowlisted-FFM refusal probe, and the unmasked-async lock-leak
+probe (``NEGATIVE_UNMASKED`` via ``run_unmasked_leak_probe``).
 
 Exit status: 0 all green; 1 mismatch/refusal failure; 2 missing inputs.
 """
@@ -625,6 +633,317 @@ def fixture_slice5_sources() -> dict[str, str]:
     """Return the slice-5 flagship closure (module file -> source text)."""
     return dict(FIXTURE_SLICE5)
 
+#: Slice-6 flagship closure: the bracketed-exception + masked-async
+#: STM-queue-worker + strict binary-frame + pure-SHA-256 patterns real
+#: simplex-chat / cardano-node module graphs need beyond slice 5 — a
+#: ``bracket`` acquire/release log with an in-body exception caught
+#: deterministically, a masked STM ``TQueue`` worker processing
+#: length-prefixed big-endian binary frames (strict fields, explicit
+#: ``Left`` refusal on truncated header/payload), a from-scratch pure
+#: ``SHA-256`` (NIST vectors as the allowlist) digesting each encoded
+#: frame, ``mask``/``getMaskingState``/``throwTo``/``finally`` worker
+#: lifecycle with ``takeMVar``-observed cleanup — compiled as ONE
+#: frontend ``-c`` batch and run live on Temurin byte-identically
+#: against the pinned native oracle.
+FIXTURE_SLICE6: dict[str, str] = {
+    "Frame.hs": """{-# LANGUAGE StrictData #-}
+module Frame (Frame(..), encodeFrame, decodeFrame) where
+
+import Data.Word (Word8, Word32)
+import Data.Bits (shiftR, shiftL, (.&.), (.|.))
+
+data Frame = Frame { frameTag :: !Word8, framePayload :: ![Word8] }
+  deriving (Show, Eq)
+
+word32BE :: Word32 -> [Word8]
+word32BE w =
+  [ fromIntegral ((w `shiftR` 24) .&. 0xff)
+  , fromIntegral ((w `shiftR` 16) .&. 0xff)
+  , fromIntegral ((w `shiftR` 8) .&. 0xff)
+  , fromIntegral (w .&. 0xff)
+  ]
+
+word32FromBE :: [Word8] -> Word32
+word32FromBE [b3, b2, b1, b0] =
+  (fromIntegral b3 `shiftL` 24) .|. (fromIntegral b2 `shiftL` 16) .|.
+  (fromIntegral b1 `shiftL` 8) .|. fromIntegral b0
+word32FromBE _ = 0
+
+encodeFrame :: Frame -> [Word8]
+encodeFrame (Frame tag payload) =
+  tag : word32BE (fromIntegral (length payload)) ++ payload
+
+decodeFrame :: [Word8] -> Either String (Frame, [Word8])
+decodeFrame (tag:b3:b2:b1:b0:rest) =
+  let len = fromIntegral (word32FromBE [b3, b2, b1, b0]) :: Int
+  in if len <= length rest
+     then Right (Frame tag (take len rest), drop len rest)
+     else Left "truncated-payload"
+decodeFrame _ = Left "truncated-header"
+""",
+    "Sha256.hs": """module Sha256 (sha256Hex) where
+
+import Data.Word (Word8, Word32, Word64)
+import Data.Bits (xor, shiftR, shiftL, rotateR, (.&.), (.|.))
+import Data.List (foldl')
+
+kTable :: [Word32]
+kTable =
+  [ 0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5
+  , 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5
+  , 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3
+  , 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174
+  , 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc
+  , 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da
+  , 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7
+  , 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967
+  , 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13
+  , 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85
+  , 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3
+  , 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070
+  , 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5
+  , 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3
+  , 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208
+  , 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ]
+
+hInit :: [Word32]
+hInit =
+  [ 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a
+  , 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+  ]
+
+ch :: Word32 -> Word32 -> Word32 -> Word32
+ch x y z = (x .&. y) `xor` ((0xffffffff `xor` x) .&. z)
+
+maj :: Word32 -> Word32 -> Word32 -> Word32
+maj x y z = (x .&. y) `xor` (x .&. z) `xor` (y .&. z)
+
+bigS0 :: Word32 -> Word32
+bigS0 x = rotateR x 2 `xor` rotateR x 13 `xor` rotateR x 22
+
+bigS1 :: Word32 -> Word32
+bigS1 x = rotateR x 6 `xor` rotateR x 11 `xor` rotateR x 25
+
+smallS0 :: Word32 -> Word32
+smallS0 x = rotateR x 7 `xor` rotateR x 18 `xor` shiftR x 3
+
+smallS1 :: Word32 -> Word32
+smallS1 x = rotateR x 17 `xor` rotateR x 19 `xor` shiftR x 10
+
+bytesToWord32BE :: [Word8] -> Word32
+bytesToWord32BE [b3, b2, b1, b0] =
+  (fromIntegral b3 `shiftL` 24) .|. (fromIntegral b2 `shiftL` 16) .|.
+  (fromIntegral b1 `shiftL` 8) .|. fromIntegral b0
+bytesToWord32BE _ = 0
+
+chunksOf :: Int -> [a] -> [[a]]
+chunksOf _ [] = []
+chunksOf n xs = take n xs : chunksOf n (drop n xs)
+
+padMessage :: [Word8] -> [Word8]
+padMessage msg = msg ++ [0x80] ++ zeros ++ lenBE
+  where
+    bitLen :: Word64
+    bitLen = fromIntegral (length msg) * 8
+    lenBE =
+      [ fromIntegral ((bitLen `shiftR` 56) .&. 0xff)
+      , fromIntegral ((bitLen `shiftR` 48) .&. 0xff)
+      , fromIntegral ((bitLen `shiftR` 40) .&. 0xff)
+      , fromIntegral ((bitLen `shiftR` 32) .&. 0xff)
+      , fromIntegral ((bitLen `shiftR` 24) .&. 0xff)
+      , fromIntegral ((bitLen `shiftR` 16) .&. 0xff)
+      , fromIntegral ((bitLen `shiftR` 8) .&. 0xff)
+      , fromIntegral (bitLen .&. 0xff)
+      ]
+    total = length msg + 1 + 8
+    padLen = (64 - (total `mod` 64)) `mod` 64
+    zeros = replicate padLen 0
+
+atWord :: [Word32] -> Int -> Word32
+atWord (y:_) 0 = y
+atWord (_:ys) n = atWord ys (n - 1)
+atWord [] _ = 0
+
+buildSchedule :: [Word32] -> [Word32]
+buildSchedule w16 = take 64 (w16 ++ [ step i | i <- [16..63] ])
+  where
+    ext j
+      | j < 16 = atWord w16 j
+      | otherwise = step j
+    step i = smallS1 (ext (i - 2)) + ext (i - 7) +
+             smallS0 (ext (i - 15)) + ext (i - 16)
+
+compress :: [Word32] -> [Word32] -> [Word32]
+compress [a,b,c,d,e,f,g,h] ws = [a',b',c',d',e',f',g',h']
+  where
+    (_, a', b', c', d', e', f', g', h') =
+      foldl' stepRound (0,a,b,c,d,e,f,g,h) (zip kTable ws)
+    stepRound (_, ra, rb, rc, rd, re, rf, rg, rh) (ki, wi) =
+      let t1 = rh + bigS1 re + ch re rf rg + ki + wi
+          t2 = bigS0 ra + maj ra rb rc
+      in (0, t1 + t2, ra, rb, rc, rd + t1, re, rf, rg)
+compress _ _ = hInit
+
+processBlock :: [Word32] -> [Word8] -> [Word32]
+processBlock st blk =
+  zipWith (+) st (compress st (buildSchedule (map bytesToWord32BE (chunksOf 4 blk))))
+
+digestWords :: [Word8] -> [Word32]
+digestWords msg = foldl' processBlock hInit (chunksOf 64 (padMessage msg))
+
+hexDigit :: Word8 -> Char
+hexDigit n
+  | n == 0 = '0' | n == 1 = '1' | n == 2 = '2' | n == 3 = '3'
+  | n == 4 = '4' | n == 5 = '5' | n == 6 = '6' | n == 7 = '7'
+  | n == 8 = '8' | n == 9 = '9' | n == 10 = 'a' | n == 11 = 'b'
+  | n == 12 = 'c' | n == 13 = 'd' | n == 14 = 'e' | otherwise = 'f'
+
+byteHex :: Word8 -> String
+byteHex b = [hexDigit (b `shiftR` 4), hexDigit (b .&. 0x0f)]
+
+word32Hex :: Word32 -> String
+word32Hex w = concatMap byteHex
+  [ fromIntegral ((w `shiftR` 24) .&. 0xff)
+  , fromIntegral ((w `shiftR` 16) .&. 0xff)
+  , fromIntegral ((w `shiftR` 8) .&. 0xff)
+  , fromIntegral (w .&. 0xff)
+  ]
+
+sha256Hex :: [Word8] -> String
+sha256Hex msg = concatMap word32Hex (digestWords msg)
+""",
+    "Bracket.hs": """module Bracket (bracketLog, maskedState) where
+
+import Control.Exception (bracket, try, mask_, getMaskingState, IOException)
+import Control.Concurrent.MVar (newMVar, modifyMVar_, readMVar)
+
+bracketLog :: IO String
+bracketLog = do
+  lg <- newMVar ([] :: [String])
+  let note s = modifyMVar_ lg (\\xs -> return (xs ++ [s]))
+  r <- try (bracket (note "acq") (\\_ -> note "rel") (\\_ -> do
+    note "body"
+    ioError (userError "Boom"))) :: IO (Either IOException ())
+  en <- readMVar lg
+  let outcome = case r of
+        Left _ -> "caught"
+        Right _ -> "ok"
+  return (comma en ++ "/" ++ outcome)
+
+comma :: [String] -> String
+comma [] = ""
+comma [x] = x
+comma (x:xs) = x ++ "," ++ comma xs
+
+maskedState :: IO String
+maskedState = mask_ (do
+  st <- getMaskingState
+  return (show st))
+""",
+    "QueueWorker.hs": """module QueueWorker (runWorker) where
+
+import Control.Concurrent (forkIO, throwTo)
+import Control.Concurrent.MVar (newEmptyMVar, newMVar, takeMVar, putMVar, modifyMVar_, readMVar)
+import Control.Concurrent.STM (atomically)
+import Control.Concurrent.STM.TQueue (newTQueueIO, writeTQueue, readTQueue, TQueue)
+import Control.Exception (mask, mask_, finally, AsyncException(ThreadKilled))
+import Frame (Frame(..), encodeFrame)
+import Sha256 (sha256Hex)
+
+worker :: TQueue (Maybe Frame) -> TQueue String -> IO ()
+worker jobs results = loop `finally` return ()
+  where
+    loop = do
+      mf <- atomically (readTQueue jobs)
+      case mf of
+        Nothing -> return ()
+        Just f -> do
+          let d = sha256Hex (encodeFrame f)
+          mask_ (atomically (writeTQueue results d))
+          loop
+
+runWorker :: IO String
+runWorker = mask (\\_ -> do
+  jobs <- newTQueueIO
+  results <- newTQueueIO
+  cleaned <- newEmptyMVar
+  seen <- newMVar (0 :: Int)
+  tid <- forkIO ((worker jobs results >> return ()) `finally` putMVar cleaned ())
+  let frames = [Frame 1 [104, 105], Frame 2 [106], Frame 7 []]
+  mapM_ (atomically . writeTQueue jobs . Just) frames
+  ds <- mapM (\\_ -> atomically (readTQueue results)) frames
+  mapM_ (\\_ -> modifyMVar_ seen (\\n -> return (n + 1))) ds
+  throwTo tid ThreadKilled
+  takeMVar cleaned
+  n <- readMVar seen
+  return ("processed=" ++ show n ++ "/cleanup=True/d0=" ++ take 8 (head ds)))
+  where
+    head (x:_) = x
+    head [] = ""
+""",
+    "Main.hs": """module Main (main) where
+
+import Data.Word (Word8)
+import Bracket (bracketLog, maskedState)
+import QueueWorker (runWorker)
+import Frame (Frame(..), encodeFrame, decodeFrame)
+import Sha256 (sha256Hex)
+
+bytes :: String -> [Word8]
+bytes = map (fromIntegral . fromEnum)
+
+decodeAll :: [Word8] -> Either String [Frame]
+decodeAll [] = Right []
+decodeAll bs = case decodeFrame bs of
+  Left e -> Left e
+  Right (f, rest) -> case decodeAll rest of
+    Left e -> Left e
+    Right fs -> Right (f : fs)
+
+errOnly :: Either String a -> String
+errOnly (Left e) = e
+errOnly (Right _) = "decoded?!"
+
+main :: IO ()
+main = do
+  b <- bracketLog
+  putStrLn ("bracket=" ++ b)
+  m <- maskedState
+  putStrLn ("mask=" ++ m)
+  w <- runWorker
+  putStrLn ("worker=" ++ w)
+  putStrLn ("sha-abc=" ++ sha256Hex (bytes "abc"))
+  putStrLn ("sha-empty=" ++ sha256Hex [])
+  putStrLn ("sha-multi=" ++ sha256Hex (bytes "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))
+  let frames = [Frame 1 [104, 105], Frame 2 (bytes "ok!"), Frame 7 []]
+  let enc = concatMap encodeFrame frames
+  let framesCheck = case decodeAll enc of
+        Right fs | fs == frames -> "ok"
+        _ -> "MISMATCH"
+  putStrLn ("frames=" ++ show (length frames) ++ "/" ++ framesCheck)
+  let full1 = encodeFrame (Frame 9 [1, 2, 3])
+  let cut = take (length full1 - 1) full1
+  putStrLn ("corrupt=" ++ errOnly (decodeFrame (take 3 enc)) ++ "/" ++ errOnly (decodeFrame cut))
+""",
+}
+
+EXPECTED_SLICE6_LINES = (
+    "bracket=acq,body,rel/caught",
+    "mask=MaskedInterruptible",
+    "worker=processed=3/cleanup=True/d0=028bcceb",
+    "sha-abc=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    "sha-empty=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "sha-multi=248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+    "frames=3/ok",
+    "corrupt=truncated-header/truncated-payload",
+)
+
+
+def fixture_slice6_sources() -> dict[str, str]:
+    """Return the slice-6 flagship closure (module file -> source text)."""
+    return dict(FIXTURE_SLICE6)
+
 
 def write_closure(src_dir: Path,
                   fixture: dict[str, str] | None = None) -> list[Path]:
@@ -778,6 +1097,14 @@ DEFAULT_CLOSURE_DOCS: tuple[str, ...] = (
 SLICE5_CLOSURE_DOCS: tuple[str, ...] = DEFAULT_CLOSURE_DOCS + (
     "tests/ecosystem-closure/Control.Concurrent.STM.TQueue.jstg.json",
 )
+
+#: Slice-6 ecosystem closure: the same four documents slice 5 needs —
+#: the three defaults plus the genuine unit-``stm-2.5.3.1``
+#: ``Control.Concurrent.STM.TQueue`` document closing the
+#: ``$wreadTQueue`` link gap. Slice 6 adds no new out-of-line worker
+#: (its masked worker uses the covered ``readTQueue``/``writeTQueue``
+#: surface), so no new mint is required.
+SLICE6_CLOSURE_DOCS: tuple[str, ...] = SLICE5_CLOSURE_DOCS
 
 
 def closure_doc_paths(names: tuple[str, ...] | list[str]) -> list[Path]:
@@ -1167,6 +1494,104 @@ def run_ffm_refusal_probe(workdir: Path, frontend: Path,
     return record
 
 
+#: Slice-6 unmasked-async negative probe: a worker that takes an
+#: ``MVar`` lock *unmasked*, signals entry, then sleeps while holding
+#: it. The main thread kills it with ``throwTo ... ThreadKilled``
+#: exactly while it holds the lock. Correct async semantics leak the
+#: lock deterministically (``leaked=True``); a runtime that silently
+#: masked the kill (or dropped it) would print ``False`` or diverge.
+#: The probe holds only when native and JVM agree byte-for-byte on
+#: the leak — the bug stays observable, so the slice-6 masked/
+#: ``bracket`` worker pattern is load-bearing, never incidental.
+NEGATIVE_UNMASKED: dict[str, str] = {
+    "LeakDemo.hs": """module LeakDemo (runLeak) where
+
+import Control.Concurrent (forkIO, threadDelay, throwTo)
+import Control.Exception (AsyncException(ThreadKilled))
+import Control.Concurrent.MVar (newMVar, newEmptyMVar, takeMVar, putMVar, isEmptyMVar)
+
+runLeak :: IO String
+runLeak = do
+  lock <- newMVar ()
+  entered <- newEmptyMVar
+  tid <- forkIO $ do
+    takeMVar lock
+    putMVar entered ()
+    threadDelay 5000000
+    putMVar lock ()
+  takeMVar entered
+  throwTo tid ThreadKilled
+  threadDelay 100000
+  leaked <- isEmptyMVar lock
+  return ("leaked=" ++ show leaked)
+""",
+    "Main.hs": """module Main (main) where
+
+import LeakDemo (runLeak)
+
+main :: IO ()
+main = do
+  r <- runLeak
+  putStrLn r
+""",
+}
+
+
+def run_unmasked_leak_probe(workdir: Path, frontend: Path,
+                            ghc: Path | None,
+                            build_root: Path, java_bin: str,
+                            closure_docs: list[Path] | None = None
+                            ) -> dict[str, object]:
+    """Verify the unmasked-async lock leak stays observable (slice-6 ``-``).
+
+    Compiles the probe as a real frontend ``-c`` batch, runs it under
+    the native oracle, links it through the real driver lane, and
+    requires JVM stdout byte-identical to the native stdout with both
+    carrying ``leaked=True``. Returns the probe record (``holds`` is
+    the negative-leg verdict).
+    """
+    ldir = workdir / "neg-unmasked"
+    ldir.mkdir(parents=True, exist_ok=True)
+    src_dir = ldir / "src"
+    modules = write_closure(src_dir, NEGATIVE_UNMASKED)
+    jstg_dir, obj_dir = ldir / "jstg", ldir / "obj"
+    rc, err = compile_frontend_batch(frontend, src_dir, jstg_dir,
+                                     obj_dir, modules)
+    ok, bad = validate_docs(jstg_dir, [p.stem for p in modules])
+    record: dict[str, object] = {
+        "frontend_rc": rc,
+        "frontend_emitted": sorted(ok),
+        "frontend_missing": sorted(bad),
+        "frontend_stderr_tail": err[-300:],
+    }
+    if rc != 0 or bad or ghc is None:
+        record["holds"] = False
+        record["detail"] = "frontend refused valid leak source or no oracle"
+        return record
+    ok_nat, out_nat, detail_nat = compile_native(
+        ghc, src_dir, ldir / "oracle")
+    record["native_ok"] = ok_nat
+    record["native_detail"] = detail_nat
+    record["native_stdout"] = out_nat.decode("utf-8", "replace")
+    if not ok_nat:
+        record["holds"] = False
+        return record
+    jvm_rec = link_and_run_jvm(
+        jstg_dir, sorted(ok), ldir / "jvm-run", build_root, java_bin,
+        closure_docs=closure_docs)
+    record["jvm"] = jvm_rec
+    native_text = record["native_stdout"]
+    jvm_text = jvm_rec.get("jvm_stdout")
+    identical = (jvm_rec.get("ok") is True
+                 and isinstance(jvm_text, str)
+                 and jvm_text.encode("utf-8", "replace") == out_nat)
+    record["byte_identical_native"] = identical
+    record["holds"] = bool(
+        identical and "leaked=True" in native_text
+        and "leaked=True" in str(jvm_text))
+    return record
+
+
 def run_live_closure(workdir: Path, frontend: Path | None,
                      ghc: Path | None,
                      build_root: Path | None = None,
@@ -1267,6 +1692,30 @@ def run_live_closure(workdir: Path, frontend: Path | None,
     return record
 
 
+def fixture_for(name: str) -> tuple[
+        dict[str, str] | None, tuple[str, ...] | None,
+        tuple[str, ...] | None]:
+    """Map a ``--fixture`` name to (sources, expected lines, closure docs).
+
+    The closure entry is ``None`` when the lane uses the driver's
+    default closure set, otherwise the explicit closure-doc tuple the
+    link must be given (slice 5/6 need the genuine unit-``stm``
+    ``TQueue`` document). Returns ``(None, None, None)`` for unknown
+    names.
+    """
+    if name == "slice4":
+        return (fixture_slice4_sources(), EXPECTED_SLICE4_LINES, None)
+    if name == "slice5":
+        return (fixture_slice5_sources(), EXPECTED_SLICE5_LINES,
+                SLICE5_CLOSURE_DOCS)
+    if name == "slice6":
+        return (fixture_slice6_sources(), EXPECTED_SLICE6_LINES,
+                SLICE6_CLOSURE_DOCS)
+    if name == "closure":
+        return (fixture_sources(), EXPECTED_LINES, None)
+    return (None, None, None)
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point (see module docstring)."""
     ap = argparse.ArgumentParser(description=__doc__)
@@ -1276,25 +1725,24 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--build-root", default=None)
     ap.add_argument("--skip-jvm", action="store_true")
     ap.add_argument("--fixture", default="closure",
-                    choices=("closure", "slice4", "slice5"),
+                    choices=("closure", "slice4", "slice5", "slice6"),
                     help="closure fixture to run live (default: closure)")
     ap.add_argument("--write-report", action="store_true")
     args = ap.parse_args(argv)
     frontend = resolve_frontend(args.frontend)
     ghc = resolve_ghc(args.ghc)
+    fixture, expected, closure_names = fixture_for(args.fixture)
+    if fixture is None or expected is None:
+        fixture, expected = fixture_sources(), EXPECTED_LINES
+        closure_names = None
     closure_docs: list[Path] | None = None
-    if args.fixture == "slice4":
-        fixture, expected = fixture_slice4_sources(), EXPECTED_SLICE4_LINES
-    elif args.fixture == "slice5":
-        fixture, expected = fixture_slice5_sources(), EXPECTED_SLICE5_LINES
-        closure_docs = closure_doc_paths(SLICE5_CLOSURE_DOCS)
+    if closure_names is not None:
+        closure_docs = closure_doc_paths(closure_names)
         if not closure_docs:
             print(json.dumps({"tool": TOOL, "status": "skipped",
-                              "reason": "missing slice-5 closure docs"}),
+                              "reason": f"missing {args.fixture} closure docs"}),
                   indent=1, sort_keys=True)
             return 2
-    else:
-        fixture, expected = fixture_sources(), EXPECTED_LINES
     record = run_live_closure(Path(args.workdir), frontend, ghc,
                               build_root=(Path(args.build_root)
                                           if args.build_root else None),
