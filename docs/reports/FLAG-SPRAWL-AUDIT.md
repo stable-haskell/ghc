@@ -15,7 +15,7 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | keep-diagnostic | 74 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 41 | Experimental wave/ISO switch; commit to one default, delete the branch. |
 | retire-dead | 213 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **374** | across 924 production references |
+| **total** | **374** | across 926 production references |
 
 | Kind | Count |
 | --- | --- |
@@ -63,7 +63,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `-fno-jvm-launcher` | compiler-flag | keep-user | `n/a (negation of -fjvm-launcher)` | 2 | 1 | 0 | 0 |
 | `-optclr` | compiler-flag | keep-user | `[] (no extra CLR flags forwarded)` | 2 | 0 | 0 | 0 |
 | `-optjvm` | compiler-flag | keep-user | `[] (no extra JVM flags forwarded)` | 18 | 8 | 0 | 0 |
-| `GHC_BIN` | env | keep-diagnostic | `unset` | 2 | 10 | 2 | 0 |
+| `GHC_BIN` | env | keep-diagnostic | `unset` | 3 | 10 | 2 | 0 |
 | `GHC_BOOTSTRAP_TIMEOUT` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
 | `GHC_BUILD` | env | retire-dead | `unset` | 0 | 5 | 1 | 0 |
 | `GHC_BUILD_DIR` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
@@ -71,7 +71,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_CLR_DAEMON_DIR` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
 | `GHC_CLR_DAEMON_IDLE_SECS` | env | keep-diagnostic | `unset` | 3 | 0 | 0 | 0 |
 | `GHC_CONFIG_SHA256` | env | keep-diagnostic | `unset` | 2 | 1 | 1 | 0 |
-| `GHC_DAEMON` | env | keep-diagnostic | `unset` | 1 | 1 | 0 | 0 |
+| `GHC_DAEMON` | env | keep-diagnostic | `unset` | 2 | 1 | 0 | 0 |
 | `GHC_DAEMON_COMPILER_ID` | env | keep-user | `unset` | 6 | 19 | 4 | 0 |
 | `GHC_DAEMON_CORES` | env | keep-diagnostic | `unset` | 2 | 0 | 0 | 0 |
 | `GHC_DAEMON_IDLE_MS` | env | keep-diagnostic | `unset` | 3 | 0 | 0 | 0 |
@@ -331,7 +331,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_VER` | env | retire-dead | `unset` | 0 | 7 | 2 | 0 |
 | `GHC_VERSION` | env | retire-dead | `unset` | 0 | 18 | 2 | 0 |
 | `ghcjvm.a` | sysprop | retire-dead | `unset` | 0 | 3 | 3 | 0 |
-| `ghcjvm.allowUserFfi` | sysprop | keep-user | `false` | 72 | 451 | 59 | 72 |
+| `ghcjvm.allowUserFfi` | sysprop | keep-user | `false` | 72 | 452 | 59 | 72 |
 | `ghcjvm.aot` | sysprop | keep-user | `unset` | 1 | 3 | 21 | 1 |
 | `ghcjvm.app.jar` | sysprop | keep-user | `unset` | 2 | 4 | 20 | 2 |
 | `ghcjvm.b` | sysprop | retire-dead | `unset` | 0 | 2 | 2 | 0 |
@@ -367,7 +367,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.wideFlatThunk` | sysprop | retire-commit-default | `unset` | 1 | 3 | 2 | 1 |
 | `ghcjvm.compiler` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.dap.armed` | sysprop | retire-commit-default | `false` | 1 | 0 | 0 | 1 |
-| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 28 | 240 | 109 | 28 |
+| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 28 | 244 | 112 | 28 |
 | `ghcjvm.ffi.allowJavaFfi` | sysprop | retire-commit-default | `false` | 1 | 6 | 3 | 1 |
 | `ghcjvm.ffi.javaAllowlist` | sysprop | retire-commit-default | `unset` | 1 | 6 | 3 | 1 |
 | `ghcjvm.fixture` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
@@ -396,7 +396,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.optimisticEval` | sysprop | retire-commit-default | `true` | 1 | 23 | 2 | 1 |
 | `ghcjvm.pinnedBignatJstg` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.pinnedJstgDir` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
-| `ghcjvm.posi.lib` | sysprop | keep-user | `unset` | 1 | 41 | 41 | 1 |
+| `ghcjvm.posi.lib` | sysprop | keep-user | `unset` | 1 | 41 | 42 | 1 |
 | `ghcjvm.profile` | sysprop | retire-dead | `unset` | 0 | 15 | 13 | 0 |
 | `ghcjvm.program.jar` | sysprop | retire-dead | `unset` | 0 | 4 | 0 | 0 |
 | `ghcjvm.reexec.granted` | sysprop | retire-dead | `unset` | 0 | 5 | 5 | 0 |
