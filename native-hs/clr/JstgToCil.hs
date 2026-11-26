@@ -2502,17 +2502,23 @@ varRef ident = do
             frees <- mapM loadFreeVar (lcFreeVars local)
             papForLocal key local frees
           -- The erased state\/void token (@GHC.Internal.Prim.void#@,
-          -- @realWorld#@) carries no runtime content: it lowers to a
+          -- @realWorld#@, and the nullary unboxed tuple @GHC.Internal.
+          -- Types.(##)@) carries no runtime content: it lowers to a
           -- null object wherever a value is required (for example the
           -- trailing state argument real boot code passes to @main1@
-          -- or @hPutStr2@). It must be recognized before the callee
-          -- table, where the arity-0 @void#@ external would otherwise
-          -- die as an unknown Pap target. The argument itself is kept
-          -- (callers declare the erased state parameter), only its
-          -- value is null.
+          -- or @hPutStr2@, or the @(##)@ state token GHC threads
+          -- through unboxed-tuple-typed continuations such as the
+          -- 'bernoulli' @Rational@ recurrence guards). The empty
+          -- tuple has exactly one value, so null loses nothing; case
+          -- positions still scrutinize through 'isWiredUnboxedTuple'.
+          -- It must be recognized before the callee table, where the
+          -- arity-0 @void#@ external would otherwise die as an unknown
+          -- Pap target. The argument itself is kept (callers declare
+          -- the erased state parameter), only its value is null.
           Nothing
             | Ast.identName ident == "void#"
-              || Ast.identName ident == "realWorld#" ->
+              || Ast.identName ident == "realWorld#"
+              || Ast.identName ident == "(##)" ->
                 return (TObject, [ILdNull])
             | otherwise -> case Map.lookup key (leCallees env) of
             Just cal
@@ -2530,14 +2536,25 @@ varRef ident = do
                     Just tgt -> emitPap tgt []
                     Nothing -> throwL ("unknown Pap target: " ++ key)
               | otherwise -> throwL ("unsupported higher-order global: " ++ key)
-            Nothing -> case Map.lookup key (leExtVals env) of
-              Just tgt
-                | leLenient env -> emitPap tgt []
-                | otherwise -> throwL ("unsupported higher-order global: " ++ key)
-              -- See Note [List ADT Value Constructors]: a nullary
-              -- constructor reference (e.g. @[]@ passed as a value)
-              -- allocates; anything else stays 'unbound variable'.
-              Nothing -> lowerConValue ident []
+            -- See Note [List ADT Value Constructors]: a declared
+            -- constructor resolves through the constructor table even
+            -- when an external row names the same identity
+            -- (cross-module constructor references such as
+            -- @ghc-internal.GHC.Internal.Types.[]@ are externals AND
+            -- constructors; the constructor wins, so a nullary
+            -- reference allocates instead of refusing as a
+            -- higher-order global). Anything else falls through to
+            -- the external and refusal paths.
+            Nothing -> case Map.lookup (conKey ident) (leCons env) of
+              Just _ -> lowerConValue ident []
+              Nothing -> case Map.lookup key (leExtVals env) of
+                Just tgt
+                  | leLenient env -> emitPap tgt []
+                  | otherwise -> throwL ("unsupported higher-order global: " ++ key)
+                -- See Note [List ADT Value Constructors]: a nullary
+                -- constructor reference (e.g. @[]@ passed as a value)
+                -- allocates; anything else stays 'unbound variable'.
+                Nothing -> lowerConValue ident []
 
 -- | Load one lifted free variable from its enclosing scope slot (or,
 -- for a sibling local function, build its 'Pap' inline under the
