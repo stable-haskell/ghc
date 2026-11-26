@@ -234,6 +234,35 @@ final class Codegen {
    * pushCcs} is inert unless runtime profiling is armed ({@code +RTS
    * -p}), so profiling-compiled code run without {@code +RTS -p} is
    * still correct.
+   *
+   * <p>Slice 3 (CAF, PAP, and cross-module inheritance): top-level
+   * THUNK-kind entries (CAFs) push the shared per-module {@code
+   * (module, CAF)} centre ({@link #CAF_CENTRE_NAME}) instead of a
+   * per-binding auto-SCC, matching upstream GHC's per-module CAF cost
+   * centre in {@code .prof} output; FUNCTION entries keep the
+   * per-binding auto-SCC. Cross-module inheritance needs no extra
+   * bytecode: every push nests on the caller's live CCS, so a {@code
+   * Lib} function entered from {@code Main} attributes as {@code
+   * Lib.f:Lib...:Main.main} (including cross-module {@code $direct}
+   * entries, which share {@link #emitFunctionTail}). PAPs get no
+   * entry of their own: entering a PAP dispatches to its function's
+   * generated entry, which pushes the callee's centre on top of the
+   * CCS the {@code CostCentreStack.enterPap} inheritance installed,
+   * so attribution composes. Worker fast paths are refused under
+   * profiling ({@link #workerBypassAllowed}): entry-side {@code
+   * $jvmDirect} speculation ({@link #emitJvmDirectPrologue}) as well
+   * as {@code $pure} / {@code $pureRec} / {@code $unboxed} / {@code
+   * $jvmDirect} worker calls and shadow-leaf forks all take the
+   * attributing eager entry instead. Without this a successful
+   * speculation would return past the entry's push, so {@code .prof}
+   * counts would depend on runtime worker state instead of the call
+   * graph — the same binary could attribute a call or silently skip
+   * it. Method-plan, plan-collection, and frame-replay lanes ({@code
+   * entryPlan}/{@code entryFrame}) replay pre-hashed bodies and
+   * bypass attribution: profiling with those selections keeps the
+   * replayed body (a documented limitation — never a silent
+   * misattribution, since no centre is pushed and the live counters
+   * record nothing for the bypassed entry).
    */
   /**
    * Wave 41-02 (iso-w41-02): unboxed scalar-result thunk gate. When {@code
@@ -6261,12 +6290,38 @@ final class Codegen {
    * the compile-time gate is armed and a non-empty {@code
    * (module, name)} centre is available. Null or empty names refuse
    * (fail-closed, zero overhead); the gate OFF refuses everything,
-   * keeping default bytecode byte-identical.
+   * keeping default bytecode byte-identical. Slice 3 reuses the same
+   * decision for CAF entries with the shared {@link #CAF_CENTRE_NAME}.
    */
   static boolean profilingAttributionFor(String module, String name) {
     return profilingAttribution()
         && module != null && !module.isEmpty()
         && name != null && !name.isEmpty();
+  }
+
+  /**
+   * Slice-3 shared CAF cost-centre name (upstream GHC {@code .prof}
+   * fidelity: all of a module's CAFs attribute to the single
+   * {@code (module, CAF)} centre, exactly like GHC's per-module CAF
+   * cost centre). Top-level THUNK-kind entries intern this name;
+   * FUNCTION entries keep their per-binding auto-SCC.
+   */
+  static final String CAF_CENTRE_NAME = "CAF";
+
+  /**
+   * Slice-3 worker-bypass refusal (See Note [Profiling Attribution in
+   * Codegen]): false exactly when the compile-time profiling gate is
+   * armed. Every worker fast path (entry-side {@code $jvmDirect}
+   * speculation, {@code $pure} / {@code $pureRec} / {@code $unboxed} /
+   * {@code $jvmDirect} worker calls, shadow-leaf forks) consults this
+   * and takes the attributing eager entry instead, so armed {@code
+   * .prof} counts are deterministic per binary: no call can silently
+   * skip its callee's push depending on runtime worker state. Gate
+   * OFF: true (zero behavior change — every selection keeps its
+   * legacy branch and the output stays byte-identical).
+   */
+  static boolean workerBypassAllowed() {
+    return !profilingAttribution();
   }
 
   /**
@@ -6281,18 +6336,32 @@ final class Codegen {
    * bN$direct}, THUNK blocks). A failed push with a raised payload
    * returns {@code Abi.RAISE} (the {@link Fiber#reserve} contract); a
    * failed push with no payload (runtime profiling off) falls through.
+   *
+   * <p>Slice 3: top-level THUNK-kind (CAF) entries intern the shared
+   * {@link #CAF_CENTRE_NAME} instead of the binding name (one CAF
+   * centre per module, upstream GHC {@code .prof} fidelity); FUNCTION
+   * entries keep the per-binding auto-SCC. The caller passes the
+   * already-resolved centre name; overloads resolve it from the entry.
    */
   private void emitCcsEntry(Ident fn, Method m) {
-    if (!profilingAttributionFor(fn.module(), fn.name())) {
+    emitCcsEntry(fn.module(), fn.name(), m);
+  }
+
+  /**
+   * Slice-3 shared-centre entry attribution (CAF path). Same gating,
+   * failure contract, and frame discipline as {@link #emitCcsEntry},
+   * but the centre name is supplied explicitly so CAF bodies attribute
+   * to the shared per-module centre.
+   */
+  private void emitCcsEntry(String module, String centre, Method m) {
+    if (!profilingAttributionFor(module, centre)) {
       return;
     }
-    String module = fn.module();
-    String cc = fn.name();
     CodeBuilder cb = m.cb;
     Label cont = cb.newLabel();
     cb.aload(1);
     cb.ldc(module);
-    cb.ldc(cc);
+    cb.ldc(centre);
     cb.invokestatic(CD_CC, "intern", MT_INTERN_CC);
     // Stack: [fiber, centre], exactly the pushCcs operands.
     cb.invokestatic(CD_CCS, "pushCcs", MT_PUSH_CCS);
@@ -6312,7 +6381,17 @@ final class Codegen {
    */
   private void emitFunctionTail(Ident fn, Closure cl, WorkerBridge.Sub sub, BlockSpec spec,
       Method m, List<Local> params) throws Failure {
-    emitCcsEntry(fn, m);
+    // Slice 3: THUNK-kind top-level entries (CAFs) attribute to the shared
+    // per-module CAF centre; FUNCTION entries keep the per-binding
+    // auto-SCC. PAPs need no entry of their own: entering a PAP dispatches
+    // to its function's generated entry, which pushes the callee's centre
+    // on top of whatever CCS the PAP entry inherited, so attribution
+    // composes across modules (see Note [Profiling Attribution in Codegen]).
+    if (spec.kind == Abi.THUNK) {
+      emitCcsEntry(fn.module(), CAF_CENTRE_NAME, m);
+    } else {
+      emitCcsEntry(fn, m);
+    }
     if (sub == null && TmcLowering.isEnabled()) {
       Optional<TmcLowering.Plan> tmc = TmcLowering.analyze(fn, cl, doc.constructors());
       if (tmc.isPresent()) {
@@ -14576,9 +14655,11 @@ final class Codegen {
     PureWorkerLowering.Verdict pv =
         pureVerdicts.getOrDefault(f.key(), PureWorkerLowering.Verdict.NONE);
     boolean inlineSiteOk = !inlineCallSiteDeclined(k, m);
+    // Slice 3: profiling builds refuse worker fast paths (See Note
+    // [Profiling Attribution in Codegen]) so every call attributes.
     if (inlineSiteOk && own && entryLabel.containsKey(f.key()) && pv.leaf()
         && (directCallBudgetOk(callee, vals, k, m) || leafCallBudgetOk(callee, vals, k, m))
-        && shadowDoubleFit(k, m)) {
+        && shadowDoubleFit(k, m) && workerBypassAllowed()) {
       int lab = entryLabel.get(f.key());
       BlockSpec target = blocks.get(lab);
       List<Rep> callResults = valueReps(k);
@@ -14621,7 +14702,8 @@ final class Codegen {
     // path, which keeps their modules byte-identical.
     if (inlineSiteOk && pv.pureRec() && pv.multi() == null && own
         && entryLabel.containsKey(f.key())
-        && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)) {
+        && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)
+        && workerBypassAllowed()) {
       int lab = entryLabel.get(f.key());
       BlockSpec target = blocks.get(lab);
       List<Rep> callResults = valueReps(k);
@@ -14643,7 +14725,8 @@ final class Codegen {
     // the universal return ABI is untouched.
     if (inlineSiteOk && k instanceof Scrut s && isMultiScrutiny(s.caseE()) && own
         && entryLabel.containsKey(f.key())
-        && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)) {
+        && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)
+        && workerBypassAllowed()) {
       int lab = entryLabel.get(f.key());
       BlockSpec target = blocks.get(lab);
       List<Rep> callResults = valueReps(k);
@@ -14675,7 +14758,8 @@ final class Codegen {
     JvmDirectWorkerLowering.Verdict jv =
         jvmDirectVerdicts.getOrDefault(f.key(), JvmDirectWorkerLowering.Verdict.NONE);
     if (inlineSiteOk && jv.jvmDirect() && own && entryLabel.containsKey(f.key())
-        && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)) {
+        && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)
+        && workerBypassAllowed()) {
       int lab = entryLabel.get(f.key());
       BlockSpec target = blocks.get(lab);
       List<Rep> callResults = valueReps(k);
@@ -14705,7 +14789,7 @@ final class Codegen {
     if (inlineSiteOk && own && !(k instanceof Tail) && !pv.leaf()
         && entryLabel.containsKey(f.key())
         && (directBud || leafCallBudgetOk(callee, vals, k, m))
-        && shadowDoubleFit(k, m)) {
+        && shadowDoubleFit(k, m) && workerBypassAllowed()) {
       int lab = entryLabel.get(f.key());
       BlockSpec target = blocks.get(lab);
       int scrutIdx = whnfConditionalScrutIndex(callee);
@@ -21037,6 +21121,14 @@ final class Codegen {
    */
   private void emitJvmDirectPrologue(BlockSpec spec, Method m, List<Local> params) throws Failure {
     if (noJvmDirectSpeculation() || spec.jvmDirectParams == null || spec.jvmDirectResult == null) {
+      m.jvmDirectSpeculate = null;
+      return;
+    }
+    // Slice 3: profiling builds refuse the speculative worker (See Note
+    // [Profiling Attribution in Codegen]): a successful speculation would
+    // return past the entry's CCS push, so counts would depend on runtime
+    // worker state. Refusing falls through to the attributing entry path.
+    if (!workerBypassAllowed()) {
       m.jvmDirectSpeculate = null;
       return;
     }

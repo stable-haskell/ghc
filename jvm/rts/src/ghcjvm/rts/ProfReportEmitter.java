@@ -8,8 +8,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Slice-1 {@code -xc} stack-trace formatting and canonical {@code .prof}
@@ -28,6 +31,18 @@ import java.util.Optional;
  * hashes, no {@code toString} side effects), {@code .prof} rows sort by
  * {@code (module, centre)}, counts are exact caller-supplied samples, and
  * no timestamps, dates, or wall-clock values appear anywhere.
+ *
+ * <p>Slice 3 adds the live attribution counters ({@link #noteEntry} and
+ * {@link #snapshotSamples}, fed by {@link CostCentreStack} pushes and
+ * thunk/CAF/PAP entries while runtime profiling is armed) plus the live
+ * {@code .prof} writer ({@link #writeLiveProfReport}), the {@code -xc}
+ * stderr seam ({@link #emitUncaughtToStderr}), and the at-exit seam
+ * ({@link #maybeWriteLiveProfAtExit}). Ticks are entry-sampled (one tick
+ * per recorded entry, scaling with real execution counts), not wall-clock
+ * sampled; attributed allocation is exactly the heap CCS nodes the push
+ * allocated ({@link CostCentreStack#CCS_NODE_ALLOC_BYTES} per node), so
+ * every number in the live report is reproducible run to run. Wall-clock
+ * time sampling is explicitly later work, never silently substituted.
  */
 public final class ProfReportEmitter {
   private ProfReportEmitter() {}
@@ -48,8 +63,11 @@ public final class ProfReportEmitter {
    * and {@code +RTS ... -RTS} wrapped spellings): {@code -p} / {@code -prof}
    * arm {@code .prof}, {@code -xc} arms exception traces, {@code -po FILE}
    * (or {@code -poFILE}) names the report, and any {@code -fprof-auto*}
-   * token is recorded. Unrecognized tokens are ignored (other RTS/consumer
-   * flags pass through); null input fails closed with
+   * token is recorded. Unrecognized non-profiling tokens (other
+   * RTS/consumer flags such as {@code -N4}) pass through; any other
+   * {@code -p...} token is an unknown profiling option and fails closed
+   * with {@link IllegalArgumentException} (matching the compile-time
+   * {@code CcsProfPhaseHook} refusal); null input fails closed with
    * {@link IllegalArgumentException}.
    */
   public static RtsProfOptions parseRtsArgs(List<String> args) {
@@ -75,6 +93,8 @@ public final class ProfReportEmitter {
             out = args.get(++i);
           } else if (a.startsWith("-po") && a.length() > 3) {
             out = a.substring(3);
+          } else if (a.startsWith("-p")) {
+            throw new IllegalArgumentException("unknown profiling option: " + a);
           }
         }
       }
@@ -94,6 +114,217 @@ public final class ProfReportEmitter {
     Objects.requireNonNull(opts, "profiling options");
     RtsSwitchPoints.setProfilingEnabled(opts.prof());
     RtsSwitchPoints.setXcEnabled(opts.xc());
+  }
+
+  /**
+   * Slice-3 launch property naming the {@code +RTS -p} report path
+   * ({@code -po}). Read at exit-seam time so the driver can route
+   * {@code -po} through the backend/launch JVM argv without touching
+   * hot paths (one property read per program run, never per entry).
+   * See {@code CcsProfPhaseHook#runtimeJvmArgs}.
+   */
+  public static final String PROF_OUTPUT_PROPERTY = "ghcjvm.rts.profOutput";
+
+  /**
+   * Live per-centre attribution counters, keyed by interned
+   * {@link CostCentreStack.CostCentre}. Each cell is
+   * {@code [ticks, allocBytes, entries]}. Written only by
+   * {@link #noteEntry} while runtime profiling is armed; read by
+   * {@link #snapshotSamples} and cleared by {@link #resetLiveCounters}
+   * (and {@link RtsSwitchPoints#resetForTests}). Cell updates hold the
+   * cell monitor, so concurrent fibers never tear a triple; lost-update
+   * races are impossible, at the cost of one uncontended lock per
+   * recorded entry (profiling only — the gate rejects everything when
+   * OFF before the map is even consulted).
+   */
+  private static final ConcurrentHashMap<CostCentreStack.CostCentre, long[]> LIVE =
+      new ConcurrentHashMap<>();
+
+  /**
+   * Record one live attribution hit for {@code cc}: one entry, one
+   * entry-sampled tick, plus {@code allocBytes} of attributed allocation
+   * (exactly the heap CCS nodes the push allocated; 0 for installs that
+   * allocate none). Strictly gated: with profiling OFF (or a null
+   * centre) this returns without consulting the map. Negative sizes
+   * are fail-closed to 0, never subtracted from the totals.
+   */
+  public static void noteEntry(CostCentreStack.CostCentre cc, long allocBytes) {
+    if (!RtsSwitchPoints.isProfilingEnabled() || cc == null) {
+      return;
+    }
+    long alloc = Math.max(0L, allocBytes);
+    long[] cell = LIVE.computeIfAbsent(cc, k -> new long[3]);
+    synchronized (cell) {
+      cell[0]++;
+      cell[1] += alloc;
+      cell[2]++;
+    }
+  }
+
+  /**
+   * A deterministic snapshot of the live counters as {@link ProfSample}s,
+   * sorted by {@code (module, centre)}. Empty when nothing was recorded
+   * (profiling OFF, or an unprofiled binary that pushed no centres —
+   * attribution is never fabricated). The returned list is a copy.
+   */
+  public static List<ProfSample> snapshotSamples() {
+    List<ProfSample> out = new ArrayList<>(LIVE.size());
+    for (Map.Entry<CostCentreStack.CostCentre, long[]> e : LIVE.entrySet()) {
+      CostCentreStack.CostCentre cc = e.getKey();
+      long[] cell = e.getValue();
+      long ticks;
+      long alloc;
+      long entries;
+      synchronized (cell) {
+        ticks = cell[0];
+        alloc = cell[1];
+        entries = cell[2];
+      }
+      out.add(new ProfSample(cc.module(), cc.name(), ticks, alloc, entries));
+    }
+    out.sort(Comparator.comparing(ProfSample::module).thenComparing(ProfSample::centre));
+    return out;
+  }
+
+  /** Clear the live counters. Idempotent; also runs from {@link RtsSwitchPoints#resetForTests}. */
+  public static void resetLiveCounters() {
+    LIVE.clear();
+  }
+
+  /**
+   * Report path for the {@code +RTS -p} at-exit seam: the
+   * {@code -Dghcjvm.rts.profOutput=...} launch property when set, else
+   * {@code <progName>.prof} in the current directory. Null or empty
+   * {@code progName} fails closed loudly; a {@link SecurityException}
+   * on the property read falls back to the default.
+   */
+  public static Path profOutputPath(String progName) {
+    if (progName == null || progName.isEmpty()) {
+      throw new IllegalArgumentException("prof report needs a program name");
+    }
+    String configured;
+    try {
+      configured = System.getProperty(PROF_OUTPUT_PROPERTY);
+    } catch (SecurityException e) {
+      configured = null;
+    }
+    if (configured == null || configured.isEmpty()) {
+      return Path.of(progName + ".prof");
+    }
+    return Path.of(configured);
+  }
+
+  /**
+   * Write the Slice-3 live {@code .prof} summary over the current
+   * {@link #snapshotSamples}: fixed header (no timestamps), one row per
+   * centre sorted by {@code (module, centre)} with {@code %TIME} /
+   * {@code %ALLOC} shares plus exact counts, then totals. Returns
+   * {@code false} and creates nothing when {@code +RTS -p} did not arm
+   * this runtime. An empty snapshot still writes a valid totals-only
+   * report (all zeros): an unprofiled binary run under {@code +RTS -p}
+   * records no centres and fabricates none. Null inputs fail closed
+   * loudly. Two writes over unchanged counters render byte-identical
+   * text.
+   */
+  public static boolean writeLiveProfReport(Path out, String progName) throws IOException {
+    if (!RtsSwitchPoints.isProfilingEnabled()) {
+      return false;
+    }
+    Objects.requireNonNull(out, "prof output path");
+    if (progName == null || progName.isEmpty()) {
+      throw new IllegalArgumentException("prof report needs a program name");
+    }
+    List<ProfSample> sorted = snapshotSamples();
+    long totalTicks = 0;
+    long totalAlloc = 0;
+    long totalEntries = 0;
+    for (ProfSample s : sorted) {
+      totalTicks += s.ticks();
+      totalAlloc += s.allocBytes();
+      totalEntries += s.entries();
+    }
+    StringBuilder sb = new StringBuilder();
+    sb.append("GHC-JVM live .prof report (Slice 3, deterministic, entry-sampled)\n");
+    sb.append("program: ").append(progName).append('\n');
+    sb.append("COST CENTRE\tMODULE\t%TIME\t%ALLOC\tTICKS\tALLOC(B)\tENTRIES\n");
+    for (ProfSample s : sorted) {
+      double pctTime = totalTicks == 0 ? 0.0 : 100.0 * s.ticks() / totalTicks;
+      double pctAlloc = totalAlloc == 0 ? 0.0 : 100.0 * s.allocBytes() / totalAlloc;
+      sb.append(s.centre()).append('\t').append(s.module()).append('\t')
+          .append(String.format(Locale.ROOT, "%.1f", pctTime)).append('\t')
+          .append(String.format(Locale.ROOT, "%.1f", pctAlloc)).append('\t')
+          .append(s.ticks()).append('\t').append(s.allocBytes()).append('\t')
+          .append(s.entries()).append('\n');
+    }
+    sb.append("TOTAL\t-\t100.0\t100.0\t").append(totalTicks).append('\t').append(totalAlloc)
+        .append('\t').append(totalEntries).append('\n');
+    Path parent = out.toAbsolutePath().getParent();
+    if (parent != null) {
+      Files.createDirectories(parent);
+    }
+    Files.writeString(out, sb.toString(), StandardCharsets.UTF_8);
+    return true;
+  }
+
+  /**
+   * Emit the {@code +RTS -xc} uncaught-exception CCS backtrace to
+   * {@code stderr} (the packaged-launcher seam behind
+   * {@code TopHandler.report}): the same body as {@link #uncaughtReport}
+   * for the fiber's {@link HsException}. Returns {@code true} only after
+   * printing. Strictly gated: with {@code -xc} OFF (or a null fiber, a
+   * null/absent raise, or a non-{@link HsException} raise) this prints
+   * nothing and returns {@code false}. Never throws: a printing failure
+   * reports {@code false} instead of masking the primary outcome.
+   */
+  public static boolean emitUncaughtToStderr(Fiber f) {
+    if (!RtsSwitchPoints.isXcEnabled() || f == null || !(f.raised instanceof HsException raised)) {
+      return false;
+    }
+    Optional<String> body = uncaughtReport(f, raised);
+    if (body.isEmpty()) {
+      return false;
+    }
+    try {
+      System.err.print(body.get());
+      System.err.flush();
+      return true;
+    } catch (RuntimeException e) {
+      return false;
+    }
+  }
+
+  /**
+   * The {@code +RTS -p} at-exit seam: when profiling is armed, snapshot
+   * the live counters and write them to {@link #profOutputPath(String)}.
+   * Returns {@code true} only after a successful write. With profiling
+   * OFF (or a null/empty program name) this writes nothing and returns
+   * {@code false}. Never throws: an {@link IOException} (or any other
+   * failure) appends a diagnostic to {@code diags} (or {@code stderr}
+   * when {@code diags} is null) and returns {@code false}, so a report
+   * failure can never mask the program's primary exit outcome.
+   */
+  public static boolean maybeWriteLiveProfAtExit(String progName, List<String> diags) {
+    if (!RtsSwitchPoints.isProfilingEnabled()) {
+      return false;
+    }
+    if (progName == null || progName.isEmpty()) {
+      return false;
+    }
+    try {
+      return writeLiveProfReport(profOutputPath(progName), progName);
+    } catch (Throwable t) {
+      String note = "prof report failed: " + t.getMessage();
+      if (diags != null) {
+        diags.add(note);
+      } else {
+        try {
+          System.err.println("ghc-jvm: " + note);
+        } catch (RuntimeException ignored) {
+          // Last-resort stderr is best-effort; the outcome still stands.
+        }
+      }
+      return false;
+    }
   }
 
   /**

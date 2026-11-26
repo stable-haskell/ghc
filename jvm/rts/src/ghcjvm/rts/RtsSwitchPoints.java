@@ -723,6 +723,10 @@ public final class RtsSwitchPoints {
       singleFiberUnbounded = true;
       profilingEnabled = false;
       xcEnabled = false;
+      // Slice 3: a reset restores the whole profiling slate, so one
+      // check leg's live entries never leak into the next leg's
+      // snapshot (the gates above already stop new recording).
+      ProfReportEmitter.resetLiveCounters();
       fiberSpawnTotal = 0;
       firstDispatchedFiber = new WeakReference<>(null);
       spSingleCapability = new SwitchPoint();

@@ -48,6 +48,19 @@ import java.util.concurrent.ConcurrentHashMap;
  *       ({@link #enterThunk}), {@code -xc} formatting, and the {@code .prof}
  *       writer. The Slice-2 entry attribution itself is documented in
  *       the compiler's {@code Codegen}.</li>
+ *   <li>Slice 3 wires CAF and PAP entry attribution plus cross-module
+ *       inheritance and the live report pipeline: top-level CAF bodies
+ *       push the shared per-module {@code (module, CAF)} centre (first
+ *       entry; re-entries restore via {@link #enterCaf}); PAP entries
+ *       inherit via {@link #enterPap} (creation-site CCS appended over
+ *       the caller's); every push/install records one entry-sampled
+ *       tick into {@link ProfReportEmitter}'s live counters
+ *       ({@link #CCS_NODE_ALLOC_BYTES} per allocated node), feeding the
+ *       deterministic {@code +RTS -p} report
+ *       ({@link ProfReportEmitter#writeLiveProfReport}) and the
+ *       {@code +RTS -xc} stderr seam
+ *       ({@link ProfReportEmitter#emitUncaughtToStderr}). Ticks are
+ *       entry-sampled, never wall-clock sampled.</li>
  * </ul>
  *
  * <p>Fail-closed rules: null fibers, null centres, and null stacks make the
@@ -104,6 +117,16 @@ public final class CostCentreStack {
 
   /** The empty stack: no attribution. Head is null, depth is 0. */
   public static final CostCentreStack EMPTY = new CostCentreStack(null, null, 0);
+
+  /**
+   * Slice-3 attributed allocation per pushed CCS node: pushing one centre
+   * allocates exactly one {@link CostCentreStack} node, and the live
+   * counters ({@link ProfReportEmitter#noteEntry}) attribute this many
+   * bytes to the pushed centre. Installs ({@link #enterThunk},
+   * {@link #enterCaf}) allocate no heap nodes and attribute 0; appends
+   * ({@link #enterPap}) attribute one node per inherited centre.
+   */
+  public static final long CCS_NODE_ALLOC_BYTES = 16L;
 
   private final CostCentre head;
   private final CostCentreStack parent;
@@ -229,7 +252,9 @@ public final class CostCentreStack {
    * enclosing CCS returns on body completion or unwind. Strictly gated:
    * with profiling OFF (or null inputs) this touches nothing and returns
    * {@code false}. Returns {@code false} as well when the reserve refuses
-   * (raised is set); {@code true} only after the frame is pushed.
+   * (raised is set); {@code true} only after the frame is pushed. On
+   * success the installed head centre records one live entry
+   * (Slice 3; 0 attributed bytes — installs allocate no heap nodes).
    */
   public static boolean enterThunk(Fiber f, CostCentreStack ccs) {
     if (!RtsSwitchPoints.isProfilingEnabled() || f == null || ccs == null) {
@@ -240,6 +265,49 @@ public final class CostCentreStack {
       return false;
     }
     f.currentCcs = ccs;
+    ProfReportEmitter.noteEntry(ccs.head(), 0);
+    return true;
+  }
+
+  /**
+   * CAF-entry CCS restoration (Slice 3): a CAF re-entered under profiling
+   * installs its saved CCS exactly like {@link #enterThunk} (same
+   * {@link SetCcsFrame} LIFO discipline, same gating, same fail-closed
+   * rules). The named seam exists so CAF re-entry paths read as CAF
+   * attribution at call sites, matching the shared per-module
+   * {@code (module, CAF)} centre the code generator pushes on first
+   * CAF-body entry (see Note [Profiling Attribution in Codegen] in the
+   * compiler's {@code Codegen}). On success the installed head centre
+   * records one live entry.
+   */
+  public static boolean enterCaf(Fiber f, CostCentreStack ccs) {
+    return enterThunk(f, ccs);
+  }
+
+  /**
+   * PAP-entry CCS inheritance (Slice 3, cross-module): append
+   * {@code papCcs} (the PAP's saved creation-site CCS) on top of the
+   * fiber's current CCS behind an explicit {@link SetCcsFrame}, so the
+   * caller's CCS stays below and the PAP's own centres nest innermost —
+   * a PAP created in {@code Lib} and entered from {@code Main} attributes
+   * as {@code Lib...:Main...}. Same gating and fail-closed rules as
+   * {@link #enterThunk}, plus refusal on an empty {@code papCcs}
+   * (nothing to inherit). On success the PAP's head centre records one
+   * live entry with one node per inherited centre attributed. Generated
+   * code needs no call: entering the PAP's function dispatches to the
+   * generated entry, which pushes the callee's own auto-SCC on top of
+   * whatever the PAP entry installed, so attribution composes.
+   */
+  public static boolean enterPap(Fiber f, CostCentreStack papCcs) {
+    if (!RtsSwitchPoints.isProfilingEnabled() || f == null || papCcs == null || papCcs.isEmpty()) {
+      return false;
+    }
+    CostCentreStack prev = f.currentCcs == null ? EMPTY : f.currentCcs;
+    if (!SetCcsFrame.push(f, prev)) {
+      return false;
+    }
+    f.currentCcs = prev.append(papCcs);
+    ProfReportEmitter.noteEntry(papCcs.head(), CCS_NODE_ALLOC_BYTES * papCcs.depth());
     return true;
   }
 
@@ -247,7 +315,11 @@ public final class CostCentreStack {
    * Push a single centre onto the fiber's current CCS behind an explicit
    * {@link SetCcsFrame}. Same gating and fail-closed rules as
    * {@link #enterThunk}. On success the fiber's current CCS is the pushed
-   * child; popping (or unwinding) the frame restores the enclosing CCS.
+   * child (one live entry and one attributed node,
+   * {@link #CCS_NODE_ALLOC_BYTES}); popping (or unwinding) the frame
+   * restores the enclosing CCS. Cross-module inheritance falls out of the
+   * push: the callee's centre nests on top of the caller's CCS whatever
+   * module each names.
    */
   public static boolean pushCcs(Fiber f, CostCentre cc) {
     if (!RtsSwitchPoints.isProfilingEnabled() || f == null || cc == null) {
@@ -258,6 +330,7 @@ public final class CostCentreStack {
       return false;
     }
     f.currentCcs = prev.push(cc);
+    ProfReportEmitter.noteEntry(cc, CCS_NODE_ALLOC_BYTES);
     return true;
   }
 

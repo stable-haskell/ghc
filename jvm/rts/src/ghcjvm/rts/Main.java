@@ -1486,6 +1486,10 @@ public final class Main {
     } else if (o.uncaught) {
       MallocOps.flushCStdioIfNeeded();
       System.err.print(TopHandler.report(jarBase(jar), o.payload));
+      // Slice 3 (+RTS -xc): append the CCS backtrace behind the
+      // top-handler line. Gated (one volatile read when OFF); never
+      // throws, so the primary uncaught outcome always stands.
+      ProfReportEmitter.emitUncaughtToStderr(f);
       exit = Abi.EXIT_UNCAUGHT;
     } else if (o.fault != null) {
       MallocOps.flushCStdioIfNeeded();
@@ -1507,6 +1511,11 @@ public final class Main {
     if (o.snapshotFailed && o.snapshotDiag != null) {
       o.cleanupDiags.add(o.snapshotDiag);
     }
+    // Slice 3 (+RTS -p): snapshot the live CCS counters to the -po
+    // report path on every owned outcome. Gated (one volatile read
+    // when OFF); failures land in cleanupDiags and never mask the
+    // primary exit.
+    ProfReportEmitter.maybeWriteLiveProfAtExit(jarBase(jar), o.cleanupDiags);
     if (exit == Abi.EXIT_OK && (o.snapshotFailed || !o.cleanupDiags.isEmpty())) {
       MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: startup clean but cleanup failed");

@@ -18,8 +18,10 @@ import java.util.Optional;
  * and runtime {@code +RTS -p} / {@code +RTS -xc} / {@code -po} inside
  * {@code +RTS ... -RTS} brackets — and maps them consistently onto the
  * runtime system properties the RTS honors ({@code
- * -Dghcjvm.rts.prof=true}, {@code -Dghcjvm.rts.xc=true}; see {@link
- * ghcjvm.rts.RtsSwitchPoints#applySystemProperties}). The frontend
+ * -Dghcjvm.rts.prof=true}, {@code -Dghcjvm.rts.xc=true}, plus
+ * {@code -Dghcjvm.rts.profOutput=...} for {@code -po}; see {@link
+ * ghcjvm.rts.RtsSwitchPoints#applySystemProperties} and {@link
+ * ghcjvm.rts.ProfReportEmitter#profOutputPath}). The frontend
  * still receives every compile-time spelling verbatim (so the pinned
  * GHC reports its own unmeasured-codegen-boundary refusal loudly);
  * this hook injects no frontend flags, keeping the default argv
@@ -196,18 +198,22 @@ public final class CcsProfPhaseHook implements DriverPhaseHooks {
   /**
    * Maps parsed options onto the runtime JVM system properties the
    * RTS honors ({@code -Dghcjvm.rts.prof=true}, {@code
-   * -Dghcjvm.rts.xc=true}). Empty unless profiling was requested, so
-   * non-profiling launches stay byte-identical. Null options fail
-   * closed loudly.
+   * -Dghcjvm.rts.xc=true}, plus {@code -Dghcjvm.rts.profOutput=...}
+   * for {@code -po}, read by the {@code +RTS -p} at-exit seam). Empty
+   * unless profiling was requested, so non-profiling launches stay
+   * byte-identical. Null options fail closed loudly.
    */
   public static List<String> runtimeJvmArgs(CcsProfOptions opts) {
     Objects.requireNonNull(opts, "profiling options");
-    List<String> argv = new ArrayList<>(2);
+    List<String> argv = new ArrayList<>(3);
     if (opts.prof()) {
       argv.add("-Dghcjvm.rts.prof=true");
     }
     if (opts.xc()) {
       argv.add("-Dghcjvm.rts.xc=true");
+    }
+    if (opts.prof() && opts.profOutput() != null) {
+      argv.add("-Dghcjvm.rts.profOutput=" + opts.profOutput());
     }
     return List.copyOf(argv);
   }
