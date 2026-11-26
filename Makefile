@@ -1178,6 +1178,10 @@ rts-nofib-fiber-stack-fast-check: rts-build-fast rts-test-build-fast ## WO-NOFIB
 compiler-wave26b-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Wave 26B: allocation-free 1-2 limb BigNat div/mod differential, mega-switch cold-arm outlining, suspend/unwind (heavy, run batched under owned lease)
 	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave26BBigNatDivAndMethodSplitCheck
 
+.PHONY: compiler-hot-outliner-budget-check
+compiler-hot-outliner-budget-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## 7-5B: HotMethodOutliner FreqInlineSize / cold-arm audit across the Codegen emitter, $jvmDirect no-bloat (heavy, run batched under owned lease)
+	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.HotMethodOutlinerBudgetCheck
+
 SCHEDULING_ENVELOPE ?=
 .PHONY: compiler-module-scheduling-envelope-check
 compiler-module-scheduling-envelope-check: compiler-test-build ## Actual 31-method scheduling envelope positive/refusal regression (requires SCHEDULING_ENVELOPE; heavy, run batched under owned lease)
