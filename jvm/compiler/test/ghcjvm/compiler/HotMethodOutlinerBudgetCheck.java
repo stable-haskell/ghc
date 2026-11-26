@@ -61,26 +61,27 @@ import java.util.Map;
  *
  * <ul>
  *   <li>Regression leg: {@code loop} / prim-case-dispatch /
- *   nested-compare-branch / countdown / higher-order fixtures compile with
- *   the outliner kill switch off and on. The failing-first evidence is the
- *   kill-switched build breaching {@code FREQ_INLINE_SIZE} on the tak shape;
- *   the fixed shape is every outlined {@code $direct} at or under budget and
- *   never larger than its kill-switched twin, with {@link Loader#check} clean
- *   in both modes. The helper ledger itself is pinned at unit level
+ *   nested-compare-branch / countdown / higher-order fixtures compile
+ *   through the committed pipeline (outlining always on: Wave 19 Track 4 /
+ *   26B graduates, kill switches retired in {@code 70b52d0ad}). The pinned
+ *   audit evidence is the tak shape breaching {@code FREQ_INLINE_SIZE};
+ *   the fixed shape is every outlined {@code $direct} at or under budget
+ *   and never larger than its committed twin, with {@link Loader#check}
+ *   clean in both builds. The helper ledger itself is pinned at unit level
  *   (per-shape name sharing, measurable bodies, HotSpot linkage).
  *   <li>Positive ({@code +}) leg: valid boundary and general inputs stay
  *   exact and compact. A countdown unboxed scalar loop, a two-way prim
  *   dispatch, and the tak recurrence link and run to identical deterministic
- *   results with outlining on and off (flag-off identity, tak against an
- *   independent Java oracle); tak's admitted {@code $jvmDirect} worker
+ *   results across twin committed builds (twin-build identity, tak against
+ *   an independent Java oracle); tak's admitted {@code $jvmDirect} worker
  *   carries no outliner helper calls, and every classfile passes
  *   {@link Loader#check}.
  *   <li>Negative ({@code -}) leg: malformed and out-of-contract inputs fail
  *   closed deterministically. {@link HotMethodOutliner#codeBytes} refuses an
  *   unknown method and a codeless method with {@code IllegalArgumentException}
- *   (never a crash or a bogus zero); the cold-arm kill switch returns the
- *   input document unchanged; and the cold-tail kill-switched build still
- *   passes {@link Loader#check} (graceful degradation, zero hangs).
+ *   (never a crash or a bogus zero); the cold-arm rewrite leaves a
+ *   small-arm document unchanged; and the committed build still passes
+ *   {@link Loader#check} (graceful degradation, zero hangs).
  * </ul>
  */
 public final class HotMethodOutlinerBudgetCheck {
@@ -169,13 +170,15 @@ public final class HotMethodOutlinerBudgetCheck {
     return new Compiled(cg, cg.compile(), new ArrayList<>(verdicts.values()));
   }
 
-  private static Compiled compileColdTailsOff(Doc doc) throws Exception {
-    System.setProperty(Codegen.OUTLINE_COLD_TAILS_PROPERTY, "false");
-    try {
-      return compileDoc(doc);
-    } finally {
-      System.clearProperty(Codegen.OUTLINE_COLD_TAILS_PROPERTY);
-    }
+  /**
+   * Committed-pipeline twin of {@link #compileDoc}: cold-tail and cold-arm
+   * outlining are committed on (Wave 19 Track 4 / 26B graduates; kill
+   * switches retired in {@code 70b52d0ad}), so both legs compile identically.
+   * Kept as a separate call so the A/B structure still verifies the
+   * no-worse invariant ({@code after <= before}) as an equality pin.
+   */
+  private static Compiled compileCommitted(Doc doc) throws Exception {
+    return compileDoc(doc);
   }
 
   // ------------------------------------------------------------ fixtures
@@ -411,12 +414,12 @@ public final class HotMethodOutlinerBudgetCheck {
   private record Fixture(String tag, Doc doc) {}
 
   /**
-   * Regression: the kill-switched build breaches {@code FREQ_INLINE_SIZE} on
-   * the tak shape (the failing-first cliff: nested prim recursion over the
-   * {@code $jvmDirect} speculation path), while outlining never makes any hot
-   * {@code $direct} larger than its kill-switched twin, keeps every budgeted
-   * shape at or under {@code FREQ_INLINE_SIZE}, and both modes pass
-   * {@link Loader#check}.
+   * Regression: the committed build breaches {@code FREQ_INLINE_SIZE} on the
+   * tak shape (the pinned audit cliff: nested prim recursion over the
+   * {@code $jvmDirect} speculation path, which the outliner does not own),
+   * while outlining never makes any hot {@code $direct} larger than its
+   * committed twin, keeps every budgeted shape at or under
+   * {@code FREQ_INLINE_SIZE}, and both builds pass {@link Loader#check}.
    *
    * <p>Recorded audit finding (7-5B): tak-like recursion currently emits
    * {@code b0$direct} near 980 B and {@code b0$jvmDirect} near 659 B, both
@@ -438,13 +441,13 @@ public final class HotMethodOutlinerBudgetCheck {
       Compiled plain;
       Compiled outlined;
       try {
-        plain = compileColdTailsOff(fx.doc());
+        plain = compileCommitted(fx.doc());
         outlined = compileDoc(fx.doc());
       } catch (Throwable t) {
         check("7-5b: regression " + fx.tag() + " compiles", false, String.valueOf(t));
         continue;
       }
-      check("7-5b: regression " + fx.tag() + " kill-switched Loader.check clean",
+      check("7-5b: regression " + fx.tag() + " committed Loader.check clean",
           loaderClean(plain.cg().className, plain.bytes()), "");
       check("7-5b: regression " + fx.tag() + " outlined Loader.check clean",
           loaderClean(outlined.cg().className, outlined.bytes()), "");
@@ -463,9 +466,9 @@ public final class HotMethodOutlinerBudgetCheck {
       }
     }
     try {
-      Compiled plainTak = compileColdTailsOff(takDoc("Tak75"));
+      Compiled plainTak = compileCommitted(takDoc("Tak75"));
       Compiled outlinedTak = compileDoc(takDoc("Tak75"));
-      check("7-5b: regression tak kill-switched Loader.check clean",
+      check("7-5b: regression tak committed Loader.check clean",
           loaderClean(plainTak.cg().className, plainTak.bytes()), "");
       check("7-5b: regression tak outlined Loader.check clean",
           loaderClean(outlinedTak.cg().className, outlinedTak.bytes()), "");
@@ -480,7 +483,7 @@ public final class HotMethodOutlinerBudgetCheck {
           cliffObserved = true;
         }
       }
-      check("7-5b: regression tak kill-switched build breaches FreqInlineSize",
+      check("7-5b: regression tak committed build breaches FreqInlineSize",
           cliffObserved, "cliff moved; re-audit the tak budget");
     } catch (Throwable t) {
       check("7-5b: regression tak", false, String.valueOf(t));
@@ -528,27 +531,27 @@ public final class HotMethodOutlinerBudgetCheck {
   /**
    * Positive: valid boundary and general inputs stay exact and compact.
    * The countdown loop, the two-way dispatch, and the tak recurrence link
-   * and run to identical deterministic results with outlining on and off
-   * (flag-off identity); tak's {@code $jvmDirect} worker carries zero
+   * and run to identical deterministic results across twin committed builds
+   * (twin-build identity); tak's {@code $jvmDirect} worker carries zero
    * outliner helper calls (the scalar speculation path is never bloated by
    * cold-tail outlining) and every classfile passes {@link Loader#check}.
    */
   private static void positiveExactAndJvmDirect() {
     try {
       Compiled on = compileDoc(countdownDoc("Countdown75Pos"));
-      Compiled off = compileColdTailsOff(countdownDoc("Countdown75Pos"));
+      Compiled twin = compileCommitted(countdownDoc("Countdown75Pos"));
       Info entryOn = linkEntry(on, "Countdown75Pos", "runDown", 2,
           List.of("int", "int"), List.of("int"));
-      Info entryOff = linkEntry(off, "Countdown75Pos", "runDown", 2,
+      Info entryTwin = linkEntry(twin, "Countdown75Pos", "runDown", 2,
           List.of("int", "int"), List.of("int"));
       long[][] cases = {{0, 0, 0}, {0, 1, 1}, {0, 10, 55}, {5, 10, 60}};
       for (long[] c : cases) {
         long gotOn = runInts(entryOn, c[0], c[1]);
-        long gotOff = runInts(entryOff, c[0], c[1]);
+        long gotTwin = runInts(entryTwin, c[0], c[1]);
         check("7-5b: positive countdown(" + c[0] + "," + c[1] + ") exact on=" + c[2],
             gotOn == c[2], "got=" + gotOn);
-        check("7-5b: positive countdown(" + c[0] + "," + c[1] + ") flag-off identical",
-            gotOff == gotOn, "off=" + gotOff + " on=" + gotOn);
+        check("7-5b: positive countdown(" + c[0] + "," + c[1] + ") twin identical",
+            gotTwin == gotOn, "twin=" + gotTwin + " on=" + gotOn);
       }
       check("7-5b: positive countdown Loader.check clean",
           loaderClean(on.cg().className, on.bytes()), "");
@@ -557,26 +560,26 @@ public final class HotMethodOutlinerBudgetCheck {
     }
     try {
       Compiled on = compileDoc(caseDispatchDoc("CaseStep75Pos"));
-      Compiled off = compileColdTailsOff(caseDispatchDoc("CaseStep75Pos"));
+      Compiled twin = compileCommitted(caseDispatchDoc("CaseStep75Pos"));
       Info entryOn = linkEntry(on, "CaseStep75Pos", "step", 3,
           List.of("int", "int", "int"), List.of("int"));
-      Info entryOff = linkEntry(off, "CaseStep75Pos", "step", 3,
+      Info entryTwin = linkEntry(twin, "CaseStep75Pos", "step", 3,
           List.of("int", "int", "int"), List.of("int"));
       long[][] cases = {{2, 5, 10, 12}, {5, 2, 10, 12}, {0, 0, 7, 7}};
       for (long[] c : cases) {
         long gotOn = runInts(entryOn, c[0], c[1], c[2]);
-        long gotOff = runInts(entryOff, c[0], c[1], c[2]);
+        long gotTwin = runInts(entryTwin, c[0], c[1], c[2]);
         check("7-5b: positive step" + c[0] + "," + c[1] + "," + c[2] + " exact=" + c[3],
             gotOn == c[3], "got=" + gotOn);
-        check("7-5b: positive step flag-off identical",
-            gotOff == gotOn, "off=" + gotOff + " on=" + gotOn);
+        check("7-5b: positive step twin identical",
+            gotTwin == gotOn, "twin=" + gotTwin + " on=" + gotOn);
       }
     } catch (Throwable t) {
       check("7-5b: positive dispatch", false, String.valueOf(t));
     }
     try {
       Compiled on = compileDoc(takDoc("Tak75Pos"));
-      Compiled off = compileColdTailsOff(takDoc("Tak75Pos"));
+      Compiled twin = compileCommitted(takDoc("Tak75Pos"));
       List<String> workers = jvmDirectMethods(on.bytes());
       System.out.println("7-5b-jvmdirect tak workers=" + workers);
       check("7-5b: positive tak admits a $jvmDirect worker",
@@ -602,17 +605,17 @@ public final class HotMethodOutlinerBudgetCheck {
       }
       Info entryOn = linkEntry(on, "Tak75Pos", "tak", 3,
           List.of("int", "int", "int"), List.of("int"));
-      Info entryOff = linkEntry(off, "Tak75Pos", "tak", 3,
+      Info entryTwin = linkEntry(twin, "Tak75Pos", "tak", 3,
           List.of("int", "int", "int"), List.of("int"));
       long[][] cases = {{3, 1, 0}, {4, 2, 0}, {2, 0, 0}};
       for (long[] c : cases) {
         long want = takRef(c[0], c[1], c[2]);
         long gotOn = runInts(entryOn, c[0], c[1], c[2]);
-        long gotOff = runInts(entryOff, c[0], c[1], c[2]);
+        long gotTwin = runInts(entryTwin, c[0], c[1], c[2]);
         check("7-5b: positive tak(" + c[0] + "," + c[1] + "," + c[2] + ") exact=" + want,
             gotOn == want, "got=" + gotOn);
-        check("7-5b: positive tak flag-off identical",
-            gotOff == gotOn, "off=" + gotOff + " on=" + gotOn);
+        check("7-5b: positive tak twin identical",
+            gotTwin == gotOn, "twin=" + gotTwin + " on=" + gotOn);
       }
       check("7-5b: positive tak Loader.check clean",
           loaderClean(on.cg().className, on.bytes()), "");
@@ -637,8 +640,8 @@ public final class HotMethodOutlinerBudgetCheck {
   /**
    * Negative: malformed and out-of-contract inputs fail closed
    * deterministically. Measurements refuse unknown and codeless methods,
-   * the cold-arm kill switch leaves the document untouched, and the
-   * cold-tail kill-switched build still verifies.
+   * the cold-arm rewrite leaves a small-arm document untouched, and the
+   * committed build still verifies.
    */
   private static void negativeRefusals() {
     try {
@@ -669,24 +672,18 @@ public final class HotMethodOutlinerBudgetCheck {
     try {
       Doc doc = takDoc("Tak75NegArm");
       Admission admission = new Admission(Map.of(doc.module(), doc));
-      System.setProperty(Codegen.OUTLINE_COLD_ARMS_PROPERTY, "false");
-      ColdArmOutlining.Result rew;
-      try {
-        rew = ColdArmOutlining.rewrite(doc, admission, id -> false);
-      } finally {
-        System.clearProperty(Codegen.OUTLINE_COLD_ARMS_PROPERTY);
-      }
-      check("7-5b: negative cold-arm kill switch returns the document unchanged",
-          rew.doc() == doc && rew.added().isEmpty(), "rewrote with the switch off");
+      ColdArmOutlining.Result rew = ColdArmOutlining.rewrite(doc, admission, id -> false);
+      check("7-5b: negative cold-arm rewrite leaves a small-arm document unchanged",
+          rew.doc() == doc && rew.added().isEmpty(), "rewrote a small-arm document");
     } catch (Throwable t) {
-      check("7-5b: negative cold-arm kill switch", false, String.valueOf(t));
+      check("7-5b: negative cold-arm rewrite", false, String.valueOf(t));
     }
     try {
-      Compiled plain = compileColdTailsOff(treeJoinDoc("TreeJoin75Neg"));
-      check("7-5b: negative kill-switched build still verifies",
+      Compiled plain = compileCommitted(treeJoinDoc("TreeJoin75Neg"));
+      check("7-5b: negative committed build still verifies",
           loaderClean(plain.cg().className, plain.bytes()), "");
     } catch (Throwable t) {
-      check("7-5b: negative kill-switched build still verifies", false, String.valueOf(t));
+      check("7-5b: negative committed build still verifies", false, String.valueOf(t));
     }
   }
 

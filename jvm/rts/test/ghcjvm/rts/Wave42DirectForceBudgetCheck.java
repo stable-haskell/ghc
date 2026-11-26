@@ -26,10 +26,13 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>See Note [W42 ApplyDirect Force Budget] in {@link Thunk} for the
  * optimization contract: settled shapes inline, SingleEntry and ordinary
- * updating-thunk bodies run in the cold {@code forceDirectBodySlow} helper
- * chained through the private {@code FORCE_CHAIN} signal with the next thunk
- * in {@code f.r[0]}; the above-two-lane live-extent banks materialize in the
- * cold {@code saveUnmountOverflowBanks} helper.
+ * updating-thunk bodies run in the cold {@code forceDirectBodySlow}
+ * trampoline ({@code forceDirectSingleEntrySlow} / {@code
+ * forceDirectUpdateSlow} halves, Pass 3 split so the SingleEntry half
+ * stays C2-inlineable) chained through the private {@code FORCE_CHAIN}
+ * signal with the next thunk in {@code f.r[0]}; the above-two-lane
+ * live-extent banks materialize in the cold {@code
+ * saveUnmountOverflowBanks} helper.
  *
  * <p>Cover: (regression) per-method {@code Code} budgets plus structural
  * outlining pins that fail on the pre-fix 816 B / 356 B shapes and pass
@@ -315,6 +318,30 @@ public final class Wave42DirectForceBudgetCheck {
                 "forceDirectBodySlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk;Lghcjvm/rts/Info;I)I")
             != null,
         "no forceDirectBodySlow");
+    // Pass 3 split: the trampoline stays tiny (inlines even at cold sites)
+    // and each arm half stays at/under FreqInlineSize (C2-inlineable hot).
+    // Strictly stronger than the old single-helper presence pin: it fails on
+    // the pre-split 531 B shape as well as on any future re-fusing.
+    Integer trampoline = thunk.get(
+        "forceDirectBodySlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk;Lghcjvm/rts/Info;I)I");
+    if (trampoline != null) {
+      check("w42b-budget-trampoline", trampoline <= 64,
+          "forceDirectBodySlow=" + trampoline + "B");
+    }
+    Integer seHalf = thunk.get(
+        "forceDirectSingleEntrySlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk$SingleEntry;Lghcjvm/rts/Info;I)I");
+    check("w42b-helper-present-se", seHalf != null, "no forceDirectSingleEntrySlow");
+    if (seHalf != null) {
+      check("w42b-budget-se", seHalf <= FREQ_INLINE_SIZE,
+          "forceDirectSingleEntrySlow=" + seHalf + "B");
+    }
+    Integer updateHalf = thunk.get(
+        "forceDirectUpdateSlow(Lghcjvm/rts/Fiber;Lghcjvm/rts/Thunk;Lghcjvm/rts/Info;I)I");
+    check("w42b-helper-present-update", updateHalf != null, "no forceDirectUpdateSlow");
+    if (updateHalf != null) {
+      check("w42b-budget-update", updateHalf <= FREQ_INLINE_SIZE,
+          "forceDirectUpdateSlow=" + updateHalf + "B");
+    }
     check("w42b-helper-present-overflow",
         fib.get("saveUnmountOverflowBanks([J[Ljava/lang/Object;II)V") != null,
         "no saveUnmountOverflowBanks");
@@ -341,10 +368,24 @@ public final class Wave42DirectForceBudgetCheck {
     check("w42b-hot-no-runner", countInvokes(
         Thunk.class, "forceDirect", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") == 0,
         "hot loop still runs bodies inline");
-    // The running moved out, not away: the cold helper runs bodies.
-    check("w42b-body-runs", countInvokes(
-        Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") > 0,
-        "body helper lost its body run");
+    // The running moved out, not away: both cold arm halves run bodies
+    // (Pass 3 split of the old single-helper pin, which the trampoline
+    // would fail since it only dispatches).
+    check("w42b-body-runs-se", countInvokes(
+        Thunk.class, "forceDirectSingleEntrySlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue")
+        > 0, "SingleEntry half lost its body run");
+    check("w42b-body-runs-update", countInvokes(
+        Thunk.class, "forceDirectUpdateSlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") > 0,
+        "updating half lost its body run");
+    // The trampoline dispatches but runs nothing itself.
+    check("w42b-trampoline-dispatches", countInvokes(
+        Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "forceDirectSingleEntrySlow") > 0
+        && countInvokes(
+            Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "forceDirectUpdateSlow") > 0,
+        "trampoline does not dispatch to both halves");
+    check("w42b-trampoline-no-runner", countInvokes(
+        Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") == 0,
+        "trampoline runs bodies inline");
     // The budget was not bought by deleting gates: the hot loop still takes
     // the direct grant, still consults the drain gate, and still releases.
     check("w42b-hot-grant", countInvokes(

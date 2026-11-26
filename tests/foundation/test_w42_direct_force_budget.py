@@ -113,13 +113,14 @@ class Pass2SourcesPresent(unittest.TestCase):
             "forceDirectBodySlow",
             "FORCE_CHAIN",
             "forceDirectSingleEntrySlow",
+            "forceDirectUpdateSlow",
             "forceApplySingleEntrySlow",
             "forceApplyUpdateSlow",
         ):
-            if token in ("forceDirectSingleEntrySlow",):
-                self.assertNotIn(token, thunk, token)
-            else:
-                self.assertIn(token, thunk, token)
+            # Pass 3 (WO-10-3A) splits the forceDirect helper per arm like
+            # Pass 1 did for forceForApplyDirect; the trampoline keeps the
+            # forceDirectBodySlow entry point.
+            self.assertIn(token, thunk, token)
         fiber = _read("Fiber.java")
         for token in (
             "saveUnmountOverflowBanks",
@@ -160,11 +161,23 @@ class Pass2GatesIntact(unittest.TestCase):
         self.assertNotIn("runBodyBoundedContinue", hot)
 
     def test_cold_helper_runs_bodies(self) -> None:
+        # Pass 3 (WO-10-3A): forceDirectBodySlow is a dispatch trampoline
+        # onto the SingleEntry / updating halves; the halves run the bodies.
         text = _read("Thunk.java")
-        cold = text.split("private static int forceDirectBodySlow(")[1].split(
+        trampoline = text.split("private static int forceDirectBodySlow(")[1].split(
+            "private static int forceDirectSingleEntrySlow("
+        )[0]
+        self.assertIn("forceDirectSingleEntrySlow", trampoline)
+        self.assertIn("forceDirectUpdateSlow", trampoline)
+        self.assertNotIn("runBodyBoundedContinue", trampoline)
+        se_half = text.split("private static int forceDirectSingleEntrySlow(")[1].split(
+            "private static int forceDirectUpdateSlow("
+        )[0]
+        self.assertIn("runBodyBoundedContinue", se_half)
+        update_half = text.split("private static int forceDirectUpdateSlow(")[1].split(
             "Note [W42 ApplyDirect Force Budget]"
         )[0]
-        self.assertIn("runBodyBoundedContinue", cold)
+        self.assertIn("runBodyBoundedContinue", update_half)
 
     def test_unmount_keeps_detach(self) -> None:
         text = _read("Fiber.java")
