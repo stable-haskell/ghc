@@ -2925,19 +2925,57 @@ public sealed class Thunk implements Blocker
       if (cur != UNEVAL_SENTINEL) {
         return decodeState(cur) == INDIRECTION;
       }
+      return tryShortenKnownUnevaluated();
+    }
+
+    /*
+     * Note [W43 Selector Known-Unevaluated Shorten]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * Three hot entry sites (`Selector.enter`, `forceDirect`, and
+     * `enterForCaseReturnSlow`) read the selector slot immediately before
+     * shortening and observe `UNEVAL_SENTINEL`. Re-acquiring the same slot
+     * inside `tryShorten` costs a second `isSingleCarrierFast` poll
+     * (`Thread.currentThread` plus two speculation invokers) and a second
+     * slot load on every selector entry along lazy recursive structures.
+     * `tryShortenKnownUnevaluated` skips that re-read: the caller lends its
+     * fresh `UNEVAL_SENTINEL` observation, so the hit path (target settled,
+     * field settled) publishes with one poll total.
+     *
+     * The miss path re-reads the slot once and reports the settled state
+     * exactly like `tryShorten`, so every interleaving matches: a concurrent
+     * publish between the caller's read and the peek clears `slot0`
+     * (every publish path ends in `clearEnv`), making the peek miss, and
+     * the re-read then observes the `INDIRECTION` and reports settled
+     * instead of faulting on the cleared target. A concurrent claim reads
+     * back as not-settled and the caller drives the target normally.
+     * See Note [Stingy Selector Peek Outline] for the allocation-site twin.
+     */
+
+    /**
+     * Shorten under a caller-lent unevaluated observation (See Note [W43
+     * Selector Known-Unevaluated Shorten]). The caller must have read this
+     * selector's slot (via {@link #slotAcquire} or {@link #slotAcquireOf})
+     * and observed {@link #UNEVAL_SENTINEL} with no safepoint, lock, or
+     * blocking call in between. Returns true when the selector is published
+     * afterwards (a concurrent publish that lands before the miss-path
+     * re-read counts, exactly like {@link #tryShorten}).
+     */
+    public boolean tryShortenKnownUnevaluated() {
       if (!isSelectorShorteningEnabled()) {
         return false;
       }
       Con con = unwrapWhnfCon(slot0);
-      if (con == null || fieldIndex >= con.refCount()) {
-        return false;
+      if (con != null && fieldIndex < con.refCount()) {
+        Object field = unwrapSettled(con.ref(fieldIndex));
+        if (field != null && !(field instanceof Thunk)) {
+          publish(field);
+          return true;
+        }
       }
-      Object field = unwrapSettled(con.ref(fieldIndex));
-      if (field == null || field instanceof Thunk) {
-        return false;
-      }
-      publish(field);
-      return true;
+      // Peek missed: re-read once so a concurrent publish that cleared the
+      // target reports settled exactly like tryShorten (see the Note).
+      Object cur = slotAcquire();
+      return cur != UNEVAL_SENTINEL && decodeState(cur) == INDIRECTION;
     }
 
     /**
@@ -2963,7 +3001,9 @@ public sealed class Thunk implements Blocker
       if (cur != UNEVAL_SENTINEL) {
         return super.enter(f);
       }
-      if (tryShorten()) {
+      // See Note [W43 Selector Known-Unevaluated Shorten]: cur above is a
+      // fresh UNEVAL_SENTINEL read, so skip tryShorten's redundant re-read.
+      if (tryShortenKnownUnevaluated()) {
         return super.enter(f);
       }
       Object s = slot0;
@@ -2983,8 +3023,9 @@ public sealed class Thunk implements Blocker
         return Abi.ENTER;
       }
       // Settled target (the allocation-time peek kept a Con whose field
-      // was still lazy) whose field is still unevaluated after tryShorten()
-      // above: drive the lazy field under the normal update frame (single
+      // was still lazy) whose field is still unevaluated after
+      // tryShortenKnownUnevaluated() above: drive the lazy field under the
+      // normal update frame (single
       // frame, never a raw thunk payload).
       Con con = unwrapWhnfCon(s);
       if (con == null) {
@@ -5129,7 +5170,9 @@ public sealed class Thunk implements Blocker
           return Abi.ENTER;
         }
         if (cur instanceof Selector sel) {
-          if (sel.tryShorten()) {
+          // See Note [W43 Selector Known-Unevaluated Shorten]: raw above
+          // is a fresh UNEVAL_SENTINEL read, so skip the redundant re-read.
+          if (sel.tryShortenKnownUnevaluated()) {
             step--;
             continue;
           }
@@ -5746,7 +5789,9 @@ public sealed class Thunk implements Blocker
           return Abi.ENTER;
         }
         if (cur instanceof Selector sel) {
-          if (sel.tryShorten()) {
+          // See Note [W43 Selector Known-Unevaluated Shorten]: raw above
+          // is a fresh UNEVAL_SENTINEL read, so skip the redundant re-read.
+          if (sel.tryShortenKnownUnevaluated()) {
             step--;
             continue;
           }
