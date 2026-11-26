@@ -78,6 +78,22 @@ import java.util.TreeMap;
  *       build instead of publishing past a suspect cache.</li>
  * </ol>
  *
+ * <p>Slice 5 multi-module closure ({@code -XCPP}, PureTH, {@code
+ * .hs-boot}): the key material binds the caller-supplied frontend
+ * flags verbatim ({@code -XCPP}, {@code -D}/{@code -U}, {@code -I},
+ * {@code -XTemplateHaskell}, and friends, sorted), so a macro-flag
+ * change is a deterministic miss even when the expansion is
+ * unaffected. Included {@code .h} contents, PureTH splice
+ * expansions, and {@code .hs-boot} companions carry no separate key:
+ * the frontend always reruns ahead of lookup, so any semantic change
+ * moves a fresh document digest, hence its module key, its
+ * dependents' edge hashes, and the program key. Boot companions emit
+ * no extra document and {@code {-# SOURCE #-}} edges never surface in
+ * {@code interface.imports}; genuine import cycles still plan (direct
+ * digests bind with no topological order required) and invalidate
+ * transitively through the program digest, which binds every module
+ * digest.
+ *
  * <p>The class is immutable and thread-safe: all state lives in the
  * caller's maps and the filesystem, and concurrent lookups share
  * nothing. The entry format is documented in {@code PkgCasModuleCache}.

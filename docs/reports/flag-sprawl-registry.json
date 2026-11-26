@@ -7324,7 +7324,7 @@
       "default": "unset",
       "production_reads": 8,
       "production_mentions": 54,
-      "test_refs": 91,
+      "test_refs": 93,
       "override_refs": 2,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:21",
@@ -11210,7 +11210,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 91,
+          "line": 107,
           "role": "mention",
           "detail": "mention"
         },
@@ -21880,31 +21880,31 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 88,
+          "line": 104,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 99,
+          "line": 115,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 165,
+          "line": 181,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 166,
+          "line": 182,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 171,
+          "line": 187,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
