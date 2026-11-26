@@ -37,6 +37,32 @@ DEFAULT_SNAPSHOT = ROOT / "nix" / "stackage-914-snapshot.json"
 REMOTE_HOST = "aarch64-darwin-3.lan"
 REMOTE_WORK = "/private/tmp/jvm-ghc-wo-exp3-stackage"
 
+# Wave 4 differential test-suite taxonomy. The Haskell runner
+# (``stackage-diff-triage``) and every dashboard match on these exact
+# labels; adding or renaming a bucket requires a coordinated change.
+DIFF_TRIAGE_CLASSES = frozenset({
+    "pass",
+    "compile-frontend",
+    "th-impurity",
+    "c-ffi-symbol",
+    "primop-semantics",
+    "async-rts",
+    "output-diff",
+})
+
+DIFF_TRIAGE_REQUIRED_KEYS = frozenset({
+    "package",
+    "suite",
+    "native_rc",
+    "target_rc",
+    "pass_count",
+    "fail_count",
+    "stdout_hash",
+    "classification",
+    "timed_out",
+    "reproducer",
+})
+
 
 def sri_to_hex(sri: str) -> str | None:
     """Decode a ``sha256-<base64>`` SRI hash to lowercase hex digest."""
@@ -176,6 +202,82 @@ def check_reports_present(report_dir: Path) -> list[str]:
     return problems
 
 
+def diff_triage_urls(report_dir: Path) -> dict[str, Path]:
+    """Expected Wave 4 differential test-suite artifact paths."""
+    return {
+        "json": report_dir / "diff-triage.json",
+        "markdown": report_dir / "DIFF-TRIAGE.md",
+        "reproducer": report_dir / "reproducer.sh",
+    }
+
+
+def parse_diff_triage(path: Path) -> dict:
+    """Load and validate a ``diff-triage.json`` report.
+
+    Raises ``ValueError`` when the document is not an object, misses a
+    required key, or names a classification outside
+    ``DIFF_TRIAGE_CLASSES``. Never invents defaults.
+    """
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict):
+        raise ValueError("diff-triage report must be a JSON object")
+    missing = sorted(DIFF_TRIAGE_REQUIRED_KEYS - set(doc))
+    if missing:
+        raise ValueError("diff-triage report missing keys: "
+                         + ",".join(missing))
+    if doc["classification"] not in DIFF_TRIAGE_CLASSES:
+        raise ValueError("unknown classification: "
+                         + repr(doc["classification"]))
+    return doc
+
+
+def check_diff_triage_present(report_dir: Path) -> list[str]:
+    """Validate Wave 4 artifacts (empty means complete).
+
+    ``diff-triage.json`` and ``DIFF-TRIAGE.md`` must exist and be
+    non-empty with a taxonomy-valid classification; a diverged
+    (non-``pass``) comparison must additionally capture a non-empty
+    ``reproducer.sh`` so the failure stays replayable (fail closed).
+    """
+    problems: list[str] = []
+    urls = diff_triage_urls(report_dir)
+    for key in ("json", "markdown"):
+        path = urls[key]
+        if not path.is_file():
+            problems.append("missing:" + key)
+        elif path.stat().st_size == 0:
+            problems.append("empty:" + key)
+    if problems:
+        return problems
+    try:
+        doc = parse_diff_triage(urls["json"])
+    except (ValueError, OSError, json.JSONDecodeError) as exc:
+        return ["bad-classification:" + str(exc)]
+    if doc["classification"] != "pass":
+        rep = urls["reproducer"]
+        if not rep.is_file():
+            problems.append("missing:reproducer")
+        elif rep.stat().st_size == 0:
+            problems.append("empty:reproducer")
+    return problems
+
+
+def run_diff_triage(binary: Path, native_bin: Path, target_bin: Path,
+                    package: str, suite: str, work: Path,
+                    report_dir: Path, seed: str, timeout_secs: int,
+                    extra_env: dict[str, str] | None = None) -> int:
+    """Invoke ``stackage-diff-triage`` with bounded wall time."""
+    cmd = [str(binary), "--native-bin", str(native_bin),
+           "--target-bin", str(target_bin),
+           "--package", package, "--suite", suite,
+           "--work", str(work), "--out", str(report_dir),
+           "--seed", seed, "--timeout", str(timeout_secs)]
+    full_env = dict(os.environ)
+    full_env.update(extra_env or {})
+    proc = subprocess.run(cmd, timeout=timeout_secs + 60, env=full_env)
+    return proc.returncode
+
+
 def build_parser() -> argparse.ArgumentParser:
     """CLI parser for the campaign driver."""
     ap = argparse.ArgumentParser(description=__doc__)
@@ -201,6 +303,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     c = sub.add_parser("report", help="verify campaign artifacts")
     c.add_argument("--report-dir", type=Path, required=True)
+
+    d = sub.add_parser("diff-triage", help="run one seeded differential suite")
+    d.add_argument("--binary", type=Path, required=True)
+    d.add_argument("--native-bin", type=Path, required=True)
+    d.add_argument("--target-bin", type=Path, required=True)
+    d.add_argument("--package", default="pkg")
+    d.add_argument("--suite", default="suite")
+    d.add_argument("--work", type=Path, required=True)
+    d.add_argument("--report-dir", type=Path, required=True)
+    d.add_argument("--seed", default="42")
+    d.add_argument("--timeout", type=int, default=60)
     return ap
 
 
@@ -223,6 +336,14 @@ def main(argv: list[str] | None = None) -> int:
         for problem in problems:
             print(problem)
         return 1 if problems else 0
+    if args.command == "diff-triage":
+        code = run_diff_triage(args.binary, args.native_bin,
+                               args.target_bin, args.package, args.suite,
+                               args.work, args.report_dir, args.seed,
+                               args.timeout)
+        for problem in check_diff_triage_present(args.report_dir):
+            print(problem)
+        return code
     return 2
 
 

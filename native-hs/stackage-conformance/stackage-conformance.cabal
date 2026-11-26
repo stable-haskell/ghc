@@ -35,6 +35,7 @@ library
     , StackageProcess
     , StackageBuilder
     , StackageTestRunner
+    , StackageDiffTriage
     , StackageReportEmitter
     , StackagePixelFacet
   other-modules:
@@ -63,6 +64,19 @@ executable ghc-stackage-conformance
 executable stackage-conformance-check
   import:           warnings
   main-is:          StackageConformanceCheck.hs
+  hs-source-dirs:   .
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , containers
+    , directory
+    , filepath
+    , process
+    , stackage-conformance
+
+executable stackage-diff-triage
+  import:           warnings
+  main-is:          StackageDiffTriageMain.hs
   hs-source-dirs:   .
   build-depends:
       base >= 4.18 && < 5

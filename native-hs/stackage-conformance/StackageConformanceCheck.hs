@@ -59,6 +59,21 @@ import StackageTestRunner
   ( FrameworkSummary (..), LegResult (..), compareLegs
   , normalizeOutput, parseFrameworkSummary, verdictLabel
   )
+import StackageDiffTriage
+  ( DiffComparison (..)
+  , StanzaDisposition (..)
+  , TriageClass (..)
+  , classifyLegs
+  , compareDiffTriage
+  , dispositionLabel
+  , emitDiffComparisonJson
+  , emitDiffTriageMarkdown
+  , emitDispositionJson
+  , pruneUnsupported
+  , stdoutHashOf
+  , summaryCounts
+  , triageLabel
+  )
 
 data Ctx = Ctx
   { ctxPass :: IORef Int
@@ -125,6 +140,7 @@ main = do
   testPlanner ctx
   testHashUtil ctx
   testRunner ctx
+  testDiffTriage ctx
   testReports ctx
   testDualTarget ctx
   testDrivers ctx
@@ -661,6 +677,123 @@ testRunner ctx = do
   let legA = LegResult 0 False (prStdout echoA) (prStderr echoA) (SumExitOnly 0)
       legB = LegResult 0 False (prStdout echoB) (prStderr echoB) (SumExitOnly 0)
   check ctx (verdictLabel (compareLegs (Just legA) (Just legB)) == "pass-exact") "live echo differential"
+
+-- ------------------------------------------ G2: Wave 4 diff triage
+-- INV-QUAL-007 triad: regression (pruned stanzas explicit), positive
+-- (matching legs PASS + deterministic JSON/MD), negative (divergence
+-- fails closed with exact bucket + reproducer).
+
+triageLeg :: Int -> Bool -> String -> String -> FrameworkSummary -> LegResult
+triageLeg rc to out err summ = LegResult rc to out err summ
+
+qcTriageLeg :: LegResult
+qcTriageLeg =
+  triageLeg 0 False "+++ OK, passed 100 tests.\n" "" (SumQuickCheck 100)
+
+testDiffTriage :: Ctx -> IO ()
+testDiffTriage ctx = do
+  -- taxonomy labels are exact (drivers and dashboards match on them)
+  check ctx (triageLabel TriagePass == "pass") "triage pass label"
+  check ctx (triageLabel TriageCompileFrontend == "compile-frontend") "triage frontend label"
+  check ctx (triageLabel TriageThImpurity == "th-impurity") "triage th label"
+  check ctx (triageLabel TriageCFfiSymbol == "c-ffi-symbol") "triage ffi label"
+  check ctx (triageLabel TriagePrimopSemantics == "primop-semantics") "triage primop label"
+  check ctx (triageLabel TriageAsyncRts == "async-rts") "triage rts label"
+  check ctx (triageLabel TriageOutputDiff == "output-diff") "triage diff label"
+  -- pass_count / fail_count per framework
+  check ctx (summaryCounts (SumQuickCheck 100) == (100, 0)) "counts quickcheck"
+  check ctx (summaryCounts (SumTasty 12) == (12, 0)) "counts tasty"
+  check ctx (summaryCounts (SumHspec 20 0) == (20, 0)) "counts hspec pass"
+  check ctx (summaryCounts (SumHspec 5 1) == (4, 1)) "counts hspec fail"
+  check ctx (summaryCounts (SumHUnit 5 5 0) == (5, 0)) "counts hunit pass"
+  check ctx (summaryCounts (SumHUnit 3 3 1) == (2, 1)) "counts hunit fail"
+  check ctx (summaryCounts (SumExitOnly 0) == (1, 0)) "counts exit pass"
+  check ctx (summaryCounts (SumExitOnly 3) == (0, 1)) "counts exit fail"
+  -- positive: matching legs agree, tuple exact, reports deterministic
+  let match = compareDiffTriage (Just qcTriageLeg) (Just qcTriageLeg) "nat" "tgt" "42"
+  check ctx (dcClassification match == TriagePass) "match pass"
+  check ctx (dcNativeRc match == Just 0 && dcTargetRc match == Just 0) "match rc tuple"
+  check ctx (dcPassCount match == 100 && dcFailCount match == 0) "match counts tuple"
+  check ctx (not (null (dcStdoutHash match))) "match hash present"
+  check ctx (dcTimedOut match == False) "match no timeout"
+  check ctx (dcRepro match == "") "match no reproducer"
+  check ctx (stdoutHashOf "a" == stdoutHashOf "a") "hash deterministic"
+  check ctx (stdoutHashOf "a" /= stdoutHashOf "b") "hash tamper"
+  let js1 = emitDiffComparisonJson "p" "s" match
+  check ctx ("\"classification\":\"pass\"" `isInfixOf` js1) "json pass"
+  check ctx ("\"native_rc\":0" `isInfixOf` js1) "json native rc"
+  check ctx ("\"target_rc\":0" `isInfixOf` js1) "json target rc"
+  check ctx ("\"pass_count\":100" `isInfixOf` js1) "json pass count"
+  check ctx ("\"fail_count\":0" `isInfixOf` js1) "json fail count"
+  check ctx (emitDiffComparisonJson "p" "s" match == js1) "json deterministic"
+  let md1 = emitDiffTriageMarkdown "p" "s" match [StanzaKept "s"]
+  check ctx ("Verdict: PASS" `isInfixOf` md1) "md pass"
+  check ctx (emitDiffTriageMarkdown "p" "s" match [StanzaKept "s"] == md1) "md deterministic"
+  -- live positive: two real echo legs agree end to end
+  echoA <- runBounded 10 "/bin/echo" ["same-seed-42"] Nothing []
+  echoB <- runBounded 10 "/bin/echo" ["same-seed-42"] Nothing []
+  let liveA = triageLeg 0 False (prStdout echoA) (prStderr echoA) (SumExitOnly 0)
+      liveB = triageLeg 0 False (prStdout echoB) (prStderr echoB) (SumExitOnly 0)
+      liveCmp = compareDiffTriage (Just liveA) (Just liveB) "/bin/echo" "/bin/echo" "42"
+  check ctx (dcClassification liveCmp == TriagePass) "live echo legs pass"
+  check ctx (dcRepro liveCmp == "") "live echo no reproducer"
+  -- negative: exit divergence fails closed with bucket + reproducer
+  let failLeg = triageLeg 1 False "expected X but got Y\n" "" (SumExitOnly 1)
+      exDiv = compareDiffTriage (Just qcTriageLeg) (Just failLeg) "nat" "tgt" "42"
+  check ctx (dcClassification exDiv == TriageOutputDiff) "exit-div output-diff"
+  check ctx (dcTargetRc exDiv == Just 1) "exit-div target rc"
+  check ctx (not (null (dcRepro exDiv))) "exit-div reproducer"
+  check ctx ("\"classification\":\"output-diff\"" `isInfixOf` emitDiffComparisonJson "p" "s" exDiv) "exit-div json bucket"
+  check ctx ("DIVERGED (output-diff)" `isInfixOf` emitDiffTriageMarkdown "p" "s" exDiv []) "exit-div md diverged"
+  -- negative: stdout mismatch with equal exits
+  let tampered = triageLeg 0 False "+++ OK, passed 101 tests.\n" "" (SumQuickCheck 101)
+      outDiv = compareDiffTriage (Just qcTriageLeg) (Just tampered) "nat" "tgt" "42"
+  check ctx (dcClassification outDiv == TriageOutputDiff) "stdout-div output-diff"
+  check ctx (dcStdoutHash outDiv /= dcStdoutHash match) "stdout-div hash differs"
+  check ctx (not (null (dcRepro outDiv))) "stdout-div reproducer"
+  -- negative: timeout fails closed as async-rts
+  let slowLeg = triageLeg 0 True "partial\n" "" (SumExitOnly 0)
+      toDiv = compareDiffTriage (Just qcTriageLeg) (Just slowLeg) "nat" "tgt" "42"
+  check ctx (dcClassification toDiv == TriageAsyncRts) "timeout async-rts"
+  check ctx (dcTimedOut toDiv == True) "timeout flag"
+  check ctx ("\"timed_out\":true" `isInfixOf` emitDiffComparisonJson "p" "s" toDiv) "timeout json flag"
+  -- negative: missing legs are compile-frontend, never a fake pass
+  let noTgt = compareDiffTriage (Just qcTriageLeg) Nothing "nat" "tgt" "42"
+  check ctx (dcClassification noTgt == TriageCompileFrontend) "missing target frontend"
+  check ctx (dcTargetRc noTgt == Nothing) "missing target rc null"
+  check ctx ("\"target_rc\":null" `isInfixOf` emitDiffComparisonJson "p" "s" noTgt) "missing target json null"
+  check ctx (dcPassCount noTgt == 100) "missing target counts fall back"
+  let noNat = compareDiffTriage Nothing (Just qcTriageLeg) "nat" "tgt" "42"
+  check ctx (dcClassification noNat == TriageCompileFrontend) "missing native frontend"
+  check ctx (dcNativeRc noNat == Nothing) "missing native rc null"
+  let noBoth = compareDiffTriage Nothing Nothing "nat" "tgt" "42"
+  check ctx (dcClassification noBoth == TriageCompileFrontend) "missing both frontend"
+  check ctx (dcPassCount noBoth == 0 && dcFailCount noBoth == 0) "missing both zero counts"
+  -- negative: marker taxonomy buckets
+  let thLeg = triageLeg 1 False "" "splice error: Template Haskell reify failed\n" (SumExitOnly 1)
+  check ctx (classifyLegs (Just qcTriageLeg) (Just thLeg) == TriageThImpurity) "marker th-impurity"
+  let ffiLeg = triageLeg 127 False "" "undefined symbol: _hs_text_measure_off\n" (SumExitOnly 127)
+  check ctx (classifyLegs (Just qcTriageLeg) (Just ffiLeg) == TriageCFfiSymbol) "marker c-ffi-symbol"
+  let primLeg = triageLeg 1 False "primop out of line: unlifted binding\n" "" (SumExitOnly 1)
+  check ctx (classifyLegs (Just qcTriageLeg) (Just primLeg) == TriagePrimopSemantics) "marker primop-semantics"
+  let rtsLeg = triageLeg 1 False "thread blocked indefinitely in an MVar operation\n" "" (SumExitOnly 1)
+  check ctx (classifyLegs (Just qcTriageLeg) (Just rtsLeg) == TriageAsyncRts) "marker async-rts"
+  -- regression: pruned/unsupported stanzas are recorded, never skipped
+  let disps = pruneUnsupported [("t1", "exitcode-stdio-1.0"), ("t2", "detailed-0.9"), ("t3", "weird-9.9")]
+  check ctx (length disps == 3) "prune length preserved"
+  case disps of
+    [StanzaKept k, StanzaPruned p1 _, StanzaPruned p2 _] -> do
+      check ctx (k == "t1") "prune kept name"
+      check ctx (p1 == "t2" && p2 == "t3") "prune pruned names"
+    _ -> check ctx False "prune shape"
+  check ctx (dispositionLabel (StanzaKept "t1") == "kept") "disposition kept"
+  check ctx (dispositionLabel (StanzaPruned "t2" "why") == "pruned") "disposition pruned"
+  let dj = emitDispositionJson (StanzaPruned "t2" "needs detailed runner")
+  check ctx ("\"disposition\":\"pruned\"" `isInfixOf` dj) "prune json marked"
+  check ctx ("t2" `isInfixOf` dj && "needs detailed runner" `isInfixOf` dj) "prune json reason"
+  let mdP = emitDiffTriageMarkdown "p" "s" match disps
+  check ctx ("t2" `isInfixOf` mdP && "pruned" `isInfixOf` mdP) "prune md ledger"
+  check ctx ("t3" `isInfixOf` mdP) "prune md every stanza"
 
 -- ------------------------------------------------------- H: reports
 
