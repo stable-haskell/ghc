@@ -281,6 +281,18 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # refuses those references as "not in the program" and the compiler
     # silently drops the $tc/$krep statics.
     ("GHC.Internal.Types.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Types"),
+    # GHC.Internal.CString defines the desugarer-emitted string-literal
+    # workers (unpackCString#, unpackAppendCString#,
+    # unpackFoldrCString#, and the Utf8/NBytes siblings). GHC.HsToCore
+    # desugars every Haskell string literal "foo" into Core
+    # GHC.Internal.CString.unpackCString# "foo"# (see Note [String
+    # literals in GHC] in libraries/ghc-internal/src/GHC/Internal/
+    # CString.hs), so every module mentioning a string literal -- putStrLn
+    # "Yes", error "foo", literal format strings -- references values
+    # defined here. Without this document Admission refuses those
+    # references as "not in the program" and the compiler silently drops
+    # the literal-unpacking statics.
+    ("GHC.Internal.CString.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.CString"),
     # base-4.22.0.0 (prefixed filenames)
     ("base-4.22.0.0_Control.Applicative.jstg.json", "base-4.22.0.0", "libraries/base/src", "Control.Applicative"),
     ("base-4.22.0.0_Data.Array.Byte.jstg.json", "base-4.22.0.0", "libraries/base/src", "Data.Array.Byte"),
