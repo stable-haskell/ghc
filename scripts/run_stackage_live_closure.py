@@ -21,14 +21,20 @@ refused (nonzero frontend exit, no usable ``.jstg.json``).
 Usage:
   python3 scripts/run_stackage_live_closure.py [--workdir DIR]
       [--frontend BIN] [--ghc BIN] [--build-root DIR] [--skip-jvm]
-      [--fixture {closure,slice4}] [--write-report]
+      [--fixture {closure,slice4,slice5}] [--write-report]
 
 ``--fixture closure`` runs the diamond + ``.hs-boot`` pair smoke;
 ``--fixture slice4`` runs the flagship-feature closure (STM/MVar/
 async exceptions, ``DerivingVia``/``Generic``, ``ByteArray#``
 primops, unboxed tuples/sums, ``TypeFamilies``/``DataKinds``, plus
 the ``.hs-boot`` pair) backing the simplex-chat / cardano-node
-admission claims with live JVM-vs-native differential evidence.
+admission claims with live JVM-vs-native differential evidence;
+``--fixture slice5`` runs the deep typeclass/newtype/STM-queue/MVar
+closure (multi-param classes + fundeps + associated types +
+existential + RankNTypes, GND newtype over IO, standalone deriving,
+pattern synonyms + view patterns, ``TQueue``/``TChan``/``orElse``,
+``modifyMVar``/``withMVar``) with the genuine unit-``stm`` closure
+document, plus the same corrupt/cycle refusal probes.
 
 Exit status: 0 all green; 1 mismatch/refusal failure; 2 missing inputs.
 """
@@ -433,6 +439,193 @@ def fixture_slice4_sources() -> dict[str, str]:
     return dict(FIXTURE_SLICE4)
 
 
+#: Slice-5 flagship closure: the deep typeclass/newtype/STM-queue/MVar
+#: patterns real simplex-chat / cardano-node module graphs need beyond
+#: slice 4 — a multi-parameter typeclass with functional dependencies,
+#: an associated type family, an existential peer wrapper and a
+#: RankNTypes runner (``typed-protocols`` shape), a GND newtype over IO
+#: (``unliftio`` ``MonadIO``-stack shape), standalone deriving, pattern
+#: synonyms with a view-pattern use site, STM ``TQueue`` traffic
+#: (``readTQueue``'s ``$w`` worker survives ``-O1``/``-O2`` out of line,
+#: so the link needs the genuine unit-``stm`` closure document — see
+#: ``tests/ecosystem-closure/PROVENANCE.md``), ``TChan`` round-trip,
+#: ``orElse``/``check`` coordination across ``forkIO``, and
+#: ``modifyMVar``/``withMVar`` counters — compiled as ONE frontend
+#: ``-c`` batch and run live on Temurin byte-identically against the
+#: pinned native oracle.
+FIXTURE_SLICE5: dict[str, str] = {
+    "Proto.hs": """{-# LANGUAGE MultiParamTypeClasses #-}
+{-# LANGUAGE FunctionalDependencies #-}
+{-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ExistentialQuantification #-}
+{-# LANGUAGE GADTs #-}
+{-# LANGUAGE AllowAmbiguousTypes #-}
+{-# LANGUAGE TypeApplications #-}
+module Proto (Peer(..), Msg(..), runPeer, SomePeer(..), withPeer, peerName) where
+
+import Data.Kind (Type)
+
+class Peer ps pr (st :: Type) m | ps m -> pr st where
+  type Failure ps :: Type
+  yieldMsg :: ps -> st -> m (pr, st)
+  peerTag :: ps -> String
+
+data Msg a where
+  MkMsg :: Show a => a -> Msg a
+
+data SomePeer m = forall ps pr st. Peer ps pr st m => SomePeer ps
+
+withPeer :: SomePeer IO -> String
+withPeer (SomePeer ps) = peerTag @_ @_ @_ @IO ps
+
+data Ping = Ping
+data Pong = Pong
+
+instance Peer Ping Pong Int IO where
+  type Failure Ping = String
+  yieldMsg _ st = return (Pong, st + 1)
+  peerTag _ = "ping"
+
+peerName :: String
+peerName = withPeer (SomePeer Ping)
+
+runPeer :: (forall a. m a -> IO a) -> ps -> st -> IO String
+runPeer _ _ _ = return "ran"
+""",
+    "Store.hs": """{-# LANGUAGE GeneralizedNewtypeDeriving #-}
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE StandaloneDeriving #-}
+{-# LANGUAGE PatternSynonyms #-}
+{-# LANGUAGE ViewPatterns #-}
+module Store (AppM(..), runAppM, pattern Single, pattern Pair, classify, bumpCounter, withCounted, headOr, Tag(..)) where
+
+import Control.Concurrent.MVar
+import Control.Monad.IO.Class (MonadIO(..))
+
+newtype AppM a = AppM { unAppM :: IO a }
+  deriving newtype (Functor, Applicative, Monad, MonadIO)
+
+runAppM :: AppM a -> IO a
+runAppM = unAppM
+
+newtype Tag = Tag String deriving (Eq)
+deriving instance Show Tag
+
+pattern Single :: a -> [a]
+pattern Single x = [x]
+
+pattern Pair :: a -> a -> [a]
+pattern Pair x y = [x, y]
+
+classify :: [Int] -> String
+classify (Single x) = "single=" ++ show x
+classify (Pair x y) = "pair=" ++ show (x + y)
+classify xs = "many=" ++ show (length xs)
+
+stripHead :: [a] -> Maybe (a, [a])
+stripHead [] = Nothing
+stripHead (x:xs) = Just (x, xs)
+
+headOr :: a -> [a] -> a
+headOr _ (stripHead -> Just (x, _)) = x
+headOr d _ = d
+
+bumpCounter :: MVar Int -> IO Int
+bumpCounter mv = modifyMVar mv (\\n -> return (n + 1, n + 1))
+
+withCounted :: MVar Int -> (Int -> IO a) -> IO a
+withCounted mv action = withMVar mv action
+""",
+    "Queue.hs": """module Queue (runQueue, runRace, runQueueExtras) where
+
+import Control.Concurrent (forkIO, threadDelay)
+import Control.Concurrent.STM
+import Control.Concurrent.STM.TQueue
+import Control.Concurrent.STM.TChan
+
+runQueue :: IO Int
+runQueue = do
+  q <- newTQueueIO :: IO (TQueue Int)
+  atomically (writeTQueue q 20 >> writeTQueue q 22)
+  a <- atomically (readTQueue q)
+  b <- atomically (readTQueue q)
+  return (a + b)
+
+runQueueExtras :: IO String
+runQueueExtras = do
+  q <- newTQueueIO :: IO (TQueue Int)
+  e0 <- atomically (isEmptyTQueue q)
+  atomically (writeTQueue q 5 >> writeTQueue q 6)
+  e1 <- atomically (isEmptyTQueue q)
+  m1 <- atomically (tryReadTQueue q)
+  atomically (unGetTQueue q 7)
+  v <- atomically (readTQueue q)
+  rest <- atomically (flushTQueue q)
+  e2 <- atomically (isEmptyTQueue q)
+  mp <- atomically (tryPeekTQueue q)
+  return (show e0 ++ "/" ++ show e1 ++ "/" ++ show m1 ++ "/" ++ show v ++ "/" ++ show rest ++ "/" ++ show e2 ++ "/" ++ show mp)
+
+runRace :: IO String
+runRace = do
+  fast <- newTVarIO False
+  slow <- newTVarIO False
+  _ <- forkIO (do { threadDelay 50000; atomically (writeTVar fast True) })
+  _ <- forkIO (do { threadDelay 5000000; atomically (writeTVar slow True) })
+  winner <- atomically ((do { f <- readTVar fast; check f; return "fast" }) `orElse` (do { s <- readTVar slow; check s; return "slow" }))
+  ch <- newTChanIO :: IO (TChan String)
+  atomically (writeTChan ch winner)
+  atomically (readTChan ch)
+""",
+    "Main.hs": """module Main (main) where
+
+import Proto (peerName)
+import Store (runAppM, classify, bumpCounter, withCounted, headOr, Tag(..), AppM(..))
+import Queue (runQueue, runRace, runQueueExtras)
+import Control.Concurrent.MVar (newMVar)
+
+main :: IO ()
+main = do
+  putStrLn ("peer=" ++ peerName)
+  putStrLn ("tag=" ++ show (Tag "t"))
+  q <- runQueue
+  putStrLn ("queue=" ++ show q)
+  x <- runQueueExtras
+  putStrLn ("qextra=" ++ x)
+  r <- runRace
+  putStrLn ("race=" ++ r)
+  mv <- newMVar (41 :: Int)
+  n <- runAppM (AppM (bumpCounter mv))
+  putStrLn ("counter=" ++ show n)
+  putStrLn (classify [1])
+  putStrLn (classify [1, 2])
+  putStrLn (classify [1, 2, 3])
+  putStrLn ("heads=" ++ show (headOr 0 [8, 9]) ++ "/" ++ show (headOr 0 ([] :: [Int])))
+  s <- withCounted mv return
+  putStrLn ("with=" ++ show s)
+""",
+}
+
+EXPECTED_SLICE5_LINES = (
+    "peer=ping",
+    'tag=Tag "t"',
+    "queue=42",
+    "qextra=True/False/Just 5/7/[6]/True/Nothing",
+    "race=fast",
+    "counter=42",
+    "single=1",
+    "pair=3",
+    "many=3",
+    "heads=8/0",
+    "with=42",
+)
+
+
+def fixture_slice5_sources() -> dict[str, str]:
+    """Return the slice-5 flagship closure (module file -> source text)."""
+    return dict(FIXTURE_SLICE5)
+
+
 def write_closure(src_dir: Path,
                   fixture: dict[str, str] | None = None) -> list[Path]:
     """Write the fixture into ``src_dir``; return compiled units (.hs).
@@ -566,17 +759,58 @@ def resolve_java() -> str | None:
     return None
 
 
+#: Committed ecosystem closure documents (genuine frontend-minted JSTG
+#: closing a demonstrated link gap; see each directory's PROVENANCE.md).
+#: The batch driver replaces its default closure set whenever
+#: ``--closure-doc`` is passed, so the lane always passes the three
+#: defaults plus any slice extras explicitly (never relying on ambient
+#: ``.build`` state).
+DEFAULT_CLOSURE_DOCS: tuple[str, ...] = (
+    "tests/boot-closure-services/closure/GHC.Internal.Prim.Panic.jstg.json",
+    "tests/weak-qual-src/closure/GHC.Internal.System.Mem.jstg.json",
+    "s0-prep/managed-span/closure/GHC.Internal.Control.Monad.jstg.json",
+)
+
+#: Slice-5 ecosystem closure: the three defaults plus the genuine
+#: unit-``stm-2.5.3.1`` ``Control.Concurrent.STM.TQueue`` document that
+#: closes the ``$wreadTQueue`` link refusal (see
+#: ``tests/ecosystem-closure/PROVENANCE.md``).
+SLICE5_CLOSURE_DOCS: tuple[str, ...] = DEFAULT_CLOSURE_DOCS + (
+    "tests/ecosystem-closure/Control.Concurrent.STM.TQueue.jstg.json",
+)
+
+
+def closure_doc_paths(names: tuple[str, ...] | list[str]) -> list[Path]:
+    """Resolve closure doc names against the repo root; [] on any miss.
+
+    Paths are anchored at this script's checkout (not the driver's),
+    so the lane stays hermetic to the worktree under test.
+    """
+    out: list[Path] = []
+    for name in names:
+        cand = ROOT / name
+        if not cand.is_file():
+            return []
+        out.append(cand)
+    return out
+
+
 class BatchDriver:
     """Persistent warm-JVM link driver (``UpstreamTestsuiteBatchDriver``).
 
     One JVM serves the whole closure link (``-c`` objects -> program
     JAR); startup reads the ``ready`` banner carrying ``rts_jar``,
     ``bc_jar``, and ``posi_lib`` for the later ``ghcjvm.rts.Main`` run.
+    Extra ``closure_docs`` are forwarded as ``--closure-doc`` (which
+    replaces the driver's default closure set, so callers pass the
+    defaults plus extras via :data:`SLICE5_CLOSURE_DOCS`-style lists).
     """
 
-    def __init__(self, build_root: Path, java_bin: str) -> None:
+    def __init__(self, build_root: Path, java_bin: str,
+                 closure_docs: list[Path] | None = None) -> None:
         self.build_root = build_root
         self.java_bin = java_bin
+        self.closure_docs = list(closure_docs) if closure_docs else []
         self.proc: subprocess.Popen[str] | None = None
         self.info: dict[str, object] = {}
 
@@ -584,10 +818,13 @@ class BatchDriver:
         """Start the driver JVM and return its ``ready`` record."""
         cp = (f"{self.build_root}/jvm/rts:{self.build_root}/jvm/compiler:"
               f"{self.build_root}/jvm/compiler-test")
+        argv = [self.java_bin, "-Xmx4g", "-XX:ActiveProcessorCount=4",
+                "-cp", cp, "ghcjvm.compiler.UpstreamTestsuiteBatchDriver"]
+        for doc in self.closure_docs:
+            argv += ["--closure-doc", str(doc)]
         try:
             self.proc = subprocess.Popen(
-                [self.java_bin, "-Xmx4g", "-XX:ActiveProcessorCount=4",
-                 "-cp", cp, "ghcjvm.compiler.UpstreamTestsuiteBatchDriver"],
+                argv,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, text=True, bufsize=1,
                 start_new_session=True, env=_sanitized_env())
@@ -709,12 +946,16 @@ def run_rts_jvm(java_bin: str, info: dict[str, object],
 
 def link_and_run_jvm(jstg_dir: Path, stems: list[str], workdir: Path,
                      build_root: Path, java_bin: str,
-                     entry: str = "Main.main") -> dict[str, object]:
+                     entry: str = "Main.main",
+                     closure_docs: list[Path] | None = None
+                     ) -> dict[str, object]:
     """Link the closure docs to a JAR and run it; return the JVM record.
 
     Uses the real driver ``-c`` objects -> program JAR lane plus
     ``Loader.check`` inside the driver, then the real RTS. Failures
     carry their stage (``link``/``run``) instead of passing silently.
+    ``closure_docs`` (when given) replace the driver's default closure
+    set with explicit documents (defaults plus slice extras).
     """
     record: dict[str, object] = {}
     docs = [jstg_dir / f"{stem}.jstg.json" for stem in sorted(stems)]
@@ -724,7 +965,7 @@ def link_and_run_jvm(jstg_dir: Path, stems: list[str], workdir: Path,
                 "detail": f"missing docs for link: {missing}"}
     jar = workdir / "jvm" / "program.jar"
     jar.parent.mkdir(parents=True, exist_ok=True)
-    driver = BatchDriver(build_root, java_bin)
+    driver = BatchDriver(build_root, java_bin, closure_docs)
     try:
         info = driver.start()
         res = driver.compile("live-closure", docs, jar)
@@ -860,13 +1101,80 @@ def check_negative_refusals(frontend: Path,
     return record
 
 
+#: Slice-5 FFM-boundary negative probe: a ``foreign import ccall`` of a
+#: symbol outside every FFM allowlist (INV-FFI-001) is valid Haskell, so
+#: the frontend batch succeeds — but the program must fail closed at
+#: link/run time (nonzero RTS exit, explicit REFUSED diagnostics, empty
+#: stdout), never silently run with a dangling import.
+NEGATIVE_FFM: dict[str, str] = {
+    "FfmBad.hs": """{-# LANGUAGE ForeignFunctionInterface #-}
+module FfmBad (badCall) where
+
+foreign import ccall unsafe "totally_bogus_symbol_xyz" badCall :: IO Int
+""",
+    "Main.hs": """module Main (main) where
+
+import FfmBad (badCall)
+
+main :: IO ()
+main = do
+  n <- badCall
+  putStrLn ("bad=" ++ show n)
+""",
+}
+
+
+def run_ffm_refusal_probe(workdir: Path, frontend: Path,
+                          build_root: Path, java_bin: str,
+                          closure_docs: list[Path] | None = None
+                          ) -> dict[str, object]:
+    """Verify a non-allowlisted FFM import fails closed (slice-5 ``-``).
+
+    Compiles the probe as a real frontend ``-c`` batch (rc 0: the
+    import is valid Haskell), links it through the real driver lane,
+    and requires a nonzero RTS exit carrying an explicit REFUSED
+    diagnostic with empty stdout. Returns the refusal record.
+    """
+    fdir = workdir / "neg-ffm"
+    fdir.mkdir(parents=True, exist_ok=True)
+    src_dir = fdir / "src"
+    modules = write_closure(src_dir, NEGATIVE_FFM)
+    jstg_dir, obj_dir = fdir / "jstg", fdir / "obj"
+    rc, err = compile_frontend_batch(frontend, src_dir, jstg_dir,
+                                     obj_dir, modules)
+    ok, bad = validate_docs(jstg_dir, [p.stem for p in modules])
+    record: dict[str, object] = {
+        "frontend_rc": rc,
+        "frontend_emitted": sorted(ok),
+        "frontend_missing": sorted(bad),
+        "frontend_stderr_tail": err[-300:],
+    }
+    if rc != 0 or bad:
+        record["refused"] = False
+        record["detail"] = "frontend unexpectedly refused valid FFI source"
+        return record
+    jvm_rec = link_and_run_jvm(
+        jstg_dir, sorted(ok), fdir / "jvm-run", build_root, java_bin,
+        closure_docs=closure_docs)
+    detail = str(jvm_rec.get("detail", ""))
+    stdout = jvm_rec.get("jvm_stdout", "")
+    refused = (jvm_rec.get("ok") is not True
+               and "REFUSED" in detail
+               and stdout == "")
+    record["jvm"] = jvm_rec
+    record["refused"] = refused
+    record["detail"] = detail[-300:]
+    return record
+
+
 def run_live_closure(workdir: Path, frontend: Path | None,
                      ghc: Path | None,
                      build_root: Path | None = None,
                      java_bin: str | None = None,
                      skip_jvm: bool = False,
                      fixture: dict[str, str] | None = None,
-                     expected_lines: tuple[str, ...] | None = None
+                     expected_lines: tuple[str, ...] | None = None,
+                     closure_docs: list[Path] | None = None
                      ) -> dict[str, object]:
     """Run the full smoke: ``-c`` batch + link + JVM vs native differential.
 
@@ -893,6 +1201,7 @@ def run_live_closure(workdir: Path, frontend: Path | None,
         fixture = fixture_sources()
     if expected_lines is None:
         expected_lines = EXPECTED_LINES
+    record["closure_docs"] = [Path(d).name for d in closure_docs or []]
     src_dir = workdir / "src"
     modules = write_closure(src_dir, fixture)
     stems = [p.stem for p in modules]
@@ -937,7 +1246,8 @@ def run_live_closure(workdir: Path, frontend: Path | None,
                              f"build_root={build_root} java={java_bin}"}
         else:
             jvm_rec = link_and_run_jvm(jstg_dir, sorted(ok), workdir,
-                                       build_root, java_bin)
+                                       build_root, java_bin,
+                                       closure_docs=closure_docs)
             record["jvm"] = jvm_rec
             jvm_ok = bool(jvm_rec.get("ok"))
             jvm_out = jvm_rec.get("jvm_stdout")
@@ -966,21 +1276,31 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--build-root", default=None)
     ap.add_argument("--skip-jvm", action="store_true")
     ap.add_argument("--fixture", default="closure",
-                    choices=("closure", "slice4"),
+                    choices=("closure", "slice4", "slice5"),
                     help="closure fixture to run live (default: closure)")
     ap.add_argument("--write-report", action="store_true")
     args = ap.parse_args(argv)
     frontend = resolve_frontend(args.frontend)
     ghc = resolve_ghc(args.ghc)
+    closure_docs: list[Path] | None = None
     if args.fixture == "slice4":
         fixture, expected = fixture_slice4_sources(), EXPECTED_SLICE4_LINES
+    elif args.fixture == "slice5":
+        fixture, expected = fixture_slice5_sources(), EXPECTED_SLICE5_LINES
+        closure_docs = closure_doc_paths(SLICE5_CLOSURE_DOCS)
+        if not closure_docs:
+            print(json.dumps({"tool": TOOL, "status": "skipped",
+                              "reason": "missing slice-5 closure docs"}),
+                  indent=1, sort_keys=True)
+            return 2
     else:
         fixture, expected = fixture_sources(), EXPECTED_LINES
     record = run_live_closure(Path(args.workdir), frontend, ghc,
                               build_root=(Path(args.build_root)
                                           if args.build_root else None),
                               skip_jvm=args.skip_jvm,
-                              fixture=fixture, expected_lines=expected)
+                              fixture=fixture, expected_lines=expected,
+                              closure_docs=closure_docs)
     print(json.dumps(record, indent=1, sort_keys=True))
     if args.write_report:
         out = Path(args.workdir) / "live-closure.json"

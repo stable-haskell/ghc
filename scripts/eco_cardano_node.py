@@ -156,6 +156,9 @@ EXTENSIONS: dict[str, str] = {
 RTS_FEATURES: dict[str, dict] = {
     "stm-transactions": {"status": "admitted",
                          "note": "chainDB STM backbone"},
+    "stm-queues": {"status": "admitted",
+                   "note": "typed-protocols/mux STM queues (TQueue links "
+                   "via the genuine unit-stm closure document)"},
     "mvar": {"status": "admitted",
              "note": "resource brackets, mux state"},
     "async-exceptions": {"status": "admitted",

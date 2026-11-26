@@ -158,6 +158,7 @@ EXTENSIONS: dict[str, str] = {
 #: message queues, async exceptions for connection teardown).
 RTS_FEATURES: dict[str, str] = {
     "stm-transactions": "admitted",
+    "stm-queues": "admitted",
     "async-exceptions": "admitted",
     "masking-interruptible": "admitted",
     "unliftio-timeout": "admitted",
