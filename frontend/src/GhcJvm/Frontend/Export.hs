@@ -290,6 +290,23 @@ nsFields occ = case fieldOcc_maybe occ of
       | isVarNameSpace sp = "v"
       | otherwise = "?"
 
+-- Note [Constructor namespaces are entity-keyed]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A 'DataCon' 'Name' is not always in the data namespace: 'type data'
+-- constructors ('TypeData') elaborate to types, so GHC files them in the
+-- type namespace ('isTcClsNameSpace'), while every JSTG consumer keys
+-- constructor identities in @"d"@ (schema @constructorIdentity@, validator
+-- V3.1/V9.1, 'conKeyOfWorker', the wired-in 'Codegen' matches) and tycon
+-- identities in @"t"@. Deriving the JSTG @ns@ from the emitted entity --
+-- rather than the GHC 'OccName' namespace -- keeps the producer on the
+-- same invariant for all current and future GHC namespace placements.
+-- Binding identities keep the 'OccName'-derived @ns@ ('v'/'tv'/'f'),
+-- which stays significant there (see the local-ordinal 'nsKey').
+entityNsFields :: String -> OccName -> [(String, J)]
+entityNsFields "constructor" _ = [("ns", JStr "d")]
+entityNsFields "tycon" _ = [("ns", JStr "t")]
+entityNsFields _ occ = nsFields occ
+
 -- | The ordinal counter key: namespace (and field parent) plus name.
 nsKey :: OccName -> String
 nsKey occ = render (obj (("name", JStr (occNameString occ)) : nsFields occ))
@@ -304,7 +321,7 @@ globalId entity n = case nameModule_maybe n of
       , ("module", JStr (moduleNameString (moduleName m)))
       , ("name", JStr (occNameString occ))
       ]
-        ++ nsFields occ
+        ++ entityNsFields entity occ
   where
     occ = nameOccName n
 
@@ -414,6 +431,7 @@ external i j = do
 
 conRef :: DataCon -> Ex J
 conRef dc = do
+  -- See Note [Constructor namespaces are entity-keyed].
   cid <- globalId "constructor" (dataConName dc)
   let k = render cid
   seen <- getsSt (M.member k . stCons)
