@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.driver;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * Opt-in {@code PureTH} splice gate for the source-build driver.
+ *
+ * <p>Plugs the hermetic {@code PureTH} policy (the text-level mirror
+ * of {@code PureThImpurityGate} + {@code PureThBcoV2Eval}: no {@code
+ * iserv}, no subprocess, no I/O beyond reading the one request
+ * source) into the {@link DriverPhaseHooks#beforeFrontend} slot.
+ * Sources without splice markers pass through untouched, sources
+ * carrying pure splice or quote markers pass through for frontend
+ * expansion, and sources naming impure effects ({@code runIO},
+ * {@code iserv}, unsafe FFI, filesystem/clock/network probes) fail
+ * closed with a {@link HookRefusal} before resource discovery, so a
+ * refusal never touches the toolchain and never publishes anything.
+ *
+ * <p>The gate is immutable, thread-safe, and deterministic: the same
+ * source text always yields the same verdict. It never spawns a
+ * process, never opens a socket, and never evaluates the splice: it
+ * only classifies the source text. Hermetic splice evaluation itself
+ * stays in {@code PureThBcoV2Eval}; the frontend splice slot ({@code
+ * fphSplicePureTh}) owns expansion.
+ *
+ * <p>See Note [Frontend PhaseHooks Seam] in PhaseHooks.
+ *
+ * <p>See Note [DriverPhaseHooks Composition Order] in
+ * {@link DriverPhaseHooks}.
+ */
+public final class PureThPhaseHook implements DriverPhaseHooks {
+  /** The shared instance: the hook carries no per-build state. */
+  private static final PureThPhaseHook INSTANCE = new PureThPhaseHook();
+
+  private PureThPhaseHook() {}
+
+  /** Returns the shared hook instance. */
+  public static PureThPhaseHook instance() {
+    return INSTANCE;
+  }
+
+  /** Returns the shared instance as {@link DriverPhaseHooks}. */
+  public static DriverPhaseHooks hooks() {
+    return INSTANCE;
+  }
+
+  /**
+   * One deterministic impurity finding: the gate category, the
+   * offending symbol, and the remediation. Mirrors {@code
+   * PureThImpurityGate.ImpurityDiagnosis} without depending on the
+   * Haskell package.
+   */
+  public record ImpurityHit(String category, String symbol, String remediation) {
+    /** Rejects null or blank fields: attribution is load-bearing. */
+    public ImpurityHit {
+      Objects.requireNonNull(category, "category");
+      Objects.requireNonNull(symbol, "symbol");
+      Objects.requireNonNull(remediation, "remediation");
+      if (category.isEmpty()) {
+        throw new IllegalArgumentException("category must not be empty");
+      }
+      if (symbol.isEmpty()) {
+        throw new IllegalArgumentException("symbol must not be empty");
+      }
+      if (remediation.isEmpty()) {
+        throw new IllegalArgumentException("remediation must not be empty");
+      }
+    }
+  }
+
+  /** One banned (category, token, remediation) triple, scan order. */
+  private record BannedToken(String category, String token, String remediation) {}
+
+  /**
+   * Banned triples in deterministic scan order: the text-level
+   * mirror of the {@code PureThImpurityGate} banned-name table with
+   * the same categories and remediation advice.
+   */
+  private static final List<BannedToken> BANNED_TOKENS = List.of(
+      new BannedToken("CatRunIO", "runIO",
+          "runIO executes arbitrary IO at compile time; express the splice as a pure expression"),
+      new BannedToken("CatRunIO", "runQ",
+          "runQ escapes the quotation context; keep splices inside a single quotation"),
+      new BannedToken("CatFileIO", "qAddDependentFile",
+          "file dependencies require filesystem access; inline the content instead"),
+      new BannedToken("CatFileIO", "qAddTempFile",
+          "temporary files require filesystem access; compute the content purely"),
+      new BannedToken("CatFileIO", "qAddForeignFilePath",
+          "foreign file paths require filesystem access; link the object outside the splice"),
+      new BannedToken("CatFileIO", "qAddCorePlugin",
+          "compiler plugins are host toolchain effects; disable plugin loading in splices"),
+      new BannedToken("CatFileIO", "readFile",
+          "file reads are IO; inline the content instead"),
+      new BannedToken("CatFileIO", "writeFile",
+          "file writes are IO; return the content as a quotation"),
+      new BannedToken("CatDirIO", "getDirectoryContents",
+          "directory reads are IO; enumerate inputs outside the splice"),
+      new BannedToken("CatDirIO", "listDirectory",
+          "directory reads are IO; enumerate inputs outside the splice"),
+      new BannedToken("CatDirIO", "createDirectory",
+          "directory writes are IO; create outputs outside the splice"),
+      new BannedToken("CatDirIO", "getCurrentDirectory",
+          "working-directory probes are IO; pass paths in explicitly"),
+      new BannedToken("CatEnvIO", "getEnv",
+          "environment probes are IO; pass configuration in explicitly"),
+      new BannedToken("CatEnvIO", "lookupEnv",
+          "environment probes are IO; pass configuration in explicitly"),
+      new BannedToken("CatClockIO", "getCurrentTime",
+          "clock reads are nondeterministic; fix timestamps outside the splice"),
+      new BannedToken("CatClockIO", "getPOSIXTime",
+          "clock reads are nondeterministic; fix timestamps outside the splice"),
+      new BannedToken("CatNetworkIO", "socket",
+          "network access is forbidden in splices; fetch inputs before expansion"),
+      new BannedToken("CatNetworkIO", "getAddrInfo",
+          "DNS lookups are IO; resolve hosts outside the splice"),
+      new BannedToken("CatProcessIO", "readProcess",
+          "subprocesses are forbidden in splices; compute the value purely"),
+      new BannedToken("CatProcessIO", "callProcess",
+          "subprocesses are forbidden in splices; compute the value purely"),
+      new BannedToken("CatProcessIO", "createProcess",
+          "subprocesses are forbidden in splices; compute the value purely"),
+      new BannedToken("CatForeignPtr", "Foreign.Ptr",
+          "raw pointers cannot cross the hermetic boundary; use pure values"),
+      new BannedToken("CatForeignPtr", "FunPtr",
+          "function pointers are native code addresses; use pure values"),
+      new BannedToken("CatForeignPtr", "Addr#",
+          "raw addresses are target-specific; use pure values"),
+      new BannedToken("CatStorable", "Storable",
+          "Storable describes host memory layout; use platform-independent encodings"),
+      new BannedToken("CatStorable", "sizeOf",
+          "host layout queries are target-specific; use fixed 64-bit abstract semantics"),
+      new BannedToken("CatStorable", "peek",
+          "memory reads are IO and layout-dependent; use pure values"),
+      new BannedToken("CatStorable", "poke",
+          "memory writes are IO and layout-dependent; use pure values"),
+      new BannedToken("CatWordSizeProbe", "bitSize",
+          "host word-size probes are target-specific; use fixed 64-bit abstract semantics"),
+      new BannedToken("CatWordSizeProbe", "finiteBitSize",
+          "host word-size probes are target-specific; use fixed 64-bit abstract semantics"),
+      new BannedToken("CatSystemInfo", "System.Info",
+          "host toolchain probes are target-specific; write platform-independent splices"),
+      new BannedToken("CatSystemInfo", "compilerVersion",
+          "toolchain probes are target-specific; pin versions outside the splice"),
+      new BannedToken("CatForeignImport", "foreign import",
+          "foreign imports are host effects; express the computation in pure Haskell"),
+      new BannedToken("CatForeignImport", "foreign export",
+          "foreign exports are host effects; express the computation in pure Haskell"),
+      new BannedToken("CatIservRpc", "iserv",
+          "external interpreter round-trips are forbidden; evaluation stays inside BCOv2"),
+      new BannedToken("CatIservRpc", "dlopen",
+          "dynamic loading is a host effect; link libraries outside the splice"),
+      new BannedToken("CatUnsafePerform", "unsafePerformIO",
+          "unsafe IO escapes the hermetic boundary; express the splice purely"),
+      new BannedToken("CatUnsafePerform", "unsafeDupablePerformIO",
+          "unsafe IO escapes the hermetic boundary; express the splice purely"),
+      new BannedToken("CatUnsafePerform", "unsafeInterleaveIO",
+          "lazy IO escapes the hermetic boundary; express the splice purely"));
+
+  /** Splice and quotation markers that require {@code PureTH} attention. */
+  private static final List<String> SPLICE_TOKENS = List.of(
+      "$(", "$$(", "[|", "[e|", "[d|", "[t|", "[p|", "[||");
+
+  /** The blessed pure quasi-quoters: the exact set the impurity gate allows. */
+  private static final List<String> BLESSED_QUOTERS = List.of("sql", "regex", "uri", "fmt");
+
+  /** Single-letter quote brackets are quotation kinds, not quoters. */
+  private static final List<String> QUOTE_KINDS = List.of("e", "d", "t", "p");
+
+  /**
+   * Whether the source carries any splice or quotation marker. A
+   * quasi-quote {@code [name|...|]} counts as a marker as well.
+   */
+  public static boolean hasSpliceMarkers(String source) {
+    Objects.requireNonNull(source, "source");
+    for (String token : SPLICE_TOKENS) {
+      if (source.contains(token)) {
+        return true;
+      }
+    }
+    return findQuasiQuoter(source) != null;
+  }
+
+  /**
+   * The first impurity finding in deterministic scan order, if any:
+   * banned tokens first, then unknown quasi-quoters. Empty means the
+   * source is clean for hermetic splice expansion.
+   */
+  public static Optional<ImpurityHit> findImpurity(String source) {
+    Objects.requireNonNull(source, "source");
+    for (BannedToken banned : BANNED_TOKENS) {
+      if (tokenHit(banned.token(), source)) {
+        return Optional.of(
+            new ImpurityHit(banned.category(), banned.token(), banned.remediation()));
+      }
+    }
+    String quoter = findQuasiQuoter(source);
+    if (quoter != null && !BLESSED_QUOTERS.contains(quoter)) {
+      return Optional.of(new ImpurityHit("CatRunIO", "quasiquoter " + quoter,
+          "unknown quasi-quoters may run arbitrary IO at compile time;"
+              + " use one of sql, regex, uri, fmt"));
+    }
+    return Optional.empty();
+  }
+
+  /**
+   * Classifies one source text: marker-free and pure-splice sources
+   * pass; impure sources fail closed with an attributed refusal.
+   */
+  public static Optional<HookRefusal> evaluateSource(String moduleName, String source) {
+    Objects.requireNonNull(moduleName, "moduleName");
+    Objects.requireNonNull(source, "source");
+    if (!hasSpliceMarkers(source)) {
+      return Optional.empty();
+    }
+    Optional<ImpurityHit> hit = findImpurity(source);
+    if (hit.isEmpty()) {
+      return Optional.empty();
+    }
+    ImpurityHit found = hit.get();
+    return Optional.of(new HookRefusal("beforeFrontend",
+        "pureth: module " + moduleName + " refused [" + found.category() + "] "
+            + found.symbol() + " -- " + found.remediation() + " (no iserv)"));
+  }
+
+  /**
+   * Pre-frontend gate: classifies the request source and fails closed
+   * on impure splices before resource discovery. An unreadable source
+   * passes: the frontend owns the genuine missing-file diagnostic and
+   * this gate must not mask it.
+   */
+  @Override
+  public Optional<HookRefusal> beforeFrontend(FrontendStageContext context) {
+    Objects.requireNonNull(context, "context");
+    Path source =
+        context.request().invocationCwd().resolve(context.request().sourceSpelling());
+    String text;
+    try {
+      text = Files.readString(source, StandardCharsets.UTF_8);
+    } catch (IOException | RuntimeException e) {
+      return Optional.empty();
+    }
+    return evaluateSource(moduleNameOf(context.request().sourceSpelling()), text);
+  }
+
+  /** Derives a module name from the source spelling for attribution. */
+  static String moduleNameOf(String spelling) {
+    String base = Path.of(spelling).getFileName().toString();
+    if (base.endsWith(".hs")) {
+      return base.substring(0, base.length() - 3);
+    }
+    if (base.endsWith(".lhs")) {
+      return base.substring(0, base.length() - 4);
+    }
+    return base;
+  }
+
+  /**
+   * Token match with identifier boundaries: the characters around the
+   * match must not be identifier characters (qualification dots are
+   * allowed, so {@code M.runIO} still matches {@code runIO}).
+   */
+  static boolean tokenHit(String token, String source) {
+    int from = 0;
+    while (true) {
+      int at = source.indexOf(token, from);
+      if (at < 0) {
+        return false;
+      }
+      boolean leftOk = at == 0 || !isTokenChar(source.charAt(at - 1));
+      int end = at + token.length();
+      boolean rightOk = end >= source.length() || !isTokenChar(source.charAt(end));
+      if (leftOk && rightOk) {
+        return true;
+      }
+      from = at + 1;
+    }
+  }
+
+  /** Identifier characters for boundary purposes (dots excluded). */
+  private static boolean isTokenChar(char c) {
+    return (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || c == '_'
+        || c == '\''
+        || c == '#';
+  }
+
+  /** The first quasi-quoter name in the source, if any. */
+  static String findQuasiQuoter(String source) {
+    for (int i = 0; i < source.length(); i++) {
+      if (source.charAt(i) != '[') {
+        continue;
+      }
+      int j = i + 1;
+      if (j >= source.length() || !isQuoterHead(source.charAt(j))) {
+        continue;
+      }
+      int k = j + 1;
+      while (k < source.length() && isQuoterTail(source.charAt(k))) {
+        k++;
+      }
+      if (k >= source.length() || source.charAt(k) != '|') {
+        continue;
+      }
+      String name = source.substring(j, k);
+      if (QUOTE_KINDS.contains(name)) {
+        continue;
+      }
+      return name;
+    }
+    return null;
+  }
+
+  private static boolean isQuoterHead(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+  }
+
+  private static boolean isQuoterTail(char c) {
+    return isQuoterHead(c) || (c >= '0' && c <= '9') || c == '_' || c == '\'';
+  }
+
+  /**
+   * All banned tokens in scan order, for the check harness. The
+   * returned list is a copy; mutating it never affects the gate.
+   */
+  static List<String[]> bannedTokensForCheck() {
+    ArrayList<String[]> rows = new ArrayList<>(BANNED_TOKENS.size());
+    for (BannedToken banned : BANNED_TOKENS) {
+      rows.add(new String[] {banned.category(), banned.token(), banned.remediation()});
+    }
+    return List.copyOf(rows);
+  }
+}
