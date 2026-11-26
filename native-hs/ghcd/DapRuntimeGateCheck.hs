@@ -414,6 +414,34 @@ main = do
       afterNeg <- gateDigest gN
       checkEq ref "negative-digest-stable" beforeNeg afterNeg
 
+  -- Phase 6: conditional pause/resume (See Note [Conditional pause] in
+  -- DapRuntimeGate). A value watch pauses, thunks/fences/unknown watches
+  -- and missing locations never pause, and resume restores stepping.
+  gC <- newGate fixtureSession
+  rNoBp <- runAction gC (GHitCondBp 1 "Main.hs" 9)
+  checkEq ref "cond-missing-bp-no-pause" (RespOk (JBool False)) rNoBp
+  _ <- runAction gC (GSetCondBp "Main.hs" 9 "Main.Cons")
+  rValHit <- runAction gC (GHitCondBp 1 "Main.hs" 9)
+  checkEq ref "cond-value-hit-pauses" (RespOk (JBool True)) rValHit
+  rCondPaused <- runAction gC (GNext 1)
+  checkEq ref "cond-paused-step-refuses" (RespError "paused thread 1") rCondPaused
+  _ <- runAction gC (GResume 1)
+  rAfterResume <- runAction gC (GNext 1)
+  check ref "cond-resume-steps" (isOk rAfterResume)
+  _ <- runAction gC (GSetCondBp "Main.hs" 3 "Main.x")
+  rThunkHit <- runAction gC (GHitCondBp 1 "Main.hs" 3)
+  checkEq ref "cond-thunk-no-pause" (RespOk (JBool False)) rThunkHit
+  rThunkStep <- runAction gC (GNext 1)
+  check ref "cond-thunk-thread-runs" (isOk rThunkStep)
+  _ <- runAction gC (GSetCondBp "Main.hs" 4 "writeMutVar# mv 1")
+  rFenceHit <- runAction gC (GHitCondBp 1 "Main.hs" 4)
+  checkEq ref "cond-fence-no-pause" (RespOk (JBool False)) rFenceHit
+  rDirect <- runAction gC (GPauseCond 1 "Nope.nope")
+  checkEq ref "cond-unknown-no-pause" (RespOk (JBool False)) rDirect
+  _ <- runAction gC (GClearCondBp "Main.hs" 9)
+  rCleared <- runAction gC (GHitCondBp 1 "Main.hs" 9)
+  checkEq ref "cond-cleared-no-pause" (RespOk (JBool False)) rCleared
+
   -- Summary.
   (passed, failed) <- readIORef ref
   putStrLn ("checks=" ++ show (passed + failed) ++ " failures=" ++ show failed)

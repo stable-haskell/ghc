@@ -27,6 +27,7 @@ module DapRuntimeGate
 
 import Control.Concurrent.MVar (MVar, modifyMVar, newMVar, readMVar)
 import Data.List (sort)
+import qualified Data.Map.Strict as Map
 import GhcdDapEngine (DapRequest (..), DapResponse (..), ModelFiber (..),
                       Session, ThreadId, dispatch, sessBreakpoints,
                       sessGotTrapped, sessHeap, sessThreads)
@@ -56,16 +57,37 @@ import GhcdDapJson (Json (..))
 -- through the writer lock. See Note [DAP variable references] in
 -- GhcdDapEngine for the peek-without-forcing renderer underneath.
 
--- | A debug session behind a writer lock plus the pause set.
--- See Note [Gate pause protocol].
+-- Note [Conditional pause]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Conditional breakpoints decouple the armed location from the pause
+-- decision: 'GSetCondBp' records a watch expression per @(file, line)*;
+-- 'GHitCondBp' evaluates it with 'shadowWatch' (peek without forcing,
+-- See Note [Shadow evaluation]) and pauses the thread exactly when the
+-- watch classifies as a plain value ('ShadowValue'). Thunks, effect
+-- fences and unresolvable watches never pause, and a hit on a location
+-- with no recorded condition reports @False@ without touching the pause
+-- set. 'GPauseCond' is the ad-hoc single-shot form with the same value
+-- rule. Every outcome is a deterministic 'DapResponse' ('RespOk' carrying
+-- the pause decision, never an error for a well-formed probe), so racy
+-- pausers and steppers still resolve to linearizable pause/no-pause
+-- outcomes under the pause protocol (See Note [Gate pause protocol]).
+--
+-- See Note [Conditional pause] at 'Gate', 'GateAction', 'runAction' and
+-- 'pauseWhenValue'.
+
+-- | A debug session behind a writer lock plus the pause set and the
+-- conditional-breakpoint table.
+-- See Note [Gate pause protocol] and See Note [Conditional pause].
 data Gate = Gate
   { gateSession :: !(MVar Session)
   , gatePaused :: !(MVar [ThreadId])
+  , gateConds :: !(MVar (Map.Map (String, Int) String))
   }
 
 -- | Every operation the litmus schedules across debugger threads.
 -- 'GEvalShadow' is observationally pure (See Note [Shadow evaluation]);
--- all other constructors go through the writer lock.
+-- stepping and force-evaluation constructors go through the writer lock.
+-- See Note [Conditional pause] for the conditional constructors.
 data GateAction
   = GStepIn ThreadId
   | GNext ThreadId
@@ -80,6 +102,10 @@ data GateAction
   | GToggleBp Int
   | GStackTrace ThreadId
   | GVariables Int
+  | GSetCondBp String Int String
+  | GClearCondBp String Int
+  | GHitCondBp ThreadId String Int
+  | GPauseCond ThreadId String
   deriving (Eq, Show)
 
 -- | Shadow classification of one watch evaluation.
@@ -91,12 +117,14 @@ data ShadowEval
   | ShadowUnknown
   deriving (Eq, Show)
 
--- | A gate over a fresh copy of the given session with nothing paused.
+-- | A gate over a fresh copy of the given session with nothing paused
+-- and no conditional breakpoints.
 newGate :: Session -> IO Gate
 newGate s = do
   ms <- newMVar s
   mp <- newMVar []
-  return (Gate ms mp)
+  mc <- newMVar Map.empty
+  return (Gate ms mp mc)
 
 -- | True when the thread is currently paused.
 -- See Note [Gate pause protocol].
@@ -138,6 +166,33 @@ runAction g act = case act of
     s <- readMVar (gateSession g)
     let (_, resp) = dispatch s (ReqVariables ref)
     return resp
+  GSetCondBp file line expr ->
+    modifyMVar (gateConds g)
+      (\m -> return (Map.insert (file, line) expr m, RespOk (JBool True)))
+  GClearCondBp file line ->
+    modifyMVar (gateConds g)
+      (\m -> return (Map.delete (file, line) m, RespOk (JBool True)))
+  GHitCondBp tid file line -> do
+    m <- readMVar (gateConds g)
+    case Map.lookup (file, line) m of
+      Nothing -> return (RespOk (JBool False))
+      Just expr -> pauseWhenValue g tid expr
+  GPauseCond tid expr -> pauseWhenValue g tid expr
+
+-- | Pause the thread iff the watch expression classifies as a plain
+-- value on a session snapshot (peek without forcing): thunks, effect
+-- fences and unknown watches never pause.
+-- See Note [Conditional pause].
+pauseWhenValue :: Gate -> ThreadId -> String -> IO DapResponse
+pauseWhenValue g tid expr = do
+  s <- readMVar (gateSession g)
+  case shadowWatch s tid expr of
+    (ShadowValue, _) ->
+      modifyMVar (gatePaused g) (\p ->
+        return (if tid `elem` p then p else tid : p, RespOk (JBool True)))
+    (ShadowThunk, _) -> return (RespOk (JBool False))
+    (ShadowEffectFence, _) -> return (RespOk (JBool False))
+    (ShadowUnknown, _) -> return (RespOk (JBool False))
 
 -- | A stepping action refuses deterministically on a paused thread and
 -- otherwise dispatches under the writer lock.
@@ -159,12 +214,15 @@ runScript g acts = case acts of
     return (r : rs)
 
 -- | Canonical digest of the live gate: sorted thread summaries, sorted
--- breakpoints, sorted trapped slots and the sorted pause set.
+-- breakpoints, sorted trapped slots, the sorted pause set and the
+-- sorted conditional-breakpoint table.
 gateDigest :: Gate -> IO String
 gateDigest g = do
   s <- readMVar (gateSession g)
   p <- readMVar (gatePaused g)
-  return (sessionDigestOf s ++ " paused=" ++ show (sort p))
+  c <- readMVar (gateConds g)
+  return (sessionDigestOf s ++ " paused=" ++ show (sort p)
+          ++ " conds=" ++ show (sort (Map.toList c)))
 
 -- | Canonical digest of threads plus heap (no breakpoints, traps or
 -- pause set): the shadow-evaluation purity probe compares this across

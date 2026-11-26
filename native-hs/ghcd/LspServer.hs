@@ -20,7 +20,10 @@
 -- @codeLens@, @semanticTokens\/full@(\/@delta@).
 module LspServer
   ( ServerState (..)
+  , Workspace (..)
+  , FileSpec (..)
   , newServer
+  , newServerAt
   , seedStageB
   , refreshWorld
   , handleJson
@@ -28,12 +31,21 @@ module LspServer
   , serverDiagnostics
   , jsonEscape
   , mkSym
+  , declStartOf
+  , declRangeOf
+  , emptyWorkspace
+  , workspaceAddFile
+  , workspaceEditFile
+  , workspaceDefinition
+  , workspaceHover
+  , workspaceDiagnostics
+  , importsOf
   ) where
 
 import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
-import Data.Char (chr, isDigit, isSpace, ord)
+import Data.Char (chr, isAlphaNum, isDigit, isSpace, ord)
 import Data.List (intercalate, isPrefixOf, sort, sortBy)
 import Data.Maybe (fromMaybe)
 import Data.Ord (comparing)
@@ -45,6 +57,25 @@ import SidecarShard
 
 -- ------------------------------------------------------------ state
 
+-- Note [Hover lookup indexes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Hover-time name and line resolution never rescans declaration or chunk
+-- lists: 'newServer' and 'refreshWorld' precompute a 'SymId'-keyed binder
+-- map ('srvSymNames') and a binder-keyed line-range map
+-- ('srvLineRanges', first start line to last end line across a binder's
+-- chunks) once per epoch, so 'symBinder' and the inlay/lens/strictness
+-- line lookups are single 'Map' probes (@O(log n)@). Rebuilding the maps
+-- is @O(n log n)@ once per edit, not once per cursor query, which keeps
+-- steady-state hover under the Slice-2 @< 2 ms@ budget as binder counts
+-- grow. The range map stores @(minimum start, maximum end)@ over each
+-- binder's chunks, exactly the window the old per-query list scans
+-- computed. Foreign-use rows linked by 'linkState' never disturb the own
+-- maps: linking replaces per-symbol shards and unions disjoint entries.
+--
+-- See Note [Hover lookup indexes] at 'ServerState', 'newServer',
+-- 'newServerAt', 'refreshWorld', 'symBinder', 'declStartOf' and
+-- 'declRangeOf'.
+
 data ServerState = ServerState
   { srvDoc :: !ModuleDoc
   , srvWorld :: !World
@@ -52,7 +83,46 @@ data ServerState = ServerState
   , srvStageB :: !(Map.Map HSem LoweredPerfFacts)
   , srvHieBytes :: !Word64
   , srvDiags :: ![(Int, String)]
-  } deriving (Show)
+  , srvFile :: !FileId
+  , srvSymNames :: !(Map.Map SymId String)
+  , srvLineRanges :: !(Map.Map String (Int, Int))
+  , srvLinked :: !(Set.Set SymId)
+  } deriving (Eq, Show)
+
+-- | 'SymId'-keyed binder directory for one module: hover resolves the
+-- cursor symbol in @O(log n)@ with no per-query scan over the
+-- declaration map (the old 'symBinder' folded the whole map per hover).
+-- See Note [Hover lookup indexes].
+symNamesOf :: String -> World -> Map.Map SymId String
+symNamesOf modName world =
+  Map.fromList [(mkSym modName (declName d), declName d)
+               | d <- Map.elems (wDecls world)]
+
+-- | Binder-keyed @(first start, last end)@ line ranges over the
+-- document's chunks: the exact @(minimum, maximum)@ window the old
+-- per-query scans computed, keyed once per epoch.
+-- See Note [Hover lookup indexes].
+lineRangesOf :: ModuleDoc -> Map.Map String (Int, Int)
+lineRangesOf doc =
+  Map.fromListWith combine
+    [(baseKeyOf c, (chunkStartLine c, chunkEndLine c))
+    | c <- docChunks doc, not (take 1 (chunkKey c) == "#")]
+  where
+    combine :: (Int, Int) -> (Int, Int) -> (Int, Int)
+    combine (sNew, eNew) (sOld, eOld) = (min sNew sOld, max eNew eOld)
+
+-- | First start line of a binder's chunks (@0@ when absent: the old
+-- per-query scan's fallback). See Note [Hover lookup indexes].
+declStartOf :: ServerState -> String -> Int
+declStartOf srv n = case Map.lookup n (srvLineRanges srv) of
+  Just (s, _e) -> s
+  Nothing -> 0
+
+-- | Full @(start, end)@ line window of a binder's chunks ('Nothing' for
+-- unknown binders: the old per-query scan's empty-list case).
+-- See Note [Hover lookup indexes].
+declRangeOf :: ServerState -> String -> Maybe (Int, Int)
+declRangeOf srv n = Map.lookup n (srvLineRanges srv)
 
 -- | Stable symbol identity for a binder: 'UnitIdHash' 1 (current unit),
 -- module hash, value namespace, occurrence hash. Survives body, signature
@@ -73,13 +143,24 @@ baseKeyOf = takeWhile (/= '#') . chunkKey
 
 -- | Build a server from source plus checker metadata. One shard per
 -- stable 'SymId' (possibly covering several chunks: signature and body).
+-- See Note [Hover lookup indexes].
 newServer :: String -> [(String, Bool)] -> [Decl] -> [(String, String)]
           -> [(String, (Int, Assoc))] -> ServerState
-newServer src cfg decls calls fixities =
+newServer = newServerAt 1
+
+-- | Build a server pinned to an explicit 'FileId': definition and
+-- occurrence spans carry the file, so workspace cursors resolve in the
+-- owning file's index. Single-file behaviour is 'newServerAt 1'.
+-- See Note [Hover lookup indexes] and See Note [Multi-file workspace].
+newServerAt :: FileId -> String -> [(String, Bool)] -> [Decl]
+            -> [(String, String)] -> [(String, (Int, Assoc))] -> ServerState
+newServerAt f src cfg decls calls fixities =
   let doc = chunkModule cfg src
       world = buildWorld decls calls fixities
-      idx = buildIndex doc world
-  in ServerState doc world idx Map.empty 0 (diagsOf doc)
+      idx = buildIndex f doc world
+  in ServerState doc world idx Map.empty 0 (diagsOf doc) f
+                 (symNamesOf (docName doc) world) (lineRangesOf doc)
+                 Set.empty
 
 -- | Seed one Stage-B record, keyed by the declaration's current @H_sem@.
 seedStageB :: ServerState -> String -> LoweredPerfFacts -> ServerState
@@ -88,13 +169,13 @@ seedStageB srv name p =
     Just h -> srv { srvStageB = Map.insert h p (srvStageB srv) }
     Nothing -> srv
 
--- | Whole-chunk definition span.
-chunkSpan :: Chunk -> SourceSpan
-chunkSpan c = SourceSpan 1 (chunkStartLine c) 0 (chunkEndLine c) 1000
+-- | Whole-chunk definition span in the owning file.
+chunkSpan :: FileId -> Chunk -> SourceSpan
+chunkSpan f c = SourceSpan f (chunkStartLine c) 0 (chunkEndLine c) 1000
 
--- | Single-token occurrence span.
-tokSpan :: Tok -> SourceSpan
-tokSpan t = SourceSpan 1 (tokLine t) (tokCol t) (tokLine t)
+-- | Single-token occurrence span in the owning file.
+tokSpan :: FileId -> Tok -> SourceSpan
+tokSpan f t = SourceSpan f (tokLine t) (tokCol t) (tokLine t)
               (tokCol t + max 1 (length (tokText t)))
 
 declOf :: World -> String -> Decl
@@ -124,24 +205,30 @@ nodeFor modName k d = AstNode k (mkSym modName (declName d))
 -- so cursor queries on a use site resolve the referenced symbol.
 occsOf :: ModuleDoc -> World -> [(String, String, Tok)]
 occsOf doc world =
-  let binders = Set.fromList (Map.keys (wDecls world))
-  in [(baseKeyOf c, w, t)
-     | c <- docChunks doc, take 1 (chunkKey c) /= "#"
-     , t <- chunkToks c, TkIdent w <- [tokKind t]
-     , w `Set.member` binders]
+  occsOfVocab (Set.fromList (Map.keys (wDecls world))) doc
+
+-- | Occurrences over an explicit binder vocabulary: the workspace linker
+-- resolves use sites of imported binders that the owning world does not
+-- declare. See Note [Multi-file workspace].
+occsOfVocab :: Set.Set String -> ModuleDoc -> [(String, String, Tok)]
+occsOfVocab vocab doc =
+  [(baseKeyOf c, w, t)
+  | c <- docChunks doc, take 1 (chunkKey c) /= "#"
+  , t <- chunkToks c, TkIdent w <- [tokKind t]
+  , w `Set.member` vocab]
 
 -- | Definition rows for one binder: one row per chunk carrying the
 -- binder's incoming reference sites on the first row. Incoming sites are
 -- passed in pre-grouped by callee (See Note [Occurrence grouping]).
-defRowsOf :: ModuleDoc -> World -> Map.Map String [(String, Tok)] -> String
-          -> [(SourceSpan, [RefSite], AstNode)]
-defRowsOf doc world byCallee b =
+defRowsOf :: FileId -> ModuleDoc -> World -> Map.Map String [(String, Tok)]
+          -> String -> [(SourceSpan, [RefSite], AstNode)]
+defRowsOf f doc world byCallee b =
   let d = declOf world b
       modName = docName doc
       chunks = [c | c <- docChunks doc, baseKeyOf c == b]
-      incoming = [RefSite 1 (tokLine t) (tokCol t) RCall
+      incoming = [RefSite f (tokLine t) (tokCol t) RCall
                  | (_, t) <- Map.findWithDefault [] b byCallee]
-  in [ (chunkSpan c, if k == 1 then incoming else []
+  in [ (chunkSpan f c, if k == 1 then incoming else []
        , nodeFor modName (1000000 + k) d)
      | (c, k) <- zip chunks [(1 :: Int) ..] ]
 
@@ -150,18 +237,18 @@ defRowsOf doc world byCallee b =
 -- Chunk occurrences are passed in pre-grouped.
 -- See Note [Occurrence grouping]; row numbers restart per binder and are
 -- internal only.
-occRowsOf :: ModuleDoc -> World -> [(String, Tok)]
+occRowsOf :: FileId -> ModuleDoc -> World -> [(String, Tok)]
           -> [(SourceSpan, AstNode)]
-occRowsOf doc world chunkOccs =
+occRowsOf f doc world chunkOccs =
   let modName = docName doc
-  in [ (tokSpan t, nodeFor modName (2000000 + k) (declOf world w))
+  in [ (tokSpan f t, nodeFor modName (2000000 + k) (declOf world w))
      | ((w, t), k) <- zip chunkOccs [(1 :: Int) ..] ]
 
 -- | Build the epoch index: one shard per stable 'SymId'. A body-only
 -- edit keeps 'SymId', so refs stay valid with zero re-indexing.
 -- See Note [Occurrence grouping].
-buildIndex :: ModuleDoc -> World -> EpochIndex
-buildIndex doc world =
+buildIndex :: FileId -> ModuleDoc -> World -> EpochIndex
+buildIndex f doc world =
   let modName = docName doc
       occs = occsOf doc world
       byChunk = Map.map reverse
@@ -169,17 +256,25 @@ buildIndex doc world =
       byCallee = Map.map reverse
         (Map.fromListWith (++) [(w, [(b, t)]) | (b, w, t) <- occs])
       insert b idx = insertShard idx (mkSym modName b)
-                       (defRowsOf doc world byCallee b)
-                       (occRowsOf doc world
+                       (defRowsOf f doc world byCallee b)
+                       (occRowsOf f doc world
                          (Map.findWithDefault [] b byChunk))
   in foldr insert emptyIndex (Map.keys (wDecls world))
 
 -- | Re-derive declaration bodies from the current document after an edit,
 -- keeping signatures, footprints and call edges, then rebuild only the
--- shards whose chunk digests changed.
--- See Note [Occurrence grouping].
-refreshWorld :: ServerState -> ServerState
-refreshWorld srv =
+-- shards whose chunk identity changed. The pre-edit document arrives
+-- explicitly: diffing the new document against itself always reports no
+-- change, so a stale index survives every edit and line insertions
+-- silently shift the spans below the damage. Identity compares the
+-- content hash plus the chunk's start and end lines (hashes cover token
+-- text only, so a pure line shift is position-visible but hash-equal):
+-- the old entries come from the pre-edit document, the new ones from
+-- the current ('srvDoc') document, so exactly the changed shards
+-- rebuild.
+-- See Note [Occurrence grouping] and See Note [Hover lookup indexes].
+refreshWorld :: ModuleDoc -> ServerState -> ServerState
+refreshWorld oldDoc srv =
   let doc = srvDoc srv
       old = srvWorld srv
       lineSeq = Seq.fromList (docLines doc)
@@ -192,12 +287,15 @@ refreshWorld srv =
       calls = [(a, b) | (a, bs) <- Map.toList (wCalls old), b <- bs]
       fixs = Map.toList (wFixities old)
       world' = (buildWorld decls' calls fixs) { wEpoch = wEpoch old + 1 }
-      oldDig = Map.fromList (declSccDigests (srvDoc srv))
-      newDig = declSccDigests doc
-      changedBase = [takeWhile (/= '#') k | (k, h) <- newDig
-                                         , Map.lookup k oldDig /= Just h]
-      oldBase = [takeWhile (/= '#') k | (k, _) <- Map.toList oldDig]
-      newBaseSet = Set.fromList [takeWhile (/= '#') k | (k, _) <- newDig]
+      posOf d = Map.fromList
+        [(chunkKey c, (chunkHash c, chunkStartLine c, chunkEndLine c))
+        | c <- docChunks d, not (take 1 (chunkKey c) == "#")]
+      oldPos = posOf oldDoc
+      newPos = posOf doc
+      changedBase = [takeWhile (/= '#') k | (k, v) <- Map.toList newPos
+                                         , Map.lookup k oldPos /= Just v]
+      oldBase = [takeWhile (/= '#') k | k <- Map.keys oldPos]
+      newBaseSet = Set.fromList [takeWhile (/= '#') k | k <- Map.keys newPos]
       changedSet = Set.fromList changedBase
       vanished = [b | b <- oldBase, not (b `Set.member` newBaseSet)]
       occs = occsOf doc world'
@@ -213,13 +311,16 @@ refreshWorld srv =
       affected = changedBase
         ++ [w | w <- referenced, not (w `Set.member` changedSet)]
       modName = docName doc
+      f = srvFile srv
       rebuild b idx = insertShard idx (mkSym modName b)
-                        (defRowsOf doc world' byCallee b)
-                        (occRowsOf doc world'
+                        (defRowsOf f doc world' byCallee b)
+                        (occRowsOf f doc world'
                           (Map.findWithDefault [] b byChunk))
       idxRebuilt = foldr rebuild (srvIndex srv) affected
       idx' = foldr (\b i -> deleteShard i (mkSym modName b)) idxRebuilt vanished
-  in srv { srvWorld = world', srvIndex = idx', srvDiags = diagsOf doc }
+  in srv { srvWorld = world', srvIndex = idx', srvDiags = diagsOf doc
+         , srvSymNames = symNamesOf modName world'
+         , srvLineRanges = lineRangesOf doc }
 
 -- | Order-preserving duplicate removal via a 'Set' worklist.
 orderedNub :: Ord a => [a] -> [a]
@@ -256,12 +357,12 @@ diagsOf doc = concatMap (diagOf (docLines doc)) (docChunks doc)
           let g = greenOfChunk ls c
           in case gKind g of
                GStub -> [(chunkStartLine c, "error: " ++ gNote g)]
-               GHole _ -> [(chunkStartLine c, "hole: " ++ gNote g)]
-               _ -> holeKids (chunkStartLine c) g
+               GHole _uC1 -> [(chunkStartLine c, "hole: " ++ gNote g)]
+               _uC2 -> holeKids (chunkStartLine c) g
     holeKids l g = concatMap (holeKids l) (gKids g)
       ++ case gKind g of
-           GHole _ -> [(l, "hole: " ++ gNote g)]
-           _ -> []
+           GHole _uC3 -> [(l, "hole: " ++ gNote g)]
+           _uC4 -> []
 
 serverDiagnostics :: ServerState -> [(Int, String)]
 serverDiagnostics = srvDiags
@@ -271,6 +372,240 @@ serverDiagnostics = srvDiags
 -- See Note [Zero HIE churn] in 'SidecarShard'.
 hieBytesWritten :: ServerState -> Word64
 hieBytesWritten = srvHieBytes
+
+-- ------------------------------------------------------------ workspace
+
+-- Note [Multi-file workspace]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A 'Workspace' is a finite map of 'FileId'-keyed single-file
+-- 'ServerState's plus their build specs and two directories: the module
+-- directory (module name to file) and the binder directory (binder name
+-- to defining file, first in 'FileId' order). Cursor queries resolve in
+-- the owning file's shard index; when the cursor's symbol is declared in
+-- another file the binder directory routes the lookup there, so
+-- goto-definition and hover follow imports. Diagnostics are the
+-- concatenation of per-file diagnostics in 'FileId' order. Only modules
+-- named by the importing file's @import@ lines are linked (see
+-- 'importsOf'): a use site naming a binder from a module the file never
+-- imports keeps the owning chunk's definition row, so navigation never
+-- leaks into unimported files. Linking is idempotent: 'linkState' first
+-- drops the file's previously linked shards (tracked in 'srvLinked')
+-- and recomputes the foreign directory entries, then replaces
+-- per-symbol shards and unions disjoint entries, so re-linking after an
+-- edit cannot duplicate rows. 'workspaceEditFile' reuses the bounded
+-- 'applyEdit' plus 'refreshWorld' repair for the edited file (one file's
+-- shards rebuild) and re-links exactly the files importing the edited
+-- module; every other file's shards are shared by pointer.
+--
+-- See Note [Multi-file workspace] at 'Workspace', 'FileSpec',
+-- 'emptyWorkspace', 'workspaceAddFile', 'workspaceEditFile',
+-- 'workspaceDefinition', 'workspaceHover', 'workspaceDiagnostics',
+-- 'importsOf', 'linkState', 'relinkImporters', 'rebuildDefDir',
+-- 'rebuildModDir' and 'occsOfVocab'.
+
+-- | One file's build inputs: the sources plus the checker metadata the
+-- single-file 'newServerAt' needs to rebuild it after an edit.
+-- See Note [Multi-file workspace].
+data FileSpec = FileSpec
+  { specSrc :: !String
+  , specCfg :: ![(String, Bool)]
+  , specDecls :: ![Decl]
+  , specCalls :: ![(String, String)]
+  , specFix :: ![(String, (Int, Assoc))]
+  } deriving (Eq, Show)
+
+-- | Multi-file LSP workspace over single-file states.
+-- See Note [Multi-file workspace].
+data Workspace = Workspace
+  { wsFiles :: !(Map.Map FileId ServerState)
+  , wsSpecs :: !(Map.Map FileId FileSpec)
+  , wsDefFile :: !(Map.Map String FileId)
+  , wsModFile :: !(Map.Map String FileId)
+  } deriving (Eq, Show)
+
+-- | Empty workspace: no files, no diagnostics, no definitions.
+-- See Note [Multi-file workspace].
+emptyWorkspace :: Workspace
+emptyWorkspace = Workspace Map.empty Map.empty Map.empty Map.empty
+
+-- | Module names imported by a source file: @import [@qualified@]
+-- @Mod.Name@ heads, one per line. Leading whitespace is skipped;
+-- @qualified@ and import lists are accepted and ignored; any other line
+-- contributes nothing, so the projection is total.
+-- See Note [Multi-file workspace].
+importsOf :: String -> [String]
+importsOf src = [m | l <- lines src, Just m <- [importHead l]]
+  where
+    importHead :: String -> Maybe String
+    importHead l = case words (dropWhile isSpace l) of
+      ("import" : "qualified" : m : _) -> Just (takeMod m)
+      ("import" : m : _) -> Just (takeMod m)
+      _uW1 -> Nothing
+    takeMod :: String -> String
+    takeMod m = takeWhile isModChar m
+    isModChar :: Char -> Bool
+    isModChar c = isAlphaNum c || c == '.' || c == '_' || c == '\''
+
+-- | Binder-to-defining-file directory, first in 'FileId' order.
+-- See Note [Multi-file workspace].
+rebuildDefDir :: Map.Map FileId ServerState -> Map.Map String FileId
+rebuildDefDir files =
+  Map.unions [Map.fromList [(declName d, f)
+                           | d <- Map.elems (wDecls (srvWorld srv))]
+             | (f, srv) <- Map.toAscList files]
+
+-- | Module-name-to-file directory from the files' declared module names.
+-- See Note [Multi-file workspace].
+rebuildModDir :: Map.Map FileId ServerState -> Map.Map String FileId
+rebuildModDir files =
+  Map.fromList [(docName (srvDoc srv), f) | (f, srv) <- Map.toList files]
+
+-- | Rebuild every directory from the current files.
+refreshDirs :: Workspace -> Workspace
+refreshDirs ws = ws { wsDefFile = rebuildDefDir (wsFiles ws)
+                    , wsModFile = rebuildModDir (wsFiles ws) }
+
+-- | Link one file's state against the workspace: drop its previously
+-- linked foreign shards, then add occurrence rows (plus directory
+-- entries) for use sites of imported binders. Own definitions are
+-- untouched. Idempotent: re-linking replaces the same per-symbol shards.
+-- See Note [Multi-file workspace].
+linkState :: Map.Map FileId ServerState -> Map.Map String FileId
+          -> FileId -> ServerState -> ServerState
+linkState files modDir f srv =
+  let unlinked = foldr (flip deleteShard) (srvIndex srv)
+                       (Set.toList (srvLinked srv))
+      ownMod = docName (srvDoc srv)
+      foreignDecls =
+        [(mkSym dm (declName d), declName d, dm, d)
+        | m <- importsOf (unlines (docLines (srvDoc srv)))
+        , m /= ownMod
+        , df <- case Map.lookup m modDir of
+            Just x -> [x]
+            Nothing -> []
+        , df /= f
+        , fsrv <- case Map.lookup df files of
+            Just s -> [s]
+            Nothing -> []
+        , let dm = docName (srvDoc fsrv)
+        , d <- Map.elems (wDecls (srvWorld fsrv))]
+      vocab = Set.fromList [b | (_, b, _, _) <- foreignDecls]
+      usesByBinder = Map.fromListWith (++)
+        [(w, [t]) | (_, w, t) <- occsOfVocab vocab (srvDoc srv)]
+      addForeign (sb, b, dm, d) (ix, nm, ss) =
+        let toks = Map.findWithDefault [] b usesByBinder
+            rows = [(tokSpan f t, nodeFor dm (3000000 + k) d)
+                   | (t, k) <- zip toks [(1 :: Int) ..]]
+        in (insertShard ix sb [] rows, Map.insert sb b nm, Set.insert sb ss)
+      (idx2, fNames, fSyms) = foldr addForeign (unlinked, Map.empty, Set.empty)
+                                    foreignDecls
+  in srv { srvIndex = idx2
+         , srvSymNames = Map.union fNames (symNamesOf ownMod (srvWorld srv))
+         , srvLinked = fSyms }
+
+-- | Re-link every file importing the edited module's name.
+-- See Note [Multi-file workspace].
+relinkImporters :: Workspace -> FileId -> Workspace
+relinkImporters ws f = case Map.lookup f (wsFiles ws) of
+  Nothing -> ws
+  Just fsrv ->
+    let m = docName (srvDoc fsrv)
+        files = wsFiles ws
+        modDir = rebuildModDir files
+        importer g srv = g /= f
+          && m `elem` importsOf (unlines (docLines (srvDoc srv)))
+        files1 = Map.mapWithKey
+          (\g srv -> if importer g srv then linkState files modDir g srv else srv)
+          files
+    in refreshDirs (ws { wsFiles = files1 })
+
+-- | Add (or replace) a file and link the workspace: every file's foreign
+-- rows recompute against the new module set, so a newly added module's
+-- binders become navigable from its importers.
+-- See Note [Multi-file workspace].
+workspaceAddFile :: Workspace -> FileId -> String -> [(String, Bool)] -> [Decl]
+                 -> [(String, String)] -> [(String, (Int, Assoc))] -> Workspace
+workspaceAddFile ws f src cfg decls calls fixities =
+  let sp = FileSpec src cfg decls calls fixities
+      specs = Map.insert f sp (wsSpecs ws)
+      seedOf g = case Map.lookup g (wsFiles ws) of
+        Just o -> srvStageB o
+        Nothing -> Map.empty
+      fresh = Map.mapWithKey
+        (\g s -> (newServerAt g (specSrc s) (specCfg s) (specDecls s)
+                               (specCalls s) (specFix s))
+                 { srvStageB = seedOf g })
+        specs
+      modDir = rebuildModDir fresh
+      linked = Map.mapWithKey (linkState fresh modDir) fresh
+  in refreshDirs (Workspace linked specs Map.empty Map.empty)
+
+-- | Apply a bounded line-span edit to one file (leaving a missing file
+-- unchanged), refresh its shards with the pre-edit document, and
+-- re-link its importers. Other files' shards are shared by pointer.
+-- See Note [Multi-file workspace].
+workspaceEditFile :: Workspace -> FileId -> Line -> Line -> [String]
+                  -> Workspace
+workspaceEditFile ws f sl el newLs = case Map.lookup f (wsFiles ws) of
+  Nothing -> ws
+  Just srv -> case Map.lookup f (wsSpecs ws) of
+    Nothing -> ws
+    Just sp ->
+      let (doc2, _stats) = applyEdit (srvDoc srv) sl el newLs
+          rebuilt = refreshWorld (srvDoc srv) (srv { srvDoc = doc2 })
+          files1 = Map.insert f rebuilt (wsFiles ws)
+          modDir1 = rebuildModDir files1
+          linkedF = linkState files1 modDir1 f rebuilt
+          files2 = Map.insert f linkedF files1
+          specs1 = Map.insert f sp { specSrc = unlines (docLines doc2) }
+                                (wsSpecs ws)
+      in relinkImporters (refreshDirs (ws { wsFiles = files2, wsSpecs = specs1 })) f
+
+-- | Goto-definition across the workspace: the cursor resolves in the
+-- owning file's index, then the binder directory routes to the defining
+-- file. Unknown files, dead positions and unimported binders yield no
+-- locations (fail closed, never a partial result).
+-- See Note [Multi-file workspace].
+workspaceDefinition :: Workspace -> FileId -> Int -> Int -> [(FileId, Int, Int)]
+workspaceDefinition ws f l c = case Map.lookup f (wsFiles ws) of
+  Nothing -> []
+  Just srv -> case stabCursor (srvIndex srv) f l c of
+    Nothing -> []
+    Just n -> case Map.lookup (symBinder srv n) (wsDefFile ws) of
+      Nothing -> []
+      Just df -> case Map.lookup df (wsFiles ws) of
+        Nothing -> []
+        Just dsrv ->
+          [(df, spanStartLine s, spanStartCol s)
+          | s <- lookupDef (srvIndex dsrv) (nodeSym n)]
+
+-- | Hover across the workspace: like 'workspaceDefinition', the cursor
+-- resolves locally and the type facts render from the defining file
+-- (Stage-A immediately, Stage-B upgrade when seeded there).
+-- See Note [Multi-file workspace].
+workspaceHover :: Workspace -> FileId -> Int -> Int -> Maybe String
+workspaceHover ws f l c = case Map.lookup f (wsFiles ws) of
+  Nothing -> Nothing
+  Just srv -> case stabCursor (srvIndex srv) f l c of
+    Nothing -> Nothing
+    Just n -> case Map.lookup (symBinder srv n) (wsDefFile ws) of
+      Nothing -> Nothing
+      Just df -> case Map.lookup df (wsFiles ws) of
+        Nothing -> Nothing
+        Just dsrv -> case lookupDecl (srvWorld dsrv) (symBinder srv n) of
+          Nothing -> Nothing
+          Just d -> case hsSemOf (srvWorld dsrv) (declName d) of
+            Nothing -> Just (hoverStageA d)
+            Just h -> case Map.lookup h (srvStageB dsrv) of
+              Nothing -> Just (hoverStageA d)
+              Just p -> Just (upgradeHover d p)
+
+-- | Diagnostics across the workspace: per-file diagnostics in 'FileId'
+-- order (an empty workspace reports none).
+-- See Note [Multi-file workspace].
+workspaceDiagnostics :: Workspace -> [(FileId, Int, String)]
+workspaceDiagnostics ws =
+  [(f, l, m) | (f, srv) <- Map.toAscList (wsFiles ws), (l, m) <- srvDiags srv]
 
 -- ------------------------------------------------------------ JSON
 
@@ -309,7 +644,7 @@ data JVal
 parseJson :: String -> Maybe JVal
 parseJson s = case parseValue (dropWhile isSpace s) of
   Just (v, rest) | all isSpace rest -> Just v
-  _ -> Nothing
+  _uC5 -> Nothing
 
 parseValue :: String -> Maybe (JVal, String)
 parseValue s = case s of
@@ -325,7 +660,7 @@ parseValue s = case s of
   ('n' : _) -> parseLit "null" JNull s
   ('-' : _) -> parseNum s
   (c : _) | isDigit c -> parseNum s
-  _ -> Nothing
+  _uC6 -> Nothing
 
 -- | Fixed literals demand a value delimiter (end of input, whitespace,
 -- @,@, @]@, @}@ or @:@) after the keyword, so @trueX@ is refused.
@@ -366,7 +701,7 @@ parseUnsigned sign s1 =
       let (sg, ds0) = case cs of
             ('+' : t) -> ("+", t)
             ('-' : t) -> ("-", t)
-            _ -> ("", cs)
+            _uC7 -> ("", cs)
           (ds, r) = span isDigit ds0
       in if null ds then Nothing else Just (e : sg ++ ds, r)
     parseExpo r = Just ("", r)
@@ -414,11 +749,11 @@ parseUnicode s = case splitHex 4 s of
         ('\\' : 'u' : cs) -> case splitHex 4 cs of
           Just (w2, rest2) | w2 >= 0xDC00 && w2 <= 0xDFFF ->
             Just (chr (0x10000 + (w - 0xD800) * 0x400 + (w2 - 0xDC00)), rest2)
-          _ -> Nothing
-        _ -> Nothing
+          _uC8 -> Nothing
+        _uC9 -> Nothing
     | w >= 0xDC00 && w <= 0xDFFF -> Nothing
     | otherwise -> Just (chr w, rest)
-  _ -> Nothing
+  _uC10 -> Nothing
 
 -- | Exactly @n@ hex digits; anything else is a parse failure.
 splitHex :: Int -> String -> Maybe (Int, String)
@@ -448,10 +783,10 @@ parseMembers s0 = case dropWhile isSpace s0 of
             Just (fs, r5) -> Just ((k, v) : fs, r5)
             Nothing -> Nothing
           ('}' : r4) -> Just ([(k, v)], r4)
-          _ -> Nothing
+          _uC11 -> Nothing
         Nothing -> Nothing
-      _ -> Nothing
-    _ -> Nothing
+      _uC12 -> Nothing
+    _uC13 -> Nothing
 
 parseElems :: String -> Maybe ([JVal], String)
 parseElems s0 = case dropWhile isSpace s0 of
@@ -462,7 +797,7 @@ parseElems s0 = case dropWhile isSpace s0 of
         Just (vs, r3) -> Just (v : vs, r3)
         Nothing -> Nothing
       (']' : r2) -> Just ([v], r2)
-      _ -> Nothing
+      _uC14 -> Nothing
     Nothing -> Nothing
 
 -- | Total renderer matching the parser above.
@@ -521,7 +856,7 @@ jStr _ = Nothing
 jInt :: JVal -> Maybe Int
 jInt (JNum s) = case reads s of
   ((n, _) : _) -> Just n
-  _ -> Nothing
+  _uC15 -> Nothing
 jInt _ = Nothing
 
 -- | Handler scope: @params@ when present, else the top level, so field
@@ -529,7 +864,7 @@ jInt _ = Nothing
 scopeOf :: JVal -> JVal
 scopeOf v = case jField v "params" of
   Just p@(JObj _) -> p
-  _ -> v
+  _uC16 -> v
 
 optInt :: JVal -> String -> Maybe Int
 optInt v k = case jField (scopeOf v) k of
@@ -626,7 +961,7 @@ dispatch srv m msg = case m of
   "textDocument/semanticTokens/full/delta" ->
     (srv, [respOk (reqId msg) (tokensJson srv prev)])
     where prev = optStr msg "previousResultId"
-  _ -> (srv, [respErr (reqId msg) (-32601) ("unknown method " ++ m)])
+  _uC17 -> (srv, [respErr (reqId msg) (-32601) ("unknown method " ++ m)])
 
 diagJson :: (Int, String) -> String
 diagJson (l, d) =
@@ -640,7 +975,7 @@ didChange srv msg =
       el = fromMaybe 1 (optInt msg "endLine")
       txt = fromMaybe "" (optStr msg "text")
       (doc', _stats) = applyEdit (srvDoc srv) sl el (lines txt)
-      srv' = refreshWorld (srv { srvDoc = doc' })
+      srv' = refreshWorld (srvDoc srv) (srv { srvDoc = doc' })
       body = "{\"uri\":\"file://1\",\"diagnostics\":["
              ++ intercalate "," (map diagJson (srvDiags srv')) ++ "]}"
       ack = case jField msg "id" of
@@ -671,12 +1006,12 @@ hoverJson srv msg =
   where
     hoverFacts n = show (nodeFacts n)
 
+-- | Binder name for a cursor node via the precomputed directory: one
+-- 'Map' probe instead of a per-hover fold over the declaration map
+-- (@""@ for unknown symbols, as before).
+-- See Note [Hover lookup indexes].
 symBinder :: ServerState -> AstNode -> String
-symBinder srv n =
-  case [declName d | d <- Map.elems (wDecls (srvWorld srv))
-                   , mkSym (docName (srvDoc srv)) (declName d) == nodeSym n] of
-    (b : _) -> b
-    [] -> ""
+symBinder srv n = Map.findWithDefault "" (nodeSym n) (srvSymNames srv)
 
 defAt :: ServerState -> JVal -> [(Int, Int)]
 defAt srv msg =
@@ -740,7 +1075,7 @@ completionJson srv msg =
           ["{\"label\":\"" ++ jsonEscape prefix ++ "\",\"detail\":\"import "
            ++ jsonEscape q ++ "\",\"additionalTextEdits\":[{\"newText\":\"import "
            ++ jsonEscape q ++ "\\n\"}]}"]
-        _ -> map item hits
+        _uC18 -> map item hits
   in "{\"items\":[" ++ intercalate "," items ++ "]}"
 
 -- | Qualifier of a dotted completion prefix: the text up to the last
@@ -752,7 +1087,7 @@ qualifierOf prefix =
     ('.' : rest) -> case reverse rest of
       "" -> Nothing
       q -> Just q
-    _ -> Nothing
+    _uC19 -> Nothing
 
 renameJson :: ServerState -> JVal -> String
 renameJson srv msg =
@@ -781,17 +1116,14 @@ inlayJson srv =
   where
     decls = Map.elems (wDecls (srvWorld srv))
     sigHints =
-      ["{\"line\":" ++ show (declLine n) ++ ",\"label\":\": inferred\"}"
+      ["{\"line\":" ++ show (declStartOf srv n) ++ ",\"label\":\": inferred\"}"
       | d <- decls, let n = declName d
       , declSig d == Nothing]
     arityHints =
-      ["{\"line\":" ++ show (declLine (declName d)) ++ ",\"label\":\"arity "
+      ["{\"line\":" ++ show (declStartOf srv (declName d))
+       ++ ",\"label\":\"arity "
        ++ show (factArity (stageA d)) ++ "\"}"
       | d <- decls]
-    declLine n =
-      case [chunkStartLine c | c <- docChunks (srvDoc srv), baseKeyOf c == n] of
-        (x : _) -> x
-        [] -> 0
 
 -- Note [Data-driven strictness actions]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -812,11 +1144,9 @@ actionsJson srv msg =
     l = fromMaybe 0 (optInt msg "line")
     declsAtLine = [d | d <- Map.elems (wDecls (srvWorld srv))
                      , inDeclRange (declName d) l]
-    inDeclRange n line =
-      case [(chunkStartLine c, chunkEndLine c)
-           | c <- docChunks (srvDoc srv), baseKeyOf c == n] of
-        [] -> False
-        rs -> minimum (map fst rs) <= line && line <= maximum (map snd rs)
+    inDeclRange n line = case declRangeOf srv n of
+      Just (s, e) -> s <= line && line <= e
+      Nothing -> False
     sigActs =
       ["{\"title\":\"add missing signature\",\"kind\":\"quickfix\"}"
       | d <- declsAtLine, declSig d == Nothing]
@@ -840,21 +1170,17 @@ lensJson srv =
        ++ jsonEscape (trim (drop 3 (dropWhile (/= '>') (dropWhile isSpace l)))) ++ "\"}"
       | (n, l) <- zip [(1 :: Int) ..] ls, isPrefixOf "-- >>>" (dropWhile isSpace l)]
     receipts =
-      ["{\"line\":" ++ show (declLine (declName d))
+      ["{\"line\":" ++ show (declStartOf srv (declName d))
        ++ ",\"title\":\"receipt: "
        ++ showHex (hsSemOf (srvWorld srv) (declName d)) ++ "\"}"
       | d <- Map.elems (wDecls (srvWorld srv)), let n = declName d
       , take 5 n == "prop_"]
     badges =
-      ["{\"line\":" ++ show (declLine (declName d))
+      ["{\"line\":" ++ show (declStartOf srv (declName d))
        ++ ",\"title\":\"alloc " ++ show (perfAllocBytes p) ++ " B/call\"}"
       | d <- Map.elems (wDecls (srvWorld srv))
       , Just h <- [hsSemOf (srvWorld srv) (declName d)]
       , Just p <- [Map.lookup h (srvStageB srv)]]
-    declLine n =
-      case [chunkStartLine c | c <- docChunks (srvDoc srv), baseKeyOf c == n] of
-        (x : _) -> x
-        [] -> 0
     trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
     showHex Nothing = "none"
     showHex (Just h) = hsemHex h
@@ -892,7 +1218,7 @@ tokensJson srv prev =
   let cur = "epoch-" ++ show (wEpoch (srvWorld srv))
   in case prev of
        Just p | p == cur -> renderJson (JObj [("edits", JArr [])])
-       _ -> renderJson (JObj [("data", JArr (map (JNum . show) (tokenData srv)))
+       _uC20 -> renderJson (JObj [("data", JArr (map (JNum . show) (tokenData srv)))
                              , ("resultId", JStr cur)])
 -- | Delta-encoded token integers for the whole document.
 tokenData :: ServerState -> [Int]
@@ -928,23 +1254,23 @@ tokRows srv =
 -- See Note [Semantic tokens delta encoding].
 tokTypeNum :: TokKind -> Int
 tokTypeNum k = case k of
-  TkIdent _ -> 1
-  TkOp _ -> 2
+  TkIdent _uC21 -> 1
+  TkOp _uC22 -> 2
   TkArrow -> 2
   TkLArrow -> 2
   TkEq -> 2
   TkPipe -> 2
   TkLambda -> 2
-  TkString _ -> 3
-  TkQQ _ -> 3
+  TkString _uC23 -> 3
+  TkQQ _uC24 -> 3
   TkCharLit -> 3
-  TkPragma _ -> 4
-  _ -> 0
+  TkPragma _uC25 -> 4
+  _uC26 -> 0
 
 -- | Trivia tokens (whitespace, comments) carry no semantic token.
 -- 'TkTrivia' carries the trivia text, hence the explicit payload match.
 -- See Note [Semantic tokens delta encoding].
 isTriviaTok :: Tok -> Bool
 isTriviaTok t = case tokKind t of
-  TkTrivia _ -> True
-  _ -> False
+  TkTrivia _uC27 -> True
+  _uC28 -> False

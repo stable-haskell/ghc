@@ -1794,17 +1794,17 @@ lastChunk (_ : cs) = lastChunk cs
 -- can extend past 'chunkEndLine' (the last significant token). Directive
 -- chunks carry no tokens, so their line stands. Used to split the kept
 -- prefix: only chunks ending strictly before the edit line are reused.
+-- Tokens are emitted in source order (See Note [Lossless trivia]:
+-- @concatMap tokText toks == src@), so the last token carries the maximum
+-- line and this projection is @O(1)@: the prefix split scans chunk
+-- headers only, never token vectors (the old fold re-scanned every kept
+-- chunk's tokens per repair). The 'max' guard keeps the projection total
+-- on any input order.
 -- See Note [Checkpoint commutation].
 chunkMaxLine :: Chunk -> Line
-chunkMaxLine c = case chunkToks c of
-  [] -> chunkEndLine c
-  (t : ts) -> goMax (tokLine t) ts
-  where
-    goMax :: Line -> [Tok] -> Line
-    goMax m [] = m
-    goMax m (t : ts)
-      | tokLine t > m = goMax (tokLine t) ts
-      | otherwise = goMax m ts
+chunkMaxLine c = case lastTokMaybe (chunkToks c) of
+  Just t -> max (chunkEndLine c) (tokLine t)
+  Nothing -> chunkEndLine c
 
 -- | Total unsnoc.
 unsnoc :: [a] -> Maybe ([a], a)
@@ -1844,17 +1844,24 @@ splitKeep (keep, rest) = case popDecl keep of
 
 -- | Drop the longest prefix of the fresh token stream that already ends
 -- the kept token stream (full-token equality, positions included, so
--- only genuinely shared leading trivia is skipped). See Note [Checkpoint
+-- only genuinely shared leading trivia is skipped): the first index
+-- where @take (i+1)@ of the fresh stream stops matching the kept tail.
+-- The bound is the kept chunk's length only: past the fresh stream's end
+-- @take@ stops growing while the kept side keeps its full length, so the
+-- comparison fails there exactly as the old @min (length kept)
+-- (length new)@ guard did, but without forcing the length of the whole
+-- suffix token stream (one @O(N)@ scan per repair) up front. The
+-- per-step agreement checks are unchanged. See Note [Checkpoint
 -- commutation].
 dropOverlap :: [Tok] -> [Tok] -> [Tok]
-dropOverlap kept new = drop (goOverlap 0) new
+dropOverlap kept new = drop (goOverlap (reverse kept) new 0 lk) new
   where
-    rk = reverse kept
-    lim = min (length kept) (length new)
-    goOverlap :: Int -> Int
-    goOverlap i
-      | i >= lim = i
-      | take (i + 1) new == reverse (take (i + 1) rk) = goOverlap (i + 1)
+    lk = length kept
+    goOverlap :: [Tok] -> [Tok] -> Int -> Int -> Int
+    goOverlap rk rest i bound
+      | i >= bound = i
+      | take (i + 1) rest == reverse (take (i + 1) rk) =
+          goOverlap rk rest (i + 1) bound
       | otherwise = i
 
 -- | Stable per-chunk digests (@(key, hash)@, directive chunks excluded):
