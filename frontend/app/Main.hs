@@ -76,7 +76,9 @@ import System.IO (hPutStrLn, stderr, withBinaryFile, IOMode (..))
 import qualified GHC as G
 import GHC.Driver.Backend (backendName)
 import GHC.Driver.Backend.Internal (BackendName (..))
+import GHC.Driver.Config.Diagnostic (initDiagOpts, initPrintConfig)
 import GHC.Driver.Env (hsc_HUG, hsc_all_home_unit_ids, hsc_hooks, hsc_logger, hsc_tmpfs)
+import GHC.Driver.Errors (printOrThrowDiagnostics)
 import qualified GHC.Driver.Make as Make
 import GHC.Driver.Messager (Messager, batchMsg, batchMultiMsg)
 import GHC.Driver.Hooks (Hooks (..))
@@ -88,6 +90,8 @@ import GHC.Driver.Session
   , GeneralFlag (..)
   , ParMakeCount (..)
   , addGlobalInclude
+  , allNonDeprecatedFlags
+  , flagSuggestions
   , gopt
   , gopt_set
   , isNoLink
@@ -109,7 +113,7 @@ import GHC.Types.Name.Env (mkNameEnv)
 import GHC.Types.Unique.Supply (initUniqSupply)
 import GHC.Types.Var.Set (isEmptyDVarSet)
 import GHC.Utils.Outputable (ppr, text, (<+>))
-import GHC.Utils.Panic (assertPpr)
+import GHC.Utils.Panic (GhcException (..), assertPpr, handleGhcException, throwGhcException)
 import GHC.Utils.TmpFs (TempDir (..))
 import GHC.Unit.Home.Graph (HomeUnitGraph, lookupHugByModule)
 import GHC.Unit.Home.ModInfo (hm_iface)
@@ -370,11 +374,16 @@ main = do
   -- 'HasCallStack' backtrace (the handler runs inside 'Ghc', where the
   -- session logger and DynFlags 'printException' needs are available).
   let onSourceError e = G.printException e >> liftIO (exitWith (ExitFailure 1))
-  (ok, compiled) <- G.runGhc (Just libdir) $ G.handleSourceError onSourceError $ do
+  (ok, compiled) <- G.runGhc (Just libdir) $ G.handleSourceError onSourceError $ handleGhcException onGhcCommandError $ do
     env0 <- getSession
     df0 <- G.getSessionDynFlags
     let allowedBackend = backendName (backend df0)
-    (df1, files, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc (optRest opts))
+    (df1, files, flagWarns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc (optRest opts))
+    -- See Note [Frontend GHC command-line diagnostics].
+    liftIO $ printOrThrowDiagnostics (hsc_logger env0) (initPrintConfig df1) (initDiagOpts df1)
+      (GhcDriverMessage <$> flagWarns)
+    -- See Note [Frontend GHC command-line diagnostics].
+    liftIO $ refuseUnknownFlags (map unLoc files)
     let refused = refusedFlags (optJstgOnly opts) df1
     unless (null refused) $ liftIO (usage ("refused flags: " ++ unwords refused))
     let refusedBackend = if optJstgOnly opts then refusedJstgOnlyBackend allowedBackend df1 else []
@@ -477,6 +486,70 @@ main = do
   -- and errors still print; they are diagnostics, not progress.
   when (optHook opts && frontendVerbose (optRest opts)) $
     hPutStrLn stderr ("ghc-jvm-frontend: wrote " ++ show (length docs) ++ " documents: " ++ unwords (sort docs))
+
+-- Note [Frontend GHC command-line diagnostics]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The frontend links GHC's own command-line machinery, so its
+-- command-line errors render exactly like the @ghc@ binary's:
+--
+-- * Dynamic flag warnings print through 'printOrThrowDiagnostics'
+--   (the same call @ghc/Main.hs@ makes): warnings print, and
+--   error-valued warnings (e.g. under @-Werror@) throw 'SourceError'
+--   for the handler above, like @ghc@ (testsuite @driver:T11429a/c@:
+--   the @unrecognised warning flag@ golden lives in these warnings,
+--   which the frontend used to drop).
+-- * Dash-led leftovers are unrecognised flags: @ghc@'s own
+--   @checkOptions@/@unknownFlagsErr@ lint (see
+--   @ghc/GHC/Driver/Session/Lint.hs@), recomputed here with GHC's own
+--   'flagSuggestions' over 'allNonDeprecatedFlags', so suggestions
+--   can never drift from the flag table (testsuite
+--   @driver/should_fail:T11789a@, @driver:T7130@, @driver:json_dump@).
+--   Without this, unknown flags fell through to 'guessTarget' and
+--   died as @Uncaught exception ... HasCallStack@.
+-- * 'UsageError'/'CmdLineError' throws from flag parsing and target
+--   guessing render through 'onGhcCommandError' below, mirroring
+--   @GHC.defaultErrorHandler@: @ProgramError@ carries no location
+--   prefix, @CmdLineError@ is located at @\<command line\>@, and
+--   every other command-line condition is located at @ghc@ -- GHC's
+--   own convention (see the @\<location\> = "ghc"@ note on
+--   'GHC.Utils.Panic.GhcException'): the error is GHC's own
+--   command-line namespace speaking, even though this binary hosts
+--   the parser. Exit status is 1, like @ghc@. Genuine compiler bugs
+--   ('Panic' and friends) keep their loud rendering; only the
+--   framing prefix changes.
+-- * Logged driver errors (a bare @-I@, @-j0@: GHC logs the missing
+--   argument / malformed integer itself and aborts before
+--   compilation) keep GHC's message and @Usage@ trailer with exit 1;
+--   only the location differs (@\<no location info\>@ here, @on the
+--   commandline@ in the @ghc@ binary -- GHC's own plumbing attaches
+--   that span at its call site, and rewriting GHC-generated
+--   diagnostic spans would couple this frontend to pinned-GHC
+--   internals). Deterministic and crash-free, covered by the
+--   diagnostics triad
+--   (tests/foundation/test_frontend_cli_diagnostics_triad.py).
+refuseUnknownFlags :: [String] -> IO ()
+refuseUnknownFlags args =
+  unless (null unknown) $ throwGhcException (UsageError (concatMap oneError unknown))
+  where
+    unknown = [f | f@('-' : _) <- args]
+    oneError f =
+      "unrecognised flag: " ++ f ++ "\n"
+        ++ case flagSuggestions (nubSort allNonDeprecatedFlags) f of
+          [] -> ""
+          suggs -> "did you mean one of:\n" ++ unlines (map ("  " ++) suggs)
+
+-- See Note [Frontend GHC command-line diagnostics].
+onGhcCommandError :: GhcException -> G.Ghc a
+onGhcCommandError e = do
+  case e of
+    Signal _ -> pure ()
+    _ -> liftIO $ hPutStrLn stderr (renderCliError e)
+  liftIO $ exitWith (ExitFailure 1)
+  where
+    renderCliError fe = case fe of
+      ProgramError _ -> show fe
+      CmdLineError _ -> "<command line>: " ++ show fe
+      _ -> "ghc: " ++ show fe
 
 -- | @-O@, @-O0@, @-O1@, @-O2@: the arguments that select an optimisation level.
 isOptArg :: String -> Bool

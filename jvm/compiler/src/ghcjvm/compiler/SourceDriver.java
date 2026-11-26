@@ -69,12 +69,18 @@ public final class SourceDriver {
    *     verbatim to the frontend after {@code opt}: {@code -d},
    *     {@code -f}, {@code -W}, {@code -X} single tokens, the boolean
    *     {@code -w}/{@code -cpp}/{@code -haddock}/{@code -no-hs-main}/
-   *     {@code -static}/{@code -hide-all-packages} shapes, joined
-   *     {@code -D}/{@code -U}/{@code -I}/{@code -i} spellings,
-   *     {@code -v<n>} verbosity, and value-taking
+   *     {@code -static}/{@code -hide-all-packages}/{@code -prof}
+   *     shapes, joined {@code -D}/{@code -U}/{@code -I}/{@code -i}
+   *     spellings and lone {@code -I}/{@code -i}/{@code -D}/{@code -U}/
+   *     {@code -RTS}, {@code -v<n>} verbosity, value-taking
    *     {@code -package}/{@code -main-is}/{@code -outputdir}/
    *     {@code -odir}/{@code -hidir}/{@code -stubdir}/
-   *     {@code -dumpdir}/{@code -optc}/... pairs; never null
+   *     {@code -dumpdir}/{@code -fplugin}/{@code -dinline-check}/
+   *     {@code -optc}/... pairs (plus {@code =}-joined spellings),
+   *     {@code +RTS ... -RTS} brackets, {@code -rtsopts}/
+   *     {@code -rtsopts=}, {@code -j}/{@code -j<n>} (normalized to
+   *     {@code -j1} except invalid {@code -j0}), {@code -m} machine
+   *     flags, and {@code -g}/{@code -g<n>}; never null
    *     (an empty list keeps the argv byte-identical to the plain form)
    */
   public record Request(
@@ -209,30 +215,61 @@ public final class SourceDriver {
 
   /**
    * Boolean GHC flags forwarded verbatim to the frontend (WO-COMPILE-TRIAGE
-   * root cause 1): standalone shapes the pinned frontend (real GHC)
-   * validates loudly. {@code -v<n>} verbosity is handled separately
-   * above; output-dir and package shapes live in
-   * {@link #FRONTEND_VALUE_FLAGS}.
+   * root cause 1, extended by WO-STDERR-FRONTEND-GAP): standalone shapes
+   * the pinned frontend (real GHC) validates loudly. {@code -v<n>}
+   * verbosity is handled separately above; output-dir and package shapes
+   * live in {@link #FRONTEND_VALUE_FLAGS}. {@code -prof} rides so the
+   * frontend's own profiling refusal (which names the unmeasured
+   * codegen boundary) fires instead of a driver usage error.
    */
   public static final java.util.Set<String> FRONTEND_BOOL_FLAGS = java.util.Set.of(
       "-w", "-cpp", "-haddock", "-no-haddock", "-no-hs-main",
-      "-static", "-hide-all-packages");
+      "-static", "-hide-all-packages", "-prof");
 
   /**
    * Value-taking GHC flags forwarded verbatim with their value
-   * (WO-COMPILE-TRIAGE root cause 2): the value token is consumed
-   * with the flag, literally like GHC, so a directory or package
-   * name is never misread as the source file. The driver's own owned
-   * {@code -outputdir} follows them in the frontend argv, so artifacts
-   * stay confined. {@code -optc}/ {@code -optP}/... (length &gt; 4)
-   * are handled alongside these by prefix rule in {@link #run}.
+   * (WO-COMPILE-TRIAGE root cause 2, extended by
+   * WO-STDERR-FRONTEND-GAP): the value token is consumed with the
+   * flag, literally like GHC, so a directory or package name is never
+   * misread as the source file. A trailing flag with no following
+   * token rides lone: GHC itself reports the missing argument loudly
+   * ({@code ghc: on the commandline: missing argument for flag}),
+   * so the driver never invents wording for a condition GHC defines.
+   * The driver's own owned {@code -outputdir} follows them in the
+   * frontend argv, so artifacts stay confined. {@code -optc}/
+   * {@code -optP}/... (length &gt; 4) are handled alongside these by
+   * prefix rule in {@link #run}.
+   *
+   * <p>{@code -I} and {@code -i} are deliberately absent: in GHC's
+   * flag table {@code -I} is {@code Prefix} (a bare {@code -I} is a
+   * missing-argument error and never consumes the next token) and
+   * {@code -i} is {@code OptPrefix} (a bare {@code -i} adds an empty
+   * path and never consumes either). Both live in
+   * {@link #FRONTEND_LONE_FLAGS}. Exact-value matching runs before
+   * the joined {@code -D}/{@code -U}/{@code -I}/{@code -i} prefix
+   * rule: {@code -ignore-package} starts with {@code -i} and must
+   * pair with its value, never ride as a joined include path while
+   * its package name leaks into the sources.
    */
   public static final java.util.Set<String> FRONTEND_VALUE_FLAGS = java.util.Set.of(
       "-package", "-package-id", "-hide-package", "-trust", "-distrust",
-      "-ignore-package", "-main-is", "-I", "-i",
+      "-ignore-package", "-main-is",
       "-outputdir", "-odir", "-hidir", "-stubdir", "-dumpdir",
       "-hiedir", "-hpcdir", "-tmpdir",
-      "-ohi", "-osuf", "-odsuf");
+      "-ohi", "-osuf", "-odsuf",
+      "-fplugin", "-fplugin-opt", "-fplugin-library", "-ffrontend-opt",
+      "-dinline-check", "-drule-check");
+
+  /**
+   * Standalone single-dash shapes GHC accepts without a separate value
+   * token (WO-STDERR-FRONTEND-GAP); they ride verbatim.
+   * {@code -I}/{@code -i} are the GHC {@code Prefix}/{@code OptPrefix}
+   * include/import shapes (never consume); {@code -D}/{@code -U} are
+   * {@code AnySuffix} (a bare one reaches the C preprocessor as is);
+   * a lone {@code -RTS} closes no bracket and GHC accepts it.
+   */
+  public static final java.util.Set<String> FRONTEND_LONE_FLAGS = java.util.Set.of(
+      "-I", "-i", "-D", "-U", "-RTS");
 
   /**
    * Resolve whether the frontend receives the co-tuning passes. An
@@ -300,6 +337,25 @@ public final class SourceDriver {
       }
     }
     return null;
+  }
+
+  /**
+   * True for {@code -j<n>} with all-digit {@code n} (GHC {@code
+   * OptIntSuffix}); the numeric value itself is parsed at the use
+   * site with overflow tolerance (an absurd digit string rides
+   * verbatim so the frontend reports GHC's own malformed-integer
+   * error, exactly like GHC).
+   */
+  static boolean isJDigits(String arg) {
+    if (!arg.startsWith("-j") || arg.length() <= 2) {
+      return false;
+    }
+    for (int k = 2; k < arg.length(); k++) {
+      if (!Character.isDigit(arg.charAt(k))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -414,35 +470,144 @@ public final class SourceDriver {
             opt = normalizeOptLevel(arg);
             break;
           }
-          // WO-COMPILE-TRIAGE: frontend-bound GHC flags beyond the
-          // -d/-f/-W/-X single tokens. Boolean shapes (-w, -cpp,
+          // WO-COMPILE-TRIAGE (extended by WO-STDERR-FRONTEND-GAP):
+          // frontend-bound GHC flags beyond the -d/-f/-W/-X single
+          // tokens. Order is load-bearing: exact value flags match
+          // before the joined -D/-U/-I/-i prefix rule
+          // (-ignore-package starts with -i and must pair with its
+          // value, never ride as a joined include path) and before
+          // the -m machine-flag rule (-main-is pairs with its value,
+          // never rides as a machine flag). Boolean shapes (-w, -cpp,
           // -haddock, -no-haddock, -no-hs-main, -static,
-          // -hide-all-packages), -v<n> verbosity (handled above),
-          // and joined -D/-U/-I/-i shapes ride verbatim -- the
-          // frontend (real GHC) validates them loudly. Value-taking
-          // shapes (-package/-main-is/-outputdir/-odir/-hidir/
-          // -stubdir/-dumpdir/-ohi/... and -optc/-optP/...) consume
-          // the next token with the flag, literally like GHC (even a
-          // dash-led value such as -optc -O2 rides along; the frontend
-          // validates it), so a directory or package name is never
-          // misread as the source file. Only a missing value, and any
-          // other unknown -o* shape that would otherwise cluster into
-          // -o, fail closed with exit 2.
-          if (FRONTEND_BOOL_FLAGS.contains(arg)
-              || (arg.startsWith("-D") && arg.length() > 2)
+          // -hide-all-packages, -prof), -v<n> verbosity (handled
+          // above), joined -D/-U/-I/-i shapes, and lone -I/-i/-D/-U/
+          // -RTS shapes ride verbatim -- the frontend (real GHC)
+          // validates them loudly. Value-taking shapes
+          // (-package/-main-is/-outputdir/-odir/-hidir/-stubdir/
+          // -dumpdir/-ohi/-fplugin/-dinline-check/... and
+          // -optc/-optP/...) consume the next token with the flag,
+          // literally like GHC (even a dash-led value such as -optc
+          // -O2 rides along; the frontend validates it), so a
+          // directory or package name is never misread as the source
+          // file. A trailing value flag rides lone (GHC reports the
+          // missing argument itself); only any other unknown -o*
+          // shape that would otherwise cluster into -o fails closed
+          // with exit 2.
+          if (FRONTEND_BOOL_FLAGS.contains(arg)) {
+            extraFrontendArgs.add(arg);
+            break;
+          }
+          if (FRONTEND_VALUE_FLAGS.contains(arg)) {
+            if (i + 1 >= argv.length) {
+              extraFrontendArgs.add(arg);
+              break;
+            }
+            extraFrontendArgs.add(arg);
+            extraFrontendArgs.add(argv[++i]);
+            break;
+          }
+          if (arg.indexOf('=') >= 0
+              && FRONTEND_VALUE_FLAGS.contains(
+                  arg.substring(0, arg.indexOf('=')))) {
+            // -package=ghc-prim: GHC HasArg flags accept the
+            // =-joined spelling (dropEq); the whole token rides
+            // verbatim and consumes nothing further.
+            extraFrontendArgs.add(arg);
+            break;
+          }
+          if ((arg.startsWith("-D") && arg.length() > 2)
               || (arg.startsWith("-U") && arg.length() > 2)
               || (arg.startsWith("-I") && arg.length() > 2)
               || (arg.startsWith("-i") && arg.length() > 2)) {
             extraFrontendArgs.add(arg);
             break;
           }
-          if (FRONTEND_VALUE_FLAGS.contains(arg)
-              || (arg.startsWith("-opt") && arg.length() > 4)) {
+          if (FRONTEND_LONE_FLAGS.contains(arg)) {
+            extraFrontendArgs.add(arg);
+            break;
+          }
+          if (arg.startsWith("-opt") && arg.length() > 4) {
+            if (arg.indexOf('=') >= 0) {
+              // -optc=-O2 rides whole (GHC HasArg dropEq).
+              extraFrontendArgs.add(arg);
+              break;
+            }
             if (i + 1 >= argv.length) {
-              return usageError(arg + " needs a value");
+              extraFrontendArgs.add(arg);
+              break;
             }
             extraFrontendArgs.add(arg);
             extraFrontendArgs.add(argv[++i]);
+            break;
+          }
+          if (arg.equals("+RTS")) {
+            // +RTS ... -RTS brackets runtime flags; everything
+            // through the matching -RTS rides verbatim. Without a
+            // terminator GHC consumes to the end of the command
+            // line, so the driver does the same and lets the
+            // frontend report GHC's own error for the degenerate
+            // shape.
+            extraFrontendArgs.add(arg);
+            while (i + 1 < argv.length && !argv[i + 1].equals("-RTS")) {
+              extraFrontendArgs.add(argv[++i]);
+            }
+            if (i + 1 < argv.length) {
+              extraFrontendArgs.add(argv[++i]);
+            }
+            break;
+          }
+          if (arg.equals("-rtsopts") || arg.startsWith("-rtsopts=")) {
+            extraFrontendArgs.add(arg);
+            break;
+          }
+          if (arg.equals("-j") || isJDigits(arg)) {
+            // -j/-j<n> parallelism normalizes to -j1: the frontend
+            // runs pinned GHC deterministically single-job, so
+            // outputs are identical and only wall time differs.
+            // -j0 is invalid in GHC itself and rides verbatim so GHC
+            // reports it; an unparsable digit string also rides for
+            // GHC's own malformed-integer error.
+            int jobs = 1;
+            boolean parsed = arg.equals("-j");
+            if (!parsed) {
+              try {
+                jobs = Integer.parseInt(arg.substring(2));
+                parsed = true;
+              } catch (NumberFormatException e) {
+                parsed = false;
+              }
+            }
+            if (parsed && jobs != 0) {
+              extraFrontendArgs.add("-j1");
+            } else {
+              extraFrontendArgs.add(arg);
+            }
+            break;
+          }
+          if (arg.startsWith("-j") && arg.length() > 2) {
+            // Non-digit -j suffix (e.g. -jx) rides for GHC's own
+            // malformed-integer error.
+            extraFrontendArgs.add(arg);
+            break;
+          }
+          if (arg.startsWith("-m") && arg.length() > 2
+              && !arg.equals("-main-is")) {
+            // -m machine/arch flags (-msse4.2, -march=...): GHC
+            // accepts them and the frontend has no refusal for them.
+            extraFrontendArgs.add(arg);
+            break;
+          }
+          if (arg.equals("-m")) {
+            // A bare -m matches no GHC flag; it rides so the
+            // frontend reports GHC's own unrecognised-flag error.
+            extraFrontendArgs.add(arg);
+            break;
+          }
+          if (arg.equals("-g") || (arg.startsWith("-g") && arg.length() > 2)) {
+            // -g/-g<n> debug info: accepted by GHC, rides verbatim;
+            // the frontend's own -g refusal (unmeasured
+            // object-emission boundary) stays the honest reporter.
+            extraFrontendArgs.add(arg);
             break;
           }
           if (arg.startsWith("-o") && arg.length() > 2) {
@@ -541,12 +706,15 @@ public final class SourceDriver {
           + "  default is quiet like ghc, and a frontend failure forwards the\n"
           + "  frontend's exact stdout/stderr verbatim.\n"
           + "  GHC-namespaced flags (-d, -f, -W, -X single tokens), boolean\n"
-          + "  -w/-cpp/-haddock/-no-hs-main/-static/-hide-all-packages,\n"
-          + "  joined -D/-U/-I/-i, -v<n>, and value-taking -package/\n"
-          + "  -main-is/-outputdir/-odir/-hidir/-stubdir/-dumpdir/-ohi/\n"
-          + "  -optc/... (with values) are forwarded verbatim to the\n"
-          + "  frontend, which validates them; any other unknown option\n"
-          + "  fails closed with exit 2.\n"
+          + "  -w/-cpp/-haddock/-no-hs-main/-static/-hide-all-packages/\n"
+          + "  -prof, joined -D/-U/-I/-i and lone -I/-i/-D/-U/-RTS, -v<n>,\n"
+          + "  value-taking -package/-main-is/-outputdir/-odir/-hidir/\n"
+          + "  -stubdir/-dumpdir/-ohi/-fplugin/-dinline-check/-optc/...\n"
+          + "  (with values, plus =-joined spellings), +RTS...-RTS,\n"
+          + "  -rtsopts/-rtsopts=, -j/-j<n> (normalized to -j1 except\n"
+          + "  invalid -j0), -m machine flags, and -g/-g<n> are forwarded\n"
+          + "  verbatim to the frontend, which validates them; any other\n"
+          + "  unknown option fails closed with exit 2.\n"
           + "  --frontend-cotune (or GHC_JVM_FRONTEND_COTUNE=1) appends the W25\n"
           + "  selective passes -fdicts-strict -fspec-constr -flate-dmd-anal\n"
           + "  -funbox-small-strict-fields; --no-frontend-cotune (or\n"
