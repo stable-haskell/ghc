@@ -67,6 +67,7 @@ import Data.List (isInfixOf, nub, sort, sortOn)
 import Data.Word (Word32, Word8)
 import GHC.Float (castDoubleToWord64, castWord32ToFloat)
 import qualified Data.ByteString as BS
+import qualified Data.Foldable as Foldable
 import qualified Data.Map.Strict as Map
 import Jstg.Ast
 import JarWriter (writeJar)
@@ -149,7 +150,7 @@ probeBootArchiveJvm :: [AstDoc] -> ProbeReport
 probeBootArchiveJvm docs =
   ProbeReport (length docs) lowered (sort (Map.toList buckets))
   where
-    (lowered, buckets) = foldl' step (0, Map.empty) docs
+    (lowered, buckets) = Foldable.foldl' step (0, Map.empty) docs
     step (ok, counts) doc = case probeDoc doc of
       Right () -> (ok + 1, counts)
       Left why -> (ok, Map.insertWith (+) why 1 counts)

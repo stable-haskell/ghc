@@ -306,7 +306,7 @@ class GhcdSlice6TriadTests(unittest.TestCase):
                 GHCD_FLAGS
                 + ["--make", "native-hs/ghcd/GhcdMain.hs",
                    "-inative-hs/ghcd", "-inative-hs/declscc",
-                   "-inative-hs/got-info-table",
+                   "-inative-hs/codegen",
                    "-outputdir", str(OUT / "ghcd-obj"),
                    "-o", str(BIN / "ghcd")],
                 900,
@@ -315,7 +315,7 @@ class GhcdSlice6TriadTests(unittest.TestCase):
                 "dap-check",
                 STRICT_FLAGS
                 + ["--make", "native-hs/ghcd/GhcdDapCheck.hs",
-                   "-inative-hs/ghcd", "-inative-hs/got-info-table",
+                   "-inative-hs/ghcd", "-inative-hs/codegen",
                    "-outputdir", str(OUT / "dap-obj"),
                    "-o", str(BIN / "dap-check")],
                 600,

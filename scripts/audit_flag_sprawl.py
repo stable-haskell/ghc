@@ -690,6 +690,7 @@ KEEP_USER_EXACT = frozenset(
         "GHC_JVM_FRONTEND_BIN",
         "GHC_JVM_FRONTEND",
         "GHC_JVM_REAL_COMPILER",
+        "GHC_JVM_NATIVE_GHC",
         "GHC_JVM_SRC",
         "GHC_JVM_NO_AOT",
         "GHC_JVM_NO_DAEMON",

@@ -14,13 +14,13 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | keep-user | 46 | Supported user-facing runtime/driver contract. |
 | keep-diagnostic | 76 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 40 | Experimental wave/ISO switch; commit to one default, delete the branch. |
-| retire-dead | 215 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **377** | across 991 production references |
+| retire-dead | 216 | Unread/orphaned; delete lookup and plumbing. |
+| **total** | **378** | across 991 production references |
 
 | Kind | Count |
 | --- | --- |
 | sysprop | 94 |
-| env | 269 |
+| env | 270 |
 | compiler-flag | 14 |
 
 ## Priority Hot-Path Retirement Candidates
@@ -159,7 +159,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_FOREIGNLOWERING_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_FOREIGNLOWERING_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_FP_NATIVE_EVIDENCE` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
-| `GHC_JVM_FRONTEND` | env | keep-user | `str(FRONTEND` | 2 | 83 | 0 | 0 |
+| `GHC_JVM_FRONTEND` | env | keep-user | `str(FRONTEND` | 2 | 96 | 0 | 0 |
 | `GHC_JVM_FRONTEND_BIN` | env | retire-dead | `unset` | 0 | 25 | 1 | 0 |
 | `GHC_JVM_FRONTEND_COTUNE` | env | keep-diagnostic | `unset` | 13 | 4 | 0 | 3 |
 | `GHC_JVM_FRONTEND_REUSE` | env | retire-dead | `unset` | 0 | 7 | 0 | 0 |
@@ -168,7 +168,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_FULL_VALIDATION_CHECKER_SHA256` | env | retire-dead | `unset` | 0 | 2 | 1 | 0 |
 | `GHC_JVM_FULL_VALIDATION_LEASED` | env | retire-dead | `unset` | 0 | 2 | 1 | 0 |
 | `GHC_JVM_FULL_VALIDATION_RESULTDIR` | env | retire-dead | `unset` | 0 | 2 | 1 | 0 |
-| `GHC_JVM_GHCSOURCE` | env | retire-dead | `unset` | 0 | 5 | 0 | 0 |
+| `GHC_JVM_GHCSOURCE` | env | retire-dead | `unset` | 0 | 7 | 0 | 0 |
 | `GHC_JVM_GHC_LIBDIR` | env | retire-dead | `unset` | 0 | 16 | 0 | 0 |
 | `GHC_JVM_GHC_ROOT` | env | keep-diagnostic | `unset` | 4 | 0 | 0 | 0 |
 | `GHC_JVM_GOAL_STATE` | env | keep-diagnostic | `str(ROOT` | 2 | 3 | 0 | 0 |
@@ -183,7 +183,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_IO_MANAGER_STORE_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
 | `GHC_JVM_IO_MANAGER_STORE_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_JVM_JARS` | env | keep-diagnostic | `unset` | 2 | 0 | 0 | 0 |
-| `GHC_JVM_JAVA` | env | keep-user | `unset` | 13 | 7 | 0 | 0 |
+| `GHC_JVM_JAVA` | env | keep-user | `unset` | 13 | 9 | 0 | 0 |
 | `GHC_JVM_JAVA_DRIVER` | env | retire-dead | `unset` | 0 | 18 | 0 | 0 |
 | `GHC_JVM_JAVA_TOOLCHAIN_CMD` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
 | `GHC_JVM_JSTG_SCALAR_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 1 | 0 |
@@ -214,6 +214,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_NATIVE_CLI_PROGRESS_PROBE` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_NATIVE_CLI_VERBOSITY` | env | retire-dead | `unset` | 0 | 3 | 1 | 0 |
 | `GHC_JVM_NATIVE_CLI_VERBOSITY_PRUNE` | env | retire-dead | `unset` | 0 | 3 | 1 | 0 |
+| `GHC_JVM_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `GHC_JVM_NATIVE_ONLY_FIXTURE` | env | retire-dead | `unset` | 0 | 9 | 0 | 0 |
 | `GHC_JVM_NATIVE_PLAN_LEASED` | env | keep-diagnostic | `unset` | 3 | 164 | 11 | 0 |
 | `GHC_JVM_NATIVE_WORKER_LEASED` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
@@ -369,7 +370,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.wideConSubclasses` | sysprop | retire-dead | `unset` | 0 | 1 | 1 | 0 |
 | `ghcjvm.codegen.wideFlatThunk` | sysprop | retire-commit-default | `unset` | 1 | 3 | 2 | 1 |
 | `ghcjvm.compiler` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
-| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 28 | 246 | 173 | 28 |
+| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 28 | 247 | 174 | 28 |
 | `ghcjvm.ffi.allowJavaFfi` | sysprop | retire-commit-default | `false` | 1 | 6 | 7 | 1 |
 | `ghcjvm.ffi.javaAllowlist` | sysprop | retire-commit-default | `unset` | 1 | 6 | 7 | 1 |
 | `ghcjvm.fixture` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
