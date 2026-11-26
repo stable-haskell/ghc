@@ -449,6 +449,36 @@ def _band_keys(test: dict, catalog: dict) -> set[str]:
     return keys
 
 
+def base_runner(runner: str) -> str:
+    """Canonicalize a catalog runner string to its upstream base runner.
+
+    The catalog records the T-file runner source verbatim, which carries
+    two lexical artifacts that never match the runner sets below:
+
+    * line-continuation junk: a stray backslash plus a tab prefix
+      (from a backslash-newline-tab continuation spelling the runner
+      on the next line, as in libraries/base/tests/System/all.T);
+    * wrapper lists whose last element is the real runner (e.g.
+      ``"[fragile_for(17269, 'threaded1'), multimod_compile_and_run]"``
+      for ``concurrent/T13615``).
+
+    Both normalize to the base runner, which is exactly what upstream
+    executes. ``'X (via helper ...)'`` markers are intentionally NOT
+    unwrapped: the helper injects dynamic options the catalog drops
+    (e.g. ``check_bounds_test``'s ``exit_code(127 if opsys(...) else 134)``),
+    so executing the bare base with catalog data alone would misverdict;
+    those entries stay ``BLOCKED`` pending helper-aware extraction.
+    """
+    r = (runner or "").strip()
+    r = r.lstrip("\\").strip()
+    if r.startswith("[") and r.endswith("]"):
+        parts = [p.strip().strip("'\"") for p in r[1:-1].split(",")]
+        parts = [p for p in parts if p]
+        if parts:
+            r = parts[-1]
+    return r
+
+
 def select_tests(catalog: dict, bands: list[str], suites: list[str],
                  runner_types: list[str]) -> list[dict]:
     bands = split_csv(bands)
@@ -460,7 +490,10 @@ def select_tests(catalog: dict, bands: list[str], suites: list[str],
             continue
         if suites and str(t.get("s", "")) not in suites and str(t.get("suite", "")) not in suites:
             continue
-        if runner_types and str(t.get("r", "")) not in runner_types:
+        # Runner-type filtering matches the canonical base runner (same
+        # predicate run_one executes), so backslash/tab-prefixed
+        # runner spellings stay discoverable as their base runner.
+        if runner_types and base_runner(str(t.get("r", ""))) not in runner_types:
             continue
         out.append(t)
     return out
@@ -779,9 +812,13 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
         rec.update(extra)
         return rec
 
-    runner = str(test.get("r", ""))
+    raw_runner = str(test.get("r", ""))
+    # Lexical artifacts (line-continuation junk, [..., runner] wrappers)
+    # canonicalize to the base runner upstream executes; ' (via helper ...)'
+    # markers intentionally survive so helper-dependent entries stay BLOCKED.
+    runner = base_runner(raw_runner)
     if runner not in COMPILE_OK and runner not in COMPILE_FAIL and runner not in RUNNERS_RUN:
-        return done("BLOCKED", f"BLOCKED:UNSUPPORTED_RUNNER runner={runner or '<none>'}")
+        return done("BLOCKED", f"BLOCKED:UNSUPPORTED_RUNNER runner={raw_runner or '<none>'}")
 
     # Way gating comes after the runner-support check so unsupported
     # runners stay BLOCKED (never silently SKIPPED), while executable
@@ -888,8 +925,20 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
             source directory, so sibling helpers resolve from the
             single entry file.
             """
+            # Never pass the same translation unit twice: a catalog "hc"
+            # token that names an already-passed source (exact file name
+            # or a bare stem GHC would resolve to it, e.g. hc "T13615"
+            # beside "T13615.hs") makes GHC abort with "module ... is
+            # defined in multiple files" (GHC-29235, observed against the
+            # oracle). Distinct files ("T.cmm") and real flags
+            # ("-fcheck-prim-bounds") are kept.
+            src_names = {p.name for p in sources}
+            src_stems = {p.stem for p in sources}
+            hc_unique = [t for t in hc_extra
+                         if t not in src_names
+                         and (Path(t).suffix != "" or t not in src_stems)]
             if native:
-                argv = ([args.compiler] + baseline + way_flags + hc_extra)
+                argv = ([args.compiler] + baseline + way_flags + hc_unique)
                 if mode == "--make":
                     argv += ["--make"]
                 elif mode == "-c":
@@ -901,8 +950,13 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                     argv += ["-o", prog_name]
                 return argv
             entry = top_source() or primary_source()
+            # Same no-double-source rule as the native branch: a token
+            # naming the entry file or its bare stem would re-pass the
+            # driver's single entry source.
+            entry_names = {entry.name, entry.stem}
+            entry_unique = [t for t in hc_extra if t not in entry_names]
             argv = ([args.compiler] + JVM_WRAPPER_OPT_FLAGS.get(way, [])
-                    + JVM_BASELINE_FLAGS + hc_extra + [entry.name])
+                    + JVM_BASELINE_FLAGS + entry_unique + [entry.name])
             if link:
                 argv += ["-o", prog_name]
             else:
@@ -972,10 +1026,15 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                 link_srcs = [top] if top is not None else [prim]
                 res = run_compile(ghc_compile_argv("--make", link_srcs, True))
             else:
-                # Plain link of the staged sources (no -c/--make flag),
-                # mirroring testlib's '-o <name>' to_do for run runners.
+                # Plain link of the single primary source (no -c/--make
+                # flag), mirroring testlib's '-o <name>' to_do for run
+                # runners: GHC follows imports, and every staged sibling
+                # stays on disk for that. Passing all prefix-sharing
+                # staged files (often other tests' mains, e.g. gadt22.hs
+                # beside gadt2.hs) turns the link into a false
+                # FAIL:COMPILE duplicate-main refusal.
                 res = run_compile(
-                    ghc_compile_argv("link", hs_staged, True))
+                    ghc_compile_argv("link", [primary_source()], True))
             if isinstance(res, dict):
                 return res
             rc, out, err = res
