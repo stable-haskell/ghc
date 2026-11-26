@@ -1239,6 +1239,10 @@ canonical-multibackend-build: ## Build the Track F canonical multibackend compil
 canonical-multibackend-check: ## Run the canonical multibackend INV-TEST-003 guard tests (no GHC, no backend execution)
 	@timeout -k 10 600 "$(PYTHON)" -B -m unittest tests.bench.test_canonical_multibackend -v
 
+.PHONY: canonical-wave-ingest-check
+canonical-wave-ingest-check: ## Run the Phase-3 canonical wave ingest triad (no GHC, no backend execution)
+	@timeout -k 10 600 "$(PYTHON)" -B -m unittest tests.foundation.test_canonical_multibackend_phase3 -v
+
 .PHONY: check-llvm-bitcode
 check-llvm-bitcode: check-llvm-bitcode-build ## Run the LLVM bitcode writer oracle plus the driver/CmmLlvmToBitcode phase-A check
 	@timeout -k 30 1500 "$(BUILD_ROOT)/llvm-bitcode-check/bin/LlvmBitcodeWriterCheck"

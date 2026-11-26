@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Fail-closed ingest of a canonical multibackend campaign receipt.
+
+Reads one receipt written by ``scripts/run_canonical_multibackend.py``
+(``ghcjvm-canonical-multibackend-receipt-v1``), re-verifies every cell
+against the committed canonical ``.hs`` sources on disk, and writes one
+NEW wave-verdict file (``ghcjvm-canonical-wave-verdict-v1``) with a
+deterministic per-cell verdict:
+
+- ``ok`` -- paired cell: identical source hashes on both sides matching
+  the committed ``.hs`` bytes, byte-identical stdout, a passing 2-seed
+  canary, and both timings recorded (ratio present);
+- ``unsupported`` -- honest compiler refusal
+  (``unsupported-canonical-gap`` with a ``CANONICAL_COMPILE_UNSUPPORTED
+  stage=...`` note, no timings recorded);
+- ``compile_error`` -- every other terminal runner status, carrying no
+  ratio.
+
+Refusal is fail-closed (exit 2, no output file): tampered
+``canonical_source_sha256``, a missing/failing 2-seed canary, a
+stdout-mismatch cell masquerading as paired, timings on a non-paired
+cell, an unknown cell status, synthetic-corpus fingerprints anywhere in
+the receipt, or zero cells. A receipt whose only cells are honest gaps
+still ingests (exit 0, all ``unsupported``): an honest gap is a
+verified outcome, not a verification failure.
+
+This script never touches ``perf-history.json``, any
+``*-summary.json``, or ``PERF-DASHBOARD.md``: dashboard ingestion is
+owned by integration. Protected names are refused.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import perf_dashboard as dash
+import run_canonical_multibackend as cmb
+
+RECEIPT_SCHEMA = "ghcjvm-canonical-multibackend-receipt-v1"
+VERDICT_SCHEMA = "ghcjvm-canonical-wave-verdict-v1"
+
+KNOWN_STATUSES = frozenset({
+    cmb.STATUS_PAIRED,
+    cmb.STATUS_GAP,
+    cmb.STATUS_NATIVE_FAILED,
+    cmb.STATUS_MISMATCH,
+    cmb.STATUS_TARGET_EXEC_FAILED,
+    cmb.STATUS_TIMEOUT,
+})
+
+_SHA256_HEX_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+
+PROTECTED_EXACT = frozenset({"perf-history.json", "PERF-DASHBOARD.md"})
+
+
+def is_protected_output(path: Path) -> bool:
+    name = path.name
+    return name in PROTECTED_EXACT or name.endswith("-summary.json")
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _refuse(reason: str) -> tuple[None, str]:
+    return None, f"INV-TEST-004: {reason}"
+
+
+def ingest_receipt(receipt: object, suite_root: Path,
+                   manifest_path: Path) -> tuple[dict | None, str]:
+    """Verify a campaign receipt; return ``(verdict_doc, reason)``.
+
+    ``(None, reason)`` is the fail-closed refusal: the caller must not
+    write any output. ``(verdict_doc, reason)`` is the verified
+    wave-verdict document (per-cell ``ok`` | ``unsupported`` |
+    ``compile_error``), safe to write.
+    """
+    if not isinstance(receipt, dict):
+        return _refuse("receipt is not a JSON object; refusing ingest")
+    if receipt.get("schema") != RECEIPT_SCHEMA:
+        return _refuse(
+            f"receipt schema {receipt.get('schema')!r} is not "
+            f"{RECEIPT_SCHEMA!r}; refusing ingest")
+    markers = dash.payload_has_synthetic_markers(receipt)
+    if markers:
+        return _refuse(
+            f"synthetic-corpus fingerprints {markers} in campaign "
+            "receipt: hand-emitted kernels are never ingested; "
+            "refusing ingest")
+    cells = receipt.get("cells")
+    if not isinstance(cells, list) or not cells:
+        return _refuse("receipt carries no cells; nothing proven, "
+                       "refusing ingest")
+    counts = receipt.get("counts")
+    if isinstance(counts, dict) and counts.get("cells") != len(cells):
+        return _refuse(
+            f"receipt counts.cells={counts.get('cells')} disagrees with "
+            f"{len(cells)} cell records; refusing ingest")
+    try:
+        expected_hashes = dash.canonical_source_hashes(
+            suite_root=suite_root, manifest_path=manifest_path)
+    except Exception as exc:  # noqa: BLE001 -- fail closed, never accept
+        return _refuse(f"cannot resolve committed canonical hashes: {exc}")
+
+    verdict_cells: list[dict] = []
+    ok_hashes: dict[str, str] = {}
+    for index, cell in enumerate(cells):
+        where = f"cell #{index}"
+        if not isinstance(cell, dict):
+            return _refuse(f"{where} is not an object; refusing ingest")
+        status = cell.get("status")
+        if status not in KNOWN_STATUSES:
+            return _refuse(
+                f"{where} has unknown status {status!r}; refusing ingest")
+        claimed_verdict = cell.get("verdict")
+        verdict = cmb.cell_verdict(status)
+        if claimed_verdict is not None and claimed_verdict != verdict:
+            return _refuse(
+                f"{where} claims verdict {claimed_verdict!r} for status "
+                f"{status!r} (want {verdict!r}); refusing ingest")
+        benchmark = cell.get("benchmark")
+        variant = cell.get("variant", "default")
+        target = cell.get("target")
+        key = f"{benchmark}:{variant}"
+        source = cell.get("source")
+        if not benchmark or not target or not source:
+            return _refuse(
+                f"{where} misses benchmark/target/source; refusing ingest")
+        try:
+            observed = sha256_file(Path(str(source)))
+        except OSError as exc:
+            return _refuse(
+                f"{where} ({key}/{target}): cannot hash canonical "
+                f"source {source}: {exc}; refusing ingest")
+        expected = expected_hashes.get(key, expected_hashes.get(str(benchmark)))
+        if expected is None:
+            return _refuse(
+                f"{where} ({key}/{target}): no committed canonical .hs "
+                "resolves for this cell; refusing unpaired claim")
+        if observed != expected:
+            return _refuse(
+                f"{where} ({key}/{target}): on-disk canonical source no "
+                "longer matches the committed suite hash; refusing ingest")
+        entry: dict = {
+            "benchmark": benchmark,
+            "variant": variant,
+            "target": target,
+            "verdict": verdict,
+            "canonical_source_sha256": observed,
+        }
+        if verdict == cmb.VERDICT_OK:
+            problem = _check_paired_cell(cell, observed)
+            if problem is not None:
+                return _refuse(f"{where} ({key}/{target}): {problem}")
+            entry["native_ms"] = cell["native_ms"]
+            entry["target_ms"] = cell["target_ms"]
+            entry["ratio_target_over_native"] = cell[
+                "ratio_target_over_native"]
+            ok_hashes[key] = observed
+        elif verdict == cmb.VERDICT_UNSUPPORTED:
+            problem = _check_gap_cell(cell, observed)
+            if problem is not None:
+                return _refuse(f"{where} ({key}/{target}): {problem}")
+            entry["note"] = str(cell.get("note", ""))
+        else:
+            if "ratio_target_over_native" in cell:
+                return _refuse(
+                    f"{where} ({key}/{target}): status {status!r} "
+                    "carries a ratio without pairing; refusing ingest")
+            for side in ("native_source_sha256", "target_source_sha256"):
+                claimed = cell.get(side)
+                if claimed is not None and claimed != observed:
+                    return _refuse(
+                        f"{where} ({key}/{target}): {side} does not "
+                        "match the canonical source; refusing ingest")
+            entry["note"] = str(cell.get("note", ""))
+        verdict_cells.append(entry)
+
+    verdict_counts = {
+        cmb.VERDICT_OK: sum(1 for c in verdict_cells
+                            if c["verdict"] == cmb.VERDICT_OK),
+        cmb.VERDICT_UNSUPPORTED: sum(
+            1 for c in verdict_cells
+            if c["verdict"] == cmb.VERDICT_UNSUPPORTED),
+        cmb.VERDICT_COMPILE_ERROR: sum(
+            1 for c in verdict_cells
+            if c["verdict"] == cmb.VERDICT_COMPILE_ERROR),
+    }
+    doc = {
+        "schema": VERDICT_SCHEMA,
+        "timestamp": datetime.datetime.now(
+            datetime.timezone.utc).isoformat(),
+        "receipt_schema": RECEIPT_SCHEMA,
+        "provenance": {
+            "provenance_mode": cmb.PROVENANCE_MODE_CANONICAL,
+            "canonical_source_sha256": ok_hashes,
+        },
+        "counts": {
+            "cells": len(verdict_cells),
+            "verdict_counts": verdict_counts,
+        },
+        "note": ("Every ok cell compiled the EXACT SAME canonical .hs "
+                 "on both sides (SHA-256 verified against the committed "
+                 "suite), ran with identical argv, produced "
+                 "byte-identical stdout on two distinct seeds, and "
+                 "recorded both timings. Unsupported cells are honest "
+                 "compiler refusals; compile_error cells carry no ratio."),
+        "cells": verdict_cells,
+    }
+    return doc, (f"ingested {len(verdict_cells)} verified cell(s): "
+                 f"{verdict_counts[cmb.VERDICT_OK]} ok, "
+                 f"{verdict_counts[cmb.VERDICT_UNSUPPORTED]} unsupported, "
+                 f"{verdict_counts[cmb.VERDICT_COMPILE_ERROR]} "
+                 "compile_error")
+
+
+def _check_paired_cell(cell: dict, observed: str) -> str | None:
+    """Return a refusal reason for an invalid ``ok`` cell, else None."""
+    for side in ("native_source_sha256", "target_source_sha256"):
+        if cell.get(side) != observed:
+            return (f"{side} does not match the verified canonical "
+                    "source; refusing ingest")
+    for flag in ("same_argv", "stdout_byte_identical"):
+        if cell.get(flag) is not True:
+            return (f"{flag} is not True: identical argv and "
+                    "byte-identical stdout are required; refusing ingest")
+    if cell.get("seeded_canary_passed") is not True:
+        return ("seeded_canary_passed is not True: the 2-seed "
+                "anti-prebaking canary is required; refusing ingest")
+    seeds = cell.get("seeded_canary_seeds")
+    if (not isinstance(seeds, list) or len(seeds) < 2
+            or seeds[0] == seeds[1]):
+        return ("seeded_canary_seeds does not name two distinct seeds; "
+                "refusing ingest")
+    for metric in ("native_ms", "target_ms"):
+        value = cell.get(metric)
+        if not isinstance(value, (int, float)) or value < 0:
+            return (f"{metric} is not a valid timing; refusing ingest")
+    ratio = cell.get("ratio_target_over_native")
+    if not isinstance(ratio, (int, float)) or ratio < 0:
+        return "ratio_target_over_native is not a valid ratio; refusing ingest"
+    return None
+
+
+def _check_gap_cell(cell: dict, observed: str) -> str | None:
+    """Return a refusal reason for an invalid ``unsupported`` cell."""
+    if cell.get("target_source_sha256") is not None:
+        return ("gap cell carries a target_source_sha256: only the "
+                "native side compiled; refusing ingest")
+    if cell.get("native_source_sha256") != observed:
+        return ("gap cell native_source_sha256 does not match the "
+                "verified canonical source; refusing ingest")
+    for metric in ("native_ms", "target_ms", "ratio_target_over_native"):
+        if metric in cell:
+            return (f"gap cell carries {metric}: honest gaps record no "
+                    "timings; refusing ingest")
+    note = cell.get("note")
+    if not isinstance(note, str) or not note.startswith(
+            "CANONICAL_COMPILE_UNSUPPORTED stage="):
+        return ("gap cell lacks an honest CANONICAL_COMPILE_UNSUPPORTED "
+                "stage note; refusing ingest")
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description="Fail-closed ingest of a canonical multibackend "
+                    "campaign receipt into a wave-verdict file.")
+    ap.add_argument("--receipt", required=True,
+                    help="campaign receipt JSON from "
+                         "run_canonical_multibackend.py")
+    ap.add_argument("--out", required=True,
+                    help="NEW wave-verdict JSON path (protected names "
+                         "refused)")
+    ap.add_argument("--suite", default="benchmarks/suite",
+                    help="canonical suite root for hash verification")
+    ap.add_argument("--manifest", default="benchmarks/suite/manifest.json",
+                    help="suite manifest for hash verification")
+    args = ap.parse_args(argv)
+
+    out_path = Path(args.out)
+    if is_protected_output(out_path):
+        print(f"ingest_wave_results: refusing protected output: {out_path}",
+              file=sys.stderr)
+        return 2
+    try:
+        receipt = json.loads(Path(args.receipt).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"ingest_wave_results: cannot read receipt: {exc}",
+              file=sys.stderr)
+        return 2
+    doc, reason = ingest_receipt(
+        receipt, Path(args.suite), Path(args.manifest))
+    if doc is None:
+        print(f"ingest_wave_results: {reason}", file=sys.stderr)
+        return 2
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    print(f"ingest_wave_results: {reason} -> {out_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

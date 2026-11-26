@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Real canonical .hs -> StgToMstg -> Target differential runner (Track F).
 
-For each canonical ``benchmarks/suite/**`` program this runner:
+For each canonical ``benchmarks/suite/tier1..3`` program this runner:
 
 1. compiles the EXACT SAME ``Main.hs`` with native ``ghc -O2`` and with
    the real in-tree pipeline
@@ -11,6 +11,10 @@ For each canonical ``benchmarks/suite/**`` program this runner:
 2. executes both binaries with the EXACT SAME argv,
 3. asserts byte-identical stdout (INV-TEST-001), and
 4. records BOTH ``native_ms`` and ``target_ms`` from the SAME program.
+
+Every cell carries a deterministic Phase-3 ``verdict`` (see
+``cell_verdict``): ``ok`` (paired with a passing 2-seed canary),
+``unsupported`` (honest compiler refusal), or ``compile_error``.
 
 INV-TEST-003 guard: a target timing is NEVER paired with a native timing
 unless both binaries were compiled from the same canonical source file
@@ -39,12 +43,43 @@ from pathlib import Path
 
 TARGETS = ("clr", "wasmgc", "llvm-pb")
 
+# Phase-3 campaign coverage (WO-CANON-MB-PHASE3): every tier ships to
+# every target; backends that cannot lower a construct yet report an
+# honest per-cell gap instead of skipping the tier.
+DEFAULT_TIERS = ("tier1", "tier2", "tier3")
+
 STATUS_PAIRED = "paired"
 STATUS_GAP = "unsupported-canonical-gap"
 STATUS_NATIVE_FAILED = "native-compile-or-run-failed"
 STATUS_MISMATCH = "stdout-mismatch"
 STATUS_TARGET_EXEC_FAILED = "target-execute-failed"
 STATUS_TIMEOUT = "execute-timeout"
+
+# Phase-3 report vocabulary (WO-CANON-MB-PHASE3): every cell normalizes
+# to one deterministic verdict. The fine-grained ``STATUS_*`` strings
+# above are kept verbatim (receipt/test compatibility); ``cell_verdict``
+# is the single mapping to the report vocabulary.
+VERDICT_OK = "ok"
+VERDICT_UNSUPPORTED = "unsupported"
+VERDICT_COMPILE_ERROR = "compile_error"
+
+
+def cell_verdict(status: object) -> str:
+    """Normalize a runner cell status to the Phase-3 report verdict.
+
+    ``paired`` (byte-identical stdout on both seeds, both timings
+    recorded) is ``ok``; an honest compiler refusal
+    (``unsupported-canonical-gap``) is ``unsupported``; every other
+    terminal status (native failure, stdout mismatch, target execute
+    failure, timeout) is ``compile_error``. Unknown statuses fail
+    closed to ``compile_error`` -- no ratio may be reported on an
+    unrecognized status, and ingest refuses unknown statuses outright.
+    """
+    if status == STATUS_PAIRED:
+        return VERDICT_OK
+    if status == STATUS_GAP:
+        return VERDICT_UNSUPPORTED
+    return VERDICT_COMPILE_ERROR
 
 
 def sha256_file(path: Path) -> str:
@@ -204,7 +239,7 @@ def main() -> int:
     ap.add_argument("--wasmtime", default="wasmtime")
     ap.add_argument("--clang", default="clang")
     ap.add_argument("--out", required=True, help="NEW receipt JSON path")
-    ap.add_argument("--tiers", default="tier1,tier2")
+    ap.add_argument("--tiers", default=",".join(DEFAULT_TIERS))
     ap.add_argument("--targets", default=",".join(TARGETS))
     ap.add_argument("--iterations", type=int, default=3)
     ap.add_argument("--warmup", type=int, default=1)
@@ -260,6 +295,16 @@ def main() -> int:
 
     paired = sum(1 for r in results if r["status"] == STATUS_PAIRED)
     gaps = sum(1 for r in results if r["status"] == STATUS_GAP)
+    verdict_counts = {
+        VERDICT_OK: sum(1 for r in results
+                       if cell_verdict(r.get("status")) == VERDICT_OK),
+        VERDICT_UNSUPPORTED: sum(
+            1 for r in results
+            if cell_verdict(r.get("status")) == VERDICT_UNSUPPORTED),
+        VERDICT_COMPILE_ERROR: sum(
+            1 for r in results
+            if cell_verdict(r.get("status")) == VERDICT_COMPILE_ERROR),
+    }
     provenance = receipt_provenance(results)
     canary_passed = provenance["seeded_canary_passed_cells"]
     canary_failed = provenance["seeded_canary_failed_cells"]
@@ -287,6 +332,7 @@ def main() -> int:
             "cells": len(results),
             "paired": paired,
             "unsupported_canonical_gap": gaps,
+            "verdict_counts": verdict_counts,
         },
         "provenance": provenance,
         "note": ("Every paired cell compiled the EXACT SAME canonical "
@@ -354,8 +400,9 @@ def tool_version(cmd: list[str], timeout_s: int) -> str:
         return f"unavailable: {exc}"
 
 
-def run_cell(cell: dict, target: str, args: argparse.Namespace,
-             harness_dir: Path, suite_root: Path, work: Path) -> dict:
+def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
+                    harness_dir: Path, suite_root: Path,
+                    work: Path) -> dict:
     source = Path(cell["source"])
     record: dict = {
         "benchmark": cell["benchmark"],
@@ -577,6 +624,21 @@ def run_cell(cell: dict, target: str, args: argparse.Namespace,
                       f"n={len(native_samples)} samples each side; "
                       f"seeded_canary_passed="
                       f"{record.get('seeded_canary_passed')}")
+    return record
+
+
+def run_cell(cell: dict, target: str, args: argparse.Namespace,
+             harness_dir: Path, suite_root: Path, work: Path) -> dict:
+    """Run one benchmark x target cell, stamped with a Phase-3 verdict.
+
+    Thin wrapper over ``_run_cell_inner``: the inner function owns every
+    terminal status path, and the wrapper is the single place that
+    normalizes ``status`` to ``verdict`` (``ok`` | ``unsupported`` |
+    ``compile_error``), so no path can emit a cell without a verdict.
+    """
+    record = _run_cell_inner(cell, target, args, harness_dir, suite_root,
+                             work)
+    record["verdict"] = cell_verdict(record.get("status"))
     return record
 
 
