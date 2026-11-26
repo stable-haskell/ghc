@@ -48,8 +48,12 @@ STATUSES = tuple(RGB)
 # ``RGB`` at render time so the legend always matches the canvas pixels.
 STATUS_DESCRIPTIONS = {
     "PASS": "test compiled & matched expected output/behavior",
-    "FAIL": "test failed (compile error, runtime error, or output/stderr mismatch)",
-    "EXPECTED_BROKEN": "marked expect_broken in upstream .T",
+    "FAIL": ("test failed -- buckets FAIL:COMPILE, FAIL:COMPILE_TIMEOUT, "
+             "FAIL:RUNTIME, FAIL:OUTPUT_MISMATCH, FAIL:STDERR_MISMATCH, "
+             "FAIL:EXIT_CODE_MISMATCH "
+             "(compile error, runtime error, or output/stderr mismatch)"),
+    "EXPECTED_BROKEN": ("marked expect_broken in upstream .T "
+                        "(upstream expected fail)"),
     "UNEXPECTED_PASS": "marked expect_broken upstream but passed",
     "BLOCKED": "requires harness features outside standalone .T runner "
                "(e.g. Makefile/GHCi/multi-stage)",

@@ -854,5 +854,243 @@ class HtmlUx3Test(unittest.TestCase):
         self.assertIn("of 6069 stock-passing", doc)
 
 
+class MultiwayUx4Test(unittest.TestCase):
+    """WO-PIXEL-MULTIWAY-UX: multi-way facet rows + live HTML verification.
+
+    INV-QUAL-007 triad on a 4-facet multi-row store: ``stock-ghc-oracle``
+    baseline plus ``jvm-temurin`` ``normal`` (6 rows) / ``optasm`` (2
+    rows) / ``O2`` (1 row).  The viewer renders one facet at a time with
+    the stock row pinned, so multi-way comparison means: honest per-way
+    labels, stock parity % on every row card, greening delta vs the
+    prior row of the same facet, and a 5-marker per-column history that
+    caps cleanly once a facet grows past five rows.
+    """
+
+    STOCK = "stock-ghc-oracle"
+
+    def _multiway(self):
+        catalog = {"bands": [{"order": 1, "id": "b-one"}],
+                   "tests": [
+                       {"id": "s:a", "b": 1, "s": "s", "f": "s/all.T",
+                        "l": 1, "n": "a", "r": "compile", "col": 0},
+                       {"id": "s:b", "b": 1, "s": "s", "f": "s/all.T",
+                        "l": 2, "n": "b", "r": "compile", "col": 1},
+                       {"id": "s:c", "b": 1, "s": "s", "f": "s/all.T",
+                        "l": 3, "n": "c", "r": "compile", "col": 2},
+                       {"id": "s:d", "b": 1, "s": "s", "f": "s/all.T",
+                        "l": 4, "n": "d", "r": "compile", "col": 3},
+                   ]}
+
+        def run(rid, commit, ts, target, way, outcomes):
+            return {"run_id": rid, "commit": commit, "timestamp": ts,
+                    "target": target, "way": way, "outcomes": outcomes}
+
+        runs_data = {"runs": [
+            run("s0", "UNBOUND:stock-oracle", "2026-01-01T00:00:00+00:00",
+                self.STOCK, "normal",
+                {"s:a": "PASS", "s:b": "PASS",
+                 "s:c": "FAIL", "s:d": "PASS"}),
+            run("n1", "111111111111", "2026-01-02T00:00:00+00:00",
+                "jvm-temurin", "normal",
+                {"s:a": "PASS", "s:b": "FAIL:COMPILE",
+                 "s:c": "NOT_RUN", "s:d": "PASS"}),
+            run("n2", "222222222222", "2026-01-03T00:00:00+00:00",
+                "jvm-temurin", "normal",
+                {"s:a": "PASS", "s:b": "PASS",
+                 "s:c": "FAIL:RUNTIME", "s:d": "PASS"}),
+            run("n3", "333333333333", "2026-01-04T00:00:00+00:00",
+                "jvm-temurin", "normal",
+                {"s:a": "FAIL:OUTPUT_MISMATCH", "s:b": "PASS",
+                 "s:c": "PASS", "s:d": "SKIPPED"}),
+            run("n4", "444444444444", "2026-01-05T00:00:00+00:00",
+                "jvm-temurin", "normal",
+                {"s:a": "PASS", "s:b": "FAIL:STDERR_MISMATCH",
+                 "s:c": "EXPECTED_BROKEN", "s:d": "BLOCKED"}),
+            run("n5", "555555555555", "2026-01-06T00:00:00+00:00",
+                "jvm-temurin", "normal",
+                {"s:a": "PASS", "s:b": "FAIL",
+                 "s:c": "FAIL", "s:d": "PASS"}),
+            run("n6", "666666666666", "2026-01-07T00:00:00+00:00",
+                "jvm-temurin", "normal",
+                {"s:a": "PASS", "s:b": "PASS",
+                 "s:c": "PASS", "s:d": "UNEXPECTED_PASS"}),
+            run("o1", "111111111111", "2026-01-02T00:00:00+00:00",
+                "jvm-temurin", "optasm",
+                {"s:a": "PASS", "s:b": "FAIL:COMPILE_TIMEOUT",
+                 "s:c": "PASS", "s:d": "SKIPPED"}),
+            run("o2", "222222222222", "2026-01-03T00:00:00+00:00",
+                "jvm-temurin", "optasm",
+                {"s:a": "PASS", "s:b": "FAIL:EXIT_CODE_MISMATCH",
+                 "s:c": "EXPECTED_BROKEN", "s:d": "PASS"}),
+            run("t1", "111111111111", "2026-01-02T00:00:00+00:00",
+                "jvm-temurin", "O2",
+                {"s:a": "FAIL:RUNTIME", "s:b": "PASS",
+                 "s:c": "PASS", "s:d": "PASS"}),
+        ]}
+        return catalog, runs_data
+
+    def test_regression_fine_grained_fail_codes_named_in_legend(self):
+        # Regression: every FAIL:* verdict the matrix runner emits
+        # bucketed to coarse FAIL, but no code string appeared anywhere
+        # in the HTML -- a red pixel was undecodable in the viewer.
+        # The legend now names each bucketed code (plus the upstream
+        # "expected fail" wording behind EXPECTED_BROKEN).
+        catalog, runs_data = self._multiway()
+        for code in ("FAIL:COMPILE", "FAIL:COMPILE_TIMEOUT",
+                     "FAIL:RUNTIME", "FAIL:OUTPUT_MISMATCH",
+                     "FAIL:STDERR_MISMATCH", "FAIL:EXIT_CODE_MISMATCH"):
+            with self.subTest(code=code):
+                self.assertEqual(tpm.canonical_status(code), "FAIL")
+        doc = tpm.render_html(catalog, runs_data)
+        for code in ("FAIL:COMPILE", "FAIL:COMPILE_TIMEOUT",
+                     "FAIL:RUNTIME", "FAIL:OUTPUT_MISMATCH",
+                     "FAIL:STDERR_MISMATCH", "FAIL:EXIT_CODE_MISMATCH"):
+            with self.subTest(code=code):
+                self.assertIn(code, doc)
+        self.assertIn("expected fail", doc.lower())
+
+    def test_positive_multiway_facets_and_honest_labels(self):
+        # Positive (+): all four facets ingest to their own row sets
+        # and every way renders its honest flags (never bare optasm
+        # on the managed target); the stock baseline row pins cleanly.
+        catalog, runs_data = self._multiway()
+        expect_rows = {(self.STOCK, "normal"): 1,
+                       ("jvm-temurin", "normal"): 6,
+                       ("jvm-temurin", "optasm"): 2,
+                       ("jvm-temurin", "O2"): 1}
+        for (target, way), nrows in expect_rows.items():
+            with self.subTest(facet=(target, way)):
+                fruns = tpm.facet_runs(runs_data["runs"], target, way)
+                self.assertEqual(len(fruns), nrows)
+                matrix = tpm.facet_matrix(catalog, fruns)
+                self.assertEqual(len(matrix), nrows)
+                self.assertTrue(all(len(row) == 4 for row in matrix))
+        self.assertEqual(tpm.facet_display_label("jvm-temurin", "normal"),
+                         "jvm-temurin / normal (-O0)")
+        self.assertEqual(tpm.facet_display_label("jvm-temurin", "optasm"),
+                         "jvm-temurin / opt (-O1)")
+        self.assertEqual(tpm.facet_display_label("jvm-temurin", "O2"),
+                         "jvm-temurin / O2 (-O2)")
+        self.assertEqual(
+            tpm.facet_display_label(self.STOCK, "normal"),
+            "stock-ghc-oracle / normal (-O0)")
+        for token in ("MANAGED_RE", "function wayLabel", "facetLabel",
+                      "function wayTip", "opt (-O1)", "O2 (-O2)"):
+            self.assertIn(token, tpm.VIEWER_JS)
+        doc = tpm.render_html(catalog, runs_data)
+        for token in ("stockpill", "rowlabels", "tip-trend",
+                      "window.PIXEL_MATRIX"):
+            self.assertIn(token, doc)
+        payload = tpm.viewer_payload(catalog, runs_data)
+        normal = [r for r in payload["runs"]
+                  if r["target"] == "jvm-temurin" and r["way"] == "normal"]
+        self.assertEqual([r["commit"][:6] for r in normal],
+                         ["111111", "222222", "333333",
+                          "444444", "555555", "666666"])
+
+    def test_positive_parity_vs_stock_and_delta_vs_prior(self):
+        # Positive (+): newest normal row (P/P/P/U) scores 2/3 stock
+        # parity (d went UNEXPECTED_PASS, missing stock parity) and a
+        # +2/-1 greening delta vs the prior row (b,c greened; d reddened).
+        catalog, runs_data = self._multiway()
+        (counts, parity_pct, parity_denom, delta_g, delta_r,
+         latest, prev, _base, target, way) = tpm._latest_scope_stats(
+             catalog, runs_data)
+        self.assertEqual((target, way), ("jvm-temurin", "normal"))
+        self.assertEqual(counts["PASS"], 3)
+        self.assertEqual(counts["UNEXPECTED_PASS"], 1)
+        self.assertEqual(parity_denom, 3)
+        self.assertAlmostEqual(parity_pct, 100.0 * 2 / 3)
+        self.assertEqual((delta_g, delta_r), (2, 1))
+        self.assertEqual(latest["run_id"], "n6")
+        self.assertEqual(prev["run_id"], "n5")
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn("<b>3 / 4</b>", doc)
+        self.assertIn("<b>66.7%</b><span>of 3 stock-passing</span>", doc)
+        self.assertIn("<b>+2 / -1</b>", doc)
+
+    def test_positive_reset_gutter_tooltips_five_marker_history(self):
+        # Positive (+): one-click Reset -> All, hash-only left gutter
+        # with stock pill, rich hover cards, and the per-column trend
+        # capped at five markers across the six normal rows.
+        import re
+        catalog, runs_data = self._multiway()
+        doc = tpm.render_html(catalog, runs_data)
+        for token in ("_all_", "All bands", "Show All", "showAll",
+                      "Reset", "Escape", "Esc to reset", "defaultFacet",
+                      "resetBand", "shortHash"):
+            with self.subTest(token=token):
+                self.assertIn(token, doc + tpm.VIEWER_JS)
+        self.assertIn("shortHash(base.r.commit) + ' stock'", tpm.VIEWER_JS)
+        self.assertIn("labelDiv(shortHash(row.r.commit)", tpm.VIEWER_JS)
+        # The gutter stays hash-only: row counts and parity/delta lines
+        # live in the hover card, never in the label text.
+        self.assertNotIn("stock-parity", tpm.VIEWER_JS)
+        self.assertNotIn(" green'", tpm.VIEWER_JS)
+        self.assertNotIn(" red'", tpm.VIEWER_JS)
+        # Left-aligned gutter: the .rowlabel rule sets no centering or
+        # right alignment (default UA left wins inside the flex column).
+        m = re.search(r"\.rowlabel\{[^}]*\}", doc)
+        self.assertIsNotNone(m)
+        self.assertNotIn("text-align", m.group(0))
+        for token in ("tip-head", "tip-runner", "tip-trend", "trendHtml",
+                      "pixelCardFor", "rowCardHtml", "rowSummaryLine",
+                      "showTip", "placeTip", "commit_subject", "timestamp",
+                      "ring", "% of stock", "vs prior", "Only stock-passing",
+                      "Highlight newly green"):
+            with self.subTest(token=token):
+                self.assertIn(token, doc + tpm.VIEWER_JS)
+        # Six normal rows engage the five-marker cap exactly.
+        fruns = tpm.facet_runs(runs_data["runs"],
+                               "jvm-temurin", "normal")
+        self.assertEqual(len(fruns), 6)
+        self.assertIn("fr.length - 5", tpm.VIEWER_JS)
+        self.assertEqual(min(5, len(fruns)), 5)
+        # Static first paint scores the newest normal row live.
+        for status, want in (("PASS", 3), ("UNEXPECTED_PASS", 1),
+                             ("FAIL", 0), ("NOT_RUN", 0)):
+            self.assertIn('<b>%s</b> <b class="legcount">%d</b>'
+                          % (status, want), doc)
+
+    def test_negative_corrupt_multiway_store_fails_closed(self):
+        # Negative (-): one corrupt cell poisons its facet loudly, an
+        # unknown way never rewrites its label, and unequal-shape
+        # diffs refuse instead of silently truncating rows.
+        import copy
+        catalog, runs_data = self._multiway()
+        bad = copy.deepcopy(runs_data)
+        bad["runs"][7]["outcomes"]["s:a"] = "BOGUS_STATUS"
+        with self.assertRaises(ValueError):
+            tpm.viewer_payload(catalog, bad)
+        with self.assertRaises(ValueError):
+            tpm.render_html(catalog, bad)
+        self.assertEqual(tpm.way_display_label("mystery-way",
+                                               "jvm-temurin"),
+                         "mystery-way")
+        with self.assertRaises(ValueError):
+            tpm.diff_matrices([["PASS", "FAIL"]], [["PASS"]])
+
+    def test_live_pinned_html_renders_multiway_ux(self):
+        # Live verification on the pinned 10,796-column store: the
+        # re-rendered page carries every multi-way UX control.
+        catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+        runs_data = json.loads(
+            (REPO / "docs" / "reports" / "testsuite-pixel-normal.json")
+            .read_text(encoding="utf-8"))
+        self.assertEqual(tpm._default_facet_target_way(runs_data),
+                         ("jvm-temurin", "normal"))
+        doc = tpm.render_html(catalog, runs_data)
+        for token in ("_all_", "Reset", "Escape", "Color Legend",
+                      "stockpill", "rowlabels", "trendHtml",
+                      "rowCardHtml", "pixelCardFor", "% of stock",
+                      "Only stock-passing", "Highlight newly green",
+                      "FAIL:COMPILE", "FAIL:COMPILE_TIMEOUT",
+                      "FAIL:RUNTIME", "FAIL:OUTPUT_MISMATCH",
+                      "FAIL:STDERR_MISMATCH", "FAIL:EXIT_CODE_MISMATCH",
+                      "MANAGED_RE", "opt (-O1)"):
+            with self.subTest(token=token):
+                self.assertIn(token, doc + tpm.VIEWER_JS)
+
+
 if __name__ == "__main__":
     unittest.main()
