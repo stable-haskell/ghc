@@ -1148,5 +1148,170 @@ class MultiwayUx4Test(unittest.TestCase):
                 self.assertIn(token, doc + tpm.VIEWER_JS)
 
 
+class CompositionChartTest(unittest.TestCase):
+    """WO-PIXEL-STACKED-COMPOSITION-CHART INV-QUAL-007 triad.
+
+    Stacked Test-Composition-Over-Time chart: fine-grained FAIL:COMPILE
+    (C) / TIMEOUT (T) codes travel in a parallel payload dict while the
+    coarse pixel raster stays intact; small histories render stacked
+    bars, long histories render a stacked area, and empty scopes degrade
+    without NaN coordinates or JS division-by-zero.
+    """
+
+    def _catalog(self, n=4):
+        tests = [{"id": "s:t%d" % i, "b": 1, "s": "s", "f": "s/all.T",
+                  "l": i + 1, "n": "t%d" % i, "r": "compile", "col": i}
+                 for i in range(n)]
+        return {"bands": [{"order": 1, "id": "b-one"}], "tests": tests}
+
+    def _run(self, rid, commit, ts, target, way, outcomes):
+        return {"run_id": rid, "commit": commit, "timestamp": ts,
+                "target": target, "way": way, "outcomes": outcomes}
+
+    def _stock(self):
+        return self._run("stock", "UNBOUND:stock-oracle",
+                         "2026-01-01T00:00:00+00:00",
+                         "stock-ghc-oracle", "normal",
+                         {"s:t0": "PASS", "s:t1": "PASS",
+                          "s:t2": "FAIL", "s:t3": "PASS"})
+
+    def _jvm_row(self, k):
+        verdicts = ["PASS", "FAIL", "FAIL:COMPILE",
+                    "FAIL:COMPILE_TIMEOUT", "FAIL:RUN_TIMEOUT",
+                    "EXPECTED_BROKEN", "UNEXPECTED_PASS",
+                    "BLOCKED", "SKIPPED", "NOT_RUN"]
+        outcomes = {"s:t%d" % i: verdicts[(k + i) % len(verdicts)]
+                    for i in range(4)}
+        return self._run("j%d" % k, "%040d" % (k + 1),
+                         "2026-01-%02dT00:00:00+00:00" % (k + 2),
+                         "jvm", "normal", outcomes)
+
+    def test_positive_bars_small_history(self):
+        # Positive (+): stock + 2 commits render crisp stacked bars with
+        # the full bucket set and a dashed baseline divider.
+        catalog = self._catalog()
+        runs_data = {"runs": [self._stock(), self._jvm_row(0),
+                              self._jvm_row(1)]}
+        series, show_base = tpm._composition_series(
+            catalog, runs_data, "jvm", "normal")
+        self.assertEqual(len(series), 3)
+        self.assertTrue(show_base)
+        self.assertTrue(series[0]["isBaseline"])
+        # Fine buckets split C/T out of the coarse FAIL red
+        # (t0 PASS, t1 FAIL, t2 FAIL:COMPILE, t3 COMPILE_TIMEOUT).
+        self.assertEqual(series[1]["counts"]["FAIL:COMPILE"], 1)
+        self.assertEqual(series[1]["counts"]["TIMEOUT"], 1)
+        self.assertEqual(series[1]["counts"]["FAIL"], 1)
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn('<svg id="compositionChart"', doc)
+        self.assertIn('height="128"', doc)
+        self.assertIn('data-mode="bars"', doc)
+        self.assertIn("Test Composition Over Time", doc)
+        self.assertIn("tabular-nums", doc)
+        for token in ("PASS", "FAIL", "FAIL:COMPILE", "TIMEOUT",
+                      "BLOCKED", "SKIPPED", "comp-bar", "stroke-dasharray",
+                      'rx="2"', "compTip", "compLegend", "compSubtitle",
+                      "100%", "50%", "0%"):
+            with self.subTest(token=token):
+                self.assertIn(token, doc)
+        for color in ("#22c55e", "#ef4444", "#f97316", "#ec4899",
+                      "#a855f7", "#334155"):
+            with self.subTest(color=color):
+                self.assertIn(color, doc)
+        self.assertNotIn("NaN", doc)
+
+    def test_positive_area_large_history(self):
+        # Positive (+): 7+ slots switch to the 100% stacked area with a
+        # hover rule, dots layer, and overlay.
+        catalog = self._catalog()
+        runs_data = {"runs": [self._stock()] +
+                     [self._jvm_row(k) for k in range(7)]}
+        series, _ = tpm._composition_series(catalog, runs_data, "jvm",
+                                            "normal")
+        self.assertEqual(len(series), 8)
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn('<svg id="compositionChart"', doc)
+        self.assertIn('data-mode="area"', doc)
+        for token in ("comp-layer", "compOverlay", "compHover", "compRule",
+                      "compDots", "FAIL:COMPILE", "TIMEOUT", "renderComposition",
+                      "compSvg", "compTipHtml", "wireCompBars",
+                      "No composition data for this scope"):
+            with self.subTest(token=token):
+                self.assertIn(token, doc + tpm.VIEWER_JS)
+        self.assertNotIn("NaN", doc)
+        self.assertNotIn("Infinity", doc)
+
+    def test_positive_fine_codes_keep_coarse_pixels(self):
+        # Positive (+): C/T ride a parallel dict; the coarse raster and
+        # every existing pixel color stay byte-identical.
+        catalog = self._catalog()
+        runs_data = {"runs": [self._jvm_row(0)]}
+        payload = tpm.viewer_payload(catalog, runs_data)
+        prow = payload["runs"][0]
+        self.assertEqual(prow["outcomes"], {"0": "P", "1": "F",
+                                            "2": "F", "3": "F"})
+        self.assertEqual(prow["fine"], {"0": "P", "1": "F",
+                                        "2": "C", "3": "T"})
+        self.assertEqual(tpm.fine_bucket("FAIL:COMPILE"), "FAIL:COMPILE")
+        self.assertEqual(tpm.fine_bucket("FAIL:COMPILE_TIMEOUT"),
+                         "TIMEOUT")
+        self.assertEqual(tpm.fine_bucket("FAIL:RUN_TIMEOUT"), "TIMEOUT")
+        self.assertEqual(tpm.fine_bucket("FAIL:TIMEOUT"), "TIMEOUT")
+        self.assertEqual(tpm.fine_bucket("FAIL:RUNTIME"), "FAIL")
+        self.assertEqual(tpm.fine_bucket("PASS"), "PASS")
+        self.assertEqual(tpm._FINE_CHAR["FAIL:COMPILE"], "C")
+        self.assertEqual(tpm._FINE_CHAR["TIMEOUT"], "T")
+        with self.assertRaises(ValueError):
+            tpm.fine_bucket("BOGUS_STATUS")
+
+    def test_positive_live_rerender(self):
+        # Positive (+): the pinned 10,796-column store re-renders with
+        # the chart (stock + 1 jvm-temurin row -> bars) and real C/T
+        # swatches, with zero NaN coordinates.
+        catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+        runs_data = json.loads(
+            (REPO / "docs" / "reports" / "testsuite-pixel-normal.json")
+            .read_text(encoding="utf-8"))
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn('<svg id="compositionChart"', doc)
+        self.assertIn('data-mode="bars"', doc)
+        for token in ("Test Composition Over Time", "FAIL:COMPILE",
+                      "TIMEOUT", "#f97316", "#ec4899", "compTip",
+                      "renderComposition"):
+            with self.subTest(token=token):
+                self.assertIn(token, doc + tpm.VIEWER_JS)
+        self.assertNotIn("NaN", doc)
+        self.assertNotIn("Infinity", doc)
+
+    def test_negative_empty_and_not_run_scope_degrades(self):
+        # Negative (-): empty/all-NOT_RUN scopes and zero-match search
+        # filters degrade to a labeled empty chart -- never NaN, never
+        # a JS division-by-zero.
+        catalog = self._catalog()
+        # A facet with no recorded outcomes at all: every cell NOT_RUN.
+        runs_data = {"runs": [self._run(
+            "j0", "abcdef1234567890abcd", "2026-01-02T00:00:00+00:00",
+            "jvm", "normal", {})]}
+        series, _ = tpm._composition_series(catalog, runs_data, "jvm",
+                                            "normal")
+        self.assertEqual(series[0]["counts"]["NOT_RUN"], 4)
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn('<svg id="compositionChart"', doc)
+        self.assertIn("NOT_RUN", doc)
+        self.assertNotIn("NaN", doc)
+        self.assertNotIn("Infinity", doc)
+        # An unknown band selects zero columns: labeled empty SVG.
+        empty_series, _ = tpm._composition_series(
+            catalog, runs_data, "jvm", "normal", band=999)
+        self.assertEqual(empty_series[0]["total"], 0)
+        svg = tpm._composition_svg(empty_series, False)
+        self.assertIn("No composition data for this scope", svg)
+        self.assertNotIn("NaN", svg)
+        self.assertIn("No composition data for this scope", tpm.VIEWER_JS)
+        # Every live division is guarded by a zero-total check.
+        self.assertIn("entry.total ?", tpm.VIEWER_JS)
+        self.assertIn("series.every", tpm.VIEWER_JS)
+
+
 if __name__ == "__main__":
     unittest.main()

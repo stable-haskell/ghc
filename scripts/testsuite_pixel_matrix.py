@@ -981,6 +981,50 @@ _STATUS_CHAR = {"PASS": "P", "FAIL": "F", "EXPECTED_BROKEN": "E",
                 "NOT_RUN": "N"}
 _CHAR_STATUS = {v: k for k, v in _STATUS_CHAR.items()}
 
+# Fine-grained composition buckets: the coarse raster keeps ``F`` for every
+# ``FAIL:*`` verdict (see ``_STATUS_CHAR``), while the stacked composition
+# chart splits compile errors (``C``) and timeouts (``T``) out of generic
+# runtime/diff failures (``F``) so they stay distinguishable end to end.
+# ``fine`` travels as a parallel per-run dict in :func:`viewer_payload`;
+# the coarse ``outcomes`` dict (and every pixel color) is untouched.
+FINE_ORDER = ("PASS", "UNEXPECTED_PASS", "EXPECTED_BROKEN", "FAIL",
+              "FAIL:COMPILE", "TIMEOUT", "BLOCKED", "SKIPPED", "NOT_RUN")
+_FINE_CHAR = {"PASS": "P", "UNEXPECTED_PASS": "U", "EXPECTED_BROKEN": "E",
+              "FAIL": "F", "FAIL:COMPILE": "C", "TIMEOUT": "T",
+              "BLOCKED": "B", "SKIPPED": "S", "NOT_RUN": "N"}
+_CHAR_FINE = {v: k for k, v in _FINE_CHAR.items()}
+COMP_COLORS = {"PASS": "#22c55e", "UNEXPECTED_PASS": "#06b6d4",
+               "EXPECTED_BROKEN": "#f59e0b", "FAIL": "#ef4444",
+               "FAIL:COMPILE": "#f97316", "TIMEOUT": "#ec4899",
+               "BLOCKED": "#a855f7", "SKIPPED": "#334155",
+               "NOT_RUN": "#0f172a"}
+# Legend buckets always shown (even at zero) so the six key swatches stay
+# stable across facets; UNEXPECTED_PASS / EXPECTED_BROKEN / NOT_RUN join
+# only when non-zero in the active scope.
+COMP_ALWAYS = ("PASS", "FAIL", "FAIL:COMPILE", "TIMEOUT", "BLOCKED",
+               "SKIPPED")
+
+
+def fine_bucket(status):
+    """Bucket a run-store verdict to a fine composition bucket.
+
+    ``FAIL:COMPILE`` (exactly) maps to ``FAIL:COMPILE``; any other
+    ``FAIL:*`` verdict containing ``TIMEOUT`` (``FAIL:COMPILE_TIMEOUT``,
+    ``FAIL:RUN_TIMEOUT``, ``FAIL:TIMEOUT``) maps to ``TIMEOUT``; every
+    other verdict buckets through :func:`canonical_status`.  Genuinely
+    unknown strings raise ``ValueError`` via ``canonical_status``.
+    """
+    if status == "FAIL:COMPILE":
+        return "FAIL:COMPILE"
+    if (isinstance(status, str) and "TIMEOUT" in status
+            and ":" in status):
+        try:
+            if canonical_status(status) == "FAIL":
+                return "TIMEOUT"
+        except ValueError:
+            raise
+    return canonical_status(status)
+
 VIEWER_JS = r"""
 'use strict';
 const PAY = window.PIXEL_MATRIX;
@@ -1151,6 +1195,7 @@ function render() {
   updateKpis(fr, colIdx, base);
   updateBandBars(fr);
   renderRows(fr, colIdx, base, showBase);
+  renderComposition(fr, colIdx, base, showBase);
   last = {off, W, H, showBase, fr, colIdx, base};
   return {fr, off};
 }
@@ -1484,6 +1529,7 @@ if (searchEl) searchEl.addEventListener('input', (ev) => {
   if (!q) {
     if (countEl) countEl.textContent = '';
     if (clearBtn) clearBtn.style.display = 'none';
+    render();
     return;
   }
   const hits = cols.map((c, i) => i)
@@ -1495,8 +1541,10 @@ if (searchEl) searchEl.addEventListener('input', (ev) => {
     const i = hits[0];
     const w = Math.max(50, Math.floor(cols.length / 40));
     view.x0 = Math.max(0, i - 8); view.x1 = Math.min(cols.length, view.x0 + w);
-    render();
   }
+  // Always re-render (even on zero matches) so the composition chart
+  // recomputes over the search-filtered subset and degrades cleanly.
+  render();
 });
 const searchClearBtn = document.getElementById('searchClear');
 if (searchClearBtn) searchClearBtn.onclick = () => {
@@ -1535,6 +1583,238 @@ cv.addEventListener('wheel', (ev) => {
   view.x0 = Math.max(0, Math.floor(cx - nw / 2)); view.x1 = Math.min(cols.length, view.x0 + nw);
   render();
 }, {passive: false});
+// ---- Stacked test-composition-over-time chart (inline SVG, no deps) ----
+// Fine-grained buckets: the coarse raster keeps F for every FAIL:*
+// verdict, while the chart splits FAIL:COMPILE (C) and FAIL:*TIMEOUT*
+// (T) out of generic runtime/diff failures (F).  Per-run `fine` dicts
+// from viewer_payload carry the C/T codes; payloads without them fall
+// back to the coarse char (F stays F).
+const COMP_COLORS = {P:'#22c55e',U:'#06b6d4',E:'#f59e0b',F:'#ef4444',C:'#f97316',T:'#ec4899',B:'#a855f7',S:'#334155',N:'#0f172a'};
+const COMP_NAMES = {P:'PASS',U:'UNEXPECTED_PASS',E:'EXPECTED_BROKEN',F:'FAIL',C:'FAIL:COMPILE',T:'TIMEOUT',B:'BLOCKED',S:'SKIPPED',N:'NOT_RUN'};
+const COMP_ORDER = ['P','U','E','F','C','T','B','S','N'];
+const COMP_ALWAYS = ['P','F','C','T','B','S'];
+const COMP_VB_W = 960, COMP_VB_H = 128, COMP_ML = 36, COMP_MR = 8, COMP_MT = 8, COMP_MB = 18;
+function cellFine(fr, c) {
+  const fx = fr.r.fine;
+  if (fx && fx[String(c)] != null && COMP_COLORS[fx[String(c)]]) return fx[String(c)];
+  return cellStatus(fr, c);
+}
+function searchQuery() {
+  const el = document.getElementById('search');
+  return el ? el.value.trim().toLowerCase() : '';
+}
+function compCols(colIdx) {
+  const q = searchQuery();
+  if (!q) return colIdx;
+  return colIdx.filter(i => cols[i].n.toLowerCase().indexOf(q) >= 0 || cols[i].id.toLowerCase().indexOf(q) >= 0);
+}
+function compCounts(frow, colIdx) {
+  const counts = {P:0,U:0,E:0,F:0,C:0,T:0,B:0,S:0,N:0};
+  for (const c of colIdx) {
+    const ch = cellFine(frow, c);
+    if (counts[ch] != null) counts[ch]++;
+    else counts.N++;
+  }
+  return counts;
+}
+function compSeries(fr, colIdx, base, showBase) {
+  const series = [];
+  if (showBase && base) {
+    series.push({commit: base.r.commit || '', subject: base.r.commit_subject || '',
+      timestamp: base.r.timestamp || '', isBaseline: true,
+      counts: compCounts(base, colIdx), total: colIdx.length});
+  }
+  fr.forEach(row => {
+    series.push({commit: row.r.commit || '', subject: row.r.commit_subject || '',
+      timestamp: row.r.timestamp || '', isBaseline: false,
+      counts: compCounts(row, colIdx), total: colIdx.length});
+  });
+  return series;
+}
+function compLegendHtml(series) {
+  const present = {};
+  series.forEach(e => { for (const k in e.counts) if (e.counts[k]) present[k] = 1; });
+  const latest = series.filter(e => !e.isBaseline).slice(-1)[0] || series[series.length - 1];
+  let h = '';
+  COMP_ORDER.forEach(k => {
+    if (COMP_ALWAYS.indexOf(k) < 0 && !present[k]) return;
+    const n = latest ? latest.counts[k] : 0;
+    h += '<span class="compleg" data-bucket="' + COMP_NAMES[k] + '"><span class="swatch" style="background:' +
+      COMP_COLORS[k] + '"></span>' + esc(COMP_NAMES[k]) + ' <b>' + fmtInt(n) + '</b></span>';
+  });
+  return h;
+}
+function compTipHtml(entry) {
+  let rows = '';
+  COMP_ORDER.forEach(k => {
+    const n = entry.counts[k];
+    if (!n) return;
+    const pct = entry.total ? (100 * n / entry.total) : 0;
+    rows += '<div class="comp-row"><span class="sw" style="background:' + COMP_COLORS[k] + '"></span><span>' +
+      esc(COMP_NAMES[k]) + '</span><b>' + fmtInt(n) + ' (' + pct.toFixed(1) + '%)</b></div>';
+  });
+  return '<div class="tip-head"><span class="tip-test">' + esc(shortHash(entry.commit)) + '</span>' +
+    (entry.isBaseline ? '<span class="tip-runner">stock</span>' : '') + '</div>' +
+    '<div class="tip-commit"><b>' + esc(entry.commit || '') + '</b>' +
+    '<span class="tip-subject">' + esc(entry.subject || '(no subject)') + '</span>' +
+    '<span class="tip-ts">' + esc(entry.timestamp || '') + '</span></div>' + rows;
+}
+function compSvg(series, showBase) {
+  const W = COMP_VB_W, ml = COMP_ML, mr = COMP_MR, mt = COMP_MT, mb = COMP_MB;
+  const pl = ml, pt = mt, pw = W - ml - mr, ph = COMP_VB_H - mt - mb;
+  let grid = '';
+  [[1, '100%'], [0.5, '50%'], [0, '0%']].forEach(g => {
+    const y = pt + ph * (1 - g[0]);
+    grid += '<line x1="' + pl + '" y1="' + y.toFixed(1) + '" x2="' + (pl + pw) + '" y2="' + y.toFixed(1) +
+      '" stroke="#1f2937" stroke-width="1"/>' +
+      '<text x="2" y="' + y.toFixed(1) + '" font-size="9" fill="#64748b" text-anchor="start" ' +
+      'dominant-baseline="middle">' + g[1] + '</text>';
+  });
+  const empty = !series.length || series.every(e => !e.total);
+  if (empty) {
+    return grid + '<text x="' + (pl + pw / 2) + '" y="' + (pt + ph / 2) + '" font-size="11" fill="#94a3b8" ' +
+      'text-anchor="middle">No composition data for this scope</text>';
+  }
+  const n = series.length, slotW = pw / n;
+  const mode = n <= 6 ? 'bars' : 'area';
+  let body = '<g data-mode="' + mode + '">';
+  if (showBase && n > 1) {
+    const dx = pl + slotW;
+    body += '<line x1="' + dx.toFixed(1) + '" y1="' + pt + '" x2="' + dx.toFixed(1) + '" y2="' + (pt + ph) +
+      '" stroke="#475569" stroke-width="1" stroke-dasharray="3 3"/>';
+  }
+  if (mode === 'bars') {
+    series.forEach((entry, i) => {
+      const barW = Math.min(slotW * 0.62, 48);
+      const bx = pl + i * slotW + (slotW - barW) / 2, bot = pt + ph;
+      body += '<clipPath id="compClipLive' + i + '"><rect x="' + bx.toFixed(1) + '" y="' + pt + '" width="' +
+        barW.toFixed(1) + '" height="' + ph + '" rx="2"/></clipPath>';
+      body += '<g class="comp-bar" data-i="' + i + '"><g clip-path="url(#compClipLive' + i + ')">';
+      let y = bot;
+      COMP_ORDER.forEach(k => {
+        const frac = entry.total ? entry.counts[k] / entry.total : 0;
+        const sh = frac * ph;
+        if (sh > 0) {
+          y -= sh;
+          body += '<rect x="' + bx.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + barW.toFixed(1) +
+            '" height="' + sh.toFixed(1) + '" fill="' + COMP_COLORS[k] + '"/>';
+        }
+      });
+      body += '</g>';
+      const cx = pl + i * slotW + slotW / 2;
+      body += '<text x="' + cx.toFixed(1) + '" y="' + (pt + ph + 13) + '" font-size="9" fill="#94a3b8" ' +
+        'text-anchor="middle">' + esc(shortHash(entry.commit)) + '</text></g>';
+    });
+  } else {
+    const xs = series.map((_, i) => pl + slotW * (i + 0.5));
+    let cum = series.map(() => 0);
+    COMP_ORDER.forEach(k => {
+      const lo = cum.slice();
+      cum = cum.map((v, i) => v + (series[i].total ? series[i].counts[k] / series[i].total : 0));
+      const live = cum.some(v => v > 0) && cum.some((v, i) => v !== lo[i]);
+      if (!live) return;
+      let d = 'M' + xs[0].toFixed(1) + ',' + (pt + ph * (1 - cum[0])).toFixed(1);
+      for (let i = 1; i < xs.length; i++) d += 'L' + xs[i].toFixed(1) + ',' + (pt + ph * (1 - cum[i])).toFixed(1);
+      for (let i = xs.length - 1; i >= 0; i--) d += 'L' + xs[i].toFixed(1) + ',' + (pt + ph * (1 - lo[i])).toFixed(1);
+      d += 'Z';
+      body += '<path class="comp-layer" data-bucket="' + COMP_NAMES[k] + '" d="' + d + '" fill="' + COMP_COLORS[k] + '"/>';
+    });
+    const step = Math.max(1, Math.ceil(n / 12));
+    series.forEach((entry, i) => {
+      if (i % step) return;
+      body += '<text x="' + xs[i].toFixed(1) + '" y="' + (pt + ph + 13) + '" font-size="9" fill="#94a3b8" ' +
+        'text-anchor="middle">' + esc(shortHash(entry.commit)) + '</text>';
+    });
+    body += '<g id="compHover" style="display:none"><line id="compRule" y1="' + pt + '" y2="' + (pt + ph) +
+      '" stroke="#e2e8f0" stroke-width="1"/><g id="compDots"></g></g>';
+    body += '<rect id="compOverlay" x="' + pl + '" y="' + pt + '" width="' + pw + '" height="' + ph + '" fill="transparent"/>';
+  }
+  body += '</g>';
+  return grid + body;
+}
+function compShowTip(html, x, y) {
+  const tip = document.getElementById('compTip');
+  if (!tip) return;
+  tip.innerHTML = html; tip.style.display = 'block';
+  const w = tip.offsetWidth || 280, h = tip.offsetHeight || 120;
+  let lx = x + 14, ly = y + 14;
+  if (lx + w > window.innerWidth - 8) lx = Math.max(8, x - w - 12);
+  if (ly + h > window.innerHeight - 8) ly = Math.max(8, y - h - 12);
+  tip.style.left = lx + 'px'; tip.style.top = ly + 'px';
+}
+function compHideTip() {
+  const tip = document.getElementById('compTip');
+  if (tip) tip.style.display = 'none';
+}
+function compHoverAt(svg, series, i) {
+  const hov = svg.querySelector('#compHover');
+  if (!hov) return;
+  const pl = COMP_ML, pt = COMP_MT, pw = COMP_VB_W - COMP_ML - COMP_MR, ph = COMP_VB_H - COMP_MT - COMP_MB;
+  const slotW = pw / series.length;
+  const cx = pl + slotW * (i + 0.5);
+  const rule = svg.querySelector('#compRule');
+  if (rule) { rule.setAttribute('x1', cx.toFixed(1)); rule.setAttribute('x2', cx.toFixed(1)); }
+  const dots = svg.querySelector('#compDots');
+  if (dots) {
+    let cum = 0, s = '';
+    const entry = series[i];
+    COMP_ORDER.forEach(k => {
+      const frac = entry.total ? entry.counts[k] / entry.total : 0;
+      cum += frac;
+      if (frac > 0) {
+        const cy = pt + ph * (1 - cum) + frac * ph / 2;
+        s += '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="3" fill="' + COMP_COLORS[k] +
+          '" stroke="#0b1120" stroke-width="1"/>';
+      }
+    });
+    dots.innerHTML = s;
+  }
+  hov.style.display = '';
+}
+function wireCompBars(svg, series) {
+  svg.querySelectorAll('.comp-bar').forEach(g => {
+    g.addEventListener('mousemove', (ev) => {
+      const entry = series[+g.getAttribute('data-i')];
+      if (entry) compShowTip(compTipHtml(entry), ev.clientX, ev.clientY);
+    });
+    g.addEventListener('mouseleave', compHideTip);
+  });
+  const ov = svg.querySelector('#compOverlay');
+  if (ov) {
+    ov.addEventListener('mousemove', (ev) => {
+      const r = svg.getBoundingClientRect();
+      const px = (ev.clientX - r.left) / Math.max(r.width, 1) * COMP_VB_W;
+      const pl = COMP_ML, pw = COMP_VB_W - COMP_ML - COMP_MR;
+      const slotW = pw / series.length;
+      let i = Math.floor((px - pl) / slotW);
+      i = Math.max(0, Math.min(series.length - 1, i));
+      compHoverAt(svg, series, i);
+      compShowTip(compTipHtml(series[i]), ev.clientX, ev.clientY);
+    });
+    ov.addEventListener('mouseleave', () => {
+      const hov = svg.querySelector('#compHover');
+      if (hov) hov.style.display = 'none';
+      compHideTip();
+    });
+  }
+}
+function renderComposition(fr, colIdx, base, showBase) {
+  const svg = document.getElementById('compositionChart');
+  if (!svg) return;
+  const sub = document.getElementById('compSubtitle');
+  const leg = document.getElementById('compLegend');
+  const f = facets()[view.facet];
+  // Active filtered subset: band + Only-stock-passing + live search text.
+  const cIdx = compCols(colIdx);
+  const series = compSeries(fr, cIdx, base, showBase);
+  if (sub) {
+    const band = view.band === '_all_' ? 'All bands' : bndsName(view.band);
+    sub.textContent = (f ? facetLabel(f) : '') + ' \u00b7 ' + band + ' \u00b7 ' + fmtInt(cIdx.length) + ' tests';
+  }
+  if (leg) leg.innerHTML = compLegendHtml(series);
+  svg.innerHTML = compSvg(series, showBase);
+  wireCompBars(svg, series);
+}
 view.facet = defaultFacet();
 buildBar(); buildFacets(); render();
 """
@@ -1553,20 +1833,25 @@ def viewer_payload(catalog, runs_data):
     runs = []
     for run in runs_data["runs"]:
         outcomes = {}
+        fine = {}
         for tid, status in run.get("outcomes", {}).items():
             if tid in index:
                 # Bucket FAIL:*/BLOCKED:*/SKIPPED:* to the coarse
                 # legend char; genuinely unknown strings raise
-                # ValueError instead of rendering a wrong pixel.
+                # ValueError instead of rendering a wrong pixel.  The
+                # parallel fine dict keeps FAIL:COMPILE (C) and
+                # FAIL:*TIMEOUT* (T) distinct for the composition
+                # chart; unknown strings raise there too.
                 outcomes[str(index[tid])] = _STATUS_CHAR[
                     canonical_status(status)]
+                fine[str(index[tid])] = _FINE_CHAR[fine_bucket(status)]
         runs.append({"run_id": run.get("run_id"), "commit": run.get("commit"),
                      "commit_subject": run.get(
                          "commit_subject") or _commit_subject(
                              run.get("commit", "")),
                      "timestamp": run.get("timestamp", ""),
                      "target": run.get("target"), "way": run.get("way"),
-                     "outcomes": outcomes})
+                     "outcomes": outcomes, "fine": fine})
     return {"bands": catalog.get("bands", []), "columns": columns, "runs": runs}
 
 
@@ -1709,6 +1994,248 @@ def _short_hash(commit):
     return commit[:12]
 
 
+# --------------------------------------------------------------------------
+# Stacked test-composition-over-time chart (inline SVG, zero dependencies)
+# --------------------------------------------------------------------------
+
+_COMP_VB_W, _COMP_VB_H = 960, 128
+_COMP_ML, _COMP_MR, _COMP_MT, _COMP_MB = 36, 8, 8, 18
+
+
+def _composition_series(catalog, runs_data, target, way, band="_all_"):
+    """Per-commit fine-bucket counts for the composition chart.
+
+    Returns ``(series, show_base)`` where each series entry holds the
+    commit, subject, timestamp, baseline flag, per-bucket ``counts`` and
+    ``total`` over the band-filtered column subset.  The pinned
+    stock-oracle baseline row leads when the facet is not stock itself.
+    Missing outcomes mirror :func:`facet_matrix` (way-excluded tests
+    count as SKIPPED, everything else as NOT_RUN).  Empty scopes yield
+    an empty series (never NaN fractions downstream).
+    """
+    tests = catalog.get("tests", [])
+    if band == "_all_":
+        cols = list(range(len(tests)))
+    else:
+        cols = [i for i, t in enumerate(tests)
+                if str(t.get("b")) == str(band)]
+    fruns = _sorted_facet_runs(runs_data, target, way)
+    stock = sorted(
+        (r for r in runs_data.get("runs", [])
+         if r.get("target") == "stock-ghc-oracle"),
+        key=lambda r: (r.get("timestamp", ""), r.get("commit", ""),
+                       r.get("run_id", "")))
+    base = None
+    for cand in stock:
+        if cand.get("way") == way:
+            base = cand
+            break
+    if base is None and stock:
+        base = stock[0]
+    show_base = bool(base) and target != "stock-ghc-oracle"
+
+    def row_counts(run):
+        counts = {b: 0 for b in FINE_ORDER}
+        run_way = run.get("way", "normal")
+        outcomes = run.get("outcomes", {})
+        for i in cols:
+            t = tests[i]
+            if t["id"] in outcomes:
+                try:
+                    counts[fine_bucket(outcomes[t["id"]])] += 1
+                except ValueError:
+                    counts["NOT_RUN"] += 1
+            elif way_excluded(t, run_way)[0]:
+                counts["SKIPPED"] += 1
+            else:
+                counts["NOT_RUN"] += 1
+        return counts
+
+    series = []
+    if show_base:
+        series.append({
+            "commit": base.get("commit", ""),
+            "subject": (base.get("commit_subject")
+                        or _commit_subject(base.get("commit", ""))),
+            "timestamp": base.get("timestamp", ""),
+            "isBaseline": True,
+            "counts": row_counts(base),
+            "total": len(cols),
+        })
+    for run in fruns:
+        series.append({
+            "commit": run.get("commit", ""),
+            "subject": (run.get("commit_subject")
+                        or _commit_subject(run.get("commit", ""))),
+            "timestamp": run.get("timestamp", ""),
+            "isBaseline": False,
+            "counts": row_counts(run),
+            "total": len(cols),
+        })
+    return series, show_base
+
+
+def _composition_legend_items(series):
+    """Legend buckets: always-set plus any non-zero bucket in *series*."""
+    present = {b for entry in series for b, n in entry["counts"].items()
+               if n}
+    return [b for b in FINE_ORDER
+            if b in COMP_ALWAYS or b in present]
+
+
+def _composition_svg(series, show_base):
+    """Render the composition SVG (bars for <=6 slots, areas above)."""
+    w, hgt = _COMP_VB_W, _COMP_VB_H
+    ml, mr, mt, mb = _COMP_ML, _COMP_MR, _COMP_MT, _COMP_MB
+    plot_l, plot_t = ml, mt
+    plot_w, plot_h = w - ml - mr, hgt - mt - mb
+    empty = (not series) or all(e["total"] <= 0 for e in series)
+    head = ("<svg id=\"compositionChart\" width=\"100%%\" height=\"128\" "
+            "viewBox=\"0 0 %d %d\" role=\"img\" "
+            "aria-label=\"Stacked test composition over time\">"
+            % (w, hgt))
+    grid = ""
+    for frac, lab in ((1.0, "100%"), (0.5, "50%"), (0.0, "0%")):
+        y = plot_t + plot_h * (1.0 - frac)
+        grid += ("<line x1=\"%d\" y1=\"%.1f\" x2=\"%d\" y2=\"%.1f\" "
+                 "stroke=\"#1f2937\" stroke-width=\"1\"/>"
+                 % (plot_l, y, plot_l + plot_w, y))
+        grid += ("<text x=\"%d\" y=\"%.1f\" font-size=\"9\" fill=\"#64748b\" "
+                 "text-anchor=\"start\" dominant-baseline=\"middle\">%s</text>"
+                 % (2, y, lab))
+    if empty:
+        body = ("<text x=\"%d\" y=\"%d\" font-size=\"11\" fill=\"#94a3b8\" "
+                "text-anchor=\"middle\">No composition data for this scope"
+                "</text>" % (plot_l + plot_w // 2, plot_t + plot_h // 2))
+        return head + grid + body + "</svg>"
+    n = len(series)
+    slot_w = plot_w / n
+    mode = "bars" if n <= 6 else "area"
+    parts = ["<g data-mode=\"%s\">" % mode]
+    if show_base and n > 1:
+        dx = plot_l + slot_w
+        parts.append(
+            "<line x1=\"%.1f\" y1=\"%d\" x2=\"%.1f\" y2=\"%d\" "
+            "stroke=\"#475569\" stroke-width=\"1\" stroke-dasharray=\"3 3\"/>"
+            % (dx, plot_t, dx, plot_t + plot_h))
+    if mode == "bars":
+        for i, entry in enumerate(series):
+            total = entry["total"]
+            bar_w = min(slot_w * 0.62, 48)
+            bx = plot_l + i * slot_w + (slot_w - bar_w) / 2
+            bot = plot_t + plot_h
+            clip_id = "compClip%d" % i
+            parts.append(
+                "<clipPath id=\"%s\"><rect x=\"%.1f\" y=\"%d\" width=\"%.1f\" "
+                "height=\"%d\" rx=\"2\"/></clipPath>" % (clip_id, bx, plot_t,
+                                                        bar_w, plot_h))
+            parts.append(
+                "<g class=\"comp-bar\" data-i=\"%d\" data-commit=\"%s\">"
+                % (i, html.escape(entry["commit"] or "", quote=True)))
+            parts.append(
+                "<title>%s | %s</title>"
+                % (html.escape(_short_hash(entry["commit"])),
+                   html.escape(entry["subject"] or "(no subject)")))
+            parts.append("<g clip-path=\"url(#%s)\">" % clip_id)
+            y = float(bot)
+            for b in FINE_ORDER:
+                frac = (entry["counts"][b] / total) if total else 0.0
+                seg_h = frac * plot_h
+                if seg_h > 0:
+                    y -= seg_h
+                    parts.append(
+                        "<rect x=\"%.1f\" y=\"%.1f\" width=\"%.1f\" "
+                        "height=\"%.1f\" fill=\"%s\"/>"
+                        % (bx, y, bar_w, seg_h, COMP_COLORS[b]))
+            parts.append("</g>")
+            cx = plot_l + i * slot_w + slot_w / 2
+            parts.append(
+                "<text x=\"%.1f\" y=\"%d\" font-size=\"9\" fill=\"#94a3b8\" "
+                "text-anchor=\"middle\">%s</text>"
+                % (cx, plot_t + plot_h + 13,
+                   html.escape(_short_hash(entry["commit"]))))
+            parts.append("</g>")
+    else:
+        xs = [plot_l + slot_w * (i + 0.5) for i in range(n)]
+        cum = [0.0] * n
+        layers = []
+        for b in FINE_ORDER:
+            lo = list(cum)
+            for i, entry in enumerate(series):
+                total = entry["total"]
+                frac = (entry["counts"][b] / total) if total else 0.0
+                cum[i] += frac
+            hi = list(cum)
+            if any(v > 0 for v in hi) and any(t != l for t, l in zip(hi, lo)):
+                layers.append((b, lo, hi))
+        for b, lo, hi in layers:
+            d = ("M%.1f,%.1f" % (xs[0], plot_t + plot_h * (1.0 - hi[0])))
+            for x, v in zip(xs[1:], hi[1:]):
+                d += "L%.1f,%.1f" % (x, plot_t + plot_h * (1.0 - v))
+            for x, v in zip(reversed(xs), reversed(lo)):
+                d += "L%.1f,%.1f" % (x, plot_t + plot_h * (1.0 - v))
+            d += "Z"
+            parts.append("<path class=\"comp-layer\" data-bucket=\"%s\" "
+                         "d=\"%s\" fill=\"%s\"/>" % (b, d, COMP_COLORS[b]))
+        step = max(1, -(-n // 12))
+        for i, entry in enumerate(series):
+            if i % step:
+                continue
+            cx = xs[i]
+            parts.append(
+                "<text x=\"%.1f\" y=\"%d\" font-size=\"9\" fill=\"#94a3b8\" "
+                "text-anchor=\"middle\">%s</text>"
+                % (cx, plot_t + plot_h + 13,
+                   html.escape(_short_hash(entry["commit"]))))
+        parts.append("<g id=\"compHover\" style=\"display:none\">"
+                     "<line id=\"compRule\" y1=\"%d\" y2=\"%d\" "
+                     "stroke=\"#e2e8f0\" stroke-width=\"1\"/>"
+                     % (plot_t, plot_t + plot_h)
+                     + "<g id=\"compDots\"></g></g>")
+        parts.append("<rect id=\"compOverlay\" x=\"%d\" y=\"%d\" width=\"%d\" "
+                     "height=\"%d\" fill=\"transparent\"/>" % (
+                         plot_l, plot_t, plot_w, plot_h))
+    parts.append("</g>")
+    return head + grid + "".join(parts) + "</svg>"
+
+
+def _composition_card_html(catalog, runs_data):
+    """Static first-paint composition card for the default facet scope."""
+    target, way = _default_facet_target_way(runs_data)
+    series, show_base = _composition_series(catalog, runs_data, target,
+                                            way)
+    ntests = len(catalog.get("tests", []))
+    subtitle = "%s &middot; All bands &middot; %s tests" % (
+        html.escape(facet_display_label(target, way)), "%d" % ntests)
+    latest = next((e for e in reversed(series) if not e["isBaseline"]),
+                  series[-1] if series else None)
+    legend = ""
+    for b in _composition_legend_items(series):
+        n = latest["counts"][b] if latest else 0
+        legend += ("<span class=\"compleg\" data-bucket=\"%s\">"
+                   "<span class=\"swatch\" style=\"background:%s\"></span>"
+                   "%s <b>%d</b></span>"
+                   % (html.escape(b), COMP_COLORS[b], html.escape(b), n))
+    return (
+        "<div class=\"card\" id=\"compCard\" "
+        "style=\"margin-bottom:12px;font-variant-numeric:tabular-nums\">\n"
+        "<div id=\"compHead\" style=\"display:flex;justify-content:space-between;"
+        "align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:8px\">\n"
+        "<div><b>Test Composition Over Time</b> "
+        "<span id=\"compSubtitle\" style=\"color:#94a3b8;font-size:12px\">"
+        + subtitle + "</span></div>\n"
+        "<div id=\"compLegend\" style=\"display:flex;flex-wrap:wrap;gap:10px;"
+        "font-size:11px;color:#cbd5e1\">" + legend + "</div>\n</div>\n"
+        "<div id=\"compWrap\" style=\"position:relative\">"
+        + _composition_svg(series, show_base) +
+        "<div id=\"compTip\" role=\"tooltip\" style=\"position:absolute;display:none;"
+        "z-index:20;max-width:320px;background:#0b1120;border:1px solid #475569;"
+        "border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.55);"
+        "padding:10px 12px;font-size:12px;line-height:1.45;pointer-events:none;"
+        "font-variant-numeric:tabular-nums\"></div>"
+        "</div>\n</div>\n")
+
+
 def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
     """Render the standalone viewer HTML."""
     payload = viewer_payload(catalog, runs_data)
@@ -1830,6 +2357,11 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
            ".tip-ts{color:#94a3b8;font-size:11px}\n"
            ".tip-summary{margin-top:6px;color:#f1f5f9;font-variant-numeric:tabular-nums}\n"
            ".sw{display:inline-block;width:12px;height:12px;border:1px solid #64748b;border-radius:2px}\n"
+           "#compLegend .compleg{white-space:nowrap;font-variant-numeric:tabular-nums}\n"
+           "#compLegend .compleg b{color:#f1f5f9}\n"
+           "#compositionChart{display:block}\n"
+           ".comp-row{display:flex;align-items:center;gap:6px;margin:2px 0;color:#cbd5e1}\n"
+           ".comp-row b{margin-left:auto;color:#f1f5f9;font-variant-numeric:tabular-nums}\n"
            "select,input{background:#0b1120;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:4px 8px;font-size:12px}\n"
            "@media (max-width:900px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}\n"
            "</style>\n</head>\n<body>\n<div class=\"page\">\n"
@@ -1886,7 +2418,8 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
            "<option value=\"vs stock\">vs stock</option></select></label>\n"
            "<label>XOR diff <select id=\"difffacet\"></select></label>\n"
            "</div>\n"
-           "<div id=\"matrixWrap\"><div id=\"rowlabels\"></div>"
+           + _composition_card_html(catalog, runs_data)
+           + "<div id=\"matrixWrap\"><div id=\"rowlabels\"></div>"
            "<canvas id=\"raster\"></canvas></div>\n"
            "<p class=\"hint\">Hover any pixel or commit hash for details · "
            "Click a band to zoom · Esc to reset</p>\n"
