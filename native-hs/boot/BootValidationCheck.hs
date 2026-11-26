@@ -17,7 +17,7 @@
 -- UNRUN until the bounded pinned-GHC qualification window.
 --
 -- Strict pinned GHC -Wall -Werror, base, bytestring, directory and filepath,
--- with -i boot-validation, jstg.
+-- with -i boot, jstg.
 module Main (main) where
 
 import BootCanonicalJson (decodeBootCanonical)

@@ -31,7 +31,7 @@ assert DEMO_SPEC is not None and DEMO_SPEC.loader is not None
 demo = importlib.util.module_from_spec(DEMO_SPEC)
 sys.modules[DEMO_SPEC.name] = demo
 DEMO_SPEC.loader.exec_module(demo)
-POLICY_SOURCE = ROOT / "native-hs/boot-validator-sandbox/BootValidatorSandbox.hs"
+POLICY_SOURCE = ROOT / "native-hs/boot/BootValidatorSandbox.hs"
 POLICY = (
     b"(version 1)\n"
     b"(allow default)\n"

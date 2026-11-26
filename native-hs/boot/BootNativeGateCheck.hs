@@ -27,12 +27,12 @@
 -- corpus-wide qualification is claimed.
 --
 -- Usage: boot-native-gate-check [FIXTURE_DIR]
--- FIXTURE_DIR defaults to native-hs/boot-native-gate-fixtures (repo
+-- FIXTURE_DIR defaults to native-hs/boot/fixtures (repo
 -- root relative). No fixture is executed; file bytes feed the bounded
 -- read exactly like the installed driver snapshot.
 --
 -- Strict pinned GHC -Wall -Werror, base, bytestring, directory and
--- filepath, with -i boot-validation, jstg,
+-- filepath, with -i boot, jstg,
 -- jstg.
 module Main (main) where
 
@@ -349,7 +349,7 @@ main = do
   args <- getArgs
   let dir = case args of
         (fixtureDir : _) -> fixtureDir
-        [] -> "native-hs/boot-native-gate-fixtures"
+        [] -> "native-hs/boot/fixtures"
   schema <- loadGateSchema (dir </> "valid-boot-schema.json")
   positiveRows dir schema
   refusalRows dir schema

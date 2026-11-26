@@ -15,7 +15,7 @@
 --
 -- Toolchain (mirrors BootValidatorSnapshotTimingCheck): pinned oracle
 -- GHC, @ghc --make -Wall -Werror@, deps base + directory + filepath +
--- unix, -i boot-validator-cli + boot-phase-timing + native-pipeline. No
+-- unix, -i boot + native-pipeline. No
 -- arguments, no network, no child processes; the stage lives under the
 -- system temporary directory with a pid-scoped name and is removed
 -- afterwards. No timing or speed claim is made.

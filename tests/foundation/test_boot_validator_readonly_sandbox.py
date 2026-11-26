@@ -21,7 +21,7 @@ except ImportError:  # pragma: no cover - unsupported platforms skip the OS test
     resource = None
 
 ROOT = Path(__file__).resolve().parents[2]
-POLICY_SOURCE = ROOT / "native-hs/boot-validator-sandbox/BootValidatorSandbox.hs"
+POLICY_SOURCE = ROOT / "native-hs/boot/BootValidatorSandbox.hs"
 POLICY = "(version 1)\n(allow default)\n(deny network*)\n(deny file-write*)\n"
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 OPERATIONS = {

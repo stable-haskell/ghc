@@ -5,7 +5,7 @@
 -- oracles. Contract bytes, jar binding and actual target execution remain
 -- caller prerequisites. Fresh execution shape/native/JAR is UNRUN.
 --
--- Strict pinned GHC -Wall -Werror, base only, with -i boot-validator-cli.
+-- Strict pinned GHC -Wall -Werror, base only, with -i boot.
 -- Use the existing bounded resource/sandbox runner.
 module Main (main) where
 
