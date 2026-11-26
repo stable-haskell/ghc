@@ -1008,6 +1008,75 @@ public sealed class Thunk implements Blocker
     return new Selector(info, target, fieldIndex);
   }
 
+  /*
+   * Note [Stingy Selector Peek Outline]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Wave 41-01 outline (iso-w41-01 promotion follow-up). The stingy
+   * allocation-site selector peek used to be emitted inline at every
+   * eligible `let` site (`unwrapIfCon` + `instanceof` + tag/field
+   * extraction + fallback allocation, 60+ bytes per callsite), bloating
+   * hot caller methods past HotSpot C2's `FreqInlineSize=325B` cliff
+   * (notably `higher-order-pap:fusion`, +7% while the iso was `-7.26%`
+   * elsewhere). The emitter now calls one of the two tiny static helpers
+   * below instead (push args + one `INVOKESTATIC`, ~12-18 bytes per
+   * callsite), keeping the caller compact; the helper body is shared
+   * out-of-line and cold unless C2 elects to inline it when hot.
+   *
+   * Both helpers preserve 100% of the inline semantics (see Note [Stingy
+   * Allocation-Site Selector Peeking] in `Codegen`): the peek is read-only
+   * (`unwrapIfCon`, never forcing, so unevaluated targets ride through
+   * untouched, C-02); a wrong-tag `Con` (e.g. `Nothing` under a `Just`
+   * selector), a blackholed/claimed target, or a non-`Con` scrutinee
+   * misses and falls back lazily, never raising at `let` time and never
+   * mis-extracting (C-01). A `null` projected field is treated as a miss
+   * (fail-safe lazy fallback, never a published null). All reads are the
+   * same acquire/immutable-`Con` loads as the inline fast path
+   * (INV-RTS-004 intact).
+   */
+
+  /**
+   * Wave 41-01 outline: single-constructor stingy selector peek with an
+   * integrated lazy fallback. Returns the projected field when the target
+   * already evaluates to a {@link Con} carrying the reference lane, else
+   * the exact legacy {@link #selector(Info, Object, int)} allocation (no
+   * tag check: proven-exhaustive 1-alt selectors project exactly like the
+   * flag-off compilation). Never throws for a well-formed lane index;
+   * never returns null. See Note [Stingy Selector Peek Outline].
+   */
+  public static Object selectorPeekSingle(Info info, Object target, int fieldIndex) {
+    Object u = unwrapIfCon(target);
+    if (u instanceof Con c && fieldIndex >= 0 && fieldIndex < c.refCount()) {
+      Object f = c.ref(fieldIndex);
+      if (f != null) {
+        return f;
+      }
+    }
+    return selector(info, target, fieldIndex);
+  }
+
+  /**
+   * Wave 41-01 outline: multi-constructor (partial record selector) stingy
+   * peek. Returns the projected field when the target already evaluates to
+   * a {@link Con} whose {@link Con#info} is the expected constructor and
+   * which carries the reference lane, else null (the caller allocates the
+   * standard general lazy thunk on the miss path, never a {@link Selector}
+   * and never throwing at `let` time). A null {@code expectedCon} skips
+   * the identity check. See Note [Stingy Selector Peek Outline].
+   */
+  public static Object selectorPeek(Object target, int fieldIndex, Info expectedCon) {
+    Object u = unwrapIfCon(target);
+    if (!(u instanceof Con c)) {
+      return null;
+    }
+    if (expectedCon != null && c.info != expectedCon) {
+      return null;
+    }
+    if (fieldIndex < 0 || fieldIndex >= c.refCount()) {
+      return null;
+    }
+    return c.ref(fieldIndex);
+  }
+
   /** Zero-capture non-updating single-entry thunk. */
   public static Thunk singleEntryOf0(Info info) {
     return new SingleEntry(info);

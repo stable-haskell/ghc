@@ -325,6 +325,16 @@ public final class Wave41StingySelectorPeekCheck {
     return countInvokes(bytes, "ghcjvm/rts/Thunk", "unwrapIfCon");
   }
 
+  /** Outlined single-constructor peek callsites (Wave 41-01 outline). */
+  private static int countPeekSingles(byte[] bytes) throws Exception {
+    return countInvokes(bytes, "ghcjvm/rts/Thunk", "selectorPeekSingle");
+  }
+
+  /** Outlined multi-constructor peek callsites (Wave 41-01 outline). */
+  private static int countPeekMultis(byte[] bytes) throws Exception {
+    return countInvokes(bytes, "ghcjvm/rts/Thunk", "selectorPeek");
+  }
+
   private static Info linkEntry(Compiled c, String module, String entry, int arity,
       List<String> argReps, List<String> resultReps) throws Exception {
     Map<String, byte[]> files = new LinkedHashMap<>();
@@ -426,7 +436,9 @@ public final class Wave41StingySelectorPeekCheck {
       Compiled off = compileDoc(doc, false);
       checkLoader(on, "wrong-tag-const on");
       checkLoader(off, "wrong-tag-const off");
-      check("w41: wrong-tag const peeks", countPeeks(on.bytes()) == 1,
+      check("w41: wrong-tag const peeks outlined", countPeekMultis(on.bytes()) == 1,
+          "selectorPeek=" + countPeekMultis(on.bytes()));
+      check("w41: wrong-tag const keeps no inline unwrap", countPeeks(on.bytes()) == 0,
           "unwrapIfCon=" + countPeeks(on.bytes()));
       check("w41: wrong-tag const never Selector", countSelectorAllocs(on.bytes()) == 0,
           "selector=" + countSelectorAllocs(on.bytes()));
@@ -501,7 +513,9 @@ public final class Wave41StingySelectorPeekCheck {
       Compiled off = compileDoc(doc, false);
       checkLoader(on, "pair on");
       checkLoader(off, "pair off");
-      check("w41: pair (+) peeks", countPeeks(on.bytes()) == 1,
+      check("w41: pair (+) peeks outlined", countPeekSingles(on.bytes()) == 1,
+          "selectorPeekSingle=" + countPeekSingles(on.bytes()));
+      check("w41: pair (+) keeps no inline unwrap", countPeeks(on.bytes()) == 0,
           "unwrapIfCon=" + countPeeks(on.bytes()));
       Info onInfo = linkEntry(on, module, "runPair", 2, lifted(2), lifted(1));
       Info offInfo = linkEntry(off, module, "runPair", 2, lifted(2), lifted(1));
@@ -540,7 +554,9 @@ public final class Wave41StingySelectorPeekCheck {
       Compiled off = compileDoc(doc, false);
       checkLoader(on, "triple on");
       checkLoader(off, "triple off");
-      check("w41: triple (+) peeks", countPeeks(on.bytes()) == 1,
+      check("w41: triple (+) peeks outlined", countPeekSingles(on.bytes()) == 1,
+          "selectorPeekSingle=" + countPeekSingles(on.bytes()));
+      check("w41: triple (+) keeps no inline unwrap", countPeeks(on.bytes()) == 0,
           "unwrapIfCon=" + countPeeks(on.bytes()));
       Info onInfo = linkEntry(on, module, "runTriple", 3, lifted(3), lifted(1));
       Info offInfo = linkEntry(off, module, "runTriple", 3, lifted(3), lifted(1));
@@ -572,7 +588,9 @@ public final class Wave41StingySelectorPeekCheck {
       Compiled off = compileDoc(doc, false);
       checkLoader(on, "just on");
       checkLoader(off, "just off");
-      check("w41: just (+) peeks", countPeeks(on.bytes()) == 1,
+      check("w41: just (+) peeks outlined", countPeekMultis(on.bytes()) == 1,
+          "selectorPeek=" + countPeekMultis(on.bytes()));
+      check("w41: just (+) keeps no inline unwrap", countPeeks(on.bytes()) == 0,
           "unwrapIfCon=" + countPeeks(on.bytes()));
       check("w41: just (+) never Selector", countSelectorAllocs(on.bytes()) == 0,
           "selector=" + countSelectorAllocs(on.bytes()));
@@ -618,7 +636,9 @@ public final class Wave41StingySelectorPeekCheck {
       Compiled off = compileDoc(doc, false);
       checkLoader(on, "settled on");
       checkLoader(off, "settled off");
-      check("w41: settled (+) peeks", countPeeks(on.bytes()) == 1,
+      check("w41: settled (+) peeks outlined", countPeekSingles(on.bytes()) == 1,
+          "selectorPeekSingle=" + countPeekSingles(on.bytes()));
+      check("w41: settled (+) keeps no inline unwrap", countPeeks(on.bytes()) == 0,
           "unwrapIfCon=" + countPeeks(on.bytes()));
       Info onInfo = linkEntry(on, module, "runSettled", 2, lifted(2), lifted(1));
       Info offInfo = linkEntry(off, module, "runSettled", 2, lifted(2), lifted(1));
@@ -664,7 +684,9 @@ public final class Wave41StingySelectorPeekCheck {
       Compiled off = compileDoc(doc, false);
       checkLoader(on, "diverge on");
       checkLoader(off, "diverge off");
-      check("w41: diverging (-) peeks", countPeeks(on.bytes()) == 1,
+      check("w41: diverging (-) peeks outlined", countPeekSingles(on.bytes()) == 1,
+          "selectorPeekSingle=" + countPeekSingles(on.bytes()));
+      check("w41: diverging (-) keeps no inline unwrap", countPeeks(on.bytes()) == 0,
           "unwrapIfCon=" + countPeeks(on.bytes()));
       Info onInfo = linkEntry(on, module, "runDiverge", 1, lifted(1), lifted(1));
       Info offInfo = linkEntry(off, module, "runDiverge", 1, lifted(1), lifted(1));
@@ -711,7 +733,9 @@ public final class Wave41StingySelectorPeekCheck {
       Compiled off = compileDoc(doc, false);
       checkLoader(on, "nothing on");
       checkLoader(off, "nothing off");
-      check("w41: nothing (-) peeks", countPeeks(on.bytes()) == 2,
+      check("w41: nothing (-) peeks outlined", countPeekMultis(on.bytes()) == 2,
+          "selectorPeek=" + countPeekMultis(on.bytes()));
+      check("w41: nothing (-) keeps no inline unwrap", countPeeks(on.bytes()) == 0,
           "unwrapIfCon=" + countPeeks(on.bytes()));
       check("w41: nothing (-) never Selector", countSelectorAllocs(on.bytes()) == 0,
           "selector=" + countSelectorAllocs(on.bytes()));
