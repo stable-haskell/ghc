@@ -92,10 +92,10 @@ class QuotRemCase:
 
 CASES = (
     QuotRemCase("WordQuot", "rawQuot", "quotWord#", "ludiv", 0,
-        "native-hs/native-pipeline-accept/fixtures/word-quot-rem/quot/Main.hs",
+        "native-hs/native-cli/fixtures/pipeline-accept/word-quot-rem/quot/Main.hs",
         "80420ca0ef0112cbad3ec104f765e86c44b43e1c466820ad6773f608e0c38c16", 26),
     QuotRemCase("WordRem", "rawRem", "remWord#", "lurem", 1,
-        "native-hs/native-pipeline-accept/fixtures/word-quot-rem/rem/Main.hs",
+        "native-hs/native-cli/fixtures/pipeline-accept/word-quot-rem/rem/Main.hs",
         "55721ecd723a6d2e21e3d5492bc740e6abeb291f6c6fa7be5139f25137b4bbd7", 26),
 )
 

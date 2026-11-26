@@ -103,7 +103,7 @@ path is taken):
 
 Do NOT edit any shared file in this task. When wiring the timers,
 add exactly these constructors to the `Phase` type in
-`native-hs/native-pipeline/PipelineTiming.hs:24-33` and these lines
+`native-hs/native-cli/PipelineTiming.hs:24-33` and these lines
 to `phaseName` in `PipelineTiming.hs:105-131`:
 
 ```haskell

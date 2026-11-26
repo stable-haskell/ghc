@@ -232,7 +232,7 @@ check tools ownedSpelling selectedFamilies = do
         tRepo tools </> "scripts/procgroup.py",
         tRepo tools </> "scripts/agent_env.py",
         tRepo tools </> "tests/e2e/fixtures/jarhello/jar_builder.py",
-        tRepo tools </> "native-hs/native-jar-accept/native_layout_check.py"]
+        tRepo tools </> "native-hs/native-cli/native_layout_check.py"]
       bound = fixtures ++ helpers ++ [java, runtimeJava, compilerJar layout, rtsJar layout,
         bcprovJar layout, tEncoder tools, tGhc tools, tSupervisor tools, tSha tools, tPython tools,
         tCompilerProfile tools, self]
@@ -1031,7 +1031,7 @@ receiptScript = unlines
   , "    spec = importlib.util.spec_from_file_location(name, path); mod = importlib.util.module_from_spec(spec); sys.modules[name] = mod; spec.loader.exec_module(mod); return mod"
   , "protected = load('plan_receipt_contract', repo / 'tests/e2e/test_native_plan_mvp.py')"
   , "builder = load('jar_contract', repo / 'tests/e2e/fixtures/jarhello/jar_builder.py')"
-  , "assets = load('native_asset_contract', repo / 'native-hs/native-jar-accept/native_layout_check.py')"
+  , "assets = load('native_asset_contract', repo / 'native-hs/native-cli/native_layout_check.py')"
   , "def unique(pairs):"
   , "    result = {}"
   , "    for k, v in pairs:"

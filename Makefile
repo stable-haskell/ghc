@@ -946,7 +946,7 @@ native-boot-native-receipt-check-build: ## Strict single-job build of the persis
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootnativereceiptcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootnative-receipt-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text -package unix \
-	 -inative-hs/boot -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot -inative-hs/jstg \
+	 -inative-hs/boot -inative-hs/installed-resources -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-native-receipt-check \
 	  native-hs/boot/BootNativeReceiptCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-native-receipt-check"
@@ -1063,8 +1063,8 @@ install-demo-java: install-demo ## Install experimental Java-owned CLI as bin/jv
 # the receipt mint binds exactly what the gate validates; keep the two
 # builds on the same closure.
 NATIVE_SEAM_INCLUDES := \
- -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
- -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+ -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+ -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
  -inative-hs/proc-adapter -inative-hs/prune \
  -inative-hs/plan -inative-hs/jstg \
  -inative-hs/jstg -inative-hs/worker-encoder \
@@ -1080,7 +1080,7 @@ native-plan-collection-check-build: ## Strict base-only opaque two-method collec
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/plan-collection-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/plan-collection-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -inative-hs/plan -inative-hs/jstg \
+	 -package base -inative-hs/plan -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix plan-collection \
 	  native-hs/plan/PlanCollectionCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/plan-collection-check"
@@ -1090,17 +1090,17 @@ native-cli-plan-pair-check-build: ## Build the native CLI two-method opt-in pars
 	OUTDIR="$(BUILD_ROOT)/native-cli/plan-pair-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/plan-pair-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/probes \
 	 -inative-hs/boot \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-plan-pair \
-	  -main-is NativeCliPlanPairCheck native-hs/native-jar-cli/NativeCliPlanPairCheck.hs \
-	  native-hs/native-jar-cli/JarMain.hs \
+	  -main-is NativeCliPlanPairCheck native-hs/native-cli/NativeCliPlanPairCheck.hs \
+	  native-hs/native-cli/JarMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/native-cli-plan-pair-check"
 
 native-plan-pair-sidecar-check-build: ## Strict pair-sidecar filesystem regression build; caller-owned output parent required at execution
@@ -1108,15 +1108,15 @@ native-plan-pair-sidecar-check-build: ## Strict pair-sidecar filesystem regressi
 	OUTDIR="$(BUILD_ROOT)/native-cli/pair-sidecar-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/pair-sidecar-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/boot \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix pair-sidecar \
-	  native-hs/native-jar-accept/SourceToJarPairSidecarCheck.hs \
+	  native-hs/native-cli/SourceToJarPairSidecarCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-pair-sidecar-check"
 
 
@@ -1187,7 +1187,7 @@ native-scheduling-captured-check-build: ## Build-only: compile the strict captur
 	OUTDIR="$(BUILD_ROOT)/native-cli/scheduling-captured-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/scheduling-captured-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleSchedulingCapturedCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/scheduling-captured-check"
 
@@ -1457,7 +1457,7 @@ native-jar-build: ## Strict single-job build of the experimental native source-t
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	  $(NATIVE_SEAM_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-cli \
-	  native-hs/native-jar-cli/JarMain.hs \
+	  native-hs/native-cli/JarMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(NATIVE_JAR_BIN_DEFAULT)"
 
 .PHONY: boot-native-mint-build
@@ -1491,9 +1491,9 @@ native-module-envelope-build: ## Strict single-job build of the native finished-
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelope-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelope-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/classfile-writer -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/classfile-writer -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-envelope \
-	  native-hs/native-jar-cli/EnvelopeMain.hs \
+	  native-hs/native-cli/EnvelopeMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope"
 
 .PHONY: native-list-constructor-envelope-check compiler-native-list-constructor-check
@@ -1518,7 +1518,7 @@ native-lazy-list-take-check: native-module-envelope-build ## Check source-derive
 	@set -eu; for CHECK in ModuleLazyListTakePlanCheck ModuleLazyListTakeMethodsCheck; do \
 	  timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	    -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	    "native-hs/plan/$$CHECK.hs" -outputdir "$(BUILD_ROOT)/native-cli/lazy-list-check-obj" \
 	    -o "$(BUILD_ROOT)/native-cli/bin/lazy-list-check"; \
 	  timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/lazy-list-check" +RTS -M384m -RTS; \
@@ -1541,7 +1541,7 @@ native-local-function-plan-check: ## Check source-derived recursive local-functi
 	@mkdir -p "$(BUILD_ROOT)/native-cli/local-function-plan-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleLocalFunctionPlanCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/local-function-plan-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/local-function-plan-check"
@@ -1553,7 +1553,7 @@ native-closed-literal-caf-check: ## Check source-derived closed I#-literal CAF e
 	@mkdir -p "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleClosedLiteralCafPlanCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/literal-caf-check"
@@ -1565,7 +1565,7 @@ native-local-function-caf-check: ## Check private local-function CAF ownership a
 	@mkdir -p "$(BUILD_ROOT)/native-cli/local-function-caf-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleLocalFunctionCafCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/local-function-caf-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/local-function-caf-check"
@@ -1578,7 +1578,7 @@ native-sched-seq-check: ## Check source-derived MVar-sequencing spine facts, ref
 	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-seq-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleSchedSeqCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/sched-seq-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/sched-seq-check"
@@ -1590,7 +1590,7 @@ native-sched-sat-check: ## Check sat-action capture plans and staged constructio
 	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-sat-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleSchedSatCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/sched-sat-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/sched-sat-check"
@@ -1602,7 +1602,7 @@ native-sched-catch-check: ## Check catch-frame emission helpers
 	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-catch-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleSchedCatchCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/sched-catch-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/sched-catch-check"
@@ -1613,7 +1613,7 @@ native-boxed-word-call-check: ## Check source-derived imported word-call CAF low
 	@mkdir -p "$(BUILD_ROOT)/native-cli/boxed-word-call-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleBoxedWordCallCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/boxed-word-call-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/boxed-word-call-check"
@@ -1626,7 +1626,7 @@ native-lexical-thunk-check: native-module-envelope-build ## Check source-owned c
 	@set -eu; for CHECK in ModuleLexicalThunkMethodsCheck ModuleLexicalThunkRouteCheck; do \
 	  timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	    -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	    "native-hs/plan/$$CHECK.hs" -outputdir "$(BUILD_ROOT)/native-cli/lexical-check-obj" \
 	    -o "$(BUILD_ROOT)/native-cli/bin/lexical-check"; \
 	  timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/lexical-check" +RTS -M384m -RTS; \
@@ -1662,7 +1662,7 @@ native-fma-worker-check-build: ## Build the source-bound native FMA worker-libra
 	@mkdir -p "$(BUILD_ROOT)/native-cli/fma-worker-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleFmaWorkerRouteCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/fma-worker-check-obj" -o "$(BUILD_ROOT)/native-cli/bin/fma-worker-check"
 
@@ -1680,7 +1680,7 @@ native-stm-app-check-build: ## Build the source-bound STM application-shape regr
 	@mkdir -p "$(BUILD_ROOT)/native-cli/stm-app-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmAppCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stm-app-check-obj" -o "$(BUILD_ROOT)/native-cli/bin/stm-app-check"
@@ -1692,7 +1692,7 @@ native-module-envelope-check-build: ## Strict envelope producer checks (exact -i
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelopecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelopecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-envelope-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleEnvelopeCheck.hs \
@@ -1823,17 +1823,17 @@ native-cli-verbosity-check-build: ## Build the native CLI parser/verbosity callb
 	OUTDIR="$(BUILD_ROOT)/native-cli/verbosity-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/verbosity-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/probes \
 	 -inative-hs/boot \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-verbosity \
-	  -main-is NativeCliVerbosityCheck native-hs/native-cli-verbosity/NativeCliVerbosityCheck.hs \
-	  native-hs/native-jar-cli/JarMain.hs \
+	  -main-is NativeCliVerbosityCheck native-hs/native-cli/NativeCliVerbosityCheck.hs \
+	  native-hs/native-cli/JarMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/native-cli-verbosity-check"
 
 .PHONY: native-cli-save-jstg-check-build
@@ -1843,17 +1843,17 @@ native-cli-save-jstg-check-build: ## Build the native CLI --save-main-jstg parse
 	OUTDIR="$(BUILD_ROOT)/native-cli/savejstg-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/savejstg-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/probes \
 	 -inative-hs/boot \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-save-jstg \
-	  -main-is NativeCliSaveJstgCheck native-hs/native-jar-cli/NativeCliSaveJstgCheck.hs \
-	  native-hs/native-jar-cli/JarMain.hs \
+	  -main-is NativeCliSaveJstgCheck native-hs/native-cli/NativeCliSaveJstgCheck.hs \
+	  native-hs/native-cli/JarMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/native-cli-save-jstg-check"
 
 .PHONY: native-cli-frontend-checks-check-build
@@ -1863,17 +1863,17 @@ native-cli-frontend-checks-check-build: ## Build the native CLI frontend lint-op
 	OUTDIR="$(BUILD_ROOT)/native-cli/frontend-checks-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/frontend-checks-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/probes \
 	 -inative-hs/boot \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-frontend-checks \
-	  -main-is NativeCliFrontendChecksCheck native-hs/native-cli-frontend-checks/NativeCliFrontendChecksCheck.hs \
-	  native-hs/native-jar-cli/JarMain.hs \
+	  -main-is NativeCliFrontendChecksCheck native-hs/native-cli/NativeCliFrontendChecksCheck.hs \
+	  native-hs/native-cli/JarMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/native-cli-frontend-checks-check"
 
 .PHONY: native-cli-opt-level-check-build
@@ -1883,17 +1883,17 @@ native-cli-opt-level-check-build: ## Build the native CLI optimisation-level par
 	OUTDIR="$(BUILD_ROOT)/native-cli/opt-level-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/opt-level-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/probes \
 	 -inative-hs/boot \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-opt-level \
-	  -main-is NativeCliOptLevelCheck native-hs/native-jar-cli/NativeCliOptLevelCheck.hs \
-	  native-hs/native-jar-cli/JarMain.hs \
+	  -main-is NativeCliOptLevelCheck native-hs/native-cli/NativeCliOptLevelCheck.hs \
+	  native-hs/native-cli/JarMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/native-cli-opt-level-check"
 
 native-jar-check-build: ## Strict single-job build of the source-to-JAR check binary (same qualified argv/closure as native-jar-build; separate owned obj/dumps; self-contained legs, no tools needed)
@@ -1901,10 +1901,10 @@ native-jar-check-build: ## Strict single-job build of the source-to-JAR check bi
 	OUTDIR="$(BUILD_ROOT)/native-cli/check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/check-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/boot \
 	 -inative-hs/boot \
@@ -1919,15 +1919,15 @@ native-jar-live-check-build: ## Strict single-job build of the native source-to-
 	OUTDIR="$(BUILD_ROOT)/native-cli/livecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/livecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/boot \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-livecheck \
-	  native-hs/native-jar-accept/SourceToJarLiveCheck.hs \
+	  native-hs/native-cli/SourceToJarLiveCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-livecheck"
 
 # Reuse-only production CLI build. The sealed v24 check objects
@@ -1963,13 +1963,13 @@ native-jar-cli-reuse-build: ## Strict CLI-only production build reusing the seal
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
-	  native-hs/native-pipeline/PipelineDigestBatch.hs \
+	  native-hs/native-cli/PipelineDigestBatch.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/PipelineDigestBatch.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
-	  native-hs/native-jar-cli/JarMain.hs \
+	  native-hs/native-cli/JarMain.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi"; \
 	test -r "$$OUTDIR/Main.o"; \
 	test -r "$$OUTDIR/PipelineDigestBatch.o"; \
@@ -2119,7 +2119,7 @@ native-envelope-reuse-build: ## Strict CLI-only envelope build reusing the seale
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
-	  native-hs/native-jar-cli/EnvelopeMain.hs \
+	  native-hs/native-cli/EnvelopeMain.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi"; \
 	test -r "$$OUTDIR/Main.o"; \
 	test -r "$$OUTDIR/Jstg/SrcLocRewrite.o"; \
@@ -2277,10 +2277,10 @@ native-driver-at-use-check-build: ## Strict single-job build of the driver at-us
 	OUTDIR="$(BUILD_ROOT)/native-cli/driveratusecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/driveratuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/boot \
 	 -inative-hs/boot \
@@ -2295,10 +2295,10 @@ native-compiler-frontend-policy-check-build: ## Strict single-job build of the f
 	OUTDIR="$(BUILD_ROOT)/native-cli/frontendpolicycheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/frontend-policy-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/probes \
 	 -inative-hs/boot \
@@ -2324,15 +2324,15 @@ native-pipeline-verifier-check-build: ## Strict single-job build of the pipeline
 	OUTDIR="$(BUILD_ROOT)/native-cli/verifiercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/verifiercheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/boot \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix pipeline-verifier-check \
-	  native-hs/native-pipeline/PipelineVerifierCheck.hs \
+	  native-hs/native-cli/PipelineVerifierCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/pipeline-verifier-check"
 
 .PHONY: native-boot-resource-verifier-check-build
@@ -2342,10 +2342,10 @@ native-boot-resource-verifier-check-build: ## Strict single-job build of the boo
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootresourceverifiercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootresourceverifier-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/probes \
 	 -inative-hs/boot \
@@ -2361,11 +2361,11 @@ native-pipeline-digest-batch-check-build: ## Strict single-job build of the pipe
 	OUTDIR="$(BUILD_ROOT)/native-cli/digestbatchcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/digestbatch-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/probes -inative-hs/native-pipeline -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/proc-adapter \
+	 -inative-hs/probes -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/proc-adapter \
 	 -inative-hs/installed-resources -inative-hs/jstg \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix pipeline-digest-batch-check \
-	  native-hs/native-pipeline/PipelineDigestBatchCheck.hs \
+	  native-hs/native-cli/PipelineDigestBatchCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/pipeline-digest-batch-check"
 
 native-jar-prunecheck-build: ## Strict single-job build of the pruned source-to-JAR acceptance helper (same qualified argv/packages as native-jar-check-build, own -i closure incl native-jar-accept, no native-jar-cli; separate owned obj/dumps; real tools bound by the caller at run time)
@@ -2373,15 +2373,15 @@ native-jar-prunecheck-build: ## Strict single-job build of the pruned source-to-
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/boot \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-check \
-	  native-hs/native-jar-accept/SourceToJarPruneCheck.hs \
+	  native-hs/native-cli/SourceToJarPruneCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-prunecheck"
 
 native-jar-cliprunecheck-build: ## Strict single-job build of the public installed-CLI --prune acceptance check (exact -i closure installed-resources, jstg, native-driver, native-jar-accept, proc-adapter, boot, native-pipeline per the module header; separate owned obj/dumps; caller binds INSTALL_HOME/PUBLIC_NATIVE_CLI/PINNED_GHC/SUPERVISOR/SHA256SUM/PYTHON/REPOSITORY/RELOCATED_JDK/COMPILER_PROFILE/CLOSED_CLI_PROFILE/FRESH_OWNED_DIR at run time)
@@ -2389,11 +2389,11 @@ native-jar-cliprunecheck-build: ## Strict single-job build of the public install
 	OUTDIR="$(BUILD_ROOT)/native-cli/cliprunecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/cliprunecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/installed-resources -inative-hs/jstg -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot \
-	 -inative-hs/native-jar-accept -inative-hs/proc-adapter -inative-hs/native-pipeline \
+	 -inative-hs/installed-resources -inative-hs/jstg -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/proc-adapter \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix cli-prune-check \
-	  native-hs/native-jar-accept/SourceToJarCliPruneCheck.hs \
+	  native-hs/native-cli/SourceToJarCliPruneCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-cliprunecheck"
 
 native-prune-stage-java-check-build: ## Strict single-job build of the real-tool prune-stage component check (same qualified argv/packages as native-jar-check-build; exact -i closure prune, proc-adapter, installed-resources, native-driver, jstg, boot, native-pipeline per the module header; separate owned obj/dumps; caller binds JAVA/COMPILER_JAR/RTS_JAR/BCPROV_JAR/SUPERVISOR/SHA256SUM/ORIGINAL_NATIVE_JAR/FRESH_OWNED_DIR plus owned TMPDIR at run time)
@@ -2401,8 +2401,8 @@ native-prune-stage-java-check-build: ## Strict single-job build of the real-tool
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunestagejavacheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunestagejava-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/prune -inative-hs/proc-adapter -inative-hs/installed-resources -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/boot -inative-hs/native-pipeline \
+	 -inative-hs/prune -inative-hs/proc-adapter -inative-hs/installed-resources -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot \
+	 -inative-hs/jstg -inative-hs/boot -inative-hs/native-cli \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-stage-java-check \
 	  native-hs/prune/PruneStageJavaCheck.hs \
@@ -2428,7 +2428,7 @@ native-full-validation-core-build: ## Fresh --make -no-link of the 19-module Ful
 	OUTDIR="$(BUILD_ROOT)/native-cli/full-validation-core-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/full-validation-core-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR"; \
 	timeout -k 60 120 "$(PINNED_GHC)" --make -no-link -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -i -inative-hs/jstg -inative-hs/boot -inative-hs/jstg \
+	 -i -inative-hs/jstg -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix full-validation-core \
 	  native-hs/jstg/FullValidation.hs \
 	  -outputdir "$$OUTDIR"
@@ -2524,7 +2524,7 @@ native-module-request-check-build: ## Strict finished-module request contract ch
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulerequestcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulerequest-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-request-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleRequestCheck.hs \
@@ -2537,7 +2537,7 @@ native-terminal-forward-check-build: ## Strict terminal-forward shape/lowering c
 	OUTDIR="$(BUILD_ROOT)/native-cli/terminalforwardcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/terminalforward-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix terminal-forward-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleTerminalForwardCheck.hs \
@@ -2550,7 +2550,7 @@ native-stm-seq-check-build: ## Strict STM terminal-worker shape/lowering checks 
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmseqcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stmseq-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-seq-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmSeqCheck.hs \
@@ -2563,7 +2563,7 @@ native-stm-sat-nest-check-build: ## Strict nested-sat STM lowering checks (exact
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmsatnestcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-sat-nest-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-sat-nest-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmSatNestCheck.hs \
@@ -2576,7 +2576,7 @@ native-stm-nested-private-child-check-build: ## Strict nested private child-acti
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmnestedprivatechildcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-nested-private-child-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-nested-private-child-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmNestedPrivateChildCheck.hs \
@@ -2589,7 +2589,7 @@ native-stm-nested-private-handler-check-build: ## Strict nested private handler-
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmnestedprivatehandlercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-nested-private-handler-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-nested-private-handler-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmNestedPrivateHandlerCheck.hs \
@@ -2602,7 +2602,7 @@ native-stm-sat-action-check-build: ## Strict STM sat-action lowering checks (exa
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmsatactioncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-sat-action-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-sat-action-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmSatActionLowerCheck.hs \
@@ -2615,7 +2615,7 @@ native-stm-app-lower-check-build: ## Strict STM application lowering checks (exa
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmapplowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stmapp-lower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-app-lower-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmAppLowerCheck.hs \
@@ -2628,7 +2628,7 @@ native-stm-app-captured-check-build: ## Build-only: compile the strict captured-
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmappcapturedcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stmapp-captured-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-app-captured-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmAppCapturedCheck.hs \
@@ -2646,7 +2646,7 @@ native-stm-main-lower-check-build: ## Strict STM Main lowering checks (exact -i 
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmmainlowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-main-lower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-main-lower-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmMainLowerCheck.hs \
@@ -2659,7 +2659,7 @@ native-stm-entry-seq-check-build: ## Strict whole-entry STM sequencing checks (e
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmEntrySeqCheck.hs \
@@ -2672,7 +2672,7 @@ native-stm-entry-seq-worker-check-build: ## Strict entry-seq worker-body checks 
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqworkercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-worker-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-worker-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmEntrySeqWorkerCheck.hs \
@@ -2685,7 +2685,7 @@ native-stm-entry-seq-bypass-check-build: ## Strict no-newTVar retry-bypass entry
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqbypasscheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-bypass-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-bypass-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmEntrySeqBypassCheck.hs \
@@ -2698,7 +2698,7 @@ native-stm-entry-seq-forward-check-build: ## Strict int-forward wrapper checks (
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqforwardcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-forward-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-forward-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmEntrySeqForwardCheck.hs \
@@ -2711,7 +2711,7 @@ native-stm-entry-seq-literal-check-build: ## Strict literal-worker checks (exact
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-literal-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-literal-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmEntrySeqLiteralCheck.hs \
@@ -2724,7 +2724,7 @@ native-stm-entry-seq-handler-check-build: ## Strict discard-handler checks (exac
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqhandlercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-handler-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-handler-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmEntrySeqHandlerCheck.hs \
@@ -2737,7 +2737,7 @@ native-stm-sat-direct-app-check-build: ## Strict direct-application sat checks (
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmsatdirectappcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-sat-direct-app-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-sat-direct-app-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmSatDirectAppCheck.hs \
@@ -2750,7 +2750,7 @@ native-stm-entry-seq-rebox-check-build: ## Strict solo-rebox wrapper checks (exa
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqreboxcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-rebox-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-rebox-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmEntrySeqReboxCheck.hs \
@@ -2763,7 +2763,7 @@ native-parked-input-lower-check-build: ## Strict parked awaitPark/readerChild ch
 	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputlowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-lower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-lower-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleParkedInputLowerCheck.hs \
@@ -2776,7 +2776,7 @@ native-parked-input-foreign-check-build: ## Strict parked foreign-leaf checks (e
 	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputforeigncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-foreign-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-foreign-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleParkedInputForeignCheck.hs \
@@ -2789,7 +2789,7 @@ native-module-body-check-build: ## Strict additive body/block contract checks (e
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulebodycheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulebody-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-body-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleBodyCheck.hs \
@@ -2802,7 +2802,7 @@ native-module-produce-check-build: ## Strict structural producer checks (exact -
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduleproducecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduleproduce-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-produce-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleProduceCheck.hs \
@@ -2821,7 +2821,7 @@ native-apply-tail-check-build: ## Source-derived generic tail application checks
 	OUTDIR="$(BUILD_ROOT)/native-cli/applytailcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/applytail-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix apply-tail-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleApplyTailLowerCheck.hs \
@@ -2838,7 +2838,7 @@ native-static-import-check-build: ## Build exact source-field provenance and ref
 	OUTDIR="$(BUILD_ROOT)/native-cli/staticimportcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/staticimportcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix static-import-check \
 	  -main-is Main native-hs/plan/StaticImportSourceCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/static-import-check"
@@ -2853,7 +2853,7 @@ native-ref-case-check-build: ## Source-derived REF case and continuation checks 
 	OUTDIR="$(BUILD_ROOT)/native-cli/refcasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/refcase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix ref-case-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleRefCaseLowerCheck.hs \
@@ -2870,7 +2870,7 @@ native-parked-input-check-build: ## Source-derived parked-input nested-case fami
 	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleParkedInputLowerCheck.hs \
@@ -2886,7 +2886,7 @@ native-parked-input-foreign-check-build: ## Source-derived parked-input foreign-
 	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputforeigncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-foreign-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-foreign-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleParkedInputForeignCheck.hs \
@@ -2902,7 +2902,7 @@ native-module-tail-lower-check-build: ## Strict Hello tail-call producer checks 
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduletailcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduletail-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-tail-lower-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleTailLowerCheck.hs \
@@ -2915,7 +2915,7 @@ native-module-scaffold-check-build: ## Strict module scaffold assembly checks (e
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulescaffoldcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulescaffold-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-scaffold-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleScaffoldCheck.hs \
@@ -2928,7 +2928,7 @@ native-module-tail-vs-vector-check-build: ## Strict producer-vs-vector acceptanc
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduletailvsvectorcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduletailvsvector-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-tail-vs-vector-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleTailVsVectorCheck.hs \
@@ -2941,7 +2941,7 @@ native-module-collection-mutant-check-build: ## Strict bound-collection mutant c
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulecollectionmutantcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulecollectionmutant-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-collection-mutant-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleCollectionMutantCheck.hs \
@@ -2954,7 +2954,7 @@ native-module-production-check-build: ## Strict production-path regression check
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduleproductioncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduleproduction-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-production-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleProductionCheck.hs \
@@ -2967,7 +2967,7 @@ native-finished-method-check-build: ## Strict finished-method carrier checks (ex
 	OUTDIR="$(BUILD_ROOT)/native-cli/finishedmethodcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/finishedmethod-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix finished-method-check \
 	  -main-is Main \
 	  native-hs/plan/FinishedMethodCheck.hs \
@@ -2979,7 +2979,7 @@ native-finished-body-adapter-check-build: ## Strict single-job build of the pure
 	OUTDIR="$(BUILD_ROOT)/native-cli/finishedbodyadaptercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/finishedbodyadapter-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix finished-body-adapter-check \
 	  -main-is Main \
 	  native-hs/plan/FinishedBodyAdapterCheck.hs \
@@ -3037,7 +3037,7 @@ native-ref-tail-lower-check-build: ## Strict single-job build of the closed REF/
 	OUTDIR="$(BUILD_ROOT)/native-cli/reftaillowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/reftaillower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix ref-tail-lower-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleRefTailLowerCheck.hs \
@@ -3050,7 +3050,7 @@ native-ref-tail-join-check-build: ## Strict single-job build of the coordinator-
 	OUTDIR="$(BUILD_ROOT)/native-cli/reftailjoincheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/reftailjoin-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix ref-tail-join-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleRefTailJoinCheck.hs \
@@ -3061,7 +3061,7 @@ native-int-arithmetic-check-build: ## Strict single-job build of the Int# arithm
 	OUTDIR="$(BUILD_ROOT)/native-cli/intarithmetic-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intarithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-arithmetic-check \
 	  native-hs/plan/IntArithmeticCheck.hs \
@@ -3072,7 +3072,7 @@ native-int-predicate-check-build: ## Strict single-job build of the Int# predica
 	OUTDIR="$(BUILD_ROOT)/native-cli/intpredicate-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intpredicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-predicate-check \
 	  native-hs/plan/IntPredicateCheck.hs \
@@ -3083,7 +3083,7 @@ native-int-chain-check-build: ## Strict single-job build of the Int# chain proje
 	OUTDIR="$(BUILD_ROOT)/native-cli/intchain-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intchain-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-chain-check \
 	  native-hs/plan/IntChainCheck.hs \
@@ -3094,7 +3094,7 @@ native-int-negate-check-build: ## Strict single-job build of the Int# negate pro
 	OUTDIR="$(BUILD_ROOT)/native-cli/intnegate-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intnegate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-negate-check \
 	  native-hs/plan/IntNegateCheck.hs \
@@ -3105,7 +3105,7 @@ native-int-chain-three-check-build: ## Strict single-job build of the Int# chain
 	OUTDIR="$(BUILD_ROOT)/native-cli/intchainthree-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intchainthree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-chain-three-check \
 	  native-hs/plan/IntChainThreeCheck.hs \
@@ -3116,7 +3116,7 @@ native-int-ordercase-check-build: ## Strict single-job build of the Int# order/n
 	OUTDIR="$(BUILD_ROOT)/native-cli/intordercase-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intordercase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-ordercase-check \
 	  native-hs/plan/IntOrderCaseCheck.hs \
@@ -3127,7 +3127,7 @@ native-word-check-build: ## Strict single-job build of the Word# projector check
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-check \
 	  native-hs/plan/WordProjectCheck.hs \
@@ -3138,7 +3138,7 @@ native-word-complement-check-build: ## Strict single-job build of the Word# comp
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordcomplementcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordcomplement-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-complement-check \
 	  native-hs/plan/WordComplementCheck.hs \
@@ -3149,7 +3149,7 @@ native-word-literal-check-build: ## Strict single-job build of the Word# literal
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-literal-check \
 	  native-hs/plan/WordLiteralCheck.hs \
@@ -3160,7 +3160,7 @@ native-word-cast-check-build: ## Strict single-job build of the Word cast projec
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordcastcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordcast-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-cast-check \
 	  native-hs/plan/WordCastCheck.hs \
@@ -3171,7 +3171,7 @@ native-word-bit-check-build: ## Strict single-job build of the Word bitwise proj
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-check \
 	  native-hs/plan/WordBitCheck.hs \
@@ -3182,7 +3182,7 @@ native-word-bit-literal-check-build: ## Strict single-job build of the Word bitw
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-literal-check \
 	  native-hs/plan/WordBitLiteralCheck.hs \
@@ -3193,7 +3193,7 @@ native-int-bit-check-build: ## Strict single-job build of the Int bitwise projec
 	OUTDIR="$(BUILD_ROOT)/native-cli/intbitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intbit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-bit-check \
 	  native-hs/plan/IntBitCheck.hs \
@@ -3204,7 +3204,7 @@ native-int-bit-literal-check-build: ## Strict single-job build of the Int bitwis
 	OUTDIR="$(BUILD_ROOT)/native-cli/intbitliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intbitliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-bit-literal-check \
 	  native-hs/plan/IntBitLiteralCheck.hs \
@@ -3215,7 +3215,7 @@ native-int64-to-int-check-build: ## Strict single-job build of the Int64-to-Int 
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64tointcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64toint-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-to-int-check \
 	  native-hs/plan/Int64ToIntCheck.hs \
@@ -3226,7 +3226,7 @@ native-int-shift-literal-check-build: ## Strict single-job build of the Int shif
 	OUTDIR="$(BUILD_ROOT)/native-cli/intshiftliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intshiftliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-shift-literal-check \
 	  native-hs/plan/IntShiftLiteralCheck.hs \
@@ -3237,7 +3237,7 @@ native-word-shift-literal-check-build: ## Strict single-job build of the Word sh
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordshiftliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordshiftliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-shift-literal-check \
 	  native-hs/plan/WordShiftLiteralCheck.hs \
@@ -3248,7 +3248,7 @@ native-int-shift-check-build: ## Strict single-job build of the dynamic Int shif
 	OUTDIR="$(BUILD_ROOT)/native-cli/intshiftcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intshift-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-shift-check \
 	  native-hs/plan/IntShiftCheck.hs \
@@ -3259,7 +3259,7 @@ native-word-shift-check-build: ## Strict single-job build of the dynamic Word sh
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordshiftcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordshift-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-shift-check \
 	  native-hs/plan/WordShiftCheck.hs \
@@ -3270,7 +3270,7 @@ native-word-equality-check-build: ## Strict single-job build of the Word equalit
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordequalitycheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordequality-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-equality-check \
 	  native-hs/plan/WordEqualityCheck.hs \
@@ -3281,7 +3281,7 @@ native-word-order-check-build: ## Strict single-job build of the Word order proj
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordordercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordorder-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-order-check \
 	  native-hs/plan/WordOrderCheck.hs \
@@ -3292,7 +3292,7 @@ native-char-predicate-check-build: ## Strict single-job build of the Char# predi
 	OUTDIR="$(BUILD_ROOT)/native-cli/charpredicatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/charpredicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix char-predicate-check \
 	  native-hs/plan/CharPredicateCheck.hs \
@@ -3303,7 +3303,7 @@ native-char-ord-check-build: ## Strict single-job build of the Char# ord project
 	OUTDIR="$(BUILD_ROOT)/native-cli/charordcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/charord-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix char-ord-check \
 	  native-hs/plan/CharOrdCheck.hs \
@@ -3314,7 +3314,7 @@ native-char-chr-check-build: ## Strict single-job build of the Char# chr project
 	OUTDIR="$(BUILD_ROOT)/native-cli/charchrcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/charchr-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix char-chr-check \
 	  native-hs/plan/CharChrCheck.hs \
@@ -3325,7 +3325,7 @@ native-float-add-literal-check-build: ## Strict single-job build of the Float# p
 	OUTDIR="$(BUILD_ROOT)/native-cli/floataddliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floataddliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-add-literal-check \
 	  native-hs/plan/FloatAddLiteralCheck.hs \
@@ -3336,7 +3336,7 @@ native-double-add-literal-check-build: ## Strict single-job build of the Double#
 	OUTDIR="$(BUILD_ROOT)/native-cli/doubleaddliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doubleaddliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-add-literal-check \
 	  native-hs/plan/DoubleAddLiteralCheck.hs \
@@ -3347,7 +3347,7 @@ native-float-mul-literal-check-build: ## Strict single-job build of the Float# t
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatmulliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatmulliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-mul-literal-check \
 	  native-hs/plan/FloatMulLiteralCheck.hs \
@@ -3358,7 +3358,7 @@ native-double-mul-literal-check-build: ## Strict single-job build of the Double#
 	OUTDIR="$(BUILD_ROOT)/native-cli/doublemulliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doublemulliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-mul-literal-check \
 	  native-hs/plan/DoubleMulLiteralCheck.hs \
@@ -3369,7 +3369,7 @@ native-float-div-literal-check-build: ## Strict single-job build of the Float# d
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatdivliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatdivliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-div-literal-check \
 	  native-hs/plan/FloatDivLiteralCheck.hs \
@@ -3380,7 +3380,7 @@ native-double-div-literal-check-build: ## Strict single-job build of the Double#
 	OUTDIR="$(BUILD_ROOT)/native-cli/doubledivliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doubledivliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-div-literal-check \
 	  native-hs/plan/DoubleDivLiteralCheck.hs \
@@ -3391,7 +3391,7 @@ native-float-sub-literal-check-build: ## Strict single-job build of the Float# s
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatsubliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatsubliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-sub-literal-check \
 	  native-hs/plan/FloatSubLiteralCheck.hs \
@@ -3402,7 +3402,7 @@ native-double-sub-literal-check-build: ## Strict single-job build of the Double#
 	OUTDIR="$(BUILD_ROOT)/native-cli/doublesubliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doublesubliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-sub-literal-check \
 	  native-hs/plan/DoubleSubLiteralCheck.hs \
@@ -3413,7 +3413,7 @@ native-word-quot-rem-check-build: ## Strict single-job build of the Word unsigne
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordquotremcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordquotrem-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-quot-rem-check \
 	  native-hs/plan/WordQuotRemCheck.hs \
@@ -3426,7 +3426,7 @@ native-int-quot-rem-check-build: ## Strict single-job build of the Int signed qu
 	OUTDIR="$(BUILD_ROOT)/native-cli/intquotremcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intquotrem-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-quot-rem-check \
 	  native-hs/plan/IntQuotRemCheck.hs \
@@ -3437,9 +3437,9 @@ native-int-quot-rem-route-check-build: ## Strict signed Int quot/rem and existin
 	OUTDIR="$(BUILD_ROOT)/native-cli/intquotremroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intquotremroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-quot-rem-route-check \
 	  native-hs/plan/IntQuotRemRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-quot-rem-route-check"
@@ -3449,9 +3449,9 @@ native-char-chr-route-check-build: ## Strict Char# chr lane and existing-lane cl
 	OUTDIR="$(BUILD_ROOT)/native-cli/charchrroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/charchrroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix char-chr-route-check \
 	  native-hs/plan/CharChrRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/char-chr-route-check"
@@ -3461,9 +3461,9 @@ native-float-mul-literal-route-check-build: ## Strict Float# times-literal lane 
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatmulliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatmulliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-mul-literal-route-check \
 	  native-hs/plan/FloatMulLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-mul-literal-route-check"
@@ -3473,9 +3473,9 @@ native-double-mul-literal-route-check-build: ## Strict Double# times-literal lan
 	OUTDIR="$(BUILD_ROOT)/native-cli/doublemulliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doublemulliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-mul-literal-route-check \
 	  native-hs/plan/DoubleMulLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-mul-literal-route-check"
@@ -3485,9 +3485,9 @@ native-float-div-literal-route-check-build: ## Strict Float# divide-literal lane
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatdivliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatdivliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-div-literal-route-check \
 	  native-hs/plan/FloatDivLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-div-literal-route-check"
@@ -3497,9 +3497,9 @@ native-double-div-literal-route-check-build: ## Strict Double# divide-literal la
 	OUTDIR="$(BUILD_ROOT)/native-cli/doubledivliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doubledivliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-div-literal-route-check \
 	  native-hs/plan/DoubleDivLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-div-literal-route-check"
@@ -3509,9 +3509,9 @@ native-float-sub-literal-route-check-build: ## Strict Float# subtract-literal la
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatsubliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatsubliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-sub-literal-route-check \
 	  native-hs/plan/FloatSubLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-sub-literal-route-check"
@@ -3521,9 +3521,9 @@ native-double-sub-literal-route-check-build: ## Strict Double# subtract-literal 
 	OUTDIR="$(BUILD_ROOT)/native-cli/doublesubliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doublesubliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-sub-literal-route-check \
 	  native-hs/plan/DoubleSubLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-sub-literal-route-check"
@@ -3533,9 +3533,9 @@ native-float-add-literal-route-check-build: ## Strict Float# plus-literal lane a
 	OUTDIR="$(BUILD_ROOT)/native-cli/floataddliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floataddliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-add-literal-route-check \
 	  native-hs/plan/FloatAddLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-add-literal-route-check"
@@ -3545,9 +3545,9 @@ native-double-add-literal-route-check-build: ## Strict Double# plus-literal lane
 	OUTDIR="$(BUILD_ROOT)/native-cli/doubleaddliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doubleaddliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-add-literal-route-check \
 	  native-hs/plan/DoubleAddLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-add-literal-route-check"
@@ -3557,7 +3557,7 @@ native-sized-word-arithmetic-literal-check-build: ## Strict single-job build of 
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordarithlitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordarithlit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-arithmetic-literal-check \
 	  native-hs/plan/SizedWordArithmeticLiteralCheck.hs \
@@ -3568,7 +3568,7 @@ native-char-predicate-literal-check-build: ## Strict single-job build of the Cha
 	OUTDIR="$(BUILD_ROOT)/native-cli/charpredicatelitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/charpredicatelit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix char-predicate-literal-check \
 	  native-hs/plan/CharPredicateLiteralCheck.hs \
@@ -3579,7 +3579,7 @@ native-sized-int-arithmetic-literal-check-build: ## Strict single-job build of t
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedintarithlitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedintarithlit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-int-arithmetic-literal-check \
 	  native-hs/plan/SizedIntArithmeticLiteralCheck.hs \
@@ -3590,7 +3590,7 @@ native-boot-validation-check-build: ## Strict single-job build of the boot-valid
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidationcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidation-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text \
-	 -inative-hs/boot -inative-hs/jstg -inative-hs/boot -inative-hs/jstg \
+	 -inative-hs/boot -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validation-check \
 	  native-hs/boot/BootValidationCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validation-check"
@@ -3602,7 +3602,7 @@ native-boot-native-gate-check-build: ## Strict single-job build of the automatic
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootnativegatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootnativegate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text \
-	 -inative-hs/boot -inative-hs/jstg -inative-hs/boot -inative-hs/jstg \
+	 -inative-hs/boot -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-native-gate-check \
 	  -main-is Main \
 	  native-hs/boot/BootNativeGateCheck.hs \
@@ -3623,7 +3623,7 @@ native-boot-validator-run-check-build: ## Strict single-job build of the supervi
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorruncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidatorrun-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	 -inative-hs/boot -inative-hs/boot -inative-hs/proc-adapter -inative-hs/native-pipeline \
+	 -inative-hs/boot -inative-hs/proc-adapter -inative-hs/native-cli \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-run-check \
 	  native-hs/boot/BootValidatorRunCheck.hs \
@@ -3634,7 +3634,7 @@ native-boot-validator-diag-check-build: ## Strict single-job build of the valida
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatordiagcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidator-diag-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	 -inative-hs/boot -inative-hs/boot -inative-hs/proc-adapter -inative-hs/native-pipeline \
+	 -inative-hs/boot -inative-hs/proc-adapter -inative-hs/native-cli \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-diag-check \
 	  -main-is BootValidatorDiagCheck.main native-hs/boot/BootValidatorDiagCheck.hs \
@@ -3677,7 +3677,7 @@ native-supervised-capture-check-build: ## Strict single-job build of the supervi
 	OUTDIR="$(BUILD_ROOT)/native-cli/supervisedcapturecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/supervised-capture-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package unix \
-	 -inative-hs/proc-adapter -inative-hs/native-pipeline \
+	 -inative-hs/proc-adapter -inative-hs/native-cli \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix supervised-capture-check \
 	  native-hs/proc-adapter/SupervisedCaptureCheck.hs \
@@ -3712,7 +3712,7 @@ native-stage-policy-os-probe-check-build: ## Strict single-job build of the stag
 	OUTDIR="$(BUILD_ROOT)/native-cli/stagepolicyosprobecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stage-policy-os-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/probes -inative-hs/boot -inative-hs/proc-adapter -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/installed-resources -inative-hs/jstg -inative-hs/native-pipeline \
+	 -inative-hs/probes -inative-hs/boot -inative-hs/proc-adapter -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/installed-resources -inative-hs/jstg -inative-hs/native-cli \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stage-policy-os-probe-check \
 	  native-hs/probes/StagePolicyOsProbeCheck.hs \
@@ -3723,7 +3723,7 @@ native-boot-validator-snapshot-timing-check-build: ## Strict single-job build of
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorsnapshottimingcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidator-snapshot-timing-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	 -inative-hs/boot -inative-hs/native-pipeline \
+	 -inative-hs/boot -inative-hs/native-cli \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-snapshot-timing-check \
 	  native-hs/boot/BootValidatorSnapshotTimingCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-snapshot-timing-check"
@@ -3733,7 +3733,7 @@ native-int-arithmetic-literal-check-build: ## Strict single-job build of the Int
 	OUTDIR="$(BUILD_ROOT)/native-cli/intarithmeticliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intarithmeticliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-arithmetic-literal-check \
 	  native-hs/plan/IntArithmeticLiteralCheck.hs \
@@ -3744,7 +3744,7 @@ native-int-complement-check-build: ## Strict single-job build of the Int complem
 	OUTDIR="$(BUILD_ROOT)/native-cli/intcomplementcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intcomplement-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-complement-check \
 	  native-hs/plan/IntComplementCheck.hs \
@@ -3755,7 +3755,7 @@ native-int-predicate-literal-check-build: ## Strict single-job build of the Int 
 	OUTDIR="$(BUILD_ROOT)/native-cli/intpredicateliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intpredicateliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-predicate-literal-check \
 	  native-hs/plan/IntPredicateLiteralCheck.hs \
@@ -3766,7 +3766,7 @@ native-word-predicate-literal-check-build: ## Strict single-job build of the Wor
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordpredicateliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordpredicateliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-predicate-literal-check \
 	  native-hs/plan/WordPredicateLiteralCheck.hs \
@@ -3777,7 +3777,7 @@ native-int-to-int64-check-build: ## Strict single-job build of the Int-to-Int64 
 	OUTDIR="$(BUILD_ROOT)/native-cli/inttoint64check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/inttoint64-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-to-int64-check \
 	  native-hs/plan/IntToInt64Check.hs \
@@ -3788,7 +3788,7 @@ native-word64-cast-check-build: ## Strict single-job build of the Word64-cast pr
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64castcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64cast-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-cast-check \
 	  native-hs/plan/Word64CastCheck.hs \
@@ -3799,7 +3799,7 @@ native-int64-word64-cast-check-build: ## Strict single-job build of the Int64-Wo
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64word64castcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64word64cast-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-word64-cast-check \
 	  native-hs/plan/Int64Word64CastCheck.hs \
@@ -3810,7 +3810,7 @@ native-int-narrow-check-build: ## Strict single-job build of the Int-narrow proj
 	OUTDIR="$(BUILD_ROOT)/native-cli/intnarrowcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intnarrow-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-narrow-check \
 	  native-hs/plan/IntNarrowCheck.hs \
@@ -3821,7 +3821,7 @@ native-word-narrow-check-build: ## Strict single-job build of the Word-narrow pr
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordnarrowcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordnarrow-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-narrow-check \
 	  native-hs/plan/WordNarrowCheck.hs \
@@ -3832,7 +3832,7 @@ native-word-chain-check-build: ## Strict single-job build of the Word-chain proj
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordchaincheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordchain-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-chain-check \
 	  native-hs/plan/WordChainCheck.hs \
@@ -3843,7 +3843,7 @@ native-int64-arithmetic-check-build: ## Strict single-job build of the Int64 ari
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64arithmeticcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64arithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-arithmetic-check \
 	  native-hs/plan/Int64ArithmeticCheck.hs \
@@ -3854,7 +3854,7 @@ native-int8-arithmetic-check-build: ## Strict single-job build of the Int8 arith
 	OUTDIR="$(BUILD_ROOT)/native-cli/int8arithmeticcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int8arithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int8-arithmetic-check \
 	  native-hs/plan/Int8ArithmeticCheck.hs \
@@ -3865,7 +3865,7 @@ native-word8-arithmetic-check-build: ## Strict single-job build of the Word8 ari
 	OUTDIR="$(BUILD_ROOT)/native-cli/word8arithmeticcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word8arithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word8-arithmetic-check \
 	  native-hs/plan/Word8ArithmeticCheck.hs \
@@ -3876,7 +3876,7 @@ native-int16-32-arithmetic-check-build: ## Strict single-job build of the Int16/
 	OUTDIR="$(BUILD_ROOT)/native-cli/int1632arithmeticcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int1632arithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int16-32-arithmetic-check \
 	  native-hs/plan/Int1632ArithmeticCheck.hs \
@@ -3887,7 +3887,7 @@ native-word16-32-arithmetic-check-build: ## Strict single-job build of the Word1
 	OUTDIR="$(BUILD_ROOT)/native-cli/word1632arithmeticcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word1632arithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word16-32-arithmetic-check \
 	  native-hs/plan/Word1632ArithmeticCheck.hs \
@@ -3898,7 +3898,7 @@ native-float-add-check-build: ## Strict single-job build of the Float addition p
 	OUTDIR="$(BUILD_ROOT)/native-cli/floataddcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatadd-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-add-check \
 	  native-hs/plan/FloatAddCheck.hs \
@@ -3909,7 +3909,7 @@ native-double-add-check-build: ## Strict single-job build of the Double addition
 	OUTDIR="$(BUILD_ROOT)/native-cli/doubleaddcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doubleadd-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-add-check \
 	  native-hs/plan/DoubleAddCheck.hs \
@@ -3920,7 +3920,7 @@ native-float-mul-check-build: ## Strict single-job build of the Float multiply p
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatmulcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatmul-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-mul-check \
 	  native-hs/plan/FloatMulCheck.hs \
@@ -3931,7 +3931,7 @@ native-double-mul-check-build: ## Strict single-job build of the Double multiply
 	OUTDIR="$(BUILD_ROOT)/native-cli/doublemulcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doublemul-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-mul-check \
 	  native-hs/plan/DoubleMulCheck.hs \
@@ -3942,7 +3942,7 @@ native-float-div-check-build: ## Strict single-job build of the Float divide pro
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatdivcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatdiv-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-div-check \
 	  native-hs/plan/FloatDivCheck.hs \
@@ -3953,7 +3953,7 @@ native-double-div-check-build: ## Strict single-job build of the Double divide p
 	OUTDIR="$(BUILD_ROOT)/native-cli/doubledivcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doublediv-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-div-check \
 	  native-hs/plan/DoubleDivCheck.hs \
@@ -3966,7 +3966,7 @@ native-fp-convert-check-build: ## Strict Float<->Double conversion projector/mod
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpconvertcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpconvert-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-convert-check \
 	  native-hs/plan/FpConvertCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-convert-check"
@@ -3976,9 +3976,9 @@ native-fp-convert-route-check-build: ## Strict Float<->Double conversion and exi
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpconvertroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpconvertroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-convert-route-check \
 	  native-hs/plan/FpConvertRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-convert-route-check"
@@ -3991,7 +3991,7 @@ native-fp-sqrt-check-build: ## Strict Float/Double sqrt projector/model/refusal 
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpsqrtcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpsqrt-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-sqrt-check \
 	  native-hs/plan/FpSqrtCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-sqrt-check"
@@ -4001,9 +4001,9 @@ native-fp-sqrt-route-check-build: ## Strict Float/Double sqrt lane and existing-
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpsqrtroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpsqrtroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-sqrt-route-check \
 	  native-hs/plan/FpSqrtRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-sqrt-route-check"
@@ -4013,7 +4013,7 @@ native-fp-compare-check-build: ## Strict single-job build of the Float#/Double# 
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpcomparecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpcompare-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-compare-check \
 	  native-hs/plan/FpCompareCheck.hs \
@@ -4024,7 +4024,7 @@ native-fp-compare-emit-check-build: ## Strict single-job build of the Float#/Dou
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpcompareemitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpcompareemit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-compare-emit-check \
 	  native-hs/plan/FpCompareEmitCheck.hs \
@@ -4035,7 +4035,7 @@ native-fp-compare-case-check-build: ## Strict single-job build of the Float#/Dou
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpcomparecasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpcomparecase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-compare-case-check \
 	  native-hs/plan/FpCompareCaseCheck.hs \
@@ -4076,9 +4076,9 @@ native-fp-compare-case-route-check-build: ## Strict Float#/Double# comparison-ca
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpcomparecaseroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpcomparecaseroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-compare-case-route-check \
 	  native-hs/plan/FpCompareCaseRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-compare-case-route-check"; \
@@ -4090,7 +4090,7 @@ native-int-nontail-call-shape-check-build: ## Strict single-job build of the cap
 	OUTDIR="$(BUILD_ROOT)/native-cli/intnontailcallshapecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intnontailcallshape-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-nontail-call-shape-check \
 	  native-hs/plan/IntNonTailCallShapeCheck.hs \
@@ -4101,7 +4101,7 @@ native-int-nontail-frame-check-build: ## Strict single-job build of the v1.11 no
 	OUTDIR="$(BUILD_ROOT)/native-cli/intnontailframecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intnontailframe-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-nontail-frame-check \
 	  native-hs/plan/IntNonTailCallFrameCheck.hs \
@@ -4112,7 +4112,7 @@ native-int-nontail-codec-check-build: ## Strict single-job build of the v1.11 no
 	OUTDIR="$(BUILD_ROOT)/native-cli/intnontailcodeccheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intnontailcodec-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-nontail-codec-check \
 	  -main-is IntNonTailCallCodecRegressionCheck native-hs/plan/IntNonTailCallCodecRegressionCheck.hs \
@@ -4123,7 +4123,7 @@ native-fp-negate-check-build: ## Strict build of unary FP negation source/physic
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpnegatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpnegatecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-negate-check \
 	  native-hs/plan/FpNegateCheck.hs \
@@ -4134,7 +4134,7 @@ native-word8-predicate-check-build: ## Strict single-job build of the Word8 pred
 	OUTDIR="$(BUILD_ROOT)/native-cli/word8predicatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word8predicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word8-predicate-check \
 	  native-hs/plan/Word8PredicateCheck.hs \
@@ -4145,7 +4145,7 @@ native-int8-predicate-check-build: ## Strict single-job build of the Int8 predic
 	OUTDIR="$(BUILD_ROOT)/native-cli/int8predicatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int8predicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int8-predicate-check \
 	  native-hs/plan/Int8PredicateCheck.hs \
@@ -4156,7 +4156,7 @@ native-word16-32-predicate-check-build: ## Strict single-job build of the Word16
 	OUTDIR="$(BUILD_ROOT)/native-cli/word1632predicatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word1632predicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word16-32-predicate-check \
 	  native-hs/plan/Word1632PredicateCheck.hs \
@@ -4167,7 +4167,7 @@ native-int16-32-predicate-check-build: ## Strict single-job build of the Int16/3
 	OUTDIR="$(BUILD_ROOT)/native-cli/int1632predicatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int1632predicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int16-32-predicate-check \
 	  native-hs/plan/Int1632PredicateCheck.hs \
@@ -4178,7 +4178,7 @@ native-word64-arithmetic-check-build: ## Strict single-job build of the Word64 a
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64arithmeticcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64arithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-arithmetic-check \
 	  native-hs/plan/Word64ArithmeticCheck.hs \
@@ -4189,7 +4189,7 @@ native-word-ordercase-check-build: ## Strict single-job build of the Word order-
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordordercasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordordercase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-ordercase-check \
 	  native-hs/plan/WordOrderCaseCheck.hs \
@@ -4200,7 +4200,7 @@ native-word64-bit-check-build: ## Strict single-job build of the Word64 bit proj
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64bitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64bit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-bit-check \
 	  native-hs/plan/Word64BitCheck.hs \
@@ -4211,7 +4211,7 @@ native-int64-predicate-check-build: ## Strict single-job build of the Int64 pred
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64predicatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64predicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-predicate-check \
 	  native-hs/plan/Int64PredicateCheck.hs \
@@ -4222,7 +4222,7 @@ native-word64-predicate-check-build: ## Strict single-job build of the Word64 pr
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64predicatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64predicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-predicate-check \
 	  native-hs/plan/Word64PredicateCheck.hs \
@@ -4233,7 +4233,7 @@ native-int64-negate-check-build: ## Strict single-job build of the Int64 negate 
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64negatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64negate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-negate-check \
 	  native-hs/plan/Int64NegateCheck.hs \
@@ -4244,7 +4244,7 @@ native-word64-not-check-build: ## Strict single-job build of the Word64 not proj
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64notcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64not-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-not-check \
 	  native-hs/plan/Word64NotCheck.hs \
@@ -4255,7 +4255,7 @@ native-int64-arithmetic-literal-check-build: ## Strict single-job build of the I
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64arithmeticliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64arithmeticliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-arithmetic-literal-check \
 	  native-hs/plan/Int64ArithmeticLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-arithmetic-literal-check"
@@ -4265,7 +4265,7 @@ native-int64-chain-check-build: ## Strict single-job build of the Int64 chain pr
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64chaincheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64chain-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-chain-check \
 	  native-hs/plan/Int64ChainCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-chain-check"
@@ -4275,7 +4275,7 @@ native-int64-equalitycase-check-build: ## Strict single-job build of the Int64 e
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64equalitycasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64equalitycase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-equalitycase-check \
 	  native-hs/plan/Int64EqualityCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-equalitycase-check"
@@ -4285,7 +4285,7 @@ native-int64-predicate-literal-check-build: ## Strict single-job build of the In
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64predicateliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64predicateliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-predicate-literal-check \
 	  native-hs/plan/Int64PredicateLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-predicate-literal-check"
@@ -4295,7 +4295,7 @@ native-int64-shift-check-build: ## Strict single-job build of the Int64 shift pr
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64shiftcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64shift-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-shift-check \
 	  native-hs/plan/Int64ShiftCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-shift-check"
@@ -4305,7 +4305,7 @@ native-int64-shift-literal-check-build: ## Strict single-job build of the Int64 
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64shiftliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64shiftliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-shift-literal-check \
 	  native-hs/plan/Int64ShiftLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-shift-literal-check"
@@ -4315,7 +4315,7 @@ native-word64-arithmetic-literal-check-build: ## Strict single-job build of the 
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64arithmeticliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64arithmeticliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-arithmetic-literal-check \
 	  native-hs/plan/Word64ArithmeticLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-arithmetic-literal-check"
@@ -4325,7 +4325,7 @@ native-word64-bit-literal-check-build: ## Strict single-job build of the Word64 
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64bitliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64bitliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-bit-literal-check \
 	  native-hs/plan/Word64BitLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-bit-literal-check"
@@ -4335,7 +4335,7 @@ native-word64-equalitycase-check-build: ## Strict single-job build of the Word64
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64equalitycasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64equalitycase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-equalitycase-check \
 	  native-hs/plan/Word64EqualityCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-equalitycase-check"
@@ -4345,7 +4345,7 @@ native-word64-predicate-literal-check-build: ## Strict single-job build of the W
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64predicateliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64predicateliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-predicate-literal-check \
 	  native-hs/plan/Word64PredicateLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-predicate-literal-check"
@@ -4355,7 +4355,7 @@ native-word64-shift-check-build: ## Strict single-job build of the Word64 shift 
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64shiftcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64shift-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-shift-check \
 	  native-hs/plan/Word64ShiftCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-shift-check"
@@ -4365,7 +4365,7 @@ native-word64-shift-literal-check-build: ## Strict single-job build of the Word6
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64shiftliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64shiftliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-shift-literal-check \
 	  native-hs/plan/Word64ShiftLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-shift-literal-check"
@@ -4375,7 +4375,7 @@ native-int64-ordercase-check-build: ## Strict single-job build of the Int64 orde
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64ordercasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64ordercase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-ordercase-check \
 	  native-hs/plan/Int64OrderCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-ordercase-check"
@@ -4385,7 +4385,7 @@ native-word64-ordercase-check-build: ## Strict single-job build of the Word64 or
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64ordercasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64ordercase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-ordercase-check \
 	  native-hs/plan/Word64OrderCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-ordercase-check"
@@ -4395,7 +4395,7 @@ native-sized-word-cast-check-build: ## Strict single-job build of the sized Word
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordcastcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordcast-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-cast-check \
 	  native-hs/plan/SizedWordCastCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-cast-check"
@@ -4405,7 +4405,7 @@ native-sized-int-cast-check-build: ## Strict single-job build of the sized Int c
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedintcastcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedintcast-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-int-cast-check \
 	  native-hs/plan/SizedIntCastCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-int-cast-check"
@@ -4415,7 +4415,7 @@ native-sized-int-negate-check-build: ## Strict single-job build of the sized Int
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedintnegatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedintnegate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-int-negate-check \
 	  native-hs/plan/SizedIntNegateCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-int-negate-check"
@@ -4425,9 +4425,9 @@ native-sized-int-negate-route-check-build: ## Strict sized Int negate lane and e
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedintnegateroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedintnegateroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-int-negate-route-check \
 	  native-hs/plan/SizedIntNegateRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-int-negate-route-check"
@@ -4437,7 +4437,7 @@ native-sized-word-bit-check-build: ## Strict single-job build of the sized Word 
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordbitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordbit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-bit-check \
 	  native-hs/plan/SizedWordBitCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-bit-check"
@@ -4447,9 +4447,9 @@ native-sized-word-bit-route-check-build: ## Strict sized Word bit lane and exist
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordbitroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordbitroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-bit-route-check \
 	  native-hs/plan/SizedWordBitRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-bit-route-check"
@@ -4459,7 +4459,7 @@ native-int-case-tree-check-build: ## Strict single-job build of the Int case-tre
 	OUTDIR="$(BUILD_ROOT)/native-cli/intcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-case-tree-check \
 	  native-hs/plan/IntCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-case-tree-check"
@@ -4469,7 +4469,7 @@ native-word-case-tree-check-build: ## Strict single-job build of the Word case-t
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-case-tree-check \
 	  native-hs/plan/WordCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-case-tree-check"
@@ -4479,7 +4479,7 @@ native-int64-case-tree-check-build: ## Strict single-job build of the Int64 nest
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64casetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64casetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-case-tree-check \
 	  native-hs/plan/Int64CaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-case-tree-check"
@@ -4489,7 +4489,7 @@ native-word64-case-tree-check-build: ## Strict single-job build of the Word64 ne
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64casetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64casetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-case-tree-check \
 	  native-hs/plan/Word64CaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-case-tree-check"
@@ -4499,7 +4499,7 @@ native-sized-int-case-tree-check-build: ## Strict single-job build of the sized-
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedintcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedintcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-int-case-tree-check \
 	  native-hs/plan/SizedIntCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-int-case-tree-check"
@@ -4509,7 +4509,7 @@ native-int-bit-case-tree-check-build: ## Strict single-job build of the Int-bit 
 	OUTDIR="$(BUILD_ROOT)/native-cli/intbitcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intbitcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-bit-case-tree-check \
 	  native-hs/plan/IntBitCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-bit-case-tree-check"
@@ -4519,7 +4519,7 @@ native-word-bit-case-tree-check-build: ## Strict single-job build of the Word-bi
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-case-tree-check \
 	  native-hs/plan/WordBitCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-bit-case-tree-check"
@@ -4529,7 +4529,7 @@ native-word64-bit-case-tree-check-build: ## Strict single-job build of the Word6
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64bitcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64bitcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-bit-case-tree-check \
 	  native-hs/plan/Word64BitCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-bit-case-tree-check"
@@ -4539,7 +4539,7 @@ native-sized-word-case-tree-check-build: ## Strict single-job build of the sized
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-case-tree-check \
 	  native-hs/plan/SizedWordCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-case-tree-check"
@@ -4549,7 +4549,7 @@ native-sized-word-bit-case-tree-check-build: ## Strict single-job build of the s
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordbitcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordbitcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-bit-case-tree-check \
 	  native-hs/plan/SizedWordBitCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-bit-case-tree-check"
@@ -4559,7 +4559,7 @@ native-sized-word-complement-check-build: ## Strict single-job build of the size
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordcomplementcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordcomplement-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-complement-check \
 	  native-hs/plan/SizedWordComplementCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-complement-check"
@@ -4569,7 +4569,7 @@ native-sized-word-shift-check-build: ## Strict single-job build of the sized-wor
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordshiftcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordshift-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-shift-check \
 	  native-hs/plan/SizedWordShiftCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-shift-check"
@@ -4579,7 +4579,7 @@ native-sized-int-shift-check-build: ## Strict single-job build of the sized-int 
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedintshiftcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedintshift-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-int-shift-check \
 	  native-hs/plan/SizedIntShiftCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-int-shift-check"
@@ -4589,8 +4589,8 @@ native-resource-digest-batch-check-build: ## Strict single-job build of the reso
 	OUTDIR="$(BUILD_ROOT)/native-cli/resourcedigestbatchcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/resourcedigestbatch-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/probes -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/proc-adapter \
-	 -inative-hs/installed-resources -inative-hs/jstg -inative-hs/native-pipeline \
+	 -inative-hs/probes -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/proc-adapter \
+	 -inative-hs/installed-resources -inative-hs/jstg -inative-hs/native-cli \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix resource-digest-batch-check \
 	  native-hs/probes/ResourceDigestBatchCheck.hs \
@@ -4601,9 +4601,9 @@ native-pipeline-timing-check-build: ## Strict single-job build of the pipeline t
 	OUTDIR="$(BUILD_ROOT)/native-cli/pipelinetimingcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/pipelinetiming-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/native-pipeline \
+	 -inative-hs/native-cli \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix pipeline-timing-check \
-	  native-hs/native-pipeline/PipelineTimingCheck.hs \
+	  native-hs/native-cli/PipelineTimingCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/pipeline-timing-check"
 
 native-boot-phase-timing-check-build: ## Strict single-job build of the boot-phase gap-timer helper check (same qualified argv as native-pipeline-timing-check-build, base-only packages; exact -i closure boot-phase-timing + native-pipeline; separate owned obj/dumps; pure legs, no tools needed)
@@ -4611,7 +4611,7 @@ native-boot-phase-timing-check-build: ## Strict single-job build of the boot-pha
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootphasetimingcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootphase-timing-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/boot -inative-hs/native-pipeline \
+	 -inative-hs/boot -inative-hs/native-cli \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-phase-timing-check \
 	  native-hs/boot/BootPhaseTimingCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-phase-timing-check"
@@ -4621,7 +4621,7 @@ native-boot-phase-timing-fallback-check-build: ## Strict single-job build of the
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootphasetimingfallbackcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootphase-timing-fallback-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/boot -inative-hs/native-pipeline \
+	 -inative-hs/boot -inative-hs/native-cli \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-phase-timing-fallback-check \
 	  native-hs/boot/BootPhaseTimingFallbackCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-phase-timing-fallback-check"
@@ -4641,7 +4641,7 @@ native-canonical-depth-check-build: ## Strict single-job build of the bounded ca
 	OUTDIR="$(BUILD_ROOT)/native-cli/canonicaldepthcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/canonicaldepth-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/canonical-depth-check -inative-hs/jstg -inative-hs/boot -inative-hs/jstg \
+	 -inative-hs/canonical-depth-check -inative-hs/jstg -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix canonical-depth-check \
 	  native-hs/canonical-depth-check/CanonicalDepthCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/canonical-depth-check"
@@ -4665,13 +4665,13 @@ native-bytearray-lifecycle-chain-check-build: ## Build the focused native ByteAr
 	@mkdir -p "$(BUILD_ROOT)/native-cli/bytearray-chain-obj" "$(BUILD_ROOT)/native-cli/bytearray-emit-check" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 5 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/link-metadata \
 	 -inative-hs/jstg \
 	  native-hs/plan/ByteArrayLifecycleChainCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/bytearray-chain-obj" -o "$(BUILD_ROOT)/native-cli/bin/bytearray-lifecycle-chain-check"
 	@timeout -k 5 120 "$(PINNED_GHC)" --make -fno-code -Wall -Werror -hide-all-packages \
 	  -package base -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/link-metadata \
 	 -inative-hs/jstg \
 	  native-hs/plan/ByteArrayLifecycleEmit.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/bytearray-emit-check"
@@ -4795,9 +4795,9 @@ native-plan-route-check-build: ## Strict single-job build of the lane-pairing ro
 	OUTDIR="$(BUILD_ROOT)/native-cli/planroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/planroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix plan-route-check \
 	  native-hs/plan/PlanRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/plan-route-check"
@@ -4807,9 +4807,9 @@ native-fp-negate-route-check-build: ## Strict unary FP negation/legacy routing c
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpnegateroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpnegateroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-negate-route-check \
 	  native-hs/plan/FpNegateRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-negate-route-check"
@@ -4819,7 +4819,7 @@ native-word-byte-swap-check-build: ## Strict unary Word byte-swap source/physica
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbyteswapcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbyteswapcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-byte-swap-check \
 	  native-hs/plan/WordByteSwapCheck.hs \
@@ -4830,9 +4830,9 @@ native-word-byte-swap-route-check-build: ## Strict Word byte-swap/legacy routing
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbyteswaproutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbyteswaproutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-byte-swap-route-check \
 	  native-hs/plan/WordByteSwapRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-byte-swap-route-check"
@@ -4842,7 +4842,7 @@ native-word-bit-reverse-check-build: ## Strict unary narrow Word bit-reversal so
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitreversecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitreversecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-reverse-check \
 	  native-hs/plan/WordBitReverseCheck.hs \
@@ -4855,7 +4855,7 @@ native-word-bit-reverse-wide-check-build: ## Strict wide Word bit-reversal v1.12
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitreversewidecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitreversewide-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-reverse-wide-check \
 	  native-hs/plan/WordBitReverseWideCheck.hs \
@@ -4868,7 +4868,7 @@ native-word-bit-reverse-native-check-build: ## Strict generic Word bit-reversal 
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitreversenativecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitreversenative-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-reverse-native-check \
 	  native-hs/plan/WordBitReverseNativeCheck.hs \
@@ -4879,9 +4879,9 @@ native-word-bit-reverse-route-check-build: ## Strict narrow Word bit-reversal/le
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitreverseroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitreverseroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-reverse-route-check \
 	  native-hs/plan/WordBitReverseRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-bit-reverse-route-check"
@@ -4891,9 +4891,9 @@ native-word-bit-reverse-wide-route-check-build: ## Strict wide Word bit-reversal
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitreversewideroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitreversewideroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-reverse-wide-route-check \
 	  native-hs/plan/WordBitReverseWideRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-bit-reverse-wide-route-check"
@@ -4902,9 +4902,9 @@ native-word-bit-reverse-native-route-check-build: ## Strict generic Word bit-rev
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitreversenativeroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitreversenativeroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-reverse-native-route-check \
 	  native-hs/plan/WordBitReverseNativeRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-bit-reverse-native-route-check"
@@ -4914,7 +4914,7 @@ native-word-pop-count-check-build: ## Strict unary Word population-count source/
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordpopcountcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordpopcountcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-pop-count-check \
 	  native-hs/plan/WordPopCountCheck.hs \
@@ -4925,9 +4925,9 @@ native-word-pop-count-route-check-build: ## Strict Word population-count/legacy 
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordpopcountroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordpopcountroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-pop-count-route-check \
 	  native-hs/plan/WordPopCountRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-pop-count-route-check"
@@ -4937,7 +4937,7 @@ native-word-ctz-check-build: ## Strict unary Word trailing-zero source/physical-
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordctzcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordctzcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-ctz-check \
 	  native-hs/plan/WordCtzCheck.hs \
@@ -4948,9 +4948,9 @@ native-word-ctz-route-check-build: ## Strict Word trailing-zero/legacy routing c
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordctzroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordctzroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-ctz-route-check \
 	  native-hs/plan/WordCtzRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-ctz-route-check"
@@ -4960,7 +4960,7 @@ native-word-clz8-check-build: ## Strict unary Word8 leading-zero source/physical
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz8check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz8check-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz8-check \
 	  native-hs/plan/WordClz8Check.hs \
@@ -4971,9 +4971,9 @@ native-word-clz8-route-check-build: ## Strict Word8 leading-zero/legacy routing 
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz8routecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz8routecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz8-route-check \
 	  native-hs/plan/WordClz8RouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz8-route-check"
@@ -4986,7 +4986,7 @@ native-word-clz16-check-build: ## Strict unary Word16 leading-zero source/model/
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz16check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz16-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz16-check \
 	  native-hs/plan/WordClz16Check.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz16-check"
@@ -4996,9 +4996,9 @@ native-word-clz16-route-check-build: ## Strict Word16 leading-zero and existing-
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz16routecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz16routecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz16-route-check \
 	  native-hs/plan/WordClz16RouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz16-route-check"
@@ -5010,7 +5010,7 @@ native-word-clz32-check-build: ## Strict unary Word32 leading-zero source/model/
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz32check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz32-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz32-check \
 	  native-hs/plan/WordClz32Check.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz32-check"
@@ -5020,9 +5020,9 @@ native-word-clz32-route-check-build: ## Strict Word32 leading-zero and existing-
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz32routecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz32routecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz32-route-check \
 	  native-hs/plan/WordClz32RouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz32-route-check"
@@ -5034,7 +5034,7 @@ native-word-clz64-check-build: ## Strict unary Word64 leading-zero source/model/
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz64check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz64-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz64-check \
 	  native-hs/plan/WordClz64Check.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz64-check"
@@ -5044,9 +5044,9 @@ native-word-clz64-route-check-build: ## Strict Word64 leading-zero and existing-
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz64routecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz64routecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz64-route-check \
 	  native-hs/plan/WordClz64RouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz64-route-check"
@@ -5058,7 +5058,7 @@ native-word-clz-check-build: ## Strict unary Word leading-zero source/physical-p
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclzcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz-check \
 	  native-hs/plan/WordClzCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz-check"
@@ -5069,9 +5069,9 @@ native-word-clz-route-check-build: ## Strict Word leading-zero and existing-lane
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclzroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclzroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz-route-check \
 	  native-hs/plan/WordClzRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz-route-check"
@@ -5082,7 +5082,7 @@ native-fp-subtract-check-build: ## Strict FP subtraction source/physical-plan ch
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpsubtractcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpsubtractcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-subtract-check \
 	  native-hs/plan/FpSubtractCheck.hs \
@@ -5093,9 +5093,9 @@ native-fp-subtract-route-check-build: ## Strict FP subtraction/legacy routing ch
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpsubtractroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpsubtractroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-subtract-route-check \
 	  native-hs/plan/FpSubtractRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-subtract-route-check"
@@ -5105,7 +5105,7 @@ native-fp-abs-check-build: ## Strict unary FP absolute-value source/physical-pla
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpabscheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpabscheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-abs-check \
 	  native-hs/plan/FpAbsCheck.hs \
@@ -5116,9 +5116,9 @@ native-fp-abs-route-check-build: ## Strict unary FP absolute-value/legacy routin
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpabsroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpabsroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-abs-route-check \
 	  native-hs/plan/FpAbsRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-abs-route-check"
@@ -5128,7 +5128,7 @@ native-fp-bitcast-check-build: ## Strict raw FP bitcast source/physical-plan che
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpbitcastcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpbitcastcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-bitcast-check \
 	  native-hs/plan/FpBitcastCheck.hs \
@@ -5139,9 +5139,9 @@ native-fp-bitcast-route-check-build: ## Strict raw FP bitcast/legacy routing che
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpbitcastroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpbitcastroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-bitcast-route-check \
 	  native-hs/plan/FpBitcastRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-bitcast-route-check"
@@ -5151,9 +5151,9 @@ native-plan-encoder-build: ## Strict single-job build of the thirty-six-lane pro
 	OUTDIR="$(BUILD_ROOT)/native-cli/planencoder-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/planencoder-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix plan-encoder \
 	  native-hs/plan/EncoderMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/plan-encoder"
@@ -5163,15 +5163,15 @@ native-jar-outcomecheck-build: ## Strict single-job build of the source-to-JAR o
 	OUTDIR="$(BUILD_ROOT)/native-cli/outcomecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/outcome-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
-	  -inative-hs/plan -inative-hs/jstg \
+	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	 -inative-hs/boot \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix outcome-check \
-	  native-hs/native-jar-accept/SourceToJarOutcomeCheck.hs \
+	  native-hs/native-cli/SourceToJarOutcomeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-outcomecheck"
 
 native-plan-targetaccept-check-build: ## Strict single-job build of the recorded-target family acceptance check (same qualified argv/packages as native-jar-check-build; -i closure plan, jstg, worker-encoder, native-driver, native-pipeline, driver-slice, jstg, installed-resources, jstg, proc-adapter, prune; separate owned obj/dumps; tools bound by the caller at run time)
@@ -5181,8 +5181,8 @@ native-plan-targetaccept-check-build: ## Strict single-job build of the recorded
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/jstg -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	 -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/native-cli -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
 	 -inative-hs/boot \
 	 -inative-hs/boot \
@@ -5195,12 +5195,12 @@ native-jar-localmodulecheck-build: ## Strict single-job build of the local-modul
 	OUTDIR="$(BUILD_ROOT)/native-cli/localmodulecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/localmodule-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix localmodule-check \
-	  native-hs/native-jar-accept/SourceToJarLocalModuleCheck.hs \
+	  native-hs/native-cli/SourceToJarLocalModuleCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-localmodulecheck"
 
 native-jar-clioutcomecheck-build: ## Strict single-job build of the public installed CLI outcome check (same qualified argv/packages/closure as native-jar-localmodulecheck-build; separate owned obj/dumps; public installed command and no-overrides argv bound by the caller at run time)
@@ -5208,12 +5208,12 @@ native-jar-clioutcomecheck-build: ## Strict single-job build of the public insta
 	OUTDIR="$(BUILD_ROOT)/native-cli/clioutcomecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/clioutcome-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix clioutcome-check \
-	  native-hs/native-jar-accept/SourceToJarCliOutcomeCheck.hs \
+	  native-hs/native-cli/SourceToJarCliOutcomeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-clioutcomecheck"
 
 native-jar-autoplancheck-build: ## Strict single-job build of the public auto-plan acceptance helper (same qualified argv/packages as native-jar-clioutcomecheck-build plus plan for strict canonical plan decode; separate owned obj/dumps; public installed normal command bound by the caller at run time)
@@ -5221,12 +5221,12 @@ native-jar-autoplancheck-build: ## Strict single-job build of the public auto-pl
 	OUTDIR="$(BUILD_ROOT)/native-cli/autoplancheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/autoplan-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot -inative-hs/native-pipeline -inative-hs/driver-slice \
-	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/driver-slice \
+	 -inative-hs/jstg -inative-hs/installed-resources -inative-hs/boot \
 	 -inative-hs/proc-adapter -inative-hs/prune -inative-hs/plan \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix autoplan-check \
-	  native-hs/native-jar-accept/SourceToJarAutoPlanCheck.hs \
+	  native-hs/native-cli/SourceToJarAutoPlanCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-autoplancheck"
 
 SUPERVISOR_BIN_DEFAULT := $(BUILD_ROOT)/native-cli/bin/supervisor
@@ -6291,7 +6291,7 @@ native-int-primitive-case-check-build: ## Strict unary Int primitive-case source
 	OUTDIR="$(BUILD_ROOT)/native-cli/intprimitivecasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intprimitivecase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-primitive-case-check \
 	  native-hs/plan/IntPrimitiveCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-primitive-case-check"
@@ -6301,9 +6301,9 @@ native-int-primitive-case-route-check-build: ## Strict primitive Int-case and ex
 	OUTDIR="$(BUILD_ROOT)/native-cli/intprimitivecaseroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intprimitivecaseroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-primitive-case-route-check \
 	  native-hs/plan/IntPrimitiveCaseRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-primitive-case-route-check"
@@ -6315,7 +6315,7 @@ native-word-primitive-case-check-build: ## Strict unary Word primitive-case sour
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordprimitivecasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordprimitivecase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-primitive-case-check \
 	  native-hs/plan/WordPrimitiveCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-primitive-case-check"
@@ -6325,9 +6325,9 @@ native-word-primitive-case-route-check-build: ## Strict primitive Word-case and 
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordprimitivecaseroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordprimitivecaseroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-primitive-case-route-check \
 	  native-hs/plan/WordPrimitiveCaseRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-primitive-case-route-check"
@@ -6339,7 +6339,7 @@ native-int-join-check-build: ## Strict captured Int local-join source/model/refu
 	OUTDIR="$(BUILD_ROOT)/native-cli/intjoincheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intjoin-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-join-check \
 	  native-hs/plan/IntJoinCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-join-check"
@@ -6349,9 +6349,9 @@ native-int-join-route-check-build: ## Strict captured Int-join and existing-lane
 	OUTDIR="$(BUILD_ROOT)/native-cli/intjoinroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intjoinroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-join-route-check \
 	  native-hs/plan/IntJoinRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-join-route-check"
@@ -6611,7 +6611,7 @@ native-word-join-check-build: ## Strict captured Word local-join source/model/re
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordjoincheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordjoin-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-join-check \
 	  native-hs/plan/WordJoinCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-join-check"
@@ -6621,9 +6621,9 @@ native-word-join-route-check-build: ## Strict captured Word-join and existing-la
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordjoinroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordjoinroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \ \
+	 -inative-hs/plan \ \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-join-route-check \
 	  native-hs/plan/WordJoinRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-join-route-check"
@@ -6782,7 +6782,7 @@ native-boot-canonical-json-check-build: ## Build bounded boot canonical JSON con
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsoncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsoncheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text \
-	 -inative-hs/boot -inative-hs/jstg -inative-hs/boot -inative-hs/jstg \
+	 -inative-hs/boot -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-canonical-json-check \
 	  native-hs/boot/BootCanonicalJsonCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-canonical-json-check"
@@ -6794,7 +6794,7 @@ native-boot-canonical-json-probe-build: ## Build bounded boot canonical JSON syn
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsonprobe-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsonprobe-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text \
-	 -inative-hs/boot -inative-hs/jstg -inative-hs/boot -inative-hs/jstg \
+	 -inative-hs/boot -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-canonical-json-probe \
 	  native-hs/boot/BootCanonicalJsonProbe.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-canonical-json-probe"
@@ -6806,7 +6806,7 @@ native-boot-full-validation-check-build: ## Build boot-only canonical and shared
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootfullvalidationcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootfullvalidationcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text \
-	 -inative-hs/boot -inative-hs/jstg -inative-hs/boot -inative-hs/jstg \
+	 -inative-hs/boot -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-full-validation-check \
 	  native-hs/boot/BootFullValidationCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-full-validation-check"
@@ -6818,7 +6818,7 @@ native-int64-quot-rem-check-build: ## Build Int64QuotRem projector/model control
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64quotremcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64quotremcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-quot-rem-check \
 	  native-hs/plan/Int64QuotRemCheck.hs \
@@ -6831,7 +6831,7 @@ native-word64-quot-rem-check-build: ## Build Word64QuotRem projector/model contr
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64quotremcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64quotremcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-quot-rem-check \
 	  native-hs/plan/Word64QuotRemCheck.hs \
@@ -6844,7 +6844,7 @@ native-sized-int-quot-rem-check-build: ## Build SizedIntQuotRem projector/model 
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedintquotremcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedintquotremcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-int-quot-rem-check \
 	  native-hs/plan/SizedIntQuotRemCheck.hs \
@@ -6857,7 +6857,7 @@ native-sized-word-quot-rem-check-build: ## Build SizedWordQuotRem projector/mode
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordquotremcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordquotremcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-quot-rem-check \
 	  native-hs/plan/SizedWordQuotRemCheck.hs \
@@ -6870,9 +6870,9 @@ native-quot-rem-families-route-check-build: ## Build typed quotient/remainder fa
 	OUTDIR="$(BUILD_ROOT)/native-cli/quotremfamiliesroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/quotremfamiliesroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	 -inative-hs/jstg -inative-hs/worker-encoder \
-	  -inative-hs/plan \
+	 -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix quot-rem-families-route-check \
 	  native-hs/plan/QuotRemFamiliesRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/quot-rem-families-route-check"
@@ -6884,8 +6884,8 @@ native-prune-stage-native-check-build: ## Build native-planner stage ordering, e
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunestagenativecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunestagenative-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/prune -inative-hs/proc-adapter -inative-hs/installed-resources -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/boot -inative-hs/native-pipeline \
+	 -inative-hs/prune -inative-hs/proc-adapter -inative-hs/installed-resources -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot \
+	 -inative-hs/jstg -inative-hs/boot -inative-hs/native-cli \
 	 -inative-hs/boot \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-stage-native-check \
 	  native-hs/prune/NativePruneStageCheck.hs \
@@ -6898,7 +6898,7 @@ native-bytearray-lifecycle-lower-check-build: ## Build and run the native ByteAr
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/link-metadata \
 	 -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -main-is Main native-hs/plan/ByteArrayLifecycleLowerCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/lifecycle-lowercheck-obj" \
@@ -6912,7 +6912,7 @@ native-closed-literal-caf-check: ## Build and run the source-derived literal-CAF
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan -inative-hs/link-metadata \
+	 -inative-hs/plan -inative-hs/link-metadata \
 	 -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -main-is Main native-hs/plan/ModuleClosedLiteralCafPlanCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" \

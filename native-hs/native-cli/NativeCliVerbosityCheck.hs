@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Focused actual JarMain parser/callback controls. Compile both this file
--- and native-hs/native-jar-cli/JarMain.hs with the existing native-jar-build
+-- and native-hs/native-cli/JarMain.hs with the existing native-jar-build
 -- strict package/import closure and -main-is NativeCliVerbosityCheck, own
 -- object/dump/output dirs. No GHC/frontend/JVM is launched by this checker.
 --

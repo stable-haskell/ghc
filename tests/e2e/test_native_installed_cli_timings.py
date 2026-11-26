@@ -54,7 +54,7 @@ basics = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = basics
 SPEC.loader.exec_module(basics)
 demo = basics.demo
-TIMING_SOURCE = ROOT / "native-hs/native-pipeline/PipelineTiming.hs"
+TIMING_SOURCE = ROOT / "native-hs/native-cli/PipelineTiming.hs"
 UPSTREAM_CGRUN003_SOURCE = Path(
     "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/testsuite/"
     "tests/codeGen/should_run/cgrun003.hs"

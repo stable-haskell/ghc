@@ -29,7 +29,7 @@ Per-product JSTG capture receipts are UNAVAILABLE under --prune by
 product design: the installed CLI refuses
 ``--save-main-jstg ... --prune`` with
 "--save-main-jstg applies to the automatic entry; refusing with --prune"
-(native-hs/native-jar-cli/JarMain.hs). JSTG-byte metadata therefore
+(native-hs/native-cli/JarMain.hs). JSTG-byte metadata therefore
 cannot be bound in this lane; source bytes, JAR bytes, run IO bytes,
 planner binding and timing traversal are the bound evidence instead.
 No Goal29 closure.

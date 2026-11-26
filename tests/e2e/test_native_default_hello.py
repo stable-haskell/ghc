@@ -31,7 +31,7 @@ Exact commands (cwd noted per leg):
                              copied jar)
   help/version/usage:      <cli> --help | <cli> --version | <cli>
 
-Exit contract (native-hs/native-jar-cli/JarMain.hs): 0 admitted and
+Exit contract (native-hs/native-cli/JarMain.hs): 0 admitted and
 published, 1 stage refusal, 2 caller usage/input. ``--help`` and
 ``--version`` win wherever they appear and exit 0.
 

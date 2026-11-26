@@ -80,7 +80,7 @@ fixtures :: [Fixture]
 fixtures =
   [ Fixture "one-negate" "native-hs/plan-int-negate/fixtures/negate/Main.hs"
       "54a6ce93a37d6145335eee796b847ad65dabca32f7b20492bc2558e817bd70e5" (Just "rawNegate") 9
-  , Fixture "zero-hello" "native-hs/native-jar-accept/fixtures/Hello.hs"
+  , Fixture "zero-hello" "native-hs/native-cli/fixtures/jar-accept/Hello.hs"
       "f905c14105addab731f0c205bf8bfec7b77fe805a8609c9e2c76fbeac96b0c93" Nothing 0
   , Fixture "multiple-arithmetic" "native-hs/plan-int-arithmetic/fixtures/arith/Main.hs"
       "d4d1bbe78915fc976bc002fe6015cf8396e92377ab6ccc4e0d3450627ff94917" Nothing 12
@@ -137,7 +137,7 @@ check tools spelling selected = do
             python tools, java, compilerProfile tools]
         ++ map (repo </>) ["scripts/jvm_sandbox.py", "scripts/procgroup.py", "scripts/agent_env.py",
             "tests/e2e/test_native_plan_mvp.py", "tests/e2e/test_source_to_jar_demo.py",
-            "tests/e2e/fixtures/jarhello/jar_builder.py", "native-hs/native-jar-accept/native_layout_check.py"]
+            "tests/e2e/fixtures/jarhello/jar_builder.py", "native-hs/native-cli/native_layout_check.py"]
   forM_ paths $ \path -> do
     present <- doesFileExist path
     unless present (ioError (userError ("UNRUN: required input unavailable: " ++ path)))
@@ -227,7 +227,7 @@ inspectionScript = unlines
   , "    spec = importlib.util.spec_from_file_location(name, path); mod = importlib.util.module_from_spec(spec); sys.modules[name] = mod; spec.loader.exec_module(mod); return mod"
   , "protected = load('auto_plan_receipt_contract', repo / 'tests/e2e/test_native_plan_mvp.py')"
   , "builder = load('auto_plan_jar_contract', repo / 'tests/e2e/fixtures/jarhello/jar_builder.py')"
-  , "assets = load('auto_plan_assets_contract', repo / 'native-hs/native-jar-accept/native_layout_check.py')"
+  , "assets = load('auto_plan_assets_contract', repo / 'native-hs/native-cli/native_layout_check.py')"
   , "def unique(pairs):"
   , "    result = {}"
   , "    for k, v in pairs:"

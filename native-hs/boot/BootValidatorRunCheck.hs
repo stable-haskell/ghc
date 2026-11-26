@@ -18,7 +18,7 @@
 -- Strict pinned GHC -Wall -Werror, base + directory + filepath + unix
 -- (same consumer set as native-jar-check-build), with -i
 -- boot, -i boot, -i proc-adapter,
--- and -i native-pipeline. This module is NOT in the
+-- and -i native-cli. This module is NOT in the
 -- base-only validator-CLI contract check closure.
 module Main (main) where
 

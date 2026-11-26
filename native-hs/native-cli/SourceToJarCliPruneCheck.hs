@@ -78,8 +78,8 @@ caseNames = ["echo-empty", "echo-boundaries"]
 publicationNames :: [String]
 publicationNames = ["failed-rebuild", "failed-fresh"]
 manifestRelative, checkerRelative :: FilePath
-manifestRelative = "native-hs/native-jar-accept/fixtures/outcomes/cases.json"
-checkerRelative = "native-hs/native-jar-accept/fixtures/outcomes/check_outcomes.py"
+manifestRelative = "native-hs/native-cli/fixtures/jar-accept/outcomes/cases.json"
+checkerRelative = "native-hs/native-cli/fixtures/jar-accept/outcomes/check_outcomes.py"
 pinnedGhc :: FilePath
 pinnedGhc = "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
 
@@ -104,7 +104,7 @@ check tools closed spelling = do
   let repo = repository tools
       manifest = repo </> manifestRelative
       checker = repo </> checkerRelative
-      broken = repo </> "native-hs/native-jar-accept/fixtures/Broken.hs"
+      broken = repo </> "native-hs/native-cli/fixtures/jar-accept/Broken.hs"
       digest path = shaProvider (supervisor tools) (sha256sum tools) 10 5 path >>= require
   forM_ [manifest, checker, broken, installedCli tools, nativeGhc tools,
       supervisor tools, sha256sum tools, python tools, compilerProfile tools,

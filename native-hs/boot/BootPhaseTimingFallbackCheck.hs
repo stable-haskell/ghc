@@ -12,7 +12,7 @@
 -- filesystem is touched: the owned child is modelled by a thread the
 -- fallback kills and joins, and the stage restore/removal by ordered
 -- flags. Base-only imports; strict pinned GHC -Wall -Werror with -i
--- boot and -i native-pipeline, mirroring
+-- boot and -i native-cli, mirroring
 -- BootPhaseTimingCheck.
 module Main where
 
