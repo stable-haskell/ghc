@@ -467,5 +467,91 @@ class ViewerEncodingTest(unittest.TestCase):
                          {s: 0 for s in tpm.STATUSES})
 
 
+class HtmlUxTest(unittest.TestCase):
+    """WO-PIXEL-HTML-UX: reset control, gutter hashes, legend, baseline."""
+
+    def _mini(self):
+        catalog = {"bands": [{"order": 1, "id": "b-one"}],
+                   "tests": [
+                       {"id": "s:a", "b": 1, "s": "s", "f": "s/all.T",
+                        "l": 1, "n": "a", "r": "compile", "col": 0},
+                       {"id": "s:b", "b": 1, "s": "s", "f": "s/all.T",
+                        "l": 2, "n": "b", "r": "compile", "col": 1},
+                       {"id": "s:c", "b": 1, "s": "s", "f": "s/all.T",
+                        "l": 3, "n": "c", "r": "compile", "col": 2},
+                   ]}
+        runs_data = {"runs": [
+            {"run_id": "stock", "commit": "UNBOUND:stock-oracle",
+             "timestamp": "2026-01-01T00:00:00+00:00",
+             "target": "stock-ghc-oracle", "way": "normal",
+             "outcomes": {"s:a": "PASS", "s:b": "PASS", "s:c": "FAIL"}},
+            {"run_id": "jvm", "commit": "UNBOUND:jvm-row",
+             "timestamp": "2026-01-02T00:00:00+00:00",
+             "target": "jvm", "way": "normal",
+             "outcomes": {"s:a": "PASS", "s:b": "FAIL", "s:c": "NOT_RUN"}},
+        ]}
+        return catalog, runs_data
+
+    def test_reset_to_all_control(self):
+        catalog, runs_data = self._mini()
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn("_all_", doc)
+        self.assertIn("All bands (Reset)", doc)
+        self.assertIn("Reset", doc)
+        self.assertIn("Escape", doc)
+        self.assertIn("defaultFacet", doc)
+
+    def test_left_gutter_hash_and_hover_metadata(self):
+        catalog, runs_data = self._mini()
+        payload = tpm.viewer_payload(catalog, runs_data)
+        for run in payload["runs"]:
+            self.assertIn("commit_subject", run)
+            self.assertIn("timestamp", run)
+            self.assertIn("commit", run)
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn("rowlabels", doc)
+        self.assertIn("commit_subject", doc)
+        self.assertIn("timestamp", doc)
+
+    def test_color_legend_covers_all_statuses(self):
+        import html as _html
+        self.assertEqual(set(tpm.STATUS_DESCRIPTIONS), set(tpm.STATUSES))
+        catalog, runs_data = self._mini()
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn("Color Legend", doc)
+        for status in tpm.STATUSES:
+            self.assertIn(status, doc)
+            r, g, b = tpm.RGB[status]
+            self.assertIn("#%02x%02x%02x" % (r, g, b), doc.lower())
+            self.assertIn(_html.escape(tpm.STATUS_DESCRIPTIONS[status]),
+                          doc)
+
+    def test_pinned_baseline_parity_and_delta(self):
+        catalog, runs_data = self._mini()
+        self.assertEqual(tpm._stock_baseline_pass(catalog, runs_data), 2)
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn("stock-ghc-oracle", doc)
+        self.assertIn("baseline", doc)
+        self.assertIn("apples-to-apples", doc)
+        self.assertIn("stock-parity", doc)
+        self.assertIn("vs prior", doc)
+        self.assertIn("Only stock-passing", doc)
+        self.assertIn("Highlight newly green", doc)
+
+    def test_real_stock_ceiling_pass_count(self):
+        catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+        runs_data = json.loads(
+            (REPO / "docs" / "reports" / "testsuite-pixel-normal.json")
+            .read_text(encoding="utf-8"))
+        self.assertEqual(tpm._stock_baseline_pass(catalog, runs_data), 6069)
+
+    def test_commit_subject_graceful_fallback(self):
+        self.assertEqual(tpm._commit_subject("UNBOUND:stock-oracle"), "")
+        self.assertEqual(tpm._commit_subject(""), "")
+        self.assertEqual(
+            tpm._commit_subject("0000000000000000000000000000000000000000"),
+            "")
+
+
 if __name__ == "__main__":
     unittest.main()

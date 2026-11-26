@@ -18,6 +18,7 @@ import hashlib
 import html
 import json
 import struct
+import subprocess
 import sys
 import zlib
 from datetime import datetime, timezone
@@ -40,6 +41,39 @@ RGB = {
     "NOT_RUN": (0x0F, 0x17, 0x2A),
 }
 STATUSES = tuple(RGB)
+
+# Viewer legend: one line per coarse status.  Swatches are derived from
+# ``RGB`` at render time so the legend always matches the canvas pixels.
+STATUS_DESCRIPTIONS = {
+    "PASS": "test compiled & matched expected output/behavior",
+    "FAIL": "test failed (compile error, runtime error, or output/stderr mismatch)",
+    "EXPECTED_BROKEN": "marked expect_broken in upstream .T",
+    "UNEXPECTED_PASS": "marked expect_broken upstream but passed",
+    "BLOCKED": "requires harness features outside standalone .T runner "
+               "(e.g. Makefile/GHCi/multi-stage)",
+    "SKIPPED": "skipped by platform/way predicate",
+    "NOT_RUN": "not executed in this run",
+}
+
+
+def _commit_subject(commit):
+    """Resolve a commit's subject line via local git; ``""`` on any miss.
+
+    ``UNBOUND:`` pseudo-commits and hashes unknown to the local clone
+    (shallow worktrees, partial fetches) degrade to an empty string so a
+    missing object never breaks the standalone viewer build.
+    """
+    if not commit or commit.startswith("UNBOUND:") or commit == "UNKNOWN":
+        return ""
+    try:
+        out = subprocess.run(
+            ["git", "log", "-1", "--format=%s", commit],
+            capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if out.returncode != 0:
+        return ""
+    return (out.stdout or "").strip().splitlines()[0] if out.stdout.strip() else ""
 
 # Fine-grained run-store verdicts keep a category prefix (``FAIL:COMPILE``,
 # ``FAIL:COMPILE_TIMEOUT``, ``BLOCKED:SPAWN_FAILED``, ``SKIPPED:WAY_NA``,
@@ -677,12 +711,14 @@ VIEWER_JS = r"""
 const PAY = window.PIXEL_MATRIX;
 const CHAR_RGB = {P:'#22c55e',F:'#ef4444',E:'#f59e0b',U:'#06b6d4',B:'#a855f7',S:'#334155',N:'#0f172a'};
 const CHAR_NAME = {P:'PASS',F:'FAIL',E:'EXPECTED_BROKEN',U:'UNEXPECTED_PASS',B:'BLOCKED',S:'SKIPPED',N:'NOT_RUN'};
+const STOCK_TARGET = 'stock-ghc-oracle';
 const cols = PAY.columns, runs = PAY.runs, bands = PAY.bands;
-let view = {facet: 0, x0: 0, x1: cols.length, y0: 0, y1: 0, diff: -1};
+let view = {facet: 0, x0: 0, x1: cols.length, y0: 0, y1: 0, diff: -1, band: '_all_', onlyStock: false, highlight: 'off'};
 const cv = document.getElementById('raster'), ctx = cv.getContext('2d');
 ctx.imageSmoothingEnabled = false;
 const bandbar = document.getElementById('bands'), info = document.getElementById('info'),
-      score = document.getElementById('score');
+      score = document.getElementById('score'), rowlabels = document.getElementById('rowlabels'),
+      progress = document.getElementById('progress'), baselineEl = document.getElementById('baseline');
 function facets() {
   const seen = [];
   runs.forEach((r, i) => { if (!seen.some(s => s.t === r.target && s.w === r.way)) seen.push({t: r.target, w: r.way, i}); });
@@ -694,17 +730,56 @@ function facetRuns(fi) {
     .sort((a, b) => (a.r.timestamp < b.r.timestamp ? -1 : 1));
 }
 function cellStatus(fr, c) { return (fr.r.outcomes[String(c)] || 'N'); }
+function shortHash(c) {
+  if (!c) return '?';
+  if (c.indexOf('UNBOUND:') === 0) return c;
+  return c.slice(0, 12);
+}
+function stockBaseline(way) {
+  const c = runs.filter(r => r.target === STOCK_TARGET && r.way === (way || 'normal'))
+    .sort((a, b) => (a.timestamp < b.timestamp ? -1 : 1));
+  if (c.length) return {r: c[0], i: runs.indexOf(c[0])};
+  const any = runs.filter(r => r.target === STOCK_TARGET)
+    .sort((a, b) => (a.timestamp < b.timestamp ? -1 : 1));
+  return any.length ? {r: any[0], i: runs.indexOf(any[0])} : null;
+}
+function stockPassSet(base) {
+  const s = new Set();
+  if (!base) return s;
+  cols.forEach((c, i) => { if ((base.r.outcomes[String(i)] || 'N') === 'P') s.add(i); });
+  return s;
+}
+function visibleCols() {
+  if (!view.onlyStock) return cols.map((c, i) => i);
+  const f = facets()[view.facet];
+  const base = stockBaseline(f ? f.w : 'normal');
+  if (!base) return cols.map((c, i) => i);
+  const pass = stockPassSet(base);
+  const out = cols.map((c, i) => i).filter(i => pass.has(i));
+  return out.length ? out : cols.map((c, i) => i);
+}
+function rowPass(row, colIdx) {
+  let p = 0;
+  for (const c of colIdx) if (cellStatus(row, c) === 'P') p++;
+  return p;
+}
 function render() {
   const fr = facetRuns(view.facet);
-  const H = Math.max(fr.length, 1), W = cols.length;
+  const colIdx = visibleCols();
+  const H = Math.max(fr.length, 1), W = colIdx.length;
   view.y1 = H;
   const off = document.createElement('canvas'); off.width = W; off.height = H;
   const octx = off.getContext('2d');
   const img = octx.createImageData(W, H);
   const counts = {P:0,F:0,E:0,U:0,B:0,S:0,N:0};
+  const f = facets()[view.facet];
+  const base = f ? stockBaseline(f.w) : null;
+  const baseOut = base ? base.r.outcomes : {};
   for (let y = 0; y < H; y++) {
     const row = fr[y];
-    for (let x = 0; x < W; x++) {
+    const prev = y > 0 ? fr[y - 1] : null;
+    for (let vx = 0; vx < W; vx++) {
+      const x = colIdx[vx];
       let ch = row ? cellStatus(row, x) : 'N';
       if (view.diff >= 0) {
         const or_ = facetRuns(view.diff)[y];
@@ -714,8 +789,14 @@ function render() {
         else if (ch === 'F' && oc === 'P') ch = 'F';
       }
       counts[ch]++;
-      const rgb = CHAR_RGB[ch];
-      const o = (y * W + x) * 4;
+      let rgb = CHAR_RGB[ch];
+      if (view.highlight !== 'off' && ch === 'P' && view.diff < 0) {
+        let ref = 'P';
+        if (view.highlight === 'vs prior row') ref = prev ? cellStatus(prev, x) : 'N';
+        else if (view.highlight === 'vs stock') ref = baseOut[String(x)] || 'N';
+        if (ref !== 'P') rgb = '#a3e635';
+      }
+      const o = (y * W + vx) * 4;
       img.data[o] = parseInt(rgb.slice(1, 3), 16);
       img.data[o+1] = parseInt(rgb.slice(3, 5), 16);
       img.data[o+2] = parseInt(rgb.slice(5, 7), 16);
@@ -730,6 +811,7 @@ function render() {
   ctx.drawImage(off, view.x0, view.y0, vw, vh, 0, 0, cv.width, cv.height);
   score.textContent = 'Total ' + (W*H) + ' | ' + Object.keys(counts).map(k => CHAR_NAME[k] + ' ' + counts[k]).join(' | ');
   renderSparks(fr);
+  renderRows(fr, colIdx, base);
   return {fr, off};
 }
 function renderSparks(fr) {
@@ -749,31 +831,136 @@ function renderSparks(fr) {
   });
 }
 let last = null;
+function rowSummary(row, colIdx, base, prev) {
+  const p = rowPass(row, colIdx);
+  const pctAll = colIdx.length ? (100 * p / colIdx.length) : 0;
+  let parity = null;
+  if (base) {
+    const bcols = stockPassSet(base);
+    const denom = colIdx.filter(c => bcols.has(c)).length || bcols.size;
+    parity = denom ? (100 * colIdx.filter(c => bcols.has(c) && cellStatus(row, c) === 'P').length / denom) : 0;
+  }
+  const dp = prev ? p - rowPass(prev, colIdx) : 0;
+  return {p, pctAll, parity, dp};
+}
+function rowTip(row, colIdx, base, prev) {
+  const s = rowSummary(row, colIdx, base, prev);
+  let t = row.r.timestamp + ' ' + (row.r.commit_subject || '(no subject)') +
+    ' commit=' + row.r.commit + ' target=' + row.r.target + ' way=' + row.r.way +
+    ' PASS=' + s.p + ' (' + s.pctAll.toFixed(1) + '% of all tests';
+  if (s.parity !== null) t += ', ' + s.parity.toFixed(1) + '% of stock-passing baseline';
+  t += ')';
+  if (prev) t += ' delta vs prior row ' + (s.dp >= 0 ? '+' + s.dp : s.dp);
+  return t;
+}
+function renderRows(fr, colIdx, base) {
+  rowlabels.innerHTML = '';
+  progress.innerHTML = '';
+  const W = colIdx.length;
+  const rowH = Math.max(10, cv.height / Math.max(fr.length + (base ? 1 : 0), 1));
+  function labelDiv(text, tip, cls) {
+    const d = document.createElement('div');
+    d.className = 'rowlabel' + (cls ? ' ' + cls : '');
+    d.style.height = rowH + 'px';
+    d.style.lineHeight = rowH + 'px';
+    d.textContent = text;
+    d.title = tip;
+    return d;
+  }
+  let stockP = 0, stockDenom = 0;
+  if (base) {
+    const bcols = stockPassSet(base);
+    stockP = bcols.size;
+    stockDenom = W;
+    baselineEl.textContent = 'stock-ghc-oracle (baseline): PASS ' + stockP +
+      ' — standalone .T execution without Hadrian full make-validate harness leaves' +
+      ' Makefile/GHCi/stage2 recipes BLOCKED, so this is the apples-to-apples runnable ceiling.';
+    baselineEl.title = (base.r.timestamp || '') + ' ' + (base.r.commit_subject || '(no subject)') +
+      ' commit=' + base.r.commit;
+    if (facets()[view.facet].t !== STOCK_TARGET) {
+      const s = rowSummary(base, colIdx, null, null);
+      rowlabels.appendChild(labelDiv(shortHash(base.r.commit) + ' P' + s.p + ' (baseline)',
+        rowTip(base, colIdx, null, null) + ' | pinned stock-ghc-oracle baseline row', 'basediv'));
+    }
+  } else {
+    baselineEl.textContent = 'stock-ghc-oracle (baseline): no stock run in this payload.';
+  }
+  let prev = null;
+  fr.forEach((row) => {
+    const s = rowSummary(row, colIdx, base, prev);
+    let line = shortHash(row.r.commit) + ' P' + s.p + ' ' + s.pctAll.toFixed(1) + '%';
+    if (s.parity !== null) line += ' | stock-parity ' + s.parity.toFixed(1) + '%';
+    if (prev) line += ' | ' + (s.dp >= 0 ? '+' + s.dp + ' green' : s.dp + ' red') + ' vs prior';
+    rowlabels.appendChild(labelDiv(line, rowTip(row, colIdx, base, prev), ''));
+    const p = document.createElement('div');
+    p.className = 'progline';
+    p.textContent = line;
+    p.title = rowTip(row, colIdx, base, prev);
+    progress.appendChild(p);
+    prev = row;
+  });
+  markBandButtons();
+}
 function inspect(ev) {
   const r = cv.getBoundingClientRect();
   const fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
-  const x = Math.floor(view.x0 + fx * (view.x1 - view.x0));
+  const colIdx = visibleCols();
+  const vx = Math.floor(view.x0 + fx * (view.x1 - view.x0));
   const fr = facetRuns(view.facet);
   const y = Math.floor(view.y0 + fy * (view.y1 - view.y0));
-  if (x < 0 || x >= cols.length || y < 0 || y >= fr.length) return;
-  const c = cols[x], row = fr[y];
-  info.textContent = 'commit=' + row.r.commit + ' ts=' + row.r.timestamp + ' target=' + row.r.target +
-    ' way=' + row.r.way + ' col=' + x + ' band=' + c.b + ' suite=' + c.s + ' test=' + c.n +
+  if (vx < 0 || vx >= colIdx.length || y < 0 || y >= fr.length) return;
+  const x = colIdx[vx], c = cols[x], row = fr[y];
+  const prev = y > 0 ? fr[y - 1] : null;
+  const f = facets()[view.facet];
+  info.textContent = rowTip(row, colIdx, stockBaseline(f.w), prev) +
+    ' | col=' + x + ' band=' + c.b + ' suite=' + c.s + ' test=' + c.n +
     ' runner=' + c.r + ' status=' + CHAR_NAME[cellStatus(row, x)] + ' elig=' + (c.e || 'eligible_now') +
     ' gates=' + (c.g ? c.g.join(',') : '-') + ' tickets=' + (c.tickets ? c.tickets.join(',') : '-');
 }
+function resetBand() {
+  view.band = '_all_';
+  view.x0 = 0; view.x1 = cols.length;
+  render();
+}
+function markBandButtons() {
+  bandbar.querySelectorAll('button').forEach(el => {
+    if (el.getAttribute('data-band') === String(view.band)) el.classList.add('active');
+    else el.classList.remove('active');
+  });
+}
 function buildBar() {
   bandbar.innerHTML = '';
+  const all = document.createElement('button');
+  all.textContent = 'All bands (Reset)';
+  all.setAttribute('data-band', '_all_');
+  all.title = 'Reset selection to _all_ (show all tests). Clicking the active band or pressing Escape does the same.';
+  all.onclick = resetBand;
+  bandbar.appendChild(all);
   bands.forEach(b => {
     const d = document.createElement('button');
     d.textContent = b.id;
+    d.setAttribute('data-band', String(b.order));
     d.onclick = () => {
+      if (view.band === b.order) { resetBand(); return; }
+      view.band = b.order;
       let x0 = cols.length, x1 = 0;
       cols.forEach((c, i) => { if (c.b === b.order) { x0 = Math.min(x0, i); x1 = Math.max(x1, i + 1); } });
       if (x1 > x0) { view.x0 = x0; view.x1 = x1; render(); }
+      else markBandButtons();
     };
     bandbar.appendChild(d);
   });
+  markBandButtons();
+}
+function defaultFacet() {
+  const fs = facets();
+  let best = 0, bestN = -1;
+  fs.forEach((f, i) => {
+    const n = runs.filter(r => r.target === f.t && r.way === f.w).length;
+    const score = n + (f.t === STOCK_TARGET ? 0 : 0.5);
+    if (score > bestN) { bestN = score; best = i; }
+  });
+  return best;
 }
 function buildFacets() {
   const t = document.getElementById('facet'), d = document.getElementById('difffacet');
@@ -784,6 +971,7 @@ function buildFacets() {
     const o2 = document.createElement('option'); o2.value = i; o2.textContent = f.t + ' / ' + f.w;
     d.appendChild(o2);
   });
+  t.value = view.facet;
   t.onchange = () => { view.facet = +t.value; render(); };
   d.onchange = () => { view.diff = +d.value; render(); };
 }
@@ -792,6 +980,11 @@ document.getElementById('search').onchange = (ev) => {
   const i = cols.findIndex(c => c.n === q || c.id === q);
   if (i >= 0) { const w = Math.max(50, Math.floor(cols.length / 40)); view.x0 = Math.max(0, i - 8); view.x1 = Math.min(cols.length, view.x0 + w); render(); }
 };
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') resetBand();
+});
+document.getElementById('onlyStock').onchange = (ev) => { view.onlyStock = ev.target.checked; render(); };
+document.getElementById('highlight').onchange = (ev) => { view.highlight = ev.target.value; render(); };
 cv.addEventListener('mousemove', inspect);
 cv.addEventListener('click', inspect);
 cv.addEventListener('wheel', (ev) => {
@@ -801,6 +994,7 @@ cv.addEventListener('wheel', (ev) => {
   view.x0 = Math.max(0, Math.floor(cx - nw / 2)); view.x1 = Math.min(cols.length, view.x0 + nw);
   render();
 }, {passive: false});
+view.facet = defaultFacet();
 buildBar(); buildFacets(); render();
 """
 
@@ -826,6 +1020,9 @@ def viewer_payload(catalog, runs_data):
                 outcomes[str(index[tid])] = _STATUS_CHAR[
                     canonical_status(status)]
         runs.append({"run_id": run.get("run_id"), "commit": run.get("commit"),
+                     "commit_subject": run.get(
+                         "commit_subject") or _commit_subject(
+                             run.get("commit", "")),
                      "timestamp": run.get("timestamp", ""),
                      "target": run.get("target"), "way": run.get("way"),
                      "outcomes": outcomes})
@@ -855,6 +1052,33 @@ def band_sizes(catalog):
     return [(o, names.get(o, ""), counts[o]) for o in sorted(counts)]
 
 
+def _stock_baseline_pass(catalog, runs_data):
+    """Coarse PASS count of the earliest stock-ghc-oracle run (or None)."""
+    stock = sorted(
+        (r for r in runs_data.get("runs", [])
+         if r.get("target") == "stock-ghc-oracle"),
+        key=lambda r: (r.get("timestamp", ""), r.get("commit", ""),
+                       r.get("run_id", "")))
+    if not stock:
+        return None
+    matrix = facet_matrix(catalog, stock[:1])
+    return scoreboard(matrix)["PASS"]
+
+
+def legend_html():
+    """Color-code legend; swatches reuse the exact canvas ``RGB`` values."""
+    items = "".join(
+        "<span class=\"legitem\" title=\"%s\">"
+        "<span class=\"swatch\" style=\"background:#%02x%02x%02x\"></span>"
+        "<b>%s</b> — %s</span>" % (
+            html.escape(STATUS_DESCRIPTIONS[s]),
+            RGB[s][0], RGB[s][1], RGB[s][2],
+            html.escape(s), html.escape(STATUS_DESCRIPTIONS[s]))
+        for s in STATUSES)
+    return ("<div id=\"legend\" title=\"Canvas color code: one pixel per test per commit\">"
+            "<b>Color Legend:</b> " + items + "</div>\n")
+
+
 def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
     """Render the standalone viewer HTML."""
     payload = viewer_payload(catalog, runs_data)
@@ -868,11 +1092,25 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
             o, max(8, round(160 * n / peak)),
             html.escape("%s" % bid), n, html.escape("%s" % bid))
         for o, bid, n in sizes)
+    stock_pass = _stock_baseline_pass(catalog, runs_data)
+    if stock_pass is None:
+        baseline_static = ("<div id=\"baseline\">stock-ghc-oracle (baseline): "
+                           "no stock run in this payload.</div>\n")
+        stock_note = ""
+    else:
+        baseline_static = (
+            "<div id=\"baseline\">stock-ghc-oracle (baseline): PASS %d — "
+            "standalone .T execution without Hadrian's full make validate "
+            "harness leaves Makefile/GHCi/stage2 recipes BLOCKED, so this is "
+            "the apples-to-apples runnable ceiling.</div>\n" % stock_pass)
+        stock_note = ("<label><input type=\"checkbox\" id=\"onlyStock\">"
+                      "Only stock-passing (%d)</label>\n" % stock_pass)
     doc = ("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
            "<title>" + html.escape(title) + "</title>\n<style>\n"
            "body{background:#0f172a;color:#e2e8f0;font-family:sans-serif;margin:8px}\n"
            "#raster{image-rendering:pixelated;border:1px solid #334155;cursor:crosshair;max-width:100%}\n"
            "#bands button{margin:1px;font-size:11px}\n"
+           "#bands button.active{outline:2px solid #e2e8f0}\n"
            "#info{font-family:monospace;font-size:12px;margin:6px 0;min-height:2em}\n"
            "#score{font-size:12px;margin:4px 0}\n"
            "#badges{font-size:12px;margin:4px 0}\n"
@@ -883,8 +1121,20 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
            "#sparkbars{margin:4px 0}\n"
            ".spark{display:inline-block;height:10px;margin:1px;background:#334155;overflow:hidden;"
            "font-size:9px;color:#0f172a;vertical-align:middle}\n"
+           "#legend{font-size:12px;margin:6px 0;padding:6px;border:1px solid #334155}\n"
+           ".legitem{white-space:nowrap;margin-right:10px}\n"
+           ".swatch{display:inline-block;width:12px;height:12px;margin-right:4px;vertical-align:-1px;border:1px solid #64748b}\n"
+           "#baseline{font-size:12px;margin:6px 0;padding:6px;border:1px solid #475569;background:#1e293b}\n"
+           "#matrixWrap{display:flex;align-items:flex-start;gap:6px}\n"
+           "#rowlabels{display:flex;flex-direction:column}\n"
+           ".rowlabel{font-family:monospace;font-size:10px;white-space:nowrap;overflow:hidden;color:#e2e8f0}\n"
+           ".rowlabel.basediv{border-top:1px solid #475569;color:#a3e635}\n"
+           "#progress{font-family:monospace;font-size:11px;margin:6px 0}\n"
+           ".progline{margin:1px 0}\n"
            "select,input{margin:2px}\n</style>\n</head>\n<body>\n"
            "<h2>" + html.escape(title) + "</h2>\n"
+           + legend_html()
+           + baseline_static +
            "<div id=\"badges\">"
            "<span class=\"badge broken\" title=\"tests gated expect_broken/expect_broken_for\">"
            "broken " + str(badges["broken"]) + "</span>"
@@ -896,9 +1146,16 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
            + sparks + "</div>\n"
            "<div><label>Target x Way <select id=\"facet\"></select></label>\n"
            "<label>XOR diff against <select id=\"difffacet\"></select></label>\n"
-           "<label>Search test <input id=\"search\" placeholder=\"T12345 or suite:name\"></label></div>\n"
+           "<label>Search test <input id=\"search\" placeholder=\"T12345 or suite:name\"></label>\n"
+           "<label>Highlight newly green <select id=\"highlight\">"
+           "<option value=\"off\">off</option>"
+           "<option value=\"vs prior row\">vs prior row</option>"
+           "<option value=\"vs stock\">vs stock</option></select></label>\n"
+           + stock_note + "</div>\n"
            "<div id=\"bands\"></div>\n<div id=\"score\"></div>\n"
-           "<canvas id=\"raster\"></canvas>\n<div id=\"info\"></div>\n"
+           "<div id=\"matrixWrap\"><div id=\"rowlabels\"></div>"
+           "<canvas id=\"raster\"></canvas></div>\n<div id=\"info\"></div>\n"
+           "<div id=\"progress\"></div>\n"
            "<script>\nwindow.PIXEL_MATRIX = " + data + ";\n</script>\n"
            "<script>\n" + VIEWER_JS + "\n</script>\n</body>\n</html>\n")
     return doc
