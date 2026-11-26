@@ -38,7 +38,7 @@ cases for spaces, newline, backslash, Unicode, duplicates, and a missing file.
   -package base -package bytestring -package text -package directory \
   -package filepath -package unix \
   -inative-hs/probes -inative-hs/driver \
-  -inative-hs/jstg -inative-hs/proc-adapter \
+  -inative-hs/jstg \
   -inative-hs/driver -inative-hs/jstg \
   -outputdir OWNED_DIR \
   native-hs/probes/ResourceDigestBatchCheck.hs \

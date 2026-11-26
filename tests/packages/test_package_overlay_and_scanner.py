@@ -425,9 +425,11 @@ class ScannerDirectoryTest(unittest.TestCase):
         self.assertEqual(first, second)
 
     def test_real_repo_comment_only_ffi_is_pure(self):
-        # plan-model documents FFI calls only inside Haskell line comments;
-        # comment stripping must not report them (no false positives).
-        report = scanner.scan_directory(ROOT / "native-hs" / "plan-model")
+        # native-hs/plan documents FFI calls only inside Haskell line comments
+        # (folded heir of the retired plan-model island, e.g.
+        # ModuleParkedInputForeign); comment stripping must not report
+        # them (no false positives).
+        report = scanner.scan_directory(ROOT / "native-hs" / "plan")
         self.assertGreater(report["files_scanned"], 0)
         self.assertEqual(report["classification"], "unchanged-pure")
 

@@ -42,6 +42,9 @@ RETIRED = (
     "native-hs/canonical-multibackend",
     "native-hs/got-info-table",
     "native-hs/legacy-hi-projector",
+    "native-hs/artifact-abi",
+    "native-hs/proc-adapter",
+    "native-hs/prune",
 )
 
 # Every file moved by the fold, grouped by unified directory.
@@ -91,6 +94,12 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "MstgPipeMain.hs",
         "MstgToCilDll.hs",
         "MstgToJvmClass.hs",
+        "AbiReusePlanner.hs",
+        "ArtifactAbi.hs",
+        "ArtifactAbiCheck.hs",
+        "ArtifactAbiDriver.hs",
+        "RepoAbiExtractor.hs",
+        "WayErasure.hs",
     ),
     "native-hs/codegen": (
         "Arm64MstgCodegen.hs",
@@ -164,6 +173,22 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "SourceToJarCheck.hs",
         "SourceToJarVerifierCheck.hs",
         "ToolRuntimeRootsCheck.hs",
+        "Capture.hs",
+        "CaptureCheck.hs",
+        "ProcAdapter.hs",
+        "ProcAdapterCheck.hs",
+        "SupervisedCapture.hs",
+        "SupervisedCaptureCheck.hs",
+        "SupervisedCaptureLiveCheck.hs",
+        "SupervisedCaptureReapFallbackCheck.hs",
+        "fixtures-supervised-capture/README.md",
+        "fixtures-supervised-capture/fixture.py",
+        "PruneCore.hs",
+        "PruneCoreCheck.hs",
+        "PruneStage.hs",
+        "PruneStageCheck.hs",
+        "NativePruneStageCheck.hs",
+        "PruneStageJavaCheck.hs",
     ),
 }
 
@@ -171,7 +196,8 @@ OLD_ALTERNATION = (
     "frontend-exec-binding|frontend-producer|mstg-ir|mstg-backend-bridge|"
     "mstg-omni|classfile-writer|image-writer|x86_64-codegen|riscv64-codegen|"
     "driver-slice|native-driver|cli-help|installed-resources|"
-    "canonical-multibackend|got-info-table|legacy-hi-projector"
+    "canonical-multibackend|got-info-table|legacy-hi-projector|"
+    "artifact-abi|proc-adapter|prune"
 )
 
 STALE_RES = (
@@ -181,6 +207,13 @@ STALE_RES = (
 )
 
 SELF = "tests/foundation/test_remaining_island_folds.py"
+# Sibling INV-QUAL-001 guards intentionally name retired island paths too.
+GUARD_FILES = frozenset(
+    {
+        SELF,
+        "tests/foundation/test_prune_island_fold.py",
+    }
+)
 
 
 def _code_files() -> list[Path]:
@@ -235,6 +268,9 @@ class RemainingIslandFoldTests(unittest.TestCase):
             "canonical-multibackend",
             "got-info-table",
             "legacy-hi-projector",
+            "artifact-abi",
+            "proc-adapter",
+            "prune",
         ):
             self.assertNotRegex(text, r"-inative-hs/" + old + r"(?![A-Za-z0-9_-])")
 
@@ -250,6 +286,10 @@ class RemainingIslandFoldTests(unittest.TestCase):
             "native-hs/driver/InstalledResourcesCheck.hs",
             "native-hs/driver/SourceToJarCheck.hs",
             "native-hs/driver/CanonicalMultibackendCompile.hs",
+            "native-hs/mstg/ArtifactAbiCheck.hs",
+            "native-hs/driver/SupervisedCaptureCheck.hs",
+            "native-hs/driver/PruneStageJavaCheck.hs",
+            "native-hs/driver/NativePruneStageCheck.hs",
         ):
             self.assertIn(entry, text)
 
@@ -257,8 +297,8 @@ class RemainingIslandFoldTests(unittest.TestCase):
         stale: list[str] = []
         for path in _code_files():
             rel = str(path.relative_to(ROOT))
-            if rel == SELF:
-                continue  # this guard intentionally names the retired dirs
+            if rel in GUARD_FILES:
+                continue  # these guards intentionally name the retired dirs
             for i, line in enumerate(
                 path.read_text(encoding="utf-8").splitlines(), 1
             ):

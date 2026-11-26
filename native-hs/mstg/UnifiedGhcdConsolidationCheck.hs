@@ -40,7 +40,6 @@
 --   -inative-hs/mstg \
 --   -inative-hs/driver \
 --   -inative-hs/mstg \
---   -inative-hs/artifact-abi \
 --   -inative-hs/ghcd \
 --   -inative-hs/codegen \
 --   -inative-hs/declscc \

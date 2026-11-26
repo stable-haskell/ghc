@@ -18,7 +18,7 @@
 --
 -- Pinned invocation (interpreter-free, owned outputs under /tmp):
 --
--- @\/nix\/store\/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14\/bin\/ghc --make -Wall -Werror -threaded -rtsopts -inative-hs\/proc-adapter native-hs\/proc-adapter\/CaptureCheck.hs -o \/tmp\/capture-check && \/tmp\/capture-check@
+-- @\/nix\/store\/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14\/bin\/ghc --make -Wall -Werror -threaded -rtsopts -inative-hs\/driver native-hs\/driver\/CaptureCheck.hs -o \/tmp\/capture-check && \/tmp\/capture-check@
 --
 -- Bounded-heap replay (retention discriminator: a run that retains
 -- discarded bytes exhausts this cap and dies instead of passing):

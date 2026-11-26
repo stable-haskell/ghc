@@ -12,7 +12,7 @@
 -- equivalent to the oracle store closure.
 --
 -- Import discipline (build closure base\/directory\/filepath\/unix with
--- @-i installed-resources+proc-adapter@): this module imports NOTHING
+-- @-i installed-resources+driver@): this module imports NOTHING
 -- else, in particular no SupervisedCapture, Capture, BoundedInput,
 -- Jstg, DriverBinding, or System.Process.
 --

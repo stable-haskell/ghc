@@ -22,7 +22,7 @@
 --   -package base -package bytestring -package containers -package directory \\
 --   -package filepath -package process -package unix \\
 --   -package ghc -package ghc-boot \\
---   -inative-hs/mstg -inative-hs/artifact-abi \\
+--   -inative-hs/mstg \\
 --   -main-is Main native-hs/mstg/LegacyHiProjectorCheck.hs \\
 --   -outputdir .build/native-cli/legacy-hi-projector-obj \\
 --   -o .build/native-cli/bin/legacy-hi-projector-check

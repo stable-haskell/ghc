@@ -13,7 +13,7 @@
 -- AFTER external comparisons. This check deletes nothing, on any outcome.
 --
 -- Build -threaded -Wall -Werror with the existing six boot packages and -i for
--- prune, proc-adapter, installed-resources, native-driver, jstg,
+-- driver, installed-resources, native-driver, jstg,
 -- jstg and jstg. Source delivery: compilation/execution UNRUN.
 module Main (main) where
 

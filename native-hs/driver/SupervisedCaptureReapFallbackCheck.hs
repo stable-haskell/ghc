@@ -22,7 +22,7 @@
 --
 -- Toolchain (mirrors SupervisedCaptureLiveCheck): pinned oracle GHC,
 -- @ghc --make -Wall -Werror -threaded@, deps base + unix, -i
--- proc-adapter + native-pipeline. Arguments: ABSOLUTE_SUPERVISOR
+-- driver + native-pipeline. Arguments: ABSOLUTE_SUPERVISOR
 -- ABSOLUTE_PYTHON ABSOLUTE_FIXTURE OWNED_RUN_DIR. Run with caller stdin
 -- /dev/null, network denied, narrowly allowed fork/exec, wall <=120s.
 module Main where
