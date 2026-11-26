@@ -324,12 +324,50 @@ class RuntestsIngestorNegativeTest(unittest.TestCase):
 class RunUpstreamRuntestsRegressionTest(unittest.TestCase):
     """Regression: ``--dry-run`` prints a valid zero-Hadrian driver argv."""
 
+    _FACTS = {
+        "platform": "aarch64-apple-darwin", "os": "darwin",
+        "arch": "aarch64", "wordsize": "8", "windows": False,
+        "darwin": True, "have_ncg": True, "have_interp": True,
+        "unregisterised": False, "have_rts_linker": True,
+        "ghc_dynamic": False, "compiler_profiled": False,
+        "compiler_debugged": False, "debug_rts": True,
+        "threaded_rts": True, "dynamic_rts": False,
+        "target_has_smp": True, "tables_next_to_code": True,
+        "leading_underscore": True,
+        "libdir": "/tmp/fake-lib", "stage": "2",
+    }
+
     def _stub_tree(self, root: Path) -> Path:
-        driver = root / "ghc-src" / "testsuite" / "driver"
+        ghc_src = root / "ghc-src"
+        driver = ghc_src / "testsuite" / "driver"
         driver.mkdir(parents=True)
         (driver / "runtests.py").write_text("# upstream driver\n",
                                             encoding="utf-8")
-        return root / "ghc-src"
+        (ghc_src / "testsuite" / "config").mkdir(parents=True)
+        (ghc_src / "testsuite" / "config" / "ghc").write_text(
+            "# upstream config\n", encoding="utf-8")
+        return ghc_src
+
+    def _patched_main(self, argv):
+        old_probe = runner.probe_compiler
+        old_timeout = runner.resolve_timeout_prog
+        old_bignum = runner.have_fast_bignum
+        old_tools = runner.have_gdb_readelf
+        runner.probe_compiler = lambda hc: dict(self._FACTS)
+        runner.resolve_timeout_prog = (
+            lambda explicit, ghc_src, top, python: "/tmp/fake-timeout")
+        runner.have_fast_bignum = lambda ghc_pkg, libdir: False
+        runner.have_gdb_readelf = lambda: (False, False)
+        try:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = runner.main(argv)
+        finally:
+            runner.probe_compiler = old_probe
+            runner.resolve_timeout_prog = old_timeout
+            runner.have_fast_bignum = old_bignum
+            runner.have_gdb_readelf = old_tools
+        return rc, buf.getvalue().strip().split()
 
     def test_dry_run_argv_is_zero_hadrian(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -340,22 +378,24 @@ class RunUpstreamRuntestsRegressionTest(unittest.TestCase):
                     "--junit", str(Path(tmp) / "j.xml"),
                     "--summary-file", str(Path(tmp) / "s.txt"),
                     "--only", "T10582", "--dry-run"]
-            buf = io.StringIO()
-            with redirect_stdout(buf):
-                rc = runner.main(argv)
+            rc, printed = self._patched_main(argv)
             self.assertEqual(rc, 0)
-            printed = buf.getvalue().strip().split()
             self.assertIn(
                 str(ghc_src / "testsuite" / "driver" / "runtests.py"),
                 printed)
             for token in ("--way", "normal", "--threads", "4",
                           "--junit", "--summary-file",
-                          "-e", "config.compiler=/tmp/fake-hc",
-                          "-e", "config.ghc_pkg=/tmp/fake-ghc-pkg",
+                          "--config-file",
+                          str(ghc_src / "testsuite" / "config" / "ghc"),
+                          "--config", "compiler=/tmp/fake-hc",
+                          "--config", "ghc_pkg=/tmp/fake-ghc-pkg",
+                          "--config", "timeout_prog=/tmp/fake-timeout",
                           "--rootdir",
                           str(ghc_src / "testsuite" / "tests"),
                           "--only", "T10582", "--top",
-                          str(ghc_src / "testsuite")):
+                          str(ghc_src / "testsuite"),
+                          "-e", "darwin=True",
+                          "-e", "config.in_tree_compiler=False"):
                 self.assertIn(token, printed)
             lowered = " ".join(printed).lower()
             self.assertNotIn("hadrian", lowered)

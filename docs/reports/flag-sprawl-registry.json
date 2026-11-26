@@ -14506,9 +14506,9 @@
       "bucket": "keep-diagnostic",
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
-      "production_reads": 1,
+      "production_reads": 2,
       "production_mentions": 7,
-      "test_refs": 1,
+      "test_refs": 3,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -14534,37 +14534,55 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 65,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 70,
+          "line": 145,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 71,
+          "line": 148,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 115,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 127,
+          "line": 344,
           "role": "mention",
           "detail": "mention"
         },
         {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 349,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 350,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 460,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
+          "line": 56,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
+          "line": 84,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
           "file": "tests/foundation/test_runtests_ingestor.py",
-          "line": 370,
+          "line": 410,
           "role": "read",
           "detail": "get"
         }
@@ -15164,7 +15182,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 2,
-      "test_refs": 7,
+      "test_refs": 9,
       "override_refs": 2,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15179,6 +15197,18 @@
         {
           "file": "scripts/run_upstream_runtests.py",
           "line": 13,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
+          "line": 66,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
+          "line": 84,
           "role": "mention",
           "detail": "shell-ref"
         },
