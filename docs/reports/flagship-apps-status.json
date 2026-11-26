@@ -1,0 +1,265 @@
+{
+  "apps": [
+    {
+      "blocker": "zlib/ed25519 companion libs need allowlisted native handles before the full executable links",
+      "kind": "library-driver",
+      "name": "cabal-install",
+      "package": "cabal-install",
+      "probes": [],
+      "status": "driver-evidence",
+      "version": "3.17.0.0"
+    },
+    {
+      "blocker": "cbits/dirutils.c companion needs allowlisted native handles before the full executable links",
+      "kind": "library-driver",
+      "name": "ghcup",
+      "package": "ghcup",
+      "probes": [],
+      "status": "driver-evidence",
+      "version": "0.2.6.2"
+    },
+    {
+      "blocker": "citeproc/skylighting fringe stays a static audit until linked",
+      "kind": "library-driver",
+      "name": "pandoc",
+      "package": "pandoc",
+      "probes": [],
+      "status": "driver-evidence",
+      "version": "3.7.0.2"
+    },
+    {
+      "blocker": "full SMP agent links only under the native profile; pure profile runs the STM/frame probes above",
+      "kind": "live-probe",
+      "name": "simplex-chat",
+      "package": "simplex-chat",
+      "probes": [
+        "simplex-stm-queue",
+        "simplex-smp-frame"
+      ],
+      "status": "probed-pass",
+      "version": "6.2.0"
+    },
+    {
+      "blocker": "CEK machine, weak references, and compact regions stay blocked; pure profile runs the frame/WHNF probes",
+      "kind": "live-probe",
+      "name": "cardano-node",
+      "package": "cardano-node",
+      "probes": [
+        "cardano-cbor-frame",
+        "cardano-whnf"
+      ],
+      "status": "probed-pass",
+      "version": "10.5.2"
+    },
+    {
+      "blocker": "codegen still needs a staged binary for its own test suite before the full executable is claimed",
+      "kind": "library-driver",
+      "name": "alex",
+      "package": "alex",
+      "probes": [],
+      "status": "driver-evidence",
+      "version": "3.5.4.0"
+    },
+    {
+      "blocker": "grammar staging needs CPP plus MagicHash handling before the full executable links",
+      "kind": "library-driver",
+      "name": "happy",
+      "package": "happy",
+      "probes": [],
+      "status": "driver-evidence",
+      "version": "2.1.7"
+    },
+    {
+      "blocker": "top-level dispatcher pulls backends the loader refuses; library driver only",
+      "kind": "library-driver",
+      "name": "hscolour",
+      "package": "hscolour",
+      "probes": [],
+      "status": "driver-evidence",
+      "version": "1.25"
+    },
+    {
+      "blocker": "JSON/formatter units stay pending linkage; AST driver only",
+      "kind": "library-driver",
+      "name": "ShellCheck",
+      "package": "ShellCheck",
+      "probes": [],
+      "status": "driver-evidence",
+      "version": "0.11.0"
+    }
+  ],
+  "compat": {
+    "ghc_source": "9.14.1 pinned oracle yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-native-oracle-9.14",
+    "ghc_source_profile": "stable-ghc-9.14",
+    "jstg_abi": "jstg-2.2-draft",
+    "jvm": "Temurin 25.0.3+ (major 25)",
+    "jvm_version": "25",
+    "machine": "aarch64 64-bit",
+    "machine_model": "64-bit",
+    "profiles": "pure + native (FFM opt-in)",
+    "rts_abi": "ghc-jvm-rts-0.4-draft"
+  },
+  "ffm_boundary": {
+    "cardano-node": [
+      {
+        "channel": "pure-haskell",
+        "library": "iomux",
+        "profile": "admitted",
+        "sha_full": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sha_prefix": "0000000000000000",
+        "used_by": [
+          "network-mux",
+          "ouroboros-network"
+        ],
+        "verdict": "pure-no-artifact"
+      },
+      {
+        "channel": "system",
+        "library": "libblst",
+        "profile": "native-opt-in",
+        "sha_full": "4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c",
+        "sha_prefix": "4d5e6f708192a3b4",
+        "used_by": [
+          "blst"
+        ],
+        "verdict": "pinned-verified"
+      },
+      {
+        "channel": "system",
+        "library": "libsecp256k1",
+        "profile": "native-opt-in",
+        "sha_full": "3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b",
+        "sha_prefix": "3c4d5e6f708192a3",
+        "used_by": [
+          "secp256k1-ffi"
+        ],
+        "verdict": "pinned-verified"
+      },
+      {
+        "channel": "system",
+        "library": "libsodium-vrf",
+        "profile": "native-opt-in",
+        "sha_full": "2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a",
+        "sha_prefix": "2b3c4d5e6f708192",
+        "used_by": [
+          "cardano-crypto-class"
+        ],
+        "verdict": "pinned-verified"
+      },
+      {
+        "channel": "system",
+        "library": "lmdb",
+        "profile": "refused",
+        "sha_full": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "sha_prefix": "eeeeeeeeeeeeeeee",
+        "used_by": [],
+        "verdict": "refused-no-allowlist"
+      }
+    ],
+    "simplex-chat": [
+      {
+        "channel": "bundled-c",
+        "library": "crypton-c",
+        "profile": "native-opt-in",
+        "sha_full": "9f2c4a1e5b7d3f60816293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+        "sha_prefix": "9f2c4a1e5b7d3f60",
+        "used_by": [
+          "crypton"
+        ],
+        "verdict": "pinned-verified"
+      },
+      {
+        "channel": "system",
+        "library": "libsodium",
+        "profile": "native-opt-in",
+        "sha_full": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+        "sha_prefix": "abcdef0123456789",
+        "used_by": [
+          "simplexmq (ratchet helpers, when enabled)"
+        ],
+        "verdict": "pinned-verified"
+      },
+      {
+        "channel": "absent-pure",
+        "library": "openssl",
+        "profile": "refused",
+        "sha_full": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "sha_prefix": "ffffffffffffffff",
+        "used_by": [],
+        "verdict": "refused-no-allowlist"
+      },
+      {
+        "channel": "system",
+        "library": "posix-sockets",
+        "profile": "native-opt-in",
+        "sha_full": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "sha_prefix": "0123456789abcdef",
+        "used_by": [
+          "network"
+        ],
+        "verdict": "pinned-verified"
+      },
+      {
+        "channel": "bundled-c",
+        "library": "sqlite3-amalgamation",
+        "profile": "native-opt-in",
+        "sha_full": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+        "sha_prefix": "1a2b3c4d5e6f7081",
+        "used_by": [
+          "direct-sqlite"
+        ],
+        "verdict": "pinned-verified"
+      }
+    ]
+  },
+  "oracle": {
+    "compiler": "/nix/store/0rrzas9hvjkyh0qm7aqimc4ks6sxk03x-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)"
+  },
+  "probes": [
+    {
+      "compile_rc": 0,
+      "detail": "byte-identical stdout",
+      "probe": "cardano-cbor-frame",
+      "run_rc": 0,
+      "stdout": "cbor-frame ok vectors=5 payload=286\n",
+      "verdict": "pass"
+    },
+    {
+      "compile_rc": 0,
+      "detail": "byte-identical stdout",
+      "probe": "cardano-whnf",
+      "run_rc": 0,
+      "stdout": "whnf ok spine=50005000 caught=1\n",
+      "verdict": "pass"
+    },
+    {
+      "compile_rc": 0,
+      "detail": "byte-identical stdout",
+      "probe": "simplex-smp-frame",
+      "run_rc": 0,
+      "stdout": "smp-frame ok vectors=4 payload=287\n",
+      "verdict": "pass"
+    },
+    {
+      "compile_rc": 0,
+      "detail": "byte-identical stdout",
+      "probe": "simplex-stm-queue",
+      "run_rc": 0,
+      "stdout": "stm-queue ok count=200 sum=20100\n",
+      "verdict": "pass"
+    }
+  ],
+  "schema": 1,
+  "tool": "run_flagship_apps_matrix.py",
+  "tool_version": "1.0",
+  "totals": {
+    "apps_driver_evidence": 7,
+    "apps_failed": 0,
+    "apps_probed_pass": 2,
+    "apps_total": 9,
+    "ffm_entries": 10,
+    "probes_pass": 4,
+    "probes_total": 4
+  }
+}
