@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `53e8f2832` - master - Generated 2026-11-26 05:38 UTC.
+HEAD `e0afbfc4e` - master - Generated 2026-11-26 05:52 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,7 +10,7 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
 - Island consolidation: 228 -> 53 dirs (81.0% retired)
 - TODO: 138 / 162 (85.2% [x]); flags: 120 permanent, 279 slated for retirement
-- Fleet: 81 commits / 24h; 22 worktrees tracked
+- Fleet: 80 commits / 24h; 22 worktrees tracked
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
@@ -33,6 +33,7 @@ Work-breakdown audit: 9 IN_FLIGHT, 18 READY_PARALLEL, 14 DEP_GATED across 11 inc
 
 ## Recent master Landings
 
+- `e0afbfc4e` 2026-11-26 14:38 [GEN] chore(dashboard): refresh live fleet, Batch-3 slots, and remote progress
 - `53e8f2832` 2026-11-26 14:32 [CONSOLIDATION] chore(flag-sprawl): refresh metric refs after Batch-2 cherry-picks
 - `981723326` 2026-11-26 14:31 [PIXEL] fix(dashboard): fix false offline probe on zsh hosts without pixel-runs dir
 - `40aa0a803` 2026-11-26 14:10 [PIXEL] Pixel matrix multi-way UX: legend decodes FAIL:* codes + 4-facet triad (WO-PIXEL-MULTIWAY-UX)
@@ -44,9 +45,10 @@ Work-breakdown audit: 9 IN_FLIGHT, 18 READY_PARALLEL, 14 DEP_GATED across 11 inc
 - `4c350c9dc` 2026-11-26 12:59 [PIXEL] chore(flag-sprawl): refresh registry after runtests + Q5 remaining folds
 - `3327d1d16` 2026-11-26 12:44 [CONSOLIDATION] Fold remaining native-hs micro-islands into domain packages (WO-Q5-REMAINING-ISLANDS)
 - `6e9ade30b` 2026-11-26 12:41 [PERF] feat(canon-mb): live Phase-3 wave verdicts and fail-closed ingest
-- `e7da2c162` 2026-11-26 12:29 [PIXEL] Zero-Hadrian upstream runtests.py runner + stock baseline resume
 
 ## Remote Hosts
 
-- aarch64-darwin-3.lan: active - jvm-temurin-optasm: 6,628/10,796 (61.4%)
+- aarch64-darwin-1.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - jvm-temurin-optasm: 6,861/10,796 (63.6%)
 - aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --jvm both --opt O1 --reuse-native-from /private/tmp/w41-tru
+- aarch64-darwin-5.lan: idle - reachable, queue idle

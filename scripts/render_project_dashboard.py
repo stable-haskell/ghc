@@ -52,7 +52,12 @@ NATIVE_HS_REL = Path("native-hs")
 SCHEMA_VERSION = 1
 PEAK_NATIVE_HS = 228
 BASELINE_NATIVE_HS = 12
-REMOTE_HOSTS = ("aarch64-darwin-3.lan", "aarch64-darwin-4.lan")
+REMOTE_HOSTS = (
+    "aarch64-darwin-1.lan",
+    "aarch64-darwin-3.lan",
+    "aarch64-darwin-4.lan",
+    "aarch64-darwin-5.lan",
+)
 STATUSES = ("ACTIVE", "PROD CUTOVER", "QUALIFYING", "ISOLATED")
 STATES = ("IN_FLIGHT", "READY_PARALLEL", "DEP_GATED")
 

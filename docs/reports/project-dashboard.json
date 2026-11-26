@@ -6,14 +6,14 @@
     "incomplete_tracks": 11,
     "ready_parallel": 18
   },
-  "commits_24h": 81,
+  "commits_24h": 80,
   "flags": {
     "keep": 120,
     "retire": 279,
     "total": 399
   },
-  "generated_utc": "2026-11-26 05:38 UTC",
-  "head": "53e8f2832",
+  "generated_utc": "2026-11-26 05:52 UTC",
+  "head": "e0afbfc4e",
   "islands": {
     "current": 53,
     "peak": 228,
@@ -219,6 +219,12 @@
   },
   "recent_commits": [
     {
+      "domain": "GEN",
+      "sha": "e0afbfc4e",
+      "subject": "chore(dashboard): refresh live fleet, Batch-3 slots, and remote progress",
+      "when": "2026-11-26 14:38"
+    },
+    {
       "domain": "CONSOLIDATION",
       "sha": "53e8f2832",
       "subject": "chore(flag-sprawl): refresh metric refs after Batch-2 cherry-picks",
@@ -283,21 +289,22 @@
       "sha": "6e9ade30b",
       "subject": "feat(canon-mb): live Phase-3 wave verdicts and fail-closed ingest",
       "when": "2026-11-26 12:41"
-    },
-    {
-      "domain": "PIXEL",
-      "sha": "e7da2c162",
-      "subject": "Zero-Hadrian upstream runtests.py runner + stock baseline resume",
-      "when": "2026-11-26 12:29"
     }
   ],
   "remotes": {
     "hosts": [
       {
-        "detail": "jvm-temurin-optasm: 6,628/10,796 (61.4%)",
+        "detail": "reachable, queue idle",
+        "eta": "",
+        "host": "aarch64-darwin-1.lan",
+        "progress_pct": null,
+        "state": "idle"
+      },
+      {
+        "detail": "jvm-temurin-optasm: 6,861/10,796 (63.6%)",
         "eta": "",
         "host": "aarch64-darwin-3.lan",
-        "progress_pct": 61.4,
+        "progress_pct": 63.6,
         "state": "active"
       },
       {
@@ -306,6 +313,13 @@
         "host": "aarch64-darwin-4.lan",
         "progress_pct": null,
         "state": "active"
+      },
+      {
+        "detail": "reachable, queue idle",
+        "eta": "",
+        "host": "aarch64-darwin-5.lan",
+        "progress_pct": null,
+        "state": "idle"
       }
     ],
     "probed": true
@@ -922,7 +936,7 @@
   "worktrees": [
     {
       "ahead": 0,
-      "behind": 0,
+      "behind": 1,
       "branch": "feat/b3-slot2-q5-stderr",
       "dirty": true,
       "head": "53e8f2832",
@@ -932,7 +946,7 @@
     },
     {
       "ahead": 0,
-      "behind": 0,
+      "behind": 1,
       "branch": "feat/b3-slot3-canon-stackage",
       "dirty": true,
       "head": "53e8f2832",
@@ -942,7 +956,7 @@
     },
     {
       "ahead": 0,
-      "behind": 0,
+      "behind": 1,
       "branch": "feat/b3-slot4-sprawl-next",
       "dirty": true,
       "head": "53e8f2832",
@@ -952,7 +966,7 @@
     },
     {
       "ahead": 0,
-      "behind": 0,
+      "behind": 1,
       "branch": "feat/b3-slot1-w42-p1",
       "dirty": true,
       "head": "53e8f2832",
@@ -962,7 +976,7 @@
     },
     {
       "ahead": 11,
-      "behind": 372,
+      "behind": 373,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -972,7 +986,7 @@
     },
     {
       "ahead": 1,
-      "behind": 69,
+      "behind": 70,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -982,7 +996,7 @@
     },
     {
       "ahead": 1,
-      "behind": 233,
+      "behind": 234,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -992,7 +1006,7 @@
     },
     {
       "ahead": 1,
-      "behind": 94,
+      "behind": 95,
       "branch": "feat/p4-native-hs-cpp",
       "dirty": false,
       "head": "796bfa2a2",
@@ -1002,7 +1016,7 @@
     },
     {
       "ahead": 5,
-      "behind": 154,
+      "behind": 155,
       "branch": "feat/demo-highlights-full-cli-exes",
       "dirty": false,
       "head": "9e54788f4",
@@ -1012,7 +1026,7 @@
     },
     {
       "ahead": 1,
-      "behind": 154,
+      "behind": 155,
       "branch": "feat/w34az-integer-pow-intrinsic",
       "dirty": false,
       "head": "dce350357",
@@ -1022,7 +1036,7 @@
     },
     {
       "ahead": 1,
-      "behind": 59,
+      "behind": 60,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -1032,7 +1046,7 @@
     },
     {
       "ahead": 1,
-      "behind": 21,
+      "behind": 22,
       "branch": "feat/q5g-fold-probes-frontend",
       "dirty": false,
       "head": "4ad552a95",
@@ -1042,7 +1056,7 @@
     },
     {
       "ahead": 5,
-      "behind": 584,
+      "behind": 585,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -1052,7 +1066,7 @@
     },
     {
       "ahead": 1,
-      "behind": 46,
+      "behind": 47,
       "branch": "fix/pixel-stderr-baseline-flags",
       "dirty": false,
       "head": "f5f05157c",
@@ -1062,7 +1076,7 @@
     },
     {
       "ahead": 1,
-      "behind": 12,
+      "behind": 13,
       "branch": "feat/runtests-stock-baseline-polish",
       "dirty": false,
       "head": "0488b6d21",
@@ -1072,7 +1086,7 @@
     },
     {
       "ahead": 1,
-      "behind": 69,
+      "behind": 70,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -1082,7 +1096,7 @@
     },
     {
       "ahead": 1,
-      "behind": 6,
+      "behind": 7,
       "branch": "feat/project-dashboard",
       "dirty": false,
       "head": "c00e914e3",
@@ -1092,7 +1106,7 @@
     },
     {
       "ahead": 1,
-      "behind": 233,
+      "behind": 234,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",
@@ -1102,7 +1116,7 @@
     },
     {
       "ahead": 0,
-      "behind": 344,
+      "behind": 345,
       "branch": "feat/w35f-bignum-arith-show-fast",
       "dirty": false,
       "head": "1ab27baa1",
@@ -1112,7 +1126,7 @@
     },
     {
       "ahead": 0,
-      "behind": 103,
+      "behind": 104,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -1122,7 +1136,7 @@
     },
     {
       "ahead": 0,
-      "behind": 573,
+      "behind": 574,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -1132,7 +1146,7 @@
     },
     {
       "ahead": 0,
-      "behind": 301,
+      "behind": 302,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
