@@ -1297,7 +1297,9 @@ def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
 
     The pinned frontend runs with ``--jstg-out``, the bare opt level,
     ``-no-link``, a fresh owned ``-outputdir``, ``-i`` over the source's
-    own directory, and the resolved source path. Caller-supplied GHC
+    own directory, and the source operand exactly as the caller spelled
+    it (see Note [Frontend source spelling is caller-relative] below).
+    Caller-supplied GHC
     flags (``extra_frontend_args``: ``-d``/``-f``/``-W``/``-X`` single
     tokens such as the upstream ``TEST_HC_OPTS`` diagnostic baseline,
     plus the WO-COMPILE-TRIAGE passthrough shapes (extended by
@@ -1319,10 +1321,27 @@ def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
     the argv byte-identical to the plain form above (and ``-v0`` still
     gates the ``[i of n] Compiling`` progress chatter unless verbose).
     """
+    # Note [Frontend source spelling is caller-relative]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # The source operand travels exactly as the caller spelled it
+    # (``args.source``), never resolved to an absolute path: GHC prints
+    # the operand spelling in diagnostics, so resolving it would paint
+    # absolute scratch paths into stderr where the upstream oracle (and
+    # every testsuite ``.stderr`` golden, compared by
+    # ``check_compile_stderr``) spells the caller-relative name --
+    # exactly how upstream ``testlib`` runs GHC with cwd=scratch and
+    # relative names. This mirrors the repo's own Java lane
+    # (``SourceCompile.frontendArgv`` takes ``identity.sourceSpelling``
+    # and runs the frontend with ``invocationCwd``). Callers without an
+    # ``args.source`` spelling (unit probes) keep the legacy resolved
+    # operand. ``-i`` stays absolute (the resolved parent): include
+    # search never leaks into diagnostics, and sibling imports resolve
+    # no matter which directory the frontend step runs in.
+    spelling = getattr(args, "source", None) or str(src)
     fe_argv = [str(tools["frontend"]), "--jstg-out", str(tmp / "jstg"),
                args.opt, *getattr(args, "extra_frontend_args", []),
                "-no-link", "-outputdir", str(tmp / "ghc"),
-               "-i" + str(src.parent), str(src)]
+               "-i" + str(src.parent), spelling]
     if not bool(getattr(args, "verbose", False)):
         fe_argv += ["-v0"]
     return fe_argv
@@ -1367,6 +1386,14 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         # subset: the frontend runs with --make semantics, -i over the
         # source's own directory, and a fresh owned -outputdir. The source
         # is never copied-and-flattened; sibling imports resolve in place.
+        # See Note [Frontend source spelling is caller-relative] in
+        # executable_frontend_argv: the frontend step runs with the
+        # invocation directory (not the owned scratch) so the
+        # caller-spelled operand resolves and GHC prints caller-relative
+        # diagnostics, exactly like upstream testlib (cwd=scratch,
+        # relative names) and the repo's own Java lane
+        # (SourceCompile: invocationCwd + sourceSpelling).
+        inv_cwd = Path.cwd()
         vprint(f"Compiling {src.name}")
         mark("frontend")
         # Quiet by default like ghc -c: the frontend's [i of n]
@@ -1377,7 +1404,7 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         # Verbatim: the frontend's exact stdout/stderr reach the caller
         # unframed, and its exit status is the driver's (zero wrapper
         # framing: no "failed: frontend exited N" / "--- stderr ---").
-        fe = executable_step("frontend", fe_argv, tmp,
+        fe = executable_step("frontend", fe_argv, inv_cwd,
                              args.timeout, frontend_env(tools), verbatim=True)
         done("frontend")
         if fe.returncode != 0:
