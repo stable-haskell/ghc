@@ -7,10 +7,15 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 /**
@@ -84,8 +89,26 @@ public final class DriverPipeline {
    * Runs the full pipeline (or the compile-only lane for {@code -c});
    * build failures become results, never throws.
    * The supported entry point is {@link SourceDriver#compile}.
+   *
+   * <p>This overload uses the ambient hooks ({@link
+   * DriverPhaseHooks#boundOrNoop}), so existing callers observe the
+   * identity hooks and stay byte-identical.
    */
   public static SourceDriver.Result run(SourceDriver.Request request) {
+    return run(request, DriverPhaseHooks.boundOrNoop());
+  }
+
+  /**
+   * Runs the full pipeline with explicit phase hooks. Standalone
+   * engines (package-cache lookup, hash-notified cache lookup,
+   * observation and emission gates) each register their own {@link
+   * DriverPhaseHooks} value here instead of editing this driver.
+   * Passing {@link DriverPhaseHooks#NOOP} preserves the exact legacy
+   * behavior: no stage argv, document bytes, or published artifact
+   * changes.
+   */
+  public static SourceDriver.Result run(SourceDriver.Request request, DriverPhaseHooks hooks) {
+    DriverPhaseHooks active = hooks == null ? DriverPhaseHooks.NOOP : hooks;
     Diagnostics diagnostics = new Diagnostics();
     diagnostics.note("request", "source=" + request.sourceSpelling()
         + " cwd=" + request.invocationCwd()
@@ -114,6 +137,16 @@ public final class DriverPipeline {
       }
     } catch (IOException e) {
       return failed(request, diagnostics, "cannot compare source and output: " + message(e));
+    }
+    // Phase-hooks gate 1 (beforeFrontend): runs before resource
+    // discovery and staging, so a refusal fails fast without touching
+    // the toolchain or the filesystem. A throw fails closed the same
+    // way (see checkHook).
+    Optional<DriverPhaseHooks.HookRefusal> earlyRefusal = checkHook(
+        "beforeFrontend",
+        () -> active.beforeFrontend(new DriverPhaseHooks.FrontendStageContext(request)));
+    if (earlyRefusal.isPresent()) {
+      return refused(request, diagnostics, attributed(earlyRefusal.get()));
     }
     Resources resources;
     try {
@@ -159,7 +192,7 @@ public final class DriverPipeline {
       Subprocess.Outcome frontend = Subprocess.run(
           SourceCompile.frontendArgv(
               resources, identity, request.opt(), request.frontendCotune(),
-              request.verbose(), request.extraFrontendArgs(), jstgDir, ghcDir),
+              request.verbose(), combinedExtraFrontendArgs(request, active), jstgDir, ghcDir),
           request.invocationCwd(),
           request.timeout(),
           frontendEnv(resources));
@@ -183,6 +216,37 @@ public final class DriverPipeline {
       }
 
       List<Path> bootDocs = bootPaths(resources);
+
+      // Phase-hooks gates 2 and 3 (transformJstgJson, onMstgSccHash):
+      // one pass per fresh document in sorted order. Rewrites land
+      // first, then the driver hashes the resulting bytes and reports
+      // each hash, so cache lookup observes exactly what the compiler
+      // is about to compile. Any refusal or throw fails closed.
+      for (Path document : freshDocs) {
+        Path current = document;
+        Optional<DriverPhaseHooks.HookRefusal> transformRefusal = checkHook(
+            "transformJstgJson",
+            () -> active.transformJstgJson(current,
+                new DriverPhaseHooks.JstgStageContext(jstgDir, freshDocs)));
+        if (transformRefusal.isPresent()) {
+          return refused(request, diagnostics, attributed(transformRefusal.get()));
+        }
+      }
+      List<String> freshHashes;
+      try {
+        freshHashes = hashDocuments(freshDocs);
+      } catch (IOException | RuntimeException e) {
+        return failed(request, diagnostics, "cannot hash fresh documents: " + message(e));
+      }
+      for (int i = 0; i < freshDocs.size(); i++) {
+        Path current = freshDocs.get(i);
+        String currentHash = freshHashes.get(i);
+        Optional<DriverPhaseHooks.HookRefusal> hashRefusal = checkHook(
+            "onMstgSccHash", () -> active.onMstgSccHash(currentHash, current));
+        if (hashRefusal.isPresent()) {
+          return refused(request, diagnostics, attributed(hashRefusal.get()));
+        }
+      }
 
       if (request.compileOnly()) {
         // Compile-only lane (-c, like ghc -c): .hs -> .jstg -> .class
@@ -220,6 +284,14 @@ public final class DriverPipeline {
           return failed(request, diagnostics, "loader check: " + message(e));
         }
         diagnostics.done("loader-check", "ok");
+        // Phase-hooks gate 4 (beforePublishJar): the emission gate
+        // observes the exact staged candidate; a refusal or throw
+        // publishes nothing (see checkPublish).
+        Optional<DriverPhaseHooks.HookRefusal> onlyPublishRefusal =
+            checkPublish(active, staged, request);
+        if (onlyPublishRefusal.isPresent()) {
+          return refused(request, diagnostics, attributed(onlyPublishRefusal.get()));
+        }
         String onlySha = Publish.publish(staged, publishStage, request.output().toAbsolutePath());
         publishStage = null;
         diagnostics.note("publish", request.output() + " sha256=" + onlySha);
@@ -277,6 +349,13 @@ public final class DriverPipeline {
         stagedDir = pruneStage;
       }
 
+      // Phase-hooks gate 4 (beforePublishJar): same emission gate on
+      // the link lane (pruned or assembled candidate alike).
+      Optional<DriverPhaseHooks.HookRefusal> publishRefusal =
+          checkPublish(active, staged, request);
+      if (publishRefusal.isPresent()) {
+        return refused(request, diagnostics, attributed(publishRefusal.get()));
+      }
       String sha = Publish.publish(staged, stagedDir, request.output().toAbsolutePath());
       if (stagedDir == publishStage) {
         publishStage = null;
@@ -370,6 +449,93 @@ public final class DriverPipeline {
       }
     }
     return List.copyOf(documents);
+  }
+
+  /** One hook invocation for {@link #checkHook}. */
+  interface HookCall {
+    Optional<DriverPhaseHooks.HookRefusal> run();
+  }
+
+  /**
+   * Runs one hook behind the fail-closed contract: a returned {@link
+   * DriverPhaseHooks.HookRefusal} passes through, a {@code null}
+   * result refuses (a hook must answer, never stay silent), and any
+   * unchecked throw becomes an attributed refusal naming the hook
+   * stage. Only the driver publishes, so every path here publishes
+   * nothing.
+   */
+  static Optional<DriverPhaseHooks.HookRefusal> checkHook(String stage, HookCall call) {
+    Objects.requireNonNull(stage, "stage");
+    Objects.requireNonNull(call, "call");
+    try {
+      Optional<DriverPhaseHooks.HookRefusal> refusal = call.run();
+      if (refusal == null) {
+        return Optional.of(
+            new DriverPhaseHooks.HookRefusal(stage, "hook returned null; refusing"));
+      }
+      return refusal;
+    } catch (RuntimeException e) {
+      return Optional.of(new DriverPhaseHooks.HookRefusal(
+          stage, "hook threw " + e.getClass().getSimpleName() + ": " + message(e)));
+    }
+  }
+
+  /** Attribution carried into {@code REFUSED} results: {@code [stage] reason}. */
+  private static String attributed(DriverPhaseHooks.HookRefusal refusal) {
+    return "[" + refusal.stage() + "] " + refusal.reason();
+  }
+
+  /**
+   * The request flags plus hook-injected flags in order. Identity
+   * hooks contribute nothing, so the frontend argv stays
+   * byte-identical; a throwing or null injector contributes nothing
+   * (enforcement lives in the stage gates, which fail closed).
+   */
+  static List<String> combinedExtraFrontendArgs(
+      SourceDriver.Request request, DriverPhaseHooks hooks) {
+    List<String> injected;
+    try {
+      injected = hooks.extraFrontendArgs();
+    } catch (RuntimeException e) {
+      injected = List.of();
+    }
+    if (injected == null || injected.isEmpty()) {
+      return request.extraFrontendArgs();
+    }
+    List<String> combined = new ArrayList<>(request.extraFrontendArgs());
+    combined.addAll(injected);
+    return List.copyOf(combined);
+  }
+
+  /** SHA-256 over the exact document bytes, in document order. */
+  static List<String> hashDocuments(List<Path> documents) throws IOException {
+    MessageDigest digest;
+    try {
+      digest = MessageDigest.getInstance("SHA-256");
+    } catch (NoSuchAlgorithmException e) {
+      throw new IOException("SHA-256 unavailable; refusing to proceed without document hashes", e);
+    }
+    List<String> hashes = new ArrayList<>(documents.size());
+    for (Path document : documents) {
+      hashes.add(HexFormat.of().formatHex(digest.digest(Files.readAllBytes(document))));
+    }
+    return List.copyOf(hashes);
+  }
+
+  /**
+   * The publish gate: observes the exact staged candidate bytes.
+   * Refusal or throw publishes nothing; the caller returns {@code
+   * REFUSED} before {@link Publish#publish} runs.
+   */
+  static Optional<DriverPhaseHooks.HookRefusal> checkPublish(
+      DriverPhaseHooks hooks, Path staged, SourceDriver.Request request) {
+    Objects.requireNonNull(hooks, "hooks");
+    Objects.requireNonNull(staged, "staged");
+    Objects.requireNonNull(request, "request");
+    return checkHook(
+        "beforePublishJar",
+        () -> hooks.beforePublishJar(
+            staged, new DriverPhaseHooks.PublishStageContext(staged, request)));
   }
 
   /**
