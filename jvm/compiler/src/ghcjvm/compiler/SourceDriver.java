@@ -74,7 +74,8 @@ public final class SourceDriver {
    *     shapes, joined {@code -D}/{@code -U}/{@code -I}/{@code -i}
    *     spellings and lone {@code -I}/{@code -i}/{@code -D}/{@code -U}/
    *     {@code -RTS}, {@code -v<n>} verbosity, value-taking
-   *     {@code -package}/{@code -main-is}/{@code -outputdir}/
+   *     {@code -package}/{@code -package-db}/{@code -main-is}/
+   *     {@code -with-rtsopts}/{@code -outputdir}/
    *     {@code -odir}/{@code -hidir}/{@code -stubdir}/
    *     {@code -dumpdir}/{@code -fplugin}/{@code -dinline-check}/
    *     {@code -optc}/... pairs (plus {@code =}-joined spellings),
@@ -253,8 +254,8 @@ public final class SourceDriver {
    * its package name leaks into the sources.
    */
   public static final java.util.Set<String> FRONTEND_VALUE_FLAGS = java.util.Set.of(
-      "-package", "-package-id", "-hide-package", "-trust", "-distrust",
-      "-ignore-package", "-main-is",
+      "-package", "-package-id", "-package-db", "-hide-package", "-trust", "-distrust",
+      "-ignore-package", "-main-is", "-with-rtsopts",
       "-outputdir", "-odir", "-hidir", "-stubdir", "-dumpdir",
       "-hiedir", "-hpcdir", "-tmpdir",
       "-ohi", "-osuf", "-odsuf",
@@ -484,9 +485,10 @@ public final class SourceDriver {
           // above), joined -D/-U/-I/-i shapes, and lone -I/-i/-D/-U/
           // -RTS shapes ride verbatim -- the frontend (real GHC)
           // validates them loudly. Value-taking shapes
-          // (-package/-main-is/-outputdir/-odir/-hidir/-stubdir/
-          // -dumpdir/-ohi/-fplugin/-dinline-check/... and
-          // -optc/-optP/...) consume the next token with the flag,
+          // (-package/-package-db/-main-is/-with-rtsopts/-outputdir/
+          // -odir/-hidir/-stubdir/-dumpdir/-ohi/-fplugin/
+          // -dinline-check/... and -optc/-optP/...) consume the next
+          // token with the flag,
           // literally like GHC (even a dash-led value such as -optc
           // -O2 rides along; the frontend validates it), so a
           // directory or package name is never misread as the source
@@ -734,8 +736,9 @@ public final class SourceDriver {
           + "  GHC-namespaced flags (-d, -f, -W, -X single tokens), boolean\n"
           + "  -w/-cpp/-haddock/-no-hs-main/-static/-hide-all-packages/\n"
           + "  -prof/-px, joined -D/-U/-I/-i and lone -I/-i/-D/-U/-RTS, -v<n>,\n"
-          + "  value-taking -package/-main-is/-outputdir/-odir/-hidir/\n"
-          + "  -stubdir/-dumpdir/-ohi/-fplugin/-dinline-check/-optc/...\n"
+          + "  value-taking -package/-package-db/-main-is/-with-rtsopts/\n"
+          + "  -outputdir/-odir/-hidir/-stubdir/-dumpdir/-ohi/-fplugin/\n"
+          + "  -dinline-check/-optc/...\n"
           + "  (with values, plus =-joined spellings), +RTS...-RTS,\n"
           + "  -rtsopts/-rtsopts=, -j/-j<n> (normalized to -j1 except\n"
           + "  invalid -j0), -m machine flags, and -g/-g<n> are forwarded\n"

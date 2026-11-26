@@ -6593,24 +6593,24 @@
       "test_refs": 4,
       "override_refs": 0,
       "hot_reads": 3,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:215",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:216",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 215,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 751,
+          "line": 216,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
           "line": 754,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
+          "line": 757,
           "role": "mention",
           "detail": "mention"
         },
@@ -7020,7 +7020,7 @@
       "default": "unset",
       "production_reads": 6,
       "production_mentions": 40,
-      "test_refs": 74,
+      "test_refs": 75,
       "override_refs": 2,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:21",
@@ -7202,25 +7202,25 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 775,
+          "line": 778,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 803,
+          "line": 806,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 807,
+          "line": 810,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1529,
+          "line": 1533,
           "role": "mention",
           "detail": "mention"
         },
@@ -21728,7 +21728,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 748,
+          "line": 751,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -22106,13 +22106,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 505,
+          "line": 507,
           "role": "override",
           "detail": "-D=true."
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 748,
+          "line": 751,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -22148,7 +22148,7 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 440,
+          "line": 443,
           "role": "override",
           "detail": "-D=true"
         },
