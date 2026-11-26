@@ -589,6 +589,140 @@ def parse_runtests_summary(summary_path):
     return entries
 
 
+# --------------------------------------------------------------------------
+# End-of-run summary capture (hover payload)
+# --------------------------------------------------------------------------
+
+_SUMMARY_MAX_CHARS = 2048
+_SUMMARY_MAX_LINES = 40
+
+# Per-test list sections that must never enter the stored hover block:
+# the driver's verdict sections plus ``Framework warnings:`` (informational,
+# never a failure, but still a long per-test list).
+_SUMMARY_LIST_HEADERS = frozenset(
+    list(_RUNTESTS_SUMMARY_SECTIONS) + ["framework warnings"])
+
+
+def extract_overall_summary_block(summary_path_or_text):
+    """Extract the compact ``OVERALL SUMMARY`` header/totals block.
+
+    Accepts a summary-file path (``str``/``Path``) or the raw summary text.
+    Returns the block from the ``OVERALL SUMMARY for test run ...`` header
+    line through the totals, stopping before the long per-test verdict
+    lists (``Unexpected failures:`` / ``Unexpected passes:`` /
+    ``Framework failures:`` / ...).  The block is capped at 40 lines and
+    2,048 chars so the hover payload stays compact while preserving the
+    exact totals.  Missing headers, empty files, and unreadable inputs
+    return ``""`` so callers fall back to a synthesized summary.
+    """
+    if isinstance(summary_path_or_text, (bytes, bytearray)):
+        try:
+            text = bytes(summary_path_or_text).decode("utf-8")
+        except UnicodeDecodeError:
+            return ""
+    elif isinstance(summary_path_or_text, Path):
+        try:
+            text = summary_path_or_text.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return ""
+    elif isinstance(summary_path_or_text, str):
+        candidate = summary_path_or_text
+        if "\n" not in candidate and Path(candidate).is_file():
+            try:
+                text = Path(candidate).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                return ""
+        else:
+            text = candidate
+    else:
+        return ""
+    lines = text.splitlines()
+    start = None
+    for i, line in enumerate(lines):
+        if line.strip().startswith("OVERALL SUMMARY"):
+            start = i
+            break
+    if start is None:
+        return ""
+    kept = []
+    for line in lines[start:]:
+        stripped = line.strip()
+        if kept and stripped.endswith(":") \
+                and stripped[:-1].casefold() in _SUMMARY_LIST_HEADERS:
+            break
+        kept.append(line)
+        if len(kept) >= _SUMMARY_MAX_LINES:
+            break
+    while kept and not kept[-1].strip():
+        kept.pop()
+    block = "\n".join(kept)
+    if len(block) > _SUMMARY_MAX_CHARS:
+        cut = block[:_SUMMARY_MAX_CHARS]
+        newline = cut.rfind("\n")
+        block = cut if newline < 0 else cut[:newline]
+    return block
+
+
+def format_synthesized_summary(run):
+    """Format a GHC-style ``OVERALL SUMMARY`` block for a run record.
+
+    Used for standalone ``run_full_testsuite_matrix.py`` runs and legacy
+    runs without a stored ``summary_text``.  Counts derive from the run's
+    ``outcomes`` dict (``FAIL:COMPILE`` and ``FAIL:*TIMEOUT*`` split out
+    exactly as :func:`fine_bucket` does); elapsed/jobs metadata is
+    appended when the run record carries it.  Genuinely unknown statuses
+    raise ``ValueError`` via :func:`canonical_status` instead of silently
+    misreporting.
+    """
+    outcomes = run.get("outcomes") or {}
+    passed = xpass = xfail = fail = compile_fail = timeouts = 0
+    blocked = skipped = notrun = 0
+    for status in outcomes.values():
+        coarse = canonical_status(status)
+        if coarse == "PASS":
+            passed += 1
+        elif coarse == "UNEXPECTED_PASS":
+            xpass += 1
+        elif coarse == "EXPECTED_BROKEN":
+            xfail += 1
+        elif coarse == "BLOCKED":
+            blocked += 1
+        elif coarse == "SKIPPED":
+            skipped += 1
+        elif coarse == "NOT_RUN":
+            notrun += 1
+        else:
+            fail += 1
+            if status == "FAIL:COMPILE":
+                compile_fail += 1
+            elif (isinstance(status, str) and "TIMEOUT" in status
+                    and ":" in status):
+                timeouts += 1
+    total = len(outcomes)
+    lines = [
+        "OVERALL SUMMARY for test run started at %s"
+        % (run.get("timestamp") or "unknown"),
+        "  target: %s  way: %s  commit: %s"
+        % (run.get("target") or "?", run.get("way") or "?",
+           run.get("commit") or "?"),
+        "  %d total tests: %d passed, %d unexpected passes, "
+        "%d expected failures, %d unexpected failures "
+        "(%d compile failures, %d timeouts), %d blocked, %d skipped"
+        % (total, passed, xpass, xfail, fail, compile_fail, timeouts,
+           blocked, skipped),
+    ]
+    if notrun:
+        lines.append("  %d not run" % notrun)
+    elapsed = run.get("elapsed_s", run.get("elapsed_seconds",
+                                           run.get("elapsed")))
+    jobs = run.get("jobs", run.get("workers"))
+    if elapsed is not None or jobs is not None:
+        lines.append("  elapsed: %ss  jobs: %s"
+                     % (elapsed if elapsed is not None else "?",
+                        jobs if jobs is not None else "?"))
+    return "\n".join(lines)
+
+
 def _runtests_resolve(directory, testname, by_id, by_name):
     """Resolve ``(directory, testname)`` to a catalog id or ``None``.
 
@@ -675,7 +809,7 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
                      .strftime("%Y-%m-%dT%H:%M:%SZ"))
     outcomes = {tid: classify_ingested(raw, by_id[tid], way)
                 for tid, raw in raws.items()}
-    return [{
+    run = {
         "run_id": "runtests:%s:%s:%s" % (target, way, commit[:12]),
         "source": "runtests",
         "commit": commit,
@@ -685,7 +819,13 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
         "ghc_rev": "",
         "outcomes": outcomes,
         "attempts": len(raws),
-    }]
+    }
+    if summary_path is not None:
+        block = extract_overall_summary_block(summary_path)
+        if block:
+            run["summary_text"] = block
+            run["summary_source"] = "runtests"
+    return [run]
 
 
 def _as_shard_list(doc):
@@ -732,10 +872,13 @@ def ingest_matrix_runs(shard_paths, by_id):
             group = groups[key] = {"labels": [], "raws": {},
                                    "timestamps": [], "ghc_revs": [],
                                    "extra_opts": {}, "extra_conflicts": {},
-                                   "unmatched": set()}
+                                   "unmatched": set(), "summaries": []}
             order.append(key)
         label = shard.get("shard", path)
         group["labels"].append(label)
+        if shard.get("summary_text"):
+            group["summaries"].append((str(label), shard.get("summary_text"),
+                                      shard.get("summary_source")))
         if shard.get("timestamp"):
             group["timestamps"].append(shard["timestamp"])
         if shard.get("ghc_rev"):
@@ -769,7 +912,7 @@ def ingest_matrix_runs(shard_paths, by_id):
                 outcomes[tid] = classify_ingested(raws[0], test, way)
         timestamps = sorted(group["timestamps"])
         ghc_revs = sorted(set(group["ghc_revs"]))
-        runs.append({
+        merged = {
             "run_id": "matrix:%s:%s:%s" % (commit[:12], target, way),
             "source": "matrix",
             "commit": commit,
@@ -787,7 +930,14 @@ def ingest_matrix_runs(shard_paths, by_id):
             "extra_opts_conflicts": {k: group["extra_conflicts"][k]
                                      for k in sorted(
                                          group["extra_conflicts"])},
-        })
+        }
+        if group["summaries"]:
+            # Shards of one campaign share the whole-run summary; the
+            # first in deterministic shard order wins.
+            _label, _text, _source = sorted(group["summaries"])[0]
+            merged["summary_text"] = _text
+            merged["summary_source"] = _source or "matrix_runner"
+        runs.append(merged)
     return runs
 
 
@@ -1358,7 +1508,7 @@ function rowCardHtml(row, colIdx, base, prev, isBaseline) {
     '<div class="tip-commit"><span class="tip-subject">' + esc(row.r.commit_subject || '(no subject)') + '</span>' +
     '<span class="tip-ts">' + esc(row.r.timestamp || '') + '</span></div>' +
     '<div class="tip-row"><span>PASS</span><b>' + fmtInt(s.p) + ' (' + s.pctAll.toFixed(1) + '%)</b></div>' +
-    parityLine + deltaLine;
+    parityLine + deltaLine + summaryPreHtml(row.r.summary_text, row.r.summary_source);
 }
 function rowTip(row, colIdx, base, prev) {
   // Compact accessible title for gutter labels (detailed numbers live in
@@ -1622,14 +1772,26 @@ function compSeries(fr, colIdx, base, showBase) {
   if (showBase && base) {
     series.push({commit: base.r.commit || '', subject: base.r.commit_subject || '',
       timestamp: base.r.timestamp || '', isBaseline: true,
+      summary_text: base.r.summary_text || '', summary_source: base.r.summary_source || 'synthesized',
       counts: compCounts(base, colIdx), total: colIdx.length});
   }
   fr.forEach(row => {
     series.push({commit: row.r.commit || '', subject: row.r.commit_subject || '',
       timestamp: row.r.timestamp || '', isBaseline: false,
+      summary_text: row.r.summary_text || '', summary_source: row.r.summary_source || 'synthesized',
       counts: compCounts(row, colIdx), total: colIdx.length});
   });
   return series;
+}
+function compSummaryLabel(src) {
+  if (src === 'runtests') return 'runtests.py summary';
+  if (src === 'matrix_runner') return 'matrix runner summary';
+  return 'synthesized summary';
+}
+function summaryPreHtml(text, src) {
+  if (!text) return '';
+  return '<div class="comp-summary-src">' + esc(compSummaryLabel(src)) + '</div>' +
+    '<pre class="comp-summary-pre">' + esc(text) + '</pre>';
 }
 function compLegendHtml(series) {
   const present = {};
@@ -1657,7 +1819,8 @@ function compTipHtml(entry) {
     (entry.isBaseline ? '<span class="tip-runner">stock</span>' : '') + '</div>' +
     '<div class="tip-commit"><b>' + esc(entry.commit || '') + '</b>' +
     '<span class="tip-subject">' + esc(entry.subject || '(no subject)') + '</span>' +
-    '<span class="tip-ts">' + esc(entry.timestamp || '') + '</span></div>' + rows;
+    '<span class="tip-ts">' + esc(entry.timestamp || '') + '</span></div>' + rows +
+    summaryPreHtml(entry.summary_text, entry.summary_source);
 }
 function compSvg(series, showBase) {
   const W = COMP_VB_W, ml = COMP_ML, mr = COMP_MR, mt = COMP_MT, mb = COMP_MB;
@@ -1845,13 +2008,22 @@ def viewer_payload(catalog, runs_data):
                 outcomes[str(index[tid])] = _STATUS_CHAR[
                     canonical_status(status)]
                 fine[str(index[tid])] = _FINE_CHAR[fine_bucket(status)]
+        stored = run.get("summary_text") or ""
+        if stored:
+            summary_text = stored
+            summary_source = run.get("summary_source") or "runtests"
+        else:
+            summary_text = format_synthesized_summary(run)
+            summary_source = "synthesized"
         runs.append({"run_id": run.get("run_id"), "commit": run.get("commit"),
                      "commit_subject": run.get(
                          "commit_subject") or _commit_subject(
                              run.get("commit", "")),
                      "timestamp": run.get("timestamp", ""),
                      "target": run.get("target"), "way": run.get("way"),
-                     "outcomes": outcomes, "fine": fine})
+                     "outcomes": outcomes, "fine": fine,
+                     "summary_text": summary_text,
+                     "summary_source": summary_source})
     return {"bands": catalog.get("bands", []), "columns": columns, "runs": runs}
 
 
@@ -2229,7 +2401,7 @@ def _composition_card_html(catalog, runs_data):
         "<div id=\"compWrap\" style=\"position:relative\">"
         + _composition_svg(series, show_base) +
         "<div id=\"compTip\" role=\"tooltip\" style=\"position:absolute;display:none;"
-        "z-index:20;max-width:320px;background:#0b1120;border:1px solid #475569;"
+        "z-index:20;max-width:460px;background:#0b1120;border:1px solid #475569;"
         "border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.55);"
         "padding:10px 12px;font-size:12px;line-height:1.45;pointer-events:none;"
         "font-variant-numeric:tabular-nums\"></div>"
@@ -2239,7 +2411,10 @@ def _composition_card_html(catalog, runs_data):
 def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
     """Render the standalone viewer HTML."""
     payload = viewer_payload(catalog, runs_data)
-    data = json.dumps(payload, separators=(",", ":"))
+    # ``<\/`` parses to ``</`` in JS but never closes the embedding
+    # <script> block: stored summaries are free-form upstream text and
+    # may contain ``</script>``.
+    data = json.dumps(payload, separators=(",", ":")).replace("</", "<\\/")
     badges = catalog_badges(catalog)
     sizes = band_sizes(catalog)
     ntests = len(catalog.get("tests", []))
@@ -2341,7 +2516,7 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
            ".stockpill{display:inline-block;font-size:9px;color:#0b1120;background:#a3e635;"
            "border-radius:999px;padding:0 6px;margin-left:4px;vertical-align:1px}\n"
            ".hint{color:#64748b;font-size:11px;margin:8px 2px 0}\n"
-           "#tip{position:fixed;display:none;z-index:50;max-width:340px;background:#0b1120;"
+           "#tip{position:fixed;display:none;z-index:50;max-width:460px;background:#0b1120;"
            "border:1px solid #475569;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.55);"
            "padding:10px 12px;font-size:12px;line-height:1.45;pointer-events:none}\n"
            ".tip-head{display:flex;align-items:center;gap:6px;margin-bottom:6px}\n"
@@ -2362,6 +2537,11 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
            "#compositionChart{display:block}\n"
            ".comp-row{display:flex;align-items:center;gap:6px;margin:2px 0;color:#cbd5e1}\n"
            ".comp-row b{margin-left:auto;color:#f1f5f9;font-variant-numeric:tabular-nums}\n"
+           ".comp-summary-src{font-size:10px;color:#94a3b8;margin:8px 0 2px}\n"
+           ".comp-summary-pre{max-width:440px;white-space:pre-wrap;font-size:11px;line-height:1.35;"
+           "font-variant-numeric:tabular-nums;background:#0b1120;border:1px solid #334155;"
+           "border-radius:6px;padding:6px 8px;margin:0;color:#e2e8f0;"
+           "font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}\n"
            "select,input{background:#0b1120;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:4px 8px;font-size:12px}\n"
            "@media (max-width:900px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}\n"
            "</style>\n</head>\n<body>\n<div class=\"page\">\n"

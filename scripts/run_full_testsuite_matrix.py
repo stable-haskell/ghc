@@ -11,7 +11,7 @@ Usage:
       --ghc-source /path/to/ghc --target stock-ghc-oracle --compiler /path/to/ghc \\
       --out-dir .build/tmp/matrix-stock-normal [--way normal] [--band 01...]
       [--suite <suite>...] [--shard I/M] [--limit N]
-      [--runner-types compile,compile_and_run] [--jobs 2]
+      [--runner-types compile,compile_and_run] [--jobs N]
       [--test-timeout 30] [--resume] [--ingest-into runs.json]
       [--warm-worker --worker-classpath CP --worker-recycle-every 500]
       [--reuse-compile-from matrix-run.json]
@@ -1248,7 +1248,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--runner-types", default=None,
                     help="comma-separated catalog runner actions (r field)")
     ap.add_argument("--out-dir", required=True, help="per-test result directory")
-    ap.add_argument("--jobs", type=int, default=2, help="parallel workers")
+    ap.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 8),
+                    help="parallel workers")
     ap.add_argument("--test-timeout", type=int, default=30,
                     help="seconds per compile/run action")
     ap.add_argument("--resume", action="store_true",
@@ -1321,12 +1322,52 @@ def _commit_of(args) -> str:
     return str(getattr(args, "commit", None) or "UNBOUND")
 
 
-def matrix_run_doc(catalog_path: Path, args, records: list[dict]) -> dict:
+def format_run_summary_text(target: str, way: str, commit: str,
+                            summary: dict, total: int,
+                            elapsed_s: float | None = None,
+                            jobs: int | None = None,
+                            timestamp: str | None = None) -> str:
+    """Format the end-of-run ``summary.txt`` block (GHC OVERALL SUMMARY style).
+
+    ``summary`` maps raw verdicts (``PASS``/``FAIL:*``/``BLOCKED:*``/...)
+    to counts; ``FAIL:COMPILE`` and ``FAIL:*TIMEOUT*`` split out exactly
+    as the pixel-matrix composition chart buckets them.
+    """
+    passed = summary.get("PASS", 0)
+    xpass = summary.get("UNEXPECTED_PASS", 0)
+    xfail = summary.get("EXPECTED_BROKEN", 0)
+    compile_fail = sum(n for s, n in summary.items() if s == "FAIL:COMPILE")
+    timeouts = sum(n for s, n in summary.items()
+                   if s != "FAIL:COMPILE" and "TIMEOUT" in s
+                   and ":" in s and (s.startswith("FAIL") or s == "TIMEOUT"))
+    fail = sum(n for s, n in summary.items() if s.startswith("FAIL"))
+    blocked = sum(n for s, n in summary.items() if s.startswith("BLOCKED"))
+    skipped = sum(n for s, n in summary.items() if s.startswith("SKIPPED"))
+    lines = [
+        "OVERALL SUMMARY for test run started at %s"
+        % (timestamp or datetime.now(timezone.utc)
+           .strftime("%Y-%m-%dT%H:%M:%SZ")),
+        "  target: %s  way: %s  commit: %s" % (target, way, commit),
+        "  %d total tests: %d passed, %d unexpected passes, "
+        "%d expected failures, %d unexpected failures "
+        "(%d compile failures, %d timeouts), %d blocked, %d skipped"
+        % (total, passed, xpass, xfail, fail, compile_fail, timeouts,
+           blocked, skipped),
+    ]
+    if elapsed_s is not None or jobs is not None:
+        lines.append("  elapsed: %ss  jobs: %s"
+                     % ("%.1f" % elapsed_s if elapsed_s is not None else "?",
+                        jobs if jobs is not None else "?"))
+    return "\n".join(lines)
+
+
+def matrix_run_doc(catalog_path: Path, args, records: list[dict],
+                   summary_text: str | None = None) -> dict:
     """Shard-shaped doc for ``ingest --matrix-run`` (commit/target/way)."""
     outcomes = {}
     for rec in records:
         outcomes[rec["id"]] = rec.get("status", "NOT_RUN")
-    return {
+    doc = {
         "commit": _commit_of(args),
         "target": args.target,
         "way": args.way,
@@ -1335,10 +1376,16 @@ def matrix_run_doc(catalog_path: Path, args, records: list[dict]) -> dict:
         "shard": getattr(args, "shard", None) or "full",
         "outcomes": outcomes,
     }
+    if summary_text:
+        doc["summary_text"] = summary_text
+        doc["summary_source"] = "matrix_runner"
+    return doc
 
 
 def merge_run_store(store_path: Path, catalog_path: Path, args,
-                    records: list[dict]) -> dict:
+                    records: list[dict],
+                    summary_text: str | None = None,
+                    elapsed_s: float | None = None) -> dict:
     outcomes = {}
     for rec in records:
         status = rec.get("status", "NOT_RUN")
@@ -1356,6 +1403,11 @@ def merge_run_store(store_path: Path, catalog_path: Path, args,
         "ghc_rev": str(Path(args.ghcsource).name),
         "outcomes": outcomes,
     }
+    if summary_text:
+        run["summary_text"] = summary_text
+        run["summary_source"] = "matrix_runner"
+    run["elapsed_s"] = elapsed_s
+    run["jobs"] = getattr(args, "jobs", None)
     store: dict
     if store_path.is_file():
         try:
@@ -1425,6 +1477,7 @@ def main(argv: list[str] | None = None) -> int:
     # before anything reads the way, so gating, flags, and run records
     # stay on upstream spellings.
     args.way = canonical_way(args.way)
+    start_mono = time.time()
     # Warm-worker and reuse guards fail closed here (exit 2), before any
     # test runs: a bad recycle bound, a native target under --warm-worker,
     # a missing classpath, or a missing/malformed/mismatched reuse store
@@ -1578,12 +1631,21 @@ def main(argv: list[str] | None = None) -> int:
               "summary": summary, "results": records}
     (out_dir / "summary.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n",
                                           encoding="utf-8")
+    elapsed_s = time.time() - start_mono
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    summary_txt = format_run_summary_text(
+        args.target, args.way, _commit_of(args), summary, len(records),
+        elapsed_s=elapsed_s, jobs=args.jobs, timestamp=stamp)
+    (out_dir / "summary.txt").write_text(summary_txt + "\n", encoding="utf-8")
     # Shard-shaped doc consumed losslessly by `ingest --matrix-run`.
     (out_dir / "matrix-run.json").write_text(
-        json.dumps(matrix_run_doc(Path(args.catalog), args, records),
+        json.dumps(matrix_run_doc(Path(args.catalog), args, records,
+                                  summary_text=summary_txt),
                    separators=(",", ":")) + "\n", encoding="utf-8")
     if args.ingest_into:
-        merge_run_store(Path(args.ingest_into), Path(args.catalog), args, records)
+        merge_run_store(Path(args.ingest_into), Path(args.catalog), args,
+                        records, summary_text=summary_txt,
+                        elapsed_s=elapsed_s)
     total_fail = sum(n for s, n in summary.items()
                      if s.startswith("FAIL") or s == "UNEXPECTED_PASS")
     print(f"matrix: tests={len(records)} resumed={skipped_resume} "

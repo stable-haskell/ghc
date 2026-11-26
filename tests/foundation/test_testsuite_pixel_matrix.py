@@ -1313,5 +1313,161 @@ class CompositionChartTest(unittest.TestCase):
         self.assertIn("series.every", tpm.VIEWER_JS)
 
 
+class RunSummaryHoverTest(unittest.TestCase):
+    """WO-PIXEL-SUMMARY-HOVER INV-QUAL-007 triad: summary capture + hover."""
+
+    _UPSTREAM_SUMMARY = (
+        "OVERALL SUMMARY for test run started at Thu Nov 27 10:00:00 UTC 2026\n"
+        "  6100 total tests, which gave rise to\n"
+        "  6100 test cases, of which\n"
+        "  7 were skipped\n"
+        "  0 had missing libraries\n"
+        "  6000 expected passes\n"
+        "  10 expected failures\n"
+        "  0 caused framework failures\n"
+        "  5 unexpected passes\n"
+        "  70 unexpected failures\n"
+        "  1 unexpected stat failures\n"
+        "  0 fragile tests\n"
+        "\n"
+        "Unexpected passes:\n"
+        "   concurrent  T1234 [bad] (normal)\n"
+        "Unexpected failures:\n"
+        "   codeGen/should_run  PopCnt [output mismatch] (normal)\n"
+    )
+
+    def _mini_catalog(self):
+        tests = [
+            {"id": "concurrent:T1234", "b": 1, "s": "concurrent",
+             "f": "c/all.T", "l": 1, "n": "T1234", "r": "compile",
+             "col": 0},
+            {"id": "codeGen/should_run:PopCnt", "b": 1,
+             "s": "codeGen/should_run", "f": "c/all.T", "l": 2,
+             "n": "PopCnt", "r": "compile", "col": 1},
+        ]
+        return {"bands": [], "tests": tests}
+
+    def test_positive_extract_keeps_totals_drops_per_test_list(self):
+        # Positive (+): a realistic upstream GHC summary keeps the
+        # OVERALL SUMMARY header/totals and excludes the verbose lists.
+        block = tpm.extract_overall_summary_block(self._UPSTREAM_SUMMARY)
+        self.assertIn("OVERALL SUMMARY for test run", block)
+        self.assertIn("6000 expected passes", block)
+        self.assertIn("70 unexpected failures", block)
+        self.assertNotIn("Unexpected failures:", block)
+        self.assertNotIn("Unexpected passes:", block)
+        self.assertNotIn("PopCnt", block)
+        # Path input reads the file; caps bound the hover payload.
+        import tempfile
+        big = ("OVERALL SUMMARY for test run started at X\n"
+               + "".join("  %d expected passes\n" % i for i in range(100)))
+        with tempfile.NamedTemporaryFile("w", suffix=".txt",
+                                         delete=False) as fh:
+            fh.write(big)
+            path = fh.name
+        try:
+            capped = tpm.extract_overall_summary_block(path)
+        finally:
+            Path(path).unlink()
+        self.assertLessEqual(len(capped.splitlines()),
+                             tpm._SUMMARY_MAX_LINES)
+        self.assertLessEqual(len(capped), tpm._SUMMARY_MAX_CHARS)
+        long_lines = ("OVERALL SUMMARY for test run started at X\n"
+                      + "  " + "9" * 5000 + "\n")
+        self.assertLessEqual(
+            len(tpm.extract_overall_summary_block(long_lines)),
+            tpm._SUMMARY_MAX_CHARS)
+
+    def test_positive_ingest_stores_summary_and_payload_renders_hooks(self):
+        # Positive (+): ingest_runtests stores summary_text/source and the
+        # viewer payload + HTML carry the hover hooks.
+        import tempfile
+        by_id = {t["id"]: t for t in self._mini_catalog()["tests"]}
+        junit = ('<testsuite>'
+                 '<testcase classname="normal" name="T1234(normal)"/>'
+                 '<testcase classname="normal" name="PopCnt(normal)">'
+                 '<failure type="failure">boom</failure></testcase>'
+                 '</testsuite>')
+        with tempfile.TemporaryDirectory() as tmp:
+            junit_p = Path(tmp) / "junit.xml"
+            junit_p.write_text(junit, encoding="utf-8")
+            sum_p = Path(tmp) / "summary.txt"
+            sum_p.write_text(self._UPSTREAM_SUMMARY, encoding="utf-8")
+            runs = tpm.ingest_runtests(str(junit_p), by_id,
+                                      summary_path=str(sum_p),
+                                      target="jvm", way="normal",
+                                      commit="abcdef1234567890")
+        self.assertEqual(runs[0]["summary_source"], "runtests")
+        self.assertIn("OVERALL SUMMARY", runs[0]["summary_text"])
+        self.assertNotIn("PopCnt [output mismatch]",
+                         runs[0]["summary_text"])
+        catalog = self._mini_catalog()
+        payload = tpm.viewer_payload(
+            catalog, {"runs": runs})
+        self.assertEqual(payload["runs"][0]["summary_source"], "runtests")
+        self.assertIn("OVERALL SUMMARY",
+                      payload["runs"][0]["summary_text"])
+        doc = tpm.render_html(catalog, {"runs": runs})
+        self.assertIn("comp-summary-pre", doc)
+        self.assertIn("runtests.py summary", doc)
+        self.assertIn("summaryPreHtml", tpm.VIEWER_JS)
+        self.assertIn("summary_text", tpm.VIEWER_JS)
+
+    def test_positive_legacy_run_synthesizes_summary(self):
+        # Positive (+): runs without a stored block fall back cleanly.
+        catalog = self._mini_catalog()
+        runs_data = {"runs": [{
+            "run_id": "legacy", "commit": "UNBOUND:legacy",
+            "timestamp": "2026-01-02T00:00:00+00:00",
+            "target": "jvm", "way": "normal",
+            "outcomes": {"concurrent:T1234": "PASS",
+                         "codeGen/should_run:PopCnt": "FAIL:COMPILE"},
+        }]}
+        payload = tpm.viewer_payload(catalog, runs_data)
+        row = payload["runs"][0]
+        self.assertEqual(row["summary_source"], "synthesized")
+        self.assertIn("OVERALL SUMMARY", row["summary_text"])
+        self.assertIn("1 passed", row["summary_text"])
+        self.assertIn("1 compile failures", row["summary_text"])
+        text = tpm.format_synthesized_summary(runs_data["runs"][0])
+        self.assertIn("jvm", text)
+        self.assertIn("normal", text)
+
+    def test_negative_malformed_summary_fails_closed_and_escapes(self):
+        # Negative (-): truncated/malformed/empty inputs fail closed to
+        # "" (callers synthesize) and hostile markup never leaks raw HTML.
+        self.assertEqual(tpm.extract_overall_summary_block(""), "")
+        self.assertEqual(
+            tpm.extract_overall_summary_block("no header here\n"), "")
+        self.assertEqual(
+            tpm.extract_overall_summary_block(
+                "OVERALL SUMMARY for test run started at X"),  # truncated
+            "OVERALL SUMMARY for test run started at X")
+        self.assertEqual(tpm.extract_overall_summary_block(None), "")
+        self.assertEqual(tpm.extract_overall_summary_block(b"\xff\xfe"), "")
+        evil = ("OVERALL SUMMARY for test run started at X\n"
+                "  1 expected passes\n"
+                "<script>alert(1)</script>\n"
+                "Unexpected failures:\n"
+                "   s  t [r] (normal)\n")
+        block = tpm.extract_overall_summary_block(evil)
+        self.assertIn("<script>", block)  # raw text kept, not executed
+        catalog = self._mini_catalog()
+        runs_data = {"runs": [{
+            "run_id": "evil", "commit": "UNBOUND:evil",
+            "timestamp": "", "target": "jvm", "way": "normal",
+            "outcomes": {"concurrent:T1234": "PASS"},
+            "summary_text": block, "summary_source": "runtests",
+        }]}
+        doc = tpm.render_html(catalog, runs_data)
+        # The payload JSON escapes </ so no hostile text closes the
+        # embedding <script> block (only the two genuine closers remain).
+        self.assertEqual(doc.count("</script>"), 2)
+        self.assertIn("<\\/script>", doc)
+        # Tooltip rendering escapes via esc(): the unescaped payload never
+        # reaches innerHTML.
+        self.assertIn("esc(text)", tpm.VIEWER_JS)
+
+
 if __name__ == "__main__":
     unittest.main()
