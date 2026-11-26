@@ -1111,9 +1111,9 @@ def lower_worker(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list
     spec = getattr(args, "worker_lowering", None)
     if not spec:
         return 0
-    enc = getattr(args, "worker_encoder_bin", None)
+    enc = getattr(args, "t1_encoder_bin", None)
     if not enc or not Path(enc).is_file():
-        print(f"{DEMO_PROG}: --worker-lowering needs an existing --worker-encoder-bin", file=sys.stderr)
+        print(f"{DEMO_PROG}: --worker-lowering needs an existing --t1-encoder-bin", file=sys.stderr)
         return 2
     if "=" not in spec:
         print(f"{DEMO_PROG}: --worker-lowering wants DOC=unit:module:name:ns, got: {spec}", file=sys.stderr)
@@ -1598,7 +1598,7 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
                         "Gate/Lowerer/Encoder (DOC.jstg.json among the exported user docs, "
                         "selected by full qualified identity) and substitute its body at "
                         "code generation with receipt attribution (default off)")
-    parser.add_argument("--worker-encoder-bin", default=None, metavar="PATH",
+    parser.add_argument("--t1-encoder-bin", default=None, metavar="PATH",
                         help="Haskell worker-encode binary (required with --worker-lowering)")
     parser.add_argument("--plan-lowering", default=None, metavar="DOC=unit:module:name:ns",
                         help="opt-in: lower one worker binding through the native plan "

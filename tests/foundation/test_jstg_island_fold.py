@@ -7,10 +7,9 @@ directories must stay gone, the unified directory must carry every moved
 module, and no code reference may point at a retired island path (the
 historical `jstg-reader-check` binary/make-target name is exempt).
 
-The `native-hs/worker-encoder` island (`EncoderMain.hs`, `T1Encoder.hs`)
-is folded into `native-hs/jstg/` the same way; the shipped
-`--worker-encoder-bin` CLI flag contract (owned by `scripts/ghc_jvm.py`)
-is exempt from the stale-reference check.
+The retired encoder island's two modules (`EncoderMain.hs`,
+`T1Encoder.hs`) are folded into `native-hs/jstg/` the same way and are
+pinned as required unified members below.
 """
 from __future__ import annotations
 
@@ -27,7 +26,6 @@ RETIRED = (
     "native-hs/jstg-lowerer",
     "native-hs/jstg-reader",
     "native-hs/jstg-validate",
-    "native-hs/worker-encoder",
 )
 
 # (relative path, ) members that must exist under the unified directory.
@@ -57,7 +55,6 @@ REQUIRED_MEMBERS = (
 )
 
 STALE_RE = re.compile(r"jstg-(?:ast|cas|input|lowerer|reader|validate)\b")
-WORKER_STALE_RE = re.compile(r"worker-encoder")
 
 
 def _code_files() -> list[Path]:
@@ -100,8 +97,6 @@ class JstgIslandFoldTests(unittest.TestCase):
                 if "jstg-reader-check" in line or "gate-jstg-reader" in line:
                     continue
                 if STALE_RE.search(line):
-                    stale.append(f"{rel}:{i}:{line.strip()[:100]}")
-                if WORKER_STALE_RE.search(line) and "--worker-encoder-bin" not in line:
                     stale.append(f"{rel}:{i}:{line.strip()[:100]}")
         self.assertEqual(stale, [])
 

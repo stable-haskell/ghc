@@ -234,7 +234,7 @@ def need_single_worker_name(test: unittest.TestCase) -> str:
 
 
 def need_encoder_bin(test: unittest.TestCase) -> str:
-    """Worker-encoder binary path, else LOUD SKIP (not acceptance)."""
+    """Worker encoder binary path, else LOUD SKIP (not acceptance)."""
     enc = os.environ.get(ENCODER_BIN_VAR)
     if not enc:
         msg = (
@@ -634,7 +634,7 @@ class NativeWorkerSingleLeasedBatch(unittest.TestCase):
         cpl = demo.run_child(self, logdir, "compile",
                              [cmd, "Main.hs",
                               "--worker-lowering", single_lowering_spec(),
-                              "--worker-encoder-bin", enc],
+                              "--t1-encoder-bin", enc],
                              work, demo.COMPILE_TIMEOUT, env)
         demo.retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
         self.assertEqual(cpl.returncode, 0,
@@ -681,7 +681,7 @@ class NativeWorkerSingleLeasedBatch(unittest.TestCase):
         cpl = demo.run_child(self, logdir, "compile",
                              [cmd, "Main.hs",
                               "--worker-lowering", single_lowering_spec(),
-                              "--worker-encoder-bin", enc],
+                              "--t1-encoder-bin", enc],
                              work, demo.COMPILE_TIMEOUT,
                              demo.clean_env(tmpdir=tmp, homedir=home))
         demo.retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")

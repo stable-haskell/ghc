@@ -33,7 +33,7 @@ HELPER_SOURCE = "module Helper where\nh :: Int\nh = 1\n"
 
 
 def make_args(tmp: Path, spec: str, enc: str) -> types.SimpleNamespace:
-    return types.SimpleNamespace(worker_lowering=spec, worker_encoder_bin=enc, timeout=30)
+    return types.SimpleNamespace(worker_lowering=spec, t1_encoder_bin=enc, timeout=30)
 
 
 def write_encoder(path: Path) -> None:
@@ -108,6 +108,19 @@ class WorkerSourceBinding(unittest.TestCase):
             sidecar = json.loads((tmp / "Main.worker.json").read_text(encoding="utf-8"))
             self.assertEqual(sidecar["source_sha256"], hashlib.sha256(MAIN_SOURCE.encode()).hexdigest())
             self.assertEqual(sidecar["doc_sha256"], hashlib.sha256(doc_bytes).hexdigest())
+
+    def test_missing_encoder_bin_refuses_with_flag_name(self) -> None:
+        """No encoder binary: usage refusal names the --t1-encoder-bin flag."""
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            src = tmp / "Main.hs"
+            src.write_text(MAIN_SOURCE, encoding="utf-8")
+            args = types.SimpleNamespace(worker_lowering="Main=main:Main:entry:v",
+                                         t1_encoder_bin=str(tmp / "absent-enc"),
+                                         timeout=30)
+            rc, err = run_lower(args, tmp, src, [])
+            self.assertEqual(rc, 2)
+            self.assertIn("--t1-encoder-bin", err)
 
 
 if __name__ == "__main__":
