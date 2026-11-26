@@ -31,6 +31,12 @@ import java.util.Optional;
  * stays in {@code PureThBcoV2Eval}; the frontend splice slot ({@code
  * fphSplicePureTh}) owns expansion.
  *
+ * <p>Slice 3 covers the real upstream {@code testsuite/tests/th/}
+ * idioms: multi-declaration splices, data and deriving splices,
+ * {@code reify} lookups across module imports, and quasiquoters in
+ * every position. See Note [PureTH Slice 3 splice shapes] in
+ * {@code GhcJvm.Frontend.PureThSplice}.
+ *
  * <p>See Note [Frontend PhaseHooks Seam] in PhaseHooks.
  *
  * <p>See Note [DriverPhaseHooks Composition Order] in
@@ -162,7 +168,63 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       new BannedToken("CatUnsafePerform", "unsafeDupablePerformIO",
           "unsafe IO escapes the hermetic boundary; express the splice purely"),
       new BannedToken("CatUnsafePerform", "unsafeInterleaveIO",
-          "lazy IO escapes the hermetic boundary; express the splice purely"));
+          "lazy IO escapes the hermetic boundary; express the splice purely"),
+      new BannedToken("CatFileIO", "appendFile",
+          "file writes are IO; return the content as a quotation"),
+      new BannedToken("CatFileIO", "withFile",
+          "file handles are IO; inline the content instead"),
+      new BannedToken("CatFileIO", "openFile",
+          "file handles are IO; inline the content instead"),
+      new BannedToken("CatFileIO", "hGetContents",
+          "file reads are IO; inline the content instead"),
+      new BannedToken("CatFileIO", "hPutStr",
+          "file writes are IO; return the content as a quotation"),
+      new BannedToken("CatFileIO", "doesFileExist",
+          "filesystem probes are IO; fix the answer at the splice site"),
+      new BannedToken("CatFileIO", "getFileSize",
+          "filesystem probes are IO; fix the answer at the splice site"),
+      new BannedToken("CatDirIO", "doesDirectoryExist",
+          "filesystem probes are IO; fix the answer at the splice site"),
+      new BannedToken("CatDirIO", "setCurrentDirectory",
+          "working-directory effects are IO; pass paths in explicitly"),
+      new BannedToken("CatEnvIO", "getEnvironment",
+          "environment probes are IO; pass configuration in explicitly"),
+      new BannedToken("CatEnvIO", "setEnv",
+          "environment effects are IO; configure the build outside the splice"),
+      new BannedToken("CatClockIO", "getCPUTime",
+          "clock reads are nondeterministic; fix timestamps outside the splice"),
+      new BannedToken("CatNetworkIO", "connect",
+          "network access is forbidden in splices; fetch inputs before expansion"),
+      new BannedToken("CatNetworkIO", "simpleHttp",
+          "network access is forbidden in splices; fetch inputs before expansion"),
+      new BannedToken("CatProcessIO", "readCreateProcess",
+          "subprocesses are forbidden in splices; compute the value purely"),
+      new BannedToken("CatProcessIO", "getProcessID",
+          "process probes are IO; fix the answer at the splice site"),
+      new BannedToken("CatForeignPtr", "Foreign.ForeignPtr",
+          "finalizers run IO; use pure values"),
+      new BannedToken("CatForeignPtr", "Foreign.StablePtr",
+          "stable pointers pin host objects; use pure values"),
+      new BannedToken("CatForeignPtr", "Ptr",
+          "raw pointers cannot cross the hermetic boundary; use pure values"),
+      new BannedToken("CatStorable", "alignment",
+          "host layout queries are target-specific; use fixed 64-bit abstract semantics"),
+      new BannedToken("CatStorable", "peekByteOff",
+          "memory reads are IO and layout-dependent; use pure values"),
+      new BannedToken("CatStorable", "pokeByteOff",
+          "memory writes are IO and layout-dependent; use pure values"),
+      new BannedToken("CatWordSizeProbe", "bitSizeMaybe",
+          "host word-size probes are target-specific; use fixed 64-bit abstract semantics"),
+      new BannedToken("CatWordSizeProbe", "wordSizeAsInt",
+          "host word-size probes are target-specific; use fixed 64-bit abstract semantics"),
+      new BannedToken("CatWordSizeProbe", "intSizeInBits",
+          "host word-size probes are target-specific; use fixed 64-bit abstract semantics"),
+      new BannedToken("CatEndiannessProbe", "getSystemEndianness",
+          "endianness probes are target-specific; use fixed little-endian abstract semantics"),
+      new BannedToken("CatEndiannessProbe", "targetByteOrder",
+          "endianness probes are target-specific; use fixed little-endian abstract semantics"),
+      new BannedToken("CatIservRpc", "dlsym",
+          "dynamic loading is a host effect; link libraries outside the splice"));
 
   /** Splice and quotation markers that require {@code PureTH} attention. */
   private static final List<String> SPLICE_TOKENS = List.of(
@@ -190,8 +252,10 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
 
   /**
    * The first impurity finding in deterministic scan order, if any:
-   * banned tokens first, then unknown quasi-quoters. Empty means the
-   * source is clean for hermetic splice expansion.
+   * banned tokens first, then unknown quasi-quoters, then ill-scoped
+   * splice shapes (See Note [PureTH Slice 3 splice shapes] in {@code
+   * GhcJvm.Frontend.PureThSplice}). Empty means the source is clean
+   * for hermetic splice expansion.
    */
   public static Optional<ImpurityHit> findImpurity(String source) {
     Objects.requireNonNull(source, "source");
@@ -207,7 +271,91 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
           "unknown quasi-quoters may run arbitrary IO at compile time;"
               + " use one of sql, regex, uri, fmt"));
     }
+    return findIllScoped(source);
+  }
+
+  /**
+   * Ill-scoped splice shapes (See Note [PureTH Slice 3 splice shapes]
+   * in {@code GhcJvm.Frontend.PureThSplice}): the empty splice and the
+   * unclosed quasi-quote. Neither occurs in a real program; both fail
+   * closed as {@code CatRunIO}.
+   */
+  static Optional<ImpurityHit> findIllScoped(String source) {
+    Objects.requireNonNull(source, "source");
+    if (hasEmptySplice(source)) {
+      return Optional.of(new ImpurityHit("CatRunIO", "empty splice",
+          "empty splices carry no payload;"
+              + " splice a pure expression, quotation, or declaration group instead"));
+    }
+    if (hasUnclosedQuasi(source)) {
+      return Optional.of(new ImpurityHit("CatRunIO", "unclosed quasiquoter",
+          "every quasi-quote needs a closing |]; close the bracket or drop the marker"));
+    }
     return Optional.empty();
+  }
+
+  /**
+   * Whether the source carries an empty splice ({@code $( )} or {@code
+   * $$( )}): a splice marker whose payload is only whitespace. Real
+   * splices always carry a payload; the empty shape is ill-scoped.
+   */
+  static boolean hasEmptySplice(String source) {
+    for (int i = 0; i < source.length(); i++) {
+      if (source.charAt(i) != '$') {
+        continue;
+      }
+      int j = i + 1;
+      if (j < source.length() && source.charAt(j) == '$') {
+        j++;
+      }
+      if (j < source.length() && source.charAt(j) == '(') {
+        int k = j + 1;
+        while (k < source.length() && isBlank(source.charAt(k))) {
+          k++;
+        }
+        if (k < source.length() && source.charAt(k) == ')') {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether the source opens a quasi-quote that never closes: a
+   * {@code [name|}, quote-kind {@code [e|}-style, or {@code [|} opener
+   * with no later {@code |]}. Every real quotation closes; the
+   * unclosed shape is ill-scoped.
+   */
+  static boolean hasUnclosedQuasi(String source) {
+    for (int i = 0; i < source.length(); i++) {
+      if (source.charAt(i) != '[') {
+        continue;
+      }
+      int j = i + 1;
+      if (j < source.length() && source.charAt(j) == '|') {
+        if (!source.substring(j + 1).contains("|]")) {
+          return true;
+        }
+        continue;
+      }
+      if (j < source.length() && isQuoterHead(source.charAt(j))) {
+        int k = j + 1;
+        while (k < source.length() && isQuoterTail(source.charAt(k))) {
+          k++;
+        }
+        if (k < source.length() && source.charAt(k) == '|'
+            && !source.substring(k + 1).contains("|]")) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Blank splice-payload characters. */
+  private static boolean isBlank(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
   }
 
   /**

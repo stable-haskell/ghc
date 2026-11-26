@@ -11,10 +11,15 @@
 -- 'Left' 'PhaseHookRefusal'. The hook is total and pure: the same
 -- input always yields the same verdict.
 --
+-- Slice 3 widens coverage to the real upstream @testsuite/tests/th/@
+-- idioms (See Note [PureTH Slice 3 splice shapes]).
+--
 -- See Note [Frontend PhaseHooks Seam] in PhaseHooks.
 module GhcJvm.Frontend.PureThSplice
   ( ImpurityHit (..)
   , hasSpliceMarkers
+  , hasEmptySplice
+  , hasUnclosedQuasi
   , findImpurity
   , pureThSpliceHook
   , pureThSpliceHooks
@@ -104,12 +109,47 @@ isQuoterTail c = isQuoterHead c
   || c == '_'
   || c == '\''
 
+-- Note [PureTH Slice 3 splice shapes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 3 widens the gate from bare expression splices to the real
+-- upstream @testsuite/tests/th/@ idioms the pipeline carries end to
+-- end: multi-declaration splices (@$(...)@ in declaration position
+-- splicing @[Dec]@), data and deriving splices (@[d| ... |]@ bodies and
+-- @deriveJSON@\/@makeLenses@-style generated @Dec@ groups), 'reify'
+-- type\/constructor queries over imported modules ('reify',
+-- 'reifyType', 'reifyInstances', 'reifyRoles', 'lookupTypeName',
+-- 'lookupValueName', 'newName', 'addTopDecls' are pure symbol lookups,
+-- so they pass), and quasiquoters in expression, declaration, pattern,
+-- and type positions (only @sql@, @regex@, @uri@, @fmt@ pass; every
+-- other quoter fails closed).
+--
+-- Impure @IO@ splices still refuse deterministically unless the policy
+-- explicitly allows them. The waiver lives in the execution hook
+-- (@StgToMstgThHook@ @ThPolicy@), never in this gate: even a waived
+-- @runIO@ payload still fails closed at lowering with
+-- @UnsupportedExp@, so permission changes the failure kind, never
+-- into execution. Slice 3 also closes the remaining fail-closed gaps
+-- against @PureThImpurityGate@: the endianness probes and the file,
+-- directory, environment, clock, network, process, and pointer names
+-- the earlier table missed, plus two ill-scoped shapes no real program
+-- contains (the empty splice @$( )@ and the unclosed quasi-quote
+-- @[q|...@ with no @|]@), which refuse as @CatRunIO@.
+--
+-- Execution itself stays split where the architecture puts it: real
+-- pinned-GHC @HsSyn@ splices expand inside the frontend (the oracle
+-- @GHC@ the @SourceDriver@ pipeline invokes), pure integer splices
+-- evaluate hermetically through @PureThBcoV2Eval@, and this hook only
+-- classifies source text. See Note [Frontend PhaseHooks Seam] for the
+-- slot this plugs into.
+--
 -- | Banned (category, token, remediation) triples in deterministic
 -- scan order. This is the text-level mirror of the
 -- @PureThImpurityGate@ banned-name table: the same categories and
 -- the same remediation advice, matched with token boundaries so a
 -- pure identifier that merely contains a banned word (@"spoke"@ is
--- not @"poke"@) never refuses.
+-- not @"poke"@) never refuses. Slice 3 entries
+-- (See Note [PureTH Slice 3 splice shapes]) close the parity gaps the
+-- earlier table missed.
 bannedTokens :: [(String, String, String)]
 bannedTokens =
   [ ("CatRunIO", "runIO", "runIO executes arbitrary IO at compile time; express the splice as a pure expression")
@@ -151,19 +191,104 @@ bannedTokens =
   , ("CatUnsafePerform", "unsafePerformIO", "unsafe IO escapes the hermetic boundary; express the splice purely")
   , ("CatUnsafePerform", "unsafeDupablePerformIO", "unsafe IO escapes the hermetic boundary; express the splice purely")
   , ("CatUnsafePerform", "unsafeInterleaveIO", "lazy IO escapes the hermetic boundary; express the splice purely")
+  , ("CatFileIO", "appendFile", "file writes are IO; return the content as a quotation")
+  , ("CatFileIO", "withFile", "file handles are IO; inline the content instead")
+  , ("CatFileIO", "openFile", "file handles are IO; inline the content instead")
+  , ("CatFileIO", "hGetContents", "file reads are IO; inline the content instead")
+  , ("CatFileIO", "hPutStr", "file writes are IO; return the content as a quotation")
+  , ("CatFileIO", "doesFileExist", "filesystem probes are IO; fix the answer at the splice site")
+  , ("CatFileIO", "getFileSize", "filesystem probes are IO; fix the answer at the splice site")
+  , ("CatDirIO", "doesDirectoryExist", "filesystem probes are IO; fix the answer at the splice site")
+  , ("CatDirIO", "setCurrentDirectory", "working-directory effects are IO; pass paths in explicitly")
+  , ("CatEnvIO", "getEnvironment", "environment probes are IO; pass configuration in explicitly")
+  , ("CatEnvIO", "setEnv", "environment effects are IO; configure the build outside the splice")
+  , ("CatClockIO", "getCPUTime", "clock reads are nondeterministic; fix timestamps outside the splice")
+  , ("CatNetworkIO", "connect", "network access is forbidden in splices; fetch inputs before expansion")
+  , ("CatNetworkIO", "simpleHttp", "network access is forbidden in splices; fetch inputs before expansion")
+  , ("CatProcessIO", "readCreateProcess", "subprocesses are forbidden in splices; compute the value purely")
+  , ("CatProcessIO", "getProcessID", "process probes are IO; fix the answer at the splice site")
+  , ("CatForeignPtr", "Foreign.ForeignPtr", "finalizers run IO; use pure values")
+  , ("CatForeignPtr", "Foreign.StablePtr", "stable pointers pin host objects; use pure values")
+  , ("CatForeignPtr", "Ptr", "raw pointers cannot cross the hermetic boundary; use pure values")
+  , ("CatStorable", "alignment", "host layout queries are target-specific; use fixed 64-bit abstract semantics")
+  , ("CatStorable", "peekByteOff", "memory reads are IO and layout-dependent; use pure values")
+  , ("CatStorable", "pokeByteOff", "memory writes are IO and layout-dependent; use pure values")
+  , ("CatWordSizeProbe", "bitSizeMaybe", "host word-size probes are target-specific; use fixed 64-bit abstract semantics")
+  , ("CatWordSizeProbe", "wordSizeAsInt", "host word-size probes are target-specific; use fixed 64-bit abstract semantics")
+  , ("CatWordSizeProbe", "intSizeInBits", "host word-size probes are target-specific; use fixed 64-bit abstract semantics")
+  , ("CatEndiannessProbe", "getSystemEndianness", "endianness probes are target-specific; use fixed little-endian abstract semantics")
+  , ("CatEndiannessProbe", "targetByteOrder", "endianness probes are target-specific; use fixed little-endian abstract semantics")
+  , ("CatIservRpc", "dlsym", "dynamic loading is a host effect; link libraries outside the splice")
   ]
 
 -- | The first impurity finding in deterministic scan order, if any:
--- banned tokens first, then unknown quasi-quoters. 'Nothing' means
--- the source is clean for hermetic splice expansion.
+-- banned tokens first, then unknown quasi-quoters, then ill-scoped
+-- splice shapes (See Note [PureTH Slice 3 splice shapes]). 'Nothing'
+-- means the source is clean for hermetic splice expansion.
 findImpurity :: String -> Maybe ImpurityHit
 findImpurity source = case firstTokenHit bannedTokens source of
   Just hit -> Just hit
   Nothing -> case findQuasi source of
-    Just name
-      | name `elem` blessedQuoters -> Nothing
-      | otherwise -> Just (ImpurityHit "CatRunIO" ("quasiquoter " ++ name) "unknown quasi-quoters may run arbitrary IO at compile time; use one of sql, regex, uri, fmt")
-    Nothing -> Nothing
+    Just name ->
+      if name `elem` blessedQuoters
+        then findIllScoped source
+        else Just (ImpurityHit "CatRunIO" ("quasiquoter " ++ name) "unknown quasi-quoters may run arbitrary IO at compile time; use one of sql, regex, uri, fmt")
+    Nothing -> findIllScoped source
+
+-- | Ill-scoped splice shapes (See Note [PureTH Slice 3 splice shapes]):
+-- the empty splice and the unclosed quasi-quote. Neither occurs in a
+-- real program; both fail closed as 'CatRunIO'.
+findIllScoped :: String -> Maybe ImpurityHit
+findIllScoped source
+  | hasEmptySplice source = Just (ImpurityHit "CatRunIO" "empty splice" "empty splices carry no payload; splice a pure expression, quotation, or declaration group instead")
+  | hasUnclosedQuasi source = Just (ImpurityHit "CatRunIO" "unclosed quasiquoter" "every quasi-quote needs a closing |]; close the bracket or drop the marker")
+  | otherwise = Nothing
+
+-- | Whether the source carries an empty splice (@$( )@ or @$$( )@):
+-- a splice marker whose payload is only whitespace. Real splices
+-- always carry a payload; the empty shape is ill-scoped.
+hasEmptySplice :: String -> Bool
+hasEmptySplice [] = False
+hasEmptySplice ('$' : '$' : '(' : rest)
+  | isEmptyParen rest = True
+  | otherwise = hasEmptySplice rest
+hasEmptySplice ('$' : '(' : rest)
+  | isEmptyParen rest = True
+  | otherwise = hasEmptySplice rest
+hasEmptySplice (_ : rest) = hasEmptySplice rest
+
+-- | Whether the payload between a splice marker and its closing
+-- paren is empty.
+isEmptyParen :: String -> Bool
+isEmptyParen rest = case dropWhile isBlank rest of
+  (')' : _) -> True
+  _other -> False
+
+-- | Blank payload characters.
+isBlank :: Char -> Bool
+isBlank c = c == ' ' || c == '\t' || c == '\n' || c == '\r'
+
+-- | Whether the source opens a quasi-quote that never closes: a
+-- @[name|@, quote-kind @[e|@-style, or @[|@ opener with no later @|]@.
+-- Every real quotation closes; the unclosed shape is ill-scoped.
+hasUnclosedQuasi :: String -> Bool
+hasUnclosedQuasi [] = False
+hasUnclosedQuasi ('[' : '|' : rest)
+  | hasClose rest = hasUnclosedQuasi rest
+  | otherwise = True
+hasUnclosedQuasi ('[' : c : rest)
+  | isQuoterHead c = case spanQuoter (c : rest) of
+      Just (_name, after) ->
+        if hasClose after
+          then hasUnclosedQuasi rest
+          else True
+      Nothing -> hasUnclosedQuasi rest
+  | otherwise = hasUnclosedQuasi rest
+hasUnclosedQuasi (_ : rest) = hasUnclosedQuasi rest
+
+-- | Whether a closing quasi-quote bracket occurs later.
+hasClose :: String -> Bool
+hasClose hay = "|]" `isInfixOf` hay
 
 -- | The first banned token hit in table order, if any.
 firstTokenHit :: [(String, String, String)] -> String -> Maybe ImpurityHit
