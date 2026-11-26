@@ -1121,6 +1121,15 @@ public final class Fiber implements Stack {
   public HsException raised;
 
   /**
+   * Slice-1 dynamic cost-centre stack (See Note [Cost-Centre Stacks and -xc Exception Traces]).
+   * The per-fiber profiling carrier: every change goes through an explicit
+   * {@link CostCentreStack.SetCcsFrame} on this stack, so the enclosing
+   * CCS restores on both return and unwind. {@link CostCentreStack#EMPTY}
+   * (never null after construction) while profiling is OFF or unattributed.
+   */
+  public CostCentreStack currentCcs = CostCentreStack.EMPTY;
+
+  /**
    * Wave 29A per-fiber {@code raise#}/{@code raiseIO#} reuse cell: the last
    * {@code USER}-tagged wrapper this fiber raised. Re-raising the identical
    * payload object reuses the wrapper instead of allocating a fresh {@code

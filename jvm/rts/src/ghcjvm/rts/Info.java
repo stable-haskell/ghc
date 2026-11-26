@@ -56,6 +56,7 @@ public final class Info {
             return UNWIND_CATCH;
           }
           if (c == ThunkUpdate.class
+              || c == CostCentreStack.SetCcsFrame.class
               || c == MaskFrame.class
               || c == AtomicallyFrame.class
               || c == AtomicallyRestartFrame.class

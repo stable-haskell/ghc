@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Slice-1 cost-centre stacks (CCS) for JVM profiling.
+ *
+ * <p>Note [Cost-Centre Stacks and -xc Exception Traces]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * GHC attributes execution costs to a dynamic stack of cost centres
+ * (module + label pairs); {@code +RTS -xc} prints that stack when a
+ * Haskell exception is raised, and {@code +RTS -p} writes a {@code .prof}
+ * summary. This class is the Slice-1 RTS carrier for both, under
+ * INV-STACK-001..005 and INV-RTS-001..004:
+ *
+ * <ul>
+ *   <li>A {@link CostCentre} is an immutable, flyweight (interned)
+ *       module/label pair. A {@link CostCentreStack} is an immutable linked
+ *       chain of centres; pushing allocates one node, attribution snapshots
+ *       share structure, and no per-thunk or per-closure header grows
+ *       (INV-HEAP-001).</li>
+ *   <li>The <em>current</em> CCS lives on the explicit Haskell stack, never
+ *       on the Java stack (INV-STACK-002): {@link Fiber#currentCcs} is the
+ *       per-fiber carrier, and every change goes through an explicit
+ *       {@link SetCcsFrame} pushed on {@link Fiber} so normal return
+ *       ({@link SetCcsFrame#run}) and exceptional unwind
+ *       ({@link SetCcsFrame#unwind}) both restore the enclosing CCS. No Java
+ *       local, parameter, or exception handler carries live Haskell
+ *       profiling state across a safe point (INV-STACK-003).</li>
+ *   <li>Everything is gated by {@link RtsSwitchPoints#isProfilingEnabled()}
+ *       (and {@link RtsSwitchPoints#isXcEnabled()} for traces). When
+ *       profiling is OFF the helpers return early without touching the
+ *       fiber stack, and no {@code Thunk}/{@code Pap} hot method names this
+ *       class, so non-profiling execution pays zero overhead and zero
+ *       bytecode bloat. {@link SetCcsFrame} is a direct {@code return}/
+ *       {@code unwind} override with no allocation, masking, scheduling,
+ *       or JMM side effect beyond the single carrier store.</li>
+ *   <li>Codegen emission of {@code scc} annotations as {@code SetCcsFrame}
+ *       pushes (including {@code -prof} / {@code -fprof-auto} frontend
+ *       flags) is a later slice: Slice 1 covers the RTS carrier, the
+ *       {@code +RTS -p} / {@code +RTS -xc} runtime gating
+ *       ({@link ProfReportEmitter#parseRtsArgs}), thunk-entry restoration
+ *       ({@link #enterThunk}), {@code -xc} formatting, and the {@code .prof}
+ *       writer. Compiler driver hooks stay untouched.</li>
+ * </ul>
+ *
+ * <p>Fail-closed rules: null fibers, null centres, and null stacks make the
+ * push/enter helpers return {@code false} (or {@link #EMPTY}) without
+ * touching the fiber; {@link CostCentre#intern} rejects null/empty inputs
+ * loudly. A corrupt frame slot (non-{@link CostCentreStack} residue) faults
+ * the fiber instead of installing a bogus CCS.
+ */
+public final class CostCentreStack {
+  /**
+   * An interned cost-centre identity: the owning module plus the centre
+   * label (GHC {@code CostCentre}). Immutable; identity-comparable within
+   * one JVM via {@link #intern}.
+   */
+  public record CostCentre(String module, String name) {
+    /** Canonical empty centre used for runtime frames with no attribution. */
+    public static final CostCentre IDLE = new CostCentre("GHC", "IDLE");
+
+    /**
+     * Flyweight constructor. Rejects null or empty inputs loudly: a centre
+     * identity is load-bearing attribution, never silently defaulted.
+     */
+    public CostCentre {
+      if (module == null || module.isEmpty() || name == null || name.isEmpty()) {
+        throw new IllegalArgumentException("cost centre needs module and name");
+      }
+    }
+
+    private static final ConcurrentHashMap<String, CostCentre> INTERN = new ConcurrentHashMap<>();
+
+    /**
+     * Interned centre for {@code (module, name)}. Returns the canonical
+     * instance, so reference equality is valid. Rejects null/empty inputs.
+     */
+    public static CostCentre intern(String module, String name) {
+      if (module == null || module.isEmpty() || name == null || name.isEmpty()) {
+        throw new IllegalArgumentException("cost centre needs module and name");
+      }
+      String key = module + "\0" + name;
+      CostCentre hit = INTERN.get(key);
+      if (hit != null) {
+        return hit;
+      }
+      CostCentre fresh = new CostCentre(module, name);
+      CostCentre prev = INTERN.putIfAbsent(key, fresh);
+      return prev != null ? prev : fresh;
+    }
+
+    /** Stable rendering used by {@code -xc} traces and {@code .prof} rows. */
+    public String display() {
+      return module + "." + name;
+    }
+  }
+
+  /** The empty stack: no attribution. Head is null, depth is 0. */
+  public static final CostCentreStack EMPTY = new CostCentreStack(null, null, 0);
+
+  private final CostCentre head;
+  private final CostCentreStack parent;
+  private final int depth;
+
+  private CostCentreStack(CostCentre head, CostCentreStack parent, int depth) {
+    this.head = head;
+    this.parent = parent;
+    this.depth = depth;
+  }
+
+  /** Innermost (most recently pushed) centre, or null when {@link #EMPTY}. */
+  public CostCentre head() {
+    return head;
+  }
+
+  /** The enclosing stack, or null when {@link #EMPTY}. */
+  public CostCentreStack parent() {
+    return parent;
+  }
+
+  /** Number of centres on this stack; 0 for {@link #EMPTY}. */
+  public int depth() {
+    return depth;
+  }
+
+  /** True only for {@link #EMPTY}. */
+  public boolean isEmpty() {
+    return depth == 0;
+  }
+
+  /**
+   * Push one centre. Null input returns this stack unchanged (fail-closed,
+   * no throw): callers that cannot name a centre keep the enclosing one.
+   */
+  public CostCentreStack push(CostCentre cc) {
+    if (cc == null) {
+      return this;
+    }
+    return new CostCentreStack(cc, this, depth + 1);
+  }
+
+  /**
+   * Append another stack on top of this one: the result names {@code top}'s
+   * centres innermost, preserving their order. Null or empty input returns
+   * this stack unchanged.
+   */
+  public CostCentreStack append(CostCentreStack top) {
+    if (top == null || top.isEmpty()) {
+      return this;
+    }
+    CostCentreStack out = this;
+    CostCentre[] chain = new CostCentre[top.depth];
+    CostCentreStack cur = top;
+    for (int i = top.depth - 1; i >= 0; i--) {
+      chain[i] = cur.head;
+      cur = cur.parent;
+    }
+    for (CostCentre cc : chain) {
+      out = new CostCentreStack(cc, out, out.depth + 1);
+    }
+    return out;
+  }
+
+  /** True when this stack names {@code cc} anywhere (reference equality). */
+  public boolean contains(CostCentre cc) {
+    for (CostCentreStack cur = this; cur != null && !cur.isEmpty(); cur = cur.parent) {
+      if (cur.head == cc) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Deterministic innermost-first path ({@code "M.f:M.g"}), or
+   * {@code "<no-ccs>"} for {@link #EMPTY}. No hashes, no addresses.
+   */
+  public String ccsPath() {
+    if (isEmpty()) {
+      return "<no-ccs>";
+    }
+    String[] parts = new String[depth];
+    CostCentreStack cur = this;
+    for (int i = depth - 1; i >= 0; i--) {
+      parts[i] = cur.head.display();
+      cur = cur.parent;
+    }
+    StringBuilder sb = new StringBuilder();
+    for (int i = depth - 1; i >= 0; i--) {
+      if (sb.length() > 0) {
+        sb.append(':');
+      }
+      sb.append(parts[i]);
+    }
+    return sb.toString();
+  }
+
+  @Override
+  public String toString() {
+    return ccsPath();
+  }
+
+  /** Master profiling gate: false unless {@code +RTS -p} (or tests) armed it. */
+  public static boolean isEnabled() {
+    return RtsSwitchPoints.isProfilingEnabled();
+  }
+
+  /**
+   * This fiber's current CCS, or {@link #EMPTY} for a null fiber or a null
+   * carrier. Never throws.
+   */
+  public static CostCentreStack currentOf(Fiber f) {
+    if (f == null || f.currentCcs == null) {
+      return EMPTY;
+    }
+    return f.currentCcs;
+  }
+
+  /**
+   * Thunk-entry CCS restoration (INV-STACK-002): install {@code ccs} as the
+   * fiber's current CCS behind an explicit {@link SetCcsFrame}, so the
+   * enclosing CCS returns on body completion or unwind. Strictly gated:
+   * with profiling OFF (or null inputs) this touches nothing and returns
+   * {@code false}. Returns {@code false} as well when the reserve refuses
+   * (raised is set); {@code true} only after the frame is pushed.
+   */
+  public static boolean enterThunk(Fiber f, CostCentreStack ccs) {
+    if (!RtsSwitchPoints.isProfilingEnabled() || f == null || ccs == null) {
+      return false;
+    }
+    CostCentreStack prev = f.currentCcs == null ? EMPTY : f.currentCcs;
+    if (!SetCcsFrame.push(f, prev)) {
+      return false;
+    }
+    f.currentCcs = ccs;
+    return true;
+  }
+
+  /**
+   * Push a single centre onto the fiber's current CCS behind an explicit
+   * {@link SetCcsFrame}. Same gating and fail-closed rules as
+   * {@link #enterThunk}. On success the fiber's current CCS is the pushed
+   * child; popping (or unwinding) the frame restores the enclosing CCS.
+   */
+  public static boolean pushCcs(Fiber f, CostCentre cc) {
+    if (!RtsSwitchPoints.isProfilingEnabled() || f == null || cc == null) {
+      return false;
+    }
+    CostCentreStack prev = f.currentCcs == null ? EMPTY : f.currentCcs;
+    if (!SetCcsFrame.push(f, prev)) {
+      return false;
+    }
+    f.currentCcs = prev.push(cc);
+    return true;
+  }
+
+  /**
+   * Explicit Haskell-stack frame carrying the enclosing CCS
+   * (INV-STACK-002). The reference slot under the Info is the previous
+   * {@link CostCentreStack} (never null: {@link #EMPTY} stands in). Both
+   * normal return and exceptional unwind restore it, so the carrier can
+   * never leak across the frame. Result-transparent: registers pass
+   * through untouched, mirroring {@link ProfileFrame}.
+   *
+   * <p>See Note [Cost-Centre Stacks and -xc Exception Traces].
+   */
+  public static final class SetCcsFrame extends Code {
+    private SetCcsFrame() {}
+
+    private static final SetCcsFrame CODE = new SetCcsFrame();
+    private static final Info FRAME = Info.block(CODE, 0, Abi.RETURN_POINT, "<set-ccs>", 0, 0, 0, 1);
+
+    /** This frame's descriptor (reference equality is valid). */
+    public static Info frame() {
+      return FRAME;
+    }
+
+    /**
+     * Push the frame carrying {@code prev} as the CCS to restore. Null
+     * {@code prev} is stored as {@link #EMPTY}. Returns false when reserve
+     * fails (raised is set), like every other frame push.
+     */
+    public static boolean push(Fiber f, CostCentreStack prev) {
+      Objects.requireNonNull(f, "fiber");
+      if (!f.reserve(0, 2)) {
+        return false;
+      }
+      f.pushR(prev == null ? EMPTY : prev);
+      f.pushInfo(FRAME);
+      return true;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      Object raw = f.popR(); // Info
+      if (!(raw instanceof Info)) {
+        return f.fault("SETCCS return without its Info");
+      }
+      Object prev = f.popR(); // enclosing CCS
+      if (!(prev instanceof CostCentreStack)) {
+        return f.fault("SETCCS return without a CostCentreStack");
+      }
+      f.currentCcs = (CostCentreStack) prev;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public int unwind(Fiber f) {
+      Object raw = f.popR(); // Info
+      if (!(raw instanceof Info)) {
+        return f.fault("SETCCS unwind without its Info");
+      }
+      Object prev = f.popR(); // enclosing CCS
+      if (!(prev instanceof CostCentreStack)) {
+        return f.fault("SETCCS unwind without a CostCentreStack");
+      }
+      f.currentCcs = (CostCentreStack) prev;
+      return Abi.RAISE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return FRAME;
+    }
+  }
+}

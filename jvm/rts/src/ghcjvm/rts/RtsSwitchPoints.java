@@ -101,6 +101,44 @@ public final class RtsSwitchPoints {
   private static volatile boolean singleFiberUnbounded = true;
 
   /**
+   * Slice-1 profiling gates (See Note [Cost-Centre Stacks and -xc Exception Traces]).
+   * Plain one-way runtime
+   * options, not speculation guards: both start {@code false} so
+   * non-profiling execution observes a single predictably-false volatile
+   * read on paths that name them, and no hot {@code Thunk}/{@code Pap}
+   * method reads either. Armed by {@link ProfReportEmitter#apply} from
+   * {@code -prof} / {@code +RTS -p} ({@code profilingEnabled}) and
+   * {@code +RTS -xc} ({@code xcEnabled}); cleared by
+   * {@link #resetForTests}.
+   */
+  private static volatile boolean profilingEnabled = false;
+  private static volatile boolean xcEnabled = false;
+
+  /** True once {@code -prof} / {@code +RTS -p} (or tests) armed profiling. */
+  public static boolean isProfilingEnabled() {
+    return profilingEnabled;
+  }
+
+  /** True once {@code +RTS -xc} (or tests) armed exception CCS traces. */
+  public static boolean isXcEnabled() {
+    return xcEnabled;
+  }
+
+  /** Arm or disarm {@code .prof} attribution. Idempotent. */
+  public static void setProfilingEnabled(boolean enabled) {
+    synchronized (LOCK) {
+      profilingEnabled = enabled;
+    }
+  }
+
+  /** Arm or disarm {@code -xc} exception traces. Idempotent. */
+  public static void setXcEnabled(boolean enabled) {
+    synchronized (LOCK) {
+      xcEnabled = enabled;
+    }
+  }
+
+  /**
    * Haskell fibers spawned so far (scheduler fork/root/upcall/finalizer
    * paths call {@link #noteFiberSpawned} before publication). Guarded by
    * {@link #LOCK}. Test-only standalone {@code new Fiber(...)} values never
@@ -644,6 +682,8 @@ public final class RtsSwitchPoints {
       noPrompts = true;
       noAsyncThrow = true;
       singleFiberUnbounded = true;
+      profilingEnabled = false;
+      xcEnabled = false;
       fiberSpawnTotal = 0;
       firstDispatchedFiber = new WeakReference<>(null);
       spSingleCapability = new SwitchPoint();
