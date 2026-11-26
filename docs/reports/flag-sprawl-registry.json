@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 383,
+    "total": 384,
     "keep-user": 46,
     "keep-diagnostic": 74,
     "retire-commit-default": 52,
-    "retire-dead": 211,
+    "retire-dead": 212,
     "sysprop": 103,
-    "env": 266,
+    "env": 267,
     "compiler-flag": 14
   },
   "flags": [
@@ -939,25 +939,25 @@
       ],
       "defining": [
         {
-          "file": "native-hs/clr-driver/ClrCompilerMain.hs",
+          "file": "native-hs/clr/ClrCompilerMain.hs",
           "line": 122,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/clr-driver/ClrCompilerMain.hs",
+          "file": "native-hs/clr/ClrCompilerMain.hs",
           "line": 127,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/clr-driver/ClrCompilerMain.hs",
+          "file": "native-hs/clr/ClrCompilerMain.hs",
           "line": 128,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/clr-driver/ClrDriverAndFfiCheck.hs",
+          "file": "native-hs/clr/ClrDriverAndFfiCheck.hs",
           "line": 289,
           "role": "read",
           "detail": "value=Acme.App"
@@ -993,37 +993,37 @@
       ],
       "defining": [
         {
-          "file": "native-hs/clr-driver/ClrCompilerMain.hs",
+          "file": "native-hs/clr/ClrCompilerMain.hs",
           "line": 136,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/clr-driver/ClrCompilerMain.hs",
+          "file": "native-hs/clr/ClrCompilerMain.hs",
           "line": 137,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/clr-driver/ClrCompilerMain.hs",
+          "file": "native-hs/clr/ClrCompilerMain.hs",
           "line": 138,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/clr-driver/ClrCompilerMain.hs",
+          "file": "native-hs/clr/ClrCompilerMain.hs",
           "line": 140,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/clr-driver/ClrDriverAndFfiCheck.hs",
+          "file": "native-hs/clr/ClrDriverAndFfiCheck.hs",
           "line": 293,
           "role": "read",
           "detail": "value=Foo.dll"
         },
         {
-          "file": "native-hs/clr-driver/ClrDriverAndFfiCheck.hs",
+          "file": "native-hs/clr/ClrDriverAndFfiCheck.hs",
           "line": 349,
           "role": "read",
           "detail": "flag"
@@ -1049,49 +1049,49 @@
       ],
       "defining": [
         {
-          "file": "native-hs/clr-driver/ClrCompilerMain.hs",
+          "file": "native-hs/clr/ClrCompilerMain.hs",
           "line": 132,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/clr-driver/ClrCompilerMain.hs",
+          "file": "native-hs/clr/ClrCompilerMain.hs",
           "line": 133,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/clr-driver/ClrDriverAndFfiCheck.hs",
+          "file": "native-hs/clr/ClrDriverAndFfiCheck.hs",
           "line": 211,
           "role": "read",
           "detail": "value=8"
         },
         {
-          "file": "native-hs/clr-driver/ClrDriverAndFfiCheck.hs",
+          "file": "native-hs/clr/ClrDriverAndFfiCheck.hs",
           "line": 213,
           "role": "read",
           "detail": "value=10"
         },
         {
-          "file": "native-hs/clr-driver/ClrTargetInfo.hs",
+          "file": "native-hs/clr/ClrTargetInfo.hs",
           "line": 67,
           "role": "read",
           "detail": "value=N@:"
         },
         {
-          "file": "native-hs/clr-driver/ClrTargetInfo.hs",
+          "file": "native-hs/clr/ClrTargetInfo.hs",
           "line": 70,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/clr-driver/ClrTargetInfo.hs",
+          "file": "native-hs/clr/ClrTargetInfo.hs",
           "line": 72,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/clr-driver/ClrTargetInfo.hs",
+          "file": "native-hs/clr/ClrTargetInfo.hs",
           "line": 74,
           "role": "read",
           "detail": "flag"
@@ -1631,13 +1631,13 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/clr-driver/ClrCompilerMain.hs",
+          "file": "native-hs/clr/ClrCompilerMain.hs",
           "line": 123,
           "role": "read",
           "detail": "flag"
         },
         {
-          "file": "native-hs/clr-driver/ClrDriverAndFfiCheck.hs",
+          "file": "native-hs/clr/ClrDriverAndFfiCheck.hs",
           "line": 297,
           "role": "read",
           "detail": "flag"
@@ -2127,7 +2127,7 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/clr-driver/ClrCompilerDaemon.hs",
+          "file": "native-hs/clr/ClrCompilerDaemon.hs",
           "line": 84,
           "role": "read",
           "detail": "get"
@@ -2149,19 +2149,19 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/clr-driver/ClrCompilerDaemon.hs",
+          "file": "native-hs/clr/ClrCompilerDaemon.hs",
           "line": 5,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/clr-driver/ClrCompilerDaemon.hs",
+          "file": "native-hs/clr/ClrCompilerDaemon.hs",
           "line": 103,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/clr-driver/ClrCompilerDaemon.hs",
+          "file": "native-hs/clr/ClrCompilerDaemon.hs",
           "line": 107,
           "role": "read",
           "detail": "get"
@@ -2324,79 +2324,79 @@
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1211,
+          "line": 1210,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1211,
+          "line": 1210,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1234,
+          "line": 1233,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1239,
+          "line": 1238,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1244,
+          "line": 1243,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1268,
+          "line": 1267,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1268,
+          "line": 1267,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1339,
+          "line": 1338,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1347,
+          "line": 1346,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1427,
+          "line": 1426,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1427,
+          "line": 1426,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1443,
+          "line": 1442,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1443,
+          "line": 1442,
           "role": "set",
           "detail": "set"
         }
@@ -2604,43 +2604,49 @@
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1186,
+          "line": 1185,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1186,
+          "line": 1185,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1190,
+          "line": 1189,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1193,
+          "line": 1192,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1193,
+          "line": 1192,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1204,
+          "line": 1203,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1229,
+          "line": 1228,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/e2e/test_unified_driver_daemon.py",
+          "line": 1230,
           "role": "mention",
           "detail": "mention"
         },
@@ -2652,13 +2658,7 @@
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1232,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1245,
+          "line": 1244,
           "role": "mention",
           "detail": "mention"
         }
@@ -2746,25 +2746,31 @@
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1210,
+          "line": 1209,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1210,
+          "line": 1209,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1233,
+          "line": 1232,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1238,
+          "line": 1237,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/e2e/test_unified_driver_daemon.py",
+          "line": 1241,
           "role": "mention",
           "detail": "mention"
         },
@@ -2776,55 +2782,49 @@
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1243,
+          "line": 1244,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1245,
+          "line": 1260,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1261,
+          "line": 1266,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1267,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1267,
+          "line": 1266,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1426,
+          "line": 1425,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1426,
+          "line": 1425,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1442,
+          "line": 1441,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1442,
+          "line": 1441,
           "role": "set",
           "detail": "set"
         }
@@ -3936,7 +3936,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6408,
+          "line": 6410,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -3970,7 +3970,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6408,
+          "line": 6410,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -3998,7 +3998,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6408,
+          "line": 6410,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -5242,49 +5242,49 @@
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1187,
+          "line": 1186,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1187,
+          "line": 1186,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1194,
+          "line": 1193,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1194,
+          "line": 1193,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1199,
+          "line": 1198,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1204,
+          "line": 1203,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/e2e/test_unified_driver_daemon.py",
+          "line": 1229,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
           "line": 1230,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1231,
           "role": "mention",
           "detail": "mention"
         },
@@ -5456,97 +5456,97 @@
         },
         {
           "file": "Makefile",
-          "line": 5918,
+          "line": 5920,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5927,
+          "line": 5929,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5955,
+          "line": 5957,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5974,
+          "line": 5976,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5989,
+          "line": 5991,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6376,
+          "line": 6378,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6384,
+          "line": 6386,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6392,
+          "line": 6394,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6400,
+          "line": 6402,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6416,
+          "line": 6418,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6424,
+          "line": 6426,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6432,
+          "line": 6434,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6440,
+          "line": 6442,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6448,
+          "line": 6450,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6456,
+          "line": 6458,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6464,
+          "line": 6466,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -6318,7 +6318,7 @@
       "default": "str(FRONTEND",
       "production_reads": 0,
       "production_mentions": 2,
-      "test_refs": 5,
+      "test_refs": 13,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -6363,6 +6363,54 @@
         {
           "file": "tests/e2e/test_frontend_scope.py",
           "line": 97,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
+          "line": 66,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
+          "line": 67,
+          "role": "read",
+          "detail": "get=str(FRONTEND"
+        },
+        {
+          "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
+          "line": 171,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
+          "line": 184,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
+          "line": 221,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
+          "line": 237,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
+          "line": 254,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
+          "line": 274,
           "role": "mention",
           "detail": "mention"
         }
@@ -6545,24 +6593,24 @@
       "test_refs": 4,
       "override_refs": 0,
       "hot_reads": 3,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:208",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:214",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 208,
+          "line": 214,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 542,
+          "line": 718,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 545,
+          "line": 721,
           "role": "mention",
           "detail": "mention"
         },
@@ -6851,6 +6899,34 @@
       ]
     },
     {
+      "name": "GHC_JVM_GHC_LIBDIR",
+      "kind": "env",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 2,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
+          "line": 87,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
+          "line": 91,
+          "role": "read",
+          "detail": "get="
+        }
+      ]
+    },
+    {
       "name": "GHC_JVM_GHC_ROOT",
       "kind": "env",
       "bucket": "keep-diagnostic",
@@ -6944,7 +7020,7 @@
       "default": "unset",
       "production_reads": 6,
       "production_mentions": 40,
-      "test_refs": 69,
+      "test_refs": 71,
       "override_refs": 2,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:21",
@@ -7126,25 +7202,25 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 635,
+          "line": 773,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 663,
+          "line": 801,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 667,
+          "line": 805,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1383,
+          "line": 1527,
           "role": "mention",
           "detail": "mention"
         },
@@ -7774,31 +7850,31 @@
         },
         {
           "file": "tests/foundation/test_testsuite_compile_triage_triad.py",
-          "line": 432,
+          "line": 465,
           "role": "read",
           "detail": "get="
         },
         {
           "file": "tests/foundation/test_testsuite_compile_triage_triad.py",
-          "line": 447,
+          "line": 480,
           "role": "read",
           "detail": "get="
         },
         {
           "file": "tests/foundation/test_testsuite_compile_triage_triad.py",
-          "line": 449,
+          "line": 482,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_testsuite_compile_triage_triad.py",
-          "line": 462,
+          "line": 495,
           "role": "read",
           "detail": "get="
         },
         {
           "file": "tests/foundation/test_testsuite_compile_triage_triad.py",
-          "line": 464,
+          "line": 497,
           "role": "mention",
           "detail": "mention"
         }
@@ -8284,7 +8360,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6787,
+          "line": 6789,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -8318,7 +8394,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6787,
+          "line": 6789,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -8351,25 +8427,25 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/metadata-prune-transport/MetadataPruneMemDiag.hs",
+          "file": "native-hs/metadata/MetadataPruneMemDiag.hs",
           "line": 11,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/metadata-prune-transport/MetadataPruneMemDiag.hs",
+          "file": "native-hs/metadata/MetadataPruneMemDiag.hs",
           "line": 40,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/metadata-prune-transport/MetadataPruneMemDiagCheck.hs",
+          "file": "native-hs/metadata/MetadataPruneMemDiagCheck.hs",
           "line": 125,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/metadata-prune-transport/MetadataPruneMemDiagPhaseAlloc.hs",
+          "file": "native-hs/metadata/MetadataPruneMemDiagPhaseAlloc.hs",
           "line": 49,
           "role": "mention",
           "detail": "mention"
@@ -8447,7 +8523,7 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/metadata-prune-transport/MetadataPruneMain.hs",
+          "file": "native-hs/metadata/MetadataPruneMain.hs",
           "line": 64,
           "role": "read",
           "detail": "get"
@@ -9026,43 +9102,43 @@
         },
         {
           "file": "Makefile",
-          "line": 5864,
+          "line": 5866,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5868,
+          "line": 5870,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5872,
+          "line": 5874,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5878,
+          "line": 5880,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5882,
+          "line": 5884,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5886,
+          "line": 5888,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5892,
+          "line": 5894,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -9374,7 +9450,7 @@
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1149,
+          "line": 1148,
           "role": "mention",
           "detail": "mention"
         },
@@ -9515,19 +9591,19 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/metadata-prune-transport/MetadataPruneTransportCheck.hs",
+          "file": "native-hs/metadata/MetadataPruneTransportCheck.hs",
           "line": 1484,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/metadata-prune-transport/MetadataPruneTransportCheck.hs",
+          "file": "native-hs/metadata/MetadataPruneTransportCheck.hs",
           "line": 1493,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/metadata-prune-transport/MetadataPruneTransportCheck.hs",
+          "file": "native-hs/metadata/MetadataPruneTransportCheck.hs",
           "line": 1495,
           "role": "mention",
           "detail": "mention"
@@ -10528,13 +10604,13 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6045,
+          "line": 6047,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 6046,
+          "line": 6048,
           "role": "mention",
           "detail": "mention"
         },
@@ -11446,7 +11522,7 @@
         },
         {
           "file": "tests/e2e/test_wave18_native_hs_parity_and_warm_daemon.py",
-          "line": 884,
+          "line": 883,
           "role": "mention",
           "detail": "mention"
         }
@@ -12406,73 +12482,73 @@
         },
         {
           "file": "Makefile",
-          "line": 5918,
+          "line": 5920,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5927,
+          "line": 5929,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5955,
+          "line": 5957,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5974,
+          "line": 5976,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5989,
+          "line": 5991,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6376,
+          "line": 6378,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6384,
+          "line": 6386,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6392,
+          "line": 6394,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6400,
+          "line": 6402,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6416,
+          "line": 6418,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6424,
+          "line": 6426,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6432,
+          "line": 6434,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -13334,19 +13410,19 @@
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1147,
+          "line": 1146,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1149,
+          "line": 1148,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1160,
+          "line": 1159,
           "role": "mention",
           "detail": "mention"
         }
@@ -14186,7 +14262,13 @@
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1148,
+          "line": 1147,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/e2e/test_unified_driver_daemon.py",
+          "line": 1149,
           "role": "mention",
           "detail": "mention"
         },
@@ -14198,13 +14280,7 @@
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1151,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1153,
+          "line": 1152,
           "role": "mention",
           "detail": "mention"
         },
@@ -15640,13 +15716,19 @@
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1146,
+          "line": 1145,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1148,
+          "line": 1147,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/e2e/test_unified_driver_daemon.py",
+          "line": 1149,
           "role": "mention",
           "detail": "mention"
         },
@@ -15664,7 +15746,7 @@
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1152,
+          "line": 1153,
           "role": "mention",
           "detail": "mention"
         },
@@ -15700,13 +15782,7 @@
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1159,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1171,
+          "line": 1170,
           "role": "mention",
           "detail": "mention"
         }
@@ -15936,7 +16012,7 @@
       "default": "false",
       "production_reads": 66,
       "production_mentions": 6,
-      "test_refs": 451,
+      "test_refs": 452,
       "override_refs": 60,
       "hot_reads": 72,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1630",
@@ -18916,8 +18992,8 @@
       "default": "false",
       "production_reads": 26,
       "production_mentions": 2,
-      "test_refs": 235,
-      "override_refs": 105,
+      "test_refs": 237,
+      "override_refs": 106,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -21964,7 +22040,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 5502,
+          "line": 5589,
           "role": "override",
           "detail": "-Dflag"
         },
