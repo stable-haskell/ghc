@@ -637,8 +637,9 @@ def extract_frontend_passthrough(argv: list[str]) -> tuple[list[str], list[str],
             continue
         if tok == "-g" or (tok.startswith("-g") and len(tok) > 2):
             # ``-g``/``-g<n>`` debug info: accepted by GHC, rides
-            # verbatim; the frontend's own ``-g`` refusal (unmeasured
-            # object-emission boundary) stays the honest reporter.
+            # verbatim; the frontend accepts it too (backend-transparent
+            # DWARF/object emission -- see Note [Debug info is
+            # backend-transparent] in frontend/app/Main.hs).
             extra.append(tok)
             i += 1
             continue

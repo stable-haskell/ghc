@@ -167,12 +167,12 @@ usage msg = do
   exitWith (ExitFailure 2)
 
 -- | Flags whose effect on the hook path has not been measured (ADR 0010 §1).
+-- See Note [Debug info is backend-transparent] for why @-g@ is accepted.
 refusedFlags :: Bool -> DynFlags -> [String]
 refusedFlags jstgOnly df =
   concat
     [ ["-fobject-determinism" | gopt Opt_ObjectDeterminism df]
     , ["-prof" | hasWay (targetWays_ df) WayProf]
-    , ["-g" | debugLevel df > 0]
     , ["-fhpc" | gopt Opt_Hpc df]
     , ["-j (more than one job)" | parallel (parMakeCount df)]
     , ["--jstg-only requires effective -no-link" | jstgOnly && not (isNoLink (ghcLink df))]
@@ -198,6 +198,18 @@ refusedFlags jstgOnly df =
       Just (ParMakeThisMany n) -> n > 1
       Just _ -> True
 
+-- Note [Debug info is backend-transparent]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @-g@/@-g<n>@ (the debug-info level) is accepted, never refused: it only
+-- controls DWARF/object debug emission in the backend, never the STG
+-- bindings the hook exports. The hook chains to the default codegen, so
+-- the pinned oracle's own backend handles @-g@ exactly as @ghc@ does
+-- (ADR 0010 §1 transparency); under @--jstg-only@ every artifact,
+-- including debug-bearing objects, stays isolated to owned scratch (see
+-- 'isolateJstgOnlyArtifacts'). Refusing @-g@ failed every module carrying
+-- @{-# OPTIONS_GHC -g #-}@ or a @-g@ hc flag (bucket-15a) where the
+-- oracle exits 0.
+--
 -- | Effective-backend boundary for @--jstg-only@.
 -- The literal @-fno-code@ argv guard misses pragma and effective settings
 -- (e.g. @-fbyte-code@, @-fllvm@, or @OPTIONS_GHC -fno-code@). Any effective

@@ -218,7 +218,11 @@ class FrontendRefusesAndFailsClosed(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             srcs = copy_modules(t / "src")
-            for flag in (["-fobject-determinism"], ["-g"], ["-fhpc"], ["-j2"]):
+            # ``-g`` graduated from this set: debug info is
+            # backend-transparent (Note [Debug info is
+            # backend-transparent] in frontend/app/Main.hs), so the
+            # oracle-identical acceptance below replaces the old refusal.
+            for flag in (["-fobject-determinism"], ["-fhpc"], ["-j2"]):
                 with self.subTest(flag=flag):
                     r = run([str(FRONTEND), "--jstg-out", str(t / "jstg"), *flag, "-no-link",
                              "-outputdir", str(t / "out"), srcs[0]], t / "src")
@@ -227,6 +231,11 @@ class FrontendRefusesAndFailsClosed(unittest.TestCase):
             ok = run([str(FRONTEND), "--jstg-out", str(t / "jstg"), "-O0", "-no-link",
                       "-outputdir", str(t / "out"), srcs[0]], t / "src")
             self.assertEqual(ok.returncode, 0, ok.stderr)
+            g = run([str(FRONTEND), "--jstg-out", str(t / "jstgg"), "-g", "-O0", "-no-link",
+                     "-outputdir", str(t / "outg"), srcs[0]], t / "src")
+            self.assertEqual(g.returncode, 0, g.stderr)
+            self.assertEqual([p.name for p in (t / "jstgg").iterdir()],
+                             [f"{Path(srcs[0]).stem}.jstg.json"])
 
     def test_every_compiled_module_gets_a_document_even_when_up_to_date(self) -> None:
         """A second run over up-to-date outputs still recompiles and writes every document."""
