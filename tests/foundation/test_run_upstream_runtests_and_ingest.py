@@ -887,5 +887,444 @@ class RuntestsStoreMergeTest(unittest.TestCase):
                     outcomes["typecheck/should_compile:tc001"], "PASS")
 
 
+def _write_fake_hc(root, info_text):
+    """Executable fake ``ghc`` answering ``--info`` (real probe path)."""
+    info = root / "info.txt"
+    info.write_text(info_text, encoding="utf-8")
+    hc = root / "hc"
+    hc.write_text(
+        "#!/bin/sh\nif [ \"x$1\" = \"x--info\" ]; then "
+        "cat \"$HC_INFO\"; exit 0; fi\necho /fake-lib\n",
+        encoding="utf-8")
+    hc.chmod(0o755)
+    return str(hc), {"HC_INFO": str(info)}
+
+
+_FAKE_INFO_TEMPLATE = """\
+("Target platform","%s")
+,("target os string","darwin")
+,("target arch string","aarch64")
+,("target word size","%s")
+,("target word size in bits","%s")
+,("RTS ways","v thr debug thr_debug")
+,("Have native code generator","YES")
+,("Have interpreter","YES")
+,("Unregisterised","NO")
+,("target has RTS linker","YES")
+,("GHC Dynamic","NO")
+,("GHC Profiled","NO")
+,("Debug on","NO")
+,("Support SMP","YES")
+,("Tables next to code","YES")
+,("Leading underscore","YES")
+,("LibDir","/tmp/fake-lib")
+,("Stage","2")
+"""
+
+
+class RuntestsWordsizeBitsRegressionTest(unittest.TestCase):
+    """Regression: ``config.wordsize`` follows the upstream bits convention.
+
+    The runner used to pass ``ghc --info`` ``target word size`` (bytes,
+    ``8``); the driver consumes bits (``wordsize(64)`` guards,
+    ``*.stdout-ws-64``).  Bytes silently disabled every 64-bit
+    expectation — ``tcrun002`` failed on 64-bit with its 32-bit default
+    and passes once ``64`` is probed.
+    """
+
+    def _probe(self, platform, byte_size, bit_size):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            info = _FAKE_INFO_TEMPLATE % (platform, byte_size, bit_size)
+            hc, extra_env = _write_fake_hc(root, info)
+            with mock.patch.dict(os.environ, extra_env):
+                return runner.probe_compiler(hc)
+
+    def test_bits_key_wins_over_bytes(self):
+        facts = self._probe("aarch64-apple-darwin", "8", "64")
+        self.assertEqual(facts["wordsize"], "64")
+
+    def test_bytes_fallback_scales_by_eight(self):
+        # Positive (+): older trees without the bits key still probe
+        # correctly from bytes (4 -> 32).
+        info = _FAKE_INFO_TEMPLATE % ("i386-unknown-linux", "4", "")
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc, extra_env = _write_fake_hc(root, info)
+            with mock.patch.dict(os.environ, extra_env):
+                facts = runner.probe_compiler(hc)
+        self.assertEqual(facts["wordsize"], "32")
+
+    def test_missing_wordsize_fails_closed(self):
+        # Negative (-): no bits key and no parseable bytes key refuse
+        # loudly instead of guessing a word size.
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc, extra_env = _write_fake_hc(
+                root, _FAKE_INFO_TEMPLATE
+                % ("aarch64-apple-darwin", "", ""))
+            with mock.patch.dict(os.environ, extra_env):
+                with self.assertRaises(SystemExit) as ctx:
+                    runner.probe_compiler(hc)
+            self.assertIn("word size", str(ctx.exception))
+            bad = root / "bad.txt"
+            bad.write_text(
+                _FAKE_INFO_TEMPLATE % ("aarch64-apple-darwin",
+                                       "eight", "wide"),
+                encoding="utf-8")
+            with mock.patch.dict(os.environ, {"HC_INFO": str(bad)}):
+                with self.assertRaises(SystemExit) as ctx:
+                    runner.probe_compiler(hc)
+            self.assertIn("word size", str(ctx.exception))
+
+
+def _write_stage2_tool(root, plat, pkg_dir, name):
+    """Same-version tool binary inside a fake oracle ``stage2`` tree."""
+    exe = (root / "stage2" / "build" / "host" / plat / pkg_dir
+           / "build" / name / name)
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    exe.chmod(0o755)
+    return str(exe)
+
+
+_FAKE_DRIVER = """\
+import json, os, sys
+argv = sys.argv[1:]
+out = argv[argv.index("--summary-file") + 1]
+keys = ("MAKE", "TEST_HC", "GHC_PKG", "HSC2HS", "HP2PS_ABS", "HPC",
+        "HADDOCK", "TIMEOUT_PROG", "PATH")
+json.dump({"argv": argv,
+           "env": {k: os.environ.get(k, "") for k in keys}},
+          open(out, "w", encoding="utf-8"))
+"""
+
+
+class RuntestsMakefileEnvRegressionTest(unittest.TestCase):
+    """Regression: makefile-test plumbing reaches the driver child env.
+
+    Without ``$MAKE`` every ``makefile_test`` recipe died with exit 127,
+    and without ``GHC_PKG``/``HSC2HS``/``HP2PS_ABS``/``HPC`` beside
+    ``TEST_HC`` upstream ``boilerplate.mk`` hard-errors before the first
+    recipe (``driver011`` failed).  The runner now exports ``MAKE``
+    (``test.mk`` ``export MAKE`` parity) plus exactly the tools that
+    resolved honestly, preferring the oracle's own same-version stage2
+    outputs over unrelated ``PATH`` binaries.
+    """
+
+    _PLAT = "aarch64-apple-darwin"
+
+    def _oracle(self, root, with_stage2=True, with_sibling_hpc=False):
+        hc = root / "bin" / "hc"
+        hc.parent.mkdir(parents=True, exist_ok=True)
+        hc.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        hc.chmod(0o755)
+        pkg = root / "pkgbin" / "ghc-pkg"
+        pkg.parent.mkdir(parents=True, exist_ok=True)
+        pkg.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        pkg.chmod(0o755)
+        hsc2hs = root / "pkgbin" / "hsc2hs"
+        hsc2hs.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        hsc2hs.chmod(0o755)
+        tools = {}
+        if with_stage2:
+            tools["hp2ps"] = _write_stage2_tool(
+                root, self._PLAT, "hp2ps-0.1-hp2ps", "hp2ps")
+            tools["hpc"] = _write_stage2_tool(
+                root, self._PLAT, "hpc-bin-0.69-hpc", "hpc")
+        if with_sibling_hpc:
+            sib = root / "bin" / "hpc"
+            sib.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            sib.chmod(0o755)
+            return str(hc), str(pkg), str(hsc2hs), str(sib)
+        return str(hc), str(pkg), str(hsc2hs), tools
+
+    def test_stage2_tools_resolve_before_path(self):
+        # Positive (+): same-version stage2 hp2ps/hpc resolve; gs stays
+        # honestly absent when nothing provides it.
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            hc, pkg, _, tools = self._oracle(Path(tmp))
+            with mock.patch("shutil.which", return_value=None):
+                self.assertEqual(
+                    runner.resolve_tool("hp2ps", hc, pkg, None),
+                    tools["hp2ps"])
+                self.assertEqual(
+                    runner.resolve_tool("hpc", hc, pkg, None),
+                    tools["hpc"])
+                self.assertEqual(
+                    runner.resolve_tool("gs", hc, pkg, None), "")
+
+    def test_sibling_and_explicit_win_over_stage2(self):
+        # Positive (+): precedence is explicit > sibling > stage2.
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            hc, pkg, _, sib = self._oracle(Path(tmp),
+                                           with_sibling_hpc=True)
+            with mock.patch("shutil.which", return_value=None):
+                self.assertEqual(
+                    runner.resolve_tool("hpc", hc, pkg, None), sib)
+                self.assertEqual(
+                    runner.resolve_tool("hpc", hc, pkg, "/x/tool"), "/x/tool")
+
+    def test_make_env_override_and_fallback(self):
+        # Positive (+) / negative (-): $MAKE wins; PATH fallback;
+        # nothing found leaves MAKE unset (loud 127 as before).
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"MAKE": "/custom/make"}):
+            self.assertEqual(runner.resolve_make(), "/custom/make")
+        old = os.environ.pop("MAKE", None)
+        try:
+            with mock.patch("shutil.which",
+                            side_effect=lambda n: "/usr/bin/" + n
+                            if n == "make" else None):
+                self.assertEqual(runner.resolve_make(), "/usr/bin/make")
+            with mock.patch("shutil.which", return_value=None):
+                self.assertEqual(runner.resolve_make(), "")
+        finally:
+            if old is not None:
+                os.environ["MAKE"] = old
+
+    def test_child_env_exports_resolved_tools(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc, pkg, hsc2hs, _ = self._oracle(root)
+            src = root / "ghc-src"
+            (src / "testsuite" / "driver").mkdir(parents=True)
+            (src / "testsuite" / "driver" / "runtests.py").write_text(
+                _FAKE_DRIVER, encoding="utf-8")
+            (src / "testsuite" / "config").mkdir(parents=True)
+            (src / "testsuite" / "config" / "ghc").write_text(
+                "# config\n", encoding="utf-8")
+            info = _FAKE_INFO_TEMPLATE % ("aarch64-apple-darwin",
+                                           "8", "64")
+            fake_hc, hc_env = _write_fake_hc(root, info)
+            summary, junit = root / "s.txt", root / "j.xml"
+            old = (runner.probe_compiler, runner.resolve_timeout_prog,
+                   runner.have_fast_bignum, runner.have_gdb_readelf)
+
+            def fake_probe(ignored):
+                with mock.patch.dict(os.environ, hc_env):
+                    return old[0](fake_hc)
+
+            runner.probe_compiler = fake_probe
+            runner.resolve_timeout_prog = (
+                lambda explicit, ghc_src, top, python: "/tmp/fake-timeout")
+            runner.have_fast_bignum = lambda ghc_pkg, libdir: False
+            runner.have_gdb_readelf = lambda: (False, False)
+            try:
+                with mock.patch.dict(os.environ, {"MAKE": "/usr/bin/make"},
+                                      clear=False):
+                    for k in ("HP2PS_ABS", "HPC", "HADDOCK"):
+                        os.environ.pop(k, None)
+                    rc = runner.main([
+                        "--ghc-src", str(src), "--hc", hc,
+                        "--ghc-pkg", pkg, "--hsc2hs", hsc2hs,
+                        "--way", "normal",
+                        "--junit", str(junit),
+                        "--summary-file", str(summary),
+                        "--only", "T1789_2"])
+                self.assertEqual(rc, 0)
+            finally:
+                (runner.probe_compiler, runner.resolve_timeout_prog,
+                 runner.have_fast_bignum,
+                 runner.have_gdb_readelf) = old
+            dumped = json.loads(summary.read_text(encoding="utf-8"))
+            child = dumped["env"]
+            self.assertEqual(child["MAKE"], "/usr/bin/make")
+            self.assertEqual(child["TEST_HC"], hc)
+            self.assertEqual(child["GHC_PKG"], pkg)
+            self.assertEqual(child["HSC2HS"], hsc2hs)
+            self.assertTrue(child["HP2PS_ABS"].endswith(
+                "/build/hp2ps/hp2ps"), child["HP2PS_ABS"])
+            self.assertTrue(child["HPC"].endswith("/build/hpc/hpc"),
+                            child["HPC"])
+            self.assertEqual(child["HADDOCK"], "")
+            # The probed bits wordsize rides the driver argv end to end.
+            self.assertIn("config.wordsize='64'", dumped["argv"])
+
+    def test_ghc_pkg_auto_resolves_oracle_host_bindir(self):
+        # Regression (+): no --ghc-pkg/$GHC_PKG needed for oracle-split
+        # layouts; the host bindir tool is found without manual flags.
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc = root / "bin" / "hc"
+            hc.parent.mkdir(parents=True)
+            hc.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            pkg = root / "e4-host-ghc" / "bin" / "ghc-pkg"
+            pkg.parent.mkdir(parents=True)
+            pkg.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            pkg.chmod(0o755)
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("GHC_PKG", None)
+                self.assertEqual(runner.resolve_ghc_pkg(str(hc), None),
+                                 str(pkg))
+            # hsc2hs rides the same host bindir fallback.
+            host_hsc2hs = root / "e4-host-ghc" / "bin" / "hsc2hs"
+            host_hsc2hs.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            host_hsc2hs.chmod(0o755)
+            with mock.patch("shutil.which", return_value=None):
+                self.assertEqual(
+                    runner.resolve_hsc2hs(str(hc), str(pkg), None),
+                    str(host_hsc2hs))
+
+    def test_ghc_pkg_wrapper_pins_db_and_passes_through(self):
+        # Positive (+): the shim pins --global-package-db first and
+        # forwards every other argument verbatim.
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tool = root / "ghc-pkg"
+            tool.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n",
+                            encoding="utf-8")
+            tool.chmod(0o755)
+            libdir = root / "lib"
+            (libdir / "package.conf.d").mkdir(parents=True)
+            shim = runner.ghc_pkg_wrapper(str(tool), str(libdir))
+            self.assertIn("jvm-ghc-runtests-ghc-pkg-", shim)
+            proc = subprocess.run(
+                [shim, "field", "ghc-bignum", "exposed-modules"],
+                capture_output=True, text=True, timeout=60, check=False)
+            self.assertEqual(proc.returncode, 0)
+            self.assertEqual(
+                proc.stdout.splitlines()[:2],
+                ["--global-package-db",
+                 str(libdir / "package.conf.d")])
+            self.assertEqual(
+                proc.stdout.splitlines()[2:],
+                ["field", "ghc-bignum", "exposed-modules"])
+            # Stable cache: same inputs hit the same shim path.
+            self.assertEqual(
+                shim, runner.ghc_pkg_wrapper(str(tool), str(libdir)))
+
+    def test_auto_ghc_pkg_db_pinned_in_child_env(self):
+        # End to end: auto-resolved oracle ghc-pkg reaches the driver
+        # child as the db-pinned shim, both via --config and $GHC_PKG.
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc = root / "bin" / "hc"
+            hc.parent.mkdir(parents=True)
+            hc.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            pkg = root / "e4-host-ghc" / "bin" / "ghc-pkg"
+            pkg.parent.mkdir(parents=True)
+            pkg.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            pkg.chmod(0o755)
+            libdir = root / "lib"
+            (libdir / "package.conf.d").mkdir(parents=True)
+            src = root / "ghc-src"
+            (src / "testsuite" / "driver").mkdir(parents=True)
+            (src / "testsuite" / "driver" / "runtests.py").write_text(
+                _FAKE_DRIVER, encoding="utf-8")
+            (src / "testsuite" / "config").mkdir(parents=True)
+            (src / "testsuite" / "config" / "ghc").write_text(
+                "# config\n", encoding="utf-8")
+            info = _FAKE_INFO_TEMPLATE % ("aarch64-apple-darwin",
+                                           "8", "64")
+            fake_hc, hc_env = _write_fake_hc(root, info)
+            summary = root / "s.txt"
+            old = (runner.probe_compiler, runner.resolve_timeout_prog,
+                   runner.have_fast_bignum, runner.have_gdb_readelf)
+
+            def fake_probe(ignored):
+                with mock.patch.dict(os.environ, hc_env):
+                    facts = old[0](fake_hc)
+                facts["libdir"] = str(libdir)
+                return facts
+
+            runner.probe_compiler = fake_probe
+            runner.resolve_timeout_prog = (
+                lambda explicit, ghc_src, top, python: "/tmp/fake-timeout")
+            runner.have_fast_bignum = lambda ghc_pkg, libdir: False
+            runner.have_gdb_readelf = lambda: (False, False)
+            try:
+                with mock.patch.dict(os.environ, hc_env):
+                    os.environ.pop("GHC_PKG", None)
+                    rc = runner.main([
+                        "--ghc-src", str(src), "--hc", str(hc),
+                        # No --ghc-pkg: exercise auto-resolution.
+                        "--way", "normal",
+                        "--junit", str(root / "j.xml"),
+                        "--summary-file", str(summary),
+                        "--only", "T1789_2"])
+                self.assertEqual(rc, 0)
+            finally:
+                (runner.probe_compiler, runner.resolve_timeout_prog,
+                 runner.have_fast_bignum,
+                 runner.have_gdb_readelf) = old
+            dumped = json.loads(summary.read_text(encoding="utf-8"))
+            self.assertIn("jvm-ghc-runtests-ghc-pkg-",
+                          dumped["env"]["GHC_PKG"])
+            self.assertTrue(
+                any(a.startswith("ghc_pkg=")
+                    and "jvm-ghc-runtests-ghc-pkg-" in a
+                    for a in dumped["argv"]),
+                dumped["argv"])
+
+    def test_missing_tools_omit_env_exports(self):
+        # Negative (-): no stage2, no PATH tools -> no HP2PS_ABS/HPC
+        # exports (boilerplate then fails closed instead of skewing).
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc = root / "bin" / "hc"
+            hc.parent.mkdir(parents=True, exist_ok=True)
+            hc.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            pkg = root / "pkgbin" / "ghc-pkg"
+            pkg.parent.mkdir(parents=True, exist_ok=True)
+            pkg.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            src = root / "ghc-src"
+            (src / "testsuite" / "driver").mkdir(parents=True)
+            (src / "testsuite" / "driver" / "runtests.py").write_text(
+                _FAKE_DRIVER, encoding="utf-8")
+            (src / "testsuite" / "config").mkdir(parents=True)
+            (src / "testsuite" / "config" / "ghc").write_text(
+                "# config\n", encoding="utf-8")
+            info = _FAKE_INFO_TEMPLATE % ("aarch64-apple-darwin",
+                                           "8", "64")
+            fake_hc, hc_env = _write_fake_hc(root, info)
+            summary = root / "s.txt"
+            old = (runner.probe_compiler, runner.resolve_timeout_prog,
+                   runner.have_fast_bignum, runner.have_gdb_readelf)
+
+            def fake_probe(ignored):
+                with mock.patch.dict(os.environ, hc_env):
+                    return old[0](fake_hc)
+
+            runner.probe_compiler = fake_probe
+            runner.resolve_timeout_prog = (
+                lambda explicit, ghc_src, top, python: "/tmp/fake-timeout")
+            runner.have_fast_bignum = lambda ghc_pkg, libdir: False
+            runner.have_gdb_readelf = lambda: (False, False)
+            try:
+                with mock.patch("shutil.which", return_value=None):
+                    with mock.patch.dict(os.environ, hc_env):
+                        os.environ.pop("MAKE", None)
+                        os.environ.pop("HP2PS_ABS", None)
+                        os.environ.pop("HPC", None)
+                        rc = runner.main([
+                            "--ghc-src", str(src), "--hc", str(hc),
+                            "--ghc-pkg", str(pkg),
+                            "--way", "normal",
+                            "--junit", str(root / "j.xml"),
+                            "--summary-file", str(summary),
+                            "--only", "T1789_2"])
+                self.assertEqual(rc, 0)
+            finally:
+                (runner.probe_compiler, runner.resolve_timeout_prog,
+                 runner.have_fast_bignum,
+                 runner.have_gdb_readelf) = old
+            child = json.loads(
+                summary.read_text(encoding="utf-8"))["env"]
+            self.assertEqual(child["MAKE"], "")
+            self.assertEqual(child["HP2PS_ABS"], "")
+            self.assertEqual(child["HPC"], "")
+
+
 if __name__ == "__main__":
     unittest.main()

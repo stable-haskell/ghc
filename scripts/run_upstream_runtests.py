@@ -96,11 +96,33 @@ def probe_compiler(hc):
 
     rts_ways = info.get("RTS ways", "").split()
     os_name = info.get("target os string", "")
+    # Note [Wordsize is in bits]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # The driver consumes ``config.wordsize`` in bits: ``testlib.wordsize``
+    # compares against ``32``/``64`` (see ``wordsize(64)`` guards in
+    # ``all.T`` files) and ``find_expected_file`` builds ``-ws-<wordsize>``
+    # suffixes (``*.stdout-ws-64``).  Upstream ``testsuite/mk/test.mk``
+    # passes ``config.wordsize="$(WORDSIZE)"`` with the same bits
+    # convention, so probe ``target word size in bits`` and only fall back
+    # to bytes (``target word size``) scaled by 8.  Passing bytes (``8``)
+    # silently disables every ``-ws-64`` expectation and ``wordsize(64)``
+    # guard (e.g. ``tcrun002`` fails on 64-bit with its 32-bit default).
+    wordsize = info.get("target word size in bits", "").strip()
+    if not wordsize.isdigit():
+        wordsize = ""
+    if not wordsize:
+        try:
+            wordsize = str(int(info.get("target word size", "").strip()) * 8)
+        except ValueError:
+            wordsize = ""
+    if not wordsize:
+        raise SystemExit("cannot determine word size from `ghc --info` "
+                         "output of %s" % hc)
     facts = {
         "platform": info.get("Target platform", ""),
         "os": os_name,
         "arch": info.get("target arch string", ""),
-        "wordsize": info.get("target word size", "8"),
+        "wordsize": wordsize,
         "windows": os_name in ("mingw32", "cygwin32"),
         "darwin": os_name == "darwin",
         "have_ncg": yes("Have native code generator"),
@@ -140,12 +162,68 @@ def _sibling(hc, name):
     return ""
 
 
+def _oracle_host_bindir(hc):
+    """Bindir of the oracle's host toolchain (``e4-host-ghc/bin``).
+
+    The relocatable oracle splits the test compiler (``<root>/bin/ghc``)
+    from its package tool (``<root>/e4-host-ghc/bin/ghc-pkg``);
+    ``""`` for standard layouts where the tool sits beside the compiler.
+    """
+    root = Path(hc).parent
+    if root.name == "bin":
+        root = root.parent
+    bindir = root / "e4-host-ghc" / "bin"
+    if bindir.is_dir():
+        return str(bindir)
+    return ""
+
+
+def _executable(path):
+    return bool(path) and Path(path).is_file() and os.access(path, os.X_OK)
+
+
 def resolve_ghc_pkg(hc, explicit):
     """Resolve ghc-pkg for the compiler under test (fail closed)."""
     for cand in (explicit, os.environ.get("GHC_PKG"), _sibling(hc, "ghc-pkg")):
         if cand:
             return cand
+    host = _oracle_host_bindir(hc)
+    if host and _executable(str(Path(host) / "ghc-pkg")):
+        return str(Path(host) / "ghc-pkg")
     raise SystemExit("no ghc-pkg: pass --ghc-pkg or set $GHC_PKG")
+
+
+def ghc_pkg_wrapper(ghc_pkg, libdir):
+    """Stable cached ``sh`` shim pinning the global package db.
+
+    Upstream's inplace ``ghc-pkg`` answers bare ``field`` queries from the
+    build tree db: ``testsuite/mk/test.mk`` shells out to
+    ``"$(GHC_PKG)" field ghc-bignum ...`` at parse time (its stderr is
+    compared against makefile-test expectations) and ``testlib`` issues
+    bare ``field`` calls for stats/``.so`` paths.  The relocatable
+    oracle's ``e4-host-ghc`` package tool instead defaults to a db
+    without the test compiler's packages, so bare ``field`` spews
+    ``cannot find package ...`` to stderr.  The shim pins
+    ``--global-package-db <libdir>/package.conf.d`` (probed from the
+    compiler under test) and passes everything else through, restoring
+    the upstream-effective default db for both the driver
+    (``--config ghc_pkg=``) and make recipes (``$GHC_PKG``).  Explicit
+    ``--ghc-pkg``/``$GHC_PKG`` selections are trusted as-is and never
+    wrapped; duplicate ``--global-package-db`` flags from callers that
+    already pass one explicitly are tolerated by ``ghc-pkg``.
+    """
+    db = Path(libdir) / "package.conf.d"
+    body = "#!/bin/sh\nexec %s --global-package-db %s \"$@\"\n" % (ghc_pkg, db)
+    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+    cached = Path(tempfile.gettempdir()) / ("jvm-ghc-runtests-ghc-pkg-"
+                                            + digest)
+    if not cached.is_file() or cached.read_text() != body:
+        cached.write_text(body)
+        try:
+            cached.chmod(0o755)
+        except OSError as exc:
+            raise SystemExit("cannot make ghc-pkg shim executable: %s" % exc)
+    return str(cached)
 
 
 def _timeout_shim(python, timeout_py):
@@ -204,15 +282,54 @@ def resolve_timeout_prog(explicit, ghc_src, top, python):
                      "every test)" % top)
 
 
+def _oracle_stage2_tool(hc, name):
+    """Same-version tool from the oracle's own stage2 build outputs.
+
+    The relocatable oracle keeps compiler-adjacent ``bin/`` minimal (just
+    ``ghc``); same-version ``hp2ps``/``hpc``/``haddock`` live under
+    ``<root>/stage2/build/host/*/<pkg>-*/build/``.  Prefer those over an
+    unrelated ``PATH`` binary (a bootstrap-major-version ``hp2ps`` would
+    skew 9.14 artifacts); ``""`` when the tree carries no such tool.
+    """
+    root = Path(hc).parent
+    if root.name == "bin":
+        root = root.parent
+    stage2 = root / "stage2" / "build" / "host"
+    if not stage2.is_dir():
+        return ""
+    for cand in sorted(
+            stage2.glob("*/%s-*/build/%s/%s" % (name, name, name))):
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return ""
+
+
 def resolve_tool(name, hc, ghc_pkg, explicit):
     """Resolve an optional driver tool; ``""`` when honestly absent."""
     if explicit is not None:
         return explicit
     for cand in (_sibling(hc, name), _sibling(ghc_pkg, name),
+                 _oracle_stage2_tool(hc, name),
                  shutil.which(name) or ""):
         if cand:
             return cand
     return ""
+
+
+def resolve_make():
+    """Resolve ``make`` for the driver's makefile/run_command tests.
+
+    Upstream ``testsuite/mk/test.mk`` runs the driver with ``export MAKE``
+    (``# export the value of $MAKE for invocation in tests/driver/``);
+    without ``$MAKE`` in the child environment every ``$MAKE -s ...``
+    recipe fails with exit code 127.  ``$MAKE`` wins, else the first
+    ``make``/``gmake`` on ``PATH``; ``""`` when none exists (makefile
+    tests then fail exactly as before — loudly, never silently).
+    """
+    env_make = os.environ.get("MAKE", "")
+    if env_make:
+        return env_make
+    return shutil.which("make") or shutil.which("gmake") or ""
 
 
 def resolve_hsc2hs(hc, ghc_pkg, explicit):
@@ -222,8 +339,12 @@ def resolve_hsc2hs(hc, ghc_pkg, explicit):
     env = os.environ.get("HSC2HS", "")
     if env:
         return env
+    host = _oracle_host_bindir(hc)
+    host_hsc2hs = str(Path(host) / "hsc2hs") if host else ""
+    if not _executable(host_hsc2hs):
+        host_hsc2hs = ""
     for cand in (_sibling(hc, "hsc2hs"), _sibling(ghc_pkg, "hsc2hs"),
-                 shutil.which("hsc2hs") or ""):
+                 host_hsc2hs, shutil.which("hsc2hs") or ""):
         if cand:
             return cand
     return ""
@@ -434,6 +555,13 @@ def main(argv=None) -> int:
                              + (" " + extra if extra else ""))
     facts = probe_compiler(args.hc)
     ghc_pkg = resolve_ghc_pkg(args.hc, args.ghc_pkg)
+    if (args.ghc_pkg is None and not os.environ.get("GHC_PKG")
+            and ghc_pkg != _sibling(args.hc, "ghc-pkg")
+            and (Path(facts["libdir"]) / "package.conf.d").is_dir()):
+        # Auto-resolved oracle-split layout (see ghc_pkg_wrapper): pin
+        # the default db.  Explicit selections and standard layouts keep
+        # the tool untouched.
+        ghc_pkg = ghc_pkg_wrapper(ghc_pkg, facts["libdir"])
     ghc_src = Path(args.ghc_src)
     top = Path(args.top) if args.top else ghc_src / "testsuite"
     python = args.python or os.environ.get("PYTHON") or sys.executable
@@ -463,6 +591,21 @@ def main(argv=None) -> int:
     hsc2hs = resolve_hsc2hs(args.hc, ghc_pkg, args.hsc2hs)
     if hsc2hs:
         env["HSC2HS"] = hsc2hs
+    # Makefile-test plumbing: upstream boilerplate.mk hard-requires
+    # GHC_PKG/HSC2HS/HP2PS_ABS/HPC to exist (only HADDOCK is optional)
+    # and test.mk runs the driver with ``export MAKE`` for the same
+    # recipes.  Export exactly what resolved honestly; when hp2ps/hpc
+    # are honestly absent the recipes fail closed at the boilerplate
+    # existence check instead of running under a version-skewed tool.
+    make_prog = resolve_make()
+    if make_prog:
+        env["MAKE"] = make_prog
+    if tools["hp2ps"]:
+        env["HP2PS_ABS"] = tools["hp2ps"]
+    if tools["hpc"]:
+        env["HPC"] = tools["hpc"]
+    if tools["haddock"]:
+        env["HADDOCK"] = tools["haddock"]
     path_dirs = [str(Path(p).parent) for p in
                  (args.hc, ghc_pkg, timeout_prog, hsc2hs) if p]
     seen, prepend = set(), []
