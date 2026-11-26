@@ -5,7 +5,9 @@ import java.lang.classfile.ClassFile;
 import java.lang.classfile.CodeModel;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.attribute.CodeAttribute;
+import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.TypeCheckInstruction;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -36,7 +38,10 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>Cover: (regression) per-method {@code Code} budgets plus structural
  * outlining pins that fail on the pre-fix 816 B / 356 B shapes and pass
- * after; (+) settled Con values, Thunk chains, SingleEntry runs (direct and
+ * after, the restored {@code w42b-body-runs} dispatch-structure pin (fails
+ * on the pre-split single-helper shape and on any re-fusing), and the
+ * {@code w42e-se-single-test} Pass 4 fold pin (fails on the doubled
+ * {@code instanceof}); (+) settled Con values, Thunk chains, SingleEntry runs (direct and
  * chained), updating-thunk runs (publish, Thunk-chain decline, Con fast
  * return), Selector declines, and the mount/save/unmount round trip with
  * narrow and wide live extents; (-) budget/step exhaustion, disturbed-stack
@@ -301,6 +306,40 @@ public final class Wave42DirectForceBudgetCheck {
     throw new IllegalStateException(methodName + " not found in " + cls.getSimpleName());
   }
 
+  /**
+   * Count {@code instanceof owner} type tests inside {@code methodName}'s
+   * {@code Code}.
+   */
+  private static int countTypeChecks(Class<?> cls, String methodName, String owner)
+      throws Exception {
+    String resource = cls.getSimpleName() + ".class";
+    try (InputStream in = cls.getResourceAsStream(resource)) {
+      if (in == null) {
+        throw new IllegalStateException(cls.getSimpleName() + ".class bytes unavailable");
+      }
+      byte[] bytes = in.readAllBytes();
+      for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+        if (!m.methodName().stringValue().equals(methodName)) {
+          continue;
+        }
+        if (m.code().isEmpty() || !(m.code().get() instanceof CodeAttribute)) {
+          throw new IllegalStateException(methodName + " has no Code attribute");
+        }
+        CodeModel code = m.code().get();
+        int n = 0;
+        for (var e : code.elementStream().toList()) {
+          if (e instanceof TypeCheckInstruction ti
+              && ti.opcode() == Opcode.INSTANCEOF
+              && ti.type().asInternalName().equals(owner)) {
+            n++;
+          }
+        }
+        return n;
+      }
+    }
+    throw new IllegalStateException(methodName + " not found in " + cls.getSimpleName());
+  }
+
   // --------------------------------------- regression: budgets + outlining
 
   private static void methodBudgets() throws Exception {
@@ -386,6 +425,32 @@ public final class Wave42DirectForceBudgetCheck {
     check("w42b-trampoline-no-runner", countInvokes(
         Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") == 0,
         "trampoline runs bodies inline");
+    // Regression (w42b-body-runs): the old single-helper pin failed on the
+    // Pass 3 split because the trampoline only dispatches. The restored pin
+    // asserts the new dispatch structure end to end: the trampoline reaches
+    // both halves, both halves run bodies, and the trampoline itself runs
+    // none — so body running moved out, not away.
+    // Negative guard: the w42b-trampoline-no-runner pin beside it refuses
+    // any future re-inlining of body runs into the trampoline (fails closed
+    // with a nonzero exit instead of silently re-bloating the cold path).
+    check("w42b-body-runs", countInvokes(
+        Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "forceDirectSingleEntrySlow") > 0
+        && countInvokes(
+            Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "forceDirectUpdateSlow") > 0
+        && countInvokes(
+            Thunk.class, "forceDirectSingleEntrySlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue")
+            > 0
+        && countInvokes(
+            Thunk.class, "forceDirectUpdateSlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") > 0
+        && countInvokes(
+            Thunk.class, "forceDirectBodySlow", "ghcjvm/rts/Thunk", "runBodyBoundedContinue") == 0,
+        "body helper lost its body run");
+    // W42-3e (WO-11-3A): each SingleEntry half tests `val instanceof Thunk`
+    // once (folded null check), not twice. Two instanceof sites would mean
+    // the Pass 4 fold regressed.
+    check("w42e-se-single-test", countTypeChecks(
+        Thunk.class, "forceDirectSingleEntrySlow", "ghcjvm/rts/Thunk") == 1,
+        "SingleEntry half lost the instanceof fold");
     // The budget was not bought by deleting gates: the hot loop still takes
     // the direct grant, still consults the drain gate, and still releases.
     check("w42b-hot-grant", countInvokes(

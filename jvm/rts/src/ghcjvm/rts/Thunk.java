@@ -5223,12 +5223,18 @@ public sealed class Thunk implements Blocker
       f.leaveDirect();
       return Abi.RETURN;
     }
-    if (val instanceof Thunk next && Apply.drainGateOpen(f) && f.fuel > 2) {
+    // W42-3e: single type test for the Thunk tail. The old shape tested
+    // `val instanceof Thunk` twice (once with the drain/fuel gate, once for
+    // the ENTER/RETURN verdict); the folded null test below answers both
+    // with one instanceof plus a null check, saving bytecode in this
+    // near-budget half. See Note [W42 ApplyDirect Force Budget] Pass 4.
+    Thunk next = (val instanceof Thunk t) ? t : null;
+    if (next != null && Apply.drainGateOpen(f) && f.fuel > 2) {
       f.r[0] = next;
       return FORCE_CHAIN;
     }
     f.leaveDirect();
-    return (val instanceof Thunk) ? Abi.ENTER : Abi.RETURN;
+    return (next != null) ? Abi.ENTER : Abi.RETURN;
   }
 
   /**
@@ -5379,6 +5385,18 @@ public sealed class Thunk implements Blocker
    * special-casing (INV-QUAL-006), INV-STACK-001..005 intact (the chain
    * value still travels in {@code f.r[0]}, never in a new Java local
    * across a safe point).
+   *
+   * <p>Pass 4 (WO-11-3A, w42-3e): fold the doubled {@code val instanceof
+   * Thunk} tail test in both SingleEntry halves ({@code
+   * forceDirectSingleEntrySlow}, {@code forceApplySingleEntrySlow}) into one
+   * {@code instanceof} plus a null check. The old shape tested the type once
+   * with the drain/fuel gate and again for the ENTER/RETURN verdict; the
+   * folded {@code Thunk next = (val instanceof Thunk t) ? t : null} answers
+   * both, saving one {@code instanceof} + branch of bytecode in each
+   * near-budget half (javap -c: two {@code instanceof #Thunk} down to one).
+   * Truth table, gate order, grant release, and {@code FORCE_CHAIN} chaining
+   * are unchanged; the fold triggers on closure shape only, never on a
+   * benchmark, symbol, or posture name (INV-QUAL-006).
    */
   /**
    * Wave 32C: bounded direct forcing of an apply target to a {@link Pap} or
@@ -5541,12 +5559,15 @@ public sealed class Thunk implements Blocker
       f.r[0] = val;
       return Abi.RETURN;
     }
-    if (val instanceof Thunk next && Apply.drainGateOpen(f) && f.fuel > 2) {
+    // W42-3e: single type test for the Thunk tail (same fold as the
+    // forceDirect half above; one instanceof plus a null check).
+    Thunk next = (val instanceof Thunk t) ? t : null;
+    if (next != null && Apply.drainGateOpen(f) && f.fuel > 2) {
       f.r[0] = next;
       return FORCE_CHAIN;
     }
     f.leaveDirect();
-    if (val instanceof Thunk) {
+    if (next != null) {
       return Abi.ENTER;
     }
     // Data in function position: the SingleEntry env was already

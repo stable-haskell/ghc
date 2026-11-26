@@ -131,6 +131,12 @@ class Pass2SourcesPresent(unittest.TestCase):
         for token in (
             "w42b-budget-hot",
             "w42b-hot-no-runner",
+            '"w42b-body-runs"',
+            "w42b-body-runs-se",
+            "w42b-body-runs-update",
+            "w42b-trampoline-dispatches",
+            "w42b-trampoline-no-runner",
+            "w42e-se-single-test",
             "w42b-unmount-no-copy",
             "w42b-settled-con",
             "w42b-single-chain",
