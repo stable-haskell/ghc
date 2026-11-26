@@ -1468,6 +1468,20 @@ class RunSummaryHoverTest(unittest.TestCase):
         # reaches innerHTML.
         self.assertIn("esc(text)", tpm.VIEWER_JS)
 
+    def test_comp_tip_uses_fixed_viewport_positioning(self):
+        # Regression: compShowTip positions #compTip using viewport clientX/clientY;
+        # position:absolute inside position:relative #compWrap double-offsets it
+        # toward the bottom-right corner.
+        catalog = self._mini_catalog()
+        runs_data = {"runs": [{
+            "run_id": "r1", "commit": "abc1234", "timestamp": "",
+            "target": "jvm", "way": "normal",
+            "outcomes": {"concurrent:T1234": "PASS"},
+        }]}
+        doc = tpm.render_html(catalog, runs_data)
+        self.assertIn('id="compTip" role="tooltip" style="position:fixed;', doc)
+        self.assertNotIn('id="compTip" role="tooltip" style="position:absolute;', doc)
+
 
 if __name__ == "__main__":
     unittest.main()

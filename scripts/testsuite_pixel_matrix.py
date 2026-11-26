@@ -2400,8 +2400,8 @@ def _composition_card_html(catalog, runs_data):
         "font-size:11px;color:#cbd5e1\">" + legend + "</div>\n</div>\n"
         "<div id=\"compWrap\" style=\"position:relative\">"
         + _composition_svg(series, show_base) +
-        "<div id=\"compTip\" role=\"tooltip\" style=\"position:absolute;display:none;"
-        "z-index:20;max-width:460px;background:#0b1120;border:1px solid #475569;"
+        "<div id=\"compTip\" role=\"tooltip\" style=\"position:fixed;display:none;"
+        "z-index:40;max-width:460px;background:#0b1120;border:1px solid #475569;"
         "border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.55);"
         "padding:10px 12px;font-size:12px;line-height:1.45;pointer-events:none;"
         "font-variant-numeric:tabular-nums\"></div>"
