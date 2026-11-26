@@ -773,6 +773,7 @@ sectionTriad counter packPath workDir good = do
   sectionTriadXxh counter
   sectionTriadLayout counter packPath good
   sectionTriadPrefix counter
+  sectionTriadProjection counter packPath
   sectionTriadRefusal counter workDir good
 
 -- | Regression reproducers for the short-key hash path (lengths 0..16).
@@ -817,6 +818,65 @@ sectionTriadLayout counter path good = do
         _ -> check counter "triad-plus-str20B-decodes" False
   where
     pad64 n = ((n + 63) `div` 64) * 64
+
+-- | H_sem-anchored projection triad: the @(recIdx, H_sem, H_mstg)@
+-- triples the reader serves (the 'CoreSemCache' hook contract shape)
+-- must agree across both serving paths, pin the writer inputs
+-- end to end, and refuse every tamper arm of 'checkProjection'.
+sectionTriadProjection :: Counter -> FilePath -> IO ()
+sectionTriadProjection counter packPath = do
+  check counter "triad-plus-projection-empty" (checkProjection [] [] == Right ())
+  check counter "triad-plus-projection-singleton" (checkProjection [one] [one] == Right ())
+  check counter "triad-plus-projection-unsorted" (checkProjection [one, two] [two, one] == Right ())
+  mmE <- openPkgCas ForceMMap packPath
+  prE <- openPkgCas ForcePRead packPath
+  case (mmE, prE) of
+    (Right mm, Right pr) -> do
+      tMm <- packSccHashes mm
+      tPr <- packSccHashes pr
+      case (tMm, tPr) of
+        (Right triplesMm, Right triplesPr) -> do
+          check counter "triad-plus-projection-crossmode" (triplesMm == triplesPr)
+          checkEq counter "triad-regression-projection-count" (length (puSccs sampleUnit)) (length triplesMm)
+          sym0 <- lookupSymbol mm "test-pkg" "Alpha" "sym0" NsValue
+          closePack mm
+          closePack pr
+          case sym0 of
+            Right (Just lr) ->
+              case [x | x@(i, _, _) <- triplesMm, i == lrRecIdx lr] of
+                [(_, hSem, hMstg)] -> do
+                  checkEq counter "triad-regression-sym0-hsem" (mkHash "sem:sym0") hSem
+                  checkEq counter "triad-regression-sym0-hmstg" (mkHash "mstg:sym0") hMstg
+                [] -> check counter "triad-regression-sym0-missing" False
+                (_ : _ : _) -> check counter "triad-regression-sym0-duplicate" False
+            Right Nothing -> check counter "triad-regression-sym0-found" False
+            Left err -> check counter ("triad-regression-sym0-open " ++ show err) False
+        (e1, e2) -> do
+          closePackIf mmE
+          closePackIf prE
+          check counter ("triad-projection-hashes " ++ show e1 ++ " / " ++ show e2) False
+    (Left e1, Left e2) ->
+      check counter ("triad-projection-open " ++ show e1 ++ " / " ++ show e2) False
+    (Left e, Right pack) -> do
+      closePack pack
+      check counter ("triad-projection-open-pre-only " ++ show e) False
+    (Right pack, Left e) -> do
+      closePack pack
+      check counter ("triad-projection-open-mmap-only " ++ show e) False
+  check counter "triad-minus-projection-length" (checkProjection [one, two] [one] /= Right ())
+  check counter "triad-minus-projection-index" (checkProjection [one, two] [one, (2, hB, mB)] /= Right ())
+  check counter "triad-minus-projection-hsem" (checkProjection [one, two] [one, (1, flipHash hB, mB)] /= Right ())
+  check counter "triad-minus-projection-hmstg" (checkProjection [one, two] [one, (1, hB, flipHash mB)] /= Right ())
+  where
+    hA = mkHash "hsem:A"
+    hB = mkHash "hsem:B"
+    mA = mkHash "hmstg:A"
+    mB = mkHash "hmstg:B"
+    one = (0, hA, mA)
+    two = (1, hB, mB)
+    flipHash bs = B.map (1 +) bs
+    closePackIf (Right pack) = closePack pack
+    closePackIf (Left _) = return ()
 
 -- | TOC @(off, len)@ for a section tag ('Nothing' when absent).
 tocOffLen :: B.ByteString -> Word32 -> Maybe (Word64, Word64)

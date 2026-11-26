@@ -20,7 +20,16 @@
 --   cross-SCC @OptFacts@\/unfoldings);
 -- * selective cone invalidation (mutating a used helper recompiles its
 --   transitive callers while unrelated SCCs still hit);
--- * disk persistence round-trip (@write -> fresh load -> hit@).
+-- * hook verification (the lowering\/receipt hook fires once per miss
+--   with the exact @(module, occ, H_sem, projIdx)@, stays silent on
+--   hits, and its receipts\/link land in the stored entry);
+-- * disk persistence round-trip (@write -> fresh load -> hit@);
+-- * JSON round-trip\/refusal triad (entry\/symbol JSON encodes, pins
+--   its exact bytes, and every corrupt shape fails closed).
+--
+-- The last two legs are the @INV-QUAL-007@ triad for the disk\/JSON
+-- layer: golden regression literals, valid boundary inputs (@+@) and
+-- corrupt-input refusals (@-@) with zero tolerated crashes.
 --
 -- All fixtures live under a system temporary directory; the repository
 -- tree is never written to.
@@ -28,12 +37,14 @@ module Main (main) where
 
 import Control.Exception (SomeException, try)
 import Control.Monad (when)
-import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
-import Data.List (find, sort)
-import Data.Word (Word64)
+import Data.Char (ord)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
+import Data.List (find, isPrefixOf, sort)
+import Data.Word (Word64, Word8)
+import qualified Data.ByteString as BS
 import System.Directory (createDirectoryIfMissing, getTemporaryDirectory)
 import System.Exit (exitFailure)
-import System.FilePath ((</>))
+import System.FilePath ((</>), takeDirectory)
 import System.IO (hPutStrLn, stderr)
 import qualified Data.Set as Set
 
@@ -47,16 +58,24 @@ import GHC.Types.Var (Var, varName)
 import CoreSemCache
   ( Hash256
   , PropertyReceipt (..)
+  , SemOptFacts (..)
   , SemSummaryEntry (..)
   , SymbolEntry (..)
+  , decodeEntryJSON
+  , decodeSymbolsJSON
   , defaultMaxBytes
   , defaultMaxEntries
+  , encodeEntryJSON
+  , encodeSymbolsJSON
+  , hash256FromBytes
   , hash256Hex
   , insertSemCache
   , lookupSemCache
   , lookupSemSymbols
   , newCoreSemCache
   , readEntryDisk
+  , semEntryPath
+  , semSymPath
   )
 import CoreSemDriver
   ( DriverConfig (..)
@@ -299,6 +318,15 @@ soloMod = unlines
   [ "module Solo where"
   , "solo :: Int -> Int"
   , "solo x = x + 1"
+  ]
+
+hookMod :: String
+hookMod = unlines
+  [ "module HookM where"
+  , "hookFn :: Int -> Int"
+  , "hookFn x = x + 1"
+  , "hookOther :: Int -> Int"
+  , "hookOther x = x * 2"
   ]
 
 -- ------------------------------------------------------------ test 1: alpha + cache hit latency
@@ -631,6 +659,197 @@ testDiskRoundTrip ctx = do
                 return True
               else return False
 
+-- ------------------------------------------------------------ test 9: hook verification
+
+-- | The lowering\/receipt hook fires exactly once per cache miss with
+-- the outcome's own @(module, occ, H_sem, projIdx)@, stays silent on a
+-- full-hit rerun, and its receipts\/link are stored in the entry.
+testHook :: Ctx -> IO Bool
+testHook ctx = do
+  let name = "hook-verification"
+      src = ctxWork ctx </> "hook"
+      cache = ctxWork ctx </> "cache-hook"
+  createDirectoryIfMissing True src
+  writeFile (src </> "HookM.hs") hookMod
+  case hash256FromBytes (BS.replicate 32 0xAB) of
+    Left e -> failAt ctx name ("link hash literal rejected: " ++ e)
+    Right link -> do
+      callsRef <- newIORef ([] :: [(String, String, Hash256, Int)])
+      let hook m o h p = do
+            modifyIORef' callsRef ((m, o, h, p) :)
+            return (Just link, [PropertyReceipt "hook-prop" 11 50 True])
+          cfg = (graphCfg src cache) { dcHook = Just hook }
+      r1 <- compilePackageGraph cfg [src </> "HookM.hs"]
+      case r1 of
+        Left e -> failAt ctx name ("run1 failed: " ++ e)
+        Right res1 -> do
+          calls1 <- readIORef callsRef
+          let outs = [o | o <- pgrOutcomes res1, soModule o == "HookM"]
+              want = [(soModule o, occ, soSem o, p) | o <- outs, (occ, p) <- soSlots o]
+          ok1 <- req ctx name (length calls1 == length want && all (`elem` calls1) want)
+            ("run1 hook calls differ: got " ++ show (length calls1) ++ ", want " ++ show (length want))
+          ok2 <- req ctx name (not (null outs) && all (not . soCached) outs)
+            "run1 outcomes unexpectedly cached"
+          mDisk <- case projOf res1 "HookM" "hookFn" of
+            Nothing -> return Nothing
+            Just (h, p) -> readEntryDisk cache h p
+          ok3 <- case mDisk of
+            Nothing -> failAt ctx name "hookFn entry missing on disk after run1"
+            Just (e1, _) -> do
+              a <- req ctx name (semReceipts e1 == [PropertyReceipt "hook-prop" 11 50 True])
+                "hook receipts not stored in entry"
+              b <- req ctx name (semMstg e1 == Just link)
+                "hook H_mstg link not stored in entry"
+              return (a && b)
+          writeIORef callsRef []
+          r2 <- compilePackageGraph cfg [src </> "HookM.hs"]
+          case r2 of
+            Left e -> failAt ctx name ("run2 failed: " ++ e)
+            Right res2 -> do
+              calls2 <- readIORef callsRef
+              c <- req ctx name (null calls2)
+                ("run2 hook fired " ++ show (length calls2) ++ "x on a full hit")
+              d <- req ctx name (null (recompiledSccs res2))
+                "run2 recompiled on identical input"
+              if ok1 && ok2 && ok3 && c && d
+                then do
+                  putStrLn ("  hook fired " ++ show (length want) ++ "x on miss, 0x on hit")
+                  return True
+                else return False
+
+-- ------------------------------------------------------------ test 10: JSON triad
+
+-- | Byte-exact golden encoding of 'goldenEntry' (hand-written: every
+-- hex digit is fixed by the chosen input bytes, so encoder drift or a
+-- field-order change fails loudly here rather than downstream).
+goldenJsonString :: String
+goldenJsonString =
+  "{\"semHash\":\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\""
+  ++ ",\"projIdx\":3,\"arity\":2,\"isWhnf\":true,\"oneShotArgs\":[],\"strictArgs\":[0]"
+  ++ ",\"cprTag\":null,\"inlineSize\":17,\"unfolding\":\"010203\""
+  ++ ",\"mstg\":\"abababababababababababababababababababababababababababababababab\""
+  ++ ",\"receipts\":[{\"propertyId\":\"prop-a\",\"seed\":7,\"numTests\":100,\"passed\":true}]}"
+
+-- | ASCII bytes of a JSON literal (the golden is pure ASCII by construction).
+strBytes :: String -> BS.ByteString
+strBytes = BS.pack . map (fromIntegral . ord)
+
+-- | Replace the first occurrence of a needle (total: no match returns input).
+splice :: String -> String -> String -> String
+splice needle repl = go
+  where
+    go [] = []
+    go s@(c : cs)
+      | needle `isPrefixOf` s = repl ++ drop (length needle) s
+      | otherwise = c : go cs
+
+-- | @INV-QUAL-007@ triad for the entry\/symbol JSON layer: golden
+-- regression literals, valid boundary inputs (@+@) and corrupt-input
+-- refusals (@-@) with zero tolerated crashes or silent accepts.
+testJson :: Ctx -> IO Bool
+testJson ctx = do
+  let name = "json-roundtrip-refusal"
+  case (hash256FromBytes (BS.pack ([0 .. 31] :: [Word8])), hash256FromBytes (BS.replicate 32 0xAB)) of
+    (Right hSem, Right hMstg) -> do
+      let entry = SemSummaryEntry
+            { semHash = hSem
+            , semProjIdx = 3
+            , semFacts = SemOptFacts 2 True [] [0] Nothing 17
+            , semUnfolding = BS.pack ([1, 2, 3] :: [Word8])
+            , semMstg = Just hMstg
+            , semReceipts = [PropertyReceipt "prop-a" 7 100 True]
+            }
+      testJsonBody ctx name hSem entry
+    (Left e, Right _) -> failAt ctx name ("golden sem hash literal rejected: " ++ e)
+    (Right _, Left e) -> failAt ctx name ("golden mstg hash literal rejected: " ++ e)
+    (Left e1, Left e2) ->
+      failAt ctx name ("golden hash literals rejected: " ++ e1 ++ " / " ++ e2)
+
+-- | Body of 'testJson' once the golden hash literals check out.
+testJsonBody :: Ctx -> String -> Hash256 -> SemSummaryEntry -> IO Bool
+testJsonBody ctx name hSem entry = do
+  let golden = strBytes goldenJsonString
+  okEncode <- req ctx name (encodeEntryJSON entry == golden)
+    "golden entry encoding drifted"
+  okDecode <- req ctx name (decodeEntryJSON golden == Right entry)
+    "golden literal rejected by the parser"
+  okRound <- req ctx name (decodeEntryJSON (encodeEntryJSON entry) == Right entry)
+    "encode/decode round-trip broke"
+  let emptyEntry = SemSummaryEntry
+        { semHash = hSem
+        , semProjIdx = 0
+        , semFacts = SemOptFacts 0 False [] [] Nothing 0
+        , semUnfolding = BS.empty
+        , semMstg = Nothing
+        , semReceipts = []
+        }
+  okEmpty <- req ctx name (decodeEntryJSON (encodeEntryJSON emptyEntry) == Right emptyEntry)
+    "empty boundary entry rejected"
+  let symPlain = SymbolEntry 987 "unit-u" "ModM" "occ" "V" "File.hs" 1 2 3 4 hSem 0
+      symWide = SymbolEntry 988 "unit-u" "ModM" "caf\xE9" "V" "File.hs" 1000000 2000000 1000001 2000001 hSem 1
+      syms = [symPlain, symWide]
+  okSyms <- req ctx name (decodeSymbolsJSON (encodeSymbolsJSON syms) == Right syms)
+    "symbol sidecar round-trip broke"
+  okSymEmpty <- req ctx name (decodeSymbolsJSON (strBytes "[]") == Right [])
+    "empty symbol array rejected"
+  let bad =
+        [ ("truncated", BS.take (BS.length golden - 10) golden)
+        , ("empty", BS.empty)
+        , ("proj-string", strBytes (splice "\"projIdx\":3" "\"projIdx\":\"3\"" goldenJsonString))
+        , ("short-hash", strBytes (splice "0001020304050607" "000102030405060" goldenJsonString))
+        , ("bad-unfold-hex", strBytes (splice "\"unfolding\":\"010203\"" "\"unfolding\":\"01020z\"" goldenJsonString))
+        , ("mstg-number", strBytes (splice "\"mstg\":\"ab" "\"mstg\":42" goldenJsonString))
+        , ("receipts-object", strBytes (splice "\"receipts\":[" "\"receipts\":{" goldenJsonString))
+        , ("trailing-garbage", golden `BS.append` strBytes "}")
+        ]
+  badOk <- mapM (refusesEntry ctx name) bad
+  let symBad =
+        strBytes
+          ("[{\"costCenterId\":\"x\",\"unit\":\"u\",\"module\":\"M\",\"occ\":\"o\",\"ns\":\"V\""
+          ++ ",\"file\":\"F\",\"line1\":1,\"col1\":1,\"line2\":2,\"col2\":2"
+          ++ ",\"sem\":\"0000000000000000000000000000000000000000000000000000000000000000\""
+          ++ ",\"proj\":0}]")
+  okSymBad <- req ctx name (isLeftStr (decodeSymbolsJSON symBad)) "costCenterId string accepted"
+  okSymTrunc <- req ctx name (isLeftStr (decodeSymbolsJSON (BS.take 20 (encodeSymbolsJSON syms))))
+    "truncated symbol array accepted"
+  diskOk <- jsonDiskRefusal ctx name hSem entry
+  let good = and (okEncode : okDecode : okRound : okEmpty : okSyms : okSymEmpty : okSymBad : okSymTrunc : diskOk : badOk)
+  when good (putStrLn "  golden pinned, 8 corrupt entries + 2 corrupt symbol shapes refused")
+  return good
+
+-- | One corrupt entry shape must decode to 'Left' (never crash, never accept).
+refusesEntry :: Ctx -> String -> (String, BS.ByteString) -> IO Bool
+refusesEntry ctx name (label, bytes) =
+  req ctx name (isLeftStr (decodeEntryJSON bytes)) ("corrupt entry accepted: " ++ label)
+
+-- | 'Left' probe for 'Either String' (the linter bans 'fromJust'-style partials,
+-- so destructure explicitly).
+isLeftStr :: Either String a -> Bool
+isLeftStr (Left _) = True
+isLeftStr (Right _) = False
+
+-- | Corrupt bytes on disk fail closed: garbage at the entry path reads
+-- as 'Nothing', and a corrupt symbol sidecar still loads the entry
+-- with @[]@ symbols (documented best-effort sidecar behavior).
+jsonDiskRefusal :: Ctx -> String -> Hash256 -> SemSummaryEntry -> IO Bool
+jsonDiskRefusal ctx name hSem entry = do
+  let dir = ctxWork ctx </> "cache-json"
+      epath = semEntryPath dir hSem 3
+      spath = semSymPath dir hSem 3
+  createDirectoryIfMissing True (takeDirectory epath)
+  BS.writeFile epath (strBytes "not json at all {{{")
+  mGarbage <- readEntryDisk dir hSem 3
+  okGarbage <- req ctx name (mGarbage == Nothing) "garbage entry file loaded"
+  BS.writeFile epath (encodeEntryJSON entry)
+  BS.writeFile spath (strBytes "[{\"oops\"}]")
+  mSidecar <- readEntryDisk dir hSem 3
+  okSidecar <- case mSidecar of
+    Just (e1, []) -> req ctx name (e1 == entry) "entry differs under corrupt sidecar"
+    Just (_, leaked) ->
+      failAt ctx name ("corrupt symbol sidecar leaked " ++ show (length leaked) ++ " rows")
+    Nothing -> failAt ctx name "corrupt symbol sidecar refused the entry"
+  return (okGarbage && okSidecar)
+
 -- ------------------------------------------------------------ main
 
 main :: IO ()
@@ -649,8 +868,10 @@ main = do
   runCheck ctx "zero-cascade" (testCascade ctx)
   runCheck ctx "selective-cone-invalidation" (testCone ctx)
   runCheck ctx "disk-round-trip" (testDiskRoundTrip ctx)
+  runCheck ctx "hook-verification" (testHook ctx)
+  runCheck ctx "json-roundtrip-refusal" (testJson ctx)
   n <- readIORef failsRef
-  putStrLn ("coresem-hasher-check: " ++ show (8 - n) ++ "/8 checks passed")
+  putStrLn ("coresem-hasher-check: " ++ show (10 - n) ++ "/10 checks passed")
   when (n > 0) $ do
     hPutStrLn stderr ("coresem-hasher-check: " ++ show n ++ " check(s) FAILED")
     exitFailure

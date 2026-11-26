@@ -1210,7 +1210,7 @@ check-cas-slice4-build: ## Build the Slice 4 Core semantic-hash acceptance check
 	  native-hs/core-sem-cas/CoreSemHasherCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/core-sem-cas/bin/core-sem-hasher-check" $$CRYPTO
 
-check-cas-slice4: check-cas-slice4-build ## Run the Slice 4 Core semantic-hash acceptance check (8/8, exit nonzero on failure)
+check-cas-slice4: check-cas-slice4-build ## Run the Slice 4 Core semantic-hash acceptance check (10/10, exit nonzero on failure)
 	@timeout -k 10 600 "$(BUILD_ROOT)/core-sem-cas/bin/core-sem-hasher-check"
 
 .PHONY: check-llvm-bitcode-build
