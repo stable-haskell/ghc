@@ -1,0 +1,24 @@
+{
+  "id": "wheel-sieve1",
+  "tier": 2,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "limit": 5000
+  },
+  "parameter_bounds": {
+    "limit": [
+      1000,
+      50000
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "deterministic prime count below limit with seed-mod-2 offset on limit",
+  "notes": "NoFib imaginary wheel-sieve1 style: 2/3/5-wheel list sieve, no precomputed table."
+}

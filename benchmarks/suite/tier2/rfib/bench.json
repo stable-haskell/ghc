@@ -1,0 +1,24 @@
+{
+  "id": "rfib",
+  "tier": 2,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "n": 100000
+  },
+  "parameter_bounds": {
+    "n": [
+      1000,
+      1000000
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "deterministic right-leaning iterative Fibonacci with seed-mod-2 offset on n",
+  "notes": "NoFib imaginary rfib style: iterative pair-threading, distinct denominator from naive fib."
+}

@@ -1,0 +1,24 @@
+{
+  "id": "bernoulli",
+  "tier": 2,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "m": 20
+  },
+  "parameter_bounds": {
+    "m": [
+      10,
+      22
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "exact Rational recurrence; nonzero even-index Bernoulli numerator+denominator fold",
+  "notes": "NoFib imaginary bernouilli style: exact-Rational recurrence, no floats or memo table."
+}

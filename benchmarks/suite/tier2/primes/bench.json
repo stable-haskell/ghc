@@ -1,0 +1,24 @@
+{
+  "id": "primes",
+  "tier": 2,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "count": 2000
+  },
+  "parameter_bounds": {
+    "count": [
+      100,
+      10000
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "deterministic sum of first N primes with seed-mod-2 offset on N",
+  "notes": "NoFib primes style: genuine trial division, no memo table."
+}

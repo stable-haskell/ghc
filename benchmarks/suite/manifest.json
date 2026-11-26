@@ -244,6 +244,62 @@
       ]
     },
     {
+      "id": "bernoulli",
+      "tier": 2,
+      "path": "tier2/bernoulli",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "m": 20
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "primes",
+      "tier": 2,
+      "path": "tier2/primes",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "count": 2000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "rfib",
+      "tier": 2,
+      "path": "tier2/rfib",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "n": 100000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "wheel-sieve1",
+      "tier": 2,
+      "path": "tier2/wheel-sieve1",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "limit": 5000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
       "id": "atomic-primops-cas",
       "tier": 3,
       "path": "tier3/atomic-primops-cas",
