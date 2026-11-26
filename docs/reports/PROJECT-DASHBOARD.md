@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `2af8cf601` - master - Generated 2026-11-26 21:35 UTC.
+HEAD `2e34afc9f` - master - Generated 2026-11-26 23:38 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,9 +8,9 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
-- Island consolidation: 228 -> 33 dirs (90.3% retired)
-- TODO: 138 / 162 (85.2% [x]); flags: 122 permanent, 255 slated for retirement
-- Fleet: 142 commits / 24h; 22 worktrees tracked
+- Island consolidation: 228 -> 29 dirs (92.1% retired)
+- TODO: 138 / 162 (85.2% [x]); flags: 122 permanent, 256 slated for retirement
+- Fleet: 160 commits / 24h; 22 worktrees tracked
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
@@ -21,7 +21,7 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | PROD CUTOVER | 100% | 65% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired (e04200dbe, d57a93f4f) | Splice PureTH hook directly into the jvm-unknown-java25-ghc driver and burn down the ~334 BLOCKED TH/QuasiQuote testsuite cells. |
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | ACTIVE | 80% | 62% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector | Land the WO-P1 zero-/tmp PATH="" unified driver cutover, then delete -dynamic-too. |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | ACTIVE | 85% | 50% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack | Prove GreenCst edit-script commutation over all 207 boot modules and clear JCStress litmus on the DAP runtime gate. |
-| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 90% | 90% | 228 -> 33 dirs (90.3% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
+| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 92% | 92% | 228 -> 29 dirs (92.1% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | QUALIFYING | 88% | 70% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x. |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 96% | 84% | 5,729/6,069 stock (94.4%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 90% | 58% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images | Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns. |
@@ -41,18 +41,18 @@ Work-breakdown audit: 9 IN_FLIGHT, 16 READY_PARALLEL, 11 DEP_GATED across 11 inc
 
 ## Recent master Landings
 
-- `2af8cf601` 2026-11-27 04:44 [PERF] feat(lane5d): BigNat fast show and medium-limb arith triad Wave42BigNatFastShowAndArithCheck (WO-RTS-BIGNAT-SUB2X)
-- `2dd0f9a7e` 2026-11-27 05:40 [GEN] feat(pureth,cpp): integrate CPP + PureTH multi-module compilation Slice 5
-- `2aa288965` 2026-11-27 05:30 [RTS] feat(rts,prof): Slice 5 allocation accounting and .prof summary parity
-- `9eb45352a` 2026-11-27 05:12 [GEN] feat(ghcd): Slice 5 live stdio JSON-RPC integration and sub-2ms repair latency
-- `162dbb74e` 2026-11-27 05:32 [GEN] fix(closure): include GHC.Internal.Types for wired-in KindRep and TyCon reps
-- `bc699025a` 2026-11-27 05:10 [PIXEL] fix(matrix): warm JVM compiles opt out of frontend co-tuning for fidelity
-- `46137a5b8` 2026-11-27 05:49 [PERF] perf(bench): restore BenchmarkHarness inline discipline for JVM parity
-- `535b92c22` 2026-11-27 05:01 [GEN] refactor(cli,tests): rename worker-encoder-bin to t1-encoder-bin; zero worker-encoder refs
-- `aebe2daf5` 2026-11-27 04:55 [CONSOLIDATION] refactor(native-hs): drop stale worker-encoder paths after jstg fold
-- `1efd9522f` 2026-11-27 04:55 [CONSOLIDATION] refactor(native-hs): fold worker-encoder into jstg (INV-QUAL-001)
-- `5f238de7f` 2026-11-27 04:37 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-16 commits
-- `8612e310b` 2026-11-27 04:24 [STACKAGE] feat(ecosystem): flagship multi-module admission & runtime parity Slice 5
+- `2e34afc9f` 2026-11-27 08:38 [GEN] Lane 7E: s390x NCG Slice 1 (WO-S390X-NCG-SLICE1)
+- `977ecd9f7` 2026-11-27 08:38 [RTS] feat(lane5e): pre-bound critical(false) ccall unsafe fast path + triad (WO-RTS-FFI-UNSAFE-DIRECT)
+- `fceef3b0b` 2026-11-27 08:13 [RTS] feat(rts,prof): Slice 6 multi-module call-graph, async/STM unwind, fail-closed CCS
+- `ca73a6739` 2026-11-27 07:47 [CAS/IR] feat(pkg-cas): Slice 5 multi-module closure invalidation
+- `51e3b3087` 2026-11-27 08:10 [CONSOLIDATION] refactor(native-hs): fold artifact-abi, proc-adapter, prune islands; repair canonical-rts closure and scanner root
+- `d01e34201` 2026-11-27 07:43 [PERF] perf(compiler,w43): single-division unsigned quotRemWord# and quotRemWord2# fast path
+- `2c117e51e` 2026-11-27 07:26 [PIXEL] fix(pixel-matrix): use position:fixed for #compTip so hover tracks cursor
+- `2089e71f8` 2026-11-27 07:22 [PIXEL] pixel-matrix: record end-of-run summary and show on hover
+- `5395ac683` 2026-11-27 07:25 [CONSOLIDATION] chore(integrate): reconcile Batch-18 ghcd/codegen path, GHC 9.14 foldl' import, and flag-sprawl registry
+- `572bc0167` 2026-11-27 06:50 [PIXEL] Add stacked test-composition-over-time chart to pixel matrix viewer
+- `9e5d167e6` 2026-11-27 06:54 [RTS] feat(ecosystem): flagship STM/binary/crypto multi-module live parity Slice 6
+- `474e1e92d` 2026-11-27 06:16 [GEN] feat(ghcd): Slice 6 live JVM DAP session pause/inspect/resume integration
 
 ## Dependency Graph
 
@@ -65,7 +65,7 @@ flowchart LR
     pure-th["PureTH (Zero iserv) (100/65)"]
     zero-io-pkg-cas["Zero-IO .pkg-cas Driver (80/62)"]
     ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (85/50)"]
-    qual-consolidation["Island + Flag Consolidation (90/90)"]
+    qual-consolidation["Island + Flag Consolidation (92/92)"]
     jvm-performance["JVM Perf (Waves <2x/<1x) (88/70)"]
     testsuite-pixel["Pixel Matrix (10,796) (96/84)"]
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (90/58)"]
@@ -105,27 +105,27 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling flagship-apps ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ccs-profiling jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 ## Recent master Landings
 
-- `2af8cf601` 2026-11-27 04:44 [PERF] feat(lane5d): BigNat fast show and medium-limb arith triad Wave42BigNatFastShowAndArithCheck (WO-RTS-BIGNAT-SUB2X)
-- `2dd0f9a7e` 2026-11-27 05:40 [GEN] feat(pureth,cpp): integrate CPP + PureTH multi-module compilation Slice 5
-- `2aa288965` 2026-11-27 05:30 [RTS] feat(rts,prof): Slice 5 allocation accounting and .prof summary parity
-- `9eb45352a` 2026-11-27 05:12 [GEN] feat(ghcd): Slice 5 live stdio JSON-RPC integration and sub-2ms repair latency
-- `162dbb74e` 2026-11-27 05:32 [GEN] fix(closure): include GHC.Internal.Types for wired-in KindRep and TyCon reps
-- `bc699025a` 2026-11-27 05:10 [PIXEL] fix(matrix): warm JVM compiles opt out of frontend co-tuning for fidelity
-- `46137a5b8` 2026-11-27 05:49 [PERF] perf(bench): restore BenchmarkHarness inline discipline for JVM parity
-- `535b92c22` 2026-11-27 05:01 [GEN] refactor(cli,tests): rename worker-encoder-bin to t1-encoder-bin; zero worker-encoder refs
-- `aebe2daf5` 2026-11-27 04:55 [CONSOLIDATION] refactor(native-hs): drop stale worker-encoder paths after jstg fold
-- `1efd9522f` 2026-11-27 04:55 [CONSOLIDATION] refactor(native-hs): fold worker-encoder into jstg (INV-QUAL-001)
-- `5f238de7f` 2026-11-27 04:37 [CONSOLIDATION] chore(flag-sprawl): refresh registry after Batch-16 commits
-- `8612e310b` 2026-11-27 04:24 [STACKAGE] feat(ecosystem): flagship multi-module admission & runtime parity Slice 5
+- `2e34afc9f` 2026-11-27 08:38 [GEN] Lane 7E: s390x NCG Slice 1 (WO-S390X-NCG-SLICE1)
+- `977ecd9f7` 2026-11-27 08:38 [RTS] feat(lane5e): pre-bound critical(false) ccall unsafe fast path + triad (WO-RTS-FFI-UNSAFE-DIRECT)
+- `fceef3b0b` 2026-11-27 08:13 [RTS] feat(rts,prof): Slice 6 multi-module call-graph, async/STM unwind, fail-closed CCS
+- `ca73a6739` 2026-11-27 07:47 [CAS/IR] feat(pkg-cas): Slice 5 multi-module closure invalidation
+- `51e3b3087` 2026-11-27 08:10 [CONSOLIDATION] refactor(native-hs): fold artifact-abi, proc-adapter, prune islands; repair canonical-rts closure and scanner root
+- `d01e34201` 2026-11-27 07:43 [PERF] perf(compiler,w43): single-division unsigned quotRemWord# and quotRemWord2# fast path
+- `2c117e51e` 2026-11-27 07:26 [PIXEL] fix(pixel-matrix): use position:fixed for #compTip so hover tracks cursor
+- `2089e71f8` 2026-11-27 07:22 [PIXEL] pixel-matrix: record end-of-run summary and show on hover
+- `5395ac683` 2026-11-27 07:25 [CONSOLIDATION] chore(integrate): reconcile Batch-18 ghcd/codegen path, GHC 9.14 foldl' import, and flag-sprawl registry
+- `572bc0167` 2026-11-27 06:50 [PIXEL] Add stacked test-composition-over-time chart to pixel matrix viewer
+- `9e5d167e6` 2026-11-27 06:54 [RTS] feat(ecosystem): flagship STM/binary/crypto multi-module live parity Slice 6
+- `474e1e92d` 2026-11-27 06:16 [GEN] feat(ghcd): Slice 6 live JVM DAP session pause/inspect/resume integration
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - jvm-temurin-O2: 7,648/10,796 (70.8%)
-- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: idle - reachable, queue idle
+- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --jvm both --opt O1 --json /private/tmp/w42-runs/w43-b18-war
 - aarch64-darwin-5.lan: idle - reachable, queue idle
