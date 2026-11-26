@@ -1,0 +1,215 @@
+{
+  "generated_by": "scripts/run_hs_cpp_oracle.py",
+  "tool": "clang",
+  "tool_version": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+  "padding": 8,
+  "cases": [
+    {
+      "id": "basic.hs",
+      "kind": "parity",
+      "source": "basic.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "byte-identical (690 bytes)"
+    },
+    {
+      "id": "minver.hs",
+      "kind": "parity",
+      "source": "minver.hs",
+      "args": [
+        "-DMIN_VERSION_base(maj,min,pl)=((maj)*1000000+(min)*1000+(pl))"
+      ],
+      "status": "pass",
+      "detail": "byte-identical (523 bytes)"
+    },
+    {
+      "id": "quotes.hs",
+      "kind": "parity",
+      "source": "quotes.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "byte-identical (670 bytes)"
+    },
+    {
+      "id": "spacing.hs",
+      "kind": "parity",
+      "source": "spacing.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "byte-identical (653 bytes)"
+    },
+    {
+      "id": "ifexpr.hs",
+      "kind": "parity",
+      "source": "ifexpr.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "byte-identical (420 bytes)"
+    },
+    {
+      "id": "include.hs",
+      "kind": "parity",
+      "source": "include.hs",
+      "args": [
+        "-I",
+        "include"
+      ],
+      "status": "pass",
+      "detail": "byte-identical (830 bytes)"
+    },
+    {
+      "id": "predefined.hs",
+      "kind": "parity",
+      "source": "predefined.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "byte-identical (389 bytes)"
+    },
+    {
+      "id": "neg-unterminated-if.hs",
+      "kind": "neg",
+      "source": "neg-unterminated-if.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "both refused (ref exit 1, native exit 1): hs-cpp-oracle-driver: cpp refused: CppError {cppErrorFile = \"neg-unterminated-if.hs\", cppErrorLine = 0, cppErrorMessage = \"unterminated conditional directive\"}"
+    },
+    {
+      "id": "neg-divzero-if.hs",
+      "kind": "neg",
+      "source": "neg-divzero-if.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "both refused (ref exit 1, native exit 1): cpp-oracle-driver: cpp refused: CppError {cppErrorFile = \"neg-divzero-if.hs\", cppErrorLine = 4, cppErrorMessage = \"division by zero in preprocessor expression\"}"
+    },
+    {
+      "id": "neg-modzero-if.hs",
+      "kind": "neg",
+      "source": "neg-modzero-if.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "both refused (ref exit 1, native exit 1): pp-oracle-driver: cpp refused: CppError {cppErrorFile = \"neg-modzero-if.hs\", cppErrorLine = 4, cppErrorMessage = \"remainder by zero in preprocessor expression\"}"
+    },
+    {
+      "id": "neg-cycle.hs",
+      "kind": "neg",
+      "source": "neg-cycle.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "both refused (ref exit 1, native exit 1): hs-cpp-oracle-driver: cpp refused: CppError {cppErrorFile = \"./neg-cycle-b.h\", cppErrorLine = 1, cppErrorMessage = \"include cycle\"}"
+    },
+    {
+      "id": "neg-missing-include.hs",
+      "kind": "neg",
+      "source": "neg-missing-include.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "both refused (ref exit 1, native exit 1): hs-cpp-oracle-driver: cpp refused: CppError {cppErrorFile = \"neg-missing-include.hs\", cppErrorLine = 0, cppErrorMessage = \"file not found: does-not-exist-zz.h\"}"
+    },
+    {
+      "id": "neg-arity.hs",
+      "kind": "neg",
+      "source": "neg-arity.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "both refused (ref exit 1, native exit 1): hs-cpp-oracle-driver: cpp refused: CppError {cppErrorFile = \"neg-arity.hs\", cppErrorLine = 5, cppErrorMessage = \"wrong number of arguments in macro invocation\"}"
+    },
+    {
+      "id": "neg-bad-directive.hs",
+      "kind": "neg",
+      "source": "neg-bad-directive.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "both refused (ref exit 1, native exit 1): -oracle-driver: cpp refused: CppError {cppErrorFile = \"neg-bad-directive.hs\", cppErrorLine = 4, cppErrorMessage = \"invalid preprocessing directive: frobnicate\"}"
+    },
+    {
+      "id": "neg-float-if.hs",
+      "kind": "neg",
+      "source": "neg-float-if.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "both refused (ref exit 1, native exit 1): hs-cpp-oracle-driver: cpp refused: CppError {cppErrorFile = \"\", cppErrorLine = 0, cppErrorMessage = \"floating point literal in preprocessor expression\"}"
+    },
+    {
+      "id": "neg-else-noif.hs",
+      "kind": "neg",
+      "source": "neg-else-noif.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "both refused (ref exit 1, native exit 1): hs-cpp-oracle-driver: cpp refused: CppError {cppErrorFile = \"neg-else-noif.hs\", cppErrorLine = 4, cppErrorMessage = \"#else without #if\"}"
+    },
+    {
+      "id": "neg-error-directive.hs",
+      "kind": "neg",
+      "source": "neg-error-directive.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "both refused (ref exit 1, native exit 1): hs-cpp-oracle-driver: cpp refused: CppError {cppErrorFile = \"neg-error-directive.hs\", cppErrorLine = 4, cppErrorMessage = \"#error deliberate refusal probe\"}"
+    },
+    {
+      "id": "neg-unterminated-comment.hs",
+      "kind": "neg",
+      "source": "neg-unterminated-comment.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "both refused (ref exit 1, native exit 1): hs-cpp-oracle-driver: cpp refused: CppError {cppErrorFile = \"neg-unterminated-comment.hs\", cppErrorLine = 4, cppErrorMessage = \"unterminated /* comment\"}"
+    },
+    {
+      "id": "feat-datakinds",
+      "kind": "parity",
+      "source": "feat_datakinds.hs",
+      "args": [
+        "-D",
+        "MIN_VERSION_base(maj,min,pl)=((maj)*1000000+(min)*1000+(pl))",
+        "-D",
+        "darwin_HOST_OS=1"
+      ],
+      "status": "pass",
+      "detail": "byte-identical (720 bytes)"
+    },
+    {
+      "id": "feat-blockcomment",
+      "kind": "parity",
+      "source": "feat_blockcomment.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "byte-identical (531 bytes)"
+    },
+    {
+      "id": "feat-birdtrack",
+      "kind": "parity",
+      "source": "feat_birdtrack.lhs",
+      "args": [],
+      "status": "pass",
+      "detail": "byte-identical (224 bytes)"
+    },
+    {
+      "id": "feat-neg-malformed-directive",
+      "kind": "neg",
+      "source": "feat_neg_malformed_directive.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "both refused (ref exit 1, native exit 1): hs-cpp-oracle-driver: cpp refused: CppError {cppErrorFile = \"feat_neg_malformed_directive.hs\", cppErrorLine = 2, cppErrorMessage = \"macro name missing\"}"
+    },
+    {
+      "id": "feat-neg-unclosed-if",
+      "kind": "neg",
+      "source": "feat_neg_unclosed_if.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "both refused (ref exit 1, native exit 1): hs-cpp-oracle-driver: cpp refused: CppError {cppErrorFile = \"feat_neg_unclosed_if.hs\", cppErrorLine = 0, cppErrorMessage = \"unterminated conditional directive\"}"
+    },
+    {
+      "id": "real-llvmbitcodewriter",
+      "kind": "parity",
+      "source": "real_LlvmBitcodeWriter.hs",
+      "args": [],
+      "status": "pass",
+      "detail": "byte-identical (90306 bytes)"
+    }
+  ],
+  "summary": {
+    "total": 24,
+    "passed": 24,
+    "failed": 0
+  }
+}

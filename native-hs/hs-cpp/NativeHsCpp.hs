@@ -1566,23 +1566,22 @@ dirOf p = case break (== '/') (reverse p) of
     dir -> dir
 
 -- | Join a search directory and a file name without doubling slashes.
--- Absolute names pass through unchanged.
+-- Absolute names pass through unchanged.  The join is verbatim: a
+-- leading @./@ on the directory survives into the display path,
+-- matching the reference tool (Apple clang 21 shows
+-- @# 1 "./include/leaf.h" 1@ for a nested quote-include and
+-- @# 1 "./include/angled.h" 1@ for @-I ./include@; a past @stripDots@
+-- helper wrongly deleted that prefix and broke byte identity).
 joinDir :: FilePath -> FilePath -> FilePath
 joinDir dir name
   | take 1 name == "/" = name
   | null dir || dir == "." = "./" ++ name
-  | lastIsSlash dir = stripDots dir ++ name
-  | otherwise = stripDots dir ++ "/" ++ name
+  | lastIsSlash dir = dir ++ name
+  | otherwise = dir ++ "/" ++ name
   where
     lastIsSlash d = case reverse d of
       '/' : _ -> True
       _ -> False
-    -- The reference tool canonicalizes directory display names, so a
-    -- leading @./@ never survives past the first path segment (only a
-    -- bare @.@ keeps its @./@ prefix).
-    stripDots d = case d of
-      '.' : '/' : rest -> stripDots rest
-      _ -> d
 
 -- | Lexical canonicalization: absolutize against the base directory and
 -- resolve @.@ and @..@ segments (purely textual, no filesystem access).
