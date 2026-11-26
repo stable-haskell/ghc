@@ -6330,7 +6330,7 @@
       "default": "str(FRONTEND",
       "production_reads": 0,
       "production_mentions": 2,
-      "test_refs": 13,
+      "test_refs": 19,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -6380,49 +6380,85 @@
         },
         {
           "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
-          "line": 66,
+          "line": 64,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
-          "line": 67,
+          "line": 65,
           "role": "read",
           "detail": "get=str(FRONTEND"
         },
         {
           "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
-          "line": 171,
+          "line": 169,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
-          "line": 184,
+          "line": 182,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
-          "line": 221,
+          "line": 220,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
-          "line": 237,
+          "line": 236,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
-          "line": 254,
+          "line": 253,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
           "line": 274,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_11a_triad.py",
+          "line": 108,
+          "role": "read",
+          "detail": "get=str(FRONTEND"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_11a_triad.py",
+          "line": 272,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_11a_triad.py",
+          "line": 288,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_11a_triad.py",
+          "line": 304,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_11a_triad.py",
+          "line": 321,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_11a_triad.py",
+          "line": 346,
           "role": "mention",
           "detail": "mention"
         }
@@ -6918,7 +6954,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 2,
+      "test_refs": 3,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -6926,13 +6962,19 @@
       "defining": [
         {
           "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
-          "line": 87,
+          "line": 85,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_frontend_cli_diagnostics_triad.py",
-          "line": 91,
+          "line": 89,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_11a_triad.py",
+          "line": 124,
           "role": "read",
           "detail": "get="
         }
@@ -7030,9 +7072,9 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
-      "production_reads": 6,
-      "production_mentions": 40,
-      "test_refs": 75,
+      "production_reads": 8,
+      "production_mentions": 54,
+      "test_refs": 88,
       "override_refs": 2,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:21",
@@ -14624,10 +14666,10 @@
       "bucket": "keep-diagnostic",
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
-      "production_reads": 2,
-      "production_mentions": 7,
-      "test_refs": 5,
-      "override_refs": 1,
+      "production_reads": 3,
+      "production_mentions": 11,
+      "test_refs": 15,
+      "override_refs": 3,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -14652,37 +14694,67 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 145,
+          "line": 187,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 148,
+          "line": 193,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 344,
+          "line": 201,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 349,
-          "role": "read",
-          "detail": "get"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 350,
+          "line": 210,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 460,
+          "line": 211,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 465,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 470,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 471,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 558,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 588,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 595,
           "role": "mention",
           "detail": "mention"
         },
@@ -14709,6 +14781,66 @@
           "line": 704,
           "role": "set",
           "detail": "set"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
+          "line": 998,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
+          "line": 1010,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
+          "line": 1140,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
+          "line": 1151,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
+          "line": 1164,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
+          "line": 1164,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
+          "line": 1207,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
+          "line": 1247,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
+          "line": 1247,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
+          "line": 1262,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "tests/foundation/test_runtests_ingestor.py",
