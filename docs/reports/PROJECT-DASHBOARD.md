@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `e0afbfc4e` - master - Generated 2026-11-26 05:52 UTC.
+HEAD `d7819e88a` - master - Generated 2026-11-26 07:36 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,8 +9,8 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
 - Island consolidation: 228 -> 53 dirs (81.0% retired)
-- TODO: 138 / 162 (85.2% [x]); flags: 120 permanent, 279 slated for retirement
-- Fleet: 80 commits / 24h; 22 worktrees tracked
+- TODO: 138 / 162 (85.2% [x]); flags: 120 permanent, 263 slated for retirement
+- Fleet: 79 commits / 24h; 22 worktrees tracked
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
@@ -33,22 +33,22 @@ Work-breakdown audit: 9 IN_FLIGHT, 18 READY_PARALLEL, 14 DEP_GATED across 11 inc
 
 ## Recent master Landings
 
+- `d7819e88a` 2026-11-26 16:18 [PERF] test(canon-mb5): tier2 + NoFib-kernel live canonical triad (WO-CANON-MB-PHASE5)
+- `55e224864` 2026-11-26 15:50 [PIXEL] Pixel warm batch worker: resident compile JVM + matrix wiring
+- `9d8444e79` 2026-11-26 15:38 [GEN] feat(driver): add modular FrontendPhaseHooks and DriverPhaseHooks seams (WO-DRIVER-PHASE-HOOKS)
+- `87aa4db50` 2026-11-26 15:29 [CONSOLIDATION] chore(flag-sprawl): sync registry metrics after Batch-3 commits
+- `ea581375b` 2026-11-26 15:15 [PIXEL] fix(testsuite-matrix): link only the primary source and canonicalize runner spellings
+- `bc5a83ff9` 2026-11-26 15:00 [PERF] chore(flag-sprawl): retire committed-on Wave 21/22B/28F/33B/33C/34F/34M kill switches
+- `c677788bd` 2026-11-26 15:00 [PIXEL] test(canon-mb4): full-tier1-matrix live canonical triad (WO-CANON-MB-PHASE4)
+- `bd548f820` 2026-11-26 14:59 [PERF] feat(canon-mb4/stackage-w4): constructor-priority lowering, prune-externals fix, wave4 triage triad
+- `4e7b0429c` 2026-11-26 14:55 [RTS] rts(w42): Pap saturation fast path (devirtualized counts + outlined bulk install)
+- `9c363a508` 2026-11-26 14:52 [GEN] feat(dashboard): add aarch64-darwin-1.lan and aarch64-darwin-5.lan to remote fleet
 - `e0afbfc4e` 2026-11-26 14:38 [GEN] chore(dashboard): refresh live fleet, Batch-3 slots, and remote progress
 - `53e8f2832` 2026-11-26 14:32 [CONSOLIDATION] chore(flag-sprawl): refresh metric refs after Batch-2 cherry-picks
-- `981723326` 2026-11-26 14:31 [PIXEL] fix(dashboard): fix false offline probe on zsh hosts without pixel-runs dir
-- `40aa0a803` 2026-11-26 14:10 [PIXEL] Pixel matrix multi-way UX: legend decodes FAIL:* codes + 4-facet triad (WO-PIXEL-MULTIWAY-UX)
-- `5dce2728a` 2026-11-26 14:05 [GEN] Clean Note cross-refs and partial functions across tree (WO-QUAL-004-NOTE-LINT)
-- `3149ffada` 2026-11-26 13:58 [PIXEL] fix(driver): forward testsuite GHC flag shapes instead of exit-2 rejection
-- `9660df92e` 2026-11-26 13:47 [GEN] feat(dashboard): add project progress and live-operations cockpit (WO-PROJECT-PROGRESS-DASHBOARD)
-- `7f3c79ef1` 2026-11-26 13:17 [GEN] docs(todo): add simplex-chat and cardano-node to flagship application suite
-- `2702710f7` 2026-11-26 13:11 [PERF] chore(perf): ingest Wave 41 NoFib --speed fast A/B results for iso-w41-03..07
-- `4c350c9dc` 2026-11-26 12:59 [PIXEL] chore(flag-sprawl): refresh registry after runtests + Q5 remaining folds
-- `3327d1d16` 2026-11-26 12:44 [CONSOLIDATION] Fold remaining native-hs micro-islands into domain packages (WO-Q5-REMAINING-ISLANDS)
-- `6e9ade30b` 2026-11-26 12:41 [PERF] feat(canon-mb): live Phase-3 wave verdicts and fail-closed ingest
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - jvm-temurin-optasm: 6,861/10,796 (63.6%)
-- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --jvm both --opt O1 --reuse-native-from /private/tmp/w41-tru
+- aarch64-darwin-3.lan: active - jvm-temurin-optasm: 8,611/10,796 (79.8%)
+- aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: idle - reachable, queue idle
