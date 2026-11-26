@@ -203,6 +203,36 @@ final class Codegen {
     return Boolean.getBoolean(PROF_ATTRIBUTION_PROPERTY);
   }
 
+  /**
+   * Slice-4 auto-SCC granularity property (See Note [Profiling
+   * Attribution in Codegen]). Armed by the driver from {@code
+   * CcsProfPhaseHook} ({@code -fprof-auto*} last-wins: {@code all},
+   * {@code top}, {@code exported}, {@code calls}; {@code none} when only
+   * {@code -prof} armed the gate). Read at emit time so A/B measurement
+   * compiles the module twice. Unset defaults to {@code all} when the
+   * attribution gate is armed (Slice-2 behavior, unchanged) and {@code
+   * none} when it is off.
+   *
+   * <p>Consumption rule: top-level entry pushes fire for every scope (the
+   * entries are top-level either way); nested-tick attribution keys on
+   * this scope once nested ticks carry their centre identity (frontend
+   * work: the pinned adapter currently collapses every {@code ProfNote}
+   * to a bare {@code prof} tick, so nested scopes have nothing to name
+   * yet — recording without over-attributing).
+   */
+  static final String PROF_SCOPE_PROPERTY = "ghcjvm.codegen.profScope";
+
+  static String profScope() {
+    String scope = System.getProperty(PROF_SCOPE_PROPERTY);
+    if (scope != null) {
+      scope = scope.trim().toLowerCase(java.util.Locale.ROOT);
+      if (!scope.isEmpty()) {
+        return scope;
+      }
+    }
+    return profilingAttribution() ? "all" : "none";
+  }
+
   /*
    * Note [Profiling Attribution in Codegen]
    *
@@ -263,6 +293,18 @@ final class Codegen {
    * replayed body (a documented limitation — never a silent
    * misattribution, since no centre is pushed and the live counters
    * record nothing for the bypassed entry).
+   *
+   * <p>Slice 4 records the {@code -fprof-auto*} granularity ({@code
+   * CcsProfPhaseHook} last-wins scope published as {@code
+   * ghcjvm.codegen.profScope}, read here via {@link #profScope}):
+   * {@code all}, {@code top}, {@code exported}, {@code calls}, or {@code
+   * none}. Top-level entry pushes fire for every scope; nested-tick
+   * attribution keys on this scope once nested ticks carry their centre
+   * identity (frontend work — the pinned adapter collapses every {@code
+   * ProfNote} to a bare {@code prof} tick today, so nested scopes have
+   * nothing to name yet). The RTS half gains the raise-site snapshot
+   * ({@code CostCentreStack.stampRaiseSite}) so {@code +RTS -xc} renders
+   * the raising CCS, plus the GHC-shaped canonical summary writer.
    */
   /**
    * Wave 41-02 (iso-w41-02): unboxed scalar-result thunk gate. When {@code

@@ -50,10 +50,36 @@ public final class CcsProfPhaseHook implements DriverPhaseHooks {
    * attribution, {@code xc} arms {@code -xc} exception traces, {@code
    * fprofAuto} records that a {@code -fprof-auto*} compile flag was
    * seen (Slice-2 codegen emission: the backend build JVM is armed via
-   * {@link #compileJvmArgs}), and {@code profOutput} is the {@code
-   * -po} output path, or null for the default.
+   * {@link #compileJvmArgs}), {@code profAutoScope} records <em>which</em>
+   * {@code -fprof-auto*} variant won last-wins (Slice-4 granularity), and
+   * {@code profOutput} is the {@code -po} output path, or null for the
+   * default.
    */
-  public record CcsProfOptions(boolean prof, boolean xc, boolean fprofAuto, String profOutput) {}
+  public record CcsProfOptions(
+      boolean prof, boolean xc, boolean fprofAuto, ProfAutoScope profAutoScope, String profOutput) {}
+
+  /**
+   * Slice-4 auto-SCC granularity (See Note [Profiling Attribution in
+   * Codegen] in {@code ghcjvm.compiler.Codegen}).
+   *
+   * <p>Mirrors the pinned GHC 9.14 spellings one-to-one: {@code -fprof-auto}
+   * annotates all bindings, {@code -fprof-auto-top} top-level bindings
+   * only, {@code -fprof-auto-exported} exported bindings, {@code
+   * -fprof-auto-calls} call sites; {@code NONE} means no auto variant is
+   * armed (never seen, or disarmed last-wins by {@code -fno-prof*}).
+   * Unknown {@code -fprof-auto*} suffixes still parse permissively as
+   * {@link #ALL} (Slice-2 acceptance is unchanged); only {@code -fno-prof*}
+   * disarms. The pinned frontend performs the actual annotation scoping;
+   * this layer records the intent and publishes it to the backend build
+   * JVM via {@link #compileJvmScopeArgs}.
+   */
+  public enum ProfAutoScope {
+    NONE,
+    TOP,
+    EXPORTED,
+    CALLS,
+    ALL,
+  }
 
   private final CcsProfOptions options;
 
@@ -99,6 +125,7 @@ public final class CcsProfPhaseHook implements DriverPhaseHooks {
     boolean prof = false;
     boolean xc = false;
     boolean fprofAuto = false;
+    ProfAutoScope scope = ProfAutoScope.NONE;
     String out = null;
     for (int i = 0; i < args.size(); i++) {
       String a = args.get(i);
@@ -124,6 +151,7 @@ public final class CcsProfPhaseHook implements DriverPhaseHooks {
             default -> {
               if (r.startsWith("-fprof-auto")) {
                 fprofAuto = true;
+                scope = scopeOf(r);
               } else if (r.equals("-po")) {
                 if (j + 1 >= end || args.get(j + 1) == null || args.get(j + 1).isEmpty()) {
                   throw new IllegalArgumentException("-po needs a non-empty path");
@@ -173,8 +201,10 @@ public final class CcsProfPhaseHook implements DriverPhaseHooks {
             // order decides) leaves profiling off.
             prof = false;
             fprofAuto = false;
+            scope = ProfAutoScope.NONE;
           } else if (a.startsWith("-fprof-auto")) {
             fprofAuto = true;
+            scope = scopeOf(a);
           } else if (a.equals("-po")) {
             if (i + 1 >= args.size() || args.get(i + 1) == null || args.get(i + 1).isEmpty()) {
               throw new IllegalArgumentException("-po needs a non-empty path");
@@ -192,7 +222,22 @@ public final class CcsProfPhaseHook implements DriverPhaseHooks {
     if (out != null && out.isEmpty()) {
       throw new IllegalArgumentException("-po needs a non-empty path");
     }
-    return new CcsProfOptions(prof, xc, fprofAuto, out);
+    return new CcsProfOptions(prof, xc, fprofAuto, scope, out);
+  }
+
+  /**
+   * Slice-4 granularity of one {@code -fprof-auto*} token (See
+   * {@link ProfAutoScope}). Exact spellings map one-to-one; any other
+   * {@code -fprof-auto*} suffix parses permissively as {@link
+   * ProfAutoScope#ALL}, preserving the Slice-2 acceptance contract.
+   */
+  static ProfAutoScope scopeOf(String token) {
+    return switch (token) {
+      case "-fprof-auto-top" -> ProfAutoScope.TOP;
+      case "-fprof-auto-exported" -> ProfAutoScope.EXPORTED;
+      case "-fprof-auto-calls" -> ProfAutoScope.CALLS;
+      default -> ProfAutoScope.ALL;
+    };
   }
 
   /**
@@ -258,6 +303,49 @@ public final class CcsProfPhaseHook implements DriverPhaseHooks {
     }
     try {
       return compileJvmArgs(parse(frontendArgs));
+    } catch (IllegalArgumentException e) {
+      return List.of();
+    }
+  }
+
+  /**
+   * Slice-4: maps parsed options onto the backend build-JVM property
+   * carrying the auto-SCC granularity ({@code
+   * -Dghcjvm.codegen.profScope=...}, read at emit time by the
+   * compiler's {@code Codegen}). Armed exactly when the compile gate is
+   * armed ({@code -prof} or {@code -fprof-auto*}); empty otherwise, so
+   * non-profiling backend argv stays byte-identical. Null options fail
+   * closed loudly. A bare {@code -prof} (no auto variant) publishes
+   * {@code none}: the pinned frontend performs the actual annotation
+   * scoping, and no auto scope was requested.
+   */
+  public static List<String> compileJvmScopeArgs(CcsProfOptions opts) {
+    Objects.requireNonNull(opts, "profiling options");
+    if (!(opts.prof() || opts.fprofAuto())) {
+      return List.of();
+    }
+    // Literal (not a Codegen reference): Codegen is package-private to
+    // ghcjvm.compiler, and the property is read by name at emit time.
+    return List.of("-Dghcjvm.codegen.profScope="
+        + opts.profAutoScope().name().toLowerCase(java.util.Locale.ROOT));
+  }
+
+  /** The backend build-JVM scope property for this hook's own options. */
+  public List<String> compileJvmScopeArgs() {
+    return compileJvmScopeArgs(options);
+  }
+
+  /**
+   * Maps raw frontend args onto the backend scope property in one step.
+   * Invalid profiling spellings arm nothing (the {@link #beforeFrontend}
+   * gate already refused the build); a null input likewise arms nothing.
+   */
+  public static List<String> compileJvmScopeArgsFor(List<String> frontendArgs) {
+    if (frontendArgs == null) {
+      return List.of();
+    }
+    try {
+      return compileJvmScopeArgs(parse(frontendArgs));
     } catch (IllegalArgumentException e) {
       return List.of();
     }

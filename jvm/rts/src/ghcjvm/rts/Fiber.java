@@ -1516,6 +1516,8 @@ public final class Fiber implements Stack {
               + totalR
               + ")";
       raised = new HsException(HsException.STACK_OVERFLOW, RtsExceptions.stackOverflow());
+      // Slice 4: the overflow raise site, same gate as Fiber.raise (cold branch only).
+      CostCentreStack.stampRaiseSite(this, raised);
       return false;
     }
     if (needW <= ws.length && needR <= rs.length) {
@@ -3037,6 +3039,10 @@ public final class Fiber implements Stack {
     boolean wasDelivering = deliveringAsync;
     deliveringAsync = false;
     raised = ex;
+    // Slice 4: snapshot the raise site before the unwind starts, behind
+    // the profiling/-xc gate (one volatile gate read, zero allocation
+    // when OFF; see CostCentreStack.stampRaiseSite).
+    CostCentreStack.stampRaiseSite(this, ex);
     if (wasDelivering) {
       // Wave 19 Track 4: the delivering leg of the poll word changes here.
       refreshPollFlags();

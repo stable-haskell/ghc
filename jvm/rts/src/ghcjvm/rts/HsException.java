@@ -77,4 +77,68 @@ public final class HsException {
   public Object payload() {
     return payload;
   }
+
+  /**
+   * Slice-4 raise-site attribution for {@code +RTS -xc}
+   * (See Note [Cost-Centre Stacks and -xc Exception Traces] in
+   * {@link CostCentreStack}).
+   *
+   * <p>Upstream GHC prints the CCS at raise time (before unwinding); the
+   * Slice-1 carrier only knew the fiber's <em>current</em> CCS, which the
+   * exceptional unwind restores frame by frame, so an uncaught exception
+   * reported the enclosing (or empty) CCS instead of the raise site. The
+   * single choke point ({@link CostCentreStack#stampRaiseSite}, called from
+   * {@link Fiber#raise} and the async delivery sites) snapshots the raising
+   * fiber's CCS plus the live Haskell frame names here, once per raise, so
+   * {@code -xc} renders where the exception was raised even after a full
+   * unwind. A re-raise stamps again (the latest site wins, matching the
+   * raise-time print on every {@code raise#}); a caught-and-kept carrier
+   * keeps the earlier snapshot until it is raised again.
+   *
+   * <p>Both cells are null until the first gated raise: unstamped carriers
+   * (direct construction in tests, the shared {@link #STM_RETRY_SHARED}
+   * control carrier, raises with profiling and {@code -xc} both OFF) behave
+   * exactly as before. The cells are volatile so an async delivery stamped
+   * on the target fiber is visible to whichever fiber later renders the
+   * uncaught report; raises are cold, so the release costs nothing
+   * measurable. Never a Java stack element (INV-STACK-003): the snapshot is
+   * a value on the carrier, restored from it, never from Java locals.
+   */
+  private volatile CostCentreStack raiseCcs;
+
+  /**
+   * Live Haskell frame names ({@link ProfReportEmitter#liveFrameNames}
+   * shape, innermost-first) captured alongside {@link #raiseCcs}. Null until
+   * the first gated stamp; an immutable copy, never the fiber's live lane.
+   */
+  private volatile java.util.List<String> raiseFrames;
+
+  /**
+   * The CCS snapshot taken at raise time, or null when this carrier was
+   * never stamped (see {@link #raiseCcs}). Renderers fall back to the
+   * fiber's current CCS for unstamped carriers.
+   */
+  public CostCentreStack raiseCcs() {
+    return raiseCcs;
+  }
+
+  /**
+   * The frame-name snapshot taken at raise time, or null when this carrier
+   * was never stamped. Renderers fall back to the fiber's live frames for
+   * unstamped carriers.
+   */
+  public java.util.List<String> raiseFrames() {
+    return raiseFrames;
+  }
+
+  /**
+   * Record one raise site: the raising fiber's CCS plus its live frame
+   * names. Package-private: only {@link CostCentreStack#stampRaiseSite}
+   * calls this, once per raise, behind the profiling/{@code -xc} gate.
+   * A null CCS stamps the empty stack; a null frame list stamps no frames.
+   */
+  void stampRaiseSite(CostCentreStack ccs, java.util.List<String> frames) {
+    raiseCcs = ccs == null ? CostCentreStack.EMPTY : ccs;
+    raiseFrames = frames == null ? null : java.util.List.copyOf(frames);
+  }
 }

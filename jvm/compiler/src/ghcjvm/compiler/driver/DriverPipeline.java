@@ -766,13 +766,17 @@ public final class DriverPipeline {
   /**
    * Slice-2 profiling: backend build-JVM flags for this request,
    * derived from the request's profiling spellings (see {@link
-   * CcsProfPhaseHook#compileJvmArgsFor}); empty unless {@code -prof}
-   * or {@code -fprof-auto*} was requested, so non-profiling backend
-   * argv stays byte-identical.
+   * CcsProfPhaseHook#compileJvmArgsFor} plus the Slice-4 scope property
+   * {@link CcsProfPhaseHook#compileJvmScopeArgsFor}); empty unless
+   * {@code -prof} or {@code -fprof-auto*} was requested, so
+   * non-profiling backend argv stays byte-identical.
    */
   static List<String> compileJvmArgs(
       SourceDriver.Request request, DriverPhaseHooks hooks) {
-    return CcsProfPhaseHook.compileJvmArgsFor(combinedExtraFrontendArgs(request, hooks));
+    List<String> combined = combinedExtraFrontendArgs(request, hooks);
+    List<String> out = new ArrayList<>(CcsProfPhaseHook.compileJvmArgsFor(combined));
+    out.addAll(CcsProfPhaseHook.compileJvmScopeArgsFor(combined));
+    return List.copyOf(out);
   }
 
   /**

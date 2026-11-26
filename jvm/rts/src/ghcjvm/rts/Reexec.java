@@ -283,7 +283,9 @@ public final class Reexec {
    * Exec argv begins with the Java binary, {@code -Xrs}, and the verified
    * marker; it then carries reviewed resource flags, selected trace/path
    * properties, an explicit {@code -Dghcjvm.fastRuntime} selection when one
-   * is set (absent otherwise, so the pinned unset shape is unchanged), and
+   * is set, the profiling selections ({@code -Dghcjvm.rts.prof},
+   * {@code -Dghcjvm.rts.xc}, {@code -Dghcjvm.rts.profOutput}) when set
+   * (absent otherwise, so the pinned unset shape is unchanged), and
    * finally {@code -jar, selfJar, ...args}. Package-private:
    * the legacy shape is pinned by {@code ReexecCheck}; production callers go
    * through {@link #ensureGrants}.
@@ -329,6 +331,25 @@ public final class Reexec {
     String fastRuntime = selectedFastRuntime();
     if (fastRuntime != null) {
       argv.add(FAST_RUNTIME_FLAG_PREFIX + fastRuntime);
+    }
+    // Slice 4 (CCS / +RTS -p -xc): the driver maps +RTS -p/-xc/-po onto
+    // -Dghcjvm.rts.prof/-Dghcjvm.rts.xc/-Dghcjvm.rts.profOutput at launch,
+    // and the RTS gates read those properties at class init. Without
+    // forwarding, the exec'd child would lose them and every packaged
+    // +RTS -p/-xc run would silently behave unprofiled. Forward each only
+    // when it holds a safe single token (mirroring selectedFastRuntime);
+    // unset stays unset, so the pinned argv shape is unchanged.
+    String rtsProf = selectedSingleToken("ghcjvm.rts.prof");
+    if (rtsProf != null) {
+      argv.add("-Dghcjvm.rts.prof=" + rtsProf);
+    }
+    String rtsXc = selectedSingleToken("ghcjvm.rts.xc");
+    if (rtsXc != null) {
+      argv.add("-Dghcjvm.rts.xc=" + rtsXc);
+    }
+    String rtsProfOutput = selectedSingleToken("ghcjvm.rts.profOutput");
+    if (rtsProfOutput != null) {
+      argv.add("-Dghcjvm.rts.profOutput=" + rtsProfOutput);
     }
     argv.add("-jar");
     argv.add(selfJar.toAbsolutePath().toString());
@@ -559,6 +580,27 @@ public final class Reexec {
     }
     if ("true".equals(value) || "false".equals(value)) {
       return value;
+    }
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (Character.isWhitespace(c) || Character.isISOControl(c)) {
+        return null;
+      }
+    }
+    return value;
+  }
+
+  /**
+   * Slice-4 profiling selection for the exec argv: the raw value of one
+   * launch property when it is a safe single token (no whitespace or ISO
+   * control, so the flag stays one argv element with no shell to split
+   * it); blank or unsafe values select nothing and are dropped, never
+   * forwarded raw. Package-private for the checks.
+   */
+  static String selectedSingleToken(String property) {
+    String value = System.getProperty(property);
+    if (value == null || value.isBlank()) {
+      return null;
     }
     for (int i = 0; i < value.length(); i++) {
       char c = value.charAt(i);

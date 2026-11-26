@@ -110,6 +110,8 @@ public final class AtomicallyFrame extends Code {
     // earlier, at retry# with an empty read set, before any GC.
     f.currentTxn = parent;
     f.raised = new HsException(HsException.USER, RtsExceptions.blockedIndefinitelyOnSTM());
+    // Slice 4: synchronous raise site, same gate as Fiber.raise.
+    CostCentreStack.stampRaiseSite(f, f.raised);
     return Abi.RAISE;
   }
 

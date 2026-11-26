@@ -229,6 +229,9 @@ public final class AsyncHarness {
         }
         f.deliveringAsync = true;
         f.raised = req.exception;
+        // Slice 4: async delivery stamps the target's CCS (upstream
+        // raiseAsync snapshots the target TSO), same gate as Fiber.raise.
+        CostCentreStack.stampRaiseSite(f, req.exception);
         f.deferredLostToken = null;
         lastRaised = req;
         // Wave 29V: guarded so fast runtime allocates no event string.

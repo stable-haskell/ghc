@@ -43,6 +43,14 @@ import java.util.concurrent.ConcurrentHashMap;
  * allocated ({@link CostCentreStack#CCS_NODE_ALLOC_BYTES} per node), so
  * every number in the live report is reproducible run to run. Wall-clock
  * time sampling is explicitly later work, never silently substituted.
+ *
+ * <p>Slice 4 renders {@code -xc} from the carrier's raise-site snapshot
+ * (see {@link #xcTrace}) and adds the GHC-shaped canonical summary writer
+ * ({@link #writeGhcProfReport}): upstream header, program, total
+ * time/alloc, and {@code COST CENTRE/MODULE/SRC/%time/%alloc} columns over
+ * the same entry-sampled counters. The tree ({@code individual/inherited})
+ * section and per-binding source spans stay later work and are documented
+ * on the writer, never fabricated.
  */
 public final class ProfReportEmitter {
   private ProfReportEmitter() {}
@@ -346,10 +354,18 @@ public final class ProfReportEmitter {
   /**
    * Format the {@code -xc} trace for {@code raise#} / an uncaught Haskell
    * exception: the exception tag plus side-effect-free payload class, the
-   * fiber's current CCS path, then live Haskell frames innermost-first by
+   * raise-site CCS path, then raise-site Haskell frames innermost-first by
    * {@link Info} name. Empty unless {@code +RTS -xc} armed this runtime;
    * empty for null inputs. Two calls over the same state render
    * byte-identical text.
+   *
+   * <p>Slice 4: the CCS and frames come from the carrier's raise-site
+   * snapshot ({@link HsException#raiseCcs}, {@link HsException#raiseFrames})
+   * whenever the raise stamped one, so a fully unwound uncaught exception
+   * still reports where it was raised (upstream {@code stg_raisezh} /
+   * {@code raiseAsync} semantics). Unstamped carriers (direct construction,
+   * STM control, gate-OFF raises) fall back to the fiber's current CCS and
+   * live frames, exactly the Slice-1 behavior.
    */
   public static Optional<String> xcTrace(Fiber f, HsException raised) {
     if (!RtsSwitchPoints.isXcEnabled() || f == null || raised == null) {
@@ -358,8 +374,15 @@ public final class ProfReportEmitter {
     StringBuilder sb = new StringBuilder();
     sb.append("*** Exception (CCS stack trace):\n");
     sb.append("***   ").append(renderTag(raised)).append('\n');
-    sb.append("*** CCS: ").append(CostCentreStack.currentOf(f).ccsPath()).append('\n');
-    List<String> frames = liveFrameNames(f);
+    CostCentreStack site = raised.raiseCcs();
+    String path = (site != null && !site.isEmpty())
+        ? site.ccsPath()
+        : CostCentreStack.currentOf(f).ccsPath();
+    sb.append("*** CCS: ").append(path).append('\n');
+    List<String> frames = raised.raiseFrames();
+    if (frames == null) {
+      frames = liveFrameNames(f);
+    }
     if (frames.isEmpty()) {
       sb.append("***   <no Haskell frames>\n");
     } else {
@@ -429,6 +452,100 @@ public final class ProfReportEmitter {
     }
     sb.append("TOTAL\t-\t").append(totalTicks).append('\t').append(totalAlloc).append('\t')
         .append(totalEntries).append('\n');
+    Path parent = out.toAbsolutePath().getParent();
+    if (parent != null) {
+      Files.createDirectories(parent);
+    }
+    Files.writeString(out, sb.toString(), StandardCharsets.UTF_8);
+    return true;
+  }
+
+  /**
+   * Slice-4 GHC-shaped canonical {@code .prof} summary over explicit
+   * samples: upstream header (date line, program line, total time/alloc),
+   * then one {@code COST CENTRE/MODULE/SRC/%time/%alloc} row per sample.
+   * Column widths, number shapes, and line order replicate the pinned GHC
+   * 9.14 {@code .prof} summary section byte-for-byte for the same inputs
+   * (12/17/55/6/6 row layout, {@code %11.2f} seconds, grouped alloc).
+   *
+   * <p>Honest boundaries, documented rather than faked:
+   * <ul>
+   *   <li>Time is entry-sampled ticks at 1000 us, not wall-clock samples:
+   *       {@code total time = ticks / 1000.0}. Shares still sum
+   *       deterministically.</li>
+   *   <li>The {@code SRC} column renders {@code <no location info>} for
+   *       every row (GHC's own spelling for span-less centres): the JSTG
+   *       contract carries no per-binding spans yet.</li>
+   *   <li>Rows sort by ticks desc, then alloc desc, then
+   *       {@code (module, centre)} asc. Upstream sorts its time-sampled
+   *       table by descending time with encounter-order ties, so row
+   *       order may differ from native while shares agree.</li>
+   *   <li>The {@code individual/inherited} tree section is not emitted:
+   *       we collect flat counters, not tree samples. A summary-only
+   *       report is what this writer promises.</li>
+   * </ul>
+   *
+   * <p>Strictly gated: with {@code +RTS -p} OFF this returns {@code false}
+   * and creates nothing. Null {@code out}/{@code samples}, a null element,
+   * or a null/empty {@code progName}/{@code rtsArgs}/{@code dateLine} fails
+   * closed loudly. An empty sample list still writes a valid totals-zero
+   * report. Two calls over equal inputs render byte-identical text.
+   */
+  public static boolean writeGhcProfReport(
+      Path out, String progName, String rtsArgs, String dateLine, List<ProfSample> samples)
+      throws IOException {
+    if (!RtsSwitchPoints.isProfilingEnabled()) {
+      return false;
+    }
+    Objects.requireNonNull(out, "prof output path");
+    Objects.requireNonNull(samples, "prof samples");
+    if (progName == null || progName.isEmpty()) {
+      throw new IllegalArgumentException("prof report needs a program name");
+    }
+    if (rtsArgs == null || rtsArgs.isEmpty()) {
+      throw new IllegalArgumentException("prof report needs RTS args");
+    }
+    if (dateLine == null || dateLine.isEmpty()) {
+      throw new IllegalArgumentException("prof report needs a date line");
+    }
+    List<ProfSample> sorted = new ArrayList<>(samples);
+    for (ProfSample s : sorted) {
+      if (s == null) {
+        throw new IllegalArgumentException("prof sample must not be null");
+      }
+    }
+    sorted.sort(Comparator.comparingLong(ProfSample::ticks).reversed()
+        .thenComparing(Comparator.comparingLong(ProfSample::allocBytes).reversed())
+        .thenComparing(ProfSample::module)
+        .thenComparing(ProfSample::centre));
+    long totalTicks = 0;
+    long totalAlloc = 0;
+    for (ProfSample s : sorted) {
+      totalTicks += s.ticks();
+      totalAlloc += s.allocBytes();
+    }
+    double secs = totalTicks / 1000.0;
+    StringBuilder sb = new StringBuilder();
+    sb.append('\t').append(dateLine).append(" Time and Allocation Profiling Report  (Final)\n");
+    sb.append('\n');
+    sb.append("\t   ").append(progName).append(' ').append(rtsArgs).append('\n');
+    sb.append('\n');
+    sb.append(String.format(Locale.ROOT,
+        "\ttotal time  = %11.2f secs   (%d ticks @ 1000 us, 1 processor)\n", secs, totalTicks));
+    sb.append("\ttotal alloc = ")
+        .append(String.format(Locale.US, "%,d", totalAlloc))
+        .append(" bytes  (excludes profiling overheads)\n");
+    sb.append('\n');
+    sb.append(String.format(Locale.ROOT, "%-12s%-17s%-56s%5s %6s",
+        "COST CENTRE", "MODULE", "SRC", "%time", "%alloc")).append('\n');
+    sb.append('\n');
+    for (ProfSample s : sorted) {
+      double pctTime = totalTicks == 0 ? 0.0 : 100.0 * s.ticks() / totalTicks;
+      double pctAlloc = totalAlloc == 0 ? 0.0 : 100.0 * s.allocBytes() / totalAlloc;
+      sb.append(String.format(Locale.ROOT, "%-12s%-17s%-55s%6.1f %6.1f",
+          s.centre(), s.module(), "<no location info>", pctTime, pctAlloc)).append('\n');
+    }
+    sb.append('\n');
     Path parent = out.toAbsolutePath().getParent();
     if (parent != null) {
       Files.createDirectories(parent);

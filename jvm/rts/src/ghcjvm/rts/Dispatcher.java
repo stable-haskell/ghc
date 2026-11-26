@@ -774,6 +774,9 @@ public final class Dispatcher {
         }
         f.deliveringAsync = true;
         f.raised = req.exception;
+        // Slice 4: async delivery stamps the target's CCS (upstream
+        // raiseAsync snapshots the target TSO), same gate as Fiber.raise.
+        CostCentreStack.stampRaiseSite(f, req.exception);
         f.deferredLostToken = null;
         AsyncHarness.releaseSenderAtRaise(f, req);
         return Abi.RAISE;
@@ -817,6 +820,9 @@ public final class Dispatcher {
     }
     f.deliveringAsync = true;
     f.raised = req.exception;
+    // Slice 4: async delivery stamps the target's CCS (upstream
+    // raiseAsync snapshots the target TSO), same gate as Fiber.raise.
+    CostCentreStack.stampRaiseSite(f, req.exception);
     f.deferredLostToken = null;
     AsyncHarness.releaseSenderAtRaise(f, req);
     return Abi.RAISE;

@@ -61,6 +61,13 @@ import java.util.concurrent.ConcurrentHashMap;
  *       {@code +RTS -xc} stderr seam
  *       ({@link ProfReportEmitter#emitUncaughtToStderr}). Ticks are
  *       entry-sampled, never wall-clock sampled.</li>
+ *   <li>Slice 4 snapshots the raise site onto the carrier itself
+ *       ({@link #stampRaiseSite}): the raising fiber's CCS plus its live
+ *       Haskell frame names, once per raise (re-raises refresh, async
+ *       delivery stamps the target), so {@code +RTS -xc} renders where
+ *       the exception was raised even after the unwind restores every
+ *       enclosing CCS. Upstream prints at raise time; we keep the
+ *       uncaught-only policy and render the same site.</li>
  * </ul>
  *
  * <p>Fail-closed rules: null fibers, null centres, and null stacks make the
@@ -332,6 +339,41 @@ public final class CostCentreStack {
     f.currentCcs = prev.push(cc);
     ProfReportEmitter.noteEntry(cc, CCS_NODE_ALLOC_BYTES);
     return true;
+  }
+
+  /**
+   * Slice-4 raise-site stamp for {@code +RTS -xc}
+   * (See Note [Cost-Centre Stacks and -xc Exception Traces]).
+   *
+   * <p>Upstream GHC prints the CCS at raise time, before unwinding
+   * ({@code stg_raisezh} / {@code raiseAsync} snapshot the raising TSO's
+   * CCS); stamping here reproduces that site while keeping our deliberate
+   * uncaught-only policy (upstream prints on every raise, even caught —
+   * its own ToDo calls that a hack; we render the snapshot only for the
+   * uncaught report). Call once per raise, before the unwind starts, with
+   * the raising (sync) or target (async delivery) fiber: sync
+   * ({@link Fiber#raise}), async target delivery (dispatcher and async
+   * harness install sites), and the reserve-fail overflow install. A
+   * re-raise stamps again, so the latest site wins.
+   *
+   * <p>Strictly gated: with profiling and {@code -xc} both OFF (or a null
+   * carrier) this returns without touching the fiber or the carrier — the
+   * raise path keeps exactly one volatile gate read and zero allocation.
+   * The shared {@link HsException#STM_RETRY_SHARED} control carrier is
+   * never stamped (a per-fiber site on a cross-fiber shared instance would
+   * be wrong and racy). Null fiber CCS stamps {@link #EMPTY}.
+   */
+  public static void stampRaiseSite(Fiber f, HsException ex) {
+    if ((!RtsSwitchPoints.isProfilingEnabled() && !RtsSwitchPoints.isXcEnabled())
+        || ex == null
+        // STM retry is control transfer, never an -xc report: stamping a
+        // per-fiber site onto a carrier the transaction machinery reuses
+        // (including the cross-fiber shared instance) would be wrong.
+        || HsException.STM_RETRY.equals(ex.tag())) {
+      return;
+    }
+    CostCentreStack ccs = (f == null || f.currentCcs == null) ? EMPTY : f.currentCcs;
+    ex.stampRaiseSite(ccs, ProfReportEmitter.liveFrameNames(f));
   }
 
   /**

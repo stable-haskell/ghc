@@ -2320,6 +2320,8 @@ public final class Scheduler implements Waker {
         case BAD_FD -> {
           target.raised =
               new HsException(HsException.USER, RtsExceptions.awaitEventBadFd());
+          // Slice 4: fd-error raise site on the target, same gate as Fiber.raise.
+          CostCentreStack.stampRaiseSite(target, target.raised);
           target.next = RaiseResume.frame();
           // The sync raise is committed: skip ONE async poll so a
           // pending throwTo cannot fault "overwrite committed raise"
@@ -2745,6 +2747,8 @@ public final class Scheduler implements Waker {
         if (cr == CancelResult.REMOVED) {
           bf.deliveringAsync = true;
           bf.raised = new HsException(HsException.USER, payload);
+          // Slice 4: async delivery stamps the target's CCS, same gate as Fiber.raise.
+          CostCentreStack.stampRaiseSite(bf, bf.raised);
           if (ready(bf)) {
             wokeAny = true;
           }
@@ -2885,6 +2889,8 @@ public final class Scheduler implements Waker {
             if (cr == CancelResult.REMOVED) {
               bf.deliveringAsync = true;
               bf.raised = new HsException(HsException.USER, payload);
+              // Slice 4: async delivery stamps the target's CCS, same gate as Fiber.raise.
+              CostCentreStack.stampRaiseSite(bf, bf.raised);
               if (ready(bf)) {
                 return true;
               }
@@ -4334,6 +4340,9 @@ public final class Scheduler implements Waker {
     Stm.cancel(target);
     target.deliveringAsync = true;
     target.raised = ex;
+    // Slice 4: async delivery stamps the target's CCS (upstream
+    // raiseAsync snapshots the target TSO), same gate as Fiber.raise.
+    CostCentreStack.stampRaiseSite(target, ex);
     // Deferred LOST leaves the fiber linked (BLOCKED + waitToken) while a
     // hand-off/wake is in flight — do not call ready(); the owner drain
     // enqueues (OU-2). Mirrors the slow path's (wasBlocked ||
@@ -4364,6 +4373,8 @@ public final class Scheduler implements Waker {
     if (cr == CancelResult.REMOVED) {
       target.deliveringAsync = true;
       target.raised = ex;
+      // Slice 4: async delivery stamps the target's CCS, same gate as Fiber.raise.
+      CostCentreStack.stampRaiseSite(target, ex);
       target.deferredLostToken = null;
       boolean linkedPendingWake =
           target.state == FiberState.BLOCKED || target.waitToken != null;
@@ -4404,6 +4415,8 @@ public final class Scheduler implements Waker {
     }
     self.deliveringAsync = true;
     self.raised = ex;
+    // Slice 4: self-throw delivery stamps the target (= self), same gate as Fiber.raise.
+    CostCentreStack.stampRaiseSite(self, ex);
     if (self.asyncHarness != null) {
       self.asyncHarness.record("self-throw " + req + " mask=" + self.mask);
     }
