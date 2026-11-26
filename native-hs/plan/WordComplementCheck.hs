@@ -7,8 +7,8 @@
 -- The Integer bitwise oracle is independent of the emitted lsub arithmetic.
 --
 -- Future strict build: pinned GHC -Wall -Werror -hide-all-packages -package base
--- with -i plan, jstg and
--- worker-encoder. Existing bounded helper sandbox; no production wiring here.
+-- with -i plan and jstg.
+-- Existing bounded helper sandbox; no production wiring here.
 module Main (main) where
 
 import Data.Bits (xor)

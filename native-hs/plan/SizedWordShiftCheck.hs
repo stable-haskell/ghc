@@ -7,7 +7,7 @@
 -- independent unbounded Integer multiplication/division/modulo. Only counts
 -- 0..N-1 have a GHC-semantic reference; JVM out-of-range masking is separate.
 -- Strict future build: pinned GHC -Wall -Werror -hide-all-packages -package base
--- using existing plan-model, jstg and worker-encoder paths.
+-- using existing plan-model and jstg paths.
 -- All compiled checks, fresh frontend capture and native/JAR runs are UNRUN.
 module Main (main) where
 

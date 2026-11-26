@@ -6,7 +6,7 @@
 -- caller prerequisites. Fresh fixture shape/native/JAR execution is UNRUN.
 -- Strict pinned GHC -Wall -Werror, base, and existing module import paths:
 -- plan-word64-arithmetic-literal, plan-word64-arithmetic, plan-model,
--- jstg, worker-encoder. No new library or alternate
+-- jstg. No new library or alternate
 -- validation/lowering pipeline.
 module Main (main) where
 

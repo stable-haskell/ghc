@@ -2,7 +2,7 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Synthetic typed-source regression and independent branch/physical models.
 -- These public-AST fixtures do not claim canonical/schema admission or capture.
--- Strict build: base plus family/model/AST/reader/lowerer/worker-encoder.
+-- Strict build: base plus family/model/AST/reader/lowerer.
 -- All Haskell execution and original native/JAR qualification remain UNRUN.
 module Main (main) where
 

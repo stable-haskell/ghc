@@ -99,7 +99,7 @@ integrator decision under a later goal/ADR — proposed, not made:
 4. `Makefile` wiring for the `plan-fp-compare` check build (same
    qualified argv/package pattern as the sibling checks; `-i`
    plan for `PlanAdmission`, jstg,
-   jstg, worker-encoder) and for the fixture capture/run.
+   jstg) and for the fixture capture/run.
 5. Real pinned-GHC capture of `fixtures/plan-fp-compare/fp-compare/Main.hs`, full
    worker identity binding, JAR inspection, and native-vs-JVM
    differential over every probe pair and relation, preserving the

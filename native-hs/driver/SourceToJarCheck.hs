@@ -6,7 +6,7 @@
 --
 -- Run from @native-hs/driver@ (sandbox resolves relatively):
 --
--- > ghc --make SourceToJarCheck.hs -o /tmp/sourceto jarcheck -i. -i../jstg -i../jstg -i../jstg -i../driver -i../driver -i../proc-adapter -i../native-pipeline -i../plan-auto -i../plan-model -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-ordercase -i../plan-int-negate -i../jstg -i../worker-encoder
+-- > ghc --make SourceToJarCheck.hs -o /tmp/sourceto jarcheck -i. -i../jstg -i../jstg -i../jstg -i../driver -i../driver -i../proc-adapter -i../native-pipeline -i../plan-auto -i../plan-model -i../plan-equality -i../plan-int-arithmetic -i../plan-int-predicate -i../plan-int-chain -i../plan-int-chain-three -i../plan-int-ordercase -i../plan-int-negate -i../jstg
 -- > /tmp/sourceToJarcheck
 --
 -- What this proves:

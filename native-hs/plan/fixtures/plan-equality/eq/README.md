@@ -39,7 +39,7 @@ directories and 120-second wall / 60-second CPU / 24-process / 32-MiB-log caps:
 
 ```text
 PINNED_GHC --make -Wall -Werror -O0 -fforce-recomp -hide-all-packages -package base
-  -inative-hs/jstg -inative-hs/worker-encoder
+  -inative-hs/jstg
   -inative-hs/plan
   native-hs/plan/EqualProjectCheck.hs -outputdir OWNED/check-build
   -tmpdir OWNED/tmp -o OWNED/EqualProjectCheck

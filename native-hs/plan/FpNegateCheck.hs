@@ -4,7 +4,7 @@
 -- | Synthetic typed-source and physical-plan checks, not capture oracles.
 -- Compile with the pinned GHC -Wall -Werror -hide-all-packages -package base,
 -- importing this directory, plan-model, jstg
--- and worker-encoder. Main runs without a frontend or JVM. Actual compilation,
+-- Main runs without a frontend or JVM. Actual compilation,
 -- checker execution and fresh fixture native/JAR qualification remain UNRUN.
 module Main (main) where
 

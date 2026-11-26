@@ -12,7 +12,7 @@
 --
 -- Future strict build: pinned GHC -Wall -Werror -hide-all-packages -package base
 -- with -i plan, jstg,
--- jstg, worker-encoder. Use the existing bounded resource/sandbox runner.
+-- jstg. Use the existing bounded resource/sandbox runner.
 -- GHC compilation, fresh fixture capture and native/JAR execution are UNRUN.
 module Main (main) where
 

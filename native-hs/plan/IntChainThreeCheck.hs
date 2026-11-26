@@ -5,7 +5,7 @@
 -- They are not frontend captures or native expected stdout. The separate
 -- fixture's exact 2CASE-3OP shape and native/JAR behavior remain unqualified.
 -- Build with pinned GHC -Wall -Werror -hide-all-packages -package base and
--- the existing plan-model/jstg/worker-encoder -i paths.
+-- the existing plan-model/jstg -i paths.
 module Main (main) where
 
 import Data.Int (Int64)

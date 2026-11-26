@@ -5,8 +5,8 @@
 -- evidence. GHC, capture, native, and JVM execution are UNRUN.
 --
 -- Future strict build: pinned GHC -Wall -Werror -hide-all-packages -package base
--- with -i plan, jstg,
--- worker-encoder. Use the existing bounded qualifier.
+-- with -i plan and jstg.
+-- Use the existing bounded qualifier.
 module Main (main) where
 
 import Data.List (elemIndex)

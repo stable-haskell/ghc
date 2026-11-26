@@ -9,8 +9,8 @@
 -- use v1.1 with the unsigned64 bias following the WordCaseTree precedent.
 -- Integer bit decomposition is independent of the physical Word64 model.
 -- Build with -Wall -Werror -hide-all-packages -package base, and -i paths for
--- this directory, plan-model, jstg and
--- worker-encoder and plan-word-case-tree for disjointness controls. No frontend
+-- this directory, plan-model, jstg
+-- and plan-word-case-tree for disjointness controls. No frontend
 -- is needed for the pure Check; the original fixture needs fresh GHC -O1/JAR
 -- acceptance.
 module Main (main) where

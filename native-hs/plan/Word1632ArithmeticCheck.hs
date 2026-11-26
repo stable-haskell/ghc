@@ -7,8 +7,8 @@
 -- expected results independently use Integer arithmetic modulo 2^16/2^32.
 --
 -- Future strict build: pinned GHC -Wall -Werror -hide-all-packages -package base
--- with -i plan, jstg,
--- worker-encoder. Use the existing bounded resource/sandbox runner.
+-- with -i plan and jstg.
+-- Use the existing bounded resource/sandbox runner.
 -- GHC compilation, fresh fixture capture and native/JAR execution are UNRUN.
 module Main (main) where
 

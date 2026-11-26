@@ -3,7 +3,7 @@
 -- | Synthetic typed-source controls, not capture or canonical/schema admission.
 -- Integer modulo/piecewise arithmetic is the independent oracle; Word64 executes
 -- LONG bit patterns and Int64 supplies the JVM signed lcmp interpretation.
--- Strict build: base + family/model/AST/reader/lowerer/worker-encoder roots.
+-- Strict build: base + family/model/AST/reader/lowerer roots.
 -- Every Haskell/native/frontend/JAR execution remains UNRUN until qualified.
 -- Declared table: 25 positive + 215 refusal + 602 model + 34 mutation = 876.
 {-# LANGUAGE LambdaCase #-}

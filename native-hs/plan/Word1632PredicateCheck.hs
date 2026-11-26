@@ -8,8 +8,8 @@
 -- canonical zero-extended inputs, including both sized high-bit boundaries.
 --
 -- Future strict build: pinned GHC -Wall -Werror -hide-all-packages -package base
--- with -i plan, jstg,
--- worker-encoder. Use the existing bounded resource/sandbox runner.
+-- with -i plan and jstg.
+-- Use the existing bounded resource/sandbox runner.
 -- GHC compilation, fresh fixture capture and native/JAR execution are UNRUN.
 module Main (main) where
 

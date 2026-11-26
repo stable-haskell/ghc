@@ -3,7 +3,7 @@
 {-# LANGUAGE LambdaCase #-}
 -- | Synthetic typed source and full physical-plan checks, not capture oracles.
 -- Pinned GHC strict compilation needs this directory, plan-model, jstg,
--- jstg and worker-encoder; base only.
+-- jstg; base only.
 -- Haskell execution and fresh original native/JAR qualification remain UNRUN.
 module Main (main) where
 

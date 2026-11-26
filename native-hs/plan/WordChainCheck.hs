@@ -7,7 +7,7 @@
 -- pinned-GHC/native/JAR differential. No generated program is executed here.
 --
 -- Build with pinned GHC, -Wall -Werror -hide-all-packages -package base and
--- -i paths for plan, jstg and worker-encoder.
+-- -i paths for plan and jstg.
 -- Run the resulting check under the existing bounded sandbox.
 module Main (main) where
 

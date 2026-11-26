@@ -7,8 +7,8 @@
 -- an admitted window. Existing independent native expectations stay untouched.
 -- Comparisons/case binders carry int; operands/arithmetic/results carry int64.
 -- Build with -Wall -Werror -hide-all-packages -package base, and -i paths for
--- this directory, plan-model, jstg and
--- worker-encoder. No frontend is needed for the pure Check; the original
+-- this directory, plan-model and jstg.
+-- No frontend is needed for the pure Check; the original
 -- fixture needs fresh GHC -O1/JAR acceptance.
 module Main (main) where
 

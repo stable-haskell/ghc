@@ -124,8 +124,8 @@ BRIDGE_SOURCES = [
     "native-hs/jstg/Jstg/Gate.hs",
     "native-hs/jstg/Jstg/Json.hs",
     "native-hs/jstg/Lowerer.hs",
-    "native-hs/worker-encoder/EncoderMain.hs",
-    "native-hs/worker-encoder/T1Encoder.hs",
+    "native-hs/jstg/EncoderMain.hs",
+    "native-hs/jstg/T1Encoder.hs",
     "jvm/compiler/test/ghcjvm/compiler/ir/T1Program.java",
     "jvm/compiler/src/ghcjvm/compiler/ir/IrV0.java",
     "jvm/compiler/src/ghcjvm/compiler/ir/IrTransport.java",
@@ -185,7 +185,7 @@ EXPECTED_WORKER_SINGLE = {
     "ns": "v",
 }
 
-# Leased-batch wiring for the worker-encoder binary (no default: the
+# Leased-batch wiring for the worker encoder binary (no default: the
 # integrator-owned batch must point at it explicitly, else LOUD SKIP).
 ENCODER_BIN_VAR = "GHC_JVM_WORKER_ENCODER_BIN"
 
@@ -239,7 +239,7 @@ def need_encoder_bin(test: unittest.TestCase) -> str:
     if not enc:
         msg = (
             f"SKIP (NOT ACCEPTANCE): {ENCODER_BIN_VAR} unset; the leased "
-            "batch must point at the worker-encoder binary for the "
+            "batch must point at the worker encoder binary for the "
             "--worker-lowering compile"
         )
         print(f"[native-worker-single] {msg}", flush=True)

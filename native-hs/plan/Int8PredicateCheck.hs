@@ -6,8 +6,8 @@
 -- for later fresh pinned-GHC/native/JAR differential qualification.
 --
 -- Future strict build: pinned GHC -Wall -Werror -hide-all-packages -package base
--- with -i plan, jstg,
--- worker-encoder. Compile/run only under the established bounded qualifier.
+-- with -i plan and jstg.
+-- Compile/run only under the established bounded qualifier.
 -- GHC, capture, native, and JVM execution are UNRUN for this source slice.
 module Main (main) where
 

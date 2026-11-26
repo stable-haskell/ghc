@@ -2,7 +2,7 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Synthetic typed-source controls, not capture or canonical/schema admission.
 -- Integer arithmetic is the independent oracle; Int64 executes physical ops.
--- Strict build: base + family/model/AST/reader/lowerer/worker-encoder roots.
+-- Strict build: base + family/model/AST/reader/lowerer roots.
 -- Every Haskell/native/frontend/JAR execution remains UNRUN until qualified.
 -- Declared table: 24 positive + 209 refusal + 602 model + 33 mutation = 868.
 {-# LANGUAGE LambdaCase #-}

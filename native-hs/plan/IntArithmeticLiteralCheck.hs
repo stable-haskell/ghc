@@ -6,8 +6,8 @@
 -- caller prerequisites. Fresh fixture shape/native/JAR execution is UNRUN.
 -- Strict pinned GHC -Wall -Werror, base, and existing module import paths:
 -- plan-int-arithmetic-literal, plan-int-arithmetic, plan-int-bit-literal,
--- plan-int-negate, plan-word-literal, plan-model, jstg,
--- worker-encoder. No new library or alternate validation/lowering pipeline.
+-- plan-int-negate, plan-word-literal, plan-model and jstg.
+-- No new library or alternate validation/lowering pipeline.
 module Main (main) where
 
 import Data.Int (Int64)
