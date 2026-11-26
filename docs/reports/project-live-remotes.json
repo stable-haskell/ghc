@@ -8,10 +8,10 @@
       "state": "idle"
     },
     {
-      "detail": "jvm-temurin-O2: 6,564/10,796 (60.8%)",
+      "detail": "jvm-temurin-O2: 7,648/10,796 (70.8%)",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
-      "progress_pct": 60.8,
+      "progress_pct": 70.8,
       "state": "active"
     },
     {
