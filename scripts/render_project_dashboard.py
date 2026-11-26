@@ -739,7 +739,7 @@ section h2 .side { font-weight: 400; text-transform: none; letter-spacing: 0; fo
 .bar > i { display: block; height: 100%; border-radius: 2px; }
 .bar.engine > i { background: var(--accent-engine); }
 .bar.prod > i { background: var(--accent-prod); }
-.bar.retire > i { background: var(--accent-complete); }
+.bar.prod.complete > i, .bar.retire > i { background: var(--accent-complete); }
 .segbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin-top: 8px;
   border: 1px solid var(--border-hairline); }
 .segbar > i { display: block; height: 100%; }
@@ -895,7 +895,7 @@ def slice_pill(state: str) -> str:
 
 def _mini_bar(pct: float, kind: str) -> str:
     pct = max(0.0, min(100.0, float(pct)))
-    eff_kind = "retire" if (kind == "prod" and pct >= 100.0) else kind
+    eff_kind = "prod complete" if (kind == "prod" and pct >= 100.0) else kind
     return (
         f'<div class="bar {eff_kind}" style="width:100%;margin-top:4px">'
         f'<i style="width:{pct:.1f}%"></i></div>'
@@ -1152,7 +1152,7 @@ def render_html(ctx: dict) -> str:
         f"Commits)</h3>{render_feed(ctx)}</div>"
         "</div></section>")
     tracks = (
-        '<section class="tracks-section"><h2>All 12 Big-Ticket Architecture and '
+        f'<section class="tracks-section"><h2>All {len(ctx["tracks"])} Big-Ticket Architecture and '
         'Qualification Tracks <span class="side">click a row to expand</span></h2>'
         f"{render_tracks(ctx)}</section>")
     foot = (

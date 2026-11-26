@@ -87,7 +87,7 @@ class PositiveRenderTest(unittest.TestCase):
         # Every summary row carries one teal engine bar and one prod bar.
         self.assertGreaterEqual(self.html.count('class="bar engine"'),
                                 len(self.ctx["tracks"]))
-        self.assertGreaterEqual(self.html.count('class="bar prod"'),
+        self.assertGreaterEqual(self.html.count('class="bar prod'),
                                 len(self.ctx["tracks"]) - 1)
 
     def test_visual_contracts(self):
@@ -147,7 +147,7 @@ class NegativeValidationTest(unittest.TestCase):
 
     def test_unknown_status_fails_closed(self):
         track = self._base_track()
-        track["status"] = "DONE"
+        track["status"] = "BOGUS_STATUS"
         self.assertTrue(render.validate_tracks([track]))
 
     def test_unknown_slice_state_fails_closed(self):
@@ -176,7 +176,7 @@ class NegativeValidationTest(unittest.TestCase):
             remotes = render.collect_remotes(repo, probe=False)
             self.assertEqual(
                 [h["state"] for h in remotes["hosts"]],
-                ["not probed", "not probed"])
+                ["not probed"] * len(render.REMOTE_HOSTS))
             perf = render.collect_perf(repo)
             self.assertIsNone(perf["warm_geomean"])
             pixel = render.collect_pixel(repo)
@@ -309,7 +309,9 @@ class DoneFilterAndStaleWorktreeTest(unittest.TestCase):
              "ahead": 1, "behind": 80, "dirty": False, "stale": True},
         ]
         html = render.render_html(ctx)
-        self.assertIn('data-f="done">Done (0)<', html)
+        n_done = sum(1 for t in ctx["tracks"] if t.get("status") == "DONE")
+        self.assertGreaterEqual(n_done, 8)
+        self.assertIn(f'data-f="done">Done ({n_done})<', html)
         self.assertIn("b7_5b_codegen_c2_budget", html)
         self.assertNotIn("wt-old", html)
         self.assertIn("idle/historical worktrees on disk", html)
