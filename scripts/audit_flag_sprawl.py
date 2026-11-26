@@ -524,6 +524,7 @@ KEEP_DIAG_EXACT = frozenset(
         "ghcjvm.startup.noop.trace",
         "ghcjvm.tracejit",
         "ghcjvm.rts.traceJit",
+        "ghcjvm.rts.profOutput",
         "ghcjvm.jfr.causal",
         "ghcjvm.jfr.maxThunkDepth",
         "ghcjvm.bench.metrics",

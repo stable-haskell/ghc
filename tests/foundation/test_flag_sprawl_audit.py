@@ -249,6 +249,16 @@ class ClassificationTest(unittest.TestCase):
         bucket, _ = audit.classify(self._flag("sysprop", "ghcjvm.fixture.traceFoo"))
         self.assertEqual(bucket, "keep-diagnostic")
 
+    def test_keep_diagnostic_prof_output_report_path(self):
+        """Regression: the Slice-3 ``-po`` report path keeps its
+        diagnostic bucket (fails as ``retire-commit-default`` before
+        the curated registration). Fragment-built name per this
+        module's convention, so this test adds no registry rows."""
+        name = "ghcjvm.rts." + "profOutput"
+        bucket, rationale = audit.classify(self._flag("sysprop", name))
+        self.assertEqual(bucket, "keep-diagnostic")
+        self.assertIn("profiling", rationale)
+
     def test_retire_dead_when_test_only(self):
         bucket, rationale = audit.classify(
             self._flag("sysprop", "ghcjvm.fixture.ghost", prod=False)

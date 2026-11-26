@@ -371,7 +371,7 @@ class ModuleQualifiedDisambiguationTests(unittest.TestCase):
     @classmethod
     def load_receipt(cls) -> dict:
         if not cls.RECEIPT.is_file():
-            cls.fail(f"missing campaign receipt: {cls.RECEIPT}")
+            raise AssertionError(f"missing campaign receipt: {cls.RECEIPT}")
         with open(cls.RECEIPT, encoding="utf-8") as fh:
             receipt = json.load(fh)
         assert isinstance(receipt, dict)
@@ -454,7 +454,7 @@ class CanonicalDisambiguationContractTests(unittest.TestCase):
     @classmethod
     def _read(cls, path: Path) -> str:
         if not path.is_file():
-            cls.fail(f"missing owned source: {path}")
+            raise AssertionError(f"missing owned source: {path}")
         return path.read_text(encoding="utf-8")
 
     def test_disambiguation_lives_in_shared_pipeline(self) -> None:
@@ -649,12 +649,12 @@ class ListAdtValueConstructorContractTests(unittest.TestCase):
     ``varRef``/``AstApp`` paths refused them instead of allocating.
     """
 
-    CLRW = ROOT / "native-hs" / "cil-writer" / "JstgToCil.hs"
+    CLRW = ROOT / "native-hs" / "clr" / "JstgToCil.hs"
 
     @classmethod
     def _src(cls) -> str:
         if not cls.CLRW.is_file():
-            cls.fail(f"missing owned source: {cls.CLRW}")
+            raise AssertionError(f"missing owned source: {cls.CLRW}")
         return cls.CLRW.read_text(encoding="utf-8")
 
     def test_regression_value_constructors_lower(self) -> None:
@@ -700,12 +700,12 @@ class CStringUnpackContractTests(unittest.TestCase):
     (and the appending counterparts), so no real ``.hs`` compiled.
     """
 
-    LLVM = ROOT / "native-hs" / "llvm-bitcode" / "MstgToLlvmBitcode.hs"
+    LLVM = ROOT / "native-hs" / "llvm" / "MstgToLlvmBitcode.hs"
 
     @classmethod
     def _src(cls) -> str:
         if not cls.LLVM.is_file():
-            cls.fail(f"missing owned source: {cls.LLVM}")
+            raise AssertionError(f"missing owned source: {cls.LLVM}")
         return cls.LLVM.read_text(encoding="utf-8")
 
     def test_regression_cstring_externals_lower(self) -> None:
@@ -766,10 +766,10 @@ class ClosedGapEndToEndRegressionTests(unittest.TestCase):
         try:
             receipt = json.loads(cls.RECEIPT.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            cls.fail(f"cannot parse committed campaign receipt: {exc}")
+            raise AssertionError(f"cannot parse committed campaign receipt: {exc}")
         cells = receipt.get("cells")
         if not isinstance(cells, list) or not cells:
-            cls.fail("committed campaign receipt carries no cells")
+            raise AssertionError("committed campaign receipt carries no cells")
         return cells
 
     def test_regression_no_list_adt_unbound_gaps(self) -> None:
@@ -832,7 +832,7 @@ class ForeignClockClrContractTests(unittest.TestCase):
     through ``GHC.Internal.Clock.getMonotonicNSec`` never lowered).
     """
 
-    CLRW = ROOT / "native-hs" / "cil-writer" / "JstgToCil.hs"
+    CLRW = ROOT / "native-hs" / "clr" / "JstgToCil.hs"
     FFID = ROOT / "native-hs" / "clr" / "ClrFfiLowering.hs"
 
     @classmethod
@@ -918,6 +918,61 @@ class ForeignClockClrContractTests(unittest.TestCase):
             self._src(ROOT / "native-hs" / "clr" / "NoSuchFfiModule.hs")
 
 
+class FoldedIslandPathsTriadTests(unittest.TestCase):
+    """Island-fold repair triad (INV-QUAL-007): contract suites follow
+    the folded island layout.
+
+    Regression anchor: the contract suites referenced pre-fold island
+    paths (``native-hs/cil-writer/JstgToCil.hs``,
+    ``native-hs/llvm-bitcode/MstgToLlvmBitcode.hs``), so every ``_src``
+    helper errored, and ``cls.fail`` inside ``@classmethod`` helpers
+    crashed with ``AttributeError`` (``TestCase.fail`` is an instance
+    method) instead of failing closed.
+    """
+
+    def test_regression_folded_emitter_sources_exist(self) -> None:
+        """Regression: the folded island sources exist and the stale
+        pre-fold island directories are gone (fails on the pre-fold
+        tree where only cil-writer/llvm-bitcode existed)."""
+        for folded in (ROOT / "native-hs" / "clr" / "JstgToCil.hs",
+                       ROOT / "native-hs" / "llvm" / "MstgToLlvmBitcode.hs"):
+            self.assertTrue(folded.is_file(),
+                            f"missing folded source: {folded}")
+        for stale in (ROOT / "native-hs" / "cil-writer",
+                      ROOT / "native-hs" / "llvm-bitcode"):
+            self.assertFalse(stale.exists(),
+                             f"stale island dir persists: {stale}")
+
+    def test_positive_contract_helpers_read_folded_sources(self) -> None:
+        """Positive (+): every contract ``_src`` helper reads back real
+        folded sources through the repaired paths (valid boundary:
+        genuine owned files with non-empty content)."""
+        self.assertTrue(ListAdtValueConstructorContractTests._src())
+        self.assertTrue(CStringUnpackContractTests._src())
+        self.assertTrue(ForeignClockLlvmContractTests._src())
+        self.assertTrue(ForeignClockClrContractTests._src(
+            ForeignClockClrContractTests.CLRW))
+        self.assertTrue(ForeignClockClrContractTests._src(
+            ForeignClockClrContractTests.FFID))
+
+    def test_negative_missing_sources_fail_closed(self) -> None:
+        """Negative (-): missing sources raise ``AssertionError``
+        fail-closed -- never the ``AttributeError`` crash from calling
+        ``TestCase.fail`` via the class -- and no ``cls.fail`` call
+        remains in any ``@classmethod`` helper."""
+        with self.assertRaises(AssertionError):
+            ForeignClockClrContractTests._src(
+                ROOT / "native-hs" / "clr" / "NoSuchIslandModule.hs")
+        with self.assertRaises(AssertionError):
+            CanonicalDisambiguationContractTests._read(
+                ROOT / "native-hs" / "NoSuchIslandModule.hs")
+        text = (ROOT / "tests" / "bench"
+                / "test_canonical_multibackend.py").read_text(encoding="utf-8")
+        # Needle is concatenated so this very assertion does not
+        # reintroduce the banned call shape into the scanned text.
+        self.assertNotIn("cls." + "fail(", text)
+
+
 class ForeignClockLlvmContractTests(unittest.TestCase):
     """WO-CANON-MULTIBACKEND-2 LLVM-PB (+/-/regression triad):
     foreign monotonic-clock ``ccall`` lowering.
@@ -934,12 +989,12 @@ class ForeignClockLlvmContractTests(unittest.TestCase):
     gap while the clock -- present in the same harness -- lowers.
     """
 
-    LLVM = ROOT / "native-hs" / "llvm-bitcode" / "MstgToLlvmBitcode.hs"
+    LLVM = ROOT / "native-hs" / "llvm" / "MstgToLlvmBitcode.hs"
 
     @classmethod
     def _src(cls) -> str:
         if not cls.LLVM.is_file():
-            cls.fail(f"missing owned source: {cls.LLVM}")
+            raise AssertionError(f"missing owned source: {cls.LLVM}")
         return cls.LLVM.read_text(encoding="utf-8")
 
     def test_regression_clock_foreign_lowers(self) -> None:
@@ -998,10 +1053,10 @@ class ClockGapEndToEndRegressionTests(unittest.TestCase):
         try:
             receipt = json.loads(cls.RECEIPT.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            cls.fail(f"cannot parse committed campaign receipt: {exc}")
+            raise AssertionError(f"cannot parse committed campaign receipt: {exc}")
         cells = receipt.get("cells")
         if not isinstance(cells, list) or not cells:
-            cls.fail("committed campaign receipt carries no cells")
+            raise AssertionError("committed campaign receipt carries no cells")
         return cells
 
     @classmethod

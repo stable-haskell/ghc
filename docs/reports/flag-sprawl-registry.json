@@ -35,12 +35,12 @@
     ]
   },
   "summary": {
-    "total": 372,
+    "total": 373,
     "keep-user": 46,
-    "keep-diagnostic": 74,
+    "keep-diagnostic": 75,
     "retire-commit-default": 38,
     "retire-dead": 214,
-    "sysprop": 91,
+    "sysprop": 92,
     "env": 267,
     "compiler-flag": 14
   },
@@ -6330,7 +6330,7 @@
       "default": "str(FRONTEND",
       "production_reads": 0,
       "production_mentions": 2,
-      "test_refs": 19,
+      "test_refs": 39,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -6459,6 +6459,120 @@
         {
           "file": "tests/foundation/test_testsuite_fail_bucket_11a_triad.py",
           "line": 346,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_12c_triad.py",
+          "line": 79,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_12c_triad.py",
+          "line": 80,
+          "role": "read",
+          "detail": "get=str(FRONTEND"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_12c_triad.py",
+          "line": 180,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_12c_triad.py",
+          "line": 205,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_12c_triad.py",
+          "line": 243,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_12c_triad.py",
+          "line": 264,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_12c_triad.py",
+          "line": 288,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_12c_triad.py",
+          "line": 330,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_12c_triad.py",
+          "line": 355,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_12c_triad.py",
+          "line": 378,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_12c_triad.py",
+          "line": 404,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_13b_triad.py",
+          "line": 126,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_13b_triad.py",
+          "line": 127,
+          "role": "read",
+          "detail": "get=str(FRONTEND"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_13b_triad.py",
+          "line": 290,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_13b_triad.py",
+          "line": 315,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_13b_triad.py",
+          "line": 349,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_13b_triad.py",
+          "line": 362,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_13b_triad.py",
+          "line": 417,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_13b_triad.py",
+          "line": 451,
           "role": "mention",
           "detail": "mention"
         }
@@ -6954,7 +7068,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 3,
+      "test_refs": 7,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -6975,6 +7089,30 @@
         {
           "file": "tests/foundation/test_testsuite_fail_bucket_11a_triad.py",
           "line": 124,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_12c_triad.py",
+          "line": 110,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_12c_triad.py",
+          "line": 114,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_13b_triad.py",
+          "line": 157,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_13b_triad.py",
+          "line": 160,
           "role": "read",
           "detail": "get="
         }
@@ -16200,19 +16338,19 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 25500,
+          "line": 25592,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 26976,
+          "line": 27068,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30733,
+          "line": 30825,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -16962,7 +17100,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Main.java",
-          "line": 1493,
+          "line": 1497,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -17114,7 +17252,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 915,
+          "line": 944,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -17191,18 +17329,18 @@
       "test_refs": 17,
       "override_refs": 4,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1290",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1319",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1277,
+          "line": 1306,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1290,
+          "line": 1319,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -17321,18 +17459,18 @@
       "test_refs": 2,
       "override_refs": 5,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5502",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5531",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5493,
+          "line": 5522,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5502,
+          "line": 5531,
           "role": "mention",
           "detail": "literal"
         },
@@ -17656,7 +17794,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 20887,
+          "line": 20971,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -17832,7 +17970,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 912,
+          "line": 941,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -18018,8 +18156,8 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 1,
-      "test_refs": 7,
-      "override_refs": 10,
+      "test_refs": 10,
+      "override_refs": 13,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:200",
       "values_seen": [],
@@ -18038,13 +18176,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 222,
+          "line": 228,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 233,
+          "line": 239,
           "role": "override",
           "detail": "-D=true"
         },
@@ -18075,6 +18213,24 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/CcsCodegenAttributionCheck.java",
           "line": 480,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/CcsProfSlice3Check.java",
+          "line": 710,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/CcsProfSlice3Check.java",
+          "line": 713,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/CcsProfSlice3Check.java",
+          "line": 720,
           "role": "override",
           "detail": "-D=true"
         },
@@ -18182,13 +18338,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5469,
+          "line": 5498,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 11363,
+          "line": 11442,
           "role": "override",
           "detail": "-D=false"
         },
@@ -18348,13 +18504,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5459,
+          "line": 5488,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 11339,
+          "line": 11418,
           "role": "override",
           "detail": "-D=false."
         },
@@ -18467,18 +18623,18 @@
       "test_refs": 2,
       "override_refs": 5,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5485",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5514",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5478,
+          "line": 5507,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5485,
+          "line": 5514,
           "role": "mention",
           "detail": "literal"
         },
@@ -18600,7 +18756,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6357,
+          "line": 6436,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -18773,18 +18929,18 @@
       "test_refs": 3,
       "override_refs": 6,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:250",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:279",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 240,
+          "line": 269,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 250,
+          "line": 279,
           "role": "mention",
           "detail": "literal"
         },
@@ -18853,24 +19009,24 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5717",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5746",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5707,
+          "line": 5736,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5714,
+          "line": 5743,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5717,
+          "line": 5746,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -20388,7 +20544,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5711,
+          "line": 5740,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -21332,7 +21488,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 10479,
+          "line": 10558,
           "role": "override",
           "detail": "-D=false."
         },
@@ -21529,18 +21685,18 @@
       "test_refs": 14,
       "override_refs": 4,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:24054",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:24146",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24049,
+          "line": 24141,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24054,
+          "line": 24146,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -21866,8 +22022,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 6,
-      "override_refs": 9,
+      "test_refs": 7,
+      "override_refs": 10,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsSwitchPoints.java:138",
       "values_seen": [],
@@ -21886,13 +22042,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 198,
+          "line": 200,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 207,
+          "line": 210,
           "role": "override",
           "detail": "-D=true"
         },
@@ -21907,6 +22063,12 @@
           "line": 138,
           "role": "read",
           "detail": "parseBoolean(getProperty)=false"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/CcsProfSlice3Check.java",
+          "line": 726,
+          "role": "override",
+          "detail": "-D=true"
         },
         {
           "file": "tests/foundation/test_ccs_cli_and_phase_hook_triad.py",
@@ -21943,6 +22105,64 @@
           "line": 235,
           "role": "mention",
           "detail": "literal"
+        }
+      ]
+    },
+    {
+      "name": "ghcjvm.rts.profOutput",
+      "kind": "sysprop",
+      "bucket": "keep-diagnostic",
+      "rationale": "Load-bearing diagnostic/verification/profiling switch.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 1,
+      "test_refs": 2,
+      "override_refs": 6,
+      "hot_reads": 1,
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/ProfReportEmitter.java:126",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
+          "line": 22,
+          "role": "override",
+          "detail": "-D=...}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
+          "line": 201,
+          "role": "override",
+          "detail": "-D=...}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
+          "line": 216,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/ProfReportEmitter.java",
+          "line": 126,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/ProfReportEmitter.java",
+          "line": 196,
+          "role": "override",
+          "detail": "-D=...}"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/CcsProfSlice3Check.java",
+          "line": 727,
+          "role": "override",
+          "detail": "-D=custom.prof"
+        },
+        {
+          "file": "tests/foundation/test_ccs_prof_slice3.py",
+          "line": 153,
+          "role": "override",
+          "detail": "-Dflag"
         }
       ]
     },
@@ -22020,7 +22240,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5470,
+          "line": 5499,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -22270,13 +22490,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 199,
+          "line": 201,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
-          "line": 210,
+          "line": 213,
           "role": "override",
           "detail": "-D=true"
         },
@@ -22899,18 +23119,18 @@
       "test_refs": 20,
       "override_refs": 10,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:30162",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:30254",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30158,
+          "line": 30250,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30162,
+          "line": 30254,
           "role": "read",
           "detail": "System.getProperty=false"
         },
