@@ -7263,7 +7263,7 @@ check-x86_64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> x86-64 CodeA
 	MSTG_X86_64_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-x86_64-native" \
 	  timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/x86_64-codegen-check" +RTS -N2 -M1024m -RTS
 
-.PHONY: check-riscv64-codegen check-wasmgc-writer check-wasmgc-closure-slice check-wasmgc-jsffi-abi check-wasmgc-exn-dispatch check-wasmgc-simd-tables check-wasmgc-link-section check-wasmgc-wasi-host check-wasmgc-phase2 check-multiarch-native check-stg-multitarget check-arm32-mstg-direct check-clr-bench check-mstg-omni check-bitcode-pipe check-pure-jvm-suite check-declscc-multitarget check-declscc-granular-cutoff check-declscc-wave-sched
+.PHONY: check-riscv64-codegen check-wasmgc-writer check-wasmgc-closure-slice check-wasmgc-jsffi-abi check-wasmgc-exn-dispatch check-wasmgc-simd-tables check-wasmgc-link-section check-wasmgc-wasi-host check-wasmgc-gc-heap check-wasmgc-phase2 check-multiarch-native check-stg-multitarget check-arm32-mstg-direct check-clr-bench check-mstg-omni check-bitcode-pipe check-pure-jvm-suite check-declscc-multitarget check-declscc-granular-cutoff check-declscc-wave-sched
 check-riscv64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> RISC-V RV64IM CodeAtom -> direct ELF64 PIE compiler & Rv64SimOracle suite (778 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/rv64-cli-obj" "$(BUILD_ROOT)/native-cli/rv64-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -7365,6 +7365,17 @@ check-wasmgc-wasi-host: ## Build and run the WASI Preview 2 Component Model cano
 	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-wasi-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-wasi-host-check"; \
 	timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/wasmgc-wasi-host-check" +RTS -N2 -M1024m -RTS
+
+check-wasmgc-gc-heap: ## Build and run the WasmGC typed reference/struct heap lowering, return_call tail-dispatch & wasmtime validation slice check (ClosureHdr/Con/Pap/Thunk rec group, i31ref tagging, br_on_cast dispatch, tail-call census triad)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/wasmgc-gcheap-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	 -inative-hs/wasmgc \
+	  -main-is Main native-hs/wasmgc/WasmGcHeapCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-gcheap-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-gc-heap-check"; \
+	timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/wasmgc-gc-heap-check" +RTS -N2 -M1024m -RTS
 
 check-wasmgc-phase2: ## Build and run the Phase 2 multi-module WasmGC linker, return_call tail-call, WASI Preview 1 bridge & 15-kernel benchmark suite (763 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/wasmgc-p2-cli-obj" "$(BUILD_ROOT)/native-cli/wasmgc-p2-chk-obj" "$(BUILD_ROOT)/native-cli/bin"

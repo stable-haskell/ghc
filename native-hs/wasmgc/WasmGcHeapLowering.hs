@@ -1,0 +1,840 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Batch 33 Slot 5C (Class M): WasmGC typed heap and tail-call lowering
+-- descriptors.
+--
+-- This module pins the canonical WasmGC heap shapes the STG tail-jump
+-- lowering targets, as pure specification data over 'WasmGcAst' plus
+-- fail-closed descriptor predicates (no live runtimes and no hand-coded
+-- benchmark kernels, INV-TEST-004 scope discipline):
+--
+-- * the canonical recursive type group ('closureRecGroup'): a @rec@
+--   group whose root @$ClosureHdr@ (index 0, a @sub@ struct holding the
+--   tag word) is the declared supertype of the @sub final@ leaf
+--   structs @$ConStruct@ (index 1), @$PapStruct@ (index 2) and
+--   @$ThunkStruct@ (index 3), closed by the shared @[i32] -> [i32]@
+--   tail-call signature (index 4).  @$ThunkStruct@ carries its value
+--   slot as a /mutable/ field so single-winner update (blackholing) is
+--   expressed at the descriptor level;
+-- * unboxed scalar tagging: 'boxI31' refuses any 'Integer' outside the
+--   31-bit @ref.i31@ range (@|n| >= 2^30@) instead of silently wrapping,
+--   and 'unboxI31' round-trips the accepted values;
+-- * tag dispatch: 'isHeapSubtype' decides the declared-supertype
+--   closure and 'checkBrOnCastEdge' admits a @br_on_cast@ edge only
+--   when both ends are struct types and the target narrows the source
+--   (the target equals the source or lists it among its transitive
+--   supertypes);
+-- * guaranteed constant-space tail calls: 'checkReturnCallTypes'
+--   requires every @return_call@ \/ @return_call_ref@ callee signature
+--   to equal the enclosing function signature exactly, and
+--   'checkTailPositions' requires every tail call to be the final
+--   top-level instruction of its function body, so no caller frame can
+--   survive the jump (INV-STACK-001);
+-- * recursive-group contractiveness: 'checkRecContractive' refuses
+--   empty @rec@ groups, function-only groups (no struct\/array
+--   progress), and any supertype cycle, all fail-closed with the
+--   @heap-lowering:@ prefix;
+-- * 'probeHeapModule' assembles the canonical five-function probe
+--   (@stgLoop@ self tail loop, @stgDispatch@ struct allocation plus
+--   @br_on_cast@ tag dispatch and @struct.get@, @stgAddSmall@ unboxed
+--   @ref.i31@ round-trip, @stgPapJump@ @return_call_ref@ through a
+--   declarative element segment, @stgBlackhole@ mutable-slot update)
+--   and 'emitProbeBytes' serialises it with 'WasmGcBinaryWriter' and
+--   runs both structural verifiers, so the emitted @.wasm@ sections
+--   validate cleanly wherever @wasmtime@ \/ @wasm-tools@ are present.
+--
+-- The instruction traversal ('tailSites') names every constructor of
+-- the agreed 'Instr' subset explicitly, so GHC's exhaustiveness check
+-- (under @-Wincomplete-uni-patterns -Werror@) proves coverage of any
+-- future subset extension at build time.
+module WasmGcHeapLowering
+  ( HeapTag (..)
+  , TailSite (..)
+  , heapTagWord
+  , closureHeaderIdx
+  , conStructIdx
+  , papStructIdx
+  , thunkStructIdx
+  , tailSigIdx
+  , closureRecGroup
+  , thunkValueMutable
+  , i31LowerBound
+  , i31UpperBound
+  , boxI31
+  , unboxI31
+  , heapSupersClosure
+  , isHeapSubtype
+  , checkRecContractive
+  , checkBrOnCastEdge
+  , checkReturnCallTypes
+  , checkTailPositions
+  , tailSites
+  , tailCallCensus
+  , probeHeapModule
+  , emitProbeBytes
+  , probeExternalValidatorNames
+  ) where
+
+import Data.Int (Int32)
+import Data.Word (Word32)
+
+import qualified Data.ByteString as B
+import Data.ByteString (ByteString)
+
+import WasmGcAst
+import WasmGcBinaryWriter (writeWasm)
+import WasmGcVerifier (verifyWasmGcBytes, verifyWasmModule)
+
+-- ---------------------------------------------------------------------------
+-- Error prefix
+-- ---------------------------------------------------------------------------
+
+-- | Attach the @heap-lowering:@ prefix to any descriptor refusal.
+heapErr :: String -> Either String a
+heapErr msg = Left ("heap-lowering: " ++ msg)
+
+-- ---------------------------------------------------------------------------
+-- Closure tags
+-- ---------------------------------------------------------------------------
+
+-- | The tag word carried in field 0 of every heap closure struct.
+data HeapTag
+  = TagCon
+  | TagPap
+  | TagThunk
+  deriving (Eq, Show)
+
+-- | The numeric tag word for one closure sort.
+heapTagWord :: HeapTag -> Word32
+heapTagWord TagCon = 1
+heapTagWord TagPap = 2
+heapTagWord TagThunk = 3
+
+-- | One tail-call site: a direct @return_call@ function index or a
+-- @return_call_ref@ signature-type index.
+data TailSite
+  = TailDirect Word32
+  | TailRef Word32
+  deriving (Eq, Show)
+
+-- ---------------------------------------------------------------------------
+-- Canonical recursive type group
+-- ---------------------------------------------------------------------------
+
+-- | Flattened index of the @$ClosureHdr@ root struct.
+closureHeaderIdx :: Word32
+closureHeaderIdx = 0
+
+-- | Flattened index of the @$ConStruct@ leaf struct.
+conStructIdx :: Word32
+conStructIdx = 1
+
+-- | Flattened index of the @$PapStruct@ leaf struct.
+papStructIdx :: Word32
+papStructIdx = 2
+
+-- | Flattened index of the @$ThunkStruct@ leaf struct.
+thunkStructIdx :: Word32
+thunkStructIdx = 3
+
+-- | Flattened index of the shared @[i32] -> [i32]@ tail-call signature.
+tailSigIdx :: Word32
+tailSigIdx = 4
+
+-- | The shared tail-call signature: one word argument, one word result.
+tailSig :: FuncType
+tailSig = FuncType [VT_I32] [VT_I32]
+
+-- | The canonical heap type group: the @$ClosureHdr@ root (a @sub@
+-- struct holding the tag word) is the declared supertype of the @sub
+-- final@ @$ConStruct@ (tag plus payload), @$PapStruct@ (tag plus
+-- function plus argument) and @$ThunkStruct@ (tag plus a /mutable/
+-- value slot for single-winner blackholing) leaves, closed by the
+-- shared tail-call signature.
+closureRecGroup :: RecGroup
+closureRecGroup =
+  RecGroup
+    [ SubType
+        False
+        []
+        (CT_Struct [FieldType False (ST_Val VT_I32)])
+    , SubType
+        True
+        [closureHeaderIdx]
+        (CT_Struct
+           [ FieldType False (ST_Val VT_I32)
+           , FieldType False (ST_Val (VT_Ref (RefType True HT_Any)))
+           ])
+    , SubType
+        True
+        [closureHeaderIdx]
+        (CT_Struct
+           [ FieldType False (ST_Val VT_I32)
+           , FieldType False (ST_Val (VT_Ref (RefType False HT_Func)))
+           , FieldType False (ST_Val (VT_Ref (RefType True HT_Any)))
+           ])
+    , SubType
+        True
+        [closureHeaderIdx]
+        (CT_Struct
+           [ FieldType False (ST_Val VT_I32)
+           , FieldType True (ST_Val (VT_Ref (RefType True HT_Any)))
+           ])
+    , SubType True [] (CT_Func tailSig)
+    ]
+
+-- | True when the @$ThunkStruct@ value slot (field 1) is mutable, so
+-- the single-winner update discipline is expressible at the
+-- descriptor level.
+thunkValueMutable :: Bool
+thunkValueMutable =
+  case lookupSubIdx (flattenTypes [closureRecGroup]) thunkStructIdx of
+    Nothing -> False
+    Just sub ->
+      case stComp sub of
+        CT_Struct (_ : valueField : _) -> ftMut valueField
+        CT_Struct _ -> False
+        CT_Array _ -> False
+        CT_Func _ -> False
+
+-- ---------------------------------------------------------------------------
+-- Unboxed i31 scalars
+-- ---------------------------------------------------------------------------
+
+-- | The inclusive lower @ref.i31@ bound (@-2^30@).
+i31LowerBound :: Integer
+i31LowerBound = -(2 ^ (30 :: Int))
+
+-- | The exclusive upper @ref.i31@ bound (@2^30@).
+i31UpperBound :: Integer
+i31UpperBound = 2 ^ (30 :: Int)
+
+-- | Box an integer as an unboxed @ref.i31@ scalar, refusing any value
+-- with @n < -2^30@ or @n >= 2^30@ instead of silently wrapping it.
+boxI31 :: Integer -> Either String Int32
+boxI31 n
+  | n < i31LowerBound = heapErr ("i31ref overflow: " ++ show n)
+  | n >= i31UpperBound = heapErr ("i31ref overflow: " ++ show n)
+  | otherwise = Right (fromInteger n)
+
+-- | Project a boxed @ref.i31@ scalar back to its integer value.
+unboxI31 :: Int32 -> Integer
+unboxI31 = toInteger
+
+-- ---------------------------------------------------------------------------
+-- Small index helpers (total; out-of-range reads fail closed)
+-- ---------------------------------------------------------------------------
+
+-- | Look a flattened subtype up by index.
+lookupSubIdx :: [SubType] -> Word32 -> Maybe SubType
+lookupSubIdx flat idx = go (fromIntegral idx :: Int) flat
+  where
+    go :: Int -> [SubType] -> Maybe SubType
+    go _ [] = Nothing
+    go 0 (sub : _) = Just sub
+    go n (_ : rest) = go (n - 1) rest
+
+-- | The @(parameters, results)@ of one function type index, or
+-- 'Nothing' for out-of-range indices and non-function types.
+lookupFuncSig :: [SubType] -> Word32 -> Maybe FuncType
+lookupFuncSig flat idx =
+  case lookupSubIdx flat idx of
+    Nothing -> Nothing
+    Just sub ->
+      case stComp sub of
+        CT_Func sig -> Just sig
+        CT_Struct _ -> Nothing
+        CT_Array _ -> Nothing
+
+-- ---------------------------------------------------------------------------
+-- Declared-supertype closure and tag-dispatch edges
+-- ---------------------------------------------------------------------------
+
+-- | The transitive declared-supertype closure of one flattened index,
+-- including the index itself.  Out-of-range supertype edges are
+-- ignored here (the structural verifier refuses them); only the
+-- reachable in-range closure is reported.
+heapSupersClosure :: [SubType] -> Word32 -> [Word32]
+heapSupersClosure flat start = go [start] []
+  where
+    go :: [Word32] -> [Word32] -> [Word32]
+    go [] seen = seen
+    go (x : xs) seen
+      | x `elem` seen = go xs seen
+      | otherwise =
+          case lookupSubIdx flat x of
+            Nothing -> go xs (x : seen)
+            Just sub -> go (stSupers sub ++ xs) (x : seen)
+
+-- | True when the first index narrows the second: equal indices, or
+-- the second sits in the first index's transitive declared-supertype
+-- closure.
+isHeapSubtype :: [SubType] -> Word32 -> Word32 -> Bool
+isHeapSubtype flat sub sup =
+  sub == sup || sup `elem` heapSupersClosure flat sub
+
+-- | Admit one @br_on_cast@ dispatch edge only when both ends name
+-- struct types and the target narrows the source.  Anything else
+-- (out-of-range indices, non-struct ends, a target outside the
+-- source's subtype cone) fails closed.
+checkBrOnCastEdge :: [SubType] -> Word32 -> Word32 -> Either String ()
+checkBrOnCastEdge flat src tgt = do
+  sSrc <-
+    case lookupSubIdx flat src of
+      Nothing ->
+        heapErr ("br_on_cast source index out of range: " ++ show src)
+      Just sub -> Right sub
+  sTgt <-
+    case lookupSubIdx flat tgt of
+      Nothing ->
+        heapErr ("br_on_cast target index out of range: " ++ show tgt)
+      Just sub -> Right sub
+  case stComp sSrc of
+    CT_Struct _ -> Right ()
+    CT_Array _ -> heapErr "br_on_cast source is not a struct type"
+    CT_Func _ -> heapErr "br_on_cast source is not a struct type"
+  case stComp sTgt of
+    CT_Struct _ -> Right ()
+    CT_Array _ -> heapErr "br_on_cast target is not a struct type"
+    CT_Func _ -> heapErr "br_on_cast target is not a struct type"
+  if isHeapSubtype flat tgt src
+    then Right ()
+    else
+      heapErr
+        ("br_on_cast target/source subtyping violation: "
+           ++ show tgt
+           ++ " is not below "
+           ++ show src)
+
+-- ---------------------------------------------------------------------------
+-- Recursive-group contractiveness
+-- ---------------------------------------------------------------------------
+
+-- | Refuse degenerate @rec@ groups fail-closed: empty groups carry no
+-- heap type, function-only groups make no struct\/array progress
+-- (non-contractive), and any supertype cycle can never be satisfied.
+checkRecContractive :: [RecGroup] -> Either String ()
+checkRecContractive groups = do
+  mapM_ checkGroup groups
+  checkAcyclic flat
+  where
+    flat = flattenTypes groups
+    checkGroup :: RecGroup -> Either String ()
+    checkGroup (RecGroup subs)
+      | null subs = heapErr "empty rec group (non-contractive)"
+      | all isFunc subs =
+          heapErr "non-contractive rec group (function types only)"
+      | otherwise = Right ()
+    isFunc :: SubType -> Bool
+    isFunc sub =
+      case stComp sub of
+        CT_Func _ -> True
+        CT_Struct _ -> False
+        CT_Array _ -> False
+
+-- | Refuse any directed cycle in the flattened supertype graph.
+-- Out-of-range edges are skipped here: the structural verifier owns
+-- that refusal ('verify-wasmgc: supertype index must precede
+-- subtype').
+checkAcyclic :: [SubType] -> Either String ()
+checkAcyclic flat = mapM_ (visit []) [0 .. length flat - 1]
+  where
+    visit :: [Int] -> Int -> Either String ()
+    visit path i
+      | i `elem` path =
+          heapErr
+            ("cyclic non-contractive rec subtyping at index " ++ show i)
+      | otherwise =
+          case lookupSubIdx flat (fromIntegral i) of
+            Nothing -> Right ()
+            Just sub -> mapM_ (visit (i : path)) (inRange (stSupers sub))
+    inRange :: [Word32] -> [Int]
+    inRange [] = []
+    inRange (s : rest)
+      | fromIntegral s < length flat =
+          fromIntegral s : inRange rest
+      | otherwise = inRange rest
+
+-- ---------------------------------------------------------------------------
+-- Instruction traversal (explicit over the whole agreed subset)
+-- ---------------------------------------------------------------------------
+
+-- | Split one instruction into its tail-call sites plus its nested
+-- child bodies.  Every constructor of the agreed subset is named so
+-- GHC proves coverage at build time.
+tailSites :: Instr -> ([TailSite], [[Instr]])
+tailSites instr =
+  case instr of
+    I_Block _ xs -> ([], [xs])
+    I_Loop _ xs -> ([], [xs])
+    I_If _ xs ys -> ([], [xs, ys])
+    I_ReturnCall f -> ([TailDirect f], [])
+    I_ReturnCallRef t -> ([TailRef t], [])
+    I_Unreachable -> none
+    I_Nop -> none
+    I_Drop -> none
+    I_Select -> none
+    I_I32Const _ -> none
+    I_I64Const _ -> none
+    I_F64Const _ -> none
+    I_I32Add -> none
+    I_I32Sub -> none
+    I_I32Mul -> none
+    I_I32DivS -> none
+    I_I32RemS -> none
+    I_I32DivU -> none
+    I_I32RemU -> none
+    I_I32And -> none
+    I_I32Or -> none
+    I_I32Xor -> none
+    I_I32Shl -> none
+    I_I32ShrS -> none
+    I_I32ShrU -> none
+    I_I32Rotl -> none
+    I_I32Rotr -> none
+    I_I32Clz -> none
+    I_I32Ctz -> none
+    I_I32Popcnt -> none
+    I_I32Eqz -> none
+    I_I32Eq -> none
+    I_I32Ne -> none
+    I_I32LtS -> none
+    I_I32LtU -> none
+    I_I32GtS -> none
+    I_I32GtU -> none
+    I_I32LeS -> none
+    I_I32LeU -> none
+    I_I32GeS -> none
+    I_I32GeU -> none
+    I_I64Add -> none
+    I_I64Sub -> none
+    I_I64Mul -> none
+    I_I64DivS -> none
+    I_I64RemS -> none
+    I_I64DivU -> none
+    I_I64RemU -> none
+    I_I64And -> none
+    I_I64Or -> none
+    I_I64Xor -> none
+    I_I64Shl -> none
+    I_I64ShrS -> none
+    I_I64ShrU -> none
+    I_I64Clz -> none
+    I_I64Ctz -> none
+    I_I64Popcnt -> none
+    I_I64Eqz -> none
+    I_I64Eq -> none
+    I_I64Ne -> none
+    I_I64LtS -> none
+    I_I64LtU -> none
+    I_I64GtS -> none
+    I_I64GtU -> none
+    I_I64LeS -> none
+    I_I64LeU -> none
+    I_I64GeS -> none
+    I_I64GeU -> none
+    I_I64ExtendI32S -> none
+    I_I64ExtendI32U -> none
+    I_I32WrapI64 -> none
+    I_F64Add -> none
+    I_F64Sub -> none
+    I_F64Mul -> none
+    I_F64Div -> none
+    I_F64Sqrt -> none
+    I_F64Eq -> none
+    I_F64Ne -> none
+    I_F64Lt -> none
+    I_F64Gt -> none
+    I_F64Le -> none
+    I_F64Ge -> none
+    I_F64ConvertSI64 -> none
+    I_I64TruncSF64 -> none
+    I_LocalGet _ -> none
+    I_LocalSet _ -> none
+    I_LocalTee _ -> none
+    I_GlobalGet _ -> none
+    I_GlobalSet _ -> none
+    I_Br _ -> none
+    I_BrIf _ -> none
+    I_BrTable _ _ -> none
+    I_Return -> none
+    I_Call _ -> none
+    I_CallRef _ -> none
+    I_RefNull _ -> none
+    I_RefFunc _ -> none
+    I_RefIsNull -> none
+    I_RefI31 -> none
+    I_I31GetS -> none
+    I_I31GetU -> none
+    I_StructNew _ -> none
+    I_StructNewDefault _ -> none
+    I_StructGet _ _ -> none
+    I_StructGetS _ _ -> none
+    I_StructGetU _ _ -> none
+    I_StructSet _ _ -> none
+    I_ArrayNew _ -> none
+    I_ArrayNewDefault _ -> none
+    I_ArrayGet _ -> none
+    I_ArrayGetS _ -> none
+    I_ArrayGetU _ -> none
+    I_ArraySet _ -> none
+    I_ArrayLen -> none
+    I_RefTest _ -> none
+    I_RefCast _ -> none
+    I_BrOnCast _ _ _ -> none
+    I_AnyConvertExtern -> none
+    I_ExternConvertAny -> none
+  where
+    none :: ([TailSite], [[Instr]])
+    none = ([], [])
+
+-- | Collect every tail-call site in an instruction forest, innermost
+-- bodies included.
+collectTailSites :: [Instr] -> [TailSite]
+collectTailSites instrs = go instrs []
+  where
+    go :: [Instr] -> [TailSite] -> [TailSite]
+    go [] acc = acc
+    go (instr : rest) acc =
+      let (sites, kids) = tailSites instr
+       in go rest (sites ++ collectTailSites (concat kids) ++ acc)
+
+-- | Census a body forest: @(direct return_call sites, return_call_ref
+-- sites)@.
+tailCallCensus :: [Instr] -> (Int, Int)
+tailCallCensus instrs = foldr add (0, 0) (collectTailSites instrs)
+  where
+    add :: TailSite -> (Int, Int) -> (Int, Int)
+    add site (direct, ref) =
+      case site of
+        TailDirect _ -> (direct + 1, ref)
+        TailRef _ -> (direct, ref + 1)
+
+-- | True when an instruction forest holds no tail-call site at any
+-- depth.
+hasNoTailSite :: [Instr] -> Bool
+hasNoTailSite instrs = null (collectTailSites instrs)
+
+-- ---------------------------------------------------------------------------
+-- Function signatures over a module
+-- ---------------------------------------------------------------------------
+
+-- | The signature of one absolute function index (imports first, then
+-- defined functions).
+moduleFuncSig :: WasmModule -> Word32 -> Either String FuncType
+moduleFuncSig mod_ fidx = do
+  let flat = flattenTypes (wmTypes mod_)
+  defSigs <- mapM (definedSig flat) (wmFuncs mod_)
+  let allSigs = map wiType (wmImports mod_) ++ defSigs
+  case drop (fromIntegral fidx) allSigs of
+    (sig : _) -> Right sig
+    [] -> heapErr ("return_call function index out of range: " ++ show fidx)
+  where
+    definedSig :: [SubType] -> WasmFunc -> Either String FuncType
+    definedSig flat func =
+      case lookupFuncSig flat (wfTypeIdx func) of
+        Nothing ->
+          heapErr
+            ("function type index out of range: " ++ show (wfTypeIdx func))
+        Just sig -> Right sig
+
+-- | The signature of one defined function by absolute index.
+callerSig :: WasmModule -> Int -> Either String FuncType
+callerSig mod_ absolute =
+  moduleFuncSig mod_ (fromIntegral absolute)
+
+-- ---------------------------------------------------------------------------
+-- Tail-call checks
+-- ---------------------------------------------------------------------------
+
+-- | Require every @return_call@ \/ @return_call_ref@ site in every
+-- defined function body to carry a callee signature exactly equal to
+-- the enclosing function signature.  A site with a mismatched (or
+-- unresolvable) callee fails closed: the jump would otherwise return
+-- to a caller frame of the wrong shape.
+checkReturnCallTypes :: WasmModule -> Either String ()
+checkReturnCallTypes mod_ = mapM_ checkFunc (zip [nImp ..] (wmFuncs mod_))
+  where
+    nImp = length (wmImports mod_)
+    checkFunc :: (Int, WasmFunc) -> Either String ()
+    checkFunc (absolute, func) = do
+      want <- callerSig mod_ absolute
+      mapM_ (checkSite want (wfName func)) (collectTailSites (wfBody func))
+    checkSite :: FuncType -> String -> TailSite -> Either String ()
+    checkSite want name site = do
+      got <-
+        case site of
+          TailDirect f -> moduleFuncSig mod_ f
+          TailRef t ->
+            case lookupFuncSig (flattenTypes (wmTypes mod_)) t of
+              Nothing ->
+                heapErr
+                  ("return_call_ref type index out of range: " ++ show t)
+              Just sig -> Right sig
+      if got == want
+        then Right ()
+        else
+          heapErr
+            ("non-tail-position return_call type mismatch in "
+               ++ name
+               ++ ": callee "
+               ++ show got
+               ++ " /= caller "
+               ++ show want)
+
+-- | Require every tail call to sit in tail position: the final
+-- top-level instruction of its function body.  A @return_call@ in
+-- leading position or nested inside a block\/loop\/if of the body
+-- fails closed, so the probe's self\/mutual STG tail jumps provably
+-- run in O(1) host frames.
+checkTailPositions :: WasmModule -> Either String ()
+checkTailPositions mod_ =
+  mapM_ checkBody [(wfName func, wfBody func) | func <- wmFuncs mod_]
+  where
+    checkBody :: (String, [Instr]) -> Either String ()
+    checkBody (_, []) = Right ()
+    checkBody (name, instr : rest) = go name instr rest
+    go :: String -> Instr -> [Instr] -> Either String ()
+    go name cur [] = checkLast name cur
+    go name cur (nxt : rest) = do
+      refuseTailHere name cur
+      go name nxt rest
+    checkLast :: String -> Instr -> Either String ()
+    checkLast _ (I_ReturnCall _) = Right ()
+    checkLast _ (I_ReturnCallRef _) = Right ()
+    checkLast name (I_Block _ kids) = refuseWhenNested name kids
+    checkLast name (I_Loop _ kids) = refuseWhenNested name kids
+    checkLast name (I_If _ th el) = refuseWhenNested name (th ++ el)
+    checkLast _ (I_Unreachable) = Right ()
+    checkLast _ (I_Nop) = Right ()
+    checkLast _ (I_Drop) = Right ()
+    checkLast _ (I_Select) = Right ()
+    checkLast _ (I_I32Const _) = Right ()
+    checkLast _ (I_I64Const _) = Right ()
+    checkLast _ (I_F64Const _) = Right ()
+    checkLast _ (I_I32Add) = Right ()
+    checkLast _ (I_I32Sub) = Right ()
+    checkLast _ (I_I32Mul) = Right ()
+    checkLast _ (I_I32DivS) = Right ()
+    checkLast _ (I_I32RemS) = Right ()
+    checkLast _ (I_I32DivU) = Right ()
+    checkLast _ (I_I32RemU) = Right ()
+    checkLast _ (I_I32And) = Right ()
+    checkLast _ (I_I32Or) = Right ()
+    checkLast _ (I_I32Xor) = Right ()
+    checkLast _ (I_I32Shl) = Right ()
+    checkLast _ (I_I32ShrS) = Right ()
+    checkLast _ (I_I32ShrU) = Right ()
+    checkLast _ (I_I32Rotl) = Right ()
+    checkLast _ (I_I32Rotr) = Right ()
+    checkLast _ (I_I32Clz) = Right ()
+    checkLast _ (I_I32Ctz) = Right ()
+    checkLast _ (I_I32Popcnt) = Right ()
+    checkLast _ (I_I32Eqz) = Right ()
+    checkLast _ (I_I32Eq) = Right ()
+    checkLast _ (I_I32Ne) = Right ()
+    checkLast _ (I_I32LtS) = Right ()
+    checkLast _ (I_I32LtU) = Right ()
+    checkLast _ (I_I32GtS) = Right ()
+    checkLast _ (I_I32GtU) = Right ()
+    checkLast _ (I_I32LeS) = Right ()
+    checkLast _ (I_I32LeU) = Right ()
+    checkLast _ (I_I32GeS) = Right ()
+    checkLast _ (I_I32GeU) = Right ()
+    checkLast _ (I_I64Add) = Right ()
+    checkLast _ (I_I64Sub) = Right ()
+    checkLast _ (I_I64Mul) = Right ()
+    checkLast _ (I_I64DivS) = Right ()
+    checkLast _ (I_I64RemS) = Right ()
+    checkLast _ (I_I64DivU) = Right ()
+    checkLast _ (I_I64RemU) = Right ()
+    checkLast _ (I_I64And) = Right ()
+    checkLast _ (I_I64Or) = Right ()
+    checkLast _ (I_I64Xor) = Right ()
+    checkLast _ (I_I64Shl) = Right ()
+    checkLast _ (I_I64ShrS) = Right ()
+    checkLast _ (I_I64ShrU) = Right ()
+    checkLast _ (I_I64Clz) = Right ()
+    checkLast _ (I_I64Ctz) = Right ()
+    checkLast _ (I_I64Popcnt) = Right ()
+    checkLast _ (I_I64Eqz) = Right ()
+    checkLast _ (I_I64Eq) = Right ()
+    checkLast _ (I_I64Ne) = Right ()
+    checkLast _ (I_I64LtS) = Right ()
+    checkLast _ (I_I64LtU) = Right ()
+    checkLast _ (I_I64GtS) = Right ()
+    checkLast _ (I_I64GtU) = Right ()
+    checkLast _ (I_I64LeS) = Right ()
+    checkLast _ (I_I64LeU) = Right ()
+    checkLast _ (I_I64GeS) = Right ()
+    checkLast _ (I_I64GeU) = Right ()
+    checkLast _ (I_I64ExtendI32S) = Right ()
+    checkLast _ (I_I64ExtendI32U) = Right ()
+    checkLast _ (I_I32WrapI64) = Right ()
+    checkLast _ (I_F64Add) = Right ()
+    checkLast _ (I_F64Sub) = Right ()
+    checkLast _ (I_F64Mul) = Right ()
+    checkLast _ (I_F64Div) = Right ()
+    checkLast _ (I_F64Sqrt) = Right ()
+    checkLast _ (I_F64Eq) = Right ()
+    checkLast _ (I_F64Ne) = Right ()
+    checkLast _ (I_F64Lt) = Right ()
+    checkLast _ (I_F64Gt) = Right ()
+    checkLast _ (I_F64Le) = Right ()
+    checkLast _ (I_F64Ge) = Right ()
+    checkLast _ (I_F64ConvertSI64) = Right ()
+    checkLast _ (I_I64TruncSF64) = Right ()
+    checkLast _ (I_LocalGet _) = Right ()
+    checkLast _ (I_LocalSet _) = Right ()
+    checkLast _ (I_LocalTee _) = Right ()
+    checkLast _ (I_GlobalGet _) = Right ()
+    checkLast _ (I_GlobalSet _) = Right ()
+    checkLast _ (I_Br _) = Right ()
+    checkLast _ (I_BrIf _) = Right ()
+    checkLast _ (I_BrTable _ _) = Right ()
+    checkLast _ (I_Return) = Right ()
+    checkLast _ (I_Call _) = Right ()
+    checkLast _ (I_CallRef _) = Right ()
+    checkLast _ (I_RefNull _) = Right ()
+    checkLast _ (I_RefFunc _) = Right ()
+    checkLast _ (I_RefIsNull) = Right ()
+    checkLast _ (I_RefI31) = Right ()
+    checkLast _ (I_I31GetS) = Right ()
+    checkLast _ (I_I31GetU) = Right ()
+    checkLast _ (I_StructNew _) = Right ()
+    checkLast _ (I_StructNewDefault _) = Right ()
+    checkLast _ (I_StructGet _ _) = Right ()
+    checkLast _ (I_StructGetS _ _) = Right ()
+    checkLast _ (I_StructGetU _ _) = Right ()
+    checkLast _ (I_StructSet _ _) = Right ()
+    checkLast _ (I_ArrayNew _) = Right ()
+    checkLast _ (I_ArrayNewDefault _) = Right ()
+    checkLast _ (I_ArrayGet _) = Right ()
+    checkLast _ (I_ArrayGetS _) = Right ()
+    checkLast _ (I_ArrayGetU _) = Right ()
+    checkLast _ (I_ArraySet _) = Right ()
+    checkLast _ (I_ArrayLen) = Right ()
+    checkLast _ (I_RefTest _) = Right ()
+    checkLast _ (I_RefCast _) = Right ()
+    checkLast _ (I_BrOnCast _ _ _) = Right ()
+    checkLast _ (I_AnyConvertExtern) = Right ()
+    checkLast _ (I_ExternConvertAny) = Right ()
+    refuseTailHere :: String -> Instr -> Either String ()
+    refuseTailHere name instr =
+      if hasNoTailSite [instr]
+        then Right ()
+        else heapErr ("non-tail-position return_call in " ++ name)
+    refuseWhenNested :: String -> [Instr] -> Either String ()
+    refuseWhenNested name kids =
+      if hasNoTailSite kids
+        then Right ()
+        else heapErr ("non-tail-position return_call in " ++ name)
+
+-- ---------------------------------------------------------------------------
+-- Canonical probe module
+-- ---------------------------------------------------------------------------
+
+-- | The canonical five-function probe over 'closureRecGroup':
+--
+-- * @stgLoop@ (0): self tail loop via @return_call@;
+-- * @stgDispatch@ (1): @$ConStruct@ allocation, @br_on_cast@ tag
+--   dispatch narrowing @any@ to @$ConStruct@, then @struct.get@ of the
+--   tag word;
+-- * @stgAddSmall@ (2): unboxed @ref.i31@ round-trip
+--   (@ref.i31@ then @i31.get_s@);
+-- * @stgPapJump@ (3): @return_call_ref@ through the shared tail
+--   signature, with @ref.func@ covered by the declarative element
+--   segment;
+-- * @stgBlackhole@ (4): @$ThunkStruct@ allocation followed by
+--   @struct.set@ of the mutable value slot (single-winner update at
+--   the descriptor level).
+probeHeapModule :: WasmModule
+probeHeapModule =
+  WasmModule
+    { wmTypes = [closureRecGroup]
+    , wmImports = []
+    , wmFuncs =
+        [ WasmFunc tailSigIdx [] [I_LocalGet 0, I_ReturnCall 0] "stgLoop"
+        , WasmFunc
+            tailSigIdx
+            []
+            [ I_I32Const 1
+            , I_RefNull HT_Any
+            , I_StructNew conStructIdx
+            , I_Block
+                (BT_Val VT_I32)
+                [ I_BrOnCast
+                    0
+                    (RefType True HT_Any)
+                    (RefType True (HT_Var conStructIdx))
+                , I_LocalGet 0
+                ]
+            , I_Drop
+            , I_StructGet conStructIdx 0
+            , I_LocalGet 0
+            , I_I32Add
+            ]
+            "stgDispatch"
+        , WasmFunc
+            tailSigIdx
+            []
+            [ I_LocalGet 0
+            , I_RefI31
+            , I_I31GetS
+            , I_LocalGet 0
+            , I_I32Add
+            ]
+            "stgAddSmall"
+        , WasmFunc
+            tailSigIdx
+            []
+            [I_LocalGet 0, I_RefFunc 0, I_ReturnCallRef tailSigIdx]
+            "stgPapJump"
+        , WasmFunc
+            tailSigIdx
+            [VT_Ref (RefType True (HT_Var thunkStructIdx))]
+            [ I_I32Const 3
+            , I_RefNull HT_Any
+            , I_StructNew thunkStructIdx
+            , I_LocalTee 1
+            , I_RefNull HT_Any
+            , I_StructSet thunkStructIdx 1
+            , I_LocalGet 0
+            ]
+            "stgBlackhole"
+        ]
+    , wmGlobals = []
+    , wmExports = [ExpFunc "run" 0, ExpFunc "dispatch" 1]
+    , wmStart = Nothing
+    , wmElems = [WasmElem [0]]
+    }
+
+-- | Serialise the probe module and run every descriptor plus
+-- structural check: the @rec@ contractiveness gate, the tail-call
+-- type and position gates, the AST verifier and the byte-level
+-- LEB128\/section-framing verifier.  Returns the bytes with the
+-- byte-level summary.  Any failure is @Left@; empty output is
+-- refused outright.
+emitProbeBytes :: WasmModule -> Either String (ByteString, WasmModuleSummary)
+emitProbeBytes wmod = do
+  checkRecContractive (wmTypes wmod)
+  checkReturnCallTypes wmod
+  checkTailPositions wmod
+  case verifyWasmModule wmod of
+    Left err -> Left err
+    Right _ -> Right ()
+  summary <-
+    case verifyWasmGcBytes (writeWasm wmod) of
+      Left err -> Left err
+      Right summary -> Right summary
+  let bytes = writeWasm wmod
+  if B.null bytes
+    then heapErr "empty emission"
+    else Right (bytes, summary)
+
+-- | Names of the external validators this slice honours when present
+-- on @PATH@: @wasmtime@ (@compile@ subcommand) and @wasm-tools@
+-- (@validate@ subcommand).  Probing and execution live in the slice
+-- check; this list keeps the two call sites in agreement.
+probeExternalValidatorNames :: [(String, [String])]
+probeExternalValidatorNames =
+  [("wasmtime", ["compile"]), ("wasm-tools", ["validate"])]
