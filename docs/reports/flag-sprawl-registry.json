@@ -7596,7 +7596,7 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 862,
+          "line": 843,
           "role": "mention",
           "detail": "mention"
         }
@@ -11470,31 +11470,31 @@
       "defining": [
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 883,
+          "line": 861,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1396,
+          "line": 1374,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1419,
+          "line": 1397,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1720,
+          "line": 1698,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2182,
+          "line": 2148,
           "role": "mention",
           "detail": "mention"
         },
@@ -16100,8 +16100,8 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 2,
-      "test_refs": 15,
-      "override_refs": 4,
+      "test_refs": 18,
+      "override_refs": 5,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -16163,6 +16163,24 @@
         {
           "file": "tests/foundation/test_w43_opt_slice23_triad.py",
           "line": 1238,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_w43_opt_slice24_triad.py",
+          "line": 277,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_w43_opt_slice24_triad.py",
+          "line": 277,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "tests/foundation/test_w43_opt_slice24_triad.py",
+          "line": 713,
           "role": "mention",
           "detail": "mention"
         },
@@ -16994,7 +17012,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArray.java",
-          "line": 3439,
+          "line": 3467,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -20532,8 +20550,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 291,
-      "override_refs": 212,
+      "test_refs": 293,
+      "override_refs": 214,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
