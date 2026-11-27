@@ -362,12 +362,14 @@ def build_report(root: Path) -> dict:
 #
 # INV-COMP-001: the normative handoff is normalized, versioned JSTG after STG
 # transformations/unarisation and before Cmm. The only modules that may touch
-# GHC codegen internals are the hook-boundary owners below: Export.hs (the
-# normalizing JSTG serializer, consuming codegen-input STG at the hook),
-# MstgPlugin.hs (installs the post-unarise stgToCmmHook and calls stgLFInfos),
-# and app Main.hs (the driver, delegating to the codeGen fallback inside the
-# installed hook). Every other module under frontend/ and patches/ghc/ must go
-# through these adapters and never import codegen internals directly.
+# GHC codegen internals are the hook-boundary owners below:
+# GhcCompatAdapter.hs (the single-responsibility 9.14 compat shim owning the
+# Stg/StgToCmm surface), Export.hs (the normalizing JSTG serializer, reaching
+# codegen-input STG only through the adapter), MstgPlugin.hs (installs the
+# post-unarise stgToCmmHook and calls the adapter's compatStgLFInfos), and app
+# Main.hs (the driver, delegating to the codeGen fallback inside the installed
+# hook). Every other module under frontend/ and patches/ghc/ must go through
+# these adapters and never import codegen internals directly.
 #
 # INV-COMP-002: JSTG is not a serialized dump of unstable GHC datatypes.
 # Rendering whole GHC ASTs with dump entry points (showSDocUnsafe, pprStg,
@@ -388,6 +390,7 @@ ADAPTER_OWNER_MODULES = frozenset(
     {
         "frontend/src/GhcJvm/Frontend/Export.hs",
         "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
+        "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
         "frontend/app/Main.hs",
     }
 )
@@ -1111,6 +1114,11 @@ API_TIER_ADAPTER_OWNERS = (
 #: Typechecker-plugin owner: the sanctioned Tc plugin source.
 API_TIER_TC_PLUGIN = "patches/ghc/plugin/Ac8TcPlugin.hs"
 
+#: Version-adapter owner: the single-responsibility GHC 9.14 compat shim
+#: that owns the volatile codegen-input surface (Stg + StgToCmm families).
+#: Export.hs and MstgPlugin.hs reach that surface only through this module.
+API_TIER_GHC_COMPAT_ADAPTER = "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs"
+
 #: Tier 2: sanctioned adapter-boundary internals with a strict per-module
 #: owner allowlist. An explicit, reviewed edit here admits a new pair.
 TIER_2_OWNERS: dict[str, tuple[str, ...]] = {
@@ -1135,17 +1143,11 @@ TIER_2_OWNERS: dict[str, tuple[str, ...]] = {
         "frontend/src/GhcJvm/Frontend/Export.hs",
         API_TIER_TC_PLUGIN,
     ),
-    "GHC.Stg.Syntax": (
-        "frontend/src/GhcJvm/Frontend/Export.hs",
-        "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
-    ),
-    "GHC.StgToCmm.Config": ("frontend/src/GhcJvm/Frontend/MstgPlugin.hs",),
-    "GHC.StgToCmm.Closure": ("frontend/src/GhcJvm/Frontend/MstgPlugin.hs",),
-    "GHC.StgToCmm.Layout": ("frontend/src/GhcJvm/Frontend/MstgPlugin.hs",),
-    "GHC.StgToCmm.Types": (
-        "frontend/src/GhcJvm/Frontend/Export.hs",
-        "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
-    ),
+    "GHC.Stg.Syntax": (API_TIER_GHC_COMPAT_ADAPTER,),
+    "GHC.StgToCmm.Config": (API_TIER_GHC_COMPAT_ADAPTER,),
+    "GHC.StgToCmm.Closure": (API_TIER_GHC_COMPAT_ADAPTER,),
+    "GHC.StgToCmm.Layout": (API_TIER_GHC_COMPAT_ADAPTER,),
+    "GHC.StgToCmm.Types": (API_TIER_GHC_COMPAT_ADAPTER,),
 }
 
 #: Import-tier budgets: the sanctioned surface never grows silently.

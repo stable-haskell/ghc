@@ -59,6 +59,7 @@ audit = _load()
 EXPORT = "frontend/src/GhcJvm/Frontend/Export.hs"
 MSTG_PLUGIN = "frontend/src/GhcJvm/Frontend/MstgPlugin.hs"
 TC_PLUGIN = "patches/ghc/plugin/Ac8TcPlugin.hs"
+ADAPTER = "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs"
 
 
 def write_tree(root: Path, files: dict[str, str]) -> None:
@@ -86,9 +87,9 @@ class RegressionTest(unittest.TestCase):
         self.assertEqual(live["status"], "clean")
         self.assertEqual(live["violations"], [])
         self.assertEqual(
-            live["tier_counts"], {"tier1": 58, "tier2": 20, "tier3": 0}
+            live["tier_counts"], {"tier1": 61, "tier2": 18, "tier3": 0}
         )
-        self.assertEqual(live["scanned_files"], 18)
+        self.assertEqual(live["scanned_files"], 19)
         self.assertEqual(
             live["budgets"], {"max_tier2_imports": 20, "max_tier3_imports": 0}
         )
@@ -125,8 +126,11 @@ class PositiveTest(unittest.TestCase):
 
     def test_owner_tier2_import_allowed(self):
         files = {
-            EXPORT: "module GhcJvm.Frontend.Export where\nimport GHC.Stg.Syntax\n",
-            MSTG_PLUGIN: "module GhcJvm.Frontend.MstgPlugin where\nimport GHC.StgToCmm.Layout\n",
+            ADAPTER: (
+                "module GhcJvm.Frontend.GhcCompatAdapter where\n"
+                "import GHC.Stg.Syntax\n"
+                "import GHC.StgToCmm.Layout\n"
+            ),
             TC_PLUGIN: "module Ac8TcPlugin where\nimport GHC.Core.Coercion\n",
         }
         with tempfile.TemporaryDirectory() as tmp:
@@ -173,7 +177,7 @@ class PositiveTest(unittest.TestCase):
 
     def test_tmp_check_roundtrip_with_clean_tiers(self):
         files = {
-            EXPORT: "module GhcJvm.Frontend.Export where\nimport GHC.Stg.Syntax\n",
+            ADAPTER: "module GhcJvm.Frontend.GhcCompatAdapter where\nimport GHC.Stg.Syntax\n",
             "patches/ghc/plugin/Probe.hs": "module Probe where\nimport GHC.Plugins\n",
         }
         with tempfile.TemporaryDirectory() as tmp:
@@ -229,7 +233,7 @@ class NegativeTest(unittest.TestCase):
             "import GHC.Stg.Syntax -- %d\n" % i
             for i in range(audit.MAX_TIER2_IMPORTS + 1)
         )
-        files = {EXPORT: "module GhcJvm.Frontend.Export where\n" + lines}
+        files = {ADAPTER: "module GhcJvm.Frontend.GhcCompatAdapter where\n" + lines}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_tree(root, files)

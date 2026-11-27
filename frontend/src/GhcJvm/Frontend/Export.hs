@@ -63,8 +63,9 @@ import GHC.Core.TyCon
   , tyConName
   )
 import GHC.Data.FastString (unpackFS)
-import GHC.Stg.Syntax
-import GHC.StgToCmm.Types (LambdaFormInfo (..))
+-- See Note [GHC 9.14 Adapter Boundary] in GhcJvm.Frontend.GhcCompatAdapter:
+-- codegen-input STG/LF surface arrives only through the compat adapter.
+import GhcJvm.Frontend.GhcCompatAdapter
 import GHC.Types.Basic (FunctionOrData (..), Levity (..), isOneShotInfo)
 import GHC.Types.CostCentre (CostCentreStack, isCafCCS, isCurrentCCS, maybeSingletonCCS)
 import GHC.Types.Cpr (CprSig (..), CprType (..), asConCpr, flatConCpr)

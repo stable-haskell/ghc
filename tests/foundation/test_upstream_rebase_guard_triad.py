@@ -4,8 +4,9 @@
 
 The auditor (``scripts/audit_upstream_rebase_surface.py``) additionally
 enforces the version-adapter boundary over ``frontend/`` and ``patches/ghc/``
-(INV-COMP-001: only the hook-boundary owners ``Export.hs``, ``MstgPlugin.hs``
-and ``app/Main.hs`` may import GHC codegen internals; INV-COMP-002: no raw
+(INV-COMP-001: only the hook-boundary owners ``GhcCompatAdapter.hs``,
+``Export.hs``, ``MstgPlugin.hs`` and ``app/Main.hs`` may import GHC codegen
+internals; INV-COMP-002: no raw
 unstable-AST dump entry point anywhere) and scores a synthetic ``9.14 ->
 9.16`` AST/PrimOp delta dry run with deterministic risk (LOW/MED/HIGH),
 failing closed on forbidden core-GHC patch creep or schema mismatch.
@@ -102,6 +103,7 @@ class RegressionTest(unittest.TestCase):
             [
                 "frontend/app/Main.hs",
                 "frontend/src/GhcJvm/Frontend/Export.hs",
+                "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
                 "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
             ],
         )

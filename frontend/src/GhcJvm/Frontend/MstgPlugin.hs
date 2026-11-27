@@ -68,23 +68,22 @@ import GHC.Driver.Plugins
   )
 import GHC.Core.TyCon (TyCon)
 import GHC.Driver.Session (DynFlags, gopt)
-import GHC.Platform (Platform)
-import GHC.Stg.Syntax (CgStgRhs, CgStgTopBinding, GenStgBinding (..), GenStgRhs (..), GenStgTopBinding (..))
-import GHC.StgToCmm.Config (stgToCmmOmitIfPragmas, stgToCmmPlatform, stgToCmmThisModule)
-import GHC.StgToCmm.Closure (mkConLFInfo, mkLFReEntrant, mkLFStringLit, mkLFThunk)
-import GHC.StgToCmm.Layout (mkArgDescr)
-import GHC.StgToCmm.Types (LambdaFormInfo (..), ModuleLFInfos)
-import GHC.Types.Basic (TopLevelFlag (..))
-import GHC.Types.Id (Id, idArity, idName, idType)
+-- See Note [GHC 9.14 Adapter Boundary] in GhcJvm.Frontend.GhcCompatAdapter:
+-- codegen-input STG/LF surface arrives only through the compat adapter.
+import GhcJvm.Frontend.GhcCompatAdapter
+  ( CgStgTopBinding
+  , compatEmptyLFInfos
+  , compatStgLFInfos
+  , compatStgToCmmOmitIfPragmas
+  , compatStgToCmmPlatform
+  , compatStgToCmmThisModule
+  )
+import GHC.Types.Id (idArity, idName, idType)
 import GHC.Types.Name (nameOccName)
-import GHC.Types.Name.Env (mkNameEnv)
 import GHC.Types.Name.Occurrence (occNameString)
 import GHC.Types.RepType (typePrimRep_maybe)
-import GHC.Types.Var.Set (isEmptyDVarSet)
 import GHC.Unit.Module (Module, moduleName, moduleNameString)
 import GHC.Unit.Module.ModGuts (ModGuts (..))
-import GHC.Utils.Outputable (ppr, text, (<+>))
-import GHC.Utils.Panic (assertPpr)
 import GHC.Version (cProjectVersion)
 
 -- ---------------------------------------------------------------------------
@@ -319,7 +318,7 @@ installMstgStgHook opts flagIndex handler =
   modifySession $ \e -> e {hsc_hooks = (hsc_hooks e) {stgToCmmHook = Just hook}}
   where
     hook cfg _ipm tycons _ccs binds = do
-      let this = stgToCmmThisModule cfg
+      let this = compatStgToCmmThisModule cfg
           name = moduleNameString (moduleName this)
       liftIO $ do
         whenDump (mpoDumpCore opts) $
@@ -331,35 +330,13 @@ installMstgStgHook opts flagIndex handler =
           Nothing -> onStgModule handler (mkStgHookInput opts this (missingFlags this) tycons binds)
           Just df -> onStgModule handler (mkStgHookInput opts this df tycons binds)
       pure $
-        if stgToCmmOmitIfPragmas cfg
-          then mkNameEnv []
-          else stgLFInfos (stgToCmmPlatform cfg) binds
+        if compatStgToCmmOmitIfPragmas cfg
+          then compatEmptyLFInfos
+          else compatStgLFInfos (compatStgToCmmPlatform cfg) binds
     whenDump False _ = pure ()
     whenDump True act = act
     missingFlags :: Module -> DynFlags
     missingFlags _ = error "GhcJvm.Frontend.MstgPlugin: no DynFlags for module"
-
--- | Derive LFInfos from the actual post-STG bindings using the pinned
--- pure helpers (the @--jstg-only@ route; CAF/SRT/IPE facts stay
--- conservative). Copied from @ghc-jvm-frontend@'s hook: the contract is
--- byte-identical behavior on the shared seam.
-stgLFInfos :: Platform -> [CgStgTopBinding] -> ModuleLFInfos
-stgLFInfos platform = mkNameEnv . concatMap lfInfos
-  where
-    lfInfos = \case
-      StgTopLifted (StgNonRec binder rhs) -> [(idName binder, stgRhsLFInfo platform binder rhs)]
-      StgTopLifted (StgRec bindings) ->
-        [(idName binder, stgRhsLFInfo platform binder rhs) | (binder, rhs) <- bindings]
-      StgTopStringLit binder _ -> [(idName binder, mkLFStringLit)]
-
-stgRhsLFInfo :: Platform -> Id -> CgStgRhs -> LambdaFormInfo
-stgRhsLFInfo platform binder = \case
-  StgRhsClosure fvs _ update args _ _ ->
-    assertPpr (isEmptyDVarSet fvs) (text "fvs:" <+> ppr fvs) $
-      if null args
-        then mkLFThunk (idType binder) TopLevel [] update
-        else mkLFReEntrant TopLevel [] args (mkArgDescr platform args)
-  StgRhsCon _ con _ _ _ _ -> mkConLFInfo con
 
 -- ---------------------------------------------------------------------------
 -- Core-stage seam pass (pure logic + plugin wiring)
