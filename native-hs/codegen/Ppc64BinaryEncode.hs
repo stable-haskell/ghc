@@ -65,6 +65,13 @@
 -- local-entry @st_other@ codec for GOTless versus TOC-using callees
 -- (See Note [PowerPC64 ELFv2 local entry points]).
 --
+-- Slice 6 adds POWER9\/10 VSX 128-bit quadword SIMD over @VS0@..@VS63@
+-- (See Note [PowerPC64 VSX quadword SIMD]): DQ-form @LXV@\/@STXV@
+-- quadword loads\/stores, lane-wise double-precision @XVADDDP@\/
+-- @XVMULDP@, and @XXLXOR@, plus the ELFv2 TOC-to-PCREL relaxation
+-- contract used by the link step
+-- (See Note [PowerPC64 TOC-to-PCREL relaxation]).
+--
 -- Note [PowerPC64 TOC access sequence]:
 -- An ELFv2 TOC slot at @tocBase + off@ is read with an @ADDIS@\/@LD@ pair
 -- through the TOC base pointer @%r2@ (which every kernel preserves):
@@ -170,6 +177,39 @@
 -- 'stOtherLocalEntry' decodes every @Val@, refusing the reserved pair.
 -- (See Note [PowerPC64 TLS thread-pointer sequences].)
 --
+-- Note [PowerPC64 VSX quadword SIMD]:
+-- Slice 6 models 128-bit VSX vectors as ordered lane pairs @(lo, hi)@ of
+-- raw 64-bit patterns, addressed by 6-bit vector registers @VS0@..@VS63@
+-- ('VReg', built by 'mkVReg'; raw 'VReg' values outside @0..63@ fail
+-- closed at encode time). @PLXV@\/@PSTXV@ are DQ-form quadword accesses
+-- with @PO=61@: the 6-bit @XT@ splits into a low 5-bit field plus a high
+-- bit at word bit 3, the signed @DQ@ offset occupies a 12-bit field at
+-- bits 4--15 holding @DQ `div` 16@ (so every encoded offset is a multiple
+-- of 16 and out-of-range or unaligned offsets fail closed), word bit 1
+-- selects store, and bits 0 and 2 are reserved zero. @PXVADDDP@\/
+-- @PXVMULDP@\/@PXXLXOR@ use @PO=60@ with a 7-bit @XO@ (@33@\/@49@\/@97@)
+-- at bits 2--8, the three 5-bit low register fields in the X-form slots,
+-- the three high bits at words bits 1\/9\/10, and @Rc@ at bit 0 (record
+-- forms fail closed). The oracle executes lane-wise IEEE-754 arithmetic
+-- bit-for-bit through host double round trips and bitwise @XXLXOR@
+-- exactly; misaligned effective addresses fail closed at run time.
+-- (See Note [PowerPC64 TOC-to-PCREL relaxation].)
+--
+-- Note [PowerPC64 TOC-to-PCREL relaxation]:
+-- An ELFv2 TOC access pair ('tocPair': @ADDIS@\/@LD@ through @%r2@ with
+-- @RK_TOC16_HA@\/@RK_TOC16_LO_DS@) relaxes to a single PC-relative
+-- doubleword load ('PPLD_PC', @RK_PCREL34@) exactly when the word-aligned
+-- @target - site@ delta fits the signed 34-bit PCREL34 window that
+-- 'resolvePrefReloc' accepts. 'canRelaxTocToPcrel' is that predicate
+-- (site, then target); the oracle pins the semantic agreement by running
+-- the pair and the relaxed load against the same absolute slot. A
+-- relaxed sequence keeps the @R_PPC64_PCREL34@ relocation class, so
+-- Apple @llvm-objdump@ agreement on the class is preserved across the
+-- relaxation. Cross-module tail calls need no relaxation of their own:
+-- they stay @R_PPC64_REL24@ branches resolved by the multi-object link
+-- step ('Ppc64SimOracle.loadProcMulti').
+-- (See Note [PowerPC64 VSX quadword SIMD].)
+--
 -- Note [PowerPC64 ELFv2 multi-argument spills]:
 -- A Slice 2 call passes the first eight doublewords in @%r3@..@%r10@ and
 -- the first thirteen doubles in @%f1@..@%f13@. The caller reserves the
@@ -207,6 +247,9 @@ module Ppc64BinaryEncode
   , f8, f9, f10, f11, f12, f13, f14, f15
   , f16, f17, f18, f19, f20, f21, f22, f23
   , f24, f25, f26, f27, f28, f29, f30, f31
+  , VReg (..)
+  , mkVReg
+  , validVReg
   , regSP
   , regTOC
   , PpcInstr (..)
@@ -219,6 +262,8 @@ module Ppc64BinaryEncode
   , matConst
   , tocPair
   , tprelPair
+  , canRelaxTocToPcrel
+  , checkLocalEntry6
   , localEntryStOther
   , stOtherLocalEntry
   , emPPC64
@@ -333,6 +378,21 @@ f29 = FReg 29
 f30 = FReg 30
 f31 = FReg 31
 
+-- | A POWER9\/10 VSX vector register @VS0@..@VS63@: a 6-bit register
+-- holding one 128-bit quadword (See Note [PowerPC64 VSX quadword
+-- SIMD]).
+newtype VReg = VReg { vregNum :: Int } deriving (Eq, Ord, Show)
+
+-- | Fail-closed construction: only @0..63@ are valid.
+mkVReg :: Int -> Maybe VReg
+mkVReg n
+  | n >= 0 && n <= 63 = Just (VReg n)
+  | otherwise = Nothing
+
+-- | 'True' for hardware-valid VSX register numbers.
+validVReg :: VReg -> Bool
+validVReg (VReg n) = n >= 0 && n <= 63
+
 -- | Stack pointer (callee kernels spill against @%r1@).
 regSP :: Reg
 regSP = r1
@@ -379,6 +439,11 @@ data PpcInstr
   | PLDARX !Reg !Reg !Reg -- ^ @RT,RA,RB@: load doubleword and reserve indexed
   | PSTWCX !Reg !Reg !Reg -- ^ @RS,RA,RB@: store word conditional (@Rc=1@)
   | PSTDCX !Reg !Reg !Reg -- ^ @RS,RA,RB@: store doubleword conditional (@Rc=1@)
+  | PLXV !VReg !Int !Reg -- ^ @XT,DQ(RA)@: 16-byte quadword load, @DQ@ multiple of 16
+  | PSTXV !VReg !Int !Reg -- ^ @XS,DQ(RA)@: 16-byte quadword store, @DQ@ multiple of 16
+  | PXVADDDP !VReg !VReg !VReg -- ^ @XT,XA,XB@: lane-wise @XT <- XA+XB@ (double-precision pairs)
+  | PXVMULDP !VReg !VReg !VReg -- ^ @XT,XA,XB@: lane-wise @XT <- XA*XB@ (double-precision pairs)
+  | PXXLXOR !VReg !VReg !VReg -- ^ @XT,XA,XB@: @XT <- XA^XB@ (128-bit patterns)
   | PFRSP !FReg !FReg -- ^ @FRT,FRB@: round double to single precision
   | PFCTIWZ !FReg !FReg -- ^ @FRT,FRB@: convert double to 32-bit int, round to zero
   | PMFVSRD !Reg !FReg -- ^ @RT,XS@: move VSX scalar double bits to GPR
@@ -543,6 +608,47 @@ encMTSPR spr s
         .|. fromIntegral spr `shiftL` 11
         .|. (467 :: Word32) `shiftL` 1)))
 
+-- | DQ-form VSX quadword skeleton (@PO=61@): @isSt@ selects @STXV@
+-- over @LXV@. The 6-bit @XT@ contributes its low 5 bits to the @RT@
+-- field and its high bit to word bit 3; the signed @DQ@ offset must be
+-- a multiple of 16 in @-32768..32767@ and is stored as @DQ `div` 16@
+-- in the 12-bit field at bits 4--15; bits 0 and 2 stay reserved zero
+-- (See Note [PowerPC64 VSX quadword SIMD]).
+encVQ :: Bool -> VReg -> Int -> Reg -> Maybe PEnc
+encVQ isSt (VReg v) dq ra
+  | not (validVReg (VReg v)) || not (validReg ra) = Nothing
+  | dq < -32768 || dq > 32767 || dq `mod` 16 /= 0 = Nothing
+  | otherwise = Just (PWord (le32 word))
+  where
+    field = fromIntegral ((dq `div` 16) .&. 0xFFF) :: Word32
+    word = (61 `shiftL` 26)
+      .|. (fromIntegral (v .&. 31) `shiftL` 21)
+      .|. (fromIntegral (regNum ra) `shiftL` 16)
+      .|. (field `shiftL` 4)
+      .|. (fromIntegral ((v `shiftR` 5) .&. 1) `shiftL` 3)
+      .|. (if isSt then 1 `shiftL` 1 else 0)
+
+-- | @PO=60@ VSX arithmetic skeleton: 7-bit @XO@ at bits 2--8, the three
+-- low 5-bit register fields in the X-form slots, the three high bits at
+-- word bits 1\/9\/10, @Rc@ at bit 0 (See Note [PowerPC64 VSX quadword
+-- SIMD]).
+encVA :: Word32 -> VReg -> VReg -> VReg -> Maybe PEnc
+encVA xo (VReg t) (VReg a) (VReg b)
+  | not (validVReg (VReg t)) = Nothing
+  | not (validVReg (VReg a)) = Nothing
+  | not (validVReg (VReg b)) = Nothing
+  | xo > 127 = Nothing
+  | otherwise = Just (PWord (le32 word))
+  where
+    word = ((60 :: Word32) `shiftL` 26)
+      .|. (fromIntegral (t .&. 31) `shiftL` 21)
+      .|. (fromIntegral (a .&. 31) `shiftL` 16)
+      .|. (fromIntegral (b .&. 31) `shiftL` 11)
+      .|. ((xo .&. 0x7F) `shiftL` 2)
+      .|. (fromIntegral ((t `shiftR` 5) .&. 1) `shiftL` 1)
+      .|. (fromIntegral ((a `shiftR` 5) .&. 1) `shiftL` 9)
+      .|. (fromIntegral ((b `shiftR` 5) .&. 1) `shiftL` 10)
+
 -- | @PO=63@ conversion skeleton (@FCFID@\/@FCTIDZ@): the middle @FRA@
 -- field reads zero.
 encFCVT :: Word16 -> FReg -> FReg -> Maybe PEnc
@@ -666,6 +772,11 @@ encodeInstr i = case i of
   PLDARX t a b -> fmap Just (encX 84 t a b)
   PSTWCX s a b -> fmap Just (encXRc 150 s a b True)
   PSTDCX s a b -> fmap Just (encXRc 214 s a b True)
+  PLXV t dq b -> fmap Just (encVQ False t dq b)
+  PSTXV s dq b -> fmap Just (encVQ True s dq b)
+  PXVADDDP t a b -> fmap Just (encVA 33 t a b)
+  PXVMULDP t a b -> fmap Just (encVA 49 t a b)
+  PXXLXOR t a b -> fmap Just (encVA 97 t a b)
   PFRSP t b -> fmap Just (encFCVT 12 t b)
   PFCTIWZ t b -> fmap Just (encFCVT 15 t b)
   PMFVSRD t f
@@ -793,6 +904,26 @@ localEntryStOther off = case off of
   0 -> Just 0x00
   8 -> Just 0x60
   _ -> Nothing
+
+-- | Slice 6 work-order local-entry check: only @0@ and @8@ are legal;
+-- anything else (unaligned values like @4@, oversized prologues like
+-- @16@, or reserved encodings) fails closed as an illegal @.localentry@
+-- (See Note [PowerPC64 ELFv2 local entry points]).
+checkLocalEntry6 :: Int -> Either String Word8
+checkLocalEntry6 off = case localEntryStOther off of
+  Just b -> Right b
+  Nothing -> Left ("ppc64: illegal .localentry " ++ show off)
+
+-- | Slice 6 TOC-to-PCREL relaxation predicate: 'True' exactly when the
+-- word-aligned @target - site@ delta fits the signed 34-bit PCREL34
+-- window, i.e. precisely when 'resolvePrefReloc' would accept the same
+-- pair (See Note [PowerPC64 TOC-to-PCREL relaxation]).
+canRelaxTocToPcrel :: Word64 -> Word64 -> Bool
+canRelaxTocToPcrel site target =
+  let d = toInteger target - toInteger site
+  in d `mod` 4 == 0
+    && let q = d `div` 4
+       in q >= -(2 ^ (33 :: Integer)) && q <= 2 ^ (33 :: Integer) - 1
 
 -- | Decode an @st_other@ byte to a local-entry offset. The top three
 -- bits select the offset; @Val 1@ and @Val 7@ are reserved and fail

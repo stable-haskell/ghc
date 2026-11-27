@@ -76,10 +76,15 @@ module Ppc64SimOracle
   , writeReg
   , readFReg
   , writeFReg
+  , readVReg
+  , writeVReg
   , readMem64
   , writeMem64
   , readMem32
   , writeMem32
+  , readMem128
+  , writeMem128
+  , loadProcMulti
   ) where
 
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, xor)
@@ -102,12 +107,14 @@ import Ppc64BinaryEncode
 -- | Byte-addressed RAM.
 type Mem = Map Word64 Word8
 
--- | CPU state: 32 GPRs, 32 FPRs (raw double bits), link and count
+-- | CPU state: 32 GPRs, 32 FPRs (raw double bits), 64 VSX vector
+-- registers (raw @(lo, hi)@ 64-bit lane pairs), link and count
 -- registers, condition register, RAM, PC, and the single-threaded
 -- load-reserve reservation (address plus width in bytes, if any).
 data Cpu = Cpu
   { cpuR :: !(Map Int Word64)
   , cpuF :: !(Map Int Word64)
+  , cpuV :: !(Map Int (Word64, Word64))
   , cpuLr :: !Word64
   , cpuCtr :: !Word64
   , cpuCr :: !Word32
@@ -127,7 +134,7 @@ sentinelLr :: Word64
 sentinelLr = 0xFFFFFFFFFFFFFFFC
 
 initCpu :: Cpu
-initCpu = Cpu Map.empty Map.empty sentinelLr 0 0 Map.empty 0 Nothing
+initCpu = Cpu Map.empty Map.empty Map.empty sentinelLr 0 0 Map.empty 0 Nothing
 
 readReg :: Cpu -> Int -> Word64
 readReg cpu r = Map.findWithDefault 0 r (cpuR cpu)
@@ -141,6 +148,14 @@ readFReg cpu r = Map.findWithDefault 0 r (cpuF cpu)
 
 writeFReg :: Cpu -> Int -> Word64 -> Cpu
 writeFReg cpu r v = cpu{cpuF = Map.insert r v (cpuF cpu)}
+
+-- | Raw @(lo, hi)@ 64-bit lane pair in VSX register @vsN@
+-- (missing = zero quadword).
+readVReg :: Cpu -> Int -> (Word64, Word64)
+readVReg cpu r = Map.findWithDefault (0, 0) r (cpuV cpu)
+
+writeVReg :: Cpu -> Int -> (Word64, Word64) -> Cpu
+writeVReg cpu r v = cpu{cpuV = Map.insert r v (cpuV cpu)}
 
 -- | Little-endian 64-bit RAM load.
 readMem64 :: Cpu -> Word64 -> Word64
@@ -175,6 +190,14 @@ writeMem32 cpu a v = cpu{cpuMem = mem'}
     step :: Mem -> Word64 -> Mem
     step m k = Map.insert (a + k)
       (fromIntegral ((v `shiftR` (8 * fromIntegral k)) .&. 0xFF)) m
+
+-- | Little-endian 128-bit RAM load as an @(lo, hi)@ lane pair.
+readMem128 :: Cpu -> Word64 -> (Word64, Word64)
+readMem128 cpu a = (readMem64 cpu a, readMem64 cpu (a + 8))
+
+-- | Little-endian 128-bit RAM store of an @(lo, hi)@ lane pair.
+writeMem128 :: Cpu -> Word64 -> (Word64, Word64) -> Cpu
+writeMem128 cpu a (lo, hi) = writeMem64 (writeMem64 cpu a lo) (a + 8) hi
 
 -- | Decoded micro-operations: an independent path over the Slice 1
 -- byte fields. Every word is 4 bytes; @MBlr@ carries no operand.
@@ -216,6 +239,11 @@ data MicroOp
   | MMflr !Int
   | MMtlr !Int
   | MMtctr !Int -- ^ move to count register
+  | MLxv !Int !Int !Int -- ^ XT, RA (0 = literal zero), signed DQ (multiple of 16)
+  | MStxv !Int !Int !Int -- ^ XS, RA (0 = literal zero), signed DQ (multiple of 16)
+  | MXvadddp !Int !Int !Int -- ^ XT, XA, XB: lane-wise double add
+  | MXvmuldp !Int !Int !Int -- ^ XT, XA, XB: lane-wise double multiply
+  | MXxlxor !Int !Int !Int -- ^ XT, XA, XB: 128-bit xor
   | MLwarx !Int !Int !Int -- ^ RT, RA, RB: load word and reserve
   | MLdarx !Int !Int !Int -- ^ RT, RA, RB: load doubleword and reserve
   | MStwcx !Int !Int !Int -- ^ RS, RA, RB: store word conditional
@@ -264,6 +292,8 @@ decodeAt code pc = do
   case op of
     14 -> Right (MAddi (field w 21) (field w 16) (sx16 (fromIntegral (w .&. 0xFFFF))))
     15 -> Right (MAddis (field w 21) (field w 16) (sx16 (fromIntegral (w .&. 0xFFFF))))
+    61 -> decodeVQ w
+    60 -> decodeVA w
     24 -> Right (MOri (field w 16) (field w 21) (fromIntegral (w .&. 0xFFFF)))
     25 -> Right (MOris (field w 16) (field w 21) (fromIntegral (w .&. 0xFFFF)))
     31 -> decodeX w
@@ -323,6 +353,43 @@ decodeAt code pc = do
     field w n = fromIntegral ((w `shiftR` n) .&. 31)
     pcOffset :: Word64 -> Integer -> Word64
     pcOffset base d = fromInteger (toInteger base + d)
+    -- | DQ-form VSX quadword dispatch (@PO=61@): 6-bit @XT@ from the
+    -- low 5-bit field plus word bit 3, signed @DQ@ from the 12-bit
+    -- field at bits 4--15 scaled by 16, word bit 1 selects store, bits
+    -- 0 and 2 are reserved zero
+    -- (See Note [PowerPC64 VSX quadword SIMD]).
+    decodeVQ :: Word32 -> Either String MicroOp
+    decodeVQ w = do
+      if w .&. 0x5 /= 0
+        then Left "ppc64: LXV/STXV with reserved bits set"
+        else Right ()
+      let xt = field w 21 + fromIntegral ((w `shiftR` 3) .&. 1) * 32
+          ra = field w 16
+          dqF = toInteger ((w `shiftR` 4) .&. 0xFFF)
+          dq = (if dqF >= 2048 then dqF - 4096 else dqF) * 16
+          st = (w `shiftR` 1) .&. 1
+      if st == 0
+        then Right (MLxv xt ra (fromInteger dq))
+        else Right (MStxv xt ra (fromInteger dq))
+    -- | @PO=60@ VSX arithmetic dispatch on the 7-bit @XO@ field at bits
+    -- 2--8: @33 = XVADDDP@, @49 = XVMULDP@, @97 = XXLXOR@. Register high
+    -- bits ride at words bits 1\/9\/10 and @Rc@ (bit 0) must read zero
+    -- (See Note [PowerPC64 VSX quadword SIMD]).
+    decodeVA :: Word32 -> Either String MicroOp
+    decodeVA w = do
+      let rc = w .&. 1
+      if rc /= 0
+        then Left "ppc64: VSX record (@Rc=1@) form unsupported"
+        else Right ()
+      let xt = field w 21 + fromIntegral ((w `shiftR` 1) .&. 1) * 32
+          xa = field w 16 + fromIntegral ((w `shiftR` 9) .&. 1) * 32
+          xb = field w 11 + fromIntegral ((w `shiftR` 10) .&. 1) * 32
+          xo = (w `shiftR` 2) .&. 0x7F
+      case xo of
+        33 -> Right (MXvadddp xt xa xb)
+        49 -> Right (MXvmuldp xt xa xb)
+        97 -> Right (MXxlxor xt xa xb)
+        _ -> Left "ppc64: unknown VSX XO"
     -- | X-form dispatch on the 10-bit @XO@ field. Record-bit and
     -- reserved-field discipline is per-instruction: load-reserve and
     -- VSX moves require @Rc=0@, store-conditionals require @Rc=1@,
@@ -632,6 +699,73 @@ loadProcFullTP base tocBase tpBase extras is
       let addrs = [site .. site + fromIntegral (length bytes - 1)]
       Right (foldl (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
 
+-- | Assemble several separately-authored objects (each a @(name,
+-- instructions)@ pair) at successive @base@-relative addresses with one
+-- shared symbol table: intra- and cross-object @R_PPC64_REL24@ branches
+-- resolve statically while dangling targets stay symbolic for a later
+-- link. Duplicate labels fail closed. @TOC16@\/TLS relocations need
+-- their base registers (see 'loadProcFull'\/'loadProcFullTP'); only
+-- @REL24@ and @PCREL34@ resolve here, modelling the multi-object
+-- @ET_REL@ relocation link plus cross-module tail-call relaxation
+-- (See Note [PowerPC64 TOC-to-PCREL relaxation]).
+loadProcMulti :: Word64 -> [(String, [PpcInstr])] -> [(String, Word64)]
+  -> Either String Prog
+loadProcMulti base objs extras
+  | base `mod` 4 /= 0 = Left "ppc64: misaligned code base"
+  | null objs = Left "ppc64: no objects to link"
+  | otherwise = do
+      laid <- mapM layoutOne objs
+      let sizes = [size | (_, _, size) <- laid]
+          starts = init (scanl (+) 0 sizes)
+          shiftLabs (start, (_, labs, _)) =
+            [(l, start + off) | (l, off) <- labs]
+          labelOffs = concat (zipWith (curry shiftLabs) starts laid)
+          dupes = [l | (l, _) <- labelOffs
+                     , length (filter ((== l) . fst) labelOffs) > 1]
+      case dupes of
+        [] -> Right ()
+        (d : _) -> Left ("ppc64: duplicate symbol " ++ d)
+      let syms = Map.fromList
+            (extras ++ [(l, base + fromIntegral off) | (l, off) <- labelOffs])
+          shifted = concat
+            [ [(start + off, ew) | (off, ew) <- enc]
+            | (start, (enc, _, _)) <- zip starts laid]
+      code <- foldl (step syms) (Right Map.empty) shifted
+      Right (Prog code syms)
+  where
+    layoutOne :: (String, [PpcInstr])
+      -> Either String ([(Int, PEnc)], [(String, Int)], Int)
+    layoutOne (_, is) = do
+      enc <- maybe (Left "ppc64: unencodable instruction") Right (encodeProc is)
+      let labs = collectLabels is
+          size = sum [case ew of
+                        PWord bs -> length bs
+                        PReloc _ _ _ -> 4
+                        PRelocPref _ _ _ _ -> 8
+                     | (_, ew) <- enc]
+      Right (enc, labs, size)
+    step :: Map String Word64 -> Either String (Map Word64 Word8)
+      -> (Int, PEnc) -> Either String (Map Word64 Word8)
+    step syms acc (off, ew) = do
+      m <- acc
+      let site = base + fromIntegral off
+      bytes <- case ew of
+        PWord bs -> Right bs
+        PReloc RK_REL24 sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_REL24 tmpl site target
+        PReloc RK_PCREL34 sym _ ->
+          Left ("ppc64: PCREL34 needs a prefixed template pair: " ++ sym)
+        PReloc _ sym _ ->
+          Left ("ppc64: object relocation needs a base register: " ++ sym)
+        PRelocPref RK_PCREL34 sym pref suff -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolvePrefReloc pref suff site target
+        PRelocPref _ sym _ _ ->
+          Left ("ppc64: prefixed object relocation needs a base: " ++ sym)
+      let addrs = [site .. site + fromIntegral (length bytes - 1)]
+      Right (foldl (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
+
 -- | Look up an entry label.
 entryAddr :: Prog -> String -> Maybe Word64
 entryAddr prog l = Map.lookup l (progSyms prog)
@@ -641,6 +775,18 @@ sx64 :: Word64 -> Int64
 sx64 = fromIntegral
 
 -- | Binary IEEE-754 double operation over two FPRs' raw bits.
+-- | Lane-wise VSX double-precision add over raw 64-bit lane patterns,
+-- bit-for-bit through host double round trips.
+vadd :: Word64 -> Word64 -> Word64
+vadd x y = castDoubleToWord64
+  (castWord64ToDouble x + castWord64ToDouble y)
+
+-- | Lane-wise VSX double-precision multiply over raw 64-bit lane
+-- patterns, bit-for-bit through host double round trips.
+vmul :: Word64 -> Word64 -> Word64
+vmul x y = castDoubleToWord64
+  (castWord64ToDouble x * castWord64ToDouble y)
+
 fop :: Int -> Int -> (Double -> Double -> Double) -> Cpu -> Double
 fop a b f cpu =
   f (castWord64ToDouble (readFReg cpu a)) (castWord64ToDouble (readFReg cpu b))
@@ -847,6 +993,32 @@ execOp op cpu = case op of
           then writeMem64 cpu ea (readReg cpu s)
           else cpu
     Right (advance ((setCr0 cpu1 (if ok then 2 else 0)){cpuRsv = Nothing}))
+  MLxv t a d -> do
+    let base = if a == 0 then 0 else readReg cpu a
+        ea = base + fromIntegral d
+    if ea `mod` 16 /= 0
+      then Left "ppc64: unaligned VSX quadword address"
+      else Right ()
+    Right (advance (writeVReg cpu t (readMem128 cpu ea)))
+  MStxv s a d -> do
+    let base = if a == 0 then 0 else readReg cpu a
+        ea = base + fromIntegral d
+    if ea `mod` 16 /= 0
+      then Left "ppc64: unaligned VSX quadword address"
+      else Right ()
+    Right (advance (clearRsv (writeMem128 cpu ea (readVReg cpu s))))
+  MXvadddp t a b ->
+    let (alo, ahi) = readVReg cpu a
+        (blo, bhi) = readVReg cpu b
+    in Right (advance (writeVReg cpu t (vadd alo blo, vadd ahi bhi)))
+  MXvmuldp t a b ->
+    let (alo, ahi) = readVReg cpu a
+        (blo, bhi) = readVReg cpu b
+    in Right (advance (writeVReg cpu t (vmul alo blo, vmul ahi bhi)))
+  MXxlxor t a b ->
+    let (alo, ahi) = readVReg cpu a
+        (blo, bhi) = readVReg cpu b
+    in Right (advance (writeVReg cpu t (alo `xor` blo, ahi `xor` bhi)))
   MLwsync -> Right (advance cpu)
   MHwsync -> Right (advance cpu)
   MFrsp t b ->

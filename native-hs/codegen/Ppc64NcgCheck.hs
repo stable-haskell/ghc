@@ -89,9 +89,26 @@
 --   objects;
 -- * @gRegression5@: Slice 5 regression pins (TLS bytes and execution,
 --   dual-entry agreement, IE execution, Full5 image head).
+-- * @gEncode6@: Slice 6 byte-exact encoder goldens (VSX DQ-form
+--   quadword loads\/stores, lane-wise double arithmetic, 128-bit xor,
+--   the 6-bit VSX register codec, TOC-to-PCREL relaxation predicate
+--   and work-order local-entry check);
+-- * @gVsx6@: Slice 6 differential VSX checks (lane-wise add\/mul\/xor
+--   through 16-byte memory traffic, oracle register pins, decode round
+--   trip, unaligned-address refusal, callee-save preservation);
+-- * @gLink6@: Slice 6 multi-object link checks (cross-module REL24
+--   calls and tail calls through 'loadProcMulti', TOC-pair versus
+--   relaxed-PCREL agreement, Full6 round trip with TOC\/PLT relocs);
+-- * @gNeg6@: Slice 6 negative fail-closed checks: invalid 6-bit VSX
+--   registers, unaligned\/out-of-range DQ offsets, reserved decode
+--   bits, unknown VSX XOs, record forms, unaligned VSX addresses at
+--   run time, illegal @.localentry@ values and corrupt relocation
+--   sections;
+-- * @gRegression6@: Slice 6 regression pins (VSX kernel bytes and
+--   execution, multi-object tail-call execution, Full6 image head).
 module Main (main) where
 
-import Data.Bits (shiftL, shiftR, (.&.), (.|.))
+import Data.Bits (shiftL, shiftR, (.&.), (.|.), xor)
 import Data.Int (Int64)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word16, Word32, Word64)
@@ -2529,12 +2546,486 @@ gRegression5 =
     full5Eh =
       either (const []) (pfoEh . fst) (verifyPpc64ObjFull5 fullReg5Bytes frames5)
 
+-- ---------------------------------------------------------------------------
+-- Slice 6 kernels: VSX quadword arithmetic, TOC-slot load, PLT caller,
+-- and the multi-object link fixtures.
+-- ---------------------------------------------------------------------------
+
+-- | 16-byte vector data addresses for the Slice 6 VSX runs.
+vecA, vecB, vecOut :: Word64
+vecA = 0xA000
+vecB = 0xA020
+vecOut = 0xA040
+
+-- | Sentinel @%r31@ value: the VSX kernel must preserve it.
+vsxSentinel6 :: Word64
+vsxSentinel6 = 0xDEADBEEFCAFE1235
+
+-- | Framed VSX quadword kernel: loads two 16-byte vectors (@%r4@,
+-- @%r5@), computes lane-wise add\/mul\/xor and stores the three
+-- result quadwords at @%r6@, @%r6+16@, @%r6+32@
+-- (See Note [PowerPC64 VSX quadword SIMD]).
+vsxArithKernel :: [PpcInstr]
+vsxArithKernel =
+  [ PLabel "vsxArith"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PSTD r31 24 r1
+  , PLXV (VReg 10) 0 r4
+  , PLXV (VReg 11) 0 r5
+  , PXVADDDP (VReg 12) (VReg 10) (VReg 11)
+  , PXVMULDP (VReg 13) (VReg 10) (VReg 11)
+  , PXXLXOR (VReg 14) (VReg 10) (VReg 11)
+  , PSTXV (VReg 12) 0 r6
+  , PSTXV (VReg 13) 16 r6
+  , PSTXV (VReg 14) 32 r6
+  , PLD r31 24 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Slice 6 VSX data image: @vecA = (1.5, 2.5)@, @vecB = (3.0, 4.0)@.
+vsxImage6 :: [(Word64, Word64)]
+vsxImage6 =
+  [(vecA, d2w 1.5), (vecA + 8, d2w 2.5)
+  , (vecB, d2w 3.0), (vecB + 8, d2w 4.0)]
+
+-- | Run @vsxArithKernel@ with the vector addresses in @%r4@..@%r6@
+-- and @regs@ presets (@%r31@ preservation included).
+runVsx6 :: [(Int, Word64)] -> Either String Cpu
+runVsx6 regs = do
+  prog <- loadProc codeBase vsxArithKernel
+  e <- maybe (Left "ppc64-check: no vsx entry") Right
+    (entryAddr prog "vsxArith")
+  runProcFMem prog e ([(4, vecA), (5, vecB), (6, vecOut)
+                      , (31, vsxSentinel6)] ++ regs)
+    [] vsxImage6 stackPtr 2000000
+
+-- | Dual-entry TOC-slot load through @%r2@ with a @.localentry 8@
+-- prologue, returning the datum plus @%r4@.
+vsxSlotKernel :: [PpcInstr]
+vsxSlotKernel =
+  [ PLabel "vsxSlot"
+  , PADDIS r2 r12 0
+  , PADDI r2 r2 0
+  , PLabel "vsxSlot_local"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PSTD r31 24 r1
+  ] ++ tocPair r5 "vecslot" ++
+  [ PLD r3 0 r5
+  , PADD r3 r3 r4
+  , PLD r31 24 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Framed caller of the Slice 6 external @helper6@ (a PLT call, kept
+-- as @R_PPC64_REL24@ against @UNDEF FUNC@).
+vsxExtKernel :: [PpcInstr]
+vsxExtKernel =
+  [ PLabel "vsxExt"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PLI r3 40
+  , PLI r4 2
+  , PBL "helper6"
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Absolute address of the Slice 6 TOC slot symbol.
+vecSlotAddr :: Word64
+vecSlotAddr = 0x40300
+
+-- | The cross-module shared callee: @%r3 <- 77@.
+modSharedKernel :: [PpcInstr]
+modSharedKernel = [PLabel "sharedFn", PLI r3 77, PBLR]
+
+-- | Framed caller in a separate object: calls @sharedFn@ across the
+-- multi-object link.
+modCallerKernel :: [PpcInstr]
+modCallerKernel =
+  [ PLabel "modCall"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PBL "sharedFn"
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Cross-module tail call in a third object: tears its frame down,
+-- then jumps to @sharedFn@ without linking.
+modTailKernel :: [PpcInstr]
+modTailKernel =
+  [ PLabel "tailC"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PB "sharedFn"
+  ]
+
+-- | The three Slice 6 link objects under one symbol table.
+modObjs6 :: [(String, [PpcInstr])]
+modObjs6 =
+  [("modA", modCallerKernel), ("modB", modSharedKernel)
+  , ("modC", modTailKernel)]
+
+-- | Run @label@ of the linked multi-object image.
+runMulti6 :: String -> [(Int, Word64)] -> Either String Cpu
+runMulti6 label regs = do
+  prog <- loadProcMulti codeBase modObjs6 []
+  e <- maybe (Left "ppc64-check: no multi entry") Right
+    (entryAddr prog label)
+  runProc prog e regs stackPtr 2000000
+
+-- | TOC-pair access to an absolute slot, for the relaxation-agreement
+-- check.
+tocProbeKernel :: [PpcInstr]
+tocProbeKernel =
+  [PLabel "t6", PADDIS_TOC r5 "slot6", PLD_TOC r5 "slot6"
+  , PLD r3 0 r5, PBLR]
+
+-- | Relaxed PC-relative access to the same absolute slot.
+pcrelProbeKernel :: [PpcInstr]
+pcrelProbeKernel =
+  [PLabel "p6", PPLD_PC r5 "slot6", PLD r3 0 r5, PBLR]
+
+-- | Absolute slot and datum for the Slice 6 relaxation check: the
+-- slot sits @0x100@ past the TOC base (@HA = 0@, like the Slice 3
+-- kernels), so the pair and the relaxed load read the same address.
+slot6Addr, datum6Addr :: Word64
+slot6Addr = 0x20100
+datum6Addr = 0x20200
+
+-- | Run the TOC-pair probe against its slot image.
+runTocProbe6 :: Either String Cpu
+runTocProbe6 = do
+  prog <- loadProcFullTP codeBase tocBase tpBase [("slot6", slot6Addr)]
+    tocProbeKernel
+  e <- maybe (Left "ppc64-check: no toc probe") Right
+    (entryAddr prog "t6")
+  runProcFMem prog e [(2, tocBase), (13, tpBase)] []
+    [(slot6Addr, datum6Addr), (datum6Addr, 42)] stackPtr 2000000
+
+-- | Run the relaxed PC-relative probe against the same slot image.
+runPcrelProbe6 :: Either String Cpu
+runPcrelProbe6 = do
+  prog <- loadProcFull codeBase tocBase [("slot6", slot6Addr)]
+    pcrelProbeKernel
+  e <- maybe (Left "ppc64-check: no pcrel probe") Right
+    (entryAddr prog "p6")
+  runProcFMem prog e [] []
+    [(slot6Addr, datum6Addr), (datum6Addr, 42)] stackPtr 2000000
+
+-- ---------------------------------------------------------------------------
+-- Slice 6 encoder goldens.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 6 byte-exact encoder goldens (hand-derived from the field
+-- layout in Note [PowerPC64 VSX quadword SIMD]).
+gEncode6 :: [Check]
+gEncode6 =
+  [ ("s6-lxv", encB (PLXV (VReg 10) 0 r4)
+      == Just [0x00, 0x00, 0x44, 0xF5])
+  , ("s6-stxv", encB (PSTXV (VReg 11) 16 r5)
+      == Just [0x12, 0x00, 0x65, 0xF5])
+  , ("s6-xvadddp", encB (PXVADDDP (VReg 12) (VReg 10) (VReg 11))
+      == Just [0x84, 0x58, 0x8A, 0xF1])
+  , ("s6-xvmuldp", encB (PXVMULDP (VReg 13) (VReg 10) (VReg 11))
+      == Just [0xC4, 0x58, 0xAA, 0xF1])
+  , ("s6-xxlxor", encB (PXXLXOR (VReg 33) (VReg 34) (VReg 35))
+      == Just [0x86, 0x1F, 0x22, 0xF0])
+  , ("s6-lxv-hi", encB (PLXV (VReg 33) 0 r4)
+      == Just [0x08, 0x00, 0x24, 0xF4])
+  , ("s6-stxv-neg-dq", encB (PSTXV (VReg 1) (-16) r5)
+      == Just [0xF2, 0xFF, 0x25, 0xF4])
+  , ("s6-len-vq", instrLen (PLXV (VReg 0) 0 r1) == 4)
+  , ("s6-len-va", instrLen (PXXLXOR (VReg 0) (VReg 1) (VReg 2)) == 4)
+  , ("s6-mkvreg",
+      mkVReg 0 == Just (VReg 0) && mkVReg 63 == Just (VReg 63))
+  , ("s6-mkvreg-bad", mkVReg 64 == Nothing && mkVReg (-1) == Nothing)
+  , ("s6-relax-near", canRelaxTocToPcrel 0x10000 0x10200)
+  , ("s6-relax-far", not (canRelaxTocToPcrel 0 0x800000000))
+  , ("s6-relax-misaligned", not (canRelaxTocToPcrel 0x10000 0x10002))
+  , ("s6-localentry-ok",
+      checkLocalEntry6 0 == Right 0x00
+        && checkLocalEntry6 8 == Right 0x60)
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 6 differential VSX checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 6 differential VSX quadword checks: @(1.5, 2.5) +\/\* (3.0,
+-- 4.0)@ lane-wise plus the 128-bit xor, through 16-byte memory
+-- traffic (See Note [PowerPC64 VSX quadword SIMD]).
+gVsx6 :: [Check]
+gVsx6 =
+  [ ("s6-vsx-add-lo", fmap (`readMem64` vecOut) runVsx0 == Right (d2w 4.5))
+  , ("s6-vsx-add-hi", fmap (`readMem64` (vecOut + 8)) runVsx0
+      == Right (d2w 6.5))
+  , ("s6-vsx-mul-lo", fmap (`readMem64` (vecOut + 16)) runVsx0
+      == Right (d2w 4.5))
+  , ("s6-vsx-mul-hi", fmap (`readMem64` (vecOut + 24)) runVsx0
+      == Right (d2w 10.0))
+  , ("s6-vsx-xor-lo", fmap (`readMem64` (vecOut + 32)) runVsx0
+      == Right (d2w 1.5 `xor` d2w 3.0))
+  , ("s6-vsx-xor-hi", fmap (`readMem64` (vecOut + 40)) runVsx0
+      == Right (d2w 2.5 `xor` d2w 4.0))
+  , ("s6-vsx-reg", fmap (`readVReg` 12) runVsx0
+      == Right (d2w 4.5, d2w 6.5))
+  , ("s6-vsx-decode-lxv",
+      decodeAt (Map.fromList (w6 0xF5440000)) codeBase
+        == Right (MLxv 10 4 0))
+  , ("s6-vsx-decode-stxv",
+      decodeAt (Map.fromList (w6 0xF5650012)) codeBase
+        == Right (MStxv 11 5 16))
+  , ("s6-vsx-decode-va",
+      decodeAt (Map.fromList (w6 0xF18A5884)) codeBase
+        == Right (MXvadddp 12 10 11))
+  , ("s6-vsx-r31-kept", fmap (`readReg` 31) runVsx0
+      == Right vsxSentinel6)
+  ]
+  where
+    runVsx0 :: Either String Cpu
+    runVsx0 = runVsx6 []
+    -- | Little-endian bytes of a hand-crafted word at 'codeBase'.
+    w6 :: Word32 -> [(Word64, Word8)]
+    w6 w =
+      [ (codeBase + fromIntegral k,
+         fromIntegral ((w `shiftR` (8 * k)) .&. 0xFF))
+      | k <- [0 .. 3 :: Int] ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 6 multi-object link checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 6 multi-object ELF64 link checks: cross-module calls and
+-- tail calls through 'loadProcMulti', TOC-pair versus relaxed-PCREL
+-- agreement, and the Full6 object round trip
+-- (See Note [PowerPC64 TOC-to-PCREL relaxation]).
+gLink6 :: [Check]
+gLink6 =
+  [ ("s6-link-call", fmap (`readReg` 3) (runMulti6 "modCall" [])
+      == Right 77)
+  , ("s6-link-call-sp", fmap (`readReg` 1) (runMulti6 "modCall" [])
+      == Right stackPtr)
+  , ("s6-link-tail", fmap (`readReg` 3) (runMulti6 "tailC" [])
+      == Right 77)
+  , ("s6-link-tail-sp", fmap (`readReg` 1) (runMulti6 "tailC" [])
+      == Right stackPtr)
+  , ("s6-link-entries",
+      fmap (entryAddr `flip` "modCall") (loadProcMulti codeBase modObjs6 [])
+        /= Right Nothing
+        && fmap (entryAddr `flip` "tailC")
+          (loadProcMulti codeBase modObjs6 []) /= Right Nothing)
+  , ("s6-relax-agrees",
+      fmap (`readReg` 3) runTocProbe6
+        == fmap (`readReg` 3) runPcrelProbe6
+        && fmap (`readReg` 3) runPcrelProbe6 == Right 42)
+  , ("s6-full6-syms", fmap (pfoSyms . fst)
+      (verifyPpc64ObjFull5 full6Bytes frames6)
+      == Right [("vsxArith", 0), ("vsxSlot", 68), ("vsxExt", 128)
+               , ("vecslot", vecSlotAddr), ("helper6", 0)])
+  , ("s6-full6-others", fmap snd
+      (verifyPpc64ObjFull5 full6Bytes frames6)
+      == Right [("vsxArith", 0x00), ("vsxSlot", 0x60), ("vsxExt", 0x00)
+               , ("vecslot", 0x00), ("helper6", 0x00)])
+  , ("s6-full6-relas", fmap (pfoRelas . fst)
+      (verifyPpc64ObjFull5 full6Bytes frames6)
+      == Right [ PpcRela 92 RK_TOC16_HA "vecslot" 0
+               , PpcRela 96 RK_TOC16_LO_DS "vecslot" 0
+               , PpcRela 148 RK_REL24 "helper6" 0 ])
+  , ("s6-full6-eh-len", fmap (length . pfoEh . fst)
+      (verifyPpc64ObjFull5 full6Bytes frames6) == Right 112)
+  , ("s6-full6-eh-cover", fmap (pfoEh . fst)
+      (verifyPpc64ObjFull5 full6Bytes frames6)
+      == ehFrameFor5 exts6 frames6)
+  , ("s6-full6-text-len", fmap (length . pfoText . fst)
+      (verifyPpc64ObjFull5 full6Bytes frames6) == Right 168)
+  , ("s6-full6-emit-twice", emitAgainFull6 == fullObj6)
+  ]
+  where
+    full6Bytes :: B.ByteString
+    full6Bytes = either (const B.empty) id fullObj6
+    -- | The emitter is a pure function: a second evaluation agrees.
+    emitAgainFull6 :: Either String B.ByteString
+    emitAgainFull6 = emitPpc64ObjFull5
+      [("vsxArith", vsxArithKernel), ("vsxSlot", vsxSlotKernel)
+      , ("vsxExt", vsxExtKernel)]
+      [("vecslot", vecSlotAddr)] ["helper6"]
+      [("vsxArith", 0), ("vsxSlot", 8), ("vsxExt", 0)]
+
+-- | Slice 6 Full6 function extents, for the @.eh_frame@ coverage and
+-- the triad oracle.
+exts6 :: [(String, Int, Int)]
+exts6 = [("vsxArith", 0, 68), ("vsxSlot", 68, 60), ("vsxExt", 128, 40)]
+
+-- | Slice 6 Full6 per-function frame sizes (all kernels frame 32 bytes).
+frames6 :: [(String, Int)]
+frames6 = [("vsxArith", 32), ("vsxSlot", 32), ("vsxExt", 32)]
+
+-- | The Slice 6 Full6 object: VSX plus TOC-slot plus PLT functions
+-- with exact extents and @st_other@ bytes.
+fullObj6 :: Either String B.ByteString
+fullObj6 = emitPpc64ObjFull5
+  [("vsxArith", vsxArithKernel), ("vsxSlot", vsxSlotKernel)
+  , ("vsxExt", vsxExtKernel)]
+  [("vecslot", vecSlotAddr)] ["helper6"]
+  [("vsxArith", 0), ("vsxSlot", 8), ("vsxExt", 0)]
+
+-- ---------------------------------------------------------------------------
+-- Slice 6 refusal tests.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 6 refusal tests: every malformed Slice 6 input fails closed.
+gNeg6 :: [Check]
+gNeg6 =
+  [ ("s6-neg-lxv-vreg", encodeInstr (PLXV (VReg 64) 0 r4) == Nothing)
+  , ("s6-neg-stxv-vreg", encodeInstr (PSTXV (VReg (-1)) 0 r4) == Nothing)
+  , ("s6-neg-va-vreg",
+      encodeInstr (PXVADDDP (VReg 0) (VReg 99) (VReg 1)) == Nothing)
+  , ("s6-neg-xor-vreg",
+      encodeInstr (PXXLXOR (VReg 64) (VReg 0) (VReg 0)) == Nothing)
+  , ("s6-neg-lxv-gpr",
+      encodeInstr (PLXV (VReg 0) 0 (Reg 32)) == Nothing)
+  , ("s6-neg-lxv-dq-unaligned",
+      encodeInstr (PLXV (VReg 0) 8 r4) == Nothing)
+  , ("s6-neg-stxv-dq-unaligned",
+      encodeInstr (PSTXV (VReg 1) 4 r5) == Nothing)
+  , ("s6-neg-lxv-dq-range",
+      encodeInstr (PLXV (VReg 0) 32768 r4) == Nothing)
+  , ("s6-neg-va-rc",
+      decodeAt (Map.fromList (w6 0xF1A05885)) codeBase
+        `failsWith` "record")
+  , ("s6-neg-va-xo",
+      decodeAt (Map.fromList (w6 0xF1A05800)) codeBase
+        `failsWith` "unknown VSX")
+  , ("s6-neg-lxv-reserved",
+      decodeAt (Map.fromList (w6 0xF5440004)) codeBase
+        `failsWith` "reserved bits")
+  , ("s6-neg-lxv-unaligned-run", runVsxOdd6 `failsWith` "unaligned VSX")
+  , ("s6-neg-localentry-4",
+      checkLocalEntry6 4 `failsWith` "illegal .localentry")
+  , ("s6-neg-localentry-16",
+      checkLocalEntry6 16 `failsWith` "illegal .localentry")
+  , ("s6-neg-relas-misaligned",
+      verifyPpc64Relas 168 [(1, RK_REL24, "f", 0)]
+        `failsWith` "misaligned")
+  , ("s6-neg-relas-oob",
+      verifyPpc64Relas 168 [(168, RK_REL24, "f", 0)]
+        `failsWith` "out of .text")
+  , ("s6-neg-relas-empty",
+      verifyPpc64Relas 168 [(0, RK_REL24, "", 0)] `failsWith` "empty symbol")
+  , ("s6-neg-relas-pcrel-width",
+      verifyPpc64Relas 168 [(164, RK_PCREL34, "f", 0)]
+        `failsWith` "out of .text")
+  , ("s6-neg-multi-dup",
+      loadProcMulti codeBase
+        [("a", [PLabel "x", PBLR]), ("b", [PLabel "x", PBLR])] []
+        `failsWith` "duplicate symbol")
+  , ("s6-neg-multi-unresolved",
+      loadProcMulti codeBase [("a", [PBL "ghost", PBLR])] []
+        `failsWith` "unresolved symbol")
+  , ("s6-neg-multi-toc",
+      loadProcMulti codeBase [("a", tocPair r3 "g" ++ [PBLR])] []
+        `failsWith` "base register")
+  , ("s6-neg-multi-empty",
+      loadProcMulti codeBase [] [] `failsWith` "no objects")
+  , ("s6-neg-full6-rela-type",
+      verifyPpc64ObjFull5
+        (patchByte fullNeg6Bytes (shSecOff fullNeg6Bytes 2 + 8) 99) frames6
+        `failsWith` "unknown rela type")
+  , ("s6-neg-full6-stother",
+      verifyPpc64ObjFull5
+        (patchByte fullNeg6Bytes (shSecOff fullNeg6Bytes 4 + 3 * 24 + 5) 0x20)
+        frames6 `failsWith` "reserved local-entry")
+  , ("s6-neg-full6-rela-oob",
+      verifyPpc64ObjFull5 (patchBytes fullNeg6Bytes (shSecOff fullNeg6Bytes 2)
+        (B.pack [0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00])) frames6
+        `failsWith` "out of .text")
+  ]
+  where
+    fullNeg6Bytes :: B.ByteString
+    fullNeg6Bytes = either (const B.empty) id fullObj6
+    -- | Little-endian bytes of a hand-crafted word at 'codeBase'.
+    w6 :: Word32 -> [(Word64, Word8)]
+    w6 w =
+      [ (codeBase + fromIntegral k,
+         fromIntegral ((w `shiftR` (8 * k)) .&. 0xFF))
+      | k <- [0 .. 3 :: Int] ]
+    -- | The VSX kernel with a misaligned quadword base fails at run
+    -- time.
+    runVsxOdd6 :: Either String Cpu
+    runVsxOdd6 = runVsx6 [(4, vecA + 8)]
+
+-- ---------------------------------------------------------------------------
+-- Slice 6 regression pins.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 6 regression pins: VSX kernel bytes and execution,
+-- multi-object tail-call execution and Full6 image pins. These bytes
+-- must never change without a deliberate golden update.
+gRegression6 :: [Check]
+gRegression6 =
+  [ ("regression6-vsx-head", take 8 vsxProgBytes6
+      == [0xA6, 0x02, 0x08, 0x7C, 0xE0, 0xFF, 0x21, 0x38])
+  , ("regression6-vsx-len", length vsxProgBytes6 == 68)
+  , ("regression6-lxv-bytes", take 4 (drop 16 vsxProgBytes6)
+      == [0x00, 0x00, 0x44, 0xF5])
+  , ("regression6-xor-bytes", take 4 (drop 32 vsxProgBytes6)
+      == [0x84, 0x59, 0xCA, 0xF1])
+  , ("regression6-vsx-exec", fmap (`readMem64` vecOut) runVsxReg6
+      == Right (d2w 4.5))
+  , ("regression6-multi-exec", fmap (`readReg` 3) (runMulti6 "tailC" [])
+      == Right 77)
+  , ("regression6-multi-sp", fmap (`readReg` 1) (runMulti6 "tailC" [])
+      == Right stackPtr)
+  , ("regression6-full-head", B.unpack (B.take 24 fullReg6Bytes)
+      == [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0]
+        ++ replicate 8 0
+        ++ [1, 0, 21, 0, 1, 0, 0, 0])
+  , ("regression6-full-text-len", length full6Text == 168)
+  , ("regression6-full-eh-len", length full6Eh == 112)
+  ]
+  where
+    vsxProgBytes6 :: [Word8]
+    vsxProgBytes6 = either (const []) progBytes
+      (loadProc codeBase vsxArithKernel)
+    runVsxReg6 :: Either String Cpu
+    runVsxReg6 = runVsx6 []
+    fullReg6Bytes :: B.ByteString
+    fullReg6Bytes = either (const B.empty) id fullObj6
+    full6Text :: [Word8]
+    full6Text =
+      either (const []) (pfoText . fst) (verifyPpc64ObjFull5 fullReg6Bytes frames6)
+    full6Eh :: [Word8]
+    full6Eh =
+      either (const []) (pfoEh . fst) (verifyPpc64ObjFull5 fullReg6Bytes frames6)
+
 allChecks :: [Check]
 allChecks = concat
   [ gEncode, gMatConst, gNeg, gKernels, gFp, gAbi, gElf
   , gReloc3, gEhFrame, gElfFull, gNeg3, gRegression, gRegression3
   , gEncode4, gAtomic4, gPic4, gConv4, gNeg4, gElfFull4, gRegression4
-  , gEncode5, gTls5, gEhFrame5, gElfFull5, gNeg5, gRegression5 ]
+  , gEncode5, gTls5, gEhFrame5, gElfFull5, gNeg5, gRegression5
+  , gEncode6, gVsx6, gLink6, gNeg6, gRegression6 ]
 
 main :: IO ()
 main = do
@@ -2546,6 +3037,8 @@ main = do
     ["--verify-full4", path] -> verifyFull4 path
     ["--emit-full5", path] -> emitFull5 path
     ["--verify-full5", path] -> verifyFull5 path
+    ["--emit-full6", path] -> emitFull6 path
+    ["--verify-full6", path] -> verifyFull6 path
     _knownOrEmpty -> runChecks
 
 -- | Write the Slice 3 Full object to @path@ for external structural
@@ -2612,6 +3105,30 @@ verifyFull5 :: FilePath -> IO ()
 verifyFull5 path = do
   bs <- B.readFile path
   case verifyPpc64ObjFull5 bs frames5 of
+    Right (obj, _) -> putStrLn ("ppc64-ncg: verified "
+      ++ show (length (pfoSyms obj)) ++ " symbols, "
+      ++ show (length (pfoRelas obj)) ++ " relocations, "
+      ++ show (length (pfoEh obj)) ++ " eh_frame bytes")
+    Left err -> do
+      hPutStrLn stderr ("ppc64-ncg: verify failed: " ++ err)
+      exitFailure
+
+-- | Write the Slice 6 Full6 object at @path@ for external structural
+-- verification (See Note [PowerPC64 TOC-to-PCREL relaxation]).
+emitFull6 :: FilePath -> IO ()
+emitFull6 path = case fullObj6 of
+  Right bs -> B.writeFile path bs
+  Left err -> do
+    hPutStrLn stderr ("ppc64-ncg: emit failed: " ++ err)
+    exitFailure
+
+-- | Verify the Slice 6 object at @path@ with 'verifyPpc64ObjFull5'.
+-- The per-function frame sizes are the Slice 6 kernel frames.
+-- Fails closed on any malformed input.
+verifyFull6 :: FilePath -> IO ()
+verifyFull6 path = do
+  bs <- B.readFile path
+  case verifyPpc64ObjFull5 bs frames6 of
     Right (obj, _) -> putStrLn ("ppc64-ncg: verified "
       ++ show (length (pfoSyms obj)) ++ " symbols, "
       ++ show (length (pfoRelas obj)) ++ " relocations, "

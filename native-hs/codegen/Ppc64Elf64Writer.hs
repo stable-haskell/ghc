@@ -61,6 +61,7 @@ module Ppc64Elf64Writer
   , getULEB
   , emitPpc64ObjFull5
   , verifyPpc64ObjFull5
+  , verifyPpc64Relas
   ) where
 
 import qualified Data.ByteString as B
@@ -1962,3 +1963,37 @@ verifyPpc64ObjFull5 bs frames = do
       case stOtherLocalEntry other of
         Just _ -> Right ()
         Nothing -> Left ("ppc64-elf: reserved local-entry value: " ++ name)
+
+-- ---------------------------------------------------------------------------
+-- Slice 6: relocation-section validation for the multi-object link step.
+-- ---------------------------------------------------------------------------
+
+-- | Validate a relocation list against a @.text@ image length, as the
+-- multi-object link step does before resolving entries: every offset
+-- must be 4-aligned and its patched width (4 bytes, or 8 for a
+-- @RK_PCREL34@ prefixed pair) must lie inside @.text@; every symbol must
+-- be non-empty. Corrupt relocation sections fail closed here instead of
+-- silently linking (See Note [PowerPC64 TOC-to-PCREL relaxation]).
+verifyPpc64Relas :: Int -> [(Int, PRelocKind, String, Word64)]
+  -> Either String ()
+verifyPpc64Relas textLen relas = mapM_ check relas
+  where
+    check :: (Int, PRelocKind, String, Word64) -> Either String ()
+    check (off, kind, sym, _) = do
+      if null sym
+        then Left "ppc64-elf: rela with empty symbol"
+        else Right ()
+      if off `mod` 4 /= 0
+        then Left "ppc64-elf: rela offset misaligned"
+        else Right ()
+      let width = case kind of
+            RK_REL24 -> 4
+            RK_TOC16_HA -> 4
+            RK_TOC16_LO_DS -> 4
+            RK_PCREL34 -> 8
+            RK_TPREL16_HA -> 4
+            RK_TPREL16_LO -> 4
+            RK_GOT_TPREL16_DS -> 4
+      if off < 0 || off + width > textLen
+        then Left "ppc64-elf: rela offset out of .text"
+        else Right ()

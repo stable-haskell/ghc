@@ -7081,7 +7081,7 @@ check-arm32-ncg: ## Build and run the ARMv7-A (A32) Native Code Generator suite 
 	  -o "$(BUILD_ROOT)/native-cli/bin/arm32-ncg-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/arm32-ncg-check" +RTS -M384m -RTS
 
-check-ppc64-ncg: ## Build and run the PowerPC64le (ELFv2) Native Code Generator suite: binary encoding, TOC/PLT relocations, ELF64+.eh_frame writer, differential simulator, POWER10 PC-relative prefixed pairs, atomics/barriers, VSX conversions, PIC GOT calls, TLS, local entries, CFI programs (543 assertions)
+check-ppc64-ncg: ## Build and run the PowerPC64le (ELFv2) Native Code Generator suite: binary encoding, TOC/PLT relocations, ELF64+.eh_frame writer, differential simulator, POWER10 PC-relative prefixed pairs, atomics/barriers, VSX conversions, PIC GOT calls, TLS, local entries, CFI programs, VSX quadword SIMD, TOC-to-PCREL relaxation, multi-object linking (617 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/ppc64-ncg-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
