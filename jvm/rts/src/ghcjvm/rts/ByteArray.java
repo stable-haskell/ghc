@@ -1359,6 +1359,18 @@ public final class ByteArray {
     }
   }
 
+  /**
+   * 64-bit scalar load (any alignment; ADR 0022 D1/D2/D2a).
+   *
+   * <p>Note [W43 Int64 Inline Budget]: Wave 43 keeps the three hottest
+   * zero-volatile/zero-fence lanes inline and delegates the rest verbatim
+   * to {@link #readInt64Slow} (the D2a epoch fallback lane plus the exact D2
+   * locked tail: same gate order, same {@code synchronized (ensurePin())}
+   * monitor, same epoch enter/re-check/drain discipline, same
+   * frozen/bounds/lifted precedence), so this accessor sits under HotSpot C2
+   * {@code FreqInlineSize} (325 B; was 336 B). General lane dispatch only,
+   * no benchmark or symbol special-casing (INV-QUAL-006).
+   */
   public long readInt64(int i) {
     // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
     if (HEAP_WORDS_LE && unpinnedBirthFast()) {
@@ -1393,6 +1405,15 @@ public final class ByteArray {
         }
       }
     }
+    // See Note [W43 Int64 Inline Budget]: epoch fallback + locked tail.
+    return readInt64Slow(i);
+  }
+
+  /**
+   * See Note [W43 Int64 Inline Budget]: the epoch fallback lane plus the exact
+   * D2 locked tail of {@link #readInt64}, verbatim out of line.
+   */
+  private long readInt64Slow(int i) {
     // D2a: single 64-bit lane load (any alignment) inside the epoch.
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
@@ -1458,6 +1479,15 @@ public final class ByteArray {
         }
       }
     }
+    // See Note [W43 Int64 Inline Budget]: epoch fallback + locked tail.
+    writeInt64Slow(i, v);
+  }
+
+  /**
+   * See Note [W43 Int64 Inline Budget]: the epoch fallback lane plus the exact
+   * D2 locked tail of {@link #writeInt64}, verbatim out of line.
+   */
+  private void writeInt64Slow(int i, long v) {
     // D2a: single 64-bit lane store (any alignment) inside the epoch.
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
@@ -3543,7 +3573,13 @@ public final class ByteArray {
       return;
     }
     words[wi] = (words[wi] & ((1L << shift) - 1L)) | (v << shift);
-    words[wi + 1] = (words[wi + 1] >>> (64 - shift) << (64 - shift)) | (v >>> (64 - shift));
+    // W43 slice 11: the second word keeps only its top `shift` bits (stream
+    // bytes past the 8-byte window); the OR value spans the low `shift` bits
+    // (`v >>> (64 - shift)`). Masking by `64 - shift` instead merged stale
+    // high-word bytes with the stored value for (i & 7) > 4 and zeroed live
+    // neighbors for (i & 7) < 4. The 32-bit sibling already uses the exact
+    // complementary mask (see `store32Heap` above).
+    words[wi + 1] = (words[wi + 1] >>> shift << shift) | (v >>> (64 - shift));
   }
 
   /**
