@@ -5551,6 +5551,11 @@ rts-spark-gc-prof-check: rts-test-build-fast ## Check RTS par# spark deque, CCS 
 	@ulimit -t 120 && timeout -k 5 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -XX:+UseG1GC -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsSparkParGcStressCheck </dev/null
 	@ulimit -t 120 && timeout -k 5 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -XX:+UseParallelGC -Dghcjvm.fastRuntime=true -Dghcjvm.rts.fastRuntime=true -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsSparkParGcStressCheck </dev/null
 
+.PHONY: rts-weak-chain-stress-check
+rts-weak-chain-stress-check: rts-test-build-fast ## Check RTS deep mkWeak# finalizer chains, key survival, drain races and G1/Parallel GC stress (default + fastRuntime, -Xverify:all)
+	@ulimit -t 120 && timeout -k 5 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -XX:+UseG1GC -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsStableNameWeakChainStressCheck </dev/null
+	@ulimit -t 120 && timeout -k 5 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -XX:+UseParallelGC -Dghcjvm.fastRuntime=true -Dghcjvm.rts.fastRuntime=true -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsStableNameWeakChainStressCheck </dev/null
+
 .PHONY: rts-s0-managed-snapshot-check
 rts-s0-managed-snapshot-check: rts-build-fast rts-test-build-fast ## Check Goal 0031 S0 managed byte-span snapshot table and bounded lease protocol
 	@ulimit -t 60 && timeout -k 5 120 java -Xmx512m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.S0ManagedSnapshotCheck </dev/null
