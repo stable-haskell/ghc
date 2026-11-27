@@ -162,6 +162,114 @@ public final class EmitterSupport {
     return op.andThen(cb -> narrow(cb, bits, signed));
   }
 
+  // ---------------------------------------- W43 slice 23 canonical loads
+  //
+  // CodeBuilder.ldc always routes through the constant pool (ldc/ldc_w
+  // for ints/floats, ldc2_w for longs/doubles), even for values with a
+  // single-byte push (iconst_*, lconst_*, fconst_*, dconst_*). These
+  // helpers canonicalize purely by value: no name, lane, or workload
+  // constant participates, and every fallback emits exactly the ldc
+  // the direct call would have emitted.
+  //
+  // <p>FP matching is on raw bits, not = : -0.0 compares equal to
+  // +0.0 but carries the sign bit (0x80000000 / 0x8000000000000000),
+  // so only the exact +0.0 patterns take fconst_0 / dconst_0 and
+  // -0.0 keeps its bit-exact ldc (sign-bit preservation).
+
+  /** Push an int constant with the shortest single-byte form when one exists. */
+  public static void pushInt(CodeBuilder cb, int v) {
+    if (v == -1) {
+      cb.iconst_m1();
+      return;
+    }
+    if (v == 0) {
+      cb.iconst_0();
+      return;
+    }
+    if (v == 1) {
+      cb.iconst_1();
+      return;
+    }
+    if (v == 2) {
+      cb.iconst_2();
+      return;
+    }
+    if (v == 3) {
+      cb.iconst_3();
+      return;
+    }
+    if (v == 4) {
+      cb.iconst_4();
+      return;
+    }
+    if (v == 5) {
+      cb.iconst_5();
+      return;
+    }
+    if (v >= Byte.MIN_VALUE && v <= Byte.MAX_VALUE) {
+      cb.bipush(v);
+      return;
+    }
+    if (v >= Short.MIN_VALUE && v <= Short.MAX_VALUE) {
+      cb.sipush(v);
+      return;
+    }
+    cb.ldc(v);
+  }
+
+  /** Push a long constant with the shortest single-byte form when one exists. */
+  public static void pushLong(CodeBuilder cb, long v) {
+    if (v == 0L) {
+      cb.lconst_0();
+      return;
+    }
+    if (v == 1L) {
+      cb.lconst_1();
+      return;
+    }
+    cb.ldc(v);
+  }
+
+  /** Push a double constant from raw bits, preserving the -0.0 sign bit. */
+  public static void pushDoubleBits(CodeBuilder cb, long bits) {
+    if (bits == 0x0000000000000000L) {
+      cb.dconst_0();
+      return;
+    }
+    if (bits == 0x3FF0000000000000L) {
+      cb.dconst_1();
+      return;
+    }
+    cb.ldc(Double.longBitsToDouble(bits));
+  }
+
+  /** Push a double constant, preserving the -0.0 sign bit. */
+  public static void pushDouble(CodeBuilder cb, double v) {
+    pushDoubleBits(cb, Double.doubleToRawLongBits(v));
+  }
+
+  /** Push a float constant from raw bits, preserving the -0.0 sign bit. */
+  public static void pushFloatBits(CodeBuilder cb, int bits) {
+    if (bits == 0x00000000) {
+      cb.fconst_0();
+      return;
+    }
+    if (bits == 0x3F800000) {
+      cb.fconst_1();
+      return;
+    }
+    if (bits == 0x40000000) {
+      cb.fconst_2();
+      return;
+    }
+    cb.ldc(Float.intBitsToFloat(bits));
+  }
+
+  /** Push a float constant, preserving the -0.0 sign bit. */
+  public static void pushFloat(CodeBuilder cb, float v) {
+    pushFloatBits(cb, Float.floatToRawIntBits(v));
+  }
+
   public static Primops.Emitter order(BiConsumer<CodeBuilder, Label> branch, boolean unsigned) {
     if (unsigned) {
       return unsignedCompare(branch);
@@ -240,7 +348,9 @@ public final class EmitterSupport {
       cb.dmul();
     } else {
       cb.l2f();
-      cb.ldc(2.0f);
+      // W43 slice 23: 2.0f has the single-byte fconst_2 (no pool
+      // entry); 2.0d above keeps its ldc (no dconst_2 exists).
+      cb.fconst_2();
       cb.fmul();
     }
     cb.labelBinding(done);

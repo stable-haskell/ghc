@@ -7034,24 +7034,24 @@ final class JvmDirectWorkerLowering {
         e.storeLocal(unboxedLimitTmp);
       }
       m.cb.aload(1);
-      m.cb.ldc(cmpOp);
+      EmitterSupport.pushInt(m.cb, cmpOp);
       e.loadArg(new VarArg(accIdent));
-      m.cb.ldc(invRefIdents.size());
+      EmitterSupport.pushInt(m.cb, invRefIdents.size());
       m.cb.anewarray(CD_Object);
       for (int i = 0; i < invRefIdents.size(); i++) {
         m.cb.dup();
-        m.cb.ldc(i);
+        EmitterSupport.pushInt(m.cb, i);
         e.loadArg(new VarArg(invRefIdents.get(i)));
         m.cb.aastore();
       }
-      m.cb.ldc(wordInits.size());
+      EmitterSupport.pushInt(m.cb, wordInits.size());
       m.cb.newarray(java.lang.classfile.TypeKind.LONG);
       for (int i = 0; i < wordInits.size(); i++) {
         WordInit wi = wordInits.get(i);
         m.cb.dup();
-        m.cb.ldc(i);
+        EmitterSupport.pushInt(m.cb, i);
         if (wi.isLit()) {
-          m.cb.ldc(wi.lit());
+          EmitterSupport.pushLong(m.cb, wi.lit());
         } else if (limitIsBoxed && i == 1) {
           e.loadLocal(unboxedLimitTmp);
         } else {
@@ -7083,7 +7083,7 @@ final class JvmDirectWorkerLowering {
       }
       if (exitUsesR && wordsTmp != null) {
         e.loadLocal(wordsTmp);
-        m.cb.ldc(0);
+        EmitterSupport.pushInt(m.cb, 0);
         m.cb.laload();
         e.storeLocal(rLocal);
       }
@@ -7872,7 +7872,7 @@ final class JvmDirectWorkerLowering {
       }
       m.cb.aload(0);
       m.cb.getfield(ctx.thisClass(), "statics", Codegen.CD_OBJECT_ARR);
-      m.cb.ldc(idx);
+      EmitterSupport.pushInt(m.cb, idx);
       m.cb.aaload();
       return true;
     }
@@ -7888,7 +7888,7 @@ final class JvmDirectWorkerLowering {
         }
         loadLocal(l);
       } else if (a instanceof LitArg la) {
-        m.cb.ldc(litWord(la.lit()));
+        EmitterSupport.pushLong(m.cb, litWord(la.lit()));
       } else {
         throw new Codegen.Failure("jvmDirect: bad argument");
       }
@@ -8182,7 +8182,7 @@ final class JvmDirectWorkerLowering {
     /** Evaluate {@code e} to one stack value of the lane the gate proved. */
     void value(Expr e) throws Codegen.Failure {
       if (e instanceof LitE l) {
-        m.cb.ldc(litWord(l.lit()));
+        EmitterSupport.pushLong(m.cb, litWord(l.lit()));
         return;
       }
       if (e instanceof TickE t) {
@@ -8349,7 +8349,7 @@ final class JvmDirectWorkerLowering {
      */
     void emitAbortYield() {
       m.cb.aload(1);
-      m.cb.ldc(1);
+      EmitterSupport.pushInt(m.cb, 1);
       m.cb.putfield(CD_FIBER, "jvmDirectAbort", CD_boolean);
       returnDummy();
     }
@@ -8364,7 +8364,7 @@ final class JvmDirectWorkerLowering {
      */
     void emitAbort() {
       m.cb.aload(1);
-      m.cb.ldc(1);
+      EmitterSupport.pushInt(m.cb, 1);
       m.cb.putfield(CD_FIBER, "jvmDirectAbort", CD_boolean);
       m.cb.aload(1);
       m.cb.ldc(JvmDirectSupport.ABORT_COOLDOWN);
@@ -8375,7 +8375,7 @@ final class JvmDirectWorkerLowering {
     /** Wave 33Q: depth-exhaustion abort block ({@code depth <= 0} only). */
     void emitAbortDepth() {
       m.cb.aload(1);
-      m.cb.ldc(1);
+      EmitterSupport.pushInt(m.cb, 1);
       m.cb.putfield(CD_FIBER, "jvmDirectAbort", CD_boolean);
       m.cb.aload(1);
       m.cb.ldc(Math.max(JvmDirectSupport.ABORT_COOLDOWN, maxDepth() * 2));
@@ -8537,9 +8537,9 @@ final class JvmDirectWorkerLowering {
       }
       Codegen.Local t = m.alloc(true);
       loadHoFun(app);
-      m.cb.ldc(sh.nWords());
-      m.cb.ldc(sh.nRefs());
-      m.cb.ldc(wordResult ? 1 : 0);
+      EmitterSupport.pushInt(m.cb, sh.nWords());
+      EmitterSupport.pushInt(m.cb, sh.nRefs());
+      EmitterSupport.pushInt(m.cb, wordResult ? 1 : 0);
       m.cb.invokestatic(CD_JVM_DIRECT, "resolveHo", MT_RESOLVE_HO);
       storeLocal(t);
       return t;
@@ -8592,7 +8592,7 @@ final class JvmDirectWorkerLowering {
         loadArg(a);
       }
       m.cb.iload(rec.depth().slot());
-      m.cb.ldc(1);
+      EmitterSupport.pushInt(m.cb, 1);
       m.cb.isub();
       String helper;
       MethodTypeDesc mt;
@@ -8677,9 +8677,9 @@ final class JvmDirectWorkerLowering {
             if (f != null && f.ref()) {
               Codegen.Local t = m.alloc(true);
               m.cb.aload(f.slot());
-              m.cb.ldc(sh.nWords());
-              m.cb.ldc(sh.nRefs());
-              m.cb.ldc(dir ? 1 : 0);
+              EmitterSupport.pushInt(m.cb, sh.nWords());
+              EmitterSupport.pushInt(m.cb, sh.nRefs());
+              EmitterSupport.pushInt(m.cb, dir ? 1 : 0);
               m.cb.invokestatic(CD_JVM_DIRECT, "resolveHo", MT_RESOLVE_HO);
               storeLocal(t);
               hoCaches.put(key, t);
@@ -8930,7 +8930,7 @@ final class JvmDirectWorkerLowering {
       m.cb.aload(1);
       loadArg(app.args().get(0));
       loadArg(app.args().get(1));
-      m.cb.ldc(cmpOp);
+      EmitterSupport.pushInt(m.cb, cmpOp);
       m.cb.invokestatic(CD_BIGNATOPS, "integerCmpDirect", MT_BIGNUM_CMP);
       flagPropagate(Rep.INT);
       if (tail) {
@@ -9138,7 +9138,7 @@ final class JvmDirectWorkerLowering {
       m.cb.aload(1);
       loadCallArgs(t, app);
       m.cb.iload(rec.depth().slot());
-      m.cb.ldc(1);
+      EmitterSupport.pushInt(m.cb, 1);
       m.cb.isub();
       m.cb.invokevirtual(ctx.thisClass(), t.method(),
           jvmDirectMt(t.callParams(), t.resultRep()));
@@ -9271,7 +9271,7 @@ final class JvmDirectWorkerLowering {
       m.cb.aload(1);
       loadCallArgs(t, app);
       m.cb.iload(rec.depth().slot());
-      m.cb.ldc(1);
+      EmitterSupport.pushInt(m.cb, 1);
       m.cb.isub();
       m.cb.invokevirtual(ctx.thisClass(), t.method(),
           jvmDirectMt(t.callParams(), t.resultRep()));
@@ -9482,7 +9482,7 @@ final class JvmDirectWorkerLowering {
         }
         m.cb.aload(0);
         m.cb.getfield(ctx.thisClass(), "statics", Codegen.CD_OBJECT_ARR);
-        m.cb.ldc(shared);
+        EmitterSupport.pushInt(m.cb, shared);
         m.cb.aaload();
         return;
       }
@@ -9514,7 +9514,7 @@ final class JvmDirectWorkerLowering {
       m.cb.dup();
       m.cb.aload(0);
       m.cb.getfield(ctx.thisClass(), "cons", Codegen.CD_INFO_ARR);
-      m.cb.ldc(ci);
+      EmitterSupport.pushInt(m.cb, ci);
       m.cb.aaload();
       List<ClassDesc> params = new ArrayList<>();
       params.add(Codegen.CD_INFO);
@@ -9545,7 +9545,7 @@ final class JvmDirectWorkerLowering {
       m.cb.aload(1);
       m.cb.dup();
       m.cb.getfield(CD_FIBER, "jvmDirectCharge", CD_long);
-      m.cb.ldc(bytes);
+      EmitterSupport.pushLong(m.cb, bytes);
       m.cb.ladd();
       m.cb.putfield(CD_FIBER, "jvmDirectCharge", CD_long);
     }
@@ -10665,7 +10665,7 @@ final class JvmDirectWorkerLowering {
           m.cb.ifgt(abortLab);
           Codegen.Local byteOff = tmp(Rep.INT);
           loadLocal(idx);
-          m.cb.ldc(3);
+          EmitterSupport.pushInt(m.cb, 3);
           m.cb.lshl();
           storeLocal(byteOff);
           boundsCheck(arr, byteOff, 8);
@@ -10869,13 +10869,13 @@ final class JvmDirectWorkerLowering {
       m.cb.lcmp();
       m.cb.iflt(abortLab);
       loadLocal(idx);
-      m.cb.ldc(Long.MAX_VALUE >>> shift);
+      EmitterSupport.pushLong(m.cb, Long.MAX_VALUE >>> shift);
       m.cb.lcmp();
       m.cb.ifgt(abortLab);
       Codegen.Local byteOff = tmp(Rep.INT);
       loadLocal(idx);
       if (shift > 0) {
-        m.cb.ldc(shift);
+        EmitterSupport.pushInt(m.cb, shift);
         m.cb.lshl();
       }
       storeLocal(byteOff);
@@ -10912,7 +10912,7 @@ final class JvmDirectWorkerLowering {
       m.cb.lconst_0();
       m.cb.lcmp();
       m.cb.iflt(abortLab);
-      rangeCheck(arr, off, () -> m.cb.ldc(n));
+      rangeCheck(arr, off, () -> EmitterSupport.pushLong(m.cb, n));
     }
 
     /** W24b: pre-check a dynamic {@code [off, off+n)} range against sizeof. */
@@ -10973,7 +10973,7 @@ final class JvmDirectWorkerLowering {
       m.cb.lcmp();
       m.cb.iflt(oor);
       loadLocal(tag);
-      m.cb.ldc((long) cons.size());
+      EmitterSupport.pushLong(m.cb, (long) cons.size());
       m.cb.lcmp();
       m.cb.ifge(oor);
       loadLocal(tag);
@@ -11463,7 +11463,7 @@ final class JvmDirectWorkerLowering {
         } else {
           narrow(bits);
           if (!leading) {
-            m.cb.ldc(1L << bits);
+            EmitterSupport.pushLong(m.cb, 1L << bits);
             m.cb.lor();
           }
           m.cb.invokestatic(CD_JLONG,
@@ -11496,7 +11496,7 @@ final class JvmDirectWorkerLowering {
       if (bits == 64) {
         return;
       }
-      m.cb.ldc((1L << bits) - 1);
+      EmitterSupport.pushLong(m.cb, (1L << bits) - 1);
       m.cb.land();
     }
 
@@ -12270,7 +12270,7 @@ final class JvmDirectWorkerLowering {
       Arg w = cr.args().get(0);
       Codegen.Local wLocal = tmp(Rep.INT);
       if (w instanceof LitArg la) {
-        m.cb.ldc(litWord(la.lit()));
+        EmitterSupport.pushLong(m.cb, litWord(la.lit()));
       } else {
         loadArg(w);
       }
@@ -12496,7 +12496,7 @@ final class JvmDirectWorkerLowering {
       }
       for (int i = 0; i < lits.size(); i++) {
         loadLocal(t);
-        m.cb.ldc(litWord(lits.get(i).lit()));
+        EmitterSupport.pushLong(m.cb, litWord(lits.get(i).lit()));
         m.cb.lcmp();
         m.cb.ifeq(arms.get(i));
       }
@@ -12969,7 +12969,7 @@ final class JvmDirectWorkerLowering {
           // C2 TypeProfileWidth=2 megamorphism at this dispatch.
           m.cb.getfield(Codegen.CD_CON, "info", Codegen.CD_INFO);
           m.cb.getfield(CD_INFO, "tag", CD_int);
-          m.cb.ldc(ctx.conTag(a.con().key()));
+          EmitterSupport.pushInt(m.cb, ctx.conTag(a.con().key()));
           if (i + 1 < datas.size()) {
             // W24: non-last alternatives fall through to the next probe.
             // The last alternative branches straight to the default label

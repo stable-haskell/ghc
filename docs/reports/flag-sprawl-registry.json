@@ -16100,8 +16100,8 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 2,
-      "test_refs": 12,
-      "override_refs": 3,
+      "test_refs": 15,
+      "override_refs": 4,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -16145,6 +16145,24 @@
         {
           "file": "tests/foundation/test_w43_opt_slice22_triad.py",
           "line": 901,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_w43_opt_slice23_triad.py",
+          "line": 846,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_w43_opt_slice23_triad.py",
+          "line": 846,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "tests/foundation/test_w43_opt_slice23_triad.py",
+          "line": 1238,
           "role": "mention",
           "detail": "mention"
         },
@@ -18562,7 +18580,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 27,
+      "test_refs": 28,
       "override_refs": 19,
       "hot_reads": 4,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:127",
@@ -18763,6 +18781,12 @@
         {
           "file": "tests/foundation/test_w43_opt_slice22_triad.py",
           "line": 721,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_w43_opt_slice23_triad.py",
+          "line": 1021,
           "role": "mention",
           "detail": "literal"
         }

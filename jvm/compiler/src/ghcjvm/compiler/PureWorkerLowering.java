@@ -3706,8 +3706,8 @@ final class PureWorkerLowering {
       m.cb.labelBinding(emitter.bounceLab);
       if (guardFlag != null) {
         emitter.loadLocal(guardFlag);
-        m.cb.ldc(0);
-        m.cb.ldc(1);
+        EmitterSupport.pushInt(m.cb, 0);
+        EmitterSupport.pushInt(m.cb, 1);
         m.cb.iastore();
       }
       m.cb.aconst_null();
@@ -3774,7 +3774,7 @@ final class PureWorkerLowering {
     m.cb.lconst_0();
     m.cb.lcmp();
     m.cb.ifgt(takeRest);
-    m.cb.ldc(1);
+    EmitterSupport.pushInt(m.cb, 1);
     m.cb.istore(emitter.localFuel.slot());
     m.cb.goto_(takeDone);
     m.cb.labelBinding(takeRest);
@@ -4872,11 +4872,11 @@ final class PureWorkerLowering {
       } else if (a instanceof LitArg la) {
         Lit lit = la.lit();
         if ("double".equals(lit.kind())) {
-          m.cb.ldc(Double.longBitsToDouble(litWord(lit)));
+          EmitterSupport.pushDoubleBits(m.cb, litWord(lit));
         } else if ("float".equals(lit.kind())) {
-          m.cb.ldc(Float.intBitsToFloat((int) litWord(lit)));
+          EmitterSupport.pushFloatBits(m.cb, (int) litWord(lit));
         } else {
-          m.cb.ldc(litWord(lit));
+          EmitterSupport.pushLong(m.cb, litWord(lit));
         }
       } else {
         throw new Codegen.Failure("pure worker: bad argument");
@@ -4932,14 +4932,14 @@ final class PureWorkerLowering {
       if (e instanceof LitE l) {
         Lit lit = l.lit();
         if ("double".equals(lit.kind())) {
-          m.cb.ldc(Double.longBitsToDouble(litWord(lit)));
+          EmitterSupport.pushDoubleBits(m.cb, litWord(lit));
           return;
         }
         if ("float".equals(lit.kind())) {
-          m.cb.ldc(Float.intBitsToFloat((int) litWord(lit)));
+          EmitterSupport.pushFloatBits(m.cb, (int) litWord(lit));
           return;
         }
-        m.cb.ldc(litWord(lit));
+        EmitterSupport.pushLong(m.cb, litWord(lit));
         return;
       }
       if (e instanceof TickE t) {
@@ -5116,10 +5116,10 @@ final class PureWorkerLowering {
         return;
       }
       if (rec.resultRep() != null && rec.resultRep().kind() == Rep.Kind.DOUBLE) {
-        m.cb.ldc(0.0);
+        EmitterSupport.pushDouble(m.cb, 0.0);
         m.cb.dreturn();
       } else if (rec.resultRep() != null && rec.resultRep().kind() == Rep.Kind.FLOAT) {
-        m.cb.ldc(0.0f);
+        EmitterSupport.pushFloat(m.cb, 0.0f);
         m.cb.freturn();
       } else if (rec.wordResult()) {
         m.cb.lconst_0();
@@ -5459,7 +5459,7 @@ final class PureWorkerLowering {
       if (ticks == 1) {
         m.cb.lconst_1();
       } else {
-        m.cb.ldc((long) ticks);
+        EmitterSupport.pushLong(m.cb, (long) ticks);
       }
       m.cb.lsub();
       m.cb.dup2_x1();
@@ -5525,7 +5525,7 @@ final class PureWorkerLowering {
       m.cb.ldc(SIMD_TILE);
       m.cb.isub();
       m.cb.istore(localFuel.slot());
-      m.cb.ldc(0);
+      EmitterSupport.pushInt(m.cb, 0);
       m.cb.istore(tileCount.slot());
     }
 
@@ -5544,12 +5544,12 @@ final class PureWorkerLowering {
           // remaining = limit - idx >= steps, no wrap: limit >= MIN+steps
           // (so limit-steps is exact) and idx <= limit-steps.
           loadTileBound(plan);
-          m.cb.ldc(Long.MIN_VALUE + steps);
+          EmitterSupport.pushLong(m.cb, Long.MIN_VALUE + steps);
           m.cb.lcmp();
           m.cb.iflt(scalarHead);
           loadLocal(idxLocal);
           loadTileBound(plan);
-          m.cb.ldc(steps);
+          EmitterSupport.pushLong(m.cb, steps);
           m.cb.lsub();
           m.cb.lcmp();
           m.cb.ifgt(scalarHead);
@@ -5558,12 +5558,12 @@ final class PureWorkerLowering {
           // remaining = limit - idx + 1 >= steps: limit >= MIN+steps-1 and
           // idx <= limit-(steps-1) (idx+steps-1 <= limit <= MAX: no wrap).
           loadTileBound(plan);
-          m.cb.ldc(Long.MIN_VALUE + steps - 1L);
+          EmitterSupport.pushLong(m.cb, Long.MIN_VALUE + steps - 1L);
           m.cb.lcmp();
           m.cb.iflt(scalarHead);
           loadLocal(idxLocal);
           loadTileBound(plan);
-          m.cb.ldc(steps - 1L);
+          EmitterSupport.pushLong(m.cb, steps - 1L);
           m.cb.lsub();
           m.cb.lcmp();
           m.cb.ifgt(scalarHead);
@@ -5572,12 +5572,12 @@ final class PureWorkerLowering {
           // remaining = idx - limit >= steps, no wrap: limit <= MAX-steps
           // and idx >= limit+steps.
           loadTileBound(plan);
-          m.cb.ldc(Long.MAX_VALUE - steps);
+          EmitterSupport.pushLong(m.cb, Long.MAX_VALUE - steps);
           m.cb.lcmp();
           m.cb.ifgt(scalarHead);
           loadLocal(idxLocal);
           loadTileBound(plan);
-          m.cb.ldc(steps);
+          EmitterSupport.pushLong(m.cb, steps);
           m.cb.ladd();
           m.cb.lcmp();
           m.cb.iflt(scalarHead);
@@ -5586,12 +5586,12 @@ final class PureWorkerLowering {
           // remaining = idx - limit + 1 >= steps: limit <= MAX-(steps-1)
           // and idx >= limit+(steps-1).
           loadTileBound(plan);
-          m.cb.ldc(Long.MAX_VALUE - steps + 1L);
+          EmitterSupport.pushLong(m.cb, Long.MAX_VALUE - steps + 1L);
           m.cb.lcmp();
           m.cb.ifgt(scalarHead);
           loadLocal(idxLocal);
           loadTileBound(plan);
-          m.cb.ldc(steps - 1L);
+          EmitterSupport.pushLong(m.cb, steps - 1L);
           m.cb.ladd();
           m.cb.lcmp();
           m.cb.iflt(scalarHead);
@@ -5601,23 +5601,23 @@ final class PureWorkerLowering {
           // below keeps this exact when the bound lands inside the tile.
           if (plan.stepSign() > 0) {
             loadTileBound(plan);
-            m.cb.ldc(Long.MIN_VALUE + steps);
+            EmitterSupport.pushLong(m.cb, Long.MIN_VALUE + steps);
             m.cb.lcmp();
             m.cb.iflt(scalarHead);
             loadLocal(idxLocal);
             loadTileBound(plan);
-            m.cb.ldc(steps);
+            EmitterSupport.pushLong(m.cb, steps);
             m.cb.lsub();
             m.cb.lcmp();
             m.cb.ifgt(scalarHead);
           } else {
             loadTileBound(plan);
-            m.cb.ldc(Long.MAX_VALUE - steps);
+            EmitterSupport.pushLong(m.cb, Long.MAX_VALUE - steps);
             m.cb.lcmp();
             m.cb.ifgt(scalarHead);
             loadLocal(idxLocal);
             loadTileBound(plan);
-            m.cb.ldc(steps);
+            EmitterSupport.pushLong(m.cb, steps);
             m.cb.ladd();
             m.cb.lcmp();
             m.cb.iflt(scalarHead);
@@ -5629,7 +5629,7 @@ final class PureWorkerLowering {
     /** W31: push the tile bound (invariant formal or literal) as a long. */
     void loadTileBound(TilePlan plan) {
       if (plan.limitIsLit()) {
-        m.cb.ldc(plan.limitLit());
+        EmitterSupport.pushLong(m.cb, plan.limitLit());
         return;
       }
       loadLocal(rec.formals().get(plan.limitPay()));
@@ -5979,7 +5979,7 @@ final class PureWorkerLowering {
       m.cb.dup();
       m.cb.aload(0);
       m.cb.getfield(ctx.thisClass(), "cons", Codegen.CD_INFO_ARR);
-      m.cb.ldc(ci);
+      EmitterSupport.pushInt(m.cb, ci);
       m.cb.aaload();
       List<ClassDesc> params = new ArrayList<>();
       params.add(Codegen.CD_INFO);
@@ -5999,7 +5999,7 @@ final class PureWorkerLowering {
     void charge(List<Rep> fields) throws Codegen.Failure {
       long bytes = Codegen.constructorChargeBytes(fields);
       m.cb.aload(1);
-      m.cb.ldc(bytes);
+      EmitterSupport.pushLong(m.cb, bytes);
       m.cb.invokestatic(Codegen.CD_CHARGE, "chargeAfterSuccess", Codegen.MT_CHARGE_AFTER_SUCCESS);
     }
 
@@ -6228,7 +6228,7 @@ final class PureWorkerLowering {
           narrow(bits);
           if (!leading) {
             // The sentinel makes a zero low-width input count exactly its width.
-            m.cb.ldc(1L << bits);
+            EmitterSupport.pushLong(m.cb, 1L << bits);
             m.cb.lor();
           }
           m.cb.invokestatic(CD_JLONG,
@@ -6262,7 +6262,7 @@ final class PureWorkerLowering {
       if (bits == 64) {
         return;
       }
-      m.cb.ldc((1L << bits) - 1);
+      EmitterSupport.pushLong(m.cb, (1L << bits) - 1);
       m.cb.land();
     }
 
@@ -6437,7 +6437,7 @@ final class PureWorkerLowering {
         int ci = ctx.consIndex(iKey);
         m.cb.aload(0);
         m.cb.getfield(ctx.thisClass(), "cons", Codegen.CD_INFO_ARR);
-        m.cb.ldc(ci);
+        EmitterSupport.pushInt(m.cb, ci);
         m.cb.aaload();
       }
       loadLocal(r);
@@ -6448,8 +6448,8 @@ final class PureWorkerLowering {
     /** W20-4: guard-channel abort block: set the flag, return a dummy value. */
     void emitGuardAbort() {
       loadLocal(guardFlag);
-      m.cb.ldc(0);
-      m.cb.ldc(1);
+      EmitterSupport.pushInt(m.cb, 0);
+      EmitterSupport.pushInt(m.cb, 1);
       m.cb.iastore();
       if (multiOut != null) {
         // W23: a guarded carrier worker returns null (same contract as
@@ -6788,7 +6788,7 @@ final class PureWorkerLowering {
       // protocol): a null return with zero status is a retryable pure
       // bounce; a nonzero status stored by the callee propagates outward.
       m.cb.aload(1);
-      m.cb.ldc(0);
+      EmitterSupport.pushInt(m.cb, 0);
       m.cb.putfield(CD_FIBER, "unboxedStatus", CD_int);
       m.cb.aload(0);
       m.cb.aload(1);
@@ -6799,7 +6799,7 @@ final class PureWorkerLowering {
       if (t.recursive()) {
         if (rec != null) {
           m.cb.iload(rec.depth().slot());
-          m.cb.ldc(1);
+          EmitterSupport.pushInt(m.cb, 1);
           m.cb.isub();
           loadLocal(rec.flag());
         } else {
@@ -6809,7 +6809,7 @@ final class PureWorkerLowering {
           // that could reach back would put the leaf on a cycle) and Java
           // nesting stays bounded.
           m.cb.ldc(MAX_PURE_DEPTH);
-          m.cb.ldc(2);
+          EmitterSupport.pushInt(m.cb, 2);
           m.cb.newarray(java.lang.classfile.TypeKind.INT);
           m.cb.dup();
           freshAbort = m.alloc(true);
@@ -6819,7 +6819,7 @@ final class PureWorkerLowering {
         if (rec != null) {
           loadLocal(rec.flag());
         } else {
-          m.cb.ldc(1);
+          EmitterSupport.pushInt(m.cb, 1);
           m.cb.newarray(java.lang.classfile.TypeKind.INT);
         }
       }
@@ -6845,7 +6845,7 @@ final class PureWorkerLowering {
       }
       if (freshAbort != null) {
         loadLocal(freshAbort);
-        m.cb.ldc(0);
+        EmitterSupport.pushInt(m.cb, 0);
         m.cb.iaload();
         bounceUsed = true;
         m.cb.ifne(bounceLab);
@@ -6897,7 +6897,7 @@ final class PureWorkerLowering {
       }
       Codegen.Local cell = null;
       if (t.needsAbort()) {
-        m.cb.ldc(1);
+        EmitterSupport.pushInt(m.cb, 1);
         m.cb.newarray(java.lang.classfile.TypeKind.INT);
         m.cb.dup();
         cell = m.alloc(true);
@@ -6907,7 +6907,7 @@ final class PureWorkerLowering {
           Codegen.pureMt(t.params(), t.resultRep(), t.needsAbort()));
       if (cell != null) {
         loadLocal(cell);
-        m.cb.ldc(0);
+        EmitterSupport.pushInt(m.cb, 0);
         m.cb.iaload();
         bounceUsed = true;
         m.cb.ifne(bounceLab);
@@ -7296,13 +7296,13 @@ final class PureWorkerLowering {
         loadLocal(t);
         Lit lit = lits.get(i).lit();
         if ("double".equals(lit.kind())) {
-          m.cb.ldc(Double.longBitsToDouble(litWord(lit)));
+          EmitterSupport.pushDoubleBits(m.cb, litWord(lit));
           m.cb.dcmpl();
         } else if ("float".equals(lit.kind())) {
-          m.cb.ldc(Float.intBitsToFloat((int) litWord(lit)));
+          EmitterSupport.pushFloatBits(m.cb, (int) litWord(lit));
           m.cb.fcmpl();
         } else {
-          m.cb.ldc(litWord(lit));
+          EmitterSupport.pushLong(m.cb, litWord(lit));
           m.cb.lcmp();
         }
         m.cb.ifeq(arms.get(i));
@@ -7395,7 +7395,7 @@ final class PureWorkerLowering {
         loadLocal(t);
         m.cb.getfield(Codegen.CD_CON, "info", Codegen.CD_INFO);
         m.cb.getfield(Codegen.CD_INFO, "tag", CD_int);
-        m.cb.ldc(ctx.conTag(a.con().key()));
+        EmitterSupport.pushInt(m.cb, ctx.conTag(a.con().key()));
         Label next = i + 1 < datas.size() ? m.cb.newLabel() : dfltLabel;
         m.cb.if_icmpne(next);
         m.cb.goto_(arms.get(i));
@@ -7535,13 +7535,13 @@ final class PureWorkerLowering {
         loadLocal(t);
         Lit lit = lits.get(i).lit();
         if ("double".equals(lit.kind())) {
-          m.cb.ldc(Double.longBitsToDouble(litWord(lit)));
+          EmitterSupport.pushDoubleBits(m.cb, litWord(lit));
           m.cb.dcmpl();
         } else if ("float".equals(lit.kind())) {
-          m.cb.ldc(Float.intBitsToFloat((int) litWord(lit)));
+          EmitterSupport.pushFloatBits(m.cb, (int) litWord(lit));
           m.cb.fcmpl();
         } else {
-          m.cb.ldc(litWord(lit));
+          EmitterSupport.pushLong(m.cb, litWord(lit));
           m.cb.lcmp();
         }
         m.cb.ifeq(arms.get(i));
@@ -7652,7 +7652,7 @@ final class PureWorkerLowering {
         loadLocal(t);
         m.cb.getfield(Codegen.CD_CON, "info", Codegen.CD_INFO);
         m.cb.getfield(Codegen.CD_INFO, "tag", CD_int);
-        m.cb.ldc(ctx.conTag(a.con().key()));
+        EmitterSupport.pushInt(m.cb, ctx.conTag(a.con().key()));
         Label next = i + 1 < datas.size() ? m.cb.newLabel() : dfltLabel;
         m.cb.if_icmpne(next);
         m.cb.goto_(arms.get(i));
