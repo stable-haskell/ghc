@@ -37,6 +37,11 @@ module SidecarShard
     -- * Slice 11 symbol search and document symbols
   , sortedDefSpans
   , sortedDefStarts
+    -- * Slice 12 hover and signature-help truncation
+  , truncateDetail
+  , splitQualified
+  , slice12MaxDetail
+  , slice12MaxDepth
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -272,6 +277,63 @@ minAreaEntry best [] = best
 minAreaEntry best (x : xs)
   | seArea x < seArea best = minAreaEntry x xs
   | otherwise = minAreaEntry best xs
+
+-- Note [Slice 12 deterministic hover and signature truncation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'truncateDetail' cuts hover and signature detail strings to a fixed
+-- budget with a @"..."@ marker, so cross-module hover and
+-- signatureHelp render byte-identically on every run however long the
+-- defining signature is. 'splitQualified' splits a module-qualified
+-- spelling @"Mod.name"@ at its last dot (the module part may itself
+-- contain dots); a bare name answers @(Nothing, name)@ and empty
+-- spellings stay empty, so resolution is total and fail-closed.
+--
+-- See Note [Slice 12 deterministic hover and signature truncation] at
+-- 'truncateDetail' and 'splitQualified'.
+--
+-- See Note [Slice 12 cross-module hover, signature help and shadow
+-- evaluation] in 'LspServer'.
+
+-- | Maximum hover\/signature detail characters (Slice 12): longer
+-- defining signatures truncate deterministically via
+-- 'truncateDetail'. See Note [Slice 12 deterministic hover and
+-- signature truncation].
+slice12MaxDetail :: Int
+slice12MaxDetail = 256
+
+-- | Maximum shadow-evaluation call depth (Slice 12): 'GhcdMcpTools'
+-- 'mcpEvalShadow' refuses deeper nests fail-closed instead of
+-- forcing a non-terminating spine. See Note [Slice 12 deterministic
+-- hover and signature truncation].
+slice12MaxDepth :: Int
+slice12MaxDepth = 8
+
+-- | Deterministically truncate a hover\/signature detail string to
+-- @n@ characters, marking the cut with @"..."@. Non-positive budgets
+-- answer @""@ (fail closed, never a partial prefix). See Note [Slice
+-- 12 deterministic hover and signature truncation].
+truncateDetail :: Int -> String -> String
+truncateDetail n s
+  | n <= 0 = ""
+  | length s <= n = s
+  | n <= 3 = take n s
+  | otherwise = take (n - 3) s ++ "..."
+
+-- | Split a possibly module-qualified spelling at its last dot: the
+-- qualifier may itself contain dots. See Note [Slice 12
+-- deterministic hover and signature truncation].
+splitQualified :: String -> (Maybe String, String)
+splitQualified s = case breakLastDot s of
+  Nothing -> (Nothing, s)
+  Just (q, n) -> (Just q, n)
+  where
+    breakLastDot :: String -> Maybe (String, String)
+    breakLastDot str =
+      case [i | (c, i) <- zip str [(0 :: Int) ..], c == '.'] of
+        [] -> Nothing
+        idxs ->
+          let k = last idxs
+          in Just (take k str, drop (k + 1) str)
 
 -- | Drop a symbol's shard (binder removed or renamed) and bump the epoch.
 deleteShard :: EpochIndex -> SymId -> EpochIndex

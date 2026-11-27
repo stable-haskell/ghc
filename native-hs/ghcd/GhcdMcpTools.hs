@@ -46,6 +46,10 @@ module GhcdMcpTools
   , mcpCallPrepare
   , mcpCallIncoming
   , mcpCallOutgoing
+  , mcpTypeAt
+  , mcpEvalShadow
+  , mcpResolveQualified
+  , mcpShadowSpan
   , dapInspectSnapshot
   , toolNames
   , extraCallTools
@@ -62,6 +66,8 @@ import GhcdMcpCore
 import GhcdMcpEpoch
 import qualified GreenCst as Green
 import IncrementalChecker (buildModGraph, multiDirtyModules)
+import SidecarShard (slice12MaxDepth, slice12MaxDetail, splitQualified,
+                     truncateDetail)
 import GhcdMcpHs (HsLoadError (..), hsHoleInfoAt, hsReparseFile, hsSpliceLines, renderHsExpr, renderHsLoadError)
 import GhcdMcpJson
 import GhcdMcpTypes
@@ -996,6 +1002,207 @@ mcpCallOutgoing ep name
     spanOf f n2 = case lookupDeclByName ep n2 of
       Just r -> declSpan r
       Nothing -> nullSpan f
+
+-- ---------------------------------------------------------------------------
+-- Slice 12 cross-module type_at and eval_shadow
+-- ---------------------------------------------------------------------------
+--
+-- Note [Slice 12 cross-module type_at and eval_shadow]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mcpTypeAt' answers @ghcd.type_at@ over one epoch: the innermost
+-- declaration covering @(file, line, col)@ (smallest span area,
+-- name tie-break, the same order as 'mcpCallPrepare'), with the
+-- signature cut to 'slice12MaxDetail' characters by
+-- 'truncateDetail'. The @depth@ selects the enclosing scope (@0@ is
+-- the innermost; each step walks one span outward); a depth past the
+-- last enclosing scope refuses fail-closed. 'mcpEvalShadow' answers
+-- @ghcd.eval_shadow@: it resolves the head symbol of an expression
+-- (module-qualified @Mod.name@ via 'mcpResolveQualified', bare names
+-- via 'lookupDeclByName') and describes its declaration record
+-- without forcing anything -- the answer always carries
+-- @forced: False@, the same peek-without-forcing contract as DAP
+-- @evaluate@ outside a @repl@ context. Non-terminating and unsafe
+-- forcing is refused before any resolution: over-long expressions
+-- (@> 256@ characters), paren-nesting deeper than the caller depth
+-- (clamped to 'slice12MaxDepth'), and expressions mentioning unsafe
+-- tokens (@unsafe@, @foreign@, @iserv@, @IO@, @performIO@) all fail
+-- closed. Unknown files, invalid positions and malformed depths
+-- fail closed with @type-@\/@shadow-@ -prefixed messages (wired as
+-- @-32602@); span misses and unresolvable symbols keep the dispatcher
+-- code (@-32000@), matching the Slice 4 contract. All three are pure
+-- queries over immutable snapshots. The declaration inventory
+-- feeding them is really parsed (see 'GhcdSlice12Check').
+--
+-- See Note [Slice 12 cross-module type_at and eval_shadow] at
+-- 'mcpTypeAt', 'mcpEvalShadow' and 'mcpResolveQualified'.
+--
+-- See Note [Slice 12 cross-module hover, signature help and shadow
+-- evaluation] in 'LspServer'.
+
+-- | Maximum shadow-expression characters: longer inputs refuse
+-- fail-closed instead of entering the resolver. See Note [Slice 12
+-- cross-module type_at and eval_shadow].
+slice12MaxExprLen :: Int
+slice12MaxExprLen = 256
+
+-- | Tokens that mark a shadow expression unsafe to force: the shadow
+-- peek never executes code, and these refuse before resolution. See
+-- Note [Slice 12 cross-module type_at and eval_shadow].
+shadowUnsafeTokens :: [String]
+shadowUnsafeTokens =
+  ["unsafe", "Unsafe", "unsafePerformIO", "foreign", "Foreign",
+   "iserv", "IO", "performIO"]
+
+-- | Module declared by one epoch file: the head @"module M"@ line,
+-- or 'Nothing' for files without one (fail closed: qualified
+-- resolution never guesses). See Note [Slice 12 cross-module
+-- type_at and eval_shadow].
+fileModuleOf :: WorkspaceEpoch -> String -> Maybe String
+fileModuleOf ep f = case Map.lookup f (epFiles ep) of
+  Nothing -> Nothing
+  Just wf -> case [m | l <- wfLines wf, Just m <- [moduleHead l]] of
+    (m : _) -> Just m
+    [] -> Nothing
+  where
+    moduleHead :: String -> Maybe String
+    moduleHead l = case words l of
+      ("module" : m : _) -> Just (takeMod m)
+      _otherwise -> Nothing
+    takeMod :: String -> String
+    takeMod m = takeWhile isModChar m
+    isModChar :: Char -> Bool
+    isModChar c = isAlphaNum c || c == '.' || c == '_' || c == '\''
+
+-- | Resolve a plain or module-qualified spelling to its declaration
+-- record: @"Mod.name"@ routes to the declaration named @name@ in the
+-- file declaring module @Mod@; a bare name uses 'lookupDeclByName'.
+-- Anything else is 'Nothing' (fail closed). See Note [Slice 12
+-- cross-module type_at and eval_shadow].
+mcpResolveQualified :: WorkspaceEpoch -> String -> Maybe DeclRecord
+mcpResolveQualified ep spelling = case splitQualified spelling of
+  (Nothing, name) -> lookupDeclByName ep name
+  (Just q, name) ->
+    case [d | d <- Map.elems (epDecls ep)
+            , declName d == name
+            , fileModuleOf ep (declFile d) == Just q] of
+      (d : _) -> Just d
+      [] -> Nothing
+
+-- | Span area for innermost selection: the smallest covering span
+-- wins, ties break by name (the same order as 'mcpCallPrepare'). See
+-- Note [Slice 12 cross-module type_at and eval_shadow].
+spanArea12 :: Span -> Int
+spanArea12 sp = (spanEndLine sp - spanStartLine sp) * 1000
+                + (spanEndCol sp - spanStartCol sp)
+
+-- | Whether @(line, col)@ lies inside a span. See Note [Slice 12
+-- cross-module type_at and eval_shadow].
+coversAt12 :: Int -> Int -> Span -> Bool
+coversAt12 pl pc sp =
+  (spanStartLine sp, spanStartCol sp) <= (pl, pc)
+  && (pl, pc) <= (spanEndLine sp, spanEndCol sp)
+
+-- | Position-addressed declaration query over one epoch: @(name,
+-- truncated signature, span)@ for the declaration covering
+-- @(file, line, col)@ at enclosing-scope @depth@ (@0@ is innermost),
+-- or the structured refusal. Total and fail-closed. See Note [Slice
+-- 12 cross-module type_at and eval_shadow].
+mcpTypeAt :: WorkspaceEpoch -> String -> Int -> Int -> Int
+          -> Either String (String, String, Span)
+mcpTypeAt ep f l c depth
+  | l < 1 || c < 0 =
+      Left ("type-bad-position: "
+            ++ "type_at needs a positive line and non-negative col")
+  | depth < 0 =
+      Left ("type-bad-depth: "
+            ++ "type_at needs a non-negative depth")
+  | otherwise = case Map.lookup f (epFiles ep) of
+      Nothing -> Left ("type-unknown-file: unknown file: " ++ f)
+      Just _wf -> case sortOn (\d -> (spanArea12 (declSpan d)
+                                    , declName d))
+                              [d | d <- Map.elems (epDecls ep)
+                                 , declFile d == f
+                                 , coversAt12 l c (declSpan d)] of
+        [] -> Left ("type-no-symbol: no declaration at "
+                    ++ f ++ ":" ++ show l ++ ":" ++ show c)
+        ordered
+          | depth >= length ordered ->
+              Left ("type-no-symbol: no declaration at depth "
+                    ++ show depth ++ " in " ++ f ++ ":"
+                    ++ show l ++ ":" ++ show c)
+          | otherwise ->
+              let d = ordered !! depth
+              in Right (declName d
+                       , truncateDetail slice12MaxDetail (declSig d)
+                       , declSpan d)
+
+-- | Declaration span for a shadow answer: the resolved declaration's
+-- span, or the epoch file's null span when the name no longer
+-- resolves (total: the dispatcher already resolved it once). See
+-- Note [Slice 12 cross-module type_at and eval_shadow].
+mcpShadowSpan :: WorkspaceEpoch -> String -> Span
+mcpShadowSpan ep name = case mcpResolveQualified ep name of
+  Just d -> declSpan d
+  Nothing -> nullSpan (case Map.keys (epFiles ep) of
+    (f : _) -> f
+    [] -> "")
+
+-- | Head symbol of a shadow expression: the first identifier run
+-- (dots included, so qualified heads survive). See Note [Slice 12
+-- cross-module type_at and eval_shadow].
+shadowHeadSym :: String -> String
+shadowHeadSym = takeWhile isSymChar . dropWhile (not . isSymChar)
+  where
+    isSymChar c = isAlphaNum c || c == '_' || c == '\'' || c == '.'
+
+-- | Maximum paren-nesting depth of an expression string (total:
+-- unmatched closers floor at zero). See Note [Slice 12
+-- cross-module type_at and eval_shadow].
+parenDepth :: String -> Int
+parenDepth s = go s 0 0
+  where
+    go [] _cur mx = mx
+    go (ch : rest) cur mx
+      | ch == '(' = go rest (cur + 1) (max mx (cur + 1))
+      | ch == ')' = go rest (max 0 (cur - 1)) mx
+      | otherwise = go rest cur mx
+
+-- | Alphanumeric tokens of an expression (dots and quotes split, so
+-- @"Lib.inc"@ contributes @"Lib"@ and @"inc"@). See Note [Slice 12
+-- cross-module type_at and eval_shadow].
+exprTokens :: String -> [String]
+exprTokens s = words [if isAlphaNum c then c else ' ' | c <- s]
+
+-- | Shadow peek over one epoch: @(symbol, truncated signature,
+-- forced)@ for the head symbol of an expression, where @forced@ is
+-- always 'False' (nothing is ever forced). Over-long, too-deep and
+-- unsafe expressions refuse before any resolution; unknown symbols
+-- refuse after. Total and fail-closed. See Note [Slice 12
+-- cross-module type_at and eval_shadow].
+mcpEvalShadow :: WorkspaceEpoch -> String -> Int
+              -> Either String (String, String, Bool)
+mcpEvalShadow ep expr depth
+  | null expr =
+      Left ("shadow-bad-expr: "
+            ++ "eval_shadow needs a non-empty expression")
+  | length expr > slice12MaxExprLen =
+      Left ("shadow-too-long: "
+            ++ "eval_shadow refuses expressions over 256 characters")
+  | depth < 0 =
+      Left ("shadow-bad-depth: "
+            ++ "eval_shadow needs a non-negative depth")
+  | parenDepth expr > min depth slice12MaxDepth =
+      Left ("shadow-too-deep: "
+            ++ "eval_shadow refuses nesting past the depth limit")
+  | any (`elem` shadowUnsafeTokens) (exprTokens expr) =
+      Left ("shadow-unsafe: "
+            ++ "eval_shadow never forces unsafe expressions")
+  | otherwise = case mcpResolveQualified ep (shadowHeadSym expr) of
+      Nothing -> Left ("shadow-unknown-symbol: unknown symbol: "
+                       ++ shadowHeadSym expr)
+      Just d -> Right (declName d
+                      , truncateDetail slice12MaxDetail (declSig d)
+                      , False)
 
 -- | The ten normative MCP method names: the six speculation tools plus
 -- the Slice 4 code-intelligence tools (@ghcd.diagnostics@,

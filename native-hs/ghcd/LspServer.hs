@@ -66,6 +66,9 @@ module LspServer
   , workspaceCallPrepare
   , workspaceCallIncoming
   , workspaceCallOutgoing
+    -- * Slice 12 cross-module hover and signature help
+  , workspaceHoverAt
+  , workspaceSignatureHelpAt
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -1275,6 +1278,95 @@ workspaceCallOutgoing ws b = case Map.lookup b (wsDefFile ws) of
                 | c <- calleesOf dsrv b
                 , Just (gf, sl, sc) <- [homeDefStart ws c]])
 
+-- Note [Slice 12 cross-module hover, signature help and shadow evaluation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'workspaceHoverAt' answers @textDocument/hover@ across home modules:
+-- the cursor resolves in the owning file's shard index and the binder
+-- directory ('wsDefFile') routes to the defining file, exactly like
+-- 'workspaceDefinition', so a qualified @Mod.name@ use site hovers
+-- the defining module's declaration; the rendered facts reuse the
+-- single-file Stage-A-then-Stage-B upgrade, cut to
+-- 'SidecarShard.slice12MaxDetail' characters by
+-- 'SidecarShard.truncateDetail' for byte-identical rendering. An
+-- unknown file, an invalid position, a dead position and a binder
+-- with no home definition refuse fail-closed with a @hover-@
+-- -prefixed message (wired as @-32602@); a refused hover mutates
+-- nothing. 'workspaceSignatureHelpAt' answers
+-- @textDocument/signatureHelp@ over the same routing: the defining
+-- signature (truncated the same way), the data-driven parameter count
+-- from the Stage-A manifest arity ('factArity', never invented names)
+-- and the active parameter @0@. The single-file JSON-RPC loop keeps
+-- its Slice-1..11 surface and additionally serves
+-- @textDocument/signatureHelp@ ('signatureHelpResp') with the same
+-- refusal taxonomy; 'textDocument/hover' keeps its historical shape.
+-- The @ghcd.type_at@ and @ghcd.eval_shadow@ MCP twins live in
+-- 'GhcdMcpTools' ('mcpTypeAt', 'mcpEvalShadow') over really parsed
+-- epochs (see 'GhcdSlice12Check').
+--
+-- See Note [Slice 12 cross-module hover, signature help and shadow
+-- evaluation] at 'workspaceHoverAt', 'workspaceSignatureHelpAt',
+-- 'signatureHelpResp' and 'singleSignatureHelp'.
+
+-- | Cross-module hover across home modules: the truncated defining
+-- facts for the cursor's symbol, routed through the binder directory
+-- to the defining file. Unknown files, invalid positions, dead
+-- positions and foreign binders refuse fail-closed. Pure query: the
+-- workspace is never mutated. See Note [Slice 12 cross-module hover,
+-- signature help and shadow evaluation].
+workspaceHoverAt :: Workspace -> FileId -> Int -> Int
+                 -> Either String String
+workspaceHoverAt ws f l c = case Map.lookup f (wsFiles ws) of
+  Nothing -> Left "hover-unknown-file: unknown file"
+  Just srv
+    | not (validPos l c) -> Left "hover-bad-position: invalid position"
+    | otherwise -> case stabCursor (srvIndex srv) f l c of
+        Nothing -> Left "hover-no-symbol: no symbol at cursor"
+        Just n -> case Map.lookup (symBinder srv n) (wsDefFile ws) of
+          Nothing -> Left ("hover-foreign-symbol: symbol outside home modules: "
+                           ++ symBinder srv n)
+          Just df -> case Map.lookup df (wsFiles ws) of
+            Nothing -> Left ("hover-foreign-symbol: symbol outside home modules: "
+                             ++ symBinder srv n)
+            Just dsrv -> case lookupDecl (srvWorld dsrv) (symBinder srv n) of
+              Nothing -> Left "hover-no-symbol: no symbol at cursor"
+              Just d -> Right (truncateDetail slice12MaxDetail (hoverFull dsrv d))
+  where
+    hoverFull :: ServerState -> Decl -> String
+    hoverFull dsrv d = case hsSemOf (srvWorld dsrv) (declName d) of
+      Nothing -> hoverStageA d
+      Just h -> case Map.lookup h (srvStageB dsrv) of
+        Nothing -> hoverStageA d
+        Just p -> upgradeHover d p
+
+-- | Cross-module signature help across home modules: @(binder,
+-- truncated signature, parameter count)@ for the cursor's symbol,
+-- routed exactly like 'workspaceHoverAt'. The parameter count is the
+-- Stage-A measured manifest arity; the active parameter is always
+-- @0@ (the call-site argument list is not parsed on this path).
+-- Same fail-closed taxonomy with a @sighelp-@ prefix. Pure query.
+-- See Note [Slice 12 cross-module hover, signature help and shadow
+-- evaluation].
+workspaceSignatureHelpAt :: Workspace -> FileId -> Int -> Int
+                         -> Either String (String, String, Int)
+workspaceSignatureHelpAt ws f l c = case Map.lookup f (wsFiles ws) of
+  Nothing -> Left "sighelp-unknown-file: unknown file"
+  Just srv
+    | not (validPos l c) -> Left "sighelp-bad-position: invalid position"
+    | otherwise -> case stabCursor (srvIndex srv) f l c of
+        Nothing -> Left "sighelp-no-symbol: no symbol at cursor"
+        Just n -> case Map.lookup (symBinder srv n) (wsDefFile ws) of
+          Nothing -> Left ("sighelp-foreign-symbol: symbol outside home modules: "
+                           ++ symBinder srv n)
+          Just df -> case Map.lookup df (wsFiles ws) of
+            Nothing -> Left ("sighelp-foreign-symbol: symbol outside home modules: "
+                             ++ symBinder srv n)
+            Just dsrv -> case lookupDecl (srvWorld dsrv) (symBinder srv n) of
+              Nothing -> Left "sighelp-no-symbol: no symbol at cursor"
+              Just d -> Right (declName d
+                              , truncateDetail slice12MaxDetail
+                                  (fromMaybe "inferred" (declSig d))
+                              , factArity (stageA d))
+
 -- | First definition starts of one binder in one server's index.
 -- See Note [Slice 11 workspace symbol search, document symbols and
 -- call hierarchy].
@@ -1692,7 +1784,7 @@ dispatch srv m msg = case m of
   "initialize" -> (srv, [respOk rid caps])
     where
       rid = reqId msg
-      caps = "{\"capabilities\":{\"hover\":true,\"completion\":true,"
+      caps = "{\"capabilities\":{\"hover\":true,\"signatureHelp\":true,\"completion\":true,"
              ++ "\"definition\":true,\"typeDefinition\":true,"
              ++ "\"implementation\":true,\"references\":true,"
              ++ "\"rename\":true,\"inlayHint\":true,\"codeAction\":true,"
@@ -1713,6 +1805,7 @@ dispatch srv m msg = case m of
       rid = reqId msg
       body = "{\"items\":[" ++ intercalate "," (map diagJson (srvDiags srv)) ++ "]}"
   "textDocument/hover" -> (srv, [hoverJson srv msg])
+  "textDocument/signatureHelp" -> (srv, [signatureHelpResp srv msg])
   "textDocument/completion" -> (srv, [respOk rid (completionJson srv msg)])
     where rid = reqId msg
   "textDocument/definition" -> (srv, [respOk rid (locJson (defAt srv msg))])
@@ -2131,6 +2224,43 @@ callPrepareResp srv msg =
            respOk rid ("{\"items\":[{\"name\":\"" ++ jsonEscape b
                        ++ "\",\"line\":" ++ show sl
                        ++ ",\"col\":" ++ show sc ++ "}]}")
+
+-- | Single-file signature help: @(binder, truncated signature,
+-- parameter count)@ for the cursor's symbol, or the structured
+-- refusal. The active parameter is always @0@. See Note [Slice 12
+-- cross-module hover, signature help and shadow evaluation].
+singleSignatureHelp :: ServerState -> FileId -> Int -> Int
+                    -> Either String (String, String, Int)
+singleSignatureHelp srv file l c
+  | file /= srvFile srv = Left "sighelp-unknown-file: unknown file"
+  | not (validPos l c) = Left "sighelp-bad-position: invalid position"
+  | otherwise = case stabCursor (srvIndex srv) file l c of
+      Nothing -> Left "sighelp-no-symbol: no symbol at cursor"
+      Just n -> case lookupDecl (srvWorld srv) (symBinder srv n) of
+        Nothing -> Left "sighelp-no-symbol: no symbol at cursor"
+        Just d -> Right (symBinder srv n
+                        , truncateDetail slice12MaxDetail
+                            (fromMaybe "inferred" (declSig d))
+                        , factArity (stageA d))
+
+-- | @textDocument/signatureHelp@: the cursor's signature with its
+-- parameter count and active parameter @0@, or a structured @-32602@
+-- refusal. See Note [Slice 12 cross-module hover, signature help and
+-- shadow evaluation].
+signatureHelpResp :: ServerState -> JVal -> String
+signatureHelpResp srv msg =
+  let rid = reqId msg
+      file = fromIntegral
+        (fromMaybe (fromIntegral (srvFile srv)) (optInt msg "file"))
+      l = fromMaybe 0 (optInt msg "line")
+      c = fromMaybe 0 (optInt msg "col")
+  in case singleSignatureHelp srv file l c of
+       Left err -> respErr rid (-32602) err
+       Right (b, sig, n) ->
+         respOk rid ("{\"signatures\":[{\"label\":\"" ++ jsonEscape b
+                     ++ "\",\"documentation\":\"" ++ jsonEscape sig
+                     ++ "\",\"parameters\":" ++ show n
+                     ++ "}],\"activeParameter\":0}")
 
 -- | @callHierarchy/incomingCalls@: every home caller of the cursor's
 -- symbol (possibly none), or a structured @-32602@ refusal. See Note

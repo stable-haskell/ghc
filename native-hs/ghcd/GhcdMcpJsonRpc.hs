@@ -38,6 +38,7 @@ import GhcdMcpEpoch
 import GhcdMcpJson
 import GhcdMcpTools
 import GhcdMcpTypes hiding (symIdOf)
+import SidecarShard (slice12MaxDepth)
 
 -- | Server environment: the resident epoch store.
 data RpcEnv = RpcEnv
@@ -686,12 +687,18 @@ doCallOutgoing env params =
 -- reachable through @tools/call@ (see 'extraCallTools' in
 -- 'GhcdMcpTools'); @tools/list@ keeps reporting exactly the ten
 -- normative tools. Both read the shadow epoch only: no thunk is ever
--- forced and no code is executed. @type_at@ resolves a file line to
--- the innermost declaration covering it; @eval_shadow@ resolves the
--- head symbol of an expression to its declaration record and describes
--- it (the same peek-without-forcing contract as DAP @evaluate@ outside
--- a @repl@ context). Unknown epochs or unresolvable positions/symbols
--- keep the dispatcher code (@-32000@); malformed params are @-32602@.
+-- forced and no code is executed. @type_at@ resolves @(file, line,
+-- col)@ at an enclosing-scope @depth@ (@0@ is innermost; both default
+-- to @0@ when absent) through 'GhcdMcpTools.mcpTypeAt', with the
+-- signature deterministically truncated; @eval_shadow@ resolves the
+-- head symbol of an expression (module-qualified @Mod.name@ included)
+-- through 'GhcdMcpTools.mcpEvalShadow' and describes it (the same
+-- peek-without-forcing contract as DAP @evaluate@ outside a @repl@
+-- context), refusing over-long, too-deep and unsafe expressions
+-- before any resolution. Unknown epochs, span misses and unresolvable
+-- symbols keep the dispatcher code (@-32000@); unknown files, invalid
+-- positions, malformed depths and unsafe shadows are @-32602@, and a
+-- missing parameter is @-32602@.
 doTypeAt :: RpcEnv -> JVal -> IO RpcResult
 doTypeAt env params = case (getNum "epoch" params, getStr "file" params, getNum "line" params) of
   (Just e, Just f, Just l) -> do
@@ -699,46 +706,46 @@ doTypeAt env params = case (getNum "epoch" params, getStr "file" params, getNum 
     case mep of
       Nothing -> pure (srvErr "unknown epoch")
       Just wep ->
-        case innermostAt (Map.elems (epDecls wep)) f (fromInteger l) of
-          Nothing -> pure (srvErr ("no declaration at " ++ f ++ ":" ++ show l))
-          Just d -> pure (Right (jObj
-            [ ("symbol", jStr (declName d))
-            , ("signature", jStr (declSig d))
-            , ("file", jStr (declFile d))
-            , ("span", jStr (spanToString (declSpan d)))
+        let c = maybe 0 fromInteger (getNum "col" params)
+            depth = maybe 0 fromInteger (getNum "depth" params)
+        in case mcpTypeAt wep f (fromInteger l) c depth of
+          Left err
+            | "type-bad-position" `isPrefixOf` err
+              || "type-bad-depth" `isPrefixOf` err
+              || "type-unknown-file" `isPrefixOf` err ->
+                pure (Left (-32602, err, Nothing))
+            | otherwise -> pure (srvErr err)
+          Right (name, sig, sp) -> pure (Right (jObj
+            [ ("symbol", jStr name)
+            , ("signature", jStr sig)
+            , ("file", jStr f)
+            , ("span", jStr (spanToString sp))
             ]))
   _otherwise -> pure (Left (-32602, "type_at needs epoch/file/line", Nothing))
-  where
-    innermostAt decls f l = case filter (covers f l) decls of
-      [] -> Nothing
-      (d : ds) -> Just (foldr narrower d ds)
-    covers f l d = declFile d == f
-      && spanStartLine (declSpan d) <= l && l <= spanEndLine (declSpan d)
-    narrower d1 d2
-      | spanStartLine (declSpan d1) >= spanStartLine (declSpan d2) = d1
-      | otherwise = d2
 
 doEvalShadow :: RpcEnv -> JVal -> IO RpcResult
 doEvalShadow env params = case (getNum "epoch" params, getStr "expression" params) of
-  (Just e, Just expr)
-    | null expr -> pure (Left (-32602, "eval_shadow needs a non-empty expression", Nothing))
-    | otherwise -> do
-        mep <- lookupEpoch (rpcStore env) (ep e)
-        case mep of
-          Nothing -> pure (srvErr "unknown epoch")
-          Just wep -> case resolveDeclRecordByString wep (headSym expr) of
-            Nothing -> pure (srvErr ("unknown symbol: " ++ headSym expr))
-            Just d -> pure (Right (jObj
-              [ ("expression", jStr expr)
-              , ("symbol", jStr (declName d))
-              , ("signature", jStr (declSig d))
-              , ("span", jStr (spanToString (declSpan d)))
-              , ("forced", jBool False)
-              ]))
+  (Just e, Just expr) -> do
+    mep <- lookupEpoch (rpcStore env) (ep e)
+    case mep of
+      Nothing -> pure (srvErr "unknown epoch")
+      Just wep ->
+        let depth = maybe slice12MaxDepth fromInteger (getNum "depth" params)
+        in case mcpEvalShadow wep expr depth of
+          Left err
+            | "shadow-unknown-symbol" `isPrefixOf` err ->
+                pure (srvErr err)
+            | "shadow-" `isPrefixOf` err ->
+                pure (Left (-32602, err, Nothing))
+            | otherwise -> pure (srvErr err)
+          Right (name, sig, forced) -> pure (Right (jObj
+            [ ("expression", jStr expr)
+            , ("symbol", jStr name)
+            , ("signature", jStr sig)
+            , ("span", jStr (spanToString (mcpShadowSpan wep name)))
+            , ("forced", jBool forced)
+            ]))
   _otherwise -> pure (Left (-32602, "eval_shadow needs epoch/expression", Nothing))
-  where
-    headSym = takeWhile isSymChar . dropWhile (not . isSymChar)
-    isSymChar c = c `elem` (['a'..'z'] ++ ['A'..'Z'] ++ ['0'..'9'] ++ "_.'")
 
 doCommit :: RpcEnv -> JVal -> IO RpcResult
 doCommit env params = case getNum "epoch" params of

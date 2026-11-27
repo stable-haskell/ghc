@@ -35,10 +35,12 @@ import LspServer (RenameRefusal (..), emptyWorkspace, handleJson,
                       workspaceCallOutgoing, workspaceCallPrepare,
                       workspaceCompletionAt, workspaceDefinitionAt,
                       workspaceDiagnostics, workspaceDiagnosticsFor,
-                      workspaceDocumentSymbols, workspacePlanEdit,
+                      workspaceDocumentSymbols, workspaceHoverAt,
+                      workspacePlanEdit,
                       workspacePrepareRename, workspacePrepareRenameIn,
                       workspaceReferencesAt, workspaceRefreshDiagnostics,
-                      workspaceRename, workspaceSymbol,
+                      workspaceRename, workspaceSignatureHelpAt,
+                      workspaceSymbol,
                       workspaceTokensDelta, workspaceTokensFull)
 import GhcdSlice9 (BootIface (..), detectCycle, resolveClosure)
 import SidecarShard (decodeShardSummary, emptyShard, encodeShardSummary,
@@ -63,9 +65,10 @@ import GhcdMcpTypes (NameSpaceTag (NsValue), Span (..), symIdOf)
 import GhcdMcpTools (McpRenamePlan (..), extraCallTools, mcpAbiDirty,
                              mcpCallIncoming, mcpCallOutgoing,
                              mcpCallPrepare, mcpDocumentSymbols,
+                             mcpEvalShadow,
                              mcpMultiDirty, mcpPrepareRename,
                              mcpRenamePlan, mcpSymbolReferencesAt,
-                             mcpTokensFull, mcpWorkspaceSymbol,
+                             mcpTokensFull, mcpTypeAt, mcpWorkspaceSymbol,
                              parseWorkspaceFile, toolNames)
 
 -- Note [Unified CLI dispatch]
@@ -1217,6 +1220,59 @@ selfCheck = do
                   && mcpCallOutgoing mcpEp "" /= Right []
             in (symOk && emptyOk, docOk && docUnknown, prepOk && incomingOk
                 && outgoingOk, failOk)
+      (slice12HoverOk, slice12SigOk, slice12FailOk) = case slice10Hit of
+        Nothing -> (False, False, False)
+        Just (l, c) ->
+          let hovOk = case workspaceHoverAt slice9Ws 2 l c of
+                Right t -> isInfixOf "helper" t
+                Left _e -> False
+              sigOk = case workspaceSignatureHelpAt slice9Ws 2 l c of
+                Right ("helper", sig, _n) -> isInfixOf "Int" sig
+                Right _other -> False
+                Left _e -> False
+              failOk =
+                workspaceHoverAt slice9Ws 9 1 1
+                  == Left "hover-unknown-file: unknown file"
+                && workspaceHoverAt slice9Ws 2 0 0
+                     == Left "hover-bad-position: invalid position"
+                && workspaceHoverAt slice9Ws 2 99 1
+                     == Left "hover-no-symbol: no symbol at cursor"
+                && workspaceSignatureHelpAt slice9Ws 9 1 1
+                     == Left "sighelp-unknown-file: unknown file"
+                && workspaceSignatureHelpAt slice9Ws 2 0 0
+                     == Left "sighelp-bad-position: invalid position"
+                && workspaceSignatureHelpAt slice9Ws 2 99 1
+                     == Left "sighelp-no-symbol: no symbol at cursor"
+          in (hovOk, sigOk, failOk)
+      (slice12TypeOk, slice12ShadowOk, slice12McpFailOk) =
+        case mcpEpFound of
+          Nothing -> (False, False, False)
+          Just mcpEp ->
+            let typeOk = case mcpTypeAt mcpEp "LibM.hs" 2 1 0 of
+                  Right ("incM", sig, _sp) -> isInfixOf "Int" sig
+                  Right _other -> False
+                  Left _e -> False
+                shadowOk = case mcpEvalShadow mcpEp "LibM.incM" 8 of
+                  Right ("incM", sig, False) -> isInfixOf "Int" sig
+                  Right _other -> False
+                  Left _e -> False
+                failOk =
+                  mcpTypeAt mcpEp "Nope.hs" 1 1 0
+                    == Left "type-unknown-file: unknown file: Nope.hs"
+                  && mcpTypeAt mcpEp "LibM.hs" 0 1 0
+                       == Left ("type-bad-position: "
+                                ++ "type_at needs a positive line "
+                                ++ "and non-negative col")
+                  && mcpEvalShadow mcpEp "" 8
+                       == Left ("shadow-bad-expr: "
+                                ++ "eval_shadow needs a non-empty expression")
+                  && mcpEvalShadow mcpEp "unsafePerformIO incM" 8
+                       == Left ("shadow-unsafe: "
+                                ++ "eval_shadow never forces unsafe expressions")
+                  && mcpEvalShadow mcpEp "(((((((((incM)))))))))" 8
+                       == Left ("shadow-too-deep: "
+                                ++ "eval_shadow refuses nesting past the depth limit")
+            in (typeOk, shadowOk, failOk)
       legs = [("green-cst-roundtrip", roundTrip), ("lsp-initialize", lspOk),
               ("dap-codec", dapOk), ("dap-engine-threads", engineOk),
               ("dap-engine-continue", bpOk && continueOk),
@@ -1242,7 +1298,11 @@ selfCheck = do
               ("slice11-call", slice11PrepOk && slice11CallOk),
               ("slice11-fail-closed", slice11FailOk),
               ("slice11-mcp", slice11McpSymOk && slice11McpDocOk
-                               && slice11McpCallOk && slice11McpFailOk)]
+                               && slice11McpCallOk && slice11McpFailOk),
+              ("slice12-hover", slice12HoverOk && slice12SigOk),
+              ("slice12-fail-closed", slice12FailOk),
+              ("slice12-typeat", slice12TypeOk && slice12ShadowOk),
+              ("slice12-mcp-fail-closed", slice12McpFailOk)]
   mapM_ (\(name, ok) -> putStrLn ("self-check " ++ name ++ ": " ++ if ok then "ok" else "FAIL")) legs
   if all snd legs
     then putStrLn "ghcd self-check: PASS" >> exitSuccess
