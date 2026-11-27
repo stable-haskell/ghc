@@ -83,6 +83,12 @@ import java.util.Set;
  * Slice 7 typed chains, fixity, and unit keys] in {@code
  * GhcJvm.Frontend.PureThSplice}.
  *
+ * <p>Slice 8 names the name-hygiene vocabulary, joins backslash
+ * continuations into logical lines, and decides Cabal-style {@code
+ * MIN_VERSION_<pkg>} conditionals over threaded {@code VERSION_<pkg>}
+ * triples. See Note [PureTH Slice 8 name hygiene and versioned CPP]
+ * in {@code GhcJvm.Frontend.PureThSplice}.
+ *
  * <p>See Note [Frontend PhaseHooks Seam] in PhaseHooks.
  *
  * <p>See Note [DriverPhaseHooks Composition Order] in
@@ -318,6 +324,19 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   private static final List<String> PURE_FIXITY_QUERIES = List.of("qReifyFixity");
 
   /**
+   * Name-hygiene vocabulary covered by Slice 8 (See Note [PureTH
+   * Slice 8 name hygiene and versioned CPP] in {@code
+   * GhcJvm.Frontend.PureThSplice}): the pure name constructors and
+   * cross-module name queries Stackage packages freshen binders and
+   * reify declarations with. Naming one alongside a splice marker
+   * stays pure; only a banned token refuses. Older vocabulary lists
+   * are untouched: earlier slices pin their exact contents.
+   */
+  private static final List<String> PURE_NAME_QUERIES = List.of(
+      "mkName", "newName", "qNewName", "lookupTypeName", "lookupValueName",
+      "reifyType", "reifyRoles");
+
+  /**
    * Quasiquote-direction vocabulary covered by Slice 6 (See Note
    * [PureTH Slice 6 quasiquote directions and header defines] in
    * {@code GhcJvm.Frontend.PureThSplice}): blessed quasiquotes
@@ -429,7 +448,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   public static boolean hasCppDirectives(String source) {
     Objects.requireNonNull(source, "source");
-    for (String line : linesOf(source)) {
+    for (String line : joinLogicalLines(linesOf(source))) {
       if (isDirectiveLine(line)) {
         return true;
       }
@@ -530,13 +549,51 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     return activeIncludes(new CppDefineEnv(), source);
   }
 
-  /** Runs the single gate pass over every line. */
+  /** Runs the single gate pass over every logical line. */
   static GatePass runGatePass(CppDefineEnv env, String source) {
     GatePass pass = new GatePass(env);
-    for (String line : linesOf(source)) {
+    for (String line : joinLogicalLines(linesOf(source))) {
       gateLine(pass, line);
     }
     return pass;
+  }
+
+  /**
+   * Joins backslash-continued physical lines into logical lines, the
+   * way the oracle parses them before it looks for directives (See
+   * Note [PureTH Slice 8 name hygiene and versioned CPP] in {@code
+   * GhcJvm.Frontend.PureThSplice}): a trailing {@code \} run of odd
+   * length deletes one backslash and joins the next line; an even
+   * run (an escaped backslash) never joins. A trailing continuation
+   * with no next line keeps the line minus the joining backslash.
+   */
+  static List<String> joinLogicalLines(List<String> physical) {
+    ArrayList<String> logical = new ArrayList<>(physical.size());
+    int i = 0;
+    while (i < physical.size()) {
+      String current = physical.get(i);
+      StringBuilder joined = new StringBuilder(current);
+      i++;
+      while (endsWithJoin(joined) && i < physical.size()) {
+        joined.setLength(joined.length() - 1);
+        joined.append(physical.get(i));
+        i++;
+      }
+      if (endsWithJoin(joined)) {
+        joined.setLength(joined.length() - 1);
+      }
+      logical.add(joined.toString());
+    }
+    return List.copyOf(logical);
+  }
+
+  /** Whether the buffer ends in an odd run of backslashes. */
+  private static boolean endsWithJoin(CharSequence text) {
+    int backslashes = 0;
+    for (int k = text.length() - 1; k >= 0 && text.charAt(k) == '\\'; k--) {
+      backslashes++;
+    }
+    return backslashes % 2 == 1;
   }
 
   /** Classifies one line: directives drive the stack, live lines expand. */
@@ -690,7 +747,17 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     return new String[] {parsed[0], trimGate(skipBlanks(after))};
   }
 
-  /** Decides an {@code #if} expression; null means undecidable (live). */
+  /**
+   * Decides an {@code #if} expression: {@code 1} is live, {@code 0}
+   * is dead, a bare object-like {@code 1}/{@code 0} name decides over
+   * its body, {@code MIN_VERSION_<pkg>(a,b,c)} decides over the
+   * threaded {@code VERSION_<pkg>} triple, and {@code defined}
+   * queries decide over the environment. Null means undecidable (the
+   * {@code #if} group stays inactive while {@code #else} and
+   * undecidable {@code #elif} stay live). See Note [PureTH Slice 8
+   * name hygiene and versioned CPP] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
   static Boolean evalGateIf(CppDefineEnv env, String expr) {
     String rest = skipBlanks(expr);
     if (rest.equals("1")) {
@@ -699,7 +766,179 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     if (rest.equals("0")) {
       return Boolean.FALSE;
     }
+    Boolean versioned = evalMinVersion(env, rest);
+    if (versioned != null) {
+      return versioned;
+    }
+    Boolean bare = evalBareIf(env, rest);
+    if (bare != null) {
+      return bare;
+    }
     return evalGateDefined(env, rest);
+  }
+
+  /**
+   * Decides a bare {@code #if NAME} over an object-like {@code
+   * 1}/{@code 0} body, the way the oracle's own expansion reads it
+   * (bare {@code -DNAME} flags define {@code 1}). A function-like
+   * name, any other body, or trailing tokens after the name stay
+   * undecidable (null).
+   */
+  static Boolean evalBareIf(CppDefineEnv env, String text) {
+    String[] named = parseGateName(text);
+    if (named == null || !skipBlanks(named[1]).isEmpty()) {
+      return null;
+    }
+    String body = env.objects.get(named[0]);
+    if (body == null) {
+      return null;
+    }
+    String trimmed = trimGate(skipBlanks(body));
+    if (trimmed.equals("1")) {
+      return Boolean.TRUE;
+    }
+    if (trimmed.equals("0")) {
+      return Boolean.FALSE;
+    }
+    return null;
+  }
+
+  /**
+   * Decides a {@code MIN_VERSION_<pkg>(a,b,c)} query over the
+   * threaded environment: the predicate name must be defined (the
+   * Cabal-style header defines it function-like) and the
+   * object-like {@code VERSION_<pkg>} body must parse as a dotted
+   * triple. The wanted triple is live exactly when it does not
+   * exceed the known version. Null means undecidable (live).
+   */
+  static Boolean evalMinVersion(CppDefineEnv env, String text) {
+    String prefix = "MIN_VERSION_";
+    if (!text.startsWith(prefix)) {
+      return null;
+    }
+    String[] named = parseGateName(text.substring(prefix.length()));
+    if (named == null) {
+      return null;
+    }
+    String pkg = named[0];
+    if (!env.isDefined("MIN_VERSION_" + pkg)) {
+      return null;
+    }
+    String[] want = parseMinVersionArgs(named[1]);
+    if (want == null) {
+      return null;
+    }
+    String haveBody = env.objects.get("VERSION_" + pkg);
+    String[] have = parseDottedTriple(haveBody);
+    if (have == null) {
+      return null;
+    }
+    for (int k = 0; k < 3; k++) {
+      int cmp = compareNums(want[k], have[k]);
+      if (cmp != 0) {
+        return cmp < 0;
+      }
+    }
+    return Boolean.TRUE;
+  }
+
+  /**
+   * Parses {@code (a,b,c)} with blanks tolerated around numbers and
+   * commas into normalized digit strings, or null. The {@code (}
+   * must immediately open the predicate name and nothing but blanks
+   * may follow the closing {@code )}, exactly as the oracle requires
+   * of function-like invocations.
+   */
+  static String[] parseMinVersionArgs(String text) {
+    if (!text.startsWith("(")) {
+      return null;
+    }
+    String[] first = parseDecHead(skipBlanks(text.substring(1)));
+    if (first == null || !skipBlanks(first[1]).startsWith(",")) {
+      return null;
+    }
+    String[] second = parseDecHead(skipBlanks(skipBlanks(first[1]).substring(1)));
+    if (second == null || !skipBlanks(second[1]).startsWith(",")) {
+      return null;
+    }
+    String[] third = parseDecHead(skipBlanks(skipBlanks(second[1]).substring(1)));
+    if (third == null || !skipBlanks(third[1]).startsWith(")")) {
+      return null;
+    }
+    String tail = skipBlanks(third[1]).substring(1);
+    if (!skipBlanks(tail).isEmpty()) {
+      return null;
+    }
+    return new String[] {normNum(first[0]), normNum(second[0]), normNum(third[0])};
+  }
+
+  /**
+   * Parses a non-negative decimal at the head: {@code [digits,
+   * tail]}, or null when no digit opens the text. Never throws,
+   * however long the digit run.
+   */
+  static String[] parseDecHead(String text) {
+    int j = 0;
+    while (j < text.length() && text.charAt(j) >= '0' && text.charAt(j) <= '9') {
+      j++;
+    }
+    if (j == 0) {
+      return null;
+    }
+    return new String[] {text.substring(0, j), text.substring(j)};
+  }
+
+  /** Strips leading zeros so digit strings compare numerically. */
+  static String normNum(String digits) {
+    int j = 0;
+    while (j + 1 < digits.length() && digits.charAt(j) == '0') {
+      j++;
+    }
+    return digits.substring(j);
+  }
+
+  /** Numeric order on normalized digit strings: shorter is smaller. */
+  static int compareNums(String a, String b) {
+    if (a.length() != b.length()) {
+      return Integer.compare(a.length(), b.length());
+    }
+    return a.compareTo(b);
+  }
+
+  /**
+   * Parses a dotted version triple (quoted or bare) into normalized
+   * digit strings, or null. The first three numeric components
+   * decide; trailing components (the patch level) are tolerated, and
+   * any tail after the third component is ignored.
+   */
+  static String[] parseDottedTriple(String body) {
+    if (body == null) {
+      return null;
+    }
+    String text = stripGateQuotes(skipBlanks(body).strip());
+    String[] first = parseDecHead(text);
+    if (first == null || !first[1].startsWith(".")) {
+      return null;
+    }
+    String[] second = parseDecHead(first[1].substring(1));
+    if (second == null || !second[1].startsWith(".")) {
+      return null;
+    }
+    String[] third = parseDecHead(second[1].substring(1));
+    if (third == null) {
+      return null;
+    }
+    return new String[] {normNum(first[0]), normNum(second[0]), normNum(third[0])};
+  }
+
+  /** Drops one pair of surrounding double quotes, if present. */
+  static String stripGateQuotes(String text) {
+    if (text.length() >= 2
+        && text.charAt(0) == '"'
+        && text.charAt(text.length() - 1) == '"') {
+      return text.substring(1, text.length() - 1);
+    }
+    return text;
   }
 
   /** Decides a {@code defined} query; null when no query opens here. */
@@ -1824,6 +2063,14 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   static List<String> pureFixityQueriesForCheck() {
     return List.copyOf(PURE_FIXITY_QUERIES);
+  }
+
+  /**
+   * Name-hygiene queries covered by Slice 8, for the check harness.
+   * The returned list is a copy; mutating it never affects the gate.
+   */
+  static List<String> pureNameQueriesForCheck() {
+    return List.copyOf(PURE_NAME_QUERIES);
   }
 
   /**

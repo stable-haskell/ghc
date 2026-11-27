@@ -51,6 +51,11 @@
 -- evaluator cannot), and 'unitCacheKey' renders the deterministic
 -- per-unit cache key (owning module, sorted defines, gate text).
 --
+-- Slice 8 names the name-hygiene vocabulary, joins backslash
+-- continuations into logical lines, and decides Cabal-style
+-- @MIN_VERSION_<pkg>@ conditionals over threaded @VERSION_<pkg>@
+-- triples (See Note [PureTH Slice 8 name hygiene and versioned CPP]).
+--
 -- See Note [Frontend PhaseHooks Seam] in PhaseHooks.
 module GhcJvm.Frontend.PureThSplice
   ( ImpurityHit (..)
@@ -61,6 +66,7 @@ module GhcJvm.Frontend.PureThSplice
   , pureDeclBuilders
   , pureEnvQueries
   , pureFixityQueries
+  , pureNameQueries
   , pureQuasiDirections
   , pureTopDecls
   , unitCacheKey
@@ -540,6 +546,64 @@ pureEnvQueries = ["qReifyInstances", "qLocation", "qLookupName", "qReify"]
 pureFixityQueries :: [String]
 pureFixityQueries = ["qReifyFixity"]
 
+-- Note [PureTH Slice 8 name hygiene and versioned CPP]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 8 closes the two gaps Slice 7 left against real Stackage 9.14
+-- packages, which guard version-dependent code with Cabal-style
+-- @MIN_VERSION_<pkg>@ conditionals and freshen splice binders with
+-- @mkName@\/@newName@ across module boundaries:
+--
+-- * Name hygiene: @mkName@, @newName@, @qNewName@, @lookupTypeName@,
+--   @lookupValueName@, @reifyType@ and @reifyRoles@ are pure
+--   name\/interface lookups (the Slice 3 note already classifies them
+--   pure); 'pureNameQueries' names the exact set so discriminators pin
+--   it. Only a banned token refuses. Determinism rests on the
+--   evaluator side (@PureThReify.newName@ is seeded per splice
+--   occurrence, so the same @(seed, base, counter)@ always yields the
+--   same 'Name'), while the hooks only classify.
+-- * Backslash continuations: the oracle joins a trailing-@\\@ physical
+--   line with the next line before it parses directives (see Note
+--   [Column-zero directives] in @NativeHsCpp@). The gate pass now
+--   joins the same way ('joinGateLines'): a multi-line object-like
+--   @#define@ is judged by its joined body, so a @runIO@ split across
+--   the continuation refuses exactly as the oracle compiles it, and a
+--   @\\@-escaped trailing backslash never joins. 'hasCppDirectives'
+--   decides over the joined lines too, so a directive can only start
+--   a logical line.
+-- * @#if@ matrix: 'evalGateIf' now decides what the oracle's own
+--   expansion would decide from the threaded environment. @#if 1@ and
+--   @#if 0@ are live and dead; a bare @#if NAME@ reads an object-like
+--   @1@\/@0@ body (so @-DUSE_FOO@ and @#define HEADER_FLAG 1@ guard
+--   faithfully); @#if MIN_VERSION_<pkg>(a,b,c)@ compares against the
+--   threaded object-like @VERSION_<pkg>@ dotted triple whenever the
+--   predicate is defined (Cabal-generated headers pair the
+--   function-like predicate with the version; trailing components are
+--   tolerated, so @"4.18.0.0"@ decides like @(4,18,0)@); and
+--   @defined@ queries decide as before. Anything else -- an undefined
+--   predicate, an unknown version, an unparseable body, a compound
+--   expression -- keeps the unknown-as-0 reading the oracle gives
+--   undefined names: the @#if@ group stays inactive while @#else@ and
+--   undecidable @#elif@ stay live. Token pasting (@##@) needs no rule:
+--   traditional mode substitutes no paste (see Note [Traditional entry
+--   spacing] in @NativeHsCpp@), so the gate's verbatim bodies already
+--   agree with the oracle.
+--
+-- | Name-hygiene vocabulary covered by Slice 8
+-- (See Note [PureTH Slice 8 name hygiene and versioned CPP]):
+-- the pure name constructors and cross-module name queries Stackage
+-- packages freshen binders and reify declarations with. Naming one
+-- alongside a splice marker stays pure; only a banned token refuses.
+pureNameQueries :: [String]
+pureNameQueries =
+  [ "mkName"
+  , "newName"
+  , "qNewName"
+  , "lookupTypeName"
+  , "lookupValueName"
+  , "reifyType"
+  , "reifyRoles"
+  ]
+
 -- | Quasiquote-direction vocabulary covered by Slice 6:
 -- blessed quasiquotes expand in expression position
 -- (@quoteExp@) and in pattern position (@quotePat@). Naming one
@@ -661,11 +725,43 @@ cppDirectiveWords =
   ]
 
 -- | Whether the source carries a column-zero CPP directive: a @#@
--- that is the very first character of a line, followed by a known
--- directive word. A column-zero @(#@ tuple or a GNU @# 1@ linemarker
--- is not a directive word, and an indented @#@ never counts.
+-- that is the very first character of a logical line (see
+-- 'joinGateLines'), followed by a known directive word. A column-zero
+-- @(#@ tuple or a GNU @# 1@ linemarker is not a directive word, and
+-- an indented @#@ never counts.
 hasCppDirectives :: String -> Bool
-hasCppDirectives source = any isDirectiveLine (lines source)
+hasCppDirectives source = any isDirectiveLine (joinGateLines (lines source))
+
+-- | Join backslash-continued physical lines into logical lines, the
+-- way the oracle parses them before it looks for directives
+-- (See Note [PureTH Slice 8 name hygiene and versioned CPP]): a
+-- trailing @\\@ run of odd length deletes one backslash and joins the
+-- next line; an even run (an escaped backslash) never joins. Total: a
+-- trailing continuation with no next line keeps the line minus the
+-- joining backslash.
+joinGateLines :: [String] -> [String]
+joinGateLines [] = []
+joinGateLines (l : ls) = case splitBackslash l of
+  (pre, True) -> case ls of
+    [] -> [pre]
+    (nxt : rest) -> joinGateLines ((pre ++ nxt) : rest)
+  (_, False) -> l : joinGateLines ls
+
+-- | Split a trailing backslash continuation off one line: an odd run
+-- of trailing backslashes deletes one backslash and reports a join;
+-- anything else reports no join. Mirrors the oracle rule
+-- (see Note [Column-zero directives] in @NativeHsCpp@).
+splitBackslash :: String -> (String, Bool)
+splitBackslash l =
+  let revCount = countTrail (reverse l) 0
+  in if odd revCount
+       then (reverse (drop 1 (reverse l)), True)
+       else (l, False)
+  where
+    countTrail :: String -> Int -> Int
+    countTrail t c = case t of
+      ('\\' : ds) -> countTrail ds (c + 1)
+      _other -> c
 
 -- | Whether one line is a column-zero CPP directive line.
 isDirectiveLine :: String -> Bool
@@ -813,10 +909,14 @@ parseGateDefine expr = case parseGateName (dropWhile isBlank expr) of
     ('(' : _) -> Just (name, Nothing)
     _other -> Just (name, Just (trimGate (dropWhile isBlank after)))
 
--- | Decide an @#if@ expression: @1@ is live, @0@ is dead, and
--- @defined@ queries (bare or parenthesised) decide over the
--- environment. Anything else is undecidable ('Nothing'), which the
--- caller keeps live on every branch.
+-- | Decide an @#if@ expression: @1@ is live, @0@ is dead, a bare
+-- object-like @1@\/@0@ name decides over its body,
+-- @MIN_VERSION_<pkg>(a,b,c)@ decides over the threaded @VERSION_<pkg>@
+-- triple, and @defined@ queries (bare or parenthesised) decide over
+-- the environment. Anything else is undecidable ('Nothing'): the
+-- caller keeps the unknown-as-0 reading (the @#if@ group stays
+-- inactive while @#else@ and undecidable @#elif@ stay live).
+-- See Note [PureTH Slice 8 name hygiene and versioned CPP].
 evalGateIf :: [(String, Maybe String)] -> String -> Maybe Bool
 evalGateIf defs expr =
   let s = dropWhile isBlank expr
@@ -824,7 +924,124 @@ evalGateIf defs expr =
     then Just True
     else if s == "0"
       then Just False
-      else evalGateDefined defs s
+      else case evalMinVersion defs s of
+        Just decided -> Just decided
+        Nothing -> case evalBareIf defs s of
+          Just decided -> Just decided
+          Nothing -> evalGateDefined defs s
+
+-- | Decide a bare @#if NAME@ over an object-like @1@\/@0@ body, the
+-- way the oracle's own expansion reads it (bare @-DNAME@ flags define
+-- @1@). A function-like name, any other body, or trailing tokens
+-- after the name stay undecidable ('Nothing').
+-- See Note [PureTH Slice 8 name hygiene and versioned CPP].
+evalBareIf :: [(String, Maybe String)] -> String -> Maybe Bool
+evalBareIf defs s = case parseGateName s of
+  Just (name, rest)
+    | all isBlank rest -> case lookupGateBody defs name of
+        Just body
+          | trimGate body == "1" -> Just True
+          | trimGate body == "0" -> Just False
+        _other -> Nothing
+  _other -> Nothing
+
+-- | Decide a @MIN_VERSION_<pkg>(a,b,c)@ query over the threaded
+-- environment: the predicate name must be defined (the Cabal-style
+-- header defines it function-like) and the object-like
+-- @VERSION_<pkg>@ body must parse as a dotted triple. The wanted
+-- triple is live exactly when it does not exceed the known version.
+-- Anything else is undecidable ('Nothing').
+-- See Note [PureTH Slice 8 name hygiene and versioned CPP].
+evalMinVersion :: [(String, Maybe String)] -> String -> Maybe Bool
+evalMinVersion defs s = case parseMinVersionCall s of
+  Just (pkg, want)
+    | isGateDefined defs ("MIN_VERSION_" ++ pkg) -> case lookupGateBody defs ("VERSION_" ++ pkg) of
+        Just body -> case parseDottedTriple body of
+          Just have -> Just (want <= have)
+          Nothing -> Nothing
+        Nothing -> Nothing
+    | otherwise -> Nothing
+  Nothing -> Nothing
+
+-- | Parse a @MIN_VERSION_<pkg>(a,b,c)@ call: the wanted triple plus
+-- the rest is returned only when nothing but blanks follow the
+-- closing paren. The @(@ must immediately follow the predicate name,
+-- exactly as the oracle requires of function-like invocations.
+-- Triples compare as 'Integer's, so adversarial digit runs can never
+-- overflow the decision.
+parseMinVersionCall :: String -> Maybe (String, (Integer, Integer, Integer))
+parseMinVersionCall s = case stripGatePrefix "MIN_VERSION_" s of
+  Just afterPrefix -> case parseGateName afterPrefix of
+    Just (pkg, '(' : rest) -> case parseTriple rest of
+      Just (want, afterTriple) -> case dropWhile isBlank afterTriple of
+        (')' : tailAfter)
+          | all isBlank tailAfter -> Just (pkg, want)
+        _other -> Nothing
+      Nothing -> Nothing
+    _other -> Nothing
+  Nothing -> Nothing
+
+-- | Parse a @(a, b, c)@ triple with blanks tolerated around numbers
+-- and commas.
+parseTriple :: String -> Maybe ((Integer, Integer, Integer), String)
+parseTriple s = case parseDec (dropWhile isBlank s) of
+  Just (a, r1) -> case dropWhile isBlank r1 of
+    (',' : r2) -> case parseDec (dropWhile isBlank r2) of
+      Just (b, r3) -> case dropWhile isBlank r3 of
+        (',' : r4) -> case parseDec (dropWhile isBlank r4) of
+          Just (c, r5) -> Just ((a, b, c), r5)
+          Nothing -> Nothing
+        _other -> Nothing
+      Nothing -> Nothing
+    _other -> Nothing
+  Nothing -> Nothing
+
+-- | Look up an object-like define body by name: only a @Just@ body
+-- counts (a function-like name carries no version).
+lookupGateBody :: [(String, Maybe String)] -> String -> Maybe String
+lookupGateBody defs key = case defs of
+  [] -> Nothing
+  ((k, v) : rest)
+    | k == key -> case v of
+        Just body -> Just body
+        Nothing -> Nothing
+    | otherwise -> lookupGateBody rest key
+
+-- | Parse a dotted version triple (@4.18.0.0@, quoted or bare):
+-- the first three numeric components decide; trailing components
+-- (the patch level) are tolerated. Anything else fails ('Nothing').
+parseDottedTriple :: String -> Maybe (Integer, Integer, Integer)
+parseDottedTriple body =
+  let s = stripGateQuotes (trimGate body)
+  in case parseDec s of
+    Just (a, '.' : r1) -> case parseDec r1 of
+      Just (b, '.' : r2) -> case parseDec r2 of
+        Just (c, _) -> Just (a, b, c)
+        Nothing -> Nothing
+      _other -> Nothing
+    _other -> Nothing
+
+-- | Drop one pair of surrounding double quotes, if present.
+stripGateQuotes :: String -> String
+stripGateQuotes s = case s of
+  ('"' : rest) -> case reverse rest of
+    ('"' : revInner) -> reverse revInner
+    _other -> s
+  _other -> s
+
+-- | Parse a non-negative decimal number: the value plus the rest.
+-- 'Integer' values never overflow, however long the digit run.
+-- Leading blanks are the caller's business.
+parseDec :: String -> Maybe (Integer, String)
+parseDec s = case spanWhile isDecDigit s of
+  ([], _) -> Nothing
+  (ds, rest) -> Just (foldl step 0 ds, rest)
+  where
+    step acc c = acc * 10 + toInteger (fromEnum c - fromEnum '0')
+
+-- | Whether a character is a decimal digit.
+isDecDigit :: Char -> Bool
+isDecDigit c = c >= '0' && c <= '9'
 
 -- | Decide a @defined@ query, if one opens here.
 evalGateDefined :: [(String, Maybe String)] -> String -> Maybe Bool
@@ -865,8 +1082,10 @@ runGatePass predefined source =
 -- marks a function-like name (defined for conditionals, never
 -- expanded): the vocabulary headers thread into the includer.
 -- See Note [PureTH Slice 6 quasiquote directions and header defines].
+-- Backslash continuations join into logical lines first
+-- (See Note [PureTH Slice 8 name hygiene and versioned CPP]).
 runGatePassEnv :: [(String, Maybe String)] -> String -> GateAccum
-runGatePassEnv predefined source = foldLines initial (lines source)
+runGatePassEnv predefined source = foldLines initial (joinGateLines (lines source))
   where
     initial = GateAccum [] [] [] predefined []
     foldLines st [] = st
