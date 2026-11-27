@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `fb917b7a3` - master - Generated 2026-11-27 09:05 UTC.
+HEAD `829648253` - master - Generated 2026-11-27 09:47 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 18 dirs (97.2% retired)
 - TODO: 143 / 164 (87.2% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 218 commits / 24h; 22 worktrees tracked
+- Fleet: 214 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 218 commits; 7d: 646; 14d: 956; 28d: 1733; 56d: 4933; Since 2026-08-20: 7,429 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 214 commits; 7d: 651; 14d: 961; 28d: 1738; 56d: 4938; Since 2026-08-20: 7,434 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -43,9 +43,9 @@ Last 24h: 218 commits; 7d: 646; 14d: 956; 28d: 1733; 56d: 4933; Since 2026-08-20
 | Perf Dashboard Anomaly Auditor (A1-A7), CompilerEpoch Re-Eval, and INV-TEST-004 Provenance Gate | DONE | 100% | 100% | Cryptographic .hs SHA-256 + 2-seed execution canary + 0 stale CompilerEpoch entries | Complete. |
 | Sanitized Multi-Agent Transcript Archiver (Google Drive My Drive/jvm-ghc-agent-logs/, Zero Git Blobs) | DONE | 100% | 100% | 6,217+ jvm-ghc sessions (15.5 GB -> 2.4 GB .zst), secret-scrubbed, automated 2h sync | Complete. |
 
-Work-breakdown audit: 7 IN_FLIGHT, 4 READY_PARALLEL, 10 DEP_GATED across 10 incomplete tracks.
+Work-breakdown audit: 10 IN_FLIGHT, 1 READY_PARALLEL, 10 DEP_GATED across 10 incomplete tracks.
 
-Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); class L 3, M 11, H 3, X 4; ~2020 min total (H/X serialized on build lock).
+Capacity and priority: P0 unblockers: 3 slices (3 IN_FLIGHT, 0 READY_PARALLEL); class L 3, M 11, H 3, X 4; ~2020 min total (H/X serialized on build lock).
 
 - cas-declscc: P0 - 0 slices [complete]
 - ccs-profiling: P2 - 1 slices [X 240m]
@@ -93,6 +93,11 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `829648253` 2026-11-27 18:44 [GEN] docs(ops): codify permanent 8-12 slot dynamic concurrency floor (no 4-slot cap)
+- `956541573` 2026-11-27 18:10 [GEN] feat(pureth,cpp): Slice 9 function-like macros, elif chains and staged reification
+- `0f5ae2b52` 2026-11-27 18:17 [PERF] perf(compiler,w43): return worker root directly, drop terminal spill
+- `36b9f7bde` 2026-11-27 18:07 [PERF] perf(rts,w43): outline ByteArray float epoch+locked tail under FreqInlineSize
+- `2b5f30a9c` 2026-11-27 18:05 [STACKAGE] dashboard: keep Flagship Apps in L3 alongside Stackage 9.14
 - `fb917b7a3` 2026-11-27 17:36 [GEN] feat(ghcd): Slice 11 workspace symbol search, document symbols and call hierarchy
 - `f6a200ecd` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 23B perf/safeHaskell/codeGen pixel bucket (Slot 2A)
 - `0fb305af8` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 22B perf/compiler pixel bucket via tarball-backed closure (Slot 2A)
@@ -124,11 +129,6 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 - `46874e980` 2026-11-27 14:57 [PERF] perf(compiler,w43): forward single-use IR leaves past spill slots in emitInline
 - `c3df3ca4b` 2026-11-27 14:41 [PERF] perf(rts,w43): outline Apply.combineDrained deep-stack fold under FreqInlineSize
 - `b17317251` 2026-11-27 14:38 [CONSOLIDATION] chore(dashboard): 14:38 JST 2h refresh (32/32 parallel merges, native-hs 17 dirs)
-- `99072fe0a` 2026-11-27 14:38 [STACKAGE] feat(lane40): flagship cabal freeze-plan and pandoc richdoc probes with differential triad
-- `7021da78a` 2026-11-27 14:38 [PERF] feat(lane39): perf-unwind O(1) catch-unwind stress and differential triad
-- `46c7f30a3` 2026-11-27 14:38 [GEN] Lane 38: unified GHC.* umbrella hierarchy check (INV-QUAL-001)
-- `bc41f0e22` 2026-11-27 14:38 [PIXEL] Lane 36: PureTH testsuite-matrix bridge unblocks th/qq pixels
-- `6f37a74f1` 2026-11-27 14:17 [GEN] fix(dashboard): remove DOM appendChild in Gantt mousemove so hover resets cleanly on mouseleave
 
 ## Dependency Graph
 
@@ -185,23 +185,23 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class flagship-apps ghcd-daemon jvm-performance mstg-multibackend pure-th qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 19.8h (done ~2026-11-28 04:55 UTC); total work: 48.5h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 19.8h (done ~2026-11-28 05:37 UTC); total work: 48.5h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calibrated ETA ~14.5h.
 
 - mstg-multibackend/mb-canon-exec: +0h00m -> +3h00m on BuildLock-1 [P1 H 180m]
 - zero-io-pkg-cas/pkgcas-p1-default: +0h00m -> +0h19m on Local-1 [P0 M 19m (raw 30m · M 0.65x)]
-- testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.65x)]
-- qual-consolidation/qual-folds: +0h00m -> +0h15m on Local-3 [P2 L 15m (raw 20m · L 0.75x)]
-- qual-consolidation/qual-flags: +0h00m -> +0h11m on Local-4 [P2 L 11m (raw 15m · L 0.75x)]
-- pure-th/pureth-default-on: +0h00m -> +0h19m on Local-5 [P0 M 19m (raw 30m · M 0.65x)]
-- zero-io-pkg-cas/pkgcas-cpp-ci: +0h00m -> +0h16m on Local-6 [P0 M 16m (raw 25m · M 0.65x)]
+- pure-th/pureth-default-on: +0h00m -> +0h19m on Local-2 [P0 M 19m (raw 30m · M 0.65x)]
+- zero-io-pkg-cas/pkgcas-cpp-ci: +0h00m -> +0h16m on Local-3 [P0 M 16m (raw 25m · M 0.65x)]
+- testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-4 [P1 M 19m (raw 30m · M 0.65x)]
+- qual-consolidation/qual-folds: +0h00m -> +0h15m on Local-5 [P2 L 15m (raw 20m · L 0.75x)]
+- qual-consolidation/qual-flags: +0h00m -> +0h11m on Local-6 [P2 L 11m (raw 15m · L 0.75x)]
 - stackage-conformance/stackage-wave5: +0h00m -> +10h23m on Remote-1 [P2 X 623m (raw 300m · X 2.08x)] [critical]
 - testsuite-pixel/pixel-graal-o2: +0h00m -> +8h19m on Remote-2 [P1 X 499m (raw 240m · X 2.08x)]
 - jvm-performance/perf-w41-promo: +3h00m -> +4h30m on BuildLock-1 [P2 H 90m]
@@ -219,6 +219,11 @@ Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calib
 
 ## Recent master Landings
 
+- `829648253` 2026-11-27 18:44 [GEN] docs(ops): codify permanent 8-12 slot dynamic concurrency floor (no 4-slot cap)
+- `956541573` 2026-11-27 18:10 [GEN] feat(pureth,cpp): Slice 9 function-like macros, elif chains and staged reification
+- `0f5ae2b52` 2026-11-27 18:17 [PERF] perf(compiler,w43): return worker root directly, drop terminal spill
+- `36b9f7bde` 2026-11-27 18:07 [PERF] perf(rts,w43): outline ByteArray float epoch+locked tail under FreqInlineSize
+- `2b5f30a9c` 2026-11-27 18:05 [STACKAGE] dashboard: keep Flagship Apps in L3 alongside Stackage 9.14
 - `fb917b7a3` 2026-11-27 17:36 [GEN] feat(ghcd): Slice 11 workspace symbol search, document symbols and call hierarchy
 - `f6a200ecd` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 23B perf/safeHaskell/codeGen pixel bucket (Slot 2A)
 - `0fb305af8` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 22B perf/compiler pixel bucket via tarball-backed closure (Slot 2A)
@@ -250,15 +255,10 @@ Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calib
 - `46874e980` 2026-11-27 14:57 [PERF] perf(compiler,w43): forward single-use IR leaves past spill slots in emitInline
 - `c3df3ca4b` 2026-11-27 14:41 [PERF] perf(rts,w43): outline Apply.combineDrained deep-stack fold under FreqInlineSize
 - `b17317251` 2026-11-27 14:38 [CONSOLIDATION] chore(dashboard): 14:38 JST 2h refresh (32/32 parallel merges, native-hs 17 dirs)
-- `99072fe0a` 2026-11-27 14:38 [STACKAGE] feat(lane40): flagship cabal freeze-plan and pandoc richdoc probes with differential triad
-- `7021da78a` 2026-11-27 14:38 [PERF] feat(lane39): perf-unwind O(1) catch-unwind stress and differential triad
-- `46c7f30a3` 2026-11-27 14:38 [GEN] Lane 38: unified GHC.* umbrella hierarchy check (INV-QUAL-001)
-- `bc41f0e22` 2026-11-27 14:38 [PIXEL] Lane 36: PureTH testsuite-matrix bridge unblocks th/qq pixels
-- `6f37a74f1` 2026-11-27 14:17 [GEN] fix(dashboard): remove DOM appendChild in Gantt mousemove so hover resets cleanly on mouseleave
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - jvm-graal-normal: 6,448/10,796 (59.7%)
-- aarch64-darwin-4.lan: active - angerman         57247   0.0  0.0 435580208   4160   ??  SN    8:03PM   0:46.65 /Library/Developer/CommandLineTools/Libr
+- aarch64-darwin-3.lan: active - jvm-graal-normal: 7,641/10,796 (70.8%)
+- aarch64-darwin-4.lan: active - angerman         56067   0.0  0.0 435579056   5088   ??  SN   11:54PM   0:33.82 /Library/Developer/CommandLineTools/Libr
 - aarch64-darwin-5.lan: idle - reachable, queue idle

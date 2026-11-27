@@ -8,18 +8,18 @@
       "state": "idle"
     },
     {
-      "detail": "jvm-temurin-O2: 7,648/10,796 (70.8%)",
+      "detail": "jvm-graal-normal: 7,641/10,796 (70.8%)",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
       "progress_pct": 70.8,
       "state": "active"
     },
     {
-      "detail": "reachable, queue idle",
+      "detail": "angerman         56067   0.0  0.0 435579056   5088   ??  SN   11:54PM   0:33.82 /Library/Developer/CommandLineTools/Libr",
       "eta": "",
       "host": "aarch64-darwin-4.lan",
       "progress_pct": null,
-      "state": "idle"
+      "state": "active"
     },
     {
       "detail": "reachable, queue idle",

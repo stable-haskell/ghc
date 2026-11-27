@@ -114,7 +114,7 @@
         {
           "dep": "none",
           "id": "pureth-default-on",
-          "state": "READY_PARALLEL",
+          "state": "IN_FLIGHT",
           "title": "Enable PureTH splicing by default in jvm-unknown-java25-ghc driver",
           "resource_class": "M",
           "est_min": 30
@@ -168,7 +168,7 @@
         {
           "dep": "none",
           "id": "pkgcas-cpp-ci",
-          "state": "READY_PARALLEL",
+          "state": "IN_FLIGHT",
           "title": "Gate .pkg-cas projection on NativeHsCpp-vs-clang differential in CI",
           "resource_class": "M",
           "est_min": 25
@@ -538,7 +538,7 @@
         {
           "dep": "stackage-wave5",
           "id": "flag-ghcup",
-          "state": "READY_PARALLEL",
+          "state": "IN_FLIGHT",
           "title": "ghcup end-to-end build",
           "resource_class": "M",
           "est_min": 30
