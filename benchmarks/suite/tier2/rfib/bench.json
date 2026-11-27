@@ -9,6 +9,9 @@
   "parameters": {
     "n": 100000
   },
+  "target_entries": {
+    "wasmgc": "$wrfib"
+  },
   "parameter_bounds": {
     "n": [
       1000,

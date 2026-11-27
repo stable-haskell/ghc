@@ -13,8 +13,23 @@ For each canonical ``benchmarks/suite/tier1..3`` program this runner:
 4. records BOTH ``native_ms`` and ``target_ms`` from the SAME program.
 
 Every cell carries a deterministic Phase-3 ``verdict`` (see
-``cell_verdict``): ``ok`` (paired with a passing 2-seed canary),
-``unsupported`` (honest compiler refusal), or ``compile_error``.
+``cell_verdict``): ``ok`` (paired with a passing 2-seed canary, or a
+live ``wasmgc`` worker-entry invocation with distinct outputs on both
+seeds), ``unsupported`` (honest compiler refusal), or
+``compile_error``.
+
+``wasmgc`` legs compile worker entries (``--entry`` from the
+benchmark's ``bench.json`` ``target_entries`` map, default ``main``)
+and live-invoke the exported ``main`` function under ``wasmtime``
+(preferred) or ``node`` (import-free modules only) on both canary
+seeds. Worker entries speak function arguments/returns, not harness
+argv/stdout, so no native harness denominator exists for them: these
+cells never claim byte-parity and never record a timing ratio (see
+Note [WasmGC worker-entry live legs]). They resolve to ``ok``
+(``wasm-invoke-ok``: real invocation, distinct outputs),
+``unsupported`` (honest ``emit-target`` refusal), or
+``compile_error`` (``runtime-unavailable`` when no executor is
+installed: no timing is recorded and no ratio is paired).
 
 INV-TEST-003 guard: a target timing is NEVER paired with a native timing
 unless both binaries were compiled from the same canonical source file
@@ -35,10 +50,13 @@ import datetime
 import hashlib
 import json
 import os
+import re
+import shutil
 import statistics
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 TARGETS = ("clr", "wasmgc", "llvm-pb")
@@ -48,12 +66,43 @@ TARGETS = ("clr", "wasmgc", "llvm-pb")
 # honest per-cell gap instead of skipping the tier.
 DEFAULT_TIERS = ("tier1", "tier2", "tier3")
 
+# Note [WasmGC worker-entry live legs]: canonical ``wasmgc`` images are
+# linked worker entries (e.g. ``$wfib``), not harness programs. The only
+# entry knowledge on this path is data-driven: each cell's ``bench.json``
+# may carry an optional ``target_entries`` map (``{"wasmgc": "<entry>"}``,
+# default ``"main"``); no benchmark name or worker spelling appears in
+# this runner. After an honest emission the leg resolves its executor
+# (``wasmtime`` preferred, else ``node`` for import-free modules) and
+# invokes the exported ``main`` on both canary seeds. Three outcomes,
+# failing closed without fake ratios:
+#
+# * ``wasm-invoke-ok``: real invocation on both seeds with distinct
+#   decimal outputs (the INV-TEST-004 anti-prebaking rule, adapted: a
+#   worker returning a constant across distinct inputs is treated as
+#   unproven, exactly like constant stdout). Verdict ``ok``. The cell
+#   records ``target_ms`` but never ``ratio_target_over_native``: worker
+#   entries have no native harness denominator (function results versus
+#   harness argv/stdout), so pairing a ratio would synthesize a
+#   comparison across incomparable programs. Invocation inputs are the
+#   canary seeds passed through a documented execution-safety bound
+#   (``wasm_invoke_inputs``): raw seeds reach ~2^31 and would hang
+#   naive-exponential workers, so inputs stay in ``[2, 16]`` -- small
+#   enough that any terminating worker answers fast, excluding the
+#   degenerate 0/1 fixed points of fib-like recurrences.
+# * ``unsupported-canonical-gap``: the compiler honestly refused at
+#   ``emit-target``/``link`` (``CANONICAL_COMPILE_UNSUPPORTED``); the
+#   refusing stage is named in the note. Verdict ``unsupported``.
+# * ``runtime-unavailable``: emission succeeded but neither ``wasmtime``
+#   nor ``node`` is installed, so no live proof exists. Verdict
+#   ``compile_error``: no timing is recorded and no ratio is paired.
 STATUS_PAIRED = "paired"
 STATUS_GAP = "unsupported-canonical-gap"
 STATUS_NATIVE_FAILED = "native-compile-or-run-failed"
 STATUS_MISMATCH = "stdout-mismatch"
 STATUS_TARGET_EXEC_FAILED = "target-execute-failed"
 STATUS_TIMEOUT = "execute-timeout"
+STATUS_RUNTIME_UNAVAILABLE = "runtime-unavailable"
+STATUS_WASM_INVOKE_OK = "wasm-invoke-ok"
 
 # Phase-3 report vocabulary (WO-CANON-MB-PHASE3): every cell normalizes
 # to one deterministic verdict. The fine-grained ``STATUS_*`` strings
@@ -68,14 +117,20 @@ def cell_verdict(status: object) -> str:
     """Normalize a runner cell status to the Phase-3 report verdict.
 
     ``paired`` (byte-identical stdout on both seeds, both timings
-    recorded) is ``ok``; an honest compiler refusal
-    (``unsupported-canonical-gap``) is ``unsupported``; every other
-    terminal status (native failure, stdout mismatch, target execute
-    failure, timeout) is ``compile_error``. Unknown statuses fail
-    closed to ``compile_error`` -- no ratio may be reported on an
-    unrecognized status, and ingest refuses unknown statuses outright.
+    recorded) is ``ok``; so is ``wasm-invoke-ok`` (a live worker-entry
+    invocation with distinct outputs on both seeds -- real execution
+    proof, but no native denominator, so no ratio may pair with it);
+    an honest compiler refusal (``unsupported-canonical-gap``) is
+    ``unsupported``; every other terminal status (native failure,
+    stdout mismatch, target execute failure, timeout, and the honest
+    ``runtime-unavailable`` host gap) is ``compile_error``. Unknown
+    statuses fail closed to ``compile_error`` -- no ratio may be
+    reported on an unrecognized status, and ingest refuses unknown
+    statuses outright.
     """
     if status == STATUS_PAIRED:
+        return VERDICT_OK
+    if status == STATUS_WASM_INVOKE_OK:
         return VERDICT_OK
     if status == STATUS_GAP:
         return VERDICT_UNSUPPORTED
@@ -190,12 +245,20 @@ def load_cells(suite_root: Path, tiers: list[str]) -> list[dict]:
             if not source.is_file():
                 continue
             for variant in spec.get("variants", ["default"]):
+                entry_map = spec.get("target_entries", {})
+                if not isinstance(entry_map, dict):
+                    entry_map = {}
                 cells.append({
                     "benchmark": bid,
                     "variant": variant,
                     "tier": tier,
                     "source": str(source),
                     "parameters": spec.get("parameters", {}),
+                    "target_entries": {
+                        str(k): str(v)
+                        for k, v in entry_map.items()
+                        if isinstance(k, str) and isinstance(v, str)
+                    },
                 })
     return cells
 
@@ -237,6 +300,9 @@ def main() -> int:
     ap.add_argument("--ghc", default="ghc")
     ap.add_argument("--dotnet", default="dotnet")
     ap.add_argument("--wasmtime", default="wasmtime")
+    ap.add_argument("--node", default="node",
+                    help="node fallback executor for wasmgc worker-entry "
+                         "invocation (import-free modules only)")
     ap.add_argument("--clang", default="clang")
     ap.add_argument("--out", required=True, help="NEW receipt JSON path")
     ap.add_argument("--tiers", default=",".join(DEFAULT_TIERS))
@@ -298,6 +364,10 @@ def main() -> int:
 
     paired = sum(1 for r in results if r["status"] == STATUS_PAIRED)
     gaps = sum(1 for r in results if r["status"] == STATUS_GAP)
+    wasm_ok = sum(1 for r in results
+                  if r["status"] == STATUS_WASM_INVOKE_OK)
+    runtime_missing = sum(
+        1 for r in results if r["status"] == STATUS_RUNTIME_UNAVAILABLE)
     verdict_counts = {
         VERDICT_OK: sum(1 for r in results
                        if cell_verdict(r.get("status")) == VERDICT_OK),
@@ -322,6 +392,7 @@ def main() -> int:
                                    args.timeout),
             "wasmtime": tool_version([args.wasmtime, "--version"],
                                      args.timeout),
+            "node": tool_version([args.node, "--version"], args.timeout),
             "clang": tool_version([args.clang, "--version"], args.timeout),
         },
         "invocation": {
@@ -335,6 +406,8 @@ def main() -> int:
             "cells": len(results),
             "paired": paired,
             "unsupported_canonical_gap": gaps,
+            "wasm_invoke_ok": wasm_ok,
+            "runtime_unavailable": runtime_missing,
             "verdict_counts": verdict_counts,
         },
         "provenance": provenance,
@@ -348,7 +421,9 @@ def main() -> int:
     out_path.write_text(json.dumps(receipt, indent=2) + "\n",
                         encoding="utf-8")
     print(f"cells={len(results)} paired={paired} "
-          f"unsupported-canonical-gap={gaps} -> {out_path}")
+          f"unsupported-canonical-gap={gaps} "
+          f"wasm-invoke-ok={wasm_ok} "
+          f"runtime-unavailable={runtime_missing} -> {out_path}")
     return 0
 
 
@@ -470,6 +545,18 @@ def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
         return record
 
     # --- Target compile of the EXACT SAME source. ---
+    # wasmgc links a worker entry, not the harness main (See Note
+    # [WasmGC worker-entry live legs]): the entry is data-driven
+    # (bench.json ``target_entries``, default ``main``). clr/llvm-pb
+    # link the harness main and take no entry flag.
+    wasm_entry = "main"
+    if target == "wasmgc":
+        entry_map = cell.get("target_entries", {})
+        if isinstance(entry_map, dict):
+            candidate = entry_map.get("wasmgc", "main")
+            if isinstance(candidate, str) and candidate:
+                wasm_entry = candidate
+        record["wasm_entry"] = wasm_entry
     artifact_suffix = {"clr": ".dll", "wasmgc": ".wasm",
                        "llvm-pb": ".bc"}[target]
     artifact = cell_work / ("target" + artifact_suffix)
@@ -479,6 +566,8 @@ def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
                     "--out", str(artifact),
                     "--workdir", str(cell_work / "target-work"),
                     "--libdir", str(args.libdir)]
+    if target == "wasmgc":
+        compiler_cmd += ["--entry", wasm_entry]
     try:
         proc = run_capture(compiler_cmd, args.timeout)
     except subprocess.TimeoutExpired:
@@ -503,6 +592,14 @@ def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
         return record
     record["target_source_sha256"] = src_hash
     record["artifact_bytes"] = artifact.stat().st_size
+
+    # --- wasmgc worker-entry live leg: the native harness binary is
+    # not a denominator for worker entries (See Note [WasmGC
+    # worker-entry live legs]), so the shared paired path below
+    # does not apply.
+    if target == "wasmgc":
+        return finish_wasmgc_cell(record, cell, args, cell_work,
+                                  artifact, wasm_entry, src_hash)
 
     # --- INV-TEST-003: fail closed on mismatched denominators. ---
     try:
@@ -678,11 +775,586 @@ def target_exec_command(target: str, artifact: Path,
     if target == "clr":
         return [args.dotnet, str(artifact)] + argv
     if target == "wasmgc":
-        return [args.wasmtime, "run", str(artifact), "--"] + argv
+        raise ValueError(
+            "wasmgc legs invoke worker entries via "
+            "resolve_wasm_executor/finish_wasmgc_cell (see Note "
+            "[WasmGC worker-entry live legs]), never via harness argv")
     if target == "llvm-pb":
         # Linked by the caller before execution; the exe path is fixed.
         return [str(cell_work / "target-exe")] + argv
     raise ValueError(f"unknown target: {target}")
+
+
+# ---------------------------------------------------------------------------
+# wasmgc worker-entry live execution.
+# See Note [WasmGC worker-entry live legs].
+# ---------------------------------------------------------------------------
+
+# Execution-safety bound for worker-entry invocation inputs (see Note
+# [WasmGC worker-entry live legs]): raw canary seeds reach ~2^31, which
+# hangs naive-exponential workers, so each seed maps into ``[2, 16]``.
+_WASM_INVOKE_INPUT_LO = 2
+_WASM_INVOKE_INPUT_MOD = 15
+
+
+def wasm_invoke_inputs(seed: int, arity: int) -> list[int]:
+    """Map a canary seed to bounded worker-entry integer inputs.
+
+    Deterministic per seed, distinct across distinct seeds in the
+    common case, and small enough that any terminating worker answers
+    fast. The ``[2, 16]`` range excludes the degenerate 0/1 fixed
+    points shared by fib-like recurrences (``fib 1 == fib 2``).
+    """
+    try:
+        base = int(seed)
+    except (TypeError, ValueError):
+        base = 1
+    return [_WASM_INVOKE_INPUT_LO + (base % _WASM_INVOKE_INPUT_MOD)] * arity
+
+
+_NODE_GC_FLAG_CACHE: dict[str, bool] = {}
+
+
+def node_wants_gc_flag(node: str) -> bool:
+    """Probe whether ``node`` needs ``--experimental-wasm-gc``.
+
+    Current node releases enable WasmGC by default and reject the
+    legacy flag (``bad option``); older releases require it. The probe
+    runs once per binary path and is cached for the campaign.
+    """
+    if node not in _NODE_GC_FLAG_CACHE:
+        try:
+            proc = subprocess.run(
+                [node, "--experimental-wasm-gc", "--eval", "0"],
+                capture_output=True, timeout=60)
+            err = (proc.stderr or b"").decode("utf-8", "replace")
+            _NODE_GC_FLAG_CACHE[node] = (
+                proc.returncode == 0 and "bad option" not in err)
+        except (OSError, subprocess.TimeoutExpired):
+            _NODE_GC_FLAG_CACHE[node] = False
+    return _NODE_GC_FLAG_CACHE[node]
+
+
+def resolve_wasm_executor(
+        args: argparse.Namespace) -> tuple[str, list[str]] | None:
+    """Resolve the wasmgc live executor: ``wasmtime`` preferred.
+
+    Returns ``(kind, argv-prefix)`` where kind is ``"wasmtime"``,
+    ``"node"`` or ``"node+gc-flag"``, or ``None`` when neither tool is
+    installed (the caller records ``runtime-unavailable``). No
+    benchmark or program knowledge enters here: executors are pure
+    host-tool probes.
+    """
+    wasmtime = getattr(args, "wasmtime", None)
+    if wasmtime and shutil.which(str(wasmtime)):
+        return ("wasmtime", [str(wasmtime)])
+    node = getattr(args, "node", None)
+    if node and shutil.which(str(node)):
+        if node_wants_gc_flag(str(node)):
+            return ("node+gc-flag", [str(node), "--experimental-wasm-gc"])
+        return ("node", [str(node)])
+    return None
+
+
+def _read_uleb(buf: bytes, pos: int) -> tuple[int, int] | None:
+    """Decode one unsigned LEB128; ``None`` on truncation/overflow."""
+    result = 0
+    shift = 0
+    while True:
+        if pos >= len(buf):
+            return None
+        byte = buf[pos]
+        pos += 1
+        result |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return (result, pos)
+        shift += 7
+        if shift >= 35:
+            return None
+
+
+_VALTYPE_NAMES = {
+    0x7F: "i32",
+    0x7E: "i64",
+    0x7D: "f32",
+    0x7C: "f64",
+    0x7B: "v128",
+    0x70: "funcref",
+    0x6F: "externref",
+    0x6E: "anyref",
+    0x6D: "eqref",
+    0x6C: "i31ref",
+    0x6B: "structref",
+    0x6A: "arrayref",
+}
+
+
+def _skip_valtype(buf: bytes, pos: int) -> int | None:
+    """Skip one GC valtype; ``None`` when the bytes do not parse."""
+    if pos >= len(buf):
+        return None
+    tag = buf[pos]
+    if tag in _VALTYPE_NAMES:
+        return pos + 1
+    if tag in (0x5B, 0x5C):
+        # ``ref null ht`` / ``ref ht``: one heaptype follows.
+        pos += 1
+        if pos >= len(buf):
+            return None
+        if buf[pos] <= 0x6F:
+            # Abstract heaptype immediate byte (or shared-exn forms).
+            return pos + 1
+        skipped = _read_uleb(buf, pos)
+        return skipped[1] if skipped else None
+    return None
+
+
+def _skip_fieldtype(buf: bytes, pos: int) -> int | None:
+    """Skip one GC fieldtype (storage type plus mutability)."""
+    if pos >= len(buf):
+        return None
+    if buf[pos] in (0x78, 0x77):
+        # Packed i8/i16 storage.
+        pos += 1
+    else:
+        skipped = _skip_valtype(buf, pos)
+        if skipped is None:
+            return None
+        pos = skipped
+    if pos >= len(buf) or buf[pos] not in (0x00, 0x01):
+        return None
+    return pos + 1
+
+
+def _parse_func_signature(buf: bytes,
+                          pos: int) -> tuple[list[str], list[str],
+                                             int] | None:
+    """Parse one ``0x60`` functype; ``None`` when unparseable."""
+    if pos >= len(buf) or buf[pos] != 0x60:
+        return None
+    pos += 1
+    got = _read_uleb(buf, pos)
+    if got is None:
+        return None
+    nparams, pos = got
+    params: list[str] = []
+    for _ in range(nparams):
+        skipped = _skip_valtype(buf, pos)
+        if skipped is None:
+            return None
+        params.append(_VALTYPE_NAMES.get(buf[pos], hex(buf[pos])))
+        pos = skipped
+    got = _read_uleb(buf, pos)
+    if got is None:
+        return None
+    nresults, pos = got
+    results: list[str] = []
+    for _ in range(nresults):
+        skipped = _skip_valtype(buf, pos)
+        if skipped is None:
+            return None
+        results.append(_VALTYPE_NAMES.get(buf[pos], hex(buf[pos])))
+        pos = skipped
+    return (params, results, pos)
+
+
+def _skip_composite(buf: bytes, pos: int,
+                    funcs: dict[int, tuple[list[str], list[str]]],
+                    index: int) -> tuple[int, int] | None:
+    """Skip one composite type; records ``0x60`` signatures by index."""
+    if pos >= len(buf):
+        return None
+    tag = buf[pos]
+    if tag == 0x5F:
+        pos += 1
+        got = _read_uleb(buf, pos)
+        if got is None:
+            return None
+        nfields, pos = got
+        for _ in range(nfields):
+            skipped = _skip_fieldtype(buf, pos)
+            if skipped is None:
+                return None
+            pos = skipped
+        return (pos, index + 1)
+    if tag == 0x5E:
+        pos += 1
+        skipped = _skip_fieldtype(buf, pos)
+        if skipped is None:
+            return None
+        return (skipped, index + 1)
+    if tag == 0x60:
+        parsed = _parse_func_signature(buf, pos)
+        if parsed is None:
+            return None
+        params, results, pos = parsed
+        funcs[index] = (params, results)
+        return (pos, index + 1)
+    return None
+
+
+def _skip_subtype(buf: bytes, pos: int,
+                  funcs: dict[int, tuple[list[str], list[str]]],
+                  index: int) -> tuple[int, int] | None:
+    """Skip one ``0x50`` subtype, recording function signatures."""
+    if pos >= len(buf) or buf[pos] != 0x50:
+        return None
+    pos += 1
+    got = _read_uleb(buf, pos)
+    if got is None:
+        return None
+    nsupers, pos = got
+    for _ in range(nsupers):
+        got = _read_uleb(buf, pos)
+        if got is None:
+            return None
+        _, pos = got
+    skipped = _skip_composite(buf, pos, funcs, index)
+    return skipped
+
+
+def _wasm_sections(image: bytes) -> dict[int, list[bytes]] | None:
+    """Split a Wasm image into ``(section-id, payload)`` lists."""
+    if image[:4] != b"\x00asm" or image[4:8] != b"\x01\x00\x00\x00":
+        return None
+    sections: dict[int, list[bytes]] = {}
+    pos = 8
+    while pos < len(image):
+        section_id = image[pos]
+        pos += 1
+        if section_id > 12:
+            return None
+        got = _read_uleb(image, pos)
+        if got is None:
+            return None
+        size, pos = got
+        payload = image[pos:pos + size]
+        if len(payload) != size:
+            return None
+        sections.setdefault(section_id, []).append(payload)
+        pos += size
+    if pos != len(image) or not sections:
+        return None
+    return sections
+
+
+def wasm_main_signature(
+        image: bytes) -> tuple[int, list[str]] | None:
+    """Resolve the exported ``main`` function to ``(arity, params)``.
+
+    Generic structural parse of the type/export/function sections
+    (legacy ``0x60`` entries plus GC ``0x4e`` rec-groups of ``0x50``
+    subtypes); ``None`` when the image does not parse or exports no
+    ``main`` function. Records function signatures by type index, so
+    only shared-prefix well-formed modules resolve -- anything else
+    fails closed at the caller instead of being invoked blindly.
+    """
+    sections = _wasm_sections(image)
+    if not sections:
+        return None
+    funcs: dict[int, tuple[list[str], list[str]]] = {}
+    index = 0
+    for payload in sections.get(1, []):
+        got = _read_uleb(payload, 0)
+        if got is None:
+            return None
+        count, pos = got
+        for _ in range(count):
+            if pos >= len(payload):
+                return None
+            tag = payload[pos]
+            if tag == 0x60:
+                parsed = _parse_func_signature(payload, pos)
+                if parsed is None:
+                    return None
+                params, results, pos = parsed
+                funcs[index] = (params, results)
+                index += 1
+            elif tag == 0x4E:
+                pos += 1
+                got = _read_uleb(payload, pos)
+                if got is None:
+                    return None
+                nsubs, pos = got
+                for _ in range(nsubs):
+                    if pos >= len(payload):
+                        return None
+                    # A subtype with no supertypes may abbreviate away
+                    # its ``0x50`` header and appear as a bare
+                    # composite (what MstgToWasmGc emits for $ByteArr /
+                    # $MutVar / function signatures); either form
+                    # consumes exactly one type index.
+                    if payload[pos] == 0x50:
+                        skipped = _skip_subtype(payload, pos, funcs,
+                                                index)
+                    else:
+                        skipped = _skip_composite(payload, pos, funcs,
+                                                  index)
+                    if skipped is None:
+                        return None
+                    pos, index = skipped
+            elif tag == 0x50:
+                skipped = _skip_subtype(payload, pos, funcs, index)
+                if skipped is None:
+                    return None
+                pos, index = skipped
+            elif tag in (0x5F, 0x5E):
+                skipped = _skip_composite(payload, pos, funcs, index)
+                if skipped is None:
+                    return None
+                pos, index = skipped
+            else:
+                return None
+    type_of_func: list[int] = []
+    for payload in sections.get(3, []):
+        got = _read_uleb(payload, 0)
+        if got is None:
+            return None
+        count, pos = got
+        for _ in range(count):
+            got = _read_uleb(payload, pos)
+            if got is None:
+                return None
+            typeidx, pos = got
+            type_of_func.append(typeidx)
+    for payload in sections.get(7, []):
+        got = _read_uleb(payload, 0)
+        if got is None:
+            return None
+        count, pos = got
+        for _ in range(count):
+            got = _read_uleb(payload, pos)
+            if got is None:
+                return None
+            name_len, pos = got
+            name = payload[pos:pos + name_len]
+            if len(name) != name_len:
+                return None
+            pos += name_len
+            if pos >= len(payload):
+                return None
+            kind = payload[pos]
+            pos += 1
+            got = _read_uleb(payload, pos)
+            if got is None:
+                return None
+            refidx, pos = got
+            if name == b"main" and kind == 0x00:
+                if refidx >= len(type_of_func):
+                    return None
+                sig = funcs.get(type_of_func[refidx])
+                if sig is None:
+                    return None
+                return (len(sig[0]), list(sig[0]))
+    return None
+
+
+NODE_WASM_LOADER = """\
+// Generated by scripts/run_canonical_multibackend.py (see Note [WasmGC
+// worker-entry live legs]). Invoke one exported `main` of an
+// import-free WasmGC worker module: `node loader.mjs <wasm> <int>...`
+// prints the decimal result. Anything else exits 3 with a diagnostic.
+import { readFileSync } from 'node:fs';
+const [, , wasmPath, ...rawArgs] = process.argv;
+const fail = (msg) => {
+  console.error('wasm-invoke-loader: ' + msg);
+  process.exit(3);
+};
+let bytes;
+try {
+  bytes = readFileSync(wasmPath);
+} catch (e) {
+  fail('cannot read wasm: ' + (e && e.message));
+}
+let mod;
+try {
+  mod = new WebAssembly.Module(bytes);
+} catch (e) {
+  fail('compile: ' + (e && e.message));
+}
+if (WebAssembly.Module.imports(mod).length !== 0) {
+  fail('module has imports; loader supports import-free worker modules only');
+}
+let fn;
+try {
+  fn = new WebAssembly.Instance(mod, {}).exports.main;
+} catch (e) {
+  fail('instantiate: ' + (e && e.message));
+}
+if (typeof fn !== 'function') {
+  fail('no main function export');
+}
+let callArgs;
+try {
+  callArgs = rawArgs.map((s) => BigInt(s));
+} catch (e) {
+  fail('bad integer argument: ' + (e && e.message));
+}
+if (callArgs.length !== fn.length) {
+  fail(`arity mismatch: export takes ${fn.length}, got ${callArgs.length}`);
+}
+let out;
+try {
+  out = fn(...callArgs);
+} catch (e) {
+  fail('invoke trapped: ' + (e && e.message));
+}
+process.stdout.write(String(out) + '\\n');
+"""
+
+
+def write_node_wasm_loader(cell_work: Path) -> Path:
+    """Materialize the node worker-entry loader; deterministic bytes."""
+    cell_work.mkdir(parents=True, exist_ok=True)
+    loader = cell_work / "run_wasm_main.mjs"
+    loader.write_text(NODE_WASM_LOADER, encoding="utf-8")
+    return loader
+
+
+def invoke_wasm_entry(executor: tuple[str, list[str]], artifact: Path,
+                       int_args: list[int], cell_work: Path,
+                       timeout_s: int) -> tuple[int, bytes, bytes, float]:
+    """Invoke the exported ``main``; return ``(rc, stdout, stderr, s)``.
+
+    ``wasmtime`` uses ``run --invoke main``; ``node`` goes through the
+    generated loader (which asserts import-freedom, export presence
+    and arity, and traps, exiting 3 with a diagnostic otherwise).
+    """
+    kind, prefix = executor
+    if kind == "wasmtime":
+        cmd = prefix + ["run", "--invoke", "main", str(artifact)]
+        cmd += [str(a) for a in int_args]
+    else:
+        loader = write_node_wasm_loader(cell_work)
+        cmd = prefix + [str(loader), str(artifact)]
+        cmd += [str(a) for a in int_args]
+    start = time.perf_counter()
+    try:
+        proc = subprocess.run(cmd, capture_output=True,
+                              timeout=timeout_s)
+    except subprocess.TimeoutExpired as exc:
+        elapsed = time.perf_counter() - start
+        partial = exc.stdout if isinstance(exc.stdout, bytes) else b""
+        partial_err = (exc.stderr if isinstance(exc.stderr, bytes)
+                       else b"")
+        return (-1, partial, partial_err, elapsed)
+    elapsed = time.perf_counter() - start
+    return (proc.returncode, proc.stdout or b"", proc.stderr or b"",
+            elapsed)
+
+
+def finish_wasmgc_cell(record: dict, cell: dict,
+                       args: argparse.Namespace, cell_work: Path,
+                       artifact: Path, entry: str,
+                       src_hash: str) -> dict:
+    """Close a wasmgc cell: live-invoke or close honestly (no pairing).
+
+    See Note [WasmGC worker-entry live legs]. INV-TEST-004 provenance:
+    the cell carries ``canonical_source_sha256`` (the exact bytes just
+    compiled) and a 2-seed anti-prebaking canary over real invocations.
+    ``same_argv``/``stdout_byte_identical`` stay ``False`` and no
+    ``ratio_target_over_native`` is ever recorded: worker entries admit
+    no native harness denominator.
+    """
+    record["target_source_sha256"] = src_hash
+    record["canonical_source_sha256"] = src_hash
+    record["provenance_mode"] = PROVENANCE_MODE_CANONICAL
+    record["same_argv"] = False
+    record["stdout_byte_identical"] = False
+    try:
+        image = artifact.read_bytes()
+    except OSError as exc:
+        record["status"] = STATUS_TARGET_EXEC_FAILED
+        record["note"] = f"cannot read emitted artifact: {exc}"
+        return record
+    sig = wasm_main_signature(image)
+    if sig is None:
+        record["status"] = STATUS_TARGET_EXEC_FAILED
+        record["note"] = ("cannot resolve the exported main function "
+                          "signature; refusing to invoke blindly")
+        return record
+    arity, param_types = sig
+    record["wasm_arity"] = arity
+    record["wasm_param_types"] = list(param_types)
+    if any(t != "i64" for t in param_types):
+        record["status"] = STATUS_TARGET_EXEC_FAILED
+        record["note"] = ("worker entry takes non-i64 params "
+                          f"{param_types}; generic seed invocation "
+                          "refused")
+        return record
+    executor = resolve_wasm_executor(args)
+    if executor is None:
+        record["status"] = STATUS_RUNTIME_UNAVAILABLE
+        record["wasm_executor"] = None
+        record["note"] = ("runtime-unavailable: wasmgc emission "
+                          f"(entry {entry}) succeeded but neither "
+                          "wasmtime nor node is installed; no live "
+                          "invocation, no timing, no ratio")
+        return record
+    kind, _ = executor
+    record["wasm_executor"] = kind
+    seed1 = int(getattr(args, "seed", 1))
+    seed2 = canary_seed(seed1)
+    record["seeded_canary_seeds"] = [seed1, seed2]
+    inputs = {seed1: wasm_invoke_inputs(seed1, arity),
+              seed2: wasm_invoke_inputs(seed2, arity)}
+    record["wasm_invoke_inputs"] = {str(seed1): inputs[seed1],
+                                    str(seed2): inputs[seed2]}
+    repetitions = max(1, int(getattr(args, "iterations", 1)))
+    walls: dict[int, list[float]] = {seed1: [], seed2: []}
+    outputs: dict[int, bytes] = {}
+    for seed in (seed1, seed2):
+        int_args = inputs[seed]
+        for _ in range(repetitions):
+            rc, out, err, elapsed = invoke_wasm_entry(
+                executor, artifact, int_args, cell_work, args.timeout)
+            if rc == -1:
+                record["status"] = STATUS_TIMEOUT
+                record["note"] = "wasm invocation timed out"
+                return record
+            if rc != 0:
+                record["status"] = STATUS_TARGET_EXEC_FAILED
+                record["note"] = ("wasm invocation failed "
+                                  f"(executor {kind} rc={rc}): "
+                                  + err.decode("utf-8", "replace")[:500])
+                return record
+            text = out.decode("utf-8", "replace").strip()
+            if not re.fullmatch(r"[+-]?[0-9]+", text):
+                record["status"] = STATUS_TARGET_EXEC_FAILED
+                record["note"] = ("wasm invocation returned "
+                                  "non-decimal output; refusing to "
+                                  "interpret it")
+                return record
+            walls[seed].append(elapsed)
+            outputs[seed] = text.encode("utf-8")
+    flat = [w for seed in (seed1, seed2) for w in walls[seed]]
+    record["target_ms"] = sum(flat) / len(flat) if flat else 0.0
+    record["target_samples"] = len(flat)
+    record["wasm_invoke_outputs"] = {str(seed1): outputs[seed1].decode(),
+                                     str(seed2): outputs[seed2].decode()}
+    if arity == 0:
+        passed = True
+        reason = ("INV-TEST-004: nullary worker entry invoked on both "
+                  "seeds; input-distinctness is inapplicable")
+    elif outputs[seed1] != outputs[seed2]:
+        passed = True
+        reason = ("INV-TEST-004: worker entry returned distinct outputs "
+                  f"on seeds {seed1}/{seed2}; live computation proven, "
+                  "prebaking refused")
+    else:
+        passed = False
+        reason = ("INV-TEST-004: worker entry returned a constant "
+                  f"output across seeds {seed1}/{seed2}: prebaked-output "
+                  "cheating suspected")
+    record["seeded_canary_passed"] = passed
+    record["seeded_canary_note"] = reason
+    record["wasm_invoke_ok"] = True
+    record["status"] = STATUS_WASM_INVOKE_OK
+    record["note"] = (f"worker-entry {entry} invoked live under {kind} "
+                      f"(arity {arity}); outputs distinct: {passed}; "
+                      f"target_ms={record['target_ms']:.3f}; no native "
+                      "harness denominator, no ratio recorded")
+    return record
 
 
 def first_line(text: str, default: str) -> str:

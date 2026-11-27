@@ -21,12 +21,16 @@
 --   backedge value per tail-call site) and tail self-calls become
 --   branches to the header instead of calls. Non-tail recursion stays
 --   a direct call, which is always correct.
--- * Every other tail-position call carries a tail marker: uniform
---   signatures lower to @musttail@, all remaining direct calls,
---   closure dispatches (whose tail-mode arms return directly) and
---   apply trampolines carry @tail@ (see Note [Tail-Call Fastcc
---   Continuation Jumps]), so direct self/mutual tail recursion holds
---   O(1) native stack at any depth.
+-- * Every other tail-position direct call carries @musttail@ or a
+--   @tail@ hint by shape: uniform register-only signatures lower to
+--   @musttail@; register-only callees with differing parameters,
+--   same-layout spilling callees (via the caller's incoming
+--   @%overflow@ slot), and heap-allocated spilling shapes lower to
+--   @musttail@ wherever the counts verify and to @tail@ otherwise
+--   (see Note [Tail-Call Fastcc Continuation Jumps]), so direct
+--   self/mutual/worker-loop tail recursion holds O(1) native stack
+--   at any depth. Closure dispatches (whose tail-mode arms return
+--   directly) and apply trampolines carry @tail@.
 -- * Nullary closures (thunks and top-level constructor RHSs) are
 --   allocated once as typed fat-slot heap objects ('objType') and
 --   memoized: the first @case@ on one calls @mstg.forceThunk ::
@@ -183,7 +187,7 @@ import LlvmProtoTable
 import qualified Data.ByteString as BS
 import Data.Char (isAlphaNum, ord)
 import Debug.Trace (trace)
-import Data.List (find, isInfixOf, isPrefixOf, sortBy)
+import Data.List (find, isInfixOf, isPrefixOf, nub, sortBy)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word32, Word64)
@@ -3427,43 +3431,68 @@ lowerJoinedAlts ctx scrut bindAlt assigned = do
 -- Self-tail-recursive top-level functions lower to SSA phi backedge
 -- loops; every other tail call must still hold O(1) native stack or
 -- deep mutual recursion (100k+ iterations) overflows it
--- ('INV-STACK-001', 'INV-STACK-004'). The lowering marks every
--- tail-position call by shape:
+-- ('INV-STACK-001', 'INV-STACK-004'). Direct tail-position calls
+-- ('lowerDirectTail') pick their jump shape by register and overflow
+-- layout, so saturated worker loops through local join points (which
+-- no single-function phi loop covers) also hold O(1) stack:
 --
 -- * A uniform-signature direct callee (identical register parameters
 --   and result, so the LLVM verifier accepts a guaranteed tail call)
 --   with no packed @%overflow@ parameters lowers to @musttail@,
 --   holding O(1) stack without any RTS bounce.
--- * Any other tail-position direct call ('lowerDirectTail' fallback),
---   closure-dispatch call ('dispatchApply' tail mode, whose arms
---   return directly with no join block), trampoline call
---   ('emitApplyTramp', always directly returned) and trampoline-arm
---   call ('emitApplyCall' in tail mode) carries the @tail@ marker: a
---   pure optimization hint the backend honors with a jump wherever
---   the shape allows (and silently ignores elsewhere), so it can
---   never change semantics. The bounded direct-depth fuel counter
---   keeps ticking in the fallback path, accounting-only until the
---   top-level scheduler loop exists.
+-- * A register-only callee (no @%overflow@ parameters) with a
+--   differing parameter list but the same result lowers to a @tail@
+--   hint: only registers cross the jump, so no caller-stack address
+--   can dangle wherever the backend honors it.
+-- * A spilling callee whose overflow layout matches the caller's
+--   reuses the caller's incoming @ptr %overflow@ slot as loop
+--   scratch: the next lanes are stored there ('storeOverflowArgs')
+--   and the same pointer crosses a @musttail@ jump (the
+--   'lowerLoopFun' backedge trick, generalized to cross-function
+--   same-layout tail calls). Sound: the slot names ancestor-owned
+--   memory that outlives the jump, the caller is dead past the jump,
+--   and every reader consumed the lanes at entry, so no live reader
+--   observes the overwrite.
+-- * Any other spilling callee heap-allocates its overflow struct
+--   ('heapOverflowArgs': one libc-'malloc' cell, sized at 8 bytes
+--   per lane, which always covers the backend's scalar lanes) and
+--   crosses by @musttail@ when the parameter counts verify, else by
+--   @tail@ hint. Heap memory outlives the jump, so no caller-stack
+--   address crosses; one small allocation per call keeps O(1)
+--   native stack with heap growth linear in tail-call count (freed
+--   at process exit), matching this backend's existing per-iteration
+--   constructor traffic.
+--
+-- Any other tail-position direct call ('lowerDirectTail' fallback),
+-- closure-dispatch call ('dispatchApply' tail mode, whose arms
+-- return directly with no join block), trampoline call
+-- ('emitApplyTramp', always directly returned) and trampoline-arm
+-- call ('emitApplyCall' in tail mode) carries the @tail@ marker: a
+-- pure optimization hint the backend honors with a jump wherever
+-- the shape allows (and silently ignores elsewhere), so it can
+-- never change semantics. The bounded direct-depth fuel counter
+-- keeps ticking in the fallback path, accounting-only until the
+-- top-level scheduler loop exists.
 --
 -- A tail call (hint or guarantee) hands the callee the caller's stack
 -- frame when the backend acts on it, so no caller-stack address may
--- cross one. The packed @%overflow@ struct is caller-allocated
--- ('buildOverflowStruct' uses 'alloca'); passing its address across a
--- frame-reusing jump leaves the callee reading clobbered stack (its
--- own spills land on the popped frame first), miscompiling to
--- nondeterministic garbage. Spilling tail calls therefore demote to
--- plain calls ('tailKindFor' at every 'directCall' and at the
--- 'lowerDirectTail' @musttail@ site; the guard there additionally
--- routes them through the fuel-accounting fallback): O(1) native
--- stack holds for register-only tail shapes, while spilling shapes
--- stay correct plain calls. Purely a codegen-safety demotion, never
--- a semantics change.
+-- cross one. The packed @%overflow@ struct built by 'callWith' is
+-- caller-allocated ('buildOverflowStruct' uses 'alloca'); passing
+-- its address across a frame-reusing jump leaves the callee reading
+-- clobbered stack (its own spills land on the popped frame first),
+-- miscompiling to nondeterministic garbage. That is why spilling
+-- tail shapes never forward the 'callWith' alloca: they either reuse
+-- the incoming slot (same layout) or a heap cell (any other layout).
+-- Value-position calls ('callWith' via 'directCall') keep the old
+-- demotion ('tailKindFor' drops the marker for spilling shapes).
+-- Purely a codegen-safety discipline, never a semantics change.
 --
 -- Value-position calls always carry 'TailNone': identical codegen to
 -- before on every non-tail path.
 -- See Note [Tail-Call Fastcc Continuation Jumps] at 'callWith',
--- 'lowerAppPlain', 'emitApplyTramp', 'dispatchApply' and
--- 'lowerDirectTail'.
+-- 'lowerAppPlain', 'emitApplyTramp', 'dispatchApply',
+-- 'lowerDirectTail', 'tailCallActuals', 'finishDirectTail' and
+-- 'heapOverflowArgs'.
 --
 -- | Value-position expression: produces an SSA value in the current block.
 -- A nullary application is a variable reference, not a call.
@@ -3569,6 +3598,26 @@ lowerTail ctx self sig expr = case expr of
         AstApp bottomCallee _ | isBottomCallee bottomCallee -> do
           _ <- lowerVal ctx expr
           retBottom (sigRet sig)
+        AstApp joinCallee [] -> do
+          -- A tail-position jump to a known local function (a join
+          -- continuation such as a worker loop's @$j@ exits) is a
+          -- genuine tail call, not a value: route it through
+          -- 'lowerDirectTail' so it carries @musttail@ or a @tail@
+          -- hint instead of consuming a native frame per iteration
+          -- (see Note [Tail-Call Fastcc Continuation Jumps]).
+          -- Unknown callees keep the value-position lowering below.
+          foundJoin <- lookupEnv joinCallee
+          case foundJoin of
+            Just (EVFun _ joinSig joinVals)
+              | sigRet joinSig == sigRet sig
+                && map snd joinVals
+                  == sigUserRegs joinSig ++ sigOverflow joinSig ->
+                lowerDirectTail ctx self sig joinCallee []
+            _ -> do
+              (v, t) <- lowerVal ctx expr
+              out <- coerceTo (v, t) (sigRet sig)
+              _ <- emit (IRet (Just (sigRet sig, out)))
+              pure ()
         _ -> do
           (v, t) <- lowerVal ctx expr
           out <- coerceTo (v, t) (sigRet sig)
@@ -3601,20 +3650,80 @@ storeOverflowArgs sig slot vals = do
         pure ()
   mapM_ store (zip [0 :: Int ..] vals)
 
--- | Tail-position direct call (ADR 0033 mitigation 1): a
--- uniform-signature callee (identical register parameters and
--- result, so the LLVM verifier accepts a guaranteed tail call) with
--- no packed @%overflow@ parameters lowers to @musttail@, holding
--- O(1) native stack without any RTS bounce ('INV-STACK-001'). A
--- @musttail@ call hands the callee the caller's stack frame, so a
--- spilling callee (whose packed struct 'buildOverflowStruct' keeps
--- in a caller 'alloca') would read clobbered memory. Any other
--- cross-function tail call
--- decrements the bounded 'capDirectDepthInit' fuel
--- ('INV-STACK-004') and lowers to a direct @tail@ call plus return
--- (see Note [Tail-Call Fastcc Continuation Jumps]): the marker is a
--- pure hint, so semantics never change while eligible shapes (direct
--- self/mutual recursion, closure dispatch) compile to jumps.
+-- | Capability-forwarding actuals for a direct tail call (see Note
+-- [Tail-Call Fastcc Continuation Jumps]): captured values plus
+-- explicit arguments coerced to the callee's user slots, split into
+-- the leading '%cap', register lanes, and overflow lanes.
+tailCallActuals
+  :: Sig -> [(LlvmValue, LlvmType)] -> [AstArg] -> M ([LlvmValue], [LlvmValue], [LlvmValue])
+tailCallActuals calleeSig freevals args = do
+  actuals <- mapM lowerArg args
+  let given = freevals ++ actuals
+      full = sigUserRegs calleeSig ++ sigOverflow calleeSig
+  if length given /= length full
+    then lowerFail
+      ("MstgToLlvmBitcode: tail call arity differs from parameters")
+    else pure ()
+  coerced <- mapM (uncurry coerceTo') (zip given full)
+  let (keptU, ovfU) =
+        splitAt (length (sigUserRegs calleeSig)) coerced
+  capVs <- if sigCap calleeSig then (: []) <$> capActual else pure []
+  pure (capVs, keptU, ovfU)
+  where
+    coerceTo' (v, t) want = coerceTo (v, t) want
+
+-- | Emit a direct tail call and return its value directly (the
+-- @musttail@ discipline: the call value, or nothing for @void@,
+-- flows straight into @ret@). See Note [Tail-Call Fastcc
+-- Continuation Jumps].
+finishDirectTail :: TailKind -> Sig -> String -> [LlvmValue] -> M ()
+finishDirectTail tk calleeSig name argVals = do
+  let funTy =
+        TyFun (sigRet calleeSig) (sigParams calleeSig) False
+      call =
+        ICall tk CCFast funTy (ValGlobal name) argVals []
+  if sigRet calleeSig == TyVoid
+    then do
+      _ <- emit call
+      _ <- emit (IRet Nothing)
+      pure ()
+    else do
+      val <- emitV call
+      _ <- emit (IRet (Just (sigRet calleeSig, val)))
+      pure ()
+
+-- | Heap-allocate a spilling callee's overflow argument struct for a
+-- tail call (see Note [Tail-Call Fastcc Continuation Jumps]): one
+-- libc-'malloc' cell holding the overflow lanes in declaration
+-- order. Every backend lane is at most 8 bytes wide with at most
+-- 8-byte alignment ('repType'), so 8 bytes per lane always covers
+-- the struct; heap memory outlives the frame-reusing jump, so no
+-- caller-stack address crosses it.
+heapOverflowArgs :: Sig -> [LlvmValue] -> M LlvmValue
+heapOverflowArgs calleeSig ovfU = do
+  let nLanes = length (sigOverflow calleeSig)
+      bytes = intConst i64 (8 * toInteger nLanes)
+  heap <-
+    emitV
+      (ICall TailNone CCC (TyFun TyPtr [i64] False)
+        (ValGlobal "malloc")
+        [bytes]
+        [])
+  storeOverflowArgs calleeSig heap ovfU
+  pure heap
+
+-- | Tail-position direct call (ADR 0033 mitigation 1): the jump shape
+-- follows the register/overflow table in Note [Tail-Call Fastcc
+-- Continuation Jumps]. A @musttail@ call hands the callee the
+-- caller's stack frame, so no caller-stack address may cross it:
+-- uniform register-only shapes carry @musttail@, same-layout
+-- spilling shapes reuse the caller's incoming @%overflow@ slot, and
+-- any other spilling shape heap-allocates its struct. Any remaining
+-- cross-function tail call decrements the bounded
+-- 'capDirectDepthInit' fuel ('INV-STACK-004') and lowers to a direct
+-- call plus return: the marker is a pure hint, so semantics never
+-- change while eligible shapes (direct self/mutual recursion,
+-- closure dispatch) compile to jumps.
 lowerDirectTail
   :: Ctx -> AstIdent -> Sig -> AstIdent -> [AstArg] -> M ()
 lowerDirectTail ctx _self sig callee args = do
@@ -3632,42 +3741,51 @@ lowerDirectTail ctx _self sig callee args = do
         && sigRet calleeSig == sigRet sig
         -- A @musttail@ call hands the callee the caller's stack
         -- frame, so no caller-stack address may cross it. The packed
-        -- @%overflow@ struct is caller-allocated ('buildOverflowStruct'
-        -- uses 'alloca'), hence spilling tail calls take the @tail@
-        -- fallback below instead (see Note [Tail-Call Fastcc
-        -- Continuation Jumps]).
+        -- @%overflow@ struct built by 'callWith' is caller-allocated
+        -- ('buildOverflowStruct' uses 'alloca'), hence spilling tail
+        -- shapes take the branches below instead (see Note
+        -- [Tail-Call Fastcc Continuation Jumps]).
         && null (sigOverflow calleeSig) -> do
-          actuals <- mapM lowerArg args
-          let given = freevals ++ actuals
-              full = sigUserRegs calleeSig ++ sigOverflow calleeSig
-          if length given /= length full
-            then lowerFail
-              ("MstgToLlvmBitcode: tail call arity differs from parameters")
-            else pure ()
-          coerced <- mapM (uncurry coerceTo') (zip given full)
-          let (keptU, ovfU) =
-                splitAt (length (sigUserRegs calleeSig)) coerced
-          capVs <- if sigCap calleeSig then (: []) <$> capActual else pure []
-          ovfPtr <- case sigOverflow calleeSig of
-            [] -> pure []
-            _ -> (: []) <$> buildOverflowStruct calleeSig ovfU
-          let funTy =
-                TyFun (sigRet calleeSig) (sigParams calleeSig) False
-              call =
-                ICall (tailKindFor calleeSig TailMustTail) CCFast funTy
-                  (ValGlobal name)
-                  (capVs ++ keptU ++ ovfPtr) []
-          -- A @musttail@ call must be returned directly: the call
-          -- value (or @void@) flows straight into @ret@.
-          if sigRet calleeSig == TyVoid
-            then do
-              _ <- emit call
-              _ <- emit (IRet Nothing)
-              pure ()
-            else do
-              val <- emitV call
-              _ <- emit (IRet (Just (sigRet sig, val)))
-              pure ()
+          (capVs, keptU, _) <- tailCallActuals calleeSig freevals args
+          finishDirectTail (tailKindFor calleeSig TailMustTail) calleeSig name
+            (capVs ++ keptU)
+    Just (name, calleeSig, freevals)
+      | sigRet calleeSig == sigRet sig
+        && null (sigOverflow calleeSig) -> do
+          -- Register-only callee with differing parameters: only
+          -- registers cross, so a @tail@ hint is sound (see Note
+          -- [Tail-Call Fastcc Continuation Jumps]).
+          (capVs, keptU, _) <- tailCallActuals calleeSig freevals args
+          finishDirectTail TailCall calleeSig name (capVs ++ keptU)
+    Just (name, calleeSig, freevals)
+      | sigRet calleeSig == sigRet sig
+        && not (null (sigOverflow calleeSig))
+        && sigOverflow calleeSig == sigOverflow sig -> do
+          -- Same overflow layout as the caller: store the next lanes
+          -- into the caller's incoming @ptr %overflow@ slot
+          -- (ancestor-owned memory that outlives the jump) and cross
+          -- by @musttail@ (see Note [Tail-Call Fastcc Continuation
+          -- Jumps]). The slot is the caller's trailing register
+          -- parameter ('mkSig' packs exactly there).
+          (capVs, keptU, ovfU) <- tailCallActuals calleeSig freevals args
+          let incoming = ValArg (length (sigParams sig) - 1)
+          storeOverflowArgs calleeSig incoming ovfU
+          finishDirectTail TailMustTail calleeSig name
+            (capVs ++ keptU ++ [incoming])
+    Just (name, calleeSig, freevals)
+      | sigRet calleeSig == sigRet sig
+        && not (null (sigOverflow calleeSig)) -> do
+          -- Any other spilling callee: heap-allocate the overflow
+          -- struct so no caller-stack address crosses the jump, then
+          -- @musttail@ when the counts verify, else a @tail@ hint
+          -- (see Note [Tail-Call Fastcc Continuation Jumps]).
+          (capVs, keptU, ovfU) <- tailCallActuals calleeSig freevals args
+          heap <- heapOverflowArgs calleeSig ovfU
+          let tk =
+                if sigParams calleeSig == sigParams sig
+                  then TailMustTail
+                  else TailCall
+          finishDirectTail tk calleeSig name (capVs ++ keptU ++ [heap])
     _ -> do
       tickDirectDepth
       -- An unknown function value in tail position must produce the
@@ -3692,8 +3810,6 @@ lowerDirectTail ctx _self sig callee args = do
               out <- coerceTo (v, t) (sigRet sig)
               _ <- emit (IRet (Just (sigRet sig, out)))
               pure ()
-  where
-    coerceTo' (v, t) want = coerceTo (v, t) want
 
 currentBlock :: M String
 currentBlock = M $ \st -> Right (stCur st, st)
@@ -3848,6 +3964,165 @@ tupleOf :: [LlvmType] -> LlvmType
 tupleOf [t] = t
 tupleOf ts = TyStruct False ts
 
+-- Note [Case-Binder Capture Completion]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A nested closure (@let@\/@let-no-escape@ thunk or function) is
+-- outlined to direct @fastcc@ code whose only inputs are its
+-- captured free variables plus explicit parameters: the outlined
+-- body starts from 'ctxTops' ('withFuncBody'), so every locally
+-- bound name the body references must arrive as a capture. The
+-- declared @free@ list comes from the producer pipeline and is
+-- occasionally stale: a case-scrutinee binder (GHC's @ds@\/@ds1@
+-- default binders, e.g. the @sieve (p : xs)@ spine matched in
+-- @thunk-sieve@ and @wheel-sieve1@) referenced inside a nested
+-- thunk\/@let@\/@lam@ is live in the enclosing environment
+-- ('lowerCaseVal' binds it before lowering alternatives) but
+-- missing from the declared list, so outlining refused loudly
+-- (@free variable not in scope@) instead of capturing it.
+--
+-- 'completedNames' repairs the missing side generally, with no
+-- binder-name special-casing: the body's own syntactic free
+-- variables ('freeInExpr', which mirrors lowering's binding
+-- structure exactly -- closure parameters, the case scrutinee
+-- binder plus alternative binders, let\/let-no-escape binders, and
+-- nested closure parameters are removed) resolve best-effort
+-- ('resolveCompleted'), dropping names that resolve without an
+-- environment entry (zero-width @void@ actuals, erased state
+-- tokens, nullary base constants, standard handles, 'Eq'
+-- dictionaries and the synthesized 'fst' projection, see
+-- 'lowerVar' and Note [Strict Higher-Order List Combinators]).
+-- 'keepDeclared' repairs the stale side: declared entries the body
+-- never uses (e.g. a variable abstracted into a nested closure's
+-- parameters without updating the enclosing list, as in the
+-- @thunk-sieve@\/@wheel-sieve1@ @ds@\/@ds1@ closures) are dropped
+-- instead of failing the capture. Dropping is sound: captures only
+-- supply body uses, and fellow-call forwarding always goes through
+-- a body use of the fellow. Completed names that resolve nowhere
+-- are skipped, leaving their use sites to the existing handling
+-- (identity-consumed builtin arguments keep working; genuinely
+-- unbound names still refuse loudly at the use). When the declared
+-- list is already accurate and complete both repairs are no-ops,
+-- so working programs lower bit-identically.
+-- See Note [Case-Binder Capture Completion] at 'completedNames',
+-- 'keepDeclared', 'resolveCompleted', 'freeInExpr', 'lowerLocalBind'
+-- and 'memberInfo'.
+--
+-- | Free variables referenced by an argument (literals bind nothing).
+freeInArg :: AstArg -> [AstIdent]
+freeInArg (AstVar ident) = [ident]
+freeInArg (AstLitArg _) = []
+
+-- | Free variables referenced by an expression, in order of first
+-- occurrence (see Note [Case-Binder Capture Completion]). The
+-- traversal mirrors lowering's binding structure ('lowerVal' binds
+-- the case scrutinee binder and alternative binders before their
+-- bodies, 'lowerLetBinds' binds let binders, 'emitFunCode' binds
+-- closure parameters), so every name reported is genuinely live at
+-- its use site. Names bound by an enclosing construct are removed
+-- by 'freeInAlt'\/'freeInExpr' (case and let binders) or by the
+-- caller ('completeFree' drops closure parameters, 'expandRecFree'
+-- drops fellow rec-group members).
+freeInExpr :: AstExpr -> [AstIdent]
+freeInExpr expr = case expr of
+  AstApp callee args -> callee : concatMap freeInArg args
+  AstLit _ -> []
+  AstCon _ args _ -> concatMap freeInArg args
+  AstOp _ args _ _ -> concatMap freeInArg args
+  AstCase scrut binder _ alts ->
+    freeInExpr scrut
+      ++ filter (/= binderIdent binder) (concatMap freeInAlt alts)
+  AstLet _ binds body ->
+    exceptAll (bindIdents binds) (concatMap freeInBind binds ++ freeInExpr body)
+  AstLetNoEscape _ binds body ->
+    exceptAll (bindIdents binds) (concatMap freeInBind binds ++ freeInExpr body)
+  AstTick _ body -> freeInExpr body
+  where
+    bindIdents binds = [binderIdent binder | AstBind binder _ <- binds]
+    exceptAll idents = filter (`notElem` idents)
+
+-- | Free variables referenced by one case alternative: the body
+-- minus the alternative binders (the scrutinee binder is removed by
+-- 'freeInExpr', see Note [Case-Binder Capture Completion]).
+freeInAlt :: AstAlt -> [AstIdent]
+freeInAlt (AstAlt _ binders body) =
+  filter (`notElem` map binderIdent binders) (freeInExpr body)
+
+-- | Free variables referenced by one binding's right-hand side
+-- (see Note [Case-Binder Capture Completion]): a nested closure
+-- contributes its body minus its own parameters (bound, never free
+-- from the outside), exactly as lowering binds them in 'emitFunCode'.
+freeInBind :: AstBind -> [AstIdent]
+freeInBind (AstBind _ rhs) = case rhs of
+  AstClosure _ _ _ args body _ _ ->
+    filter (`notElem` map binderIdent args) (freeInExpr body)
+  AstConRhs _ _ args _ -> concatMap freeInArg args
+
+-- | Names that never need capturing because their use sites consume
+-- them without an environment entry: the zero-width void actual,
+-- the erased state token, and nullary base constants (see
+-- 'lowerVar'); the standard handles (compared by identity in
+-- 'hPutStr2Builtin', see Note [Standard Handles]); and
+-- GHC-generated 'Eq' dictionaries (matched by identity and ignored
+-- in 'lookupBuiltin', see Note [Structural Assoc Lookup]); and the
+-- external 'fst' projection (matched by identity and synthesized in
+-- 'mapBuiltin', see Note [Strict Higher-Order List Combinators]).
+keepFree :: AstIdent -> Bool
+keepFree ident
+  | isVoidPrim ident = False
+  | isRealWorldPrim ident = False
+  | ident == stdoutIdent || ident == stderrIdent = False
+  | isEqDictIdent ident = False
+  | isBaseFn ident "GHC.Internal.Data.Tuple" "fst" = False
+  | otherwise = case baseConst ident of
+      Just _ -> False
+      Nothing -> True
+
+-- | GHC-generated 'Eq' dictionary identifier (see 'isEqDictArg' and
+-- Note [Structural Assoc Lookup]): matched by identity at 'lookup'
+-- use sites and never resolved through the environment, so it needs
+-- no capture.
+isEqDictIdent :: AstIdent -> Bool
+isEqDictIdent ident =
+  identEntity ident == BindingEntity
+    && identNamespace ident == "v"
+    && "$fEq" `isPrefixOf` identName ident
+    && identParent ident == Nothing
+    && identOrdinal ident == Nothing
+    && identUnit ident /= Nothing
+    && (identModule ident == Just "GHC.Internal.Classes"
+          || identModule ident == Just "GHC.Internal.Base"
+          || "$s$" `isInfixOf` identName ident)
+
+-- | Names added by body completion (see Note [Case-Binder Capture
+-- Completion]): body references minus the declared list, minus
+-- closure parameters, and minus names that need no environment
+-- entry. A no-op when the declared list is complete.
+completedNames :: [AstBinder] -> [AstIdent] -> AstExpr -> [AstIdent]
+completedNames params declared body =
+  [ ident
+  | ident <- bodyUses
+  , ident `notElem` declared
+  , ident `notElem` paramIdents
+  , keepFree ident
+  ]
+  where
+    paramIdents = map binderIdent params
+    bodyUses = nub (freeInExpr body)
+
+-- | Declared names the body actually uses (see Note [Case-Binder
+-- Capture Completion]): stale pipeline entries (referenced nowhere
+-- in the body, e.g. a variable abstracted into a nested closure's
+-- parameters without updating the enclosing list, as in the
+-- @thunk-sieve@\/@wheel-sieve1@ @ds@\/@ds1@ closures) are dropped
+-- instead of failing the capture. Dropping is sound: captures only
+-- supply body uses, and fellow-call forwarding always goes through
+-- a body use of the fellow.
+keepDeclared :: [AstIdent] -> AstExpr -> [AstIdent]
+keepDeclared declared body =
+  [ident | ident <- declared, ident `elem` bodyUses]
+  where
+    bodyUses = nub (freeInExpr body)
+
 -- | Resolve a free variable in the enclosing environment for capture.
 -- Top-level functions resolve through 'ctxTops' in every outlined
 -- body and are skipped; local functions are captured by code name
@@ -3855,27 +4130,39 @@ tupleOf ts = TyStruct False ts
 -- constructor ('conTwin', e.g. @[]@ captured by a list-building
 -- closure) resolves through its shared nullary global. Anything else
 -- missing is a loud refusal.
-resolveFreeOpt :: Ctx -> AstIdent -> M (Maybe Capture)
-resolveFreeOpt ctx ident = do
+-- | Attempt capture resolution: 'Just (Just cap)' is capturable,
+-- 'Just Nothing' resolves globally and is skipped, 'Nothing' is
+-- unresolvable in the enclosing environment (see Note [Case-Binder
+-- Capture Completion]).
+tryResolveFree :: Ctx -> AstIdent -> M (Maybe (Maybe Capture))
+tryResolveFree ctx ident = do
   found <- lookupEnv ident
   case found of
-    Just (EVVal v t) -> pure (Just (CapVal ident (v, t)))
+    Just (EVVal v t) -> pure (Just (Just (CapVal ident (v, t))))
     Just (EVFun code sig vals) -> case lookup ident (ctxTops ctx) of
-      Just (EVFun _ _ _) -> pure Nothing
-      _ -> pure (Just (CapFun ident code sig vals))
+      Just (EVFun _ _ _) -> pure (Just Nothing)
+      _ -> pure (Just (Just (CapFun ident code sig vals)))
     Just (EVStr name len) -> do
       (v, t) <- useString name len
-      pure (Just (CapVal ident (v, t)))
+      pure (Just (Just (CapVal ident (v, t))))
     Nothing -> do
       twin <- lookupEnv (conTwin ident)
       case twin of
-        Just (EVVal v t) -> pure (Just (CapVal ident (v, t)))
+        Just (EVVal v t) -> pure (Just (Just (CapVal ident (v, t))))
         -- Top-level, external, and builtin callees resolve globally
         -- at their direct-call use sites ('lowerAppPlain' and
         -- 'lowerBuiltinApp'), so capturing them is never needed.
-        _ | isGlobalCallee ctx ident -> pure Nothing
-        _ -> lowerFail
-          ("MstgToLlvmBitcode: free variable not in scope: " ++ show ident)
+        _ | isGlobalCallee ctx ident -> pure (Just Nothing)
+        _ -> pure Nothing
+
+resolveFreeOpt :: Ctx -> AstIdent -> M (Maybe Capture)
+resolveFreeOpt ctx ident = do
+  mcap <- tryResolveFree ctx ident
+  case mcap of
+    Just cap -> pure cap
+    Nothing ->
+      lowerFail
+        ("MstgToLlvmBitcode: free variable not in scope: " ++ show ident)
 
 -- | Callees that resolve globally at direct-call use sites and never
 -- need capturing: module tops, module/external signatures, and the
@@ -3900,6 +4187,17 @@ resolveCaptured ctx free = do
   resolved <- mapM (resolveFreeOpt ctx) free
   pure [entry | Just entry <- resolved]
 
+-- | Best-effort capture for body-completed names (see Note
+-- [Case-Binder Capture Completion]): names that resolve nowhere in
+-- the enclosing environment are skipped, leaving their use sites to
+-- the existing handling (identity-consumed builtin arguments keep
+-- working; genuinely unbound names still refuse loudly at the
+-- use). The declared list stays strict ('resolveCaptured').
+resolveCompleted :: Ctx -> [AstIdent] -> M [Capture]
+resolveCompleted ctx idents = do
+  mcaps <- mapM (tryResolveFree ctx) idents
+  pure [cap | Just (Just cap) <- mcaps]
+
 checkNonRecSelf :: AstBinder -> [AstIdent] -> M ()
 checkNonRecSelf binder free =
   if binderIdent binder `elem` free
@@ -3919,18 +4217,23 @@ checkNonRecSelf binder free =
 lowerLocalBind :: Ctx -> AstBind -> M ()
 lowerLocalBind ctx (AstBind binder rhs) = case rhs of
   AstClosure update _ free args body _ _ -> do
-    checkNonRecSelf binder free
+    -- See Note [Case-Binder Capture Completion]: the used declared
+    -- names resolve strictly, body-completed names best-effort.
+    let newNames = completedNames args free body
+        keepDecl = keepDeclared free body
+    checkNonRecSelf binder (free ++ newNames)
     resultTys <- rhsTypes ctx (binderIdent binder) [] rhs
+    declCaps <- resolveCaptured ctx keepDecl
+    newCaps <- resolveCompleted ctx newNames
+    let caps = declCaps ++ newCaps
     if null args && update /= "jumped-to"
       then do
         codeName <- freshCode "let.thunk"
-        caps <- resolveCaptured ctx free
         emitThunkCode ctx codeName caps resultTys [] body
         obj <- allocThunkObject codeName caps
         bindEnv (binderIdent binder) (EVVal obj TyPtr)
       else do
         codeName <- freshCode "let.fun"
-        caps <- resolveCaptured ctx free
         paramTys <- mapM argRepType args
         triple <- getTriple
         let sig =
@@ -4045,7 +4348,17 @@ memberInfo ctx expandRecFree types (AstBind binder rhs) = do
   case rhs of
     AstClosure update _ free args body _ _ -> do
       codeName <- freshCode "let.rec"
-      caps <- resolveCaptured ctx (expandRecFree free)
+      -- See Note [Case-Binder Capture Completion]: the used declared
+      -- names expand and resolve strictly, body-completed names
+      -- expand with them and resolve best-effort.
+      let newNames = completedNames args free body
+          keepDecl = keepDeclared free body
+          declExpanded = expandRecFree keepDecl
+          allExpanded = expandRecFree (keepDecl ++ newNames)
+          newExpanded = [x | x <- allExpanded, x `notElem` declExpanded]
+      declCaps <- resolveCaptured ctx declExpanded
+      newCaps <- resolveCompleted ctx newExpanded
+      let caps = declCaps ++ newCaps
       paramTys <- mapM argRepType args
       triple <- getTriple
       let sig =
@@ -8695,16 +9008,7 @@ resolveLookupTags ctx = do
 -- base 'Eq' module, or a specialization thereof (the '$s$' marker GHC
 -- adds when specializing, which user code never carries).
 isEqDictArg :: AstArg -> Bool
-isEqDictArg (AstVar ident) =
-  identEntity ident == BindingEntity
-    && identNamespace ident == "v"
-    && "$fEq" `isPrefixOf` identName ident
-    && identParent ident == Nothing
-    && identOrdinal ident == Nothing
-    && identUnit ident /= Nothing
-    && (identModule ident == Just "GHC.Internal.Classes"
-          || identModule ident == Just "GHC.Internal.Base"
-          || "$s$" `isInfixOf` identName ident)
+isEqDictArg (AstVar ident) = isEqDictIdent ident
 isEqDictArg _ = False
 
 -- | 'GHC.Internal.List.lookup' over an assoc list (see Note

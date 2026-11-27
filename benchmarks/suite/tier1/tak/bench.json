@@ -11,6 +11,9 @@
     "y": 12,
     "z": 6
   },
+  "target_entries": {
+    "wasmgc": "$wtak"
+  },
   "parameter_bounds": {
     "x": [
       8,
