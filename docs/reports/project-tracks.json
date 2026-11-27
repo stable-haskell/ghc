@@ -411,7 +411,8 @@
         "mb-s390x-slice2: s390x NCG Slice 2 remaining relocation/ABI coverage (est 30m / actual 20m, 2026-11-27)",
         "ppc64-ncg-slice2: ppc64 NCG Slice 2 remaining relocation/ABI coverage (est 30m / actual 21m, 2026-11-27)",
         "wasmgc-s17-exn-table: WasmGC Slice 17 structured try_table unwinding + mask-restore (est 25m / actual 7m, 2026-11-28)",
-        "multiarch-s12-s11-s9-dwarf2: AArch64 S9 W^X, PPC64 S12 VSX BF16, s390x S11 GOT/4GB, ImageWriter DWARFv5 S2 (2026-11-28)"
+        "multiarch-s12-s11-s9-dwarf2: AArch64 S9 W^X, PPC64 S12 VSX BF16, s390x S11 GOT/4GB, ImageWriter DWARFv5 S2 (2026-11-28)",
+        "mb-canon-s12-wasmgc: Canonical multibackend S12 wasmgc live execution + 7-bench LLVM/CLR matrix (est 60m / actual 72m, 2026-11-28)"
       ],
       "engine_pct": 97,
       "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2",

@@ -754,6 +754,19 @@
       "started_at": "2026-11-28T07:20:38+09:00",
       "status": "completed",
       "track_id": "flagship-apps"
+    },
+    {
+      "actual_min": 72,
+      "completed_at": "2026-11-28T07:57:42+09:00",
+      "delta_min": 12,
+      "est_min": 60,
+      "notes": "Canonical multibackend S12 wasmgc live + LLVM/CLR 7-bench matrix",
+      "ratio": 1.2,
+      "resource_class": "M",
+      "slice_id": "mb-canon-s12-wasmgc",
+      "started_at": "2026-11-28T06:44:53+09:00",
+      "status": "completed",
+      "track_id": "mstg-multibackend"
     }
   ],
   "schema": "estimate-calibration.v1"
