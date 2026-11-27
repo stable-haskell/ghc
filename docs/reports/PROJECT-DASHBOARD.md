@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `94513bdce` - master - Generated 2026-11-27 02:36 UTC.
+HEAD `99c7595ae` - master - Generated 2026-11-27 02:38 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -14,7 +14,7 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 194 commits; 7d: 580; 14d: 890; 28d: 1667; 56d: 4867; peak 203/hr at 2026-09-21T20.
+Last 24h: 194 commits; 7d: 581; 14d: 891; 28d: 1668; 56d: 4868; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -61,6 +61,7 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `99c7595ae` 2026-11-27 11:37 [GEN] chore(dashboard): extend micro-heatmap to 90d x 24h with one-line top pace sparkline
 - `94513bdce` 2026-11-27 11:28 [STACKAGE] chore(integrate): reconcile Batch-21 SourceDriver.Request overload, native-cli libdir, and triad checks
 - `4aa9d29c7` 2026-11-27 11:24 [GEN] Dashboard: unified 56d x 24h micro-heatmap with overlaid daily-pace sparkline
 - `506eb4841` 2026-11-27 10:44 [CAS/IR] feat(lane21): drop-in ghc/ghc-pkg/cabal shims backed by java backend and pkg-cas
@@ -96,7 +97,6 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 - `c0609a0ae` 2026-11-27 09:32 [STACKAGE] docs(goals): add Goal 0036 drop-in stock toolchain UX (ghc, cabal-install, hls)
 - `6239993ef` 2026-11-27 09:25 [GEN] chore(dashboard): 09:24 JST harvest refresh with P0/P1/P2 and L/M/H/X badges
 - `1c0ca5d58` 2026-11-27 09:24 [CONSOLIDATION] refactor(native-hs): fold 8 micro-islands into codegen/frontend-tools/driver (Lane 6F)
-- `0be295bd9` 2026-11-27 09:24 [GEN] feat(ghcd): Lane 12 single installed ghcd binary (--lsp/--dap/--mcp + --health)
 
 ## Dependency Graph
 
@@ -155,7 +155,7 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 11.0h (done ~2026-11-27 13:36 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 11.0h (done ~2026-11-27 13:38 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calibrated ETA ~6.0h.
 
@@ -196,6 +196,7 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 
 ## Recent master Landings
 
+- `99c7595ae` 2026-11-27 11:37 [GEN] chore(dashboard): extend micro-heatmap to 90d x 24h with one-line top pace sparkline
 - `94513bdce` 2026-11-27 11:28 [STACKAGE] chore(integrate): reconcile Batch-21 SourceDriver.Request overload, native-cli libdir, and triad checks
 - `4aa9d29c7` 2026-11-27 11:24 [GEN] Dashboard: unified 56d x 24h micro-heatmap with overlaid daily-pace sparkline
 - `506eb4841` 2026-11-27 10:44 [CAS/IR] feat(lane21): drop-in ghc/ghc-pkg/cabal shims backed by java backend and pkg-cas
@@ -231,7 +232,6 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 - `c0609a0ae` 2026-11-27 09:32 [STACKAGE] docs(goals): add Goal 0036 drop-in stock toolchain UX (ghc, cabal-install, hls)
 - `6239993ef` 2026-11-27 09:25 [GEN] chore(dashboard): 09:24 JST harvest refresh with P0/P1/P2 and L/M/H/X badges
 - `1c0ca5d58` 2026-11-27 09:24 [CONSOLIDATION] refactor(native-hs): fold 8 micro-islands into codegen/frontend-tools/driver (Lane 6F)
-- `0be295bd9` 2026-11-27 09:24 [GEN] feat(ghcd): Lane 12 single installed ghcd binary (--lsp/--dap/--mcp + --health)
 
 ## Remote Hosts
 

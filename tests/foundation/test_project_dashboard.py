@@ -1076,10 +1076,13 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
             r'aria-label="hourly commit activity heatmap"', html_text)
         self.assertIsNotNone(match)
         width, height = int(match.group(1)), int(match.group(2))
-        # Single unified 90x24 grid with one-line top sparkline:
-        # 36 + (90*5-1) = 485 wide, 25 + (24*5-1) + 18 = 162 tall.
-        self.assertEqual((width, height), (485, 162))
-        self.assertIn('width="485" height="162"', html_text)
+        # Single unified 90x24 grid with one-line top sparkline + rotated X labels:
+        # 36 + (90*5-1) = 485 wide, 25 + (24*5-1) + 34 = 178 tall.
+        self.assertEqual((width, height), (485, 178))
+        self.assertIn('width="485" height="178"', html_text)
+        self.assertIn('transform="rotate(-45 ', html_text)
+        self.assertIn('class="gantt-now"', html_text)
+        self.assertIn('stroke="#ef4444"', html_text)
         # Tight header pills + sparse row/day labels + inline legend.
         for token in ("pace", "00h", "06h", "12h", "18h", "23h", "Less", "More",
                       'class="hm-head"', 'class="hm-sub"',
@@ -1285,7 +1288,7 @@ class WaterfallAndMicroHeatmapTest(unittest.TestCase):
             r'<svg viewBox="0 0 (\d+) (\d+)"[^>]*'
             r'aria-label="hourly commit activity heatmap"', html_text)
         self.assertIsNotNone(match)
-        self.assertLessEqual(int(match.group(2)), 165)
+        self.assertLessEqual(int(match.group(2)), 185)
         for token in ("pace", "00h", "06h", "12h", "18h", "23h", "Less", "More",
                       'class="hm-hour"', 'id="hm-tip"',
                       'class="hm-trend"'):

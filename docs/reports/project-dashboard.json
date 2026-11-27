@@ -57,12 +57,12 @@
     "p0_ready": 4,
     "p0_unblockers": 5
   },
-  "commits_14d": 890,
+  "commits_14d": 891,
   "commits_24h": 194,
-  "commits_28d": 1667,
-  "commits_56d": 4867,
-  "commits_72h": 341,
-  "commits_7d": 580,
+  "commits_28d": 1668,
+  "commits_56d": 4868,
+  "commits_72h": 342,
+  "commits_7d": 581,
   "daily_56d": [
     {
       "count": 15,
@@ -285,7 +285,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 109,
+      "count": 110,
       "day": "2026-11-27"
     }
   ],
@@ -333,7 +333,7 @@
       ],
       "testsuite-pixel": [
         "aarch64-darwin-3.lan: jvm-graal-normal: 2,264/10,796 (21.0%)",
-        "wt-w30: b22_2a_pixel_numeric_and_codegen"
+        "wt-w30: b22_2b_pixel_typecheck_or_indexed"
       ]
     }
   },
@@ -343,8 +343,8 @@
     "total": 378
   },
   "gantt": {
-    "anchor_epoch": 1795746960,
-    "anchor_utc": "2026-11-27 02:36 UTC",
+    "anchor_epoch": 1795747080,
+    "anchor_utc": "2026-11-27 02:38 UTC",
     "items": [
       {
         "end_min": 180,
@@ -904,7 +904,7 @@
     ],
     "makespan_min": 660,
     "parallelism_factor": 3.94,
-    "projected_done_utc": "2026-11-27 13:36 UTC",
+    "projected_done_utc": "2026-11-27 13:38 UTC",
     "slots": {
       "local_h": 1,
       "local_lm": 6,
@@ -912,8 +912,8 @@
     },
     "total_work_min": 2600
   },
-  "generated_utc": "2026-11-27 02:36 UTC",
-  "head": "94513bdce",
+  "generated_utc": "2026-11-27 02:38 UTC",
+  "head": "99c7595ae",
   "hourly_14d": {
     "2026-08-30T00": 0,
     "2026-08-30T01": 0,
@@ -3062,7 +3062,7 @@
     "2026-11-27T08": 8,
     "2026-11-27T09": 15,
     "2026-11-27T10": 24,
-    "2026-11-27T11": 3,
+    "2026-11-27T11": 4,
     "2026-11-27T12": 0,
     "2026-11-27T13": 0,
     "2026-11-27T14": 0,
@@ -5224,7 +5224,7 @@
     "2026-11-27T08": 8,
     "2026-11-27T09": 15,
     "2026-11-27T10": 24,
-    "2026-11-27T11": 3,
+    "2026-11-27T11": 4,
     "2026-11-27T12": 0,
     "2026-11-27T13": 0,
     "2026-11-27T14": 0,
@@ -5524,7 +5524,7 @@
       "hour": "2026-11-27T10"
     },
     {
-      "count": 3,
+      "count": 4,
       "hour": "2026-11-27T11"
     }
   ],
@@ -5736,6 +5736,15 @@
     "total": 10796
   },
   "recent_commits": [
+    {
+      "author": "Moritz Angermann",
+      "body": "",
+      "domain": "GEN",
+      "full_sha": "99c7595ae7ac647691785abb7da2ffbec3365010",
+      "sha": "99c7595ae",
+      "subject": "chore(dashboard): extend micro-heatmap to 90d x 24h with one-line top pace sparkline",
+      "when": "2026-11-27 11:37"
+    },
     {
       "author": "Moritz Angermann",
       "body": "- Add 11-argument delegating constructor on SourceDriver.Request for\n  caller/test compatibility alongside 12-argument extraSourceSpellings.\n- Symlink native-cli/lib -> pinned GHC libdir during canonical-multibackend-build.\n- Check driver module declaration uniqueness post-commit in test_batch21_slot1b_folds_triad.py.\n- Preserve CLUSTER.issubset lock in test_testsuite_fail_bucket_21a_triad.py as upstream oracle PASS count grows.\n- Refresh flag-sprawl registry (378 flags in sync).\n\nGoal-0005-Category: none",
@@ -6049,15 +6058,6 @@
       "full_sha": "1c0ca5d5816b011031fac5cbfd04d27782cc3c68",
       "sha": "1c0ca5d58",
       "subject": "refactor(native-hs): fold 8 micro-islands into codegen/frontend-tools/driver (Lane 6F)",
-      "when": "2026-11-27 09:24"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Complete the single-executable ghcd CLI entrypoint from one shared\nengine/binary: --lsp (Content-Length-framed LSP roundtrip), --dap\n(Content-Length-framed DAP roundtrip incl. new launch stop-on-entry),\n--mcp (newline-delimited MCP roundtrip incl. new ghcd.type_at position\nquery and ghcd.eval_shadow shadow peek, both callable via tools/call\nwhile tools/list stays at the ten normative tools), plus --version /\n--health probes. Unknown flags, truncated frames, malformed payloads,\nand unknown tools/methods fail closed deterministically.\n\nShip the INV-QUAL-007 + / - / regression triad in\ntests/foundation/test_ghcd_single_binary_triad.py: builds ghcd once\nwith ghc -Wall -Werror on PATH, drives all three modes over real\nstdin/stdout pipes, and pins concurrent/sequential state isolation.",
-      "domain": "GEN",
-      "full_sha": "0be295bd95b92421db0fb4de78180fc6c0349dd4",
-      "sha": "0be295bd9",
-      "subject": "feat(ghcd): Lane 12 single installed ghcd binary (--lsp/--dap/--mcp + --health)",
       "when": "2026-11-27 09:24"
     }
   ],
@@ -7054,7 +7054,7 @@
   "worktrees": [
     {
       "ahead": 2,
-      "behind": 43,
+      "behind": 44,
       "branch": "feat/b15-ghcd-and-ccs",
       "dirty": true,
       "head": "62f6b29c4",
@@ -7065,20 +7065,20 @@
       "task": "b22_3a_finish_pkg_cas_gc_and_fuzz"
     },
     {
-      "ahead": 1,
-      "behind": 27,
+      "ahead": 2,
+      "behind": 28,
       "branch": "feat/b18-pixel-buckets",
-      "dirty": true,
-      "head": "4badbde3c",
+      "dirty": false,
+      "head": "51dbe4270",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
       "running": true,
       "stale": false,
-      "task": "b22_2a_pixel_numeric_and_codegen"
+      "task": "b22_2b_pixel_typecheck_or_indexed"
     },
     {
       "ahead": 0,
-      "behind": 0,
+      "behind": 1,
       "branch": "feat/b17-canonical-and-th-cpp",
       "dirty": false,
       "head": "94513bdce",
@@ -7090,7 +7090,7 @@
     },
     {
       "ahead": 0,
-      "behind": 0,
+      "behind": 1,
       "branch": "feat/b18-w43-and-islands",
       "dirty": true,
       "head": "94513bdce",
@@ -7102,7 +7102,7 @@
     },
     {
       "ahead": 1,
-      "behind": 2,
+      "behind": 3,
       "branch": "feat/lane22-ghcd-fuzz207",
       "dirty": false,
       "head": "3b098999b",
@@ -7114,7 +7114,7 @@
     },
     {
       "ahead": 11,
-      "behind": 541,
+      "behind": 542,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -7126,7 +7126,7 @@
     },
     {
       "ahead": 1,
-      "behind": 2,
+      "behind": 3,
       "branch": "feat/lane23-cas-ghc-lib",
       "dirty": false,
       "head": "71e852820",
@@ -7138,7 +7138,7 @@
     },
     {
       "ahead": 1,
-      "behind": 2,
+      "behind": 3,
       "branch": "feat/lane24-ghcd-install-cutover",
       "dirty": false,
       "head": "d4c54a4af",
@@ -7150,7 +7150,7 @@
     },
     {
       "ahead": 1,
-      "behind": 2,
+      "behind": 3,
       "branch": "feat/lane25-qual-notes-linter",
       "dirty": false,
       "head": "3c08c02ed",
@@ -7162,7 +7162,7 @@
     },
     {
       "ahead": 1,
-      "behind": 2,
+      "behind": 3,
       "branch": "feat/dashboard-56d-overlay-sparkline",
       "dirty": false,
       "head": "0a0dc1d6e",
@@ -7174,7 +7174,7 @@
     },
     {
       "ahead": 1,
-      "behind": 2,
+      "behind": 3,
       "branch": "feat/lane26-stackage-ffi-shims",
       "dirty": false,
       "head": "2992983c6",
@@ -7186,7 +7186,7 @@
     },
     {
       "ahead": 0,
-      "behind": 272,
+      "behind": 273,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -7198,7 +7198,7 @@
     },
     {
       "ahead": 0,
-      "behind": 742,
+      "behind": 743,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -7210,7 +7210,7 @@
     },
     {
       "ahead": 0,
-      "behind": 33,
+      "behind": 34,
       "branch": "feat/lane13-flag-sprawl-retire",
       "dirty": false,
       "head": "6239993ef",
@@ -7222,7 +7222,7 @@
     },
     {
       "ahead": 0,
-      "behind": 470,
+      "behind": 471,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -7234,7 +7234,7 @@
     },
     {
       "ahead": 1,
-      "behind": 238,
+      "behind": 239,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -7246,7 +7246,7 @@
     },
     {
       "ahead": 1,
-      "behind": 402,
+      "behind": 403,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -7258,7 +7258,7 @@
     },
     {
       "ahead": 1,
-      "behind": 228,
+      "behind": 229,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -7270,7 +7270,7 @@
     },
     {
       "ahead": 1,
-      "behind": 33,
+      "behind": 34,
       "branch": "feat/lane19-hls-dropin-wrapper",
       "dirty": false,
       "head": "358a3621e",
@@ -7282,7 +7282,7 @@
     },
     {
       "ahead": 5,
-      "behind": 753,
+      "behind": 754,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -7294,7 +7294,7 @@
     },
     {
       "ahead": 1,
-      "behind": 238,
+      "behind": 239,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -7306,7 +7306,7 @@
     },
     {
       "ahead": 1,
-      "behind": 402,
+      "behind": 403,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

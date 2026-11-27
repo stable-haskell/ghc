@@ -1762,6 +1762,17 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
                 f' clip-path="url(#{prefix}gclip{b})">{_esc(it["id"])}</text>')
     if extra_svg:
         parts.append(extra_svg)
+    # Soft red current-time ("Now") marker at t=0 (slides live via JS as time passes).
+    parts.append(
+        f'<line class="gantt-now" x1="{label_w:.1f}" y1="{top - 8}" '
+        f'x2="{label_w:.1f}" y2="{svg_h - 4}" stroke="#ef4444" '
+        'stroke-opacity="0.72" stroke-width="1.5" '
+        f'data-anchor="{int(anchor_epoch)}" data-x0="{label_w}" '
+        f'data-hpx="{hour_px}" data-xmax="{label_w + plot_w:.1f}" '
+        'style="pointer-events:none"/>')
+    parts.append(
+        f'<circle class="gantt-now-dot" cx="{label_w:.1f}" cy="{top - 8}" '
+        'r="3" fill="#ef4444" fill-opacity="0.82" style="pointer-events:none"/>')
     parts.append("</svg>")
     return "".join(parts)
 
@@ -2700,7 +2711,8 @@ function hideTip(el){if(el)el.style.display='none'}
 document.querySelectorAll('.feed li.commit-row').forEach(function(li){function show(e){var d=li.dataset;cTip.innerHTML='<div class="ct-meta"><span class="mono">'+esc(d.fullSha)+'</span><span>'+esc(d.author)+'</span><span class="mono">'+esc(d.when)+'</span><span class="pill slate">'+esc(d.domain)+'</span></div><div class="ct-subj">'+esc(d.subject)+'</div>'+(d.body?'<pre>'+esc(d.body)+'</pre>':'');place(cTip,e.clientX,e.clientY)}li.addEventListener('mouseenter',show);li.addEventListener('mousemove',show);li.addEventListener('mouseleave',function(){hideTip(cTip)})});
 var gMode='track';function setG(m){gMode=m;document.getElementById('gantt-lane').style.display=m==='lane'?'':'none';document.getElementById('gantt-track').style.display=m==='track'?'':'none';document.querySelectorAll('.gantt-toggle button').forEach(function(b){var on=b.getAttribute('data-g')===m;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on?'true':'false')})}
 document.querySelectorAll('.gantt-toggle button').forEach(function(b){b.addEventListener('click',function(){setG(b.getAttribute('data-g'))})});
-document.querySelectorAll('.gantt-bar').forEach(function(b){function show(e){var d=b.dataset;gTip.innerHTML='<div class="ct-subj">'+esc(d.id)+'</div><div>'+esc(d.t)+'</div><div class="ct-meta"><span>'+esc(d.tr)+'</span><span>'+esc(d.p)+'</span><span>'+esc(d.rc)+' - '+esc(d.est)+'m</span></div><div class="mono">'+esc(d.win)+' on '+esc(d.lane)+'</div>';place(gTip,e.clientX,e.clientY)}b.addEventListener('mouseenter',show);b.addEventListener('mousemove',show);b.addEventListener('mouseleave',function(){hideTip(gTip)})});"""
+document.querySelectorAll('.gantt-bar').forEach(function(b){function show(e){var d=b.dataset;gTip.innerHTML='<div class="ct-subj">'+esc(d.id)+'</div><div>'+esc(d.t)+'</div><div class="ct-meta"><span>'+esc(d.tr)+'</span><span>'+esc(d.p)+'</span><span>'+esc(d.rc)+' - '+esc(d.est)+'m</span></div><div class="mono">'+esc(d.win)+' on '+esc(d.lane)+'</div>';place(gTip,e.clientX,e.clientY)}b.addEventListener('mouseenter',show);b.addEventListener('mousemove',show);b.addEventListener('mouseleave',function(){hideTip(gTip)})});
+function tickNow(){var now=Date.now()/1000;document.querySelectorAll('.gantt-now').forEach(function(el){var a=+el.dataset.anchor,x0=+el.dataset.x0,hp=+el.dataset.hpx,xm=+el.dataset.xmax;if(!a||!hp)return;var x=Math.max(x0,Math.min(xm,x0+((now-a)/3600)*hp));el.setAttribute('x1',x.toFixed(1));el.setAttribute('x2',x.toFixed(1));var dot=el.nextElementSibling;if(dot&&dot.classList.contains('gantt-now-dot'))dot.setAttribute('cx',x.toFixed(1));})}tickNow();setInterval(tickNow,60000);"""
 
 
 def _fmt_float(value: object, digits: int = 2) -> str:
@@ -2986,7 +2998,7 @@ def render_hourly_commits(ctx: dict) -> str:
                     pass
         daily = [{"day": ds, "count": by_day.get(ds, 0)} for ds in dates]
     cw, chh, gap = 4, 4, 1
-    ox, y_top, y_bot, top, bottom = 36, 3, 19, 25, 18
+    ox, y_top, y_bot, top, bottom = 36, 3, 19, 25, 34
     pitch = cw + gap
     grid_w = 90 * pitch - gap
     grid_h = 24 * pitch - gap
@@ -3033,6 +3045,7 @@ def render_hourly_commits(ctx: dict) -> str:
         ymid = top + hh * pitch + chh
         cells.append(
             f'<text class="hm-hour" x="0" y="{ymid}">{hh:02d}h</text>')
+    ty = top + grid_h + 10
     for col in (0, 15, 30, 45, 60, 75, 89):
         day = dates[col]
         try:
@@ -3041,8 +3054,8 @@ def render_hourly_commits(ctx: dict) -> str:
             day_label = day
         x = ox + col * pitch + cw / 2.0
         cells.append(
-            f'<text class="hm-day" x="{x:.1f}" y="{top + grid_h + 13}" '
-            f'text-anchor="middle">{_esc(day_label)}</text>')
+            f'<text class="hm-day" x="{x:.1f}" y="{ty}" text-anchor="end" '
+            f'transform="rotate(-45 {x:.1f} {ty})">{_esc(day_label)}</text>')
     grid_svg = (
         f'<svg viewBox="0 0 {svg_w} {svg_h}" width="{svg_w}" height="{svg_h}" role="img" '
         'aria-label="hourly commit activity heatmap">'
