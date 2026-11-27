@@ -7659,6 +7659,18 @@ check-declscc-pkgcas-handoff: ## Build and run the Boot-207 .pkg-cas chunk/inter
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-pkgcas-handoff-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-pkgcas-handoff-check" +RTS -N2 -M512m -RTS
 
+.PHONY: check-declscc-boot207-oracle
+check-declscc-boot207-oracle: ## Build and run the Boot-207 differential rebuild & .pkg-cas speedup oracle suite (multi-module parse->graph->handoff, byte-identical cold/incremental cutover)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/declscc-boot207-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers \
+	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
+	  -main-is Main native-hs/declscc/DeclSccBoot207OracleCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-boot207-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-boot207-oracle-check"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-boot207-oracle-check" +RTS -N2 -M512m -RTS
+
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
 	@nix develop --offline --ignore-environment -c python3 scripts/run_native_vs_jvm_bench.py $(BENCH_ARGS)
