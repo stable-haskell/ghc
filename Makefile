@@ -7092,6 +7092,18 @@ check-ppc64-ncg: ## Build and run the PowerPC64le (ELFv2) Native Code Generator 
 	  -o "$(BUILD_ROOT)/native-cli/bin/ppc64-ncg-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/ppc64-ncg-check" +RTS -M384m -RTS
 
+.PHONY: check-s390x-ncg
+check-s390x-ncg: ## Build and run the s390x ELF64 relocation/GOT-PLT/DWARF-CFI/EhFrame verifier suite (78 assertions)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/s390x-reloc-unwind-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers \
+	 -inative-hs/codegen \
+	  -main-is Main native-hs/codegen/S390xRelocUnwindCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/s390x-reloc-unwind-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/s390x-reloc-unwind-check"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/s390x-reloc-unwind-check" +RTS -M384m -RTS
+
 check-got-info-table: ## Build and run the Post-TNTC Split Info-Table & GOT-Indexed Closure Dispatch suite (218 assertions + LLVM 21/16 + live Mach-O GOT hot-swap)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/got-info-table-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \

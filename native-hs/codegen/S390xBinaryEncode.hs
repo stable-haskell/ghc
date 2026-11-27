@@ -36,7 +36,11 @@
 -- (@b3 a5 00 69 cdgbr@, @b3 a9 f0 69 cgdbr@).
 -- Relocation numbers are the System V values corroborated against
 -- @musl@ @elf.h@: @R_390_PC16DBL=17@, @R_390_PC32DBL=19@,
--- @R_390_64=22@.
+-- @R_390_64=22@. The PIC pair added here (@R_390_PLT32DBL=20@,
+-- @R_390_GOTENT=26@) fills the two position-independent slots of the
+-- same System V s390x supplement table run (@17@-@26@: @PC16DBL@,
+-- @PLT16DBL@, @PC32DBL@, @PLT32DBL@, @GOTPCDBL@, @64@, @PC64@,
+-- @GOT64@, @PLT64@, @GOTENT@); See Note [s390x relocation numbers].
 module S390xBinaryEncode
   ( Reg (..)
   , mkReg
@@ -60,6 +64,7 @@ module S390xBinaryEncode
   , elfClass64
   , relocNumber
   , resolveReloc
+  , halfwordReloc
   , saveAreaBytes
   , slotBackChain
   , slotArgGPR
@@ -167,6 +172,7 @@ data S390xInstr
   | SCDGBR !FReg !Reg -- ^ fixed-to-BFP: @CDGBR f,r@ (signed 64-bit to double)
   | SCGDBR !Reg !FReg !Int -- ^ BFP-to-fixed: @CGDBR r,f,m3@, @M3@ rounding 0..15
   | SBRCL !Int !String -- ^ long branch on mask (0..15) to a label
+  | SJG !String -- ^ unconditional long jump (@JG@ = @BRCL 15@, RIL-c)
   | SLabel !String
   | SComment !String
   deriving (Eq, Ord, Show)
@@ -178,12 +184,41 @@ data SEnc
   | SReloc !SRelocKind !String ![Word8]
   deriving (Eq, Ord, Show)
 
--- | ELF64 s390x relocation kinds used by Slice 1.
+-- | ELF64 s390x relocation kinds: the Slice 1 static trio plus the
+-- PIC pair. See Note [s390x relocation numbers] for the numbering
+-- provenance and the per-kind resolution domains.
 data SRelocKind
   = RK_PC16DBL -- ^ @R_390_PC16DBL@: @(S+A-P)>>1@ for @BRC@
   | RK_PC32DBL -- ^ @R_390_PC32DBL@: @(S+A-P)>>1@ for @LARL@\/@BRASL@
+  | RK_PLT32DBL -- ^ @R_390_PLT32DBL@: @(L+A-P)>>1@, @L@ = PLT slot
+  | RK_GOTENT -- ^ @R_390_GOTENT@: @(G+A-P)>>1@, @G@ = GOT entry address
   | RK_ABS64 -- ^ @R_390_64@: absolute 64-bit (info-table slots)
   deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- Note [s390x relocation numbers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The numbers come from the System V s390x ABI supplement relocation
+-- table, the same source (via @musl@ @elf.h@) that pinned Slice 1's
+-- @R_390_PC16DBL=17@, @R_390_PC32DBL=19@ and @R_390_64=22@. The PIC
+-- pair added here sits in the same contiguous table run:
+--
+-- @
+-- 17 R_390_PC16DBL    18 R_390_PLT16DBL
+-- 19 R_390_PC32DBL    20 R_390_PLT32DBL
+-- 21 R_390_GOTPCDBL   22 R_390_64
+-- 23 R_390_PC64       24 R_390_GOT64
+-- 25 R_390_PLT64      26 R_390_GOTENT
+-- @
+--
+-- Every @*DBL@ computation halves a byte delta, so the assembler and
+-- the linker alike must reject odd (halfword-misaligned) deltas; the
+-- shared 'halfwordReloc' check enforces that plus the signed-32-bit
+-- halfword range for all three 32-bit @*DBL@ kinds. @R_390_PLT32DBL@
+-- resolves against the PLT slot address (@L@), @R_390_GOTENT@ against
+-- the GOT entry address (@G@): passing a direct symbol address to
+-- either is a caller bug the verifier cannot see, so the check suite
+-- pins each kind's number and domain separately. This Note is
+-- referenced by the matching verifier Note in @S390xElfReloc@.
 
 -- | 'True' for hardware-valid register numbers.
 validReg :: Reg -> Bool
@@ -292,6 +327,11 @@ encodeInstr i = case i of
     | otherwise ->
         Just (Just (SReloc RK_PC32DBL l
           ([0xC0, fromIntegral (m `shiftL` 4) + 4] ++ be32 0)))
+  SJG l ->
+    -- @JG label@ is the unconditional extended mnemonic for
+    -- @BRCL 15,label@ (RIL-c @C0 F4@); it assembles — and simulates,
+    -- via the oracle's @MBRCL 15@ path — exactly like one.
+    Just (Just (SReloc RK_PC32DBL l ([0xC0, 0xF4] ++ be32 0)))
   SCSG q1 q3 disp b
     | not (validReg q1) || not (validReg q3) || not (validReg b) -> Nothing
     | disp < 0 || disp > 4095 -> Nothing
@@ -413,6 +453,7 @@ instrLen i = case i of
   SCDGBR _ _ -> 4
   SCGDBR _ _ _ -> 4
   SBRCL _ _ -> 6
+  SJG _ -> 6
 
 -- | Encode a procedure: byte-offset stream with relocations.
 -- Meta instructions contribute no bytes.
@@ -547,35 +588,63 @@ elfDataMSB = 2
 elfClass64 :: Word8
 elfClass64 = 2
 
--- | System V relocation numbers (corroborated against @musl@ @elf.h@).
+-- | System V relocation numbers (See Note [s390x relocation numbers];
+-- corroborated against @musl@ @elf.h@).
 relocNumber :: SRelocKind -> Word32
 relocNumber k = case k of
   RK_PC16DBL -> 17
   RK_PC32DBL -> 19
+  RK_PLT32DBL -> 20
+  RK_GOTENT -> 26
   RK_ABS64 -> 22
 
--- | Resolve a PC-relative relocation: @i2 = (S - P) >> 1@ where @P@
--- is the address of the referencing instruction. Fails closed on odd
--- (halfword-misaligned) deltas and out-of-range targets.
+-- | Shared halfword PC-relative check for the 32-bit @*DBL@ branch and
+-- load kinds (@LARL@, @BRASL@, @BRCL@, @JG@): the byte delta between
+-- the referencing instruction (@P@ = @site@) and the resolved address
+-- (@S@, @L@ or @G@ = @target@, addend already folded in) must be even
+-- — an odd delta is a halfword-misaligned target, not a truncatable
+-- value — and the halved delta must fit the signed 32-bit @i2@
+-- field. Returns the @i2@ halfword count. This is the single choke
+-- point for all long relative branch\/load range checks.
+halfwordReloc :: String -> Word64 -> Word64 -> Either String Word32
+halfwordReloc name site target = do
+  let d = toInteger target - toInteger site
+  if d `mod` 2 /= 0
+    then Left ("s390x: odd " ++ name ++ " delta " ++ show d)
+    else Right ()
+  let h = d `div` 2
+  if h < -2147483648 || h > 2147483647
+    then Left ("s390x: " ++ name ++ " target out of range")
+    else Right (fromIntegral h)
+
+-- | Resolve a relocation to its big-endian field bytes. @site@ is @P@,
+-- the address of the referencing instruction; @target@ is the
+-- addend-folded resolution address whose domain depends on the kind:
+-- the symbol address (@S@) for @PC16DBL@\/@PC32DBL@\/@ABS64@, the PLT
+-- slot address (@L@) for @PLT32DBL@, the GOT entry address (@G@) for
+-- @GOTENT@. Fails closed on odd (halfword-misaligned) deltas and
+-- out-of-range targets.
 resolveReloc :: SRelocKind -> Word64 -> Word64 -> Either String [Word8]
 resolveReloc kind site target = case kind of
   RK_PC16DBL -> do
-    h <- halfDelta site target (-32768) 32767 "PC16DBL"
-    Right (be16 (fromIntegral h :: Word16))
+    let d = toInteger target - toInteger site
+    if d `mod` 2 /= 0
+      then Left ("s390x: odd PC16DBL delta " ++ show d)
+      else Right ()
+    let h = d `div` 2
+    if h < -32768 || h > 32767
+      then Left "s390x: PC16DBL target out of range"
+      else Right (be16 (fromIntegral h :: Word16))
   RK_PC32DBL -> do
-    h <- halfDelta site target (-2147483648) 2147483647 "PC32DBL"
-    Right (be32 (fromIntegral h :: Word32))
+    h <- halfwordReloc "PC32DBL" site target
+    Right (be32 h)
+  RK_PLT32DBL -> do
+    h <- halfwordReloc "PLT32DBL" site target
+    Right (be32 h)
+  RK_GOTENT -> do
+    h <- halfwordReloc "GOTENT" site target
+    Right (be32 h)
   RK_ABS64 -> Right (be64 target)
   where
-    halfDelta :: Word64 -> Word64 -> Integer -> Integer -> String -> Either String Integer
-    halfDelta p s lo hi name = do
-      let d = toInteger s - toInteger p
-      if d `mod` 2 /= 0
-        then Left ("s390x: odd " ++ name ++ " delta " ++ show d)
-        else Right ()
-      let h = d `div` 2
-      if h < lo || h > hi
-        then Left ("s390x: " ++ name ++ " target out of range")
-        else Right h
     be64 :: Word64 -> [Word8]
     be64 v = [ fromIntegral (v `shiftR` n) | n <- [56, 48, 40, 32, 24, 16, 8, 0] ]

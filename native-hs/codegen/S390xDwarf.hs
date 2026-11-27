@@ -1,0 +1,421 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Deterministic big-endian @.eh_frame@ emission and verification for
+-- the s390x NCG.
+--
+-- The section carries one CIE followed by one FDE per function. Every
+-- record length is 32-bit (no @DWARF64@), every record including its
+-- length prefix is a multiple of 8 bytes, and all multi-byte fields
+-- are big-endian. The CFI contract is small and fixed:
+--
+-- * code alignment factor @2@ (halfword instruction units),
+-- * data alignment factor @-8@ (stack grows down 8 bytes at a time),
+-- * return-address column @14@ (@%r14@, the link register),
+-- * every FDE program opens with @DW_CFA_def_cfa %r15, frameSize@, so
+--   the CFA is the caller's stack pointer, and callee-saved registers
+--   are described with @DW_CFA_offset_extended_sf@ in factored units.
+--
+-- 'emitEhFrame' is total over well-formed inputs; 'verifyEhFrame' is
+-- the fail-closed gate (truncation, bad CIE constants, FDEs outside
+-- @.text@, unsorted or overlapping ranges, malformed CFI programs).
+-- See Note [s390x CFI contract] for the rationale.
+module S390xDwarf
+  ( codeAlignFactor
+  , dataAlignFactor
+  , returnAddrColumn
+  , encodeUleb
+  , encodeSleb
+  , decodeUleb
+  , decodeSleb
+  , frameProgram
+  , cieRecord
+  , fdeRecord
+  , emitEhFrame
+  , verifyEhFrame
+  ) where
+
+import Data.Bits (shiftL, shiftR, testBit, (.&.), (.|.))
+import Data.Int (Int64)
+import Data.Word (Word8, Word32, Word64)
+
+-- | Code alignment factor: halfword instruction units.
+codeAlignFactor :: Word64
+codeAlignFactor = 2
+
+-- | Data alignment factor: the stack grows down 8 bytes at a time.
+dataAlignFactor :: Int64
+dataAlignFactor = -8
+
+-- | Return-address column: @%r14@, the link register that @BRASL@
+-- stores into.
+returnAddrColumn :: Word64
+returnAddrColumn = 14
+
+-- | Unsigned LEB128 encoding.
+encodeUleb :: Word64 -> [Word8]
+encodeUleb n
+  | n < 128 = [fromIntegral n]
+  | otherwise = (fromIntegral (n .&. 0x7F) .|. 0x80) : encodeUleb (n `shiftR` 7)
+
+-- | Decode unsigned LEB128, returning the value and bytes consumed.
+-- Fails closed on truncation and on values that do not fit 64 bits.
+decodeUleb :: [Word8] -> Either String (Word64, Int)
+decodeUleb = go 0 0 0
+  where
+    go :: Word64 -> Int -> Int -> [Word8] -> Either String (Word64, Int)
+    go _ _ _ [] = Left "s390x-dwarf: truncated ULEB128"
+    go acc shift count (b : bs)
+      | shift > 63 = Left "s390x-dwarf: ULEB128 overflow"
+      | shift == 63 && (b .&. 0x7E) /= 0 = Left "s390x-dwarf: ULEB128 overflow"
+      | otherwise =
+          let acc' = acc .|. (fromIntegral (b .&. 0x7F) `shiftL` shift)
+              count' = count + 1
+          in if b .&. 0x80 == 0
+             then Right (acc', count')
+             else go acc' (shift + 7) count' bs
+
+-- | Signed LEB128 encoding.
+encodeSleb :: Int64 -> [Word8]
+encodeSleb n = go n
+  where
+    go :: Int64 -> [Word8]
+    go v =
+      let b = fromIntegral (v .&. 0x7F) :: Word8
+          signBit = b .&. 0x40
+          v' = v `shiftR` 7
+          done = (v' == 0 && signBit == 0) || (v' == -1 && signBit /= 0)
+      in if done then [b] else (b .|. 0x80) : go v'
+
+-- | Decode signed LEB128, returning the value and bytes consumed.
+-- Fails closed on truncation and on values outside 'Int64'. Payload
+-- bits accumulate in an 'Integer' so a hostile 10-byte encoding
+-- cannot silently wrap before the range check.
+decodeSleb :: [Word8] -> Either String (Int64, Int)
+decodeSleb bs = case collect 0 0 0 bs of
+  Left err -> Left err
+  Right (bits, nbits, count) ->
+    let v = if nbits == 0 || not (bits `testBit` (nbits - 1))
+            then bits
+            else bits - (1 `shiftL` nbits)
+    in if v < toInteger (minBound :: Int64) || v > toInteger (maxBound :: Int64)
+       then Left "s390x-dwarf: SLEB128 overflow"
+       else Right (fromInteger v, count)
+  where
+    collect :: Integer -> Int -> Int -> [Word8]
+            -> Either String (Integer, Int, Int)
+    collect _ _ _ [] = Left "s390x-dwarf: truncated SLEB128"
+    collect acc nbits count (b : rest)
+      | nbits >= 70 = Left "s390x-dwarf: SLEB128 overflow"
+      | otherwise =
+          let acc' = acc .|. (toInteger (b .&. 0x7F) `shiftL` nbits)
+              count' = count + 1
+          in if b .&. 0x80 == 0
+             then Right (acc', nbits + 7, count')
+             else collect acc' (nbits + 7) count' rest
+
+-- | Big-endian 32-bit field.
+be32 :: Word32 -> [Word8]
+be32 w =
+  [ fromIntegral (w `shiftR` 24)
+  , fromIntegral ((w `shiftR` 16) .&. 0xFF)
+  , fromIntegral ((w `shiftR` 8) .&. 0xFF)
+  , fromIntegral (w .&. 0xFF)
+  ]
+
+-- | Big-endian 64-bit field.
+be64 :: Word64 -> [Word8]
+be64 v = [ fromIntegral (v `shiftR` n) | n <- [56, 48, 40, 32, 24, 16, 8, 0] ]
+
+-- | Build the CFI program for a frame of @frameSize@ bytes with the
+-- given callee-saved registers. Each saved entry is @(reg,
+-- cfaOffset)@ where @cfaOffset@ is the signed byte offset from the
+-- CFA (negative: the slot sits below the caller's stack pointer, at
+-- most @frameSize@ bytes down). Emits @DW_CFA_def_cfa %r15,
+-- frameSize@ followed by one @DW_CFA_offset_extended_sf@ per saved
+-- register. Fails closed on a non-positive or unaligned frame size, a
+-- bad register, an unaligned CFA offset, or a slot outside the frame.
+frameProgram :: Int -> [(Int, Int)] -> Either String [Word8]
+frameProgram frameSize saved = do
+  if frameSize <= 0 || frameSize `mod` 8 /= 0
+    then Left "s390x-dwarf: frame size must be a positive multiple of 8"
+    else Right ()
+  regs <- mapM checkSaved saved
+  Right (cfa ++ concat regs)
+  where
+    cfa = 0x0C : encodeUleb 15 ++ encodeUleb (fromIntegral frameSize)
+    checkSaved (r, off)
+      | r < 0 || r > 15 = Left "s390x-dwarf: saved register out of range"
+      | off `mod` 8 /= 0 = Left "s390x-dwarf: CFA offset not a multiple of 8"
+      | off >= 0 || off < negate frameSize =
+          Left "s390x-dwarf: CFA offset outside frame"
+      | otherwise =
+          -- Actual offset = factored * dataAlignFactor, so with the
+          -- @-8@ factor the factored value is @off div (-8)@.
+          Right (0x11 : encodeUleb (fromIntegral r)
+            ++ encodeSleb (fromIntegral (off `div` (-8))))
+
+-- | The single CIE record (length prefix included). Content is the
+-- 4-byte zero id, version @1@, empty augmentation, the three
+-- alignment\/column factors, and @DW_CFA_nop@ padding. Padding makes
+-- the whole record (length prefix included) a multiple of 8 bytes, so
+-- the content length is @4@ modulo 8.
+cieRecord :: [Word8]
+cieRecord = be32 (fromIntegral (length content)) ++ content
+  where
+    prefix = [0, 0, 0, 0, 1, 0]
+      ++ encodeUleb codeAlignFactor
+      ++ encodeSleb dataAlignFactor
+      ++ encodeUleb returnAddrColumn
+    padLen = (4 - (length prefix `mod` 8)) `mod` 8
+    content = prefix ++ replicate padLen 0x00
+
+-- | One FDE record (length prefix included): CIE pointer @0@ (our
+-- single leading CIE), absolute @initial_location@ and
+-- @address_range@, then the program with @DW_CFA_nop@ padding. Like
+-- the CIE, the whole record is a multiple of 8 bytes.
+fdeRecord :: Word64 -> Word64 -> [Word8] -> [Word8]
+fdeRecord loc range prog = be32 (fromIntegral (length content)) ++ content
+  where
+    body = be32 0 ++ be64 loc ++ be64 range ++ prog
+    padLen = (4 - (length body `mod` 8)) `mod` 8
+    content = body ++ replicate padLen 0x00
+
+-- | Assemble a section: the CIE followed by one FDE per
+-- @(location, range, program)@ triple.
+emitEhFrame :: [(Word64, Word64, [Word8])] -> [Word8]
+emitEhFrame fdes = cieRecord ++ concatMap emitOne fdes
+  where
+    emitOne (loc, range, prog) = fdeRecord loc range prog
+
+-- | A parsed record: the payload excludes the length prefix, and for
+-- an FDE the CIE pointer arrives decoded.
+data RawRec
+  = RawCie [Word8]
+  | RawFde Word32 [Word8]
+  deriving (Eq, Show)
+
+-- | Split a section into records. Fails closed on truncation, @DWARF64@
+-- markers, misaligned records, and trailing garbage past a zero
+-- terminator. Position decides the kind: only the first record may be
+-- the CIE, because an FDE's CIE-pointer field is @0@ exactly when it
+-- references our single leading CIE — content alone cannot tell them
+-- apart.
+splitRecords :: [Word8] -> Either String [RawRec]
+splitRecords [] = Right []
+splitRecords bs = do
+  (first, rest) <- splitOne True bs
+  case first of
+    RawCie _ -> fmap (first :) (splitRest rest)
+    RawFde _ _ -> Left "s390x-dwarf: first record is not a CIE"
+  where
+    splitRest :: [Word8] -> Either String [RawRec]
+    splitRest [] = Right []
+    splitRest xs
+      | length xs >= 4 && all (== 0x00) (take 4 xs) =
+          if any (/= 0x00) (drop 4 xs)
+          then Left "s390x-dwarf: trailing garbage after terminator"
+          else Right []
+      | otherwise = do
+          (r, ys) <- splitOne False xs
+          fmap (r :) (splitRest ys)
+
+-- | Split one record: length prefix, id-or-CIE-pointer, payload, and
+-- the remaining bytes. The flag marks the section-leading record: a
+-- zero id opens the CIE there, while every later record is an FDE
+-- whose 4-byte field is the CIE pointer (which is @0@ exactly when it
+-- references our single leading CIE).
+splitOne :: Bool -> [Word8] -> Either String (RawRec, [Word8])
+splitOne isFirst bs = do
+  if length bs < 4
+    then Left "s390x-dwarf: truncated record header"
+    else Right ()
+  let len = toInteger (bytesToWord32 (take 4 bs))
+      rest = drop 4 bs
+  if len == 0
+    then if any (/= 0x00) rest
+         then Left "s390x-dwarf: trailing garbage after terminator"
+         else Left "s390x-dwarf: unexpected terminator"
+    else Right ()
+  if len == 0xFFFFFFFF
+    then Left "s390x-dwarf: DWARF64 records not supported"
+    else Right ()
+  if (4 + len) `mod` 8 /= 0
+    then Left "s390x-dwarf: misaligned record"
+    else Right ()
+  if toInteger (length rest) < len
+    then Left "s390x-dwarf: truncated record"
+    else Right ()
+  let (body, after) = splitAt (fromInteger len) rest
+  rec <- parseBody body
+  Right (rec, after)
+  where
+    parseBody :: [Word8] -> Either String RawRec
+    parseBody (0 : 0 : 0 : 0 : payload)
+      | isFirst = Right (RawCie payload)
+      | otherwise = Right (RawFde 0 payload)
+    parseBody (b0 : b1 : b2 : b3 : payload)
+      | isFirst = Left "s390x-dwarf: first record is not a CIE"
+      | otherwise = Right (RawFde (bytesToWord32 [b0, b1, b2, b3]) payload)
+    parseBody _ = Left "s390x-dwarf: truncated CIE pointer"
+
+-- | Big-endian bytes to a word (input is exactly 4 bytes at every
+-- call site: guarded by the length checks in 'splitRecords').
+bytesToWord32 :: [Word8] -> Word32
+bytesToWord32 [b0, b1, b2, b3] =
+  (fromIntegral b0 `shiftL` 24) .|. (fromIntegral b1 `shiftL` 16)
+  .|. (fromIntegral b2 `shiftL` 8) .|. fromIntegral b3
+bytesToWord32 _ = 0
+
+-- | Big-endian bytes to a word (input is exactly 8 bytes at every
+-- call site: guarded by the FDE length checks in 'checkFde').
+bytesToWord64 :: [Word8] -> Word64
+bytesToWord64 [b0, b1, b2, b3, b4, b5, b6, b7] =
+  (fromIntegral b0 `shiftL` 56) .|. (fromIntegral b1 `shiftL` 48)
+  .|. (fromIntegral b2 `shiftL` 40) .|. (fromIntegral b3 `shiftL` 32)
+  .|. (fromIntegral b4 `shiftL` 24) .|. (fromIntegral b5 `shiftL` 16)
+  .|. (fromIntegral b6 `shiftL` 8) .|. fromIntegral b7
+bytesToWord64 _ = 0
+
+-- | Check the CIE payload (id bytes already consumed): version @1@,
+-- empty augmentation, our three constants, and all-@nop@ padding.
+checkCie :: [Word8] -> Either String ()
+checkCie (1 : 0 : rest) = do
+  (ca, n1) <- decodeUleb rest
+  if ca /= codeAlignFactor
+    then Left "s390x-dwarf: CIE code alignment is not 2"
+    else Right ()
+  let rest1 = drop n1 rest
+  (da, n2) <- decodeSleb rest1
+  if da /= dataAlignFactor
+    then Left "s390x-dwarf: CIE data alignment is not -8"
+    else Right ()
+  let rest2 = drop n2 rest1
+  (ra, n3) <- decodeUleb rest2
+  if ra /= returnAddrColumn
+    then Left "s390x-dwarf: CIE return column is not r14"
+    else Right ()
+  if any (/= 0x00) (drop n3 rest2)
+    then Left "s390x-dwarf: CIE trailing garbage"
+    else Right ()
+checkCie _ = Left "s390x-dwarf: bad CIE header"
+
+-- | Check one CFI program: it must open with @DW_CFA_def_cfa %r15,
+-- _@ and every following byte must parse as a supported opcode.
+checkProgram :: [Word8] -> Either String ()
+checkProgram [] = Left "s390x-dwarf: empty FDE program"
+checkProgram (0x0C : rest) = do
+  (reg, n1) <- decodeUleb rest
+  let rest1 = drop n1 rest
+  (_, n2) <- decodeUleb rest1
+  if reg /= 15
+    then Left "s390x-dwarf: CFA must be anchored at %r15"
+    else Right ()
+  checkRest (drop n2 rest1)
+checkProgram _ = Left "s390x-dwarf: FDE program must open with DW_CFA_def_cfa"
+
+-- | Check the opcodes after the opening @DW_CFA_def_cfa@: @nop@,
+-- factored @advance_loc@\/@offset@, @def_cfa_offset@, and
+-- @offset_extended_sf@. Anything else — including the multi-byte
+-- @advance_loc1\/2\/4@ forms our emitter never produces — fails
+-- closed so an unverifiable program cannot pass.
+checkRest :: [Word8] -> Either String ()
+checkRest [] = Right ()
+checkRest (b : bs)
+  | b == 0x00 = checkRest bs
+  | b == 0x0E = do
+      (_, n) <- decodeUleb bs
+      checkRest (drop n bs)
+  | b == 0x11 = do
+      (_, n1) <- decodeUleb bs
+      let r1 = drop n1 bs
+      (_, n2) <- decodeSleb r1
+      checkRest (drop n2 r1)
+  | b .&. 0xC0 == 0x40 = checkRest bs
+  | b .&. 0xC0 == 0x80 = do
+      (_, n) <- decodeUleb bs
+      checkRest (drop n bs)
+  | otherwise = Left "s390x-dwarf: unknown CFI opcode"
+
+-- | Check one FDE: it must reference our single leading CIE, carry a
+-- halfword-aligned location with a nonempty range inside @.text@,
+-- and hold a well-formed program. Returns the covered range.
+checkFde :: Word64 -> Word64 -> Word32 -> [Word8] -> Either String (Word64, Word64)
+checkFde textBase textLen ciePtr body = do
+  if ciePtr /= 0
+    then Left "s390x-dwarf: FDE references unknown CIE"
+    else Right ()
+  if length body < 16
+    then Left "s390x-dwarf: truncated FDE header"
+    else Right ()
+  let loc = bytesToWord64 (take 8 body)
+      range = bytesToWord64 (take 8 (drop 8 body))
+      prog = drop 16 body
+  if loc `mod` 2 /= 0
+    then Left "s390x-dwarf: misaligned FDE location"
+    else Right ()
+  if range == 0
+    then Left "s390x-dwarf: empty FDE range"
+    else Right ()
+  let top = toInteger loc + toInteger range
+  if toInteger loc < toInteger textBase || top > toInteger textBase + toInteger textLen
+    then Left "s390x-dwarf: FDE outside .text"
+    else Right ()
+  checkProgram prog
+  Right (loc, range)
+
+-- | Check that FDE ranges arrive in strictly ascending, non-overlapping
+-- order: unsorted or overlapping tables fail closed instead of
+-- confusing an unwinder.
+checkOrder :: [(Word64, Word64)] -> Either String ()
+checkOrder = go Nothing
+  where
+    go :: Maybe Word64 -> [(Word64, Word64)] -> Either String ()
+    go _ [] = Right ()
+    go prev ((loc, range) : rest) = do
+      case prev of
+        Nothing -> Right ()
+        Just end ->
+          if loc < end
+          then Left "s390x-dwarf: unsorted or overlapping FDE ranges"
+          else Right ()
+      go (Just (loc + range)) rest
+
+-- | Verify a whole @.eh_frame@ section against the @.text@ span
+-- [@textBase@, @textBase@ + @textLen@). Fails closed on an empty
+-- section, a missing or malformed leading CIE, a second CIE, FDEs
+-- outside @.text@, unsorted or overlapping ranges, and malformed CFI
+-- programs. Returns the covered @(location, range)@ pairs in order.
+verifyEhFrame :: Word64 -> Word64 -> [Word8] -> Either String [(Word64, Word64)]
+verifyEhFrame textBase textLen bytes = do
+  recs <- splitRecords bytes
+  case recs of
+    [] -> Left "s390x-dwarf: empty .eh_frame"
+    (RawCie cie : rest) -> do
+      checkCie cie
+      -- A CIE alone unwinds nothing: require at least one FDE.
+      if null rest
+        then Left "s390x-dwarf: no FDE records"
+        else Right ()
+      ranges <- mapM checkOne rest
+      checkOrder ranges
+      Right ranges
+    -- Defensive: 'splitRecords' never yields this shape.
+    (RawFde _ _ : _) -> Left "s390x-dwarf: first record is not a CIE"
+  where
+    checkOne (RawFde ptr body) = checkFde textBase textLen ptr body
+    -- Defensive: 'splitOne' only yields FDEs past the first record.
+    checkOne (RawCie _) = Left "s390x-dwarf: multiple CIEs not supported"
+
+-- Note [s390x CFI contract]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The CFA is the caller's stack pointer: after @mkFrame n@ emits
+-- @AGHI %r15,-n@, @DW_CFA_def_cfa %r15,n@ re-anchors it, so every FDE
+-- program opens with that opcode (the verifier rejects any program
+-- that does not). The return-address column is @%r14@ because @BRASL@
+-- stores its return address there; the code alignment factor is @2@
+-- because instructions are halfword-aligned; the data alignment
+-- factor is @-8@ because the ABI save area and all our slots are
+-- 8-byte units. 'frameProgram' ties each saved register to a slot
+-- inside the frame (@-frameSize <= off < 0@, multiple of 8) so the
+-- emitted factored offsets cannot describe a slot the frame does not
+-- own. This Note is the unwinding half of the branch-encoding half in
+-- See Note [s390x relocation numbers] in S390xBinaryEncode.
