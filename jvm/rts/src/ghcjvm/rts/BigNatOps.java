@@ -9138,69 +9138,73 @@ public final class BigNatOps {
    */
   private static Con addMagFast(Fiber f, Con a, Con b, int aSign, int bSign,
       int an, int bn, Info infoIS, Info infoIP, Info infoIN) {
+    if (aSign != bSign && aSign != 0 && bSign != 0) {
+      return subMagFast(f, a, b, aSign, bSign, an, bn, infoIS, infoIP, infoIN);
+    }
     int sign;
     int n;
-    boolean sub;
-    Con minu;
-    Con subt;
     if (aSign == 0) {
       sign = bSign;
       n = bn;
-      sub = false;
-      minu = null;
-      subt = null;
     } else if (bSign == 0) {
       sign = aSign;
       n = an;
-      sub = false;
-      minu = null;
-      subt = null;
-    } else if (aSign == bSign) {
+    } else {
       sign = aSign;
       n = Math.max(an, bn);
-      sub = false;
-      minu = null;
-      subt = null;
-    } else {
-      // W34U-divmod: an/bn already measured above (no re-walk).
-      int cmp = compareMagEff(a, an, b, bn);
-      if (cmp == 0) {
-        return newIS(f, 0L, infoIS);
-      }
-      sub = true;
-      if (cmp > 0) {
-        sign = aSign;
-        minu = a;
-        subt = b;
-        n = an;
-      } else {
-        sign = bSign;
-        minu = b;
-        subt = a;
-        n = bn;
-      }
     }
-    if (!sub) {
-      if (n <= 4) {
-        return addSameSign4(f, a, b, sign, infoIS, infoIP, infoIN);
-      }
-      long[] out = new long[n + 1];
-      long carry = 0L;
-      for (int i = 0; i <= n; i++) {
-        long x = magLimbOfValid(a, i);
-        long y = magLimbOfValid(b, i);
-        long s = x + y;
-        long c = Long.compareUnsigned(s, x) < 0 ? 1L : 0L;
-        s += carry;
-        c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
-        out[i] = s;
-        carry = c;
-      }
-      int eff = n + 1;
-      while (eff > 0 && out[eff - 1] == 0L) {
-        eff--;
-      }
-      return packTrimmed(f, sign, out, eff, infoIS, infoIP, infoIN);
+    if (n <= 4) {
+      return addSameSign4(f, a, b, sign, infoIS, infoIP, infoIN);
+    }
+    long[] out = new long[n + 1];
+    long carry = 0L;
+    for (int i = 0; i <= n; i++) {
+      long x = magLimbOfValid(a, i);
+      long y = magLimbOfValid(b, i);
+      long s = x + y;
+      long c = Long.compareUnsigned(s, x) < 0 ? 1L : 0L;
+      s += carry;
+      c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+      out[i] = s;
+      carry = c;
+    }
+    int eff = n + 1;
+    while (eff > 0 && out[eff - 1] == 0L) {
+      eff--;
+    }
+    return packTrimmed(f, sign, out, eff, infoIS, infoIP, infoIN);
+  }
+
+  /**
+   * P2 bignum-arith-show remediation: the opposite-sign leg of
+   * {@link #addMagFast} (subtraction of the smaller magnitude from the
+   * larger), outlined so the same-sign add dispatcher stays under
+   * FreqInlineSize (the 474B single body never inlined into
+   * doAddLimbsCon). Verbatim rules: equal magnitudes answer IS(0); below
+   * four limbs the zero-copy {@link #subMag4} leg runs, above it the
+   * counted borrow loop; an/bn arrive already measured (no re-walk).
+   */
+  private static Con subMagFast(Fiber f, Con a, Con b, int aSign, int bSign,
+      int an, int bn, Info infoIS, Info infoIP, Info infoIN) {
+    // W34U-divmod: an/bn already measured above (no re-walk).
+    int cmp = compareMagEff(a, an, b, bn);
+    if (cmp == 0) {
+      return newIS(f, 0L, infoIS);
+    }
+    int sign;
+    Con minu;
+    Con subt;
+    int n;
+    if (cmp > 0) {
+      sign = aSign;
+      minu = a;
+      subt = b;
+      n = an;
+    } else {
+      sign = bSign;
+      minu = b;
+      subt = a;
+      n = bn;
     }
     if (n <= 4) {
       return subMag4(f, minu, subt, sign, infoIS, infoIP, infoIN);
@@ -9644,6 +9648,41 @@ public final class BigNatOps {
     return packSignedLimbs(f, bSign, m, infoIS, infoIP, infoIN);
   }
 
+  /**
+   * P2 bignum-arith-show remediation: the {@code |a| < |b|} leg of
+   * {@link #floorShortCon}, outlined so the flooring dispatcher stays under
+   * FreqInlineSize (the 434B single body never inlined into
+   * integerDiv/integerMod). Verbatim sign rules: zero answers {@code (0,
+   * a)}; same signs answer {@code (0, a)}; opposite signs answer {@code
+   * (-1, b - a)} with the {@code <= 4}-limb zero-copy leg below four limbs
+   * and the wide leg above.
+   */
+  private static Con[] floorShortBelow(Fiber f, Con a, Con b, int aSign, int bSign,
+      int bEff, int need, Info infoIS, Info infoIP, Info infoIN) {
+    if (aSign == 0) {
+      Con q = (need & NEED_Q) != 0 ? newIS(f, 0L, infoIS) : null;
+      Con r = (need & NEED_R) != 0 ? a : null;
+      return new Con[]{q, r};
+    }
+    if (aSign == bSign) {
+      Con r = null;
+      if ((need & NEED_R) != 0) {
+        r = isCanonicalIntCon(a) ? a
+            : packSignedLimbs(f, aSign, magLimbsCons(a), infoIS, infoIP, infoIN);
+      }
+      Con q = (need & NEED_Q) != 0 ? newIS(f, 0L, infoIS) : null;
+      return new Con[]{q, r};
+    }
+    Con q = (need & NEED_Q) != 0 ? newIS(f, -1L, infoIS) : null;
+    Con r = null;
+    if ((need & NEED_R) != 0) {
+      r = bEff <= 4
+          ? subMag4(f, b, a, bSign, infoIS, infoIP, infoIN)
+          : subMagWide(f, b, a, bSign, bEff, infoIS, infoIP, infoIN);
+    }
+    return new Con[]{q, r};
+  }
+
   private static Con[] floorShortCon(Fiber f, Con a, Con b, int need,
       Info infoIS, Info infoIP, Info infoIN) {
     int aSign = intSignOfValid(a);
@@ -9657,28 +9696,7 @@ public final class BigNatOps {
     int bEff = intMagLenOfNonZero(b);
     int cmp = compareMagEff(a, aEff, b, bEff);
     if (cmp < 0) {
-      if (aSign == 0) {
-        Con q = (need & NEED_Q) != 0 ? newIS(f, 0L, infoIS) : null;
-        Con r = (need & NEED_R) != 0 ? a : null;
-        return new Con[]{q, r};
-      }
-      if (aSign == bSign) {
-        Con r = null;
-        if ((need & NEED_R) != 0) {
-          r = isCanonicalIntCon(a) ? a
-              : packSignedLimbs(f, aSign, magLimbsCons(a), infoIS, infoIP, infoIN);
-        }
-        Con q = (need & NEED_Q) != 0 ? newIS(f, 0L, infoIS) : null;
-        return new Con[]{q, r};
-      }
-      Con q = (need & NEED_Q) != 0 ? newIS(f, -1L, infoIS) : null;
-      Con r = null;
-      if ((need & NEED_R) != 0) {
-        r = bEff <= 4
-            ? subMag4(f, b, a, bSign, infoIS, infoIP, infoIN)
-            : subMagWide(f, b, a, bSign, bEff, infoIS, infoIP, infoIN);
-      }
-      return new Con[]{q, r};
+      return floorShortBelow(f, a, b, aSign, bSign, bEff, need, infoIS, infoIP, infoIN);
     }
     if (cmp == 0) {
       Con q = (need & NEED_Q) != 0 ? newIS(f, aSign == bSign ? 1L : -1L, infoIS) : null;
@@ -10182,14 +10200,31 @@ public final class BigNatOps {
    * and {@code rem(-3, 5) == -3} never take this lane.
    */
   static boolean isSmallVsWide(Con ca, Con cb) {
-    // W34AM: O(1) raw byte-length fast lane (zero limb loads on the miss
-    // path beyond two top-limb peeks, zero loops): two positive-IP
-    // backings with caBytes < cbBytes prove 0 < ca < cb by limb count
-    // alone (ca.eff <= caBytes/8 < cbBytes/8 == cb.eff once both top
-    // limbs read non-zero, so both lengths are exact limb multiples).
-    // Ragged, empty, or zero-top backings fall through to the exact legs
-    // below; a zero-magnitude dividend never takes this lane (its top
-    // peek is zero, so the slow path keeps canonical IS(0) sharing).
+    // P2 bignum-arith-show remediation: dispatcher kept tiny (C2-verified
+    // under FreqInlineSize so it inlines into fastModReturnA/integerMod/
+    // integerDiv; the 575B single body never inlined). Lanes below decide
+    // in order; the fallback owns every undecided shape exactly as before.
+    if (isSmallVsWideLenLane(ca, cb)) {
+      return true;
+    }
+    int words = isSmallVsWideWordsLane(ca, cb);
+    if (words >= 0) {
+      return words != 0;
+    }
+    return isSmallVsWideFallback(ca, cb);
+  }
+
+  /**
+   * P2 bignum-arith-show remediation: the W34AM O(1) raw byte-length lane of
+   * {@link #isSmallVsWide}, outlined so the dispatcher stays under
+   * FreqInlineSize. Returns true only on the proven {@code 0 < ca < cb}
+   * shape (two positive-IP backings with {@code caBytes < cbBytes}, both
+   * top limbs non-zero so both lengths are exact limb multiples); every
+   * other shape (including ragged, empty, or zero-top backings and the
+   * zero-magnitude dividend, which keeps canonical IS(0) sharing on the
+   * slow path) answers false so the caller tries the next lane.
+   */
+  private static boolean isSmallVsWideLenLane(Con ca, Con cb) {
     if (ca instanceof Con.R1 ra && cb instanceof Con.R1 rb && ca.info != null && cb.info != null
         && ca.info.tag == 2 && cb.info.tag == 2
         && ra.r0 instanceof ByteArray ba && rb.r0 instanceof ByteArray bm) {
@@ -10200,46 +10235,64 @@ public final class BigNatOps {
         return true;
       }
     }
-    // W28F-3E: zero-volatile canonical fast path (branchless, inlinable):
-    // a canonical positive IP modulus answers from raw words[] alone.
-    if (cb instanceof Con.R1 rb && cb.info != null && cb.info.tag == 2
-        && rb.r0 instanceof ByteArray bm) {
-      long[] mw = bm.canonicalBigNatWordsOrNull();
-      if (mw != null && mw.length > 0 && mw[mw.length - 1] != 0L) {
-        if (ca instanceof Con.W1 wa && ca.info != null && ca.info.tag == 1) {
-          return wa.w0 >= 0L
-              && (mw.length >= 2 || Long.compareUnsigned(wa.w0, mw[0]) < 0);
-        }
-        if (ca instanceof Con.R1 ra && ca.info != null && ca.info.tag == 2
-            && ra.r0 instanceof ByteArray ba) {
-          long[] aw = ba.canonicalBigNatWordsOrNull();
-          if (aw != null && aw.length > 0 && aw[aw.length - 1] != 0L
-              && (aw.length >= 2 || aw[0] < 0L)) {
-            if (aw.length != mw.length) {
-              return aw.length < mw.length;
-            }
-            int top = Long.compareUnsigned(aw[aw.length - 1], mw[mw.length - 1]);
-            if (top != 0) {
-              return top < 0;
-            }
-            // W34Y: equal top limbs (e.g. `acc` and `modulus` both near
-            // 2^4096 in the bignum-arith kernel) finish the magnitude
-            // compare down the limbs instead of refusing to the copying
-            // slow path. Full equality means a == m, correctly false
-            // (the caller then takes the exact single-subtract leg).
-            // Both arrays are canonical (non-zero top limb), so the walk
-            // agrees with compareMagEff exactly.
-            for (int i = aw.length - 2; i >= 0; i--) {
-              if (aw[i] != mw[i]) {
-                return Long.compareUnsigned(aw[i], mw[i]) < 0;
-              }
-            }
-            return false;
-          }
-        }
+    return false;
+  }
+
+  /**
+   * P2 bignum-arith-show remediation: the W28F-3E zero-volatile canonical
+   * words lane of {@link #isSmallVsWide}, outlined so the dispatcher stays
+   * under FreqInlineSize. Returns 1 when {@code 0 <= ca < cb} is proven
+   * from the raw words alone, 0 when {@code ca >= cb} is proven, and -1
+   * when undecided (non-positive-IP modulus, non-canonical backings, or a
+   * dividend shape the lane does not cover) so the caller runs the
+   * fallback. The W34Y equal-top-limb walk lives in
+   * {@link #smallVsWideWide} to keep this lane under the inline budget too.
+   */
+  private static int isSmallVsWideWordsLane(Con ca, Con cb) {
+    if (!(cb instanceof Con.R1 rb) || cb.info == null || cb.info.tag != 2
+        || !(rb.r0 instanceof ByteArray bm)) {
+      return -1;
+    }
+    long[] mw = bm.canonicalBigNatWordsOrNull();
+    if (mw == null || mw.length == 0 || mw[mw.length - 1] == 0L) {
+      return -1;
+    }
+    if (ca instanceof Con.W1 wa && ca.info != null && ca.info.tag == 1) {
+      return (wa.w0 >= 0L
+          && (mw.length >= 2 || Long.compareUnsigned(wa.w0, mw[0]) < 0)) ? 1 : 0;
+    }
+    if (ca instanceof Con.R1 ra && ca.info != null && ca.info.tag == 2
+        && ra.r0 instanceof ByteArray ba) {
+      long[] aw = ba.canonicalBigNatWordsOrNull();
+      if (aw != null && aw.length > 0 && aw[aw.length - 1] != 0L
+          && (aw.length >= 2 || aw[0] < 0L)) {
+        return smallVsWideWide(aw, mw);
       }
     }
-    return isSmallVsWideFallback(ca, cb);
+    return -1;
+  }
+
+  /**
+   * P2 bignum-arith-show remediation: the W34Y equal-top-limb magnitude
+   * walk of {@link #isSmallVsWideWordsLane} over two canonical (non-zero
+   * top limb) word arrays. Returns 1 when {@code aw < mw}, else 0 (full
+   * equality means {@code a == m}; differing lengths decide by count).
+   * Agrees with {@code compareMagEff} exactly on canonical inputs.
+   */
+  private static int smallVsWideWide(long[] aw, long[] mw) {
+    if (aw.length != mw.length) {
+      return aw.length < mw.length ? 1 : 0;
+    }
+    int top = Long.compareUnsigned(aw[aw.length - 1], mw[mw.length - 1]);
+    if (top != 0) {
+      return top < 0 ? 1 : 0;
+    }
+    for (int i = aw.length - 2; i >= 0; i--) {
+      if (aw[i] != mw[i]) {
+        return Long.compareUnsigned(aw[i], mw[i]) < 0 ? 1 : 0;
+      }
+    }
+    return 0;
   }
 
   /** W28F-3E: cold general leg of {@link #isSmallVsWide} (out of line). */
@@ -12811,6 +12864,20 @@ public final class BigNatOps {
       }
     }
     byte[] scratch = rented ? s.scratch19 : new byte[19];
+    return finishDecimalBytes(chunks, nc, scratch);
+  }
+
+  /**
+   * P2 bignum-arith-show remediation: shared decimal-output assembly for
+   * {@link #decimalBytesTiny} and {@link #decimalBytesBase}, outlined so
+   * both engines stay under FreqInlineSize (the 387B base body never
+   * inlined into {@code decimalBytesFromMag}). Renders the top chunk at
+   * minimal width (leading zeros stripped) followed by every lower chunk
+   * zero-padded to 19 digits via {@link #write19}; byte-identical to the
+   * two inline tails it replaces. The caller-supplied 19-byte scratch
+   * keeps the rented {@code ShowScratch} path allocation-free.
+   */
+  private static byte[] finishDecimalBytes(long[] chunks, int nc, byte[] scratch) {
     write19(scratch, 0, chunks[nc - 1]);
     int first = 0;
     while (first < 18 && scratch[first] == (byte) '0') {
@@ -12895,21 +12962,7 @@ public final class BigNatOps {
     }
     // Minimal digits of the top chunk via a 19-digit scratch + strip.
     byte[] scratch = s != null ? s.scratch19 : new byte[19];
-    write19(scratch, 0, chunks[nc - 1]);
-    int first = 0;
-    while (first < 18 && scratch[first] == (byte) '0') {
-      first++;
-    }
-    int topLen = 19 - first;
-    int total = topLen + (nc - 1) * 19;
-    byte[] out = new byte[total];
-    System.arraycopy(scratch, first, out, 0, topLen);
-    int pos = topLen;
-    for (int i = nc - 2; i >= 0; i--) {
-      write19(out, pos, chunks[i]);
-      pos += 19;
-    }
-    return out;
+    return finishDecimalBytes(chunks, nc, scratch);
   }
 
   /**
