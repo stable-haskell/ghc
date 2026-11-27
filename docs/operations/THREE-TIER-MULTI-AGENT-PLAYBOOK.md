@@ -216,6 +216,7 @@ Do NOT touch <disjoint paths owned by sibling lanes>.
 - Assign every track a DAG-derived priority (`P0` fan-out $\ge 2$, `P1` fan-out $= 1$, `P2` leaf) and every slice a `(resource_class, est_min)`.
 - On every harvested commit, append `(slice_id, track_id, resource_class, est_min, actual_min, completed_at)` to a calibration ledger (`estimate-calibration.json`).
 - Apply **walk-forward per-class median multipliers** (using strictly prior samples `1..t-1`, clamped to `[0.35, 3.0]`, minimum `3` samples per class) so future Gantt schedules automatically converge to real team throughput without lookahead bias.
+- See the companion [PROJECT-DASHBOARD-TEMPLATE.md](PROJECT-DASHBOARD-TEMPLATE.md) for the complete, reusable Project Cockpit & Estimation Loss dashboard blueprint and JSON schemas.
 
 ---
 
