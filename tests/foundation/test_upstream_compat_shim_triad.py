@@ -140,9 +140,9 @@ class RegressionTest(unittest.TestCase):
         self.assertEqual(live["status"], "clean")
         self.assertEqual(live["violations"], [])
         self.assertEqual(
-            live["tier_counts"], {"tier1": 61, "tier2": 18, "tier3": 0}
+            live["tier_counts"], {"tier1": 62, "tier2": 18, "tier3": 0}
         )
-        self.assertEqual(live["scanned_files"], 19)
+        self.assertEqual(live["scanned_files"], 20)
         self.assertEqual(
             live["budgets"], {"max_tier2_imports": 20, "max_tier3_imports": 0}
         )

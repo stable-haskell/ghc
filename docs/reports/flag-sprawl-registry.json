@@ -16100,8 +16100,8 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 2,
-      "test_refs": 18,
-      "override_refs": 5,
+      "test_refs": 21,
+      "override_refs": 6,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -16181,6 +16181,24 @@
         {
           "file": "tests/foundation/test_w43_opt_slice24_triad.py",
           "line": 713,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_w43_opt_slice25_triad.py",
+          "line": 344,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_w43_opt_slice25_triad.py",
+          "line": 344,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "tests/foundation/test_w43_opt_slice25_triad.py",
+          "line": 873,
           "role": "mention",
           "detail": "mention"
         },
@@ -17012,7 +17030,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArray.java",
-          "line": 3467,
+          "line": 3502,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -20550,8 +20568,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 308,
-      "override_refs": 225,
+      "test_refs": 310,
+      "override_refs": 227,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],

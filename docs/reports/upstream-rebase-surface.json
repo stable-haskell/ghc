@@ -613,7 +613,7 @@
       "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
       "frontend/src/GhcJvm/Frontend/MstgPlugin.hs"
     ],
-    "scanned_files": 64,
+    "scanned_files": 65,
     "violations": []
   },
   "rebase_drill": {
@@ -724,7 +724,7 @@
       "oracle",
       "target"
     ],
-    "scanned_files": 19,
+    "scanned_files": 20,
     "tier_names": {
       "tier1": "Tier 1 (Public Plugin/Driver API)",
       "tier2": "Tier 2 (Sanctioned Adapter Boundary)",
@@ -1277,10 +1277,16 @@
         "line": 17,
         "module": "GHC.Exts",
         "tier": "Tier 1 (Public Plugin/Driver API)"
+      },
+      {
+        "path": "patches/ghc/sentinel/build/Sentinel.hs",
+        "line": 17,
+        "module": "GHC.Exts",
+        "tier": "Tier 1 (Public Plugin/Driver API)"
       }
     ],
     "tier_counts": {
-      "tier1": 61,
+      "tier1": 62,
       "tier2": 18,
       "tier3": 0
     },
