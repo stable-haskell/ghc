@@ -34,6 +34,7 @@ module GhcdMcpTools
   , lookupDeclByName
   , mcpDiagnostics
   , mcpReferences
+  , mcpMultiDirty
   , dapInspectSnapshot
   , toolNames
   , extraCallTools
@@ -47,6 +48,7 @@ import Data.Word (Word64)
 import GhcDiagnosticsJson
 import GhcdMcpCore
 import GhcdMcpEpoch
+import IncrementalChecker (buildModGraph, multiDirtyModules)
 import GhcdMcpHs (HsLoadError (..), hsHoleInfoAt, hsReparseFile, hsSpliceLines, renderHsExpr, renderHsLoadError)
 import GhcdMcpJson
 import GhcdMcpTypes
@@ -619,6 +621,25 @@ checkEquiv mv oldE newE name numTests seed = do
           in EquivDiverged shrunk outOld outNew (declSpan dn)
     splitTop4 (TFun a r) = let (as, res) = splitTop4 r in (a : as, res)
     splitTop4 t = ([], t)
+
+-- Note [Slice 7 MCP dirty propagation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mcpMultiDirty' is the @--mcp@ projection of the module import DAG
+-- (See Note [Slice 7 multi-module dirty propagation] in
+-- IncrementalChecker): given the workspace's @(module, direct imports)@
+-- pairs, one edited module, and whether its signature or exports
+-- changed, it plans exactly the modules to re-check. The pairs come
+-- from the epoch's file set; an unknown module plans nothing (fail
+-- closed). @speculate_patch@ verdicts stay per-declaration (See
+-- 'speculateTool'); this plan tells the caller which dependents'
+-- diagnostics to re-pull without a full-workspace rebuild.
+
+-- | Multi-module re-check plan for @--mcp@: the edited module plus, on
+-- a signature or export change, every transitive importer. See Note
+-- [Slice 7 MCP dirty propagation].
+mcpMultiDirty :: [(String, [String])] -> String -> Bool -> [String]
+mcpMultiDirty pairs root sigChanged =
+  multiDirtyModules (buildModGraph pairs) root sigChanged
 
 -- | The ten normative MCP method names: the six speculation tools plus
 -- the Slice 4 code-intelligence tools (@ghcd.diagnostics@,

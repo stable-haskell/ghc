@@ -77,6 +77,11 @@ module IncrementalChecker
   , HSem (..)
   , hsigHex
   , hsemHex
+    -- * Slice 7 multi-module dirty propagation
+  , ModGraph (..)
+  , buildModGraph
+  , modDependents
+  , multiDirtyModules
     -- * Declarations and worlds
   , SigStatus (..)
   , Decl (..)
@@ -523,7 +528,7 @@ recomputeCone w dm name =
 -- signatures and unannotated bindings stay in the full graph.
 isCutPoint :: Decl -> Bool
 isCutPoint d = case declSig d of
-  Just _ -> declSigStatus d == SigComplete && declKindElab d
+  Just _sig -> declSigStatus d == SigComplete && declKindElab d
   Nothing -> False
 
 -- | Effect of an edit: which @DeclSCC@s must be re-checked and which
@@ -687,7 +692,7 @@ stageA d = Wave2SigFacts
 manifestArity :: String -> Int
 manifestArity body = case dropWhile isSpace body of
   ('\\' : _) -> 1
-  _ -> 0
+  _other -> 0
 
 -- | Stage B lookup by @H_sem@: 'Nothing' until lowering lands.
 stageB :: Map.Map HSem LoweredPerfFacts -> HSem -> Maybe LoweredPerfFacts
@@ -726,4 +731,79 @@ stageSplice fuel groups = go fuel groups []
     go _ [] acc = SpliceDone (reverse acc)
     go 0 (g : _) _ = SpliceFuelExhausted (unwords g)
     go n (g : gs) acc = go (n - 1) gs (unwords g : acc)
+
+-- ------------------------------------------------------------ Slice 7 multi-module
+
+-- Note [Slice 7 multi-module dirty propagation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A 'ModGraph' is the home-module import DAG: each module names the home
+-- modules it directly imports. 'modDependents' walks the reverse edges
+-- (importers) with a strict 'Data.Sequence' worklist, @O(V + E)@ with
+-- each module visited once. 'multiDirtyModules' is the re-check plan for
+-- one edited module: an upstream signature or export change (@True@)
+-- re-checks the edited module plus every transitive importer; a
+-- signature-frozen edit (@False@) re-checks only the edited module.
+-- Unrelated modules never re-check, so no full-workspace rebuild runs on
+-- the hot path and repair keeps the Slice-2 @< 2 ms@ budget. Unknown
+-- modules plan the empty set (fail closed). The single-file 'Workspace'
+-- projection is 'LspServer.workspaceDirtyFiles' (See Note [Slice 7
+-- workspace dirty files] in LspServer); the @--mcp@ projection is
+-- 'GhcdMcpTools.mcpMultiDirty'.
+--
+-- See Note [Cone recomputation] for the single-module analogue (caller
+-- cones over @DeclSCC@s).
+
+-- | Home-module import DAG: each module names its direct home imports.
+-- The graph is built from real import edges (see 'LspServer.importsOf');
+-- edges to unknown names are dropped at query time, never stored.
+data ModGraph = ModGraph
+  { mgImports :: !(Map.Map String [String])
+  } deriving (Eq, Show)
+
+-- | Build the import DAG from @(module, direct imports)@ pairs. Duplicate
+-- pairs union; the result never depends on pair order.
+buildModGraph :: [(String, [String])] -> ModGraph
+buildModGraph pairs =
+  ModGraph (Map.fromListWith (++) [(m, imps) | (m, imps) <- pairs])
+
+-- | Reverse edges: each imported module names its direct importers.
+modImporters :: ModGraph -> Map.Map String [String]
+modImporters g = Map.fromListWith (++)
+  [(i, [m]) | (m, imps) <- Map.toList (mgImports g), i <- imps]
+
+-- | Whether a module participates in the graph: either as an importing
+-- module or as an imported one. Anything else is unknown (fail closed).
+knownModule :: ModGraph -> String -> Bool
+knownModule g m =
+  Map.member m (mgImports g) || Map.member m (modImporters g)
+
+-- | Transitive importers of a module, sorted, excluding the module
+-- itself. Strict 'Data.Sequence' worklist over the reverse edges: @O(V
+-- + E)@ with no per-vertex full-map scans. Unknown modules have no
+-- dependents. See Note [Slice 7 multi-module dirty propagation].
+modDependents :: ModGraph -> String -> [String]
+modDependents g root
+  | not (knownModule g root) = []
+  | otherwise = sort (Set.toList (Set.delete root seen))
+  where
+    rev = modImporters g
+    seen = walk (Set.singleton root)
+             (Seq.fromList (Map.findWithDefault [] root rev))
+    walk visited queue = case Seq.viewl queue of
+      Seq.EmptyL -> visited
+      (x Seq.:< rest)
+        | x `Set.member` visited -> walk visited rest
+        | otherwise -> walk (Set.insert x visited)
+                         (rest Seq.>< Seq.fromList (Map.findWithDefault [] x rev))
+
+-- | Re-check plan for one edited module: the module itself plus, on a
+-- signature or export change, every transitive importer. A
+-- signature-frozen edit re-checks only the edited module; an unknown
+-- module re-checks nothing. See Note [Slice 7 multi-module dirty
+-- propagation].
+multiDirtyModules :: ModGraph -> String -> Bool -> [String]
+multiDirtyModules g root sigChanged
+  | not (knownModule g root) = []
+  | sigChanged = root : modDependents g root
+  | otherwise = [root]
 

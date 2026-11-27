@@ -40,6 +40,7 @@ module LspServer
   , workspaceDefinition
   , workspaceHover
   , workspaceDiagnostics
+  , workspaceDirtyFiles
   , importsOf
   ) where
 
@@ -607,6 +608,40 @@ workspaceHover ws f l c = case Map.lookup f (wsFiles ws) of
 workspaceDiagnostics :: Workspace -> [(FileId, Int, String)]
 workspaceDiagnostics ws =
   [(f, l, m) | (f, srv) <- Map.toAscList (wsFiles ws), (l, m) <- srvDiags srv]
+
+-- Note [Slice 7 workspace dirty files]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'workspaceDirtyFiles' is the 'Workspace' projection of the module
+-- import DAG (See Note [Slice 7 multi-module dirty propagation] in
+-- IncrementalChecker): the edited file plus, on a signature or export
+-- change, every transitively importing file. The module directory
+-- ('wsModFile') and per-file 'importsOf' edges supply the graph; an
+-- unknown file plans nothing (fail closed). Only the dirty files'
+-- shards rebuild ('workspaceEditFile' re-links exactly the edited
+-- module's importers), so unrelated files stay shared by pointer and
+-- repair keeps the Slice-2 @< 2 ms@ budget.
+--
+-- See Note [Multi-file workspace] for the shard-sharing mechanics.
+
+-- | Re-check plan for one edited file: the file itself plus, on a
+-- signature or export change (@True@), every transitively importing
+-- file in 'FileId' order. A signature-frozen edit (@False@) re-checks
+-- only the edited file; an unknown file re-checks nothing. See Note
+-- [Slice 7 workspace dirty files].
+workspaceDirtyFiles :: Workspace -> FileId -> Bool -> [FileId]
+workspaceDirtyFiles ws f sigChanged = case Map.lookup f (wsFiles ws) of
+  Nothing -> []
+  Just srv ->
+    let pairs = [(docName (srvDoc s), importsOf (unlines (docLines (srvDoc s))))
+                | s <- Map.elems (wsFiles ws)]
+        graph = buildModGraph pairs
+        dirtyMods = multiDirtyModules graph (docName (srvDoc srv)) sigChanged
+        modDir = rebuildModDir (wsFiles ws)
+    in sort [g | m <- dirtyMods, g <- filesOf modDir m]
+  where
+    filesOf modDir m = case Map.lookup m modDir of
+      Just g -> [g]
+      _noFile -> []
 
 -- ------------------------------------------------------------ JSON
 

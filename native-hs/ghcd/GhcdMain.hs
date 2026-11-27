@@ -30,8 +30,10 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
 import GreenCst (chunkModule, renderGreenCst)
 import LspServer (handleJson, isExitRequest, newServer)
 import GhcdDapEngine (DapRequest (..), DapResponse (RespError, RespOk),
-                      Session, ThreadId, dispatch, emptySession, encodeFrame,
-                      parkLiveThread)
+                      Session, ThreadId, bindModuleBreakpoints,
+                      demoHomeModules, dispatch, emptySession, encodeFrame,
+                      parkLiveThread, resolveFrameSpan)
+import IncrementalChecker (buildModGraph, multiDirtyModules)
 import GhcdDapJson (Json)
 import qualified GhcdDapJson as DapJson
 import GhcdMcpEpoch (WorkspaceFile (..), baseEpoch, lookupEpoch,
@@ -41,7 +43,7 @@ import GhcdMcpJson (JVal (JNumber, JObject, JString),
                     jArr, jBool, jNull, jNum, jObj, jStr)
 import qualified GhcdMcpJson as McpJson
 import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
-import GhcdMcpTools (extraCallTools, parseWorkspaceFile, toolNames)
+import GhcdMcpTools (extraCallTools, mcpMultiDirty, parseWorkspaceFile, toolNames)
 
 -- Note [Unified CLI dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -901,11 +903,28 @@ selfCheck = do
         Left _e -> False
       storeOk = epoch == 0 && (case found of Just _ep -> True; Nothing -> False)
       toolsOk = length toolNames == 10
+      graph7 = buildModGraph [("Main", []), ("Lib", ["Main"]), ("App", ["Lib"])]
+      multiOk = multiDirtyModules graph7 "Main" True == ["Main", "App", "Lib"]
+        && multiDirtyModules graph7 "Main" False == ["Main"]
+        && multiDirtyModules graph7 "Nope" True == []
+        && mcpMultiDirty [("Main", []), ("Lib", ["Main"])] "Main" True
+             == ["Main", "Lib"]
+        && mcpMultiDirty [("Main", []), ("Lib", ["Main"])] "Nope" True == []
+      xmodOk = bindModuleBreakpoints demoHomeModules "Lib" [5]
+                 == Right [("Lib", 5)]
+        && resolveFrameSpan demoHomeModules "Lib.hs" 5
+             == Right ("Lib", 5, "Lib.frame (Lib.hs:5:1)")
+        && bindModuleBreakpoints demoHomeModules "Nope" [1]
+             == Left "unknown module Nope"
+        && resolveFrameSpan demoHomeModules "Lib" 99
+             == Left "unknown span Lib:99"
       legs = [("green-cst-roundtrip", roundTrip), ("lsp-initialize", lspOk),
               ("dap-codec", dapOk), ("dap-engine-threads", engineOk),
               ("dap-engine-continue", bpOk && continueOk),
               ("mcp-codec", mcpOk), ("mcp-store", storeOk),
-              ("mcp-tools", toolsOk)]
+              ("mcp-tools", toolsOk),
+              ("slice7-multimodule", multiOk),
+              ("slice7-dap-xmod", xmodOk)]
   mapM_ (\(name, ok) -> putStrLn ("self-check " ++ name ++ ": " ++ if ok then "ok" else "FAIL")) legs
   if all snd legs
     then putStrLn "ghcd self-check: PASS" >> exitSuccess

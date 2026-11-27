@@ -46,13 +46,19 @@ module GhcdDapEngine
   , newGotTable
   , toggleBreakpoint
   , gotSlot
+    -- * Slice 7 cross-module binding
+  , HomeModules
+  , demoHomeModules
+  , bindModuleBreakpoints
+  , resolveFrameSpan
+  , crossModuleLiveSession
   ) where
 
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (find)
+import Data.List (find, isSuffixOf)
 import qualified Data.Map.Strict as Map
 import GhcdDapJson (Json (..))
 import GotInfoLayout
@@ -646,14 +652,25 @@ toInfoId n =
   let w = fromIntegral n :: InfoId
   in if n >= 0 && fromIntegral w == n then Just w else Nothing
 
+-- | First non-positive breakpoint line ('Nothing' when every line is a
+-- valid 1-based source line). Non-positive lines name no span and
+-- refuse fail-closed. See Note [Cross-module DAP binding].
+badBpLine :: [Int] -> Maybe Int
+badBpLine [] = Nothing
+badBpLine (l : rest)
+  | l < 1 = Just l
+  | otherwise = badBpLine rest
+
 dispatch :: Session -> DapRequest -> (Session, DapResponse)
-dispatch s (ReqSetBreakpoints file ls) =
-  let bps = (file, ls) : filter ((/= file) . fst) (sessBreakpoints s)
-  in ( Session bps (sessThreads s) (sessHeap s) (sessJournal s)
-         (sessEffects s) (sessGotRegistry s) (sessGotTrapped s)
-     , RespOk (JObj [ ("breakpoints"
-                      , JArr [ JObj [ ("verified", jbool True)
-                                    , ("line", jnum l) ] | l <- ls ]) ]))
+dispatch s (ReqSetBreakpoints file ls) = case badBpLine ls of
+  Just bad -> (s, RespError ("bad breakpoint line " ++ show bad))
+  Nothing ->
+    let bps = (file, ls) : filter ((/= file) . fst) (sessBreakpoints s)
+    in ( Session bps (sessThreads s) (sessHeap s) (sessJournal s)
+           (sessEffects s) (sessGotRegistry s) (sessGotTrapped s)
+       , RespOk (JObj [ ("breakpoints"
+                        , JArr [ JObj [ ("verified", jbool True)
+                                      , ("line", jnum l) ] | l <- ls ]) ]))
 
 dispatch s ReqThreads =
   ( s
@@ -791,6 +808,106 @@ dispatch s (ReqToggleBp rawId) = case toInfoId rawId of
          , RespOk (JObj [ ("infoId", jnum rawId)
                         , ("slot", jnum (gotSlotIndex iid))
                         , ("trapped", jbool (not isTrapped)) ]) )
+
+-- ------------------------------------------------- Slice 7 cross-module
+
+-- Note [Cross-module DAP binding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'HomeModules' is the imported-home-module directory: each known
+-- module names its @(firstLine, lastLine)@ source span. 'bindModuleBreakpoints'
+-- resolves one @setBreakpoints@ location against it: 'Left' names the
+-- failure fail-closed (@unknown module M@ for a module outside the
+-- home set, @unknown span M:L@ for a line outside the module span);
+-- 'Right' carries @(module, line)@ pairs in request order. An empty
+-- line list clears the module's breakpoints ('Right []').
+-- 'resolveFrameSpan' resolves one stopped-frame location the same way,
+-- rendering the canonical @(module, line, provenance)@ triple whose
+-- provenance names the exact module, file, line, and CCS frame
+-- (@M.f (M.hs:L:1)@). 'crossModuleLiveSession' is the two-module paused
+-- fixture the acceptance check steps across: @Main.main@ stopped at a
+-- call over @Lib.helper@, so 'ReqStackTrace', 'ReqScopes', and
+-- 'ReqEvaluate' name the exact module\/line\/CCS frame per frame.
+-- Wire-level spans additionally refuse non-positive lines ('badBpLine'
+-- at 'ReqSetBreakpoints') and unknown threads\/frames stay refused by
+-- the Slice 6 observers (See Note [DAP live session]).
+--
+-- See Note [DAP live session] for the single-module session this
+-- extends, and See Note [DAP variable references] for the reference
+-- scheme the cross-module frames reuse.
+
+-- | Imported home modules: each known module names its @(firstLine,
+-- lastLine)@ source span. See Note [Cross-module DAP binding].
+type HomeModules = Map.Map String (Int, Int)
+
+-- | Demo home set: @Main@ (@Main.hs:1..20@) importing @Lib@
+-- (@Lib.hs:1..15@). See Note [Cross-module DAP binding].
+demoHomeModules :: HomeModules
+demoHomeModules = Map.fromList [("Main", (1, 20)), ("Lib", (1, 15))]
+
+-- | Normalize a breakpoint source to a module name: the basename after
+-- the last @/@, with one @.hs@ suffix stripped, so @src\/Lib.hs@,
+-- @Lib.hs@, and @Lib@ all name @Lib@. Total on every input.
+normaliseModule :: String -> String
+normaliseModule raw = stripHsSuffix (baseName raw)
+  where
+    baseName s = reverse (takeWhile (/= '/') (reverse s))
+    stripHsSuffix n
+      | ".hs" `isSuffixOf` n = take (length n - 3) n
+      | otherwise = n
+
+-- | Bind one module's breakpoint lines against the home set. Unknown
+-- modules and out-of-span lines refuse fail-closed; the empty list
+-- clears. See Note [Cross-module DAP binding].
+bindModuleBreakpoints :: HomeModules -> String -> [Int]
+                      -> Either String [(String, Int)]
+bindModuleBreakpoints homes raw ls = case Map.lookup mname homes of
+  Nothing -> Left ("unknown module " ++ raw)
+  Just (lo, hi) -> go lo hi ls
+  where
+    mname = normaliseModule raw
+    go _ _ [] = Right []
+    go lo hi (l : rest)
+      | l < lo || l > hi = Left ("unknown span " ++ mname ++ ":" ++ show l)
+      | otherwise = case go lo hi rest of
+          Left err -> Left err
+          Right bound -> Right ((mname, l) : bound)
+
+-- | Resolve one stopped-frame location to its canonical @(module,
+-- line, provenance)@ triple. Unknown modules and out-of-span lines
+-- refuse fail-closed with the same vocabulary as
+-- 'bindModuleBreakpoints'. See Note [Cross-module DAP binding].
+resolveFrameSpan :: HomeModules -> String -> Int
+                 -> Either String (String, Int, String)
+resolveFrameSpan homes raw l = case Map.lookup mname homes of
+  Nothing -> Left ("unknown module " ++ raw)
+  Just (lo, hi)
+    | l < lo || l > hi -> Left ("unknown span " ++ mname ++ ":" ++ show l)
+    | otherwise -> Right (mname, l, mname ++ ".frame (" ++ mname ++ ".hs:" ++ show l ++ ":1)")
+  where
+    mname = normaliseModule raw
+
+-- | Two-module paused fiber: @Main.main@ stopped at a call over
+-- @Lib.helper@, mirroring the live vocabulary (See Note [DAP live
+-- session]). Total construction.
+crossModuleLiveFiber :: ModelFiber
+crossModuleLiveFiber = ModelFiber
+  { fiberLabel = "fib-1"
+  , fiberMask = Unmasked
+  , fiberBlockedOn = Nothing
+  , fiberFrames =
+      [ DapFrame "main" ActiveFrame "Main.main (Main.hs:9:1)" 9 20 (Just "Lib.helper")
+      , DapFrame "helper" ActiveFrame "Lib.helper (Lib.hs:5:3)" 5 15 Nothing
+      ]
+  , fiberDemandChain = [11]
+  , fiberRegs = [("r0", "Lib.helper"), ("w0", "7")]
+  }
+
+-- | Session with exactly the cross-module paused fiber parked (thread
+-- 1) over the live heap. Total construction. See Note [Cross-module
+-- DAP binding].
+crossModuleLiveSession :: Session
+crossModuleLiveSession =
+  addThread (withHeap emptySession liveHeap) 1 crossModuleLiveFiber
 
 -- ------------------------------------------------------------------- framing
 
