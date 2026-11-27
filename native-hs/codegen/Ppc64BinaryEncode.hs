@@ -109,6 +109,15 @@
 -- pinned multi-register convention
 -- (See Note [PowerPC64 GHC STG register convention]).
 --
+-- Slice 11 adds ELFv2 dynamic PLT calls with caller-side @%r2@ save and
+-- restore plus the @R_PPC64_REL24@ versus @R_PPC64_REL24_NOTOC@ call
+-- variant selected by the callee local entry
+-- (See Note [PowerPC64 ELFv2 dynamic PLT calls and TOC save]), the
+-- General-Dynamic (@__tls_get_addr@) and Initial-Exec GOT TLS sequences
+-- (See Note [PowerPC64 ELFv2 TLS General-Dynamic and Initial-Exec]),
+-- and GNU IFUNC resolvers applied through @R_PPC64_IRELATIVE@
+-- (See Note [PowerPC64 ELFv2 GNU IFUNC resolvers]).
+--
 -- Note [PowerPC64 TOC access sequence]:
 -- An ELFv2 TOC slot at @tocBase + off@ is read with an @ADDIS@\/@LD@ pair
 -- through the TOC base pointer @%r2@ (which every kernel preserves):
@@ -424,6 +433,13 @@ module Ppc64BinaryEncode
   , matConst
   , tocPair
   , tprelPair
+  , gdTlsPair
+  , ieTlsPair
+  , dynPltCall
+  , rel24VariantForLocalEntry
+  , checkPltR2Save
+  , checkIfuncResolver
+  , checkTlsSlotAlign
   , variadicSaveArea
   , canRelaxTocToPcrel
   , checkLocalEntry6
@@ -610,6 +626,11 @@ data PpcInstr
   | PADDIS_TPREL !Reg !String -- ^ @RT,%r13,0 + RK_TPREL16_HA@: LE high
   | PADDI_TPREL !Reg !String -- ^ @RT,RT,0 + RK_TPREL16_LO@: LE low
   | PLD_GOTTPREL !Reg !String -- ^ @RT,0(%r13) + RK_GOT_TPREL16_DS@: IE slot
+  | PADDIS_GOT_TLSGD !Reg !String -- ^ @RT,%r2,0 + RK_GOT_TLSGD_HA@: GD slot high
+  | PADDI_GOT_TLSGD !Reg !String -- ^ @RT,RT,0 + RK_GOT_TLSGD_LO@: GD slot low
+  | PBL_TLSGD !String -- ^ branch-and-link to @__tls_get_addr@ with @RK_TLSGD@
+  | PADDIS_GOT_TPREL !Reg !String -- ^ @RT,%r2,0 + RK_GOT_TPREL_HA@: IE GOT high
+  | PLD_GOT_TPREL !Reg !String -- ^ @RT,0(RT) + RK_GOT_TPREL_LO_DS@: IE GOT low
   | PPLD_PC !Reg !String -- ^ @RT,sym + RK_PCREL34@: PC-relative prefixed doubleword load (8 bytes)
   | PPSTD_PC !Reg !String -- ^ @RS,sym + RK_PCREL34@: PC-relative prefixed doubleword store (8 bytes)
   | PPLWA_PC !Reg !String -- ^ @RT,sym + RK_PCREL34@: prefixed word-algebraic load, sign-extended (8 bytes)
@@ -682,6 +703,13 @@ data PRelocKind
   | RK_TPREL16_HA -- ^ @R_PPC64_TPREL16_HA@: TP-relative high adjusted
   | RK_TPREL16_LO -- ^ @R_PPC64_TPREL16_LO@: TP-relative low, D-form
   | RK_GOT_TPREL16_DS -- ^ @R_PPC64_GOT_TPREL16_DS@: TP GOT slot, DS-form
+  | RK_REL24_NOTOC -- ^ @R_PPC64_REL24_NOTOC@: 26-bit branch without TOC use
+  | RK_TLSGD -- ^ @R_PPC64_TLSGD@: General-Dynamic call to @__tls_get_addr@
+  | RK_GOT_TLSGD_HA -- ^ @R_PPC64_GOT_TLSGD16_HA@: GD GOT slot high adjusted
+  | RK_GOT_TLSGD_LO -- ^ @R_PPC64_GOT_TLSGD16_LO@: GD GOT slot low
+  | RK_GOT_TPREL_HA -- ^ @R_PPC64_GOT_TPREL16_HA@: IE GOT slot high adjusted
+  | RK_GOT_TPREL_LO_DS -- ^ @R_PPC64_GOT_TPREL16_LO_DS@: IE GOT slot low, DS-form
+  | RK_IRELATIVE -- ^ @R_PPC64_IRELATIVE@: GNU IFUNC resolver slot
   | RK_JMP_SLOT -- ^ @R_PPC64_JMP_SLOT@: dynamic @.got@ binding to a symbol
   | RK_RELATIVE -- ^ @R_PPC64_RELATIVE@: dynamic @.got@ rebase by the load base
   deriving (Eq, Ord, Show, Enum, Bounded)
@@ -996,6 +1024,31 @@ encodeInstr i = case i of
         (58 `shiftL` 26
           .|. fromIntegral (regNum t) `shiftL` 21
           .|. (13 :: Word32) `shiftL` 16)))
+  PADDIS_GOT_TLSGD t sym
+    | not (validReg t) -> Nothing
+    | otherwise -> Just (Just (PReloc RK_GOT_TLSGD_HA sym
+        (15 `shiftL` 26
+          .|. fromIntegral (regNum t) `shiftL` 21
+          .|. (2 :: Word32) `shiftL` 16)))
+  PADDI_GOT_TLSGD t sym
+    | not (validReg t) -> Nothing
+    | otherwise -> Just (Just (PReloc RK_GOT_TLSGD_LO sym
+        (14 `shiftL` 26
+          .|. fromIntegral (regNum t) `shiftL` 21
+          .|. fromIntegral (regNum t) `shiftL` 16)))
+  PBL_TLSGD l -> Just (Just (PReloc RK_TLSGD l ((18 `shiftL` 26) .|. 1)))
+  PADDIS_GOT_TPREL t sym
+    | not (validReg t) -> Nothing
+    | otherwise -> Just (Just (PReloc RK_GOT_TPREL_HA sym
+        (15 `shiftL` 26
+          .|. fromIntegral (regNum t) `shiftL` 21
+          .|. (2 :: Word32) `shiftL` 16)))
+  PLD_GOT_TPREL t sym
+    | not (validReg t) -> Nothing
+    | otherwise -> Just (Just (PReloc RK_GOT_TPREL_LO_DS sym
+        (58 `shiftL` 26
+          .|. fromIntegral (regNum t) `shiftL` 21
+          .|. fromIntegral (regNum t) `shiftL` 16)))
   PBLR -> Just (Just (PWord (le32 0x4E800020)))
   PMFLR t
     | not (validReg t) -> Nothing
@@ -1195,6 +1248,82 @@ tocPair r sym = [PADDIS_TOC r sym, PLD_TOC r sym]
 tprelPair :: Reg -> String -> [PpcInstr]
 tprelPair r sym = [PADDIS_TPREL r sym, PADDI_TPREL r sym]
 
+-- | General-Dynamic GOT slot address through @%r2@: @ADDIS@ high adjust
+-- plus @ADDI@ low (See Note [PowerPC64 ELFv2 TLS General-Dynamic and
+-- Initial-Exec]).
+gdTlsPair :: Reg -> String -> [PpcInstr]
+gdTlsPair r sym = [PADDIS_GOT_TLSGD r sym, PADDI_GOT_TLSGD r sym]
+
+-- | Initial-Exec GOT slot address through @%r2@: @ADDIS@ high adjust
+-- plus @LD@ low (whose @RA@ names the destination itself, since the
+-- slot address is already materialised there) loads the TP offset from
+-- the GOT slot; the kernel adds @%r13@ to reach the variable
+-- (See Note [PowerPC64 ELFv2 TLS General-Dynamic and Initial-Exec]).
+ieTlsPair :: Reg -> String -> [PpcInstr]
+ieTlsPair r sym = [PADDIS_GOT_TPREL r sym, PLD_GOT_TPREL r sym]
+
+-- | ELFv2 dynamic call with caller-side @%r2@ save and restore: @STD
+-- %r2,24(%r1)@, the external @PBL@, the cross-DSO @PNOP@ slot and @LD
+-- %r2,24(%r1)@
+-- (See Note [PowerPC64 ELFv2 dynamic PLT calls and TOC save]).
+dynPltCall :: String -> [PpcInstr]
+dynPltCall sym = [PSTD r2 24 r1, PBL sym, PNOP, PLD r2 24 r1]
+
+-- | Call variant for an ELFv2 callee local-entry offset: @0@
+-- (GOTless) takes @R_PPC64_REL24_NOTOC@, @8@ (TOC prologue) takes
+-- @R_PPC64_REL24@; anything else is out of contract
+-- (See Note [PowerPC64 ELFv2 dynamic PLT calls and TOC save]).
+rel24VariantForLocalEntry :: Int -> Either String PRelocKind
+rel24VariantForLocalEntry off
+  | off == 0 = Right RK_REL24_NOTOC
+  | off == 8 = Right RK_REL24
+  | otherwise = Left ("ppc64: illegal .localentry for REL24 variant " ++ show off)
+
+-- | Enforce the caller-side @%r2@ contract on one kernel: every @PBL@
+-- whose target names an external in @exts@ must appear as the
+-- 'dynPltCall' shape (@STD %r2,24(%r1)@ immediately before, @PNOP@
+-- then @LD %r2,24(%r1)@ immediately after, past labels and comments).
+-- Anything else fails closed
+-- (See Note [PowerPC64 ELFv2 dynamic PLT calls and TOC save]).
+checkPltR2Save :: [String] -> [PpcInstr] -> Either String ()
+checkPltR2Save exts is = go (stripMeta is)
+  where
+    stripMeta :: [PpcInstr] -> [PpcInstr]
+    stripMeta xs = case xs of
+      [] -> []
+      (PLabel _ : rest) -> stripMeta rest
+      (PComment _ : rest) -> stripMeta rest
+      (x : rest) -> x : stripMeta rest
+    go :: [PpcInstr] -> Either String ()
+    go xs = case xs of
+      [] -> Right ()
+      (PSTD s d b : PBL t : PNOP : PLD s2 d2 b2 : rest)
+        | regNum s == 2 && d == 24 && b == r1 && t `elem` exts
+        , regNum s2 == 2 && d2 == 24 && b2 == r1 -> go rest
+      (PBL t : rest)
+        | t `elem` exts ->
+            Left ("ppc64: missing r2 save across R_PPC64_REL24 external call " ++ t)
+        | otherwise -> go rest
+      (_ : rest) -> go rest
+
+-- | Validate a link-base-0 GNU IFUNC resolver offset against the
+-- @.text@ length: an empty image or a resolver outside @.text@ fails
+-- closed (See Note [PowerPC64 ELFv2 GNU IFUNC resolvers]).
+checkIfuncResolver :: Word64 -> Word64 -> Either String ()
+checkIfuncResolver resOff textLen
+  | textLen == 0 = Left "ppc64: IFUNC .text is empty"
+  | resOff >= textLen = Left "ppc64: IFUNC resolver outside .text"
+  | otherwise = Right ()
+
+-- | Validate a TLS slot byte offset: negative or unaligned offsets fail
+-- closed (See Note [PowerPC64 ELFv2 TLS General-Dynamic and
+-- Initial-Exec]).
+checkTlsSlotAlign :: String -> Int -> Either String ()
+checkTlsSlotAlign name off
+  | off < 0 = Left ("ppc64: TLS slot with negative offset: " ++ name)
+  | off `mod` 8 /= 0 = Left ("ppc64: unaligned TLS slot: " ++ name)
+  | otherwise = Right ()
+
 -- | ELFv2 variadic parameter save area: @stdu %r1,-frame(%r1)@ opens a
 -- @frame@-byte frame (writing the backchain at @0(new %r1)@) and the
 -- eight argument registers @%r3@..@%r10@ spill at the ABI save offsets
@@ -1301,6 +1430,50 @@ stOtherLocalEntry other = case (other `shiftR` 5) .&. 7 of
 -- 'StgVolatileArg', and 'stgPinnedGprs'\/'stgPinnedFprs' name the exact
 -- sets every sibcall edge must preserve (checked differentially).
 -- (See Note [PowerPC64 ELFv2 tail-call sibcalls].)
+--
+-- Note [PowerPC64 ELFv2 dynamic PLT calls and TOC save]:
+-- An ELFv2 cross-DSO call keeps the caller's TOC base pointer @%r2@
+-- intact across the transfer: 'dynPltCall' emits @STD %r2,24(%r1)@,
+-- @PBL sym@, @PNOP@ (the cross-DSO nop slot the linker rewrites on a
+-- local bind) and @LD %r2,24(%r1)@, and 'checkPltR2Save' fails closed
+-- unless every external @PBL@ carries exactly that shape. The call
+-- variant follows the callee local entry
+-- (See Note [PowerPC64 ELFv2 local entry points]):
+-- 'rel24VariantForLocalEntry' selects @R_PPC64_REL24_NOTOC@ (number
+-- @116@) for @.localentry 0@ GOTless callees and @R_PPC64_REL24@
+-- (number @10@) for @.localentry 8@ TOC-using callees. Every @.plt@
+-- stub loads its slot address into the global-entry register @%r12@
+-- and transfers control through the count register, so @%r12@ is the
+-- cross-stub entry invariant. Relocation numbers follow
+-- @binutils\/include\/elf\/ppc64.h@.
+-- (See Note [PowerPC64 ELFv2 TLS General-Dynamic and Initial-Exec].)
+--
+-- Note [PowerPC64 ELFv2 TLS General-Dynamic and Initial-Exec]:
+-- Slice 11 models the two remaining ELFv2 thread-local sequences
+-- through @%r13@ alongside the Slice 5 Local-Exec pair. General-Dynamic
+-- is 'gdTlsPair' (@PADDIS_GOT_TLSGD@\/@PADDI_GOT_TLSGD@ through @%r2@
+-- with @R_PPC64_GOT_TLSGD16_HA=82@\/@R_PPC64_GOT_TLSGD16_LO=80@)
+-- followed by @PBL_TLSGD@ (@R_PPC64_TLSGD=107@) to @__tls_get_addr@,
+-- which resolves the link-base-0 slot value exactly like
+-- @R_PPC64_RELATIVE@ rebasing. Initial-Exec is 'ieTlsPair'
+-- (@PADDIS_GOT_TPREL@\/@PLD_GOT_TPREL@ through @%r2@ with
+-- @R_PPC64_GOT_TPREL16_HA=90@\/@R_PPC64_GOT_TPREL16_LO_DS=88@): the pair
+-- loads the TP offset from the GOT slot and the kernel adds @%r13@ to
+-- reach the variable, exactly like the Slice 5 single-instruction form.
+-- Relocation numbers follow
+-- @binutils\/include\/elf\/ppc64.h@.
+-- (See Note [PowerPC64 ELFv2 dynamic PLT calls and TOC save].)
+--
+-- Note [PowerPC64 ELFv2 GNU IFUNC resolvers]:
+-- A GNU IFUNC symbol resolves at load time to the address its resolver
+-- returns. The static link emits one @SHT_RELA@ @.rela.plt@ entry per
+-- IFUNC slot with @R_PPC64_IRELATIVE@ (number @248@), symbol zero and
+-- the link-base-0 resolver address as addend; the loader writes
+-- @base + addend@ into the GOT slot after 'checkIfuncResolver'
+-- validates the resolver range against @.text@. A zero @sh_info@, a
+-- nonzero symbol, or a resolver outside @.text@ fails closed.
+-- Relocation numbers follow @binutils\/include\/elf\/ppc64.h@.
+-- (See Note [PowerPC64 ELFv2 dynamic PLT calls and TOC save].)
 --
 -- | The executable @PBPERMD@ contract: output bit @k@ (0 = least
 -- significant) takes input bit @n@, where @n@ is the value of byte
@@ -1480,6 +1653,13 @@ relocNumber k = case k of
   RK_TPREL16_HA -> 72
   RK_TPREL16_LO -> 70
   RK_GOT_TPREL16_DS -> 87
+  RK_REL24_NOTOC -> 116
+  RK_TLSGD -> 107
+  RK_GOT_TLSGD_HA -> 82
+  RK_GOT_TLSGD_LO -> 80
+  RK_GOT_TPREL_HA -> 90
+  RK_GOT_TPREL_LO_DS -> 88
+  RK_IRELATIVE -> 248
   RK_JMP_SLOT -> 21
   RK_RELATIVE -> 22
 
@@ -1584,8 +1764,21 @@ resolveDynReloc :: PRelocKind -> Word64 -> Word64 -> Either String Word64
 resolveDynReloc kind base val = case kind of
   RK_RELATIVE -> Right (base + val)
   RK_JMP_SLOT -> Right val
+  RK_IRELATIVE -> Right (base + val)
   RK_REL24 ->
     Left "ppc64: REL24 is not a dynamic relocation (see resolveReloc)"
+  RK_REL24_NOTOC ->
+    Left "ppc64: REL24_NOTOC is not a dynamic relocation (see resolveReloc)"
+  RK_TLSGD ->
+    Left "ppc64: TLSGD is not a dynamic relocation (see resolveReloc)"
+  RK_GOT_TLSGD_HA ->
+    Left "ppc64: GOT_TLSGD_HA is not a dynamic relocation (see resolveReloc)"
+  RK_GOT_TLSGD_LO ->
+    Left "ppc64: GOT_TLSGD_LO is not a dynamic relocation (see resolveReloc)"
+  RK_GOT_TPREL_HA ->
+    Left "ppc64: GOT_TPREL_HA is not a dynamic relocation (see resolveReloc)"
+  RK_GOT_TPREL_LO_DS ->
+    Left "ppc64: GOT_TPREL_LO_DS is not a dynamic relocation (see resolveReloc)"
   RK_TOC16_HA ->
     Left "ppc64: TOC16_HA is not a dynamic relocation (see resolveReloc)"
   RK_TOC16_LO_DS ->
@@ -1611,6 +1804,23 @@ resolveReloc kind tmpl site target = case kind of
     Left "ppc64: JMP_SLOT needs a dynamic loader (see resolveDynReloc)"
   RK_RELATIVE ->
     Left "ppc64: RELATIVE needs a dynamic loader (see resolveDynReloc)"
+  RK_IRELATIVE ->
+    Left "ppc64: IRELATIVE needs a dynamic loader (see resolveDynReloc)"
+  RK_REL24_NOTOC ->
+    resolveReloc RK_REL24 tmpl site target
+  RK_TLSGD -> do
+    if tmpl `shiftR` 26 /= 18
+      then Left "ppc64: TLSGD needs a BL template"
+      else Right ()
+    resolveReloc RK_REL24 tmpl site target
+  RK_GOT_TLSGD_HA ->
+    resolveReloc RK_TOC16_HA tmpl site target
+  RK_GOT_TLSGD_LO ->
+    resolveReloc RK_TPREL16_LO tmpl site target
+  RK_GOT_TPREL_HA ->
+    resolveReloc RK_TOC16_HA tmpl site target
+  RK_GOT_TPREL_LO_DS ->
+    resolveReloc RK_TOC16_LO_DS tmpl site target
   RK_REL24 -> do
     let d = toInteger target - toInteger site
     if d `mod` 4 /= 0

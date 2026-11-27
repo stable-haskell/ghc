@@ -197,6 +197,29 @@
 -- * @gRegression10@: Slice 10 regression pins (sibcall kernel bytes
 --   and execution, span proofs and step counts, probe bytes, STG
 --   mapping).
+-- * @gEncode11@: Slice 11 byte-exact encoder goldens (GD\/IE GOT
+--   templates through @%r2@, @R_PPC64_TLSGD@ call, @R_PPC64_REL24@
+--   versus @R_PPC64_REL24_NOTOC@ numbers, the @.localentry 0..6@
+--   @st_other@ table, the caller-side @%r2@ save shape, GD\/IE pair
+--   shapes and resolver\/align bounds);
+-- * @gLink11@: Slice 11 differential link checks (General-Dynamic
+--   @__tls_get_addr@ execution, Initial-Exec GOT-pair execution,
+--   multi-object PLT call with @%r2@ save\/restore, @%r12@ stub
+--   invariant, IFUNC slot binding and resolver execution, TLS
+--   executable image execution);
+-- * @gDyn11@: Slice 11 object checks (nine-section IFUNC @ET_DYN@
+--   round trip with exact symbols, @st_other@ bytes, @.rela.dyn@ and
+--   @.rela.plt@ entries, zero IFUNC file slots and @.plt@ shapes, plus
+--   the @ET_EXEC@ @PT_TLS@ round trip);
+-- * @gNeg11@: Slice 11 negative fail-closed checks: missing @%r2@
+--   save\/@PNOP@\/restore, reserved @st_other@ values, TLS negative
+--   align and overflow, TLSGD on a branch-conditional template,
+--   resolvers outside @.text@, @IRELATIVE@ in a static section, empty
+--   @.rela.plt@ tables, wrong @.rela.plt@ classes and overlapping
+--   @PT_TLS@ ranges;
+-- * @gRegression11@: Slice 11 regression pins (GD kernel bytes and
+--   execution, PLT call execution, IFUNC and @ET_EXEC@ image heads,
+--   TLS executable execution).
 module Main (main) where
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.), xor, complement)
@@ -5661,6 +5684,743 @@ gRegression10 =
     probeProgBytes10 =
       either (const []) progBytes (loadProc codeBase probeKernel10)
 
+-- ---------------------------------------------------------------------------
+-- Slice 11 fixtures: GD/IE TLS kernels, PLT caller, IFUNC DSO pair and
+-- the TLS executable image.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 11 link addresses. The GD slot holds the TP offset of the GD
+-- variable (which holds @11@); the IE pair slot holds the TP offset of
+-- the IE variable (which holds @7@). Deltas past @%r2@\/@%r13@ keep
+-- @HA = 0@ with 4-aligned low parts.
+gdSlotAddr, gdVarAddr, ie2SlotAddr, ie2VarAddr :: Word64
+gdSlotAddr = 0x20300
+gdVarAddr = 0x40110
+ie2SlotAddr = 0x20310
+ie2VarAddr = 0x40118
+
+-- | Sentinel @%r2@ value: the PLT caller must preserve it.
+tocSentinel11 :: Word64
+tocSentinel11 = 0x51CE11AB51CE11AB
+
+-- | Sentinel @%r31@ value: the TLS kernels must preserve it.
+tlsSentinel11 :: Word64
+tlsSentinel11 = 0x5EED11AB5EED11AB
+
+-- | General-Dynamic getter: frames up, materialises the GOT slot
+-- address in @%r3@ through @%r2@, calls the local @__tls_get_addr@
+-- stub with @R_PPC64_TLSGD@, loads the datum and returns @datum +
+-- %r4@. The stub loads the TP offset from the slot and adds @%r13@
+-- (See Note [PowerPC64 ELFv2 TLS General-Dynamic and Initial-Exec] in
+-- Ppc64BinaryEncode).
+tlsGdKernel :: [PpcInstr]
+tlsGdKernel =
+  [ PLabel "tlsGd"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PSTD r31 24 r1
+  ] ++ gdTlsPair r3 "tlsgdslot" ++
+  [ PBL_TLSGD "__tls_get_addr"
+  , PLD r3 0 r3
+  , PADD r3 r3 r4
+  , PLD r31 24 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  , PLabel "__tls_get_addr"
+  , PLD r3 0 r3
+  , PADD r3 r3 r13
+  , PBLR
+  ]
+
+-- | Run the General-Dynamic getter with @%r13@ preset and the GD slot
+-- image preloaded.
+runTlsGd11 :: [(Int, Word64)] -> Either String Cpu
+runTlsGd11 regs = do
+  prog <- loadProcFullTP codeBase tocBase tpBase
+    [("tlsgdslot", gdSlotAddr)] tlsGdKernel
+  e <- maybe (Left "ppc64-check: no tlsGd entry") Right
+    (entryAddr prog "tlsGd")
+  runProcFMem prog e ([(2, tocBase), (13, tpBase)] ++ regs) []
+    [(gdSlotAddr, gdVarAddr - tpBase), (gdVarAddr, 11)] stackPtr 2000000
+
+-- | Initial-Exec GOT-pair getter: frames up, loads the TP offset from
+-- the GOT slot through @%r2@, adds @%r13@ and returns @datum + %r4@
+-- (See Note [PowerPC64 ELFv2 TLS General-Dynamic and Initial-Exec] in
+-- Ppc64BinaryEncode).
+tlsIe2Kernel :: [PpcInstr]
+tlsIe2Kernel =
+  [ PLabel "tlsIe2"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PSTD r31 24 r1
+  ] ++ ieTlsPair r5 "ie2slot" ++
+  [ PADD r5 r5 r13
+  , PLD r3 0 r5
+  , PADD r3 r3 r4
+  , PLD r31 24 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Run the Initial-Exec GOT-pair getter.
+runTlsIe211 :: [(Int, Word64)] -> Either String Cpu
+runTlsIe211 regs = do
+  prog <- loadProcFullTP codeBase tocBase tpBase
+    [("ie2slot", ie2SlotAddr)] tlsIe2Kernel
+  e <- maybe (Left "ppc64-check: no tlsIe2 entry") Right
+    (entryAddr prog "tlsIe2")
+  runProcFMem prog e ([(2, tocBase), (13, tpBase)] ++ regs) []
+    [(ie2SlotAddr, ie2VarAddr - tpBase), (ie2VarAddr, 7)] stackPtr 2000000
+
+-- | Separately assembled PLT target: clobbers @%r2@ (the caller save
+-- must repair it) and returns @%r3 + %r4@.
+helper11Kernel :: [PpcInstr]
+helper11Kernel =
+  [ PLabel "helper11"
+  , PLI r2 0
+  , PADD r3 r3 r4
+  , PBLR
+  ]
+
+-- | Framed caller of the external @helper11@ with caller-side @%r2@
+-- save and restore
+-- (See Note [PowerPC64 ELFv2 dynamic PLT calls and TOC save] in
+-- Ppc64BinaryEncode).
+pltCaller11Kernel :: [PpcInstr]
+pltCaller11Kernel =
+  [ PLabel "pltCaller11"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  ] ++ dynPltCall "helper11" ++
+  [ PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Link @pltCaller11Kernel@ against a separately assembled
+-- @helper11@ and run the cross-object PLT call.
+runPlt11 :: [(Int, Word64)] -> Either String Cpu
+runPlt11 regs = do
+  progH <- loadProc baseH helper11Kernel
+  addrH <- maybe (Left "ppc64-check: no helper11 entry") Right
+    (entryAddr progH "helper11")
+  progM <- loadProcFull baseM tocBase [("helper11", addrH)] pltCaller11Kernel
+  entry <- maybe (Left "ppc64-check: no pltCaller11 entry") Right
+    (entryAddr progM "pltCaller11")
+  let merged = Prog (Map.union (progCode progM) (progCode progH))
+        (Map.union (progSyms progM) (progSyms progH))
+  runProc merged entry regs stackPtr 2000000
+
+-- | The Slice 11 provider leaf and framed intra-DSO caller.
+svcKernel11 :: [PpcInstr]
+svcKernel11 = [PLabel "svc11", PLI r3 42, PBLR]
+
+-- | The Slice 11 IFUNC resolver: returns @7@ when executed through the
+-- bound slot.
+resolverKernel11 :: [PpcInstr]
+resolverKernel11 = [PLabel "resolver11", PLI r3 7, PBLR]
+
+callSvc11Kernel :: [PpcInstr]
+callSvc11Kernel =
+  [ PLabel "callSvc11P"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PBL "stubSvc11"
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | The Slice 11 provider shared-object functions in emission order.
+dynFuncs11A :: [(String, [PpcInstr])]
+dynFuncs11A =
+  [ ("svc11", svcKernel11)
+  , ("resolver11", resolverKernel11)
+  , ("callSvc11P", callSvc11Kernel)
+  ]
+
+-- | Slice 11 provider function extents, derived from the assembler
+-- (single source of truth for the @GotRelative@ slots).
+dynExts11A :: [(String, Int, Int)]
+dynExts11A = case assembleText dynFuncs11A of
+  Right (_, exts, _) -> exts
+  Left _ -> []
+
+-- | @.text@ offset of a Slice 11 provider function (@-1@ when absent).
+dynOff11A :: String -> Int
+dynOff11A n = case lookup n [(m, o) | (m, o, _) <- dynExts11A] of
+  Just o -> o
+  Nothing -> -1
+
+-- | Slice 11 provider @.got@ slots: one rebased link-base-0 @svc11@
+-- address, one @JMP_SLOT@ for the intra-DSO PLT call and one
+-- @GotIFunc@ slot bound to @resolver11@.
+gotSpecs11A :: [(String, Int, GotKind)]
+gotSpecs11A =
+  [ ("relSvc11", 0, GotRelative (dynOff11A "svc11"))
+  , ("stubSvc11", 8, GotJump "svc11")
+  , ("ifuncSvc11", 16, GotIFunc "resolver11")
+  ]
+
+-- | Slice 11 provider @.plt@ stubs.
+pltSyms11A :: [String]
+pltSyms11A = ["stubSvc11", "ifuncSvc11"]
+
+-- | Slice 11 provider exports and imports.
+exports11A :: [(String, Int)]
+exports11A = [("svc11", 8), ("resolver11", 0), ("callSvc11P", 0)]
+
+imports11A :: [String]
+imports11A = []
+
+-- | Slice 11 provider IFUNC table: the @GotIFunc@ slot and its resolver.
+ifuncs11A :: [(String, String)]
+ifuncs11A = [("ifuncSvc11", "resolver11")]
+
+-- | The Slice 11 provider shared object (nine sections).
+fullObj11A :: Either String B.ByteString
+fullObj11A = emitPpc64DynObjIFunc dynFuncs11A gotSpecs11A pltSyms11A
+  exports11A imports11A ifuncs11A
+
+-- | The verified Slice 11 provider layout for the dynamic loader.
+dynLayout11A :: Either String DynLayout
+dynLayout11A = do
+  bs <- fullObj11A
+  (obj, _, _) <- verifyPpc64DynObjIFunc bs
+  Right (DynLayout (pdoText obj) (pdoFuncs obj)
+    (fromIntegral (pdoGotLink obj)) (pdoGot obj)
+    (fromIntegral (pdoPltLink obj)) (pdoPlt obj) (pdoRelas obj))
+
+-- | The parsed @.rela.plt@ entries of the Slice 11 provider image.
+dynPltRelas11A :: Either String [DynRela]
+dynPltRelas11A = do
+  bs <- fullObj11A
+  (_, _, relas) <- verifyPpc64DynObjIFunc bs
+  Right relas
+
+-- | The Slice 11 consumer: a framed caller of the provider through its
+-- own @.plt@ stub with caller-side @%r2@ save and restore.
+useSvc11Kernel :: [PpcInstr]
+useSvc11Kernel =
+  [ PLabel "useSvc11"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  ] ++ dynPltCall "pltUse11" ++
+  [ PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | The Slice 11 consumer shared-object functions in emission order.
+dynFuncs11B :: [(String, [PpcInstr])]
+dynFuncs11B = [("useSvc11", useSvc11Kernel)]
+
+-- | Slice 11 consumer @.got@ slots, @.plt@ stubs, exports and imports.
+gotSpecs11B :: [(String, Int, GotKind)]
+gotSpecs11B = [("pltUse11", 0, GotJump "svc11")]
+
+pltSyms11B :: [String]
+pltSyms11B = ["pltUse11"]
+
+exports11B :: [(String, Int)]
+exports11B = [("useSvc11", 0)]
+
+imports11B :: [String]
+imports11B = ["svc11"]
+
+-- | The Slice 11 consumer shared object (eight sections, no IFUNC).
+fullObj11B :: Either String B.ByteString
+fullObj11B = emitPpc64DynObj dynFuncs11B gotSpecs11B pltSyms11B
+  exports11B imports11B
+
+-- | The verified Slice 11 consumer layout for the dynamic loader.
+dynLayout11B :: Either String DynLayout
+dynLayout11B = do
+  bs <- fullObj11B
+  (obj, _) <- verifyPpc64DynObj bs
+  Right (DynLayout (pdoText obj) (pdoFuncs obj)
+    (fromIntegral (pdoGotLink obj)) (pdoGot obj)
+    (fromIntegral (pdoPltLink obj)) (pdoPlt obj) (pdoRelas obj))
+
+-- | Load addresses: the two DSOs slide apart so their
+-- @.text@\/@.got@\/@.plt@ ranges never overlap.
+dynBase11A, dynBase11B :: Word64
+dynBase11A = 0x30000
+dynBase11B = 0x50000
+
+-- | Run the consumer's cross-DSO @useSvc11@ with the provider bound at
+-- @dynBase11A@.
+runUseSvc11 :: [(Int, Word64)] -> Either String Cpu
+runUseSvc11 regs = do
+  layA <- dynLayout11A
+  layB <- dynLayout11B
+  prog <- loadProcDyn2 dynBase11A layA dynBase11B layB ["svc11"]
+  e <- maybe (Left "ppc64-check: no useSvc11 entry") Right
+    (entryAddr prog "useSvc11")
+  let gotA = dynBase11A + dynGotAddr layA
+      gotB = dynBase11B + dynGotAddr layB
+      gotMem = gotImage7 prog gotA (length (dynGotBytes layA) `div` 8)
+        ++ gotImage7 prog gotB (length (dynGotBytes layB) `div` 8)
+  runProcFMem prog e regs [] gotMem stackPtr 2000000
+
+-- | Load the provider at @dynBase11A@ and apply its @.rela.plt@
+-- IFUNC entries with no extra externals.
+runIfunc11 :: Either String Prog
+runIfunc11 = do
+  lay <- dynLayout11A
+  relas <- dynPltRelas11A
+  loadProcDynIFunc dynBase11A lay [] relas
+
+-- | Slice 11 TLS executable: a single-entry LE getter over an
+-- absolute variable, linked at @execTextVA11@.
+execTextVA11, execTlsVA11 :: Word64
+execTextVA11 = 0x1000000
+execTlsVA11 = 0x2000000
+
+execVarAddr11 :: Word64
+execVarAddr11 = 0x40130
+
+execLeKernel11 :: [PpcInstr]
+execLeKernel11 =
+  [ PLabel "execLE11"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PSTD r31 24 r1
+  ] ++ tprelPair r5 "execvar" ++
+  [ PLD r3 0 r5
+  , PADD r3 r3 r4
+  , PLD r31 24 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+execFuncs11 :: [(String, [PpcInstr])]
+execFuncs11 = [("execLE11", execLeKernel11)]
+
+execAbs11 :: [(String, Word64)]
+execAbs11 = [("execvar", execVarAddr11)]
+
+-- | The Slice 11 TLS executable image (16 @.tdata@ bytes).
+fullObjExec11 :: Either String B.ByteString
+fullObjExec11 = emitPpc64ExecTLS execFuncs11 execAbs11 tocBase tpBase
+  execTextVA11 execTlsVA11 16
+
+-- | Run the @ET_EXEC@ image bytes: lay the verified @.text@ at
+-- @execTextVA11@ and execute the entry with @%r13@ preset.
+runExec11Bytes :: Either String Cpu
+runExec11Bytes = do
+  img <- fullObjExec11
+  obj <- verifyPpc64ExecTLS img
+  exts <- case assembleText execFuncs11 of
+    Right (_, xs, _) -> Right xs
+    Left err -> Left err
+  let code = Map.fromList
+        (zip [execTextVA11 ..] (pxoText obj))
+      syms = Map.fromList
+        ([(n, execTextVA11 + fromIntegral o) | (n, o, _) <- exts]
+          ++ execAbs11)
+  e <- maybe (Left "ppc64-check: no execLE11 entry") Right
+    (Map.lookup "execLE11" syms)
+  runProcFMem (Prog code syms) e [(13, tpBase), (4, 5), (31, tlsSentinel11)]
+    [] [(execVarAddr11, 21)] stackPtr 2000000
+
+-- ---------------------------------------------------------------------------
+-- Slice 11 encoder checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 11 byte-exact encoder checks: the GD\/IE GOT templates
+-- through @%r2@, the @R_PPC64_TLSGD@ call, the call-variant numbers,
+-- the @.localentry 0..6@ table, the caller-side @%r2@ save shape and
+-- the resolver\/align bounds.
+gEncode11 :: [Check]
+gEncode11 =
+  [ ("s11-gd-tmpl-ha", encR (PADDIS_GOT_TLSGD r3 "g")
+      == Just (RK_GOT_TLSGD_HA, "g", 0x3C620000))
+  , ("s11-gd-tmpl-lo", encR (PADDI_GOT_TLSGD r4 "g")
+      == Just (RK_GOT_TLSGD_LO, "g", 0x38840000))
+  , ("s11-tlsgd-call", encR (PBL_TLSGD "t")
+      == Just (RK_TLSGD, "t", 0x48000001))
+  , ("s11-ie-tmpl-ha", encR (PADDIS_GOT_TPREL r5 "g")
+      == Just (RK_GOT_TPREL_HA, "g", 0x3CA20000))
+  , ("s11-ie-tmpl-lo", encR (PLD_GOT_TPREL r6 "g")
+      == Just (RK_GOT_TPREL_LO_DS, "g", 0xE8C60000))
+  , ("s11-reloc-numbers",
+      relocNumber RK_REL24_NOTOC == 116
+        && relocNumber RK_TLSGD == 107
+        && relocNumber RK_GOT_TLSGD_HA == 82
+        && relocNumber RK_GOT_TLSGD_LO == 80
+        && relocNumber RK_GOT_TPREL_HA == 90
+        && relocNumber RK_GOT_TPREL_LO_DS == 88
+        && relocNumber RK_IRELATIVE == 248)
+  , ("s11-variant-0", rel24VariantForLocalEntry 0 == Right RK_REL24_NOTOC)
+  , ("s11-variant-8", rel24VariantForLocalEntry 8 == Right RK_REL24)
+  , ("s11-variant-bad",
+      rel24VariantForLocalEntry 4 `failsWith` "localentry")
+  , ("s11-stother-table",
+      stOtherLocalEntry 0x00 == Just 0
+        && stOtherLocalEntry 0x40 == Just 4
+        && stOtherLocalEntry 0x60 == Just 8
+        && stOtherLocalEntry 0x80 == Just 16
+        && stOtherLocalEntry 0xA0 == Just 32
+        && stOtherLocalEntry 0xC0 == Just 64
+        && stOtherLocalEntry 0x20 == Nothing
+        && stOtherLocalEntry 0xE0 == Nothing)
+  , ("s11-tlsgd-bc",
+      resolveReloc RK_TLSGD (16 `shiftL` 26) 0x10000 0x10004
+        `failsWith` "BL template")
+  , ("s11-gd-pair", gdTlsPair r3 "g"
+      == [PADDIS_GOT_TLSGD r3 "g", PADDI_GOT_TLSGD r3 "g"])
+  , ("s11-ie-pair", ieTlsPair r5 "g"
+      == [PADDIS_GOT_TPREL r5 "g", PLD_GOT_TPREL r5 "g"])
+  , ("s11-plt-shape", dynPltCall "e"
+      == [PSTD r2 24 r1, PBL "e", PNOP, PLD r2 24 r1])
+  , ("s11-r2save-ok", checkPltR2Save ["e"] (dynPltCall "e") == Right ())
+  , ("s11-r2save-meta",
+      checkPltR2Save ["e"]
+        ([PLabel "pre", PComment "save r2"] ++ dynPltCall "e"
+          ++ [PLabel "post", PBLR])
+        == Right ())
+  , ("s11-ifunc-ok", checkIfuncResolver 0x10 0x100 == Right ())
+  , ("s11-ifunc-empty",
+      checkIfuncResolver 0x00 0x00 `failsWith` "empty")
+  , ("s11-tlsalign-ok", checkTlsSlotAlign "s" 16 == Right ())
+  , ("s11-len-new", all (== 4)
+      [ instrLen (PADDIS_GOT_TLSGD r3 "g")
+      , instrLen (PADDI_GOT_TLSGD r3 "g")
+      , instrLen (PBL_TLSGD "g")
+      , instrLen (PADDIS_GOT_TPREL r3 "g")
+      , instrLen (PLD_GOT_TPREL r3 "g") ])
+  , ("s11-rel24-notoc-math",
+      resolveReloc RK_REL24_NOTOC (18 `shiftL` 26) 0x10000 0x10004
+        == resolveReloc RK_REL24 (18 `shiftL` 26) 0x10000 0x10004)
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 11 differential link checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 11 differential link checks: the General-Dynamic getter, the
+-- Initial-Exec GOT-pair getter, the multi-object PLT call with
+-- caller-side @%r2@ save\/restore, the @%r12@ stub invariant, the
+-- IFUNC slot binding plus resolver execution and the TLS executable
+-- image execution.
+gLink11 :: [Check]
+gLink11 =
+  [ ("s11-gd-exec", fmap (`readReg` 3)
+      (runTlsGd11 [(4, 5), (31, tlsSentinel11)]) == Right 16)
+  , ("s11-gd-sp", fmap (`readReg` 1)
+      (runTlsGd11 [(4, 5), (31, tlsSentinel11)]) == Right stackPtr)
+  , ("s11-gd-r31", fmap (`readReg` 31)
+      (runTlsGd11 [(4, 5), (31, tlsSentinel11)]) == Right tlsSentinel11)
+  , ("s11-ie2-exec", fmap (`readReg` 3)
+      (runTlsIe211 [(4, 5), (31, tlsSentinel11)]) == Right 12)
+  , ("s11-plt-exec", fmap (`readReg` 3)
+      (runPlt11 [(2, tocSentinel11), (3, 40), (4, 2)]) == Right 42)
+  , ("s11-plt-sp", fmap (`readReg` 1)
+      (runPlt11 [(2, tocSentinel11), (3, 40), (4, 2)]) == Right stackPtr)
+  , ("s11-plt-r2", fmap (`readReg` 2)
+      (runPlt11 [(2, tocSentinel11), (3, 40), (4, 2)])
+      == Right tocSentinel11)
+  , ("s11-plt-r2save",
+      checkPltR2Save ["helper11"] pltCaller11Kernel == Right ())
+  , ("s11-plt-nop", checkPltNopSlots useSvc11Kernel == Right ())
+  , ("s11-plt-r12", pltStubR11 0 && pltStubR11 1)
+  , ("s11-xdso-exec", fmap (`readReg` 3)
+      (runUseSvc11 [(2, tocSentinel11)]) == Right 42)
+  , ("s11-xdso-r2", fmap (`readReg` 2)
+      (runUseSvc11 [(2, tocSentinel11)]) == Right tocSentinel11)
+  , ("s11-xdso-sp", fmap (`readReg` 1)
+      (runUseSvc11 [(2, tocSentinel11)]) == Right stackPtr)
+  , ("s11-ifunc-slot", ifuncSlot11 == Right (dynBase11A + resOff11))
+  , ("s11-ifunc-exec", fmap (`readReg` 3) runResolver11 == Right 7)
+  , ("s11-exec-run", fmap (`readReg` 3) runExec11Bytes == Right 26)
+  , ("s11-exec-sp", fmap (`readReg` 1) runExec11Bytes == Right stackPtr)
+  ]
+  where
+    -- | The @RT@ field of the @i@-th provider @.plt@ stub suffix must
+    -- be @%r12@ (the global-entry invariant).
+    pltStubR11 :: Int -> Bool
+    pltStubR11 i = case fullObj11A of
+      Right img -> leWord11 (B.unpack img) (pltOff11 + i * 16 + 4) == 12
+      Left _ -> False
+      where
+        pltOff11 :: Int
+        pltOff11 = case fullObj11A of
+          Right img -> pltFileOff11 img
+          Left _ -> -16
+    -- | Little-endian 32-bit word at a byte offset with the @RT@
+    -- field extracted.
+    leWord11 :: [Word8] -> Int -> Word32
+    leWord11 bytes off =
+      ((wordAt11 bytes off `shiftR` 21) .&. 31)
+    wordAt11 :: [Word8] -> Int -> Word32
+    wordAt11 bytes off =
+      fromIntegral (byteAt11 bytes off)
+        .|. (fromIntegral (byteAt11 bytes (off + 1)) `shiftL` 8)
+        .|. (fromIntegral (byteAt11 bytes (off + 2)) `shiftL` 16)
+        .|. (fromIntegral (byteAt11 bytes (off + 3)) `shiftL` 24)
+    byteAt11 :: [Word8] -> Int -> Word8
+    byteAt11 bytes off = case drop off bytes of
+      (b : _) -> b
+      [] -> 0xFF
+    -- | File offset of the provider @.plt@ section: the @sh_offset@
+    -- field of the fourth section header.
+    pltFileOff11 :: B.ByteString -> Int
+    pltFileOff11 img = fromIntegral
+      (u64le11 img (fromIntegral (u64le11 img 40) + 3 * 64 + 24))
+    -- | Little-endian 64-bit word at a byte offset.
+    u64le11 :: B.ByteString -> Int -> Word64
+    u64le11 image off = foldl step 0 [0 .. 7]
+      where
+        step :: Word64 -> Int -> Word64
+        step acc k = acc
+          .|. (fromIntegral (B.index image (off + k)) `shiftL` (8 * k))
+    -- | The bound IFUNC slot value: @base + resolver@.
+    ifuncSlot11 :: Either String Word64
+    ifuncSlot11 = do
+      prog <- runIfunc11
+      lay <- dynLayout11A
+      let slot = dynBase11A + dynGotAddr lay + 16
+      Right (gotWord11 prog slot)
+    -- | Little-endian 64-bit word from a loaded program image.
+    gotWord11 :: Prog -> Word64 -> Word64
+    gotWord11 prog a = foldl
+      (\acc k -> acc .|.
+        (fromIntegral (Map.findWithDefault 0 (a + fromIntegral k)
+          (progCode prog)) `shiftL` (8 * k)))
+      0 [0 .. 7 :: Int]
+    -- | The link-base-0 resolver offset of the provider IFUNC entry.
+    resOff11 :: Word64
+    resOff11 = fromIntegral (dynOff11A "resolver11")
+    -- | Run the resolver through the loaded image.
+    runResolver11 :: Either String Cpu
+    runResolver11 = do
+      prog <- runIfunc11
+      e <- maybe (Left "ppc64-check: no resolver11 entry") Right
+        (entryAddr prog "resolver11")
+      runProc prog e [] stackPtr 2000000
+
+-- ---------------------------------------------------------------------------
+-- Slice 11 object checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 11 object checks: the nine-section IFUNC @ET_DYN@ round trip
+-- with exact symbols, @st_other@ bytes, @.rela.dyn@ and @.rela.plt@
+-- entries, zero IFUNC file slots and @.plt@ shapes, plus the @ET_EXEC@
+-- @PT_TLS@ round trip
+-- (See Note [PowerPC64 IFUNC shared objects] in Ppc64Elf64Writer;
+-- See Note [PowerPC64 TLS executable images] in Ppc64Elf64Writer).
+gDyn11 :: [Check]
+gDyn11 =
+  [ ("s11-dyn-syms", fmap (pdoSyms . fst3)
+      (verifyPpc64DynObjIFunc full11ABytes)
+      == Right [(n, fromIntegral o) | (n, o, _) <- dynExts11A])
+  , ("s11-dyn-others", fmap snd3
+      (verifyPpc64DynObjIFunc full11ABytes)
+      == Right [(n, if n == "svc11" then 0x60 else 0x00)
+               | (n, _, _) <- dynExts11A])
+  , ("s11-dyn-relas", fmap (pdoRelas . fst3)
+      (verifyPpc64DynObjIFunc full11ABytes)
+      == Right [ DynRela 0 RK_RELATIVE ""
+                   (fromIntegral (dynOff11A "svc11"))
+               , DynRela 8 RK_JMP_SLOT "svc11" 0 ])
+  , ("s11-dyn-pltrelas", fmap thd3
+      (verifyPpc64DynObjIFunc full11ABytes)
+      == Right [DynRela 16 RK_IRELATIVE ""
+                  (fromIntegral (dynOff11A "resolver11"))])
+  , ("s11-dyn-got", fmap (pdoGot . fst3)
+      (verifyPpc64DynObjIFunc full11ABytes)
+      == Right (replicate 24 0))
+  , ("s11-dyn-plt-len", fmap (length . pdoPlt . fst3)
+      (verifyPpc64DynObjIFunc full11ABytes) == Right 32)
+  , ("s11-dyn-text-len", fmap (length . pdoText . fst3)
+      (verifyPpc64DynObjIFunc full11ABytes) == Right (length dynText11A))
+  , ("s11-dynb-syms", fmap (pdoSyms . fst)
+      (verifyPpc64DynObj full11BBytes)
+      == Right [("useSvc11", 0)])
+  , ("s11-dynb-imports", fmap (pdoImports . fst)
+      (verifyPpc64DynObj full11BBytes) == Right ["svc11"])
+  , ("s11-dyn-emit-twice", emitAgain11A == fullObj11A)
+  , ("s11-dynb-emit-twice", emitAgain11B == fullObj11B)
+  , ("s11-exec-text-len", fmap (length . pxoText)
+      (verifyPpc64ExecTLS fullExec11Bytes) == Right (length execText11))
+  , ("s11-exec-tls-len", fmap (length . pxoTls)
+      (verifyPpc64ExecTLS fullExec11Bytes) == Right 16)
+  , ("s11-exec-tls-addr", fmap pxoTlsAddr
+      (verifyPpc64ExecTLS fullExec11Bytes) == Right execTlsVA11)
+  , ("s11-exec-tls-flags", fmap pxoTlsFlags
+      (verifyPpc64ExecTLS fullExec11Bytes) == Right 4)
+  , ("s11-exec-emit-twice", emitAgainExec11 == fullObjExec11)
+  ]
+  where
+    fst3 :: (a, b, c) -> a
+    fst3 (x, _, _) = x
+    snd3 :: (a, b, c) -> b
+    snd3 (_, y, _) = y
+    thd3 :: (a, b, c) -> c
+    thd3 (_, _, z) = z
+    full11ABytes :: B.ByteString
+    full11ABytes = either (const B.empty) id fullObj11A
+    full11BBytes :: B.ByteString
+    full11BBytes = either (const B.empty) id fullObj11B
+    fullExec11Bytes :: B.ByteString
+    fullExec11Bytes = either (const B.empty) id fullObjExec11
+    dynText11A :: [Word8]
+    dynText11A =
+      either (const []) (pdoText . fst3) (verifyPpc64DynObjIFunc full11ABytes)
+    execText11 :: [Word8]
+    execText11 =
+      either (const []) pxoText (verifyPpc64ExecTLS fullExec11Bytes)
+    -- | The emitter is a pure function: a second evaluation agrees.
+    emitAgain11A :: Either String B.ByteString
+    emitAgain11A =
+      emitPpc64DynObjIFunc dynFuncs11A gotSpecs11A pltSyms11A
+        exports11A imports11A ifuncs11A
+    emitAgain11B :: Either String B.ByteString
+    emitAgain11B =
+      emitPpc64DynObj dynFuncs11B gotSpecs11B pltSyms11B
+        exports11B imports11B
+    emitAgainExec11 :: Either String B.ByteString
+    emitAgainExec11 = emitPpc64ExecTLS execFuncs11 execAbs11 tocBase tpBase
+      execTextVA11 execTlsVA11 16
+
+-- ---------------------------------------------------------------------------
+-- Slice 11 refusal tests.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 11 refusal tests: every malformed Slice 11 input fails
+-- closed.
+gNeg11 :: [Check]
+gNeg11 =
+  [ ("s11-neg-r2save",
+      checkPltR2Save ["e"] [PLabel "x", PBL "e", PBLR]
+        `failsWith` "missing r2 save")
+  , ("s11-neg-nop",
+      checkPltR2Save ["e"] [PSTD r2 24 r1, PBL "e", PLI r3 0, PBLR]
+        `failsWith` "missing r2 save")
+  , ("s11-neg-restore-reg",
+      checkPltR2Save ["e"] [PSTD r2 24 r1, PBL "e", PNOP, PLD r3 24 r1]
+        `failsWith` "missing r2 save")
+  , ("s11-neg-stother7",
+      stOtherLocalEntry 0xE0 == Nothing)
+  , ("s11-neg-stother1",
+      stOtherLocalEntry 0x20 == Nothing)
+  , ("s11-neg-tls-negalign",
+      checkTlsSlotAlign "s" (-8) `failsWith` "negative")
+  , ("s11-neg-tls-unaligned",
+      checkTlsSlotAlign "s" 4 `failsWith` "unaligned")
+  , ("s11-neg-tls-overflow",
+      resolveReloc RK_GOT_TPREL_HA 0 tocBase (tocBase + 0x80000000)
+        `failsWith` "out of range")
+  , ("s11-neg-ie-misaligned",
+      resolveReloc RK_GOT_TPREL_LO_DS 0xE8C60000 tocBase (tocBase + 0x102)
+        `failsWith` "multiple of 4")
+  , ("s11-neg-ifunc-range",
+      checkIfuncResolver 0x1000 0x100 `failsWith` "outside .text")
+  , ("s11-neg-irelative-static",
+      verifyPpc64Relas 64 [(0, RK_IRELATIVE, "f", 0)]
+        `failsWith` "dynamic relocation")
+  , ("s11-neg-tlsgd-bc",
+      resolveReloc RK_TLSGD (16 `shiftL` 26) 0x10000 0x10010
+        `failsWith` "BL template")
+  , ("s11-neg-ifunc-empty",
+      emitPpc64DynObjIFunc dynFuncs11A gotSpecs11A pltSyms11A
+        exports11A imports11A []
+        `failsWith` ".rela.plt entry")
+  , ("s11-neg-ifunc-shinfo",
+      verifyPpc64DynObjIFunc (patchByte fullNeg11ABytes shinfoOff11 0)
+        `failsWith` "empty .rela.plt")
+  , ("s11-neg-ifunc-type",
+      verifyPpc64DynObjIFunc (patchByte fullNeg11ABytes relaTypeOff11 21)
+        `failsWith` "rela.plt without IRELATIVE")
+  , ("s11-neg-exec-overlap",
+      verifyPpc64ExecTLS (patchByte fullNegExec11Bytes 128 0xB0)
+        `failsWith` "overlapping PT_TLS")
+  ]
+  where
+    fullNeg11ABytes :: B.ByteString
+    fullNeg11ABytes = either (const B.empty) id fullObj11A
+    fullNegExec11Bytes :: B.ByteString
+    fullNegExec11Bytes = either (const B.empty) id fullObjExec11
+    -- | File offset of the @.rela.plt@ @sh_info@ field.
+    shinfoOff11 :: Int
+    shinfoOff11 = fromIntegral (u64 imaging 40) + 5 * 64 + 44
+      where
+        imaging = fullNeg11ABytes
+        u64 bs off = foldl step 0 [0 .. 7 :: Int]
+          where
+            step :: Word64 -> Int -> Word64
+            step acc k = acc
+              .|. (fromIntegral (B.index bs (off + k)) `shiftL` (8 * k))
+    -- | File offset of the @.rela.plt@ entry type field.
+    relaTypeOff11 :: Int
+    relaTypeOff11 = relaPltFileOff11 + 8
+    -- | File offset of the @.rela.plt@ section: the @sh_offset@ field
+    -- of the sixth section header.
+    relaPltFileOff11 :: Int
+    relaPltFileOff11 = fromIntegral
+      (u64 imaging (fromIntegral (u64 imaging shoffField) + 5 * 64 + 24))
+      where
+        imaging = fullNeg11ABytes
+        shoffField = 40
+        u64 bs off = foldl step 0 [0 .. 7 :: Int]
+          where
+            step :: Word64 -> Int -> Word64
+            step acc k = acc
+              .|. (fromIntegral (B.index bs (off + k)) `shiftL` (8 * k))
+
+-- ---------------------------------------------------------------------------
+-- Slice 11 regression pins.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 11 regression pins: GD kernel bytes and execution, the PLT
+-- call execution, IFUNC and @ET_EXEC@ image heads and the TLS
+-- executable execution. These bytes must never change without a
+-- deliberate golden update.
+gRegression11 :: [Check]
+gRegression11 =
+  [ ("regression11-gd-head", take 4 gdProgBytes11
+      == [0xA6, 0x02, 0x08, 0x7C])
+  , ("regression11-gd-exec", fmap (`readReg` 3)
+      (runTlsGd11 [(4, 5), (31, tlsSentinel11)]) == Right 16)
+  , ("regression11-plt-exec", fmap (`readReg` 3)
+      (runPlt11 [(2, tocSentinel11), (3, 40), (4, 2)]) == Right 42)
+  , ("regression11-ifunc-head", B.unpack (B.take 24 fullReg11ABytes)
+      == [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0]
+        ++ replicate 8 0
+        ++ [3, 0, 21, 0, 1, 0, 0, 0])
+  , ("regression11-exec-head", B.unpack (B.take 24 fullRegExec11Bytes)
+      == [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0]
+        ++ replicate 8 0
+        ++ [2, 0, 21, 0, 1, 0, 0, 0])
+  , ("regression11-exec-run", fmap (`readReg` 3)
+      runExec11Bytes == Right 26)
+  ]
+  where
+    gdProgBytes11 :: [Word8]
+    gdProgBytes11 = either (const []) progBytes
+      (loadProcFullTP codeBase tocBase tpBase
+        [("tlsgdslot", gdSlotAddr)] tlsGdKernel)
+    fullReg11ABytes :: B.ByteString
+    fullReg11ABytes = either (const B.empty) id fullObj11A
+    fullRegExec11Bytes :: B.ByteString
+    fullRegExec11Bytes = either (const B.empty) id fullObjExec11
+
 allChecks :: [Check]
 allChecks = concat
   [ gEncode, gMatConst, gNeg, gKernels, gFp, gAbi, gElf
@@ -5671,7 +6431,8 @@ allChecks = concat
   , gEncode7, gVsx7, gDyn7, gNeg7, gRegression7
   , gEncode8, gAtomic8, gBitcount8, gJmm8, gDyn8, gNeg8, gRegression8
   , gEncode9, gGot9, gVsxPerm9, gVariadic9, gDyn9, gNeg9, gRegression9
-  , gEncode10, gSibcall10, gProbe10, gNeg10, gRegression10 ]
+  , gEncode10, gSibcall10, gProbe10, gNeg10, gRegression10
+  , gEncode11, gLink11, gDyn11, gNeg11, gRegression11 ]
 
 main :: IO ()
 main = do
@@ -5697,6 +6458,12 @@ main = do
     ["--verify-full9b", path] -> verifyFull9B path
     ["--emit-full9c", path] -> emitFull9C path
     ["--verify-full9c", path] -> verifyFull9C path
+    ["--emit-dyn11", path] -> emitDyn11A path
+    ["--verify-dyn11", path] -> verifyDyn11A path
+    ["--emit-dyn11b", path] -> emitDyn11B path
+    ["--verify-dyn11b", path] -> verifyDyn11B path
+    ["--emit-exec11", path] -> emitExec11 path
+    ["--verify-exec11", path] -> verifyExec11 path
     _knownOrEmpty -> runChecks
 
 -- | Write the Slice 3 Full object to @path@ for external structural
@@ -5917,6 +6684,86 @@ emitFull9C path = case fullObj9C of
 verifyFull9C :: FilePath -> IO ()
 verifyFull9C path =
   verifyDyn9 path "consumer"
+
+-- | Write the Slice 11 IFUNC provider shared object at @path@ for
+-- external structural verification
+-- (See Note [PowerPC64 IFUNC shared objects] in Ppc64Elf64Writer).
+emitDyn11A :: FilePath -> IO ()
+emitDyn11A path = case fullObj11A of
+  Right bs -> B.writeFile path bs
+  Left err -> do
+    hPutStrLn stderr ("ppc64-ncg: emit failed: " ++ err)
+    exitFailure
+
+-- | Verify the Slice 11 provider object at @path@ with
+-- 'verifyPpc64DynObjIFunc', reporting the symbol, relocation,
+-- @.rela.plt@, @.got@ and @.plt@ counts. Fails closed on any malformed
+-- input.
+verifyDyn11A :: FilePath -> IO ()
+verifyDyn11A path = do
+  bs <- B.readFile path
+  case verifyPpc64DynObjIFunc bs of
+    Right (obj, others, pltRelas) -> putStrLn ("ppc64-ncg: verified "
+      ++ show (length (pdoSyms obj)) ++ " symbols, "
+      ++ show (length others) ++ " localentries, "
+      ++ show (length (pdoRelas obj)) ++ " relocations, "
+      ++ show (length pltRelas) ++ " pltrelas "
+      ++ show (map relocNumber (map dynRelaKind pltRelas)) ++ ", "
+      ++ show (length (pdoGot obj)) ++ " got bytes, "
+      ++ show (length (pdoPlt obj)) ++ " plt bytes")
+    Left err -> do
+      hPutStrLn stderr ("ppc64-ncg: verify failed: " ++ err)
+      exitFailure
+
+-- | Write the Slice 11 consumer shared object at @path@ for external
+-- structural verification (the cross-DSO @%r2@ save\/restore caller).
+emitDyn11B :: FilePath -> IO ()
+emitDyn11B path = case fullObj11B of
+  Right bs -> B.writeFile path bs
+  Left err -> do
+    hPutStrLn stderr ("ppc64-ncg: emit failed: " ++ err)
+    exitFailure
+
+-- | Verify the Slice 11 consumer object at @path@ with
+-- 'verifyPpc64DynObj'. Fails closed on any malformed input.
+verifyDyn11B :: FilePath -> IO ()
+verifyDyn11B path = do
+  bs <- B.readFile path
+  case verifyPpc64DynObj bs of
+    Right (obj, _) -> putStrLn ("ppc64-ncg: verified "
+      ++ show (length (pdoSyms obj)) ++ " symbols, "
+      ++ show (length (pdoImports obj)) ++ " imports, "
+      ++ show (length (pdoRelas obj)) ++ " relocations, "
+      ++ show (length (pdoGot obj)) ++ " got bytes, "
+      ++ show (length (pdoPlt obj)) ++ " plt bytes")
+    Left err -> do
+      hPutStrLn stderr ("ppc64-ncg: verify failed: " ++ err)
+      exitFailure
+
+-- | Write the Slice 11 TLS executable at @path@ for external
+-- structural verification
+-- (See Note [PowerPC64 TLS executable images] in Ppc64Elf64Writer).
+emitExec11 :: FilePath -> IO ()
+emitExec11 path = case fullObjExec11 of
+  Right bs -> B.writeFile path bs
+  Left err -> do
+    hPutStrLn stderr ("ppc64-ncg: emit failed: " ++ err)
+    exitFailure
+
+-- | Verify the Slice 11 TLS executable at @path@ with
+-- 'verifyPpc64ExecTLS', reporting the @.text@\/@.tdata@ sizes and the
+-- @PT_TLS@ flags. Fails closed on any malformed input.
+verifyExec11 :: FilePath -> IO ()
+verifyExec11 path = do
+  bs <- B.readFile path
+  case verifyPpc64ExecTLS bs of
+    Right obj -> putStrLn ("ppc64-ncg: verified "
+      ++ show (length (pxoText obj)) ++ " text bytes, "
+      ++ show (length (pxoTls obj)) ++ " tls bytes, "
+      ++ "tls flags " ++ show (pxoTlsFlags obj))
+    Left err -> do
+      hPutStrLn stderr ("ppc64-ncg: verify failed: " ++ err)
+      exitFailure
 
 -- | Verify the Slice 9 shared object at @path@ (which of the triple is
 -- named only for the failure message).

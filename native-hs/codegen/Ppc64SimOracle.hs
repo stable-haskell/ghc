@@ -85,6 +85,16 @@
 -- (@JMP_SLOT@\/@RELATIVE@) and large-model (@PCREL34@\/@GOT_PCREL34@)
 -- resolution agree across two cross-DSO edges.
 --
+-- Slice 11 links the ELFv2 dynamic PLT call sequence
+-- (See Note [PowerPC64 ELFv2 dynamic PLT calls and TOC save] in Ppc64BinaryEncode),
+-- the General-Dynamic and Initial-Exec GOT thread-local sequences
+-- (See Note [PowerPC64 ELFv2 TLS General-Dynamic and Initial-Exec] in Ppc64BinaryEncode),
+-- and GNU IFUNC slots
+-- (See Note [PowerPC64 ELFv2 GNU IFUNC resolvers] in Ppc64BinaryEncode):
+-- 'loadProcDynIFunc' applies @R_PPC64_IRELATIVE@ @.rela.plt@ entries after
+-- the ordinary dynamic load, validating every resolver range with
+-- 'checkIfuncResolver'.
+--
 -- Note [PowerPC64 JMM release-acquire mapping]:
 -- The Slice 8 barriers map onto Java-memory-model ordering the way the
 -- ELFv2 ABI intends POWER synchronization for managed runtimes:
@@ -147,6 +157,7 @@ module Ppc64SimOracle
   , loadProcDyn
   , loadProcDyn2
   , loadProcDyn3
+  , loadProcDynIFunc
   , checkPltNopSlots
   ) where
 
@@ -164,6 +175,7 @@ import Ppc64BinaryEncode
   , PRelocKind (..)
   , DynRela (..)
   , bpermdRef
+  , checkIfuncResolver
   , collectLabels
   , encodeProc
   , resolveReloc
@@ -789,10 +801,30 @@ loadProcFull base tocBase extras is
           Left ("ppc64: TLS relocation needs a thread pointer: " ++ sym)
         PReloc RK_GOT_TPREL16_DS sym _ ->
           Left ("ppc64: TLS relocation needs a thread pointer: " ++ sym)
+        PReloc RK_REL24_NOTOC sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_REL24_NOTOC tmpl site target
+        PReloc RK_TLSGD sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_TLSGD tmpl site target
+        PReloc RK_GOT_TLSGD_HA sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_GOT_TLSGD_HA tmpl tocBase target
+        PReloc RK_GOT_TLSGD_LO sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_GOT_TLSGD_LO tmpl tocBase target
+        PReloc RK_GOT_TPREL_HA sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_GOT_TPREL_HA tmpl tocBase target
+        PReloc RK_GOT_TPREL_LO_DS sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_GOT_TPREL_LO_DS tmpl tocBase target
         PReloc RK_JMP_SLOT sym _ ->
           Left ("ppc64: JMP_SLOT needs a dynamic loader: " ++ sym)
         PReloc RK_RELATIVE sym _ ->
           Left ("ppc64: RELATIVE needs a dynamic loader: " ++ sym)
+        PReloc RK_IRELATIVE sym _ ->
+          Left ("ppc64: IRELATIVE needs a dynamic loader: " ++ sym)
         PRelocPref RK_PCREL34 sym pref suff -> case Map.lookup sym syms of
           Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
           Just target -> resolvePrefReloc pref suff site target
@@ -855,11 +887,31 @@ loadProcFullTP base tocBase tpBase extras is
         PReloc RK_GOT_TPREL16_DS sym tmpl -> case Map.lookup sym syms of
           Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
           Just target -> resolveReloc RK_GOT_TPREL16_DS tmpl tpBase target
+        PReloc RK_REL24_NOTOC sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_REL24_NOTOC tmpl site target
+        PReloc RK_TLSGD sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_TLSGD tmpl site target
+        PReloc RK_GOT_TLSGD_HA sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_GOT_TLSGD_HA tmpl tocBase target
+        PReloc RK_GOT_TLSGD_LO sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_GOT_TLSGD_LO tmpl tocBase target
+        PReloc RK_GOT_TPREL_HA sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_GOT_TPREL_HA tmpl tocBase target
+        PReloc RK_GOT_TPREL_LO_DS sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_GOT_TPREL_LO_DS tmpl tocBase target
         PRelocPref RK_GOT_PCREL34 sym pref suff -> case Map.lookup sym syms of
           Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
           Just target -> resolveGotPrefReloc pref suff site target
         PReloc RK_JMP_SLOT sym _ ->
           Left ("ppc64: JMP_SLOT needs a dynamic loader: " ++ sym)
+        PReloc RK_IRELATIVE sym _ ->
+          Left ("ppc64: IRELATIVE needs a dynamic loader: " ++ sym)
         PReloc RK_RELATIVE sym _ ->
           Left ("ppc64: RELATIVE needs a dynamic loader: " ++ sym)
         PRelocPref RK_PCREL34 sym pref suff -> case Map.lookup sym syms of
@@ -933,6 +985,12 @@ loadProcMulti base objs extras
           Left ("ppc64: PCREL34 needs a prefixed template pair: " ++ sym)
         PReloc RK_GOT_PCREL34 sym _ ->
           Left ("ppc64: GOT_PCREL34 needs a prefixed template pair: " ++ sym)
+        PReloc RK_REL24_NOTOC sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_REL24_NOTOC tmpl site target
+        PReloc RK_TLSGD sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_TLSGD tmpl site target
         PReloc _ sym _ ->
           Left ("ppc64: object relocation needs a base register: " ++ sym)
         PRelocPref RK_PCREL34 sym pref suff -> case Map.lookup sym syms of
@@ -1031,6 +1089,20 @@ loadProcDyn base lay externs
           Left "ppc64: static TPREL16_LO in dynamic section"
         RK_GOT_TPREL16_DS ->
           Left "ppc64: static GOT_TPREL16_DS in dynamic section"
+        RK_REL24_NOTOC ->
+          Left "ppc64: static REL24_NOTOC in dynamic section"
+        RK_TLSGD ->
+          Left "ppc64: static TLSGD in dynamic section"
+        RK_GOT_TLSGD_HA ->
+          Left "ppc64: static GOT_TLSGD_HA in dynamic section"
+        RK_GOT_TLSGD_LO ->
+          Left "ppc64: static GOT_TLSGD_LO in dynamic section"
+        RK_GOT_TPREL_HA ->
+          Left "ppc64: static GOT_TPREL_HA in dynamic section"
+        RK_GOT_TPREL_LO_DS ->
+          Left "ppc64: static GOT_TPREL_LO_DS in dynamic section"
+        RK_IRELATIVE ->
+          Left "ppc64: IRELATIVE belongs in .rela.plt (see loadProcDynIFunc)"
       Right (foldl (\m' (a, b) -> Map.insert a b m')
         m (zip [gotBase + fromIntegral off ..] (leBytes val)))
     -- | Little-endian bytes of a 64-bit word.
@@ -1085,6 +1157,47 @@ loadProcDyn3 baseA layA baseB layB baseC layC bindsB bindsC = do
       Just addr -> Right (n, addr)
       Nothing -> Left ("ppc64: cross-DSO unresolved import " ++ n
         ++ " for " ++ who)
+
+-- | Load a shared object at @base@ and then apply GNU IFUNC @.rela.plt@
+-- entries: every entry must carry @RK_IRELATIVE@ with an empty symbol,
+-- and its link-base-0 resolver addend must lie inside the loaded
+-- @.text@ image ('checkIfuncResolver'); the loader writes
+-- @base + addend@ into the GOT slot. Anything else fails closed
+-- (See Note [PowerPC64 ELFv2 GNU IFUNC resolvers] in
+-- Ppc64BinaryEncode).
+loadProcDynIFunc :: Word64 -> DynLayout -> [(String, Word64)] -> [DynRela]
+  -> Either String Prog
+loadProcDynIFunc base lay externs ifuncs = do
+  prog <- loadProcDyn base lay externs
+  let gotBase = base + dynGotAddr lay
+      textLen = fromIntegral (length (dynText lay)) :: Word64
+      gotLen = length (dynGotBytes lay)
+  mem' <- foldl (applyOne gotBase textLen gotLen) (Right (progCode prog)) ifuncs
+  Right (prog { progCode = mem' })
+  where
+    applyOne :: Word64 -> Word64 -> Int -> Either String (Map Word64 Word8)
+      -> DynRela -> Either String (Map Word64 Word8)
+    applyOne gotBase textLen gotLen acc (DynRela off kind sym addend) = do
+      m <- acc
+      if kind == RK_IRELATIVE
+        then Right ()
+        else Left "ppc64: only IRELATIVE applies to .rela.plt"
+      if null sym
+        then Right ()
+        else Left "ppc64: IRELATIVE rela with nonzero symbol"
+      if off `mod` 8 /= 0
+        then Left "ppc64: IFUNC slot unaligned"
+        else Right ()
+      if off < 0 || off + 8 > gotLen
+        then Left "ppc64: IFUNC slot outside .got"
+        else Right ()
+      checkIfuncResolver addend textLen
+      target <- resolveDynReloc RK_IRELATIVE base addend
+      Right (foldl (\m' (a, b) -> Map.insert a b m')
+        m (zip [gotBase + fromIntegral off ..] (leBytes target)))
+    -- | Little-endian bytes of a 64-bit word.
+    leBytes :: Word64 -> [Word8]
+    leBytes v = [fromIntegral ((v `shiftR` (8 * k)) .&. 0xFF) | k <- [0 .. 7]]
 
 -- | Enforce the ELFv2 cross-DSO call nop-slot rule on one kernel: every
 -- @PBL@ targeting a @plt@-prefixed stub must be followed (past labels
