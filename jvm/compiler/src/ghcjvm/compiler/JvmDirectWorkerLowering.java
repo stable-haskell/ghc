@@ -2945,6 +2945,142 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * Wave 43 slice 26: word value of a scalar-identity literal operand,
+   * or null. Only the {@code number} kind (signed int family,
+   * unsigned word family) and the {@code char} kind are probed, with
+   * the same type coverage as {@link #litWord}; {@code float}/{@code
+   * double} and unparseable values answer null and keep the reference
+   * emission path (fail closed, never a bogus fold).
+   */
+  static Long identityWordOrNull(Lit l) {
+    if (l == null) {
+      return null;
+    }
+    if ("char".equals(l.kind())) {
+      try {
+        return Long.parseLong(l.value());
+      } catch (NumberFormatException e) {
+        return null;
+      }
+    }
+    if (!"number".equals(l.kind())) {
+      return null;
+    }
+    try {
+      if ("int".equals(l.type()) || "int8".equals(l.type()) || "int16".equals(l.type())
+          || "int32".equals(l.type()) || "int64".equals(l.type())) {
+        return Long.parseLong(l.value());
+      }
+      if ("word".equals(l.type()) || "word8".equals(l.type()) || "word16".equals(l.type())
+          || "word32".equals(l.type()) || "word64".equals(l.type())) {
+        return Long.parseUnsignedLong(l.value());
+      }
+    } catch (NumberFormatException e) {
+      return null;
+    }
+    return null;
+  }
+
+  /** Wave 43 slice 26: identity-word probe over an argument. */
+  static Long identityArgWordOrNull(Arg a) {
+    if (!(a instanceof LitArg la)) {
+      return null;
+    }
+    return identityWordOrNull(la.lit());
+  }
+
+  /**
+   * Wave 43 slice 26: the surviving operand of a scalar-identity
+   * BINARY site, or null when the site keeps the reference two-operand
+   * emission. The name sets mirror the BINARY emission switch exactly
+   * (deliberately no {@code or64#}: the switch refuses it, and this
+   * helper must never turn that refusal into a success). The
+   * identities hold mod 2^64 on the shared JVM-long carrier of all
+   * four lanes. Deliberately no {@code +#} fold and no zero fold (see
+   * the PureWorkerLowering twin); {@code 0 - x} is negation and is
+   * never folded; DIV sites are untouched.
+   */
+  static Arg binaryIdentitySurvivor(String name, java.util.List<Arg> args) {
+    if (args == null || args.size() != 2) {
+      return null;
+    }
+    Long lhs = identityArgWordOrNull(args.get(0));
+    Long rhs = identityArgWordOrNull(args.get(1));
+    switch (name) {
+      case "-#", "subInt64#", "minusWord#", "subWord64#" -> {
+        if (rhs != null && rhs == 0L) {
+          return args.get(0);
+        }
+        return null;
+      }
+      case "*#", "timesInt64#", "timesWord#", "timesWord64#" -> {
+        if (lhs != null && lhs == 1L) {
+          return args.get(1);
+        }
+        if (rhs != null && rhs == 1L) {
+          return args.get(0);
+        }
+        return null;
+      }
+      case "andI#", "and#", "and64#" -> {
+        if (lhs != null && lhs == -1L) {
+          return args.get(1);
+        }
+        if (rhs != null && rhs == -1L) {
+          return args.get(0);
+        }
+        return null;
+      }
+      case "orI#", "or#" -> {
+        if (lhs != null && lhs == 0L) {
+          return args.get(1);
+        }
+        if (rhs != null && rhs == 0L) {
+          return args.get(0);
+        }
+        return null;
+      }
+      case "xorI#", "xor#", "xor64#" -> {
+        if (lhs != null && lhs == 0L) {
+          return args.get(1);
+        }
+        if (rhs != null && rhs == 0L) {
+          return args.get(0);
+        }
+        return null;
+      }
+      default -> {
+        return null;
+      }
+    }
+  }
+
+  /**
+   * Wave 43 slice 26: whether a SHIFT site is an admitted shift name
+   * shifting by the literal count {@code 0} (the identity on every
+   * lane: the JVM masks the distance and {@code 0 & 63 == 0}). Any
+   * other name, a malformed arity, or a non-zero/non-literal count
+   * answers false and keeps the reference path including the default
+   * refusal arm.
+   */
+  static boolean isAdmittedShiftByZero(String name, java.util.List<Arg> args) {
+    switch (name) {
+      case "uncheckedIShiftL#", "uncheckedShiftL#",
+          "uncheckedIShiftRA#",
+          "uncheckedIShiftRL#", "uncheckedShiftRL#" -> {
+        if (args == null || args.size() != 2) {
+          return false;
+        }
+        Long count = identityArgWordOrNull(args.get(1));
+        return count != null && count == 0L;
+      }
+      default -> {
+        return false;
+      }
+    }
+  }
+
+  /**
    * W24: every total scalar primop admitted in {@code $jvmDirect} workers
    * (INT/WORD lanes only; names and lane shapes mirror {@code Primops}
    * exactly). Guarded division ({@code DIV}) checks the divisor nonzero
@@ -9603,30 +9739,50 @@ final class JvmDirectWorkerLowering {
       }
       switch (def.cat()) {
         case BINARY -> {
-          loadArg(op.args().get(0));
-          loadArg(op.args().get(1));
-          switch (name) {
-            // W24b: 64-bit lanes ride the JVM long, so their arithmetic
-            // is bitwise-identical to the 32-bit entries.
-            // W28E: total modular Word#/Int64#/Word64# arithmetic likewise.
-            case "+#", "plusInt64#", "plusWord#", "plusWord64#" -> m.cb.ladd();
-            case "-#", "subInt64#", "minusWord#", "subWord64#" -> m.cb.lsub();
-            case "*#", "timesInt64#", "timesWord#", "timesWord64#" -> m.cb.lmul();
-            case "andI#", "and#", "and64#" -> m.cb.land();
-            case "orI#", "or#" -> m.cb.lor();
-            case "xorI#", "xor#", "xor64#" -> m.cb.lxor();
-            default -> throw new Codegen.Failure("jvmDirect: bad primop " + name);
+          // Wave 43 slice 26: scalar identity peephole, mirroring the
+          // PureWorkerLowering fold. A site whose literal operand is the
+          // operation's identity forwards the surviving operand alone.
+          // The helper names exactly the primops the switch below emits
+          // (note: no or64# here, matching the switch), so unlisted
+          // names still refuse via the default arm and DIV sites are
+          // untouched (exact division-by-zero checks preserved).
+          Arg survivor = binaryIdentitySurvivor(name, op.args());
+          if (survivor != null) {
+            loadArg(survivor);
+          } else {
+            loadArg(op.args().get(0));
+            loadArg(op.args().get(1));
+            switch (name) {
+              // W24b: 64-bit lanes ride the JVM long, so their arithmetic
+              // is bitwise-identical to the 32-bit entries.
+              // W28E: total modular Word#/Int64#/Word64# arithmetic likewise.
+              case "+#", "plusInt64#", "plusWord#", "plusWord64#" -> m.cb.ladd();
+              case "-#", "subInt64#", "minusWord#", "subWord64#" -> m.cb.lsub();
+              case "*#", "timesInt64#", "timesWord#", "timesWord64#" -> m.cb.lmul();
+              case "andI#", "and#", "and64#" -> m.cb.land();
+              case "orI#", "or#" -> m.cb.lor();
+              case "xorI#", "xor#", "xor64#" -> m.cb.lxor();
+              default -> throw new Codegen.Failure("jvmDirect: bad primop " + name);
+            }
           }
         }
         case SHIFT -> {
-          loadArg(op.args().get(0));
-          loadArg(op.args().get(1));
-          m.cb.l2i();
-          switch (name) {
-            case "uncheckedIShiftL#", "uncheckedShiftL#" -> m.cb.lshl();
-            case "uncheckedIShiftRA#" -> m.cb.lshr();
-            case "uncheckedIShiftRL#", "uncheckedShiftRL#" -> m.cb.lushr();
-            default -> throw new Codegen.Failure("jvmDirect: bad primop " + name);
+          // Wave 43 slice 26: a shift by the literal count 0 is the
+          // identity on every lane (JVM masks the distance, 0 & 63 == 0).
+          // Only admitted shift names fold (the set below); anything else
+          // keeps the reference path including the default refusal.
+          if (isAdmittedShiftByZero(name, op.args())) {
+            loadArg(op.args().get(0));
+          } else {
+            loadArg(op.args().get(0));
+            loadArg(op.args().get(1));
+            m.cb.l2i();
+            switch (name) {
+              case "uncheckedIShiftL#", "uncheckedShiftL#" -> m.cb.lshl();
+              case "uncheckedIShiftRA#" -> m.cb.lshr();
+              case "uncheckedIShiftRL#", "uncheckedShiftRL#" -> m.cb.lushr();
+              default -> throw new Codegen.Failure("jvmDirect: bad primop " + name);
+            }
           }
         }
         case CONV -> {

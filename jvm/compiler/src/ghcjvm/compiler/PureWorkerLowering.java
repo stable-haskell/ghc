@@ -1922,6 +1922,134 @@ final class PureWorkerLowering {
     return true;
   }
 
+  /**
+   * Wave 43 slice 26: word value of a scalar-identity literal operand, or
+   * null. Only the {@code number} kind (signed {@code int}/{@code int64},
+   * unsigned {@code word}/{@code word64}) and the {@code char} kind are
+   * probed; {@code float}/{@code double} bit patterns (including
+   * {@code +0.0}, whose raw bits equal {@code 0L}) never participate, so
+   * a floating-point zero can never fold a long-lane identity. FP lanes
+   * route to {@code FloatLaneLowering} before the BINARY/SHIFT sites
+   * anyway; this probe is the second, structural half of that guard.
+   * Unparseable values answer null and keep the reference emission path
+   * (fail closed, never a bogus fold).
+   */
+  static Long identityWordOrNull(Arg a) {
+    if (!(a instanceof LitArg la) || la.lit() == null) {
+      return null;
+    }
+    Lit l = la.lit();
+    if ("char".equals(l.kind())) {
+      try {
+        return Long.parseLong(l.value());
+      } catch (NumberFormatException e) {
+        return null;
+      }
+    }
+    if (!"number".equals(l.kind())) {
+      return null;
+    }
+    try {
+      if ("int".equals(l.type()) || "int64".equals(l.type())) {
+        return Long.parseLong(l.value());
+      }
+      if ("word".equals(l.type()) || "word64".equals(l.type())) {
+        return Long.parseUnsignedLong(l.value());
+      }
+    } catch (NumberFormatException e) {
+      return null;
+    }
+    return null;
+  }
+
+  /**
+   * Wave 43 slice 26: the surviving operand of a scalar-identity BINARY
+   * site, or null when the site keeps the reference two-operand
+   * emission. The name sets mirror {@link #BINARY_EMIT} exactly (every
+   * listed primop emits the stated {@code lsub}/{@code lmul}/{@code
+   * land}/{@code lor}/{@code lxor}); an unlisted name, a malformed
+   * arity, or a non-identity literal answers null so admission refusals
+   * and the reference path are unchanged. The identities hold mod 2^64
+   * on the shared JVM-long carrier of all four lanes ({@code x - 0 ==
+   * x}, {@code 1 * x == x * 1 == x}, {@code x & -1 == -1 & x == x},
+   * {@code x | 0 == 0 | x == x}, {@code x ^ 0 == 0 ^ x == x}), where
+   * {@code -1} is the all-ones word. Deliberately no {@code +#} fold:
+   * {@code acc + 0} shapes are load-bearing pins of earlier slices.
+   * Deliberately no zero fold ({@code x * 0}, {@code x & 0}): dropping
+   * the surviving operand is a different, unrequested canonicalization.
+   * {@code 0 - x} is negation and is never folded.
+   */
+  static Arg binaryIdentitySurvivor(String name, java.util.List<Arg> args) {
+    if (args == null || args.size() != 2) {
+      return null;
+    }
+    Long lhs = identityWordOrNull(args.get(0));
+    Long rhs = identityWordOrNull(args.get(1));
+    switch (name) {
+      case "-#", "minusWord#", "subInt64#", "subWord64#" -> {
+        if (rhs != null && rhs == 0L) {
+          return args.get(0);
+        }
+        return null;
+      }
+      case "*#", "timesWord#", "timesInt64#", "timesWord64#" -> {
+        if (lhs != null && lhs == 1L) {
+          return args.get(1);
+        }
+        if (rhs != null && rhs == 1L) {
+          return args.get(0);
+        }
+        return null;
+      }
+      case "andI#", "and#", "and64#" -> {
+        if (lhs != null && lhs == -1L) {
+          return args.get(1);
+        }
+        if (rhs != null && rhs == -1L) {
+          return args.get(0);
+        }
+        return null;
+      }
+      case "orI#", "or#", "or64#" -> {
+        if (lhs != null && lhs == 0L) {
+          return args.get(1);
+        }
+        if (rhs != null && rhs == 0L) {
+          return args.get(0);
+        }
+        return null;
+      }
+      case "xorI#", "xor#", "xor64#" -> {
+        if (lhs != null && lhs == 0L) {
+          return args.get(1);
+        }
+        if (rhs != null && rhs == 0L) {
+          return args.get(0);
+        }
+        return null;
+      }
+      default -> {
+        return null;
+      }
+    }
+  }
+
+  /**
+   * Wave 43 slice 26: whether a SHIFT site shifts by the literal count
+   * {@code 0}, the identity on every lane (the JVM masks the distance
+   * and {@code 0 & 63 == 0}). Only the number/char literal {@code 0}
+   * folds (see {@link #identityWordOrNull}); anything else, including a
+   * malformed arity, answers false and keeps the reference
+   * load/load/{@code l2i}/shift path.
+   */
+  static boolean isShiftByZero(java.util.List<Arg> args) {
+    if (args == null || args.size() != 2) {
+      return false;
+    }
+    Long count = identityWordOrNull(args.get(1));
+    return count != null && count == 0L;
+  }
+
   /** One body scan: purity plus whether any call was seen. */
   private static final class Scan {
     final Map<String, Closure> fns;
@@ -6029,20 +6157,43 @@ final class PureWorkerLowering {
           if (emit == null) {
             throw new Codegen.Failure("pure worker: bad primop " + name);
           }
-          loadArg(op.args().get(0));
-          loadArg(op.args().get(1));
-          emit.accept(m.cb);
+          // Wave 43 slice 26: scalar identity peephole. A BINARY site
+          // whose literal operand is the operation's identity forwards
+          // the surviving operand alone (no push of the identity, no
+          // lsub/lmul/land/lor/lxor). The helper names exactly the
+          // primops this table emits and probes only number/char
+          // literals, so FP lanes (routed above), DIV sites, refused
+          // names, and malformed arities all keep their existing path.
+          Arg survivor = binaryIdentitySurvivor(name, op.args());
+          if (survivor != null) {
+            loadArg(survivor);
+          } else {
+            loadArg(op.args().get(0));
+            loadArg(op.args().get(1));
+            emit.accept(m.cb);
+          }
         }
         case SHIFT -> {
           Consumer<CodeBuilder> emit = SHIFT_EMIT.get(name);
           if (emit == null) {
             throw new Codegen.Failure("pure worker: bad primop " + name);
           }
-          // The shift count is an Int# lane; the JVM takes an int.
-          loadArg(op.args().get(0));
-          loadArg(op.args().get(1));
-          m.cb.l2i();
-          emit.accept(m.cb);
+          // Wave 43 slice 26: a shift by the literal count 0 is the
+          // identity on every lane (the JVM masks the distance, and
+          // 0 & 63 == 0), so the value loads alone with no count
+          // push, no l2i, and no shift. Only admitted shift names
+          // reach this point (see the table lookup above), and only
+          // the number/char literal 0 folds; anything else keeps the
+          // reference path instruction for instruction.
+          if (isShiftByZero(op.args())) {
+            loadArg(op.args().get(0));
+          } else {
+            // The shift count is an Int# lane; the JVM takes an int.
+            loadArg(op.args().get(0));
+            loadArg(op.args().get(1));
+            m.cb.l2i();
+            emit.accept(m.cb);
+          }
         }
         case CONV -> {
           // W19-1: int/float/double conversions are single JVM instructions
