@@ -612,7 +612,7 @@
       "frontend/src/GhcJvm/Frontend/Export.hs",
       "frontend/src/GhcJvm/Frontend/MstgPlugin.hs"
     ],
-    "scanned_files": 63,
+    "scanned_files": 64,
     "violations": []
   },
   "rebase_drill": {
