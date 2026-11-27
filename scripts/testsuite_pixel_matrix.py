@@ -6,7 +6,8 @@ One test is one pixel.  Facets of the ``(commits x tests x ways x targets)``
 hypercube are rendered as strictly 2D rasters indexed by ``(target, way)``.
 
 Subcommands: ``ingest``, ``render``, ``diff-facets``, ``diff-commits``,
-``render-html``, ``update-catalog``, ``stats``.  Standard library only.
+``render-html``, ``update-catalog``, ``reconcile-catalog``, ``stats``.
+Standard library only.
 """
 
 from __future__ import annotations
@@ -1044,6 +1045,221 @@ def _file_sha256(path):
         for blk in iter(lambda: fh.read(1 << 20), b""):
             h.update(blk)
     return h.hexdigest()
+
+
+# --------------------------------------------------------------------------
+# Catalog reconciliation (additive-only re-stamp; never alters verdicts)
+# --------------------------------------------------------------------------
+
+# Note [Catalog reconcile oracle]
+#
+# A run store stamps the exact catalog revision it was ingested from
+# (``catalog_sha256``).  Rerunning ``ingest`` refuses to merge runs from a
+# different revision, so a catalog enrichment (new ``hc``/``em`` entries,
+# added tests) would otherwise orphan every stored run.  Reconciliation
+# re-stamps a store to a newer catalog only when the upgrade is strictly
+# additive:
+#
+# * every test ID referenced by any stored run (``outcomes`` plus
+#   ``details`` keys; ``unmatched`` shard leftovers are non-catalog by
+#   definition and stay out) still exists in the new catalog -- a removed
+#   ID fails closed, since its stored verdicts would dangle;
+# * no referenced test changed its verdict-classification oracle, i.e.
+#   the ``g`` (feature/expectation gates) and ``xb`` (structured
+#   expect-broken) keys that feed :func:`_expect_broken` -- a gate change
+#   fails closed, since the stored PASS/FAIL/EXPECTED_BROKEN meaning
+#   could silently shift.
+#
+# Runner-input enrichments (``hc`` flags, ``em`` errmsg filters, ``wl``
+# way-scope refinements, column moves, suite metadata) never invalidate a
+# recorded verdict, so they are reported as informational ``notes`` and
+# never block the re-stamp.  Way-scope (``wl``) changes only affect how
+# *absent* outcomes render (SKIPPED vs NOT_RUN via :func:`facet_matrix`);
+# recorded outcomes keep their stored status verbatim.  Reconciliation
+# never reclassifies, drops, or synthesizes a single verdict.
+ORACLE_KEYS = ("g", "xb")
+
+# Cap on listed IDs in fail-closed errors (mirrors the runtests ingestor).
+_RECONCILE_LIST_CAP = 12
+
+
+def _load_catalog_strict(path):
+    """Load a catalog file strictly; return ``(catalog, by_id)``.
+
+    Fails closed with ``ValueError`` on unreadable/malformed JSON, a
+    missing or empty ``tests`` list, missing/duplicated test IDs, or
+    non-object test records -- an ambiguous column map must never back
+    a re-stamp.
+    """
+    try:
+        catalog = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("cannot load catalog %s: %s" % (path, exc))
+    tests = catalog.get("tests") if isinstance(catalog, dict) else None
+    if not isinstance(tests, list) or not tests:
+        raise ValueError("catalog %s has no tests" % (path,))
+    by_id = {}
+    for rec in tests:
+        if not isinstance(rec, dict) or not rec.get("id"):
+            raise ValueError("catalog %s: malformed test record" % (path,))
+        if rec["id"] in by_id:
+            raise ValueError("catalog %s: duplicated test id %r"
+                             % (path, rec["id"]))
+        by_id[rec["id"]] = rec
+    return catalog, by_id
+
+
+def _referenced_ids(store):
+    """Every catalog-scoped test ID a store vouches for.
+
+    Union of all runs' ``outcomes`` keys plus ``details`` keys (the
+    runner's fine-grained SKIP/BLOCK reasons name catalog tests).
+    ``unmatched`` shard leftovers are non-catalog by definition and stay
+    out.  Non-dict runs or non-dict outcome maps fail closed.
+    """
+    referenced = set()
+    runs = store.get("runs")
+    if not isinstance(runs, list):
+        raise ValueError("store has no runs list")
+    for run in runs:
+        if not isinstance(run, dict):
+            raise ValueError("store run entry must be an object")
+        outcomes = run.get("outcomes")
+        if not isinstance(outcomes, dict):
+            raise ValueError("run %r: outcomes must be an object"
+                             % (run.get("run_id"),))
+        referenced.update(outcomes)
+        details = run.get("details") or {}
+        if not isinstance(details, dict):
+            raise ValueError("run %r: details must be an object"
+                             % (run.get("run_id"),))
+        referenced.update(details)
+    return referenced
+
+
+def _changed_keys(old_rec, new_rec, keys):
+    """Sorted subset of *keys* whose values differ between records."""
+    return sorted(k for k in keys if old_rec.get(k) != new_rec.get(k))
+
+
+def reconcile_catalog_store(store, old_catalog, new_catalog, old_sha,
+                            new_sha):
+    """Re-stamp *store* from catalog revision *old_sha* to *new_sha*.
+
+    *old_catalog* / *new_catalog* are parsed catalog objects (``{"tests":
+    [...]}``); *old_sha* / *new_sha* are their hex digests.  Fails
+    closed with ``ValueError`` when the store did not come from
+    *old_sha*, when any referenced test ID is missing from either
+    catalog, when a referenced test changed its :data:`ORACLE_KEYS`
+    verdict oracle, or on any malformed input.  Returns ``{"store": ...,
+    "report": ...}`` where the returned store is a copy carrying
+    *new_sha* with every run (verdicts, details, conflicts, summaries)
+    preserved verbatim.  Non-oracle enrichments (added tests, ``hc`` /
+    ``em`` / ``wl`` refinements) are reported under ``report["notes"]``
+    and never block.
+    """
+    if not isinstance(store, dict) or store.get("schema") != SCHEMA:
+        raise ValueError("store has schema %r, want %d"
+                         % (store.get("schema") if isinstance(store, dict)
+                            else None, SCHEMA))
+    if store.get("catalog_sha256") != old_sha:
+        raise ValueError(
+            "store was stamped %r, not old-catalog sha %r; refusing to "
+            "reconcile across an unproven baseline"
+            % (store.get("catalog_sha256"), old_sha))
+    for label, catalog in (("old", old_catalog), ("new", new_catalog)):
+        tests = catalog.get("tests") if isinstance(catalog, dict) else None
+        if not isinstance(tests, list) or not tests:
+            raise ValueError("%s catalog has no tests" % label)
+    old_by_id = {t["id"]: t for t in old_catalog["tests"]
+                 if isinstance(t, dict) and t.get("id")}
+    new_by_id = {t["id"]: t for t in new_catalog["tests"]
+                 if isinstance(t, dict) and t.get("id")}
+    if len(old_by_id) != len(old_catalog["tests"]):
+        raise ValueError("old catalog has malformed/duplicated test ids")
+    if len(new_by_id) != len(new_catalog["tests"]):
+        raise ValueError("new catalog has malformed/duplicated test ids")
+    referenced = sorted(_referenced_ids(store))
+    missing_old = [t for t in referenced if t not in old_by_id]
+    if missing_old:
+        raise ValueError(
+            "store references %d test IDs absent from the old catalog "
+            "(%s%s); baseline unproven, refusing to reconcile"
+            % (len(missing_old), ", ".join(missing_old[:_RECONCILE_LIST_CAP]),
+               "" if len(missing_old) <= _RECONCILE_LIST_CAP else ", ..."))
+    removed = [t for t in referenced if t not in new_by_id]
+    if removed:
+        raise ValueError(
+            "new catalog removed %d referenced test IDs (%s%s); "
+            "additive-only upgrade refused"
+            % (len(removed), ", ".join(removed[:_RECONCILE_LIST_CAP]),
+               "" if len(removed) <= _RECONCILE_LIST_CAP else ", ..."))
+    oracle_changed = [t for t in referenced
+                      if _changed_keys(old_by_id[t], new_by_id[t],
+                                       ORACLE_KEYS)]
+    if oracle_changed:
+        raise ValueError(
+            "%d referenced tests changed verdict oracle %s (%s%s); "
+            "stored PASS/FAIL meaning could shift, refusing to reconcile"
+            % (len(oracle_changed), list(ORACLE_KEYS),
+               ", ".join(oracle_changed[:_RECONCILE_LIST_CAP]),
+               "" if len(oracle_changed) <= _RECONCILE_LIST_CAP
+               else ", ..."))
+    added = sorted(set(new_by_id) - set(old_by_id))
+    scope_changed, enriched = [], []
+    for tid in referenced:
+        if _changed_keys(old_by_id[tid], new_by_id[tid], ("wl",)):
+            scope_changed.append(tid)
+        if _changed_keys(old_by_id[tid], new_by_id[tid],
+                         ("hc", "em", "go", "ef", "mm", "mc", "ro", "io")):
+            enriched.append(tid)
+    restamped = dict(store)
+    restamped["catalog_sha256"] = new_sha
+    return {
+        "store": restamped,
+        "report": {
+            "runs": len(store["runs"]),
+            "referenced": len(referenced),
+            "removed": [],
+            "oracle_changed": [],
+            "added": added,
+            "notes": {
+                "way_scope_changed": scope_changed,
+                "runner_input_enriched": enriched,
+            },
+        },
+    }
+
+
+def diagnose_stock_skips(stock_outcomes, run_outcomes, by_id, way):
+    """Split stock-PASS tests recorded SKIPPED in one run.
+
+    Returns ``{"way": ..., "expected": [...], "unexpected": [...]}``
+    where each entry is ``{"id": ..., "reason": ...}`` sorted by ID.
+    A skip is *expected* when the catalog statically excludes the test
+    from *way* (:func:`way_excluded`, e.g. ``only_ways: [normal]``
+    module tests on ``O2``/``optasm``); anything else -- a recorded
+    SKIPPED the catalog says should run, or an ID the catalog does not
+    know -- is *unexpected* genuine evaporation worth triaging.  Only
+    ``stock == PASS`` and ``run == SKIPPED`` pairs are considered; every
+    other transition is out of scope for this diagnostic.
+    """
+    expected, unexpected = [], []
+    for tid in sorted(run_outcomes):
+        if stock_outcomes.get(tid) != "PASS":
+            continue
+        if run_outcomes[tid] != "SKIPPED":
+            continue
+        test = by_id.get(tid)
+        if test is None:
+            unexpected.append({"id": tid, "reason": "unknown-test-id"})
+            continue
+        excluded, reason = way_excluded(test, way)
+        if excluded:
+            expected.append({"id": tid, "reason": reason})
+        else:
+            unexpected.append({"id": tid, "reason": "way-applies"})
+    return {"way": way, "expected": expected, "unexpected": unexpected}
 
 
 # --------------------------------------------------------------------------
@@ -3233,6 +3449,35 @@ def cmd_update_catalog(args):
           % (len(added), len(removed), len(catalog["tests"]), out))
 
 
+def cmd_reconcile_catalog(args):
+    try:
+        store = json.loads(Path(args.runs).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit("reconcile-catalog: cannot load store %s: %s"
+                         % (args.runs, exc))
+    try:
+        old_catalog, _old_by_id = _load_catalog_strict(args.old_catalog)
+        new_catalog, _new_by_id = _load_catalog_strict(args.catalog)
+    except ValueError as exc:
+        raise SystemExit("reconcile-catalog: %s" % exc)
+    old_sha, new_sha = _file_sha256(args.old_catalog), _file_sha256(args.catalog)
+    try:
+        result = reconcile_catalog_store(store, old_catalog, new_catalog,
+                                         old_sha, new_sha)
+    except ValueError as exc:
+        raise SystemExit("reconcile-catalog: refusing to re-stamp: %s" % exc)
+    Path(args.out).write_text(json.dumps(result["store"],
+                                         separators=(",", ":")),
+                              encoding="utf-8")
+    report = result["report"]
+    print("runs=%d referenced=%d added=%d scope_notes=%d enriched=%d "
+          "stamped=%s out=%s"
+          % (report["runs"], report["referenced"], len(report["added"]),
+             len(report["notes"]["way_scope_changed"]),
+             len(report["notes"]["runner_input_enriched"]),
+             new_sha[:12], args.out))
+
+
 def cmd_stats(args):
     catalog, runs_data = _load_both(args)
     facets = sorted({(r.get("target"), r.get("way"))
@@ -3332,6 +3577,20 @@ def main(argv=None):
     p.add_argument("--source-root", default=None)
     p.add_argument("--out", default=None)
     p.set_defaults(func=cmd_update_catalog)
+
+    p = sub.add_parser("reconcile-catalog",
+                       help="re-stamp a run store to a strictly additive "
+                            "catalog revision (fail closed otherwise)")
+    p.add_argument("--runs", required=True,
+                   help="run store to re-stamp (read-only; written to --out)")
+    p.add_argument("--catalog", required=True,
+                   help="new (additive) catalog revision")
+    p.add_argument("--old-catalog", required=True,
+                   help="catalog revision the store was stamped with")
+    p.add_argument("--out", required=True,
+                   help="re-stamped run store to write; verdicts preserved "
+                        "verbatim, only catalog_sha256 changes")
+    p.set_defaults(func=cmd_reconcile_catalog)
 
     p = sub.add_parser("stats", help="scoreboard per facet")
     p.add_argument("--catalog", required=True)
