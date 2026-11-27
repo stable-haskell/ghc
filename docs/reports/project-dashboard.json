@@ -1,9 +1,9 @@
 {
   "branch": "master",
   "breakdown": {
-    "dep_gated": 6,
+    "dep_gated": 10,
     "in_flight": 7,
-    "incomplete_tracks": 9,
+    "incomplete_tracks": 10,
     "ready_parallel": 4
   },
   "calibration": {
@@ -48,23 +48,23 @@
   "capacity": {
     "class_counts": {
       "H": 3,
-      "L": 2,
-      "M": 8,
+      "L": 3,
+      "M": 11,
       "X": 4
     },
-    "est_min_total": 1830,
+    "est_min_total": 2020,
     "p0_in_flight": 1,
     "p0_ready": 2,
     "p0_unblockers": 3
   },
-  "commits_14d": 949,
-  "commits_24h": 211,
-  "commits_28d": 1726,
-  "commits_56d": 4926,
-  "commits_72h": 387,
-  "commits_7d": 639,
-  "commits_90d": 6883,
-  "commits_since_start": 7422,
+  "commits_14d": 950,
+  "commits_24h": 212,
+  "commits_28d": 1727,
+  "commits_56d": 4927,
+  "commits_72h": 388,
+  "commits_7d": 640,
+  "commits_90d": 6884,
+  "commits_since_start": 7423,
   "daily_56d": [
     {
       "count": 15,
@@ -287,7 +287,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 168,
+      "count": 169,
       "day": "2026-11-27"
     }
   ],
@@ -649,7 +649,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 168,
+      "count": 169,
       "day": "2026-11-27"
     }
   ],
@@ -1051,7 +1051,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 168,
+      "count": 169,
       "day": "2026-11-27"
     }
   ],
@@ -1075,6 +1075,7 @@
       "mstg-multibackend": 2,
       "pure-th": 1,
       "qual-consolidation": 2,
+      "release-distribution": 5,
       "stackage-conformance": 3,
       "testsuite-pixel": 2,
       "zero-io-pkg-cas": 1
@@ -1110,8 +1111,8 @@
     "total": 378
   },
   "gantt": {
-    "anchor_epoch": 1795768920,
-    "anchor_utc": "2026-11-27 08:42 UTC",
+    "anchor_epoch": 1795769460,
+    "anchor_utc": "2026-11-27 08:51 UTC",
     "items": [
       {
         "cal_factor": 1.0,
@@ -1418,6 +1419,78 @@
         "track_id": "flagship-apps",
         "track_title": "Flagship Apps (Cabal/Pandoc)",
         "window": "+18h42m -> +19h40m"
+      },
+      {
+        "cal_factor": 0.65,
+        "end_min": 1229,
+        "est_min": 29,
+        "id": "dist-relocatable-archives",
+        "is_critical": true,
+        "lane": "Local-1",
+        "priority": "P2",
+        "raw_est_min": 45,
+        "ready_min": 1200,
+        "resource_class": "M",
+        "start_min": 1200,
+        "state": "DEP_GATED",
+        "title": "Mostly-static relocatable unzip-and-run archives (macOS, Linux, Windows)",
+        "track_id": "release-distribution",
+        "track_title": "Release & Distribution",
+        "window": "+20h00m -> +20h29m"
+      },
+      {
+        "cal_factor": 0.65,
+        "end_min": 1268,
+        "est_min": 39,
+        "id": "dist-deb-rpm-repos",
+        "is_critical": true,
+        "lane": "Local-1",
+        "priority": "P2",
+        "raw_est_min": 60,
+        "ready_min": 1229,
+        "resource_class": "M",
+        "start_min": 1229,
+        "state": "DEP_GATED",
+        "title": "Signed Debian (.deb/APT) and RPM (.rpm/DNF) repositories + ghcd user service",
+        "track_id": "release-distribution",
+        "track_title": "Release & Distribution",
+        "window": "+20h29m -> +21h08m"
+      },
+      {
+        "cal_factor": 0.65,
+        "end_min": 1268,
+        "est_min": 39,
+        "id": "dist-windows-macos-installers",
+        "is_critical": true,
+        "lane": "Local-2",
+        "priority": "P2",
+        "raw_est_min": 60,
+        "ready_min": 1229,
+        "resource_class": "M",
+        "start_min": 1229,
+        "state": "DEP_GATED",
+        "title": "Windows .msi/winget + macOS Homebrew/notarized .pkg + Nix/OCI + SLSA/SBOM provenance",
+        "track_id": "release-distribution",
+        "track_title": "Release & Distribution",
+        "window": "+20h29m -> +21h08m"
+      },
+      {
+        "cal_factor": 0.75,
+        "end_min": 1248,
+        "est_min": 19,
+        "id": "dist-ghcup-channel",
+        "is_critical": false,
+        "lane": "Local-3",
+        "priority": "P2",
+        "raw_est_min": 25,
+        "ready_min": 1229,
+        "resource_class": "L",
+        "start_min": 1229,
+        "state": "DEP_GATED",
+        "title": "Verified ghcup YAML metadata channel for drop-in ghc/cabal/hls",
+        "track_id": "release-distribution",
+        "track_title": "Release & Distribution",
+        "window": "+20h29m -> +20h48m"
       }
     ],
     "lanes": [
@@ -1432,30 +1505,12 @@
       "Remote-2"
     ],
     "lookback_min": 360,
-    "makespan_min": 1200,
-    "parallelism_factor": 2.32,
+    "makespan_min": 1268,
+    "parallelism_factor": 2.29,
     "past_items": [
       {
-        "actual_min": 29,
-        "end_min": -358,
-        "est_min": 40,
-        "id": "stackage-ffi",
-        "is_critical": false,
-        "is_past": true,
-        "lane": "Local-1",
-        "priority": "DONE",
-        "ready_min": -360,
-        "resource_class": "M",
-        "start_min": -360,
-        "state": "DONE",
-        "title": "stackage-ffi",
-        "track_id": "stackage-conformance",
-        "track_title": "stackage-conformance",
-        "window": "-6h00m -> -5h58m"
-      },
-      {
         "actual_min": 252,
-        "end_min": -280,
+        "end_min": -289,
         "est_min": 120,
         "id": "jvm-temurin-normal-j8",
         "is_critical": false,
@@ -1469,11 +1524,11 @@
         "title": "jvm-temurin-normal-j8",
         "track_id": "testsuite-pixel",
         "track_title": "testsuite-pixel",
-        "window": "-6h00m -> -4h40m"
+        "window": "-6h00m -> -4h49m"
       },
       {
         "actual_min": 355,
-        "end_min": -67,
+        "end_min": -76,
         "est_min": 150,
         "id": "jvm-temurin-optasm-j8",
         "is_critical": false,
@@ -1487,205 +1542,205 @@
         "title": "jvm-temurin-optasm-j8",
         "track_id": "testsuite-pixel",
         "track_title": "testsuite-pixel",
-        "window": "-6h00m -> -1h07m"
+        "window": "-6h00m -> -1h16m"
       },
       {
         "actual_min": 24,
-        "end_min": -326,
+        "end_min": -335,
         "est_min": 30,
         "id": "cas-default-on",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-1",
         "priority": "DONE",
-        "ready_min": -350,
+        "ready_min": -359,
         "resource_class": "M",
-        "start_min": -350,
+        "start_min": -359,
         "state": "DONE",
         "title": "cas-default-on",
         "track_id": "cas-declscc",
         "track_title": "cas-declscc",
-        "window": "-5h50m -> -5h26m"
+        "window": "-5h59m -> -5h35m"
       },
       {
         "actual_min": 26,
-        "end_min": -324,
+        "end_min": -333,
         "est_min": 45,
         "id": "pkgcas-dynamic-too",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-2",
         "priority": "DONE",
-        "ready_min": -350,
+        "ready_min": -359,
         "resource_class": "M",
-        "start_min": -350,
+        "start_min": -359,
         "state": "DONE",
         "title": "pkgcas-dynamic-too",
         "track_id": "zero-io-pkg-cas",
         "track_title": "zero-io-pkg-cas",
-        "window": "-5h50m -> -5h24m"
+        "window": "-5h59m -> -5h33m"
       },
       {
         "actual_min": 27,
-        "end_min": -323,
+        "end_min": -332,
         "est_min": 30,
         "id": "flag-shellcheck",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-3",
         "priority": "DONE",
-        "ready_min": -350,
+        "ready_min": -359,
         "resource_class": "M",
-        "start_min": -350,
+        "start_min": -359,
         "state": "DONE",
         "title": "flag-shellcheck",
         "track_id": "flagship-apps",
         "track_title": "flagship-apps",
-        "window": "-5h50m -> -5h23m"
+        "window": "-5h59m -> -5h32m"
       },
       {
         "actual_min": 28,
-        "end_min": -322,
+        "end_min": -331,
         "est_min": 25,
         "id": "ccs-qual-corpus",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-4",
         "priority": "DONE",
-        "ready_min": -350,
+        "ready_min": -359,
         "resource_class": "M",
-        "start_min": -350,
+        "start_min": -359,
         "state": "DONE",
         "title": "ccs-qual-corpus",
         "track_id": "ccs-profiling",
         "track_title": "ccs-profiling",
-        "window": "-5h50m -> -5h22m"
+        "window": "-5h59m -> -5h31m"
       },
       {
         "actual_min": 17,
-        "end_min": -286,
+        "end_min": -295,
         "est_min": 20,
         "id": "upstream-rebase-auditor",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-1",
         "priority": "DONE",
-        "ready_min": -303,
+        "ready_min": -312,
         "resource_class": "L",
-        "start_min": -303,
+        "start_min": -312,
         "state": "DONE",
         "title": "upstream-rebase-auditor",
         "track_id": "qual-consolidation",
         "track_title": "qual-consolidation",
-        "window": "-5h03m -> -4h46m"
+        "window": "-5h12m -> -4h55m"
       },
       {
         "actual_min": 19,
-        "end_min": -284,
+        "end_min": -293,
         "est_min": 30,
         "id": "perf-bignum-conc",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-2",
         "priority": "DONE",
-        "ready_min": -303,
+        "ready_min": -312,
         "resource_class": "M",
-        "start_min": -303,
+        "start_min": -312,
         "state": "DONE",
         "title": "perf-bignum-conc",
         "track_id": "jvm-performance",
         "track_title": "jvm-performance",
-        "window": "-5h03m -> -4h44m"
+        "window": "-5h12m -> -4h53m"
       },
       {
         "actual_min": 21,
-        "end_min": -282,
+        "end_min": -291,
         "est_min": 30,
         "id": "ppc64-ncg-slice2",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-3",
         "priority": "DONE",
-        "ready_min": -303,
+        "ready_min": -312,
         "resource_class": "M",
-        "start_min": -303,
+        "start_min": -312,
         "state": "DONE",
         "title": "ppc64-ncg-slice2",
         "track_id": "mstg-multibackend",
         "track_title": "mstg-multibackend",
-        "window": "-5h03m -> -4h42m"
+        "window": "-5h12m -> -4h51m"
       },
       {
         "actual_min": 22,
-        "end_min": -198,
+        "end_min": -207,
         "est_min": 30,
         "id": "perf-unwind",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-1",
         "priority": "DONE",
-        "ready_min": -220,
+        "ready_min": -229,
         "resource_class": "M",
-        "start_min": -220,
+        "start_min": -229,
         "state": "DONE",
         "title": "perf-unwind",
         "track_id": "jvm-performance",
         "track_title": "jvm-performance",
-        "window": "-3h40m -> -3h18m"
+        "window": "-3h49m -> -3h27m"
       },
       {
         "actual_min": 24,
-        "end_min": -196,
+        "end_min": -205,
         "est_min": 45,
         "id": "qual-unified",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-2",
         "priority": "DONE",
-        "ready_min": -220,
+        "ready_min": -229,
         "resource_class": "M",
-        "start_min": -220,
+        "start_min": -229,
         "state": "DONE",
         "title": "qual-unified",
         "track_id": "qual-consolidation",
         "track_title": "qual-consolidation",
-        "window": "-3h40m -> -3h16m"
+        "window": "-3h49m -> -3h25m"
       },
       {
         "actual_min": 26,
-        "end_min": -194,
+        "end_min": -203,
         "est_min": 35,
         "id": "pureth-pixel-unblock",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-3",
         "priority": "DONE",
-        "ready_min": -220,
+        "ready_min": -229,
         "resource_class": "M",
-        "start_min": -220,
+        "start_min": -229,
         "state": "DONE",
         "title": "pureth-pixel-unblock",
         "track_id": "pure-th",
         "track_title": "pure-th",
-        "window": "-3h40m -> -3h14m"
+        "window": "-3h49m -> -3h23m"
       },
       {
         "actual_min": 31,
-        "end_min": -189,
+        "end_min": -198,
         "est_min": 60,
         "id": "flag-cabal-pandoc",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-4",
         "priority": "DONE",
-        "ready_min": -220,
+        "ready_min": -229,
         "resource_class": "M",
-        "start_min": -220,
+        "start_min": -229,
         "state": "DONE",
         "title": "flag-cabal-pandoc",
         "track_id": "flagship-apps",
         "track_title": "flagship-apps",
-        "window": "-3h40m -> -3h09m"
+        "window": "-3h49m -> -3h18m"
       },
       {
         "actual_min": 185,
@@ -2048,16 +2103,16 @@
         "window": "-0h04m -> +0h00m"
       }
     ],
-    "projected_done_utc": "2026-11-28 04:42 UTC",
+    "projected_done_utc": "2026-11-28 05:59 UTC",
     "slots": {
       "local_h": 1,
       "local_lm": 6,
       "remote_x": 2
     },
-    "total_work_min": 2783
+    "total_work_min": 2909
   },
-  "generated_utc": "2026-11-27 08:42 UTC",
-  "head": "6d7364ac1",
+  "generated_utc": "2026-11-27 08:51 UTC",
+  "head": "5df81804b",
   "hourly_14d": {
     "2026-08-20T00": 0,
     "2026-08-20T01": 0,
@@ -4452,7 +4507,7 @@
     "2026-11-27T14": 14,
     "2026-11-27T15": 5,
     "2026-11-27T16": 6,
-    "2026-11-27T17": 8,
+    "2026-11-27T17": 9,
     "2026-11-27T18": 0,
     "2026-11-27T19": 0,
     "2026-11-27T20": 0,
@@ -6854,7 +6909,7 @@
     "2026-11-27T14": 14,
     "2026-11-27T15": 5,
     "2026-11-27T16": 6,
-    "2026-11-27T17": 8,
+    "2026-11-27T17": 9,
     "2026-11-27T18": 0,
     "2026-11-27T19": 0,
     "2026-11-27T20": 0,
@@ -9256,7 +9311,7 @@
     "2026-11-27T14": 14,
     "2026-11-27T15": 5,
     "2026-11-27T16": 6,
-    "2026-11-27T17": 8,
+    "2026-11-27T17": 9,
     "2026-11-27T18": 0,
     "2026-11-27T19": 0,
     "2026-11-27T20": 0,
@@ -9550,7 +9605,7 @@
       "hour": "2026-11-27T16"
     },
     {
-      "count": 8,
+      "count": 9,
       "hour": "2026-11-27T17"
     }
   ],
@@ -9762,6 +9817,15 @@
     "total": 10796
   },
   "recent_commits": [
+    {
+      "author": "Moritz Angermann",
+      "body": "",
+      "domain": "GEN",
+      "full_sha": "5df81804b386b6cf8915f1f31f362e02927f629a",
+      "sha": "5df81804b",
+      "subject": "chore(dashboard): render inline Markdown (code/bold/italic) in Open & Distant TODOs Section and Item cells",
+      "when": "2026-11-27 17:42"
+    },
     {
       "author": "Moritz Angermann",
       "body": "",
@@ -10075,15 +10139,6 @@
       "full_sha": "d342542cceb6e8fcd5d33e70e6ee51be175aa713",
       "sha": "d342542cc",
       "subject": "Lane 33: additive-first GHC upstream rebase patch-surface auditor",
-      "when": "2026-11-27 14:01"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Deterministic JDK 25 differential + contention harness\n(PerfBignumConcStressCheck, javac/java direct, no build-tool lock):\nBigNat add/sub/mul/quotRem/gcd/powMod/show vs BigInteger across\n1/2/4..16-limb and Karatsuba-threshold (31/32/33) shapes; MVar\nping-pong, multi-producer conservation, throwTo cancellation;\nSTM retry/orElse and bank conservation; div-by-zero, negative\nshift, null/corrupt fail-closed refusals. 444/444 legs green,\nno RTS production change required.\n\nINV-QUAL-007 triad: tests/foundation/test_perf_bignum_conc_triad.py\n\nGoal-0005-Category: none",
-      "domain": "PERF",
-      "full_sha": "0ec88f94bc649aedcb7ec59cd97a182b63fee7e0",
-      "sha": "0ec88f94b",
-      "subject": "feat(lane32): perf-bignum & perf-conc RTS fast-path verification & contention stress triad",
       "when": "2026-11-27 14:01"
     }
   ],
@@ -10785,6 +10840,70 @@
       "title": "End-to-End Flagship Applications (cabal-install, ghcup, pandoc, simplex-chat, cardano-node, alex, happy, hscolour, ShellCheck)"
     },
     {
+      "blocker": "Unstarted: gated on Stackage 9.14, Flagship Apps, and Consolidation stabilization before cutting public distribution channels.",
+      "checks": [
+        "python3 -m unittest tests/foundation/test_ghcd_install_cutover_triad.py"
+      ],
+      "delivered": [
+        "Goal 0036 drop-in prefix installer (scripts/install_dropin_toolchain.sh) for ghc/ghc-pkg/cabal/hls/ghcd"
+      ],
+      "depends_on": [
+        "stackage-conformance",
+        "flagship-apps",
+        "qual-consolidation"
+      ],
+      "engine_pct": 0,
+      "evidence": "TODO.md High-Fidelity Packaging & Multi-Platform Distribution + Goal 0036 drop-in prefix installer",
+      "id": "release-distribution",
+      "invariants": [
+        "INV-COMP-006",
+        "INV-QUAL-002"
+      ],
+      "missing_to_100": [
+        {
+          "dep": "none",
+          "est_min": 45,
+          "id": "dist-relocatable-archives",
+          "resource_class": "M",
+          "state": "DEP_GATED",
+          "title": "Mostly-static relocatable unzip-and-run archives (macOS, Linux, Windows)"
+        },
+        {
+          "dep": "dist-relocatable-archives",
+          "est_min": 25,
+          "id": "dist-ghcup-channel",
+          "resource_class": "L",
+          "state": "DEP_GATED",
+          "title": "Verified ghcup YAML metadata channel for drop-in ghc/cabal/hls"
+        },
+        {
+          "dep": "dist-relocatable-archives",
+          "est_min": 60,
+          "id": "dist-deb-rpm-repos",
+          "resource_class": "M",
+          "state": "DEP_GATED",
+          "title": "Signed Debian (.deb/APT) and RPM (.rpm/DNF) repositories + ghcd user service"
+        },
+        {
+          "dep": "dist-relocatable-archives",
+          "est_min": 60,
+          "id": "dist-windows-macos-installers",
+          "resource_class": "M",
+          "state": "DEP_GATED",
+          "title": "Windows .msi/winget + macOS Homebrew/notarized .pkg + Nix/OCI + SLSA/SBOM provenance"
+        }
+      ],
+      "priority": "P2",
+      "prod_pct": 0,
+      "short_title": "Release & Distribution",
+      "sources": [
+        "scripts/install_dropin_toolchain.sh",
+        "goals/0036-drop-in-stock-toolchain-ghc-cabal-hls.md"
+      ],
+      "status": "UNSTARTED",
+      "title": "Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, Windows/macOS, Nix/OCI)"
+    },
+    {
       "blocker": "Kept strictly off master per repo policy; no cutover work scheduled.",
       "checks": [],
       "delivered": [
@@ -11046,9 +11165,9 @@
   "worktrees": [
     {
       "ahead": 1,
-      "behind": 6,
+      "behind": 7,
       "branch": "feat/b26b-ghcd-pureth",
-      "dirty": false,
+      "dirty": true,
       "head": "049c48333",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
@@ -11058,7 +11177,7 @@
     },
     {
       "ahead": 4,
-      "behind": 23,
+      "behind": 24,
       "branch": "feat/b18-pixel-buckets",
       "dirty": true,
       "head": "6c51fb003",
@@ -11070,7 +11189,7 @@
     },
     {
       "ahead": 2,
-      "behind": 59,
+      "behind": 60,
       "branch": "feat/b17-canonical-and-th-cpp",
       "dirty": true,
       "head": "e41b41a5c",
@@ -11082,7 +11201,7 @@
     },
     {
       "ahead": 11,
-      "behind": 600,
+      "behind": 601,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -11094,7 +11213,7 @@
     },
     {
       "ahead": 1,
-      "behind": 4,
+      "behind": 5,
       "branch": "feat/dashboard-unstarted-todos",
       "dirty": false,
       "head": "9ffa205b1",
@@ -11106,7 +11225,7 @@
     },
     {
       "ahead": 2,
-      "behind": 6,
+      "behind": 7,
       "branch": "feat/b26b-w43-opt",
       "dirty": false,
       "head": "6f01fbf86",
@@ -11118,7 +11237,7 @@
     },
     {
       "ahead": 0,
-      "behind": 43,
+      "behind": 44,
       "branch": "feat/lane31-mb-dotnet-qual",
       "dirty": false,
       "head": "800be44a8",
@@ -11130,7 +11249,7 @@
     },
     {
       "ahead": 0,
-      "behind": 33,
+      "behind": 34,
       "branch": "feat/lane35-pkgcas-cpp-ci",
       "dirty": false,
       "head": "588d889e4",
@@ -11142,7 +11261,7 @@
     },
     {
       "ahead": 0,
-      "behind": 331,
+      "behind": 332,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -11154,7 +11273,7 @@
     },
     {
       "ahead": 0,
-      "behind": 801,
+      "behind": 802,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -11166,7 +11285,7 @@
     },
     {
       "ahead": 0,
-      "behind": 529,
+      "behind": 530,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -11178,7 +11297,7 @@
     },
     {
       "ahead": 1,
-      "behind": 297,
+      "behind": 298,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -11190,7 +11309,7 @@
     },
     {
       "ahead": 1,
-      "behind": 461,
+      "behind": 462,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -11202,7 +11321,7 @@
     },
     {
       "ahead": 1,
-      "behind": 33,
+      "behind": 34,
       "branch": "feat/lane36-pureth-pixel-unblock",
       "dirty": false,
       "head": "1e27b725d",
@@ -11214,7 +11333,7 @@
     },
     {
       "ahead": 1,
-      "behind": 33,
+      "behind": 34,
       "branch": "feat/lane38-qual-unified-ghc",
       "dirty": false,
       "head": "54e118352",
@@ -11226,7 +11345,7 @@
     },
     {
       "ahead": 1,
-      "behind": 287,
+      "behind": 288,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -11238,7 +11357,7 @@
     },
     {
       "ahead": 1,
-      "behind": 33,
+      "behind": 34,
       "branch": "feat/lane39-perf-unwind-stress",
       "dirty": false,
       "head": "dae791eb6",
@@ -11250,7 +11369,7 @@
     },
     {
       "ahead": 5,
-      "behind": 812,
+      "behind": 813,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -11262,7 +11381,7 @@
     },
     {
       "ahead": 1,
-      "behind": 33,
+      "behind": 34,
       "branch": "feat/lane40-flagship-cabal-pandoc",
       "dirty": false,
       "head": "b3223f2ea",
@@ -11274,7 +11393,7 @@
     },
     {
       "ahead": 1,
-      "behind": 297,
+      "behind": 298,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -11286,7 +11405,7 @@
     },
     {
       "ahead": 1,
-      "behind": 33,
+      "behind": 34,
       "branch": "feat/lane37-qual-flags-retire",
       "dirty": false,
       "head": "0315f5c30",
@@ -11298,7 +11417,7 @@
     },
     {
       "ahead": 1,
-      "behind": 461,
+      "behind": 462,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

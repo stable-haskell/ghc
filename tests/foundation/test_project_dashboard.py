@@ -351,13 +351,14 @@ class DependencyGraphTriadTest(unittest.TestCase):
         self.assertEqual(render.validate_tracks(ctx["tracks"]), [])
         layers = render.dep_layers(ctx["tracks"])
         self.assertEqual(len(layers), len(ctx["tracks"]))
-        # 4 readable columns: foundation + compiler + runtime + ecosystem.
+        # 5 readable columns: foundation + compiler + runtime + ecosystem + release.
         cols = {render.dep_column(v) for v in layers.values()}
-        self.assertEqual(cols, {0, 1, 2, 3})
+        self.assertEqual(cols, set(range(len(render.DEP_COL_HEADERS))))
         html = render.render_html(ctx)
         self.assertIn('id="dag-tracks"', html)
         self.assertIn('id="dag-slices"', html)
-        self.assertIn('viewBox="0 0 1320 ', html)
+        self.assertIn(f'viewBox="0 0 {render.DEP_TOTAL_W} ', html)
+        self.assertIn("L4 · RELEASE &amp; DISTRIBUTION", html)
         self.assertIn("<path", html)
         self.assertIn("WORKING NOW", html)
         self.assertIn('data-dag="tracks"', html)
@@ -418,7 +419,8 @@ class SugiyamaCrossingMinimizationTest(unittest.TestCase):
         by_id = {t["id"]: t for t in tracks}
         live = [t for t in tracks if t.get("status") != "ISOLATED"]
         depths = render.dep_layers(tracks)
-        cols = {0: [], 1: [], 2: [], 3: []}
+        ncols = len(render.DEP_COL_HEADERS)
+        cols = {ci: [] for ci in range(ncols)}
         for t in live:
             cols[render.dep_column(depths.get(t["id"], 0))].append(t["id"])
         depmap = {t["id"]: [d for d in (t.get("depends_on") or [])
@@ -431,9 +433,9 @@ class SugiyamaCrossingMinimizationTest(unittest.TestCase):
         for t in live:
             pri = {"P0": 0, "P1": 1, "P2": 2}.get(t.get("priority"), 3)
             stat = {"DONE": 0, "ACTIVE": 1, "PROD CUTOVER": 2,
-                    "QUALIFYING": 3, "ISOLATED": 4}.get(t.get("status"), 5)
+                    "QUALIFYING": 3, "ISOLATED": 4, "UNSTARTED": 5}.get(t.get("status"), 6)
             rank[t["id"]] = (stat, pri)
-        return [cols[i] for i in range(4)], edges, rank
+        return [cols[i] for i in range(ncols)], edges, rank
 
     def test_positive_inverted_pairs_reach_zero(self):
         layers = [["a1", "a2"], ["b1", "b2"], ["c1", "c2"]]
@@ -514,8 +516,8 @@ class SugiyamaCrossingMinimizationTest(unittest.TestCase):
         layers, edges, rank = self._track_layers_edges(ctx["tracks"])
         want_tracks = {t["id"] for t in ctx["tracks"]
                        if t.get("status") != "ISOLATED"}
-        self.assertEqual(len(want_tracks), 19)
-        self.assertEqual(len(ctx["tracks"]), 20)
+        self.assertEqual(len(want_tracks), 20)
+        self.assertEqual(len(ctx["tracks"]), 21)
         ordered = render.minimize_dag_crossings(layers, edges, rank)
         got_tracks = [n for layer in ordered for n in layer]
         self.assertEqual(len(got_tracks), len(set(got_tracks)))

@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `6d7364ac1` - master - Generated 2026-11-27 08:42 UTC.
+HEAD `5df81804b` - master - Generated 2026-11-27 08:51 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 18 dirs (97.2% retired)
 - TODO: 143 / 164 (87.2% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 211 commits / 24h; 22 worktrees tracked
+- Fleet: 212 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 211 commits; 7d: 639; 14d: 949; 28d: 1726; 56d: 4926; Since 2026-08-20: 7,422 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 212 commits; 7d: 640; 14d: 950; 28d: 1727; 56d: 4927; Since 2026-08-20: 7,423 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -32,6 +32,7 @@ Last 24h: 211 commits; 7d: 639; 14d: 949; 28d: 1726; 56d: 4926; Since 2026-08-20
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 95% | 70% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2 | Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns. |
 | Stackage 9.14 Snapshot Build and Differential test-suite Campaign | ACTIVE | 55% | 35% | Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims | Climb the Wave 5+ topological package build order and shim the C-FFI surface (zlib/cborg/sqlite). |
 | End-to-End Flagship Applications (cabal-install, ghcup, pandoc, simplex-chat, cardano-node, alex, happy, hscolour, ShellCheck) | ACTIVE | 65% | 50% | CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc | Bring cabal-install, ghcup and pandoc to green first; simplex-chat and cardano-node need the FFM crypto + networking shims. |
+| Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, Windows/macOS, Nix/OCI) | UNSTARTED | 0% | 0% | TODO.md High-Fidelity Packaging & Multi-Platform Distribution + Goal 0036 drop-in prefix installer | Unstarted: gated on Stackage 9.14, Flagship Apps, and Consolidation stabilization before cutting public distribution channels. |
 | Dependent Haskell (Isolated Add-On Branch) | ISOLATED | 90% | 90% | 3650/3650 checks green (Java 25, CoreCLR 10, WasmGC, ARM64 Mach-O) | Kept strictly off master per repo policy; no cutover work scheduled. |
 | Core JVM Compiler, RTS, Explicit Stack, STM/Async, Weak/Ephemerons, and FFM (Goals 0000-0035) | DONE | 100% | 100% | Zero-Python jvm-unknown-java25-ghc + 207/207 boot-archive + full RTS/FFM stack | Complete. |
 | Resumable, Losslessly Round-Trippable Compiler IRs (Core | STG | USTG | MSTG | Cmm | Bitcode) | DONE | 100% | 100% | 362/362 checks green (5089a57de), dual binary/S-expr codecs, <2ms pass bisector | Complete. |
@@ -42,9 +43,9 @@ Last 24h: 211 commits; 7d: 639; 14d: 949; 28d: 1726; 56d: 4926; Since 2026-08-20
 | Perf Dashboard Anomaly Auditor (A1-A7), CompilerEpoch Re-Eval, and INV-TEST-004 Provenance Gate | DONE | 100% | 100% | Cryptographic .hs SHA-256 + 2-seed execution canary + 0 stale CompilerEpoch entries | Complete. |
 | Sanitized Multi-Agent Transcript Archiver (Google Drive My Drive/jvm-ghc-agent-logs/, Zero Git Blobs) | DONE | 100% | 100% | 6,217+ jvm-ghc sessions (15.5 GB -> 2.4 GB .zst), secret-scrubbed, automated 2h sync | Complete. |
 
-Work-breakdown audit: 7 IN_FLIGHT, 4 READY_PARALLEL, 6 DEP_GATED across 9 incomplete tracks.
+Work-breakdown audit: 7 IN_FLIGHT, 4 READY_PARALLEL, 10 DEP_GATED across 10 incomplete tracks.
 
-Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); class L 2, M 8, H 3, X 4; ~1830 min total (H/X serialized on build lock).
+Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); class L 3, M 11, H 3, X 4; ~2020 min total (H/X serialized on build lock).
 
 - cas-declscc: P0 - 0 slices [complete]
 - ccs-profiling: P2 - 1 slices [X 240m]
@@ -57,6 +58,7 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 - mstg-multibackend: P1 - 2 slices [H 180m, M 30m]
 - stackage-conformance: P2 - 2 slices [X 300m, X 240m]
 - flagship-apps: P2 - 3 slices [M 30m, M 90m, M 120m]
+- release-distribution: P2 - 4 slices [M 45m, L 25m, M 60m, M 60m]
 - dependent-haskell: P2 - 0 slices [complete]
 
 ## Open & Distant TODOs (UNSTARTED)
@@ -91,6 +93,7 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `5df81804b` 2026-11-27 17:42 [GEN] chore(dashboard): render inline Markdown (code/bold/italic) in Open & Distant TODOs Section and Item cells
 - `6d7364ac1` 2026-11-27 17:41 [GEN] docs(todo): check off 5 completed TODOs and classify remaining open items truthfully on dashboard
 - `bf3420233` 2026-11-27 17:31 [GEN] fix(dashboard): enforce >=6-day gap before final heatmap date label so 11-26/11-27 never overlap
 - `1c26d7f35` 2026-11-27 17:30 [GEN] feat(dashboard): add live-parsed Open & Distant TODOs (UNSTARTED) section from TODO.md
@@ -126,7 +129,6 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 - `1b163460b` 2026-11-27 13:37 [PERF] perf(rts,w43): delegate StmTxn.scrubForPool cold arms to shared reset helpers
 - `588d889e4` 2026-11-27 14:01 [GEN] Lane 34: PowerPC64 NCG Slice 2 (IEEE-754 FPR, tail calls, ELFv2 frames)
 - `d342542cc` 2026-11-27 14:01 [GEN] Lane 33: additive-first GHC upstream rebase patch-surface auditor
-- `0ec88f94b` 2026-11-27 14:01 [PERF] feat(lane32): perf-bignum & perf-conc RTS fast-path verification & contention stress triad
 
 ## Dependency Graph
 
@@ -145,6 +147,7 @@ flowchart LR
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (95/70 · P1)"]
     stackage-conformance["Stackage 9.14 Campaign (55/35 · P2)"]
     flagship-apps["Flagship Apps (Cabal/Pandoc) (65/50 · P2)"]
+    release-distribution["Release & Distribution (0/0 · P2)"]
     dependent-haskell["Dependent Haskell (Iso) (90/90 · P2)"]
     done-core-jvm-rts["Core JVM RTS (DONE) (100/100)"]
     done-resumable-irs["Resumable IRs (DONE) (100/100)"]
@@ -176,6 +179,9 @@ flowchart LR
     mstg-multibackend --> stackage-conformance
     stackage-conformance --> flagship-apps
     mstg-multibackend --> flagship-apps
+    stackage-conformance --> release-distribution
+    flagship-apps --> release-distribution
+    qual-consolidation --> release-distribution
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
@@ -185,9 +191,9 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 20.0h (done ~2026-11-28 04:42 UTC); total work: 46.4h; effective parallelism: 2.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 21.1h (done ~2026-11-28 05:59 UTC); total work: 48.5h; effective parallelism: 2.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calibrated ETA ~14.7h.
+Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calibrated ETA ~15.5h.
 
 - mstg-multibackend/mb-canon-exec: +0h00m -> +3h00m on BuildLock-1 [P1 H 180m]
 - zero-io-pkg-cas/pkgcas-p1-default: +0h00m -> +0h19m on Local-1 [P0 M 19m (raw 30m · M 0.65x)]
@@ -206,9 +212,14 @@ Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calib
 - stackage-conformance/stackage-pixel: +10h23m -> +18h42m on Remote-1 [P2 X 499m (raw 240m · X 2.08x)] [critical]
 - flagship-apps/flag-cardano: +18h42m -> +20h00m on Local-1 [P2 M 78m (raw 120m · M 0.65x)] [critical]
 - flagship-apps/flag-simplex: +18h42m -> +19h40m on Local-2 [P2 M 58m (raw 90m · M 0.65x)]
+- release-distribution/dist-relocatable-archives: +20h00m -> +20h29m on Local-1 [P2 M 29m (raw 45m · M 0.65x)] [critical]
+- release-distribution/dist-deb-rpm-repos: +20h29m -> +21h08m on Local-1 [P2 M 39m (raw 60m · M 0.65x)] [critical]
+- release-distribution/dist-windows-macos-installers: +20h29m -> +21h08m on Local-2 [P2 M 39m (raw 60m · M 0.65x)] [critical]
+- release-distribution/dist-ghcup-channel: +20h29m -> +20h48m on Local-3 [P2 L 19m (raw 25m · L 0.75x)]
 
 ## Recent master Landings
 
+- `5df81804b` 2026-11-27 17:42 [GEN] chore(dashboard): render inline Markdown (code/bold/italic) in Open & Distant TODOs Section and Item cells
 - `6d7364ac1` 2026-11-27 17:41 [GEN] docs(todo): check off 5 completed TODOs and classify remaining open items truthfully on dashboard
 - `bf3420233` 2026-11-27 17:31 [GEN] fix(dashboard): enforce >=6-day gap before final heatmap date label so 11-26/11-27 never overlap
 - `1c26d7f35` 2026-11-27 17:30 [GEN] feat(dashboard): add live-parsed Open & Distant TODOs (UNSTARTED) section from TODO.md
@@ -244,7 +255,6 @@ Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calib
 - `1b163460b` 2026-11-27 13:37 [PERF] perf(rts,w43): delegate StmTxn.scrubForPool cold arms to shared reset helpers
 - `588d889e4` 2026-11-27 14:01 [GEN] Lane 34: PowerPC64 NCG Slice 2 (IEEE-754 FPR, tail calls, ELFv2 frames)
 - `d342542cc` 2026-11-27 14:01 [GEN] Lane 33: additive-first GHC upstream rebase patch-surface auditor
-- `0ec88f94b` 2026-11-27 14:01 [PERF] feat(lane32): perf-bignum & perf-conc RTS fast-path verification & contention stress triad
 
 ## Remote Hosts
 

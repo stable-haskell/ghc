@@ -59,7 +59,7 @@ REMOTE_HOSTS = (
     "aarch64-darwin-4.lan",
     "aarch64-darwin-5.lan",
 )
-STATUSES = ("ACTIVE", "PROD CUTOVER", "QUALIFYING", "DONE", "ISOLATED")
+STATUSES = ("ACTIVE", "PROD CUTOVER", "QUALIFYING", "DONE", "ISOLATED", "UNSTARTED")
 STATES = ("IN_FLIGHT", "READY_PARALLEL", "DEP_GATED")
 
 # Lane 8 scheduling metadata: critical-path priority per track and
@@ -979,6 +979,7 @@ DEP_COL_HEADERS = (
     "L1 \u00b7 COMPILER CORE",
     "L2 \u00b7 RUNTIME & QUALIFICATION",
     "L3 \u00b7 ECOSYSTEM & FLAGSHIP APPS",
+    "L4 \u00b7 RELEASE & DISTRIBUTION",
 )
 DEP_NODE_W = 250
 DEP_NODE_H = 56
@@ -986,7 +987,7 @@ DEP_GAP_V = 14
 DEP_GAP_H = 70
 DEP_TOP = 50
 DEP_MARGIN_X = 55
-DEP_TOTAL_W = 1320
+DEP_TOTAL_W = 1640
 
 # Ordered specific-first keyword rules mapping live branch/task text to tracks.
 _WORKING_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -1056,7 +1057,7 @@ def dep_layers(tracks: list[dict]) -> dict[str, int]:
 
 
 def dep_column(layer: int) -> int:
-    return 0 if layer <= 0 else (1 if layer == 1 else (2 if layer == 2 else 3))
+    return min(max(int(layer), 0), len(DEP_COL_HEADERS) - 1)
 
 
 # Note [Sugiyama DAG crossing minimization]: the Track DAG and Remaining
@@ -1370,7 +1371,8 @@ def _dep_node_svg(x: int, y: int, nid: str, title: str, meta: str,
 def render_dep_tracks_svg(ctx: dict) -> str:
     tracks = [t for t in ctx["tracks"] if t.get("status") != "ISOLATED"]
     layers = dep_layers(ctx["tracks"])
-    cols: dict[int, list[dict]] = {0: [], 1: [], 2: [], 3: []}
+    ncols = len(DEP_COL_HEADERS)
+    cols: dict[int, list[dict]] = {ci: [] for ci in range(ncols)}
     for t in tracks:
         cols[dep_column(layers.get(t["id"], 0))].append(t)
     live = live_working_map(ctx)
@@ -1385,12 +1387,12 @@ def render_dep_tracks_svg(ctx: dict) -> str:
     for t in tracks:
         _pri = {"P0": 0, "P1": 1, "P2": 2}.get(t.get("priority"), 3)
         _stat = {"DONE": 0, "ACTIVE": 1, "PROD CUTOVER": 2,
-                 "QUALIFYING": 3, "ISOLATED": 4}.get(t.get("status"), 5)
+                 "QUALIFYING": 3, "UNSTARTED": 4, "ISOLATED": 5}.get(t.get("status"), 6)
         _rank[t["id"]] = (_stat, _pri)
     _edges = [(d, tid) for tid in sorted(depmap) for d in sorted(depmap[tid])]
     _ordered = minimize_dag_crossings(
-        [[t["id"] for t in cols[ci]] for ci in range(4)], _edges, _rank)
-    for ci in range(4):
+        [[t["id"] for t in cols[ci]] for ci in range(ncols)], _edges, _rank)
+    for ci in range(ncols):
         cols[ci] = [by_id[nid] for nid in _ordered[ci] if nid in by_id]
     _outs: dict[str, list[str]] = {tid: [] for tid in depmap}
     _ins: dict[str, list[str]] = {tid: [] for tid in depmap}
@@ -1403,7 +1405,7 @@ def render_dep_tracks_svg(ctx: dict) -> str:
     _ty_off = {(f, t): _dep_port_offset(i, len(_ins[t]))
                for t in _ins for i, f in enumerate(_ins[t])}
     pos: dict[str, tuple[int, int]] = {}
-    for ci in range(4):
+    for ci in range(ncols):
         for row, t in enumerate(cols[ci]):
             pos[t["id"]] = (DEP_MARGIN_X + ci * (DEP_NODE_W + DEP_GAP_H),
                              DEP_TOP + row * (DEP_NODE_H + DEP_GAP_V))

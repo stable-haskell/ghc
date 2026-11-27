@@ -576,6 +576,70 @@
       "priority": "P2"
     },
     {
+      "blocker": "Unstarted: gated on Stackage 9.14, Flagship Apps, and Consolidation stabilization before cutting public distribution channels.",
+      "checks": [
+        "python3 -m unittest tests/foundation/test_ghcd_install_cutover_triad.py"
+      ],
+      "delivered": [
+        "Goal 0036 drop-in prefix installer (scripts/install_dropin_toolchain.sh) for ghc/ghc-pkg/cabal/hls/ghcd"
+      ],
+      "engine_pct": 0,
+      "evidence": "TODO.md High-Fidelity Packaging & Multi-Platform Distribution + Goal 0036 drop-in prefix installer",
+      "id": "release-distribution",
+      "invariants": [
+        "INV-COMP-006",
+        "INV-QUAL-002"
+      ],
+      "missing_to_100": [
+        {
+          "dep": "none",
+          "id": "dist-relocatable-archives",
+          "state": "DEP_GATED",
+          "title": "Mostly-static relocatable unzip-and-run archives (macOS, Linux, Windows)",
+          "resource_class": "M",
+          "est_min": 45
+        },
+        {
+          "dep": "dist-relocatable-archives",
+          "id": "dist-ghcup-channel",
+          "state": "DEP_GATED",
+          "title": "Verified ghcup YAML metadata channel for drop-in ghc/cabal/hls",
+          "resource_class": "L",
+          "est_min": 25
+        },
+        {
+          "dep": "dist-relocatable-archives",
+          "id": "dist-deb-rpm-repos",
+          "state": "DEP_GATED",
+          "title": "Signed Debian (.deb/APT) and RPM (.rpm/DNF) repositories + ghcd user service",
+          "resource_class": "M",
+          "est_min": 60
+        },
+        {
+          "dep": "dist-relocatable-archives",
+          "id": "dist-windows-macos-installers",
+          "state": "DEP_GATED",
+          "title": "Windows .msi/winget + macOS Homebrew/notarized .pkg + Nix/OCI + SLSA/SBOM provenance",
+          "resource_class": "M",
+          "est_min": 60
+        }
+      ],
+      "prod_pct": 0,
+      "sources": [
+        "scripts/install_dropin_toolchain.sh",
+        "goals/0036-drop-in-stock-toolchain-ghc-cabal-hls.md"
+      ],
+      "status": "UNSTARTED",
+      "title": "Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, Windows/macOS, Nix/OCI)",
+      "depends_on": [
+        "stackage-conformance",
+        "flagship-apps",
+        "qual-consolidation"
+      ],
+      "short_title": "Release & Distribution",
+      "priority": "P2"
+    },
+    {
       "blocker": "Kept strictly off master per repo policy; no cutover work scheduled.",
       "checks": [],
       "delivered": [
