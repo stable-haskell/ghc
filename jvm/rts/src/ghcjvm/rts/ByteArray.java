@@ -3247,6 +3247,17 @@ public final class ByteArray {
    * null} so the caller runs the op under D2. Never throws; frozen sources
    * compare identically on either path, and range doubts return {@code null}
    * (the D2 body owns the throw).
+   *
+   * <p>Note [W43 Compare Inline Budget]: Wave 43 keeps the zero-fence lane
+   * inline and delegates the rest verbatim to {@link #tryCompareFastEnrolledSlow}
+   * (the D2a enrolled-epoch lane: same gate order, same slot enroll /
+   * re-check / drain discipline, same segment verdict via the shared {@link
+   * #compareSegmentsFast} core), so this probe sits under HotSpot C2 {@code
+   * FreqInlineSize} (325 B; was 417 B). General lane dispatch only, no
+   * benchmark or symbol special-casing (INV-QUAL-006). No VarHandle ordering
+   * changes (INV-RTS-004): the volatile {@code heapView} reads, the {@code
+   * inlineLength} snapshots and the EPOCH enter/re-check/drain move
+   * verbatim into the shared core and the enrolled lane.
    */
   private static Integer tryCompareFast(
       ByteArray a, int aOff, ByteArray b, int bOff, int n) {
@@ -3259,47 +3270,71 @@ public final class ByteArray {
     // refutes the verdict and falls through to D2.
     boolean zf = RtsSwitchPoints.isSingleCapability()
         && a.lengthOwner.pin == null && b.lengthOwner.pin == null;
-    int slot = zf ? -1 : epochSlot();
     if (!zf) {
-      EPOCH.getAndIncrement(slot);
+      // See Note [W43 Compare Inline Budget]: enrolled-epoch lane out of line.
+      return tryCompareFastEnrolledSlow(a, aOff, b, bOff, n);
     }
+    if (a.lengthOwner.pin != null || b.lengthOwner.pin != null) {
+      return null;
+    }
+    return compareSegmentsFast(a, aOff, b, bOff, n);
+  }
+
+  /**
+   * See Note [W43 Compare Inline Budget]: the enrolled-epoch lane of {@link
+   * #tryCompareFast}, verbatim out of line. Enrolls one striped slot, runs
+   * the entry gate re-check and the shared segment verdict, then drains in
+   * {@code finally}; exceptions drain before propagating exactly as before.
+   */
+  private static Integer tryCompareFastEnrolledSlow(
+      ByteArray a, int aOff, ByteArray b, int bOff, int n) {
+    int slot = epochSlot();
+    EPOCH.getAndIncrement(slot);
     try {
       if (!RtsSwitchPoints.isNoPinOrShrink()) {
         return null;
       }
-      if (zf && (a.lengthOwner.pin != null || b.lengthOwner.pin != null)) {
-        return null;
-      }
-      MemorySegment segA = a.heapViewFast();
-      MemorySegment segB = b.heapViewFast();
-      if (segA == null || segB == null) {
-        return null;
-      }
-      if (!copyRangeFast(a.lengthOwner.inlineLength, aOff, n)
-          || !copyRangeFast(b.lengthOwner.inlineLength, bOff, n)) {
-        return null;
-      }
-      if (n == 0) {
-        return 0;
-      }
-      if (a == b && aOff == bOff) {
-        return 0;
-      }
-      long mm = MemorySegment.mismatch(
-          segA, aOff, (long) aOff + n, segB, bOff, (long) bOff + n);
-      int verdict;
-      if (mm == -1L) {
-        verdict = 0;
-      } else {
-        verdict = Byte.toUnsignedInt(segA.get(ValueLayout.JAVA_BYTE, (long) aOff + mm))
-            - Byte.toUnsignedInt(segB.get(ValueLayout.JAVA_BYTE, (long) bOff + mm));
-      }
-      return verdict;
+      return compareSegmentsFast(a, aOff, b, bOff, n);
     } finally {
-      if (!zf) {
-        EPOCH.getAndDecrement(slot);
-      }
+      EPOCH.getAndDecrement(slot);
     }
+  }
+
+  /**
+   * See Note [W43 Compare Inline Budget]: the shared segment verdict of
+   * {@link #tryCompareFast}, verbatim out of line. Fetches the cached heap
+   * views, runs the range doubts, then the vectorized {@link
+   * MemorySegment#mismatch} verdict ({@code -1} means equal, otherwise the
+   * first mismatching bytes compare unsigned). Never throws on doubt; every
+   * doubt returns {@code null} so the caller falls through to D2.
+   */
+  private static Integer compareSegmentsFast(
+      ByteArray a, int aOff, ByteArray b, int bOff, int n) {
+    MemorySegment segA = a.heapViewFast();
+    MemorySegment segB = b.heapViewFast();
+    if (segA == null || segB == null) {
+      return null;
+    }
+    if (!copyRangeFast(a.lengthOwner.inlineLength, aOff, n)
+        || !copyRangeFast(b.lengthOwner.inlineLength, bOff, n)) {
+      return null;
+    }
+    if (n == 0) {
+      return 0;
+    }
+    if (a == b && aOff == bOff) {
+      return 0;
+    }
+    long mm = MemorySegment.mismatch(
+        segA, aOff, (long) aOff + n, segB, bOff, (long) bOff + n);
+    int verdict;
+    if (mm == -1L) {
+      verdict = 0;
+    } else {
+      verdict = Byte.toUnsignedInt(segA.get(ValueLayout.JAVA_BYTE, (long) aOff + mm))
+          - Byte.toUnsignedInt(segB.get(ValueLayout.JAVA_BYTE, (long) bOff + mm));
+    }
+    return verdict;
   }
 
   /**
