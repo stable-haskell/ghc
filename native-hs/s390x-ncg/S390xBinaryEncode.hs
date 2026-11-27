@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Slice 1: z/Architecture (@s390x@) NCG binary encoder.
+-- | Slices 1-2: z/Architecture (@s390x@) NCG binary encoder.
 --
--- Covers the literal-pool-free Slice 1 subset: 16x64-bit GPRs
+-- Slice 1 covers the literal-pool-free integer subset: 16x64-bit GPRs
 -- (@%r0@..@%r15@), @IIHF@\/@IILF@\/@LGFI@ immediate materialisation,
 -- PC-relative @LARL@\/@BRASL@, @BRC@\/@BCR@ branches, RRE arithmetic
 -- (@AGR@\/@SGR@\/@LGR@\/@CGR@\/@MSGR@), RI-a halfword immediates
@@ -9,12 +9,31 @@
 -- spills and RS-a @CSG@ atomics with the @BCR 14,0@ serialization
 -- idiom. All multi-byte fields are big-endian.
 --
+-- Slice 2 adds IEEE-754 double-precision BFP: RX-a @LD@\/@STD@ loads
+-- and stores, RXE @ADB@\/@SDB@\/@MDB@\/@DDB@ memory arithmetic, RRE
+-- @CDBR@ compare, @CDGBR@ (fixed-to-BFP) and RRF @CGDBR@ (BFP-to-fixed
+-- with @M3@ rounding) conversions, the RIL @BRCL@ long branch for
+-- tail calls, and the multi-argument stack-spill calling convention
+-- (@%r2@..@%r6@ + @%f0@,@%f2@,@%f4@,@%f6@ + 160-byte save area).
+--
 -- Opcode provenance: IBM z/Architecture Principles of Operation,
--- RIL-a (@C0@ group: @LARL=0@, @LGFI=1@, @BRASL=5@, @IIHF=8@,
--- @IILF=9@), RI-a (@A7@ group: @BRC=4@, @LGHI=9@, @AGHI=@11@,
--- @MGHI=13@, @CGHI=15@), RRE (@B9@: @LGR=4@, @AGR=8@, @SGR=9@,
--- @MSGR=12@, @CGR=32@), RXY-a (@E3@: @LG=4@, @STG=36@), RSY-a
--- (@EB@: @SRLG=13@), RS-a (@EB@: @CSG=48@), RR (@07@: @BCR@).
+-- RIL-a\/RIL-b (@C0@ group: @LARL=0@, @LGFI=1@, @BRCL=4@, @BRASL=5@,
+-- @IIHF=8@, @IILF=9@), RI-a (@A7@ group: @BRC=4@, @LGHI=9@,
+-- @AGHI=11@, @MGHI=13@, @CGHI=15@), RRE (@B9@: @LGR=4@, @AGR=8@,
+-- @SGR=9@, @MSGR=12@, @CGR=32@; @B3@: @CDBR=25@, @CDGBR=A5@),
+-- RRF-e (@B3@: @CGDBR=A9@ with @M3@ rounding), RX-a float
+-- (@LD=104@, @STD=96@), RXE (@ED@: @ADB=26@, @SDB=27@, @MDB=28@,
+-- @DDB=29@), RXY-a (@E3@: @LG=4@, @STG=36@), RSY-a (@EB@:
+-- @SRLG=13@), RS-a (@EB@: @CSG=48@), RR (@07@: @BCR@).
+-- Cross-corroborated against GNU @binutils@ @s390-opc.txt@
+-- (@b31a adbr@, @b319 cdbr@, @ed..1a adb@, @b3a5 cdgbr RRE_RR@,
+-- @b3a9 cgdbr RRF_U0RF@, @c004 brcl RIL_UP@), LLVM
+-- @SystemZInstrFP.td@ (@MDBR 0xB31C@, @DDBR 0xB31D@), QEMU
+-- @target-s390x@ (@F(0xb31c, MDBR, RRE)@, @C(0xc004, BRCL, RIL_c)@),
+-- the V8 @constants-s390.h@ table (@CDBR = 0xB319@, @CDFBR = 0xB395@),
+-- the Linux @arch/s390/kernel/traps.c@ decoder (@STD=0x60@,
+-- @LD=0x68@), and the GAS @opcode64.d@ goldens
+-- (@b3 a5 00 69 cdgbr@, @b3 a9 f0 69 cgdbr@).
 -- Relocation numbers are the System V values corroborated against
 -- @musl@ @elf.h@: @R_390_PC16DBL=17@, @R_390_PC32DBL=19@,
 -- @R_390_64=22@.
@@ -25,6 +44,9 @@ module S390xBinaryEncode
   , r8, r9, r10, r11, r12, r13, r14, r15
   , regLink
   , regSP
+  , FReg (..)
+  , mkFReg
+  , f0, f2, f4, f6
   , S390xInstr (..)
   , SEnc (..)
   , SRelocKind (..)
@@ -38,6 +60,17 @@ module S390xBinaryEncode
   , elfClass64
   , relocNumber
   , resolveReloc
+  , saveAreaBytes
+  , slotBackChain
+  , slotArgGPR
+  , slotArgFPR
+  , slotSavedGPR
+  , slotStackArg
+  , argGPRs
+  , argFPRs
+  , mkFrame
+  , dropFrame
+  , tailCall
   ) where
 
 import Data.Bits (shiftL, shiftR, (.&.))
@@ -81,7 +114,27 @@ regLink = r14
 regSP :: Reg
 regSP = r15
 
--- | Slice 1 instruction subset.
+-- | A z/Architecture binary-floating-point register @%f0@..@%f15@.
+-- Doubles live in any FPR; the ELF ABI passes them in the even
+-- registers @%f0@,@%f2@,@%f4@,@%f6@.
+newtype FReg = FReg { fRegNum :: Int } deriving (Eq, Ord, Show)
+
+-- | Fail-closed FPR construction: only @0..15@ are valid.
+mkFReg :: Int -> Maybe FReg
+mkFReg n
+  | n >= 0 && n <= 15 = Just (FReg n)
+  | otherwise = Nothing
+
+-- | ABI floating-point argument registers (even only, per the ELF
+-- psABI: the first four double arguments arrive here).
+f0, f2, f4, f6 :: FReg
+f0 = FReg 0
+f2 = FReg 2
+f4 = FReg 4
+f6 = FReg 6
+
+-- | Slice 1 integer subset plus the Slice 2 BFP, @BRCL@ and
+-- calling-convention subset.
 data S390xInstr
   = SIIHF !Reg !Word32 -- ^ insert high 32 bits, low half preserved
   | SIILF !Reg !Word32 -- ^ insert low 32 bits, high half preserved
@@ -104,6 +157,16 @@ data S390xInstr
   | SSTG !Reg !Int !Reg -- ^ spill: @STG src,disp(base)@, disp 0..4095
   | SLG !Reg !Int !Reg -- ^ reload: @LG dst,disp(base)@, disp 0..4095
   | SCSG !Reg !Reg !Int !Reg -- ^ @CSG r1,r3,disp(base)@, disp 0..4095
+  | SLD !FReg !Int !Reg -- ^ BFP load: @LD f,disp(base)@, disp 0..4095
+  | SSTD !FReg !Int !Reg -- ^ BFP store: @STD f,disp(base)@, disp 0..4095
+  | SADB !FReg !Int !Reg -- ^ BFP add: @ADB f,disp(base)@, 20-bit disp
+  | SSDB !FReg !Int !Reg -- ^ BFP subtract: @SDB f,disp(base)@
+  | SMDB !FReg !Int !Reg -- ^ BFP multiply: @MDB f,disp(base)@
+  | SDDB !FReg !Int !Reg -- ^ BFP divide: @DDB f,disp(base)@
+  | SCDBR !FReg !FReg -- ^ BFP compare: @CDBR a,b@, sets CC (3 = unordered)
+  | SCDGBR !FReg !Reg -- ^ fixed-to-BFP: @CDGBR f,r@ (signed 64-bit to double)
+  | SCGDBR !Reg !FReg !Int -- ^ BFP-to-fixed: @CGDBR r,f,m3@, @M3@ rounding 0..15
+  | SBRCL !Int !String -- ^ long branch on mask (0..15) to a label
   | SLabel !String
   | SComment !String
   deriving (Eq, Ord, Show)
@@ -154,7 +217,7 @@ encRIA op reg i
   | not (validReg reg) = Nothing
   | i < -32768 || i > 32767 = Nothing
   | otherwise =
-      let u = fromIntegral (fromIntegral i :: Word16) :: Word16
+      let u = fromIntegral i :: Word16
       in Just (SWord ([0xA7, fromIntegral (regNum reg `shiftL` 4) + op] ++ be16 u))
 
 -- | RRE skeleton: @B9@ + @op@ + @00@ + @(r1, r2)@ (4 bytes;
@@ -215,6 +278,20 @@ encodeInstr i = case i of
           ]))
   SSTG s disp b -> encRXY 0x24 s disp b
   SLG d disp b -> encRXY 0x04 d disp b
+  SLD f disp b -> encRXA 0x68 f disp b
+  SSTD f disp b -> encRXA 0x60 f disp b
+  SADB f disp b -> encRXE 0x1A f disp b
+  SSDB f disp b -> encRXE 0x1B f disp b
+  SMDB f disp b -> encRXE 0x1C f disp b
+  SDDB f disp b -> encRXE 0x1D f disp b
+  SCDBR a b -> encB3 0x19 (fRegNum a) (fRegNum b)
+  SCDGBR f r -> encB3 0xA5 (fRegNum f) (regNum r)
+  SCGDBR r f m3 -> encCGDBR r f m3
+  SBRCL m l
+    | m < 0 || m > 15 -> Nothing
+    | otherwise ->
+        Just (Just (SReloc RK_PC32DBL l
+          ([0xC0, fromIntegral (m `shiftL` 4) + 4] ++ be32 0)))
   SCSG q1 q3 disp b
     | not (validReg q1) || not (validReg q3) || not (validReg b) -> Nothing
     | disp < 0 || disp > 4095 -> Nothing
@@ -228,6 +305,63 @@ encodeInstr i = case i of
           ]))
   SLabel _ -> Just Nothing
   SComment _ -> Just Nothing
+
+-- | 'True' for hardware-valid floating-point register numbers.
+validFReg :: FReg -> Bool
+validFReg (FReg n) = n >= 0 && n <= 15
+
+-- | RX-a float skeleton: @op@ + @(f, x2=0)@ + @(b2, dl)@ + @dh@.
+-- Shares the RXY-a address halfwords with a 12-bit displacement.
+encRXA :: Word8 -> FReg -> Int -> Reg -> Maybe (Maybe SEnc)
+encRXA op f disp b
+  | not (validFReg f) || not (validReg b) = Nothing
+  | disp < 0 || disp > 4095 = Nothing
+  | otherwise =
+      Just (Just (SWord
+        [ op
+        , fromIntegral (fRegNum f `shiftL` 4)
+        , fromIntegral (regNum b `shiftL` 4 + ((disp `shiftR` 8) .&. 0xF))
+        , fromIntegral (disp .&. 0xFF)
+        ]))
+
+-- | RXE skeleton: @ED@ + @(r1, x2=0)@ + @(b2, dl)@ + @dh@ + @op2@.
+-- Carries an unsigned 20-bit displacement for the BFP memory ops.
+encRXE :: Word8 -> FReg -> Int -> Reg -> Maybe (Maybe SEnc)
+encRXE op2 f disp b
+  | not (validFReg f) || not (validReg b) = Nothing
+  | disp < 0 || disp > 1048575 = Nothing
+  | otherwise =
+      Just (Just (SWord
+        [ 0xED
+        , fromIntegral (fRegNum f `shiftL` 4)
+        , fromIntegral (regNum b `shiftL` 4 + ((disp `shiftR` 8) .&. 0xF))
+        , fromIntegral (disp .&. 0xFF)
+        , fromIntegral ((disp `shiftR` 12) .&. 0xFF)
+        , op2
+        ]))
+
+-- | @B3@-group RRE skeleton: @B3@ + @op@ + @00@ + @(r1, r2)@.
+-- Third byte is @0x00@ (matches the @b3 a5 00 69 cdgbr@ GAS golden).
+encB3 :: Word8 -> Int -> Int -> Maybe (Maybe SEnc)
+encB3 op a b
+  | a < 0 || a > 15 || b < 0 || b > 15 = Nothing
+  | otherwise =
+      Just (Just (SWord
+        [0xB3, op, 0x00, fromIntegral (a `shiftL` 4 + b)]))
+
+-- | RRF-e @CGDBR@ skeleton: @B3 A9@ + @(m3, 0)@ + @(srcF, dstR)@.
+-- Byte 3 packs the FPR source first (matches the
+-- @b3 a9 f0 69 cgdbr %f6,15,%r9@ GAS golden).
+encCGDBR :: Reg -> FReg -> Int -> Maybe (Maybe SEnc)
+encCGDBR r f m3
+  | not (validReg r) || not (validFReg f) = Nothing
+  | m3 < 0 || m3 > 15 = Nothing
+  | otherwise =
+      Just (Just (SWord
+        [ 0xB3, 0xA9
+        , fromIntegral (m3 `shiftL` 4)
+        , fromIntegral (fRegNum f `shiftL` 4 + regNum r)
+        ]))
 
 -- | RXY-a skeleton: @E3@ + @(r, x2=0)@ + @(b2, dl)@ + @dh=0@ + @op@.
 encRXY :: Word8 -> Reg -> Int -> Reg -> Maybe (Maybe SEnc)
@@ -269,6 +403,16 @@ instrLen i = case i of
   SSTG _ _ _ -> 6
   SLG _ _ _ -> 6
   SCSG _ _ _ _ -> 6
+  SLD _ _ _ -> 4
+  SSTD _ _ _ -> 4
+  SADB _ _ _ -> 6
+  SSDB _ _ _ -> 6
+  SMDB _ _ _ -> 6
+  SDDB _ _ _ -> 6
+  SCDBR _ _ -> 4
+  SCDGBR _ _ -> 4
+  SCGDBR _ _ _ -> 4
+  SBRCL _ _ -> 6
 
 -- | Encode a procedure: byte-offset stream with relocations.
 -- Meta instructions contribute no bytes.
@@ -311,6 +455,85 @@ matConst r w
     hi = fromIntegral (w `shiftR` 32)
     lo :: Word32
     lo = fromIntegral (w .&. 0xFFFFFFFF)
+
+-- ---------------------------------------------------------------------------
+-- Slice 2 calling convention: @r2@..@r6@ + @f0@,@f2@,@f4@,@f6@
+-- + 160-byte save area.
+-- ---------------------------------------------------------------------------
+--
+-- The NCG follows the 64-bit ELF psABI shape: the first five integer
+-- arguments arrive in @%r2@..@%r6@, the first four doubles in the even
+-- registers @%f0@,@%f2@,@%f4@,@%f6@, further arguments live in the
+-- caller parameter area at @160(%r15)@ and above, and every frame
+-- reserves the ABI-mandated 160-byte register save area. Inside the
+-- save area the NCG pins back chain at @+0@, the incoming integer
+-- arguments spill at @+8@..@+40@, the saved @%r6@..@%r15@ live at the
+-- ABI position @+48@..@+127@, and the incoming doubles spill at
+-- @+128@..@+152@. Callee-saved @%f8@..@%f15@ (when used) spill into
+-- the frame extension above @+160@. Offsets corroborated against the
+-- Go runtime (@asm_s390x.s@: @STMG R6,R15,48(R15)@, 160-byte
+-- reservation), @purego@ (@48(R15)@ save area, @160(R15)@ parameter
+-- area) and @wasmtime@'s @s390x@ ABI lowering.
+
+-- | ABI-mandated register save area reservation, in bytes.
+saveAreaBytes :: Int
+saveAreaBytes = 160
+
+-- | Back-chain slot: @0(%r15)@.
+slotBackChain :: Int
+slotBackChain = 0
+
+-- | Spill slot of the @k@-th integer argument (@k@ = 0..4 for
+-- @%r2@..@%r6@): @8+8k@. 'Nothing' for out-of-range @k@.
+slotArgGPR :: Int -> Maybe Int
+slotArgGPR k
+  | k >= 0 && k <= 4 = Just (8 + 8 * k)
+  | otherwise = Nothing
+
+-- | Spill slot of the @k@-th double argument (@k@ = 0..3 for
+-- @%f0@,@%f2@,@%f4@,@%f6@): @128+8k@. 'Nothing' for out-of-range @k@.
+slotArgFPR :: Int -> Maybe Int
+slotArgFPR k
+  | k >= 0 && k <= 3 = Just (128 + 8 * k)
+  | otherwise = Nothing
+
+-- | ABI save slot of a saved register @%r6@..@%r15@: @48+8(n-6)@.
+-- 'Nothing' for registers the ABI does not save here.
+slotSavedGPR :: Reg -> Maybe Int
+slotSavedGPR r
+  | n >= 6 && n <= 15 = Just (48 + 8 * (n - 6))
+  | otherwise = Nothing
+  where
+    n :: Int
+    n = regNum r
+
+-- | Caller parameter-area slot of the @k@-th outgoing stack argument
+-- (@k@ = 0-based): @160+8k@, addressed against the callee @%r15@.
+slotStackArg :: Int -> Int
+slotStackArg k = saveAreaBytes + 8 * k
+
+-- | Integer argument registers in ABI order.
+argGPRs :: [Reg]
+argGPRs = [r2, r3, r4, r5, r6]
+
+-- | Double argument registers in ABI order.
+argFPRs :: [FReg]
+argFPRs = [f0, f2, f4, f6]
+
+-- | Build a frame of @n@ bytes (@n@ must be a positive multiple of 8
+-- and cover the save area): @AGHI %r15,-n@.
+mkFrame :: Int -> [S390xInstr]
+mkFrame n = [SAGHI regSP (negate n)]
+
+-- | Tear down a frame built by 'mkFrame': @AGHI %r15,n@.
+dropFrame :: Int -> [S390xInstr]
+dropFrame n = [SAGHI regSP n]
+
+-- | Tail call with full frame tear-down: drop @n@ frame bytes, then a
+-- long unconditional branch (never a link-setting call, so the
+-- callee returns straight to our caller with constant stack use).
+tailCall :: Int -> String -> [S390xInstr]
+tailCall n target = dropFrame n ++ [SBRCL 15 target]
 
 -- | @EM_S390@ machine number.
 emS390 :: Word32
