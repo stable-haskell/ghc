@@ -323,7 +323,10 @@ putStrPadded :: Int -> String -> BB.Builder
 putStrPadded n s =
   BB.byteString (B.take n (B.concat [B.pack (map (fromIntegral . fromEnum) s), B.replicate n 0]))
 
--- | Minimal single-entry exports trie for @_main@.
+-- | Minimal single-entry exports trie for @_main@. The address argument is
+-- the mh-relative vmOffset (absolute VMA minus the header VMA): dyld adds
+-- the load slide at runtime, so an absolute VMA would misbind once
+-- 'LC_DYLD_EXPORTS_TRIE' carries @LC_REQ_DYLD@ and dyld honors the trie.
 buildTrieOne :: String -> Word64 -> B.ByteString
 buildTrieOne name vma =
   let addrBytes = uleb128 vma
@@ -414,7 +417,10 @@ emitGotMachO ident plan = do
       nsyms = length names
       strtab = B.concat (B.singleton 0 : [B.pack (map (fromIntegral . fromEnum) (n ++ "\0")) | n <- names])
       strLen = B.length strtab
-      trie = buildTrieOne "_main" entryVma
+      -- Trie terminal addresses are mh-relative vmOffsets (dyld adds the
+      -- load slide), so the absolute entry VMA is rebased against the
+      -- header VMA ('gotBase', the VMA of file offset 0).
+      trie = buildTrieOne "_main" (entryVma - gotBase)
       trieLen = B.length trie
       symOff = alignUp trieLen 8
       strOff = symOff + 16 * nsyms
@@ -560,12 +566,12 @@ buildHeaders dataOff sigOff codeLen nsyms symAbs strAbs strLen sigAbs sigSize tr
   , BB.word32LE 1
   , BB.word32LE 0
   , BB.word32LE 0
-  , BB.word32LE 0x22 -- LC_DYLD_INFO_ONLY (GOT rebase only)
+  , BB.word32LE 0x80000022 -- LC_DYLD_INFO_ONLY carries LC_REQ_DYLD (GOT rebase only)
   , BB.word32LE 48
   , BB.word32LE (fromIntegral rebaseAbs)
   , BB.word32LE (fromIntegral rebaseSize)
   , BB.byteString (B.replicate 32 0)
-  , BB.word32LE 0x33 -- LC_DYLD_EXPORTS_TRIE
+  , BB.word32LE 0x80000033 -- LC_DYLD_EXPORTS_TRIE carries LC_REQ_DYLD
   , BB.word32LE 16
   , BB.word32LE (fromIntegral sigOff)
   , BB.word32LE (fromIntegral trieLen)

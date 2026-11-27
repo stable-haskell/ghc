@@ -185,8 +185,8 @@ verifyMachO bs = do
   let findOne c what = case findCmd c of
         (x : _) -> Right x
         [] -> Left ("verifier: missing " ++ what)
-  _ <- findOne 0x22 "LC_DYLD_INFO_ONLY"
-  _ <- findOne 0x33 "LC_DYLD_EXPORTS_TRIE"
+  _ <- findOne 0x80000022 "LC_DYLD_INFO_ONLY"
+  _ <- findOne 0x80000033 "LC_DYLD_EXPORTS_TRIE"
   _ <- findOne 0x2 "LC_SYMTAB"
   _ <- findOne 0xB "LC_DYSYMTAB"
   _ <- findOne 0xE "LC_LOAD_DYLINKER"
@@ -233,8 +233,8 @@ verifyMachO bs = do
   syms <- mapM (readSym bs (fromIntegral symOff) (fromIntegral strOff)) [0 .. fromIntegral nsyms - 1]
   if null syms then Left "verifier: empty symtab" else Right ()
   -- Exports trie maps the entry symbol (the one at the LC_MAIN address)
-  -- to that address.
-  trieCmd <- findOne 0x33 "LC_DYLD_EXPORTS_TRIE"
+  -- to its mh-relative vmOffset (dyld adds the load slide at runtime).
+  trieCmd <- findOne 0x80000033 "LC_DYLD_EXPORTS_TRIE"
   trieOff <- getU32 bs (ciOff trieCmd + 8)
   trieSize <- getU32 bs (ciOff trieCmd + 12)
   let entryVma = machEntryVma entryOff
@@ -242,7 +242,7 @@ verifyMachO bs = do
   if null entryNames
     then Left "verifier: no symbol at LC_MAIN address"
     else Right ()
-  let trieHit n = either (const False) (const True) (checkTrie bs (fromIntegral trieOff) (fromIntegral trieSize) n entryVma)
+  let trieHit n = either (const False) (const True) (checkTrie bs (fromIntegral trieOff) (fromIntegral trieSize) n (entryVma - machTextBase))
   if or (map trieHit entryNames)
     then Right ()
     else Left "verifier: no entry symbol in exports trie"
@@ -334,8 +334,8 @@ verifyMachODylib bs = do
   let findOne c what = case findCmd c of
         (x : _) -> Right x
         [] -> Left ("verifier: missing " ++ what)
-  _ <- findOne 0x22 "LC_DYLD_INFO_ONLY"
-  _ <- findOne 0x33 "LC_DYLD_EXPORTS_TRIE"
+  _ <- findOne 0x80000022 "LC_DYLD_INFO_ONLY"
+  _ <- findOne 0x80000033 "LC_DYLD_EXPORTS_TRIE"
   _ <- findOne 0x2 "LC_SYMTAB"
   _ <- findOne 0xB "LC_DYSYMTAB"
   _ <- findOne 0xE "LC_LOAD_DYLINKER"
@@ -379,9 +379,10 @@ verifyMachODylib bs = do
     else Right ()
   syms <- mapM (readSym bs (fromIntegral symOff) (fromIntegral strOff)) [0 .. fromIntegral nsyms - 1]
   if null syms then Left "verifier: empty symtab" else Right ()
-  -- Exports trie resolves EVERY symtab name to its own VMA, with an exact
-  -- root-child count so neither missing nor extra entries pass.
-  trieCmd <- findOne 0x33 "LC_DYLD_EXPORTS_TRIE"
+  -- Exports trie resolves EVERY symtab name to its mh-relative vmOffset
+  -- (dyld adds the load slide at runtime), with an exact root-child count
+  -- so neither missing nor extra entries pass.
+  trieCmd <- findOne 0x80000033 "LC_DYLD_EXPORTS_TRIE"
   trieOff <- getU32 bs (ciOff trieCmd + 8)
   trieSize <- getU32 bs (ciOff trieCmd + 12)
   let trieOffI = fromIntegral trieOff :: Int
@@ -395,7 +396,7 @@ verifyMachODylib bs = do
     else Right ()
   (nchild, _) <- getUleb bs p1
   expectEq "exports trie child count" (fromIntegral (length syms)) nchild
-  mapM_ (\(n, v) -> checkTrie bs trieOffI trieSizeI n v) syms
+  mapM_ (\(n, v) -> checkTrie bs trieOffI trieSizeI n (v - machTextBase)) syms
   -- LC_CODE_SIGNATURE: recompute every page hash.
   sigCmd <- findOne 0x1D "LC_CODE_SIGNATURE"
   sigDataOff <- getU32 bs (ciOff sigCmd + 8)
@@ -476,7 +477,8 @@ readSym bs symOff strOff i = do
 
 -- ------------------------------------------------------------ exports trie
 
--- | Walk the exports trie from its root and require @name -> vma@.
+-- | Walk the exports trie from its root and require @name -> vmOffset@
+-- (the mh-relative offset, i.e. absolute VMA minus the header VMA).
 checkTrie :: B.ByteString -> Int -> Int -> String -> Word64 -> Either String ()
 checkTrie bs trieOff trieSize name vma = do
   if trieOff < 0 || trieOff + trieSize > B.length bs
@@ -727,7 +729,7 @@ findRebaseV :: B.ByteString -> Either String (Int, Int)
 findRebaseV bs = do
   ncmds <- getU32 bs 16
   cmds <- scanCmds bs 32 (fromIntegral ncmds) (\off cmd size -> Right (off, cmd, size))
-  case [(off, size) | (off, cmd, size) <- cmds, cmd == 0x22] of
+  case [(off, size) | (off, cmd, size) <- cmds, cmd == 0x80000022] of
     [] -> Left "verifier: missing LC_DYLD_INFO_ONLY"
     ((off, _) : _) -> do
       roff <- getU32 bs (off + 8)

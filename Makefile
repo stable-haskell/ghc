@@ -6986,6 +6986,18 @@ check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-
 	  -o "$(BUILD_ROOT)/native-cli/bin/direct-image-writer-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/direct-image-writer-check" +RTS -M384m -RTS
 
+.PHONY: check-image-writer-codesign
+check-image-writer-codesign: ## Build and run the direct image-writer ad-hoc codesign SHA-256 page-directory + chained-fixup + ELF W^X audit gate (44 checks)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/image-writer-codesign-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers \
+	 -inative-hs/image-writer -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/image-writer/ImageWriterCodesignCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-codesign-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-codesign-check"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-codesign-check" +RTS -M384m -RTS
+
 check-clr-driver: ## Build and run the pure-Haskell CLR Phase 3 unified driver, SuppressGCTransition FFI, Cabal clr-sources, and daemon suite (167 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/clr-driver-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \

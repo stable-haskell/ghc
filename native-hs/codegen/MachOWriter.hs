@@ -80,8 +80,8 @@ lcMain = 0x80000028
 lcLoadDylib = 0xC
 
 lcDyldInfoOnly, lcDyldExportsTrie, lcCodeSignature :: Word32
-lcDyldInfoOnly = 0x22
-lcDyldExportsTrie = 0x33
+lcDyldInfoOnly = 0x80000022 -- LC_DYLD_INFO_ONLY carries LC_REQ_DYLD (Slot 8D: bare 0x22 is LC_DYLD_INFO)
+lcDyldExportsTrie = 0x80000033 -- LC_DYLD_EXPORTS_TRIE carries LC_REQ_DYLD (Slot 8D: bare 0x33 is unknown)
 lcCodeSignature = 0x1D
 
 csMagicSuperblob, csMagicCodedir :: Word32
@@ -118,7 +118,8 @@ putZeros n = BB.byteString (B.replicate n 0)
 --
 -- Arguments: linked-order atoms (entry first, as 'linkReachable' returns),
 -- the entry symbol (@"_main"@), and the code-directory identity (program
--- name). Fails on non-Darwin atoms, missing entries, or trie-size drift.
+-- name). Fails on non-Darwin atoms or missing entries; the LINKEDIT table
+-- offsets derive from the exact encoded trie length.
 emitMachO :: [CodeAtom] -> String -> String -> Either String B.ByteString
 emitMachO atoms entry ident = do
   mapM_ requireDarwin atoms
@@ -131,8 +132,8 @@ emitMachO atoms entry ident = do
       strtab = B.concat (B.singleton 0 : [B.pack (map (fromIntegral . fromEnum) (n ++ "\0")) | n <- names])
       strLen = B.length strtab
       nsyms = length names
-      trieLenGuess = length entry + 12
-  -- Command sizes (fixed given nsects / nsyms / trie length guess).
+  -- Command sizes (fixed given nsects / nsyms; the LINKEDIT table offsets
+  -- derive from the exact encoded trie length after placement, below).
   let pagezeroSize = 72
       segTextSize = 72 + 80 * nsects
       segLinkeditSize = 72
@@ -162,14 +163,15 @@ emitMachO atoms entry ident = do
       cdLen = 88 + identPad + 32 * nSlots
       sigSize = 20 + cdLen
       trieOff = 0
-      symOff = alignUp (trieOff + trieLenGuess) 8
+  img <- placeAndPatch DarwinArm64 textVma rodataVma entry lay
+  -- Exports-trie terminal addresses are mh-relative vmOffsets (dyld adds
+  -- the ASLR slide at load time), so the absolute linked VMA is rebased
+  -- against the header VMA ('machOBase', the VMA of file offset 0).
+  let trie = buildTrie entry (liEntryVma img - machOBase)
+      trieLen = B.length trie
+      symOff = alignUp (trieOff + trieLen) 8
       strOff = symOff + 16 * nsyms
       sigDataOff = alignUp (strOff + strLen) 8
-  img <- placeAndPatch DarwinArm64 textVma rodataVma entry lay
-  let trie = buildTrie entry (liEntryVma img)
-  if B.length trie /= trieLenGuess
-    then Left "emitMachO: exports-trie size drift (address width changed)"
-    else Right ()
   entryCodeOff <- maybe (Left "emitMachO: entry atom missing") Right (lookup entry [(e, paCodeOff p) | p <- liPlaced img, e <- atomExports (paAtom p)])
   -- LINKEDIT prefix (everything before the signature blob).
   let symtab = buildSymtab img strtab
@@ -183,13 +185,13 @@ emitMachO atoms entry ident = do
           ]
   -- Headers with a zero UUID; the UUID is the content hash of the
   -- pre-signature file, so it must be computed before page hashing.
-  let hdr0 = buildHeaders ncmds sizeofcmds textOff rodataOff sigOff nsects codeLen rodataLen textVma rodataVma nsyms (symOff + sigOff) (strOff + sigOff) strLen (sigDataOff + sigOff) sigSize trieLenGuess (entryCodeOff + textOff) B.empty
+  let hdr0 = buildHeaders ncmds sizeofcmds textOff rodataOff sigOff nsects codeLen rodataLen textVma rodataVma nsyms (symOff + sigOff) (strOff + sigOff) strLen (sigDataOff + sigOff) sigSize trieLen (entryCodeOff + textOff) B.empty
   if B.length hdr0 /= hdrSize
     then Left "emitMachO: header size mismatch (load-command accounting drift)"
     else Right ()
   let preSig0 = B.concat [hdr0, B.replicate (textOff - B.length hdr0) 0, liCode img, B.replicate (rodataOff - textOff - B.length (liCode img)) 0, liRodata img, B.replicate (sigOff - rodataOff - B.length (liRodata img)) 0]
       uuid = B.take 16 (sha256 preSig0)
-      hdr = buildHeaders ncmds sizeofcmds textOff rodataOff sigOff nsects codeLen rodataLen textVma rodataVma nsyms (symOff + sigOff) (strOff + sigOff) strLen (sigDataOff + sigOff) sigSize trieLenGuess (entryCodeOff + textOff) uuid
+      hdr = buildHeaders ncmds sizeofcmds textOff rodataOff sigOff nsects codeLen rodataLen textVma rodataVma nsyms (symOff + sigOff) (strOff + sigOff) strLen (sigDataOff + sigOff) sigSize trieLen (entryCodeOff + textOff) uuid
       preSig = B.concat [hdr, B.replicate (textOff - B.length hdr) 0, liCode img, B.replicate (rodataOff - textOff - B.length (liCode img)) 0, liRodata img, B.replicate (sigOff - rodataOff - B.length (liRodata img)) 0]
   if B.length preSig /= sigOff
     then Left "emitMachO: pre-signature size mismatch"
@@ -214,7 +216,8 @@ emitMachO atoms entry ident = do
 -- the entry symbol (required to be exported, for VMA sanity, but no
 -- @LC_MAIN@ is emitted: dylibs have no entry point), and the identity
 -- (install name for @LC_ID_DYLIB@ plus the code-directory identifier).
--- The exports trie maps every exported symbol to its VMA (sorted by name).
+-- The exports trie maps every exported symbol to its mh-relative vmOffset
+-- (sorted by name): dyld adds the ASLR slide at load time.
 -- Fails on non-Darwin atoms or a missing entry symbol.
 --
 -- The 'CS_CodeDirectory' @codeLimit@ covers the whole file prefix up to the
@@ -261,7 +264,9 @@ emitMachODylib atoms entry ident = do
   -- 'placeAndPatch' fails when @entry@ is not exported; the entry VMA is
   -- only a sanity anchor since no LC_MAIN is emitted.
   img <- placeAndPatch DarwinArm64 textVma rodataVma entry lay
-  let trie = buildTrieMulti [(n, v) | (n, v, _) <- liSymbols img]
+  -- Terminal addresses are mh-relative vmOffsets (see 'buildTrieMulti'):
+  -- the absolute linked VMAs are rebased against the header VMA.
+  let trie = buildTrieMulti [(n, v - machOBase) | (n, v, _) <- liSymbols img]
       trieLen = B.length trie
       symOff = alignUp trieLen 8
       strOff = symOff + 16 * nsyms
@@ -329,18 +334,21 @@ buildSymtab img _ = B.concat (go 1 (liSymbols img))
     word32le w = BL.toStrict (BB.toLazyByteString (BB.word32LE w))
     word64le w = BL.toStrict (BB.toLazyByteString (BB.word64LE w))
 
--- | Minimal exports trie mapping the entry name to its VMA:
+-- | Minimal exports trie mapping the entry name to its mh-relative vmOffset:
 -- root node (@terminalSize 0@, one child) plus a terminal child node
 -- (@flags 0@, address, no children). Defined via 'buildTrieMulti'; the
 -- single-entry encoding is byte-identical to the original formula.
+-- Callers pass @vma - machOBase@: dyld resolves each terminal address by
+-- adding the load slide, so absolute VMAs would misbind (and fault) once
+-- 'LC_DYLD_EXPORTS_TRIE' carries @LC_REQ_DYLD@ and dyld honors the trie.
 buildTrie :: String -> Word64 -> B.ByteString
 buildTrie name vma = buildTrieMulti [(name, vma)]
 
 -- | Multi-symbol exports trie: the root node has @terminalSize 0@ and one
 -- child per export (sorted by name, so emission is deterministic). Each
 -- child edge is the full symbol name (NUL-terminated); each child node is
--- terminal (@terminalSize = 1 + len(address) + 1@, @flags 0@, address as
--- @uLEB128@, @nchildren 0@).
+-- terminal (@terminalSize = 1 + len(address) + 1@, @flags 0@, mh-relative
+-- vmOffset as @uLEB128@, @nchildren 0@).
 --
 -- Child offsets are resolved by fixpoint iteration: an edge encodes the
 -- offset of its child node, but that offset depends on the encoded length
@@ -1009,7 +1017,8 @@ findSigInfo bs = do
 -- exported as @__ghc_entry_got@); @LC_DYLD_INFO_ONLY@ carries
 -- @REBASE_TYPE_POINTER@ opcodes covering every GOT slot so dyld applies the
 -- ASLR slide without touching @__TEXT@. Fails on non-Darwin atoms, missing
--- entries, oversized GOTs, or trie-size drift.
+-- entries or oversized GOTs; the LINKEDIT table offsets derive from the
+-- exact encoded trie length.
 emitMachOWithGot :: [CodeAtom] -> String -> String -> B.ByteString -> [String] -> Either String B.ByteString
 emitMachOWithGot atoms entry ident coldBytes gotSyms = do
   mapM_ requireDarwin atoms
@@ -1027,7 +1036,6 @@ emitMachOWithGot atoms entry ident coldBytes gotSyms = do
       nsyms = length fullNames
       nGot = length gotSyms
       gotSize = 8 * nGot
-      trieLenGuess = length entry + 12
   if gotSize > machOSegAlign
     then Left "emitMachOWithGot: GOT exceeds one __DATA page"
     else Right ()
@@ -1065,20 +1073,20 @@ emitMachOWithGot atoms entry ident coldBytes gotSyms = do
       sigSize = 20 + cdLen
       rebase = gotRebaseBytesFor nGot
       rebaseLen = B.length rebase
-      symOff = alignUp trieLenGuess 8
-      strOff = symOff + 16 * nsyms
-      sigDataOff = alignUp (strOff + strLen) 8
-      rebaseAbs = sigOff + sigDataOff + sigSize
-      linkeditLen = sigDataOff + sigSize + rebaseLen
   -- Table-section overrides win over any table-carrying atom with the same
   -- name, so every @ADRP@\/@ADD@ reference resolves to @__DATA@\/@__TEXT__const@
   -- even though the atoms still carry their own (identically ordered) slot
   -- image for the plain emission path.
   img <- placeAndPatchWithOverrides DarwinArm64 textVma rodataVma entry lay [(ghcEntryGotSymbol, gotVma, SymCode), (ghcColdTableSymbol, constVma, SymRodata)]
-  let trie = buildTrie entry (liEntryVma img)
-  if B.length trie /= trieLenGuess
-    then Left "emitMachOWithGot: exports-trie size drift (address width changed)"
-    else Right ()
+  -- Terminal addresses are mh-relative vmOffsets (see 'buildTrie'); the
+  -- LINKEDIT table offsets derive from the exact encoded trie length.
+  let trie = buildTrie entry (liEntryVma img - machOBase)
+      trieLen = B.length trie
+      symOff = alignUp trieLen 8
+      strOff = symOff + 16 * nsyms
+      sigDataOff = alignUp (strOff + strLen) 8
+      rebaseAbs = sigOff + sigDataOff + sigSize
+      linkeditLen = sigDataOff + sigSize + rebaseLen
   entryCodeOff <- maybe (Left "emitMachOWithGot: entry atom missing") Right (lookup entry [(e, paCodeOff p) | p <- liPlaced img, e <- atomExports (paAtom p)])
   let liNames = [n | (n, _, _) <- liSymbols img]
       toSect n v k
@@ -1105,7 +1113,7 @@ emitMachOWithGot atoms entry ident coldBytes gotSyms = do
           , B.replicate (sigDataOff - strOff - strLen) 0
           ]
       hdr0 =
-        buildHeadersGot nsectsText textOff rodataOff constOff dataOff sigOff codeLen rodataLen coldLen gotSize textVma rodataVma constVma gotVma nsyms (symOff + sigOff) (strOff + sigOff) strLen (sigDataOff + sigOff) sigSize trieLenGuess (entryCodeOff + textOff) rebaseAbs rebaseLen linkeditLen B.empty
+        buildHeadersGot nsectsText textOff rodataOff constOff dataOff sigOff codeLen rodataLen coldLen gotSize textVma rodataVma constVma gotVma nsyms (symOff + sigOff) (strOff + sigOff) strLen (sigDataOff + sigOff) sigSize trieLen (entryCodeOff + textOff) rebaseAbs rebaseLen linkeditLen B.empty
   if B.length hdr0 /= hdrSize
     then Left "emitMachOWithGot: header size mismatch (load-command accounting drift)"
     else Right ()
@@ -1124,7 +1132,7 @@ emitMachOWithGot atoms entry ident coldBytes gotSyms = do
           ]
       uuid = B.take 16 (sha256 preSig0)
       hdr =
-        buildHeadersGot nsectsText textOff rodataOff constOff dataOff sigOff codeLen rodataLen coldLen gotSize textVma rodataVma constVma gotVma nsyms (symOff + sigOff) (strOff + sigOff) strLen (sigDataOff + sigOff) sigSize trieLenGuess (entryCodeOff + textOff) rebaseAbs rebaseLen linkeditLen uuid
+        buildHeadersGot nsectsText textOff rodataOff constOff dataOff sigOff codeLen rodataLen coldLen gotSize textVma rodataVma constVma gotVma nsyms (symOff + sigOff) (strOff + sigOff) strLen (sigDataOff + sigOff) sigSize trieLen (entryCodeOff + textOff) rebaseAbs rebaseLen linkeditLen uuid
       preSig =
         B.concat
           [ hdr
