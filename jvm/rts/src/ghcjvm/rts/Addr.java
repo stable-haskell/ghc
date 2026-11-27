@@ -1462,6 +1462,18 @@ public final class Addr {
 
   /** Fused {@code plusAddr#} then {@code readInt8OffAddr#}: 8-bit group (byte offset, no scaling). */
   public byte readInt8OffPlus(long plusDelta, long offset) {
+    // Single-capability fast path (general byte-loop lowering, same contract as
+    // readInt32OffAtPlus/readInt64OffPlus): one open-owner guard instead of the
+    // plusValidate + openNative pair. Refusal parity: non-segment or closed
+    // owners miss the guard and run the exact legacy sequence below (STATIC
+    // NUL rule included); checkedAdd keeps the exact overflow diagnostic and
+    // the FFM span check refuses out-of-span identically.
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()) {
+      return seg.getByteOpen(checkedAdd(token + plusDelta, offset));
+    }
     plusValidate();
     long base = effToken(plusDelta);
     if (profile() == Profile.STATIC) {
@@ -1487,6 +1499,19 @@ public final class Addr {
 
   /** Fused {@code plusAddr#} then {@code writeInt8OffAddr#}. */
   public void writeInt8OffPlus(long plusDelta, long offset, byte v) {
+    // Single-capability fast path (general byte-loop lowering, same contract as
+    // writeInt32OffAtPlus/writeInt64OffPlus): one open-owner guard and no
+    // lifted-cell scan (the monotonic never-installed flag makes refuseLiftedOn
+    // a proven no-op; same contract as the writeInt8Off fast path). Legacy
+    // sequence below is unchanged.
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()) {
+      seg.setByteOpen(checkedAdd(token + plusDelta, offset), v);
+      return;
+    }
     plusValidate();
     long base = effToken(plusDelta);
     NativeSegment seg = openNative("writeInt8OffAddr#");
