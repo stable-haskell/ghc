@@ -596,6 +596,12 @@ public final class Apply {
    * #combineDrained1}.
    */
   private static Pap combineDrained2(Fiber f, Pap pap, int headKind, long headW, Object headR) {
+    // W43-28: the two frame pops stay inline (the hot essence); the
+    // four-argument lane/rep tail rides the shared foldDrained with a void
+    // fourth lane, exactly as combineDrained3 does with a live one. A void
+    // lane appends nothing and extends no rep, and aritySub 3 consumes
+    // head plus k0/k1, so the result is identical to the former inline
+    // tail while the hot entry stays under C2 FreqInlineSize (325 B).
     Info refFrame = ApplyFrame.ref();
     Info wordFrame = ApplyFrame.word();
     Info top0 = f.topInfo();
@@ -626,42 +632,7 @@ public final class Apply {
     } else {
       k1 = HEAD_VOID;
     }
-    // Flat-preserving lanes; adopt keeps flat shapes flat (see grownWords).
-    byte[] pa = argRepsOf(pap);
-    long[] nw =
-        grownWords(
-            pap,
-            (headKind == HEAD_WORD ? 1 : 0) + (k0 == HEAD_WORD ? 1 : 0) + (k1 == HEAD_WORD ? 1 : 0));
-    Object[] nr =
-        grownRefs(
-            pap, (headKind == HEAD_REF ? 1 : 0) + (k0 == HEAD_REF ? 1 : 0) + (k1 == HEAD_REF ? 1 : 0));
-    // W10-2: canonical reps; suffix bits in application order (head, k0, k1).
-    int headLane = headKind == HEAD_VOID ? 0 : 1;
-    int k0Lane = k0 == HEAD_VOID ? 0 : 1;
-    int suffixMask =
-        (headKind == HEAD_REF ? 1 : 0)
-            | (k0 == HEAD_REF ? (1 << headLane) : 0)
-            | (k1 == HEAD_REF ? (1 << (headLane + k0Lane)) : 0);
-    int suffixLen = headLane + k0Lane + (k1 == HEAD_VOID ? 0 : 1);
-    byte[] na = Pap.concatReps(pa, suffixMask, suffixLen);
-    int wi = wordCountOf(pap);
-    int ri = refCountOf(pap);
-    if (headKind == HEAD_WORD) {
-      nw[wi++] = headW;
-    } else if (headKind == HEAD_REF) {
-      nr[ri++] = headR;
-    }
-    if (k0 == HEAD_WORD) {
-      nw[wi++] = w0;
-    } else if (k0 == HEAD_REF) {
-      nr[ri++] = r0;
-    }
-    if (k1 == HEAD_WORD) {
-      nw[wi++] = w1;
-    } else if (k1 == HEAD_REF) {
-      nr[ri++] = r1;
-    }
-    return Pap.adopt(infoOf(pap), pap.fun, nw, nr, na, pap.arityLeft - 3);
+    return foldDrained(f, pap, headKind, headW, headR, k0, w0, r0, k1, w1, r1, HEAD_VOID, 0L, null, 3);
   }
 
   /**
@@ -1052,6 +1023,68 @@ public final class Apply {
   }
 
   /**
+   * W43-28 shared speculative-entry guard for the seven {@code tryDirect*}
+   * probes below: the six gates every saturated direct-entry speculation
+   * must pass, in the exact historical order (async/checking discipline,
+   * stale-proxy entry resolution, lane-count/arity match, scalar-shape
+   * gate, scalar-entry presence, bounded-nesting grant). Returns the real
+   * entry on success and {@code null} on any decline; callers fall back
+   * to the register path with identical semantics. Only a callee with a
+   * compiled scalar {@code $direct} entry may run now: the base {@code
+   * Code.runDirect*} fallback runs the block immediately (register
+   * materialization plus run), which answers the block's own status
+   * instead of entering it with CONTINUE/next/fuel-1 like the {@code
+   * Pap.enter} contract the saturated-apply checks pin. Hand-built and
+   * wider-lane callees keep the register path with identical semantics.
+   * One canonical copy keeps every probe under C2 {@code FreqInlineSize}
+   * (325 B) so their callers can inline them; C2 re-inlines this small
+   * pure guard at each hot site. No VarHandle ordering is involved (plain
+   * reads plus the fiber-local depth grant at the same program point),
+   * so INV-RTS-004 is unchanged.
+   */
+  private static Info directGuard(Fiber f, Pap pap, int addW, int addR) {
+    if (!drainGateOpen(f)) {
+      return null;
+    }
+    // Wave 34AJ: resolve a stale proxy Pap so the direct-entry gate below
+    // tests the real entry (upgrades pap.fun in place on the first call).
+    Info fun = pap.resolvedFun();
+    if (fun == null) {
+      return null;
+    }
+    int nw = wordCountOf(pap) + addW;
+    int nr = refCountOf(pap) + addR;
+    if (nw != fun.wordArgs || nr != fun.refArgs) {
+      return null;
+    }
+    if (!isDirectShape(nw, nr)) {
+      return null;
+    }
+    if (fun.directEntry() == null) {
+      return null;
+    }
+    if (!f.tryEnterApplyDirect()) {
+      return null;
+    }
+    return fun;
+  }
+
+  /**
+   * W43-28 shared direct-entry epilogue: a parked ({@link Abi#BLOCK})
+   * direct call returns immediately (the park already zeroed the depth,
+   * so unwinding must not call {@code leaveDirect}); every other status
+   * leaves the bounded-nesting grant first. Matches the inline sequence
+   * it replaces instruction for instruction.
+   */
+  private static int directReturn(Fiber f, int st) {
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
+  }
+
+  /**
    * W12-4/W13-fix: try entering a saturated {@link Pap} through the callee's
    * scalar direct entry instead of the register file. Captured lanes are read
    * with {@link Pap#wordAt}/{@link Pap#refAt} (flat PAPs serve these from
@@ -1074,57 +1107,21 @@ public final class Apply {
    *     back to the register path with identical semantics)
    */
   private static int tryDirectVoid(Fiber f, Pap pap) {
-    // Same async/checking discipline as the saturating fast paths: the direct
-    // entry skips the dispatcher safe point, so stay out of the way while any
-    // of these guards is armed (checking fibers also keep register clearing).
-    if (!drainGateOpen(f)) {
-      return Integer.MIN_VALUE;
-    }
-    // Wave 34AJ: resolve a stale proxy Pap so the direct-entry gate below
-    // tests the real entry (upgrades pap.fun in place on the first call).
-    Info fun = pap.resolvedFun();
+    // W43-28: the six speculative-entry gates ride the shared guard; the
+    // only inline remainder is the hot lane-shape dispatch below.
+    Info fun = directGuard(f, pap, 0, 0);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
     int nw = wordCountOf(pap);
     int nr = refCountOf(pap);
-    if (nw != fun.wordArgs || nr != fun.refArgs) {
-      return Integer.MIN_VALUE;
-    }
-    if (!isDirectShape(nw, nr)) {
-      return Integer.MIN_VALUE;
-    }
-    // Only a callee with a compiled scalar $direct entry may run now: the
-    // base Code.runDirect* fallback runs the block immediately (register
-    // materialization plus run), which answers the block's own status
-    // instead of entering it with CONTINUE/next/fuel-1 like the Pap.enter
-    // contract the saturated-apply checks pin. Hand-built and wider-lane
-    // callees keep the register path with identical semantics.
-    if (fun.directEntry() == null) {
-      return Integer.MIN_VALUE;
-    }
-    if (!f.tryEnterApplyDirect()) {
-      return Integer.MIN_VALUE;
-    }
     int st;
     if (nw == 0 && nr == 0) {
       st = fun.invokeDirect0(f);
     } else if (nr == 0 && nw >= 1 && nw <= 3) {
-      if (nw == 1) {
-        st = fun.invokeDirectW1(f, wordAt(pap, 0));
-      } else if (nw == 2) {
-        st = fun.invokeDirectW2(f, wordAt(pap, 0), wordAt(pap, 1));
-      } else {
-        st = fun.invokeDirectW3(f, wordAt(pap, 0), wordAt(pap, 1), wordAt(pap, 2));
-      }
+      return tryDirectVoidWords(f, pap, fun, nw);
     } else if (nw == 0 && nr >= 1 && nr <= 3) {
-      if (nr == 1) {
-        st = fun.invokeDirectR1(f, refAt(pap, 0));
-      } else if (nr == 2) {
-        st = fun.invokeDirectR2(f, refAt(pap, 0), refAt(pap, 1));
-      } else {
-        st = fun.invokeDirectR3(f, refAt(pap, 0), refAt(pap, 1), refAt(pap, 2));
-      }
+      return tryDirectVoidRefs(f, pap, fun, nr);
     } else if (nw == 1 && nr == 1) {
       st = fun.invokeDirectW1R1(f, wordAt(pap, 0), refAt(pap, 0));
     } else if (nw == 2 && nr == 1) {
@@ -1135,38 +1132,56 @@ public final class Apply {
       f.leaveDirect();
       return Integer.MIN_VALUE;
     }
-    if (st == Abi.BLOCK) {
-      return Abi.BLOCK;
+    return directReturn(f, st);
+  }
+
+  /**
+   * W43-28 word-lane family of the saturated void-entry dispatch (see
+   * {@link #tryDirectVoid}). Requires {@code 1 <= nw <= 3} with zero ref
+   * lanes (established by the caller); the {@code invokeDirectW*} call
+   * runs under the caller's bounded-nesting grant and the shared {@link
+   * #directReturn} epilogue keeps the BLOCK/leave discipline identical.
+   * A separately inlinable helper so the entry probe stays under C2
+   * {@code FreqInlineSize} (325 B); C2 re-inlines it on the hot path.
+   */
+  private static int tryDirectVoidWords(Fiber f, Pap pap, Info fun, int nw) {
+    int st;
+    if (nw == 1) {
+      st = fun.invokeDirectW1(f, wordAt(pap, 0));
+    } else if (nw == 2) {
+      st = fun.invokeDirectW2(f, wordAt(pap, 0), wordAt(pap, 1));
+    } else {
+      st = fun.invokeDirectW3(f, wordAt(pap, 0), wordAt(pap, 1), wordAt(pap, 2));
     }
-    f.leaveDirect();
-    return st;
+    return directReturn(f, st);
+  }
+
+  /**
+   * W43-28 reference-lane family of the saturated void-entry dispatch;
+   * the mirror of {@link #tryDirectVoidWords} for {@code 1 <= nr <= 3}
+   * with zero word lanes. Same grant, epilogue, and inlining contract.
+   */
+  private static int tryDirectVoidRefs(Fiber f, Pap pap, Info fun, int nr) {
+    int st;
+    if (nr == 1) {
+      st = fun.invokeDirectR1(f, refAt(pap, 0));
+    } else if (nr == 2) {
+      st = fun.invokeDirectR2(f, refAt(pap, 0), refAt(pap, 1));
+    } else {
+      st = fun.invokeDirectR3(f, refAt(pap, 0), refAt(pap, 1), refAt(pap, 2));
+    }
+    return directReturn(f, st);
   }
 
   /** W13-fix: saturating word apply through the callee's direct entry (zero alloc). */
   static int tryDirectWord(Fiber f, Pap pap, long w) {
-    if (!drainGateOpen(f)) {
-      return Integer.MIN_VALUE;
-    }
-    // Wave 34AJ: resolve a stale proxy Pap (see tryDirectVoid).
-    Info fun = pap.resolvedFun();
+    // W43-28: shared speculative-entry guard (see tryDirectVoid).
+    Info fun = directGuard(f, pap, 1, 0);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int cw = wordCountOf(pap);
     int cr = refCountOf(pap);
-    if (cw + 1 != fun.wordArgs || cr != fun.refArgs) {
-      return Integer.MIN_VALUE;
-    }
-    int nw = cw + 1;
-    if (!isDirectShape(nw, cr)) {
-      return Integer.MIN_VALUE;
-    }
-    if (fun.directEntry() == null) {
-      return Integer.MIN_VALUE;
-    }
-    if (!f.tryEnterApplyDirect()) {
-      return Integer.MIN_VALUE;
-    }
+    int nw = wordCountOf(pap) + 1;
     int st;
     if (cr == 0 && nw == 1) {
       st = fun.invokeDirectW1(f, w);
@@ -1184,38 +1199,18 @@ public final class Apply {
       f.leaveDirect();
       return Integer.MIN_VALUE;
     }
-    if (st == Abi.BLOCK) {
-      return Abi.BLOCK;
-    }
-    f.leaveDirect();
-    return st;
+    return directReturn(f, st);
   }
 
   /** W13-fix: saturating reference apply through the callee's direct entry (zero alloc). */
   static int tryDirectRef(Fiber f, Pap pap, Object r) {
-    if (!drainGateOpen(f)) {
-      return Integer.MIN_VALUE;
-    }
-    // Wave 34AJ: resolve a stale proxy Pap (see tryDirectVoid).
-    Info fun = pap.resolvedFun();
+    // W43-28: shared speculative-entry guard (see tryDirectVoid).
+    Info fun = directGuard(f, pap, 0, 1);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
     int cw = wordCountOf(pap);
-    int cr = refCountOf(pap);
-    if (cw != fun.wordArgs || cr + 1 != fun.refArgs) {
-      return Integer.MIN_VALUE;
-    }
-    int nr = cr + 1;
-    if (!isDirectShape(cw, nr)) {
-      return Integer.MIN_VALUE;
-    }
-    if (fun.directEntry() == null) {
-      return Integer.MIN_VALUE;
-    }
-    if (!f.tryEnterApplyDirect()) {
-      return Integer.MIN_VALUE;
-    }
+    int nr = refCountOf(pap) + 1;
     int st;
     if (cw == 0 && nr == 1) {
       st = fun.invokeDirectR1(f, r);
@@ -1234,38 +1229,18 @@ public final class Apply {
       f.leaveDirect();
       return Integer.MIN_VALUE;
     }
-    if (st == Abi.BLOCK) {
-      return Abi.BLOCK;
-    }
-    f.leaveDirect();
-    return st;
+    return directReturn(f, st);
   }
 
   /** W13-fix: saturating two-word apply through the callee's direct entry (zero alloc). */
   static int tryDirectWW(Fiber f, Pap pap, long w0, long w1) {
-    if (!drainGateOpen(f)) {
-      return Integer.MIN_VALUE;
-    }
-    // Wave 34AJ: resolve a stale proxy Pap (see tryDirectVoid).
-    Info fun = pap.resolvedFun();
+    // W43-28: shared speculative-entry guard (see tryDirectVoid).
+    Info fun = directGuard(f, pap, 2, 0);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int cw = wordCountOf(pap);
     int cr = refCountOf(pap);
-    if (cw + 2 != fun.wordArgs || cr != fun.refArgs) {
-      return Integer.MIN_VALUE;
-    }
-    int nw = cw + 2;
-    if (!isDirectShape(nw, cr)) {
-      return Integer.MIN_VALUE;
-    }
-    if (fun.directEntry() == null) {
-      return Integer.MIN_VALUE;
-    }
-    if (!f.tryEnterApplyDirect()) {
-      return Integer.MIN_VALUE;
-    }
+    int nw = wordCountOf(pap) + 2;
     int st;
     if (cr == 0 && nw == 2) {
       st = fun.invokeDirectW2(f, w0, w1);
@@ -1277,39 +1252,18 @@ public final class Apply {
       f.leaveDirect();
       return Integer.MIN_VALUE;
     }
-    if (st == Abi.BLOCK) {
-      return Abi.BLOCK;
-    }
-    f.leaveDirect();
-    return st;
+    return directReturn(f, st);
   }
 
   /** W13-fix: saturating word+reference apply through the callee's direct entry (zero alloc). */
   static int tryDirectWR(Fiber f, Pap pap, long w0, Object r0) {
-    if (!drainGateOpen(f)) {
-      return Integer.MIN_VALUE;
-    }
-    // Wave 34AJ: resolve a stale proxy Pap (see tryDirectVoid).
-    Info fun = pap.resolvedFun();
+    // W43-28: shared speculative-entry guard (see tryDirectVoid).
+    Info fun = directGuard(f, pap, 1, 1);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int cw = wordCountOf(pap);
-    int cr = refCountOf(pap);
-    if (cw + 1 != fun.wordArgs || cr + 1 != fun.refArgs) {
-      return Integer.MIN_VALUE;
-    }
-    int nw = cw + 1;
-    int nr = cr + 1;
-    if (!isDirectShape(nw, nr)) {
-      return Integer.MIN_VALUE;
-    }
-    if (fun.directEntry() == null) {
-      return Integer.MIN_VALUE;
-    }
-    if (!f.tryEnterApplyDirect()) {
-      return Integer.MIN_VALUE;
-    }
+    int nw = wordCountOf(pap) + 1;
+    int nr = refCountOf(pap) + 1;
     int st;
     if (nw == 1 && nr == 1) {
       st = fun.invokeDirectW1R1(f, w0, r0);
@@ -1321,39 +1275,18 @@ public final class Apply {
       f.leaveDirect();
       return Integer.MIN_VALUE;
     }
-    if (st == Abi.BLOCK) {
-      return Abi.BLOCK;
-    }
-    f.leaveDirect();
-    return st;
+    return directReturn(f, st);
   }
 
   /** W13-fix: saturating reference+word apply through the callee's direct entry (zero alloc). */
   static int tryDirectRW(Fiber f, Pap pap, Object r0, long w0) {
-    if (!drainGateOpen(f)) {
-      return Integer.MIN_VALUE;
-    }
-    // Wave 34AJ: resolve a stale proxy Pap (see tryDirectVoid).
-    Info fun = pap.resolvedFun();
+    // W43-28: shared speculative-entry guard (see tryDirectVoid).
+    Info fun = directGuard(f, pap, 1, 1);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int cw = wordCountOf(pap);
-    int cr = refCountOf(pap);
-    if (cw + 1 != fun.wordArgs || cr + 1 != fun.refArgs) {
-      return Integer.MIN_VALUE;
-    }
-    int nw = cw + 1;
-    int nr = cr + 1;
-    if (!isDirectShape(nw, nr)) {
-      return Integer.MIN_VALUE;
-    }
-    if (fun.directEntry() == null) {
-      return Integer.MIN_VALUE;
-    }
-    if (!f.tryEnterApplyDirect()) {
-      return Integer.MIN_VALUE;
-    }
+    int nw = wordCountOf(pap) + 1;
+    int nr = refCountOf(pap) + 1;
     int st;
     if (nw == 1 && nr == 1) {
       st = fun.invokeDirectW1R1(f, w0, r0);
@@ -1365,38 +1298,18 @@ public final class Apply {
       f.leaveDirect();
       return Integer.MIN_VALUE;
     }
-    if (st == Abi.BLOCK) {
-      return Abi.BLOCK;
-    }
-    f.leaveDirect();
-    return st;
+    return directReturn(f, st);
   }
 
   /** W13-fix: saturating two-reference apply through the callee's direct entry (zero alloc). */
   static int tryDirectRR(Fiber f, Pap pap, Object r0, Object r1) {
-    if (!drainGateOpen(f)) {
-      return Integer.MIN_VALUE;
-    }
-    // Wave 34AJ: resolve a stale proxy Pap (see tryDirectVoid).
-    Info fun = pap.resolvedFun();
+    // W43-28: shared speculative-entry guard (see tryDirectVoid).
+    Info fun = directGuard(f, pap, 0, 2);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
     int cw = wordCountOf(pap);
-    int cr = refCountOf(pap);
-    if (cw != fun.wordArgs || cr + 2 != fun.refArgs) {
-      return Integer.MIN_VALUE;
-    }
-    int nr = cr + 2;
-    if (!isDirectShape(cw, nr)) {
-      return Integer.MIN_VALUE;
-    }
-    if (fun.directEntry() == null) {
-      return Integer.MIN_VALUE;
-    }
-    if (!f.tryEnterApplyDirect()) {
-      return Integer.MIN_VALUE;
-    }
+    int nr = refCountOf(pap) + 2;
     int st;
     if (cw == 0 && nr == 2) {
       st = fun.invokeDirectR2(f, r0, r1);
@@ -1408,11 +1321,7 @@ public final class Apply {
       f.leaveDirect();
       return Integer.MIN_VALUE;
     }
-    if (st == Abi.BLOCK) {
-      return Abi.BLOCK;
-    }
-    f.leaveDirect();
-    return st;
+    return directReturn(f, st);
   }
 
   /** Whether a lane image has a scalar {@code invokeDirect*} trampoline. */
@@ -1919,24 +1828,7 @@ public final class Apply {
       return Abi.ENTER;
     }
     if (target instanceof Pap pap) {
-      if (pap.arityLeft == 1) {
-        int direct = tryDirectVoid(f, pap);
-        if (direct != Integer.MIN_VALUE) {
-          return direct;
-        }
-        // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
-        int specialized = PapSpecializer.tryEnterVoid(f, pap);
-        if (specialized != Integer.MIN_VALUE) {
-          return specialized;
-        }
-        return Pap.enterWithVoid(f, pap);
-      }
-      int drained = drainApply(f, pap, HEAD_VOID, 0L, null);
-      if (drained >= 0) {
-        return drained;
-      }
-      Object result = pap.applyVoid();
-      return finish(f, result);
+      return enterOrDrainVoid(f, pap);
     }
     if (target instanceof Info info && info.kind == Abi.FUNCTION) {
       if (info.formalArity == 0) {
@@ -1948,26 +1840,47 @@ public final class Apply {
         f.next = Linker.resolvedImportTarget(info);
         return Abi.CONTINUE;
       }
-      Pap pap = Pap.ofFunction(info);
-      if (pap.arityLeft == 1) {
-        int direct = tryDirectVoid(f, pap);
-        if (direct != Integer.MIN_VALUE) {
-          return direct;
-        }
-        // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
-        int specialized = PapSpecializer.tryEnterVoid(f, pap);
-        if (specialized != Integer.MIN_VALUE) {
-          return specialized;
-        }
-        return Pap.enterWithVoid(f, pap);
-      }
-      int drained = drainApply(f, pap, HEAD_VOID, 0L, null);
-      if (drained >= 0) {
-        return drained;
-      }
-      Object result = pap.applyVoid();
-      return finish(f, result);
+      return enterOrDrainVoid(f, Pap.ofFunction(info));
     }
+    return faultNonFunctionVoid(f, target);
+  }
+
+  /**
+   * W43-28 shared saturated-or-drain void tail for {@link #applyVoid}: a
+   * one-formal PAP speculates through the scalar direct entry, the
+   * hidden-class specialization, then the register path; a longer PAP
+   * drains contiguous apply frames in place and otherwise extends by one
+   * void (a fresh PAP or a saturated enter). The {@code Pap}-target and
+   * bare-{@code Info}-target arms of {@link #applyVoid} share this one
+   * copy so the hot entry stays under C2 {@code FreqInlineSize} (325 B).
+   */
+  private static int enterOrDrainVoid(Fiber f, Pap pap) {
+    if (pap.arityLeft == 1) {
+      int direct = tryDirectVoid(f, pap);
+      if (direct != Integer.MIN_VALUE) {
+        return direct;
+      }
+      // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+      int specialized = PapSpecializer.tryEnterVoid(f, pap);
+      if (specialized != Integer.MIN_VALUE) {
+        return specialized;
+      }
+      return Pap.enterWithVoid(f, pap);
+    }
+    int drained = drainApply(f, pap, HEAD_VOID, 0L, null);
+    if (drained >= 0) {
+      return drained;
+    }
+    Object result = pap.applyVoid();
+    return finish(f, result);
+  }
+
+  /**
+   * W43-28 out-of-line fault for {@link #applyVoid}: applying void to a
+   * non-function value (including {@code null}) faults deterministically
+   * with the offending class name; never reached on the hot PAP paths.
+   */
+  private static int faultNonFunctionVoid(Fiber f, Object target) {
     f.fault("apply of void# to a non-function value: "
         + (target == null ? "null" : target.getClass().getName()));
     return Abi.FAULT;
