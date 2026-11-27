@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `2f8a28b94` - master - Generated 2026-11-27 14:00 UTC.
+HEAD `bb2ac2d4d` - master - Generated 2026-11-27 14:14 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,12 +9,12 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 15 dirs (98.6% retired)
-- TODO: 144 / 166 (86.7% [x]); flags: 124 permanent, 256 slated for retirement
-- Fleet: 272 commits / 24h; 25 worktrees tracked
+- TODO: 144 / 173 (83.2% [x]); flags: 124 permanent, 256 slated for retirement
+- Fleet: 276 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 272 commits; 7d: 735; 14d: 1045; 28d: 1822; 56d: 5022; Since 2026-08-20: 7,518 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 276 commits; 7d: 739; 14d: 1049; 28d: 1826; 56d: 5026; Since 2026-08-20: 7,522 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -60,7 +60,7 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Open & Distant TODOs (UNSTARTED)
 
-17 unchecked items in TODO.md, tracked as UNSTARTED.
+24 unchecked items in TODO.md, tracked as UNSTARTED.
 
 - JVM backend performance experiments & ADR amendments:
   - [UNSTARTED] Wave 32 (Fault-Reverting `OptimisticEval` — Runtime Force-Rate Speculative Thunk Elision) (`OptimisticEval.java`, `Thunk.java`...
@@ -89,10 +89,22 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
   - [UNSTARTED] File `upstream/issues/1.md` on `gitlab.haskell.org/ghc/nofib` (`shootout/fannkuch-redux` 1-byte OOB read)
 - Post-Alpha.1 Hardening & Redeye Codebase Audit:
   - [UNSTARTED] Port `~/Projects/input-output-hk/redeye` audit skills/logic/analysis after `alpha.1` release for stratified bug, defect & simplification...
+- Stable-Haskell & Toolchain Ergonomics (`stable-haskell/ghc`):
+  - [UNSTARTED] MicroHs-Bootstrappable Stage 1 (Zero `BOOT_GHC`) & Slim Stage 1 (`stable-haskell/ghc#207`, `#205`, `#208`, `#59`)
+  - [UNSTARTED] ARMv6 (32-bit ARM) NCG & Cross-Compiler Testsuite Runner (`stable-haskell/ghc#198`, `#53`, `#203`)
+  - [UNSTARTED] Relocatable `${dbroot}`, Unit Stores, ABI-Qualified Profiling Target, Reinstallable Boot Libraries & Explicit `base`...
+  - [UNSTARTED] Abolish `system-cxx-std-lib` & Replace `ghc-toolchain` / Platform-Toolchain Probing (`stable-haskell/ghc#10`, `#20`, `#18`, `#13`)
+  - [UNSTARTED] Standalone `liblink` RTS Linker Extraction & `TimerManager` Strict Queue Fix (`stable-haskell/ghc` `PR #202`, `PR #201`)
+  - [UNSTARTED] Compiler `[UX]` & Diagnostics (`stable-haskell/ghc#26`, `#21`, `#19`, `#50`)
+  - [UNSTARTED] Platform Abstraction Layer, Clean RTS/Tool Boundaries, End-User OS Matrix CI & Inverse-Fragile Tracking (`stable-haskell/ghc#17`, `#16`...
 
 
 ## Recent master Landings
 
+- `bb2ac2d4d` 2026-11-27 22:59 [GEN] Lane 47: closed-loop remediation backlog feeder (P3 idle-slot queue)
+- `15c7fe219` 2026-11-27 23:12 [GEN] docs(todo): track stable-haskell/ghc issues, abolish system-cxx-std-lib and replace ghc-toolchain
+- `d4b9d310f` 2026-11-27 23:01 [GEN] ci(dashboard): add node --check JS syntax linter + INV-QUAL-007 triad for all 4 dashboards
+- `4fb43879c` 2026-11-27 23:00 [GEN] fix(dashboard): remove stray JS brace restoring hover/toggles and center Now line at 50%
 - `2f8a28b94` 2026-11-27 22:46 [CAS/IR] dashboard: promote 100/100 cas-declscc and ghcd-daemon tracks to DONE
 - `829fbc0e3` 2026-11-27 21:32 [PERF] perf(rts,w43): outline ByteArray tryCompareFast enrolled lane under FreqInlineSize
 - `8596710a0` 2026-11-27 21:44 [MULTIBACKEND] feat(multibackend): canonical llvm-pb read/lookup lowering slice 6, primes live parity
@@ -125,10 +137,6 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 - `643811ea7` 2026-11-27 20:32 [GEN] Batch 31 Slot 6B (Class M): JDK 25 FFM upcall, bound-thread pinning & GC root lifetime check
 - `7a5249ee6` 2026-11-27 20:26 [RTS] Batch 31 Slot 6A (Class M): RTS weak refs, finalizers, stable names & blocked-indefinitely litmus
 - `1345aa7ca` 2026-11-27 20:29 [GEN] audit: upstream patch-queue conflict and additive-first audit slice (Batch 31 Slot 5B)
-- `fa1bd3c6d` 2026-11-27 20:23 [CAS/IR] wasmgc: exception-tag & cast-dispatch (try_table/throw) encoding slice (Batch 31 Slot 5A)
-- `368e9dffb` 2026-11-27 20:33 [GEN] feat(pureth,cpp): Slice 10 #error/#warning, variadic macros and quoted AST
-- `b7db887e3` 2026-11-27 20:15 [GEN] Batch 30 Slot 6B (Class M): JMM VarHandle, safe-point scheduling & throwTo schedule permutation triad
-- `a81a5c9ea` 2026-11-27 20:01 [GEN] Batch 30 Slot 6A (Class M): JDK 25 FFM crypto pinned-arena parity probe
 
 ## Dependency Graph
 
@@ -191,7 +199,7 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 19.8h (done ~2026-11-28 09:49 UTC); total work: 47.6h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 19.8h (done ~2026-11-28 10:03 UTC); total work: 47.6h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calibrated ETA ~14.5h.
 
@@ -216,6 +224,10 @@ Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calib
 
 ## Recent master Landings
 
+- `bb2ac2d4d` 2026-11-27 22:59 [GEN] Lane 47: closed-loop remediation backlog feeder (P3 idle-slot queue)
+- `15c7fe219` 2026-11-27 23:12 [GEN] docs(todo): track stable-haskell/ghc issues, abolish system-cxx-std-lib and replace ghc-toolchain
+- `d4b9d310f` 2026-11-27 23:01 [GEN] ci(dashboard): add node --check JS syntax linter + INV-QUAL-007 triad for all 4 dashboards
+- `4fb43879c` 2026-11-27 23:00 [GEN] fix(dashboard): remove stray JS brace restoring hover/toggles and center Now line at 50%
 - `2f8a28b94` 2026-11-27 22:46 [CAS/IR] dashboard: promote 100/100 cas-declscc and ghcd-daemon tracks to DONE
 - `829fbc0e3` 2026-11-27 21:32 [PERF] perf(rts,w43): outline ByteArray tryCompareFast enrolled lane under FreqInlineSize
 - `8596710a0` 2026-11-27 21:44 [MULTIBACKEND] feat(multibackend): canonical llvm-pb read/lookup lowering slice 6, primes live parity
@@ -248,10 +260,6 @@ Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calib
 - `643811ea7` 2026-11-27 20:32 [GEN] Batch 31 Slot 6B (Class M): JDK 25 FFM upcall, bound-thread pinning & GC root lifetime check
 - `7a5249ee6` 2026-11-27 20:26 [RTS] Batch 31 Slot 6A (Class M): RTS weak refs, finalizers, stable names & blocked-indefinitely litmus
 - `1345aa7ca` 2026-11-27 20:29 [GEN] audit: upstream patch-queue conflict and additive-first audit slice (Batch 31 Slot 5B)
-- `fa1bd3c6d` 2026-11-27 20:23 [CAS/IR] wasmgc: exception-tag & cast-dispatch (try_table/throw) encoding slice (Batch 31 Slot 5A)
-- `368e9dffb` 2026-11-27 20:33 [GEN] feat(pureth,cpp): Slice 10 #error/#warning, variadic macros and quoted AST
-- `b7db887e3` 2026-11-27 20:15 [GEN] Batch 30 Slot 6B (Class M): JMM VarHandle, safe-point scheduling & throwTo schedule permutation triad
-- `a81a5c9ea` 2026-11-27 20:01 [GEN] Batch 30 Slot 6A (Class M): JDK 25 FFM crypto pinned-arena parity probe
 
 ## Remote Hosts
 
