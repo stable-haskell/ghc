@@ -7652,3 +7652,9 @@ bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH
 bench-native-vs-jvm-check: ## Self-test the Native vs JVM benchmark harness, protocol, and statistics
 	@nix develop --offline --ignore-environment -c python3 -m unittest discover -s tests/bench -p "test_*.py" -v
 
+
+.PHONY: rts-blackhole-blocking-litmus
+rts-blackhole-blocking-litmus: ## Batch 35 Slot 6A: BlackHole blocking / noDuplicate# / threadWaitRead litmus (default + fastRuntime, -Xverify:all)
+	@$(MAKE) --no-print-directory rts-test-build
+	@java -Xverify:all --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsBlackholeBlockingLitmusCheck
+	@java -Xverify:all --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -Dghcjvm.fastRuntime=true -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsBlackholeBlockingLitmusCheck
