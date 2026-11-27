@@ -16740,7 +16740,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArray.java",
-          "line": 3187,
+          "line": 3214,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -20266,8 +20266,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 254,
-      "override_refs": 181,
+      "test_refs": 256,
+      "override_refs": 183,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],

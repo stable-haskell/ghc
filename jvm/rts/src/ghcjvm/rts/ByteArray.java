@@ -946,6 +946,15 @@ public final class ByteArray {
    * alias shares its Pin with mutable aliases whose {@code pin()} flips
    * representation, so every access stays inside {@code synchronized (ensurePin())}
    * and re-checks {@link #usePinViewLocked()}.
+   *
+   * <p>Note [W43 Int8 Inline Budget]: Wave 43 keeps the three hottest
+   * zero-volatile/zero-fence lanes inline and delegates the rest verbatim
+   * to {@link #readInt8Slow} (the D2a epoch fallback lane plus the exact D2
+   * locked tail: same gate order, same {@code synchronized (ensurePin())}
+   * monitor, same epoch enter/re-check/drain discipline, same
+   * frozen/bounds/lifted precedence), so this accessor sits under HotSpot C2
+   * {@code FreqInlineSize} (325 B; was 328 B). General lane dispatch only,
+   * no benchmark or symbol special-casing (INV-QUAL-006).
    */
   public byte readInt8(int i) {
     // W21-5: unpinned-at-birth zero-volatile lane (0 ldar): the final
@@ -978,6 +987,15 @@ public final class ByteArray {
         }
       }
     }
+    // See Note [W43 Int8 Inline Budget]: epoch fallback + locked tail.
+    return readInt8Slow(i);
+  }
+
+  /**
+   * See Note [W43 Int8 Inline Budget]: the epoch fallback lane plus the exact
+   * D2 locked tail of {@link #readInt8}, verbatim out of line.
+   */
+  private byte readInt8Slow(int i) {
     // W13-fix: no Tier-0 epoch bypass. Every lock-free unpinned fast path
     // enrolls in the striped epoch first and re-checks the guard: after a
     // carrier passes the single-capability gate, an off-carrier FFM callback
@@ -1049,6 +1067,15 @@ public final class ByteArray {
         }
       }
     }
+    // See Note [W43 Int8 Inline Budget]: epoch fallback + locked tail.
+    writeInt8Slow(i, v);
+  }
+
+  /**
+   * See Note [W43 Int8 Inline Budget]: the epoch fallback lane plus the exact
+   * D2 locked tail of {@link #writeInt8}, verbatim out of line.
+   */
+  private void writeInt8Slow(int i, byte v) {
     // W13-fix: no Tier-0 epoch bypass (see readInt8 above). The frozen check
     // is preserved (a frozen alias never takes the fast store lane).
     if (RtsSwitchPoints.isNoPinOrShrink()) {
