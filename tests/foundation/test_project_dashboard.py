@@ -595,7 +595,7 @@ class PriorityResourceTriadTest(unittest.TestCase):
         self.assertIn("\u00b7 M", slices_svg)
         md = render.render_md(ctx)
         self.assertIn("Capacity and priority:", md)
-        self.assertIn("cas-declscc: P0", md)
+        self.assertIn("zero-io-pkg-cas: P0", md)
         snap = render.render_snapshot(ctx)
         cap = snap["capacity"]
         self.assertGreater(cap["p0_unblockers"], 0)

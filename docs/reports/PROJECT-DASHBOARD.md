@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `8149bea23` - master - Generated 2026-11-27 11:12 UTC.
+HEAD `829fbc0e3` - master - Generated 2026-11-27 13:45 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,22 +10,22 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 15 dirs (98.6% retired)
 - TODO: 144 / 166 (86.7% [x]); flags: 124 permanent, 256 slated for retirement
-- Fleet: 245 commits / 24h; 25 worktrees tracked
+- Fleet: 271 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 245 commits; 7d: 695; 14d: 1005; 28d: 1782; 56d: 4982; Since 2026-08-20: 7,478 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 271 commits; 7d: 734; 14d: 1044; 28d: 1821; 56d: 5021; Since 2026-08-20: 7,517 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
 | Track | Status | Engine | Prod | Evidence | Blocker |
 | --- | --- | ---: | ---: | --- | --- |
-| Content-Addressed Core/MSTG (H_sem + H_mstg) and .hs-Boot-Free DeclSCC Frontend | PROD CUTOVER | 100% | 100% | Slices 1-4 (1857+41+199+8) + DeclSCC 998/998 6-target green + driver wire (69b9c3ee7) + boot207 qual (f0a32e8eb) + cas-ghc-lib + cas-default-on | Complete: wired CAS driver on by default with 207 boot-archive modules on DeclSCC. |
+| Content-Addressed Core/MSTG (H_sem + H_mstg) and .hs-Boot-Free DeclSCC Frontend | DONE | 100% | 100% | Slices 1-4 (1857+41+199+8) + DeclSCC 998/998 6-target green + driver wire (69b9c3ee7) + boot207 qual (f0a32e8eb) + cas-ghc-lib + cas-default-on | Complete: wired CAS driver on by default with 207 boot-archive modules on DeclSCC. |
 | Cost-Centre Stacks (CCS), -prof Ways, and Causal Laziness JFR Telemetry | ACTIVE | 90% | 75% | Zero-byte CID + JFR 199/199 + CostCentreStack/-xc/.prof (8a00c36a7) + frontend wire (dd41d2429) + ccs-qual-corpus | Push CostCentreStack through the IR/RTS frame path and restore ThunkUpdate so -xc traces and .prof reports are real. |
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | DONE | 100% | 100% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired + S6 burndown (5b1846c43) + S7 corpus (2270097e4) + pureth-pixel-unblock | None — PureTH 100/100 complete (default-on in driver with opt-out). |
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | ACTIVE | 95% | 92% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) + pkgcas-dynamic-too | Land the WO-P1 zero-/tmp PATH="" unified driver cutover, then delete -dynamic-too. |
-| Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | ACTIVE | 100% | 100% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) + fuzz207 + install cutover | Complete: GreenCst commutation proven over 207 boot modules; single ghcd binary is the default install. |
+| Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | DONE | 100% | 100% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) + fuzz207 + install cutover | Complete: GreenCst commutation proven over 207 boot modules; single ghcd binary is the default install. |
 | INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 99% | 99% | 228 -> 15 dirs (98.6% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | QUALIFYING | 94% | 80% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x. |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 98% | 88% | 5,729/7,776 stock (73.7%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
@@ -47,10 +47,8 @@ Work-breakdown audit: 7 IN_FLIGHT, 1 READY_PARALLEL, 10 DEP_GATED across 9 incom
 
 Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); class L 3, M 8, H 3, X 4; ~1935 min total (H/X serialized on build lock).
 
-- cas-declscc: P0 - 0 slices [complete]
 - ccs-profiling: P2 - 1 slices [X 240m]
 - zero-io-pkg-cas: P0 - 1 slices [M 30m]
-- ghcd-daemon: P0 - 0 slices [complete]
 - qual-consolidation: P2 - 2 slices [L 20m, L 15m]
 - jvm-performance: P2 - 2 slices [H 90m, H 120m]
 - testsuite-pixel: P1 - 2 slices [X 240m, M 30m]
@@ -95,42 +93,42 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
-- `8149bea23` 2026-11-27 20:12 [GEN] dashboard: full-history Gantt (all past + L4) and Estimation Model Loss-Over-Time dashboard
-- `48b86255e` 2026-11-27 20:01 [GEN] Batch 30 Slot 10B (Class L/M): zero-Python installed toolchain shim verification triad
-- `5d733c2d3` 2026-11-27 19:55 [GEN] Slot 10A (Class M): metamorphic MstgOpt fuzzing and -dmstg-lint verifier
-- `67361ef51` 2026-11-27 19:59 [PIXEL] Batch 30 Slot 7B: standalone runtests.py multi-way JUnit contract triad
-- `67707875e` 2026-11-27 19:49 [PIXEL] Batch 30 Slot 7A: pixel matrix regression and cluster root-cause analyzer
-- `af874b126` 2026-11-27 19:44 [PERF] perf(compiler,w43): canonicalize comparison-branch tails to lconst_0/lconst_1
-- `4a42cc3fc` 2026-11-27 20:03 [GEN] build: fix check-ppc64-ncg source directory in Makefile
-- `6fe85d662` 2026-11-27 19:53 [GEN] Lane 34: PowerPC64 NCG Slice 3 (TOC/PLT relocations, ELF64 .eh_frame/CFI)
-- `cc22e2d68` 2026-11-27 19:54 [GEN] docs(todo): add post-alpha.1 Redeye audit and stratified defect hunting item
-- `1cfe21ce8` 2026-11-27 19:45 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after Batch 28/29 4 commits
-- `69de88181` 2026-11-27 19:41 [GEN] Implement ARM32 ELF32 relocation encoding, unwind tables and standalone verifier
-- `0901b1a12` 2026-11-27 19:35 [GEN] feat(dist): windows/macos installers + SLSA/SBOM provenance slice
-- `b754f69d7` 2026-11-27 19:36 [GEN] Batch 29 Slot 6B (Class M): JDK 25 FFM native-boundary verification slice
-- `57927a8be` 2026-11-27 19:36 [MULTIBACKEND] feat(multibackend): canonical CLR slice 4, runnable entry and handles/text-IO lowering
-- `acf196699` 2026-11-27 19:43 [GEN] docs(upstream): track fannkuch-redux OOB read in upstream/issues/1.md and TODO queue
-- `9b3018bb8` 2026-11-27 19:38 [CONSOLIDATION] dashboard: harvest qual-consolidation fold batch (pkg-cas/ppc64/s390x) + calibration
-- `9dcd91f76` 2026-11-27 19:36 [CONSOLIDATION] qual-consolidation: fold pkg-cas into mstg, ppc64-ncg/s390x-ncg into codegen
-- `176a814a5` 2026-11-27 19:36 [GEN] docs(ops): add reusable Project Progress Cockpit & Estimation Dashboard template
-- `f652672bf` 2026-11-27 19:34 [GEN] docs(ops): hardcode single-runner dispatch in AGENTS.md and add reusable Three-Tier Playbook
-- `4f2cfe2da` 2026-11-27 19:30 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after 6 harvested commits
-- `ef894f096` 2026-11-27 19:21 [PIXEL] testsuite(prof): name the regression counterpart in the stock-oracle legs
-- `3389938d0` 2026-11-27 19:20 [PIXEL] testsuite(prof): add stock-oracle live .prof/-xc/-hc legs to prof ways triad
-- `ec82290c5` 2026-11-27 19:21 [GEN] Batch 29 Slot 6A (Class L/M): release-distribution end-to-end pipeline verifier
-- `b119ec200` 2026-11-27 19:23 [MULTIBACKEND] wasmgc: canonical rec type-group closure layout slice (Batch 29 Slot 5A)
-- `1ec04a3b7` 2026-11-27 19:28 [MULTIBACKEND] feat(multibackend): canonical live-exec slice 3, LLVM bignum and expected-type apply
-- `29eb1a10b` 2026-11-27 19:28 [CAS/IR] feat(pkg-cas): Slice 8 cross-package GC, writer contention and schema gate
-- `94f572cc6` 2026-11-27 19:25 [GEN] dashboard: promote PureTH to 100/100 DONE after pureth-default-on landing
-- `d81cf0218` 2026-11-27 19:19 [GEN] feat(driver): PureTH splicing default-on with -fno-pureth/GHC_JVM_PURETH=0 opt-out
-- `f89be3179` 2026-11-27 19:16 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after 31f017713 and 32ac4d49c
-- `977226783` 2026-11-27 19:11 [GEN] flagship(cardano): deterministic block/UTxO/CBOR kernel parity slice
-- `8a6ff0972` 2026-11-27 19:14 [GEN] feat(dist,28-6B): reproducible deb/rpm repos for jvm-ghc and ghcd
-- `62f43741e` 2026-11-27 19:05 [GEN] feat(flagship,simplex,28-6A): simplex-chat kernel parity slice
-- `fccfdeaec` 2026-11-27 19:03 [PERF] perf(rts,w43): outline ByteArray elemIndex epoch+locked tail under FreqInlineSize
-- `0bac0caf0` 2026-11-27 19:04 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after Batch 28 Slot 5/8A
-- `8469b8343` 2026-11-27 19:01 [PIXEL] testsuite(prof): unblock prof/profasm/profthreaded ways via CCS probe
-- `669c4eeb7` 2026-11-27 19:01 [STACKAGE] dist(ghcup): deterministic GHCup channel fragment with strict verifier
+- `829fbc0e3` 2026-11-27 21:32 [PERF] perf(rts,w43): outline ByteArray tryCompareFast enrolled lane under FreqInlineSize
+- `8596710a0` 2026-11-27 21:44 [MULTIBACKEND] feat(multibackend): canonical llvm-pb read/lookup lowering slice 6, primes live parity
+- `93da66d47` 2026-11-27 21:39 [GEN] Batch 31 Slot 8C (Class M): PowerPC64 NCG Slice 5 — TLS, local entry, CFI programs
+- `4927af980` 2026-11-27 22:20 [GEN] feat(ghcd): Slice 14 DAP breakpoint/pause plus inlay hints and signature actions
+- `6bc24f490` 2026-11-27 21:57 [GEN] feat(ghcd): Slice 13 quick-fix code actions and watched delta reload
+- `7b48a7069` 2026-11-27 22:22 [CONSOLIDATION] chore(audit): refresh flag-sprawl and upstream-rebase reports after Batch 31 harvest
+- `c8c4b9464` 2026-11-27 21:42 [CAS/IR] Batch 31 Slot 10C (Class M): .pkg-cas Boot-207 incremental fingerprint & concurrent reader stress
+- `d1c36472b` 2026-11-27 21:20 [GEN] Batch 31 Slot 10B (Class L/M): UnifiedMstgDriverMain CLI flag parity + triad
+- `98af0e6a1` 2026-11-27 21:46 [PERF] Batch 31 Slot 9B (Class M): native-hs/declscc parallel Decl-SCC wave scheduler + cross-unit ABI pinner
+- `2ee63c1dd` 2026-11-27 21:39 [CAS/IR] Batch 31 Slot 9A (Class M): s390x NCG Slice 3 — Vector Facility (VX) SIMD, Atomic CAS/CDSG & TLS ABI
+- `ec7edd4ff` 2026-11-27 21:44 [PIXEL] Batch 31 Slot 7D (Class M): standalone runtests shard/cluster parity expansion
+- `89693872e` 2026-11-27 21:31 [GEN] Batch 31 Slot 7C (Class M): finish simplCore/pmcheck O2 triage
+- `aabdfd9a7` 2026-11-27 21:41 [GEN] Batch 31 Slot 6D (Class M): JDK 25 FFM struct/union layout, slice lifetime and varargs ABI
+- `56e001cbb` 2026-11-27 21:33 [RTS] Batch 31 Slot 6C (Class M): RTS CAF ownership, black-hole re-entrancy and noDuplicate# stress
+- `9c86574b3` 2026-11-27 21:48 [GEN] Batch 31 Slot 5D (Class L/M): upstream GHC 9.14 -> 9.16 frontend API stability tier audit
+- `b04bf21e1` 2026-11-27 21:26 [CONSOLIDATION] Batch 31 Slot 5C (Class M): native-hs/wasmgc typed globals, element/data segments and SIMD slice
+- `4c9b34955` 2026-11-27 20:28 [GEN] Batch 31 Slot 10A (Class M): MstgOpt general-pass tightening + metamorphic verification
+- `1279368d9` 2026-11-27 21:11 [GEN] fix(jstg2): handle closure-free docs and bound corpus fuzzing under --max-corpus
+- `eeb369918` 2026-11-27 21:07 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after Slots 1, 7B, and 9
+- `212158277` 2026-11-27 20:48 [CONSOLIDATION] Batch 30 Slot 9B (Class M): native-hs/declscc granular Decl-SCC incremental cutoff and ABI hash
+- `bbea37688` 2026-11-27 20:22 [GEN] Batch 30 Slot 9A (Class M): s390x NCG ELF64 relocations, GOT/PLT dispatch, DWARF CFI and section verifier
+- `0d47cb188` 2026-11-27 21:02 [PIXEL] Batch 31 Slot 7B (Class M): pixel matrix UI/UX review, self-explanatory legend and cluster integration
+- `e4e8f198f` 2026-11-27 21:01 [PERF] perf(rts,w43): outline ByteArray setRange epoch+locked tail under FreqInlineSize
+- `1a456175d` 2026-11-27 20:39 [PERF] perf(compiler,w43): canonicalize FP and long literal loads in lowering
+- `ba6883018` 2026-11-27 20:37 [GEN] Batch 31 Slot 8B: JSTG2 wire-schema contract verifier and mutation fuzz triad
+- `b3b044235` 2026-11-27 20:30 [GEN] Batch 31 Slot 8A (Class M): PowerPC64 NCG Slice 4 (Vector/VSX, Atomic Memory Barriers & PIC GOT Calls)
+- `bfdae08d8` 2026-11-27 19:56 [MULTIBACKEND] feat(multibackend): canonical wasmgc pipeline wiring slice 5, closure-layout emission and structural verification
+- `346814399` 2026-11-27 20:39 [GEN] chore(audit): refresh upstream-rebase-surface report after Slot 3B and Slot 5B
+- `643811ea7` 2026-11-27 20:32 [GEN] Batch 31 Slot 6B (Class M): JDK 25 FFM upcall, bound-thread pinning & GC root lifetime check
+- `7a5249ee6` 2026-11-27 20:26 [RTS] Batch 31 Slot 6A (Class M): RTS weak refs, finalizers, stable names & blocked-indefinitely litmus
+- `1345aa7ca` 2026-11-27 20:29 [GEN] audit: upstream patch-queue conflict and additive-first audit slice (Batch 31 Slot 5B)
+- `fa1bd3c6d` 2026-11-27 20:23 [CAS/IR] wasmgc: exception-tag & cast-dispatch (try_table/throw) encoding slice (Batch 31 Slot 5A)
+- `368e9dffb` 2026-11-27 20:33 [GEN] feat(pureth,cpp): Slice 10 #error/#warning, variadic macros and quoted AST
+- `b7db887e3` 2026-11-27 20:15 [GEN] Batch 30 Slot 6B (Class M): JMM VarHandle, safe-point scheduling & throwTo schedule permutation triad
+- `a81a5c9ea` 2026-11-27 20:01 [GEN] Batch 30 Slot 6A (Class M): JDK 25 FFM crypto pinned-arena parity probe
+- `2bd99ddc7` 2026-11-27 20:15 [GEN] chore(audit): refresh upstream-rebase-surface report on master
 
 ## Dependency Graph
 
@@ -138,11 +136,11 @@ Track `depends_on` DAG with live WORKING NOW highlighting.
 
 ```mermaid
 flowchart LR
-    cas-declscc["CAS + DeclSCC Frontend (100/100 · P0)"]
+    cas-declscc["CAS + DeclSCC Frontend (100/100)"]
     ccs-profiling["CCS & -prof Ways (90/75 · P2)"]
     pure-th["PureTH (Zero iserv) (100/100)"]
     zero-io-pkg-cas["Zero-IO .pkg-cas Driver (95/92 · P0)"]
-    ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (100/100 · P0)"]
+    ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (100/100)"]
     qual-consolidation["Island + Flag Consolidation (99/99 · P2)"]
     jvm-performance["JVM Perf (Waves <2x/<1x) (94/80 · P2)"]
     testsuite-pixel["Pixel Matrix (10,796) (98/88 · P1)"]
@@ -186,14 +184,14 @@ flowchart LR
     qual-consolidation --> release-distribution
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
-    class pure-th done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class cas-declscc ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class cas-declscc pure-th ghcd-daemon done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
+    class cas-declscc ccs-profiling ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 19.8h (done ~2026-11-28 07:01 UTC); total work: 47.6h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 19.8h (done ~2026-11-28 09:34 UTC); total work: 47.6h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calibrated ETA ~14.5h.
 
@@ -218,46 +216,46 @@ Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calib
 
 ## Recent master Landings
 
-- `8149bea23` 2026-11-27 20:12 [GEN] dashboard: full-history Gantt (all past + L4) and Estimation Model Loss-Over-Time dashboard
-- `48b86255e` 2026-11-27 20:01 [GEN] Batch 30 Slot 10B (Class L/M): zero-Python installed toolchain shim verification triad
-- `5d733c2d3` 2026-11-27 19:55 [GEN] Slot 10A (Class M): metamorphic MstgOpt fuzzing and -dmstg-lint verifier
-- `67361ef51` 2026-11-27 19:59 [PIXEL] Batch 30 Slot 7B: standalone runtests.py multi-way JUnit contract triad
-- `67707875e` 2026-11-27 19:49 [PIXEL] Batch 30 Slot 7A: pixel matrix regression and cluster root-cause analyzer
-- `af874b126` 2026-11-27 19:44 [PERF] perf(compiler,w43): canonicalize comparison-branch tails to lconst_0/lconst_1
-- `4a42cc3fc` 2026-11-27 20:03 [GEN] build: fix check-ppc64-ncg source directory in Makefile
-- `6fe85d662` 2026-11-27 19:53 [GEN] Lane 34: PowerPC64 NCG Slice 3 (TOC/PLT relocations, ELF64 .eh_frame/CFI)
-- `cc22e2d68` 2026-11-27 19:54 [GEN] docs(todo): add post-alpha.1 Redeye audit and stratified defect hunting item
-- `1cfe21ce8` 2026-11-27 19:45 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after Batch 28/29 4 commits
-- `69de88181` 2026-11-27 19:41 [GEN] Implement ARM32 ELF32 relocation encoding, unwind tables and standalone verifier
-- `0901b1a12` 2026-11-27 19:35 [GEN] feat(dist): windows/macos installers + SLSA/SBOM provenance slice
-- `b754f69d7` 2026-11-27 19:36 [GEN] Batch 29 Slot 6B (Class M): JDK 25 FFM native-boundary verification slice
-- `57927a8be` 2026-11-27 19:36 [MULTIBACKEND] feat(multibackend): canonical CLR slice 4, runnable entry and handles/text-IO lowering
-- `acf196699` 2026-11-27 19:43 [GEN] docs(upstream): track fannkuch-redux OOB read in upstream/issues/1.md and TODO queue
-- `9b3018bb8` 2026-11-27 19:38 [CONSOLIDATION] dashboard: harvest qual-consolidation fold batch (pkg-cas/ppc64/s390x) + calibration
-- `9dcd91f76` 2026-11-27 19:36 [CONSOLIDATION] qual-consolidation: fold pkg-cas into mstg, ppc64-ncg/s390x-ncg into codegen
-- `176a814a5` 2026-11-27 19:36 [GEN] docs(ops): add reusable Project Progress Cockpit & Estimation Dashboard template
-- `f652672bf` 2026-11-27 19:34 [GEN] docs(ops): hardcode single-runner dispatch in AGENTS.md and add reusable Three-Tier Playbook
-- `4f2cfe2da` 2026-11-27 19:30 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after 6 harvested commits
-- `ef894f096` 2026-11-27 19:21 [PIXEL] testsuite(prof): name the regression counterpart in the stock-oracle legs
-- `3389938d0` 2026-11-27 19:20 [PIXEL] testsuite(prof): add stock-oracle live .prof/-xc/-hc legs to prof ways triad
-- `ec82290c5` 2026-11-27 19:21 [GEN] Batch 29 Slot 6A (Class L/M): release-distribution end-to-end pipeline verifier
-- `b119ec200` 2026-11-27 19:23 [MULTIBACKEND] wasmgc: canonical rec type-group closure layout slice (Batch 29 Slot 5A)
-- `1ec04a3b7` 2026-11-27 19:28 [MULTIBACKEND] feat(multibackend): canonical live-exec slice 3, LLVM bignum and expected-type apply
-- `29eb1a10b` 2026-11-27 19:28 [CAS/IR] feat(pkg-cas): Slice 8 cross-package GC, writer contention and schema gate
-- `94f572cc6` 2026-11-27 19:25 [GEN] dashboard: promote PureTH to 100/100 DONE after pureth-default-on landing
-- `d81cf0218` 2026-11-27 19:19 [GEN] feat(driver): PureTH splicing default-on with -fno-pureth/GHC_JVM_PURETH=0 opt-out
-- `f89be3179` 2026-11-27 19:16 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after 31f017713 and 32ac4d49c
-- `977226783` 2026-11-27 19:11 [GEN] flagship(cardano): deterministic block/UTxO/CBOR kernel parity slice
-- `8a6ff0972` 2026-11-27 19:14 [GEN] feat(dist,28-6B): reproducible deb/rpm repos for jvm-ghc and ghcd
-- `62f43741e` 2026-11-27 19:05 [GEN] feat(flagship,simplex,28-6A): simplex-chat kernel parity slice
-- `fccfdeaec` 2026-11-27 19:03 [PERF] perf(rts,w43): outline ByteArray elemIndex epoch+locked tail under FreqInlineSize
-- `0bac0caf0` 2026-11-27 19:04 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after Batch 28 Slot 5/8A
-- `8469b8343` 2026-11-27 19:01 [PIXEL] testsuite(prof): unblock prof/profasm/profthreaded ways via CCS probe
-- `669c4eeb7` 2026-11-27 19:01 [STACKAGE] dist(ghcup): deterministic GHCup channel fragment with strict verifier
+- `829fbc0e3` 2026-11-27 21:32 [PERF] perf(rts,w43): outline ByteArray tryCompareFast enrolled lane under FreqInlineSize
+- `8596710a0` 2026-11-27 21:44 [MULTIBACKEND] feat(multibackend): canonical llvm-pb read/lookup lowering slice 6, primes live parity
+- `93da66d47` 2026-11-27 21:39 [GEN] Batch 31 Slot 8C (Class M): PowerPC64 NCG Slice 5 — TLS, local entry, CFI programs
+- `4927af980` 2026-11-27 22:20 [GEN] feat(ghcd): Slice 14 DAP breakpoint/pause plus inlay hints and signature actions
+- `6bc24f490` 2026-11-27 21:57 [GEN] feat(ghcd): Slice 13 quick-fix code actions and watched delta reload
+- `7b48a7069` 2026-11-27 22:22 [CONSOLIDATION] chore(audit): refresh flag-sprawl and upstream-rebase reports after Batch 31 harvest
+- `c8c4b9464` 2026-11-27 21:42 [CAS/IR] Batch 31 Slot 10C (Class M): .pkg-cas Boot-207 incremental fingerprint & concurrent reader stress
+- `d1c36472b` 2026-11-27 21:20 [GEN] Batch 31 Slot 10B (Class L/M): UnifiedMstgDriverMain CLI flag parity + triad
+- `98af0e6a1` 2026-11-27 21:46 [PERF] Batch 31 Slot 9B (Class M): native-hs/declscc parallel Decl-SCC wave scheduler + cross-unit ABI pinner
+- `2ee63c1dd` 2026-11-27 21:39 [CAS/IR] Batch 31 Slot 9A (Class M): s390x NCG Slice 3 — Vector Facility (VX) SIMD, Atomic CAS/CDSG & TLS ABI
+- `ec7edd4ff` 2026-11-27 21:44 [PIXEL] Batch 31 Slot 7D (Class M): standalone runtests shard/cluster parity expansion
+- `89693872e` 2026-11-27 21:31 [GEN] Batch 31 Slot 7C (Class M): finish simplCore/pmcheck O2 triage
+- `aabdfd9a7` 2026-11-27 21:41 [GEN] Batch 31 Slot 6D (Class M): JDK 25 FFM struct/union layout, slice lifetime and varargs ABI
+- `56e001cbb` 2026-11-27 21:33 [RTS] Batch 31 Slot 6C (Class M): RTS CAF ownership, black-hole re-entrancy and noDuplicate# stress
+- `9c86574b3` 2026-11-27 21:48 [GEN] Batch 31 Slot 5D (Class L/M): upstream GHC 9.14 -> 9.16 frontend API stability tier audit
+- `b04bf21e1` 2026-11-27 21:26 [CONSOLIDATION] Batch 31 Slot 5C (Class M): native-hs/wasmgc typed globals, element/data segments and SIMD slice
+- `4c9b34955` 2026-11-27 20:28 [GEN] Batch 31 Slot 10A (Class M): MstgOpt general-pass tightening + metamorphic verification
+- `1279368d9` 2026-11-27 21:11 [GEN] fix(jstg2): handle closure-free docs and bound corpus fuzzing under --max-corpus
+- `eeb369918` 2026-11-27 21:07 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after Slots 1, 7B, and 9
+- `212158277` 2026-11-27 20:48 [CONSOLIDATION] Batch 30 Slot 9B (Class M): native-hs/declscc granular Decl-SCC incremental cutoff and ABI hash
+- `bbea37688` 2026-11-27 20:22 [GEN] Batch 30 Slot 9A (Class M): s390x NCG ELF64 relocations, GOT/PLT dispatch, DWARF CFI and section verifier
+- `0d47cb188` 2026-11-27 21:02 [PIXEL] Batch 31 Slot 7B (Class M): pixel matrix UI/UX review, self-explanatory legend and cluster integration
+- `e4e8f198f` 2026-11-27 21:01 [PERF] perf(rts,w43): outline ByteArray setRange epoch+locked tail under FreqInlineSize
+- `1a456175d` 2026-11-27 20:39 [PERF] perf(compiler,w43): canonicalize FP and long literal loads in lowering
+- `ba6883018` 2026-11-27 20:37 [GEN] Batch 31 Slot 8B: JSTG2 wire-schema contract verifier and mutation fuzz triad
+- `b3b044235` 2026-11-27 20:30 [GEN] Batch 31 Slot 8A (Class M): PowerPC64 NCG Slice 4 (Vector/VSX, Atomic Memory Barriers & PIC GOT Calls)
+- `bfdae08d8` 2026-11-27 19:56 [MULTIBACKEND] feat(multibackend): canonical wasmgc pipeline wiring slice 5, closure-layout emission and structural verification
+- `346814399` 2026-11-27 20:39 [GEN] chore(audit): refresh upstream-rebase-surface report after Slot 3B and Slot 5B
+- `643811ea7` 2026-11-27 20:32 [GEN] Batch 31 Slot 6B (Class M): JDK 25 FFM upcall, bound-thread pinning & GC root lifetime check
+- `7a5249ee6` 2026-11-27 20:26 [RTS] Batch 31 Slot 6A (Class M): RTS weak refs, finalizers, stable names & blocked-indefinitely litmus
+- `1345aa7ca` 2026-11-27 20:29 [GEN] audit: upstream patch-queue conflict and additive-first audit slice (Batch 31 Slot 5B)
+- `fa1bd3c6d` 2026-11-27 20:23 [CAS/IR] wasmgc: exception-tag & cast-dispatch (try_table/throw) encoding slice (Batch 31 Slot 5A)
+- `368e9dffb` 2026-11-27 20:33 [GEN] feat(pureth,cpp): Slice 10 #error/#warning, variadic macros and quoted AST
+- `b7db887e3` 2026-11-27 20:15 [GEN] Batch 30 Slot 6B (Class M): JMM VarHandle, safe-point scheduling & throwTo schedule permutation triad
+- `a81a5c9ea` 2026-11-27 20:01 [GEN] Batch 30 Slot 6A (Class M): JDK 25 FFM crypto pinned-arena parity probe
+- `2bd99ddc7` 2026-11-27 20:15 [GEN] chore(audit): refresh upstream-rebase-surface report on master
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - jvm-graal-normal: 7,641/10,796 (70.8%)
-- aarch64-darwin-4.lan: active - angerman         56067   0.0  0.0 435579056   5088   ??  SN   11:54PM   0:33.82 /Library/Developer/CommandLineTools/Libr
+- aarch64-darwin-3.lan: idle - reachable, queue idle
+- aarch64-darwin-4.lan: active - angerman         72579   0.0  0.5 435293312  87952   ??  SN    5:33AM   0:31.53 /Library/Developer/CommandLineTools/Libr
 - aarch64-darwin-5.lan: idle - reachable, queue idle

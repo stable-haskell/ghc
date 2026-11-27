@@ -32,14 +32,14 @@
         "native-hs/declscc",
         "native-hs/mstg"
       ],
-      "status": "PROD CUTOVER",
+      "status": "DONE",
       "title": "Content-Addressed Core/MSTG (H_sem + H_mstg) and .hs-Boot-Free DeclSCC Frontend",
       "depends_on": [
         "done-core-jvm-rts",
         "done-resumable-irs"
       ],
       "short_title": "CAS + DeclSCC Frontend",
-      "priority": "P0"
+      "priority": "DONE"
     },
     {
       "blocker": "Push CostCentreStack through the IR/RTS frame path and restore ThunkUpdate so -xc traces and .prof reports are real.",
@@ -206,13 +206,13 @@
         "native-hs/ghcd",
         "native-hs/probes"
       ],
-      "status": "ACTIVE",
+      "status": "DONE",
       "title": "Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp)",
       "depends_on": [
         "done-resumable-irs"
       ],
       "short_title": "ghcd Daemon (LSP/DAP/MCP)",
-      "priority": "P0"
+      "priority": "DONE"
     },
     {
       "blocker": "Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build.",
