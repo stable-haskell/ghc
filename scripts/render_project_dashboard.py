@@ -278,7 +278,7 @@ def collect_flags(repo: Path) -> dict:
 def collect_commits(repo: Path) -> dict:
     last12: list[dict] = []
     raw = _run(
-        ["git", "log", "-n", "12", "--format=%h%x1f%ad%x1f%s",
+        ["git", "log", "-n", "36", "--format=%h%x1f%ad%x1f%s",
          "--date=format:%Y-%m-%d %H:%M"],
         cwd=repo, timeout=20,
     )
@@ -1775,7 +1775,7 @@ def _domain_pill_cls(domain: str) -> str:
 
 def render_feed(ctx: dict) -> str:
     items = []
-    for c in ctx["commits"]["recent"][:12]:
+    for c in ctx["commits"]["recent"][:36]:
         cls = _domain_pill_cls(c["domain"])
         items.append(
             f'<li title="{_esc(c["subject"])}"><span class="sha mono">{_esc(c["sha"])}'
@@ -1889,7 +1889,7 @@ def render_html(ctx: dict) -> str:
         "worker pool, remote qualification, latest master landings</span></h2>"
         '<div class="split">'
         f'<div class="card">{render_worktrees(ctx)}</div>'
-        f'<div class="card"><h3 class="block">Recent master Landings (Last 12 '
+        f'<div class="card"><h3 class="block">Recent master Landings (Last 36 '
         f"Commits)</h3>{render_feed(ctx)}</div>"
         "</div></section>")
     tracks = (
@@ -1978,7 +1978,7 @@ def render_md(ctx: dict) -> str:
     lines += ["",
               "## Recent master Landings",
               ""]
-    for cmt in ctx["commits"]["recent"][:12]:
+    for cmt in ctx["commits"]["recent"][:36]:
         lines.append(f"- `{cmt['sha']}` {cmt['when']} [{cmt['domain']}] "
                      f"{cmt['subject']}")
     lines += ["", "## Dependency Graph", ""]
@@ -1987,7 +1987,7 @@ def render_md(ctx: dict) -> str:
     lines.append(render_dep_mermaid(ctx))
     lines.append("")
     lines += ["## Recent master Landings", ""]
-    for cmt in ctx["commits"]["recent"][:12]:
+    for cmt in ctx["commits"]["recent"][:36]:
         lines.append(f"- `{cmt['sha']}` {cmt['when']} [{cmt['domain']}] "
                      f"{cmt['subject']}")
     lines += ["", "## Remote Hosts", ""]

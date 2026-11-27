@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `6239993ef` - master - Generated 2026-11-27 00:32 UTC.
+HEAD `c0609a0ae` - master - Generated 2026-11-27 00:48 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,7 +10,7 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
 - Island consolidation: 228 -> 22 dirs (95.4% retired)
 - TODO: 138 / 162 (85.2% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 173 commits / 24h; 22 worktrees tracked
+- Fleet: 174 commits / 24h; 22 worktrees tracked
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
@@ -56,6 +56,7 @@ Capacity and priority: P0 unblockers: 8 slices (2 IN_FLIGHT, 6 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `c0609a0ae` 2026-11-27 09:32 [STACKAGE] docs(goals): add Goal 0036 drop-in stock toolchain UX (ghc, cabal-install, hls)
 - `6239993ef` 2026-11-27 09:25 [GEN] chore(dashboard): 09:24 JST harvest refresh with P0/P1/P2 and L/M/H/X badges
 - `1c0ca5d58` 2026-11-27 09:24 [CONSOLIDATION] refactor(native-hs): fold 8 micro-islands into codegen/frontend-tools/driver (Lane 6F)
 - `0be295bd9` 2026-11-27 09:24 [GEN] feat(ghcd): Lane 12 single installed ghcd binary (--lsp/--dap/--mcp + --health)
@@ -68,6 +69,29 @@ Capacity and priority: P0 unblockers: 8 slices (2 IN_FLIGHT, 6 READY_PARALLEL); 
 - `d6928493d` 2026-11-27 08:54 [GEN] docs(ops): codify tiered parallel fleet scheduling, resource classes, and escalation
 - `18550f0b5` 2026-11-27 08:28 [GEN] feat(pureth,cpp): QuasiQuotes, sandboxed dependent files, header-define threading Slice 6
 - `aff6dcf01` 2026-11-27 08:38 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin O2 10,796-test run (5,589 PASS)
+- `5b966fdba` 2026-11-27 08:38 [RTS] chore(reports): ingest darwin-3 O2 10,796-test run and refresh 08:35 JST dashboard
+- `2e34afc9f` 2026-11-27 08:38 [GEN] Lane 7E: s390x NCG Slice 1 (WO-S390X-NCG-SLICE1)
+- `977ecd9f7` 2026-11-27 08:38 [RTS] feat(lane5e): pre-bound critical(false) ccall unsafe fast path + triad (WO-RTS-FFI-UNSAFE-DIRECT)
+- `fceef3b0b` 2026-11-27 08:13 [RTS] feat(rts,prof): Slice 6 multi-module call-graph, async/STM unwind, fail-closed CCS
+- `ca73a6739` 2026-11-27 07:47 [CAS/IR] feat(pkg-cas): Slice 5 multi-module closure invalidation
+- `51e3b3087` 2026-11-27 08:10 [CONSOLIDATION] refactor(native-hs): fold artifact-abi, proc-adapter, prune islands; repair canonical-rts closure and scanner root
+- `d01e34201` 2026-11-27 07:43 [PERF] perf(compiler,w43): single-division unsigned quotRemWord# and quotRemWord2# fast path
+- `2c117e51e` 2026-11-27 07:26 [PIXEL] fix(pixel-matrix): use position:fixed for #compTip so hover tracks cursor
+- `2089e71f8` 2026-11-27 07:22 [PIXEL] pixel-matrix: record end-of-run summary and show on hover
+- `5395ac683` 2026-11-27 07:25 [CONSOLIDATION] chore(integrate): reconcile Batch-18 ghcd/codegen path, GHC 9.14 foldl' import, and flag-sprawl registry
+- `572bc0167` 2026-11-27 06:50 [PIXEL] Add stacked test-composition-over-time chart to pixel matrix viewer
+- `9e5d167e6` 2026-11-27 06:54 [RTS] feat(ecosystem): flagship STM/binary/crypto multi-module live parity Slice 6
+- `474e1e92d` 2026-11-27 06:16 [GEN] feat(ghcd): Slice 6 live JVM DAP session pause/inspect/resume integration
+- `91f9a3325` 2026-11-27 06:24 [GEN] fix(adapter): forward exact hiefile flag spellings instead of refusing them
+- `6b4eddd14` 2026-11-27 06:13 [GEN] fix(closure): include GHC.Internal.CString for desugarer string-literal workers
+- `bf40cbf50` 2026-11-27 06:32 [CONSOLIDATION] refactor(native-hs): fold micro-islands and update folded test paths
+- `a3e216761` 2026-11-27 06:10 [PERF] perf(compiler,rts,w43): selector known-unevaluated shorten skips redundant slot acquire
+- `6362cbd7d` 2026-11-27 04:44 [STACKAGE] feat(lane7d): flagship live-exec slice 2 — cabal solver + pandoc renderer kernel probes (WO-FLAGSHIP-LIVE-EXEC-SLICE2)
+- `1af38e6cd` 2026-11-27 06:35 [GEN] chore(dashboard): 06:35 JST 2h refresh with 4-host live telemetry
+- `2af8cf601` 2026-11-27 04:44 [PERF] feat(lane5d): BigNat fast show and medium-limb arith triad Wave42BigNatFastShowAndArithCheck (WO-RTS-BIGNAT-SUB2X)
+- `2dd0f9a7e` 2026-11-27 05:40 [GEN] feat(pureth,cpp): integrate CPP + PureTH multi-module compilation Slice 5
+- `2aa288965` 2026-11-27 05:30 [RTS] feat(rts,prof): Slice 5 allocation accounting and .prof summary parity
+- `9eb45352a` 2026-11-27 05:12 [GEN] feat(ghcd): Slice 5 live stdio JSON-RPC integration and sub-2ms repair latency
 
 ## Dependency Graph
 
@@ -120,11 +144,12 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling flagship-apps ghcd-daemon jvm-performance mstg-multibackend pure-th qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ccs-profiling flagship-apps ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 ## Recent master Landings
 
+- `c0609a0ae` 2026-11-27 09:32 [STACKAGE] docs(goals): add Goal 0036 drop-in stock toolchain UX (ghc, cabal-install, hls)
 - `6239993ef` 2026-11-27 09:25 [GEN] chore(dashboard): 09:24 JST harvest refresh with P0/P1/P2 and L/M/H/X badges
 - `1c0ca5d58` 2026-11-27 09:24 [CONSOLIDATION] refactor(native-hs): fold 8 micro-islands into codegen/frontend-tools/driver (Lane 6F)
 - `0be295bd9` 2026-11-27 09:24 [GEN] feat(ghcd): Lane 12 single installed ghcd binary (--lsp/--dap/--mcp + --health)
@@ -137,6 +162,29 @@ flowchart LR
 - `d6928493d` 2026-11-27 08:54 [GEN] docs(ops): codify tiered parallel fleet scheduling, resource classes, and escalation
 - `18550f0b5` 2026-11-27 08:28 [GEN] feat(pureth,cpp): QuasiQuotes, sandboxed dependent files, header-define threading Slice 6
 - `aff6dcf01` 2026-11-27 08:38 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin O2 10,796-test run (5,589 PASS)
+- `5b966fdba` 2026-11-27 08:38 [RTS] chore(reports): ingest darwin-3 O2 10,796-test run and refresh 08:35 JST dashboard
+- `2e34afc9f` 2026-11-27 08:38 [GEN] Lane 7E: s390x NCG Slice 1 (WO-S390X-NCG-SLICE1)
+- `977ecd9f7` 2026-11-27 08:38 [RTS] feat(lane5e): pre-bound critical(false) ccall unsafe fast path + triad (WO-RTS-FFI-UNSAFE-DIRECT)
+- `fceef3b0b` 2026-11-27 08:13 [RTS] feat(rts,prof): Slice 6 multi-module call-graph, async/STM unwind, fail-closed CCS
+- `ca73a6739` 2026-11-27 07:47 [CAS/IR] feat(pkg-cas): Slice 5 multi-module closure invalidation
+- `51e3b3087` 2026-11-27 08:10 [CONSOLIDATION] refactor(native-hs): fold artifact-abi, proc-adapter, prune islands; repair canonical-rts closure and scanner root
+- `d01e34201` 2026-11-27 07:43 [PERF] perf(compiler,w43): single-division unsigned quotRemWord# and quotRemWord2# fast path
+- `2c117e51e` 2026-11-27 07:26 [PIXEL] fix(pixel-matrix): use position:fixed for #compTip so hover tracks cursor
+- `2089e71f8` 2026-11-27 07:22 [PIXEL] pixel-matrix: record end-of-run summary and show on hover
+- `5395ac683` 2026-11-27 07:25 [CONSOLIDATION] chore(integrate): reconcile Batch-18 ghcd/codegen path, GHC 9.14 foldl' import, and flag-sprawl registry
+- `572bc0167` 2026-11-27 06:50 [PIXEL] Add stacked test-composition-over-time chart to pixel matrix viewer
+- `9e5d167e6` 2026-11-27 06:54 [RTS] feat(ecosystem): flagship STM/binary/crypto multi-module live parity Slice 6
+- `474e1e92d` 2026-11-27 06:16 [GEN] feat(ghcd): Slice 6 live JVM DAP session pause/inspect/resume integration
+- `91f9a3325` 2026-11-27 06:24 [GEN] fix(adapter): forward exact hiefile flag spellings instead of refusing them
+- `6b4eddd14` 2026-11-27 06:13 [GEN] fix(closure): include GHC.Internal.CString for desugarer string-literal workers
+- `bf40cbf50` 2026-11-27 06:32 [CONSOLIDATION] refactor(native-hs): fold micro-islands and update folded test paths
+- `a3e216761` 2026-11-27 06:10 [PERF] perf(compiler,rts,w43): selector known-unevaluated shorten skips redundant slot acquire
+- `6362cbd7d` 2026-11-27 04:44 [STACKAGE] feat(lane7d): flagship live-exec slice 2 — cabal solver + pandoc renderer kernel probes (WO-FLAGSHIP-LIVE-EXEC-SLICE2)
+- `1af38e6cd` 2026-11-27 06:35 [GEN] chore(dashboard): 06:35 JST 2h refresh with 4-host live telemetry
+- `2af8cf601` 2026-11-27 04:44 [PERF] feat(lane5d): BigNat fast show and medium-limb arith triad Wave42BigNatFastShowAndArithCheck (WO-RTS-BIGNAT-SUB2X)
+- `2dd0f9a7e` 2026-11-27 05:40 [GEN] feat(pureth,cpp): integrate CPP + PureTH multi-module compilation Slice 5
+- `2aa288965` 2026-11-27 05:30 [RTS] feat(rts,prof): Slice 5 allocation accounting and .prof summary parity
+- `9eb45352a` 2026-11-27 05:12 [GEN] feat(ghcd): Slice 5 live stdio JSON-RPC integration and sub-2ms repair latency
 
 ## Remote Hosts
 

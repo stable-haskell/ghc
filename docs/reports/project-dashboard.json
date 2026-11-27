@@ -18,7 +18,7 @@
     "p0_ready": 6,
     "p0_unblockers": 8
   },
-  "commits_24h": 173,
+  "commits_24h": 174,
   "dep_graph": {
     "layers": {
       "cas-declscc": 1,
@@ -48,35 +48,23 @@
       "ghcd-daemon",
       "jvm-performance",
       "mstg-multibackend",
-      "pure-th",
       "qual-consolidation",
       "stackage-conformance",
       "testsuite-pixel",
       "zero-io-pkg-cas"
     ],
     "working_now": {
-      "ccs-profiling": [
-        "wt-w34b-jd: WO_LANE18_CCS_FRONTEND_WIRE"
-      ],
       "flagship-apps": [
         "wt-w31: b20_4b_stackage_and_flagship_s7"
       ],
       "ghcd-daemon": [
-        "wt-llvm-phase-a: WO_LANE17_GHCD_JCSTRESS",
         "wt-w29c: b20_3b_pkg_cas_slice6_cache_daemon"
       ],
       "jvm-performance": [
         "aarch64-darwin-4.lan: angerman         50163   0.0  0.0 435581920   3424   ??  SN    3:50PM   0:17.96 /Library/Developer/CommandLineTools/Libr"
       ],
-      "pure-th": [
-        "wt-clr-phase-1: WO_LANE15_PURETH_CORPUS"
-      ],
       "qual-consolidation": [
         "wt-w28e: WO_LANE13_FLAG_RETIRE"
-      ],
-      "testsuite-pixel": [
-        "wt-testsuite-pixel: WO_LANE19_HLS_WRAPPER",
-        "wt-w30: b20_2b_pixel_simplcore_or_numeric"
       ],
       "zero-io-pkg-cas": [
         "wt-host-vm-ffi: WO_LANE16_PKGCAS_CPP_ORACLE"
@@ -88,8 +76,8 @@
     "retire": 256,
     "total": 378
   },
-  "generated_utc": "2026-11-27 00:32 UTC",
-  "head": "6239993ef",
+  "generated_utc": "2026-11-27 00:48 UTC",
+  "head": "c0609a0ae",
   "islands": {
     "current": 22,
     "peak": 228,
@@ -295,6 +283,12 @@
   },
   "recent_commits": [
     {
+      "domain": "STACKAGE",
+      "sha": "c0609a0ae",
+      "subject": "docs(goals): add Goal 0036 drop-in stock toolchain UX (ghc, cabal-install, hls)",
+      "when": "2026-11-27 09:32"
+    },
+    {
       "domain": "GEN",
       "sha": "6239993ef",
       "subject": "chore(dashboard): 09:24 JST harvest refresh with P0/P1/P2 and L/M/H/X badges",
@@ -365,6 +359,144 @@
       "sha": "aff6dcf01",
       "subject": "chore(testsuite): ingest darwin-3 jvm-temurin O2 10,796-test run (5,589 PASS)",
       "when": "2026-11-27 08:38"
+    },
+    {
+      "domain": "RTS",
+      "sha": "5b966fdba",
+      "subject": "chore(reports): ingest darwin-3 O2 10,796-test run and refresh 08:35 JST dashboard",
+      "when": "2026-11-27 08:38"
+    },
+    {
+      "domain": "GEN",
+      "sha": "2e34afc9f",
+      "subject": "Lane 7E: s390x NCG Slice 1 (WO-S390X-NCG-SLICE1)",
+      "when": "2026-11-27 08:38"
+    },
+    {
+      "domain": "RTS",
+      "sha": "977ecd9f7",
+      "subject": "feat(lane5e): pre-bound critical(false) ccall unsafe fast path + triad (WO-RTS-FFI-UNSAFE-DIRECT)",
+      "when": "2026-11-27 08:38"
+    },
+    {
+      "domain": "RTS",
+      "sha": "fceef3b0b",
+      "subject": "feat(rts,prof): Slice 6 multi-module call-graph, async/STM unwind, fail-closed CCS",
+      "when": "2026-11-27 08:13"
+    },
+    {
+      "domain": "CAS/IR",
+      "sha": "ca73a6739",
+      "subject": "feat(pkg-cas): Slice 5 multi-module closure invalidation",
+      "when": "2026-11-27 07:47"
+    },
+    {
+      "domain": "CONSOLIDATION",
+      "sha": "51e3b3087",
+      "subject": "refactor(native-hs): fold artifact-abi, proc-adapter, prune islands; repair canonical-rts closure and scanner root",
+      "when": "2026-11-27 08:10"
+    },
+    {
+      "domain": "PERF",
+      "sha": "d01e34201",
+      "subject": "perf(compiler,w43): single-division unsigned quotRemWord# and quotRemWord2# fast path",
+      "when": "2026-11-27 07:43"
+    },
+    {
+      "domain": "PIXEL",
+      "sha": "2c117e51e",
+      "subject": "fix(pixel-matrix): use position:fixed for #compTip so hover tracks cursor",
+      "when": "2026-11-27 07:26"
+    },
+    {
+      "domain": "PIXEL",
+      "sha": "2089e71f8",
+      "subject": "pixel-matrix: record end-of-run summary and show on hover",
+      "when": "2026-11-27 07:22"
+    },
+    {
+      "domain": "CONSOLIDATION",
+      "sha": "5395ac683",
+      "subject": "chore(integrate): reconcile Batch-18 ghcd/codegen path, GHC 9.14 foldl' import, and flag-sprawl registry",
+      "when": "2026-11-27 07:25"
+    },
+    {
+      "domain": "PIXEL",
+      "sha": "572bc0167",
+      "subject": "Add stacked test-composition-over-time chart to pixel matrix viewer",
+      "when": "2026-11-27 06:50"
+    },
+    {
+      "domain": "RTS",
+      "sha": "9e5d167e6",
+      "subject": "feat(ecosystem): flagship STM/binary/crypto multi-module live parity Slice 6",
+      "when": "2026-11-27 06:54"
+    },
+    {
+      "domain": "GEN",
+      "sha": "474e1e92d",
+      "subject": "feat(ghcd): Slice 6 live JVM DAP session pause/inspect/resume integration",
+      "when": "2026-11-27 06:16"
+    },
+    {
+      "domain": "GEN",
+      "sha": "91f9a3325",
+      "subject": "fix(adapter): forward exact hiefile flag spellings instead of refusing them",
+      "when": "2026-11-27 06:24"
+    },
+    {
+      "domain": "GEN",
+      "sha": "6b4eddd14",
+      "subject": "fix(closure): include GHC.Internal.CString for desugarer string-literal workers",
+      "when": "2026-11-27 06:13"
+    },
+    {
+      "domain": "CONSOLIDATION",
+      "sha": "bf40cbf50",
+      "subject": "refactor(native-hs): fold micro-islands and update folded test paths",
+      "when": "2026-11-27 06:32"
+    },
+    {
+      "domain": "PERF",
+      "sha": "a3e216761",
+      "subject": "perf(compiler,rts,w43): selector known-unevaluated shorten skips redundant slot acquire",
+      "when": "2026-11-27 06:10"
+    },
+    {
+      "domain": "STACKAGE",
+      "sha": "6362cbd7d",
+      "subject": "feat(lane7d): flagship live-exec slice 2 \u2014 cabal solver + pandoc renderer kernel probes (WO-FLAGSHIP-LIVE-EXEC-SLICE2)",
+      "when": "2026-11-27 04:44"
+    },
+    {
+      "domain": "GEN",
+      "sha": "1af38e6cd",
+      "subject": "chore(dashboard): 06:35 JST 2h refresh with 4-host live telemetry",
+      "when": "2026-11-27 06:35"
+    },
+    {
+      "domain": "PERF",
+      "sha": "2af8cf601",
+      "subject": "feat(lane5d): BigNat fast show and medium-limb arith triad Wave42BigNatFastShowAndArithCheck (WO-RTS-BIGNAT-SUB2X)",
+      "when": "2026-11-27 04:44"
+    },
+    {
+      "domain": "GEN",
+      "sha": "2dd0f9a7e",
+      "subject": "feat(pureth,cpp): integrate CPP + PureTH multi-module compilation Slice 5",
+      "when": "2026-11-27 05:40"
+    },
+    {
+      "domain": "RTS",
+      "sha": "2aa288965",
+      "subject": "feat(rts,prof): Slice 5 allocation accounting and .prof summary parity",
+      "when": "2026-11-27 05:30"
+    },
+    {
+      "domain": "GEN",
+      "sha": "9eb45352a",
+      "subject": "feat(ghcd): Slice 5 live stdio JSON-RPC integration and sub-2ms repair latency",
+      "when": "2026-11-27 05:12"
     }
   ],
   "remotes": {
@@ -1373,7 +1505,7 @@
   "worktrees": [
     {
       "ahead": 0,
-      "behind": 0,
+      "behind": 1,
       "branch": "feat/lane14-cas-boot207",
       "dirty": false,
       "head": "6239993ef",
@@ -1385,19 +1517,7 @@
     },
     {
       "ahead": 0,
-      "behind": 0,
-      "branch": "feat/lane15-pureth-corpus",
-      "dirty": true,
-      "head": "6239993ef",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-clr-phase-1",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE15_PURETH_CORPUS"
-    },
-    {
-      "ahead": 0,
-      "behind": 0,
+      "behind": 1,
       "branch": "feat/lane16-pkgcas-cpp-oracle",
       "dirty": true,
       "head": "6239993ef",
@@ -1409,33 +1529,9 @@
     },
     {
       "ahead": 0,
-      "behind": 0,
-      "branch": "feat/lane17-ghcd-jcstress",
-      "dirty": false,
-      "head": "6239993ef",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-a",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE17_GHCD_JCSTRESS"
-    },
-    {
-      "ahead": 0,
-      "behind": 0,
-      "branch": "feat/lane19-hls-dropin-wrapper",
-      "dirty": false,
-      "head": "6239993ef",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE19_HLS_WRAPPER"
-    },
-    {
-      "ahead": 0,
-      "behind": 0,
+      "behind": 1,
       "branch": "feat/lane13-flag-sprawl-retire",
-      "dirty": false,
+      "dirty": true,
       "head": "6239993ef",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w28e",
@@ -1445,7 +1541,7 @@
     },
     {
       "ahead": 1,
-      "behind": 10,
+      "behind": 11,
       "branch": "feat/b15-ghcd-and-ccs",
       "dirty": true,
       "head": "39bc40fe8",
@@ -1457,19 +1553,7 @@
     },
     {
       "ahead": 1,
-      "behind": 21,
-      "branch": "feat/b18-pixel-buckets",
-      "dirty": false,
-      "head": "4f0957ae1",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
-      "running": true,
-      "stale": false,
-      "task": "b20_2b_pixel_simplcore_or_numeric"
-    },
-    {
-      "ahead": 1,
-      "behind": 21,
+      "behind": 22,
       "branch": "feat/b17-canonical-and-th-cpp",
       "dirty": true,
       "head": "b3a3355d3",
@@ -1480,20 +1564,8 @@
       "task": "b20_4b_stackage_and_flagship_s7"
     },
     {
-      "ahead": 0,
-      "behind": 0,
-      "branch": "feat/lane18-ccs-frontend-wire",
-      "dirty": false,
-      "head": "6239993ef",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w34b-jd",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE18_CCS_FRONTEND_WIRE"
-    },
-    {
       "ahead": 11,
-      "behind": 508,
+      "behind": 509,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -1505,7 +1577,55 @@
     },
     {
       "ahead": 1,
-      "behind": 11,
+      "behind": 1,
+      "branch": "feat/lane15-pureth-corpus",
+      "dirty": false,
+      "head": "3eb75fa31",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-clr-phase-1",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 1,
+      "branch": "feat/lane17-ghcd-jcstress",
+      "dirty": false,
+      "head": "3f46632af",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-a",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 1,
+      "branch": "feat/lane19-hls-dropin-wrapper",
+      "dirty": false,
+      "head": "358a3621e",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 22,
+      "branch": "feat/b18-pixel-buckets",
+      "dirty": false,
+      "head": "4f0957ae1",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 12,
       "branch": "feat/lane6f-island-fold",
       "dirty": false,
       "head": "9b440d9b5",
@@ -1516,8 +1636,20 @@
       "task": ""
     },
     {
+      "ahead": 1,
+      "behind": 1,
+      "branch": "feat/lane18-ccs-frontend-wire",
+      "dirty": false,
+      "head": "9f31abda5",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w34b-jd",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
       "ahead": 2,
-      "behind": 10,
+      "behind": 11,
       "branch": "feat/b18-w43-and-islands",
       "dirty": false,
       "head": "2111fba70",
@@ -1529,7 +1661,7 @@
     },
     {
       "ahead": 0,
-      "behind": 239,
+      "behind": 240,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -1541,7 +1673,7 @@
     },
     {
       "ahead": 0,
-      "behind": 709,
+      "behind": 710,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -1553,7 +1685,7 @@
     },
     {
       "ahead": 0,
-      "behind": 437,
+      "behind": 438,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -1565,7 +1697,7 @@
     },
     {
       "ahead": 1,
-      "behind": 205,
+      "behind": 206,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -1577,7 +1709,7 @@
     },
     {
       "ahead": 1,
-      "behind": 369,
+      "behind": 370,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -1589,7 +1721,7 @@
     },
     {
       "ahead": 1,
-      "behind": 195,
+      "behind": 196,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -1601,7 +1733,7 @@
     },
     {
       "ahead": 5,
-      "behind": 720,
+      "behind": 721,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -1613,7 +1745,7 @@
     },
     {
       "ahead": 1,
-      "behind": 205,
+      "behind": 206,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -1625,7 +1757,7 @@
     },
     {
       "ahead": 1,
-      "behind": 369,
+      "behind": 370,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",
