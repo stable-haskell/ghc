@@ -37,7 +37,13 @@ import java.util.function.IntSupplier;
  * constant, so the {@code ldc}/{@code ldc}/{@code ladd} triple is dead
  * density. Java {@code long} {@code +} wraps mod 2^64 exactly like the
  * reference {@code ladd}, so the folded value is identical on the
- * 64-bit machine model.
+ * 64-bit machine model. A {@code PrimAddInt} with one {@code ConstI64}
+ * {@code 0} operand folds to its other operand alone (Wave 43 slice
+ * 14): {@code 0} is the additive identity of the 64-bit model, so
+ * {@code x + 0 == 0 + x == x} for every {@code long} including
+ * wraparound boundaries, and the {@code ldc 0}/{@code ladd} pair is
+ * dead density on both the forwarded materialization path and the
+ * resident definition site (which becomes a plain copy).
  *
  * <p>Fail-closed: the function is first replayed through a fresh
  * {@link IrV0.Builder} in index order, so every builder refusal
@@ -93,7 +99,13 @@ public final class IrBodyEmitter {
    * intermediate over two {@code ConstI64} operands folds to one
    * {@code ldc} of the wrapped sum (Wave 43 slice 12); the fold
    * dispatches on operand opcodes only, never on specific constant
-   * values. Nodes on this path
+   * values. An add with one {@code ConstI64} {@code 0} operand folds
+   * to its other operand alone at either site (Wave 43 slice 14), so
+   * a forwarded identity materializes just the surviving operand and
+   * a resident or root identity definition becomes a plain copy; the
+   * dispatch tests the operand opcode plus the additive identity
+   * {@code 0} only, never benchmark, symbol, or workload constants.
+   * Nodes on this path
    * are side-effect-free by construction (no eval, enter, or update),
    * so materializing a forwarded node at its consumer in operand order
    * preserves semantics; the recursion depth is bounded by the
@@ -162,6 +174,12 @@ public final class IrBodyEmitter {
             continue;
           }
           int[] ops = n.operands();
+          int surviving = identityOther(func, ops);
+          if (surviving >= 0) {
+            emitValue(cb, func, slot, forwarded, argumentWordSlot, surviving);
+            cb.lstore(slot[i]);
+            continue;
+          }
           if (!forwarded[ops[0]] && !forwarded[ops[1]]) {
             add.emit(cb, new int[] {slot[ops[0]], slot[ops[1]]},
                 new int[] {slot[i]});
@@ -188,9 +206,14 @@ public final class IrBodyEmitter {
    * {@code ConstI64} leaves folds to one {@code ldc} of the wrapped sum
    * instead (Wave 43 slice 12): the triple is pure values, and Java
    * {@code long} {@code +} wraps exactly like {@code ladd}, so the
-   * folded constant is identical. Only side-effect-free nodes reach this
-   * path, so operand-order materialization preserves semantics;
-   * recursion depth is bounded by the validated function size.
+   * folded constant is identical. An intermediate with one
+   * {@code ConstI64} {@code 0} operand materializes just its other
+   * operand instead (Wave 43 slice 14): {@code 0} is the additive
+   * identity, so the {@code ldc 0}/{@code ladd} pair is dead for every
+   * {@code long} including wraparound boundaries. Only side-effect-free
+   * nodes reach this path, so operand-order materialization preserves
+   * semantics; recursion depth is bounded by the validated function
+   * size.
    */
   private static void emitValue(CodeBuilder cb, IrV0.IrFunc func, int[] slot,
       boolean[] forwarded, int argumentWordSlot, int id) {
@@ -211,12 +234,43 @@ public final class IrBodyEmitter {
           cb.ldc(lhs.imm() + rhs.imm());
           return;
         }
+        int surviving = identityOther(func, ops);
+        if (surviving >= 0) {
+          emitValue(cb, func, slot, forwarded, argumentWordSlot, surviving);
+          return;
+        }
         emitValue(cb, func, slot, forwarded, argumentWordSlot, ops[0]);
         emitValue(cb, func, slot, forwarded, argumentWordSlot, ops[1]);
         cb.ladd();
       }
       default -> throw new IrV0.Refused("emitter unknown opcode " + n.opcode());
     }
+  }
+
+  /**
+   * Returns the surviving operand of an additive-identity add (Wave 43
+   * slice 14): when exactly the shape {@code x + 0} or {@code 0 + x}
+   * holds -- one operand a {@code ConstI64} with immediate {@code 0},
+   * the identity element of the 64-bit model -- the result is the other
+   * operand's node id; otherwise {@code -1}. The dispatch tests the
+   * operand opcode plus the identity {@code 0} only: no workload names
+   * or constants participate. The caller
+   * checks the const+const fold first, so a {@code 0 + 0} add folds to
+   * one {@code ldc} there and never reaches this helper with both
+   * operands constant-zero... except at a resident definition site,
+   * where returning either operand's id still folds to the same single
+   * {@code ldc 0} plus the terminal store.
+   */
+  private static int identityOther(IrV0.IrFunc func, int[] ops) {
+    IrV0.Node lhs = func.nodes().get(ops[0]);
+    IrV0.Node rhs = func.nodes().get(ops[1]);
+    if (lhs.opcode() == IrV0.OP_CONST_I64 && lhs.imm() == 0L) {
+      return ops[1];
+    }
+    if (rhs.opcode() == IrV0.OP_CONST_I64 && rhs.imm() == 0L) {
+      return ops[0];
+    }
+    return -1;
   }
 
   /**
