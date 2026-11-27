@@ -23,7 +23,7 @@
 -- wrong.  See Note [HsCppCheck differential oracle] and
 -- See Note [HsCppCheck refusal triad].
 --
--- Usage (run from @native-hs\/hs-cpp@):
+-- Usage (run from @native-hs\/frontend-tools@):
 --
 -- > ghc -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns \
 -- >   -Wincomplete-record-updates -Widentities \

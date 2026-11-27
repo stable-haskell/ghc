@@ -348,7 +348,7 @@ def _ensure_binaries(build_root: Path, ghc_bin: str | None, rebuild: bool) -> di
     objdir.mkdir(parents=True, exist_ok=True)
     includes = [
         "-inative-hs/pure-th",
-        "-inative-hs/bcov2",
+        "-inative-hs/codegen",
         "-inative-hs/mstg",
         "-inative-hs/jstg",
     ]

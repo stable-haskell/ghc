@@ -28,11 +28,11 @@
 --   -hide-all-packages -package base -package bytestring \\
 --   -package containers -package directory -package filepath \\
 --   -package process -package ghc -package ghc-boot \\
---   -inative-hs\/pure-jvm-suite \\
+--   -inative-hs\/driver \\
 --   -inative-hs\/mstg \\
 --   -inative-hs\/codegen -inative-hs\/jstg \\
 --   -inative-hs\/jstg \\
---   -main-is Main native-hs\/pure-jvm-suite\/PureJvmSuiteRunner.hs \\
+--   -main-is Main native-hs\/driver\/PureJvmSuiteRunner.hs \\
 --   -outputdir ... -o ...\/ghc-pure-jvm-suite
 -- @
 module PureJvmBootLinker

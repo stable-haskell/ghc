@@ -86,14 +86,14 @@ stackage-conformance-build: ## Build ghc-stackage-conformance and stackage-confo
 	OUTDIR="$(BUILD_ROOT)/native-cli/stackage-conformance-obj"; mkdir -p "$$OUTDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 30 300 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	 -inative-hs/stackage-conformance -inative-hs/jstg \
-	  native-hs/stackage-conformance/StackageConformanceMain.hs \
+	 -inative-hs/driver -inative-hs/jstg \
+	  native-hs/driver/StackageConformanceMain.hs \
 	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ghc-stackage-conformance"; \
 	timeout -k 30 300 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	 -inative-hs/stackage-conformance -inative-hs/jstg \
-	  native-hs/stackage-conformance/StackageConformanceCheck.hs \
+	 -inative-hs/driver -inative-hs/jstg \
+	  native-hs/driver/StackageConformanceCheck.hs \
 	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stackage-conformance-check"
 
@@ -244,19 +244,19 @@ tool-runtime-roots-check: ## Doc-mirror format controls for tool-runtime records
 
 .PHONY: demo-highlights-build
 .NOTPARALLEL: demo-highlights-build
-demo-highlights-build: ## Strict single-job build of the WO72 demo-highlights builder CLI + acceptance check (PINNED_GHC -Wall -Werror; base/bytestring/containers/directory/filepath/process/time; exact -i closure demo-highlights + jstg; separate owned obj/bin)
+demo-highlights-build: ## Strict single-job build of the WO72 demo-highlights builder CLI + acceptance check (PINNED_GHC -Wall -Werror; base/bytestring/containers/directory/filepath/process/time; exact -i closure driver + jstg; separate owned obj/bin)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/demo-highlights-obj"; mkdir -p "$$OUTDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 900 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package time \
-	 -inative-hs/demo-highlights -inative-hs/jstg \
-	  native-hs/demo-highlights/DemoHighlightsMain.hs \
+	 -inative-hs/driver -inative-hs/jstg \
+	  native-hs/driver/DemoHighlightsMain.hs \
 	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ghc-demo-highlights"; \
 	timeout -k 60 900 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package time \
-	 -inative-hs/demo-highlights -inative-hs/jstg \
-	  native-hs/demo-highlights/DemoHighlightsCheck.hs \
+	 -inative-hs/driver -inative-hs/jstg \
+	  native-hs/driver/DemoHighlightsCheck.hs \
 	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/demo-highlights-check"; \
 	FEOUTDIR="$(BUILD_ROOT)/frontend-obj"; mkdir -p "$$FEOUTDIR" "$(BUILD_ROOT)/frontend/bin"; \
@@ -273,7 +273,7 @@ demo-highlights-check: demo-highlights-build ## Run the WO72 demo-highlights dif
 	if [ -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" ]; then export DH_FRONTEND="$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend"; fi; \
 	if [ -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" ]; then export DH_COMPILER_JAR="$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar"; fi; \
 	if [ -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" ]; then export DH_RTS_JAR="$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar"; fi; \
-	timeout -k 60 7200 "$(BUILD_ROOT)/native-cli/bin/demo-highlights-check" native-hs/demo-highlights nix/demo-highlights-lock.json nix/demo-highlights-sources.nix docs/reports/demo-highlights-results.json docs/reports/DEMO-HIGHLIGHTS-SUITE.md
+	timeout -k 60 7200 "$(BUILD_ROOT)/native-cli/bin/demo-highlights-check" native-hs/driver nix/demo-highlights-lock.json nix/demo-highlights-sources.nix docs/reports/demo-highlights-results.json docs/reports/DEMO-HIGHLIGHTS-SUITE.md
 
 .PHONY: native-tool-runtime-roots-check-build
 .NOTPARALLEL: native-tool-runtime-roots-check-build
@@ -7117,13 +7117,13 @@ check-mstg-canonical-rts: ## Build and run the MSTG 3.0 canonical ghcjvm.rts.* i
 	@set -eu; \
 	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot -package time \
-	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/metadata -inative-hs/wasmgc -inative-hs/host-vm-ffi -inative-hs/driver -inative-hs/pure-th -inative-hs/bcov2 -inative-hs/ghcd -inative-hs/hs-cpp -inative-hs/pkg-cas \
+	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/metadata -inative-hs/wasmgc -inative-hs/driver -inative-hs/pure-th -inative-hs/ghcd -inative-hs/frontend-tools -inative-hs/pkg-cas \
 	  -main-is Main native-hs/mstg/UnifiedMstgDriverMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-drv-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-canonical"; \
 	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot -package time \
-	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/metadata -inative-hs/wasmgc -inative-hs/host-vm-ffi -inative-hs/driver -inative-hs/pure-th -inative-hs/bcov2 -inative-hs/ghcd -inative-hs/hs-cpp -inative-hs/pkg-cas \
+	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/metadata -inative-hs/wasmgc -inative-hs/driver -inative-hs/pure-th -inative-hs/ghcd -inative-hs/frontend-tools -inative-hs/pkg-cas \
 	  -main-is Main native-hs/mstg/MstgCanonicalRtsCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-rts-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-canonical-rts-check"; \
@@ -7260,14 +7260,14 @@ check-multiarch-native: ## Build and run the unified 6-target multi-architecture
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package unix -package array \
-	 -inative-hs/multiarch-native -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
-	  -main-is Main native-hs/multiarch-native/MultiArchNativeMain.hs \
+	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
+	  -main-is Main native-hs/codegen/MultiArchNativeMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/multiarch-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-multiarch-native"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
-	 -inative-hs/multiarch-native -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
-	  -main-is Main native-hs/multiarch-native/MultiArchNativeCheck.hs \
+	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \
+	  -main-is Main native-hs/codegen/MultiArchNativeCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/multiarch-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/multiarch-native-check"; \
 	MSTG_MULTIARCH_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-multiarch-native" \
@@ -7370,14 +7370,14 @@ check-pure-jvm-suite: ## Build and run the 20-workload pure-Haskell StgToMstg ->
 	LIBDIR=$$("$(PINNED_GHC)" --print-libdir); \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package ghc -package ghc-boot \
-	 -inative-hs/pure-jvm-suite -inative-hs/mstg -inative-hs/codegen -inative-hs/jstg \
-	  -main-is Main native-hs/pure-jvm-suite/PureJvmSuiteRunner.hs \
+	 -inative-hs/driver -inative-hs/mstg -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/driver/PureJvmSuiteRunner.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/pure-jvm-run-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-pure-jvm-suite"; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package ghc -package ghc-boot \
-	 -inative-hs/pure-jvm-suite -inative-hs/mstg -inative-hs/codegen -inative-hs/jstg \
-	  -main-is Main native-hs/pure-jvm-suite/PureJvmSuiteCheck.hs \
+	 -inative-hs/driver -inative-hs/mstg -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/driver/PureJvmSuiteCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/pure-jvm-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/pure-jvm-suite-check"; \
 	timeout -k 5 300 "$(BUILD_ROOT)/native-cli/bin/pure-jvm-suite-check" \

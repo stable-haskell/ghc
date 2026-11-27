@@ -25,10 +25,10 @@
 --   -hide-all-packages -package base -package bytestring \\
 --   -package containers -package directory -package filepath \\
 --   -package process -package ghc -package ghc-boot \\
---   -inative-hs\/bcov2 -inative-hs\/mstg -inative-hs\/jstg \\
+--   -inative-hs\/codegen -inative-hs\/mstg -inative-hs\/jstg \\
 --   -inative-hs\/jstg \\
 --   -main-is BcoV2Main \\
---   native-hs\/bcov2\/BcoV2Main.hs \\
+--   native-hs\/codegen\/BcoV2Main.hs \\
 --   -outputdir ... -o ...\/ghc-bcov2
 -- @
 module BcoV2Main

@@ -2,6 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """WO-Q5-REMAINING-ISLANDS: fold residual `native-hs/*` micro-islands into domain packages.
 
+Lane 6F extends the fold with eight more single-purpose islands
+(`bcov2`, `demo-highlights`, `host-vm-ffi`, `hs-cpp`,
+`multiarch-native`, `nofib-scaling`, `pure-jvm-suite`,
+`stackage-conformance`) into `codegen` / `frontend-tools` / `driver`,
+taking `native-hs/` from 28 down to 20 directories.
+
 Regression guard for INV-QUAL-001 island folding: the retired island
 directories must stay gone, every folded file must exist under its
 unified directory, the Makefile must carry the unified `-i` closures
@@ -45,11 +51,26 @@ RETIRED = (
     "native-hs/artifact-abi",
     "native-hs/proc-adapter",
     "native-hs/prune",
+    "native-hs/bcov2",
+    "native-hs/demo-highlights",
+    "native-hs/host-vm-ffi",
+    "native-hs/hs-cpp",
+    "native-hs/multiarch-native",
+    "native-hs/nofib-scaling",
+    "native-hs/pure-jvm-suite",
+    "native-hs/stackage-conformance",
 )
 
 # Every file moved by the fold, grouped by unified directory.
 REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
     "native-hs/frontend-tools": (
+        "HsCppCacheKey.hs",
+        "HsCppCheck.hs",
+        "NativeHsCpp.hs",
+        "NativeUnlit.hs",
+        "hs-cpp.cabal",
+        "corpus/manifest.txt",
+        "corpus/basic.hs",
         "FrontendExecBinding.hs",
         "FrontendExecBindingCheck.hs",
         "FrontendLinkerSupport.hs",
@@ -149,6 +170,31 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "X86_64DirectCompilerMain.hs",
         "X86_64ImageEmit.hs",
         "X86_64SimOracle.hs",
+        "bcov2.cabal",
+        "BcoV2Ast.hs",
+        "BcoV2Bundle.hs",
+        "BcoV2Check.hs",
+        "BcoV2Codec.hs",
+        "BcoV2Interp.hs",
+        "BcoV2Main.hs",
+        "BcoV2Verifier.hs",
+        "MstgToBcoV2.hs",
+        "MstgToBcoV2Moves.hs",
+        "check-hostvmffi.sh",
+        "host-vm-ffi.cabal",
+        "HostVmFfiAst.hs",
+        "HostVmFfiCheck.hs",
+        "HostVmFfiMain.hs",
+        "HostVmFfiSurfaceParser.hs",
+        "HostVmFfiVerifier.hs",
+        "MstgToCilHostFfi.hs",
+        "MstgToJvmHostFfi.hs",
+        "MstgToWasmGcHostFfi.hs",
+        "MultiArchCasStore.hs",
+        "MultiArchNativeCheck.hs",
+        "MultiArchNativeCompiler.hs",
+        "MultiArchNativeMain.hs",
+        "MultiArchTarget.hs",
     ),
     "native-hs/driver": (
         "CanonicalMultibackendCompile.hs",
@@ -189,6 +235,37 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "PruneStageCheck.hs",
         "NativePruneStageCheck.hs",
         "PruneStageJavaCheck.hs",
+        "demo-highlights.cabal",
+        "DemoHighlightsAccept.hs",
+        "DemoHighlightsBuilder.hs",
+        "DemoHighlightsCatalog.hs",
+        "DemoHighlightsCheck.hs",
+        "DemoHighlightsCli.hs",
+        "DemoHighlightsMain.hs",
+        "DemoHighlightsPins.hs",
+        "NofibScalingCheck.hs",
+        "NofibScalingCorpus.hs",
+        "NofibScalingRunner.hs",
+        "PureJvmBootLinker.hs",
+        "PureJvmSuiteCheck.hs",
+        "PureJvmSuiteRunner.hs",
+        "PureJvmWorkloadCorpus.hs",
+        "stackage-conformance.cabal",
+        "StackageBuilder.hs",
+        "StackageCabalParser.hs",
+        "StackageClassifier.hs",
+        "StackageConformanceCheck.hs",
+        "StackageConformanceMain.hs",
+        "StackageDagPlanner.hs",
+        "StackageDiffTriage.hs",
+        "StackageDiffTriageMain.hs",
+        "StackageDrivers.hs",
+        "StackageHashUtil.hs",
+        "StackagePixelFacet.hs",
+        "StackageProcess.hs",
+        "StackageReportEmitter.hs",
+        "StackageSnapshotModel.hs",
+        "StackageTestRunner.hs",
     ),
 }
 
@@ -197,7 +274,9 @@ OLD_ALTERNATION = (
     "mstg-omni|classfile-writer|image-writer|x86_64-codegen|riscv64-codegen|"
     "driver-slice|native-driver|cli-help|installed-resources|"
     "canonical-multibackend|got-info-table|legacy-hi-projector|"
-    "artifact-abi|proc-adapter|prune"
+    "artifact-abi|proc-adapter|prune|"
+    "bcov2|demo-highlights|host-vm-ffi|hs-cpp|"
+    "multiarch-native|nofib-scaling|pure-jvm-suite|stackage-conformance"
 )
 
 STALE_RES = (
@@ -271,6 +350,14 @@ class RemainingIslandFoldTests(unittest.TestCase):
             "artifact-abi",
             "proc-adapter",
             "prune",
+            "bcov2",
+            "demo-highlights",
+            "host-vm-ffi",
+            "hs-cpp",
+            "multiarch-native",
+            "nofib-scaling",
+            "pure-jvm-suite",
+            "stackage-conformance",
         ):
             self.assertNotRegex(text, r"-inative-hs/" + old + r"(?![A-Za-z0-9_-])")
 
@@ -285,6 +372,14 @@ class RemainingIslandFoldTests(unittest.TestCase):
             "native-hs/codegen/GotSplitInfoTableCheck.hs",
             "native-hs/driver/InstalledResourcesCheck.hs",
             "native-hs/driver/SourceToJarCheck.hs",
+            "native-hs/driver/StackageConformanceMain.hs",
+            "native-hs/driver/StackageConformanceCheck.hs",
+            "native-hs/driver/DemoHighlightsMain.hs",
+            "native-hs/driver/DemoHighlightsCheck.hs",
+            "native-hs/driver/PureJvmSuiteRunner.hs",
+            "native-hs/driver/PureJvmSuiteCheck.hs",
+            "native-hs/codegen/MultiArchNativeMain.hs",
+            "native-hs/codegen/MultiArchNativeCheck.hs",
             "native-hs/driver/CanonicalMultibackendCompile.hs",
             "native-hs/mstg/ArtifactAbiCheck.hs",
             "native-hs/driver/SupervisedCaptureCheck.hs",

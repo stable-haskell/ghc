@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Stackage 9.14 conformance campaign reports: committed results stay honest.
 
-The differential campaign (``native-hs/stackage-conformance/``,
+The differential campaign (``native-hs/driver/``,
 ``ghc-stackage-conformance run-all`` over the real Stackage Nightly snapshot
 and live Hackage sdists) writes ``docs/reports/stackage-914-conformance.json``,
 ``docs/reports/STACKAGE-914-CONFORMANCE.md`` and the 2D pixel-matrix facet

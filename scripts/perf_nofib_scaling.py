@@ -3,7 +3,7 @@
 """NoFib multi-speed (fast/norm/slow) input-size/time scaling visualizations.
 
 Reads ``docs/reports/nofib-scaling-multibackend.json`` (produced by the
-``native-hs/nofib-scaling/`` Haskell harness plus the JVM
+``native-hs/driver/`` Haskell harness plus the JVM
 ``fast``/``norm``/``slow`` NoFib summaries from ``perf-history.json``)
 and renders:
 
@@ -463,7 +463,7 @@ def render_nofib_scaling_md(snapshot: dict, scaling_data: dict) -> str:
 # ---------------------------------------------------------------------------
 
 # Corpus order and categories mirror
-# ``native-hs/nofib-scaling/NofibScalingCorpus.hs`` (verified by
+# ``native-hs/driver/NofibScalingCorpus.hs`` (verified by
 # ``NofibScalingCheck``: program names, tier sizes and categories).
 NOFIB_SCALING_PROGRAMS: tuple[tuple[str, str], ...] = (
     ("tak", "imaginary"),
@@ -620,7 +620,7 @@ def build_nofib_scaling_dataset(
         "measurements": measurements,
         "meta": {
             "generator": "scripts/perf_nofib_scaling.py --build (WO77)",
-            "runner": ("native-hs/nofib-scaling/NofibScalingRunner.hs "
+            "runner": ("native-hs/driver/NofibScalingRunner.hs "
                        "under ghc -O2; warm means, genuineness checksums, "
                        "exact stdout bytes"),
             "perf_history_snapshot": snapshot_id,

@@ -16,7 +16,7 @@ never compared; native stderr is only a diagnostic.
 
 Coverage has two legs:
 
-* the committed ``native-hs/hs-cpp/corpus/manifest.txt`` corpus (basic
+* the committed ``native-hs/frontend-tools/corpus/manifest.txt`` corpus (basic
   directives, ``MIN_VERSION_*`` function macros, quotes, traditional
   entry spacing, ``#if`` expressions, includes, predefined macros, plus
   the malformed-input refusal battery), copied into a scratch work dir;
@@ -41,7 +41,7 @@ native driver, recorded in the report, and every other byte is compared
 exactly.
 
 The native side runs inside one compiled Haskell driver (built once from
-``native-hs/hs-cpp/*.hs`` with the pinned system GHC) that calls
+``native-hs/frontend-tools/*.hs`` with the pinned system GHC) that calls
 ``NativeHsCpp.cppPreprocess`` and ``NativeUnlit.unlit`` in-process: the
 driver itself is a subprocess boundary, the preprocessing is not.
 
@@ -67,8 +67,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CORPUS_DIR = ROOT / "native-hs/hs-cpp" / "corpus"
-HS_SRC_DIR = ROOT / "native-hs/hs-cpp"
+CORPUS_DIR = ROOT / "native-hs/frontend-tools" / "corpus"
+HS_SRC_DIR = ROOT / "native-hs/frontend-tools"
 MANIFEST_PATH = CORPUS_DIR / "manifest.txt"
 DEFAULT_REPORT = ROOT / "docs" / "reports" / "hs-cpp-oracle.json"
 

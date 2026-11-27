@@ -2,7 +2,7 @@
 -- Build description for the PureTH hermetic metaprogramming engine.
 -- Compiled with the pinned GHC 9.14 oracle:
 --   ghc -O1 -Wall -Werror --make
--- (see sibling bcov2 build notes for the package set).
+-- (see sibling codegen/bcov2 build notes for the package set).
 cabal-version:      2.4
 name:               pure-th
 version:            0.1.0.0
@@ -27,7 +27,7 @@ library
   import:           warnings
   hs-source-dirs:
       .
-      ../bcov2
+      ../codegen
       ../mstg
       ../jstg
       ../jstg
@@ -51,7 +51,7 @@ executable ghc-pure-th
   import:           warnings
   hs-source-dirs:
       .
-      ../bcov2
+      ../codegen
       ../mstg
       ../jstg
       ../jstg
@@ -84,7 +84,7 @@ executable pure-th-check
   import:           warnings
   hs-source-dirs:
       .
-      ../bcov2
+      ../codegen
       ../mstg
       ../jstg
       ../jstg
@@ -118,7 +118,7 @@ executable pure-th-pipeline-check
   import:           warnings
   hs-source-dirs:
       .
-      ../bcov2
+      ../codegen
       ../mstg
       ../jstg
       ../jstg
@@ -153,7 +153,7 @@ executable pure-th-live-probe
   import:           warnings
   hs-source-dirs:
       .
-      ../bcov2
+      ../codegen
       ../mstg
       ../mstg
       ../mstg

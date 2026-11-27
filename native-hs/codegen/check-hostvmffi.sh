@@ -3,8 +3,8 @@
 # (ADR 0032) suite without touching the root Makefile.
 #
 # Builds with the pinned GHC (`-Wall -Werror`, boot packages only):
-#   * `ghc-host-vm-ffi` CLI (native-hs/host-vm-ffi/HostVmFfiMain.hs)
-#   * `host-vm-ffi-check`   (native-hs/host-vm-ffi/HostVmFfiCheck.hs)
+#   * `ghc-host-vm-ffi` CLI (native-hs/codegen/HostVmFfiMain.hs)
+#   * `host-vm-ffi-check`   (native-hs/codegen/HostVmFfiCheck.hs)
 # then runs the check with `GHC_HOST_VM_FFI` pointed at the fresh CLI,
 # so the CLI end-to-end, poisoned-PATH (INV-COMP-006), live Temurin 25,
 # live GraalVM 25, live .NET 10.0.302 and live Node.js 24 (V8) legs all
@@ -30,17 +30,17 @@ cd "$ROOT"
 COMMON="-O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
   -package base -package bytestring -package containers \
   -package directory -package filepath \
-  -inative-hs/host-vm-ffi -inative-hs/clr \
+  -inative-hs/codegen -inative-hs/clr \
   -inative-hs/codegen -inative-hs/jstg \
   -inative-hs/wasmgc"
 # shellcheck disable=SC2086
 timeout -k 10 600 "$GHC" --make $COMMON \
-  -main-is Main native-hs/host-vm-ffi/HostVmFfiMain.hs \
+  -main-is Main native-hs/codegen/HostVmFfiMain.hs \
   -outputdir "$CLI_OBJ" \
   -o "$BIN/ghc-host-vm-ffi"
 # shellcheck disable=SC2086
 timeout -k 10 600 "$GHC" --make $COMMON -package process \
-  -main-is Main native-hs/host-vm-ffi/HostVmFfiCheck.hs \
+  -main-is Main native-hs/codegen/HostVmFfiCheck.hs \
   -outputdir "$CHK_OBJ" \
   -o "$BIN/host-vm-ffi-check"
 GHC_HOST_VM_FFI="$BIN/ghc-host-vm-ffi" \

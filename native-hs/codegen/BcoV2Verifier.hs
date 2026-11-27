@@ -20,7 +20,7 @@
 -- number of updates; an explicit fuel bound backs that argument and reports
 -- 'FuelExhausted' instead of looping if the invariant is ever violated.
 --
--- AST divergence note (integration): @native-hs\/bcov2\/BcoV2Ast.hs@ did not
+-- AST divergence note (integration): @native-hs\/codegen\/BcoV2Ast.hs@ did not
 -- exist when this verifier was written, so the minimal artifact AST the
 -- verifier needs is mirrored locally ('BcoV2Artifact' and friends). When the
 -- canonical AST lands, this module should be re-pointed at it (or the two

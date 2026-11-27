@@ -73,7 +73,7 @@ mkdir -p "${OUTDIR}" "${BINDIR}" "${ARTDIR}"
 
 INCLUDES="\
   -inative-hs/pure-th \
-  -inative-hs/bcov2 \
+  -inative-hs/codegen \
   -inative-hs/mstg \
   -inative-hs/mstg \
   -inative-hs/mstg \

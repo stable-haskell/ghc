@@ -3,7 +3,7 @@
 """Stackage 9.14 conformance campaign driver.
 
 Thin, honest orchestration around the pure-Haskell
-``ghc-stackage-conformance`` CLI (``native-hs/stackage-conformance/``):
+``ghc-stackage-conformance`` CLI (``native-hs/driver/``):
 
 - ``prefetch``: stage verified Hackage sdists for the snapshot's pinned
   tier packages by copying already-fetched store/campaign tarballs and

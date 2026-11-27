@@ -66,7 +66,7 @@ its pinned stdout byte-for-byte; empty stdout never matches.
 The remaining four apps are recorded as upstream-library-backed
 drivers with their pinned versions, on-disk evidence, and the one
 full-executable blocker each (mirroring
-``native-hs/demo-highlights/DemoHighlightsCli.hs``); the matrix
+``native-hs/driver/DemoHighlightsCli.hs``); the matrix
 verifies the evidence files exist and carry the pinned version pins.
 Live-probe apps keep their honest full-executable blocker too: the
 kernel probes pass, the full binary link stays explicitly blocked.
@@ -1778,25 +1778,25 @@ APPS: list[dict] = [
                 "stay blocked; pure profile runs the frame/WHNF probes"},
     {"name": "alex", "package": "alex",
      "version": "3.5.4.0", "kind": "library-driver",
-     "evidence": [["native-hs/demo-highlights/DemoHighlightsPins.hs",
+     "evidence": [["native-hs/driver/DemoHighlightsPins.hs",
                    "alex-3.5.4.0.tar.gz"]],
      "blocker": "codegen still needs a staged binary for its own "
                 "test suite before the full executable is claimed"},
     {"name": "happy", "package": "happy",
      "version": "2.1.7", "kind": "library-driver",
-     "evidence": [["native-hs/demo-highlights/DemoHighlightsPins.hs",
+     "evidence": [["native-hs/driver/DemoHighlightsPins.hs",
                    "happy-2.1.7.tar.gz"]],
      "blocker": "grammar staging needs CPP plus MagicHash handling "
                 "before the full executable links"},
     {"name": "hscolour", "package": "hscolour",
      "version": "1.25", "kind": "library-driver",
-     "evidence": [["native-hs/demo-highlights/DemoHighlightsPins.hs",
+     "evidence": [["native-hs/driver/DemoHighlightsPins.hs",
                    "hscolour-1.25.tar.gz"]],
      "blocker": "top-level dispatcher pulls backends the loader "
                 "refuses; library driver only"},
     {"name": "ShellCheck", "package": "ShellCheck",
      "version": "0.11.0", "kind": "library-driver",
-     "evidence": [["native-hs/demo-highlights/DemoHighlightsPins.hs",
+     "evidence": [["native-hs/driver/DemoHighlightsPins.hs",
                    "ShellCheck-0.11.0.tar.gz"]],
      "blocker": "JSON/formatter units stay pending linkage; AST "
                 "driver only"},

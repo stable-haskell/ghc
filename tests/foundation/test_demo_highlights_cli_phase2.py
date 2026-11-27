@@ -3,7 +3,7 @@
 """Phase-2 gate for the Demo Highlights CLI differential harness.
 
 Static checks only (no JVM execution): the new
-``native-hs/demo-highlights/DemoHighlightsCli.hs`` harness must pin one
+``native-hs/driver/DemoHighlightsCli.hs`` harness must pin one
 CLI vector per flagship app, carry the INV-QUAL-007 + / - / regression
 triad, classify every full-executable blocker, and stay wired into
 ``DemoHighlightsCheck.hs`` and the cabal package.
@@ -15,9 +15,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CLI = ROOT / "native-hs/demo-highlights/DemoHighlightsCli.hs"
-CHECK = ROOT / "native-hs/demo-highlights/DemoHighlightsCheck.hs"
-CABAL = ROOT / "native-hs/demo-highlights/demo-highlights.cabal"
+CLI = ROOT / "native-hs/driver/DemoHighlightsCli.hs"
+CHECK = ROOT / "native-hs/driver/DemoHighlightsCheck.hs"
+CABAL = ROOT / "native-hs/driver/demo-highlights.cabal"
 APPS = ("hscolour", "alex", "happy", "ShellCheck", "cabal-install", "ghcup", "pandoc")
 PARTIAL_RE = re.compile(r"\b(head|tail|init|last|fromJust|!!|read)\b")
 
