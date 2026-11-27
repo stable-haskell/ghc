@@ -410,6 +410,147 @@ class DependencyGraphTriadTest(unittest.TestCase):
         self.assertEqual(render.render_md(ctx), md)
 
 
+class SugiyamaCrossingMinimizationTest(unittest.TestCase):
+    """+ / - / regression triad for WO-DASHBOARD-SUGIYAMA-DAG (INV-QUAL-007)."""
+
+    @staticmethod
+    def _track_layers_edges(tracks):
+        by_id = {t["id"]: t for t in tracks}
+        live = [t for t in tracks if t.get("status") != "ISOLATED"]
+        depths = render.dep_layers(tracks)
+        cols = {0: [], 1: [], 2: [], 3: []}
+        for t in live:
+            cols[render.dep_column(depths.get(t["id"], 0))].append(t["id"])
+        depmap = {t["id"]: [d for d in (t.get("depends_on") or [])
+                            if d in by_id
+                            and by_id[d].get("status") != "ISOLATED"]
+                  for t in live}
+        edges = [(d, tid) for tid in sorted(depmap)
+                 for d in sorted(depmap[tid])]
+        rank = {}
+        for t in live:
+            pri = {"P0": 0, "P1": 1, "P2": 2}.get(t.get("priority"), 3)
+            stat = {"DONE": 0, "ACTIVE": 1, "PROD CUTOVER": 2,
+                    "QUALIFYING": 3, "ISOLATED": 4}.get(t.get("status"), 5)
+            rank[t["id"]] = (stat, pri)
+        return [cols[i] for i in range(4)], edges, rank
+
+    def test_positive_inverted_pairs_reach_zero(self):
+        layers = [["a1", "a2"], ["b1", "b2"], ["c1", "c2"]]
+        edges = [("a1", "b2"), ("a2", "b1"),
+                 ("b1", "c2"), ("b2", "c1")]
+        before = render.count_layer_crossings(layers, edges)
+        self.assertEqual(before, 2)
+        ordered = render.minimize_dag_crossings(
+            [list(layer) for layer in layers], list(edges))
+        self.assertEqual(render.count_layer_crossings(ordered, edges), 0)
+        # K_{2,2} bipartite tangle untangles completely.
+        k_layers, k_edges = [["a1", "a2"], ["b1", "b2"]], [
+            ("a1", "b2"), ("a2", "b1")]
+        self.assertEqual(render.count_layer_crossings(k_layers, k_edges), 1)
+        k_ordered = render.minimize_dag_crossings(
+            [list(layer) for layer in k_layers], k_edges)
+        self.assertEqual(
+            render.count_layer_crossings(k_ordered, k_edges), 0)
+
+    def test_positive_span_edge_projection_reaches_zero(self):
+        layers = [["s"], ["m1", "m2"], ["t1", "t2"]]
+        edges = [("s", "m1"), ("s", "m2"), ("m1", "t2"),
+                 ("m2", "t1"), ("s", "t1")]
+        before = render.count_layer_crossings(layers, edges)
+        self.assertEqual(before, 1)
+        ordered = render.minimize_dag_crossings(
+            [list(layer) for layer in layers], list(edges))
+        self.assertEqual(render.count_layer_crossings(ordered, edges), 0)
+
+    def test_positive_real_dag_strictly_reduced_and_deterministic(self):
+        ctx = _live_context()
+        layers, edges, rank = self._track_layers_edges(ctx["tracks"])
+        snapshot = [list(layer) for layer in layers]
+        before = render.count_layer_crossings(layers, edges)
+        self.assertGreater(before, 0)
+        first = render.minimize_dag_crossings(layers, edges, rank)
+        after = render.count_layer_crossings(first, edges)
+        self.assertLess(after, before)
+        # Deterministic: repeated calls return identical node ordering,
+        # and inputs are never mutated.
+        self.assertEqual(first,
+                         render.minimize_dag_crossings(layers, edges, rank))
+        self.assertEqual(layers, snapshot)
+        self.assertEqual(
+            first, render.minimize_dag_crossings(
+                [list(layer) for layer in layers], list(edges), dict(rank)))
+
+    def test_negative_degenerate_inputs_fail_closed(self):
+        self.assertEqual(render.count_layer_crossings([], []), 0)
+        self.assertEqual(render.count_layer_crossings(None, None), 0)
+        self.assertEqual(render.minimize_dag_crossings([], []), [])
+        self.assertEqual(render.minimize_dag_crossings(None, None), [])
+        self.assertEqual(render.minimize_dag_crossings([["only"]], []),
+                         [["only"]])
+        # Disconnected components: no edges, every node preserved exactly.
+        disc = [["a", "b"], ["c", "d"]]
+        ordered = render.minimize_dag_crossings(
+            [list(layer) for layer in disc], [])
+        self.assertEqual(render.count_layer_crossings(ordered, []), 0)
+        self.assertEqual(
+            sorted(n for layer in ordered for n in layer),
+            ["a", "b", "c", "d"])
+        self.assertEqual(
+            ordered, render.minimize_dag_crossings(disc, []))
+        # Self-loops, dangling endpoints, and malformed entries are
+        # ignored without crashing or dropping nodes.
+        layers = [["a"], ["b"]]
+        junk = [("a", "a"), ("a", "ghost"), ("ghost", "b"),
+                ("a",), None, "abc", 42]
+        self.assertEqual(render.count_layer_crossings(layers, junk), 0)
+        ordered = render.minimize_dag_crossings(
+            [list(layer) for layer in layers], list(junk))
+        self.assertEqual(
+            sorted(n for layer in ordered for n in layer), ["a", "b"])
+
+    def test_regression_all_tracks_and_slices_preserved(self):
+        ctx = _live_context()
+        layers, edges, rank = self._track_layers_edges(ctx["tracks"])
+        want_tracks = {t["id"] for t in ctx["tracks"]
+                       if t.get("status") != "ISOLATED"}
+        self.assertEqual(len(want_tracks), 19)
+        self.assertEqual(len(ctx["tracks"]), 20)
+        ordered = render.minimize_dag_crossings(layers, edges, rank)
+        got_tracks = [n for layer in ordered for n in layer]
+        self.assertEqual(len(got_tracks), len(set(got_tracks)))
+        self.assertEqual(set(got_tracks), want_tracks)
+        slices = [m for t in ctx["tracks"]
+                  if t.get("status") != "ISOLATED"
+                  for m in t.get("missing_to_100", []) or []
+                  if isinstance(m, dict) and m.get("id")]
+        want_slices = {m["id"] for m in slices}
+        by_state = {"READY_PARALLEL": 0, "IN_FLIGHT": 1, "DEP_GATED": 2}
+        cols = {0: [], 1: [], 2: []}
+        for m in slices:
+            cols[by_state.get(m.get("state"), 2)].append(m["id"])
+        in_layers = [[sid for sid in cols[ci]] for ci in range(3)]
+        out_layers = render.minimize_dag_crossings(in_layers, [])
+        got_slices = [n for layer in out_layers for n in layer]
+        self.assertEqual(len(got_slices), len(set(got_slices)))
+        self.assertEqual(set(got_slices), want_slices)
+        # Rendered DAGs still carry every node exactly once with the
+        # restrained resting opacity and hover-highlight wiring.
+        tracks_svg = render.render_dep_tracks_svg(ctx)
+        slices_svg = render.render_dep_slices_svg(ctx)
+        for tid in want_tracks:
+            self.assertIn(f'data-id="{tid}"', tracks_svg)
+        # All 20 tracks render, including the isolated add-on box.
+        for t in ctx["tracks"]:
+            self.assertIn(f'data-id="{t["id"]}"', tracks_svg)
+        for sid in want_slices:
+            self.assertIn(f'data-id="{sid}"', slices_svg)
+        self.assertNotIn('opacity="0.65"', tracks_svg + slices_svg)
+        self.assertIn('opacity="0.42"', tracks_svg)
+        self.assertIn(".edge.hl", render.CSS)
+        self.assertIn("classList.toggle('hl'", render.JS)
+
+
 class PriorityResourceTriadTest(unittest.TestCase):
     """+ / - / regression triad for Lane 8 priority + resource-class
     metadata (INV-QUAL-007)."""

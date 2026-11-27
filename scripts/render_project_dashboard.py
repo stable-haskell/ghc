@@ -942,6 +942,145 @@ def dep_column(layer: int) -> int:
     return 0 if layer <= 0 else (1 if layer == 1 else (2 if layer == 2 else 3))
 
 
+# Note [Sugiyama DAG crossing minimization]: the Track DAG and Remaining
+# Work DAG are layered graphs (one column per layer) drawn with straight
+# edges. Two edges visibly cross inside a layer gap exactly when their
+# endpoint orders invert there, so before layout we run a small
+# deterministic Sugiyama pass: 6 alternating forward/backward barycenter
+# sweeps (orphan nodes sink to the bottom so they never split connected
+# chains) followed by adjacent-transpose hill climbing on the exact
+# crossing count. Tie-breaking is a fixed caller-supplied rank (track
+# priority P0 < P1 < P2 with DONE before ACTIVE; slice resource class)
+# with node id as the final key, so repeated renders are byte-identical.
+def count_layer_crossings(layers, edges) -> int:
+    """Exact straight-line edge-crossing count for a layered ordering.
+
+    ``layers`` is a sequence of layers, each an ordered list of node ids
+    (top to bottom). ``edges`` is an iterable of ``(src, dst)`` pairs.
+    Adjacent-layer edges cross when their endpoint orders invert; edges
+    spanning several layers are projected by normalized vertical order
+    (linear interpolation between endpoint positions) and each layer gap
+    they cross in is counted. Self-loops, dangling endpoints, same-layer
+    edges, and malformed entries are ignored (fail closed).
+    """
+    ordered = [list(layer) for layer in (layers or [])]
+    pos: dict = {}
+    norm: dict = {}
+    for li, layer in enumerate(ordered):
+        denom = len(layer) - 1 if len(layer) > 1 else 1
+        for oi, nid in enumerate(layer):
+            if nid not in pos:
+                pos[nid] = (li, oi)
+                norm[nid] = oi / denom
+
+    def _yat(a, b, la, lb, at):
+        na, nb = norm[a], norm[b]
+        if lb == la:
+            return na
+        return na + (nb - na) * ((at - la) / (lb - la))
+
+    pairs = []
+    for entry in edges or []:
+        try:
+            src, dst = entry
+        except (TypeError, ValueError):
+            continue
+        if src == dst or src not in pos or dst not in pos:
+            continue
+        pairs.append((src, dst))
+    total = 0
+    for i in range(len(pairs)):
+        a1, b1 = pairs[i]
+        la1, lb1 = pos[a1][0], pos[b1][0]
+        if la1 == lb1:
+            continue
+        lo1, hi1 = (la1, lb1) if la1 < lb1 else (lb1, la1)
+        for j in range(i + 1, len(pairs)):
+            a2, b2 = pairs[j]
+            la2, lb2 = pos[a2][0], pos[b2][0]
+            if la2 == lb2:
+                continue
+            lo2, hi2 = (la2, lb2) if la2 < lb2 else (lb2, la2)
+            glo, ghi = max(lo1, lo2), min(hi1, hi2)
+            for gap in range(glo, ghi):
+                if ((_yat(a1, b1, la1, lb1, gap)
+                        - _yat(a2, b2, la2, lb2, gap))
+                        * (_yat(a1, b1, la1, lb1, gap + 1)
+                           - _yat(a2, b2, la2, lb2, gap + 1)) < 0):
+                    total += 1
+    return total
+
+
+def minimize_dag_crossings(layers, edges, tiebreak=None):
+    """Reorder layered node ids to reduce edge crossings (Sugiyama).
+
+    Runs 6 alternating forward (L0 -> L1 -> ...) and backward sweeps
+    ordering each layer by the barycenter (mean normalized position) of
+    its connected neighbors in the adjacent layer, then up to 4
+    adjacent-transpose passes that commit any strictly improving swap.
+    ``tiebreak`` maps node id to a rank tuple used before the final
+    node-id key. Inputs are never mutated; every input node appears
+    exactly once in the returned layers, even for empty, singleton, or
+    disconnected graphs.
+    """
+    cur = [list(layer) for layer in (layers or [])]
+    ranks = tiebreak or {}
+    members = set()
+    for layer in cur:
+        members.update(layer)
+    adj: dict = {nid: set() for nid in members}
+    for entry in edges or []:
+        try:
+            src, dst = entry
+        except (TypeError, ValueError):
+            continue
+        if src == dst or src not in adj or dst not in adj:
+            continue
+        adj[src].add(dst)
+        adj[dst].add(src)
+    for sweep in range(6):
+        forward = (sweep % 2 == 0)
+        order = range(1, len(cur)) if forward else range(len(cur) - 2, -1, -1)
+        for k in order:
+            ref = cur[k - 1] if forward else cur[k + 1]
+            denom = len(ref) - 1 if len(ref) > 1 else 1
+            refpos = {nid: oi / denom for oi, nid in enumerate(ref)}
+            scored = []
+            for nid in cur[k]:
+                vals = [refpos[u] for u in adj.get(nid, ()) if u in refpos]
+                if vals:
+                    scored.append((0, sum(vals) / len(vals),
+                                  ranks.get(nid, ()), str(nid), nid))
+                else:
+                    scored.append((1, 0.0, ranks.get(nid, ()),
+                                  str(nid), nid))
+            scored.sort(key=lambda t: (t[0], t[1], t[2], t[3]))
+            cur[k] = [t[4] for t in scored]
+    for _ in range(4):
+        improved = False
+        for k in range(len(cur)):
+            i = 0
+            while i + 1 < len(cur[k]):
+                before = count_layer_crossings(cur, edges)
+                cur[k][i], cur[k][i + 1] = cur[k][i + 1], cur[k][i]
+                if count_layer_crossings(cur, edges) < before:
+                    improved = True
+                    i += 2
+                else:
+                    cur[k][i], cur[k][i + 1] = cur[k][i + 1], cur[k][i]
+                    i += 1
+        if not improved:
+            break
+    return cur
+
+
+def _dep_port_offset(idx: int, degree: int) -> float:
+    """Vertical port offset spreading parallel edges from one hub node."""
+    if degree <= 1:
+        return 0.0
+    return max(-12.0, min(12.0, 4.0 * (idx - (degree - 1) / 2.0)))
+
+
 def dep_closure(depmap: dict[str, list[str]]) -> tuple[dict[str, set[str]],
                                                        dict[str, set[str]]]:
     up: dict[str, set[str]] = {k: set() for k in depmap}
@@ -1124,6 +1263,28 @@ def render_dep_tracks_svg(ctx: dict) -> str:
                         if d in by_id and by_id[d].get("status") != "ISOLATED"]
               for t in tracks}
     up, down = dep_closure(depmap)
+    # See Note [Sugiyama DAG crossing minimization].
+    _rank = {}
+    for t in tracks:
+        _pri = {"P0": 0, "P1": 1, "P2": 2}.get(t.get("priority"), 3)
+        _stat = {"DONE": 0, "ACTIVE": 1, "PROD CUTOVER": 2,
+                 "QUALIFYING": 3, "ISOLATED": 4}.get(t.get("status"), 5)
+        _rank[t["id"]] = (_stat, _pri)
+    _edges = [(d, tid) for tid in sorted(depmap) for d in sorted(depmap[tid])]
+    _ordered = minimize_dag_crossings(
+        [[t["id"] for t in cols[ci]] for ci in range(4)], _edges, _rank)
+    for ci in range(4):
+        cols[ci] = [by_id[nid] for nid in _ordered[ci] if nid in by_id]
+    _outs: dict[str, list[str]] = {tid: [] for tid in depmap}
+    _ins: dict[str, list[str]] = {tid: [] for tid in depmap}
+    for _frm, _to in _edges:
+        if _frm in _outs and _to in _ins:
+            _outs[_frm].append(_to)
+            _ins[_to].append(_frm)
+    _sy_off = {(f, t): _dep_port_offset(i, len(_outs[f]))
+               for f in _outs for i, t in enumerate(_outs[f])}
+    _ty_off = {(f, t): _dep_port_offset(i, len(_ins[t]))
+               for t in _ins for i, f in enumerate(_ins[t])}
     pos: dict[str, tuple[int, int]] = {}
     for ci in range(4):
         for row, t in enumerate(cols[ci]):
@@ -1159,8 +1320,9 @@ def render_dep_tracks_svg(ctx: dict) -> str:
             continue
         x1, y1 = pos[frm]
         x2, y2 = pos[to]
-        sx, sy = x1 + DEP_NODE_W, y1 + DEP_NODE_H / 2
-        tx, ty = x2, y2 + DEP_NODE_H / 2
+        sx = x1 + DEP_NODE_W
+        sy = y1 + DEP_NODE_H / 2 + _sy_off.get((frm, to), 0.0)
+        tx, ty = x2, y2 + DEP_NODE_H / 2 + _ty_off.get((frm, to), 0.0)
         mx = (sx + tx) / 2
         active = to in working
         parts.append(
@@ -1169,7 +1331,7 @@ def render_dep_tracks_svg(ctx: dict) -> str:
             f' d="M {sx:.1f},{sy:.1f} C {mx:.1f},{sy:.1f} {mx:.1f},{ty:.1f}'
             f' {tx:.1f},{ty:.1f}" fill="none"'
             f' stroke="{"var(--accent-active)" if active else "var(--border-strong)"}"'
-            ' stroke-width="1.3" opacity="0.65"'
+            ' stroke-width="1.3" opacity="0.42"'
             f' marker-end="url(#{ "dep-arrow-active" if active else "dep-arrow"})"/>')
     for t in tracks:
         tid = t["id"]
@@ -1251,6 +1413,26 @@ def render_dep_slices_svg(ctx: dict) -> str:
         dep = s.get("dep", "none")
         depmap[s["id"]] = [dep] if isinstance(dep, str) and dep in by_id else []
     up, down = dep_closure(depmap)
+    # See Note [Sugiyama DAG crossing minimization].
+    _rc_rank = {"L": 0, "M": 1, "H": 2, "X": 3}
+    _sliced = minimize_dag_crossings(
+        [[s["id"] for s in cols[ci]] for ci in range(3)],
+        [(d, sid) for sid in sorted(depmap) for d in sorted(depmap[sid])],
+        {sid: (_rc_rank.get(by_id[sid].get("resource_class"), 4),)
+         for sid in depmap if sid in by_id})
+    for ci in range(3):
+        cols[ci] = [by_id[nid] for nid in _sliced[ci] if nid in by_id]
+    _souts: dict[str, list[str]] = {sid: [] for sid in depmap}
+    _sins: dict[str, list[str]] = {sid: [] for sid in depmap}
+    for sid in sorted(depmap):
+        for dep in sorted(depmap[sid]):
+            if dep in _souts:
+                _souts[dep].append(sid)
+                _sins[sid].append(dep)
+    _ssy = {(f, t): _dep_port_offset(i, len(_souts[f]))
+            for f in _souts for i, t in enumerate(_souts[f])}
+    _sty = {(f, t): _dep_port_offset(i, len(_sins[t]))
+            for t in _sins for i, f in enumerate(_sins[t])}
     pos: dict[str, tuple[int, int]] = {}
     for ci in range(3):
         for row, s in enumerate(cols[ci]):
@@ -1280,8 +1462,9 @@ def render_dep_slices_svg(ctx: dict) -> str:
                 continue
             x1, y1 = pos[dep]
             x2, y2 = pos[s["id"]]
-            sx, sy = x1 + DEP_NODE_W, y1 + DEP_NODE_H / 2
-            tx, ty = x2, y2 + DEP_NODE_H / 2
+            sx = x1 + DEP_NODE_W
+            sy = y1 + DEP_NODE_H / 2 + _ssy.get((dep, s["id"]), 0.0)
+            tx, ty = x2, y2 + DEP_NODE_H / 2 + _sty.get((dep, s["id"]), 0.0)
             mx = (sx + tx) / 2
             active = s.get("state") == "IN_FLIGHT"
             parts.append(
@@ -1295,7 +1478,7 @@ def render_dep_slices_svg(ctx: dict) -> str:
                 f' d="M {sx:.1f},{sy:.1f} C {mx:.1f},{sy:.1f} {mx:.1f},{ty:.1f}'
                 f' {tx:.1f},{ty:.1f}" fill="none"'
                 ' stroke="var(--border-strong)"')
-            parts.append(' stroke-width="1.3" opacity="0.65"'
+            parts.append(' stroke-width="1.3" opacity="0.42"'
                          f' marker-end="url(#{ "slice-arrow-active" if active else "slice-arrow"})"/>')
     for s in slices:
         x, y = pos[s["id"]]
@@ -2197,7 +2380,9 @@ details.track-row[open] > summary .chev { transform: rotate(90deg); color: var(-
 .dnode .dt, .dnode .dm { pointer-events: none; }
 .dnode:focus { outline: none; }
 .dnode:focus rect:first-of-type { stroke: var(--accent-prod); stroke-width: 2; }
-.edge.to-active { opacity: 0.9; }
+.edge { opacity: 0.42; }
+.edge.to-active { opacity: 0.45; }
+.edge.hl { opacity: 1; stroke-width: 1.8; }
 .dnode.dim, .edge.dim { opacity: 0.22; }
 .dnode.up rect:nth-of-type(2) { stroke: var(--accent-engine); stroke-width: 2; }
 .dnode.down rect:nth-of-type(2) { stroke: var(--accent-prod); stroke-width: 2; }
@@ -2287,9 +2472,11 @@ document.querySelectorAll('#dag-'+dagMode+' .dnode').forEach(function(m){
 var id=m.getAttribute('data-id');m.classList.toggle('dim',!k[id]);
 m.classList.toggle('up',up.indexOf(id)>=0);m.classList.toggle('down',dn.indexOf(id)>=0)});
 document.querySelectorAll('#dag-'+dagMode+' .edge').forEach(function(e){
-e.classList.toggle('dim',!(k[e.getAttribute('data-from')]&&k[e.getAttribute('data-to')]))})});
+var kept=k[e.getAttribute('data-from')]&&k[e.getAttribute('data-to')];
+e.classList.toggle('dim',!kept);e.classList.toggle('hl',!!kept)})});
 n.addEventListener('mouseleave',function(){
 document.querySelectorAll('#dag-'+dagMode+' .dim').forEach(function(m){m.classList.remove('dim')});
+document.querySelectorAll('#dag-'+dagMode+' .hl').forEach(function(m){m.classList.remove('hl')});
 document.querySelectorAll('#dag-'+dagMode+' .up').forEach(function(m){m.classList.remove('up')});
 document.querySelectorAll('#dag-'+dagMode+' .down').forEach(function(m){m.classList.remove('down')})});
 n.addEventListener('click',function(){var t=document.getElementById('track-'+n.getAttribute('data-id'));
