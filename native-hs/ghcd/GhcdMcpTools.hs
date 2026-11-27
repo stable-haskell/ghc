@@ -67,6 +67,10 @@ module GhcdMcpTools
   , mcpRenameSymbol
   , mcpHotSwapDiff
   , renamePlanForName
+    -- * Slice 20 dependency-graph impact scope
+  , SccImpact (..)
+  , mcpSccImpact
+  , renderSccImpact
   ) where
 
 import Control.Concurrent.MVar (MVar)
@@ -1355,16 +1359,18 @@ toolNames =
 -- shadow inspection and hot-swap status (@ghcd.shadow_inspect@,
 -- @ghcd.hotswap_status@), the Slice 17 cross references,
 -- watchpoints and symbol search (@ghcd.cross_refs@,
--- @ghcd.watchpoint@, @ghcd.symbol_search@), and the Slice 19
+-- @ghcd.watchpoint@, @ghcd.symbol_search@), the Slice 19
 -- unified call hierarchy (@ghcd.call_hierarchy@,
--- @ghcd_call_hierarchy@). They stay out of
+-- @ghcd_call_hierarchy@), and the Slice 20 dependency-graph impact
+-- scope (@ghcd.scc_impact@, @ghcd_scc_impact@). They stay out of
 -- @tools/list@, which reports exactly the ten normative tools (see
 -- Note [Position and shadow evaluation methods] and Note [Slice 10
 -- MCP rename and token methods] in 'GhcdMcpJsonRpc', Note
 -- [Slice 11 MCP symbol search, document symbols and call hierarchy]
 -- above, Note [Slice 16 MCP shadow inspection and hot-swap
--- status] above, and Note [Slice 17 MCP cross references,
--- watchpoints and symbol search] below).
+-- status] above, Note [Slice 17 MCP cross references,
+-- watchpoints and symbol search] below, and Note [Slice 20 MCP
+-- dependency-graph impact scope] below).
 extraCallTools :: [String]
 extraCallTools =
   ["ghcd.type_at", "ghcd.eval_shadow", "ghcd.rename_plan", "ghcd.tokens_full"
@@ -1374,7 +1380,8 @@ extraCallTools =
   , "ghcd.cross_refs", "ghcd.watchpoint", "ghcd.symbol_search"
   , "ghcd.rename_symbol", "ghcd.hot_swap_diff"
   , "ghcd_rename_symbol", "ghcd_hot_swap_diff"
-  , "ghcd.call_hierarchy", "ghcd_call_hierarchy"]
+  , "ghcd.call_hierarchy", "ghcd_call_hierarchy"
+  , "ghcd.scc_impact", "ghcd_scc_impact"]
 
 -- ---------------------------------------------------------------------------
 -- Slice 4 code-intelligence tools
@@ -1859,3 +1866,96 @@ mcpHotSwapDiff oldEp newEp bps =
       [(declName d, declFile d
        , spanStartLine (declSpan d), spanEndLine (declSpan d))
       | d <- Map.elems (epDecls ep)]
+
+-- Note [Slice 20 MCP dependency-graph impact scope]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mcpSccImpact' answers @ghcd.scc_impact@ (and the
+-- @ghcd_scc_impact@ spelling) over one epoch: the deterministic
+-- transitive dependents and invalidation scope for one changed
+-- module or symbol. The key names one declaration (exact
+-- 'declName'), one epoch file (exact 'declFile' or its basename,
+-- with or without extension), so both @incM@ and @app.ws@ address
+-- the same change a watcher or a folder delta would report; an
+-- empty key fails closed (@symbol-bad-query@) and an unresolvable
+-- key fails closed (@symbol-unknown-symbol@). Callers come from the
+-- exact Slice 11 engine (free references of re-parsed bodies, home
+-- declarations only, self-edges excluded), closed transitively with
+-- a visited set so recursive declaration groups terminate; the
+-- invalidation scope is the changed set plus its dependents and the
+-- file list is the sorted owning files of the scope. Outputs are
+-- sorted, so the LSP/daemon invalidation state ('LspServer'
+-- 'workspaceApplyWatchedOverlay' downstream sets and the DAP
+-- epoch-monotonic generation) and the tool agree byte-for-byte on
+-- the same change. A pure query over an immutable snapshot: a
+-- refused lookup mutates nothing.
+--
+-- See Note [Slice 20 MCP dependency-graph impact scope] at
+-- 'SccImpact', 'mcpSccImpact' and 'renderSccImpact'.
+
+-- | Deterministic impact scope of one change: the changed
+-- declarations, their transitive dependents, the invalidation
+-- scope (changed plus dependents) and the owning files, all
+-- sorted. See Note [Slice 20 MCP dependency-graph impact scope].
+data SccImpact = SccImpact
+  { sciChanged :: ![String]
+  , sciDependents :: ![String]
+  , sciScope :: ![String]
+  , sciFiles :: ![String]
+  } deriving (Eq, Show)
+
+-- | Transitive dependents and invalidation scope for a changed
+-- module or symbol over one epoch. Pure query: a refusal mutates
+-- nothing. See Note [Slice 20 MCP dependency-graph impact scope].
+mcpSccImpact :: WorkspaceEpoch -> String -> Either String SccImpact
+mcpSccImpact ep key
+  | null key =
+      Left "symbol-bad-query: scc_impact needs a non-empty symbol or module"
+  | null changed =
+      Left ("symbol-unknown-symbol: unknown symbol or module: " ++ key)
+  | otherwise =
+      Right (SccImpact (sort changed) (sort deps) (sort scope) files)
+  where
+    allDecls :: [DeclRecord]
+    allDecls = Map.elems (epDecls ep)
+    changed :: [String]
+    changed
+      | any ((== key) . declName) allDecls = [key]
+      | otherwise =
+          [declName d | d <- allDecls
+                      , declFile d == key
+                        || baseOf (declFile d) == key
+                        || stemOf (declFile d) == key]
+    callersOf :: String -> [String]
+    callersOf name =
+      [declName c | c <- allDecls
+                  , name `elem` freeRefsOf c, declName c /= name]
+    freeRefsOf :: DeclRecord -> [String]
+    freeRefsOf c = either (const []) freeFunRefs (parseExpr (declBody c))
+    reach :: [String]
+    reach = closeWork (sort changed) []
+    closeWork :: [String] -> [String] -> [String]
+    closeWork [] seen = seen
+    closeWork (n : rest) seen
+      | n `elem` seen = closeWork rest seen
+      | otherwise = closeWork (rest ++ callersOf n) (n : seen)
+    deps :: [String]
+    deps = [n | n <- reach, not (n `elem` changed)]
+    scope :: [String]
+    scope = changed ++ deps
+    files :: [String]
+    files = sort (nub [declFile d | d <- allDecls
+                                  , declName d `elem` scope])
+    baseOf :: String -> String
+    baseOf p = reverse (takeWhile (/= '/') (reverse p))
+    stemOf :: String -> String
+    stemOf p = reverse (takeWhile (/= '.') (reverse (baseOf p)))
+
+-- | Render one impact scope for the dispatcher. See Note [Slice 20
+-- MCP dependency-graph impact scope].
+renderSccImpact :: SccImpact -> JVal
+renderSccImpact s = jObj
+  [ ("changed", jArr (map jStr (sciChanged s)))
+  , ("dependents", jArr (map jStr (sciDependents s)))
+  , ("scope", jArr (map jStr (sciScope s)))
+  , ("files", jArr (map jStr (sciFiles s)))
+  ]

@@ -223,6 +223,8 @@ callMethod env m params = case m of
   "ghcd.call_outgoing" -> doCallOutgoing env params
   "ghcd.call_hierarchy" -> doCallHierarchy env params
   "ghcd_call_hierarchy" -> doCallHierarchy env params
+  "ghcd.scc_impact" -> doSccImpact env params
+  "ghcd_scc_impact" -> doSccImpact env params
   "ghcd.shadow_inspect" -> doShadowInspect env params
   "ghcd.hotswap_status" -> doHotSwapStatus env params
   "ghcd.rename_symbol" -> doRenameSymbol env params
@@ -746,6 +748,44 @@ doCallHierarchy env params =
     _otherwise ->
       pure (Left (-32602, "call_hierarchy needs epoch/file/line/col"
                  , Nothing))
+
+-- Note [Slice 20 MCP dependency-graph impact method]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @ghcd.scc_impact@ (and the @ghcd_scc_impact@ spelling) is a
+-- dispatcher method over the same resident epoch store as the ten
+-- listed tools, additionally reachable through @tools/call@ (see
+-- 'extraCallTools' in 'GhcdMcpTools'); @tools/list@ keeps reporting
+-- exactly the ten normative tools. It takes @epoch\/symbol@ (the
+-- symbol key names one declaration or one epoch file, see Note
+-- [Slice 20 MCP dependency-graph impact scope] in 'GhcdMcpTools')
+-- and answers the changed declarations, their transitive
+-- dependents, the invalidation scope and the owning files in one
+-- response through the exact 'mcpSccImpact' engine. A refused lookup
+-- mutates nothing: an empty key or an unresolvable symbol is
+-- @-32602@, unknown epochs keep @-32000@, and a missing parameter is
+-- @-32602@.
+--
+-- See Note [Slice 20 MCP dependency-graph impact method] at
+-- 'doSccImpact'.
+doSccImpact :: RpcEnv -> JVal -> IO RpcResult
+doSccImpact env params =
+  case (getNum "epoch" params, getStr "symbol" params) of
+    (Just e, Just sym)
+      | not (null sym) -> do
+          mep <- lookupEpoch (rpcStore env) (ep e)
+          case mep of
+            Nothing -> pure (srvErr "unknown epoch")
+            Just wep -> case mcpSccImpact wep sym of
+              Left err
+                | "symbol-" `isPrefixOf` err ->
+                    pure (Left (-32602, err, Nothing))
+                | otherwise -> pure (srvErr err)
+              Right impact -> pure (Right (renderSccImpact impact))
+    (Just _e, Just _sym) ->
+      pure (Left (-32602, "scc_impact needs a non-empty symbol"
+                 , Nothing))
+    _otherwise ->
+      pure (Left (-32602, "scc_impact needs epoch/symbol", Nothing))
 
 -- Note [Position and shadow evaluation methods]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

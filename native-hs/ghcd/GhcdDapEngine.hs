@@ -58,6 +58,13 @@ module GhcdDapEngine
     -- * Slice 19 epoch snapshot history navigation
   , epochHistoryDepth
   , epochHistoryJson
+    -- * Slice 20 restartFrame and read-only hover evaluation
+  , restartRefusal
+  , validHoverIdent
+  , hoverRefusal
+  , heapObjName
+  , hoverBindingOf
+  , effectfulMarkers
     -- * Requests / responses
   , DapRequest (..)
   , DapResponse (..)
@@ -84,8 +91,8 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (find, intercalate, isSuffixOf, nub, sort)
-import Data.Char (isAlpha, isAlphaNum, isUpper)
+import Data.List (find, intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
+import Data.Char (isAlpha, isAlphaNum, isUpper, toLower)
 import qualified Data.Map.Strict as Map
 import GhcdDapJson (Json (..))
 import qualified GhcdMcpTypes as McpTypes
@@ -418,7 +425,10 @@ parkLiveThread s = case lookupThread s 1 of
 -- 'ReqSyncBreakpoints') add fuel-capped structured value inspection
 -- and atomic hot-swap generation tracking without touching the
 -- Slice 4-6 shapes. See Note [Slice 16 shadow-eval structured
--- inspection and hot-swap generation].
+-- inspection and hot-swap generation]. The Slice 20 requests
+-- ('ReqRestartFrame', 'ReqHoverEval') add snapshot-pinned frame
+-- restart and a read-only hover inspector over snapshot bindings.
+-- See Note [Slice 20 restartFrame and read-only hover evaluation].
 data DapRequest
   = ReqSetBreakpoints String [Int]
   | ReqThreads
@@ -438,6 +448,8 @@ data DapRequest
   | ReqClearCondBp String Int
   | ReqCheckCond ThreadId String Int
   | ReqToggleBp Int
+  | ReqRestartFrame ThreadId Int Int
+  | ReqHoverEval ThreadId Int String
   | ReqInspectPaused ThreadId
   | ReqTsoState ThreadId
   | ReqCostTrace ThreadId
@@ -1295,6 +1307,139 @@ epochHistoryJson s =
        , ("atEpochZero", jbool (null (sessJournal s)))
        ]
 
+-- Note [Slice 20 restartFrame and read-only hover evaluation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 20 adds two snapshot-pinned debug requests over the live
+-- session, both fail-closed and both heap-neutral on refusal:
+--
+-- * 'ReqRestartFrame' unwinds the thread's frame stack back to the
+--   addressed frame (frames above it are dropped, the frame itself
+--   becomes innermost again) and pushes one journal entry first, so
+--   a later 'ReqStepBack' still restores the pre-restart stack. The
+--   client pins the snapshot it restarted from (@knownDepth@ must
+--   equal the journal depth): a stale pin refuses with
+--   @stale snapshot D (current C)@ before any lookup. Unknown
+--   threads, out-of-range frames, paused threads, catch frames,
+--   uninterruptibly masked fibers and native\/FFI frames
+--   (@native:@\/@ffi:@-prefixed names, which the model runtime owns
+--   and the inspector must never re-enter) all refuse with the
+--   session untouched; the heap is never mutated.
+-- * 'ReqHoverEval' is the read-only expression inspector behind
+--   @evaluate@ with a @hover@ context: the expression must be one
+--   simple snapshot binding (a Haskell identifier of bounded
+--   length). Anything else refuses without forcing: expressions
+--   carrying mutating or IO markers refuse as
+--   @refusing effectful expression@, anything else malformed as
+--   @bad expression@. A valid identifier resolves against the
+--   frame's snapshot bindings only (register names, frame names,
+--   then heap-object names, all rendered through the
+--   peek-without-forcing renderer); an unresolvable name refuses as
+--   @unknown symbol@. The response carries no @variablesReference@,
+--   so no raw heap handle escapes into arbitrary client code
+--   (INV-HEAP-005: the snapshot renders strings, never closures),
+--   and the session (journal included) is returned unchanged.
+--
+-- See Note [Slice 20 restartFrame and read-only hover evaluation]
+-- at 'ReqRestartFrame', 'ReqHoverEval', 'restartRefusal',
+-- 'validHoverIdent', 'hoverRefusal', 'hoverBindingOf' and
+-- 'heapObjName'.
+
+-- | Whether a frame may be restarted: catch frames (whose handler
+-- context the model cannot rebuild), uninterruptibly masked fibers
+-- and native\/FFI frames (owned by the model runtime) refuse
+-- fail-closed. See Note [Slice 20 restartFrame and read-only hover
+-- evaluation].
+restartRefusal :: ModelFiber -> DapFrame -> Int -> Maybe String
+restartRefusal f fr i
+  | frameKind fr == CatchFrame =
+      Just ("cannot restart catch frame " ++ show i)
+  | fiberMask f == MaskedUninterruptible =
+      Just ("cannot restart uninterruptible frame " ++ show i)
+  | "native:" `isPrefixOf` frameName fr
+    || "ffi:" `isPrefixOf` frameName fr =
+      Just ("cannot restart native frame " ++ frameName fr)
+  | otherwise = Nothing
+
+-- | Valid hover identifiers: one simple or dot-qualified Haskell
+-- name of bounded length (every dot-separated segment leads with a
+-- letter or underscore, then alphanumerics, underscores or primes).
+-- Anything else is refused before any resolution. See Note [Slice
+-- 20 restartFrame and read-only hover evaluation].
+validHoverIdent :: String -> Bool
+validHoverIdent expr =
+  length expr >= 1 && length expr <= 64
+  && all validSeg (splitDot expr)
+  && not (null (splitDot expr))
+  where
+    validSeg :: String -> Bool
+    validSeg [] = False
+    validSeg (c : cs) = (isAlpha c || c == '_') && all identChar cs
+    identChar :: Char -> Bool
+    identChar d = isAlphaNum d || d == '_' || d == '\''
+    splitDot :: String -> [String]
+    splitDot [] = [[]]
+    splitDot ('.' : rest) = [] : splitDot rest
+    splitDot (c : rest) = case splitDot rest of
+      (w : ws) -> (c : w) : ws
+      [] -> [[c]]
+
+-- | Lowercased mutating\/IO markers: any expression carrying one of
+-- these refuses as effectful before any resolution. Single-symbol
+-- operators are matched raw; word markers are matched against the
+-- lowercased expression so @PUT@ cannot smuggle @putStrLn@ past the
+-- gate. See Note [Slice 20 restartFrame and read-only hover
+-- evaluation].
+effectfulMarkers :: [String]
+effectfulMarkers =
+  ["<-", "=", "!", ";", "(", ")", "[", "]", "{", "}", "\"", ":", "+"
+  , "-", "*", "/", "<", ">", "&", "|", "\\", "$", "@", "#", "%", "^", "~"
+  , "`", "?", ",", " ", "\t", "do", "io", "put", "get", "write", "read", "take"
+  , "unsafe", "perform", "ffi", "ccall", "foreign", "throw", "catch"
+  , "mask", "fork", "kill", "atomically", "mvar", "tvar", "chan"
+  , "thread", "yield", "alloc", "free", "then", "else", "let", "where"
+  , "case", "of", "if"]
+
+-- | Refusal for a non-identifier hover expression: effectful
+-- markers fail closed as effectful, anything else malformed as a
+-- bad expression. See Note [Slice 20 restartFrame and read-only
+-- hover evaluation].
+hoverRefusal :: String -> String
+hoverRefusal expr
+  | any (`isInfixOf` map toLower expr) effectfulMarkers =
+      "refusing effectful expression: " ++ expr
+  | otherwise = "bad expression: not a simple snapshot binding: " ++ expr
+
+-- | The display name of a heap object for hover resolution:
+-- constructor and thunk names, or the primitive value. See Note
+-- [Slice 20 restartFrame and read-only hover evaluation].
+heapObjName :: HeapObj -> String
+heapObjName (HThunk name _w _r _k) = name
+heapObjName (HCon name _fs) = name
+heapObjName (HPrim n) = show n
+
+-- | Resolve a hover identifier against the frame's snapshot
+-- bindings: register names first, then frame names, then
+-- heap-object names rendered peek-without-forcing. 'Nothing' is an
+-- unknown symbol (the caller reports it). The heap association list
+-- is only read, never forced or extended. See Note [Slice 20
+-- restartFrame and read-only hover evaluation].
+hoverBindingOf :: Session -> ModelFiber -> String -> Maybe (String, String)
+hoverBindingOf s f expr =
+  case lookup expr (fiberRegs f) of
+    Just desc -> Just (desc, "binding")
+    Nothing -> case [fr | fr <- fiberFrames f, frameName fr == expr] of
+      (fr : _rest) ->
+        Just (frameName fr ++ " at line " ++ show (frameLine fr)
+              ++ " (" ++ frameProvenance fr ++ ")", "frame")
+      [] -> case [vid | (vid, o) <- sessHeap s, heapObjName o == expr] of
+        (vid : _rest) -> case lookup vid (sessHeap s) of
+          Just (HThunk _w _x _y _z) ->
+            Just (peekHeapList (sessHeap s) vid, "thunk")
+          Just _con ->
+            Just (peekHeapList (sessHeap s) vid, "value")
+          Nothing -> Nothing
+        [] -> Nothing
+
 dispatch :: Session -> DapRequest -> (Session, DapResponse)
 dispatch s (ReqSetBreakpoints file ls) = case badBpLine ls of
   Just bad -> (s, RespError ("bad breakpoint line " ++ show bad))
@@ -1418,6 +1563,53 @@ dispatch s ReqStepBack = case sessJournal s of
 -- epoch snapshot history navigation].
 dispatch s ReqEpochHistory = (s, RespOk (epochHistoryJson s))
 
+-- | 'ReqRestartFrame': unwind the thread's stack back to the
+-- addressed frame against a pinned snapshot depth, pushing one
+-- journal entry first. Unknown threads, stale pins, unknown frames
+-- and unrestartable frames refuse with the session untouched; the
+-- heap is never mutated. See Note [Slice 20 restartFrame and
+-- read-only hover evaluation].
+dispatch s (ReqRestartFrame tid frameId knownDepth)
+  | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
+  | otherwise = case lookupThread s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just f
+        | knownDepth /= length (sessJournal s) ->
+            (s, RespError ("stale snapshot " ++ show knownDepth
+                           ++ " (current "
+                           ++ show (length (sessJournal s)) ++ ")"))
+        | otherwise -> case frameAt (fiberFrames f) frameId of
+            Nothing -> (s, RespError ("unknown frame " ++ show frameId))
+            Just fr -> case restartRefusal f fr frameId of
+              Just msg -> (s, RespError msg)
+              Nothing ->
+                let s2 = pushJournal s
+                    frs2 = drop (frameId - 1) (fiberFrames f)
+                in ( updateThread s2 tid (setFiberFrames f frs2)
+                   , RespOk (JObj [ ("restarted", jbool True)
+                                  , ("frameId", jnum frameId) ]))
+
+-- | 'ReqHoverEval': resolve one simple snapshot binding read-only
+-- over the addressed frame. Unknown threads\/frames, non-identifier
+-- or effectful expressions and unknown symbols refuse with the
+-- session (journal included) untouched; the heap is never forced or
+-- extended and no heap handle escapes. See Note [Slice 20
+-- restartFrame and read-only hover evaluation].
+dispatch s (ReqHoverEval tid frameId expr)
+  | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
+  | otherwise = case lookupThread s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just f -> case frameAt (fiberFrames f) frameId of
+        Nothing -> (s, RespError ("unknown frame " ++ show frameId))
+        Just _fr
+          | not (validHoverIdent expr) ->
+              (s, RespError (hoverRefusal expr))
+          | otherwise -> case hoverBindingOf s f expr of
+              Just (rendered, kind) ->
+                (s, RespOk (JObj [ ("result", jstr rendered)
+                                 , ("type", jstr kind) ]))
+              Nothing -> (s, RespError ("unknown symbol " ++ expr))
+
 -- | 'ReqContinue': resume a paused thread with a read-only
 -- acknowledgement (no journal entry: resume is not time travel).
 -- Total: unknown threads refuse fail-closed; the pause set clears.
@@ -1518,6 +1710,9 @@ dispatch s (ReqShadowInspect tid ref fuel) = case lookupThread s tid of
 -- shadow-eval structured inspection and hot-swap generation].
 dispatch s (ReqHotSwap gen)
   | gen < 0 = (s, RespError ("bad generation " ++ show gen))
+  | gen < sessGeneration s =
+      (s, RespError ("epoch-rollback " ++ show gen
+                     ++ " (current " ++ show (sessGeneration s) ++ ")"))
   | otherwise =
       let s2 = setGeneration s gen
       in (s2, RespOk (JObj

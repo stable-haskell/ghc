@@ -132,6 +132,14 @@ module LspServer
   , workspaceFormattingGen
   , singleFormatting
   , singleFormattingGen
+    -- * Slice 20 multi-root folders and watched-file invalidation
+  , FolderDelta (..)
+  , parseFolderUri
+  , parseWatchedUri
+  , watchedChangeKind
+  , workspaceApplyFolders
+  , workspaceFoldersOf
+  , workspaceApplyWatchedOverlay
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -181,6 +189,7 @@ data ServerState = ServerState
   , srvLineRanges :: !(Map.Map String (Int, Int))
   , srvLinked :: !(Set.Set SymId)
   , srvXCalls :: !(Map.Map String [String])
+  , srvFolders :: !(Set.Set String)
   } deriving (Eq, Show)
 
 -- | 'SymId'-keyed binder directory for one module: hover resolves the
@@ -254,7 +263,7 @@ newServerAt f src cfg decls calls fixities =
       idx = buildIndex f doc world
   in ServerState doc world idx Map.empty 0 (diagsOf doc) f
                  (symNamesOf (docName doc) world) (lineRangesOf doc)
-                 Set.empty Map.empty
+                 Set.empty Map.empty Set.empty
 
 -- | Seed one Stage-B record, keyed by the declaration's current @H_sem@.
 seedStageB :: ServerState -> String -> LoweredPerfFacts -> ServerState
@@ -517,12 +526,13 @@ data Workspace = Workspace
   , wsSpecs :: !(Map.Map FileId FileSpec)
   , wsDefFile :: !(Map.Map String FileId)
   , wsModFile :: !(Map.Map String FileId)
+  , wsFolders :: !(Set.Set String)
   } deriving (Eq, Show)
 
--- | Empty workspace: no files, no diagnostics, no definitions.
--- See Note [Multi-file workspace].
+-- | Empty workspace: no files, no diagnostics, no definitions, no
+-- folders. See Note [Multi-file workspace].
 emptyWorkspace :: Workspace
-emptyWorkspace = Workspace Map.empty Map.empty Map.empty Map.empty
+emptyWorkspace = Workspace Map.empty Map.empty Map.empty Map.empty Set.empty
 
 -- | Module names imported by a source file: @import [@qualified@]
 -- @Mod.Name@ heads, one per line. Leading whitespace is skipped;
@@ -643,7 +653,7 @@ workspaceAddFile ws f src cfg decls calls fixities =
         specs
       modDir = rebuildModDir fresh
       linked = Map.mapWithKey (linkState fresh modDir) fresh
-  in refreshDirs (Workspace linked specs Map.empty Map.empty)
+  in refreshDirs (Workspace linked specs Map.empty Map.empty (wsFolders ws))
 
 -- | Apply a bounded line-span edit to one file (leaving a missing file
 -- unchanged), refresh its shards with the pre-edit document, and
@@ -1842,7 +1852,7 @@ dispatch srv m msg = case m of
              ++ "\"definition\":true,\"typeDefinition\":true,"
              ++ "\"implementation\":true,\"references\":true,"
              ++ "\"rename\":true,\"inlayHint\":true,\"codeAction\":true,"
-             ++ "\"codeLens\":true,\"diagnostic\":true,"
+             ++ "\"codeLens\":true,\"diagnostic\":true,\"workspaceFolders\":true,"
              ++ "\"foldingRange\":true,\"selectionRange\":true,"
              ++ "\"linkedEditingRange\":true,\"workspaceDiagnostic\":true,"
              ++ "\"workspaceSymbol\":true,\"documentSymbol\":true,"
@@ -1882,6 +1892,10 @@ dispatch srv m msg = case m of
   "textDocument/selectionRange" -> (srv, [selectionResp srv msg])
   "textDocument/linkedEditingRange" -> (srv, [linkedResp srv msg])
   "workspace/diagnostic" -> (srv, [workspaceDiagnosticResp srv msg])
+  "workspace/didChangeWatchedFiles" -> watchedResp srv msg
+  "workspace/workspaceFolders" ->
+    (srv, [respOk (reqId msg) (foldersJson srv)])
+  "workspace/didChangeWorkspaceFolders" -> foldersChangeResp srv msg
   "textDocument/incrementalEdit" -> incrementalEditResp srv msg
   "textDocument/codeLens" -> (srv, [respOk (reqId msg) (lensJson srv)])
   "textDocument/formatting" -> (srv, [formattingResp srv msg])
@@ -1980,7 +1994,7 @@ openDoc srv msg =
                  (docEdges doc0 [declName d | d <- decls0]) []
       srv' = ServerState doc0 world0 (buildIndex f doc0 world0) Map.empty 0
                          (diagsOf doc0) f (symNamesOf (docName doc0) world0)
-                         (lineRangesOf doc0) Set.empty Map.empty
+                         (lineRangesOf doc0) Set.empty Map.empty (srvFolders srv)
       body = "{\"uri\":\"file://1\",\"diagnostics\":["
              ++ intercalate "," (map diagJson (srvDiags srv')) ++ "]}"
       ack = case jField msg "id" of
@@ -3876,7 +3890,7 @@ workspaceDiagnosticResp :: ServerState -> JVal -> String
 workspaceDiagnosticResp srv msg =
   let rid = reqId msg
       single = Workspace (Map.singleton (srvFile srv) srv)
-                         Map.empty Map.empty Map.empty
+                         Map.empty Map.empty Map.empty Set.empty
       scope = case optStr msg "uri" of
         Just u -> case parseFileUri u of
           Just f -> Right (Just f)
@@ -4704,4 +4718,323 @@ formattingResp srv msg =
        Nothing -> case singleFormatting srv of
          Left err -> respErr rid (-32602) err
          Right text -> respOk rid (body text)
+
+-- Note [Slice 20 multi-root workspace folders and watched-file invalidation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 20 adds the persistent-daemon workspace surface: multi-root
+-- @workspace/workspaceFolders@ add/remove deltas, watched-file
+-- invalidation with dirty-overlay precedence, and epoch-monotonic
+-- generation bumps, all fail-closed.
+--
+-- * Multi-root folders ('parseFolderUri', 'workspaceApplyFolders',
+--   'workspaceFoldersOf'): a folder URI is exactly @file://@ plus a
+--   non-empty absolute path with no @..@ segment (a symlink escape
+--   attempt). 'workspaceApplyFolders' validates every delta before
+--   applying any of them: a malformed URI refuses with
+--   @folders-bad-uri@ and removing a folder that was never added
+--   refuses with @folders-unknown-folder@, both leaving the
+--   workspace unchanged. Duplicate adds are idempotent. The
+--   single-file loop mirrors the set in 'srvFolders' (preserved
+--   across 'openDoc'), serving @workspace/workspaceFolders@ (sorted
+--   @[{uri, name}]@) and @workspace/didChangeWorkspaceFolders@
+--   (@event.added@\/@event.removed@, acked with the new sorted set).
+-- * Watched-file invalidation ('parseWatchedUri',
+--   'watchedChangeKind', 'workspaceApplyWatchedOverlay'): a watched
+--   URI is exactly @file://N@ (@N >= 1@); any @..@ in the URI is a
+--   path escape (@watchedfiles-path-escape@), anything else malformed
+--   is @watchedfiles-bad-uri@. Change types follow LSP
+--   @FileChangeType@ (@1@ created, @2@ changed, @3@ deleted; anything
+--   else is @watchedfiles-bad-kind@). The overlay set carries the
+--   dirty open buffers: a watched change covered by a dirty overlay
+--   is skipped (the overlay wins until the buffer closes) and
+--   reported in @skipped@, while clean modules run the Slice 13
+--   plan/apply path, whose incremental rebuild bumps the
+--   epoch-monotonic generation. Deleting the open buffer through the
+--   watcher refuses (@watchedfiles-open-file@): deletion must go
+--   through @textDocument/didClose@. A @generation@ pin that
+--   disagrees with the epoch refuses stale before any validation,
+--   so a watcher acting on a moved generation can never silently
+--   rewrite shifted spans.
+--
+-- Every function here is a pure query or a validated delta: a refused
+-- change mutates nothing by construction.
+--
+-- See Note [Slice 20 multi-root workspace folders and watched-file
+-- invalidation] at 'FolderDelta', 'parseFolderUri',
+-- 'workspaceFoldersOf', 'workspaceApplyFolders', 'parseWatchedUri',
+-- 'watchedChangeKind', 'workspaceApplyWatchedOverlay',
+-- 'watchedChangesOf', 'watchedResp', 'foldersJson' and
+-- 'foldersChangeResp'.
+
+-- | One multi-root folder delta: add a root or remove a root.
+-- See Note [Slice 20 multi-root workspace folders and watched-file
+-- invalidation].
+data FolderDelta
+  = FolderAdd String
+  | FolderRemove String
+  deriving (Eq, Show)
+
+-- | Split a string on @/@ (never empty: @""@ splits to @[""]@, which
+-- no validator accepts). See Note [Slice 20 multi-root workspace
+-- folders and watched-file invalidation].
+splitSlash :: String -> [String]
+splitSlash [] = [[]]
+splitSlash ('/' : rest) = [] : splitSlash rest
+splitSlash (c : rest) = case splitSlash rest of
+  (w : ws) -> (c : w) : ws
+  [] -> [[c]]
+
+-- | Validate a multi-root folder URI: exactly @file://@ plus a
+-- non-empty absolute path with no @..@ segment. Returns the path.
+-- See Note [Slice 20 multi-root workspace folders and watched-file
+-- invalidation].
+parseFolderUri :: String -> Either String String
+parseFolderUri uri = case splitAt 7 uri of
+  ("file://", rest)
+    | not (null rest) && take 1 rest == "/"
+      && not (".." `elem` splitSlash rest) -> Right rest
+    | otherwise -> Left ("folders-bad-uri: malformed folder URI: " ++ uri)
+  _notFile -> Left ("folders-bad-uri: not a file URI: " ++ uri)
+
+-- | The sorted folder paths of a workspace. See Note [Slice 20
+-- multi-root workspace folders and watched-file invalidation].
+workspaceFoldersOf :: Workspace -> [String]
+workspaceFoldersOf ws = sort (Set.toList (wsFolders ws))
+
+-- | Apply one folder-delta list over a folder set: adds validate and
+-- insert idempotently, removes validate and must name a present
+-- folder. See Note [Slice 20 multi-root workspace folders and
+-- watched-file invalidation].
+applyFolderDeltas :: Set.Set String -> [FolderDelta]
+                  -> Either String (Set.Set String)
+applyFolderDeltas folders [] = Right folders
+applyFolderDeltas folders (FolderAdd u : rest) =
+  case parseFolderUri u of
+    Left err -> Left err
+    Right path ->
+      applyFolderDeltas (Set.insert path folders) rest
+applyFolderDeltas folders (FolderRemove u : rest) =
+  case parseFolderUri u of
+    Left err -> Left err
+    Right path
+      | path `Set.member` folders ->
+          applyFolderDeltas (Set.delete path folders) rest
+      | otherwise ->
+          Left ("folders-unknown-folder: not a workspace folder: " ++ u)
+
+-- | Apply a multi-root add/remove delta batch to a workspace,
+-- reporting the new sorted folder set. A refusal leaves the
+-- workspace unchanged. See Note [Slice 20 multi-root workspace
+-- folders and watched-file invalidation].
+workspaceApplyFolders :: Workspace -> [FolderDelta]
+                      -> Either String (Workspace, [String])
+workspaceApplyFolders ws deltas =
+  case applyFolderDeltas (wsFolders ws) deltas of
+    Left err -> Left err
+    Right folders ->
+      Right (ws { wsFolders = folders }, sort (Set.toList folders))
+
+-- | Validate a watched-file URI: exactly @file://N@ with @N >= 1@.
+-- Any @..@ is a path escape (@watchedfiles-path-escape@); anything
+-- else malformed is @watchedfiles-bad-uri@. See Note [Slice 20
+-- multi-root workspace folders and watched-file invalidation].
+parseWatchedUri :: String -> Either String FileId
+parseWatchedUri uri
+  | ".." `isInfixOf` uri =
+      Left ("watchedfiles-path-escape: path escapes workspace: " ++ uri)
+  | otherwise = case splitAt 7 uri of
+      ("file://", rest) -> case reads rest of
+        ((n, "") : _rest) | n >= (1 :: Int) -> Right (fromIntegral n)
+        _noParse ->
+          Left ("watchedfiles-bad-uri: malformed watched URI: " ++ uri)
+      _notFile -> Left ("watchedfiles-bad-uri: not a file URI: " ++ uri)
+
+-- | Classify an LSP @FileChangeType@: @True@ is a content signal
+-- (@1@ created, @2@ changed) and 'False' is a delete signal (@3@).
+-- Anything else refuses fail-closed. See Note [Slice 20 multi-root
+-- workspace folders and watched-file invalidation].
+watchedChangeKind :: Int -> Either String Bool
+watchedChangeKind 1 = Right True
+watchedChangeKind 2 = Right True
+watchedChangeKind 3 = Right False
+watchedChangeKind k =
+  Left ("watchedfiles-bad-kind: unknown change type: " ++ show k)
+
+-- | Apply a watched-file delta batch with dirty-overlay precedence:
+-- changes covered by the dirty-overlay set are skipped (the overlay
+-- wins until the buffer closes) and clean modules run the Slice 13
+-- plan/apply path, whose incremental rebuild carries the
+-- epoch-monotonic generation bump. The dirty set is the validated
+-- plan; a refusal leaves the workspace unchanged. See Note [Slice 20
+-- multi-root workspace folders and watched-file invalidation].
+workspaceApplyWatchedOverlay :: Workspace -> Set.Set FileId
+                             -> [WatchedDelta]
+                             -> Either String ([FileId], Workspace)
+workspaceApplyWatchedOverlay ws overlay deltas =
+  let visible = filter (not . covered) deltas
+  in case workspacePlanWatchedDelta ws visible of
+       Left err -> Left err
+       Right dirty -> case workspaceApplyWatchedDelta ws visible of
+         Left err -> Left err
+         Right (_dirty2, ws2) -> Right (dirty, ws2)
+  where
+    covered :: WatchedDelta -> Bool
+    covered (WatchedUpsert f _s _ds _cs) = f `Set.member` overlay
+    covered (WatchedDelete f) = f `Set.member` overlay
+
+-- | The validated wire changes of a
+-- @workspace/didChangeWatchedFiles@ notification: @(file,
+-- contentSignal)@ pairs. Missing or mistyped fields refuse
+-- fail-closed; an empty change list is a no-op. See Note [Slice 20
+-- multi-root workspace folders and watched-file invalidation].
+watchedChangesOf :: JVal -> Either String [(FileId, Bool)]
+watchedChangesOf v = case jField (scopeOf v) "changes" of
+  Just (JArr items) -> mapM one items
+  _missing -> Left "watchedfiles-empty-changes: missing changes array"
+  where
+    one :: JVal -> Either String (FileId, Bool)
+    one (JObj fs) = case lookup "uri" fs of
+      Just (JStr u) -> case lookup "type" fs of
+        Just t -> case jInt t of
+          Just k -> case watchedChangeKind k of
+            Right contentSig -> case parseWatchedUri u of
+              Right f -> Right (f, contentSig)
+              Left err -> Left err
+            Left err -> Left err
+          Nothing ->
+            Left "watchedfiles-bad-kind: change type must be an integer"
+        Nothing -> Left "watchedfiles-bad-kind: change entry needs a type"
+      _badUri -> Left "watchedfiles-bad-uri: change entry needs a uri string"
+    one _nonObj =
+      Left "watchedfiles-bad-uri: change entry must be an object"
+
+-- | The dirty-overlay file set of a
+-- @workspace/didChangeWatchedFiles@ notification: @overlayDirty@
+-- holds file numbers (@file://N@ addressing); malformed entries are
+-- ignored per-field so one bad entry never masks a real overlay.
+-- See Note [Slice 20 multi-root workspace folders and watched-file
+-- invalidation].
+overlayOf :: JVal -> Set.Set FileId
+overlayOf v = case jField (scopeOf v) "overlayDirty" of
+  Just (JArr xs) ->
+    Set.fromList [fromIntegral n | x <- xs, Just n <- [jInt x], n >= 1]
+  _otherwise -> Set.empty
+
+-- | @workspace/didChangeWatchedFiles@: epoch-bump invalidation with
+-- dirty-overlay precedence, or a structured @-32602@ refusal for
+-- stale generations, malformed URIs, path escapes, unknown files
+-- and watcher deletes of the open buffer. A refused change mutates
+-- nothing. See Note [Slice 20 multi-root workspace folders and
+-- watched-file invalidation].
+watchedResp :: ServerState -> JVal -> (ServerState, [String])
+watchedResp srv msg =
+  let rid = reqId msg
+      known = optInt msg "generation"
+      cur = wEpoch (srvWorld srv)
+  in case known of
+       Just g | g /= cur ->
+         (srv, [respErr rid (-32602)
+           ("stale generation " ++ show g
+            ++ " (current " ++ show cur ++ ")")])
+       _okPin -> case watchedChangesOf msg of
+         Left err -> (srv, [respErr rid (-32602) err])
+         Right changes -> applyWatched srv rid (overlayOf msg) changes
+
+-- | Run validated wire changes: overlay-covered files are skipped,
+-- unknown files and watcher deletes of the open buffer refuse, and
+-- clean content signals bump the epoch-monotonic generation via the
+-- incremental repair path. See Note [Slice 20 multi-root workspace
+-- folders and watched-file invalidation].
+applyWatched :: ServerState -> Int -> Set.Set FileId -> [(FileId, Bool)]
+             -> (ServerState, [String])
+applyWatched srv rid overlay changes =
+  let skipped = sort [f | (f, _sig) <- changes, f `Set.member` overlay]
+      active = [(f, sig) | (f, sig) <- changes, not (f `Set.member` overlay)]
+  in case [f | (f, _sig) <- active, f /= srvFile srv] of
+       (unknown : _rest) ->
+         (srv, [respErr rid (-32602)
+           ("watchedfiles-unknown-file: unknown file: " ++ show unknown)])
+       [] -> case [f | (f, sig) <- active, not sig] of
+         (deleted : _rest) ->
+           (srv, [respErr rid (-32602)
+             ("watchedfiles-open-file: cannot delete the open buffer "
+              ++ "via watcher: " ++ show deleted)])
+         [] ->
+           let dirty = sort [f | (f, _sig) <- active]
+               srv2 = if null active then srv
+                      else refreshWorld (srvDoc srv) srv
+               gen = wEpoch (srvWorld srv2)
+           in (srv2, [respOk rid
+                ("{\"applied\":true,\"dirty\":[" ++ renderIds dirty
+                 ++ "],\"skipped\":[" ++ renderIds skipped
+                 ++ "],\"generation\":" ++ show gen ++ "}")])
+  where
+    renderIds :: [FileId] -> String
+    renderIds fs = intercalate "," (map show fs)
+
+-- | The sorted folder list of a server: @[{uri, name}]@ in path
+-- order. See Note [Slice 20 multi-root workspace folders and
+-- watched-file invalidation].
+foldersJson :: ServerState -> String
+foldersJson srv =
+  "{\"folders\":["
+  ++ intercalate "," [folderJson p | p <- sort (Set.toList (srvFolders srv))]
+  ++ "]}"
+  where
+    folderJson :: String -> String
+    folderJson p =
+      "{\"uri\":\"file://" ++ jsonEscape p ++ "\",\"name\":\""
+      ++ jsonEscape (baseName p) ++ "\"}"
+    baseName :: String -> String
+    baseName p = reverse (takeWhile (/= '/') (reverse p))
+
+-- | One folder entry of a @workspace/didChangeWorkspaceFolders@
+-- event: @{"uri"}@ with a string URI. See Note [Slice 20 multi-root
+-- workspace folders and watched-file invalidation].
+folderEntryOf :: JVal -> Either String String
+folderEntryOf (JObj fs) = case lookup "uri" fs of
+  Just (JStr u) -> Right u
+  _badUri -> Left "folders-bad-uri: folder entry needs a uri string"
+folderEntryOf _nonObj =
+  Left "folders-bad-uri: folder entry must be an object"
+
+-- | The folder deltas of a @workspace/didChangeWorkspaceFolders@
+-- event: @event.added@ plus @event.removed@, both defaulting to
+-- empty. See Note [Slice 20 multi-root workspace folders and
+-- watched-file invalidation].
+folderDeltasOf :: JVal -> Either String [FolderDelta]
+folderDeltasOf v = case jField (scopeOf v) "event" of
+  Just ev@(JObj _) -> do
+    added <- each ev "added" FolderAdd
+    removed <- each ev "removed" FolderRemove
+    return (added ++ removed)
+  _missing -> Left "folders-bad-uri: change needs an event object"
+  where
+    each :: JVal -> String -> (String -> FolderDelta)
+         -> Either String [FolderDelta]
+    each ev key wrap = case jField ev key of
+      Nothing -> Right []
+      Just (JArr xs) -> mapM (\x -> case folderEntryOf x of
+        Right u -> Right (wrap u)
+        Left err -> Left err) xs
+      Just _nonArray ->
+        Left ("folders-bad-uri: " ++ key ++ " must be an array")
+
+-- | @workspace/didChangeWorkspaceFolders@: validate and apply the
+-- multi-root add/remove delta, acking with the new sorted folder
+-- set, or a structured @-32602@ refusal for malformed URIs and
+-- unknown removed folders. A refused change mutates nothing. See
+-- Note [Slice 20 multi-root workspace folders and watched-file
+-- invalidation].
+foldersChangeResp :: ServerState -> JVal -> (ServerState, [String])
+foldersChangeResp srv msg =
+  let rid = reqId msg
+  in case folderDeltasOf msg of
+       Left err -> (srv, [respErr rid (-32602) err])
+       Right deltas -> case applyFolderDeltas (srvFolders srv) deltas of
+         Left err -> (srv, [respErr rid (-32602) err])
+         Right folders ->
+           (srv { srvFolders = folders },
+            [respOk rid ("{\"applied\":true,"
+                         ++ drop 1 (foldersJson (srv { srvFolders = folders })))])
 

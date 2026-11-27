@@ -30,7 +30,7 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
 
 import GreenCst (chunkModule, renderGreenCst)
 import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
-                      WatchedDelta (..),
+                      FolderDelta (..), WatchedDelta (..),
                       emptyWorkspace, handleJson,
                       isExitRequest, newServer, newServerAt,
                       workspaceAddFile,
@@ -86,19 +86,30 @@ import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
                       workspaceFormatting,
                       workspaceFormattingGen,
                       singleFormatting,
-                      singleFormattingGen)
+                      singleFormattingGen,
+                      parseFolderUri,
+                      parseWatchedUri,
+                      watchedChangeKind,
+                      workspaceApplyFolders,
+                      workspaceFoldersOf,
+                      workspaceApplyWatchedOverlay)
 import GhcdSlice9 (BootIface (..), detectCycle, resolveClosure)
 import SidecarShard (decodeShardSummary, emptyShard, encodeShardSummary,
                      validateShard)
-import GhcdDapEngine (DapRequest (..), DapResponse (RespError, RespOk),
-                      HotSwapDiff (..), Logpoint (..), Session, ThreadId,
-                      bindModuleBreakpoints, demoHomeModules, dispatch,
+import GhcdDapEngine (DapFrame (..), DapRequest (..),
+                      DapResponse (RespError, RespOk),
+                      FrameKind (..), HotSwapDiff (..), Logpoint (..),
+                      MaskState (..), Session, ThreadId,
+                      addThread, bindModuleBreakpoints, demoHomeModules,
+                      dispatch,
                       emptySession, encodeFrame, epochHistoryDepth,
                       epochHistoryJson, evalLogpointAt,
-                      hotSwapDiff, parkLiveThread, resolveFrameSpan,
+                      hotSwapDiff, hoverBindingOf, hoverRefusal,
+                      livePausedFiber, ModelFiber (..),
+                      parkLiveThread, resolveFrameSpan, restartRefusal,
                       sessExcFilters, sessLogpoints, sessPaused,
                       sessWatchpoints, validExceptionFilters,
-                      validWatchAccess)
+                      validHoverIdent, validWatchAccess)
 import IncrementalChecker (Decl (..), SigStatus (..), buildModGraph,
                                multiDirtyModules)
 import GhcdDapJson (Json)
@@ -112,17 +123,19 @@ import GhcdMcpJson (JVal (JNumber, JObject, JString),
 import qualified GhcdMcpJson as McpJson
 import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
 import GhcdMcpTypes (NameSpaceTag (NsValue), Span (..), symIdOf)
-import GhcdMcpTools (McpRenamePlan (..), extraCallTools, mcpAbiDirty,
+import GhcdMcpTools (McpRenamePlan (..), SccImpact (..),
+                             extraCallTools, mcpAbiDirty,
                              mcpCallHierarchy, mcpCallIncoming,
                              mcpCallOutgoing,
                              mcpCallPrepare, mcpCrossRefs, mcpDocumentSymbols,
                              mcpEvalShadow, mcpHotSwapDiff,
                              mcpMultiDirty, mcpPrepareRename,
-                             mcpRenamePlan, mcpRenameSymbol, mcpSlice17Cap,
+                             mcpRenamePlan, mcpRenameSymbol, mcpSccImpact,
+                             mcpSlice17Cap,
                              mcpSymbolReferencesAt,
                              mcpSymbolSearch, mcpTokensFull, mcpTypeAt,
                              mcpWatchpoint, mcpWorkspaceSymbol,
-                             parseWorkspaceFile, toolNames)
+                             parseWorkspaceFile, renderSccImpact, toolNames)
 
 -- Note [Unified CLI dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -746,7 +759,8 @@ answerDap sess req = case dapMethod req of
   Just "initialize" ->
     (sess, RespOk (DapJson.JObj [("capabilities", DapJson.JObj
       [("supportsStepBack", DapJson.JBool True)
-      , ("supportsEvaluateForHovers", DapJson.JBool True)])]))
+      , ("supportsEvaluateForHovers", DapJson.JBool True)
+      , ("supportsRestartFrame", DapJson.JBool True)])]))
   Just "threads" -> dispatch sess ReqThreads
   Just "setBreakpoints" ->
     let args = reqArgs req
@@ -809,9 +823,22 @@ answerDap sess req = case dapMethod req of
     in case lookup "expression" args of
       Just (DapJson.JStr expr) -> case threadArg args of
         Left msg -> (sess, RespError msg)
-        Right tid -> dispatch sess (ReqEvaluate tid expr (forceArg args))
+        Right tid -> case lookup "context" args of
+          Just (DapJson.JStr "hover") -> case argInt args "frameId" of
+            Nothing -> (sess, RespError "missing frameId")
+            Just fid -> dispatch sess (ReqHoverEval tid fid expr)
+          _otherwise -> dispatch sess (ReqEvaluate tid expr (forceArg args))
       Just _nonStr -> (sess, RespError "bad expression")
       Nothing -> (sess, RespError "missing expression")
+  Just "restartFrame" ->
+    let args = reqArgs req
+    in case threadArg args of
+      Left msg -> (sess, RespError msg)
+      Right tid -> case argInt args "frameId" of
+        Nothing -> (sess, RespError "missing frameId")
+        Just fid -> case argInt args "snapshotDepth" of
+          Nothing -> dispatch sess (ReqRestartFrame tid fid 0)
+          Just known -> dispatch sess (ReqRestartFrame tid fid known)
   Just "continue" ->
     let args = reqArgs req
     in case threadArg args of
@@ -1148,6 +1175,8 @@ toolDesc name
   | name == "ghcd.call_outgoing" = "Outgoing calls for a home symbol"
   | name == "ghcd.call_hierarchy" = "Unified call hierarchy for a file position"
   | name == "ghcd_call_hierarchy" = "Unified call hierarchy for a file position"
+  | name == "ghcd.scc_impact" = "Transitive dependents and invalidation scope for a changed module or symbol"
+  | name == "ghcd_scc_impact" = "Transitive dependents and invalidation scope for a changed module or symbol"
   | name == "ghcd.cross_refs" = "Cross references with roles and declaration toggle"
   | name == "ghcd.watchpoint" = "Validate a thunk/MVar/closure watchpoint without forcing"
   | name == "ghcd.symbol_search" = "Fuzzy symbol search with kinds and containers"
@@ -2548,6 +2577,226 @@ selfCheck = do
         && singleFormattingGen slice19FmtSrv 41
              == Left "stale generation 41 (current 0)"
         && slice19HierFailOk
+      -- Slice 20 fixtures reuse the Slice 18 workspace (Lib helper
+      -- used by Main main), the parked live session and the MCP
+      -- epoch for the folder, watched-overlay, restart, hover and
+      -- impact checks.
+      slice20FoldersOk =
+        workspaceFoldersOf emptyWorkspace == []
+        && parseFolderUri "file:///ws" == Right "/ws"
+        && parseFolderUri "file:///ws/lib" == Right "/ws/lib"
+        && (case parseFolderUri "file:///ws/../etc" of
+              Left e -> "folders-bad-uri:" `isPrefixOf` e
+              Right _p -> False)
+        && parseFolderUri "http:///ws"
+             == Left "folders-bad-uri: not a file URI: http:///ws"
+        && parseFolderUri "file://"
+             == Left "folders-bad-uri: malformed folder URI: file://"
+        && (case workspaceApplyFolders emptyWorkspace
+                   [FolderAdd "file:///ws", FolderAdd "file:///ws/lib"] of
+              Right (_ws, folders) -> folders == ["/ws", "/ws/lib"]
+              Left _e -> False)
+        && (case workspaceApplyFolders emptyWorkspace
+                   [FolderAdd "file:///ws", FolderAdd "file:///ws"] of
+              Right (_ws, folders) -> folders == ["/ws"]
+              Left _e -> False)
+        && (case workspaceApplyFolders emptyWorkspace
+                   [FolderRemove "file:///ws"] of
+              Left e -> e == "folders-unknown-folder: "
+                             ++ "not a workspace folder: file:///ws"
+              Right _ok -> False)
+      slice20WatchedOk =
+        parseWatchedUri "file://2" == Right 2
+        && (case parseWatchedUri "file://../evil" of
+              Left e -> "watchedfiles-path-escape:" `isPrefixOf` e
+              Right _f -> False)
+        && (case parseWatchedUri "file://x" of
+              Left e -> "watchedfiles-bad-uri:" `isPrefixOf` e
+              Right _f -> False)
+        && (case parseWatchedUri "other://1" of
+              Left e -> "watchedfiles-bad-uri:" `isPrefixOf` e
+              Right _f -> False)
+        && watchedChangeKind 2 == Right True
+        && watchedChangeKind 3 == Right False
+        && (case watchedChangeKind 9 of
+              Left e -> "watchedfiles-bad-kind:" `isPrefixOf` e
+              Right _b -> False)
+        && workspaceApplyWatchedOverlay slice18Ws (Set.fromList [2])
+             [WatchedDelete 2]
+             == Right ([], slice18Ws)
+        && workspaceEpoch slice18Ws == slice18Gen
+        && (case workspaceApplyWatchedOverlay slice18Ws Set.empty
+                   [WatchedDelete 9] of
+              Left e -> e == "watcheddelta-unknown-file: unknown file"
+              Right _ok -> False)
+      slice20WireOk =
+        let run20 msg = snd (handleJson slice19FmtSrv msg)
+            watched = run20 ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":"
+                             ++ "\"workspace/didChangeWatchedFiles\","
+                             ++ "\"params\":{\"changes\":[{\"uri\":\"file://1\","
+                             ++ "\"type\":2}]}}")
+            watchedOverlay = run20 ("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":"
+                                    ++ "\"workspace/didChangeWatchedFiles\","
+                                    ++ "\"params\":{\"changes\":[{\"uri\":"
+                                    ++ "\"file://1\",\"type\":2}],"
+                                    ++ "\"overlayDirty\":[1]}}")
+            watchedStale = run20 ("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":"
+                                  ++ "\"workspace/didChangeWatchedFiles\","
+                                  ++ "\"params\":{\"generation\":41,\"changes\":"
+                                  ++ "[{\"uri\":\"file://1\",\"type\":2}]}}")
+            (srvFoldersAdded, foldersAddedOut) =
+              handleJson slice19FmtSrv
+                ("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":"
+                 ++ "\"workspace/didChangeWorkspaceFolders\","
+                 ++ "\"params\":{\"event\":{\"added\":[{\"uri\":"
+                 ++ "\"file:///ws\"},{\"uri\":\"file:///lib\"}],"
+                 ++ "\"removed\":[]}}}")
+            foldersListed = snd (handleJson srvFoldersAdded
+              ("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":"
+               ++ "\"workspace/workspaceFolders\",\"params\":{}}"))
+            foldersBad = run20 ("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":"
+                                ++ "\"workspace/didChangeWorkspaceFolders\","
+                                ++ "\"params\":{\"event\":{\"added\":[{\"uri\":"
+                                ++ "\"file:///ws/../etc\"}],"
+                                ++ "\"removed\":[]}}}")
+            foldersUnknown = run20 ("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":"
+                                    ++ "\"workspace/didChangeWorkspaceFolders\","
+                                    ++ "\"params\":{\"event\":{\"added\":[],"
+                                    ++ "\"removed\":[{\"uri\":\"file:///ws\"}]}}}")
+        in any (isInfixOf "\"dirty\":[1]") watched
+           && any (isInfixOf "\"generation\":1") watched
+           && any (isInfixOf "\"skipped\":[1]") watchedOverlay
+           && any (isInfixOf "\"generation\":0") watchedOverlay
+           && any (isInfixOf "stale generation 41 (current 0)") watchedStale
+           && any (isInfixOf "-32602") watchedStale
+           && any (isInfixOf "\"applied\":true") foldersAddedOut
+           && any (isInfixOf "/lib") foldersListed
+           && any (isInfixOf "/ws") foldersListed
+           && any (isInfixOf "folders-bad-uri") foldersBad
+           && any (isInfixOf "folders-unknown-folder") foldersUnknown
+      slice20RestartOk =
+        (case dispatch slice16Live (ReqRestartFrame 1 2 0) of
+           (restarted, RespOk body) ->
+             body == DapJson.JObj [ ("restarted", DapJson.JBool True)
+                                  , ("frameId", DapJson.JNum 2) ]
+             && epochHistoryDepth restarted == 1
+             && hoverBindingOf restarted livePausedFiber "r0"
+                  == hoverBindingOf slice16Live livePausedFiber "r0"
+           (_s, RespError _m) -> False)
+        && (case dispatch slice16Live (ReqRestartFrame 1 1 0) of
+              (_s, RespOk body) ->
+                body == DapJson.JObj [ ("restarted", DapJson.JBool True)
+                                     , ("frameId", DapJson.JNum 1) ]
+              (_s, RespError _m) -> False)
+      slice20RestartFailOk =
+        dispatch slice16Live (ReqRestartFrame 9 1 0)
+          == (slice16Live, RespError "unknown thread 9")
+        && dispatch slice16Live (ReqRestartFrame 1 9 0)
+          == (slice16Live, RespError "unknown frame 9")
+        && dispatch slice16Live (ReqRestartFrame 1 1 5)
+          == (slice16Live, RespError "stale snapshot 5 (current 0)")
+        && dispatch slice16Swapped (ReqHotSwap 3)
+          == (slice16Swapped, RespError "epoch-rollback 3 (current 7)")
+        && dispatch slice16Swapped (ReqHotSwap 7) == (slice16Swapped
+          , RespOk (DapJson.JObj
+              [ ("generation", DapJson.JNum 7)
+              , ("breakpoints", DapJson.JArr
+                  [ DapJson.JObj [ ("file", DapJson.JStr "Live.hs")
+                                 , ("line", DapJson.JNum 9)
+                                 , ("verified", DapJson.JBool True) ] ]) ]))
+        && restartRefusal livePausedFiber
+             (DapFrame "native:rt" ActiveFrame "p" 1 2 Nothing) 1
+             == Just "cannot restart native frame native:rt"
+        && restartRefusal livePausedFiber
+             (DapFrame "ffi:call" ActiveFrame "p" 1 2 Nothing) 1
+             == Just "cannot restart native frame ffi:call"
+        && restartRefusal livePausedFiber
+             (DapFrame "f" CatchFrame "p" 1 2 Nothing) 1
+             == Just "cannot restart catch frame 1"
+        && restartRefusal
+             (livePausedFiber { fiberMask = MaskedUninterruptible })
+             (DapFrame "f" ActiveFrame "p" 1 1 Nothing) 1
+             == Just "cannot restart uninterruptible frame 1"
+        && (let unint = addThread emptySession 1
+                          (livePausedFiber
+                            { fiberMask = MaskedUninterruptible })
+            in dispatch unint (ReqRestartFrame 1 1 0)
+                 == (unint
+                    , RespError "cannot restart uninterruptible frame 1"))
+      slice20HoverOk =
+        dispatch slice16Live (ReqHoverEval 1 1 "r0")
+          == (slice16Live, RespOk (DapJson.JObj
+               [ ("result", DapJson.JStr "Main.x")
+               , ("type", DapJson.JStr "binding") ]))
+        && dispatch slice16Live (ReqHoverEval 1 2 "Main.x")
+          == (slice16Live, RespOk (DapJson.JObj
+               [ ("result", DapJson.JStr "<thunk: Main.x +env(1W,2R)>")
+               , ("type", DapJson.JStr "thunk") ]))
+        && dispatch slice16Live (ReqHoverEval 1 1 "main")
+          == (slice16Live, RespOk (DapJson.JObj
+               [ ("result", DapJson.JStr
+                   "main at line 9 (Main.main (Main.hs:1:1))")
+               , ("type", DapJson.JStr "frame") ]))
+        && validHoverIdent "r0"
+        && validHoverIdent "Main.x"
+        && not (validHoverIdent "9lives")
+        && hoverRefusal "putStrLn x"
+             == "refusing effectful expression: putStrLn x"
+        && hoverRefusal "9lives"
+             == "bad expression: not a simple snapshot binding: 9lives"
+      slice20HoverFailOk =
+        dispatch slice16Live (ReqHoverEval 9 1 "r0")
+          == (slice16Live, RespError "unknown thread 9")
+        && dispatch slice16Live (ReqHoverEval 1 9 "r0")
+          == (slice16Live, RespError "unknown frame 9")
+        && dispatch slice16Live (ReqHoverEval 1 1 "putStrLn x")
+          == (slice16Live
+             , RespError "refusing effectful expression: putStrLn x")
+        && dispatch slice16Live (ReqHoverEval 1 1 "x = 1")
+          == (slice16Live, RespError "refusing effectful expression: x = 1")
+        && dispatch slice16Live (ReqHoverEval 1 1 "9lives")
+          == (slice16Live
+             , RespError "bad expression: not a simple snapshot binding: 9lives")
+        && dispatch slice16Live (ReqHoverEval 1 1 "nope")
+          == (slice16Live, RespError "unknown symbol nope")
+      (slice20SccOk, slice20SccFailOk) =
+        case mcpEpFound of
+          Nothing -> (False, False)
+          Just mcpEp ->
+            let sccOk =
+                  (case mcpSccImpact mcpEp "incM" of
+                     Right impact ->
+                       sciChanged impact == ["incM"]
+                       && sciDependents impact == ["useM"]
+                       && sciScope impact == ["incM", "useM"]
+                       && sciFiles impact == ["AppM.hs", "LibM.hs"]
+                     Left _e -> False)
+                  && (case (mcpSccImpact mcpEp "incM"
+                           , mcpSccImpact mcpEp "AppM.hs") of
+                        (Right bySym, Right byFile) ->
+                          sciDependents byFile == []
+                          && sciChanged byFile == ["useM"]
+                          && sciScope bySym
+                               == sciChanged bySym ++ sciScope byFile
+                        (_e1, _e2) -> False)
+                  && (case mcpSccImpact mcpEp "incM" of
+                        Right impact ->
+                          McpJson.renderJson (renderSccImpact impact)
+                            == ("{\"changed\":[\"incM\"],"
+                                ++ "\"dependents\":[\"useM\"],"
+                                ++ "\"scope\":[\"incM\",\"useM\"],"
+                                ++ "\"files\":[\"AppM.hs\",\"LibM.hs\"]}")
+                        Left _e -> False)
+                  && "ghcd.scc_impact" `elem` extraCallTools
+                  && "ghcd_scc_impact" `elem` extraCallTools
+                  && "ghcd.scc_impact" `notElem` toolNames
+                in (sccOk
+                   , mcpSccImpact mcpEp "nope"
+                       == Left ("symbol-unknown-symbol: "
+                                ++ "unknown symbol or module: nope")
+                     && mcpSccImpact mcpEp ""
+                       == Left ("symbol-bad-query: scc_impact needs "
+                                ++ "a non-empty symbol or module"))
       slice13FailOk =
         workspaceCodeActions slice13Ws 9 1 0 2 20
           == Left "codeaction-unknown-file: unknown file"
@@ -2630,7 +2879,15 @@ selfCheck = do
               ("slice19-history", slice19HistOk),
               ("slice19-hierarchy", slice19HierOk),
               ("slice19-mcp", slice19McpOk),
-              ("slice19-fail-closed", slice19FailOk)]
+              ("slice19-fail-closed", slice19FailOk),
+              ("slice20-folders", slice20FoldersOk),
+              ("slice20-watched", slice20WatchedOk && slice20WireOk),
+              ("slice20-restart", slice20RestartOk),
+              ("slice20-hover", slice20HoverOk),
+              ("slice20-mcp", slice20SccOk),
+              ("slice20-fail-closed", slice20RestartFailOk
+                                      && slice20HoverFailOk
+                                      && slice20SccFailOk)]
   mapM_ (\(name, ok) -> putStrLn ("self-check " ++ name ++ ": " ++ if ok then "ok" else "FAIL")) legs
   if all snd legs
     then putStrLn "ghcd self-check: PASS" >> exitSuccess
