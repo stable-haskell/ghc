@@ -47,8 +47,12 @@ makefile_test, unknown) are reported as ``BLOCKED:UNSUPPORTED_RUNNER``
 ``backpack_typecheck_fail``) execute one ``<name>.bkp`` recipe via
 ``ghc --backpack`` (``-o`` for run, ``-fno-code -fwrite-interface``
 for typecheck) with the same baseline/way/golden verdicts; compilers
-whose subset refuses ``--backpack`` (the JVM wrapper driver) fail
-honestly with the driver's own diagnostic. Native-oracle compiles mirror upstream
+whose subset refuses ``--backpack`` (the JVM wrapper driver: exit 2
+naming the lane flag) fail honestly with the driver's own diagnostic
+on every lane, including the ``_fail`` lanes -- a lane refusal never
+attempts the recipe, so no upstream golden applies and the refusal is
+reported as ``FAIL:COMPILE``, never compared as a wrong error.
+Native-oracle compiles mirror upstream
 ``testlib.simple_build``: single-module ``compile``/``compile_fail`` pass
 ``-c`` (never link), multi-module runners pass ``--make`` with all the tops
 module, and every invocation carries the ``TEST_HC_OPTS`` baseline
@@ -1138,6 +1142,24 @@ def apply_errmsg_filters(text: str, specs) -> str:
     return out
 
 
+def backpack_lane_refused(rc: int | None, out: str, err: str) -> bool:
+    """True when the compiler refused the ``--backpack`` lane itself.
+
+    A subset compiler (the JVM wrapper driver) rejects the lane flag
+    with a command-line usage error (exit 2) naming ``--backpack``
+    instead of attempting the recipe -- observed live as ``error:
+    unrecognized arguments: --backpack``. Stock GHC never signals this
+    way: genuine elaboration failures (bad recipes included) exit 1, so
+    the conjunction never fires for an attempted compilation. Callers
+    use this to report the refusal honestly (``FAIL:COMPILE`` with the
+    driver's own diagnostic) instead of comparing a never-attempted
+    elaboration against an upstream golden.
+    """
+    if rc != 2:
+        return False
+    return "--backpack" in ((out or "") + (err or ""))
+
+
 def check_compile_stderr(suite_dir: Path, name: str,
                          actual_err: str,
                          actual_out: str = "",
@@ -1700,6 +1722,21 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                 return done(classify_result("FAIL", test, way),
                             "FAIL:UNEXPECTED_COMPILE_SUCCESS compiled cleanly",
                             actual_exit=rc)
+            if is_backpack and backpack_lane_refused(rc, out, err):
+                # The compiler refused the lane itself (subset usage
+                # error naming ``--backpack``) instead of attempting
+                # the recipe, so no upstream golden applies: report the
+                # refusal honestly with the driver's own diagnostic,
+                # exactly like the COMPILE_OK lanes. expect_broken
+                # stays EXPECTED_BROKEN (raw FAIL:COMPILE) -- never a
+                # faked PASS and never a WRONG-ERROR FAIL.
+                tail = ((out + err).strip().splitlines()
+                        or ["compile failed"])[-1]
+                detail = snippet(tail.strip(), 200)
+                if classify_result("FAIL", test, way) == "EXPECTED_BROKEN":
+                    return done("EXPECTED_BROKEN", detail, actual_exit=rc,
+                                raw_verdict="FAIL:COMPILE")
+                return done("FAIL:COMPILE", detail, actual_exit=rc)
             verdict, detail = check_compile_stderr(
                 suite_dir, name, err, out, filters=test.get("em"))
             if verdict != "PASS":
