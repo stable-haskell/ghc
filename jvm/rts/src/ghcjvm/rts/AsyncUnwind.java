@@ -157,10 +157,35 @@ public final class AsyncUnwind {
     return f.uncaught();
   }
 
+  /**
+   * Wave 42B: {@code FreqInlineSize} dispatch for every async delivery. The
+   * tight {@code Dispatcher.unwindRaise} loop calls here once per delivery
+   * with {@code deliveringAsync} armed, on both the {@code async} and the
+   * cancel/watchdog-kill paths. The capturing walk below is cold-only and
+   * far over the C2 {@code FreqInlineSize} (325 B) budget, so it is outlined
+   * into {@link #runWithCapture}: this dispatch stays small enough for C2
+   * to inline into the RAISE loop, and the zero-allocation {@link
+   * #unwindWithoutCapture} arm stays directly inlinable under it. Pure code
+   * motion: the verdict, the capture bookkeeping, and the delivery order
+   * are exactly the previously inline sequence (INV-STACK-002,
+   * INV-RTS-002).
+   */
   public static int run(Fiber f) {
     if (!needsApStackCapture(f)) {
       return unwindWithoutCapture(f);
     }
+    return runWithCapture(f);
+  }
+
+  /**
+   * Wave 42B: capturing async walk, outlined from {@link #run} so the hot
+   * dispatch stays under HotSpot's {@code FreqInlineSize} inline budget.
+   * Cold by design (only stacks with a {@link ThunkUpdate} or an {@link
+   * UnderflowFrame} above the target catch, or above the bottom, arrive
+   * here); every frame kind unwinds identically to the previously inline
+   * sequence, capture bookkeeping included.
+   */
+  private static int runWithCapture(Fiber f) {
     List<ApStack.FrameSnap> accum = new ArrayList<>();
     // Suspend f.next + live registers first (spike Machine.unwind).
     accum.add(f.resumeSnap());
