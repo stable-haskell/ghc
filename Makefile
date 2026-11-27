@@ -7734,6 +7734,18 @@ check-declscc-pkgcas-handoff: ## Build and run the Boot-207 .pkg-cas chunk/inter
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-pkgcas-handoff-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-pkgcas-handoff-check" +RTS -N2 -M512m -RTS
 
+.PHONY: check-pkgcas-slice15
+check-pkgcas-slice15: ## Build and run the .pkg-cas Slice 15 remote batch index + signed tombstone GC gate (filter negotiation, GC compaction, fuzz, regression)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/pkgcas-slice15-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers \
+	  -inative-hs/mstg \
+	  -main-is Main native-hs/mstg/PkgCasSlice15Check.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/pkgcas-slice15-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/pkgcas-slice15-check"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/pkgcas-slice15-check" +RTS -N2 -M512m -RTS
+
 .PHONY: check-declscc-boot207-oracle
 check-declscc-boot207-oracle: ## Build and run the Boot-207 differential rebuild & .pkg-cas speedup oracle suite (multi-module parse->graph->handoff, byte-identical cold/incremental cutover)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/declscc-boot207-obj" "$(BUILD_ROOT)/native-cli/bin"
