@@ -7839,6 +7839,18 @@ check-pkgcas-slice17: ## Build and run the .pkg-cas Slice 17 canonical dictionar
 	  -o "$(BUILD_ROOT)/native-cli/bin/pkgcas-slice17-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/pkgcas-slice17-check" +RTS -N2 -M512m -RTS
 
+.PHONY: check-pkgcas-slice18
+check-pkgcas-slice18: ## Build and run the .pkg-cas Slice 18 multi-sig quorum trust chain gate (epoch rotation, CRL propagation, zero-downgrade rollback)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/pkgcas-slice18-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers \
+	  -inative-hs/mstg \
+	  -main-is Main native-hs/mstg/PkgCasSlice18Check.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/pkgcas-slice18-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/pkgcas-slice18-check"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/pkgcas-slice18-check" +RTS -N2 -M512m -RTS
+
 .PHONY: check-declscc-boot207-oracle
 check-declscc-boot207-oracle: ## Build and run the Boot-207 differential rebuild & .pkg-cas speedup oracle suite (multi-module parse->graph->handoff, byte-identical cold/incremental cutover)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/declscc-boot207-obj" "$(BUILD_ROOT)/native-cli/bin"
