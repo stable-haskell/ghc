@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `17839c768` - feat/dashboard-day1-fullhours - Generated 2026-11-27 02:59 UTC.
+HEAD `d6b1a6977` - feat/dashboard-tufte-pace-and-past-gantt - Generated 2026-11-27 03:15 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 20 dirs (96.3% retired)
 - TODO: 138 / 163 (84.7% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 195 commits / 24h; 22 worktrees tracked
+- Fleet: 191 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 195 commits; 7d: 588; 14d: 898; 28d: 1675; 56d: 4875; Since 2026-08-20: 7,371 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 191 commits; 7d: 589; 14d: 899; 28d: 1676; 56d: 4876; Since 2026-08-20: 7,372 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -61,6 +61,7 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `d6b1a6977` 2026-11-27 12:03 [GEN] Dashboard: Day-1 heatmap since 2026-08-20 with total pill, full-hour Gantt axis
 - `17839c768` 2026-11-27 11:51 [GEN] docs(todo): add additive-first GHC customisations and low-friction upstream rebase goal
 - `1b367dfaf` 2026-11-27 11:50 [STACKAGE] feat(lane26): Stackage C-FFI zlib/cbor/sqlite FFM shims with differential triad
 - `d42d6a5f8` 2026-11-27 11:50 [GEN] feat(lane25): expand Note cross-ref linter to .py, repair dangling See Note refs
@@ -96,7 +97,6 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 - `2270097e4` 2026-11-27 10:08 [GEN] feat(pureth): Slice 7 multi-module real-corpus aeson/lens qualification
 - `f0a32e8eb` 2026-11-27 10:08 [CAS/IR] feat(lane14): 207-boot-module DeclSCC/CoreSemHasher qualification (cas-boot207)
 - `9866aca49` 2026-11-27 10:04 [GEN] Dashboard: hourly commit activity heatmap and 72h bar chart
-- `2ce50adda` 2026-11-27 09:53 [STACKAGE] feat(ecosystem): flagship strict-State/CPS-parser live parity Slice 7
 
 ## Dependency Graph
 
@@ -149,13 +149,13 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling flagship-apps ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class flagship-apps ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 11.0h (done ~2026-11-27 13:59 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 11.0h (done ~2026-11-27 14:15 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calibrated ETA ~6.0h.
 
@@ -196,6 +196,7 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 
 ## Recent master Landings
 
+- `d6b1a6977` 2026-11-27 12:03 [GEN] Dashboard: Day-1 heatmap since 2026-08-20 with total pill, full-hour Gantt axis
 - `17839c768` 2026-11-27 11:51 [GEN] docs(todo): add additive-first GHC customisations and low-friction upstream rebase goal
 - `1b367dfaf` 2026-11-27 11:50 [STACKAGE] feat(lane26): Stackage C-FFI zlib/cbor/sqlite FFM shims with differential triad
 - `d42d6a5f8` 2026-11-27 11:50 [GEN] feat(lane25): expand Note cross-ref linter to .py, repair dangling See Note refs
@@ -231,7 +232,6 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 - `2270097e4` 2026-11-27 10:08 [GEN] feat(pureth): Slice 7 multi-module real-corpus aeson/lens qualification
 - `f0a32e8eb` 2026-11-27 10:08 [CAS/IR] feat(lane14): 207-boot-module DeclSCC/CoreSemHasher qualification (cas-boot207)
 - `9866aca49` 2026-11-27 10:04 [GEN] Dashboard: hourly commit activity heatmap and 72h bar chart
-- `2ce50adda` 2026-11-27 09:53 [STACKAGE] feat(ecosystem): flagship strict-State/CPS-parser live parity Slice 7
 
 ## Remote Hosts
 

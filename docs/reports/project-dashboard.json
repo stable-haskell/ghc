@@ -1,5 +1,5 @@
 {
-  "branch": "feat/dashboard-day1-fullhours",
+  "branch": "feat/dashboard-tufte-pace-and-past-gantt",
   "breakdown": {
     "dep_gated": 11,
     "in_flight": 8,
@@ -57,14 +57,14 @@
     "p0_ready": 4,
     "p0_unblockers": 5
   },
-  "commits_14d": 898,
-  "commits_24h": 195,
-  "commits_28d": 1675,
-  "commits_56d": 4875,
-  "commits_72h": 349,
-  "commits_7d": 588,
-  "commits_90d": 6832,
-  "commits_since_start": 7371,
+  "commits_14d": 899,
+  "commits_24h": 191,
+  "commits_28d": 1676,
+  "commits_56d": 4876,
+  "commits_72h": 348,
+  "commits_7d": 589,
+  "commits_90d": 6833,
+  "commits_since_start": 7372,
   "daily_56d": [
     {
       "count": 15,
@@ -287,7 +287,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 117,
+      "count": 118,
       "day": "2026-11-27"
     }
   ],
@@ -649,7 +649,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 117,
+      "count": 118,
       "day": "2026-11-27"
     }
   ],
@@ -1051,7 +1051,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 117,
+      "count": 118,
       "day": "2026-11-27"
     }
   ],
@@ -1080,7 +1080,6 @@
       "zero-io-pkg-cas": 1
     },
     "working_ids": [
-      "ccs-profiling",
       "flagship-apps",
       "ghcd-daemon",
       "jvm-performance",
@@ -1091,17 +1090,15 @@
       "zero-io-pkg-cas"
     ],
     "working_now": {
-      "ccs-profiling": [
-        "wt-host-vm-ffi: WO_LANE29_CCS_QUAL_CORPUS"
-      ],
       "flagship-apps": [
+        "wt-w31: b22_4b_stackage_and_flagship_s8",
         "wt-w34b-jd: WO_LANE30_FLAGSHIP_SHELLCHECK"
       ],
       "ghcd-daemon": [
-        "wt-w29c: b22_3a_finish_pkg_cas_gc_and_fuzz"
+        "wt-w29c: b22_3b_ghcd_slice8_completions_and_refs"
       ],
       "mstg-multibackend": [
-        "wt-wasmgc-jsffi: b22_1a_w43_opt_sieve_and_stm"
+        "wt-wasmgc-jsffi: b22_1b_native_hs_islands_fold5"
       ],
       "testsuite-pixel": [
         "aarch64-darwin-3.lan: jvm-temurin-O2: 7,648/10,796 (70.8%)",
@@ -1118,8 +1115,8 @@
     "total": 378
   },
   "gantt": {
-    "anchor_epoch": 1795748340,
-    "anchor_utc": "2026-11-27 02:59 UTC",
+    "anchor_epoch": 1795749300,
+    "anchor_utc": "2026-11-27 03:15 UTC",
     "items": [
       {
         "end_min": 180,
@@ -1677,9 +1674,372 @@
       "Remote-1",
       "Remote-2"
     ],
+    "lookback_min": 360,
     "makespan_min": 660,
     "parallelism_factor": 3.94,
-    "projected_done_utc": "2026-11-27 13:59 UTC",
+    "past_items": [
+      {
+        "actual_min": 185,
+        "end_min": 0,
+        "est_min": 90,
+        "id": "jvm-temurin-O2-j4",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Remote-1",
+        "priority": "DONE",
+        "ready_min": -185,
+        "resource_class": "X",
+        "start_min": -185,
+        "state": "DONE",
+        "title": "jvm-temurin-O2-j4",
+        "track_id": "jvm-performance",
+        "track_title": "jvm-performance",
+        "window": "-3h05m -> +0h00m"
+      },
+      {
+        "actual_min": 28,
+        "end_min": 0,
+        "est_min": 45,
+        "id": "pkgcas-p1-cutover",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-1",
+        "priority": "DONE",
+        "ready_min": -28,
+        "resource_class": "M",
+        "start_min": -28,
+        "state": "DONE",
+        "title": "pkgcas-p1-cutover",
+        "track_id": "zero-io-pkg-cas",
+        "track_title": "zero-io-pkg-cas",
+        "window": "-0h28m -> +0h00m"
+      },
+      {
+        "actual_min": 27,
+        "end_min": 0,
+        "est_min": 60,
+        "id": "ghcd-single-binary",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-2",
+        "priority": "DONE",
+        "ready_min": -27,
+        "resource_class": "M",
+        "start_min": -27,
+        "state": "DONE",
+        "title": "ghcd-single-binary",
+        "track_id": "ghcd-daemon",
+        "track_title": "ghcd-daemon",
+        "window": "-0h27m -> +0h00m"
+      },
+      {
+        "actual_min": 26,
+        "end_min": 0,
+        "est_min": 30,
+        "id": "lane7f-flagship-s3",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-3",
+        "priority": "DONE",
+        "ready_min": -26,
+        "resource_class": "M",
+        "start_min": -26,
+        "state": "DONE",
+        "title": "lane7f-flagship-s3",
+        "track_id": "flagship-apps",
+        "track_title": "flagship-apps",
+        "window": "-0h26m -> +0h00m"
+      },
+      {
+        "actual_min": 25,
+        "end_min": 0,
+        "est_min": 45,
+        "id": "pureth-burndown",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-4",
+        "priority": "DONE",
+        "ready_min": -25,
+        "resource_class": "M",
+        "start_min": -25,
+        "state": "DONE",
+        "title": "pureth-burndown",
+        "track_id": "pure-th",
+        "track_title": "pure-th",
+        "window": "-0h25m -> +0h00m"
+      },
+      {
+        "actual_min": 24,
+        "end_min": 0,
+        "est_min": 45,
+        "id": "cas-boot207",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-5",
+        "priority": "DONE",
+        "ready_min": -24,
+        "resource_class": "M",
+        "start_min": -24,
+        "state": "DONE",
+        "title": "cas-boot207",
+        "track_id": "cas-declscc",
+        "track_title": "cas-declscc",
+        "window": "-0h24m -> +0h00m"
+      },
+      {
+        "actual_min": 24,
+        "end_min": 0,
+        "est_min": 30,
+        "id": "lane5f-ppc64-ncg",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-6",
+        "priority": "DONE",
+        "ready_min": -24,
+        "resource_class": "M",
+        "start_min": -24,
+        "state": "DONE",
+        "title": "lane5f-ppc64-ncg",
+        "track_id": "mstg-multibackend",
+        "track_title": "mstg-multibackend",
+        "window": "-0h24m -> +0h00m"
+      },
+      {
+        "actual_min": 23,
+        "end_min": 0,
+        "est_min": 45,
+        "id": "ghcd-jcstress",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-1",
+        "priority": "DONE",
+        "ready_min": -23,
+        "resource_class": "M",
+        "start_min": -23,
+        "state": "DONE",
+        "title": "ghcd-jcstress",
+        "track_id": "ghcd-daemon",
+        "track_title": "ghcd-daemon",
+        "window": "-0h23m -> +0h00m"
+      },
+      {
+        "actual_min": 22,
+        "end_min": 0,
+        "est_min": 45,
+        "id": "cas-wire-driver",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-1",
+        "priority": "DONE",
+        "ready_min": -22,
+        "resource_class": "M",
+        "start_min": -22,
+        "state": "DONE",
+        "title": "cas-wire-driver",
+        "track_id": "cas-declscc",
+        "track_title": "cas-declscc",
+        "window": "-0h22m -> +0h00m"
+      },
+      {
+        "actual_min": 22,
+        "end_min": 0,
+        "est_min": 45,
+        "id": "pureth-corpus",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-1",
+        "priority": "DONE",
+        "ready_min": -22,
+        "resource_class": "M",
+        "start_min": -22,
+        "state": "DONE",
+        "title": "pureth-corpus",
+        "track_id": "pure-th",
+        "track_title": "pure-th",
+        "window": "-0h22m -> +0h00m"
+      },
+      {
+        "actual_min": 22,
+        "end_min": 0,
+        "est_min": 45,
+        "id": "stock-ghc-oracle-j8",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Remote-2",
+        "priority": "DONE",
+        "ready_min": -22,
+        "resource_class": "X",
+        "start_min": -22,
+        "state": "DONE",
+        "title": "stock-ghc-oracle-j8",
+        "track_id": "testsuite-pixel",
+        "track_title": "testsuite-pixel",
+        "window": "-0h22m -> +0h00m"
+      },
+      {
+        "actual_min": 21,
+        "end_min": 0,
+        "est_min": 45,
+        "id": "pkgcas-cpp-oracle",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-1",
+        "priority": "DONE",
+        "ready_min": -21,
+        "resource_class": "M",
+        "start_min": -21,
+        "state": "DONE",
+        "title": "pkgcas-cpp-oracle",
+        "track_id": "zero-io-pkg-cas",
+        "track_title": "zero-io-pkg-cas",
+        "window": "-0h21m -> +0h00m"
+      },
+      {
+        "actual_min": 19,
+        "end_min": 0,
+        "est_min": 20,
+        "id": "lane6f-island-fold",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-1",
+        "priority": "DONE",
+        "ready_min": -19,
+        "resource_class": "L",
+        "start_min": -19,
+        "state": "DONE",
+        "title": "lane6f-island-fold",
+        "track_id": "qual-consolidation",
+        "track_title": "qual-consolidation",
+        "window": "-0h19m -> +0h00m"
+      },
+      {
+        "actual_min": 18,
+        "end_min": 0,
+        "est_min": 20,
+        "id": "ccs-frontend-wire",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-1",
+        "priority": "DONE",
+        "ready_min": -18,
+        "resource_class": "L",
+        "start_min": -18,
+        "state": "DONE",
+        "title": "ccs-frontend-wire",
+        "track_id": "ccs-profiling",
+        "track_title": "ccs-profiling",
+        "window": "-0h18m -> +0h00m"
+      },
+      {
+        "actual_min": 14,
+        "end_min": 0,
+        "est_min": 20,
+        "id": "ghcd-hls-wrapper",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-1",
+        "priority": "DONE",
+        "ready_min": -14,
+        "resource_class": "L",
+        "start_min": -14,
+        "state": "DONE",
+        "title": "ghcd-hls-wrapper",
+        "track_id": "ghcd-daemon",
+        "track_title": "ghcd-daemon",
+        "window": "-0h14m -> +0h00m"
+      },
+      {
+        "actual_min": 14,
+        "end_min": 0,
+        "est_min": 15,
+        "id": "lane8-dashboard-priority",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-1",
+        "priority": "DONE",
+        "ready_min": -14,
+        "resource_class": "L",
+        "start_min": -14,
+        "state": "DONE",
+        "title": "lane8-dashboard-priority",
+        "track_id": "qual-consolidation",
+        "track_title": "qual-consolidation",
+        "window": "-0h14m -> +0h00m"
+      },
+      {
+        "actual_min": 11,
+        "end_min": 0,
+        "est_min": 15,
+        "id": "dashboard-gantt-commit-hover",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-1",
+        "priority": "DONE",
+        "ready_min": -11,
+        "resource_class": "L",
+        "start_min": -11,
+        "state": "DONE",
+        "title": "dashboard-gantt-commit-hover",
+        "track_id": "qual-consolidation",
+        "track_title": "qual-consolidation",
+        "window": "-0h11m -> +0h00m"
+      },
+      {
+        "actual_min": 6,
+        "end_min": 0,
+        "est_min": 15,
+        "id": "pixel-stacked-chart",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-1",
+        "priority": "DONE",
+        "ready_min": -6,
+        "resource_class": "L",
+        "start_min": -6,
+        "state": "DONE",
+        "title": "pixel-stacked-chart",
+        "track_id": "testsuite-pixel",
+        "track_title": "testsuite-pixel",
+        "window": "-0h06m -> +0h00m"
+      },
+      {
+        "actual_min": 6,
+        "end_min": 0,
+        "est_min": 15,
+        "id": "pixel-summary-hover",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-1",
+        "priority": "DONE",
+        "ready_min": -6,
+        "resource_class": "L",
+        "start_min": -6,
+        "state": "DONE",
+        "title": "pixel-summary-hover",
+        "track_id": "testsuite-pixel",
+        "track_title": "testsuite-pixel",
+        "window": "-0h06m -> +0h00m"
+      },
+      {
+        "actual_min": 4,
+        "end_min": 0,
+        "est_min": 12,
+        "id": "dashboard-hourly-commits",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-1",
+        "priority": "DONE",
+        "ready_min": -4,
+        "resource_class": "L",
+        "start_min": -4,
+        "state": "DONE",
+        "title": "dashboard-hourly-commits",
+        "track_id": "qual-consolidation",
+        "track_title": "qual-consolidation",
+        "window": "-0h04m -> +0h00m"
+      }
+    ],
+    "projected_done_utc": "2026-11-27 14:15 UTC",
     "slots": {
       "local_h": 1,
       "local_lm": 6,
@@ -1687,8 +2047,8 @@
     },
     "total_work_min": 2600
   },
-  "generated_utc": "2026-11-27 02:59 UTC",
-  "head": "17839c768",
+  "generated_utc": "2026-11-27 03:15 UTC",
+  "head": "d6b1a6977",
   "hourly_14d": {
     "2026-08-20T00": 0,
     "2026-08-20T01": 0,
@@ -4078,7 +4438,7 @@
     "2026-11-27T09": 15,
     "2026-11-27T10": 24,
     "2026-11-27T11": 11,
-    "2026-11-27T12": 0,
+    "2026-11-27T12": 1,
     "2026-11-27T13": 0,
     "2026-11-27T14": 0,
     "2026-11-27T15": 0,
@@ -6480,7 +6840,7 @@
     "2026-11-27T09": 15,
     "2026-11-27T10": 24,
     "2026-11-27T11": 11,
-    "2026-11-27T12": 0,
+    "2026-11-27T12": 1,
     "2026-11-27T13": 0,
     "2026-11-27T14": 0,
     "2026-11-27T15": 0,
@@ -8882,7 +9242,7 @@
     "2026-11-27T09": 15,
     "2026-11-27T10": 24,
     "2026-11-27T11": 11,
-    "2026-11-27T12": 0,
+    "2026-11-27T12": 1,
     "2026-11-27T13": 0,
     "2026-11-27T14": 0,
     "2026-11-27T15": 0,
@@ -8896,10 +9256,6 @@
     "2026-11-27T23": 0
   },
   "hours_72h": [
-    {
-      "count": 2,
-      "hour": "2026-11-24T12"
-    },
     {
       "count": 3,
       "hour": "2026-11-24T13"
@@ -9183,6 +9539,10 @@
     {
       "count": 11,
       "hour": "2026-11-27T11"
+    },
+    {
+      "count": 1,
+      "hour": "2026-11-27T12"
     }
   ],
   "islands": {
@@ -9393,6 +9753,15 @@
     "total": 10796
   },
   "recent_commits": [
+    {
+      "author": "Moritz Angermann",
+      "body": "Heatmap window starts on exact Day 1 (2026-08-20, 3b26349e4) through\ntoday inclusive; pre-Day-1 stamps strictly excluded. Adds Since\n2026-08-20 total pill (comma-formatted), N-days sub-label, and\ncommits_since_start/days_since_start/daily_all snapshot keys with\nbackward-compatible window totals.\n\nGantt axis gridlines snap to exact local top-of-hour :00 ticks over\n[anchor, anchor+plot]; soft-red Now line keeps sliding live via\ntickNow() every 15s.\n\nINV-QUAL-007 triad: Day-1 regression + positive boundary/corpus cases\n+ negative pre-Day-1 refusal; Gantt :00-only axis + tickNow assertions;\nJS budget holds at 70/80 lines.",
+      "domain": "GEN",
+      "full_sha": "d6b1a6977c89fa9c79b907af5ebcbc286f3b8528",
+      "sha": "d6b1a6977",
+      "subject": "Dashboard: Day-1 heatmap since 2026-08-20 with total pill, full-hour Gantt axis",
+      "when": "2026-11-27 12:03"
+    },
     {
       "author": "Moritz Angermann",
       "body": "",
@@ -9707,15 +10076,6 @@
       "sha": "9866aca49",
       "subject": "Dashboard: hourly commit activity heatmap and 72h bar chart",
       "when": "2026-11-27 10:04"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Slice 7 widens real ecosystem idiom parity with a 6-module program:\nstrict-State/CPS JSON parser combinators (peek-committed dispatch,\nexplicit unclosed-delimiter refusal), IORef/MVar worker pool with\nmask + bracketOnError-guarded spawn and sorted deterministic digests,\nbracketOnError failing/clean paths, uninterruptible masking-state\nobservation, masked throwTo/finally cleanup, and deterministic\nbyte-level JSON/wire framing over a seeded 3-input corpus. Compiled\nwith ghc-jvm-frontend -c, linked via the real JVM driver, LoaderCheck\nverified, Temurin-executed byte-identical to pinned GHC 9.14.\n\nFail-closed legs: corrupt module, import cycle, corrupted JsonWire\ndependency, refusal-only unclosed-delimiter differential, and the\nunmasked-async MVar lock-leak observability probe.\n\nGoal-0005-Category: none",
-      "domain": "STACKAGE",
-      "full_sha": "2ce50adda44df834e1c89dc4d5bd6ac594b1c47c",
-      "sha": "2ce50adda",
-      "subject": "feat(ecosystem): flagship strict-State/CPS-parser live parity Slice 7",
-      "when": "2026-11-27 09:53"
     }
   ],
   "remotes": {
@@ -10711,23 +11071,11 @@
   ],
   "worktrees": [
     {
-      "ahead": 0,
-      "behind": 0,
-      "branch": "feat/lane27-cas-default-on",
-      "dirty": true,
-      "head": "17839c768",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s1",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE27_CAS_DEFAULT_ON"
-    },
-    {
-      "ahead": 0,
-      "behind": 0,
+      "ahead": 1,
+      "behind": 1,
       "branch": "feat/lane28-pkgcas-dynamic-too",
-      "dirty": true,
-      "head": "17839c768",
+      "dirty": false,
+      "head": "359652194",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-clr-phase-1",
       "running": true,
@@ -10735,20 +11083,8 @@
       "task": "WO_LANE28_PKGCAS_DYNTOO"
     },
     {
-      "ahead": 0,
-      "behind": 0,
-      "branch": "feat/lane29-ccs-qual-corpus",
-      "dirty": false,
-      "head": "17839c768",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE29_CCS_QUAL_CORPUS"
-    },
-    {
       "ahead": 2,
-      "behind": 51,
+      "behind": 52,
       "branch": "feat/b15-ghcd-and-ccs",
       "dirty": true,
       "head": "62f6b29c4",
@@ -10756,13 +11092,13 @@
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
       "running": true,
       "stale": false,
-      "task": "b22_3a_finish_pkg_cas_gc_and_fuzz"
+      "task": "b22_3b_ghcd_slice8_completions_and_refs"
     },
     {
       "ahead": 2,
-      "behind": 35,
+      "behind": 36,
       "branch": "feat/b18-pixel-buckets",
-      "dirty": false,
+      "dirty": true,
       "head": "51dbe4270",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
@@ -10772,7 +11108,7 @@
     },
     {
       "ahead": 0,
-      "behind": 8,
+      "behind": 9,
       "branch": "feat/b17-canonical-and-th-cpp",
       "dirty": true,
       "head": "94513bdce",
@@ -10780,25 +11116,25 @@
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
       "running": true,
       "stale": false,
-      "task": "b22_4a_canonical_wasm_clr_bernoulli"
+      "task": "b22_4b_stackage_and_flagship_s8"
     },
     {
       "ahead": 0,
       "behind": 0,
-      "branch": "feat/dashboard-day1-fullhours",
+      "branch": "feat/dashboard-tufte-pace-and-past-gantt",
       "dirty": true,
-      "head": "17839c768",
+      "head": "d6b1a6977",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
       "running": true,
       "stale": false,
-      "task": "WO_DASHBOARD_DAY1_AND_FULL_HOURS"
+      "task": "WO_DASHBOARD_TUFTE_PACE_AND_PAST_GANTT"
     },
     {
       "ahead": 0,
-      "behind": 0,
+      "behind": 1,
       "branch": "feat/lane30-flagship-shellcheck",
-      "dirty": false,
+      "dirty": true,
       "head": "17839c768",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w34b-jd",
@@ -10807,20 +11143,32 @@
       "task": "WO_LANE30_FLAGSHIP_SHELLCHECK"
     },
     {
-      "ahead": 0,
-      "behind": 8,
+      "ahead": 1,
+      "behind": 9,
       "branch": "feat/b18-w43-and-islands",
       "dirty": true,
-      "head": "94513bdce",
+      "head": "9ed627343",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
       "running": true,
       "stale": false,
-      "task": "b22_1a_w43_opt_sieve_and_stm"
+      "task": "b22_1b_native_hs_islands_fold5"
+    },
+    {
+      "ahead": 1,
+      "behind": 1,
+      "branch": "feat/lane27-cas-default-on",
+      "dirty": false,
+      "head": "e679f46b1",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s1",
+      "running": false,
+      "stale": false,
+      "task": ""
     },
     {
       "ahead": 11,
-      "behind": 549,
+      "behind": 550,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -10832,7 +11180,19 @@
     },
     {
       "ahead": 1,
-      "behind": 10,
+      "behind": 1,
+      "branch": "feat/lane29-ccs-qual-corpus",
+      "dirty": false,
+      "head": "dacacf523",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 11,
       "branch": "feat/lane25-qual-notes-linter",
       "dirty": false,
       "head": "3c08c02ed",
@@ -10844,7 +11204,7 @@
     },
     {
       "ahead": 0,
-      "behind": 280,
+      "behind": 281,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -10856,7 +11216,7 @@
     },
     {
       "ahead": 0,
-      "behind": 750,
+      "behind": 751,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -10868,7 +11228,7 @@
     },
     {
       "ahead": 0,
-      "behind": 41,
+      "behind": 42,
       "branch": "feat/lane13-flag-sprawl-retire",
       "dirty": false,
       "head": "6239993ef",
@@ -10880,7 +11240,7 @@
     },
     {
       "ahead": 0,
-      "behind": 478,
+      "behind": 479,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -10892,7 +11252,7 @@
     },
     {
       "ahead": 1,
-      "behind": 246,
+      "behind": 247,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -10904,7 +11264,7 @@
     },
     {
       "ahead": 1,
-      "behind": 410,
+      "behind": 411,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -10916,7 +11276,7 @@
     },
     {
       "ahead": 1,
-      "behind": 236,
+      "behind": 237,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -10928,7 +11288,7 @@
     },
     {
       "ahead": 1,
-      "behind": 41,
+      "behind": 42,
       "branch": "feat/lane19-hls-dropin-wrapper",
       "dirty": false,
       "head": "358a3621e",
@@ -10940,7 +11300,7 @@
     },
     {
       "ahead": 5,
-      "behind": 761,
+      "behind": 762,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -10952,7 +11312,7 @@
     },
     {
       "ahead": 1,
-      "behind": 246,
+      "behind": 247,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -10964,7 +11324,7 @@
     },
     {
       "ahead": 1,
-      "behind": 410,
+      "behind": 411,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

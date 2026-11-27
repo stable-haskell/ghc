@@ -1625,12 +1625,14 @@ def _gantt_bar_fill(state: str, priority: object) -> str:
 
 
 def _gantt_bar_geom(start_min: int, end_min: int, row_idx: int,
-                     label_w: int = 176) -> tuple[float, float, float]:
+                     label_w: int = 176,
+                     min_min: int = 0) -> tuple[float, float, float]:
     # Note [Gantt geometry]: single source of truth for bar rectangles and
     # serial-dependency connector endpoints. top/row_h/hour_px mirror
-    # _gantt_bars_svg so connectors always land on bar edges.
+    # _gantt_bars_svg so connectors always land on bar edges. min_min is
+    # -lookback_min when past items exist, else 0.
     top, row_h, hour_px = 30, 28, 90
-    x = label_w + start_min / 60.0 * hour_px
+    x = label_w + (start_min - min_min) / 60.0 * hour_px
     w = max(max(end_min - start_min, 0) / 60.0 * hour_px, 4.0)
     cy = top + row_idx * row_h + 14.0
     return x, x + w, cy
@@ -1640,7 +1642,8 @@ def _gantt_track_edge_paths(items: list[dict], rows: list[tuple[str, str]],
                             dep_of_slice: dict[str, str],
                             depends_on: dict[str, list[str]],
                             label_w: int = 176,
-                            cap: int = 24) -> str:
+                            cap: int = 24,
+                            min_min: int = 0) -> str:
     # Note [Gantt waterfall connectors]: subtle orthogonal serial-dependency
     # elbows in the By Track view only (capped so the chart never turns into
     # spaghetti). Intra-track `dep` edges link slice bars directly;
@@ -1705,9 +1708,9 @@ def _gantt_track_edge_paths(items: list[dict], rows: list[tuple[str, str]],
         if prow is None or drow is None:
             continue
         _, x1, y1 = _gantt_bar_geom(pred["start_min"], pred["end_min"],
-                                    prow, label_w)
+                                    prow, label_w, min_min)
         x2, _, y2 = _gantt_bar_geom(dep_it["start_min"], dep_it["end_min"],
-                                    drow, label_w)
+                                    drow, label_w, min_min)
         stub = min(6.0, max(2.0, (x2 - x1) / 2.0)) if x2 > x1 else 6.0
         parts.append(
             f'<path class="gantt-dep" d="M{x1:.1f},{y1:.1f} h{stub:.1f} '
@@ -1720,27 +1723,43 @@ def _gantt_track_edge_paths(items: list[dict], rows: list[tuple[str, str]],
 
 def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
                     anchor_epoch: int, label_w: int = 176,
-                    prefix: str = "g", extra_svg: str = "") -> str:
+                    prefix: str = "g", extra_svg: str = "",
+                    lookback_min: int = 0) -> str:
     # Note [Gantt SVG]: one shared geometry helper serves the by-lane and
     # by-track views. Bars carry schedule facts in data-* attributes for the
     # position:fixed #gantt-tip card; labels are clipped to their bar via
     # clipPath so long titles never overflow. extra_svg carries the By Track
-    # serial-dependency connectors (By Lane stays clean).
+    # serial-dependency connectors (By Lane stays clean). lookback_min opens
+    # a past window [-lookback_min, 0] left of the soft-red Now line for
+    # completed DONE bars (class gb-done); min_min is -lookback_min when
+    # past items exist, else 0.
     top, row_h, hour_px = 30, 28, 90
-    plot_w = 180
+    try:
+        lookback = int(lookback_min)
+    except (TypeError, ValueError):
+        lookback = 0
+    if lookback < 0:
+        lookback = 0
+    has_past = lookback > 0 and any(
+        isinstance(i, dict) and i.get("is_past") for i in items)
+    min_min = -lookback if has_past else 0
+    plot_w = 180.0
     if items:
-        plot_w = max(180.0, max(i["end_min"] for i in items) / 60.0 * hour_px)
+        max_end = max(int(i.get("end_min", 0)) for i in items)
+        min_start = min(int(i.get("start_min", 0)) for i in items)
+        min_start = min(min_start, min_min)
+        plot_w = max(180.0, (max_end - min_start) / 60.0 * hour_px)
     svg_w = label_w + plot_w + 16
     svg_h = top + len(rows) * row_h + 8
     row_of = {rid: idx for idx, (rid, _label) in enumerate(rows)}
+    now_x = label_w + ((0 - min_min) / 60.0) * hour_px
     parts = [f'<svg viewBox="0 0 {svg_w:.0f} {svg_h}" width="100%" role="img"'
              ' aria-label="estimated completion timeline">']
     # Note [Gantt full-hour axis]: gridlines land on exact local
-    # top-of-hour :00 marks covering [anchor, anchor + plot]. The first
-    # tick is the first local :00 at/after the anchor (or the anchor's
-    # own :00 when the anchor sits within 5 minutes past it); every axis
+    # top-of-hour :00 marks covering [anchor - lookback, anchor + makespan].
+    # The first tick is the first local :00 at/after the window start (or
+    # the start's own :00 when within 5 minutes past it); every axis
     # label matches ^\d{2}:00$.
-    plot_seconds = plot_w / hour_px * 3600.0
     try:
         anchor_dt = datetime.datetime.fromtimestamp(
             int(anchor_epoch)).astimezone()
@@ -1748,32 +1767,52 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
         anchor_dt = None
     hour_ticks: list[tuple[float, str]] = []
     if anchor_dt is not None:
-        floor_dt = anchor_dt.replace(minute=0, second=0, microsecond=0)
-        past = (anchor_dt - floor_dt).total_seconds()
-        if past <= 300:
-            first_epoch = floor_dt.timestamp()
-        else:
-            first_epoch = (floor_dt
-                           + datetime.timedelta(hours=1)).timestamp()
-        tick_epoch = first_epoch
-        end_epoch = float(anchor_epoch) + plot_seconds
-        guard = 0
-        while tick_epoch <= end_epoch + 0.5 and guard < 10000:
-            try:
-                clock_label = datetime.datetime.fromtimestamp(
-                    tick_epoch).astimezone().strftime("%H:00")
-            except (TypeError, ValueError, OverflowError, OSError):
-                clock_label = "--:00"
-            hour_ticks.append((tick_epoch, clock_label))
-            tick_epoch += 3600.0
-            guard += 1
+        try:
+            start_epoch = float(anchor_epoch) + min_min * 60.0
+            max_end_f = float(max(int(i.get("end_min", 0)) for i in items)) \
+                if items else 0.0
+            end_epoch = float(anchor_epoch) + max_end_f * 60.0
+        except (TypeError, ValueError):
+            start_epoch = float(anchor_epoch)
+            end_epoch = float(anchor_epoch)
+        try:
+            start_dt = datetime.datetime.fromtimestamp(
+                start_epoch).astimezone()
+        except (TypeError, ValueError, OverflowError, OSError):
+            start_dt = None
+        if start_dt is not None:
+            floor_dt = start_dt.replace(minute=0, second=0, microsecond=0)
+            past = (start_dt - floor_dt).total_seconds()
+            if past <= 300:
+                first_epoch = floor_dt.timestamp()
+            else:
+                first_epoch = (floor_dt
+                               + datetime.timedelta(hours=1)).timestamp()
+            tick_epoch = first_epoch
+            guard = 0
+            while tick_epoch <= end_epoch + 0.5 and guard < 10000:
+                try:
+                    clock_label = datetime.datetime.fromtimestamp(
+                        tick_epoch).astimezone().strftime("%H:00")
+                except (TypeError, ValueError, OverflowError, OSError):
+                    clock_label = "--:00"
+                hour_ticks.append((tick_epoch, clock_label))
+                tick_epoch += 3600.0
+                guard += 1
     for tick_epoch, clock in hour_ticks:
-        x = label_w + (tick_epoch - float(anchor_epoch)) / 3600.0 * hour_px
+        m = (tick_epoch - float(anchor_epoch)) / 60.0
+        x = label_w + ((m - min_min) / 60.0) * hour_px
         parts.append(
             f'<line x1="{x:.1f}" y1="{top - 6}" x2="{x:.1f}" y2="{svg_h - 4}"'
             ' stroke="var(--border-hairline)" stroke-width="1"/>')
         parts.append(
             f'<text class="gantt-axis" x="{x + 3:.1f}" y="20">{_esc(clock)}</text>')
+    if has_past:
+        parts.append(
+            f'<rect x="{label_w:.1f}" y="{top - 8}" '
+            f'width="{max(now_x - label_w, 0):.1f}" '
+            f'height="{svg_h - (top - 8) - 4}" fill="var(--bg-subtle)" '
+            'fill-opacity="0.45" style="pointer-events:none"/>')
     for rid, label in rows:
         y = top + row_of[rid] * row_h
         parts.append(
@@ -1784,15 +1823,25 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
         if rid not in row_of:
             continue
         y = top + row_of[rid] * row_h + 5
-        x = label_w + it["start_min"] / 60.0 * hour_px
+        x = label_w + (it["start_min"] - min_min) / 60.0 * hour_px
         w = max(it["end_min"] - it["start_min"], 0) / 60.0 * hour_px
         w = max(w, 4.0)
-        fill = _gantt_bar_fill(it["state"], it["priority"])
-        stroke = ('stroke="var(--text-primary)" stroke-width="1.4"'
-                   if it["is_critical"] else 'stroke="none"')
-        tip = (f'{it["id"]}: {it["title"]} [{it["track_id"]} '
-               f'{it["priority"] or "n/a"} {it["resource_class"]} '
-               f'{it["est_min"]}m] {it["window"]} on {it["lane"]}')
+        is_past = bool(it.get("is_past"))
+        fill = "gb-done" if is_past else _gantt_bar_fill(it["state"],
+                                                         it["priority"])
+        if is_past:
+            stroke = 'stroke="var(--accent-complete)" stroke-width="1"'
+        else:
+            stroke = ('stroke="var(--text-primary)" stroke-width="1.4"'
+                      if it["is_critical"] else 'stroke="none"')
+        if is_past:
+            tip = (f'{it["id"]}: {it["title"]} [{it["track_id"]} '
+                   f'DONE \u00b7 actual {int(it.get("actual_min", it["est_min"]))}m '
+                   f'(est {int(it["est_min"])}m)] {it["window"]} on {it["lane"]}')
+        else:
+            tip = (f'{it["id"]}: {it["title"]} [{it["track_id"]} '
+                   f'{it["priority"] or "n/a"} {it["resource_class"]} '
+                   f'{it["est_min"]}m] {it["window"]} on {it["lane"]}')
         parts.append(
             f'<clipPath id="{prefix}gclip{b}"><rect x="{x:.1f}" y="{y:.1f}" '
             f'width="{w:.1f}" height="18" rx="4"/></clipPath>')
@@ -1814,14 +1863,14 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
         parts.append(extra_svg)
     # Soft red current-time ("Now") marker at t=0 (slides live via JS as time passes).
     parts.append(
-        f'<line class="gantt-now" x1="{label_w:.1f}" y1="{top - 8}" '
-        f'x2="{label_w:.1f}" y2="{svg_h - 4}" stroke="#ef4444" '
+        f'<line class="gantt-now" x1="{now_x:.1f}" y1="{top - 8}" '
+        f'x2="{now_x:.1f}" y2="{svg_h - 4}" stroke="#ef4444" '
         'stroke-opacity="0.72" stroke-width="1.5" '
-        f'data-anchor="{int(anchor_epoch)}" data-x0="{label_w}" '
+        f'data-anchor="{int(anchor_epoch)}" data-x0="{now_x:.1f}" '
         f'data-hpx="{hour_px}" data-xmax="{label_w + plot_w:.1f}" '
         'style="pointer-events:none"/>')
     parts.append(
-        f'<circle class="gantt-now-dot" cx="{label_w:.1f}" cy="{top - 8}" '
+        f'<circle class="gantt-now-dot" cx="{now_x:.1f}" cy="{top - 8}" '
         'r="3" fill="#ef4444" fill-opacity="0.82" style="pointer-events:none"/>')
     parts.append("</svg>")
     return "".join(parts)
@@ -1830,19 +1879,31 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
 def render_gantt_section(ctx: dict) -> str:
     g = ctx.get("gantt") or compute_gantt_schedule(ctx["tracks"])
     items = [dict(i) for i in g.get("items", [])]
+    past_items = [dict(i) for i in g.get("past_items", [])
+                  if isinstance(i, dict)]
+    try:
+        lookback = int(g.get("lookback_min", 0))
+    except (TypeError, ValueError):
+        lookback = 0
+    if not past_items:
+        lookback = 0
+    all_items = items + past_items
     slots = g.get("slots", {})
     lm_n = slots.get("local_lm", 6)
     h_n = slots.get("local_h", 1)
     x_n = slots.get("remote_x", 2)
-    for it in items:
+    for it in all_items:
         it["_row"] = it["lane"]
     lane_rows = [(lane, lane) for lane in g.get("lanes", [])]
-    lane_svg = _gantt_bars_svg(items, lane_rows, int(g.get("anchor_epoch", 0)),
-                               prefix="gl")
+    lane_svg = _gantt_bars_svg(all_items, lane_rows,
+                               int(g.get("anchor_epoch", 0)),
+                               prefix="gl", lookback_min=lookback)
     # By-track view: rows sorted top-to-bottom by (earliest start,
     # earliest end, priority rank, track id) so the timeline reads as a
     # top-left -> bottom-right serial-dependency waterfall. Greedy sub-row
     # packing per track keeps concurrent bars from painting over each other.
+    # Future remaining items drive the default waterfall order; past-only
+    # tracks (completed work with no remaining slices) sit at the top-left.
     pri_of = {t["id"]: PRIORITY_RANK.get(t.get("priority"), 3)
               for t in ctx["tracks"] if isinstance(t, dict)}
     span_of: dict[str, tuple[int, int]] = {}
@@ -1851,11 +1912,15 @@ def render_gantt_section(ctx: dict) -> str:
         span = (it["start_min"], it["end_min"])
         if tid not in span_of or span < span_of[tid]:
             span_of[tid] = span
-    track_order = sorted(
+    future_order = sorted(
         {i["track_id"] for i in items},
         key=lambda tid: (span_of.get(tid, (0, 0))[0],
                          span_of.get(tid, (0, 0))[1],
                          pri_of.get(tid, 3), tid))
+    past_only = sorted({p["track_id"] for p in past_items
+                        if isinstance(p.get("track_id"), str)}
+                       - set(future_order))
+    track_order = past_only + future_order
     depth = 1
     per_track: dict[str, list[dict]] = {tid: [] for tid in track_order}
     for it in sorted(items, key=lambda i: (i["start_min"], i["end_min"],
@@ -1872,6 +1937,8 @@ def render_gantt_section(ctx: dict) -> str:
                 ends[slot] = it["end_min"]
             it["_row"] = f"{tid}#{slot}"
         depth = max(depth, len(ends))
+    for p in past_items:
+        p["_row"] = f"{p['track_id']}#0"
     track_rows = [(f"{tid}#{s}", f"{tid} · {s + 1}" if depth > 1 else tid)
                   for tid in track_order for s in range(depth)]
     dep_of_slice: dict[str, str] = {}
@@ -1889,11 +1956,13 @@ def render_gantt_section(ctx: dict) -> str:
                 dep = m.get("dep")
                 if isinstance(dep, str) and dep not in ("", "none"):
                     dep_of_slice[f"{tid}\x00{m['id']}"] = dep
+    min_min = -lookback if past_items else 0
     track_extra = _gantt_track_edge_paths(items, track_rows, dep_of_slice,
-                                          depends_on)
-    track_svg = _gantt_bars_svg(items, track_rows,
+                                          depends_on, min_min=min_min)
+    track_svg = _gantt_bars_svg(all_items, track_rows,
                                 int(g.get("anchor_epoch", 0)), prefix="gt",
-                                extra_svg=track_extra)
+                                extra_svg=track_extra,
+                                lookback_min=lookback)
     makespan_h = g["makespan_min"] / 60.0
     total_h = g["total_work_min"] / 60.0
     calib = ctx.get("calibration") or {}
@@ -2115,12 +2184,21 @@ def _fmt_offset(mins: int) -> str:
 
 def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
                            local_h_slots: int = 1, remote_x_slots: int = 2,
-                           now: datetime.datetime | None = None) -> dict:
+                           now: datetime.datetime | None = None,
+                           past_records: list[dict] | None = None,
+                           lookback_min: int = 360) -> dict:
     """Schedule non-DONE tracks' remaining slices onto capacity lanes.
 
     Returns items with ``start_min``/``end_min``/``lane``/``is_critical``
     plus ``makespan_min``, ``total_work_min``, ``parallelism_factor`` and
     ``projected_done_utc`` anchored at ``now`` (generation time).
+
+    When ``past_records`` (raw estimate-calibration records) is given,
+    completed entries whose ``completed_at`` falls in
+    ``[anchor - lookback_min, anchor]`` are mapped to negative
+    ``[start_min, end_min]`` offsets (clamped to ``[-lookback_min, 0]``)
+    as ``past_items`` with ``state DONE`` / ``is_past True``; otherwise
+    ``past_items`` is empty and ``lookback_min`` is 0.
     """
     lm_n = max(1, int(local_lm_slots)) if isinstance(local_lm_slots, int) \
         and not isinstance(local_lm_slots, bool) else 6
@@ -2323,9 +2401,19 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
     total = sum(i["est_min"] for i in items)
     parallel = round(total / makespan, 2) if makespan > 0 else 1.0
     done_at = anchor + datetime.timedelta(minutes=makespan)
+    anchor_epoch = int(anchor.timestamp())
+    try:
+        lookback = int(lookback_min)
+    except (TypeError, ValueError):
+        lookback = 0
+    past_items: list[dict] = []
+    if isinstance(past_records, list) and past_records and lookback > 0:
+        past_items = collect_past_work_items(
+            past_records, anchor_epoch, lookback_min=lookback,
+            lm_n=lm_n, h_n=h_n, x_n=x_n)
     return {
         "anchor_utc": anchor.strftime("%Y-%m-%d %H:%M UTC"),
-        "anchor_epoch": int(anchor.timestamp()),
+        "anchor_epoch": anchor_epoch,
         "projected_done_utc": done_at.strftime("%Y-%m-%d %H:%M UTC"),
         "makespan_min": makespan,
         "total_work_min": total,
@@ -2333,7 +2421,184 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
         "slots": {"local_lm": lm_n, "local_h": h_n, "remote_x": x_n},
         "lanes": lanes["lm"] + lanes["h"] + lanes["x"],
         "items": items,
+        "past_items": past_items,
+        "lookback_min": lookback if past_items else 0,
     }
+
+
+# Note [Gantt past 6h completed work]: estimate-calibration records whose
+# `completed_at` falls in [anchor - lookback, anchor] render as muted
+# emerald DONE bars left of the soft-red Now line. Date-only stamps on the
+# anchor's own UTC date count as just-completed (completed_at = anchor) so
+# daily-granularity "done today" rows stay visible all day; other date-only
+# stamps resolve to that day's UTC midnight and naturally age out of the
+# 6h window. Empty or malformed `completed_at` values fail closed to zero
+# past items (lookback 0), never a crash.
+PAST_LOOKBACK_MIN = 360
+
+
+def _parse_completed_epoch(value: object, anchor_epoch: int) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(number):
+            return None
+        return int(number)
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if "T" in text:
+        iso = text.replace("Z", "+00:00").replace("z", "+00:00")
+        try:
+            dt = datetime.datetime.fromisoformat(iso)
+        except ValueError:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        try:
+            return int(dt.timestamp())
+        except (OverflowError, OSError, ValueError):
+            return None
+    try:
+        day = datetime.datetime.strptime(text[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    try:
+        anchor_day = datetime.datetime.fromtimestamp(
+            int(anchor_epoch), tz=datetime.timezone.utc).date()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    if day == anchor_day:
+        return int(anchor_epoch)
+    try:
+        midnight = datetime.datetime(day.year, day.month, day.day,
+                                     tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+    try:
+        return int(midnight.timestamp())
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _fmt_past_offset(mins: int) -> str:
+    mins = int(mins)
+    if mins >= 0:
+        return f"+{mins // 60}h{mins % 60:02d}m"
+    back = -mins
+    return f"-{back // 60}h{back % 60:02d}m"
+
+
+def collect_past_work_items(records: list[dict] | None,
+                            anchor_epoch: int,
+                            lookback_min: int = PAST_LOOKBACK_MIN,
+                            lm_n: int = 6, h_n: int = 1,
+                            x_n: int = 2) -> list[dict]:
+    """Map calibration records completed in the past window to Gantt bars.
+
+    Each entry's ``[completed_at - actual_min, completed_at]`` becomes a
+    negative ``[start_min, end_min]`` offset clamped to
+    ``[-lookback_min, 0]``. L/M pack across Local lanes, H pins to
+    BuildLock-1, X packs across Remote lanes (deterministic first-fit).
+    Malformed rows fail closed (skipped, never raise).
+    """
+    try:
+        lookback = int(lookback_min)
+    except (TypeError, ValueError):
+        return []
+    if lookback <= 0:
+        return []
+    try:
+        anchor = int(anchor_epoch)
+    except (TypeError, ValueError):
+        return []
+    try:
+        lm_total = max(1, int(lm_n))
+    except (TypeError, ValueError):
+        lm_total = 6
+    try:
+        x_total = max(1, int(x_n))
+    except (TypeError, ValueError):
+        x_total = 2
+    lm_lanes = [f"Local-{i + 1}" for i in range(lm_total)]
+    x_lanes = [f"Remote-{i + 1}" for i in range(x_total)]
+    if not isinstance(records, list):
+        return []
+    pending: list[dict] = []
+    for rec in records:
+        if not isinstance(rec, dict):
+            continue
+        completed = _parse_completed_epoch(rec.get("completed_at"), anchor)
+        if completed is None:
+            continue
+        if completed < anchor - lookback * 60 or completed > anchor:
+            continue
+        actual = _calib_number(rec.get("actual_min"))
+        est = _calib_number(rec.get("est_min"))
+        if actual is None or est is None or actual < 1 or est < 1:
+            continue
+        rclass = rec.get("resource_class")
+        if rclass not in RESOURCE_CLASSES:
+            continue
+        slice_id = rec.get("slice_id")
+        track_id = rec.get("track_id")
+        if not isinstance(slice_id, str) or not slice_id:
+            continue
+        if not isinstance(track_id, str) or not track_id:
+            continue
+        actual_i, est_i = int(actual), int(est)
+        end_min = (completed - anchor) // 60
+        if end_min > 0:
+            end_min = 0
+        start_min = max(end_min - actual_i, -lookback)
+        if start_min >= end_min:
+            continue
+        pending.append({
+            "id": slice_id, "track_id": track_id,
+            "resource_class": rclass,
+            "actual_min": actual_i, "est_min": est_i,
+            "start_min": int(start_min), "end_min": int(end_min),
+        })
+    pending.sort(key=lambda p: (p["start_min"], p["end_min"], p["id"]))
+    lm_free = [-(10 ** 12)] * len(lm_lanes)
+    x_free = [-(10 ** 12)] * len(x_lanes)
+    out: list[dict] = []
+    for p in pending:
+        rc = p["resource_class"]
+        if rc in ("L", "M"):
+            idx = next((i for i, free in enumerate(lm_free)
+                        if free <= p["start_min"]),
+                       min(range(len(lm_free)),
+                           key=lambda i: lm_free[i]))
+            lane = lm_lanes[idx]
+            lm_free[idx] = p["end_min"]
+        elif rc == "H":
+            lane = "BuildLock-1"
+        else:
+            idx = next((i for i, free in enumerate(x_free)
+                        if free <= p["start_min"]),
+                       min(range(len(x_free)),
+                           key=lambda i: x_free[i]))
+            lane = x_lanes[idx]
+            x_free[idx] = p["end_min"]
+        window = (f"{_fmt_past_offset(p['start_min'])} -> "
+                  f"{_fmt_past_offset(p['end_min'])}")
+        out.append({
+            "id": p["id"], "title": p["id"], "track_id": p["track_id"],
+            "track_title": p["track_id"], "priority": "DONE",
+            "state": "DONE", "resource_class": rc,
+            "est_min": p["est_min"], "actual_min": p["actual_min"],
+            "start_min": p["start_min"], "end_min": p["end_min"],
+            "ready_min": p["start_min"], "lane": lane,
+            "is_critical": False, "is_past": True, "window": window,
+        })
+    return out
 
 
 def priority_pill(priority: object) -> str:
@@ -2404,7 +2669,17 @@ def build_context(repo: Path, probe: bool,
     ctx["tracks"] = enrich_tracks(tracks, ctx)
     ctx["capacity"] = capacity_summary(ctx["tracks"])
     ctx["calibration"] = collect_estimate_calibration(repo)
-    ctx["gantt"] = compute_gantt_schedule(ctx["tracks"], now=generated_dt)
+    try:
+        calib_raw = json.loads(
+            (repo / CALIB_REL).read_text(encoding="utf-8"))
+        past_records = calib_raw.get("records") \
+            if isinstance(calib_raw, dict) else None
+        if not isinstance(past_records, list):
+            past_records = None
+    except (OSError, ValueError):
+        past_records = None
+    ctx["gantt"] = compute_gantt_schedule(
+        ctx["tracks"], now=generated_dt, past_records=past_records)
     counts = Counter()
     for t in ctx["tracks"]:
         for m in t.get("missing_to_100", []):
@@ -2564,6 +2839,8 @@ tr:last-child td { border-bottom: 0; }
 .gantt-dep:hover { opacity: 0.9; stroke: var(--text-primary); }
 .gb-flight { fill: #10b981; } .gb-p0 { fill: #f59e0b; }
 .gb-p1 { fill: #0ea5e9; } .gb-p2 { fill: #64748b; }
+.gb-done { fill: var(--accent-complete); fill-opacity: 0.55;
+  stroke: var(--accent-complete); stroke-width: 1; }
 [data-theme="dark"] .gb-flight { fill: #34d399; }
 [data-theme="dark"] .gb-p0 { fill: #fbbf24; }
 [data-theme="dark"] .gb-p1 { fill: #38bdf8; }
@@ -3073,18 +3350,23 @@ def render_hourly_commits(ctx: dict) -> str:
         y = y_bot - (v / tmax * (y_bot - y_top)) if tmax > 0 else float(y_bot)
         trend_pts.append(f"{x:.1f},{y:.1f}")
     trend_line = " ".join(trend_pts)
-    x0 = ox + cw / 2.0
-    x1 = ox + (ncols - 1) * pitch + cw / 2.0
-    trend_area = f"{x0:.1f},{y_bot} " + trend_line + f" {x1:.1f},{y_bot}"
     cells.append(f'<text class="hm-hour" x="0" y="{y_bot - 3}">pace</text>')
     cells.append(
-        f'<polygon points="{trend_area}" fill="#16a34a" fill-opacity="0.14" '
-        'stroke="none" style="pointer-events:none"/>')
+        '<defs><linearGradient id="hm-pace-fade" x1="0%" y1="0%" '
+        'x2="100%" y2="0%">'
+        '<stop offset="0%" stop-color="#16a34a" stop-opacity="0.32"/>'
+        '<stop offset="100%" stop-color="#16a34a" stop-opacity="0.95"/>'
+        "</linearGradient></defs>")
     cells.append(
         '<polyline class="hm-trend" points="' + trend_line + '" '
-        'fill="none" stroke="#16a34a" stroke-opacity="0.9" '
-        'stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" '
+        'fill="none" stroke="url(#hm-pace-fade)" stroke-width="1.35" '
+        'stroke-linejoin="round" stroke-linecap="round" '
         'style="pointer-events:none"/>')
+    if trend_pts:
+        last_x, last_y = trend_pts[-1].split(",")
+        cells.append(
+            f'<circle class="hm-trend-dot" cx="{last_x}" cy="{last_y}" '
+            'r="2" fill="#16a34a" style="pointer-events:none"/>')
     for col, day in enumerate(dates):
         for hh in range(24):
             key = f"{day}T{hh:02d}"

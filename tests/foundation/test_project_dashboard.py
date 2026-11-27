@@ -1425,5 +1425,179 @@ class WaterfallAndMicroHeatmapTest(unittest.TestCase):
                       html_text)
 
 
+class TuftePaceAndPastGanttTest(unittest.TestCase):
+    """+ / - / regression triad for WO-DASHBOARD-TUFTE-PAST-GANTT (INV-QUAL-007).
+
+    Pure Tufte pace sparkline (unshaded gradient + end dot) and past 6h
+    completed DONE bars left of the soft-red Now line.
+    """
+
+    @staticmethod
+    def _slice(sid, state="READY_PARALLEL", rc="M", est=30, dep="none"):
+        return {"id": sid, "title": f"Slice {sid}", "state": state,
+                "resource_class": rc, "est_min": est, "dep": dep}
+
+    @staticmethod
+    def _track(tid, deps=(), status="ACTIVE", priority="P1", slices=()):
+        return {"id": tid, "title": f"Title {tid}",
+                "short_title": tid[:12], "status": status,
+                "engine_pct": 50, "prod_pct": 40,
+                "evidence": "e", "blocker": "b",
+                "depends_on": list(deps), "priority": priority,
+                "missing_to_100": [dict(s) for s in slices]}
+
+    @staticmethod
+    def _past_record(anchor, minutes_ago, sid, tid, rc="M",
+                     actual=12, est=15):
+        done = anchor - datetime.timedelta(minutes=minutes_ago)
+        return {"slice_id": sid, "track_id": tid,
+                "resource_class": rc, "actual_min": actual,
+                "est_min": est,
+                "completed_at": done.isoformat()}
+
+    def test_positive_tufte_pace_and_past_bars(self):
+        ctx = _live_context()
+        html = render.render_html(ctx)
+        # 1. Pure Tufte pace: no shaded polygon, gradient stroke, end dot.
+        self.assertNotIn("<polygon", html)
+        self.assertIn('<linearGradient id="hm-pace-fade"', html)
+        self.assertIn('stop-opacity="0.32"', html)
+        self.assertIn('stop-opacity="0.95"', html)
+        self.assertIn('stroke="url(#hm-pace-fade)"', html)
+        self.assertIn('stroke-width="1.35"', html)
+        dot = re.search(
+            r'<circle class="hm-trend-dot" cx="([\d.]+)" cy="([\d.]+)" r="2"',
+            html)
+        self.assertIsNotNone(dot)
+        trend = re.search(
+            r'<polyline class="hm-trend" points="([^"]+)"', html)
+        self.assertIsNotNone(trend)
+        pts = trend.group(1).split(" ")
+        self.assertEqual(f"{dot.group(1)},{dot.group(2)}", pts[-1])
+        # 2. Live Gantt past window: 6h lookback with DONE bars.
+        gantt = ctx["gantt"]
+        past = gantt.get("past_items", [])
+        self.assertTrue(past)
+        self.assertEqual(gantt.get("lookback_min"), 360)
+        for p in past:
+            self.assertEqual(p["state"], "DONE")
+            self.assertTrue(p["is_past"])
+            self.assertIsInstance(p["actual_min"], int)
+            self.assertIsInstance(p["est_min"], int)
+            self.assertLess(p["start_min"], 0)
+            self.assertLessEqual(p["end_min"], 0)
+            self.assertGreaterEqual(p["start_min"], -360)
+        # Past bars strictly left of Now, future bars at/right of Now.
+        now_xs = [float(v) for v in re.findall(
+            r'class="gantt-now"[^>]*data-x0="([\d.]+)"', html)]
+        self.assertTrue(now_xs)
+        done_xs = [float(v) for v in re.findall(
+            r'class="gantt-bar gb-done" x="([\d.]+)"', html)]
+        self.assertTrue(done_xs)
+        for x in done_xs:
+            self.assertLess(x, min(now_xs))
+        future_xs = [float(v) for v in re.findall(
+            r'class="gantt-bar (?:gb-flight|gb-p0|gb-p1|gb-p2)" '
+            r'x="([\d.]+)"', html)]
+        self.assertTrue(future_xs)
+        for x in future_xs:
+            self.assertGreaterEqual(x, min(now_xs))
+        # Full-hour axis ticks only, past wash, DONE tooltips.
+        axes = re.findall(r'class="gantt-axis"[^>]*>([^<]+)</text>', html)
+        self.assertTrue(axes)
+        for axis in axes:
+            self.assertRegex(axis, r"^\d{2}:00$")
+        self.assertIn('fill-opacity="0.45"', html)
+        self.assertIn(".gb-done", html)
+        self.assertRegex(html, r"DONE · actual \d+m \(est \d+m\)")
+        # By Track waterfall still driven by future items (past-only first).
+        future_tids = {i["track_id"] for i in gantt["items"]}
+        past_only = sorted({p["track_id"] for p in past}
+                           - future_tids)
+        if past_only:
+            labels = WaterfallAndMicroHeatmapTest._track_labels(html)
+            keys = [label.split(" · ")[0] for label in labels]
+            for tid in past_only:
+                self.assertIn(tid, keys)
+            self.assertLess(
+                max(keys.index(tid) for tid in past_only),
+                min(keys.index(tid) for tid in future_tids
+                    if tid in keys))
+
+    def test_positive_synthetic_past_bars_span_lane_and_lock(self):
+        anchor = datetime.datetime(2026, 11, 27, 3, 0,
+                                  tzinfo=datetime.timezone.utc)
+        tracks = [self._track("t1", slices=[self._slice("f1", rc="M")])]
+        records = [
+            self._past_record(anchor, 30, "s-l1", "t1", rc="L",
+                              actual=10, est=15),
+            self._past_record(anchor, 200, "s-h1", "t1", rc="H",
+                              actual=20, est=30),
+            self._past_record(anchor, 400, "s-old", "t1", rc="M",
+                              actual=10, est=15),
+        ]
+        gantt = render.compute_gantt_schedule(
+            tracks, now=anchor, past_records=records)
+        # 400m-ago entry ages out of the 6h window; H pins to the lock.
+        self.assertEqual(gantt["lookback_min"], 360)
+        by = {p["id"]: p for p in gantt["past_items"]}
+        self.assertEqual(set(by), {"s-l1", "s-h1"})
+        self.assertTrue(by["s-l1"]["lane"].startswith("Local-"))
+        self.assertEqual(by["s-h1"]["lane"], "BuildLock-1")
+        html = render.render_gantt_section(
+            {"tracks": tracks, "gantt": gantt, "calibration": {}})
+        self.assertIn('class="gantt-bar gb-done"', html)
+        self.assertIn("DONE · actual 10m (est 15m)", html)
+
+    def test_negative_malformed_completed_at_fails_closed(self):
+        anchor = datetime.datetime(2026, 11, 27, 3, 0,
+                                  tzinfo=datetime.timezone.utc)
+        tracks = [self._track("t1", slices=[self._slice("f1")])]
+        bad_records = [
+            {"slice_id": "b1", "track_id": "t1", "resource_class": "M",
+             "actual_min": 10, "est_min": 15, "completed_at": None},
+            {"slice_id": "b2", "track_id": "t1", "resource_class": "M",
+             "actual_min": 10, "est_min": 15, "completed_at": ""},
+            {"slice_id": "b3", "track_id": "t1", "resource_class": "M",
+             "actual_min": 10, "est_min": 15,
+             "completed_at": "not-a-date"},
+            {"slice_id": "b4", "track_id": "t1", "resource_class": "M",
+             "actual_min": 10, "est_min": 15,
+             "completed_at": "2026-13-99T99:99"},
+            {"slice_id": "b5", "track_id": "t1", "resource_class": "M",
+             "actual_min": 10, "est_min": 15, "completed_at": 123456},
+            {"slice_id": "b6", "track_id": "t1", "resource_class": "Q",
+             "actual_min": 10, "est_min": 15,
+             "completed_at": anchor.isoformat()},
+            {"slice_id": "b7", "track_id": "t1", "resource_class": "M",
+             "actual_min": 0, "est_min": 15,
+             "completed_at": anchor.isoformat()},
+            "not-a-dict",
+            None,
+        ]
+        gantt = render.compute_gantt_schedule(
+            tracks, now=anchor, past_records=bad_records)
+        self.assertEqual(gantt["past_items"], [])
+        self.assertEqual(gantt["lookback_min"], 0)
+        empty = render.compute_gantt_schedule(
+            tracks, now=anchor, past_records=None)
+        self.assertEqual(empty["past_items"], [])
+        self.assertEqual(empty["lookback_min"], 0)
+        html = render.render_gantt_section(
+            {"tracks": tracks, "gantt": empty, "calibration": {}})
+        self.assertNotIn("gb-done", html)
+
+    def test_regression_js_budget_and_fixed_tooltips(self):
+        self.assertLessEqual(len(render.JS.splitlines()), 80)
+        ctx = _live_context()
+        html = render.render_html(ctx)
+        flat = html.replace(" ", "")
+        for tip in ('id="hm-tip"', 'id="gantt-tip"', 'id="commit-tip"'):
+            self.assertIn(tip, html)
+        self.assertGreaterEqual(html.count("position: fixed"), 3)
+        self.assertNotIn("position:absolute", flat)
+        self.assertEqual(render.render_html(ctx), html)
+
+
 if __name__ == "__main__":
     unittest.main()
