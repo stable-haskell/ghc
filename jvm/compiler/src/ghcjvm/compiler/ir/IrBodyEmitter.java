@@ -57,15 +57,27 @@ import java.util.function.IntSupplier;
  * (Wave 43 slice 18): the root has no consumer to load it, so the
  * method body materializes the root directly on the operand stack
  * and returns -- a {@code Param} root is one {@code lload}, a
- * {@code ConstI64} root one {@code ldc}, and a {@code PrimAddInt}
- * root the same fold-priority operand replay ({@code const+const}
- * to one {@code ldc}, identity to its survivor, chained-constant
- * merge to survivor plus one merged {@code ldc}, else both operands
- * plus one {@code ladd}) with no terminal store/load. The replayed
+ * {@code ConstI64} root one canonical long load, and a
+ * {@code PrimAddInt} root the same fold-priority operand replay
+ * ({@code const+const} to one canonical long load, identity to its
+ * survivor, chained-constant merge to survivor plus one merged
+ * canonical long load, else both operands plus one {@code ladd})
+ * with no terminal store/load. The replayed
  * prefix is exactly the reference {@code IntFamily} {@code +#}
  * emitter ({@code lload}/{@code lload}/{@code ladd}) minus its
  * store, on the same side-effect-free nodes in the same operand
  * order, so the returned value is identical for every {@code long}.
+ * Every long-constant load routes through the canonical loader
+ * (Wave 43 slice 20): {@code 0L} emits the single-byte
+ * {@code lconst_0} instead of the three-byte {@code ldc2_w} a bare
+ * {@code CodeBuilder.ldc(0L)} emits, with no constant-pool entry
+ * either, so each zero load sheds two code bytes plus one pool
+ * slot. The dispatch compares only the immediate against the
+ * all-zero long -- no program, symbol, or posture names
+ * participate -- and the pushed value is identical. {@code 1L}
+ * deliberately keeps its {@code ldc2_w}: canonicalizing it would
+ * move the slice-18 {@code plusOne}/{@code chain3} regression pins,
+ * so it stays a later re-baselining slice.
  *
  * <p>Fail-closed: the function is first replayed through a fresh
  * {@link IrV0.Builder} in index order, so every builder refusal
@@ -88,11 +100,12 @@ public final class IrBodyEmitter {
    * 43 slice 18: the root has no consumer, so its terminal
    * store/load round-trip is dead density on every worker shape).
    * A {@code Param} root is one {@code lload}, a {@code ConstI64}
-   * root one {@code ldc}, and a {@code PrimAddInt} root the same
-   * fold-priority replay the definition site uses ({@code const+const}
-   * to one {@code ldc}, identity to its survivor, chained-constant
-   * merge to survivor plus one merged {@code ldc}, else both
-   * operands plus one {@code ladd}) with no terminal store. The
+   * root one canonical long load, and a {@code PrimAddInt} root the
+   * same fold-priority replay the definition site uses
+   * ({@code const+const} to one canonical long load, identity to its
+   * survivor, chained-constant merge to survivor plus one merged
+   * canonical long load, else both operands plus one {@code ladd})
+   * with no terminal store. The
    * replayed prefix is the reference {@code IntFamily} {@code +#}
    * prefix ({@code lload}/{@code lload}/{@code ladd}) minus its
    * store, over the same side-effect-free nodes in operand order.
@@ -150,7 +163,7 @@ public final class IrBodyEmitter {
         }
         case IrV0.OP_CONST_I64 -> {
           if (!forwarded[i]) {
-            cb.ldc(n.imm());
+            ldcLong(cb, n.imm());
             cb.lstore(slot[i]);
           }
         }
@@ -169,7 +182,7 @@ public final class IrBodyEmitter {
           int mergedFrom = mergeOther(func, forwarded, ops, merged);
           if (mergedFrom >= 0) {
             emitValue(cb, func, slot, forwarded, 0, mergedFrom);
-            cb.ldc(merged[0]);
+            ldcLong(cb, merged[0]);
             cb.ladd();
             cb.lstore(slot[i]);
             continue;
@@ -195,14 +208,14 @@ public final class IrBodyEmitter {
     IrV0.Node root = func.nodes().get(func.root());
     switch (root.opcode()) {
       case IrV0.OP_PARAM -> cb.lload(0);
-      case IrV0.OP_CONST_I64 -> cb.ldc(root.imm());
+      case IrV0.OP_CONST_I64 -> ldcLong(cb, root.imm());
       case IrV0.OP_PRIM_ADD_INT -> {
         int[] ops = root.operands();
         IrV0.Node lhs = func.nodes().get(ops[0]);
         IrV0.Node rhs = func.nodes().get(ops[1]);
         if (lhs.opcode() == IrV0.OP_CONST_I64
             && rhs.opcode() == IrV0.OP_CONST_I64) {
-          cb.ldc(lhs.imm() + rhs.imm());
+          ldcLong(cb, lhs.imm() + rhs.imm());
         } else {
           int surviving = identityOther(func, ops);
           if (surviving >= 0) {
@@ -212,7 +225,7 @@ public final class IrBodyEmitter {
             int mergedFrom = mergeOther(func, forwarded, ops, merged);
             if (mergedFrom >= 0) {
               emitValue(cb, func, slot, forwarded, 0, mergedFrom);
-              cb.ldc(merged[0]);
+              ldcLong(cb, merged[0]);
               cb.ladd();
             } else {
               emitValue(cb, func, slot, forwarded, 0, ops[0]);
@@ -232,7 +245,7 @@ public final class IrBodyEmitter {
    * without returning and without building any method or class: a
    * single-use {@code Param} / {@code ConstI64} leaf that is not the root
    * loads from its home (the caller's {@code argumentWordSlot} /
-   * {@code ldc}) at its single consumer, every other node lands in a
+   * canonical long load) at its single consumer, every other node lands in a
    * caller-allocated long local, and the result word slot (holding the
    * root value) is returned for the caller to load.
    *
@@ -329,7 +342,7 @@ public final class IrBodyEmitter {
         }
         case IrV0.OP_CONST_I64 -> {
           if (!forwarded[i]) {
-            cb.ldc(n.imm());
+            ldcLong(cb, n.imm());
             cb.lstore(slot[i]);
           }
         }
@@ -348,7 +361,7 @@ public final class IrBodyEmitter {
           int mergedFrom = mergeOther(func, forwarded, ops, merged);
           if (mergedFrom >= 0) {
             emitValue(cb, func, slot, forwarded, argumentWordSlot, mergedFrom);
-            cb.ldc(merged[0]);
+            ldcLong(cb, merged[0]);
             cb.ladd();
             cb.lstore(slot[i]);
             continue;
@@ -372,7 +385,7 @@ public final class IrBodyEmitter {
   /**
    * Materializes the value of one operand node on the stack for the
    * forwarded path: a forwarded leaf loads from its home (argument slot
-   * / {@code ldc}), a forwarded intermediate replays its own operands
+   * / canonical long load), a forwarded intermediate replays its own operands
    * recursively followed by the same single {@code ladd} the reference
    * {@code +#} emitter uses, and anything resident loads its spill slot.
    * A forwarded intermediate whose two operands are both
@@ -404,14 +417,14 @@ public final class IrBodyEmitter {
     IrV0.Node n = func.nodes().get(id);
     switch (n.opcode()) {
       case IrV0.OP_PARAM -> cb.lload(argumentWordSlot);
-      case IrV0.OP_CONST_I64 -> cb.ldc(n.imm());
+      case IrV0.OP_CONST_I64 -> ldcLong(cb, n.imm());
       case IrV0.OP_PRIM_ADD_INT -> {
         int[] ops = n.operands();
         IrV0.Node lhs = func.nodes().get(ops[0]);
         IrV0.Node rhs = func.nodes().get(ops[1]);
         if (lhs.opcode() == IrV0.OP_CONST_I64
             && rhs.opcode() == IrV0.OP_CONST_I64) {
-          cb.ldc(lhs.imm() + rhs.imm());
+          ldcLong(cb, lhs.imm() + rhs.imm());
           return;
         }
         int surviving = identityOther(func, ops);
@@ -423,7 +436,7 @@ public final class IrBodyEmitter {
         int mergedFrom = mergeOther(func, forwarded, ops, merged);
         if (mergedFrom >= 0) {
           emitValue(cb, func, slot, forwarded, argumentWordSlot, mergedFrom);
-          cb.ldc(merged[0]);
+          ldcLong(cb, merged[0]);
           cb.ladd();
           return;
         }
@@ -511,6 +524,26 @@ public final class IrBodyEmitter {
       return lhsConst ? inOps[1] : inOps[0];
     }
     return -1;
+  }
+
+  /**
+   * Canonical long-constant load (Wave 43 slice 20): {@code 0L} emits
+   * the single-byte {@code lconst_0}; every other value emits the
+   * reference {@code ldc2_w}. {@code CodeBuilder.ldc(long)} always
+   * emits {@code ldc2_w} (three bytes plus a constant-pool
+   * {@code Long} entry, verified by disassembly), so the bare call
+   * is dead density exactly for the all-zero long. The dispatch
+   * compares only the immediate against {@code 0L}: no program,
+   * symbol, or posture names participate, and the pushed value
+   * is identical for every program, including wraparound folds that
+   * compute to zero ({@code 5 + -5}, {@code MIN + MIN}).
+   */
+  private static void ldcLong(CodeBuilder cb, long v) {
+    if (v == 0L) {
+      cb.lconst_0();
+    } else {
+      cb.ldc(v);
+    }
   }
 
   /**
@@ -603,7 +636,7 @@ public final class IrBodyEmitter {
           cb -> {
             cb.getstatic(ClassDesc.of("java.lang.System"), "out",
                 ClassDesc.of("java.io.PrintStream"));
-            cb.ldc(41L);
+            ldcLong(cb, 41L);
             cb.invokestatic(owner, "op", mt);
             cb.invokevirtual(ClassDesc.of("java.io.PrintStream"), "println",
                 MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_long));

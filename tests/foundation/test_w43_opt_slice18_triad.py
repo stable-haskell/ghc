@@ -993,7 +993,7 @@ class Slice18StaticShape(unittest.TestCase):
         body = _emit_body_src()
         for token in (
             "case IrV0.OP_PARAM -> cb.lload(0);",
-            "case IrV0.OP_CONST_I64 -> cb.ldc(root.imm());",
+            "case IrV0.OP_CONST_I64 -> ldcLong(cb, root.imm());",
             "case IrV0.OP_PRIM_ADD_INT -> {",
         ):
             with self.subTest(token=token):
@@ -1009,14 +1009,14 @@ class Slice18StaticShape(unittest.TestCase):
         root_at = body.index(
             "IrV0.Node root = func.nodes().get(func.root());")
         tail = body[root_at:]
-        fold_at = tail.index("cb.ldc(lhs.imm() + rhs.imm());")
+        fold_at = tail.index("ldcLong(cb, lhs.imm() + rhs.imm());")
         ident_at = tail.index("int surviving = identityOther(func, ops);")
         merge_at = tail.index("int mergedFrom = mergeOther(")
         self.assertLess(fold_at, ident_at)
         self.assertLess(ident_at, merge_at)
         for token in (
             "emitValue(cb, func, slot, forwarded, 0, mergedFrom);",
-            "cb.ldc(merged[0]);",
+            "ldcLong(cb, merged[0]);",
             "emitValue(cb, func, slot, forwarded, 0, ops[0]);",
             "emitValue(cb, func, slot, forwarded, 0, ops[1]);",
             "cb.ladd();",
@@ -1090,7 +1090,7 @@ class Slice18StaticShape(unittest.TestCase):
             "int mergedFrom = mergeOther(func, forwarded, ops, merged);",
             "if (mergedFrom >= 0) {",
             "emitValue(cb, func, slot, forwarded, argumentWordSlot, mergedFrom);",
-            "cb.ldc(merged[0]);",
+            "ldcLong(cb, merged[0]);",
             "cb.ladd();",
             "cb.lstore(slot[i]);",
         ):
@@ -1107,7 +1107,7 @@ class Slice18StaticShape(unittest.TestCase):
             "int mergedFrom = mergeOther(func, forwarded, ops, merged);",
             "if (mergedFrom >= 0) {",
             "emitValue(cb, func, slot, forwarded, argumentWordSlot, mergedFrom);",
-            "cb.ldc(merged[0]);",
+            "ldcLong(cb, merged[0]);",
             "cb.ladd();",
             "return;",
             "cb.ladd();",
@@ -1141,7 +1141,7 @@ class Slice18StaticShape(unittest.TestCase):
         # genuine chain merges. Anything else still replays operands in
         # order with the same single ladd (slice-10 chains intact).
         body = _emit_value_body()
-        fold_at = body.index("cb.ldc(lhs.imm() + rhs.imm());")
+        fold_at = body.index("ldcLong(cb, lhs.imm() + rhs.imm());")
         ident_at = body.index("int surviving = identityOther(func, ops);")
         merge_at = body.index("int mergedFrom = mergeOther(")
         self.assertLess(fold_at, ident_at)
@@ -1755,8 +1755,8 @@ class Slice18RegressionBudget(Slice18DriverMixin, unittest.TestCase):
         self.assertNotIn("emitInline(", body)
         self.assertIn("if (i == func.root()) {", body)
         self.assertIn("case IrV0.OP_PARAM -> cb.lload(0);", body)
-        self.assertIn("case IrV0.OP_CONST_I64 -> cb.ldc(root.imm());", body)
-        self.assertIn("cb.ldc(lhs.imm() + rhs.imm());", body)
+        self.assertIn("case IrV0.OP_CONST_I64 -> ldcLong(cb, root.imm());", body)
+        self.assertIn("ldcLong(cb, lhs.imm() + rhs.imm());", body)
         self.assertIn("cb.lreturn();", body)
         helper = _merge_helper_body()
         self.assertIn("private static int mergeOther(", helper)
