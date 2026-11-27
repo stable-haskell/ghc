@@ -10,6 +10,9 @@ parity spacing.hs
 parity ifexpr.hs
 parity include.hs -- -I include
 parity predefined.hs
+parity paste.hs
+parity linemarker.hs
+parity condelif.hs
 neg neg-unterminated-if.hs
 neg neg-divzero-if.hs
 neg neg-modzero-if.hs

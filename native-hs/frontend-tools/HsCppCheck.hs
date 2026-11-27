@@ -20,7 +20,12 @@
 -- The @spacing.hs@ corpus case doubles as the regression leg of the
 -- triad: it pins the traditional verbatim-argument-spacing behaviour
 -- (@ADD(1, 2)@ expanding to @((1)+( 2))@) that a past collapse bug got
--- wrong.  See Note [HsCppCheck differential oracle] and
+-- wrong.  @paste.hs@ pins verbatim @##@\/@#@ passthrough, @linemarker.hs@
+-- pins @#line@\/GNU markers with @__LINE__@\/@__FILE__@, and
+-- @condelif.hs@ pins two Lane 16 defects the oracle exposed: long
+-- blank-run resync markers (@# 37 "condelif.hs"@) and false-@#elif@
+-- taken-tracking (a false @#elif 0@ must not block a later @#elif 1@).
+-- See Note [HsCppCheck differential oracle] and
 -- See Note [HsCppCheck refusal triad].
 --
 -- Usage (run from @native-hs\/frontend-tools@):

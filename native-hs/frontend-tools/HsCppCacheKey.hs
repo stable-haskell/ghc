@@ -45,8 +45,10 @@ data CppKeyEnv = CppKeyEnv
   } deriving (Eq, Show)
 
 -- | Version tag: bump whenever 'NativeHsCpp' output semantics change.
+-- @/2@: long blank-run resync markers and false-@#elif@ taken-tracking
+-- (Lane 16); earlier output is not interchangeable with the new output.
 keyVersion :: ByteString
-keyVersion = "native-hs-cpp-cachekey/1"
+keyVersion = "native-hs-cpp-cachekey/2"
 
 -- | Compute the cache key as 64 lowercase hex characters.
 cppCacheKey :: CppKeyEnv -> String

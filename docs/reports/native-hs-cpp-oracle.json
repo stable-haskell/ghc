@@ -1,0 +1,213 @@
+{
+  "generated_by": "HsCppCheck differential oracle (native-hs/frontend-tools), Lane 16 pkgcas-cpp-oracle",
+  "lane": "lane16-pkgcas-cpp-oracle",
+  "tool": "clang",
+  "tool_version": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+  "tool_argv": [
+    "clang",
+    "-E",
+    "-undef",
+    "-traditional",
+    "-x",
+    "c"
+  ],
+  "padding": 8,
+  "corpus_dir": "native-hs/frontend-tools/corpus",
+  "cases": [
+    {
+      "id": "basic.hs",
+      "kind": "parity",
+      "source": "basic.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "minver.hs",
+      "kind": "parity",
+      "source": "minver.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "quotes.hs",
+      "kind": "parity",
+      "source": "quotes.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "spacing.hs",
+      "kind": "parity",
+      "source": "spacing.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "ifexpr.hs",
+      "kind": "parity",
+      "source": "ifexpr.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "include.hs",
+      "kind": "parity",
+      "source": "include.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "predefined.hs",
+      "kind": "parity",
+      "source": "predefined.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "paste.hs",
+      "kind": "parity",
+      "source": "paste.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "linemarker.hs",
+      "kind": "parity",
+      "source": "linemarker.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "condelif.hs",
+      "kind": "parity",
+      "source": "condelif.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "neg-unterminated-if.hs",
+      "kind": "neg",
+      "source": "neg-unterminated-if.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "neg-divzero-if.hs",
+      "kind": "neg",
+      "source": "neg-divzero-if.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "neg-modzero-if.hs",
+      "kind": "neg",
+      "source": "neg-modzero-if.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "neg-cycle.hs",
+      "kind": "neg",
+      "source": "neg-cycle.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "neg-missing-include.hs",
+      "kind": "neg",
+      "source": "neg-missing-include.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "neg-arity.hs",
+      "kind": "neg",
+      "source": "neg-arity.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "neg-bad-directive.hs",
+      "kind": "neg",
+      "source": "neg-bad-directive.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "neg-float-if.hs",
+      "kind": "neg",
+      "source": "neg-float-if.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "neg-else-noif.hs",
+      "kind": "neg",
+      "source": "neg-else-noif.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "neg-error-directive.hs",
+      "kind": "neg",
+      "source": "neg-error-directive.hs",
+      "status": "pass",
+      "detail": ""
+    },
+    {
+      "id": "neg-unterminated-comment.hs",
+      "kind": "neg",
+      "source": "neg-unterminated-comment.hs",
+      "status": "pass",
+      "detail": ""
+    }
+  ],
+  "real_modules": [
+    {
+      "module": "native-hs/llvm/LlvmBitcodeWriter.hs",
+      "bytes": 90296,
+      "status": "pass"
+    },
+    {
+      "module": "native-hs/ghcd/IncrementalChecker.hs",
+      "bytes": 28935,
+      "status": "pass"
+    },
+    {
+      "module": "native-hs/pkg-cas/PkgCasHash.hs",
+      "bytes": 15141,
+      "status": "pass"
+    },
+    {
+      "module": "native-hs/codegen/PureSourceToJar.hs",
+      "bytes": 135026,
+      "status": "pass"
+    },
+    {
+      "module": "native-hs/clr/CilDllWriter.hs",
+      "bytes": 107302,
+      "status": "pass"
+    }
+  ],
+  "summary": {
+    "corpus_total": 21,
+    "corpus_passed": 21,
+    "corpus_failed": 0,
+    "parity_total": 10,
+    "parity_passed": 10,
+    "neg_total": 11,
+    "neg_passed": 11,
+    "real_modules_total": 5,
+    "real_modules_passed": 5,
+    "total": 26,
+    "passed": 26,
+    "failed": 0
+  },
+  "parity_rate": 1.0,
+  "mismatch_count": 0,
+  "in_memory": {
+    "tmpdir_independent": true,
+    "native_temp_surface": [],
+    "note": "NativeHsCpp imports only doesFileExist/getCurrentDirectory from System.Directory (include search + CWD); no temp-file or process surface. Oracle passes with TMPDIR pointed at a nonexistent directory."
+  }
+}

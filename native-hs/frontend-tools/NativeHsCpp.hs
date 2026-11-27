@@ -20,9 +20,11 @@
 --
 -- Output is byte-compatible with the reference tool: one output line per
 -- input line (directives become blank lines), modulo the end-of-file
--- spans documented in See Note [Linemarker emission]; linemarker emission
--- on file transitions and @#line@ directives, and the fixed @\<built-in\>@ /
--- @\<command line\>@ prologue.  See Note [Linemarker emission] and
+-- spans and long-blank-run resyncs documented in
+-- See Note [Linemarker emission]; linemarker emission on file
+-- transitions and @#line@ directives, resync markers after long blank
+-- runs, and the fixed @\<built-in\>@ / @\<command line\>@ prologue.
+-- See Note [Linemarker emission] and
 -- See Note [Toolchain built-in padding].
 --
 -- Unsupported surface (deliberately untested, fails closed or passes
@@ -98,8 +100,24 @@ import System.Directory (doesFileExist, getCurrentDirectory)
 -- trimming); content and marker-emitting directives keep their spans.
 -- A marker-emitting directive (@#line@, GNU @# N@, @#include@,
 -- @#import@) emits no blank span of its own when the previous output
--- line already starts with @#@.  No resync marker is ever emitted:
--- after @#line@ the next content line is bare.
+-- line already starts with @#@.
+--
+-- A long run of collapsible blanks (directive and skipped spans, counted
+-- in output lines via 'psTrail') collapses when the next non-blank line
+-- is emitted: runs of 9 or more blanks shrink to a single blank when the
+-- preceding output line is content (no blank at all when it already
+-- starts with @#@) followed by a @# N "file"@ resync marker naming the
+-- upcoming coordinates (no flags).  Shorter runs pass through 1:1, and
+-- blank input lines always pass through (they are content, never part of
+-- a collapsible run).  A coordinate-setting @#line@\/GNU marker
+-- supersedes the resync (its own marker establishes the position, so
+-- only the collapsed blank is emitted); every other non-blank emission
+-- (content, @#ident@\/@#sccs@ echoes, @#include@ entry markers) is
+-- preceded by the resync.  Runs ending at end-of-file or at an include
+-- return only collapse to one blank with no resync ('collapseTrail').
+-- Verified against @clang -E -undef -traditional@ (Apple clang 21):
+-- 8 skipped lines stay verbatim, 9 collapse with a resync, and the run
+-- accumulates across live directives between skipped groups.
 --
 -- Note [Toolchain built-in padding]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -985,6 +1003,13 @@ data ProcState = ProcState
     -- ^ Whether the previously emitted output line starts with @#@
     -- (a linemarker or a verbatim echo): a marker-emitting directive
     -- then skips its own blank span.
+  , psRunPrevHash :: !Bool
+    -- ^ Whether the output line preceding the current collapsible-blank
+    -- run starts with @#@.  Set at every non-blank emission (content
+    -- clears it, markers and echoes set it) and never touched by blank
+    -- emissions, so a long-run flush ('flushRun') knows whether the
+    -- collapsed run keeps one blank (preceded by content) or none
+    -- (preceded by a marker).  See Note [Linemarker emission].
   , psStack :: ![FilePath]
     -- ^ Canonical paths of open files (cycle detection).
   , psOut :: !([String] -> [String])
@@ -1016,6 +1041,45 @@ collapseTrail st =
       out ->
         let keep = length out - fromInteger (n - 1)
         in st { psOut = (take keep out ++), psTrail = 1 }
+    else st
+
+-- | Threshold (in collapsible-blank output lines) at which the reference
+-- tool collapses a blank run with a resync marker instead of passing it
+-- through 1:1.  Verified against @clang -E -undef -traditional@
+-- (Apple clang 21): 8 skipped lines stay verbatim, 9 collapse.
+-- See Note [Linemarker emission].
+resyncThreshold :: Integer
+resyncThreshold = 9
+
+-- | Flush a long collapsible-blank run before a non-blank emission.
+-- When the trailing run ('psTrail') reaches 'resyncThreshold', trim the
+-- already-emitted blanks down to one blank iff the line preceding the
+-- run is content ('psRunPrevHash' clear), else none, and — unless the
+-- upcoming emission is itself a coordinate-setting @#line@\/GNU marker
+-- (which supersedes the resync) — append a @# N "file"@ resync marker
+-- naming the upcoming coordinates.  Returns the state with the run
+-- consumed (and 'psPrevHash' set, so the pending emission adds no
+-- blank span of its own).  Short runs pass through untouched.
+-- See Note [Linemarker emission].
+flushRun :: Bool -> FilePath -> Integer -> ProcState -> ProcState
+flushRun allowResync file line st =
+  if psTrail st >= resyncThreshold
+    then case psOut st [] of
+      out ->
+        let n = psTrail st
+            keep = length out - fromInteger n
+            pre = take keep out
+            collapseBlank = if psRunPrevHash st then [] else [""]
+            resync =
+              if allowResync
+                then ["# " ++ show line ++ " \"" ++ file ++ "\""]
+                else []
+        in st
+          { psOut = ((pre ++ collapseBlank ++ resync) ++)
+          , psTrail = 0
+          , psPrevHash = True
+          , psRunPrevHash = True
+          }
     else st
 
 -- | Whether every frame on the stack is active.
@@ -1087,14 +1151,16 @@ processLine config baseDir ll st frames =
       (psMacros st2) [] ctx2 False text of
       Left err -> Left err
       Right expanded ->
-        -- No resync marker: the reference tool never re-syncs after
-        -- @#line@ (the next content line is bare), so content always
-        -- breaks the collapsible-blank run.
-        let st3 = (emitLines ([expanded] ++ replicate (spanN - 1) "") st2)
+        -- A long collapsible-blank run collapses with a resync marker
+        -- before content (See Note [Linemarker emission]); content then
+        -- breaks the run.
+        let stFlushed = flushRun True (psCurFile st2) (psCurLine st2) st2
+            st3 = (emitLines ([expanded] ++ replicate (spanN - 1) "") stFlushed)
               { psCurLine = psCurLine st2 + toInteger spanN
               , psExpectedLine = psExpectedLine st2 + toInteger spanN
               , psTrail = 0
               , psPrevHash = False
+              , psRunPrevHash = False
               }
         in Right (st3, frames2)
 
@@ -1125,9 +1191,13 @@ processSkipped ll blanks st frames rest =
           else if cfOuter fr && not (cfTaken fr)
             then case evalIfExpr (psMacros st) ctx expr of
               Left err -> Left err
+              -- A false @#elif@ takes nothing: later @#elif@ branches
+              -- must still evaluate (the reference tool emits @c = 3@
+              -- for @#if 0\/...\/@#elif 0\/...\/@#elif 1\/c = 3@).
+              -- Recording taken unconditionally dropped those branches.
               Right cond -> Right
                 ( advance st
-                , CondFrame (cfOuter fr) True False cond : rest2
+                , CondFrame (cfOuter fr) cond False cond : rest2
                 )
             else Right (advance st, frames)
     ("else", _) -> case frames of
@@ -1221,9 +1291,12 @@ processDirective config baseDir ll blanks st frames rest =
           else if cfOuter fr && not (cfTaken fr)
             then case evalIfExpr (psMacros st) ctx expr of
               Left err -> return (Left err)
+              -- As in the skipped region above: a false @#elif@
+              -- evaluates but takes nothing, so later branches still
+              -- evaluate.
               Right cond -> return (Right
                 ( advance st
-                , CondFrame (cfOuter fr) True False cond : rest2
+                , CondFrame (cfOuter fr) cond False cond : rest2
                 ))
             else return (Right
               ( advance st
@@ -1248,16 +1321,20 @@ processDirective config baseDir ll blanks st frames rest =
       Right (newLine, newFile, marker) ->
         -- A marker-emitting directive skips its own blank span when the
         -- previous output line already starts with @#@; the trailing
-        -- span (if any) restarts the collapsible-blank run.
-        let dirBlanks = if psPrevHash st then [] else replicate spanN ""
+        -- span (if any) restarts the collapsible-blank run.  A long
+        -- pending run collapses first, but the @#line@ marker itself
+        -- supersedes the resync (See Note [Linemarker emission]).
+        let stFlushed = flushRun False file (psCurLine st) st
+            dirBlanks = if psPrevHash stFlushed then [] else replicate spanN ""
             st2 = (emitLines (dirBlanks
-              ++ [marker] ++ replicate (spanN - 1) "") st)
+              ++ [marker] ++ replicate (spanN - 1) "") stFlushed)
               { psCurFile = newFile
               , psCurLine = newLine
               , psExpectedFile = newFile
               , psExpectedLine = newLine
               , psTrail = toInteger (spanN - 1)
               , psPrevHash = spanN <= 1
+              , psRunPrevHash = True
               }
         in return (Right (st2, frames))
     ("error", expr) ->
@@ -1283,33 +1360,43 @@ processDirective config baseDir ll blanks st frames rest =
           Right (newLine, newFile, marker) ->
             -- A marker-emitting directive skips its own blank span when the
             -- previous output line already starts with @#@; the trailing
-            -- span (if any) restarts the collapsible-blank run.
-            let dirBlanks = if psPrevHash st then [] else replicate spanN ""
+            -- span (if any) restarts the collapsible-blank run.  A long
+            -- pending run collapses first, but the GNU marker itself
+            -- supersedes the resync (See Note [Linemarker emission]).
+            let stFlushed = flushRun False file (psCurLine st) st
+                dirBlanks = if psPrevHash stFlushed then [] else replicate spanN ""
                 st2 = (emitLines (dirBlanks
-                  ++ [marker] ++ replicate (spanN - 1) "") st)
+                  ++ [marker] ++ replicate (spanN - 1) "") stFlushed)
                   { psCurFile = newFile
                   , psCurLine = newLine
                   , psExpectedFile = newFile
                   , psExpectedLine = newLine
                   , psTrail = toInteger (spanN - 1)
                   , psPrevHash = spanN <= 1
+                  , psRunPrevHash = True
                   }
             in return (Right (st2, frames))
     (word, _) -> return (Left (CppError file line ("invalid preprocessing directive: " ++ word)))
   where
     identSpan = llEnd ll - llStart ll + 1
-    advanceIdent st2 = (emitLines (llText ll : replicate (identSpan - 1) "") st2)
-      { psCurLine = psCurLine st2 + toInteger identSpan
-      , psExpectedLine = psExpectedLine st2 + toInteger identSpan
-      , psTrail = 0
-      , psPrevHash = True
-      }
-    advanceSccs st2 str = (emitLines (("#ident " ++ str) : replicate (identSpan - 1) "") st2)
-      { psCurLine = psCurLine st2 + toInteger identSpan
-      , psExpectedLine = psExpectedLine st2 + toInteger identSpan
-      , psTrail = 0
-      , psPrevHash = True
-      }
+    advanceIdent st2 =
+      let stFlushed = flushRun True (psCurFile st2) (psCurLine st2) st2
+      in (emitLines (llText ll : replicate (identSpan - 1) "") stFlushed)
+        { psCurLine = psCurLine st2 + toInteger identSpan
+        , psExpectedLine = psExpectedLine st2 + toInteger identSpan
+        , psTrail = 0
+        , psPrevHash = True
+        , psRunPrevHash = True
+        }
+    advanceSccs st2 str =
+      let stFlushed = flushRun True (psCurFile st2) (psCurLine st2) st2
+      in (emitLines (("#ident " ++ str) : replicate (identSpan - 1) "") stFlushed)
+        { psCurLine = psCurLine st2 + toInteger identSpan
+        , psExpectedLine = psExpectedLine st2 + toInteger identSpan
+        , psTrail = 0
+        , psPrevHash = True
+        , psRunPrevHash = True
+        }
     allSpaces u = case u of
       [] -> True
       c : cs -> isSpaceTab c && allSpaces cs
@@ -1447,11 +1534,15 @@ doInclude config baseDir ll st frames expr isImport = do
                       -- A marker-emitting directive skips its own blank span
                       -- when the previous output line already starts with @#@;
                       -- the marker opens the first line of the entered file.
-                      let dirBlanks =
-                            if psPrevHash st then [] else replicate spanN ""
+                      -- A long pending run collapses with a resync naming
+                      -- the @#include@ line first (See Note [Linemarker
+                      -- emission]).
+                      let stFlushed = flushRun True file line st
+                          dirBlanks =
+                            if psPrevHash stFlushed then [] else replicate spanN ""
                           stEnter = emitLines
                             (dirBlanks
-                              ++ ["# 1 \"" ++ dispPath ++ "\" 1"]) st
+                              ++ ["# 1 \"" ++ dispPath ++ "\" 1"]) stFlushed
                           stPushed = stEnter
                             { psStack = canon : psStack st
                             , psCurFile = dispPath
@@ -1461,6 +1552,7 @@ doInclude config baseDir ll st frames expr isImport = do
                             , psExpectedLine = 1
                             , psTrail = 0
                             , psPrevHash = True
+                            , psRunPrevHash = True
                             }
                       r <- processFileLines config baseDir stPushed frames
                         (dropTrailingPhantom (joinLogical
@@ -1483,6 +1575,7 @@ doInclude config baseDir ll st frames expr isImport = do
                                 , psExpectedLine = retLine
                                 , psTrail = toInteger (spanN - 1)
                                 , psPrevHash = spanN <= 1
+                                , psRunPrevHash = True
                                 }
                               stMarked =
                                 (if isImport
@@ -1674,6 +1767,7 @@ cppPreprocess config displayName content = do
             , psSeen = []
             , psTrail = 0
             , psPrevHash = True
+            , psRunPrevHash = True
             , psStack = [canon]
             , psOut = (prologue ++)
             , psExpectedFile = displayName
