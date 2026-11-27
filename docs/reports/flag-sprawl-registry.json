@@ -656,9 +656,9 @@
       "bucket": "keep-diagnostic",
       "rationale": "Load-bearing diagnostic/verification/profiling switch.",
       "default": "off (opt-in MSTG lint pass)",
-      "production_reads": 51,
+      "production_reads": 55,
       "production_mentions": 0,
-      "test_refs": 8,
+      "test_refs": 10,
       "override_refs": 0,
       "hot_reads": 2,
       "first_hot_read": "native-hs/mstg/StgMultiTargetPipeline.hs:137",
@@ -869,6 +869,30 @@
           "detail": "flag"
         },
         {
+          "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
+          "line": 2,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
+          "line": 562,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
+          "line": 569,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
+          "line": 636,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
           "file": "native-hs/mstg/MstgMetamorphicFuzzCheck.hs",
           "line": 6,
           "role": "read",
@@ -877,30 +901,6 @@
         {
           "file": "native-hs/mstg/MstgMetamorphicFuzzCheck.hs",
           "line": 18,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/mstg/MstgOpt.hs",
-          "line": 4,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/mstg/MstgOptW41Check.hs",
-          "line": 16,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/mstg/MstgPipeMain.hs",
-          "line": 9,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/mstg/StgMultiTargetPipeline.hs",
-          "line": 137,
           "role": "read",
           "detail": "flag"
         }
