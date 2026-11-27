@@ -1482,6 +1482,22 @@ class RunSummaryHoverTest(unittest.TestCase):
         self.assertIn('id="compTip" role="tooltip" style="position:fixed;', doc)
         self.assertNotIn('id="compTip" role="tooltip" style="position:absolute;', doc)
 
+    def test_extract_ghc914_summary_for_test_run_header(self):
+        # Regression: GHC 9.14 --summary-file starts with "SUMMARY for test run"
+        # (without "OVERALL").
+        sample = (
+            "Unexpected results from:\nTEST=\"foo\"\n\n"
+            "SUMMARY for test run started at Thu Nov 26 16:26:03 2026\n"
+            "0:21:59.619582 spent to go through\n"
+            "    7780 expected passes\n"
+            "Unexpected failures:\n"
+            "   foo bar [exit 1] (normal)\n"
+        )
+        blk = tpm.extract_overall_summary_block(sample)
+        self.assertTrue(blk.startswith("SUMMARY for test run started at"))
+        self.assertIn("7780 expected passes", blk)
+        self.assertNotIn("Unexpected failures:", blk)
+
 
 if __name__ == "__main__":
     unittest.main()

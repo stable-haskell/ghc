@@ -639,7 +639,7 @@ def extract_overall_summary_block(summary_path_or_text):
     lines = text.splitlines()
     start = None
     for i, line in enumerate(lines):
-        if line.strip().startswith("OVERALL SUMMARY"):
+        if line.strip().startswith(("OVERALL SUMMARY", "SUMMARY for test run")):
             start = i
             break
     if start is None:
