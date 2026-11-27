@@ -7,7 +7,7 @@ upstreamable namespace: ``GHC.Core.Cas.SemHash`` (canonical
 ``H_sem``/``H_mstg`` content hashing) and ``GHC.Driver.DeclScc``
 (Tarjan SCC partitioning, Kahn layering, zero-missed-boot audit),
 wired as the ``cas-ghc-lib`` Cabal library inside
-``native-hs/core-sem-cas/`` with the default-on
+``native-hs/mstg/`` with the default-on
 ``CasGhcLibCheck`` gate.
 
 Regression: the golden ``H_sem`` fixture pins its exact hash

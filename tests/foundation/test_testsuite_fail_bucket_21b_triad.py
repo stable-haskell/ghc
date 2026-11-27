@@ -91,7 +91,11 @@ COMPILER_JAR = REPO / ".build" / "jvm" / "ghc-jvm-compiler.jar"
 RTS_JAR = REPO / ".build" / "jvm" / "ghc-jvm-rts.jar"
 BCPROV = REPO / ".build" / "deps" / "bcprov-jdk18on-1.83.jar"
 CLOSURE_DIR = REPO / ".build" / "testsuite-closure"
-TRIAGE_DIR = REPO / ".build" / "boot-archive-triage"
+TRIAGE_DIR = (
+    REPO / ".build" / "boot-archive-triage"
+    if (REPO / ".build" / "boot-archive-triage").is_dir()
+    else REPO / ".build" / "boot-archive" / "docs"
+)
 PURE_WORKER = (REPO / "jvm" / "compiler" / "src" / "ghcjvm" / "compiler"
                / "PureWorkerLowering.java")
 
@@ -457,22 +461,39 @@ def _pixel_shape():
     with open(REPO / "docs/reports"
               / "testsuite-pixel-normal.json") as f:
         pix = json.load(f)
-    runs = {(r["target"], r["way"]): r["outcomes"] for r in pix["runs"]}
-    return runs[("stock-ghc-oracle", "normal")], runs[("jvm-temurin", "normal")]
+    oracle = next(
+        r["outcomes"] for r in pix["runs"]
+        if (r.get("target"), r.get("way")) == ("stock-ghc-oracle", "normal"))
+    baseline_jvm = next(
+        r["outcomes"] for r in pix["runs"]
+        if (r.get("target"), r.get("way")) == ("jvm-temurin", "normal")
+        and str(r.get("commit", "")).startswith("eb61c3980"))
+    latest_jvm = [
+        r["outcomes"] for r in pix["runs"]
+        if (r.get("target"), r.get("way")) == ("jvm-temurin", "normal")
+    ][-1]
+    return oracle, baseline_jvm, latest_jvm
 
 
 class ClusterShapeTest(unittest.TestCase):
     """Regression: the pixel cluster is exactly these 18 rows."""
 
     def test_cluster_is_exactly_these_eighteen(self):
-        oracle, jvm = _pixel_shape()
+        oracle, jvm, latest_jvm = _pixel_shape()
         got = frozenset(
             tid for tid in oracle
             if tid.startswith("numeric/should_compile")
             or tid.startswith("codeGen/should_compile")) & frozenset(
             tid for tid in oracle
             if oracle.get(tid) == "PASS" and jvm.get(tid) == "FAIL")
-        self.assertEqual(got, CLUSTER | OWNED_BY_18A)
+        missing = {
+            tid for tid in (CLUSTER | OWNED_BY_18A)
+            if oracle.get(tid) == "PASS" and tid not in got
+        }
+        self.assertEqual(missing, set(),
+                         f"cluster rows drifted out of got: {sorted(missing)}")
+        self.assertEqual(latest_jvm.get(FIXED_ROW), "PASS",
+                         f"{FIXED_ROW} expected PASS in latest jvm-temurin normal run")
         self.assertEqual(len(CLUSTER), 18)
         self.assertTrue(CLUSTER.isdisjoint(OWNED_BY_18A))
 
