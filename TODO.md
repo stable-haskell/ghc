@@ -631,5 +631,15 @@ Keep dynamic/modular runtime linking intact (build-time pre-linking is intention
     2. **Rejected fail-closed at compile time:** `runIO` / `qAddDependentFile` / file, directory, environment, clock, or subprocess `IO`; `Foreign` / `Ptr` / `Addr#` / `Storable` layout or `sizeOf`/`alignment` queries; host/target word-size (`FiniteBits ( bitSizeMaybe (0 :: Int) )`), endianness, or `System.Info.os`/`arch` probes; FFI calls and native shared-library loading; and `qAddForeignFilePath` / target-specific code injection.
     3. **Payoff:** Zero `iserv` / target-VM splice round-trips during cross-compilation (`jvm-unknown-java25-ghc`, `clr-unknown-net10-ghc`, `wasm32-wasi-wasmgc-ghc`, `armv7a-linux`, `riscv64-linux`), 100% deterministic and sandboxed compilation, and sound content-addressed splice caching keyed solely by `(spliceExpr_H_sem, reifiedEnv_H_sem)`.
 
+## Upstream Rebase & Low-Friction Maintainability
+
+- [ ] **Additive-First GHC Customisations & Low-Friction Upstream Rebase Discipline:**
+  - *Goal:* Ensure all of our additions and customisations to GHC are **ideally additive** (new modules, phase-hook seams such as `FrontendPhaseHooks` / `DriverPhaseHooks`, versioned `MSTG` / `JSTG` adapters, and isolated packages rather than invasive edits scattered across core upstream GHC files), so that while we work toward upstreaming our contributions, we can **rebase onto new upstream GHC releases cleanly and continuously with minimal merge friction**.
+  - *Concrete practices:*
+    1. Keep upstream-touching patches minimal, thin, and isolated behind explicit hook/adapter interfaces (`INV-COMP-002`) with a tracked patch-surface audit (files touched in upstream GHC tree, line count, and rebase check against newer upstream GHC snapshots).
+    2. Prefer additive new modules (`GHC.Core.Cas.*`, `GHC.Driver.DeclScc`, `GHC.CmmToMstg.*`, `GHC.PureTh.*`, `GHC.PkgCas.*`) over modifying existing upstream GHC datatypes or passes in place.
+    3. Maintain an automated rebase-readiness check verifying our additive hook surface stays small, modular, and cleanly separable into upstreamable MR slices.
+
+
 
 
