@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `d81cf0218` - master - Generated 2026-11-27 10:25 UTC.
+HEAD `9dcd91f76` - master - Generated 2026-11-27 10:38 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,13 +8,13 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
-- Island consolidation: 228 -> 18 dirs (97.2% retired)
-- TODO: 143 / 164 (87.2% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 222 commits / 24h; 23 worktrees tracked
+- Island consolidation: 228 -> 15 dirs (98.6% retired)
+- TODO: 143 / 164 (87.2% [x]); flags: 123 permanent, 256 slated for retirement
+- Fleet: 233 commits / 24h; 23 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 222 commits; 7d: 668; 14d: 978; 28d: 1755; 56d: 4955; Since 2026-08-20: 7,451 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 233 commits; 7d: 679; 14d: 989; 28d: 1766; 56d: 4966; Since 2026-08-20: 7,462 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -26,7 +26,7 @@ Last 24h: 222 commits; 7d: 668; 14d: 978; 28d: 1755; 56d: 4955; Since 2026-08-20
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | DONE | 100% | 100% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired + S6 burndown (5b1846c43) + S7 corpus (2270097e4) + pureth-pixel-unblock | None — PureTH 100/100 complete (default-on in driver with opt-out). |
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | ACTIVE | 95% | 92% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) + pkgcas-dynamic-too | Land the WO-P1 zero-/tmp PATH="" unified driver cutover, then delete -dynamic-too. |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | ACTIVE | 100% | 100% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) + fuzz207 + install cutover | Complete: GreenCst commutation proven over 207 boot modules; single ghcd binary is the default install. |
-| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 97% | 97% | 228 -> 18 dirs (97.2% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
+| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 99% | 99% | 228 -> 15 dirs (98.6% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | QUALIFYING | 94% | 80% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x. |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 98% | 88% | 5,729/7,776 stock (73.7%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 95% | 70% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2 | Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns. |
@@ -92,6 +92,17 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `9dcd91f76` 2026-11-27 19:36 [CONSOLIDATION] qual-consolidation: fold pkg-cas into mstg, ppc64-ncg/s390x-ncg into codegen
+- `176a814a5` 2026-11-27 19:36 [GEN] docs(ops): add reusable Project Progress Cockpit & Estimation Dashboard template
+- `f652672bf` 2026-11-27 19:34 [GEN] docs(ops): hardcode single-runner dispatch in AGENTS.md and add reusable Three-Tier Playbook
+- `4f2cfe2da` 2026-11-27 19:30 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after 6 harvested commits
+- `ef894f096` 2026-11-27 19:21 [PIXEL] testsuite(prof): name the regression counterpart in the stock-oracle legs
+- `3389938d0` 2026-11-27 19:20 [PIXEL] testsuite(prof): add stock-oracle live .prof/-xc/-hc legs to prof ways triad
+- `ec82290c5` 2026-11-27 19:21 [GEN] Batch 29 Slot 6A (Class L/M): release-distribution end-to-end pipeline verifier
+- `b119ec200` 2026-11-27 19:23 [MULTIBACKEND] wasmgc: canonical rec type-group closure layout slice (Batch 29 Slot 5A)
+- `1ec04a3b7` 2026-11-27 19:28 [MULTIBACKEND] feat(multibackend): canonical live-exec slice 3, LLVM bignum and expected-type apply
+- `29eb1a10b` 2026-11-27 19:28 [CAS/IR] feat(pkg-cas): Slice 8 cross-package GC, writer contention and schema gate
+- `94f572cc6` 2026-11-27 19:25 [GEN] dashboard: promote PureTH to 100/100 DONE after pureth-default-on landing
 - `d81cf0218` 2026-11-27 19:19 [GEN] feat(driver): PureTH splicing default-on with -fno-pureth/GHC_JVM_PURETH=0 opt-out
 - `f89be3179` 2026-11-27 19:16 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after 31f017713 and 32ac4d49c
 - `977226783` 2026-11-27 19:11 [GEN] flagship(cardano): deterministic block/UTxO/CBOR kernel parity slice
@@ -117,17 +128,6 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 - `fb917b7a3` 2026-11-27 17:36 [GEN] feat(ghcd): Slice 11 workspace symbol search, document symbols and call hierarchy
 - `f6a200ecd` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 23B perf/safeHaskell/codeGen pixel bucket (Slot 2A)
 - `0fb305af8` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 22B perf/compiler pixel bucket via tarball-backed closure (Slot 2A)
-- `8771dcd12` 2026-11-27 17:31 [PERF] perf(compiler,w43): merge single-use chained-add constants into one ldc
-- `2679bde96` 2026-11-27 17:15 [PERF] perf(rts,w43): outline ByteArray double epoch+locked tail under FreqInlineSize
-- `f58a375cd` 2026-11-27 17:55 [GEN] dashboard: add L4 Release & Distribution tier to Dependency Graph
-- `5df81804b` 2026-11-27 17:42 [GEN] chore(dashboard): render inline Markdown (code/bold/italic) in Open & Distant TODOs Section and Item cells
-- `6d7364ac1` 2026-11-27 17:41 [GEN] docs(todo): check off 5 completed TODOs and classify remaining open items truthfully on dashboard
-- `bf3420233` 2026-11-27 17:31 [GEN] fix(dashboard): enforce >=6-day gap before final heatmap date label so 11-26/11-27 never overlap
-- `1c26d7f35` 2026-11-27 17:30 [GEN] feat(dashboard): add live-parsed Open & Distant TODOs (UNSTARTED) section from TODO.md
-- `5ce16812d` 2026-11-27 17:26 [GEN] chore(dashboard): full-scale horizontally scrollable taller Gantt + right-aligned SVG moon/sun theme button
-- `d3874bec5` 2026-11-27 17:09 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin optasm-j8 10,796-test run
-- `bb891203e` 2026-11-27 17:07 [STACKAGE] feat(gantt): self-calibrating model + afternoon calibration sync + record CLI
-- `b7c1be510` 2026-11-27 16:47 [CAS/IR] feat(pkg-cas): Slice 7 incremental transitive dep cache and lock-free read validation
 
 ## Dependency Graph
 
@@ -140,7 +140,7 @@ flowchart LR
     pure-th["PureTH (Zero iserv) (100/100)"]
     zero-io-pkg-cas["Zero-IO .pkg-cas Driver (95/92 · P0)"]
     ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (100/100 · P0)"]
-    qual-consolidation["Island + Flag Consolidation (97/97 · P2)"]
+    qual-consolidation["Island + Flag Consolidation (99/99 · P2)"]
     jvm-performance["JVM Perf (Waves <2x/<1x) (94/80 · P2)"]
     testsuite-pixel["Pixel Matrix (10,796) (98/88 · P1)"]
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (95/70 · P1)"]
@@ -184,21 +184,21 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class pure-th done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling flagship-apps ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ccs-profiling ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 19.8h (done ~2026-11-28 06:14 UTC); total work: 47.5h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 19.8h (done ~2026-11-28 06:27 UTC); total work: 47.6h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.73x median actual/est over 44 samples (MAE 20.1m); calibrated ETA ~14.4h.
+Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calibrated ETA ~14.5h.
 
 - mstg-multibackend/mb-canon-exec: +0h00m -> +3h00m on BuildLock-1 [P1 H 180m]
 - zero-io-pkg-cas/pkgcas-p1-default: +0h00m -> +0h19m on Local-1 [P0 M 19m (raw 30m · M 0.64x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
-- qual-consolidation/qual-folds: +0h00m -> +0h15m on Local-3 [P2 L 15m (raw 20m · L 0.75x)]
-- qual-consolidation/qual-flags: +0h00m -> +0h11m on Local-4 [P2 L 11m (raw 15m · L 0.75x)]
+- qual-consolidation/qual-folds: +0h00m -> +0h16m on Local-3 [P2 L 16m (raw 20m · L 0.80x)]
+- qual-consolidation/qual-flags: +0h00m -> +0h12m on Local-4 [P2 L 12m (raw 15m · L 0.80x)]
 - stackage-conformance/stackage-wave5: +0h00m -> +10h23m on Remote-1 [P2 X 623m (raw 300m · X 2.08x)] [critical]
 - testsuite-pixel/pixel-graal-o2: +0h00m -> +8h19m on Remote-2 [P1 X 499m (raw 240m · X 2.08x)]
 - jvm-performance/perf-w41-promo: +3h00m -> +4h30m on BuildLock-1 [P2 H 90m]
@@ -211,10 +211,21 @@ Estimate calibration: 0.73x median actual/est over 44 samples (MAE 20.1m); calib
 - release-distribution/dist-relocatable-archives: +18h42m -> +19h11m on Local-1 [P2 M 29m (raw 45m · M 0.64x)] [critical]
 - release-distribution/dist-deb-rpm-repos: +19h11m -> +19h49m on Local-1 [P2 M 38m (raw 60m · M 0.64x)] [critical]
 - release-distribution/dist-windows-macos-installers: +19h11m -> +19h49m on Local-2 [P2 M 38m (raw 60m · M 0.64x)] [critical]
-- release-distribution/dist-ghcup-channel: +19h11m -> +19h30m on Local-3 [P2 L 19m (raw 25m · L 0.75x)]
+- release-distribution/dist-ghcup-channel: +19h11m -> +19h31m on Local-3 [P2 L 20m (raw 25m · L 0.80x)]
 
 ## Recent master Landings
 
+- `9dcd91f76` 2026-11-27 19:36 [CONSOLIDATION] qual-consolidation: fold pkg-cas into mstg, ppc64-ncg/s390x-ncg into codegen
+- `176a814a5` 2026-11-27 19:36 [GEN] docs(ops): add reusable Project Progress Cockpit & Estimation Dashboard template
+- `f652672bf` 2026-11-27 19:34 [GEN] docs(ops): hardcode single-runner dispatch in AGENTS.md and add reusable Three-Tier Playbook
+- `4f2cfe2da` 2026-11-27 19:30 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after 6 harvested commits
+- `ef894f096` 2026-11-27 19:21 [PIXEL] testsuite(prof): name the regression counterpart in the stock-oracle legs
+- `3389938d0` 2026-11-27 19:20 [PIXEL] testsuite(prof): add stock-oracle live .prof/-xc/-hc legs to prof ways triad
+- `ec82290c5` 2026-11-27 19:21 [GEN] Batch 29 Slot 6A (Class L/M): release-distribution end-to-end pipeline verifier
+- `b119ec200` 2026-11-27 19:23 [MULTIBACKEND] wasmgc: canonical rec type-group closure layout slice (Batch 29 Slot 5A)
+- `1ec04a3b7` 2026-11-27 19:28 [MULTIBACKEND] feat(multibackend): canonical live-exec slice 3, LLVM bignum and expected-type apply
+- `29eb1a10b` 2026-11-27 19:28 [CAS/IR] feat(pkg-cas): Slice 8 cross-package GC, writer contention and schema gate
+- `94f572cc6` 2026-11-27 19:25 [GEN] dashboard: promote PureTH to 100/100 DONE after pureth-default-on landing
 - `d81cf0218` 2026-11-27 19:19 [GEN] feat(driver): PureTH splicing default-on with -fno-pureth/GHC_JVM_PURETH=0 opt-out
 - `f89be3179` 2026-11-27 19:16 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after 31f017713 and 32ac4d49c
 - `977226783` 2026-11-27 19:11 [GEN] flagship(cardano): deterministic block/UTxO/CBOR kernel parity slice
@@ -240,17 +251,6 @@ Estimate calibration: 0.73x median actual/est over 44 samples (MAE 20.1m); calib
 - `fb917b7a3` 2026-11-27 17:36 [GEN] feat(ghcd): Slice 11 workspace symbol search, document symbols and call hierarchy
 - `f6a200ecd` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 23B perf/safeHaskell/codeGen pixel bucket (Slot 2A)
 - `0fb305af8` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 22B perf/compiler pixel bucket via tarball-backed closure (Slot 2A)
-- `8771dcd12` 2026-11-27 17:31 [PERF] perf(compiler,w43): merge single-use chained-add constants into one ldc
-- `2679bde96` 2026-11-27 17:15 [PERF] perf(rts,w43): outline ByteArray double epoch+locked tail under FreqInlineSize
-- `f58a375cd` 2026-11-27 17:55 [GEN] dashboard: add L4 Release & Distribution tier to Dependency Graph
-- `5df81804b` 2026-11-27 17:42 [GEN] chore(dashboard): render inline Markdown (code/bold/italic) in Open & Distant TODOs Section and Item cells
-- `6d7364ac1` 2026-11-27 17:41 [GEN] docs(todo): check off 5 completed TODOs and classify remaining open items truthfully on dashboard
-- `bf3420233` 2026-11-27 17:31 [GEN] fix(dashboard): enforce >=6-day gap before final heatmap date label so 11-26/11-27 never overlap
-- `1c26d7f35` 2026-11-27 17:30 [GEN] feat(dashboard): add live-parsed Open & Distant TODOs (UNSTARTED) section from TODO.md
-- `5ce16812d` 2026-11-27 17:26 [GEN] chore(dashboard): full-scale horizontally scrollable taller Gantt + right-aligned SVG moon/sun theme button
-- `d3874bec5` 2026-11-27 17:09 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin optasm-j8 10,796-test run
-- `bb891203e` 2026-11-27 17:07 [STACKAGE] feat(gantt): self-calibrating model + afternoon calibration sync + record CLI
-- `b7c1be510` 2026-11-27 16:47 [CAS/IR] feat(pkg-cas): Slice 7 incremental transitive dep cache and lock-free read validation
 
 ## Remote Hosts
 

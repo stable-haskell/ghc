@@ -17,8 +17,8 @@
       "ratio": 2.3666666666666667,
       "slice_id": "jvm-temurin-optasm-j8"
     },
-    "mae_min": 20.068181818181817,
-    "median_ratio": 0.7291666666666666,
+    "mae_min": 20.155555555555555,
+    "median_ratio": 0.7333333333333333,
     "over_estimated": 37,
     "per_class": {
       "H": {
@@ -27,9 +27,9 @@
         "samples": 0
       },
       "L": {
-        "mae_min": 4.3076923076923075,
-        "median_ratio": 0.75,
-        "samples": 13
+        "mae_min": 5.714285714285714,
+        "median_ratio": 0.8,
+        "samples": 14
       },
       "M": {
         "mae_min": 13.777777777777779,
@@ -42,8 +42,8 @@
         "samples": 4
       }
     },
-    "samples": 44,
-    "under_estimated": 7
+    "samples": 45,
+    "under_estimated": 8
   },
   "capacity": {
     "class_counts": {
@@ -57,14 +57,14 @@
     "p0_ready": 0,
     "p0_unblockers": 1
   },
-  "commits_14d": 978,
-  "commits_24h": 222,
-  "commits_28d": 1755,
-  "commits_56d": 4955,
-  "commits_72h": 407,
-  "commits_7d": 668,
-  "commits_90d": 6912,
-  "commits_since_start": 7451,
+  "commits_14d": 989,
+  "commits_24h": 233,
+  "commits_28d": 1766,
+  "commits_56d": 4966,
+  "commits_72h": 418,
+  "commits_7d": 679,
+  "commits_90d": 6923,
+  "commits_since_start": 7462,
   "daily_56d": [
     {
       "count": 15,
@@ -287,7 +287,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 197,
+      "count": 208,
       "day": "2026-11-27"
     }
   ],
@@ -649,7 +649,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 197,
+      "count": 208,
       "day": "2026-11-27"
     }
   ],
@@ -1051,7 +1051,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 197,
+      "count": 208,
       "day": "2026-11-27"
     }
   ],
@@ -1082,7 +1082,6 @@
     },
     "working_ids": [
       "ccs-profiling",
-      "flagship-apps",
       "ghcd-daemon",
       "jvm-performance",
       "mstg-multibackend",
@@ -1095,34 +1094,30 @@
       "ccs-profiling": [
         "wt-ccs-ncg: b28_8b_ncg_slice"
       ],
-      "flagship-apps": [
-        "wt-cas-s4: b28_7a_flagship_cardano"
-      ],
       "ghcd-daemon": [
-        "wt-w29c: b27b_3b_pkg_cas_slice8"
+        "wt-w29c: b30_3a_ghcd_slice13"
       ],
       "jvm-performance": [
         "aarch64-darwin-4.lan: angerman         56067   0.0  0.0 435579056   5088   ??  SN   11:54PM   0:33.82 /Library/Developer/CommandLineTools/Libr"
       ],
       "mstg-multibackend": [
-        "wt-llvm-phase-a: feat/lane43-qual-consolidation",
         "wt-testsuite-pixel: b29_5b_arm32_ncg",
         "wt-wasmgc-jsffi: b28_1b_w43_opt_slice22"
       ],
       "testsuite-pixel": [
         "aarch64-darwin-3.lan: jvm-graal-normal: 7,641/10,796 (70.8%)",
-        "wt-w30: b28_2a_finish_pixel_26b"
+        "wt-w30: b28_2b_pixel_next_cluster"
       ]
     }
   },
   "flags": {
-    "keep": 122,
+    "keep": 123,
     "retire": 256,
-    "total": 378
+    "total": 379
   },
   "gantt": {
-    "anchor_epoch": 1795775100,
-    "anchor_utc": "2026-11-27 10:25 UTC",
+    "anchor_epoch": 1795775880,
+    "anchor_utc": "2026-11-27 10:38 UTC",
     "items": [
       {
         "cal_factor": 1.0,
@@ -1179,9 +1174,9 @@
         "window": "+0h00m -> +0h19m"
       },
       {
-        "cal_factor": 0.75,
-        "end_min": 15,
-        "est_min": 15,
+        "cal_factor": 0.8,
+        "end_min": 16,
+        "est_min": 16,
         "id": "qual-folds",
         "is_critical": false,
         "lane": "Local-3",
@@ -1194,12 +1189,12 @@
         "title": "Finish remaining native-hs/* folds into GHC.* hierarchy",
         "track_id": "qual-consolidation",
         "track_title": "Island + Flag Consolidation",
-        "window": "+0h00m -> +0h15m"
+        "window": "+0h00m -> +0h16m"
       },
       {
-        "cal_factor": 0.75,
-        "end_min": 11,
-        "est_min": 11,
+        "cal_factor": 0.8,
+        "end_min": 12,
+        "est_min": 12,
         "id": "qual-flags",
         "is_critical": false,
         "lane": "Local-4",
@@ -1212,7 +1207,7 @@
         "title": "Retire 279 retire-commit-default/retire-dead flags",
         "track_id": "qual-consolidation",
         "track_title": "Island + Flag Consolidation",
-        "window": "+0h00m -> +0h11m"
+        "window": "+0h00m -> +0h12m"
       },
       {
         "cal_factor": 2.08,
@@ -1431,9 +1426,9 @@
         "window": "+19h11m -> +19h49m"
       },
       {
-        "cal_factor": 0.75,
-        "end_min": 1170,
-        "est_min": 19,
+        "cal_factor": 0.8,
+        "end_min": 1171,
+        "est_min": 20,
         "id": "dist-ghcup-channel",
         "is_critical": false,
         "lane": "Local-3",
@@ -1446,7 +1441,7 @@
         "title": "Verified ghcup YAML metadata channel for drop-in ghc/cabal/hls",
         "track_id": "release-distribution",
         "track_title": "Release & Distribution",
-        "window": "+19h11m -> +19h30m"
+        "window": "+19h11m -> +19h31m"
       }
     ],
     "lanes": [
@@ -1466,7 +1461,7 @@
     "past_items": [
       {
         "actual_min": 355,
-        "end_min": -170,
+        "end_min": -183,
         "est_min": 150,
         "id": "jvm-temurin-optasm-j8",
         "is_critical": false,
@@ -1480,79 +1475,79 @@
         "title": "jvm-temurin-optasm-j8",
         "track_id": "testsuite-pixel",
         "track_title": "testsuite-pixel",
-        "window": "-6h00m -> -2h50m"
+        "window": "-6h00m -> -3h03m"
       },
       {
         "actual_min": 22,
-        "end_min": -301,
+        "end_min": -314,
         "est_min": 30,
         "id": "perf-unwind",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-1",
         "priority": "DONE",
-        "ready_min": -323,
+        "ready_min": -336,
         "resource_class": "M",
-        "start_min": -323,
+        "start_min": -336,
         "state": "DONE",
         "title": "perf-unwind",
         "track_id": "jvm-performance",
         "track_title": "jvm-performance",
-        "window": "-5h23m -> -5h01m"
+        "window": "-5h36m -> -5h14m"
       },
       {
         "actual_min": 24,
-        "end_min": -299,
+        "end_min": -312,
         "est_min": 45,
         "id": "qual-unified",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-2",
         "priority": "DONE",
-        "ready_min": -323,
+        "ready_min": -336,
         "resource_class": "M",
-        "start_min": -323,
+        "start_min": -336,
         "state": "DONE",
         "title": "qual-unified",
         "track_id": "qual-consolidation",
         "track_title": "qual-consolidation",
-        "window": "-5h23m -> -4h59m"
+        "window": "-5h36m -> -5h12m"
       },
       {
         "actual_min": 26,
-        "end_min": -297,
+        "end_min": -310,
         "est_min": 35,
         "id": "pureth-pixel-unblock",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-3",
         "priority": "DONE",
-        "ready_min": -323,
+        "ready_min": -336,
         "resource_class": "M",
-        "start_min": -323,
+        "start_min": -336,
         "state": "DONE",
         "title": "pureth-pixel-unblock",
         "track_id": "pure-th",
         "track_title": "pure-th",
-        "window": "-5h23m -> -4h57m"
+        "window": "-5h36m -> -5h10m"
       },
       {
         "actual_min": 31,
-        "end_min": -292,
+        "end_min": -305,
         "est_min": 60,
         "id": "flag-cabal-pandoc",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-4",
         "priority": "DONE",
-        "ready_min": -323,
+        "ready_min": -336,
         "resource_class": "M",
-        "start_min": -323,
+        "start_min": -336,
         "state": "DONE",
         "title": "flag-cabal-pandoc",
         "track_id": "flagship-apps",
         "track_title": "flagship-apps",
-        "window": "-5h23m -> -4h52m"
+        "window": "-5h36m -> -5h05m"
       },
       {
         "actual_min": 185,
@@ -1573,40 +1568,58 @@
         "window": "-3h05m -> +0h00m"
       },
       {
-        "actual_min": 16,
-        "end_min": -22,
-        "est_min": 25,
-        "id": "pkgcas-cpp-ci",
+        "actual_min": 39,
+        "end_min": -13,
+        "est_min": 30,
+        "id": "pureth-default-on",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-1",
         "priority": "DONE",
-        "ready_min": -38,
+        "ready_min": -52,
         "resource_class": "M",
-        "start_min": -38,
+        "start_min": -52,
         "state": "DONE",
-        "title": "pkgcas-cpp-ci",
-        "track_id": "zero-io-pkg-cas",
-        "track_title": "zero-io-pkg-cas",
-        "window": "-0h38m -> -0h22m"
+        "title": "pureth-default-on",
+        "track_id": "pure-th",
+        "track_title": "pure-th",
+        "window": "-0h52m -> -0h13m"
       },
       {
-        "actual_min": 15,
-        "end_min": -22,
-        "est_min": 30,
-        "id": "flag-ghcup",
+        "actual_min": 16,
+        "end_min": -35,
+        "est_min": 25,
+        "id": "pkgcas-cpp-ci",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-2",
         "priority": "DONE",
-        "ready_min": -37,
+        "ready_min": -51,
         "resource_class": "M",
-        "start_min": -37,
+        "start_min": -51,
+        "state": "DONE",
+        "title": "pkgcas-cpp-ci",
+        "track_id": "zero-io-pkg-cas",
+        "track_title": "zero-io-pkg-cas",
+        "window": "-0h51m -> -0h35m"
+      },
+      {
+        "actual_min": 15,
+        "end_min": -35,
+        "est_min": 30,
+        "id": "flag-ghcup",
+        "is_critical": false,
+        "is_past": true,
+        "lane": "Local-3",
+        "priority": "DONE",
+        "ready_min": -50,
+        "resource_class": "M",
+        "start_min": -50,
         "state": "DONE",
         "title": "flag-ghcup",
         "track_id": "flagship-apps",
         "track_title": "flagship-apps",
-        "window": "-0h37m -> -0h22m"
+        "window": "-0h50m -> -0h35m"
       },
       {
         "actual_min": 28,
@@ -1615,7 +1628,7 @@
         "id": "pkgcas-p1-cutover",
         "is_critical": false,
         "is_past": true,
-        "lane": "Local-3",
+        "lane": "Local-2",
         "priority": "DONE",
         "ready_min": -28,
         "resource_class": "M",
@@ -1633,7 +1646,7 @@
         "id": "ghcd-single-binary",
         "is_critical": false,
         "is_past": true,
-        "lane": "Local-4",
+        "lane": "Local-3",
         "priority": "DONE",
         "ready_min": -27,
         "resource_class": "M",
@@ -1651,7 +1664,7 @@
         "id": "lane7f-flagship-s3",
         "is_critical": false,
         "is_past": true,
-        "lane": "Local-5",
+        "lane": "Local-4",
         "priority": "DONE",
         "ready_min": -26,
         "resource_class": "M",
@@ -1669,7 +1682,7 @@
         "id": "pureth-burndown",
         "is_critical": false,
         "is_past": true,
-        "lane": "Local-6",
+        "lane": "Local-5",
         "priority": "DONE",
         "ready_min": -25,
         "resource_class": "M",
@@ -1687,7 +1700,7 @@
         "id": "cas-boot207",
         "is_critical": false,
         "is_past": true,
-        "lane": "Local-1",
+        "lane": "Local-6",
         "priority": "DONE",
         "ready_min": -24,
         "resource_class": "M",
@@ -1705,7 +1718,7 @@
         "id": "lane5f-ppc64-ncg",
         "is_critical": false,
         "is_past": true,
-        "lane": "Local-2",
+        "lane": "Local-1",
         "priority": "DONE",
         "ready_min": -24,
         "resource_class": "M",
@@ -1951,16 +1964,16 @@
         "window": "-0h04m -> +0h00m"
       }
     ],
-    "projected_done_utc": "2026-11-28 06:14 UTC",
+    "projected_done_utc": "2026-11-28 06:27 UTC",
     "slots": {
       "local_h": 1,
       "local_lm": 6,
       "remote_x": 2
     },
-    "total_work_min": 2852
+    "total_work_min": 2855
   },
-  "generated_utc": "2026-11-27 10:25 UTC",
-  "head": "d81cf0218",
+  "generated_utc": "2026-11-27 10:38 UTC",
+  "head": "9dcd91f76",
   "hourly_14d": {
     "2026-08-20T00": 0,
     "2026-08-20T01": 0,
@@ -4357,7 +4370,7 @@
     "2026-11-27T16": 6,
     "2026-11-27T17": 15,
     "2026-11-27T18": 12,
-    "2026-11-27T19": 10,
+    "2026-11-27T19": 21,
     "2026-11-27T20": 0,
     "2026-11-27T21": 0,
     "2026-11-27T22": 0,
@@ -6759,7 +6772,7 @@
     "2026-11-27T16": 6,
     "2026-11-27T17": 15,
     "2026-11-27T18": 12,
-    "2026-11-27T19": 10,
+    "2026-11-27T19": 21,
     "2026-11-27T20": 0,
     "2026-11-27T21": 0,
     "2026-11-27T22": 0,
@@ -9161,7 +9174,7 @@
     "2026-11-27T16": 6,
     "2026-11-27T17": 15,
     "2026-11-27T18": 12,
-    "2026-11-27T19": 10,
+    "2026-11-27T19": 21,
     "2026-11-27T20": 0,
     "2026-11-27T21": 0,
     "2026-11-27T22": 0,
@@ -9453,14 +9466,14 @@
       "hour": "2026-11-27T18"
     },
     {
-      "count": 10,
+      "count": 21,
       "hour": "2026-11-27T19"
     }
   ],
   "islands": {
-    "current": 18,
+    "current": 15,
     "peak": 228,
-    "retired_pct": 97.22222222222223
+    "retired_pct": 98.61111111111111
   },
   "peak_hour": {
     "count": 203,
@@ -9665,6 +9678,105 @@
     "total": 10796
   },
   "recent_commits": [
+    {
+      "author": "Moritz Angermann",
+      "body": "Retire three orphaned native-hs islands by flat moves (module names\nunchanged), taking native-hs/ from 18 down to 15 directories:\n\n* pkg-cas/ (10 files incl. pkg-cas.cabal) -> mstg/, the CAS home\n  (cas-ghc-lib, GHC.Core.Cas and UnifiedGhcdDaemon already import\n  PkgCas*).\n* ppc64-ncg/ + s390x-ncg/ (4 ELF64 NCG files each) -> codegen/, the\n  NCG home alongside the Arm64/Rv64/X86_64 atoms and multiarch-native.\n  Neither island had a Makefile target, a test reference, or an\n  importer outside its own directory.\n\nFollow-ups: drop the retired -i closures from the Makefile canonical\ntargets and the umbrella cabal hs-source-dirs, refresh the flag-sprawl\nregistry defining rows to their unified homes (--check green, 378\nflags, no further clean deletion batch: remaining retire-dead rows\nare live harness/test scaffolding, an auditor-pinned engine-ID\nphantom, or a concurrent-lane reservation), re-sort the rebase surface\nentries, and point the pkg-cas/qual/unified/rebase triads at the new\nhomes.\n\nTests: new INV-QUAL-007 triad\ntests/foundation/test_lane07_qual_folds_flags_triad.py covers the\nfold (regression: retired dirs gone, 18 members present with stable\nmodule names, audit --check green; +",
+      "domain": "CONSOLIDATION",
+      "full_sha": "9dcd91f763a27597eb002dca9e020080e672e892",
+      "sha": "9dcd91f76",
+      "subject": "qual-consolidation: fold pkg-cas into mstg, ppc64-ncg/s390x-ncg into codegen",
+      "when": "2026-11-27 19:36"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "",
+      "domain": "GEN",
+      "full_sha": "176a814a5f9659eb67e683f1ec9949a78b655d5e",
+      "sha": "176a814a5",
+      "subject": "docs(ops): add reusable Project Progress Cockpit & Estimation Dashboard template",
+      "when": "2026-11-27 19:36"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "",
+      "domain": "GEN",
+      "full_sha": "f652672bf42c3385e9f9bd1b6b02dd9feefd8e9d",
+      "sha": "f652672bf",
+      "subject": "docs(ops): hardcode single-runner dispatch in AGENTS.md and add reusable Three-Tier Playbook",
+      "when": "2026-11-27 19:34"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Goal-0005-Category: none",
+      "domain": "CONSOLIDATION",
+      "full_sha": "4f2cfe2dae0bd1e937c3fe69e23fbd345737f412",
+      "sha": "4f2cfe2da",
+      "subject": "chore(audit): refresh flag-sprawl registry after 6 harvested commits",
+      "when": "2026-11-27 19:30"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "The live .prof/-xc/-hc legs are the passing counterparts of the\nOracleProfParity regression repro (same probe-built -prof argv the\nunprofiled pinned oracle refuses with GHC-88719).\n\nGoal-0005-Category: none",
+      "domain": "PIXEL",
+      "full_sha": "ef894f096b2a343f7cc2ec4658fb895506869557",
+      "sha": "ef894f096",
+      "subject": "testsuite(prof): name the regression counterpart in the stock-oracle legs",
+      "when": "2026-11-27 19:21"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Extend the Batch 28 Slot 8A triad with a positive oracle-differential\nleg: a profiling-capable stock GHC 9.14 (normal nixpkgs install path,\n$STOCK_GHC914 or the pinned out-link) builds the probe-shaped\n-prof -fprof-auto argv, and +RTS -p/-xc/-hc artifacts are checked for\nthe deterministic COST CENTRE/MODULE/MAIN/CAF contract, the raising\nCCS path, and sampled heap output. Skips loudly when absent.\n\nGoal-0005-Category: none",
+      "domain": "PIXEL",
+      "full_sha": "3389938d01c44f07930d10aab0dc5fcfe1dd7b73",
+      "sha": "3389938d0",
+      "subject": "testsuite(prof): add stock-oracle live .prof/-xc/-hc legs to prof ways triad",
+      "when": "2026-11-27 19:20"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Drives real multi-target relocatable archive builds, GHCup channel\ngeneration + verify, and Linux deb/APT + rpm/repomd builds + verify,\nemitting a deterministic release-manifest-<version>.json. Adds the\n+/ -/regression triad (byte-identical reruns, full-matrix verify-only,\nfail-closed tamper/drift/missing-target).\n\nGoal-0005-Category: none",
+      "domain": "GEN",
+      "full_sha": "ec82290c581b1e6915fb84f2658493c8d5bc63c5",
+      "sha": "ec82290c5",
+      "subject": "Batch 29 Slot 6A (Class L/M): release-distribution end-to-end pipeline verifier",
+      "when": "2026-11-27 19:21"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Advance native-hs/wasmgc/ with a canonical WasmGC rec type-group\nclosure encoding slice: WasmGcClosureLayout exposes FUN/CON/THUNK\nstruct descriptors plus RTT/subtyping edges and the\nreturn_call/return_call_ref tail-call census over the real\nMSTG-driven lowering (MstgToWasmGc.compileModule; zero hand-coded\nbenchmark emitters), with LEB128/Wasm binary section structural\nverification (verifyWasmModule plus verifyWasmGcBytes) and an external\nwasmtime compile / wasm-tools validate probe when present on PATH.\n\nWasmGcClosureSliceCheck (make check-wasmgc-closure-slice) asserts the\nINV-QUAL-007 triad in one exit-0-on-0-failures binary: regression pins\nthe exact failing-first reproducer (recursive fib20 lowers to a leading\nrec group with FUN index 0 / THUNK index 1 and tail recursion as\nreturn_call); positive covers valid mutual recursion, higher-order\npolymorphism with element-segment coverage, thunk-sharing PAP shapes,\nall 12 canonical programs, and LEB128 round-trips; negative verifies\nfail-closed refusal on an invalid rec-group supertype index, cyclic\nsubtyping, truncated Wasm magic, truncated LEB128/section bytes, and an\nout-of-range local index.\n\ntests/foundation/test_wasmgc_closure_s",
+      "domain": "MULTIBACKEND",
+      "full_sha": "b119ec2009353d9737e23d217f3de278941ff91d",
+      "sha": "b119ec200",
+      "subject": "wasmgc: canonical rec type-group closure layout slice (Batch 29 Slot 5A)",
+      "when": "2026-11-27 19:23"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Slice 3 closes the bernoulli llvm-pb honest gap: the canonical\nInteger bignum family (integerAdd/Sub/Mul/DivModQR/Abs/Negate/Cmp/\nToInt/Pow, schoolbook mstg.integerMulMag/Outer/Inner/Prop helpers),\nexpected-type higher-order apply (applyClosureExpected), unboxed\ntuple returns, and the lifted higher-order pair-result guard in\nMstgOptGeneral (isMultiLaneResult/appliedFunIdents) that keeps\nmulti-lane pair closures local when their body applies a captured\nlocal.\n\nbernoulli compiles through GHC -> StgToMstg -> MstgLint -> MstgOpt\n-> llvm-pb and runs live with byte-identical stdout to pinned GHC\n9.14 native on both canary seeds (SHA-256 verified, zero hand-coded\nkernels); opt/llvm-bcanalyzer absent on this host (recorded skips).\nfib/tak/rfib live parity unchanged (base suite green).\n\nTests: tests/bench/test_canonical_multibackend_live_exec_s3.py\nprovides the INV-QUAL-007 triad (Slice3ContractTests regression,\nBernoulliGapClosedTests regression, BernoulliLiveParityTests\npositive, HonestRefusalTests negative, ToolchainReportTests\nverifiers); base and s2 bernoulli-llvm expectations progress from\nthe exit-3 gap to compile-OK.\n\nGoal-0005-Category: none",
+      "domain": "MULTIBACKEND",
+      "full_sha": "1ec04a3b7d5178014135ec82a4cb170fb2838931",
+      "sha": "1ec04a3b7",
+      "subject": "feat(multibackend): canonical live-exec slice 3, LLVM bignum and expected-type apply",
+      "when": "2026-11-27 19:28"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Cross-package collection over the .pkg-cas store: PkgCasGc.planAcross\nverifies every reachable entry in every directory before deleting in\nany of them, collectAcross sweeps orphans per directory in sorted\norder (raced-away files skipped, live readers safe throughout), and\ncollectUnion retains the union of overlapping epoch root sets, so a\ncorrupt live entry anywhere aborts the whole sweep with nothing\ndeleted anywhere.\n\nBounded-retry lock-free writer coordination in\nPkgCasIncCache.WriterGate: storeOnce publishes through one atomic\ntemp-file plus rename per attempt (a fast path converges repeat\nstores to HIT_IDENTICAL with zero writes; corrupt entries and\ndivergent bytes refuse fail-closed), and sweepOrphans unlinks planned\norphans minus the live epoch roots in sorted order, never unlinking\na live root even when mislisted. Strict schema/version evolution via\nepochDocument, renderEpochMaterial, and checkSchema: downgraded or\nunknown domains, missing/duplicated/malformed epoch/unit lines, and\nepoch/unit skew refuse fail-closed without creating, moving, or\ndeleting any entry.\n\nPkgCasSlice8Check drives the contract live: the pinned two-module\nfork vector (epoch digest, flag fingerprint,",
+      "domain": "CAS/IR",
+      "full_sha": "29eb1a10b0fb74ba040c69769f2f4680a2c892a7",
+      "sha": "29eb1a10b",
+      "subject": "feat(pkg-cas): Slice 8 cross-package GC, writer contention and schema gate",
+      "when": "2026-11-27 19:28"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "",
+      "domain": "GEN",
+      "full_sha": "94f572cc6fe5129abde3a2631a516ec81b2cc2b9",
+      "sha": "94f572cc6",
+      "subject": "dashboard: promote PureTH to 100/100 DONE after pureth-default-on landing",
+      "when": "2026-11-27 19:25"
+    },
     {
       "author": "Moritz Angermann",
       "body": "jvm-unknown-java25-ghc now classifies the entry source through the\nhermetic PureTH gate (file-local mirror of pureThSpliceHook) before\ntool discovery: pure splice/quote sources flow to real frontend\nexpansion with no opt-in flag, marker-free modules pass untouched,\nand impure splices fail closed with exit 3 and no artifact.\n\nEscape hatch for differential fallback: -fno-pureth (CLI, last wins)\nor GHC_JVM_PURETH=0; -fpureth re-enables explicitly. Both spellings\nare consumed by the driver and never reach the frontend.\n\nAdds tests/foundation/test_pureth_default_on_triad.py (+/-/regression):\ndefault-on pass incl. real TH oracle output, deterministic fail-closed\nrefusals with zero spawns, opt-out precedence, and banned-table parity\nagainst PureThSplice.hs.\n\nGoal-0005-Category: none",
@@ -9889,105 +10001,6 @@
       "sha": "0fb305af8",
       "subject": "test(testsuite): close Batch 22B perf/compiler pixel bucket via tarball-backed closure (Slot 2A)",
       "when": "2026-11-27 17:58"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "A chained add (v + c1) + c2 still paid a dead ldc/ladd pair per link:\n64-bit long + is associative mod 2^64 exactly like the reference\nladd, so (v + c1) + c2 == v + (c1 + c2) on either operand side for\nevery long including wraparound boundaries. A shared mergeOther\nhelper detects the m + c2 / c2 + m shape (one ConstI64 operand, the\nother a single-use non-root forwarded PrimAddInt carrying exactly\none ConstI64) and both sites merge it: the forwarded path\nmaterializes the survivor plus one ldc of the wrapped sum and a\nsingle ladd, and the resident/root site does the same before its\nterminal store. The survivor may itself be a forwarded chain, so\nlonger chains collapse pairwise one level per nesting. The merge\ndispatch tests operand opcodes and the forwarded bit only and sums\nwhatever constants are there -- no benchmark, symbol, or workload\nconstant participates. Priority stays const+const, then identity,\nthen merge; the resident reference +# path, the allocator contract,\nthe root slot, multi-use/root residency, and the quotRem pins are\nuntouched.\n\nMeasured op(J)J code_length (pre-fix -> post-fix): mergePlus 14 ->\n10, mergeLeft 14 -> 10, mergeRight 14 -> 10, mergeChain 18 -> 14,\nmerge",
-      "domain": "PERF",
-      "full_sha": "8771dcd126bcde9de62499862c3dbe4bb4f7b250",
-      "sha": "8771dcd12",
-      "subject": "perf(compiler,w43): merge single-use chained-add constants into one ldc",
-      "when": "2026-11-27 17:31"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "The per-element double lanes ByteArray.readDouble/writeDouble sat at 351 B /\n450 B, over HotSpot C2 FreqInlineSize (325 B), so C2 could never inline them\ninto 64-bit float loops. Each keeps its three hottest zero-volatile/zero-fence\nlanes inline and delegates the rest verbatim to its Slow companion\n(readDoubleSlow/writeDoubleSlow): the D2a epoch fallback lane plus the exact D2\nlocked tail (same gate order, same synchronized (ensurePin()) monitor, same\nepoch enter/re-check/drain discipline, same frozen/bounds/lifted precedence,\nsame raw-bit NaN preservation, aligned words[] lane plus straddling\nload64Heap/store64Heap composition preserved). Measured readDouble drops\n351 B -> 189 B and writeDouble drops 450 B -> 233 B; one canonical slow body\nper lane remains out of line.\n\nThe slice audit inspected the 64-bit word composers bit by bit for the\nSlice 11 store64Heap defect class and found them correct: the slice-11 fix\nis intact (second word keeps only its top shift bits, OR value spans the\nlow shift bits), and every moved lane converts through the raw-bit pair\n(doubleToRawLongBits/longBitsToDouble, never the canonicalizing\ndoubleToLongBits), so payload NaNs round-trip bit-exactly on ev",
-      "domain": "PERF",
-      "full_sha": "2679bde9673f8a8809d4d1edd0b200e20cf034b4",
-      "sha": "2679bde96",
-      "subject": "perf(rts,w43): outline ByteArray double epoch+locked tail under FreqInlineSize",
-      "when": "2026-11-27 17:15"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "",
-      "domain": "GEN",
-      "full_sha": "f58a375cdc1c10279110cb43ed294027a12a629a",
-      "sha": "f58a375cd",
-      "subject": "dashboard: add L4 Release & Distribution tier to Dependency Graph",
-      "when": "2026-11-27 17:55"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "",
-      "domain": "GEN",
-      "full_sha": "5df81804b386b6cf8915f1f31f362e02927f629a",
-      "sha": "5df81804b",
-      "subject": "chore(dashboard): render inline Markdown (code/bold/italic) in Open & Distant TODOs Section and Item cells",
-      "when": "2026-11-27 17:42"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "",
-      "domain": "GEN",
-      "full_sha": "6d7364ac1cef791bfa2fffa66698985cad746b7e",
-      "sha": "6d7364ac1",
-      "subject": "docs(todo): check off 5 completed TODOs and classify remaining open items truthfully on dashboard",
-      "when": "2026-11-27 17:41"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "",
-      "domain": "GEN",
-      "full_sha": "bf342023317e0b9fa52b9b5edc1d0d85f826eb3b",
-      "sha": "bf3420233",
-      "subject": "fix(dashboard): enforce >=6-day gap before final heatmap date label so 11-26/11-27 never overlap",
-      "when": "2026-11-27 17:31"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "",
-      "domain": "GEN",
-      "full_sha": "1c26d7f3589dc5a93920810b269ba57ddaf3f509",
-      "sha": "1c26d7f35",
-      "subject": "feat(dashboard): add live-parsed Open & Distant TODOs (UNSTARTED) section from TODO.md",
-      "when": "2026-11-27 17:30"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "",
-      "domain": "GEN",
-      "full_sha": "5ce16812d44a8970d2d53adc8ed10476918da9c1",
-      "sha": "5ce16812d",
-      "subject": "chore(dashboard): full-scale horizontally scrollable taller Gantt + right-aligned SVG moon/sun theme button",
-      "when": "2026-11-27 17:26"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "",
-      "domain": "PIXEL",
-      "full_sha": "d3874bec5eed7f8a70f3fb74fa524fe5a691fcc6",
-      "sha": "d3874bec5",
-      "subject": "chore(testsuite): ingest darwin-3 jvm-temurin optasm-j8 10,796-test run",
-      "when": "2026-11-27 17:09"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Gantt durations now scale by per-class median actual/est ratios from\nestimate-calibration.json (clamped 0.40x..2.50x, 5-minute floor, >=3\nsamples; malformed input fails closed to 1.0x). Bars carry raw_est_min\n+ cal_factor, tooltips show calibrated vs raw, header has a\nSelf-Calibrated Makespan pill.\n\nSync 21 verified afternoon completions (10:35-16:40 JST) into\nestimate-calibration.json (41 samples), add record_estimate_calibration.py\nCLI, move landed slices into delivered[] with honest pct bumps, and cover\nwith the SelfCalibratingGanttTest +/-/regression triad.",
-      "domain": "STACKAGE",
-      "full_sha": "bb891203eb327384085dbdd39dab9103ea3c451a",
-      "sha": "bb891203e",
-      "subject": "feat(gantt): self-calibrating model + afternoon calibration sync + record CLI",
-      "when": "2026-11-27 17:07"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Incremental keying over the .pkg-cas store: PkgCasIncCache binds the\nflag fingerprint and boot-closure key into every transitive\nincremental key (flagFingerprint, bootClosureKey, renderIncMaterial,\nincKey), so any byte edit, flag flip, or boot change upstream moves\nevery downstream key with zero false hits; incrementalChanged diffs\ntwo builds into exactly the changed and removed modules.\n\nLock-free reads through atomic CAS snapshots (SnapshotCache:\nputIfAbsent publication, defensive copies, no locks, no torn reads)\nplus quarantine-on-corrupt-entry recovery (recover): a corrupt\nnon-live entry is moved to quarantine/ and recomputed, then repaired\nwith the same atomic store plus read-your-write gate; a corrupt\nlive-listed entry fails closed with the file kept and nothing\nquarantined, mirroring the PkgCasGc live-root rule.\n\nPkgCasSlice7FuzzCheck drives the contract live: the pinned\nthree-module fork vector (flag fp, boot closure, incremental keys,\nprogram key) against the independent Python oracle, snapshot hit/miss\nsemantics with zero new codegen, GC retention of the incremental\nclosure, an 8-reader stress plus a torn-read race beside repairs with\nzero substituted bytes, ClassFile par",
-      "domain": "CAS/IR",
-      "full_sha": "b7c1be510e0ef47bab432aeed58e2900b84d6f3d",
-      "sha": "b7c1be510",
-      "subject": "feat(pkg-cas): Slice 7 incremental transitive dep cache and lock-free read validation",
-      "when": "2026-11-27 16:47"
     }
   ],
   "remotes": {
@@ -10340,14 +10353,15 @@
         "dashboard-56d-overlay: 56d commit-activity overlay on dashboard heatmap (est 15m / actual 11m, 2026-11-27)",
         "qual-notes: Note [Title] cross-reference linter enforced (est 15m / actual 18m, 2026-11-27)",
         "upstream-rebase-auditor: upstream rebase auditor sweep (est 20m / actual 17m, 2026-11-27)",
-        "qual-unified: unified single GHC.* cabal hierarchy (est 45m / actual 24m, 2026-11-27)"
+        "qual-unified: unified single GHC.* cabal hierarchy (est 45m / actual 24m, 2026-11-27)",
+        "qual-folds-batch2: folded pkg-cas->mstg and ppc64-ncg/s390x-ncg->codegen (18 pure renames, 66/66 triad tests OK, 2026-11-27)"
       ],
       "depends_on": [
         "done-artifact-abi",
         "ghcd-daemon"
       ],
-      "engine_pct": 97.2,
-      "evidence": "228 -> 18 dirs (97.2% retired toward GHC.* hierarchy)",
+      "engine_pct": 98.6,
+      "evidence": "228 -> 15 dirs (98.6% retired toward GHC.* hierarchy)",
       "id": "qual-consolidation",
       "invariants": [
         "INV-QUAL-001",
@@ -10375,7 +10389,7 @@
         }
       ],
       "priority": "P2",
-      "prod_pct": 97.2,
+      "prod_pct": 98.6,
       "short_title": "Island + Flag Consolidation",
       "sources": [
         "native-hs",
@@ -10990,34 +11004,10 @@
   ],
   "worktrees": [
     {
-      "ahead": 1,
-      "behind": 1,
-      "branch": "feat/b29-s6-dist-ffm",
-      "dirty": false,
-      "head": "8feb87d58",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s3",
-      "running": true,
-      "stale": false,
-      "task": "b29_6b_ffm_crypto_tls"
-    },
-    {
-      "ahead": 1,
-      "behind": 15,
-      "branch": "feat/b28-s7-cardano-inst",
-      "dirty": false,
-      "head": "32ac4d49c",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4",
-      "running": true,
-      "stale": false,
-      "task": "b28_7a_flagship_cardano"
-    },
-    {
       "ahead": 3,
-      "behind": 15,
+      "behind": 26,
       "branch": "feat/b28-s8-ccs-ncg",
-      "dirty": false,
+      "dirty": true,
       "head": "0c07156fc",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-ccs-ncg",
@@ -11026,22 +11016,10 @@
       "task": "b28_8b_ncg_slice"
     },
     {
-      "ahead": 0,
-      "behind": 18,
-      "branch": "feat/lane43-qual-consolidation",
-      "dirty": true,
-      "head": "956541573",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-a",
-      "running": true,
-      "stale": false,
-      "task": ""
-    },
-    {
       "ahead": 1,
-      "behind": 6,
+      "behind": 17,
       "branch": "feat/b29-s5-wasmgc-arm32",
-      "dirty": false,
+      "dirty": true,
       "head": "70276fe5d",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
@@ -11050,44 +11028,44 @@
       "task": "b29_5b_arm32_ncg"
     },
     {
-      "ahead": 1,
-      "behind": 18,
-      "branch": "feat/b27b-ghcd-pkgcas",
+      "ahead": 0,
+      "behind": 3,
+      "branch": "feat/b30-s3-ghcd-pureth",
       "dirty": true,
-      "head": "095dab825",
+      "head": "4f2cfe2da",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
       "running": true,
       "stale": false,
-      "task": "b27b_3b_pkg_cas_slice8"
+      "task": "b30_3a_ghcd_slice13"
     },
     {
-      "ahead": 7,
-      "behind": 27,
+      "ahead": 8,
+      "behind": 1,
       "branch": "feat/b18-pixel-buckets",
       "dirty": true,
-      "head": "23e549b33",
+      "head": "25fef56b2",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
       "running": true,
       "stale": false,
-      "task": "b28_2a_finish_pixel_26b"
+      "task": "b28_2b_pixel_next_cluster"
     },
     {
-      "ahead": 2,
-      "behind": 88,
-      "branch": "feat/b17-canonical-and-th-cpp",
+      "ahead": 0,
+      "behind": 10,
+      "branch": "feat/lane45-full-gantt-and-est-dashboard",
       "dirty": true,
-      "head": "e41b41a5c",
+      "head": "94f572cc6",
       "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
       "running": true,
       "stale": false,
-      "task": "b29_4a_verify_commit_s3_s4"
+      "task": "lane45_full_gantt_and_est_dashboard"
     },
     {
       "ahead": 1,
-      "behind": 13,
+      "behind": 24,
       "branch": "feat/b28-w43-opt",
       "dirty": true,
       "head": "092003034",
@@ -11099,7 +11077,7 @@
     },
     {
       "ahead": 11,
-      "behind": 629,
+      "behind": 640,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -11110,44 +11088,20 @@
       "task": ""
     },
     {
-      "ahead": 1,
-      "behind": 18,
-      "branch": "feat/lane41-pureth-default-on",
+      "ahead": 2,
+      "behind": 12,
+      "branch": "feat/b29-s6-dist-ffm",
       "dirty": false,
-      "head": "ce3cf2390",
+      "head": "cbb9ae7de",
       "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 18,
-      "branch": "feat/lane42-pkgcas-cpp-ci",
-      "dirty": false,
-      "head": "e789f0753",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-b",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 18,
-      "branch": "feat/lane44-flag-ghcup",
-      "dirty": false,
-      "head": "10580b19c",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w28e",
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s3",
       "running": false,
       "stale": false,
       "task": ""
     },
     {
       "ahead": 0,
-      "behind": 72,
+      "behind": 83,
       "branch": "feat/lane31-mb-dotnet-qual",
       "dirty": false,
       "head": "800be44a8",
@@ -11159,7 +11113,7 @@
     },
     {
       "ahead": 0,
-      "behind": 62,
+      "behind": 73,
       "branch": "feat/lane35-pkgcas-cpp-ci",
       "dirty": false,
       "head": "588d889e4",
@@ -11171,7 +11125,7 @@
     },
     {
       "ahead": 0,
-      "behind": 360,
+      "behind": 371,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -11183,7 +11137,7 @@
     },
     {
       "ahead": 0,
-      "behind": 830,
+      "behind": 841,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -11195,7 +11149,7 @@
     },
     {
       "ahead": 0,
-      "behind": 558,
+      "behind": 569,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -11206,8 +11160,56 @@
       "task": ""
     },
     {
+      "ahead": 2,
+      "behind": 26,
+      "branch": "feat/b28-s7-cardano-inst",
+      "dirty": false,
+      "head": "16e94c1e3",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 29,
+      "branch": "feat/lane41-pureth-default-on",
+      "dirty": false,
+      "head": "ce3cf2390",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 29,
+      "branch": "feat/lane43-qual-consolidation",
+      "dirty": false,
+      "head": "b390ed6bd",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-a",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 29,
+      "branch": "feat/lane42-pkgcas-cpp-ci",
+      "dirty": false,
+      "head": "e789f0753",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-b",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
       "ahead": 5,
-      "behind": 841,
+      "behind": 852,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -11219,7 +11221,19 @@
     },
     {
       "ahead": 1,
-      "behind": 326,
+      "behind": 29,
+      "branch": "feat/lane44-flag-ghcup",
+      "dirty": false,
+      "head": "10580b19c",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w28e",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 337,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -11230,20 +11244,20 @@
       "task": ""
     },
     {
-      "ahead": 1,
-      "behind": 33,
-      "branch": "feat/dashboard-unstarted-todos",
+      "ahead": 4,
+      "behind": 99,
+      "branch": "feat/b17-canonical-and-th-cpp",
       "dirty": false,
-      "head": "9ffa205b1",
+      "head": "de4242782",
       "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
       "running": false,
       "stale": true,
       "task": ""
     },
     {
       "ahead": 1,
-      "behind": 62,
+      "behind": 73,
       "branch": "feat/lane37-qual-flags-retire",
       "dirty": false,
       "head": "0315f5c30",
@@ -11255,7 +11269,7 @@
     },
     {
       "ahead": 1,
-      "behind": 490,
+      "behind": 501,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

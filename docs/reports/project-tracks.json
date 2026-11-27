@@ -228,9 +228,10 @@
         "dashboard-56d-overlay: 56d commit-activity overlay on dashboard heatmap (est 15m / actual 11m, 2026-11-27)",
         "qual-notes: Note [Title] cross-reference linter enforced (est 15m / actual 18m, 2026-11-27)",
         "upstream-rebase-auditor: upstream rebase auditor sweep (est 20m / actual 17m, 2026-11-27)",
-        "qual-unified: unified single GHC.* cabal hierarchy (est 45m / actual 24m, 2026-11-27)"
+        "qual-unified: unified single GHC.* cabal hierarchy (est 45m / actual 24m, 2026-11-27)",
+        "qual-folds-batch2: folded pkg-cas->mstg and ppc64-ncg/s390x-ncg->codegen (18 pure renames, 66/66 triad tests OK, 2026-11-27)"
       ],
-      "engine_pct": 81,
+      "engine_pct": 88,
       "evidence": "dynamic: computed live from native-hs/* count and flag-sprawl registry",
       "id": "qual-consolidation",
       "invariants": [
@@ -258,7 +259,7 @@
           "est_min": 15
         }
       ],
-      "prod_pct": 81,
+      "prod_pct": 88,
       "sources": [
         "native-hs",
         "docs/reports/flag-sprawl-registry.json",

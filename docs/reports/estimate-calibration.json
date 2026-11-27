@@ -528,6 +528,18 @@
       "slice_id": "pureth-default-on",
       "status": "completed",
       "track_id": "pure-th"
+    },
+    {
+      "actual_min": 44,
+      "completed_at": "2026-11-27T19:38:11.301627+09:00",
+      "delta_min": 24,
+      "est_min": 20,
+      "notes": "",
+      "ratio": 2.2,
+      "resource_class": "L",
+      "slice_id": "qual-folds-batch2",
+      "status": "completed",
+      "track_id": "qual-consolidation"
     }
   ],
   "schema": "estimate-calibration.v1"
