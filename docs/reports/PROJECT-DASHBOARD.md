@@ -1,8 +1,8 @@
 # GHC-JVM Project Dashboard
 
-HEAD `1cfe21ce8` - master - Generated 2026-11-27 10:54 UTC.
+HEAD `8149bea23` - master - Generated 2026-11-27 11:12 UTC.
 
-Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
+Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
 ## Executive KPIs
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 15 dirs (98.6% retired)
 - TODO: 144 / 166 (86.7% [x]); flags: 124 permanent, 256 slated for retirement
-- Fleet: 240 commits / 24h; 25 worktrees tracked
+- Fleet: 245 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 240 commits; 7d: 686; 14d: 996; 28d: 1773; 56d: 4973; Since 2026-08-20: 7,469 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 245 commits; 7d: 695; 14d: 1005; 28d: 1782; 56d: 4982; Since 2026-08-20: 7,478 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -95,6 +95,15 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `8149bea23` 2026-11-27 20:12 [GEN] dashboard: full-history Gantt (all past + L4) and Estimation Model Loss-Over-Time dashboard
+- `48b86255e` 2026-11-27 20:01 [GEN] Batch 30 Slot 10B (Class L/M): zero-Python installed toolchain shim verification triad
+- `5d733c2d3` 2026-11-27 19:55 [GEN] Slot 10A (Class M): metamorphic MstgOpt fuzzing and -dmstg-lint verifier
+- `67361ef51` 2026-11-27 19:59 [PIXEL] Batch 30 Slot 7B: standalone runtests.py multi-way JUnit contract triad
+- `67707875e` 2026-11-27 19:49 [PIXEL] Batch 30 Slot 7A: pixel matrix regression and cluster root-cause analyzer
+- `af874b126` 2026-11-27 19:44 [PERF] perf(compiler,w43): canonicalize comparison-branch tails to lconst_0/lconst_1
+- `4a42cc3fc` 2026-11-27 20:03 [GEN] build: fix check-ppc64-ncg source directory in Makefile
+- `6fe85d662` 2026-11-27 19:53 [GEN] Lane 34: PowerPC64 NCG Slice 3 (TOC/PLT relocations, ELF64 .eh_frame/CFI)
+- `cc22e2d68` 2026-11-27 19:54 [GEN] docs(todo): add post-alpha.1 Redeye audit and stratified defect hunting item
 - `1cfe21ce8` 2026-11-27 19:45 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after Batch 28/29 4 commits
 - `69de88181` 2026-11-27 19:41 [GEN] Implement ARM32 ELF32 relocation encoding, unwind tables and standalone verifier
 - `0901b1a12` 2026-11-27 19:35 [GEN] feat(dist): windows/macos installers + SLSA/SBOM provenance slice
@@ -122,15 +131,6 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 - `0bac0caf0` 2026-11-27 19:04 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after Batch 28 Slot 5/8A
 - `8469b8343` 2026-11-27 19:01 [PIXEL] testsuite(prof): unblock prof/profasm/profthreaded ways via CCS probe
 - `669c4eeb7` 2026-11-27 19:01 [STACKAGE] dist(ghcup): deterministic GHCup channel fragment with strict verifier
-- `e4f1ca4c6` 2026-11-27 18:56 [GEN] dist(relocatable): self-contained relocatable archives with relocation verifier
-- `ef658c65a` 2026-11-27 19:03 [CAS/IR] dashboard: harvest pkgcas-cpp-ci and flag-ghcup lanes + calibration
-- `0bb9afb23` 2026-11-27 18:56 [STACKAGE] feat(lane8): flagship ghcup CLI end-to-end build and differential acceptance
-- `61bc8050e` 2026-11-27 18:49 [CAS/IR] feat(pkgcas,cpp): Lane 42 NativeHsCpp-vs-clang CI gate for .pkg-cas projection
-- `42d8d089f` 2026-11-27 18:51 [GEN] feat(ghcd): Slice 12 cross-module hover, signatureHelp, type_at and eval_shadow
-- `251d91094` 2026-11-27 18:51 [PERF] perf(compiler,w43): canonicalize zero long loads to lconst_0 in worker emitter
-- `5dcf8833c` 2026-11-27 18:25 [PERF] perf(rts,w43): outline ByteArray int16 epoch+locked tail under FreqInlineSize
-- `ddf07b645` 2026-11-27 18:47 [GEN] dashboard: refresh with all 8 active local muse lanes in flight
-- `829648253` 2026-11-27 18:44 [GEN] docs(ops): codify permanent 8-12 slot dynamic concurrency floor (no 4-slot cap)
 
 ## Dependency Graph
 
@@ -193,7 +193,7 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 19.8h (done ~2026-11-28 06:43 UTC); total work: 47.6h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 19.8h (done ~2026-11-28 07:01 UTC); total work: 47.6h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calibrated ETA ~14.5h.
 
@@ -218,6 +218,15 @@ Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calib
 
 ## Recent master Landings
 
+- `8149bea23` 2026-11-27 20:12 [GEN] dashboard: full-history Gantt (all past + L4) and Estimation Model Loss-Over-Time dashboard
+- `48b86255e` 2026-11-27 20:01 [GEN] Batch 30 Slot 10B (Class L/M): zero-Python installed toolchain shim verification triad
+- `5d733c2d3` 2026-11-27 19:55 [GEN] Slot 10A (Class M): metamorphic MstgOpt fuzzing and -dmstg-lint verifier
+- `67361ef51` 2026-11-27 19:59 [PIXEL] Batch 30 Slot 7B: standalone runtests.py multi-way JUnit contract triad
+- `67707875e` 2026-11-27 19:49 [PIXEL] Batch 30 Slot 7A: pixel matrix regression and cluster root-cause analyzer
+- `af874b126` 2026-11-27 19:44 [PERF] perf(compiler,w43): canonicalize comparison-branch tails to lconst_0/lconst_1
+- `4a42cc3fc` 2026-11-27 20:03 [GEN] build: fix check-ppc64-ncg source directory in Makefile
+- `6fe85d662` 2026-11-27 19:53 [GEN] Lane 34: PowerPC64 NCG Slice 3 (TOC/PLT relocations, ELF64 .eh_frame/CFI)
+- `cc22e2d68` 2026-11-27 19:54 [GEN] docs(todo): add post-alpha.1 Redeye audit and stratified defect hunting item
 - `1cfe21ce8` 2026-11-27 19:45 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after Batch 28/29 4 commits
 - `69de88181` 2026-11-27 19:41 [GEN] Implement ARM32 ELF32 relocation encoding, unwind tables and standalone verifier
 - `0901b1a12` 2026-11-27 19:35 [GEN] feat(dist): windows/macos installers + SLSA/SBOM provenance slice
@@ -245,15 +254,6 @@ Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calib
 - `0bac0caf0` 2026-11-27 19:04 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after Batch 28 Slot 5/8A
 - `8469b8343` 2026-11-27 19:01 [PIXEL] testsuite(prof): unblock prof/profasm/profthreaded ways via CCS probe
 - `669c4eeb7` 2026-11-27 19:01 [STACKAGE] dist(ghcup): deterministic GHCup channel fragment with strict verifier
-- `e4f1ca4c6` 2026-11-27 18:56 [GEN] dist(relocatable): self-contained relocatable archives with relocation verifier
-- `ef658c65a` 2026-11-27 19:03 [CAS/IR] dashboard: harvest pkgcas-cpp-ci and flag-ghcup lanes + calibration
-- `0bb9afb23` 2026-11-27 18:56 [STACKAGE] feat(lane8): flagship ghcup CLI end-to-end build and differential acceptance
-- `61bc8050e` 2026-11-27 18:49 [CAS/IR] feat(pkgcas,cpp): Lane 42 NativeHsCpp-vs-clang CI gate for .pkg-cas projection
-- `42d8d089f` 2026-11-27 18:51 [GEN] feat(ghcd): Slice 12 cross-module hover, signatureHelp, type_at and eval_shadow
-- `251d91094` 2026-11-27 18:51 [PERF] perf(compiler,w43): canonicalize zero long loads to lconst_0 in worker emitter
-- `5dcf8833c` 2026-11-27 18:25 [PERF] perf(rts,w43): outline ByteArray int16 epoch+locked tail under FreqInlineSize
-- `ddf07b645` 2026-11-27 18:47 [GEN] dashboard: refresh with all 8 active local muse lanes in flight
-- `829648253` 2026-11-27 18:44 [GEN] docs(ops): codify permanent 8-12 slot dynamic concurrency floor (no 4-slot cap)
 
 ## Remote Hosts
 
