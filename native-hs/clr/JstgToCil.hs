@@ -1641,11 +1641,15 @@ primTable :: Map.Map String (CilType, PrimShape)
 primTable = Map.fromList $
   [ (name, (TInt64, shape))
   | (names, shape) <-
-      [ (["addInt64#", "plusInt64", "addInt64", "+#", "plusInt#", "addInt#",
+      -- GHC 9.14 spells the 64-bit integer arithmetic primops
+      -- @plusInt64#@\/@timesInt64#@ (observed live on the canonical
+      -- @collatz@ kernel: @unknown primop: plusInt64#@); the legacy
+      -- @addInt64#@\/@mulInt64#@ aliases ride the same lanes.
+      [ (["addInt64#", "plusInt64#", "plusInt64", "addInt64", "+#", "plusInt#", "addInt#",
           "plusWord#", "plusWord64#"], PArith IAdd)
       , (["subInt64#", "minusInt64", "subInt64", "-#", "minusInt#", "subInt#",
           "minusWord#", "minusWord64#", "subWord64#"], PArith ISub)
-      , (["mulInt64#", "timesInt64", "mulInt64", "*#", "timesInt#", "mulInt#",
+      , (["mulInt64#", "timesInt64#", "timesInt64", "mulInt64", "*#", "timesInt#", "mulInt#",
           "timesWord#", "timesWord64#"], PArith IMul)
       , (["quotInt64#", "divInt64", "quotInt64", "quotInt#", "divInt#", "quot#"], PArith IDiv)
       , (["remInt64#", "remInt64", "remInt#", "rem#"], PArith IRem)
@@ -5004,7 +5008,8 @@ conTagOr def key = do
     Nothing -> return def
 
 -- | Canonical builtins over the shared driver surface (see Note
--- [Canonical Handles and Text IO]).
+-- [Canonical Handles and Text IO], and Note [Canonical Parameter
+-- Reading] for the parameter-reading chain).
 data CanonBuiltin
   = CanonPutStr
   | CanonSetBuffering
@@ -5018,6 +5023,12 @@ data CanonBuiltin
   | CanonMap
   | CanonZip
   | CanonRunMainIO
+  | CanonLookupAssoc
+  | CanonReadNumber
+  | CanonReadRun
+  | CanonReadEither
+  | CanonDivZeroError
+  | CanonOverflowError
   deriving (Eq, Show)
 
 -- | Match a call against the canonical builtin table (see Note
@@ -5058,7 +5069,43 @@ matchCanonBuiltin fun args =
       Just CanonZip
     (Just "ghc-internal", Just "GHC.Internal.TopHandler", "runMainIO1",
       [_, _]) -> Just CanonRunMainIO
+    -- See Note [Canonical Parameter Reading]: the associative-list
+    -- 'lookup' over '[Char]' keys. The dictionary argument proves the
+    -- key shape (the pinned @Eq [Char]@ specialization family), so
+    -- any other dictionary falls through to the honest refusal.
+    (Just "ghc-internal", Just "GHC.Internal.List", "lookup",
+      [dictA, _, _])
+      | isDictVar isEqListDict dictA -> Just CanonLookupAssoc
+    -- See Note [Canonical Parameter Reading]: the pinned read-'Int'
+    -- number parser. Any other instance, precision, or continuation
+    -- falls through to the honest refusal.
+    (Just "ghc-internal", Just "GHC.Internal.Read", "$w$sreadNumber2",
+      [dictA, precA, contA])
+      | isDictVar (isGhcIdent "GHC.Internal.Read" "$fReadInt2") dictA
+      , isDictVar isReadMinPrec precA
+      , isDictVar (isGhcIdent "GHC.Internal.Text.Read" "readEither7") contA ->
+        Just CanonReadNumber
+    -- See Note [Canonical Parameter Reading]: 'ReadP.run' over the
+    -- token parser. Non-token parsers throw at runtime (fail closed),
+    -- so the shape stays general.
+    (Just "ghc-internal", Just "GHC.Internal.Text.ParserCombinators.ReadP",
+      "run", [_, _]) -> Just CanonReadRun
+    -- See Note [Canonical Parameter Reading]: the general
+    -- full-consumption 'readEither' filter over @[(a, String)]@.
+    (Just "ghc-internal", Just "GHC.Internal.Text.Read", "readEither8",
+      [_]) -> Just CanonReadEither
+    -- Division error helpers (see Note [Canonical Division Errors]):
+    -- GHC inserts nullary 'overflowError'/'divZeroError' calls on
+    -- statically-dead divisor-check branches; any argument shape
+    -- throws instead of fabricating a value.
+    (Just "ghc-internal", Just "GHC.Internal.Real", "divZeroError",
+      _) -> Just CanonDivZeroError
+    (Just "ghc-internal", Just "GHC.Internal.Real", "overflowError",
+      _) -> Just CanonOverflowError
     _ -> Nothing
+  where
+    isDictVar p (Ast.AstVar v) = p v
+    isDictVar _ _ = False
 
 -- | Lower one canonical builtin call (see Note [Canonical Handles
 -- and Text IO]).
@@ -5077,6 +5124,12 @@ lowerCanonBuiltin builtin args = case builtin of
   CanonMap -> lowerMap args
   CanonZip -> lowerZip args
   CanonRunMainIO -> lowerRunMainIO args
+  CanonLookupAssoc -> lowerLookupAssoc args
+  CanonReadNumber -> lowerReadNumber args
+  CanonReadRun -> lowerReadRun args
+  CanonReadEither -> lowerReadEither args
+  CanonDivZeroError -> lowerDivError "divZeroError" args
+  CanonOverflowError -> lowerDivError "overflowError" args
 
 -- Note [Canonical Object-Lane Boxing]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5191,10 +5244,20 @@ dotnetStringToSpine pushStr pushTail = do
          , ILabel loopL
          , ILdLoc idxSlot, ILdcI4 0, IBlt doneL
          , ILdcI4 cons32
+         -- See Note [Canonical Object-Lane Boxing]: a @ConData@ cell
+         -- lays out @(tag, x0, x1, x2, d0, r0..r7, rest)@ (see
+         -- 'lowerConShape' and 'consCell'), so the integer\/double
+         -- lanes precede the head\/tail object lanes. The previous
+         -- revision pushed the head\/tail objects first, planting
+         -- them in the @x0@\/@x1@ lanes and shifting every later
+         -- lane: readers ('spineToString', 'lowerEqString',
+         -- 'reverseSpine') load the character from @r0@ and the tail
+         -- from @r1@, so unpacked spines carried mistyped lanes and
+         -- were unusable at runtime.
+         , ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0
          , ILdLoc arrSlot, ILdLoc idxSlot, ILdElem ElemU2
          , IConv ConvI8, IBox TInt64
          , ILdLoc accSlot
-         , ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0
          , ILdNull, ILdNull, ILdNull, ILdNull, ILdNull, ILdNull
          , ILdcI4 0, INewArr TObject, INewObj conDataCtor
          , IStLoc accSlot
@@ -5264,17 +5327,53 @@ lowerExitFailure _ = throwL "exitFailure needs exactly (state)"
 -- | Lower 'error' to a framework exception carrying the rendered
 -- message. The message is the last argument (GHC passes the implicit
 -- 'CallStack' first); the 'TVoid' result unifies out of every case
--- arm, and the throwing path never falls through.
+-- arm, and the throwing path never falls through. Base-module
+-- diagnostic thunks with no home representation (see Note [Canonical
+-- Parameter Reading]) abort with a constant naming the CAF instead
+-- of refusing the program: the abort behavior, not the message
+-- bytes, is what the differential legs compare.
 lowerError :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerError args = case reverse args of
   [] -> throwL "error needs a message argument"
-  (msgA : _) -> do
-    (msgTy, msgCode) <- lowerArg msgA
-    msgObj <- case coerceTo TObject (msgTy, msgCode) of
-      Left err -> throwL err
-      Right code -> return code
-    (_, strRender) <- spineToString msgObj
-    return (TVoid, strRender ++ [INewObj exceptionNewSite, IThrow])
+  (msgA : _) -> catchL renderMsg blameMsg
+    where
+      renderMsg = do
+        (msgTy, msgCode) <- lowerArg msgA
+        msgObj <- case coerceTo TObject (msgTy, msgCode) of
+          Left err -> throwL err
+          Right code -> return code
+        (_, strRender) <- spineToString msgObj
+        return (TVoid, strRender ++ [INewObj exceptionNewSite, IThrow])
+      blameMsg why = case msgA of
+        Ast.AstVar v
+          | Ast.identUnit v == Just canonBaseUnit ->
+              return (TVoid,
+                [ ILdStr ("canonical error: " ++ Ast.identName v
+                    ++ " (" ++ why ++ ")")
+                , INewObj exceptionNewSite, IThrow ])
+        _ -> throwL why
+
+-- Note [Canonical Division Errors]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC inserts nullary 'GHC.Internal.Real.overflowError'/'divZeroError'
+-- calls on statically-dead divisor-check branches (defensive
+-- exhaustiveness around 'div'/'mod'/'quot'/'rem': the supported
+-- kernels never take those branches, and the pinned native oracle
+-- proves it by exiting 0 on every differential seed). Both lower to
+-- a throwing framework exception naming the helper, so a genuine
+-- trigger fails loudly instead of continuing with a fabricated
+-- value; native raises the same-named error, so both sides fail
+-- nonzero and never pair. Any argument shape throws: the helpers
+-- carry no payload, and accepting arguments would pretend to
+-- evaluate what is skipped. The 'TVoid' result unifies out of every
+-- case arm exactly like 'lowerError'.
+--
+-- | Lower a division error helper to a throwing framework exception
+-- (see Note [Canonical Division Errors]): any argument shape throws
+-- instead of fabricating a value.
+lowerDivError :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerDivError name _ =
+  return (TVoid, throwExn ("canonical " ++ name ++ ": arithmetic fault"))
 
 -- | Lower 'unpackCString#' of a string literal to its '[Char]'
 -- spine. Only literal addresses lower (the adaptor materializes
@@ -5663,6 +5762,517 @@ lowerRunMainIO [funA, _] = case funA of
     checkParam ty =
       throwL ("runMainIO of non-action closure with parameter: " ++ show ty)
 lowerRunMainIO _ = throwL "runMainIO needs exactly (action, state)"
+
+-- Note [Canonical Parameter Reading]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Canonical benchmarks read @--key=value@ parameters through two
+-- polymorphic shapes GHC 9.14 leaves generic: @lookup dict key
+-- params@ (with the @Eq [Char]@ specialization dictionary) and
+-- @read @Int@ through the higher-order 'ReadP' machine
+-- (@$w$sreadNumber2 dict prec cont@ scrutinized by @MkSolo#@,
+-- wrapped in 'Look', interpreted by 'ReadP.run', filtered by
+-- 'readEither8'). Dictionary arguments are never evaluated (every
+-- number-parser argument is a pure value, so skipping them is
+-- observationally silent); instead the dictionary identities prove
+-- the value shapes, so the lowering is general-purpose and sound,
+-- never benchmark-specific:
+--
+-- * 'lookup' matches any 3-argument application whose dictionary is
+--   the @Eq [Char]@ specialization family
+--   (@$fEqList_$s$fEqList<n>@ in @GHC.Internal.Classes@); the
+--   dictionary proves keys and association keys are '[Char]', so the
+--   walk compares character spines and any other dictionary falls
+--   through to the honest refusal. Malformed association, pair, or
+--   key spines throw a framework exception.
+-- * '$w$sreadNumber2' matches the pinned read-'Int' shape
+--   @($fReadInt2, minPrec, readEither7)@ (any other instance,
+--   precision, or continuation falls through to the honest refusal)
+--   and returns a 'ValueTuple2' token whose item1 is a 'ConData'
+--   cell carrying a tag (-4) disjoint from every tag the backend
+--   produces. The pair carrier (not the bare cell) is load-bearing:
+--   the @MkSolo#@ multi-case projects 'ValueTuple2' lanes
+--   positionally, so only item1 survives into the 'Look' wrapper.
+--   The precision arrives either as the foreign @ReadPrec.minPrec@
+--   external or as the manifest-constant home-unit alias (@Prec 0@
+--   re-homed under the linking module by StgToMstg, same occurrence
+--   name); either form is skipped unevaluated.
+-- * 'ReadP.run' forces the parser, checks the 'Look' tag (from the
+--   document table) and the token tag (anything else throws: an
+--   ill-typed parser cannot arise from GHC code, and a foreign
+--   parser has no token semantics), then parses the forced @[Char]@
+--   spine with the exact native @read @Int@ lexical rules (leading
+--   whitespace @[\t\n\r ]@, optional single @-@ (never @+@),
+--   @0x\/@0X@, @0o\/@0O@, @0b\/@0B@ prefixes with at least one valid
+--   digit, maximal decimal munch otherwise, value modulo 2^64 with
+--   negation wrapping, trailing whitespace skipped) and returns a
+--   genuine @[(Int, String)]@ list: one pair with a real 'I#' box
+--   and the real input suffix as remainder, or @[]@ when no digits
+--   parse.
+-- * 'readEither8' is a general full-consumption filter over any
+--   @[(a, String)]@ list (keeps pairs with an empty remainder and
+--   projects the values): faithful to the base worker, with
+--   malformed spines or non-pair heads throwing loudly.
+--
+-- The observable contract is @maybe def read (lookup key params) ::
+-- Int@ for the whole chain: valid inputs parse exactly like native
+-- GHC (proven by the differential param-spelling legs), invalid
+-- inputs fail on both sides (native raises, the target aborts; both
+-- nonzero, never a fabricated value). Diagnostic strings the chain
+-- names ('readEither2\/5') are base-module thunks with no home
+-- representation: 'lowerError' aborts with a constant naming the CAF
+-- instead of refusing the program, so the abort behavior (not the
+-- message bytes) stays equivalent.
+--
+-- | Qualified constructor key for the 'ReadP' parser wrapper 'Look'.
+readLookKey :: String
+readLookKey = "ghc-internal.GHC.Internal.Text.ParserCombinators.ReadP.Look"
+
+-- | Qualified constructor key for the 'Int' box 'I#'.
+intBoxKey :: String
+intBoxKey = "ghc-internal.GHC.Internal.Types.I#"
+
+-- | Qualified constructor key for 'Maybe' 'Just'.
+justConKey :: String
+justConKey = "ghc-internal.GHC.Internal.Maybe.Just"
+
+-- | Qualified constructor key for 'Maybe' 'Nothing'.
+nothingConKey :: String
+nothingConKey = "ghc-internal.GHC.Internal.Maybe.Nothing"
+
+-- | Parser-token tag (see Note [Canonical Parameter Reading]):
+-- disjoint from the uninhabited @-1@ fallback ('conTagOr') and every
+-- positive GHC tag the linked table produces.
+readTokTag :: Integer
+readTokTag = -4
+
+-- | The pinned @Eq [Char]@ specialization family (see Note [Canonical
+-- Parameter Reading]): @GHC.Internal.Classes.$fEqList_$s$fEqList<n>@.
+isEqListDict :: Ast.AstIdent -> Bool
+isEqListDict v =
+  Ast.identUnit v == Just canonBaseUnit
+    && Ast.identModule v == Just "GHC.Internal.Classes"
+    && isSpecSuffix (Ast.identName v)
+  where
+    prefix = "$fEqList_$s$fEqList"
+    isSpecSuffix nm =
+      prefix `isPrefixOf` nm
+        && let rest = drop (length prefix) nm
+            in not (null rest) && all isDecDigit rest
+    isDecDigit c = c >= '0' && c <= '9'
+
+-- | The pinned read-@Int@ precision (see Note [Canonical Parameter
+-- Reading]): the foreign @ReadPrec.minPrec@ external or the
+-- manifest-constant home-unit alias re-homed by StgToMstg.
+isReadMinPrec :: Ast.AstIdent -> Bool
+isReadMinPrec v
+  | Ast.identName v /= "minPrec" = False
+  | Ast.identUnit v == Just "main" = True
+  | otherwise = Ast.identUnit v == Just canonBaseUnit
+      && Ast.identModule v == Just "GHC.Internal.Text.ParserCombinators.ReadPrec"
+
+-- | A single int-lane 'ConData' cell (see 'lowerConShape'
+-- 'ConFields'): tag, the value, two zero lanes, a zero double, eight
+-- null object lanes, the empty spill array.
+intLaneCell :: Integer -> [CilInstr] -> [CilInstr]
+intLaneCell tag valCode =
+  [ILdcI4 (fromInteger tag :: Int32)]
+    ++ valCode ++ [ILdcI8 0, ILdcI8 0, ILdcR8 0]
+    ++ replicate 8 ILdNull
+    ++ [ILdcI4 0, INewArr TObject]
+    ++ [INewObj conDataCtor]
+
+-- | A single object-lane 'ConData' cell (see 'lowerConShape'
+-- 'ConSum' of arity 1): tag, zero lanes, the value, seven null pads,
+-- the empty spill array.
+oneObjCell :: Integer -> [CilInstr] -> [CilInstr]
+oneObjCell tag valCode =
+  [ILdcI4 (fromInteger tag :: Int32)]
+    ++ [ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0]
+    ++ valCode
+    ++ replicate 7 ILdNull
+    ++ [ILdcI4 0, INewArr TObject]
+    ++ [INewObj conDataCtor]
+
+-- | Lower associative-list 'lookup' over '[Char]' keys (see Note
+-- [Canonical Parameter Reading]): walk the association spine,
+-- compare each key spine with the sought key, and return the first
+-- matching value in 'Just' ('Nothing' on exhaustion). Malformed
+-- association, pair, or key spines throw a framework exception.
+lowerLookupAssoc :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerLookupAssoc [_dictA, keyA, listA] = do
+  (keyTy, keyCode) <- lowerArg keyA
+  keyObj <- case coerceTo TObject (keyTy, keyCode) of
+    Left err -> throwL err
+    Right code -> return code
+  (listTy, listCode) <- lowerArg listA
+  listObj <- case coerceTo TObject (listTy, listCode) of
+    Left err -> throwL err
+    Right code -> return code
+  nilTag <- conTagOf listNilKey
+  consTag <- conTagOf listConsKey
+  pairTag <- conTagOf pairConsKey
+  justTag <- conTagOf justConKey
+  nothingTag <- conTagOf nothingConKey
+  let nil32 = fromInteger nilTag :: Int32
+      cons32 = fromInteger consTag :: Int32
+      pair32 = fromInteger pairTag :: Int32
+  keySlot <- freshSlot TObject
+  nodeSlot <- freshSlot TObject
+  pairSlot <- freshSlot TObject
+  xSlot <- freshSlot TObject
+  ySlot <- freshSlot TObject
+  vSlot <- freshSlot TObject
+  loopL <- freshLabel "canon$lookup"
+  eqLoopL <- freshLabel "canon$lookupEq"
+  xNilL <- freshLabel "canon$lookupXNil"
+  assocNextL <- freshLabel "canon$lookupNext"
+  foundL <- freshLabel "canon$lookupFound"
+  nilL <- freshLabel "canon$lookupNil"
+  doneL <- freshLabel "canon$lookupDone"
+  badL <- freshLabel "canon$lookupBad"
+  badPairL <- freshLabel "canon$lookupBadPair"
+  badKeyL <- freshLabel "canon$lookupBadKey"
+  let headCode slot =
+        [ILdLoc slot, ILdFld (conDataRLanes !! 0), IUnboxAny TInt64]
+  return (TObject,
+    keyObj ++ [IStLoc keySlot]
+      ++ listObj ++ [IStLoc nodeSlot]
+      ++ [ILabel loopL
+         , ILdLoc nodeSlot, ILdFld conDataTagSite
+         , ILdcI4 nil32, IBeq nilL
+         , ILdLoc nodeSlot, ILdFld conDataTagSite
+         , ILdcI4 cons32, IBneUn badL
+         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0), IStLoc pairSlot
+         , ILdLoc pairSlot, ILdFld conDataTagSite
+         , ILdcI4 pair32, IBneUn badPairL
+         , ILdLoc pairSlot, ILdFld (conDataRLanes !! 0), IStLoc xSlot
+         , ILdLoc pairSlot, ILdFld (conDataRLanes !! 1), IStLoc vSlot
+         , ILdLoc keySlot, IStLoc ySlot
+         , ILabel eqLoopL
+         , ILdLoc xSlot, ILdFld conDataTagSite
+         , ILdcI4 nil32, IBeq xNilL
+         , ILdLoc xSlot, ILdFld conDataTagSite
+         , ILdcI4 cons32, IBneUn badKeyL
+         , ILdLoc ySlot, ILdFld conDataTagSite
+         , ILdcI4 nil32, IBeq assocNextL
+         , ILdLoc ySlot, ILdFld conDataTagSite
+         , ILdcI4 cons32, IBneUn badKeyL]
+      ++ headCode xSlot ++ headCode ySlot ++ [ICeq, IBrFalse assocNextL]
+      ++ [ILdLoc xSlot, ILdFld (conDataRLanes !! 1), IStLoc xSlot
+         , ILdLoc ySlot, ILdFld (conDataRLanes !! 1), IStLoc ySlot
+         , IBr eqLoopL
+         , ILabel xNilL
+         , ILdLoc ySlot, ILdFld conDataTagSite
+         , ILdcI4 nil32, ICeq, IBrFalse assocNextL
+         , ILabel foundL]
+      ++ oneObjCell justTag [ILdLoc vSlot]
+      ++ [IBr doneL
+         , ILabel assocNextL
+         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc nodeSlot
+         , IBr loopL
+         , ILabel nilL]
+      ++ nullaryCon nothingTag
+      ++ [IBr doneL
+         , ILabel badL]
+      ++ throwExn "canonical lookup: malformed association spine"
+      ++ [ILabel badPairL]
+      ++ throwExn "canonical lookup: malformed association pair"
+      ++ [ILabel badKeyL]
+      ++ throwExn "canonical lookup: malformed key spine"
+      ++ [ILabel doneL])
+lowerLookupAssoc _ = throwL "lookup needs exactly (dictionary, key, list)"
+
+-- | Lower the pinned read-'Int' number parser (see Note [Canonical
+-- Parameter Reading]): every argument is skipped unevaluated and a
+-- 'ValueTuple2' token is returned whose item1 is a 'ConData' cell
+-- carrying 'readTokTag'. The pair carrier (not the bare cell) is
+-- load-bearing: the @MkSolo#@ multi-case projects 'ValueTuple2'
+-- lanes positionally, so only item1 survives into the 'Look'
+-- wrapper.
+lowerReadNumber :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerReadNumber [_, _, _] =
+  return (TObject, nullaryCon readTokTag ++ [ILdNull, INewObj valueTuple2Ctor])
+lowerReadNumber _ =
+  throwL "$w$sreadNumber2 needs exactly (dictionary, precision, continuation)"
+
+-- | Lower 'ReadP.run' over the read-'Int' token parser (see Note
+-- [Canonical Parameter Reading]): check the 'Look' wrapper and token
+-- tags, then parse the forced '[Char]' spine with the exact native
+-- lexical rules, returning a genuine @[(Int, String)]@ singleton or
+-- @[]@. Non-'Look' parsers and non-token payloads throw instead of
+-- fabricating a parse.
+lowerReadRun :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerReadRun [parserA, strA] = do
+  (parserTy, parserCode) <- lowerArg parserA
+  parserObj <- case coerceTo TObject (parserTy, parserCode) of
+    Left err -> throwL err
+    Right code -> return code
+  (strTy, strCode) <- lowerArg strA
+  strObj <- case coerceTo TObject (strTy, strCode) of
+    Left err -> throwL err
+    Right code -> return code
+  lookTag <- conTagOf readLookKey
+  nilTag <- conTagOf listNilKey
+  consTag <- conTagOf listConsKey
+  pairTag <- conTagOf pairConsKey
+  intTag <- conTagOf intBoxKey
+  let look32 = fromInteger lookTag :: Int32
+      nil32 = fromInteger nilTag :: Int32
+      cons32 = fromInteger consTag :: Int32
+      tok32 = fromInteger readTokTag :: Int32
+  pSlot <- freshSlot TObject
+  nodeSlot <- freshSlot TObject
+  tSlot <- freshSlot TObject
+  cSlot <- freshSlot TInt64
+  hSlot <- freshSlot TInt64
+  accSlot <- freshSlot TInt64
+  dvSlot <- freshSlot TInt64
+  valSlot <- freshSlot TInt64
+  countSlot <- freshSlot TInt32
+  baseSlot <- freshSlot TInt32
+  minusSlot <- freshSlot TInt32
+  f16Slot <- freshSlot TInt32
+  f8Slot <- freshSlot TInt32
+  f2Slot <- freshSlot TInt32
+  skip1L <- freshLabel "canon$readSkip1"
+  skip1DoneL <- freshLabel "canon$readSkip1Done"
+  signConsL <- freshLabel "canon$readSignCons"
+  signDoneL <- freshLabel "canon$readSignDone"
+  keepL <- freshLabel "canon$readKeep"
+  skip2L <- freshLabel "canon$readSkip2"
+  skip2DoneL <- freshLabel "canon$readSkip2Done"
+  h3negL <- freshLabel "canon$readH3Neg"
+  h3doneL <- freshLabel "canon$readH3Done"
+  bNot16L <- freshLabel "canon$readBNot16"
+  bNot8L <- freshLabel "canon$readBNot8"
+  bDecL <- freshLabel "canon$readBDec"
+  bDoneL <- freshLabel "canon$readBDone"
+  pfxDoneL <- freshLabel "canon$readPfxDone"
+  keepNodeL <- freshLabel "canon$readKeepNode"
+  digL <- freshLabel "canon$readDigits"
+  digDoneL <- freshLabel "canon$readDigitsDone"
+  hexL <- freshLabel "canon$readHex"
+  hexHi1L <- freshLabel "canon$readHexHi1"
+  hexHi2L <- freshLabel "canon$readHexHi2"
+  octL <- freshLabel "canon$readOct"
+  binL <- freshLabel "canon$readBin"
+  binOkL <- freshLabel "canon$readBinOk"
+  accumL <- freshLabel "canon$readAccum"
+  posL <- freshLabel "canon$readPos"
+  valDoneL <- freshLabel "canon$readValDone"
+  skip3L <- freshLabel "canon$readSkip3"
+  skip3DoneL <- freshLabel "canon$readSkip3Done"
+  noParseL <- freshLabel "canon$readNoParse"
+  doneL <- freshLabel "canon$readDone"
+  badParserL <- freshLabel "canon$readBadParser"
+  badTokL <- freshLabel "canon$readBadTok"
+  badStrL <- freshLabel "canon$readBadStr"
+  let tagOf slot = [ILdLoc slot, ILdFld conDataTagSite]
+      headCode slot =
+        [ILdLoc slot, ILdFld (conDataRLanes !! 0), IUnboxAny TInt64]
+      tailTo dst src =
+        [ILdLoc src, ILdFld (conDataRLanes !! 1), IStLoc dst]
+      -- Drop leading whitespace off the node slot (see Note
+      -- [Canonical Parameter Reading] for the class).
+      skipWs loopLd doneLd =
+        [ILabel loopLd]
+          ++ tagOf nodeSlot
+          ++ [ILdcI4 nil32, IBeq doneLd]
+          ++ tagOf nodeSlot
+          ++ [ILdcI4 cons32, IBneUn badStrL]
+          ++ headCode nodeSlot ++ [IStLoc cSlot]
+          ++ [ILdLoc cSlot, ILdcI8 9, ICeq
+             , ILdLoc cSlot, ILdcI8 10, ICeq, IOr
+             , ILdLoc cSlot, ILdcI8 13, ICeq, IOr
+             , ILdLoc cSlot, ILdcI8 32, ICeq, IOr
+             , IBrFalse doneLd]
+          ++ tailTo nodeSlot nodeSlot
+          ++ [IBr loopLd, ILabel doneLd]
+  return (TObject,
+    parserObj ++ [IStLoc pSlot]
+      ++ strObj ++ [IStLoc nodeSlot]
+      -- The parser must be a 'Look' application carrying the token.
+      ++ tagOf pSlot ++ [ILdcI4 look32, IBneUn badParserL]
+      ++ [ILdLoc pSlot, ILdFld (conDataRLanes !! 0)
+         , ILdFld conDataTagSite
+         , ILdcI4 tok32, IBneUn badTokL]
+      ++ [ILdcI8 0, IStLoc accSlot, ILdcI4 0, IStLoc countSlot]
+      ++ skipWs skip1L skip1DoneL
+      -- Optional single '-' (never '+'): the sign arm is proven
+      -- non-nil by the head read, so the tail advance is safe, and
+      -- whitespace is skipped again after the sign.
+      ++ tagOf nodeSlot ++ [ILdcI4 nil32, IBneUn signConsL
+                           , ILdcI4 0, IBr signDoneL
+                           , ILabel signConsL]
+      ++ headCode nodeSlot ++ [ILdcI8 45, ICeq, ILabel signDoneL
+                              , IStLoc minusSlot
+                              , ILdLoc minusSlot, IBrFalse keepL]
+      ++ tailTo nodeSlot nodeSlot
+      ++ skipWs skip2L skip2DoneL
+      ++ [ILabel keepL]
+      -- Prefix: a leading '0' followed by a base letter selects the
+      -- base and consumes both characters; anything else parses
+      -- decimal from the current node.
+      ++ tagOf nodeSlot ++ [ILdcI4 nil32, IBeq noParseL]
+      ++ tagOf nodeSlot ++ [ILdcI4 cons32, IBneUn badStrL]
+      ++ headCode nodeSlot ++ [IStLoc cSlot]
+      ++ tailTo tSlot nodeSlot
+      ++ tagOf tSlot
+      ++ [ILdcI4 nil32, IBeq h3negL]
+      ++ headCode tSlot ++ [IBr h3doneL
+                           , ILabel h3negL, ILdcI8 (-1)
+                           , ILabel h3doneL, IStLoc hSlot]
+      ++ [ILdLoc cSlot, ILdcI8 48, ICeq
+         , ILdLoc hSlot, ILdcI8 120, ICeq
+         , ILdLoc hSlot, ILdcI8 88, ICeq, IOr, IAnd, IStLoc f16Slot
+         , ILdLoc cSlot, ILdcI8 48, ICeq
+         , ILdLoc hSlot, ILdcI8 111, ICeq
+         , ILdLoc hSlot, ILdcI8 79, ICeq, IOr, IAnd, IStLoc f8Slot
+         , ILdLoc cSlot, ILdcI8 48, ICeq
+         , ILdLoc hSlot, ILdcI8 98, ICeq
+         , ILdLoc hSlot, ILdcI8 66, ICeq, IOr, IAnd, IStLoc f2Slot
+         , ILdLoc f16Slot, IBrFalse bNot16L
+         , ILdcI4 16, IBr bDoneL
+         , ILabel bNot16L
+         , ILdLoc f8Slot, IBrFalse bNot8L
+         , ILdcI4 8, IBr bDoneL
+         , ILabel bNot8L
+         , ILdLoc f2Slot, IBrFalse bDecL
+         , ILdcI4 2, IBr bDoneL
+         , ILabel bDecL, ILdcI4 10
+         , ILabel bDoneL, IStLoc baseSlot
+         , ILdLoc f16Slot, ILdLoc f8Slot, IOr
+         , ILdLoc f2Slot, IOr, IBrFalse keepNodeL]
+      ++ tailTo nodeSlot tSlot
+      ++ [IBr pfxDoneL, ILabel keepNodeL, ILabel pfxDoneL]
+      -- Maximal digit munch: accumulate modulo 2^64 (CIL arithmetic
+      -- wraps) and count digits; the exit node is the remainder.
+      ++ [ILabel digL]
+      ++ tagOf nodeSlot ++ [ILdcI4 nil32, IBeq digDoneL]
+      ++ tagOf nodeSlot ++ [ILdcI4 cons32, IBneUn badStrL]
+      ++ headCode nodeSlot ++ [IStLoc cSlot]
+      ++ [ILdLoc baseSlot, ILdcI4 16, IBeq hexL
+         , ILdLoc baseSlot, ILdcI4 8, IBeq octL
+         , ILdLoc baseSlot, ILdcI4 2, IBeq binL
+         , ILdLoc cSlot, ILdcI8 48, IClt, IBrTrue digDoneL
+         , ILdLoc cSlot, ILdcI8 57, ICgt, IBrTrue digDoneL
+         , ILdLoc cSlot, ILdcI8 48, ISub, IStLoc dvSlot, IBr accumL
+         , ILabel hexL
+         , ILdLoc cSlot, ILdcI8 48, IClt, IBrTrue digDoneL
+         , ILdLoc cSlot, ILdcI8 57, ICgt, IBrTrue hexHi1L
+         , ILdLoc cSlot, ILdcI8 48, ISub, IStLoc dvSlot, IBr accumL
+         , ILabel hexHi1L
+         , ILdLoc cSlot, ILdcI8 97, IClt, IBrTrue digDoneL
+         , ILdLoc cSlot, ILdcI8 102, ICgt, IBrTrue hexHi2L
+         , ILdLoc cSlot, ILdcI8 87, ISub, IStLoc dvSlot, IBr accumL
+         , ILabel hexHi2L
+         , ILdLoc cSlot, ILdcI8 65, IClt, IBrTrue digDoneL
+         , ILdLoc cSlot, ILdcI8 70, ICgt, IBrTrue digDoneL
+         , ILdLoc cSlot, ILdcI8 55, ISub, IStLoc dvSlot, IBr accumL
+         , ILabel octL
+         , ILdLoc cSlot, ILdcI8 48, IClt, IBrTrue digDoneL
+         , ILdLoc cSlot, ILdcI8 55, ICgt, IBrTrue digDoneL
+         , ILdLoc cSlot, ILdcI8 48, ISub, IStLoc dvSlot, IBr accumL
+         , ILabel binL
+         , ILdLoc cSlot, ILdcI8 48, ICeq, IBrTrue binOkL
+         , ILdLoc cSlot, ILdcI8 49, ICeq, IBrFalse digDoneL
+         , ILabel binOkL
+         , ILdLoc cSlot, ILdcI8 48, ISub, IStLoc dvSlot, IBr accumL
+         , ILabel accumL
+         , ILdLoc accSlot, ILdLoc baseSlot, IConv ConvI8, IMul
+         , ILdLoc dvSlot, IAdd, IStLoc accSlot
+         , ILdLoc countSlot, ILdcI4 1, IAdd, IStLoc countSlot]
+      ++ tailTo nodeSlot nodeSlot
+      ++ [IBr digL, ILabel digDoneL]
+      -- No digits: no parse. Otherwise apply the sign (wrapping),
+      -- skip trailing whitespace, and build the singleton pair.
+      ++ [ILdLoc countSlot, IBrFalse noParseL
+         , ILdLoc minusSlot, IBrFalse posL
+         , ILdcI8 0, ILdLoc accSlot, ISub, IBr valDoneL
+         , ILabel posL, ILdLoc accSlot
+         , ILabel valDoneL, IStLoc valSlot]
+      ++ skipWs skip3L skip3DoneL
+      ++ consCell consTag
+           (consCell pairTag
+             (intLaneCell intTag [ILdLoc valSlot])
+             [ILdLoc nodeSlot])
+           (nullaryCon nilTag)
+      ++ [IBr doneL
+         , ILabel noParseL]
+      ++ nullaryCon nilTag
+      ++ [IBr doneL
+         , ILabel badParserL]
+      ++ throwExn "canonical read @Int: parser is not a Look application"
+      ++ [ILabel badTokL]
+      ++ throwExn "canonical read @Int: parser carries no read token"
+      ++ [ILabel badStrL]
+      ++ throwExn "canonical read @Int: malformed character spine"
+      ++ [ILabel doneL])
+lowerReadRun _ = throwL "ReadP.run needs exactly (parser, string)"
+
+-- | Lower the general full-consumption 'readEither' filter (see Note
+-- [Canonical Parameter Reading]): walk the @[(a, String)]@ spine,
+-- keep the values of pairs with an empty remainder, and return the
+-- kept values (reversed back into order). Malformed spines,
+-- non-pair heads, and non-list remainders throw instead of
+-- fabricating a result.
+lowerReadEither :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerReadEither [pairsA] = do
+  (pairsTy, pairsCode) <- lowerArg pairsA
+  pairsObj <- case coerceTo TObject (pairsTy, pairsCode) of
+    Left err -> throwL err
+    Right code -> return code
+  nilTag <- conTagOf listNilKey
+  consTag <- conTagOf listConsKey
+  pairTag <- conTagOf pairConsKey
+  let nil32 = fromInteger nilTag :: Int32
+      cons32 = fromInteger consTag :: Int32
+      pair32 = fromInteger pairTag :: Int32
+  inSlot <- freshSlot TObject
+  accSlot <- freshSlot TObject
+  pSlot <- freshSlot TObject
+  aSlot <- freshSlot TObject
+  remSlot <- freshSlot TObject
+  loopL <- freshLabel "canon$either"
+  keepL <- freshLabel "canon$eitherKeep"
+  advanceL <- freshLabel "canon$eitherAdvance"
+  revL <- freshLabel "canon$eitherRev"
+  badPairsL <- freshLabel "canon$eitherBadPairs"
+  badPairL <- freshLabel "canon$eitherBadPair"
+  doneL <- freshLabel "canon$eitherDone"
+  let tagOf slot = [ILdLoc slot, ILdFld conDataTagSite]
+  (_, revCode) <- reverseSpine [ILdLoc accSlot]
+  return (TObject,
+    pairsObj ++ [IStLoc inSlot]
+      ++ nullaryCon nilTag ++ [IStLoc accSlot]
+      ++ [ILabel loopL]
+      ++ tagOf inSlot ++ [ILdcI4 nil32, IBeq revL]
+      ++ tagOf inSlot ++ [ILdcI4 cons32, IBneUn badPairsL]
+      ++ [ILdLoc inSlot, ILdFld (conDataRLanes !! 0), IStLoc pSlot
+         , ILdLoc pSlot, ILdFld conDataTagSite
+         , ILdcI4 pair32, IBneUn badPairL
+         , ILdLoc pSlot, ILdFld (conDataRLanes !! 1), IStLoc remSlot
+         , ILdLoc remSlot, ILdFld conDataTagSite
+         , ILdcI4 nil32, IBeq keepL
+         , ILdLoc remSlot, ILdFld conDataTagSite
+         , ILdcI4 cons32, IBeq advanceL]
+      ++ throwExn "canonical readEither: malformed remainder"
+      ++ [ILabel keepL
+         , ILdLoc pSlot, ILdFld (conDataRLanes !! 0), IStLoc aSlot]
+      ++ consCell consTag [ILdLoc aSlot] [ILdLoc accSlot]
+      ++ [IStLoc accSlot
+         , ILabel advanceL
+         , ILdLoc inSlot, ILdFld (conDataRLanes !! 1), IStLoc inSlot
+         , IBr loopL
+         , ILabel revL]
+      ++ revCode
+      ++ [IBr doneL
+         , ILabel badPairsL]
+      ++ throwExn "canonical readEither: malformed pair spine"
+      ++ [ILabel badPairL]
+      ++ throwExn "canonical readEither: non-pair element"
+      ++ [ILabel doneL])
+lowerReadEither _ = throwL "readEither needs exactly (pairs)"
 
 -- | Lower a case split by its alternative type: 'PrimAlt' compares
 -- integer tags down a 'Beq' chain, 'AlgAlt' switches on the 'ConData'
@@ -6142,14 +6752,20 @@ lowerMultiCase scrut binder alts = do
       arm <- case alts of
         [single@(Ast.AstAlt Ast.DefaultAlt binders _)] ->
           return (single, binders)
-        [single@(Ast.AstAlt (Ast.DataAlt con) binders _)] -> do
-          env <- askEnv
-          case Map.lookup (conKey con) (leCons env) of
-            Just (ConTuple _ n)
-              | length binders == n -> return (single, binders)
-            Nothing
-              | isWiredUnboxedTuple con -> return (single, binders)
-            _ -> throwL "unsupported multi case"
+        [single@(Ast.AstAlt (Ast.DataAlt con) binders _)] ->
+          acceptUnboxed single con binders
+        -- See Note [Canonical Parameter Reading]: GHC pairs an
+        -- exhaustive single-constructor unboxed arm with a dead
+        -- default (defensive exhaustiveness). The unboxed carrier
+        -- has exactly one constructor, so the default never fires
+        -- and the unboxed arm lowers alone. Table-backed data
+        -- constructors keep the strict single-arm rule.
+        [first@(Ast.AstAlt (Ast.DataAlt con) binders _),
+         Ast.AstAlt Ast.DefaultAlt _ _] ->
+          acceptUnboxed first con binders
+        [Ast.AstAlt Ast.DefaultAlt _ _,
+         second@(Ast.AstAlt (Ast.DataAlt con) binders _)] ->
+          acceptUnboxed second con binders
         [_] -> throwL "unsupported multi case"
         _ -> throwL "unsupported multi case"
       let arity = length (snd arm)
@@ -6174,6 +6790,19 @@ lowerMultiCase scrut binder alts = do
       return (retTy, objCode ++ [IStLoc slot]
         ++ exnGuard ++ prefixes ++ defCode ++ [IBr endL]
         ++ [ILabel endL, INop])
+      where
+        -- | Accept one unboxed arm exactly as the strict single-arm
+        -- rule did (see Note [Canonical Parameter Reading]): a
+        -- linked tuple of matching arity, or a wired unboxed tuple
+        -- absent from the table. Anything else refuses as before.
+        acceptUnboxed single con binders = do
+          env <- askEnv
+          case Map.lookup (conKey con) (leCons env) of
+            Just (ConTuple _ n)
+              | length binders == n -> return (single, binders)
+            Nothing
+              | isWiredUnboxedTuple con -> return (single, binders)
+            _ -> throwL "unsupported multi case"
     -- | A scalar scrutinee in a multi case is the unboxed solo value
     -- itself: foreign-call and state-hack results ride bare lanes,
     -- not the 'ValueTuple2' carrier, so a single arm just binds it.

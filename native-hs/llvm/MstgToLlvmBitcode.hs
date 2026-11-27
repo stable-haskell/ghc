@@ -109,8 +109,15 @@
 -- argument vector as a @[String]@ spine skipping @argv[0]@;
 -- 'withFile1' opens, brackets, and closes a file handle (see Note
 -- [Harness File Writes]); 'ByteArray#'/'MutableByteArray#' are zeroed
--- word arrays (freeze is identity) and 'MutVar#' cells are single
--- fresh words; 'noDuplicate#' on an erased state token is identity.
+-- 'calloc' buffers with a word lane ('newByteArray#',
+-- 'readWordArray#', 'writeWordArray#', 'indexWordArray#'), a byte lane
+-- ('indexWord8Array#', 'readWord8Array#', 'writeWord8Array#') and bulk
+-- operations ('copyByteArray#', 'copyMutableByteArray#',
+-- 'compareByteArrays#', 'setByteArray#' over the libc
+-- 'memmove'/'memcmp'/'memset' family, see Note [Byte-Array Bulk
+-- Operations]); freezing is identity (same pointer, no copy) and
+-- 'MutVar#' cells are single fresh words; 'noDuplicate#' on an erased
+-- state token is identity.
 -- State tokens are operationally null: every effect is plain memory
 -- sequencing, which is exactly what the LLVM optimizer observes.
 --
@@ -127,7 +134,8 @@
 -- implemented integer/word/address/float/double/tag/state-token set
 -- (now including the symbol 'Int#' comparisons, 'Int#'/'Word#'
 -- conversions, word bitwise operations, and the stateful
--- buffer/cell primops), unrecognized base calls or handles, and
+-- buffer/cell/byte-lane/bulk-array primops), unrecognized base calls
+-- or handles, and
 -- unknown identifiers (unknown identifiers are refused rather than
 -- invented as external symbols).
 module MstgToLlvmBitcode
@@ -166,6 +174,7 @@ import LlvmProtoTable
 
 import qualified Data.ByteString as BS
 import Data.Char (isAlphaNum, ord)
+import Debug.Trace (trace)
 import Data.List (find, isInfixOf, isPrefixOf, sortBy)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -712,6 +721,9 @@ rtsInterface = Map.fromList
   , entry "fputc" i32 [i32, TyPtr] CCC
   , entry "strlen" i64 [TyPtr] CCC
   , entry "free" TyVoid [TyPtr] CCC
+  , entry "memcmp" i32 [TyPtr, TyPtr, i64] CCC
+  , entry "memmove" TyPtr [TyPtr, TyPtr, i64] CCC
+  , entry "memset" TyPtr [TyPtr, i32, i64] CCC
   , entry "mstg.printU64" TyVoid [i64] CCFast
   , entry "mstg.printI64" TyVoid [i64] CCFast
   , entry "mstg.integerAdd" TyPtr [TyPtr, TyPtr] CCFast
@@ -891,6 +903,13 @@ effectfulPrimops =
   , "readWordArray#"
   , "writeWordArray#"
   , "indexWordArray#"
+  , "indexWord8Array#"
+  , "readWord8Array#"
+  , "writeWord8Array#"
+  , "copyByteArray#"
+  , "copyMutableByteArray#"
+  , "compareByteArrays#"
+  , "setByteArray#"
   , "unsafeFreezeByteArray#"
   , "newMutVar#"
   , "readMutVar#"
@@ -1667,7 +1686,7 @@ internString bytes = do
     Nothing -> do
       name <- fresh "mstg.str"
       decoded <- mapM hexByte (pairs bytes) :: M [Int]
-      let raw = map fromIntegral decoded :: [Int]
+      let raw = decoded
       if 0 `elem` raw
         then lowerFail "MstgToLlvmBitcode: string literal with NUL byte"
         else do
@@ -2235,6 +2254,31 @@ oneRet ts name =
        ++ show ts
     )
 
+-- Note [Byte-Array Bulk Operations]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned buffers are 'calloc'-zeroed byte arrays shared by two lanes:
+-- the word lane ('bufSlot': @i64@ GEP, word offsets) and the byte lane
+-- ('bufByteSlot': @i8@ GEP, byte offsets). 'indexWord8Array#',
+-- 'readWord8Array#' and 'writeWord8Array#' are the byte-lane
+-- counterparts of the word-lane accessors: values ride the word lane
+-- narrowed to 8 bits on store ('coerceTo' truncates) and zero-extended
+-- back out on load, so no heap traffic ever launders through a
+-- pointer/integer cast. Bulk traffic lowers to the libc family pinned
+-- in 'rtsInterface': 'copyByteArray#' and 'copyMutableByteArray#'
+-- share one overlap-safe 'copyBytes' core over @memmove@ (a sound
+-- implementation for both the immutable-source and the mutable-source
+-- primop, since @memmove@ admits overlap while plain copy loops in
+-- source order would not), 'compareByteArrays#' is @memcmp@ over the
+-- two byte ranges (both compare unsigned bytes, so signs agree and
+-- sign extension out of @i32@ preserves them), and 'setByteArray#' is
+-- @memset@. Offsets and lengths are always byte counts; freezing stays
+-- identity (same pointer, no copy). Every other byte-array primop
+-- still fails loudly at 'lowerPrimop'.
+-- See Note [Byte-Array Bulk Operations] at 'bufByteSlot',
+-- 'indexWord8Array', 'readWord8Array', 'writeWord8Array',
+-- 'copyBytes', 'compareByteArrays', 'setByteArray', 'memcmpDecl',
+-- 'memmoveDecl' and 'memsetDecl'.
+--
 -- | Lower a machine operation. Integer/word/address/float/double
 -- arithmetic, comparisons and conversions map to single LLVM
 -- instructions; multi-value results (quotRem, seq#, state pairs) map
@@ -2434,6 +2478,15 @@ lowerPrimop ctx name args rets tycon = case name of
   "readWordArray#" -> readWordArray
   "writeWordArray#" -> writeWordArray
   "indexWordArray#" -> indexWordArray
+  -- Byte lane and bulk operations (see Note [Byte-Array Bulk
+  -- Operations]).
+  "indexWord8Array#" -> indexWord8Array
+  "readWord8Array#" -> readWord8Array
+  "writeWord8Array#" -> writeWord8Array
+  "copyByteArray#" -> copyByteArray
+  "copyMutableByteArray#" -> copyMutableByteArray
+  "compareByteArrays#" -> compareByteArrays
+  "setByteArray#" -> setByteArray
   "unsafeFreezeByteArray#" -> freezeByteArray
   -- Mutable cells: one 'mstg.alloc' slot holding one value at its
   -- natural type (pointers stay pointers, no laundering).
@@ -2679,6 +2732,92 @@ lowerPrimop ctx name args rets tycon = case name of
         buf <- coerceTo b TyPtr
         buildStruct rets [(buf, TyPtr)]
       _ -> lowerFail "MstgToLlvmBitcode: unsafeFreezeByteArray# needs 2 args"
+    -- Byte slot: GEP over the @i8@ lane, so offsets and counts are in
+    -- bytes, unlike 'bufSlot' word offsets (see Note [Byte-Array Bulk
+    -- Operations]).
+    bufByteSlot buf idx = do
+      base <- coerceTo buf TyPtr
+      off <- coerceI64 idx
+      emitV (IGetElementPtr True (TyInt 8) base [off])
+    -- Bytes are unsigned: widening a loaded byte zero-extends
+    -- (never 'coerceTo', which sign-extends integers).
+    zextByte ret byte = case ret of
+      TyInt 8 -> pure byte
+      TyInt w
+        | w > 8 -> emitV (ICast CZExt byte ret)
+        | otherwise -> emitV (ICast CTrunc byte ret)
+      _ ->
+        lowerFail
+          ("MstgToLlvmBitcode: byte result needs integer rep, got "
+             ++ show ret)
+    indexWord8Array = case args of
+      [b, i] -> do
+        slot <- bufByteSlot b i
+        byte <- emitV (ILoad (TyInt 8) slot Nothing False)
+        ret <- oneRet rets name
+        out <- zextByte ret byte
+        pure (out, ret)
+      _ -> lowerFail "MstgToLlvmBitcode: indexWord8Array# needs 2 args"
+    readWord8Array = case args of
+      [b, i, _s] -> do
+        slot <- bufByteSlot b i
+        byte <- emitV (ILoad (TyInt 8) slot Nothing False)
+        case rets of
+          [ret] -> do
+            out <- zextByte ret byte
+            buildStruct rets [(out, ret)]
+          _ ->
+            lowerFail
+              "MstgToLlvmBitcode: readWord8Array# needs one result rep"
+      _ -> lowerFail "MstgToLlvmBitcode: readWord8Array# needs 3 args"
+    writeWord8Array = case args of
+      [b, i, w, _s] -> do
+        slot <- bufByteSlot b i
+        byte <- coerceTo w (TyInt 8)
+        _ <- emit (IStore byte slot Nothing False)
+        buildStruct rets []
+      _ -> lowerFail "MstgToLlvmBitcode: writeWord8Array# needs 4 args"
+    copyByteArray = case args of
+      [src, so, dst, do_, n, _s] -> copyBytes src so dst do_ n
+      _ -> lowerFail "MstgToLlvmBitcode: copyByteArray# needs 6 args"
+    copyMutableByteArray = case args of
+      [src, so, dst, do_, n, _s] -> copyBytes src so dst do_ n
+      _ ->
+        lowerFail
+          "MstgToLlvmBitcode: copyMutableByteArray# needs 6 args"
+    -- Shared overlap-safe copy core: @memmove@ is a sound
+    -- implementation for both the immutable-source and the
+    -- mutable-source primop (see Note [Byte-Array Bulk Operations]).
+    copyBytes src so dst do_ n = do
+      x <- bufByteSlot src so
+      y <- bufByteSlot dst do_
+      len <- coerceI64 n
+      let moveTy = TyFun TyPtr [TyPtr, TyPtr, i64] False
+      _ <- emitV
+        (ICall TailNone CCC moveTy (ValGlobal "memmove") [y, x, len] [])
+      buildStruct rets []
+    compareByteArrays = case args of
+      [a, i, b, j, n] -> do
+        x <- bufByteSlot a i
+        y <- bufByteSlot b j
+        len <- coerceI64 n
+        let cmpTy = TyFun i32 [TyPtr, TyPtr, i64] False
+        r <- emitV
+          (ICall TailNone CCC cmpTy (ValGlobal "memcmp") [x, y, len] [])
+        ret <- oneRet rets name
+        out <- coerceTo (r, i32) ret
+        pure (out, ret)
+      _ -> lowerFail "MstgToLlvmBitcode: compareByteArrays# needs 5 args"
+    setByteArray = case args of
+      [b, off, len, c, _s] -> do
+        dst <- bufByteSlot b off
+        n <- coerceI64 len
+        byte <- coerceTo c i32
+        let setTy = TyFun TyPtr [TyPtr, i32, i64] False
+        _ <- emitV
+          (ICall TailNone CCC setTy (ValGlobal "memset") [dst, byte, n] [])
+        buildStruct rets []
+      _ -> lowerFail "MstgToLlvmBitcode: setByteArray# needs 5 args"
     -- A cell holds one value at its natural type (no word
     -- laundering: pointers stay pointers); the allocation is sized
     -- to the type, rounded up to 8 bytes.
@@ -4757,6 +4896,26 @@ callocDecl =
 clockGettimeDecl :: LlvmFunc
 clockGettimeDecl =
   mkDecl "clock_gettime" LExternal CCC i32 [(i32, []), (TyPtr, [])] [] []
+
+-- | External @memcmp@\/@memmove@\/@memset@ declarations (See Note
+-- [Byte-Array Bulk Operations]): bulk byte-array traffic over pinned
+-- 'calloc' buffers. @memmove@ admits overlap; @memcmp@ compares
+-- unsigned bytes; @memset@ fills with the low 8 bits of an @int@.
+memcmpDecl :: LlvmFunc
+memcmpDecl =
+  mkDecl "memcmp" LExternal CCC i32 [(TyPtr, []), (TyPtr, []), (i64, [])] [] []
+
+-- | External @memmove@ declaration (see Note [Byte-Array Bulk
+-- Operations]).
+memmoveDecl :: LlvmFunc
+memmoveDecl =
+  mkDecl "memmove" LExternal CCC TyPtr [(TyPtr, []), (TyPtr, []), (i64, [])] [] []
+
+-- | External @memset@ declaration (see Note [Byte-Array Bulk
+-- Operations]).
+memsetDecl :: LlvmFunc
+memsetDecl =
+  mkDecl "memset" LExternal CCC TyPtr [(TyPtr, []), (i32, []), (i64, [])] [] []
 
 -- | External @ecvt@ declaration: correctly-rounded decimal digits plus
 -- decimal-point position and sign for a non-negative finite 'Double'.
@@ -8155,6 +8314,7 @@ lookupBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
 lookupBuiltin ctx args = case args of
   [dictArg, keyArg, xysArg]
     | isEqDictArg dictArg -> do
+        let !_ = trace ("TRACE-lookup-dict: " ++ show dictArg) ()
         tags <- resolveLookupTags ctx
         ensureLookupCore tags
         key <- forceHeapArg keyArg
@@ -8896,7 +9056,7 @@ emitShowDoubleHelp ctx tags = do
       storeByte base idx c = do
         addr <- byteAddr base idx
         _ <- emit
-          (IStore (ValConst (ConstInt (TyInt 8) (fromIntegral c))) addr
+          (IStore (ValConst (ConstInt (TyInt 8) c)) addr
             Nothing False)
         pure ()
       chars cs tailPtr = go cs
@@ -10018,7 +10178,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
       mainFunc <- lowerMain ctx (Just (astModule doc)) mainName keptBinds
       st <- M $ \s -> Right (s, s)
       let funcs =
-            [mallocDecl, trapDecl, putcharDecl, writeDecl, exitDecl, callocDecl, clockGettimeDecl, ecvtDecl, strtodDecl, fopenDecl, fcloseDecl, fwriteDecl, fputcDecl, strlenDecl, freeDecl]
+            [mallocDecl, trapDecl, putcharDecl, writeDecl, exitDecl, callocDecl, clockGettimeDecl, ecvtDecl, strtodDecl, fopenDecl, fcloseDecl, fwriteDecl, fputcDecl, strlenDecl, freeDecl, memcmpDecl, memmoveDecl, memsetDecl]
               ++ [mstgAbort, mstgAlloc, mstgAllocSlow, mstgForce, printU64, printI64]
               ++ map bswapDecl (stBswap st)
               ++ map coalesceAllocSlabsFunc (stFuncs st)

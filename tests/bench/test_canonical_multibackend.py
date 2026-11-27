@@ -729,7 +729,8 @@ class CStringUnpackContractTests(unittest.TestCase):
         src = self._src()
         self.assertIn("emitUnpackAppendCStringHelp", src)
         self.assertIn("emitUnpackAppendCStringUtf8Help", src)
-        self.assertIn('("Char", "C#", ["word"], 1, 1)', src)
+        self.assertIn('("GHC.Internal.Types", "Char", "C#", ["word"], 1, 1)',
+                      src)
         self.assertIn("decodeLead4", src)
         self.assertIn("nilGlobal ctx", src)
 
