@@ -3978,7 +3978,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6439,
+          "line": 6444,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -4012,7 +4012,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6439,
+          "line": 6444,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -4040,7 +4040,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6439,
+          "line": 6444,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -5498,97 +5498,97 @@
         },
         {
           "file": "Makefile",
-          "line": 5949,
+          "line": 5954,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5958,
+          "line": 5963,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5986,
+          "line": 5991,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6005,
+          "line": 6010,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6020,
+          "line": 6025,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6407,
+          "line": 6412,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6415,
+          "line": 6420,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6423,
+          "line": 6428,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6431,
+          "line": 6436,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6447,
+          "line": 6452,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6455,
+          "line": 6460,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6463,
+          "line": 6468,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6471,
+          "line": 6476,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6479,
+          "line": 6484,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6487,
+          "line": 6492,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6495,
+          "line": 6500,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -8718,7 +8718,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6818,
+          "line": 6823,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -8752,7 +8752,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6818,
+          "line": 6823,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -9482,43 +9482,43 @@
         },
         {
           "file": "Makefile",
-          "line": 5895,
+          "line": 5900,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5899,
+          "line": 5904,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5903,
+          "line": 5908,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5909,
+          "line": 5914,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5913,
+          "line": 5918,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5917,
+          "line": 5922,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5923,
+          "line": 5928,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -10984,13 +10984,13 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6076,
+          "line": 6081,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 6077,
+          "line": 6082,
           "role": "mention",
           "detail": "mention"
         },
@@ -13128,73 +13128,73 @@
         },
         {
           "file": "Makefile",
-          "line": 5949,
+          "line": 5954,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5958,
+          "line": 5963,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5986,
+          "line": 5991,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6005,
+          "line": 6010,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6020,
+          "line": 6025,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6407,
+          "line": 6412,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6415,
+          "line": 6420,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6423,
+          "line": 6428,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6431,
+          "line": 6436,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6447,
+          "line": 6452,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6455,
+          "line": 6460,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6463,
+          "line": 6468,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -20812,8 +20812,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 358,
-      "override_refs": 271,
+      "test_refs": 364,
+      "override_refs": 276,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -23820,12 +23820,12 @@
       "name": "ghcjvm.rts.fastRuntime",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
-      "rationale": "Experimental rts wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "unset",
+      "rationale": "Experimental rts wave/ISO switch: commit to a single default (in-repo default 'false') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "false",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 28,
-      "override_refs": 30,
+      "test_refs": 34,
+      "override_refs": 35,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -23867,10 +23867,22 @@
           "detail": "-D=true"
         },
         {
+          "file": "Makefile",
+          "line": 5547,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "jvm/rts/test/ghcjvm/rts/CardanoKernelCheck.java",
           "line": 40,
           "role": "override",
           "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/RtsPinnedCafJmmLitmusCheck.java",
+          "line": 147,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "tests/foundation/test_crypto_ffm_triad.py",
@@ -24007,6 +24019,30 @@
         {
           "file": "tests/foundation/test_rts_ffi_upcall_safepoint_triad.py",
           "line": 529,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_rts_pinned_caf_jmm_triad.py",
+          "line": 390,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_rts_pinned_caf_jmm_triad.py",
+          "line": 492,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_rts_pinned_caf_jmm_triad.py",
+          "line": 510,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_rts_pinned_caf_jmm_triad.py",
+          "line": 577,
           "role": "override",
           "detail": "-D=true"
         }
