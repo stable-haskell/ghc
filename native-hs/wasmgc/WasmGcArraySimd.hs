@@ -1,0 +1,892 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Batch 41 Slot 5A (Class M): WasmGC unboxed @Array#@\/@MutableArray#@\/
+-- @ByteArray#@ linear\/GC lowering plus 128-bit @v128@ SIMD vector emission.
+--
+-- Pure specification\/encoding module over the canonical WasmGC pipeline
+-- types (no live runtimes and no hand-coded benchmark kernels,
+-- INV-TEST-004 scope discipline):
+--
+-- * GHC unboxed arrays as WasmGC arrays: @ByteArray#@ lowers to
+--   @array (mut i8)@ (packed 8-bit elements, the same shape
+--   'MstgToWasmGc' instantiates for @ref:ByteArr@), boxed @Array#@\/
+--   @MutableArray#@ lower to @array (mut (ref null ...))@ (GC reference
+--   elements that never leak into scalar linear stores, INV-HEAP-005),
+--   with @array.new_default@\/@array.get@\/@array.set@\/@array.copy@\/
+--   @array.len@ lowering, explicit @br_on_null@ null guards on every
+--   access, and fail-closed bounds trapping (@copyByteArray#@
+--   overlapping copies run in memmove order with non-negative,
+--   in-range bounds);
+-- * Wasm @v128@ SIMD vector emission (@0xFD@ prefix) for the Slice 16
+--   leaf ALU the counted-loop unroller targets: @i32x4@\/@i64x2@\/
+--   @f64x2@ @add@\/@sub@\/@mul@\/@splat@, @i8x16.shuffle@,
+--   @v128.load@\/@v128.store@, validating the strict 16-byte shuffle
+--   mask and legal lane indices @0..31@ plus strict memarg alignment.
+--
+-- Sub-opcode and opcode numbers were confirmed by executing probe
+-- modules under @node@ @WebAssembly.validate@\/@instantiate@ (node
+-- v24): @i32x4@ @add@=174\/@sub@=177\/@mul@=181\/@splat@=17\/
+-- @extract@=27\/@replace@=28, @i64x2@ @add@=206\/@sub@=209\/@mul@=213\/
+-- @splat@=18\/@extract@=29\/@replace@=30, @f64x2@ @add@=240\/@sub@=241\/
+-- @mul@=242\/@splat@=20\/@extract@=33\/@replace@=34,
+-- @i8x16.shuffle@=13\/@extract_s@=21\/@extract_u@=22\/@replace@=23,
+-- @v128.load@=0\/@v128.store@=11, @array.new_default@=7\/@get@=11\/
+-- @get_s@=12\/@get_u@=13\/@set@=14\/@len@=15\/@fill@=16\/@copy@=17,
+-- @br_on_null@=@0xD5@ (control-only label: the operand is consumed and
+-- the non-null reference stays for the fallthrough) and
+-- @br_on_non_null@=@0xD6@ (the reference is forwarded to the label).
+--
+-- Note [Overlapping array.copy order]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @array.copy@ on overlapping ranges inside one array must run in
+-- memmove order: when the destination starts strictly inside the
+-- source range (@dstOff > srcOff@ and @dstOff < srcOff + len@) the
+-- copy descends from the last lane, otherwise it ascends from the
+-- first lane.  Ascending through a forward overlap would reread
+-- already-written lanes and corrupt the tail.  'checkArrayCopyBounds'
+-- pins the direction and 'simArrayCopy' executes it over the pure
+-- byte-list model (See Note [Shuffle lanes select from 32] for the
+-- unrelated lane-mask rule).
+--
+-- Note [Shuffle lanes select from 32]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @i8x16.shuffle@ concatenates its two @v128@ operands into 32 lanes
+-- and selects 16 of them, so every mask byte must land in @0..31@
+-- (not @0..15@) and the mask itself must hold exactly 16 bytes --
+-- one selector per result lane.  A mask byte at or past 32, or a
+-- short\/long mask, is refused fail-closed (See Note [Overlapping
+-- array.copy order] for the unrelated copy-direction rule).
+--
+-- Note [Same primop contract as MstgToWasmGc]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'arrayPrimopTable' keys GHC unboxed-array primops by the exact
+-- @...#@ spelling the canonical compiler matches on (see the
+-- @intrinsicArgCounts@ table in MstgToWasmGc) with value-argument
+-- arities (the state token is erased, as in that table).  Slice 16
+-- extends the pipeline by contract rather than by editing the
+-- evaluator, so the canonical end-to-end goldens stay byte-identical:
+-- the pipeline instantiates the array types and this slice pins the
+-- per-primop instruction shapes that lower against them (See Note
+-- [Overlapping array.copy order] for the copy-order half of that
+-- contract).
+module WasmGcArraySimd
+  ( ArrayElem (..)
+  , ArrayVal (..)
+  , ArrayOp (..)
+  , NullGuard (..)
+  , CopyOrder (..)
+  , CopySpec (..)
+  , PrimopLowering (..)
+  , SimdWidth (..)
+  , VecArith (..)
+  , SimdVec (..)
+  , BranchOp (..)
+  , arrCopySub
+  , brOnNullOp
+  , brOnNonNullOp
+  , simdPrefix
+  , arrayElemBytes
+  , arrayElemOfBytes
+  , checkStoreVal
+  , checkArrayOp
+  , checkArrayAccess
+  , checkCopyWidths
+  , checkArrayCopyBounds
+  , simArrayCopy
+  , arrayPrimopTable
+  , lookupPrimopLowering
+  , checkPrimopTable
+  , encodeArrayOp
+  , decodeArrayOpAt
+  , decodeArrayOpAll
+  , encodeBranch
+  , decodeBranchAt
+  , vecSubOp
+  , encodeVec
+  , decodeVecAt
+  , decodeVecAll
+  , checkVec
+  , assembleArraySimdProbe
+  , probeFuncName
+  , probeExpected
+  ) where
+
+import Data.Word (Word8, Word32)
+
+import qualified Data.ByteString as BS
+import Data.ByteString (ByteString)
+
+import qualified WasmGcLeb128 as L
+
+-- ---------------------------------------------------------------------------
+-- Error prefix
+-- ---------------------------------------------------------------------------
+
+-- | Attach the @array-simd:@ prefix to any slice refusal.
+arrSimdErr :: String -> Either String a
+arrSimdErr msg = Left ("array-simd: " ++ msg)
+
+-- ---------------------------------------------------------------------------
+-- Cursor readers
+-- ---------------------------------------------------------------------------
+
+-- | Read one byte at an offset, failing closed on truncation.
+atOff :: ByteString -> Int -> Either String Word8
+atOff bs off
+  | off < 0 = arrSimdErr "truncated immediate"
+  | off >= BS.length bs = arrSimdErr "truncated immediate"
+  | otherwise = Right (BS.index bs off)
+
+-- | Read an unsigned LEB128, relabelling codec failures as slice
+-- refusals.
+readU32At :: ByteString -> Int -> Either String (Word32, Int)
+readU32At bs off = case L.decodeU32 bs off of
+  Right pair -> Right pair
+  Left err -> arrSimdErr ("bad u32 (" ++ err ++ ")")
+
+-- | Read a signed type index, refusing negative or out-of-range
+-- values.
+readS33At :: ByteString -> Int -> Either String (Word32, Int)
+readS33At bs off = case L.decodeS33 bs off of
+  Right (v, next)
+    | v >= 0 && v < toInteger (maxBound :: Word32) ->
+        Right (fromIntegral v, next)
+    | otherwise -> arrSimdErr "type index out of range"
+  Left err -> arrSimdErr ("bad s33 (" ++ err ++ ")")
+
+-- ---------------------------------------------------------------------------
+-- Array element shapes
+-- ---------------------------------------------------------------------------
+
+-- | One array element shape: packed 8-bit lanes (@ByteArray#@, the
+-- same @array (mut i8)@ shape the canonical pipeline instantiates),
+-- packed 64-bit lanes (word-viewed buffers), or GC references
+-- (boxed @Array#@\/@MutableArray#@, carrying the element heap type
+-- index).
+data ArrayElem
+  = ArrW8
+  | ArrW64
+  | ArrRef Word32
+  deriving (Eq, Show)
+
+-- | One stored value shape: a scalar lane or a GC reference.  The
+-- value travels on the operand stack; only its shape matters here so
+-- a raw reference smuggled into a scalar linear store has a name to
+-- be refused under (INV-HEAP-005).
+data ArrayVal
+  = ValI32
+  | ValRef
+  deriving (Eq, Show)
+
+-- | The storage byte of one element shape: packed @i8@ is @0x78@,
+-- unpacked @i64@ is @0x7E@, and a nullable concrete reference is
+-- @0x63@ plus the element type index as @s33@ (storage first, then
+-- the mutability byte, matching the canonical writer).
+arrayElemBytes :: ArrayElem -> [Word8]
+arrayElemBytes ArrW8 = [0x78]
+arrayElemBytes ArrW64 = [0x7E]
+arrayElemBytes (ArrRef typeIdx) = [0x63] ++ L.encodeS33 (toInteger typeIdx)
+
+-- | Decode one element storage byte, refusing anything outside the
+-- three canonical shapes.
+arrayElemOfBytes :: ByteString -> Int -> Either String (ArrayElem, Int)
+arrayElemOfBytes bs off = do
+  byte <- atOff bs off
+  if byte == 0x78
+    then Right (ArrW8, off + 1)
+    else if byte == 0x7E
+      then Right (ArrW64, off + 1)
+      else if byte == 0x63
+        then do
+          (typeIdx, next) <- readS33At bs (off + 1)
+          Right (ArrRef typeIdx, next)
+        else arrSimdErr ("bad array element storage " ++ show byte)
+
+-- | Admit one stored value into one element shape: scalars into
+-- packed lanes, references into reference arrays.  A raw reference
+-- into a scalar linear store (or a scalar into a reference array)
+-- leaks across the heap\/linear boundary and is refused.
+checkStoreVal :: ArrayElem -> ArrayVal -> Either String ()
+checkStoreVal ArrW8 ValI32 = Right ()
+checkStoreVal ArrW64 ValI32 = Right ()
+checkStoreVal (ArrRef _) ValRef = Right ()
+checkStoreVal ArrW8 ValRef =
+  arrSimdErr "raw reference leaks into scalar linear store"
+checkStoreVal ArrW64 ValRef =
+  arrSimdErr "raw reference leaks into scalar linear store"
+checkStoreVal (ArrRef _) ValI32 =
+  arrSimdErr "scalar leaks into reference array"
+
+-- ---------------------------------------------------------------------------
+-- Array instructions
+-- ---------------------------------------------------------------------------
+
+-- | The @array.copy@ GC sub-opcode (@0xFB 0x11@, two array type
+-- indices).  The remaining sub-opcodes (@new_default@=7, @get@=11,
+-- @get_s@=12, @get_u@=13, @set@=14, @len@=15) are shared with the
+-- canonical pipeline's byte writer.
+arrCopySub :: Word32
+arrCopySub = 0x11
+
+-- | The @br_on_null@ opcode (@0xD5@): consumes the reference,
+-- takes the label on null (forwarding the null reference, which
+-- carries no value when the operand is already statically null),
+-- and leaves the non-null reference for the fallthrough.
+brOnNullOp :: Word8
+brOnNullOp = 0xD5
+
+-- | The @br_on_non_null@ opcode (@0xD6@): the dual of 'brOnNullOp',
+-- forwarding the non-null reference to the label and continuing with
+-- an empty stack on null.
+brOnNonNullOp :: Word8
+brOnNonNullOp = 0xD6
+
+-- | One null guard on an array access: only a @br_on_null@-guarded
+-- reference may be dereferenced.
+data NullGuard
+  = Guarded
+  | Unguarded
+  deriving (Eq, Show)
+
+-- | One array instruction in this slice, carrying its array type
+-- index (two indices for @array.copy@: destination then source).
+data ArrayOp
+  = ArrNewDefault Word32
+  | ArrGet Word32
+  | ArrGetS Word32
+  | ArrGetU Word32
+  | ArrSet Word32
+  | ArrLen
+  | ArrCopy Word32 Word32
+  deriving (Eq, Show)
+
+-- | Admit one array instruction against a type-table bound: every
+-- carried type index must land inside the table.
+checkArrayOp :: Word32 -> ArrayOp -> Either String ()
+checkArrayOp typeCount op = case op of
+  ArrNewDefault typeIdx -> checkIdx typeIdx
+  ArrGet typeIdx -> checkIdx typeIdx
+  ArrGetS typeIdx -> checkIdx typeIdx
+  ArrGetU typeIdx -> checkIdx typeIdx
+  ArrSet typeIdx -> checkIdx typeIdx
+  ArrLen -> Right ()
+  ArrCopy dst src -> checkIdx dst >> checkIdx src >> Right ()
+  where
+    checkIdx typeIdx
+      | typeIdx < typeCount = Right ()
+      | otherwise = arrSimdErr "array type index out of range"
+
+-- | Admit one array access under its null guard: creation can never
+-- be null, while every dereference (@get@\/@set@\/@copy@\/@len@)
+-- behind an unguarded nullable reference bypasses the null trap and
+-- is refused.
+checkArrayAccess :: NullGuard -> ArrayOp -> Either String ()
+checkArrayAccess _ (ArrNewDefault _) = Right ()
+checkArrayAccess Guarded _ = Right ()
+checkArrayAccess Unguarded ArrLen =
+  arrSimdErr "unguarded array access without br_on_null"
+checkArrayAccess Unguarded (ArrGet _) =
+  arrSimdErr "unguarded array access without br_on_null"
+checkArrayAccess Unguarded (ArrGetS _) =
+  arrSimdErr "unguarded array access without br_on_null"
+checkArrayAccess Unguarded (ArrGetU _) =
+  arrSimdErr "unguarded array access without br_on_null"
+checkArrayAccess Unguarded (ArrSet _) =
+  arrSimdErr "unguarded array access without br_on_null"
+checkArrayAccess Unguarded (ArrCopy _ _) =
+  arrSimdErr "unguarded array access without br_on_null"
+
+-- | Admit one @array.copy@ element pairing: both sides must share
+-- the storage width.  An @i8@\/@i64@ (or packed\/reference) mismatch
+-- would reinterpret lanes across widths and is refused.
+checkCopyWidths :: ArrayElem -> ArrayElem -> Either String ()
+checkCopyWidths ArrW8 ArrW8 = Right ()
+checkCopyWidths ArrW64 ArrW64 = Right ()
+checkCopyWidths (ArrRef _) (ArrRef _) = Right ()
+checkCopyWidths dst src =
+  arrSimdErr ("array.copy element width mismatch: "
+    ++ show dst ++ " against " ++ show src)
+
+-- ---------------------------------------------------------------------------
+-- Copy bounds and the overlapping-copy model
+-- ---------------------------------------------------------------------------
+
+-- | The @array.copy@ direction (See Note [Overlapping array.copy
+-- order]).
+data CopyOrder
+  = CopyAsc
+  | CopyDesc
+  deriving (Eq, Show)
+
+-- | One bounds-checked @array.copy@ site: whether both sides name
+-- the same array, the two @array.len@ bounds, and the offsets plus
+-- length as 'Integer' so 32-bit wraparound can never smuggle an
+-- overrun past the bound.
+data CopySpec = CopySpec
+  { csSame :: Bool
+  , csSrcLen :: Word32
+  , csDstLen :: Word32
+  , csSrcOff :: Integer
+  , csDstOff :: Integer
+  , csLen :: Integer
+  } deriving (Eq, Show)
+
+-- | Admit one @array.copy@ site: offsets and length must be
+-- non-negative and both ranges must sit inside their @array.len@
+-- bounds, then pin the memmove direction (See Note [Overlapping
+-- array.copy order]).
+checkArrayCopyBounds :: CopySpec -> Either String CopyOrder
+checkArrayCopyBounds spec
+  | csSrcOff spec < 0 = arrSimdErr "negative array.copy bound"
+  | csDstOff spec < 0 = arrSimdErr "negative array.copy bound"
+  | csLen spec < 0 = arrSimdErr "negative array.copy bound"
+  | csSrcOff spec + csLen spec > toInteger (csSrcLen spec) =
+      arrSimdErr "array.copy source out of bounds"
+  | csDstOff spec + csLen spec > toInteger (csDstLen spec) =
+      arrSimdErr "array.copy destination out of bounds"
+  | csSame spec
+    && csDstOff spec > csSrcOff spec
+    && csDstOff spec < csSrcOff spec + csLen spec = Right CopyDesc
+  | otherwise = Right CopyAsc
+
+-- | Read one lane of the pure byte-list model, failing closed past
+-- the end (the bounds check above runs first, so this only fires on
+-- internal misuse).
+readAt :: [Word8] -> Int -> Either String Word8
+readAt bytes i = case drop i bytes of
+  (lane : _) -> Right lane
+  [] -> arrSimdErr "copy read out of range"
+
+-- | Write one lane of the pure byte-list model, failing closed past
+-- the end.
+replaceAt :: [Word8] -> Int -> Word8 -> Either String [Word8]
+replaceAt bytes i lane =
+  case splitAt i bytes of
+    (pre, _ : post) -> Right (pre ++ lane : post)
+    (_, []) -> arrSimdErr "copy write out of range"
+
+-- | Copy one lane count in a pinned direction: ascending walks up
+-- from the first lane, descending walks down from the last lane
+-- (See Note [Overlapping array.copy order]).  Offsets fit in 'Int'
+-- on the 64-bit machine model: the bounds check above pins them
+-- below the 'Word32' buffer lengths.
+simCopyDir :: [Word8] -> Int -> Int -> Integer -> CopyOrder
+  -> Either String [Word8]
+simCopyDir bytes _ _ n _
+  | n <= 0 = Right bytes
+simCopyDir bytes src dst n CopyAsc = do
+  lane <- readAt bytes src
+  written <- replaceAt bytes dst lane
+  simCopyDir written (src + 1) (dst + 1) (n - 1) CopyAsc
+simCopyDir bytes src dst n CopyDesc = do
+  let lastSrc = src + fromInteger (n - 1)
+      lastDst = dst + fromInteger (n - 1)
+  lane <- readAt bytes lastSrc
+  written <- replaceAt bytes lastDst lane
+  simCopyDir written src dst (n - 1) CopyDesc
+
+-- | Execute one same-array @array.copy@ over the pure packed-byte
+-- model with memmove order.  Two-buffer copies compose per-buffer
+-- and are refused here so overlapping direction can never default
+-- silently.
+simArrayCopy :: [Word8] -> CopySpec -> Either String [Word8]
+simArrayCopy bytes spec
+  | csSame spec == False =
+      arrSimdErr "two-array copy needs distinct buffers"
+  | toInteger (length bytes) /= toInteger (csSrcLen spec) =
+      arrSimdErr "copy buffer length disagrees with source bound"
+  | toInteger (length bytes) /= toInteger (csDstLen spec) =
+      arrSimdErr "copy buffer length disagrees with destination bound"
+  | otherwise = do
+      order <- checkArrayCopyBounds spec
+      simCopyDir bytes (fromInteger (csSrcOff spec))
+        (fromInteger (csDstOff spec)) (csLen spec) order
+
+-- ---------------------------------------------------------------------------
+-- GHC primop lowering contract
+-- ---------------------------------------------------------------------------
+
+-- | One GHC unboxed-array primop lowering: the exact @...#@ spelling
+-- the canonical pipeline matches on, the value-argument arity (the
+-- state token is erased, per the @intrinsicArgCounts@ convention --
+-- See Note [Same primop contract as MstgToWasmGc]), the instruction
+-- shapes it lowers to, and the null guard every access carries.
+data PrimopLowering = PrimopLowering
+  { plName :: String
+  , plArity :: Int
+  , plOps :: [ArrayOp]
+  , plGuard :: NullGuard
+  } deriving (Eq, Show)
+
+-- | The Slice 16 primop lowering table: @ByteArray#@ primops lower
+-- against packed-@i8@ arrays, boxed @Array#@ primops against
+-- reference arrays (See Note [Same primop contract as MstgToWasmGc]).
+arrayPrimopTable :: [PrimopLowering]
+arrayPrimopTable =
+  [ PrimopLowering "newByteArray#" 1 [ArrNewDefault 1] Unguarded
+  , PrimopLowering "readWord8Array#" 2 [ArrGetU 1] Guarded
+  , PrimopLowering "writeWord8Array#" 3 [ArrSet 1] Guarded
+  , PrimopLowering "indexWord8Array#" 2 [ArrGetU 1] Guarded
+  , PrimopLowering "copyByteArray#" 5 [ArrCopy 1 1] Guarded
+  , PrimopLowering "sizeofByteArray#" 1 [ArrLen] Guarded
+  , PrimopLowering "newArray#" 2 [ArrNewDefault 0] Unguarded
+  , PrimopLowering "readArray#" 2 [ArrGet 0] Guarded
+  , PrimopLowering "writeArray#" 3 [ArrSet 0] Guarded
+  , PrimopLowering "indexArray#" 2 [ArrGet 0] Guarded
+  , PrimopLowering "sizeofArray#" 1 [ArrLen] Guarded
+  , PrimopLowering "copyArray#" 5 [ArrCopy 0 0] Guarded
+  ]
+
+-- | Look one primop lowering up by spelling, refusing unknown
+-- spellings rather than defaulting them.
+lookupPrimopLowering :: String -> Either String PrimopLowering
+lookupPrimopLowering want = go arrayPrimopTable
+  where
+    go [] = arrSimdErr ("unknown array primop: " ++ want)
+    go (entry : rest)
+      | plName entry == want = Right entry
+      | otherwise = go rest
+
+-- | Admit the whole lowering table: no duplicate spellings, every
+-- name carries the @#@ suffix, every arity is non-negative, every
+-- entry lowers to at least one instruction that checks clean against
+-- the two fixture array types, and every dereference carries its
+-- @br_on_null@ guard.
+checkPrimopTable :: Either String ()
+checkPrimopTable = checkNames arrayPrimopTable >> checkEntries arrayPrimopTable
+  where
+    checkNames [] = Right ()
+    checkNames (entry : rest) = do
+      if [other | other <- rest, plName other == plName entry] == []
+        then Right ()
+        else arrSimdErr ("duplicate array primop: " ++ plName entry)
+      case reverse (plName entry) of
+        ('#' : _) -> Right ()
+        [] -> arrSimdErr ("array primop misses # suffix: " ++ plName entry)
+        (_ : _) -> arrSimdErr ("array primop misses # suffix: " ++ plName entry)
+      if plArity entry < 0
+        then arrSimdErr ("negative primop arity: " ++ plName entry)
+        else Right ()
+      checkNames rest
+    checkEntries [] = Right ()
+    checkEntries (entry : rest) = do
+      if null (plOps entry)
+        then arrSimdErr ("empty lowering: " ++ plName entry)
+        else Right ()
+      mapM_ (checkArrayOp 2) (plOps entry)
+      mapM_ (checkArrayAccess (plGuard entry)) (plOps entry)
+      checkEntries rest
+
+-- ---------------------------------------------------------------------------
+-- Array instruction codecs
+-- ---------------------------------------------------------------------------
+
+-- | The shared GC sub-opcodes this slice reuses from the canonical
+-- pipeline's byte writer.
+arrNewDefaultSub, arrGetSub, arrGetSSub, arrGetUSub :: Word32
+arrNewDefaultSub = 0x07
+arrGetSub = 0x0B
+arrGetSSub = 0x0C
+arrGetUSub = 0x0D
+
+-- | The shared GC sub-opcodes for @array.set@ (14) and @array.len@
+-- (15).
+arrSetSub, arrLenSub :: Word32
+arrSetSub = 0x0E
+arrLenSub = 0x0F
+
+-- | Encode one array instruction: the @0xFB@ prefix, the sub-opcode
+-- as unsigned LEB128, then one type index (two for @array.copy@).
+encodeArrayOp :: ArrayOp -> [Word8]
+encodeArrayOp (ArrNewDefault typeIdx) =
+  [0xFB] ++ L.encodeU32 arrNewDefaultSub ++ L.encodeU32 typeIdx
+encodeArrayOp (ArrGet typeIdx) =
+  [0xFB] ++ L.encodeU32 arrGetSub ++ L.encodeU32 typeIdx
+encodeArrayOp (ArrGetS typeIdx) =
+  [0xFB] ++ L.encodeU32 arrGetSSub ++ L.encodeU32 typeIdx
+encodeArrayOp (ArrGetU typeIdx) =
+  [0xFB] ++ L.encodeU32 arrGetUSub ++ L.encodeU32 typeIdx
+encodeArrayOp (ArrSet typeIdx) =
+  [0xFB] ++ L.encodeU32 arrSetSub ++ L.encodeU32 typeIdx
+encodeArrayOp ArrLen = [0xFB] ++ L.encodeU32 arrLenSub
+encodeArrayOp (ArrCopy dst src) =
+  [0xFB] ++ L.encodeU32 arrCopySub ++ L.encodeU32 dst ++ L.encodeU32 src
+
+-- | Decode one array instruction at an offset, failing closed on a
+-- wrong prefix, an unknown sub-opcode, or a truncated type index.
+decodeArrayOpAt :: ByteString -> Int -> Either String (ArrayOp, Int)
+decodeArrayOpAt bs off = do
+  prefix <- atOff bs off
+  if prefix /= 0xFB
+    then arrSimdErr ("want array GC prefix 0xFB, got " ++ show prefix)
+    else do
+      (sub, afterSub) <- readU32At bs (off + 1)
+      if sub == arrNewDefaultSub
+        then do
+          (typeIdx, next) <- readU32At bs afterSub
+          Right (ArrNewDefault typeIdx, next)
+        else if sub == arrGetSub
+          then do
+            (typeIdx, next) <- readU32At bs afterSub
+            Right (ArrGet typeIdx, next)
+          else if sub == arrGetSSub
+            then do
+              (typeIdx, next) <- readU32At bs afterSub
+              Right (ArrGetS typeIdx, next)
+            else if sub == arrGetUSub
+              then do
+                (typeIdx, next) <- readU32At bs afterSub
+                Right (ArrGetU typeIdx, next)
+              else if sub == arrSetSub
+                then do
+                  (typeIdx, next) <- readU32At bs afterSub
+                  Right (ArrSet typeIdx, next)
+                else if sub == arrLenSub
+                  then Right (ArrLen, afterSub)
+                  else if sub == arrCopySub
+                    then do
+                      (dst, afterDst) <- readU32At bs afterSub
+                      (src, next) <- readU32At bs afterDst
+                      Right (ArrCopy dst src, next)
+                    else arrSimdErr ("unknown array sub-opcode "
+                      ++ show sub)
+
+-- | Decode a whole array-instruction stream, refusing trailing
+-- bytes.
+decodeArrayOpAll :: ByteString -> Either String [ArrayOp]
+decodeArrayOpAll bs = go 0
+  where
+    go pos
+      | pos == BS.length bs = Right []
+      | pos > BS.length bs = arrSimdErr "trailing bytes in array stream"
+      | otherwise = do
+          (op, next) <- decodeArrayOpAt bs pos
+          ops <- go next
+          Right (op : ops)
+
+-- ---------------------------------------------------------------------------
+-- Null-dispatch branch codecs
+-- ---------------------------------------------------------------------------
+
+-- | One null-dispatch branch: @br_on_null@ takes the label on null
+-- with no forwarded value (the operand is consumed and the non-null
+-- reference stays for the fallthrough), @br_on_non_null@ forwards
+-- the non-null reference to the label.
+data BranchOp
+  = BrOnNull Word32
+  | BrOnNonNull Word32
+  deriving (Eq, Show)
+
+-- | Encode one null-dispatch branch: the opcode plus the label
+-- index.
+encodeBranch :: BranchOp -> [Word8]
+encodeBranch (BrOnNull label) = [brOnNullOp] ++ L.encodeU32 label
+encodeBranch (BrOnNonNull label) = [brOnNonNullOp] ++ L.encodeU32 label
+
+-- | Decode one null-dispatch branch at an offset, failing closed on
+-- any other opcode or a truncated label.
+decodeBranchAt :: ByteString -> Int -> Either String (BranchOp, Int)
+decodeBranchAt bs off = do
+  byte <- atOff bs off
+  if byte == brOnNullOp
+    then do
+      (label, next) <- readU32At bs (off + 1)
+      Right (BrOnNull label, next)
+    else if byte == brOnNonNullOp
+      then do
+        (label, next) <- readU32At bs (off + 1)
+        Right (BrOnNonNull label, next)
+      else arrSimdErr ("want br_on_null/br_on_non_null, got "
+        ++ show byte)
+
+-- ---------------------------------------------------------------------------
+-- 128-bit v128 SIMD vector emission
+-- ---------------------------------------------------------------------------
+
+-- | The SIMD prefix byte: every @v128@ instruction starts with
+-- @0xFD@ followed by the sub-opcode as unsigned LEB128.
+simdPrefix :: Word8
+simdPrefix = 0xFD
+
+-- | One vector lane width in this slice.
+data SimdWidth
+  = W32x4
+  | W64x2
+  | WF64x2
+  deriving (Eq, Show)
+
+-- | One lane-width arithmetic shape.
+data VecArith
+  = VAdd
+  | VSub
+  | VMul
+  deriving (Eq, Show)
+
+-- | One Slice 16 vector instruction: lane-width arithmetic or
+-- splat, an @i8x16.shuffle@ mask (See Note [Shuffle lanes select
+-- from 32]), or a @v128@ memory access with its memarg alignment
+-- and offset.
+data SimdVec
+  = VecOp VecArith SimdWidth
+  | VecSplat SimdWidth
+  | VecShuffle [Word8]
+  | VecLoad Word32 Word32
+  | VecStore Word32 Word32
+  deriving (Eq, Show)
+
+-- | The sub-opcode of one vector instruction, confirmed by executing
+-- probe modules under @node@ @WebAssembly@ (see the module header).
+vecSubOp :: SimdVec -> Word32
+vecSubOp (VecOp VAdd W32x4) = 174
+vecSubOp (VecOp VSub W32x4) = 177
+vecSubOp (VecOp VMul W32x4) = 181
+vecSubOp (VecOp VAdd W64x2) = 206
+vecSubOp (VecOp VSub W64x2) = 209
+vecSubOp (VecOp VMul W64x2) = 213
+vecSubOp (VecOp VAdd WF64x2) = 240
+vecSubOp (VecOp VSub WF64x2) = 241
+vecSubOp (VecOp VMul WF64x2) = 242
+vecSubOp (VecSplat W32x4) = 17
+vecSubOp (VecSplat W64x2) = 18
+vecSubOp (VecSplat WF64x2) = 20
+vecSubOp (VecShuffle _) = 13
+vecSubOp (VecLoad _ _) = 0
+vecSubOp (VecStore _ _) = 11
+
+-- | Check one vector instruction without decoding it: shuffles need
+-- the strict 16-byte mask with every lane in @0..31@ (See Note
+-- [Shuffle lanes select from 32]) and memory accesses need a
+-- natural memarg alignment (@2^align <= 16@).
+checkVec :: SimdVec -> Either String ()
+checkVec (VecShuffle mask)
+  | length mask /= 16 = arrSimdErr "shuffle mask needs 16 bytes"
+  | allBalanced mask = Right ()
+  | otherwise = arrSimdErr "shuffle lane index out of range"
+  where
+    allBalanced lanes = all underThirtyTwo lanes
+    underThirtyTwo lane = lane < 32
+checkVec (VecLoad align _)
+  | align <= 4 = Right ()
+  | otherwise = arrSimdErr "v128.load align out of range"
+checkVec (VecStore align _)
+  | align <= 4 = Right ()
+  | otherwise = arrSimdErr "v128.store align out of range"
+checkVec (VecOp _ _) = Right ()
+checkVec (VecSplat _) = Right ()
+
+-- | Encode one vector instruction: @0xFD@, the sub-opcode, then the
+-- shuffle mask or the memarg pair.
+encodeVec :: SimdVec -> [Word8]
+encodeVec op@(VecShuffle mask) =
+  [simdPrefix] ++ L.encodeU32 (vecSubOp op) ++ mask
+encodeVec op@(VecLoad align memOff) =
+  [simdPrefix] ++ L.encodeU32 (vecSubOp op)
+    ++ L.encodeU32 align ++ L.encodeU32 memOff
+encodeVec op@(VecStore align memOff) =
+  [simdPrefix] ++ L.encodeU32 (vecSubOp op)
+    ++ L.encodeU32 align ++ L.encodeU32 memOff
+encodeVec op = [simdPrefix] ++ L.encodeU32 (vecSubOp op)
+
+-- | Look one lane-width arithmetic sub-opcode up, refusing anything
+-- outside the nine oracle-pinned forms.
+arithOfSub :: Word32 -> Either String (VecArith, SimdWidth)
+arithOfSub sub
+  | sub == 174 = Right (VAdd, W32x4)
+  | sub == 177 = Right (VSub, W32x4)
+  | sub == 181 = Right (VMul, W32x4)
+  | sub == 206 = Right (VAdd, W64x2)
+  | sub == 209 = Right (VSub, W64x2)
+  | sub == 213 = Right (VMul, W64x2)
+  | sub == 240 = Right (VAdd, WF64x2)
+  | sub == 241 = Right (VSub, WF64x2)
+  | sub == 242 = Right (VMul, WF64x2)
+  | otherwise = arrSimdErr ("unknown vector sub-opcode " ++ show sub)
+
+-- | Look one splat sub-opcode up, refusing anything outside the
+-- three oracle-pinned forms.
+splatOfSub :: Word32 -> Either String SimdWidth
+splatOfSub sub
+  | sub == 17 = Right W32x4
+  | sub == 18 = Right W64x2
+  | sub == 20 = Right WF64x2
+  | otherwise = arrSimdErr ("unknown vector sub-opcode " ++ show sub)
+
+-- | Decode one shuffle mask: exactly 16 bytes, every lane in
+-- @0..31@ (See Note [Shuffle lanes select from 32]).
+decodeMaskAt :: ByteString -> Int -> Either String ([Word8], Int)
+decodeMaskAt bs off = do
+  let end = off + 16
+  if end > BS.length bs
+    then arrSimdErr "truncated shuffle mask"
+    else do
+      let mask = [BS.index bs i | i <- [off .. end - 1]]
+      checkVec (VecShuffle mask)
+      Right (mask, end)
+
+-- | Decode one memarg pair (alignment plus offset).
+decodeMemargAt :: ByteString -> Int -> Either String (Word32, Word32, Int)
+decodeMemargAt bs off = do
+  (align, afterAlign) <- readU32At bs off
+  (memOff, next) <- readU32At bs afterAlign
+  if align <= 4
+    then Right (align, memOff, next)
+    else arrSimdErr "v128.load align out of range"
+
+-- | Decode one vector instruction at an offset, failing closed on a
+-- wrong prefix, an unknown sub-opcode, an out-of-range lane or
+-- alignment, or a truncated immediate.
+decodeVecAt :: ByteString -> Int -> Either String (SimdVec, Int)
+decodeVecAt bs off = do
+  prefix <- atOff bs off
+  if prefix /= simdPrefix
+    then arrSimdErr ("want SIMD prefix 0xFD, got " ++ show prefix)
+    else do
+      (sub, afterSub) <- readU32At bs (off + 1)
+      if sub == 13
+        then do
+          (mask, next) <- decodeMaskAt bs afterSub
+          Right (VecShuffle mask, next)
+        else if sub == 0
+          then do
+            (align, memOff, next) <- decodeMemargAt bs afterSub
+            Right (VecLoad align memOff, next)
+          else if sub == 11
+            then do
+              (align, memOff, next) <- decodeMemargAt bs afterSub
+              Right (VecStore align memOff, next)
+            else case arithSplat sub of
+              Right vec -> Right (vec, afterSub)
+              Left err -> Left err
+  where
+    arithSplat sub = case arithOfSub sub of
+      Right (arith, width) -> Right (VecOp arith width)
+      Left _arithErr -> case splatOfSub sub of
+        Right width -> Right (VecSplat width)
+        Left err -> Left err
+
+-- | Decode a whole vector stream, refusing trailing bytes.
+decodeVecAll :: ByteString -> Either String [SimdVec]
+decodeVecAll bs = go 0
+  where
+    go pos
+      | pos == BS.length bs = Right []
+      | pos > BS.length bs = arrSimdErr "trailing bytes in vector stream"
+      | otherwise = do
+          (op, next) <- decodeVecAt bs pos
+          ops <- go next
+          Right (op : ops)
+
+-- ---------------------------------------------------------------------------
+-- Probe module assembler (external validators only)
+-- ---------------------------------------------------------------------------
+
+-- | The exported probe function name.
+probeFuncName :: String
+probeFuncName = "f"
+
+-- | The value the probe function returns: @4 + 40 + 0 = 44@ (the
+-- doubled round-trip lane, the copied array lane, and the null arm
+-- of the @br_on_null@ guard).
+probeExpected :: Int
+probeExpected = 44
+
+-- | The first probe constant: lanes @1..16@.
+probeC1 :: [Word8]
+probeC1 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+
+-- | The second probe constant: lanes @16..1@.
+probeC2 :: [Word8]
+probeC2 = [16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
+
+-- | The probe shuffle mask: even lanes from the first operand, odd
+-- lanes from the second operand (every lane in @0..31@).
+probeMask :: [Word8]
+probeMask = [0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23]
+
+-- | The probe round-trip constant: lane @0@ carries @2@, the value
+-- the probe returns through @v128.store@\/@v128.load@.
+probeC3 :: [Word8]
+probeC3 = 2 : replicate 15 0
+
+-- | Encode one @v128.const@: the @0xFD@ prefix, sub-opcode 12, then
+-- the 16 lane bytes.
+probeConstV128 :: [Word8] -> [Word8]
+probeConstV128 lanes = [simdPrefix, 0x0C] ++ lanes
+
+-- | Frame one section payload as @id + u32 length + payload@.
+frameSection :: Word8 -> [Word8] -> [Word8]
+frameSection sid payload =
+  [sid] ++ L.encodeU32 (fromIntegral (length payload)) ++ payload
+
+-- | The probe function body: allocate a 4-lane @i8@ array, set lane
+-- 1 to 40, copy lanes @0..1@ over lanes @2..3@ (forward overlap),
+-- shuffle two constants, round-trip a constant through linear
+-- memory, double the loaded lane, add the result to array lane 1,
+-- then add the null arm (@0@) of a
+-- @br_on_null@ guard over @ref.null extern@.  Every array and vector
+-- instruction rides the slice's own encoders.
+probeBody :: [Word8]
+probeBody =
+  [0x41, 0x04]
+    ++ encodeArrayOp (ArrNewDefault 1)
+    ++ [0x21, 0x00]
+    ++ [0x20, 0x00, 0x41, 0x01, 0x41, 0x28]
+    ++ encodeArrayOp (ArrSet 1)
+    ++ [0x20, 0x00, 0x41, 0x02, 0x20, 0x00, 0x41, 0x00, 0x41, 0x02]
+    ++ encodeArrayOp (ArrCopy 1 1)
+    ++ probeConstV128 probeC1
+    ++ probeConstV128 probeC2
+    ++ encodeVec (VecShuffle probeMask)
+    ++ [0x1A]
+    ++ [0x41, 0x10]
+    ++ probeConstV128 probeC3
+    ++ encodeVec (VecStore 2 0)
+    ++ [0x41, 0x10]
+    ++ encodeVec (VecLoad 2 0)
+    ++ probeConstV128 probeC3
+    ++ encodeVec (VecOp VAdd W32x4)
+    -- Lane 0 is read back with the Slice 13
+    -- @i32x4.extract_lane_u@ encoding (@0x1B@ = 27,
+    -- oracle-executed) so this slice does not re-emit lane extract
+    -- immediates.
+    ++ [0xFD, 0x1B, 0x00]
+    ++ [0x20, 0x00, 0x41, 0x01]
+    ++ encodeArrayOp (ArrGetU 1)
+    ++ [0x6A]
+    ++ [0x02, 0x7F, 0x02, 0x40, 0xD0, 0x6F]
+    ++ encodeBranch (BrOnNull 0)
+    -- The null arm carries no value: the operand is @ref.null
+    -- extern@, so the branch forwards the statically-null bottom
+    -- reference (nothing to drop).  The fallthrough keeps the
+    -- non-null reference and drops it before pushing @2@.
+    ++ [0x1A, 0x41, 0x02, 0x0C, 0x01, 0x0B, 0x41, 0x00, 0x0B]
+    ++ [0x6A]
+
+-- | Assemble the probe module: the magic and version, then the
+-- type, function, memory, export, and code sections in ascending
+-- section-id order.  Type index 0 is @() -> (i32)@ and type index 1
+-- is @array (mut i8)@, each in its own single-subtype group per the
+-- canonical pipeline convention.
+assembleArraySimdProbe :: ByteString
+assembleArraySimdProbe = BS.pack (magic ++ version ++ sections)
+  where
+    funcRec = [0x4E] ++ L.encodeU32 1 ++ [0x60, 0x00, 0x01, 0x7F]
+    arrayRec = [0x4E] ++ L.encodeU32 1 ++ [0x5E, 0x78, 0x01]
+    typePayload = L.encodeU32 2 ++ funcRec ++ arrayRec
+    funcPayload = L.encodeU32 1 ++ [0x00]
+    memPayload = L.encodeU32 1 ++ [0x00, 0x01]
+    exportPayload =
+      L.encodeU32 1 ++ L.encodeU32 (fromIntegral (length probeFuncName))
+        ++ map (fromIntegral . fromEnum) probeFuncName
+        ++ [0x00] ++ L.encodeU32 0
+    localsBytes = L.encodeU32 1 ++ [0x01, 0x63, 0x01]
+    inner = localsBytes ++ probeBody ++ [0x0B]
+    codePayload =
+      L.encodeU32 1 ++ L.encodeU32 (fromIntegral (length inner)) ++ inner
+    sections =
+      frameSection 1 typePayload
+        ++ frameSection 3 funcPayload
+        ++ frameSection 5 memPayload
+        ++ frameSection 7 exportPayload
+        ++ frameSection 10 codePayload
+    magic = [0x00, 0x61, 0x73, 0x6D]
+    version = [0x01, 0x00, 0x00, 0x00]
