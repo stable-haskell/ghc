@@ -357,8 +357,12 @@ parseHeader total hdr = do
   if sc > maxSectionCount
     then Left (pkgCasCorrupt "header" 0x78 4 "sectionCount exceeds bound")
     else Right ()
-  if sc < 4 || sc > 10
-    then Left (pkgCasCorrupt "header" 0x78 4 "sectionCount outside v1 4..10")
+  -- Upper bound 11: the ten v1 sections plus the Lane 28 @WAY@
+  -- way-projection section (unknown sections are range-checked and
+  -- skipped by tag lookup, so old readers stay total on new packs).
+  -- See Note [PkgCas Dynamic-Too Way Projection] in PkgCasUnitLoader.
+  if sc < 4 || sc > 11
+    then Left (pkgCasCorrupt "header" 0x78 4 "sectionCount outside v1 4..11")
     else Right ()
   if tl /= sc * tocEntrySize
     then Left (pkgCasCorrupt "header" 0x7C 4 "tocByteLen != sectionCount*64")

@@ -428,7 +428,7 @@ buildPkgCas unit = do
   -- Order: UNIT STR TAB COH SCC [CODE] [DOCS] [HDRS] [LINK] [BKPK].
   sccSec0 <- buildSccSec rspecs hSigs typeBlobs unfoldBlobs docAssign 0
   let preSections =
-        [unitSec, strSec, tabSec, cohSec, sccSec0]
+        [unitSec, strSec, tabSec, cohSec, sccSec0, buildWaySec]
           ++ maybeToList codeSecM0
           ++ maybeToList docsSecM0
           ++ maybeToList hdrsSecM0
@@ -875,6 +875,35 @@ buildSccSec rspecs hSigs typeBlobs unfoldBlobs docAssign sccBase = do
     then Left (pkgCasCorrupt "build" 0 0 "SCC size mismatch")
     else Right ()
   return (Section tagSCC 0 (padSection body) (fromIntegral n))
+
+-- ------------------------------------------------------------ WAY section
+
+-- | Build the @WAY@ way-projection section (Lane 28 @-dynamic-too@
+-- abolition). The three rows are derived from the single canonical
+-- payload of this one build: every way shares the Section 4
+-- MSTG\/interface records and the header interface hash, differing only
+-- in object flavour (@1@ static @.o@, @2@ dynamic @.dyn_o@, @3@ profiled
+-- @.p_o@) and RTS flavour (@1@ static, @2@ dynamic, @3@ profiling). No
+-- second compilation runs: the writer emits all three rows from the same
+-- in-memory unit. Base-independent, so no rebuild pass is needed.
+-- See Note [PkgCas Dynamic-Too Way Projection] in PkgCasUnitLoader.
+buildWaySec :: Section
+buildWaySec =
+  let headerB =
+        BL.toStrict . BB.toLazyByteString $
+          putU32le 3
+            <> putU32le wayAbiVersion
+            <> putU32le 0 <> putU32le 0
+      row way obj rts =
+        putU32le (fromIntegral way)
+          <> putU32le obj <> putU32le rts <> putU32le 0
+      body =
+        BL.toStrict . BB.toLazyByteString $
+          BB.byteString headerB
+            <> row wayCodeNormal 1 1
+            <> row wayCodeDyn 2 2
+            <> row wayCodeProf 3 3
+   in Section tagWAY 0 (padSection body) 3
 
 -- ------------------------------------------------------------ CODE section
 

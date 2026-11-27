@@ -64,3 +64,17 @@ executable PkgCasP1CutoverCheck
     -Wincomplete-uni-patterns -Wincomplete-record-updates
     -Widentities -Wredundant-constraints -Wmissing-export-lists
   default-language: Haskell2010
+
+executable PkgCasDynamicTooCheck
+  main-is:          PkgCasDynamicTooCheck.hs
+  hs-source-dirs:   .
+  build-depends:
+      base >= 4.14 && < 5
+    , bytestring
+    , containers
+    , pkg-cas
+  ghc-options:
+    -O1 -Wall -Werror -Wcompat
+    -Wincomplete-uni-patterns -Wincomplete-record-updates
+    -Widentities -Wredundant-constraints -Wmissing-export-lists
+  default-language: Haskell2010

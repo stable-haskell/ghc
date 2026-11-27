@@ -43,11 +43,39 @@
 -- attributed 'PkgCasError'. Emission is Kahn's algorithm over
 -- lexicographically sorted ready sets, so the output order is a pure
 -- function of the input set (input list order is irrelevant).
+--
+-- Note [PkgCas Dynamic-Too Way Projection]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- One prebuilt @.pkg-cas@ unit archive serves the static (@normal@),
+-- dynamic (@dyn@), and profiled (@prof@) ways from a single canonical
+-- MSTG\/interface payload, abolishing @-dynamic-too@ double compilation:
+-- the writer ('PkgCasWriter.buildWaySec') emits exactly one @WAY@ section
+-- with three rows (way codes 1\/2\/3 with object and RTS flavours)
+-- derived from the same in-memory unit that produced Section 4 and the
+-- header interface hash, and 'openUnitPack' verifies the table (row count
+-- and @elemCount@ agree on 3, the ABI version matches 'wayAbiVersion',
+-- reserved flags are zero, codes are exactly {1,2,3} with object\/RTS
+-- flavours in 1..3). 'resolveWayView' projects one row together with the
+-- shared interface hash, so every view of a pack carries the identical
+-- interface identity and resolves symbols through the identical shared
+-- index: the observable proof that no second compilation ran. Unknown way
+-- codes, corrupt tables, and ABI-version skew all fail closed with
+-- 'PkgCasError'. The section-count bound grows to 4..11 to admit the new
+-- section alongside the ten v1 sections.
 module PkgCasUnitLoader
   ( UnitAbi (..)
   , UnitPack (..)
+  , Way (..)
+  , WayView (..)
+  , wayCode
+  , wayFromCode
+  , wayName
   , openUnitPack
   , unitSelfHash
+  , unitWays
+  , unitWayRange
+  , resolveWayView
+  , resolveWayViewByCode
   , resolveUnitPacks
   , lookupUnitSymbol
   ) where
@@ -78,6 +106,55 @@ data UnitAbi = UnitAbi
 -- | A verified in-memory unit pack: the resident bytes plus the parsed
 -- index needed for dependency resolution and symbol lookup.
 -- See Note [PkgCas Zero-Tmp In-Memory Pipeline].
+-- | A compilation way served from one canonical payload: static
+-- (@normal@), dynamic (@dyn@), or profiled (@prof@).
+-- See Note [PkgCas Dynamic-Too Way Projection].
+data Way
+  = WayNormal
+  | WayDyn
+  | WayProf
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Wire code for a way (@1..3@).
+-- See Note [PkgCas Dynamic-Too Way Projection].
+wayCode :: Way -> Word8
+wayCode WayNormal = wayCodeNormal
+wayCode WayDyn = wayCodeDyn
+wayCode WayProf = wayCodeProf
+
+-- | Decode a way tag, failing closed on unknown codes.
+-- See Note [PkgCas Dynamic-Too Way Projection].
+wayFromCode :: Word8 -> Maybe Way
+wayFromCode c
+  | c == wayCodeNormal = Just WayNormal
+  | c == wayCodeDyn = Just WayDyn
+  | c == wayCodeProf = Just WayProf
+  | otherwise = Nothing
+
+-- | Flag-name for a way (@normal@\/@dyn@\/@prof@).
+-- See Note [PkgCas Dynamic-Too Way Projection].
+wayName :: Way -> String
+wayName WayNormal = "normal"
+wayName WayDyn = "dyn"
+wayName WayProf = "prof"
+
+-- | One validated @WAY@ table row: @(wayCode, objKind, rtsKind, flags)@.
+type WayRow = (Word32, Word32, Word32, Word32)
+
+-- | A projected per-way view of a unit pack: the way's object\/RTS
+-- flavours together with the canonical interface hash shared by all
+-- views of the pack (single-payload proof).
+-- See Note [PkgCas Dynamic-Too Way Projection].
+data WayView = WayView
+  { wvWay :: !Way
+  , wvWayCode :: !Word8
+  , wvObjKind :: !Word32
+  , wvRtsKind :: !Word32
+  , wvFlags :: !Word32
+  , wvUnitId :: !String
+  , wvIface :: !B.ByteString
+  } deriving (Eq, Show)
+
 data UnitPack = UnitPack
   { upBytes :: !B.ByteString
   , upUnitId :: !String
@@ -85,6 +162,9 @@ data UnitPack = UnitPack
   , upSelfHash :: !B.ByteString
   , upIface :: !B.ByteString
   , upAbi :: !UnitAbi
+  , upWays :: ![WayRow]
+  , upWayOff :: !Word64
+  , upWayLen :: !Word64
   , upDepHashes :: ![B.ByteString]
   , upStrs :: !(Map Word32 B.ByteString)
   , upStrIndex :: !(Map B.ByteString Word32)
@@ -100,6 +180,57 @@ data UnitPack = UnitPack
 -- @sha256(unitId)@, the re-export target key.
 unitSelfHash :: UnitPack -> B.ByteString
 unitSelfHash = upSelfHash
+
+-- | The ways a pack projects, in canonical code order.
+-- See Note [PkgCas Dynamic-Too Way Projection].
+unitWays :: UnitPack -> [Way]
+unitWays pack =
+  [ way
+  | (c, _, _, _) <- upWays pack
+  , Just way <- [codeToWay c]
+  ]
+  where
+    codeToWay c
+      | c == fromIntegral wayCodeNormal = Just WayNormal
+      | c == fromIntegral wayCodeDyn = Just WayDyn
+      | c == fromIntegral wayCodeProf = Just WayProf
+      | otherwise = Nothing
+
+-- | Absolute @(offset, length)@ of the @WAY@ section body (tooling and
+-- negative tests use it to target the projection table precisely).
+-- See Note [PkgCas Dynamic-Too Way Projection].
+unitWayRange :: UnitPack -> (Word64, Word64)
+unitWayRange pack = (upWayOff pack, upWayLen pack)
+
+-- | Project one way view: the way's object\/RTS flavours together with
+-- the canonical interface hash shared by every view of the pack. Symbol
+-- resolution through 'lookupUnitSymbol' is identical in every view
+-- because the index is shared.
+-- See Note [PkgCas Dynamic-Too Way Projection].
+resolveWayView :: UnitPack -> Way -> Either PkgCasError WayView
+resolveWayView pack way = resolveWayViewByCode pack (wayCode way)
+
+-- | Project a way view from a raw wire tag (flag parsing, tooling):
+-- unknown tags fail closed.
+-- See Note [PkgCas Dynamic-Too Way Projection].
+resolveWayViewByCode :: UnitPack -> Word8 -> Either PkgCasError WayView
+resolveWayViewByCode pack code = case wayFromCode code of
+  Nothing ->
+    Left (pkgCasCorrupt "mem-way" 0 0 ("unknown way tag: " ++ show code))
+  Just way -> case [(obj, rts, fl) | (c, obj, rts, fl) <- upWays pack, c == fromIntegral code] of
+    [(obj, rts, fl)] ->
+      Right
+        ( WayView
+            { wvWay = way
+            , wvWayCode = code
+            , wvObjKind = obj
+            , wvRtsKind = rts
+            , wvFlags = fl
+            , wvUnitId = upUnitId pack
+            , wvIface = upIface pack
+            }
+        )
+    _ -> Left (pkgCasCorrupt "mem-way" 0 0 ("way not projected: " ++ show code))
 
 -- | Parsed TOC row (offsets absolute from pack start).
 data MemToc = MemToc
@@ -153,8 +284,11 @@ openUnitPack bytes = do
   if sc > maxSectionCount
     then Left (pkgCasCorrupt "mem-header" 0x78 4 "sectionCount exceeds bound")
     else Right ()
-  if sc < 4 || sc > 10
-    then Left (pkgCasCorrupt "mem-header" 0x78 4 "sectionCount outside v1 4..10")
+  -- Upper bound 11: the ten v1 sections plus the Lane 28 @WAY@
+  -- way-projection section.
+  -- See Note [PkgCas Dynamic-Too Way Projection].
+  if sc < 4 || sc > 11
+    then Left (pkgCasCorrupt "mem-header" 0x78 4 "sectionCount outside v1 4..11")
     else Right ()
   if tl /= sc * tocEntrySize
     then Left (pkgCasCorrupt "mem-header" 0x7C 4 "tocByteLen != sectionCount*64")
@@ -172,6 +306,7 @@ openUnitPack bytes = do
   tocs <- parseMemToc tocRaw sc total tocEnd
   mapM_ (verifyMemSection bytes) tocs
   (uidBytes, uidStr, ifaceH) <- parseMemUnit bytes tocs auth
+  (wayRows, wayOff, wayLen) <- parseMemWay bytes tocs
   let selfH = sha256 uidBytes
   (strCount, modCount, strs, strIndex, mods, modRanges, depHs) <-
     parseMemStr bytes tocs selfH
@@ -187,6 +322,9 @@ openUnitPack bytes = do
         , upSelfHash = selfH
         , upIface = ifaceH
         , upAbi = abi
+        , upWays = wayRows
+        , upWayOff = wayOff
+        , upWayLen = wayLen
         , upDepHashes = depHs
         , upStrs = strs
         , upStrIndex = strIndex
@@ -250,6 +388,7 @@ parseMemToc tocRaw sc total tocEnd = do
       need tagTAB "TAB"
       need tagCOH "COH"
       need tagSCC "SCC"
+      need tagWAY "WAY"
 
 -- | Re-verify one section's SHA-256 over its exact resident bytes.
 verifyMemSection :: B.ByteString -> MemToc -> Either PkgCasError ()
@@ -294,6 +433,66 @@ parseMemUnit bytes tocs auth = do
     then Left (pkgCasCorrupt "mem-UNIT" 0 32 "unitIdHash mismatch")
     else Right ()
   return (uidBytes, uidStr, B.take 32 body)
+
+-- | Parse the @WAY@ way-projection table: header counts agree with the
+-- TOC element count, the ABI version matches, reserved flags are zero,
+-- and the rows are exactly the canonical ways {1,2,3} with object\/RTS
+-- flavours in 1..3. Returns the rows sorted by way code plus the section
+-- body range (for tooling\/negative tests).
+-- See Note [PkgCas Dynamic-Too Way Projection].
+parseMemWay :: B.ByteString -> [MemToc] -> Either PkgCasError ([WayRow], Word64, Word64)
+parseMemWay bytes tocs = do
+  e <- findMemToc tagWAY tocs
+  body <- memSlice bytes (mtOff e) (mtLen e)
+  nWays <- getU32le body 0
+  abiVer <- getU32le body 4
+  flags <- getU32le body 8
+  reserved <- getU32le body 12
+  if nWays /= 3
+    then Left (pkgCasCorrupt "mem-WAY" (mtOff e) 4 "nWays != 3")
+    else Right ()
+  if abiVer /= wayAbiVersion
+    then Left (pkgCasCorrupt "mem-WAY" (mtOff e + 4) 4 "way ABI version mismatch")
+    else Right ()
+  if flags /= 0
+    then Left (pkgCasCorrupt "mem-WAY" (mtOff e + 8) 4 "non-zero WAY flags")
+    else Right ()
+  if reserved /= 0
+    then Left (pkgCasCorrupt "mem-WAY" (mtOff e + 12) 4 "non-zero WAY reserved")
+    else Right ()
+  if mtElems e /= fromIntegral nWays
+    then Left (pkgCasCorrupt "mem-WAY" (mtOff e) (mtLen e) "elemCount mismatch")
+    else Right ()
+  let need = wayHeaderSize + fromIntegral nWays * wayRowSize
+  if need > mtLen e
+    then Left (pkgCasCorrupt "mem-WAY" 0 0 "table overruns section")
+    else Right ()
+  rows <- mapM (parseRow body (mtOff e)) [0 .. nWays - 1]
+  let codes = sortBy compare [c | (c, _, _, _) <- rows]
+  if codes /= [fromIntegral wayCodeNormal, fromIntegral wayCodeDyn, fromIntegral wayCodeProf]
+    then Left (pkgCasCorrupt "mem-WAY" (mtOff e) (mtLen e) "way codes are not exactly {1,2,3}")
+    else Right ()
+  return (sortBy (comparing (\(c, _, _, _) -> c)) rows, mtOff e, mtLen e)
+  where
+    parseRow body base i = do
+      let off = wayHeaderSize + fromIntegral i * wayRowSize
+      wc <- getU32le body off
+      obj <- getU32le body (off + 4)
+      rts <- getU32le body (off + 8)
+      fl <- getU32le body (off + 12)
+      if wc < fromIntegral wayCodeNormal || wc > fromIntegral wayCodeProf
+        then Left (pkgCasCorrupt "mem-WAY" (base + off) 4 "way code outside 1..3")
+        else Right ()
+      if obj < 1 || obj > 3
+        then Left (pkgCasCorrupt "mem-WAY" (base + off + 4) 4 "objKind outside 1..3")
+        else Right ()
+      if rts < 1 || rts > 3
+        then Left (pkgCasCorrupt "mem-WAY" (base + off + 8) 4 "rtsKind outside 1..3")
+        else Right ()
+      if fl /= 0
+        then Left (pkgCasCorrupt "mem-WAY" (base + off + 12) 4 "non-zero way flags")
+        else Right ()
+      return (wc, obj, rts, fl)
 
 -- | Drop adjacent duplicates from a sorted list.
 dedupSorted :: [B.ByteString] -> [B.ByteString]

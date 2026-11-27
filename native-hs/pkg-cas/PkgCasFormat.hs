@@ -34,6 +34,7 @@ module PkgCasFormat
   , tagHDRS
   , tagLINK
   , tagBKPK
+  , tagWAY
     -- * Layout sizes
   , headerSize
   , authSize
@@ -52,6 +53,12 @@ module PkgCasFormat
   , codeEntrySize
   , relocEntrySize
   , coldEntrySize
+  , wayHeaderSize
+  , wayRowSize
+  , wayCodeNormal
+  , wayCodeDyn
+  , wayCodeProf
+  , wayAbiVersion
   , maxReexportDepth
   , maxTypesynDepth
     -- * Name-space / kind / arch codes
@@ -160,6 +167,11 @@ tagHDRS = 0x53524448 -- "HDRS"
 tagLINK = 0x4B4E494C -- "LINK"
 tagBKPK = 0x4B504B42 -- "BKPK"
 
+-- | The @WAY@ way-projection section tag (FourCC @"WAY "@).
+-- See Note [PkgCas Dynamic-Too Way Projection] in PkgCasUnitLoader.
+tagWAY :: Word32
+tagWAY = 0x20594157 -- "WAY "
+
 -- ------------------------------------------------------------ layout sizes
 
 -- | Fixed header (@0x00..0x7F@), auth prefix (@0x80..0xBF@), TOC base.
@@ -203,6 +215,14 @@ relocEntrySize = 16
 -- | Cold-section entry size (DOCS\/HDRS 24 B, LINK\/BKPK 8 B entries share it).
 coldEntrySize :: Word64
 coldEntrySize = 24
+
+-- | @WAY@ section geometry: a 16 B header (@nWays@, @abiVer@, @flags@,
+-- @reserved@) followed by one 16 B row per way (@wayCode@, @objKind@,
+-- @rtsKind@, @flags@, all little-endian u32).
+-- See Note [PkgCas Dynamic-Too Way Projection] in PkgCasUnitLoader.
+wayHeaderSize, wayRowSize :: Word64
+wayHeaderSize = 16
+wayRowSize = 16
 
 -- Note [PkgCas v1 Header & Section Alignment]
 -- A pack is one contiguous byte string: a 128 B header (@0x00..0x7F@),
@@ -262,6 +282,23 @@ cohKindComplete = 5
 ctrlEmpty, ctrlDeleted :: Word8
 ctrlEmpty = 0x80
 ctrlDeleted = 0xFE
+
+-- | Way tags for the @WAY@ section: @1@ static (@normal@), @2@ dynamic
+-- (@dyn@, @-dynamic@ objects against the shared interface), @3@ profiled
+-- (@prof@). The three rows project ONE canonical MSTG\/interface payload
+-- (Section 4 plus the header interface hash) into per-way object\/RTS
+-- flavours, abolishing @-dynamic-too@ double compilation.
+-- See Note [PkgCas Dynamic-Too Way Projection] in PkgCasUnitLoader.
+wayCodeNormal, wayCodeDyn, wayCodeProf :: Word8
+wayCodeNormal = 1
+wayCodeDyn = 2
+wayCodeProf = 3
+
+-- | @WAY@ section ABI version stamped in the section header. A pack whose
+-- way table carries any other version is refused at open.
+-- See Note [PkgCas Dynamic-Too Way Projection] in PkgCasUnitLoader.
+wayAbiVersion :: Word32
+wayAbiVersion = 1
 
 -- ------------------------------------------------------------ errors
 
