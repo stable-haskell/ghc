@@ -2412,7 +2412,25 @@ public final class Fiber implements Stack {
     fiber.waitToken = edge;
     fiber.state = FiberState.BLOCKED;
     if (fiber.scheduler != null) {
-      fiber.scheduler.block(fiber);
+      if (lockHeld && fiber.runQueueCap < 0) {
+        // Wave 43 (P2 mvar/thread-ring): the lockHeld park already holds
+        // RtsLock.LOCK continuously, and every production run-queue mutation
+        // (enqueueLocked / dequeueLocked / takeNext / tryBeginFastDispatch /
+        // tryChainNextLocked / commitMigrationLocked) maintains runQueueCap
+        // under that same lock — so the off-queue flag read here observes
+        // exactly what block() would re-read under its reentrant acquisition,
+        // and block() would return without touching anything (its early-out,
+        // with no trace line). Skipping the reentrant monitor trip removes one
+        // lock round-trip per contended park on the MVar ping-pong / thread
+        // ring hand-off. No new memory ordering is introduced or removed: the
+        // outer RtsLock section still orders every store above, and a
+        // reentrant acquire/release pair on the already-held monitor carries
+        // no additional cross-thread edge. FIFO, cancel, and async throwTo
+        // paths are untouched (block() is still called whenever the flag
+        // admits the fiber may be queued).
+      } else {
+        fiber.scheduler.block(fiber);
+      }
     }
     return edge;
   }

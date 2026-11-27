@@ -1018,6 +1018,10 @@ public final class MVar implements Blocker {
     // contended hand-off paths are outlined so the hot entry stays far below
     // C2 FreqInlineSize (325B). Returning false on flat FULL (or single-cap
     // Contended.full) skips acquiring RtsLock+monitor twice before put() parks.
+    // Wave 43 (P2 mvar/thread-ring): the witnessed cell word is handed to the
+    // slow path so the contended hand-off avoids a second volatile STATE
+    // re-read per hop (a null witness means "probe fresh": traced cells).
+    Object hint = null;
     if (trace == StmTxn.NO_TRACE) {
       if (f.mountedCap != null && RtsSwitchPoints.isSingleCarrierCapability()) {
         Object cur = STATE.get(this);
@@ -1028,6 +1032,7 @@ public final class MVar implements Blocker {
         if (!(cur instanceof Contended) || ((Contended) cur).full) {
           return false;
         }
+        hint = cur;
       } else {
         Object cur = STATE.getAcquire(this);
         if (cur == EMPTY) {
@@ -1037,9 +1042,10 @@ public final class MVar implements Blocker {
         } else if (!(cur instanceof Contended)) {
           return false;
         }
+        hint = cur;
       }
     }
-    return tryPutSyncSlow(ev);
+    return tryPutSyncSlow(ev, hint);
   }
 
   /**
@@ -1055,12 +1061,20 @@ public final class MVar implements Blocker {
    * unchanged. Fires only on untraced multi-cap probes: single-cap callers
    * decide FULL-vs-handoff before reaching the outline, and traced cells
    * keep the locked decision trip.
+   *
+   * <p>Wave 43: the caller may witness the word it already observed on the
+   * same trajectory (non-null {@code hint}) instead of paying a second
+   * volatile re-read per contended hand-off. The witness is advisory only —
+   * a stale word merely routes to the exact locked section, which re-reads
+   * under both locks — and on the mounted single-carrier trajectory no
+   * concurrent Haskell mutator can interleave between the two reads, so the
+   * witness is exact there.
    */
-  private boolean putParkHinted() {
+  private boolean putParkHinted(Object hint) {
     if (trace != StmTxn.NO_TRACE) {
       return false;
     }
-    Object s = STATE.getAcquire(this);
+    Object s = hint != null ? hint : STATE.getAcquire(this);
     return s instanceof Contended c && c.full;
   }
 
@@ -1070,17 +1084,19 @@ public final class MVar implements Blocker {
    * episode will park (a concurrent put that lands first is re-checked by
    * the slow path, which then takes instead of parking). A FULL flat cell or
    * a full episode may complete inline, so those still take the locked trip.
-   * Same miss-is-safe contract as the put hint.
+   * Same miss-is-safe contract as the put hint; a non-null {@code hint} is
+   * the caller's witnessed word on the same trajectory (Wave 43), advisory
+   * exactly like the fresh probe.
    */
-  private boolean takeParkHinted() {
+  private boolean takeParkHinted(Object hint) {
     if (trace != StmTxn.NO_TRACE) {
       return false;
     }
-    Object s = STATE.getAcquire(this);
+    Object s = hint != null ? hint : STATE.getAcquire(this);
     return s == EMPTY || (s instanceof Contended c && !c.full);
   }
 
-  private boolean tryPutSyncSlow(Object ev) {
+  private boolean tryPutSyncSlow(Object ev, Object hint) {
     if (trace != StmTxn.NO_TRACE) {
       synchronized (this) {
         if (state == EMPTY && STATE.compareAndSet(this, EMPTY, ev)) {
@@ -1089,7 +1105,7 @@ public final class MVar implements Blocker {
         }
       }
     }
-    if (putParkHinted()) {
+    if (putParkHinted(hint)) {
       // Slow put() re-checks under RtsLock + monitor: a take that emptied
       // the cell in between publishes instead of parking (zero lost wakeup,
       // identical trace lines — the probe emits none on this path).
@@ -1135,6 +1151,10 @@ public final class MVar implements Blocker {
     // contended refill paths are outlined so the hot entry stays far below C2
     // FreqInlineSize (325B). Returning FAST_MISS on EMPTY (or single-cap
     // !Contended.full) skips acquiring RtsLock+monitor twice before take() parks.
+    // Wave 43 (P2 mvar/thread-ring): like the put path, the witnessed cell
+    // word travels to the slow path so the contended refill avoids a second
+    // volatile STATE re-read per hop (null witness: traced cells).
+    Object hint = null;
     if (trace == StmTxn.NO_TRACE) {
       if (f.mountedCap != null && RtsSwitchPoints.isSingleCarrierCapability()) {
         Object cur = STATE.get(this);
@@ -1145,6 +1165,7 @@ public final class MVar implements Blocker {
           if (!c.full) {
             return FAST_MISS;
           }
+          hint = cur;
         } else {
           STATE.setRelease(this, EMPTY);
           return decode(cur);
@@ -1157,19 +1178,20 @@ public final class MVar implements Blocker {
         if (!(cur instanceof Contended) && STATE.compareAndSet(this, cur, EMPTY)) {
           return decode(cur);
         }
+        hint = cur;
       }
     }
-    return tryTakeSyncSlow();
+    return tryTakeSyncSlow(hint);
   }
 
-  private Object tryTakeSyncSlow() {
+  private Object tryTakeSyncSlow(Object hint) {
     if (trace != StmTxn.NO_TRACE) {
       Object claimed = tryTakeSyncSlowTraced();
       if (claimed != FAST_MISS) {
         return claimed;
       }
     }
-    if (takeParkHinted()) {
+    if (takeParkHinted(hint)) {
       // Slow take() re-checks under RtsLock + monitor: a put that filled
       // the cell in between is taken instead of parking (zero lost wakeup,
       // identical trace lines — the probe emits none on this path).
