@@ -21,7 +21,7 @@ refused (nonzero frontend exit, no usable ``.jstg.json``).
 Usage:
   python3 scripts/run_stackage_live_closure.py [--workdir DIR]
       [--frontend BIN] [--ghc BIN] [--build-root DIR] [--skip-jvm]
-      [--fixture {closure,slice4,slice5,slice6}] [--write-report]
+      [--fixture {closure,slice4,slice5,slice6,slice7}] [--write-report]
 
 ``--fixture closure`` runs the diamond + ``.hs-boot`` pair smoke;
 ``--fixture slice4`` runs the flagship-feature closure (STM/MVar/
@@ -42,7 +42,15 @@ closure (``bracket``/``mask``/``getMaskingState``/``throwTo``/
 truncated-input refusal, NIST-vector pure SHA-256 digests) with the
 same closure set, plus the corrupt/cycle probes, the
 non-allowlisted-FFM refusal probe, and the unmasked-async lock-leak
-probe (``NEGATIVE_UNMASKED`` via ``run_unmasked_leak_probe``).
+probe (``NEGATIVE_UNMASKED`` via ``run_unmasked_leak_probe``);
+``--fixture slice7`` runs the strict-State/CPS-parser + IORef/MVar
+worker-pool + ``mask``/``bracketOnError`` structured-cleanup +
+deterministic JSON/wire-framing flagship closure (seeded multi-input
+corpus, byte-identical across seeds) with the same closure set, plus
+the corrupt/cycle probes, the unclosed-delimiter differential probe
+(``NEGATIVE7_UNCLOSED`` via ``run_unclosed_delim_probe``), the
+corrupted-closure-dependency refusal probe (``run_corrupt_dep_probe``),
+and the unmasked-async lock-leak probe.
 
 Exit status: 0 all green; 1 mismatch/refusal failure; 2 missing inputs.
 """
@@ -944,6 +952,559 @@ def fixture_slice6_sources() -> dict[str, str]:
     """Return the slice-6 flagship closure (module file -> source text)."""
     return dict(FIXTURE_SLICE6)
 
+#: Slice-7 flagship closure: strict State/CPS parser combinators +
+#: IORef/MVar worker pool + mask/bracketOnError structured cleanup +
+#: deterministic JSON/wire framing — compiled as ONE frontend -c batch
+#: and run live on Temurin byte-identically against the pinned oracle.
+FIXTURE_SLICE7: dict[str, str] = {
+    "StrictParse.hs": """{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE StrictData #-}
+{-# LANGUAGE BangPatterns #-}
+module StrictParse
+  ( PState(..)
+  , PErr(..)
+  , Parser(..)
+  , runParserFull
+  , pFail
+  , pChar
+  , pString
+  , pChoice
+  , pMany
+  , pMany1
+  , pSepBy
+  , JVal(..)
+  , parseJValFull
+  ) where
+
+-- | Strict parser state: byte offset plus nesting depth. Both fields
+-- are strict so no live Haskell state ever hides in a lazy thunk.
+data PState = PState { pOff :: !Int, pDepth :: !Int }
+  deriving (Show, Eq)
+
+-- | Parse failure: byte offset plus a deterministic message.
+data PErr = PErr { eOff :: !Int, eMsg :: String }
+  deriving (Show, Eq)
+
+-- | CPS parser: the success continuation receives the value, the
+-- forced next state, and the remaining input; the failure
+-- continuation receives the error. Backtracking restores the exact
+-- input state captured at the choice point.
+newtype Parser a = Parser
+  { runParser :: forall r. PState -> String
+              -> (a -> PState -> String -> r)
+              -> (PErr -> r)
+              -> r }
+
+instance Functor Parser where
+  fmap f (Parser p) = Parser $ \\st inp ok fk ->
+    p st inp (\\x st' inp' -> ok (f x) st' inp') fk
+
+instance Applicative Parser where
+  pure x = Parser $ \\st inp ok _ -> ok x st inp
+  (Parser pf) <*> (Parser px) = Parser $ \\st inp ok fk ->
+    pf st inp (\\f st' inp' -> px st' inp' (\\x st'' inp'' -> ok (f x) st'' inp'') fk) fk
+
+instance Monad Parser where
+  return = pure
+  (Parser p) >>= f = Parser $ \\st inp ok fk ->
+    p st inp (\\x st' inp' -> runParser (f x) st' inp' ok fk) fk
+
+pFail :: String -> Parser a
+pFail msg = Parser $ \\st _ _ fk -> fk (PErr (pOff st) msg)
+
+pItem :: Parser Char
+pItem = Parser $ \\st inp ok fk -> case inp of
+  [] -> fk (PErr (pOff st) "unexpected-end")
+  (c:cs) ->
+    let !st' = PState (pOff st + 1) (pDepth st)
+    in ok c st' cs
+
+pSatisfy :: (Char -> Bool) -> String -> Parser Char
+pSatisfy want what = Parser $ \\st inp ok fk -> case inp of
+  (c:cs) | want c ->
+    let !st' = PState (pOff st + 1) (pDepth st)
+    in ok c st' cs
+  _ -> fk (PErr (pOff st) ("expected-" ++ what))
+
+pChar :: Char -> Parser Char
+pChar c = pSatisfy (== c) [c]
+
+pString :: String -> Parser String
+pString [] = pure []
+pString (c:cs) = do
+  _ <- pSatisfy (== c) [c]
+  _ <- pString cs
+  pure (c:cs)
+
+pChoice :: Parser a -> Parser a -> Parser a
+pChoice (Parser p) (Parser q) = Parser $ \\st inp ok fk ->
+  p st inp ok (\\_ -> q st inp ok fk)
+
+pMany :: Parser a -> Parser [a]
+pMany (Parser p) = Parser $ \\st inp ok _ ->
+  let go !s !rest !acc =
+        p s rest (\\x s' rest' -> go s' rest' (x : acc)) (\\_ -> ok (reverse acc) s rest)
+  in go st inp []
+
+pMany1 :: Parser a -> Parser [a]
+pMany1 p = do
+  x <- p
+  xs <- pMany p
+  pure (x : xs)
+
+pSepBy :: Parser a -> Parser s -> Parser [a]
+pSepBy p sep = pChoice (do
+  x <- p
+  xs <- pMany (sep >> p)
+  pure (x : xs)) (pure [])
+
+isHSpace :: Char -> Bool
+isHSpace c = c == ' ' || c == '\\n' || c == '\\t' || c == '\\r'
+
+isDigitC :: Char -> Bool
+isDigitC c = c >= '0' && c <= '9'
+
+pSpaces :: Parser ()
+pSpaces = do
+  _ <- pMany (pSatisfy isHSpace "space")
+  pure ()
+
+pEnter :: Parser ()
+pEnter = Parser $ \\st inp ok _ ->
+  let !st' = PState (pOff st) (pDepth st + 1)
+  in ok () st' inp
+
+-- | Tiny JSON value language (ecosystem wire idiom).
+data JVal
+  = JStr String
+  | JNum Int
+  | JArr [JVal]
+  | JObj [(String, JVal)]
+  deriving (Show, Eq)
+
+pQuoted :: Parser String
+pQuoted = do
+  _ <- pChar '"'
+  Parser $ \\st inp ok fk ->
+    let go !s rest !acc = case rest of
+          [] -> fk (PErr (pOff s) "unclosed-quote")
+          ('"':cs) ->
+            let !s' = PState (pOff s + 1) (pDepth s)
+            in ok (reverse acc) s' cs
+          ('\\\\':c:cs) ->
+            let !s' = PState (pOff s + 2) (pDepth s)
+            in case c of
+              '"' -> go s' cs ('"':acc)
+              '\\\\' -> go s' cs ('\\\\':acc)
+              'n' -> go s' cs ('\\n':acc)
+              _ -> fk (PErr (pOff s) "bad-escape")
+          (c:cs) ->
+            let !s' = PState (pOff s + 1) (pDepth s)
+            in go s' cs (c:acc)
+    in go st inp []
+
+parseJStr :: Parser JVal
+parseJStr = fmap JStr pQuoted
+
+parseJNum :: Parser JVal
+parseJNum = do
+  neg <- pChoice (pChar '-' >> pure True) (pure False)
+  ds <- pMany1 (pSatisfy isDigitC "digit")
+  let !n = foldl step 0 ds
+      step a d = a * 10 + (fromEnum d - fromEnum '0')
+  pure (JNum (if neg then negate n else n))
+
+parseJArr :: Parser JVal
+parseJArr = do
+  _ <- pChar '['
+  _ <- pEnter
+  _ <- pSpaces
+  vs <- pChoice (do
+    v <- parseJVal
+    rest <- pMany (do _ <- pSpaces; _ <- pChar ','; _ <- pSpaces; parseJVal)
+    _ <- pSpaces
+    pure (v : rest)) (pure [])
+  _ <- pSpaces
+  end <- pChoice (pChar ']' >> pure True) (pure False)
+  if end then pure (JArr vs) else pFail "unclosed-bracket"
+
+parsePair :: Parser (String, JVal)
+parsePair = do
+  k <- pQuoted
+  _ <- pSpaces
+  _ <- pChar ':'
+  _ <- pSpaces
+  v <- parseJVal
+  pure (k, v)
+
+parseJObj :: Parser JVal
+parseJObj = do
+  _ <- pChar '{'
+  _ <- pEnter
+  _ <- pSpaces
+  kvs <- pChoice (do
+    kv <- parsePair
+    rest <- pMany (do _ <- pSpaces; _ <- pChar ','; _ <- pSpaces; parsePair)
+    _ <- pSpaces
+    pure (kv : rest)) (pure [])
+  _ <- pSpaces
+  end <- pChoice (pChar '}' >> pure True) (pure False)
+  if end then pure (JObj kvs) else pFail "unclosed-brace"
+
+-- | Look at the next input character without consuming it.
+pPeek :: Parser (Maybe Char)
+pPeek = Parser $ \\st inp ok _ -> case inp of
+  [] -> ok Nothing st inp
+  (c:_) -> ok (Just c) st inp
+
+parseJVal :: Parser JVal
+parseJVal = do
+  _ <- pSpaces
+  mc <- pPeek
+  v <- case mc of
+    Just '"' -> parseJStr
+    Just '[' -> parseJArr
+    Just '{' -> parseJObj
+    Just c | c == '-' || isDigitC c -> parseJNum
+    _ -> pFail "expected-value"
+  _ <- pSpaces
+  pure v
+
+runParserFull :: Parser a -> String -> Either PErr (a, PState)
+runParserFull (Parser p) inp =
+  p (PState 0 0) inp okC Left
+  where
+    okC x st rest = case rest of
+      [] -> Right (x, st)
+      _ -> Left (PErr (pOff st) "trailing-input")
+
+parseJValFull :: String -> Either PErr (JVal, PState)
+parseJValFull = runParserFull parseJVal
+""",
+    "JsonWire.hs": """{-# LANGUAGE StrictData #-}
+module JsonWire
+  ( encodeJVal
+  , jvalBytes
+  , ascii
+  , encodeMsg
+  , decodeMsg
+  , frameAll
+  , unframeAll
+  , parseMsgText
+  , errOf
+  , frameErrOf
+  ) where
+
+import Data.Word (Word8, Word32)
+import Data.Bits (shiftR, shiftL, (.&.), (.|.))
+import Data.List (intercalate)
+import StrictParse (JVal(..), PErr(..), parseJValFull)
+
+-- | Canonical JSON encoding: fixed key order, no whitespace, minimal
+-- escapes. Byte-identical output is a lance requirement, so the
+-- encoder never consults ambient state.
+encodeJVal :: JVal -> String
+encodeJVal (JStr s) = '"' : escapeStr s ++ "\\""
+encodeJVal (JNum n) = show n
+encodeJVal (JArr vs) = "[" ++ intercalate "," (map encodeJVal vs) ++ "]"
+encodeJVal (JObj kvs) = "{" ++ intercalate "," (map encPair kvs) ++ "}"
+  where
+    encPair (k, v) = '"' : escapeStr k ++ "\\":" ++ encodeJVal v
+
+escapeStr :: String -> String
+escapeStr = concatMap esc
+  where
+    esc '"' = "\\\\\\""
+    esc '\\\\' = "\\\\\\\\"
+    esc '\\n' = "\\\\n"
+    esc c = [c]
+
+-- | Our corpus is ASCII by construction; the byte projection is exact.
+jvalBytes :: JVal -> [Word8]
+jvalBytes = map (fromIntegral . fromEnum) . encodeJVal
+
+ascii :: String -> [Word8]
+ascii = map (fromIntegral . fromEnum)
+
+word32BE :: Word32 -> [Word8]
+word32BE w =
+  [ fromIntegral ((w `shiftR` 24) .&. 0xff)
+  , fromIntegral ((w `shiftR` 16) .&. 0xff)
+  , fromIntegral ((w `shiftR` 8) .&. 0xff)
+  , fromIntegral (w .&. 0xff)
+  ]
+
+word32FromBE :: [Word8] -> Word32
+word32FromBE [b3, b2, b1, b0] =
+  (fromIntegral b3 `shiftL` 24) .|. (fromIntegral b2 `shiftL` 16) .|.
+  (fromIntegral b1 `shiftL` 8) .|. fromIntegral b0
+word32FromBE _ = 0
+
+-- | Length-prefixed wire frame: tag byte, big-endian 32-bit length,
+-- payload bytes.
+encodeMsg :: Word8 -> [Word8] -> [Word8]
+encodeMsg tag payload = tag : word32BE (fromIntegral (length payload)) ++ payload
+
+decodeMsg :: [Word8] -> Either String (Word8, [Word8], [Word8])
+decodeMsg (tag:b3:b2:b1:b0:rest) =
+  let len = fromIntegral (word32FromBE [b3, b2, b1, b0]) :: Int
+  in if len <= length rest
+     then Right (tag, take len rest, drop len rest)
+     else Left "truncated-payload"
+decodeMsg _ = Left "truncated-header"
+
+frameAll :: [(Word8, [Word8])] -> [Word8]
+frameAll = concatMap (\\(t, p) -> encodeMsg t p)
+
+unframeAll :: [Word8] -> Either String [(Word8, [Word8])]
+unframeAll [] = Right []
+unframeAll bs = case decodeMsg bs of
+  Left e -> Left e
+  Right (t, p, rest) -> case unframeAll rest of
+    Left e -> Left e
+    Right ps -> Right ((t, p) : ps)
+
+-- | Parse framed JSON text back to a value; failures surface the
+-- deterministic parser message (unclosed-*, bad-escape, ...).
+parseMsgText :: [Word8] -> Either String JVal
+parseMsgText bytes = case parseJValFull (map (toEnum . fromIntegral) bytes) of
+  Left err -> Left (eMsg err)
+  Right (v, _) -> Right v
+
+errOf :: Either String JVal -> String
+errOf (Left e) = e
+errOf (Right _) = "parsed?!"
+
+frameErrOf :: Either String a -> String
+frameErrOf (Left e) = e
+frameErrOf (Right _) = "framed?!"
+""",
+    "WorkPool.hs": """{-# LANGUAGE BangPatterns #-}
+module WorkPool
+  ( runPoolJobs
+  , fnvHex
+  ) where
+
+import Control.Concurrent (forkIO, ThreadId, killThread)
+import Control.Concurrent.MVar
+import Control.Exception (mask, bracketOnError, finally)
+import Data.Bits (xor, shiftR, (.&.))
+import Data.IORef
+import Data.List (foldl', sortBy)
+import Data.Word (Word8, Word32)
+
+-- | FNV-1a 32-bit digest, hex-encoded. Pure and total: the worker
+-- pool's deterministic stand-in for a content hash over each payload.
+fnvHex :: [Word8] -> String
+fnvHex = word32Hex . foldl' step 0x811c9dc5
+  where
+    step h b = (h `xor` fromIntegral b) * 0x01000193
+
+word32Hex :: Word32 -> String
+word32Hex w = concatMap byteHex
+  [ fromIntegral ((w `shiftR` 24) .&. 0xff)
+  , fromIntegral ((w `shiftR` 16) .&. 0xff)
+  , fromIntegral ((w `shiftR` 8) .&. 0xff)
+  , fromIntegral (w .&. 0xff)
+  ]
+
+hexDigit :: Word8 -> Char
+hexDigit n
+  | n == 0 = '0' | n == 1 = '1' | n == 2 = '2' | n == 3 = '3'
+  | n == 4 = '4' | n == 5 = '5' | n == 6 = '6' | n == 7 = '7'
+  | n == 8 = '8' | n == 9 = '9' | n == 10 = 'a' | n == 11 = 'b'
+  | n == 12 = 'c' | n == 13 = 'd' | n == 14 = 'e' | otherwise = 'f'
+
+byteHex :: Word8 -> String
+byteHex b = [hexDigit (b `shiftR` 4), hexDigit (b .&. 0x0f)]
+
+-- | Fixed worker pool over indexed payloads. Spawning is masked and
+-- guarded by 'bracketOnError' (a mid-spawn failure kills the workers
+-- already started); each worker digests payloads until the job queue
+-- drains. Results are sorted by job index before returning, so stdout
+-- is identical for every schedule.
+runPoolJobs :: Int -> [[Word8]] -> IO [(Int, String)]
+runPoolJobs nWanted payloads = mask $ \\restore -> do
+  let nWorkers = max 1 nWanted
+  jobs <- newMVar (zip [0 :: Int ..] payloads)
+  results <- newMVar ([] :: [(Int, String)])
+  counter <- newIORef (0 :: Int)
+  done <- newEmptyMVar
+  let worker = loop
+        where
+          loop = do
+            mj <- modifyMVar jobs (\\js -> return (drop 1 js, take 1 js))
+            case mj of
+              [] -> return ()
+              ((i, p) : _) -> do
+                let !d = fnvHex p
+                atomicModifyIORef' counter (\\c -> (c + 1, ()))
+                modifyMVar_ results (\\rs -> return ((i, d) : rs))
+                putMVar done ()
+                loop
+  _tids <- bracketOnError
+    (mapM (\\_ -> forkIO (restore worker `finally` return ())) [1..nWorkers])
+    (\\started -> mapM_ killThread started)
+    (\\tids -> return tids)
+  mapM_ (\\_ -> takeMVar done) payloads
+  rs <- readMVar results
+  _n <- readIORef counter
+  return (sortBy (\\(a, _) (b, _) -> compare a b) rs)
+""",
+    "Cleanup.hs": """module Cleanup
+  ( onErrorLog
+  , cleanPathLog
+  , maskStateName
+  , maskedKillLog
+  ) where
+
+import Control.Concurrent (forkIO, threadDelay, throwTo)
+import Control.Concurrent.MVar
+import Control.Exception
+
+commas :: [String] -> String
+commas [] = ""
+commas [x] = x
+commas (x:xs) = x ++ "," ++ commas xs
+
+-- | 'bracketOnError' with a failing body: the release still runs and
+-- the exception is caught deterministically.
+onErrorLog :: IO String
+onErrorLog = do
+  lg <- newMVar ([] :: [String])
+  let note s = modifyMVar_ lg (\\xs -> return (xs ++ [s]))
+  r <- try (bracketOnError (note "acq") (\\_ -> note "rel") (\\_ -> do
+    note "body"
+    ioError (userError "S7-Boom"))) :: IO (Either IOException ())
+  en <- readMVar lg
+  let outcome = case r of
+        Left _ -> "caught"
+        Right _ -> "ok"
+  return ("onerror=" ++ commas en ++ "/" ++ outcome)
+
+-- | 'bracketOnError' success path: no failure, so no release.
+cleanPathLog :: IO String
+cleanPathLog = do
+  lg <- newMVar ([] :: [String])
+  let note s = modifyMVar_ lg (\\xs -> return (xs ++ [s]))
+  r <- bracketOnError (note "a") (\\_ -> note "r") (\\_ -> note "b" >> return (42 :: Int))
+  en <- readMVar lg
+  return ("cleanpath=" ++ commas en ++ "/" ++ show r)
+
+-- | Masking-state observation under uninterruptible mask.
+maskStateName :: IO String
+maskStateName = uninterruptibleMask $ \\_ -> do
+  st <- getMaskingState
+  return ("maskstate=" ++ show st)
+
+-- | Masked parent kills a blocked child: the child's 'finally'
+-- cleanup observably runs before we report.
+maskedKillLog :: IO String
+maskedKillLog = mask_ $ do
+  cleaned <- newEmptyMVar
+  started <- newEmptyMVar
+  tid <- forkIO ((do putMVar started (); threadDelay 5000000) `finally` putMVar cleaned ())
+  takeMVar started
+  throwTo tid ThreadKilled
+  takeMVar cleaned
+  return "maskedkill=cleaned"
+""",
+    "App.hs": """module App
+  ( seedDocs
+  , reportFor
+  , refusals
+  , prelude
+  ) where
+
+import Cleanup (onErrorLog, cleanPathLog, maskStateName, maskedKillLog)
+import JsonWire
+import StrictParse (JVal(..), PState(..), parseJValFull)
+import WorkPool (runPoolJobs, fnvHex)
+
+-- | Deterministic per-seed corpus: four JSON documents whose names
+-- and tags derive from the seed. Pure and total.
+seedDocs :: Int -> [JVal]
+seedDocs seed =
+  [ JObj [ ("id", JNum i)
+         , ("name", JStr ("n" ++ show (seed + i)))
+         , ("tags", JArr [JStr "a", JNum (seed * i)])
+         ]
+  | i <- [1..4]
+  ]
+
+depthOf :: [JVal] -> String
+depthOf (d:_) = case parseJValFull (encodeJVal d) of
+  Right (_, st) -> "depth=" ++ show (pDepth st)
+  Left _ -> "depth=FAIL"
+depthOf [] = "depth=empty"
+
+-- | One seed's end-to-end lane: canonical encode, wire framing,
+-- round-trip check, reparse check, pooled digest. The single line
+-- carries every stage verdict.
+reportFor :: Int -> IO String
+reportFor seed = do
+  let docs = seedDocs seed
+      msgs = zip [1..] (map jvalBytes docs)
+      wire = frameAll msgs
+      rt = case unframeAll wire of
+        Right ps | map snd ps == map snd msgs -> "ok"
+        _ -> "MISMATCH"
+      reparsed = map (parseMsgText . snd) msgs
+      pok = if reparsed == map Right docs then "ok" else "MISMATCH"
+  hashed <- runPoolJobs 3 (map (\\(t, p) -> encodeMsg t p) msgs)
+  let combo = fnvHex (ascii (concatMap snd hashed))
+  return ("seed=" ++ show seed
+          ++ "/jobs=" ++ show (length msgs)
+          ++ "/" ++ depthOf docs
+          ++ "/roundtrip=" ++ rt
+          ++ "/reparse=" ++ pok
+          ++ "/pool=" ++ show (length hashed)
+          ++ "/digest=" ++ combo)
+
+-- | Fail-closed legs: unclosed delimiters and truncated frames refuse
+-- with deterministic messages on every runtime.
+refusals :: [String]
+refusals =
+  [ "unclosed=" ++ errOf (parseMsgText (ascii "\\"abc"))
+      ++ "/" ++ errOf (parseMsgText (ascii "{\\"a\\":1"))
+      ++ "/" ++ errOf (parseMsgText (ascii "[1,2"))
+  , "truncated=" ++ frameErrOf (decodeMsg [9, 0])
+      ++ "/" ++ frameErrOf (decodeMsg (take 7 (encodeMsg 9 [1, 2, 3])))
+  ]
+
+prelude :: IO [String]
+prelude = sequence [onErrorLog, cleanPathLog, maskStateName, maskedKillLog]
+""",
+    "Main.hs": """module Main (main) where
+
+import App (prelude, reportFor, refusals)
+
+main :: IO ()
+main = do
+  intro <- prelude
+  mapM_ putStrLn intro
+  mapM_ (\\s -> reportFor s >>= putStrLn) [7, 13, 42]
+  mapM_ putStrLn refusals
+""",
+}
+
+EXPECTED_SLICE7_LINES = (
+    "onerror=acq,body,rel/caught",
+    "cleanpath=a,b/42",
+    "maskstate=MaskedUninterruptible",
+    "maskedkill=cleaned",
+    "seed=7/jobs=4/depth=2/roundtrip=ok/reparse=ok/pool=4/digest=cca4c6f3",
+    "seed=13/jobs=4/depth=2/roundtrip=ok/reparse=ok/pool=4/digest=715060f4",
+    "seed=42/jobs=4/depth=2/roundtrip=ok/reparse=ok/pool=4/digest=6624ec2a",
+    "unclosed=unclosed-quote/unclosed-brace/unclosed-bracket",
+    "truncated=truncated-header/truncated-payload",
+)
+
+
+def fixture_slice7_sources() -> dict[str, str]:
+    """Return the slice-7 flagship closure (module file -> source text)."""
+    return dict(FIXTURE_SLICE7)
+
 
 def write_closure(src_dir: Path,
                   fixture: dict[str, str] | None = None) -> list[Path]:
@@ -1105,6 +1666,11 @@ SLICE5_CLOSURE_DOCS: tuple[str, ...] = DEFAULT_CLOSURE_DOCS + (
 #: (its masked worker uses the covered ``readTQueue``/``writeTQueue``
 #: surface), so no new mint is required.
 SLICE6_CLOSURE_DOCS: tuple[str, ...] = SLICE5_CLOSURE_DOCS
+
+#: Slice-7 ecosystem closure: the same four documents slices 5/6 need.
+#: Slice 7's worker pool uses only ``MVar``/``IORef``/``forkIO``
+#: (no new out-of-line STM worker), so no new mint is required.
+SLICE7_CLOSURE_DOCS: tuple[str, ...] = SLICE6_CLOSURE_DOCS
 
 
 def closure_doc_paths(names: tuple[str, ...] | list[str]) -> list[Path]:
@@ -1592,6 +2158,121 @@ def run_unmasked_leak_probe(workdir: Path, frontend: Path,
     return record
 
 
+#: Slice-7 unclosed-delimiter negative probe: the real slice-7 parser +
+#: wire modules driven by delimiter-truncated inputs only. Both runtimes
+#: must print the same deterministic refusal lines (fail-closed
+#: differential leg: the refusal stays observable, never silently
+#: parsed).
+NEGATIVE7_BADMAIN: str = """module Main (main) where
+
+import JsonWire (ascii, decodeMsg, encodeMsg, errOf, frameErrOf, parseMsgText)
+
+main :: IO ()
+main = do
+  putStrLn ("bad-quote=" ++ errOf (parseMsgText (ascii "\\"abc")))
+  putStrLn ("bad-brace=" ++ errOf (parseMsgText (ascii "{\\"a\\":1")))
+  putStrLn ("bad-bracket=" ++ errOf (parseMsgText (ascii "[1,2")))
+  putStrLn ("bad-trailing=" ++ errOf (parseMsgText (ascii "1 2")))
+  putStrLn ("bad-trunc=" ++ frameErrOf (decodeMsg [7, 0])
+    ++ "/" ++ frameErrOf (decodeMsg (take 7 (encodeMsg 5 [9, 9, 9]))))
+"""
+
+NEGATIVE7_MARKERS: tuple[str, ...] = (
+    "bad-quote=unclosed-quote",
+    "bad-brace=unclosed-brace",
+    "bad-bracket=unclosed-bracket",
+    "bad-trailing=trailing-input",
+    "bad-trunc=truncated-header/truncated-payload",
+)
+
+NEGATIVE7_UNCLOSED: dict[str, str] = dict(
+    fixture_slice7_sources(), **{"Main.hs": NEGATIVE7_BADMAIN})
+
+
+def run_unclosed_delim_probe(workdir: Path, frontend: Path,
+                             ghc: Path | None,
+                             build_root: Path, java_bin: str,
+                             closure_docs: list[Path] | None = None
+                             ) -> dict[str, object]:
+    """Verify unclosed delimiters refuse identically on both runtimes.
+
+    Compiles the slice-7 parser/wire modules with a refusal-only Main
+    as a real frontend ``-c`` batch, runs it under the native oracle,
+    links it through the real driver lane, and requires JVM stdout
+    byte-identical to the native stdout with every marker present.
+    """
+    udir = workdir / "neg-unclosed"
+    udir.mkdir(parents=True, exist_ok=True)
+    src_dir = udir / "src"
+    modules = write_closure(src_dir, NEGATIVE7_UNCLOSED)
+    jstg_dir, obj_dir = udir / "jstg", udir / "obj"
+    rc, err = compile_frontend_batch(frontend, src_dir, jstg_dir,
+                                     obj_dir, modules)
+    ok, bad = validate_docs(jstg_dir, [p.stem for p in modules])
+    record: dict[str, object] = {
+        "frontend_rc": rc,
+        "frontend_emitted": sorted(ok),
+        "frontend_missing": sorted(bad),
+        "frontend_stderr_tail": err[-300:],
+    }
+    if rc != 0 or bad or ghc is None:
+        record["holds"] = False
+        record["detail"] = ("frontend refused valid refusal-only source"
+                            " or no oracle")
+        return record
+    ok_nat, out_nat, detail_nat = compile_native(
+        ghc, src_dir, udir / "oracle")
+    record["native_ok"] = ok_nat
+    record["native_detail"] = detail_nat
+    record["native_stdout"] = out_nat.decode("utf-8", "replace")
+    if not ok_nat:
+        record["holds"] = False
+        return record
+    jvm_rec = link_and_run_jvm(
+        jstg_dir, sorted(ok), udir / "jvm-run", build_root, java_bin,
+        closure_docs=closure_docs)
+    record["jvm"] = jvm_rec
+    native_text = record["native_stdout"]
+    jvm_text = jvm_rec.get("jvm_stdout")
+    identical = (jvm_rec.get("ok") is True
+                 and isinstance(jvm_text, str)
+                 and jvm_text.encode("utf-8", "replace") == out_nat)
+    record["byte_identical_native"] = identical
+    record["holds"] = bool(
+        identical
+        and all(m in native_text for m in NEGATIVE7_MARKERS)
+        and all(m in str(jvm_text) for m in NEGATIVE7_MARKERS))
+    return record
+
+
+def run_corrupt_dep_probe(workdir: Path, frontend: Path) -> dict[str, object]:
+    """Verify a corrupted slice-7 dependency is refused fail-closed.
+
+    Truncates the real ``JsonWire`` dependency of the slice-7 graph
+    mid-definition; the frontend batch must exit nonzero with no
+    usable ``JsonWire`` document.
+    """
+    cdir = workdir / "neg-corrupt-dep"
+    cdir.mkdir(parents=True, exist_ok=True)
+    src_dir = cdir / "src"
+    fixture = fixture_slice7_sources()
+    fixture["JsonWire.hs"] = fixture["JsonWire.hs"][:400] + "\nbroken = (1 +\n"
+    modules = write_closure(src_dir, fixture)
+    jstg_dir, obj_dir = cdir / "jstg", cdir / "obj"
+    rc, err = compile_frontend_batch(frontend, src_dir, jstg_dir,
+                                     obj_dir, modules)
+    doc = jstg_dir / "JsonWire.jstg.json"
+    usable = False
+    if doc.is_file():
+        try:
+            json.loads(doc.read_text(encoding="utf-8"))
+            usable = True
+        except ValueError:
+            usable = False
+    return {"rc": rc, "refused": rc != 0 and not usable,
+            "detail": err[-300:]}
+
+
 def run_live_closure(workdir: Path, frontend: Path | None,
                      ghc: Path | None,
                      build_root: Path | None = None,
@@ -1699,7 +2380,7 @@ def fixture_for(name: str) -> tuple[
 
     The closure entry is ``None`` when the lane uses the driver's
     default closure set, otherwise the explicit closure-doc tuple the
-    link must be given (slice 5/6 need the genuine unit-``stm``
+    link must be given (slices 5/6/7 need the genuine unit-``stm``
     ``TQueue`` document). Returns ``(None, None, None)`` for unknown
     names.
     """
@@ -1711,6 +2392,9 @@ def fixture_for(name: str) -> tuple[
     if name == "slice6":
         return (fixture_slice6_sources(), EXPECTED_SLICE6_LINES,
                 SLICE6_CLOSURE_DOCS)
+    if name == "slice7":
+        return (fixture_slice7_sources(), EXPECTED_SLICE7_LINES,
+                SLICE7_CLOSURE_DOCS)
     if name == "closure":
         return (fixture_sources(), EXPECTED_LINES, None)
     return (None, None, None)
@@ -1725,7 +2409,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--build-root", default=None)
     ap.add_argument("--skip-jvm", action="store_true")
     ap.add_argument("--fixture", default="closure",
-                    choices=("closure", "slice4", "slice5", "slice6"),
+                    choices=("closure", "slice4", "slice5", "slice6",
+                             "slice7"),
                     help="closure fixture to run live (default: closure)")
     ap.add_argument("--write-report", action="store_true")
     args = ap.parse_args(argv)
