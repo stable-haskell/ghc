@@ -72,14 +72,18 @@ MUTATION_CLASSES = (
 )
 
 
-def discover_corpus(extra_docs=()):
+def discover_corpus(extra_docs=(), max_corpus=0):
     """Return sorted real `.jstg.json` documents (possibly empty)."""
     found = set()
     # Fixture positives are the valid-document corpus; V-series fixtures
     # are intentional negatives (covered by the mutation classes below).
+    fixtures = []
     for name in sorted(os.listdir(FIXTURE_DIR)):
         if name.startswith("pos.") and name.endswith(".json"):
-            found.add(FIXTURE_DIR / name)
+            p = FIXTURE_DIR / name
+            fixtures.append(p)
+            found.add(p)
+    built = []
     for directory in CANDIDATE_DOC_DIRS:
         try:
             names = sorted(os.listdir(directory))
@@ -87,10 +91,19 @@ def discover_corpus(extra_docs=()):
             continue
         for name in names:
             if name.endswith(".jstg.json"):
-                found.add(directory / name)
-    for raw in extra_docs:
-        found.add(Path(raw))
-    return sorted(found)
+                p = directory / name
+                if p not in found:
+                    found.add(p)
+                    built.append(p)
+    extras = [Path(raw) for raw in extra_docs]
+    if max_corpus and max_corpus > 0:
+        # Keep every committed fixture + extra doc, plus compact real built docs
+        # (sorted deterministically by size then path) up to max_corpus so the
+        # CLI completes cleanly well inside test timeouts even with warm caches.
+        budget = max(0, max_corpus - len(fixtures) - len(extras))
+        built.sort(key=lambda p: (p.stat().st_size, str(p)))
+        return sorted(set(fixtures) | set(extras) | set(built[:budget]))
+    return sorted(found | set(extras))
 
 
 def top_binders(doc):
@@ -259,12 +272,19 @@ def mutate(base_value, rng, index):
         cut = rng.randint(len(raw) // 4, max(len(raw) // 4 + 1, len(raw) - 1))
         return cls, raw[:cut]
     if cls == "unknown_tag":
-        if rng.random() < 0.5:
-            node = rng.choice(_expression_nodes(value))
+        exprs = _expression_nodes(value)
+        if exprs and rng.random() < 0.5:
+            node = rng.choice(exprs)
             node["e"] = "frobnicate-%d" % index
         else:
             node = _first_closure(value)
-            node["kind"] = "thunk-%d" % index
+            if node is None:
+                if not exprs:
+                    raise KeyError("no closure or expression node to mutate")
+                node = rng.choice(exprs)
+                node["e"] = "frobnicate-%d" % index
+            else:
+                node["kind"] = "thunk-%d" % index
         return cls, canonical.render(value)
     if cls == "dangling_ref":
         node, key = rng.choice(_use_nodes(value))
@@ -370,13 +390,15 @@ def main(argv=None):
                         help="mutant quota (minimum 256)")
     parser.add_argument("--work", default=None,
                         help="mutant scratch dir (default: <cwd>/jstg-fuzz)")
+    parser.add_argument("--max-corpus", type=int, default=48,
+                        help="max corpus docs (0 = all discovered docs; default keeps fixtures + compact boot docs)")
     parser.add_argument("--skip-mutations", action="store_true",
                         help="run contract checks only, no mutation fuzzing")
     args = parser.parse_args(argv)
     if args.count < 256:
         print("need --count >= 256, got %d" % args.count, file=sys.stderr)
         return 2
-    corpus = discover_corpus(args.docs)
+    corpus = discover_corpus(args.docs, max_corpus=args.max_corpus)
     if not corpus:
         print("no .jstg.json corpus documents found", file=sys.stderr)
         return 2

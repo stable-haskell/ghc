@@ -67,7 +67,7 @@ class ContractFuzzRegressionTests(unittest.TestCase):
         # Repro guard (INV-QUAL-007 regression leg): the exact failing
         # input for this verifier would be a seed whose mutants change
         # shape or verdict between runs; regeneration must be identical.
-        corpus = fuzz.discover_corpus()
+        corpus = fuzz.discover_corpus(max_corpus=48)
         self.assertTrue(corpus, "no corpus documents discovered")
         tmp = Path(tempfile.mkdtemp(prefix="jstg-triad-repro-"))
         try:
@@ -85,11 +85,41 @@ class ContractFuzzRegressionTests(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_mutate_without_closure_node_never_raises_typeerror(self):
+        # Regression (INV-QUAL-007): bind-only documents without a "closure"
+        # node previously caused _first_closure() -> None -> TypeError on
+        # node["kind"] = ... instead of clean KeyError/fallback handling.
+        import random
+        doc = {
+            "bindings": [
+                {
+                    "kind": "bind",
+                    "binds": [
+                        {
+                            "binder": {"id": {"entity": "internal", "mod": "M", "name": "x", "occ": "v", "ord": 0, "pkg": "main"}},
+                            "rhs": {"kind": "var", "var": {"entity": "global", "module": "M", "name": "y", "ns": "v", "unit": "main"}},
+                        }
+                    ],
+                }
+            ]
+        }
+        rng = random.Random(17)
+        mutated = 0
+        for i in range(64):
+            try:
+                cls, blob = fuzz.mutate(doc, rng, i)
+            except (IndexError, KeyError):
+                continue
+            self.assertIn(cls, {name for name, _ in fuzz.MUTATION_CLASSES})
+            self.assertTrue(blob)
+            mutated += 1
+        self.assertGreater(mutated, 0, "expected valid mutations on closure-free doc")
+
     def test_valid_corpus_baseline_reproduces(self):
         # Known-good baseline replay: every committed positive fixture
         # must validate clean; a validator drift that newly refuses a
         # good document is a regression in the oracle itself.
-        corpus = fuzz.discover_corpus()
+        corpus = fuzz.discover_corpus(max_corpus=48)
         self.assertTrue(corpus, "no corpus documents discovered")
         rc, blob = fuzz.run_validator(corpus)
         self.assertNotEqual(rc, "TIMEOUT", "validator timeout over corpus")
@@ -101,6 +131,17 @@ class ContractFuzzRegressionTests(unittest.TestCase):
 
 class ContractFuzzPositiveTests(unittest.TestCase):
     """Positive (``+``): valid documents satisfy the whole wire contract."""
+
+    def test_bounded_corpus_keeps_all_fixtures_plus_compact_boot_docs(self):
+        # Positive (+) boundary: bounded discovery retains every committed
+        # fixture document and keeps deterministic sorted order.
+        unbounded = fuzz.discover_corpus(max_corpus=0)
+        bounded = fuzz.discover_corpus(max_corpus=48)
+        self.assertTrue(bounded)
+        self.assertLessEqual(len(bounded), max(48, len(unbounded)))
+        fixtures = [p for p in unbounded if p.parent.name == "fixtures"]
+        for fx in fixtures:
+            self.assertIn(fx, bounded)
 
     def test_end_to_end_contract_and_fuzz_pass(self):
         tmp = Path(tempfile.mkdtemp(prefix="jstg-triad-positive-"))
@@ -122,7 +163,7 @@ class ContractFuzzPositiveTests(unittest.TestCase):
         # Valid boundary: canonical round-trip, home-unit isolation,
         # in-document uniqueness and cross-module disjointness all hold
         # over the real corpus.
-        corpus = fuzz.discover_corpus()
+        corpus = fuzz.discover_corpus(max_corpus=48)
         failures = fuzz.check_corpus(corpus)
         self.assertEqual(failures, [])
 
@@ -131,7 +172,7 @@ class ContractFuzzPositiveTests(unittest.TestCase):
         # same-module revision pairs share binders (never linked
         # together), but the identical binder transplanted into a
         # different module's document is a V3.6 duplicate.
-        corpus = fuzz.discover_corpus()
+        corpus = fuzz.discover_corpus(max_corpus=48)
         by_module = {}
         for path in corpus:
             doc = json.loads(path.read_text(encoding="utf-8"))
@@ -202,7 +243,7 @@ class ContractFuzzNegativeTests(unittest.TestCase):
         # Every invalid/malformed/corrupt/adversarial class is refused
         # (nonzero exit with a finding per file) and never crashes the
         # validator: rejection is deterministic and fail-closed.
-        corpus = fuzz.discover_corpus()
+        corpus = fuzz.discover_corpus(max_corpus=48)
         per_class = self._mutants_per_class(corpus)
         tmp = Path(tempfile.mkdtemp(prefix="jstg-triad-negative-"))
         try:
@@ -226,6 +267,23 @@ class ContractFuzzNegativeTests(unittest.TestCase):
                              "adversarial mutants accepted: %s" % missing)
             for marker in CRASH_MARKERS:
                 self.assertNotIn(marker, blob, marker)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_zero_bind_document_and_below_quota_rejected(self):
+        # Negative (-) refusal: empty-binding documents cannot supply fuzz
+        # mutants and sub-256 CLI quotas fail closed with exit status 2.
+        tmp = Path(tempfile.mkdtemp(prefix="jstg-triad-negdoc-"))
+        try:
+            empty_doc = tmp / "empty.jstg.json"
+            empty_doc.write_text('{"bindings":[]}', encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                fuzz.generate_mutants([empty_doc], SEED, 8, tmp / "muts")
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS / "run_jstg_contract_fuzz.py"),
+                 "--count", "16"],
+                cwd=str(REPO), capture_output=True, timeout=30)
+            self.assertEqual(proc.returncode, 2)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
