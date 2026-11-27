@@ -7003,6 +7003,20 @@ check-image-writer-codesign: ## Build and run the direct image-writer ad-hoc cod
 	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-codesign-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-codesign-check" +RTS -M384m -RTS
 
+.PHONY: check-image-writer-unwind
+check-image-writer-unwind: ## Build and run the image-writer Mach-O LC_FUNCTION_STARTS + __unwind_info + ELF64 .note.gnu.build-id audit gate (72 checks + external oracles)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/image-writer-unwind-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package process \
+	 -inative-hs/image-writer -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/image-writer/ImageWriterUnwindBuildIdCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-unwind-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-unwind-buildid-check"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-unwind-buildid-check" +RTS -M384m -RTS; \
+	EMITDIR="$(BUILD_ROOT)/native-cli/image-writer-unwind-emit"; mkdir -p "$$EMITDIR"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-unwind-buildid-check" "$$EMITDIR" +RTS -M384m -RTS
+
 check-clr-driver: ## Build and run the pure-Haskell CLR Phase 3 unified driver, SuppressGCTransition FFI, Cabal clr-sources, and daemon suite (167 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/clr-driver-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
