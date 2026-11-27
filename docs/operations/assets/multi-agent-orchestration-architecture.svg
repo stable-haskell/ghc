@@ -1,0 +1,330 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <!-- Subtle background grid pattern -->
+    <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#1e293b" opacity="0.65"/>
+    </pattern>
+
+    <!-- Soft ambient background glows (very restrained) -->
+    <radialGradient id="glowIndigo" cx="25%" cy="15%" r="45%">
+      <stop offset="0%" stop-color="#4f46e5" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#070b14" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowEmerald" cx="35%" cy="85%" r="45%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#070b14" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowAmber" cx="85%" cy="30%" r="40%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#070b14" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Card drop shadow -->
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+
+    <!-- Arrowhead markers -->
+    <marker id="arrowIndigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#818cf8"/>
+    </marker>
+    <marker id="arrowSky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="arrowEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#34d399"/>
+    </marker>
+  </defs>
+
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Monaco, Consolas, monospace; }
+    .title { font-size: 30px; font-weight: 700; fill: #f8fafc; letter-spacing: -0.5px; }
+    .subtitle { font-size: 14.5px; font-weight: 400; fill: #94a3b8; }
+    .tier-kicker { font-size: 11px; font-weight: 700; letter-spacing: 1.4px; }
+    .card-title { font-size: 20px; font-weight: 700; fill: #f8fafc; letter-spacing: -0.2px; }
+    .card-sub { font-size: 13px; font-weight: 500; fill: #94a3b8; }
+    .pill-txt { font-size: 12px; font-weight: 500; fill: #e2e8f0; }
+    .kpi-txt { font-size: 11.5px; font-weight: 600; }
+    .lane-title { font-size: 13px; font-weight: 600; fill: #f1f5f9; }
+    .lane-meta { font-size: 11px; font-weight: 500; fill: #94a3b8; }
+    .arrow-lbl { font-size: 11.5px; font-weight: 600; }
+    .tbl-hdr { font-size: 10.5px; font-weight: 700; fill: #64748b; letter-spacing: 0.8px; }
+    .tbl-cell { font-size: 12px; font-weight: 500; fill: #cbd5e1; }
+    .tbl-bold { font-size: 12px; font-weight: 700; fill: #f8fafc; }
+    .foot { font-size: 11.5px; font-weight: 500; fill: #64748b; }
+  </style>
+
+  <!-- Canvas Background -->
+  <rect width="1600" height="900" fill="#070b14"/>
+  <rect width="1600" height="900" fill="url(#dotGrid)"/>
+  <rect width="1600" height="900" fill="url(#glowIndigo)"/>
+  <rect width="1600" height="900" fill="url(#glowEmerald)"/>
+  <rect width="1600" height="900" fill="url(#glowAmber)"/>
+
+  <!-- Top Header -->
+  <text x="56" y="64" class="sans title">Tiered Multi-Agent Orchestration</text>
+  <text x="56" y="90" class="sans subtitle">High-Throughput Parallel Execution · Resource-Aware Scheduling · Structured Escalation</text>
+
+  <!-- Header Right Badges -->
+  <g transform="translate(1244, 42)">
+    <rect x="0" y="0" width="300" height="36" rx="8" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>
+    <circle cx="18" cy="18" r="4" fill="#34d399"/>
+    <text x="30" y="22" class="mono" font-size="11.5" font-weight="600" fill="#cbd5e1">4-ROLE CONTROL PLANE · 8+ LANES</text>
+  </g>
+  <line x1="56" y1="112" x2="1544" y2="112" stroke="#1e293b" stroke-width="1"/>
+
+  <!-- ====================================================================== -->
+  <!-- TIER 1: STRATEGIC SUPERVISOR (Gemini 4 Neon)                           -->
+  <!-- ====================================================================== -->
+  <g filter="url(#cardShadow)" transform="translate(56, 138)">
+    <rect x="0" y="0" width="984" height="156" rx="14" fill="#0f172a" stroke="#312e81" stroke-width="1.25"/>
+    <!-- Left accent bar -->
+    <rect x="0" y="0" width="5" height="156" rx="2.5" fill="#818cf8"/>
+    <!-- Kicker + Model Badge -->
+    <text x="26" y="30" class="mono tier-kicker" fill="#a5b4fc">TIER 01 · STRATEGIC SUPERVISOR</text>
+    <rect x="736" y="14" width="224" height="26" rx="6" fill="#1e1b4b" stroke="#4338ca" stroke-width="1"/>
+    <text x="848" y="31" text-anchor="middle" class="mono kpi-txt" fill="#c7d2fe">GEMINI 4 NEON · LOW-BURN</text>
+
+    <!-- Main Title -->
+    <text x="26" y="62" class="sans card-title">Architecture, Priority DAG &amp; Quality Governance</text>
+    <text x="26" y="84" class="sans card-sub">Sets invariants, ranks critical-path unblockers, audits UI/UX &amp; correctness, and balances fleet capacity on a 2h cadence.</text>
+
+    <!-- Capability Pills -->
+    <g transform="translate(26, 104)">
+      <rect x="0" y="0" width="196" height="32" rx="7" fill="#131c31" stroke="#334155" stroke-width="1"/>
+      <text x="98" y="20" text-anchor="middle" class="sans pill-txt">Priority DAG (P0 / P1 / P2)</text>
+
+      <rect x="208" y="0" width="218" height="32" rx="7" fill="#131c31" stroke="#334155" stroke-width="1"/>
+      <text x="317" y="20" text-anchor="middle" class="sans pill-txt">Resource Budgeting (L/M/H/X)</text>
+
+      <rect x="438" y="0" width="224" height="32" rx="7" fill="#131c31" stroke="#334155" stroke-width="1"/>
+      <text x="550" y="20" text-anchor="middle" class="sans pill-txt">Architecture &amp; Quality Audits</text>
+
+      <rect x="674" y="0" width="260" height="32" rx="7" fill="#131c31" stroke="#334155" stroke-width="1"/>
+      <text x="804" y="20" text-anchor="middle" class="sans pill-txt">Event-Driven + 2h Batched Telemetry</text>
+    </g>
+  </g>
+
+  <!-- Connector: Tier 1 -> Tier 2 -->
+  <line x1="548" y1="294" x2="548" y2="342" stroke="#818cf8" stroke-width="2" marker-end="url(#arrowIndigo)"/>
+  <rect x="414" y="305" width="268" height="22" rx="5" fill="#0b1120" stroke="#312e81" stroke-width="1"/>
+  <text x="548" y="320" text-anchor="middle" class="mono arrow-lbl" fill="#c7d2fe">WORK ORDERS · PRIORITY QUEUE</text>
+
+  <!-- ====================================================================== -->
+  <!-- TIER 2: EXECUTION DISPATCHER (Gemini 4 Hydrogen)                       -->
+  <!-- ====================================================================== -->
+  <g filter="url(#cardShadow)" transform="translate(56, 350)">
+    <rect x="0" y="0" width="984" height="156" rx="14" fill="#0f172a" stroke="#0c4a6e" stroke-width="1.25"/>
+    <!-- Left accent bar -->
+    <rect x="0" y="0" width="5" height="156" rx="2.5" fill="#38bdf8"/>
+    <!-- Kicker + Model Badge -->
+    <text x="26" y="30" class="mono tier-kicker" fill="#7dd3fc">TIER 02 · EXECUTION DISPATCHER</text>
+    <rect x="706" y="14" width="254" height="26" rx="6" fill="#082f49" stroke="#0284c7" stroke-width="1"/>
+    <text x="833" y="31" text-anchor="middle" class="mono kpi-txt" fill="#bae6fd">GEMINI 4 HYDROGEN · HIGH-FLOW</text>
+
+    <!-- Main Title -->
+    <text x="26" y="62" class="sans card-title">Rolling Pool Coordinator &amp; Integration Owner</text>
+    <text x="26" y="84" class="sans card-sub">Drives continuous worker queues, enforces disjoint worktrees &amp; build locks, and integrates verified batches onto master.</text>
+
+    <!-- Capability Pills -->
+    <g transform="translate(26, 104)">
+      <rect x="0" y="0" width="194" height="32" rx="7" fill="#131c31" stroke="#334155" stroke-width="1"/>
+      <text x="97" y="20" text-anchor="middle" class="sans pill-txt">Rolling Worktree Pools</text>
+
+      <rect x="206" y="0" width="208" height="32" rx="7" fill="#131c31" stroke="#334155" stroke-width="1"/>
+      <text x="310" y="20" text-anchor="middle" class="sans pill-txt">Build-Lock Serialization</text>
+
+      <rect x="426" y="0" width="246" height="32" rx="7" fill="#131c31" stroke="#334155" stroke-width="1"/>
+      <text x="549" y="20" text-anchor="middle" class="sans pill-txt">Batch Cherry-Pick &amp; Integration</text>
+
+      <rect x="684" y="0" width="250" height="32" rx="7" fill="#131c31" stroke="#334155" stroke-width="1"/>
+      <text x="809" y="20" text-anchor="middle" class="sans pill-txt">Wakeup Timers &amp; Stall Recovery</text>
+    </g>
+  </g>
+
+  <!-- Connector: Tier 2 -> Tier 3 (Fan-out) -->
+  <path d="M 548 506 L 548 524 L 220 524 L 220 554" fill="none" stroke="#38bdf8" stroke-width="1.75" marker-end="url(#arrowSky)"/>
+  <path d="M 548 506 L 548 554" fill="none" stroke="#38bdf8" stroke-width="1.75" marker-end="url(#arrowSky)"/>
+  <path d="M 548 506 L 548 524 L 876 524 L 876 554" fill="none" stroke="#38bdf8" stroke-width="1.75" marker-end="url(#arrowSky)"/>
+  <rect x="378" y="513" width="340" height="22" rx="5" fill="#0b1120" stroke="#0c4a6e" stroke-width="1"/>
+  <text x="548" y="528" text-anchor="middle" class="mono arrow-lbl" fill="#bae6fd">DISJOINT WORKTREES · RESOURCE SLOTTING</text>
+
+  <!-- ====================================================================== -->
+  <!-- TIER 3: PARALLEL WORKER FLEET (Muse Spark 1.3 + Remote -j8 Fleet)      -->
+  <!-- ====================================================================== -->
+  <g filter="url(#cardShadow)" transform="translate(56, 562)">
+    <rect x="0" y="0" width="984" height="284" rx="14" fill="#0f172a" stroke="#065f46" stroke-width="1.25"/>
+    <!-- Left accent bar -->
+    <rect x="0" y="0" width="5" height="284" rx="2.5" fill="#34d399"/>
+    <!-- Kicker + Model Badge -->
+    <text x="26" y="30" class="mono tier-kicker" fill="#6ee7b7">TIER 03 · PARALLEL EXECUTION FLEET</text>
+    <rect x="692" y="14" width="268" height="26" rx="6" fill="#064e3b" stroke="#059669" stroke-width="1"/>
+    <text x="826" y="31" text-anchor="middle" class="mono kpi-txt" fill="#a7f3d0">MUSE SPARK 1.3 · 8+ LANES</text>
+
+    <text x="26" y="60" class="sans card-title">Isolated End-to-End Implementation &amp; Verification Workers</text>
+
+    <!-- 2x2 Local Worker Grid -->
+    <g transform="translate(26, 78)">
+      <!-- Lane 1 -->
+      <rect x="0" y="0" width="310" height="72" rx="9" fill="#0b1324" stroke="#1e293b" stroke-width="1"/>
+      <rect x="12" y="12" width="30" height="18" rx="4" fill="#451a03" stroke="#d97706" stroke-width="0.8"/>
+      <text x="27" y="25" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#fbbf24">P0</text>
+      <rect x="48" y="12" width="54" height="18" rx="4" fill="#0c4a6e" stroke="#0284c7" stroke-width="0.8"/>
+      <text x="75" y="25" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#7dd3fc">CLASS M</text>
+      <text x="112" y="25" class="sans lane-title">Critical-Path Unblocker A</text>
+      <text x="12" y="54" class="mono lane-meta">wt-lane-a · 1-2c burst · ~1 GB · + / - / reg</text>
+
+      <!-- Lane 2 -->
+      <rect x="324" y="0" width="310" height="72" rx="9" fill="#0b1324" stroke="#1e293b" stroke-width="1"/>
+      <rect x="336" y="12" width="30" height="18" rx="4" fill="#451a03" stroke="#d97706" stroke-width="0.8"/>
+      <text x="351" y="25" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#fbbf24">P0</text>
+      <rect x="372" y="12" width="54" height="18" rx="4" fill="#0c4a6e" stroke="#0284c7" stroke-width="0.8"/>
+      <text x="399" y="25" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#7dd3fc">CLASS M</text>
+      <text x="436" y="25" class="sans lane-title">Critical-Path Unblocker B</text>
+      <text x="336" y="54" class="mono lane-meta">wt-lane-b · 1-2c burst · ~1 GB · + / - / reg</text>
+
+      <!-- Lane 3 -->
+      <rect x="0" y="84" width="310" height="72" rx="9" fill="#0b1324" stroke="#1e293b" stroke-width="1"/>
+      <rect x="12" y="96" width="30" height="18" rx="4" fill="#1e293b" stroke="#475569" stroke-width="0.8"/>
+      <text x="27" y="109" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#cbd5e1">P1</text>
+      <rect x="48" y="96" width="54" height="18" rx="4" fill="#064e3b" stroke="#10b981" stroke-width="0.8"/>
+      <text x="75" y="109" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#6ee7b7">CLASS L</text>
+      <text x="112" y="109" class="sans lane-title">Fast Tooling / Refactors (×4)</text>
+      <text x="12" y="138" class="mono lane-meta">wt-lane-c..f · 0.5c burst · 0.3 GB · 10 min</text>
+
+      <!-- Lane 4 -->
+      <rect x="324" y="84" width="310" height="72" rx="9" fill="#0b1324" stroke="#1e293b" stroke-width="1"/>
+      <rect x="336" y="96" width="30" height="18" rx="4" fill="#1e293b" stroke="#475569" stroke-width="0.8"/>
+      <text x="351" y="109" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#cbd5e1">P1</text>
+      <rect x="372" y="96" width="54" height="18" rx="4" fill="#3b0764" stroke="#a855f7" stroke-width="0.8"/>
+      <text x="399" y="109" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#d8b4fe">CLASS H</text>
+      <text x="436" y="109" class="sans lane-title">Heavy Build / Bench (Lock)</text>
+      <text x="336" y="138" class="mono lane-meta">wt-build · 1 serialized lock · 4-6c · 3 GB</text>
+
+      <!-- Remote Fleet Card -->
+      <rect x="652" y="0" width="282" height="156" rx="10" fill="#091522" stroke="#1e3a5f" stroke-width="1.2"/>
+      <rect x="668" y="14" width="60" height="18" rx="4" fill="#172554" stroke="#3b82f6" stroke-width="0.8"/>
+      <text x="698" y="27" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#93c5fd">CLASS X</text>
+      <text x="738" y="28" class="sans lane-title">Remote -j8 Fleet</text>
+      <text x="668" y="54" class="sans" font-size="12" fill="#94a3b8">Dedicated build &amp; test nodes</text>
+      <text x="668" y="72" class="sans" font-size="12" fill="#94a3b8">offload long-running suites:</text>
+      <rect x="668" y="88" width="250" height="24" rx="5" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>
+      <circle cx="680" cy="100" r="3.5" fill="#34d399"/>
+      <text x="690" y="104" class="mono" font-size="11" fill="#e2e8f0">Node A · Oracle Suite (-j8)</text>
+      <rect x="668" y="118" width="250" height="24" rx="5" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>
+      <circle cx="680" cy="130" r="3.5" fill="#38bdf8"/>
+      <text x="690" y="134" class="mono" font-size="11" fill="#e2e8f0">Node B · Target Matrix (-j8)</text>
+    </g>
+
+    <!-- Bottom Discipline Strip -->
+    <rect x="26" y="244" width="934" height="26" rx="6" fill="#07131d" stroke="#134e4a" stroke-width="0.9"/>
+    <text x="493" y="261" text-anchor="middle" class="mono" font-size="11" font-weight="500" fill="#99f6e4">Detached Sessions · Zero Supervisor Token Burn · Mandatory + / - / Regression Test Triads · Retained-Author Fixes</text>
+  </g>
+
+  <!-- ====================================================================== -->
+  <!-- RIGHT RAIL: ESCALATION & AUDIT (GPT-6 Astra) + RESOURCE MATRIX         -->
+  <!-- ====================================================================== -->
+
+  <!-- Escalation Routing Arrows (Left Tiers <-> Right Rail) -->
+  <!-- Tier 3 -> Tier 2 (Routine blocker escalation on right edge) -->
+  <path d="M 1040 642 L 1074 642 L 1074 446 L 1048 446" fill="none" stroke="#fbbf24" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrowAmber)"/>
+  <!-- Tier 2 -> Tier 1 (Collision / 2+ failed attempts) -->
+  <path d="M 1040 412 L 1074 412 L 1074 242 L 1048 242" fill="none" stroke="#fbbf24" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrowAmber)"/>
+  <!-- Tier 1 <-> Astra Senior Audit -->
+  <line x1="1040" y1="194" x2="1122" y2="194" stroke="#fbbf24" stroke-width="2" marker-end="url(#arrowAmber)"/>
+  <line x1="1130" y1="224" x2="1048" y2="224" stroke="#34d399" stroke-width="1.8" stroke-dasharray="4,3" marker-end="url(#arrowEmerald)"/>
+
+  <!-- Vertical escalation label -->
+  <g transform="translate(1089, 446) rotate(-90)">
+    <text x="0" y="0" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#fbbf24" letter-spacing="1.2">ESCALATION LADDER (2+ FAILS)</text>
+  </g>
+
+  <!-- TOP RIGHT CARD: SENIOR ADVERSARIAL REVIEW (GPT-6 Astra) -->
+  <g filter="url(#cardShadow)" transform="translate(1130, 138)">
+    <rect x="0" y="0" width="414" height="368" rx="14" fill="#0f172a" stroke="#92400e" stroke-width="1.35"/>
+    <!-- Top accent bar -->
+    <rect x="0" y="0" width="414" height="4" rx="2" fill="#fbbf24"/>
+
+    <text x="24" y="34" class="mono tier-kicker" fill="#fcd34d">ESCALATION · INDEPENDENT AUDIT</text>
+    <rect x="24" y="46" width="224" height="24" rx="6" fill="#451a03" stroke="#d97706" stroke-width="1"/>
+    <text x="136" y="62" text-anchor="middle" class="mono kpi-txt" fill="#fde68a">GPT-6 ASTRA · READ-ONLY</text>
+
+    <text x="24" y="102" class="sans card-title">Senior Adversarial Review</text>
+    <text x="24" y="124" class="sans card-sub">Invoked selectively — never on routine edits.</text>
+
+    <!-- Trigger Box 1 -->
+    <rect x="24" y="144" width="366" height="52" rx="8" fill="#131c31" stroke="#334155" stroke-width="1"/>
+    <text x="38" y="165" class="mono" font-size="11" font-weight="700" fill="#fbbf24">01 · ARCHITECTURE &amp; SEMANTICS FORKS</text>
+    <text x="38" y="184" class="sans" font-size="12" fill="#cbd5e1">Concurrency, memory ordering, ABI &amp; contract changes</text>
+
+    <!-- Trigger Box 2 -->
+    <rect x="24" y="206" width="366" height="52" rx="8" fill="#131c31" stroke="#334155" stroke-width="1"/>
+    <text x="38" y="227" class="mono" font-size="11" font-weight="700" fill="#fbbf24">02 · REPEATED BLOCKERS (2+ ATTEMPTS)</text>
+    <text x="38" y="246" class="sans" font-size="12" fill="#cbd5e1">Root-cause diagnosis before retrying or reassigning</text>
+
+    <!-- Trigger Box 3 -->
+    <rect x="24" y="268" width="366" height="52" rx="8" fill="#131c31" stroke="#334155" stroke-width="1"/>
+    <text x="38" y="289" class="mono" font-size="11" font-weight="700" fill="#34d399">03 · CLOSED-LOOP RETAINED-AUTHOR FIX</text>
+    <text x="38" y="308" class="sans" font-size="12" fill="#cbd5e1">CRITICAL / MAJOR findings return to original worker</text>
+
+    <text x="24" y="348" class="mono" font-size="10.5" fill="#94a3b8">Escalates in ← Amber · Verified rulings out → Emerald</text>
+  </g>
+
+  <!-- BOTTOM RIGHT CARD: RESOURCE-CLASS SCHEDULER -->
+  <g filter="url(#cardShadow)" transform="translate(1130, 530)">
+    <rect x="0" y="0" width="414" height="316" rx="14" fill="#0f172a" stroke="#1e293b" stroke-width="1.25"/>
+    <rect x="0" y="0" width="414" height="4" rx="2" fill="#38bdf8"/>
+
+    <text x="24" y="34" class="mono tier-kicker" fill="#7dd3fc">CAPACITY MODEL · BURST SCHEDULING</text>
+    <text x="24" y="62" class="sans" font-size="18" font-weight="700" fill="#f8fafc">Per-Job Resource Estimation</text>
+    <text x="24" y="83" class="sans" font-size="12.5" fill="#94a3b8">Idle agent overhead is ~160 MB; schedule by burst class.</text>
+
+    <!-- Table Header -->
+    <line x1="24" y1="100" x2="390" y2="100" stroke="#1e293b" stroke-width="1"/>
+    <text x="28" y="118" class="mono tbl-hdr">CLASS</text>
+    <text x="116" y="118" class="mono tbl-hdr">CPU BURST</text>
+    <text x="210" y="118" class="mono tbl-hdr">PEAK RAM</text>
+    <text x="294" y="118" class="mono tbl-hdr">PLACEMENT</text>
+    <line x1="24" y1="126" x2="390" y2="126" stroke="#1e293b" stroke-width="1"/>
+
+    <!-- Row L -->
+    <rect x="24" y="136" width="76" height="22" rx="4" fill="#064e3b" stroke="#10b981" stroke-width="0.8"/>
+    <text x="62" y="151" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#6ee7b7">L · Light</text>
+    <text x="116" y="151" class="mono tbl-cell">0.5–1c</text>
+    <text x="210" y="151" class="mono tbl-cell">0.3 GB</text>
+    <text x="294" y="151" class="sans tbl-bold">6–8 local</text>
+
+    <!-- Row M -->
+    <rect x="24" y="172" width="76" height="22" rx="4" fill="#0c4a6e" stroke="#0284c7" stroke-width="0.8"/>
+    <text x="62" y="187" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#7dd3fc">M · Med</text>
+    <text x="116" y="187" class="mono tbl-cell">1–2c</text>
+    <text x="210" y="187" class="mono tbl-cell">1.0 GB</text>
+    <text x="294" y="187" class="sans tbl-bold">3–4 local</text>
+
+    <!-- Row H -->
+    <rect x="24" y="208" width="76" height="22" rx="4" fill="#3b0764" stroke="#a855f7" stroke-width="0.8"/>
+    <text x="62" y="223" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#d8b4fe">H · Heavy</text>
+    <text x="116" y="223" class="mono tbl-cell">4–6c</text>
+    <text x="210" y="223" class="mono tbl-cell">3.0 GB</text>
+    <text x="294" y="223" class="sans tbl-bold">1 lock / remote</text>
+
+    <!-- Row X -->
+    <rect x="24" y="244" width="76" height="22" rx="4" fill="#172554" stroke="#3b82f6" stroke-width="0.8"/>
+    <text x="62" y="259" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#93c5fd">X · Suite</text>
+    <text x="116" y="259" class="mono tbl-cell">8c (-j8)</text>
+    <text x="210" y="259" class="mono tbl-cell">3.0 GB</text>
+    <text x="294" y="259" class="sans tbl-bold">Remote fleet</text>
+
+    <!-- Footer note inside card -->
+    <line x1="24" y1="280" x2="390" y2="280" stroke="#1e293b" stroke-width="1"/>
+    <text x="24" y="300" class="mono" font-size="10" fill="#94a3b8">Rule: Fill P0 unblockers first; P1/P2 fill Class L/M.</text>
+  </g>
+
+  <!-- Subtle Footer -->
+  <text x="56" y="876" class="mono foot">Tiered Control Plane · Strategic Supervisor → Execution Dispatcher → Parallel Worker Fleet + Selective Senior Escalation</text>
+  <text x="1544" y="876" text-anchor="end" class="mono foot">16:9 · 2026</text>
+</svg>

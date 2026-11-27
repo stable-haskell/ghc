@@ -28,10 +28,21 @@ contradictory older role prompts and workflow rules.
   Escalate genuine architecture decisions, ownership collisions, and hard resource
   breaches; keep consequential review and existing technical contracts intact.
 - Spawn as many concurrent `muse` workers and subagents as useful across isolated
-  worktrees and disjoint paths, scaled only by actual host capacity. Keep one
-  shared heavy build/test job at a time via the build lock. Preserve hard
-  host/product limits, sandboxing, cleanup, independent oracles, failures, and
-  no-push rules.
+  worktrees and disjoint paths, scaled only by actual host capacity (never impose
+  an artificial 4-slot cap; target `8–12` concurrent Class `L`/`M` `muse` lanes
+  whenever disjoint slices and host CPU/RAM permit). Keep one shared heavy
+  build/test job at a time via the build lock. Preserve hard host/product limits,
+  sandboxing, cleanup, independent oracles, failures, and no-push rules.
+- **Single-Runner / Zero-Thrash Dispatch Rule (Save Coordinator Tokens):**
+  Coordinators and dispatchers MUST launch parallel `muse exec` workers either
+  inside **one single consolidated queue-runner script** or as detached OS
+  processes (`subprocess.Popen(..., start_new_session=True)`), paired with
+  **one single bounded wakeup timer** (`20–60m`) to harvest and refill finished
+  lanes in one batched turn. **Never** launch separate per-slot background shell
+  tasks (`run_slot1.sh`, `run_slot2.sh`, …) that each wake the coordinator
+  independently and replay its full context window `N×` per hour. See
+  `docs/operations/THREE-TIER-MULTI-AGENT-PLAYBOOK.md` for the complete
+  Three-Tier + Escalation operating model and reusable launcher pattern.
 - Keep concise ownership, interfaces, next runnable outcome, and actual blockers
   in the existing CURRENT/status/handoff. Report working code and discriminating
   checks at meaningful milestones; reuse unchanged passed evidence.
