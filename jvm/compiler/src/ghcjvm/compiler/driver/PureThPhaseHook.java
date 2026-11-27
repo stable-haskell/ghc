@@ -162,6 +162,28 @@ import java.util.Set;
  * See Note [PureTH Slice 13 radix literals, short-circuit, and decl
  * splices] in {@code GhcJvm.Frontend.PureThSplice}.
  *
+ * <p>Slice 14 carries {@code #param} stringification, POSIX/ISO C99
+ * blue-paint self-referential macro hiding, and pure pattern splices
+ * with pure {@code Lift} dictionaries: a lone {@code #param} (or
+ * {@code #__VA_ARGS__}) renders the normalized oracle spelling
+ * (blank edges stripped, interior blank runs collapsed to one
+ * space, {@code \} and {@code "} escaped); a sweep that reproduces
+ * an earlier line state returns it instead of looping, so {@code
+ * #define F(x) F(x)} calls and mutually recursive {@code #define A
+ * B} / {@code #define B A} uses expand finitely -- byte-identical
+ * to the {@code clang -E} oracle -- without consuming {@link
+ * #MAX_CPP_EXPAND_DEPTH} or {@link #MAX_CPP_EXPAND_BYTES}, while
+ * genuine fan-out ({@code #define BOMB BOMB BOMB}) never repeats a
+ * state and keeps the Slice 11 budget refusal; closed {@code [p|
+ * ... |]} pattern quotes pass once their payload is pure ({@link
+ * #hasPatSplice}, {@link #purePatSplicesForCheck}, {@link
+ * #pureLiftDictsForCheck}) while {@code runIO}, {@code qRunIO},
+ * {@code unsafePerformIO}, {@code qAddForeignFile*}, {@code
+ * qAddModFinalizer}, and {@code ..} dependency escapes keep their
+ * fail-closed refusals. See Note [PureTH Slice 14 stringification,
+ * blue paint, and pattern splices] in {@code
+ * GhcJvm.Frontend.PureThSplice}.
+ *
  * <p>See Note [Frontend PhaseHooks Seam] in PhaseHooks.
  *
  * <p>See Note [DriverPhaseHooks Composition Order] in
@@ -548,6 +570,31 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   private static final List<String> PURE_DECL_SPLICES = List.of(
       "qNewName", "newName", "addDependentFile");
+
+  /**
+   * Pattern-splice builder vocabulary covered by Slice 14 (See Note
+   * [PureTH Slice 14 stringification, blue paint, and pattern
+   * splices] in {@code GhcJvm.Frontend.PureThSplice}): the pure
+   * {@code Q Pat} combinators upstream pattern splices build quoted
+   * patterns with. Naming one alongside a splice marker stays pure;
+   * only a banned token refuses. Older vocabulary lists are
+   * untouched: earlier slices pin their exact contents.
+   */
+  private static final List<String> PURE_PAT_SPLICES = List.of(
+      "conP", "varP", "tupP", "listP", "wildP",
+      "litP", "sigP", "viewP", "tildeP", "bangP");
+
+  /**
+   * Lift-dictionary vocabulary covered by Slice 14 (See Note [PureTH
+   * Slice 14 stringification, blue paint, and pattern splices] in
+   * {@code GhcJvm.Frontend.PureThSplice}): the pure {@code Lift}
+   * class, its deriving extension spelled both ways, and its
+   * quotation methods. Naming one alongside a splice marker stays
+   * pure; only a banned token refuses. Older vocabulary lists are
+   * untouched: earlier slices pin their exact contents.
+   */
+  private static final List<String> PURE_LIFT_DICTS = List.of(
+      "Lift", "DeriveLift", "DerivingLift", "lift", "liftTyped");
 
   /**
    * Quasiquote-direction vocabulary covered by Slice 6 (See Note
@@ -994,10 +1041,10 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       if (CPP_DIRECTIVE_WORDS.contains(word[0])) {
         gateDirective(pass, origLine, maskedLine, word[0], word[1]);
       } else {
-        gateContent(pass, maskedLine);
+        gateContent(pass, maskedLine, origLine);
       }
     } else {
-      gateContent(pass, maskedLine);
+      gateContent(pass, maskedLine, origLine);
     }
   }
 
@@ -1005,12 +1052,18 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    * Emits a content line when live, expanding macros and token pastes
    * within the deterministic depth and byte budget. A bomb that
    * neither converges nor fits records the first diagnostic under
-   * {@code CatCppError} instead of hanging the build.
+   * {@code CatCppError} instead of hanging the build. Structure comes
+   * from the masked line (so lexeme-hidden macros never fire) while
+   * call arguments are read off the length-aligned original line (so
+   * stringified string literals substitute raw, exactly as the oracle
+   * spells them). Mirrors the Haskell {@code gateContent}. See Note
+   * [PureTH Slice 14 stringification, blue paint, and pattern
+   * splices] in {@code GhcJvm.Frontend.PureThSplice}.
    */
-  static void gateContent(GatePass pass, String maskedLine) {
+  static void gateContent(GatePass pass, String maskedLine, String origLine) {
     if (pass.live()) {
       GateExpansion expanded =
-          expandGateLine(pass.env.objects, pass.env.funcs, maskedLine);
+          expandGateLine(pass.env.objects, pass.env.funcs, maskedLine, origLine);
       pass.out.add(expanded.text());
       if (expanded.error() != null && pass.cppError == null) {
         pass.cppError = expanded.error();
@@ -1410,23 +1463,64 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   }
 
   /**
+   * Renders one stringified macro argument in the POSIX/ISO C99
+   * spelling the {@code clang -E} oracle renders: blank edges
+   * stripped, every interior blank run collapsed to a single space,
+   * and every backslash and double quote escaped, wrapped in double
+   * quotes. Single-space, quote-free arguments render exactly as
+   * before, so every Slice 12 shape is unchanged. Mirrors the
+   * Haskell {@code stringifyGateArg}. See Note [PureTH Slice 14
+   * stringification, blue paint, and pattern splices] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  static String stringifyGateArg(String arg) {
+    String trimmed = trimGate(arg);
+    StringBuilder collapsed = new StringBuilder(trimmed.length() + 2);
+    int i = 0;
+    while (i < trimmed.length()) {
+      char c = trimmed.charAt(i);
+      if (isBlank(c)) {
+        int j = i;
+        while (j < trimmed.length() && isBlank(trimmed.charAt(j))) {
+          j++;
+        }
+        if (j < trimmed.length()) {
+          collapsed.append(' ');
+        }
+        i = j;
+      } else if (c == '\\') {
+        collapsed.append("\\\\");
+        i++;
+      } else if (c == '"') {
+        collapsed.append("\\\"");
+        i++;
+      } else {
+        collapsed.append(c);
+        i++;
+      }
+    }
+    return "\"" + collapsed + "\"";
+  }
+
+  /**
    * Substitutes bound parameters into a function body: parameter
    * names match on identifier boundaries (literals shielded). A lone
-   * {@code #param} stringifies its argument into a string literal
-   * (blanks tolerated between {@code #} and the name, so {@code #
-   * __VA_ARGS__} stringifies like {@code #__VA_ARGS__}); {@code ##}
-   * pastes after substitution (see {@link #applyTokenPaste}), so
-   * {@code CAT(run, IO)} becomes {@code runIO} exactly as the oracle
-   * pastes it. A variadic call additionally substitutes the joined
-   * trailing arguments for {@code __VA_ARGS__} after {@link
-   * #applyVaCommaSwallow} settles the GNU comma extension; a fixed
-   * body mentioning {@code __VA_ARGS__} stays verbatim, so it can
-   * only refuse, never pass. See Note [PureTH Slice 10 error
-   * diagnostics, variadic macros, and quoted AST shapes] and See
-   * Note [PureTH Slice 11 comment-aware CPP, token pasting, and
-   * expansion budgets] and See Note [PureTH Slice 12 include DAGs,
-   * VA-ANSI rendering, and reify descriptors] in {@code
-   * GhcJvm.Frontend.PureThSplice}.
+   * {@code #param} stringifies its argument through {@link
+   * #stringifyGateArg} (blanks tolerated between {@code #} and the
+   * name, so {@code # __VA_ARGS__} stringifies like {@code
+   * #__VA_ARGS__}); {@code ##} pastes after substitution (see {@link
+   * #applyTokenPaste}), so {@code CAT(run, IO)} becomes {@code runIO}
+   * exactly as the oracle pastes it. A variadic call additionally
+   * substitutes the joined trailing arguments for {@code __VA_ARGS__}
+   * after {@link #applyVaCommaSwallow} settles the GNU comma
+   * extension; a fixed body mentioning {@code __VA_ARGS__} stays
+   * verbatim, so it can only refuse, never pass. See Note [PureTH
+   * Slice 10 error diagnostics, variadic macros, and quoted AST
+   * shapes] and See Note [PureTH Slice 11 comment-aware CPP, token
+   * pasting, and expansion budgets] and See Note [PureTH Slice 12
+   * include DAGs, VA-ANSI rendering, and reify descriptors] and See
+   * Note [PureTH Slice 14 stringification, blue paint, and pattern
+   * splices] in {@code GhcJvm.Frontend.PureThSplice}.
    */
   static String substFuncArgs(List<String> params, List<String> args, String body) {
     Map<String, String> bound = new LinkedHashMap<>();
@@ -1478,7 +1572,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
             arg = vaText;
           }
           if (named != null && arg != null) {
-            out.append('"').append(arg).append('"');
+            out.append(stringifyGateArg(arg));
             i = k + named[0].length();
           } else {
             out.append('#');
@@ -2457,23 +2551,42 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    * Expands object-like macros, well-formed function-like calls, and
    * token pastes on one line to a bounded fixpoint within the
    * deterministic depth and byte budget. Anything malformed (an
-   * unterminated call or an arity mismatch) stays verbatim, so it can
-   * only refuse, never pass.
+   * unterminated call, an arity mismatch, or an original line the
+   * mask misaligns) stays verbatim, so it can only refuse, never
+   * pass. A sweep that reproduces an earlier line state returns it
+   * instead of looping, so self-referential and mutually recursive
+   * macros expand finitely without consuming the depth or byte
+   * budgets; genuine fan-out never repeats a state and keeps the
+   * budget refusal. Structure comes from the masked line while call
+   * arguments are read off the length-aligned original line, so
+   * stringified string literals substitute raw exactly as the oracle
+   * spells them. Mirrors the Haskell {@code expandGateLine}. See
+   * Note [PureTH Slice 14 stringification, blue paint, and pattern
+   * splices] in {@code GhcJvm.Frontend.PureThSplice}.
    */
   static GateExpansion expandGateLine(
-      Map<String, String> objects, Map<String, FuncMacro> funcs, String line) {
-    String current = line;
+      Map<String, String> objects, Map<String, FuncMacro> funcs,
+      String maskedLine, String origLine) {
+    List<String> seen = new ArrayList<>();
+    seen.add(maskedLine);
+    String current = maskedLine;
+    String currentOrig = origLine;
     for (int n = 0; n < MAX_CPP_EXPAND_DEPTH; n++) {
       if (current.length() > MAX_CPP_EXPAND_BYTES) {
         return new GateExpansion(
             "macro expansion exceeds " + MAX_CPP_EXPAND_BYTES + " bytes",
             current.substring(0, MAX_CPP_EXPAND_BYTES));
       }
-      String next = applyTokenPaste(expandOnce(objects, funcs, current));
+      String next = applyTokenPaste(expandOnce(objects, funcs, current, currentOrig));
       if (next.equals(current)) {
         return new GateExpansion(null, current);
       }
+      if (seen.contains(next)) {
+        return new GateExpansion(null, next);
+      }
+      seen.add(next);
       current = next;
+      currentOrig = next;
     }
     if (current.length() > MAX_CPP_EXPAND_BYTES) {
       return new GateExpansion(
@@ -2483,19 +2596,30 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     return new GateExpansion("macro expansion exceeds recursion depth", current);
   }
 
-  /** One identifier-substitution sweep, literals shielded. */
+  /**
+   * One identifier-substitution sweep, literals shielded. Structure
+   * (macro names, call parens, literals) comes from the masked line
+   * while call arguments are read off the length-aligned original
+   * line, so string literals inside arguments substitute raw exactly
+   * as the oracle spells them; source-lexeme interiors stay blanked
+   * in the output. Mirrors the Haskell {@code expandGateLine}
+   * sweep. See Note [PureTH Slice 14 stringification, blue paint,
+   * and pattern splices] in {@code GhcJvm.Frontend.PureThSplice}.
+   */
   static String expandOnce(
-      Map<String, String> objects, Map<String, FuncMacro> funcs, String line) {
-    StringBuilder out = new StringBuilder(line.length() + 16);
+      Map<String, String> objects, Map<String, FuncMacro> funcs,
+      String masked, String orig) {
+    String src = orig.length() == masked.length() ? orig : masked;
+    StringBuilder out = new StringBuilder(masked.length() + 16);
     int i = 0;
-    while (i < line.length()) {
-      char c = line.charAt(i);
-      if (c == '"') {
-        String[] lit = takeGateString(line.substring(i));
+    while (i < masked.length()) {
+      char mc = masked.charAt(i);
+      if (mc == '"') {
+        String[] lit = takeGateString(masked.substring(i));
         out.append(lit[0]);
         i += lit[0].length();
-      } else if (c == '\'') {
-        String lit = takeGateCharLit(line.substring(i));
+      } else if (mc == '\'') {
+        String lit = takeGateCharLit(masked.substring(i));
         if (lit == null) {
           out.append('\'');
           i++;
@@ -2503,13 +2627,14 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
           out.append(lit);
           i += lit.length();
         }
-      } else if (isGateIdentStart(c)) {
+      } else if (isGateIdentStart(mc)) {
         int j = i + 1;
-        while (j < line.length() && isGateIdentChar(line.charAt(j))) {
+        while (j < masked.length() && isGateIdentChar(masked.charAt(j))) {
           j++;
         }
-        String name = line.substring(i, j);
-        String after = line.substring(j);
+        String name = masked.substring(i, j);
+        String maskedAfter = masked.substring(j);
+        String origAfter = src.substring(j);
         String body = objects.get(name);
         if (body != null) {
           out.append(body);
@@ -2517,18 +2642,19 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
           continue;
         }
         FuncMacro func = funcs.get(name);
-        if (func == null || !after.startsWith("(")) {
+        if (func == null || !maskedAfter.startsWith("(") || !origAfter.startsWith("(")) {
           out.append(name);
           i = j;
           continue;
         }
-        FuncCall call = takeFuncCallArgs(after.substring(1));
-        if (call == null) {
+        FuncCall maskedCall = takeFuncCallArgs(maskedAfter.substring(1));
+        FuncCall origCall = takeFuncCallArgs(origAfter.substring(1));
+        if (maskedCall == null || origCall == null) {
           out.append(name);
           i = j;
           continue;
         }
-        List<String> actual = call.args();
+        List<String> actual = origCall.args();
         List<String> callFixed = fixedParamsOf(func.params());
         if (callFixed.isEmpty()
             && actual.size() == 1
@@ -2547,9 +2673,9 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
           continue;
         }
         out.append(substFuncArgs(func.params(), actual, func.body()));
-        i = j + (after.length() - call.rest().length());
+        i = j + (maskedAfter.length() - maskedCall.rest().length());
       } else {
-        out.append(c);
+        out.append(mc);
         i++;
       }
     }
@@ -3382,6 +3508,30 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     return countToken("[||", source) >= 2
         || countToken("$$(", source) >= 2
         || (source.contains("[||") && source.contains("$$("));
+  }
+
+  /**
+   * Whether the source carries a closed {@code [p| ... |]} pattern
+   * quote: the {@code [p|} opener with a later {@code |]} closer.
+   * Already splice-marked by the Slice 3 token table, so the verdict
+   * stays with {@link #findImpurity}; an unclosed {@code [p|} stays
+   * ill-scoped. A false positive only ever costs a scan, never a
+   * wrong refusal. Mirrors the Haskell {@code hasPatSplice}. See
+   * Note [PureTH Slice 14 stringification, blue paint, and pattern
+   * splices] in {@code GhcJvm.Frontend.PureThSplice}.
+   */
+  public static boolean hasPatSplice(String source) {
+    Objects.requireNonNull(source, "source");
+    for (int i = 0; i + 2 < source.length(); i++) {
+      if (source.charAt(i) == '['
+          && source.charAt(i + 1) == 'p'
+          && source.charAt(i + 2) == '|') {
+        if (source.substring(i + 3).contains("|]")) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** Counts non-overlapping occurrences of a token. */
@@ -4298,6 +4448,26 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   static List<String> pureDeclSplicesForCheck() {
     return List.copyOf(PURE_DECL_SPLICES);
+  }
+
+  /**
+   * Pattern-splice vocabulary covered by Slice 14, for the check
+   * harness. The returned list is a copy; mutating it never affects
+   * the gate. See Note [PureTH Slice 14 stringification, blue paint,
+   * and pattern splices] in {@code GhcJvm.Frontend.PureThSplice}.
+   */
+  static List<String> purePatSplicesForCheck() {
+    return List.copyOf(PURE_PAT_SPLICES);
+  }
+
+  /**
+   * Lift-dictionary vocabulary covered by Slice 14, for the check
+   * harness. The returned list is a copy; mutating it never affects
+   * the gate. See Note [PureTH Slice 14 stringification, blue paint,
+   * and pattern splices] in {@code GhcJvm.Frontend.PureThSplice}.
+   */
+  static List<String> pureLiftDictsForCheck() {
+    return List.copyOf(PURE_LIFT_DICTS);
   }
 
   /**

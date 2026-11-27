@@ -41,7 +41,8 @@ public final class PureThPhaseHookCheck {
       boundariesAndChaining();
       refusesClosedEndToEnd(scratch);
       slice13RadixShortCircuitAndDeclSplices();
-      System.out.println("PureThPhaseHookCheck: 7/7 legs green");
+      slice14StringifyBluePaintAndPatSplices();
+      System.out.println("PureThPhaseHookCheck: 8/8 legs green");
     } finally {
       deleteTree(scratch);
     }
@@ -309,6 +310,110 @@ public final class PureThPhaseHookCheck {
     assertEquals(List.of("qNewName", "newName", "addDependentFile"),
         PureThPhaseHook.pureDeclSplicesForCheck(), "decl-splice vocabulary named");
     System.out.println("radix, short-circuit, and decl splices agree on both sides");
+  }
+
+  /**
+   * Slice 14: normalized stringification, blue-paint self-reference
+   * and mutual recursion, pattern splices, and Lift dictionaries.
+   * See Note [PureTH Slice 14 stringification, blue paint, and
+   * pattern splices] in {@code GhcJvm.Frontend.PureThSplice}.
+   */
+  private static void slice14StringifyBluePaintAndPatSplices() {
+    assertEquals("\"hello world\"",
+        PureThPhaseHook.stringifyGateArg("hello   world"), "blank runs collapse");
+    assertEquals("\"spaced out\"",
+        PureThPhaseHook.stringifyGateArg("  spaced   out  "), "blank edges strip");
+    assertEquals("\"1, 2, 3\"",
+        PureThPhaseHook.stringifyGateArg("1,  2,   3"), "va pack normalizes");
+    assertEquals("\"\\\"a\\\\\\\"b\\\" c\"",
+        PureThPhaseHook.stringifyGateArg("\"a\\\"b\"  c"), "quotes and backslashes escape");
+    assertEquals("\"\"", PureThPhaseHook.stringifyGateArg(""), "empty stringifies");
+    assertEquals("\"hello\"",
+        PureThPhaseHook.stringifyGateArg("hello"), "plain arguments unchanged");
+    PureThPhaseHook.CppDefineEnv empty = new PureThPhaseHook.CppDefineEnv();
+    String blueSrc = "#define F14(x) F14(x)\n#define A14 B14\n#define B14 A14\n"
+        + "#define F14a(x) G14a(x)\n#define G14a(x) F14a(x)\n"
+        + "u14 = F14(1)\nv14 = A14\nw14 = F14a(1)\nval14 = $(litE (integerL 1))\n";
+    String blueExpanded = PureThPhaseHook.expandCppForGate(empty, blueSrc);
+    assertTrue(blueExpanded.contains("u14 = F14(1)"),
+        "self-reference converges: " + blueExpanded);
+    assertTrue(blueExpanded.contains("v14 = A14"),
+        "mutual recursion returns the repeated state: " + blueExpanded);
+    assertTrue(blueExpanded.contains("w14 = F14a(1)"),
+        "mutual function-like recursion terminates: " + blueExpanded);
+    assertTrue(PureThPhaseHook.cppErrorForCheck(empty, blueSrc).isEmpty(),
+        "blue-paint shapes consume no budget");
+    assertTrue(PureThPhaseHook.evaluateSource("M", blueSrc).isEmpty(),
+        "blue-paint shapes pass");
+    assertTrue(PureThPhaseHook.evaluateSource("M", blueSrc)
+        .equals(PureThPhaseHook.evaluateSource("M", blueSrc)), "blue-paint verdicts deterministic");
+    Optional<DriverPhaseHooks.HookRefusal> bombRefused = PureThPhaseHook.evaluateSource("M",
+        "module M where\nimport Language.Haskell.TH\n"
+            + "#define BOMB14 BOMB14 BOMB14\nval14 = $(BOMB14)\n");
+    assertTrue(bombRefused.isPresent(), "fan-out still breaches the budget");
+    assertTrue(bombRefused.get().reason().contains("CatCppError"), "bomb names CatCppError");
+    assertTrue(PureThPhaseHook.hasPatSplice("f14 = $(lamE [[p| _ |]] [| 7 |])"),
+        "closed [p|] recognized");
+    assertTrue(!PureThPhaseHook.hasPatSplice("f14 = $(lamE [p| _ ])"),
+        "unclosed [p|] is not a pattern splice");
+    assertTrue(!PureThPhaseHook.hasPatSplice("x14 = $(1 + 2)"),
+        "plain splice has no pattern quote");
+    assertEquals(List.of("conP", "varP", "tupP", "listP", "wildP",
+        "litP", "sigP", "viewP", "tildeP", "bangP"),
+        PureThPhaseHook.purePatSplicesForCheck(), "pat-splice vocabulary named");
+    assertEquals(List.of("Lift", "DeriveLift", "DerivingLift", "lift", "liftTyped"),
+        PureThPhaseHook.pureLiftDictsForCheck(), "lift vocabulary named");
+    assertTrue(PureThPhaseHook.evaluateSource("M",
+        "module M where\nimport Language.Haskell.TH\nf14 = $(lamE [[p| _ |]] [| 7 |])\n")
+        .isEmpty(), "pattern quote passes");
+    assertTrue(PureThPhaseHook.evaluateSource("M",
+        "module M where\nimport Language.Haskell.TH\n"
+            + "{-# LANGUAGE DeriveLift #-}\ndata P14 = P14 Int Int deriving Lift\n"
+            + "v14 = $(lift (P14 1 2))\nw14 = $$(liftTyped (P14 3 4))\n")
+        .isEmpty(), "lift dictionaries pass");
+    assertRefuses("runIO", "CatRunIO",
+        "module M where\nimport Language.Haskell.TH\n"
+            + "v14 = $(do { p <- [p| Just x14 |]; _ <- runIO (return 1); lift (1 :: Int) })\n");
+    assertRefuses("qRunIO", "CatRunIO",
+        "module M where\nimport Language.Haskell.TH\n"
+            + "v14 = $(do { _ <- qRunIO getLine; lift (1 :: Int) })\n");
+    assertRefuses("unsafePerformIO", "CatUnsafePerform",
+        "module M where\nimport Language.Haskell.TH\nv14 = $(lift (unsafePerformIO (return 1)))\n");
+    assertRefuses("qAddForeignFile", "CatFileIO",
+        "module M where\nimport Language.Haskell.TH\n"
+            + "setup14 = $(do { qAddForeignFile \"c14\" \"o14\"; litE (integerL 1) })\n");
+    assertRefuses("qAddForeignFilePath", "CatFileIO",
+        "module M where\nimport Language.Haskell.TH\n"
+            + "setup14 = $(do { qAddForeignFilePath \"c14\" \"o14\"; litE (integerL 1) })\n");
+    assertRefuses("qAddModFinalizer", "CatRunIO",
+        "module M where\nimport Language.Haskell.TH\n"
+            + "v14 = $(do { qAddModFinalizer (return ()); litE (integerL 1) })\n");
+    assertRefuses("addDependentFile", "CatFileIO",
+        "module M where\nimport Language.Haskell.TH\n"
+            + "v14 = $(do { addDependentFile \"../evil14.txt\"; lift (1 :: Int) })\n");
+    assertRefuses("runIO", "CatRunIO",
+        "module M where\nimport Language.Haskell.TH\n"
+            + "#define S14(x) #x\ns14 = S14(runIO  x)\nval14 = $(litE (integerL 1))\n");
+    assertRefuses("runIO", "CatRunIO",
+        "module M where\nimport Language.Haskell.TH\n"
+            + "#define A14 B14\n#define B14 runIO\nv14 = $(A14)\n");
+    System.out.println("stringify, blue paint, and pattern splices agree on both sides");
+  }
+
+  /** Fails closed with attribution and determinism, or throws. */
+  private static void assertRefuses(String token, String category, String source) {
+    Optional<DriverPhaseHooks.HookRefusal> first =
+        PureThPhaseHook.evaluateSource("M", source);
+    assertTrue(first.isPresent(), "Slice 14 refuses " + token);
+    assertEquals("beforeFrontend", first.get().stage(), "refusal names the stage: " + token);
+    assertTrue(first.get().reason().contains(category),
+        "refusal names the category: " + token);
+    assertTrue(first.get().reason().contains(token),
+        "refusal names the symbol: " + token);
+    assertTrue(first.get().reason().contains("no iserv"),
+        "refusal records the hermetic boundary: " + token);
+    assertEquals(first, PureThPhaseHook.evaluateSource("M", source),
+        "refusal is deterministic: " + token);
   }
 
   private static SourceDriver.Request fastRequestAt(Path scratch, Path output) {

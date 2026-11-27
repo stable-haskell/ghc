@@ -142,6 +142,26 @@
 -- so an in-sandbox relative literal passes exactly like
 -- @qAddDependentFile@ while @..@ escapes and absolute paths refuse.
 --
+-- Slice 14 carries @#param@ stringification, POSIX\/ISO C99 blue-paint
+-- self-referential macro hiding, and pure pattern splices with pure
+-- @Lift@ dictionaries
+-- (See Note [PureTH Slice 14 stringification, blue paint, and pattern splices]):
+-- a lone @#param@ (or @#__VA_ARGS__@) renders the normalized oracle
+-- spelling (blank edges stripped, interior blank runs collapsed to one
+-- space, @\\@ and @"@ escaped); a sweep that reproduces an earlier
+-- line state returns it instead of looping, so @#define F(x) F(x)@
+-- calls and mutually recursive @#define A B@ \/ @#define B A@ uses
+-- expand finitely -- byte-identical to the @clang -E@ oracle -- without
+-- consuming 'maxCppExpandDepth' or 'maxCppExpandBytes', while genuine
+-- fan-out (@#define BOMB BOMB BOMB@) never repeats a state and keeps
+-- the Slice 11 budget refusal; closed @[p| ... |]@ pattern quotes pass
+-- once their payload is pure ('hasPatSplice' recognises them,
+-- 'purePatSplices' names the pure @Q Pat@ builders, and 'pureLiftDicts'
+-- names the pure @Lift@ dictionary vocabulary) while @runIO@,
+-- @qRunIO@, @unsafePerformIO@, @qAddForeignFile*@,
+-- @qAddModFinalizer@, and @..@ dependency escapes keep their
+-- fail-closed refusals.
+--
 -- See Note [Frontend PhaseHooks Seam] in PhaseHooks.
 module GhcJvm.Frontend.PureThSplice
   ( ImpurityHit (..)
@@ -158,6 +178,10 @@ module GhcJvm.Frontend.PureThSplice
   , pureTypedQueries
   , pureReifyQueries
   , pureDeclSplices
+  , hasPatSplice
+  , purePatSplices
+  , pureLiftDicts
+  , stringifyGateArg
   , normalizeIncludePath
   , includeDepOrder
   , fnv1aHash
@@ -1049,6 +1073,97 @@ pureDeclSplices =
   , "newName"
   , "addDependentFile"
   ]
+
+-- Note [PureTH Slice 14 stringification, blue paint, and pattern splices]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 14 closes the three gaps Slice 13 left against the pinned
+-- @clang -E@ oracle and real Stackage 9.14 packages, which stringify
+-- macro arguments, guard configuration with self-referential macros,
+-- and match patterns and lift values through Template Haskell:
+--
+-- * Stringification: a lone @#param@ (or @#__VA_ARGS__@) renders the
+--   POSIX\/ISO C99 spelling the oracle renders ('stringifyGateArg'):
+--   blank edges stripped, every interior blank run collapsed to one
+--   space, and every @\\@ and @"@ escaped, wrapped in double quotes.
+--   @S(hello   world)@ renders @"hello world"@, @V(1,  2,   3)@
+--   renders @"1, 2, 3"@, and @S("a\"b"  c)@ renders
+--   @"\"a\\\"b\" c"@, each byte-identical to @clang -E@. Single-space,
+--   quote-free arguments render exactly as before, so every Slice 12
+--   shape is unchanged and only multi-blank, quoted, or backslashed
+--   arguments move -- and only toward the oracle. A stringified
+--   @runIO@ still fails closed: the quotes are not token characters,
+--   so the banned-table boundary still matches inside the literal.
+-- * Blue paint: the content-line fixpoint ('expandGateLine') carries
+--   the already-seen line states, and a sweep that reproduces an
+--   earlier state returns it instead of looping. @#define F(x) F(x)@
+--   calls converge on themselves, and mutually recursive
+--   @#define A B@ \/ @#define B A@ uses return the repeated state --
+--   each byte-identical to what the oracle's own hidden-set rescan
+--   renders (@F(1)@, @A@) -- without consuming 'maxCppExpandDepth'
+--   or 'maxCppExpandBytes'. Genuine fan-out
+--   (@#define BOMB BOMB BOMB@) never repeats a state, so it keeps
+--   the Slice 11 budget refusal (the gate stays conservative where
+--   the oracle renders). Only already-expanded macro names can ever
+--   freeze: the first expansion always reveals the body text, so a
+--   banned token a cycle carries stays visible to the scan.
+-- * Pattern splices and Lift dictionaries: 'hasPatSplice' recognises
+--   a closed @[p| ... |]@ pattern quote (already splice-marked by the
+--   Slice 3 token table, so it passes once its payload is pure);
+--   'purePatSplices' names the pure @Q Pat@ builder vocabulary
+--   upstream pattern splices combine with (@conP@, @varP@, @tupP@,
+--   @listP@, @wildP@, @litP@, @sigP@, @viewP@, @tildeP@, @bangP@);
+--   and 'pureLiftDicts' names the pure @Lift@ dictionary vocabulary
+--   (@Lift@, the @DeriveLift@ extension with the @DerivingLift@
+--   spelling real call sites also use, and the @lift@\/@liftTyped@
+--   methods). Naming one alongside a splice marker stays pure; only
+--   a banned token -- @runIO@, @qRunIO@, @unsafePerformIO@,
+--   @qAddForeignFile*@, @qAddModFinalizer@, or a @..@ dependency
+--   escape -- refuses.
+--
+-- | Pattern-splice builder vocabulary covered by Slice 14
+-- (See Note [PureTH Slice 14 stringification, blue paint, and pattern splices]):
+-- the pure @Q Pat@ combinators upstream pattern splices build quoted
+-- patterns with. Naming one alongside a splice marker stays pure;
+-- only a banned token refuses.
+purePatSplices :: [String]
+purePatSplices =
+  [ "conP"
+  , "varP"
+  , "tupP"
+  , "listP"
+  , "wildP"
+  , "litP"
+  , "sigP"
+  , "viewP"
+  , "tildeP"
+  , "bangP"
+  ]
+
+-- | Lift-dictionary vocabulary covered by Slice 14
+-- (See Note [PureTH Slice 14 stringification, blue paint, and pattern splices]):
+-- the pure @Lift@ class, its deriving extension spelled both ways,
+-- and its quotation methods. Naming one alongside a splice marker
+-- stays pure; only a banned token refuses.
+pureLiftDicts :: [String]
+pureLiftDicts =
+  [ "Lift"
+  , "DeriveLift"
+  , "DerivingLift"
+  , "lift"
+  , "liftTyped"
+  ]
+
+-- | Whether the source carries a closed @[p| ... |]@ pattern quote:
+-- the @[p|@ opener with a later @|]@ closer. Already splice-marked
+-- by the Slice 3 token table, so the verdict still comes from
+-- 'findImpurity' alone; an unclosed @[p|@ stays ill-scoped through
+-- 'hasUnclosedQuasi'. A false positive (an opener inside a lexeme the
+-- mask would blank) only ever costs a scan, never a wrong refusal.
+-- See Note [PureTH Slice 14 stringification, blue paint, and pattern splices].
+hasPatSplice :: String -> Bool
+hasPatSplice [] = False
+hasPatSplice ('[' : 'p' : '|' : rest) = hasClose rest || hasPatSplice rest
+hasPatSplice (_ : rest) = hasPatSplice rest
 
 -- | Deterministic expansion bounds: substitution sweeps per live line
 -- and bytes per expanded line. A bomb that neither converges nor fits
@@ -1943,6 +2058,36 @@ joinVaArgs [] = []
 joinVaArgs [x] = x
 joinVaArgs (x : xs) = x ++ "," ++ joinVaArgs xs
 
+-- | Render one stringified macro argument in the POSIX\/ISO C99
+-- spelling the @clang -E@ oracle renders: blank edges stripped,
+-- every interior blank run collapsed to a single space, and every
+-- backslash and double quote escaped, wrapped in double quotes.
+-- Single-space, quote-free arguments render exactly as before, so
+-- every Slice 12 shape is unchanged.
+-- See Note [PureTH Slice 14 stringification, blue paint, and pattern splices].
+stringifyGateArg :: String -> String
+stringifyGateArg arg = "\"" ++ escapeGateStr (collapseGateWs (trimGate arg)) ++ "\""
+
+-- | Collapse every interior blank run to a single space. The argument
+-- edges are already trimmed, so no leading or trailing space appears.
+collapseGateWs :: String -> String
+collapseGateWs s = case s of
+  [] -> []
+  (c : rest)
+    | isBlank c -> case dropWhile isBlank rest of
+        [] -> []
+        rest2 -> ' ' : collapseGateWs rest2
+    | otherwise -> c : collapseGateWs rest
+
+-- | Escape a stringified argument body: every backslash and double
+-- quote takes a backslash prefix, exactly as the oracle spells them.
+escapeGateStr :: String -> String
+escapeGateStr s = case s of
+  [] -> []
+  ('\\' : rest) -> '\\' : '\\' : escapeGateStr rest
+  ('"' : rest) -> '\\' : '"' : escapeGateStr rest
+  (c : rest) -> c : escapeGateStr rest
+
 -- | Swallow one GNU @, ## __VA_ARGS__@ extension per scan position:
 -- with an empty trailing pack the comma, the paste, and the name all
 -- die, otherwise the paste dies and the comma survives ahead of the
@@ -2007,10 +2152,10 @@ substFuncArgs bound mva t = applyTokenPaste (substRaw (applyVaCommaSwallow mva t
         ('#' : _) -> '#' : '#' : substRaw (drop 1 rest)
         _other -> case parseGateName (dropWhile isBlank rest) of
           Just (nm, after) -> case lookupGateAssoc nm bound of
-            Just arg -> "\"" ++ arg ++ "\"" ++ substRaw after
+            Just arg -> stringifyGateArg arg ++ substRaw after
             Nothing
               | nm == "__VA_ARGS__" -> case mva of
-                  Just vaArg -> "\"" ++ vaArg ++ "\"" ++ substRaw after
+                  Just vaArg -> stringifyGateArg vaArg ++ substRaw after
                   Nothing -> '#' : substRaw rest
               | otherwise -> '#' : substRaw rest
           Nothing -> '#' : substRaw rest
@@ -2391,24 +2536,31 @@ runGatePassFull predefined funcs source = foldLines initial (pairedLogicalLines 
 -- are parsed from the original line, whose quotes the mask blanks.
 -- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets].
 gateLine :: GateAccum -> (String, String) -> GateAccum
-gateLine st (_origLn, maskedLn) = case maskedLn of
+gateLine st (origLn, maskedLn) = case maskedLn of
   ('#' : after) -> case directiveWordAfter after of
     (word, expr)
-      | word `elem` cppDirectiveWords -> gateDirective st _origLn maskedLn word expr
-      | otherwise -> gateContent st maskedLn
-  _other -> gateContent st maskedLn
+      | word `elem` cppDirectiveWords -> gateDirective st origLn maskedLn word expr
+      | otherwise -> gateContent st maskedLn origLn
+  _other -> gateContent st maskedLn origLn
 
 -- | Emit a content line when live, expanding object-like macros,
 -- well-formed function-like calls, and token pastes, within the
 -- deterministic depth and byte budget. A bomb that neither converges
 -- nor fits the budget records the first diagnostic under
--- @CatCppError@ instead of hanging the build.
+-- @CatCppError@ instead of hanging the build; a sweep that
+-- reproduces an earlier line state returns it instead of looping, so
+-- self-referential and mutually recursive macros expand finitely
+-- without consuming the budgets. Structure comes from the masked
+-- line (so lexeme-hidden macros never fire) while call arguments are
+-- read off the length-aligned original line (so stringified string
+-- literals substitute raw, exactly as the oracle spells them).
 -- (See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
--- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets]).
-gateContent :: GateAccum -> String -> GateAccum
-gateContent st maskedLn
+-- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets].
+-- See Note [PureTH Slice 14 stringification, blue paint, and pattern splices]).
+gateContent :: GateAccum -> String -> String -> GateAccum
+gateContent st maskedLn origLn
   | gateLive st =
-      case expandGateLine (objectDefines (accDefines st)) (accFuncs st) maskedLn of
+      case expandGateLine (objectDefines (accDefines st)) (accFuncs st) maskedLn origLn of
         (Nothing, expanded) ->
           GateAccum
             (expanded : accOut st)
@@ -2999,50 +3151,77 @@ takeGateCharLit s = case s of
 -- first component names the breach, if any.
 -- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
 -- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets].
-expandGateLine :: [(String, String)] -> FuncEnv -> String -> (Maybe String, String)
-expandGateLine defs funcs ln = expandFix maxCppExpandDepth ln
+expandGateLine :: [(String, String)] -> FuncEnv -> String -> String -> (Maybe String, String)
+expandGateLine defs funcs maskedLn origLn = expandFix maxCppExpandDepth [maskedLn] maskedLn origLn
   where
-    expandFix :: Int -> String -> (Maybe String, String)
-    expandFix n cur
+    expandFix :: Int -> [String] -> String -> String -> (Maybe String, String)
+    expandFix n seen cur curOrig
       | length cur > maxCppExpandBytes =
           ( Just ("macro expansion exceeds " ++ show maxCppExpandBytes ++ " bytes")
           , take maxCppExpandBytes cur
           )
       | n <= 0 = (Just "macro expansion exceeds recursion depth", cur)
       | otherwise =
-          let nxt = applyTokenPaste (expandOnce cur)
-          in if nxt == cur then (Nothing, cur) else expandFix (n - 1) nxt
-    expandOnce s = case s of
-      [] -> []
-      ('"' : _) ->
-        let (lit, rest) = takeGateString s
-        in lit ++ expandOnce rest
-      ('\'' : _) -> case takeGateCharLit s of
-        Just (lit, rest) -> lit ++ expandOnce rest
-        Nothing -> '\'' : expandOnce (drop 1 s)
-      (c : rest)
-        | isGateIdentStart c ->
-            let (name, after) = spanWhile isGateIdentChar rest
-                full = c : name
-            in expandContentName full after
-        | otherwise -> c : expandOnce rest
-    expandContentName name after = case lookup name defs of
-      Just body -> body ++ expandOnce after
-      Nothing -> case lookupGateAssoc name funcs of
-        Nothing -> name ++ expandOnce after
-        Just (params, body) -> case after of
-          ('(' : rest) -> case takeFuncCallArgs rest of
-            Just (args, closing) ->
-              case splitCallArgs params args of
-                Nothing -> name ++ expandOnce after
-                Just (fixedArgv, vaArgv) ->
-                  let mva = if isVariadicParams params
-                        then Just (joinVaArgs vaArgv)
-                        else Nothing
-                  in substFuncArgs (zip (fixedParamsOf params) fixedArgv) mva body
-                    ++ expandOnce closing
-            Nothing -> name ++ expandOnce after
-          _other -> name ++ expandOnce after
+          let nxt = applyTokenPaste (expandOnce cur curOrig)
+          in if nxt == cur
+            then (Nothing, cur)
+            else if nxt `elem` seen
+              then (Nothing, nxt)
+              else expandFix (n - 1) (nxt : seen) nxt nxt
+    expandOnce :: String -> String -> String
+    expandOnce masked orig = expandPaired (zipMasked masked origSrc)
+      where
+        origSrc
+          | length orig == length masked = orig
+          | otherwise = masked
+        zipMasked [] [] = []
+        zipMasked (m : ms) (o : os) = (m, o) : zipMasked ms os
+        zipMasked _ _ = []
+        spanMasked :: [(Char, Char)] -> ([Char], [(Char, Char)])
+        spanMasked [] = ([], [])
+        spanMasked pairs@((m, _) : rest)
+          | isGateIdentChar m =
+              let (nm, after) = spanMasked rest in (m : nm, after)
+          | otherwise = ([], pairs)
+        expandPaired pairs = case pairs of
+          [] -> []
+          ((mc, _oc) : rest)
+            | mc == '"' ->
+                let full = map fst pairs
+                    (lit, _) = takeGateString full
+                in lit ++ expandPaired (drop (length lit) pairs)
+            | mc == '\'' -> case takeGateCharLit (map fst pairs) of
+                Just (lit, _) -> lit ++ expandPaired (drop (length lit) pairs)
+                Nothing -> '\'' : expandPaired rest
+            | isGateIdentStart mc ->
+                let (nmTail, after) = spanMasked rest
+                    name = mc : nmTail
+                    maskedAfter = map fst after
+                    origAfter = map snd after
+                in expandContentName name maskedAfter origAfter after
+            | otherwise -> mc : expandPaired rest
+        expandContentName name maskedAfter origAfter afterPairs =
+          case lookup name defs of
+            Just body -> body ++ expandPaired afterPairs
+            Nothing -> case lookupGateAssoc name funcs of
+              Nothing -> name ++ expandPaired afterPairs
+              Just (params, body) -> case (maskedAfter, origAfter) of
+                (('(' : maskedRest), ('(' : origRest)) ->
+                  case takeFuncCallArgs maskedRest of
+                    Just (_, maskedClosing) -> case takeFuncCallArgs origRest of
+                      Just (rawArgs, _) ->
+                        case splitCallArgs params rawArgs of
+                          Nothing -> name ++ expandPaired afterPairs
+                          Just (fixedArgv, vaArgv) ->
+                            let mva = if isVariadicParams params
+                                  then Just (joinVaArgs vaArgv)
+                                  else Nothing
+                                consumed = 1 + length maskedRest - length maskedClosing
+                            in substFuncArgs (zip (fixedParamsOf params) fixedArgv) mva body
+                              ++ expandPaired (drop consumed afterPairs)
+                      Nothing -> name ++ expandPaired afterPairs
+                    Nothing -> name ++ expandPaired afterPairs
+                _other -> name ++ expandPaired afterPairs
 
 -- | Cut a @--@ line comment, respecting string and character
 -- literals (a commented-out @import@ names nothing).
