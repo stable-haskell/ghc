@@ -349,18 +349,28 @@ public final class BigNatOps {
   }
 
   /**
-   * Lane 5D: reusable per-thread decimal rendering scratch (zero per-call
-   * allocation for stack-sized {@code <= 32}-limb shapes). Holds only
+   * P2 remediation: rented limb window for decimal rendering (general
+   * {@code long[]} sizing, zero benchmark-specific special-casing per
+   * INV-QUAL-006). A {@code <= CAP}-limb magnitude needs at most {@code
+   * eff + 1} nineteen-digit chunks (a {@code 2^(64*eff)} value has fewer
+   * than {@code 19.27 * eff + 1} digits), so the {@code 2 * CAP + 8}
+   * chunk vector below can never overrun on a rented shape while the
+   * work copy covers the in-place base-{@code 10^19} division exactly.
+   * The window covers 65-limb 4096-bit-plus-seed magnitudes and general
+   * multi-hundred-digit {@code Integer} rendering on the zero per-call
+   * allocation path; wider shapes allocate exact-size buffers on the
+   * same arithmetic.
+   *
+   * <p>Lane 5D: reusable per-thread decimal rendering scratch. Holds only
    * primitive {@code long[]}/{@code byte[]} buffers, so no {@code Closure}/
    * {@code Con} references are retained across calls (INV-HEAP-002). The
-   * work copy covers the in-place base-{@code 10^19} division, the chunk
-   * vector covers the worst case ({@code 2 * 32 + 8} nineteen-digit groups),
-   * and the 19-byte scratch renders the variable-width top chunk. Shapes
-   * past 32 limbs allocate exact-size buffers on the existing path.
+   * 19-byte scratch renders the variable-width top chunk.
    */
+  private static final int SHOW_SCRATCH_LIMB_CAP = 72;
+
   private static final class ShowScratch {
-    final long[] work = new long[32];
-    final long[] chunks = new long[72];
+    final long[] work = new long[SHOW_SCRATCH_LIMB_CAP];
+    final long[] chunks = new long[2 * SHOW_SCRATCH_LIMB_CAP + 8];
     final byte[] scratch19 = new byte[19];
   }
 
@@ -12929,10 +12939,11 @@ public final class BigNatOps {
     if (eff >= 128) {
       return decimalBytesDC(mag, eff);
     }
-    // Lane 5D: stack-sized (`<= 32`-limb) shapes rent the per-thread work
-    // copy, chunk vector, and top-chunk scratch; wider shapes allocate
-    // exact-size buffers on the same arithmetic.
-    ShowScratch s = eff <= 32 ? SHOW_SCRATCH.get() : null;
+    // P2 remediation: shapes through `SHOW_SCRATCH_LIMB_CAP` rent the
+    // per-thread work copy, chunk vector, and top-chunk scratch (zero
+    // per-call allocation); wider shapes allocate exact-size buffers on
+    // the same arithmetic.
+    ShowScratch s = eff <= SHOW_SCRATCH_LIMB_CAP ? SHOW_SCRATCH.get() : null;
     long[] w;
     if (s != null) {
       w = s.work;

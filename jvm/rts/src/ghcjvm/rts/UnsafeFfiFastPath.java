@@ -60,61 +60,52 @@ public final class UnsafeFfiFastPath {
   private static final String SIG_INT64_TO_INT64 = "int64->int64";
   private static final String SIG_DOUBLE_TO_DOUBLE = "double->double";
 
-  private static MethodHandle linkIntToInt(String symbol) {
+  /**
+   * P2 remediation: one shared linker for every pre-bound leaf row (the
+   * three per-signature copies below were byte-identical apart from the
+   * descriptor). The single {@link java.lang.foreign.Linker} instance is
+   * resolved once; linkage stays fail-closed (missing symbol or refused
+   * {@code critical} linkage latches {@code null} permanently, exactly
+   * like the three methods it replaces).
+   */
+  private static final java.lang.foreign.Linker FFM_LINKER =
+      java.lang.foreign.Linker.nativeLinker();
+
+  private static MethodHandle linkLeaf(
+      String symbol, java.lang.foreign.FunctionDescriptor desc) {
     try {
       java.util.Optional<java.lang.foreign.MemorySegment> sym =
-          java.lang.foreign.Linker.nativeLinker().defaultLookup().find(symbol);
+          FFM_LINKER.defaultLookup().find(symbol);
       if (sym.isEmpty()) {
         return null;
       }
-      return java.lang.foreign.Linker.nativeLinker()
-          .downcallHandle(
-              sym.get(),
-              java.lang.foreign.FunctionDescriptor.of(
-                  java.lang.foreign.ValueLayout.JAVA_INT,
-                  java.lang.foreign.ValueLayout.JAVA_INT),
-              java.lang.foreign.Linker.Option.critical(false));
+      return FFM_LINKER.downcallHandle(
+          sym.get(), desc, java.lang.foreign.Linker.Option.critical(false));
     } catch (Throwable ignored) {
       return null;
     }
+  }
+
+  private static MethodHandle linkIntToInt(String symbol) {
+    return linkLeaf(
+        symbol,
+        java.lang.foreign.FunctionDescriptor.of(
+            java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.JAVA_INT));
   }
 
   private static MethodHandle linkLongToLong(String symbol) {
-    try {
-      java.util.Optional<java.lang.foreign.MemorySegment> sym =
-          java.lang.foreign.Linker.nativeLinker().defaultLookup().find(symbol);
-      if (sym.isEmpty()) {
-        return null;
-      }
-      return java.lang.foreign.Linker.nativeLinker()
-          .downcallHandle(
-              sym.get(),
-              java.lang.foreign.FunctionDescriptor.of(
-                  java.lang.foreign.ValueLayout.JAVA_LONG,
-                  java.lang.foreign.ValueLayout.JAVA_LONG),
-              java.lang.foreign.Linker.Option.critical(false));
-    } catch (Throwable ignored) {
-      return null;
-    }
+    return linkLeaf(
+        symbol,
+        java.lang.foreign.FunctionDescriptor.of(
+            java.lang.foreign.ValueLayout.JAVA_LONG, java.lang.foreign.ValueLayout.JAVA_LONG));
   }
 
   private static MethodHandle linkDoubleToDouble(String symbol) {
-    try {
-      java.util.Optional<java.lang.foreign.MemorySegment> sym =
-          java.lang.foreign.Linker.nativeLinker().defaultLookup().find(symbol);
-      if (sym.isEmpty()) {
-        return null;
-      }
-      return java.lang.foreign.Linker.nativeLinker()
-          .downcallHandle(
-              sym.get(),
-              java.lang.foreign.FunctionDescriptor.of(
-                  java.lang.foreign.ValueLayout.JAVA_DOUBLE,
-                  java.lang.foreign.ValueLayout.JAVA_DOUBLE),
-              java.lang.foreign.Linker.Option.critical(false));
-    } catch (Throwable ignored) {
-      return null;
-    }
+    return linkLeaf(
+        symbol,
+        java.lang.foreign.FunctionDescriptor.of(
+            java.lang.foreign.ValueLayout.JAVA_DOUBLE,
+            java.lang.foreign.ValueLayout.JAVA_DOUBLE));
   }
 
   /** Pre-bound {@code abs} handle, or {@code null} when unlinkable (fail closed). */
