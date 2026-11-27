@@ -640,6 +640,23 @@ Keep dynamic/modular runtime linking intact (build-time pre-linking is intention
     2. Prefer additive new modules (`GHC.Core.Cas.*`, `GHC.Driver.DeclScc`, `GHC.CmmToMstg.*`, `GHC.PureTh.*`, `GHC.PkgCas.*`) over modifying existing upstream GHC datatypes or passes in place.
     3. Maintain an automated rebase-readiness check verifying our additive hook surface stays small, modular, and cleanly separable into upstreamable MR slices.
 
+## High-Fidelity Packaging & Multi-Platform Distribution
+
+- [ ] **Production-Grade Multi-Platform Distribution & Package Repositories:**
+  - *Goal:* Ship the zero-Python (`INV-COMP-006`) drop-in `ghc` / `cabal` / `hls` (`ghcd`) toolchain with industrial-grade packaging, cryptographic signing, and one-command installation across every major OS and Haskell developer workflow:
+    1. **Debian / Ubuntu (`.deb` + signed APT repository, e.g., `bean.zw3rk.com/debian`):** Lintian-clean binary `.deb` and Debian source packages (`.dsc` / `.debian.tar.xz`) for `amd64` and `arm64`, GPG-signed `InRelease` / `Release.gpg` APT repo metadata, and clean `ghcd` user-service packaging.
+    2. **RHEL / Fedora / Rocky / openSUSE (`.rpm` + signed DNF/YUM repo):** `rpmlint`-clean binary `.rpm` and `.src.rpm` packages for `x86_64` and `aarch64` with GPG-signed `repodata/repomd.xml`.
+    3. **First-class `ghcup` metadata channel:** Verified `ghcup` YAML channel metadata (SHA-256 checksums + platform bindings for Linux, macOS, and Windows) covering our drop-in `ghc`, `cabal`, and `hls` (`ghcd --lsp`) toolchain so `ghcup` installs and switches versions seamlessly.
+    4. **Relocatable, mostly-static "unzip-and-run" prebuilt archives (`macOS`, `Linux`, `Windows`):** Self-locating `.tar.xz` / `.tar.zst` / `.zip` bundles (musl or low-glibc-baseline Linux, macOS `arm64`/`x86_64`, Windows `x86_64`/`arm64`) with optional minimal `jlink` runtime so users can unpack and run with zero external setup.
+    5. **Native Windows packaging:** Signed `.msi` (WiX) installer + `winget` manifest + Scoop/Chocolatey package, native `.exe` drop-in entrypoints (`ghc.exe`, `cabal.exe`, `haskell-language-server-wrapper.exe`), and Authenticode signing without requiring MSYS2 for JVM-profile builds.
+    6. **Additional developer & CI channels:**
+       - **Homebrew tap** (`brew install zw3rk/tap/...`) & **macOS Developer ID signed + notarized `.pkg`** (zero Gatekeeper friction).
+       - **Nix Flake + Binary Cache** (Cachix / Attic) for reproducible `nix run` / `nix develop` consumption.
+       - **Multi-arch OCI / Docker images** (`linux/amd64` + `linux/arm64`) for zero-setup GitHub Actions / GitLab CI pipelines.
+       - **Arch AUR (`PKGBUILD`) & Alpine (`apk`)** community packages.
+       - **Release provenance & security:** GPG-signed `SHA256SUMS`, Sigstore Cosign / SLSA build provenance attestations, and SPDX SBOMs for every shipped artifact.
+
+
 
 
 
