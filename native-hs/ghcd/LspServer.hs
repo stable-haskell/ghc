@@ -38,9 +38,14 @@ module LspServer
   , workspaceAddFile
   , workspaceEditFile
   , workspaceDefinition
+  , workspaceDefinitionAt
+  , workspaceReferencesAt
+  , workspaceCompletionAt
   , workspaceHover
   , workspaceDiagnostics
+  , workspaceDiagnosticsFor
   , workspaceDirtyFiles
+  , validPos
   , importsOf
   ) where
 
@@ -642,6 +647,162 @@ workspaceDirtyFiles ws f sigChanged = case Map.lookup f (wsFiles ws) of
     filesOf modDir m = case Map.lookup m modDir of
       Just g -> [g]
       _noFile -> []
+
+-- Note [Slice 8 cross-module completion and find-references]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'workspaceDefinitionAt', 'workspaceReferencesAt' and
+-- 'workspaceCompletionAt' are the 'Workspace' projections of the
+-- @textDocument/definition@, @textDocument/references@ and
+-- @textDocument/completion@ methods over the symbol index across
+-- imported home modules. The cursor resolves in the owning file's
+-- shard index; the binder directory ('wsDefFile') routes the lookup
+-- to the defining file, exactly like 'workspaceDefinition'. Positions
+-- are validated fail-closed ('validPos'): an unknown file, a
+-- non-positive line, or a negative column answers empty, never a
+-- partial cross-file guess. References union the defining spans and
+-- every reference site from every file's index (own plus linked
+-- foreign occurrence rows), sorted, so a rename preview sees the whole
+-- workspace. Completion is scope-filtered: only binders visible from
+-- the requesting file (its own declarations plus the declarations of
+-- directly imported home modules present in the workspace) are
+-- proposed, with signature detail from the defining world and the
+-- qualifier-driven auto-import edits of 'completionJson'. The
+-- declarations feeding the index are real extracted decls
+-- ('GhcParserExtractor.extractGhcModule' lowered to 'Decl', checked by
+-- 'IncrementalChecker.buildWorld'): no hand-written corpus stands in
+-- for the parser on the Slice-8 path (see 'GhcdSlice8Check').
+-- 'workspaceDiagnosticsFor' is the matching workspace diagnostics
+-- pull: every file's diagnostics in 'FileId' order, or one file's,
+-- with an unknown file answering empty.
+--
+-- See Note [Slice 8 cross-module completion and find-references] at
+-- 'validPos', 'workspaceDefinitionAt', 'workspaceReferencesAt',
+-- 'workspaceCompletionAt' and 'workspaceDiagnosticsFor'.
+
+-- | Cursor position validity: lines are 1-based, columns 0-based. An
+-- invalid position is refused fail-closed by every Slice-8 query.
+-- See Note [Slice 8 cross-module completion and find-references].
+validPos :: Int -> Int -> Bool
+validPos l c = l >= 1 && c >= 0
+
+-- | Goto-definition across the workspace with position validation: an
+-- unknown file or an invalid position yields no locations (fail
+-- closed, never a partial result), otherwise 'workspaceDefinition'.
+-- See Note [Slice 8 cross-module completion and find-references].
+workspaceDefinitionAt :: Workspace -> FileId -> Int -> Int
+                      -> [(FileId, Int, Int)]
+workspaceDefinitionAt ws f l c
+  | not (validPos l c) = []
+  | otherwise = workspaceDefinition ws f l c
+
+-- | Find-references across the workspace: the cursor resolves in the
+-- owning file's index, then the defining spans, the attached incoming
+-- sites, and every indexed occurrence span for the symbol union
+-- sorted (occurrence spans carry the linked foreign use sites, which
+-- have no definition rows of their own). Unknown files, dead
+-- positions and invalid positions yield no locations (fail closed).
+-- See Note [Slice 8 cross-module completion and find-references].
+workspaceReferencesAt :: Workspace -> FileId -> Int -> Int
+                      -> [(FileId, Int, Int)]
+workspaceReferencesAt ws f l c
+  | not (validPos l c) = []
+  | otherwise = case Map.lookup f (wsFiles ws) of
+      Nothing -> []
+      Just srv -> case stabCursor (srvIndex srv) f l c of
+        Nothing -> []
+        Just n ->
+          let sym = nodeSym n
+              hits g s =
+                [(g, spanStartLine sp, spanStartCol sp)
+                | sp <- lookupDef (srvIndex s) sym]
+                ++ [(g, refLine r, refCol r)
+                   | r <- lookupRefs (srvIndex s) sym]
+                ++ [(g2, spanStartLine sp, spanStartCol sp)
+                   | (g2, sp) <- lookupSpans (srvIndex s) sym, g2 == g]
+          in sort (orderedNub
+                    (concat [hits g s | (g, s) <- Map.toList (wsFiles ws)]))
+
+-- | Scope-filtered completion for one file: only binders visible from
+-- the requesting file (its own declarations plus the declarations of
+-- directly imported home modules present in the workspace) whose name
+-- matches the prefix. A qualified prefix completes the qualifier's
+-- module with qualified labels; an unknown qualifier proposes exactly
+-- one import edit, as in 'completionJson'. An unknown file proposes
+-- nothing. See Note [Slice 8 cross-module completion and
+-- find-references].
+workspaceCompletionAt :: Workspace -> FileId -> String
+                      -> [(String, String, Maybe String)]
+workspaceCompletionAt ws f prefix = case Map.lookup f (wsFiles ws) of
+  Nothing -> []
+  Just srv -> case qualifierOf prefix of
+    Nothing -> bareItems (scopeWorlds ws srv) prefix
+    Just q -> case scopeModule ws srv q of
+      Nothing -> [(prefix, "import " ++ q, Just ("import " ++ q ++ "\n"))]
+      Just (dm, world) ->
+        [(dm ++ "." ++ n, detailOf world n, Nothing)
+        | n <- sort (Map.keys (wDecls world))
+        , suffixOf prefix `isPrefixOf` n]
+  where
+    detailOf world n = case lookupDecl world n of
+      Just d -> fromMaybe "inferred" (declSig d)
+      Nothing -> "inferred"
+    bareItems worlds pre =
+      [(n, detailOf (snd (headFor n worlds)) n, Nothing)
+      | n <- sort (orderedNub (concatMap (Map.keys . wDecls . snd) worlds))
+      , pre `isPrefixOf` n]
+    headFor n worlds = case [w | w@(_m, world) <- worlds
+                               , n `Map.member` wDecls world] of
+      (w : _rest) -> w
+      [] -> case worlds of
+        (w : _rest) -> w
+        [] -> ("", buildWorld [] [] [])
+
+-- | Suffix of a dotted completion prefix: the text after the last
+-- @.@, or the whole prefix when bare.
+-- See Note [Slice 8 cross-module completion and find-references].
+suffixOf :: String -> String
+suffixOf prefix = reverse (takeWhile (/= '.') (reverse prefix))
+
+-- | Worlds visible from one file: its own world first, then the
+-- worlds of directly imported home modules present in the workspace.
+-- See Note [Slice 8 cross-module completion and find-references].
+scopeWorlds :: Workspace -> ServerState -> [(String, World)]
+scopeWorlds ws srv =
+  let own = (docName (srvDoc srv), srvWorld srv)
+      modDir = wsModFile ws
+      foreigns =
+        [(docName (srvDoc s), srvWorld s)
+        | m <- importsOf (unlines (docLines (srvDoc srv)))
+        , df <- case Map.lookup m modDir of
+            Just g -> [g]
+            Nothing -> []
+        , df /= srvFile srv
+        , s <- case Map.lookup df (wsFiles ws) of
+            Just st -> [st]
+            Nothing -> []]
+  in own : foreigns
+
+-- | Resolve a completion qualifier to its in-scope module: the
+-- requesting file's own module, or a directly imported home module
+-- present in the workspace. Anything else is out of scope (the caller
+-- proposes the import instead).
+-- See Note [Slice 8 cross-module completion and find-references].
+scopeModule :: Workspace -> ServerState -> String -> Maybe (String, World)
+scopeModule ws srv q =
+  case [w | w@(m, _world) <- scopeWorlds ws srv, m == q] of
+    (w : _rest) -> Just w
+    [] -> Nothing
+
+-- | Diagnostics across the workspace restricted to one file, or every
+-- file's diagnostics in 'FileId' order for 'Nothing'. An unknown file
+-- reports none (fail closed).
+-- See Note [Slice 8 cross-module completion and find-references].
+workspaceDiagnosticsFor :: Workspace -> Maybe FileId -> [(FileId, Int, String)]
+workspaceDiagnosticsFor ws mFile = case mFile of
+  Nothing -> workspaceDiagnostics ws
+  Just f -> case Map.lookup f (wsFiles ws) of
+    Nothing -> []
+    Just srv -> [(f, l, m) | (l, m) <- srvDiags srv]
 
 -- ------------------------------------------------------------ JSON
 

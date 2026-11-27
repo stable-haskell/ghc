@@ -28,12 +28,16 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
                   isEOF, stdin, stdout, stderr, hPutStr)
 
 import GreenCst (chunkModule, renderGreenCst)
-import LspServer (handleJson, isExitRequest, newServer)
+import LspServer (emptyWorkspace, handleJson, isExitRequest, newServer,
+                      workspaceAddFile, workspaceCompletionAt,
+                      workspaceDefinitionAt, workspaceDiagnostics,
+                      workspaceDiagnosticsFor, workspaceReferencesAt)
 import GhcdDapEngine (DapRequest (..), DapResponse (RespError, RespOk),
                       Session, ThreadId, bindModuleBreakpoints,
                       demoHomeModules, dispatch, emptySession, encodeFrame,
                       parkLiveThread, resolveFrameSpan)
-import IncrementalChecker (buildModGraph, multiDirtyModules)
+import IncrementalChecker (Decl (..), SigStatus (..), buildModGraph,
+                               multiDirtyModules)
 import GhcdDapJson (Json)
 import qualified GhcdDapJson as DapJson
 import GhcdMcpEpoch (WorkspaceFile (..), baseEpoch, lookupEpoch,
@@ -43,7 +47,8 @@ import GhcdMcpJson (JVal (JNumber, JObject, JString),
                     jArr, jBool, jNull, jNum, jObj, jStr)
 import qualified GhcdMcpJson as McpJson
 import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
-import GhcdMcpTools (extraCallTools, mcpMultiDirty, parseWorkspaceFile, toolNames)
+import GhcdMcpTools (mcpMultiDirty, mcpSymbolReferencesAt,
+                             parseWorkspaceFile, toolNames)
 
 -- Note [Unified CLI dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -918,13 +923,54 @@ selfCheck = do
              == Left "unknown module Nope"
         && resolveFrameSpan demoHomeModules "Lib" 99
              == Left "unknown span Lib:99"
+      slice8Ws =
+        workspaceAddFile
+          (workspaceAddFile emptyWorkspace 1 "module Lib\nhelper = 1\n" []
+            [Decl "helper" (Just "Int") SigComplete True "1" Nothing [] False False False]
+            [] [])
+          2 "module Main\nimport Lib\nmain = helper\n" []
+            [Decl "main" Nothing SigComplete False "helper" Nothing [] False False False]
+            [("main", "helper")] []
+      probes = [(l, c) | l <- [1 .. 5], c <- [0 .. 20]]
+      defHits = [(f, dl, dc) | (l, c) <- probes
+                             , (f, dl, dc) <- workspaceDefinitionAt slice8Ws 2 l c]
+      slice8DefOk = not (null [() | (f, _dl, _dc) <- defHits, f == 1])
+      slice8RefsOk = case defHits of
+        ((f, dl, dc) : _rest) ->
+          not (null (workspaceReferencesAt slice8Ws f dl dc))
+        [] -> False
+      slice8CompletionOk =
+        any (\(label, _detail, _edit) -> label == "helper")
+            (workspaceCompletionAt slice8Ws 2 "hel")
+        && workspaceCompletionAt slice8Ws 9 "hel" == []
+        && workspaceCompletionAt slice8Ws 2 "zzz-no-such-binder" == []
+      slice8NegOk =
+        workspaceDefinitionAt slice8Ws 9 1 1 == []
+        && workspaceDefinitionAt slice8Ws 2 0 0 == []
+        && workspaceDefinitionAt slice8Ws 2 (-1) 3 == []
+        && workspaceReferencesAt slice8Ws 9 1 1 == []
+        && workspaceReferencesAt slice8Ws 2 1 (-1) == []
+        && workspaceCompletionAt slice8Ws 9 "hel" == []
+        && workspaceDiagnosticsFor slice8Ws (Just 9) == []
+      slice8DiagOk =
+        workspaceDiagnosticsFor slice8Ws Nothing == workspaceDiagnostics slice8Ws
+      slice8McpOk = case found of
+        Just ep0 ->
+          mcpSymbolReferencesAt ep0 "Nope.hs" 1 1 4 == Nothing
+          && mcpSymbolReferencesAt ep0 "F" 0 0 4 == Nothing
+          && mcpSymbolReferencesAt ep0 "F" (-1) 2 4 == Nothing
+        Nothing -> False
       legs = [("green-cst-roundtrip", roundTrip), ("lsp-initialize", lspOk),
               ("dap-codec", dapOk), ("dap-engine-threads", engineOk),
               ("dap-engine-continue", bpOk && continueOk),
               ("mcp-codec", mcpOk), ("mcp-store", storeOk),
               ("mcp-tools", toolsOk),
               ("slice7-multimodule", multiOk),
-              ("slice7-dap-xmod", xmodOk)]
+              ("slice7-dap-xmod", xmodOk),
+              ("slice8-xmod-query", slice8DefOk && slice8RefsOk
+                                    && slice8CompletionOk),
+              ("slice8-fail-closed", slice8NegOk && slice8McpOk),
+              ("slice8-diagnostics", slice8DiagOk)]
   mapM_ (\(name, ok) -> putStrLn ("self-check " ++ name ++ ": " ++ if ok then "ok" else "FAIL")) legs
   if all snd legs
     then putStrLn "ghcd self-check: PASS" >> exitSuccess

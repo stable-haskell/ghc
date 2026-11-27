@@ -417,24 +417,47 @@ doDefinition env params = case (getNum "epoch" params, getStr "symbol" params) o
   (Just _e, Nothing) -> pure (Left (-32602, "definition needs epoch/symbol", Nothing))
 
 doReferences :: RpcEnv -> JVal -> IO RpcResult
-doReferences env params = case (getNum "epoch" params, getStr "symbol" params) of
-  (Just e, Just symS) -> do
-    mep <- lookupEpoch (rpcStore env) (ep e)
-    case mep of
-      Nothing -> pure (srvErr "unknown epoch")
-      Just wep -> case resolveDeclRecordByString wep symS of
-        Nothing -> pure (srvErr "unknown symbol")
-        Just d ->
-          let depth = maybe 4 fromInteger (getNum "depth" params)
-          in case mcpReferences wep (declSym d) depth of
-            Nothing -> pure (srvErr "unknown symbol")
-            Just (callers, callees) -> pure (Right (jObj
-              [ ("symbol", jStr symS)
-              , ("callers", jArr (map refJson callers))
-              , ("callees", jArr (map refJson callees))
-              ]))
-  (Nothing, _sym) -> pure (Left (-32602, "references needs epoch/symbol", Nothing))
-  (Just _e, Nothing) -> pure (Left (-32602, "references needs epoch/symbol", Nothing))
+doReferences env params = case getNum "epoch" params of
+  Just e -> case getStr "symbol" params of
+    Just symS -> do
+      mep <- lookupEpoch (rpcStore env) (ep e)
+      case mep of
+        Nothing -> pure (srvErr "unknown epoch")
+        Just wep -> case resolveDeclRecordByString wep symS of
+          Nothing -> pure (srvErr "unknown symbol")
+          Just d ->
+            let depth = maybe 4 fromInteger (getNum "depth" params)
+            in case mcpReferences wep (declSym d) depth of
+              Nothing -> pure (srvErr "unknown symbol")
+              Just (callers, callees) -> pure (Right (jObj
+                [ ("symbol", jStr symS)
+                , ("callers", jArr (map refJson callers))
+                , ("callees", jArr (map refJson callees))
+                ]))
+    Nothing -> case (getStr "file" params, getNum "line" params,
+                     getNum "col" params) of
+      (Just f, Just l, Just c)
+        | l >= 1 && c >= 0 -> do
+            mep <- lookupEpoch (rpcStore env) (ep e)
+            case mep of
+              Nothing -> pure (srvErr "unknown epoch")
+              Just wep ->
+                let depth = maybe 4 fromInteger (getNum "depth" params)
+                in case mcpSymbolReferencesAt wep f (fromInteger l)
+                                              (fromInteger c) depth of
+                  Nothing -> pure (srvErr
+                    ("no symbol at " ++ f ++ ":" ++ show l ++ ":" ++ show c))
+                  Just (name, callers, callees) -> pure (Right (jObj
+                    [ ("symbol", jStr name)
+                    , ("callers", jArr (map refJson callers))
+                    , ("callees", jArr (map refJson callees))
+                    ]))
+      (Just _f, Just _l, Just _c) -> pure (Left
+        (-32602, "references needs a positive line and non-negative col"
+        , Nothing))
+      _missing -> pure (Left
+        (-32602, "references needs symbol or file/line/col", Nothing))
+  Nothing -> pure (Left (-32602, "references needs epoch/symbol", Nothing))
   where
     refJson (n2, sp) = jObj [ ("name", jStr n2)
                             , ("file", jStr (spanFile sp))

@@ -34,6 +34,7 @@ module GhcdMcpTools
   , lookupDeclByName
   , mcpDiagnostics
   , mcpReferences
+  , mcpSymbolReferencesAt
   , mcpMultiDirty
   , dapInspectSnapshot
   , toolNames
@@ -786,6 +787,45 @@ mcpReferences ep sym depth = case Map.lookup sym (epDecls ep) of
             , [(c, spanOf c) | c <- take n callees0] )
   where
     freeFunRefsE c = either (const []) freeFunRefs (parseExpr (declBody c))
+
+-- Note [Slice 8 MCP symbol-references query]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mcpSymbolReferencesAt' is the position-addressed twin of
+-- 'mcpReferences': it resolves @(file, line, col)@ to the covering
+-- declaration and reports its callers and callees with declaration
+-- spans, depth-bounded like 'getDeclSlice'. Lines are 1-based, columns
+-- 0-based; an unknown file, a non-positive line, a negative column,
+-- or a position outside every declaration span yields 'Nothing'
+-- (fail closed, never a neighbouring guess). It is served as the
+-- position form of @ghcd.references@ (See 'GhcdMcpJsonRpc.doReferences'):
+-- the @tools/call@ layer additionally refuses a @file@ argument naming
+-- no loaded file with @-32602@, so stale URIs never reach this lookup.
+--
+-- See Note [Slice 8 MCP symbol-references query] at
+-- 'mcpSymbolReferencesAt'.
+
+-- | Callers and callees of the declaration covering @(file, line,
+-- col)@, depth-bounded like 'mcpReferences'. Total and fail-closed:
+-- unknown files, invalid positions, and span misses give 'Nothing'.
+-- See Note [Slice 8 MCP symbol-references query].
+mcpSymbolReferencesAt :: WorkspaceEpoch -> String -> Int -> Int -> Int
+                      -> Maybe (String, [(String, Span)], [(String, Span)])
+mcpSymbolReferencesAt ep f l c depth
+  | l < 1 || c < 0 = Nothing
+  | otherwise = case sortOn (\d -> (spanArea (declSpan d), declName d))
+                            [d | d <- Map.elems (epDecls ep)
+                               , declFile d == f
+                               , coversSpanAt l c (declSpan d)] of
+      [] -> Nothing
+      (d : _rest) -> case mcpReferences ep (declSym d) depth of
+        Nothing -> Nothing
+        Just (callers, callees) -> Just (declName d, callers, callees)
+  where
+    coversSpanAt pl pc sp =
+      (spanStartLine sp, spanStartCol sp) <= (pl, pc)
+      && (pl, pc) <= (spanEndLine sp, spanEndCol sp)
+    spanArea sp = (spanEndLine sp - spanStartLine sp) * 1000
+                  + (spanEndCol sp - spanStartCol sp)
 
 -- | Canonicalize a caller-posted paused snapshot (See Note [Slice 4 code
 -- intelligence]). Every shape violation fails closed with a stable

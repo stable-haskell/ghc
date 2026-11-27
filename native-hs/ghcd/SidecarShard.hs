@@ -23,6 +23,7 @@ module SidecarShard
   , deleteShard
   , lookupDef
   , lookupRefs
+  , lookupSpans
   , stabCursor
   , epochSize
   , diskBytes
@@ -30,6 +31,7 @@ module SidecarShard
 
 import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
+import Data.Foldable (toList)
 import Data.Ord (comparing)
 import Data.Word (Word32, Word64)
 
@@ -143,6 +145,21 @@ lookupRefs :: EpochIndex -> DefKey -> [RefSite]
 lookupRefs idx k =
   concat [Map.findWithDefault [] k (shardRefs s)
          | s <- Map.elems (epochShards idx)]
+
+-- | Every indexed span resolving to a symbol, across all files: the
+-- definition spans plus every occurrence (use-site and binding) span
+-- carrying the symbol's node. Linked foreign occurrence rows live here
+-- (they have no definition rows of their own), so a cross-file union
+-- over 'lookupSpans' sees every reference site in the workspace. See
+-- Note [Slice 8 cross-module completion and find-references] in
+-- 'LspServer'.
+lookupSpans :: EpochIndex -> DefKey -> [(FileId, SourceSpan)]
+lookupSpans idx k =
+  [(f, seSpan e)
+  | s <- Map.elems (epochShards idx)
+  , (f, es) <- Map.toList (shardSpans s)
+  , e <- toList es
+  , nodeSym (seNode e) == k]
 
 -- | Cursor stab: the innermost node covering @(file, line, col)@, or
 -- 'Nothing' outside every span. The per-file sequence is binary-searched
