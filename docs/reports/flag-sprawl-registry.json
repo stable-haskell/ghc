@@ -11222,7 +11222,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 301,
+          "line": 313,
           "role": "mention",
           "detail": "mention"
         },
@@ -11461,13 +11461,37 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 6,
-      "test_refs": 12,
+      "production_mentions": 10,
+      "test_refs": 20,
       "override_refs": 0,
-      "hot_reads": 0,
-      "first_hot_read": "",
+      "hot_reads": 4,
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java:165",
       "values_seen": [],
       "defining": [
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java",
+          "line": 165,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java",
+          "line": 167,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java",
+          "line": 184,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java",
+          "line": 201,
+          "role": "mention",
+          "detail": "mention"
+        },
         {
           "file": "scripts/ghc_jvm.py",
           "line": 900,
@@ -11488,19 +11512,67 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1738,
+          "line": 1886,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2200,
+          "line": 2350,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/jvm_unknown_java25_ghc.py",
           "line": 50,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_th_compile_timeout_triad.py",
+          "line": 43,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_th_compile_timeout_triad.py",
+          "line": 189,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_th_compile_timeout_triad.py",
+          "line": 367,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_th_compile_timeout_triad.py",
+          "line": 381,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_th_compile_timeout_triad.py",
+          "line": 412,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_th_compile_timeout_triad.py",
+          "line": 420,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_th_compile_timeout_triad.py",
+          "line": 423,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_th_compile_timeout_triad.py",
+          "line": 425,
           "role": "mention",
           "detail": "mention"
         },
@@ -15176,7 +15248,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 19,
+      "test_refs": 20,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15263,6 +15335,12 @@
         {
           "file": "tests/foundation/test_export_manifest_v32_triad.py",
           "line": 49,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_th_compile_timeout_triad.py",
+          "line": 88,
           "role": "mention",
           "detail": "mention"
         },
@@ -18275,7 +18353,7 @@
       "test_refs": 15,
       "override_refs": 17,
       "hot_reads": 2,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/DemandProducerCloningPass.java:85",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/DemandProducerCloningPass.java:95",
       "values_seen": [],
       "defining": [
         {
@@ -18286,13 +18364,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/DemandProducerCloningPass.java",
-          "line": 85,
+          "line": 95,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/DemandProducerCloningPass.java",
-          "line": 107,
+          "line": 117,
           "role": "read",
           "detail": "parseBoolean(getProperty)=false"
         },
@@ -20655,18 +20733,18 @@
       "test_refs": 7,
       "override_refs": 4,
       "hot_reads": 3,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java:804",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java:816",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 804,
+          "line": 816,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 808,
+          "line": 820,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -22102,37 +22180,37 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 817,
+          "line": 829,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 854,
+          "line": 866,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 881,
+          "line": 893,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 884,
+          "line": 896,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 888,
+          "line": 900,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 997,
+          "line": 1009,
           "role": "override",
           "detail": "-D+const"
         },
