@@ -29,6 +29,10 @@ module GhcJvm.Frontend.GhcCompatAdapter
   , CompatCoreBind
   , CompatTyCon
   , compatCoreBindBndrs
+    -- * STG shape compat shim (see Note [Stg Shape Compat Shim])
+  , CompatStgTopBinding
+  , CompatStgRhs
+  , compatStgTopBinders
     -- * Re-exported codegen-input STG surface
   , module GHC.Stg.Syntax
   , module GHC.StgToCmm.Types
@@ -123,6 +127,38 @@ compatCoreBindBndrs (NonRec b _) = [b]
 compatCoreBindBndrs (Rec pairs) = map fst pairs
 
 -- ---------------------------------------------------------------------------
+-- STG shape compat shim
+-- ---------------------------------------------------------------------------
+--
+-- Note [Stg Shape Compat Shim]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Codegen-input STG top bindings arrive in exactly three shapes: a lifted
+-- 'StgNonRec' pair, a lifted 'StgRec' list, or a 'StgTopStringLit' literal
+-- with no right-hand side. Both the constructor spelling and the payload
+-- of these shapes are version-sensitive GHC internals, so this adapter
+-- owns the single case analysis over them: 'CompatStgTopBinding' /
+-- 'CompatStgRhs' pin the 9.14 names behind stable aliases, and
+-- 'compatStgTopBinders' is the only place that matches the top-level
+-- shape (a string literal yields 'Nothing' for the missing RHS).
+-- 'compatStgLFInfos' below is defined in terms of it, so a future GHC pin
+-- that reshapes STG fails to compile here first, never silently in a
+-- consumer. The blanket @GHC.Stg.Syntax@ re-export stays for the
+-- normalizing JSTG serializer ('Export.hs', the Tier-2 owner that still
+-- matches RHS/expression shapes directly); a later slot migrates that
+-- family onto named helpers the same way Slot 5B did for Core 'Bind'.
+type CompatStgTopBinding = CgStgTopBinding
+
+type CompatStgRhs = CgStgRhs
+
+-- | The binders of one codegen-input STG top binding: lifted bindings
+-- carry their right-hand sides, a string literal carries none.
+compatStgTopBinders :: CompatStgTopBinding -> [(Id, Maybe CompatStgRhs)]
+compatStgTopBinders (StgTopLifted (StgNonRec binder rhs)) = [(binder, Just rhs)]
+compatStgTopBinders (StgTopLifted (StgRec bindings)) =
+  [(binder, Just rhs) | (binder, rhs) <- bindings]
+compatStgTopBinders (StgTopStringLit binder _) = [(binder, Nothing)]
+
+-- ---------------------------------------------------------------------------
 -- Pinned codegen-config accessors
 -- ---------------------------------------------------------------------------
 
@@ -149,20 +185,22 @@ compatEmptyLFInfos = mkNameEnv []
 
 -- | Derive LFInfos from post-unarise bindings using only the pinned pure
 -- helpers (the @--jstg-only@ route; CAF/SRT/IPE facts stay conservative).
-compatStgLFInfos :: Platform -> [CgStgTopBinding] -> ModuleLFInfos
+-- Defined in terms of 'compatStgTopBinders' (see
+-- Note [Stg Shape Compat Shim]), so the top-level shape analysis lives in
+-- exactly one place; the mapping is byte-identical to the historical
+-- in-hook logic.
+compatStgLFInfos :: Platform -> [CompatStgTopBinding] -> ModuleLFInfos
 compatStgLFInfos platform = mkNameEnv . concatMap lfInfos
   where
-    lfInfos = \case
-      StgTopLifted (StgNonRec binder rhs) ->
-        [(idName binder, compatStgRhsLFInfo platform binder rhs)]
-      StgTopLifted (StgRec bindings) ->
-        [(idName binder, compatStgRhsLFInfo platform binder rhs) | (binder, rhs) <- bindings]
-      StgTopStringLit binder _ -> [(idName binder, mkLFStringLit)]
+    lfInfos top =
+      [(idName binder, rhsLFInfo binder rhs) | (binder, rhs) <- compatStgTopBinders top]
+    rhsLFInfo binder (Just rhs) = compatStgRhsLFInfo platform binder rhs
+    rhsLFInfo _ Nothing = mkLFStringLit
 
--- | Lambda form of one right-hand side (covers the two 'CgStgRhs'
+-- | Lambda form of one right-hand side (covers the two 'CompatStgRhs'
 -- shapes; a future constructor shape fails to compile here first, which
 -- is the version boundary working as intended).
-compatStgRhsLFInfo :: Platform -> Id -> CgStgRhs -> LambdaFormInfo
+compatStgRhsLFInfo :: Platform -> Id -> CompatStgRhs -> LambdaFormInfo
 compatStgRhsLFInfo platform binder = \case
   StgRhsClosure fvs _ update args _ _ ->
     assertPpr (isEmptyDVarSet fvs) (text "fvs:" <+> ppr fvs) $

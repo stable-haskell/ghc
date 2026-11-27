@@ -17,7 +17,7 @@
 --   (@native-hs/intree-mstg-driver@), which runs @MstgLint@ and the
 --   6-pass @MstgOpt@ pipeline in memory.
 -- * 'installMstgStgHook' installs the post-unarise @stgToCmmHook@ that
---   captures codegen-input STG (@[TyCon]@ plus @[CgStgTopBinding]@) and
+--   captures codegen-input STG (@[TyCon]@ plus @[CompatStgTopBinding]@) and
 --   hands it to an in-memory 'StgHookHandler'. The hook never calls
 --   @codeGen@: like the frontend's @--jstg-only@ route it returns only
 --   the pinned pure @stgLFInfos@, so no Cmm, no assembler, no object
@@ -71,8 +71,12 @@ import GHC.Driver.Session (DynFlags, gopt)
 -- See Note [Core Bind Compat Shim] in GhcJvm.Frontend.GhcCompatAdapter:
 -- Core 'Bind' / 'TyCon' facts arrive only through the shim aliases and
 -- 'compatCoreBindBndrs'; this module names no 'GHC.Core.*' import.
+-- See Note [Stg Shape Compat Shim] in GhcJvm.Frontend.GhcCompatAdapter:
+-- codegen-input STG top bindings arrive only through the
+-- 'CompatStgTopBinding' alias; this module names no raw 'CgStg*' /
+-- 'GenStg*' / 'StgTop*' / 'StgRhs*' shape.
 import GhcJvm.Frontend.GhcCompatAdapter
-  ( CgStgTopBinding
+  ( CompatStgTopBinding
   , CompatTyCon
   , compatCoreBindBndrs
   , compatEmptyLFInfos
@@ -273,7 +277,7 @@ data StgHookInput = StgHookInput
   , shiGhcVersion :: String
   , shiFrontendVersion :: String
   , shiTyCons :: [CompatTyCon]
-  , shiBinds :: [CgStgTopBinding]
+  , shiBinds :: [CompatStgTopBinding]
   }
 
 -- | The in-memory sink for captured STG modules. The in-tree driver
@@ -288,7 +292,7 @@ mkStgHookInput
   -> Module
   -> DynFlags
   -> [CompatTyCon]
-  -> [CgStgTopBinding]
+  -> [CompatStgTopBinding]
   -> StgHookInput
 mkStgHookInput opts this df tcs binds = StgHookInput
   { shiModule = this

@@ -956,97 +956,97 @@
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 47,
+        "line": 51,
         "module": "GHC.Core",
         "tier": "Tier 2 (Sanctioned Adapter Boundary)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 48,
+        "line": 52,
         "module": "GHC.Core.TyCon",
         "tier": "Tier 2 (Sanctioned Adapter Boundary)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 49,
+        "line": 53,
         "module": "GHC.Platform",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 50,
+        "line": 54,
         "module": "GHC.Stg.Syntax",
         "tier": "Tier 2 (Sanctioned Adapter Boundary)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 51,
+        "line": 55,
         "module": "GHC.StgToCmm.Closure",
         "tier": "Tier 2 (Sanctioned Adapter Boundary)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 52,
+        "line": 56,
         "module": "GHC.StgToCmm.Config",
         "tier": "Tier 2 (Sanctioned Adapter Boundary)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 58,
+        "line": 62,
         "module": "GHC.StgToCmm.Layout",
         "tier": "Tier 2 (Sanctioned Adapter Boundary)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 59,
+        "line": 63,
         "module": "GHC.StgToCmm.Types",
         "tier": "Tier 2 (Sanctioned Adapter Boundary)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 60,
+        "line": 64,
         "module": "GHC.Types.Basic",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 61,
+        "line": 65,
         "module": "GHC.Types.Id",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 62,
+        "line": 66,
         "module": "GHC.Types.Name.Env",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 63,
+        "line": 67,
         "module": "GHC.Types.Var.Set",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 64,
+        "line": 68,
         "module": "GHC.Unit.Module",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 65,
+        "line": 69,
         "module": "GHC.Utils.Outputable",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 66,
+        "line": 70,
         "module": "GHC.Utils.Panic",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "line": 67,
+        "line": 71,
         "module": "GHC.Version",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
@@ -1100,43 +1100,43 @@
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
-        "line": 84,
+        "line": 88,
         "module": "GHC.Types.Id",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
-        "line": 85,
+        "line": 89,
         "module": "GHC.Types.Name",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
-        "line": 86,
+        "line": 90,
         "module": "GHC.Types.Name.Occurrence",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
-        "line": 87,
+        "line": 91,
         "module": "GHC.Types.RepType",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
-        "line": 88,
+        "line": 92,
         "module": "GHC.Unit.Module",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
-        "line": 89,
+        "line": 93,
         "module": "GHC.Unit.Module.ModGuts",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
       {
         "path": "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
-        "line": 90,
+        "line": 94,
         "module": "GHC.Version",
         "tier": "Tier 1 (Public Plugin/Driver API)"
       },
