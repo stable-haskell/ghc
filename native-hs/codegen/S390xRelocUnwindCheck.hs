@@ -3355,8 +3355,8 @@ gSlice10 =
 -- ---------------------------------------------------------------------------
 --
 -- See Note [s390x Slice 11 long-branch islands and large TOC] and
--- Note [s390x Slice 11 constructors and dynamic tags] in
--- S390xBinaryEncode.
+-- Note [s390x Slice 11 constructors and dynamic
+-- tags] in S390xBinaryEncode.
 
 -- | Slice 11 island probe: @LARL %r1,stub@ loads the stub address,
 -- @LG %r1,0(%r1)@ loads the absolute target through the seeded GOT

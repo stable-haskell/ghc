@@ -92,8 +92,8 @@
 -- @.init_array@ constructor addresses in index order collecting each
 -- result, so ordered constructor execution verifies end to end.
 -- See Note [s390x Slice 11 long-branch islands and large TOC] and
--- Note [s390x Slice 11 constructors and dynamic tags] in
--- S390xBinaryEncode.
+-- Note [s390x Slice 11 constructors and dynamic
+-- tags] in S390xBinaryEncode.
 module S390xSimOracle
   ( Mem
   , Cpu (..)

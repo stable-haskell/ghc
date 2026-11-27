@@ -126,7 +126,8 @@
 -- @.init_array@\/@.fini_array@ constructor sections with their
 -- @DT_INIT_ARRAY@\/@DT_INIT_ARRAYSZ@ dynamic entries are emitted and
 -- executed in order (See Note [s390x Slice 11 long-branch islands and
--- large TOC] and Note [s390x Slice 11 constructors and dynamic tags]).
+-- large TOC] and Note [s390x Slice 11 constructors and dynamic
+-- tags]).
 --
 -- Opcode provenance: IBM z/Architecture Principles of Operation,
 -- RIL-a\/RIL-b (@C0@ group: @LARL=0@, @LGFI=1@, @BRCL=4@, @BRASL=5@,
