@@ -1,0 +1,451 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Slice 1: PowerPC64 little-endian (@ppc64le@, ELFv2 ABI) NCG binary
+-- encoder.
+--
+-- Covers the literal-pool-free Slice 1 subset: 32x64-bit GPRs (@%r0@..@%r31@),
+-- D-form @ADDI@\/@ADDIS@\/@ORI@\/@ORIS@, @LI@\/@LIS@ idioms, X-form arithmetic
+-- (@ADD@\/@SUBF@\/@MULLD@\/@DIVD@\/@AND@\/@OR@\/@XOR@), shifts
+-- (@SLD@\/@SRD@\/@SRAD@), DS-form @LD@\/@STD@ spills, X-form @CMPD@, B-form
+-- @BC@, I-form @B@\/@BL@, XL-form @BLR@, XFX-form @MFLR@\/@MTLR@, and the
+-- @LI@\/@ORI@\/@SLD@ 64-bit materialisation of 'matConst'. All multi-byte
+-- fields are little-endian.
+--
+-- Opcode provenance: Power ISA 3.0, Book I: D-form @ADDI=14@, @ADDIS=15@,
+-- @ORI=24@, @ORIS=25@, @BC=16@, @B=18@; DS-form @LD=58@, @STD=62@;
+-- X-form @PO=31@ with @ADD=266@, @SUBF=40@, @MULLD=233@, @DIVD=489@,
+-- @AND=28@, @OR=444@, @XOR=316@, @SLD=27@, @SRD=539@, @SRAD=794@,
+-- @CMPD@ (@XO=0@, @L=1@), @MFLR@ (@XO=339@, @SPR=256@), @MTLR@ (@XO=467@,
+-- @SPR=256@); XL-form @PO=19@, @BLR@ (@BO=20@, @XO=16@). Corroborated
+-- against the fixed encodings @BLR=0x4E800020@, @MFLR %r0=0x7C0802A6@,
+-- @MTLR %r0=0x7C0803A6@ and @ADDI %r3,%r3,1=0x38630001@.
+-- Relocation numbers follow the ELFv2\/glibc @EM_PPC64@ table from memory:
+-- @R_PPC64_REL24=10@ (shared with @R_PPC_REL24@, used for 26-bit branch
+-- displacements), @R_PPC64_TOC16_HA=50@, @R_PPC64_TOC16_LO_DS=52@.
+--
+-- Note [PowerPC64 LI/ORI/SLD materialisation]:
+-- @ORI@\/@ORIS@ zero-extend their 16-bit operand and touch only the low
+-- 32 bits, while @ADDIS@ sign-extends its operand into the top 32 bits, so
+-- @LIS@\/@ORI@ pairs cannot build values whose bit 32 is set. 'matConst'
+-- therefore builds constants bottom-up with @LI@\/@ORI@ (exact on every
+-- 16-bit chunk, including @0x8000@..@0xFFFF@) and positions each chunk with
+-- @SLD@ by 16, skipping zero chunks. See Note [PowerPC64 shift-amount
+-- scratch] for the @SLD@ amount register.
+--
+-- Note [PowerPC64 shift-amount scratch]:
+-- @SLD@\/@SRD@\/@SRAD@ take their shift amount from a register, so
+-- 'matConst' materialises @16@ into a scratch register with @LI@ whenever
+-- a shift is needed. The scratch is @%r0@ (the ELFv2 volatile scratch
+-- register), or @%r12@ when the destination itself is @%r0@. Kernels must
+-- not keep live values in @%r0@\/@%r12@ across 'matConst'. See
+-- Note [PowerPC64 LI/ORI/SLD materialisation].
+module Ppc64BinaryEncode
+  ( Reg (..)
+  , mkReg
+  , r0, r1, r2, r3, r4, r5, r6, r7
+  , r8, r9, r10, r11, r12, r13, r14, r15
+  , r16, r17, r18, r19, r20, r21, r22, r23
+  , r24, r25, r26, r27, r28, r29, r30, r31
+  , regSP
+  , regTOC
+  , PpcInstr (..)
+  , PEnc (..)
+  , PRelocKind (..)
+  , encodeInstr
+  , encodeProc
+  , collectLabels
+  , instrLen
+  , matConst
+  , emPPC64
+  , elfDataLSB
+  , elfClass64
+  , eFlagsPPC64ABI
+  , relocNumber
+  , resolveReloc
+  ) where
+
+import Data.Bits (shiftL, shiftR, (.&.), (.|.))
+import Data.Int (Int64)
+import Data.Word (Word8, Word16, Word32, Word64)
+
+-- | A PowerPC64 general-purpose register @%r0@..@%r31@.
+newtype Reg = Reg { regNum :: Int } deriving (Eq, Ord, Show)
+
+-- | Fail-closed register construction: only @0..31@ are valid.
+mkReg :: Int -> Maybe Reg
+mkReg n
+  | n >= 0 && n <= 31 = Just (Reg n)
+  | otherwise = Nothing
+
+r0, r1, r2, r3, r4, r5, r6, r7 :: Reg
+r0 = Reg 0
+r1 = Reg 1
+r2 = Reg 2
+r3 = Reg 3
+r4 = Reg 4
+r5 = Reg 5
+r6 = Reg 6
+r7 = Reg 7
+
+r8, r9, r10, r11, r12, r13, r14, r15 :: Reg
+r8 = Reg 8
+r9 = Reg 9
+r10 = Reg 10
+r11 = Reg 11
+r12 = Reg 12
+r13 = Reg 13
+r14 = Reg 14
+r15 = Reg 15
+
+r16, r17, r18, r19, r20, r21, r22, r23 :: Reg
+r16 = Reg 16
+r17 = Reg 17
+r18 = Reg 18
+r19 = Reg 19
+r20 = Reg 20
+r21 = Reg 21
+r22 = Reg 22
+r23 = Reg 23
+
+r24, r25, r26, r27, r28, r29, r30, r31 :: Reg
+r24 = Reg 24
+r25 = Reg 25
+r26 = Reg 26
+r27 = Reg 27
+r28 = Reg 28
+r29 = Reg 29
+r30 = Reg 30
+r31 = Reg 31
+
+-- | Stack pointer (callee kernels spill against @%r1@).
+regSP :: Reg
+regSP = r1
+
+-- | TOC base pointer (preserved by every kernel; never written).
+regTOC :: Reg
+regTOC = r2
+
+-- | Slice 1 instruction subset. @Reg@ operands are validated by
+-- 'encodeInstr'; immediates carry their hardware ranges.
+data PpcInstr
+  = PADDI !Reg !Reg !Int -- ^ @RT,RA,SI@: @RT <- (RA|0)+EXTS(SI)@
+  | PADDIS !Reg !Reg !Int -- ^ @RT,RA,SI@: @RT <- (RA|0)+EXTS(SI||0)@
+  | PLI !Reg !Int -- ^ @RT,SI@: @RT <- EXTS(SI)@ (@ADDI@ with @RA=0@)
+  | PLIS !Reg !Int -- ^ @RT,SI@: @RT <- EXTS(SI||0)@ (@ADDIS@ with @RA=0@)
+  | PORI !Reg !Reg !Int -- ^ @RA,RS,UI@: @RA <- RS|(0^48||UI)@
+  | PORIS !Reg !Reg !Int -- ^ @RA,RS,UI@: @RA <- RS|(0^32||UI||0^16)@
+  | PADD !Reg !Reg !Reg -- ^ @RT,RA,RB@: @RT <- RA+RB@
+  | PSUBF !Reg !Reg !Reg -- ^ @RT,RA,RB@: @RT <- RB-RA@
+  | PMULLD !Reg !Reg !Reg -- ^ @RT,RA,RB@: low 64 of signed product
+  | PDIVD !Reg !Reg !Reg -- ^ @RT,RA,RB@: truncated signed quotient
+  | PAND !Reg !Reg !Reg -- ^ @RT,RS,RB@: @RT <- RS&RB@
+  | POR !Reg !Reg !Reg -- ^ @RT,RS,RB@: @RT <- RS|RB@
+  | PXOR !Reg !Reg !Reg -- ^ @RT,RS,RB@: @RT <- RS^RB@
+  | PSLD !Reg !Reg !Reg -- ^ @RA,RS,RB@: @RA <- RS << (RB&63)@
+  | PSRD !Reg !Reg !Reg -- ^ @RA,RS,RB@: @RA <- RS >> (RB&63)@, zero fill
+  | PSRAD !Reg !Reg !Reg -- ^ @RA,RS,RB@: arithmetic shift, saturates
+  | PLD !Reg !Int !Reg -- ^ @RT,D(RA)@: 8-byte load, @D@ multiple of 4
+  | PSTD !Reg !Int !Reg -- ^ @RS,D(RA)@: 8-byte store, @D@ multiple of 4
+  | PCMPD !Int !Reg !Reg -- ^ @BF,RA,RB@: signed compare into @CR[BF]@
+  | PBC !Int !Int !String -- ^ @BO,BI,label@: conditional branch
+  | PB !String -- ^ branch to a label
+  | PBL !String -- ^ branch-and-link (call) a label
+  | PBLR -- ^ branch to link register (return)
+  | PMFLR !Reg -- ^ move from link register
+  | PMTLR !Reg -- ^ move to link register
+  | PLabel !String
+  | PComment !String
+  deriving (Eq, Ord, Show)
+
+-- | An encoded instruction: raw little-endian bytes, or a placeholder
+-- plus a relocation resolved by the oracle\/linker.
+data PEnc
+  = PWord ![Word8]
+  | PReloc !PRelocKind !String !Word32
+  deriving (Eq, Ord, Show)
+
+-- | ELFv2 relocation kinds used by Slice 1.
+data PRelocKind
+  = RK_REL24 -- ^ @R_PPC64_REL24@: 26-bit branch displacement
+  | RK_TOC16_HA -- ^ @R_PPC64_TOC16_HA@: TOC-relative high adjusted
+  | RK_TOC16_LO_DS -- ^ @R_PPC64_TOC16_LO_DS@: TOC-relative low, DS-form
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | 'True' for hardware-valid register numbers.
+validReg :: Reg -> Bool
+validReg (Reg n) = n >= 0 && n <= 31
+
+-- | Little-endian bytes of a 32-bit word.
+le32 :: Word32 -> [Word8]
+le32 w =
+  [ fromIntegral (w .&. 0xFF)
+  , fromIntegral ((w `shiftR` 8) .&. 0xFF)
+  , fromIntegral ((w `shiftR` 16) .&. 0xFF)
+  , fromIntegral (w `shiftR` 24)
+  ]
+
+-- | D-form skeleton with a signed 16-bit immediate (@-32768..32767@).
+encD :: Word8 -> Reg -> Reg -> Int -> Maybe PEnc
+encD op t a si
+  | not (validReg t) || not (validReg a) = Nothing
+  | si < -32768 || si > 32767 = Nothing
+  | otherwise =
+      let u = fromIntegral (fromIntegral si :: Word16) :: Word32
+      in Just (PWord (le32
+           (fromIntegral op `shiftL` 26
+             .|. fromIntegral (regNum t) `shiftL` 21
+             .|. fromIntegral (regNum a) `shiftL` 16
+             .|. u)))
+
+-- | D-form skeleton with an unsigned 16-bit immediate (@0..65535@).
+encU :: Word8 -> Reg -> Reg -> Int -> Maybe PEnc
+encU op t s ui
+  | not (validReg t) || not (validReg s) = Nothing
+  | ui < 0 || ui > 65535 = Nothing
+  | otherwise = Just (PWord (le32
+      (fromIntegral op `shiftL` 26
+        .|. fromIntegral (regNum t) `shiftL` 21
+        .|. fromIntegral (regNum s) `shiftL` 16
+        .|. fromIntegral ui)))
+
+-- | X-form skeleton: @PO=31@, @XO@ 10 bits, @Rc=0@.
+encX :: Word16 -> Reg -> Reg -> Reg -> Maybe PEnc
+encX xo t a b
+  | not (validReg t) || not (validReg a) || not (validReg b) = Nothing
+  | otherwise = Just (PWord (le32
+      (31 `shiftL` 26
+        .|. fromIntegral (regNum t) `shiftL` 21
+        .|. fromIntegral (regNum a) `shiftL` 16
+        .|. fromIntegral (regNum b) `shiftL` 11
+        .|. fromIntegral xo `shiftL` 1)))
+
+-- | DS-form skeleton: 14-bit signed offset, low two bits must be zero.
+encDS :: Word8 -> Reg -> Int -> Reg -> Maybe PEnc
+encDS op t d b
+  | not (validReg t) || not (validReg b) = Nothing
+  | d < -32768 || d > 32767 || d `mod` 4 /= 0 = Nothing
+  | otherwise =
+      let ds = fromIntegral (fromIntegral (d `div` 4) :: Word16) :: Word32
+      in Just (PWord (le32
+           (fromIntegral op `shiftL` 26
+             .|. fromIntegral (regNum t) `shiftL` 21
+             .|. fromIntegral (regNum b) `shiftL` 16
+             .|. ((ds .&. 0x3FFF) `shiftL` 2))))
+
+-- | Encode one instruction. 'Nothing' means out of contract
+-- (bad register, out-of-range immediate\/displacement\/field).
+encodeInstr :: PpcInstr -> Maybe (Maybe PEnc)
+encodeInstr i = case i of
+  PADDI t a si -> fmap Just (encD 14 t a si)
+  PADDIS t a si -> fmap Just (encD 15 t a si)
+  PLI t si -> fmap Just (encD 14 t (Reg 0) si)
+  PLIS t si -> fmap Just (encD 15 t (Reg 0) si)
+  PORI t s ui -> fmap Just (encU 24 t s ui)
+  PORIS t s ui -> fmap Just (encU 25 t s ui)
+  PADD t a b -> fmap Just (encX 266 t a b)
+  PSUBF t a b -> fmap Just (encX 40 t a b)
+  PMULLD t a b -> fmap Just (encX 233 t a b)
+  PDIVD t a b -> fmap Just (encX 489 t a b)
+  PAND t s b -> fmap Just (encX 28 t s b)
+  POR t s b -> fmap Just (encX 444 t s b)
+  PXOR t s b -> fmap Just (encX 316 t s b)
+  PSLD t s b -> fmap Just (encX 27 t s b)
+  PSRD t s b -> fmap Just (encX 539 t s b)
+  PSRAD t s b -> fmap Just (encX 794 t s b)
+  PLD t d b -> fmap Just (encDS 58 t d b)
+  PSTD s d b -> fmap Just (encDS 62 s d b)
+  PCMPD bf a b
+    | bf < 0 || bf > 7 -> Nothing
+    | not (validReg a) || not (validReg b) -> Nothing
+    | otherwise -> Just (Just (PWord (le32
+        (31 `shiftL` 26
+          .|. fromIntegral bf `shiftL` 23
+          .|. (1 :: Word32) `shiftL` 21
+          .|. fromIntegral (regNum a) `shiftL` 16
+          .|. fromIntegral (regNum b) `shiftL` 11))))
+  PBC bo bi l
+    | bo < 0 || bo > 31 || bi < 0 || bi > 31 -> Nothing
+    | otherwise -> Just (Just (PReloc RK_REL24 l
+        (16 `shiftL` 26
+          .|. fromIntegral bo `shiftL` 21
+          .|. fromIntegral bi `shiftL` 16)))
+  PB l -> Just (Just (PReloc RK_REL24 l (18 `shiftL` 26)))
+  PBL l -> Just (Just (PReloc RK_REL24 l ((18 `shiftL` 26) .|. 1)))
+  PBLR -> Just (Just (PWord (le32 0x4E800020)))
+  PMFLR t
+    | not (validReg t) -> Nothing
+    | otherwise -> Just (Just (PWord (le32
+        ((31 :: Word32) `shiftL` 26
+          .|. fromIntegral (regNum t) `shiftL` 21
+          .|. (256 :: Word32) `shiftL` 11
+          .|. (339 :: Word32) `shiftL` 1))))
+  PMTLR s
+    | not (validReg s) -> Nothing
+    | otherwise -> Just (Just (PWord (le32
+        ((31 :: Word32) `shiftL` 26
+          .|. fromIntegral (regNum s) `shiftL` 21
+          .|. (256 :: Word32) `shiftL` 11
+          .|. (467 :: Word32) `shiftL` 1))))
+  PLabel _ -> Just Nothing
+  PComment _ -> Just Nothing
+
+-- | Length of an encoded instruction in bytes: always 4; meta
+-- instructions contribute no bytes.
+instrLen :: PpcInstr -> Int
+instrLen i = case i of
+  PLabel _ -> 0
+  PComment _ -> 0
+  _ -> 4
+
+-- | Encode a procedure: byte-offset stream with relocations.
+-- Meta instructions contribute no bytes.
+encodeProc :: [PpcInstr] -> Maybe [(Int, PEnc)]
+encodeProc = go 0
+  where
+    go :: Int -> [PpcInstr] -> Maybe [(Int, PEnc)]
+    go _ [] = Just []
+    go n (x : xs) = case encodeInstr x of
+      Nothing -> Nothing
+      Just Nothing -> go n xs
+      Just (Just w) -> fmap ((n, w) :) (go (n + instrLen x) xs)
+
+-- | Map code labels to byte offsets. Mirrors 'encodeProc': an
+-- instruction contributes bytes exactly when 'encodeInstr' yields
+-- 'Just (Just _)'.
+collectLabels :: [PpcInstr] -> [(String, Int)]
+collectLabels = go 0
+  where
+    go :: Int -> [PpcInstr] -> [(String, Int)]
+    go _ [] = []
+    go n (x : xs) = case x of
+      PLabel l -> (l, n) : go n xs
+      _ -> case encodeInstr x of
+        Just (Just _) -> go (n + instrLen x) xs
+        _ -> go n xs
+
+-- | 64-bit materialisation with 'PLI', 'PORI' and 'PSLD' only; at most
+-- nine instructions. Signed-16 values are a single 'PLI'; values below
+-- @2^32@ use @LI\/ORIS\/ORI@ without shifts; wider values shift each
+-- non-leading chunk into place (see Note [PowerPC64 LI\/ORI\/SLD
+-- materialisation]). A shift needs an amount register (see
+-- Note [PowerPC64 shift-amount scratch]).
+matConst :: Reg -> Word64 -> [PpcInstr]
+matConst r w
+  | sw >= -32768 && sw <= 32767 = [PLI r (fromIntegral sw)]
+  | w < 0x100000000 = matLow r w
+  | otherwise = matFull r w
+  where
+    sw :: Int64
+    sw = fromIntegral w
+
+-- | Materialise a sub-32-bit value (guaranteed @w < 2^32@ here, and not
+-- a signed-16 value, so at least one of the two chunks is non-trivial).
+matLow :: Reg -> Word64 -> [PpcInstr]
+matLow r w = PLI r 0 : hi ++ lo
+  where
+    h, l :: Int
+    h = fromIntegral ((w `shiftR` 16) .&. 0xFFFF)
+    l = fromIntegral (w .&. 0xFFFF)
+    hi = if h == 0 then [] else [PORIS r r h]
+    lo = if l == 0 && h /= 0 then [] else [PORI r r l]
+
+-- | Materialise a full 64-bit value (@w >= 2^32@ here). Leading zero
+-- chunks (at least the top one) are skipped together with their shifts;
+-- trailing zero chunks leave the shifted-in zero hole in place.
+matFull :: Reg -> Word64 -> [PpcInstr]
+matFull r w = pre ++ concatMap emit [top, top - 1 .. 1] ++ final
+  where
+    chunk :: Int -> Int
+    chunk k = fromIntegral ((w `shiftR` (16 * k)) .&. 0xFFFF)
+    -- Highest non-zero chunk; @w >= 2^32@ forces @top >= 2@.
+    top :: Int
+    top = if chunk 3 /= 0 then 3 else 2
+    amt :: Reg
+    amt = if regNum r == 0 then r12 else r0
+    pre :: [PpcInstr]
+    pre = [PLI amt 16, PLI r 0]
+    emit :: Int -> [PpcInstr]
+    emit i = (if chunk i == 0 then [] else [PORI r r (chunk i)])
+      ++ [PSLD r r amt]
+    final :: [PpcInstr]
+    final = if chunk 0 == 0 then [] else [PORI r r (chunk 0)]
+
+-- | @EM_PPC64@ machine number.
+emPPC64 :: Word32
+emPPC64 = 21
+
+-- | @ELFDATA2LSB@: little-endian object.
+elfDataLSB :: Word8
+elfDataLSB = 1
+
+-- | @ELFCLASS64@: 64-bit object.
+elfClass64 :: Word8
+elfClass64 = 2
+
+-- | ELFv2 ABI selection flag (@e_flags@), per the work-order contract.
+eFlagsPPC64ABI :: Word32
+eFlagsPPC64ABI = 2
+
+-- | Relocation numbers (see the module header for provenance).
+relocNumber :: PRelocKind -> Word32
+relocNumber k = case k of
+  RK_REL24 -> 10
+  RK_TOC16_HA -> 50
+  RK_TOC16_LO_DS -> 52
+
+-- | Resolve a relocation against a 32-bit instruction template,
+-- returning the full patched little-endian word. @site@ is the address
+-- of the referencing instruction for 'RK_REL24' (PC-relative branch) and
+-- the TOC base for the @RK_TOC16_*@ kinds. Fails closed on misaligned
+-- or out-of-range targets.
+resolveReloc :: PRelocKind -> Word32 -> Word64 -> Word64 -> Either String [Word8]
+resolveReloc kind tmpl site target = case kind of
+  RK_REL24 -> do
+    let d = toInteger target - toInteger site
+    if d `mod` 4 /= 0
+      then Left "ppc64: REL24 target not word-aligned"
+      else Right ()
+    -- The template opcode selects the displacement width: the B-form
+    -- (@BC@) carries a 14-bit @BD@, the I-form (@B@\/@BL@) a 24-bit @LI@.
+    -- A far @BC@ target is out of range for hardware and fails closed.
+    width <- case tmpl `shiftR` 26 of
+      16 -> Right (14 :: Integer)
+      18 -> Right (24 :: Integer)
+      _ -> Left "ppc64: REL24 template is not a branch"
+    let q = d `div` 4
+        lo = -(2 ^ (width - 1))
+        hi = 2 ^ (width - 1) - 1
+    if q < lo || q > hi
+      then Left "ppc64: REL24 target out of range"
+      else Right ()
+    -- The patch ORs into a zero displacement placeholder, preserving
+    -- @AA@\/@LK@ as well as @BO@\/@BI@. Any overlap fails closed.
+    let dmask = 2 ^ width - 1 :: Integer
+        field = fromInteger (q .&. dmask) :: Word32
+        patch = field `shiftL` 2
+        occupied = fromInteger (dmask `shiftL` 2) :: Word32
+    if tmpl .&. occupied /= 0
+      then Left "ppc64: REL24 patch overlaps placeholder bits"
+      else Right ()
+    Right (le32 (tmpl .|. patch))
+  RK_TOC16_HA -> do
+    ha <- tocHA site target
+    Right (le32 ((tmpl .&. 0xFFFF0000) .|. fromInteger ha))
+  RK_TOC16_LO_DS -> do
+    ha <- tocHA site target
+    let d = toInteger target - toInteger site
+        lo = d - ha * 65536
+    if lo `mod` 4 /= 0
+      then Left "ppc64: TOC16_LO_DS offset not a multiple of 4"
+      else Right ()
+    let field = fromInteger ((lo `div` 4) .&. 0x3FFF) :: Word32
+    Right (le32 ((tmpl .&. 0xFFFF0003) .|. (field `shiftL` 2)))
+  where
+    -- | High adjusted 16 bits of a TOC-relative delta, floor division
+    -- on the signed delta (carries @0x8000..0xFFFF@ low halves up).
+    tocHA :: Word64 -> Word64 -> Either String Integer
+    tocHA base sym = do
+      let d = toInteger sym - toInteger base
+          ha = (d + 32768) `div` 65536
+      if ha < -32768 || ha > 32767
+        then Left "ppc64: TOC16 offset out of range"
+        else Right (ha .&. 0xFFFF)
