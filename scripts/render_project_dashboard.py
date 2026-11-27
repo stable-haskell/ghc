@@ -337,18 +337,19 @@ def _infer_open_todo_status(section: str, raw_line: str) -> str:
     return "IN PROGRESS"
 
 
-def _track_display_key(track: dict) -> tuple[int, int]:
+def _track_display_key(track: dict) -> tuple[int, float, float, int]:
     st = str(track.get("status", ""))
     if st == "DONE":
-        group = 3
-    elif st == "ISOLATED":
         group = 2
-    elif st == "UNSTARTED":
+    elif st == "ISOLATED":
         group = 1
     else:
         group = 0
+    eng = float(track.get("engine_pct", 0))
+    prod = float(track.get("prod_pct", 0))
     pri = {"P0": 0, "P1": 1, "P2": 2}.get(str(track.get("priority", "")), 3)
-    return (group, pri)
+    # Sort incomplete tracks from 99% -> 0% (closest-to-complete first), then DONE (100%) at bottom.
+    return (group, -min(eng, prod), -max(eng, prod), pri)
 
 
 def collect_todo(repo: Path) -> dict:

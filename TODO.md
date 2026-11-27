@@ -686,6 +686,15 @@ Keep dynamic/modular runtime linking intact (build-time pre-linking is intention
 - [ ] **Platform Abstraction Layer, Clean RTS/Tool Boundaries, End-User OS Matrix CI & Inverse-Fragile Tracking (`stable-haskell/ghc#17`, `#16`, `#12`, `#61`, `#6`, `#5`, `#14`, `#49`, `#11`, `#131`, `PR #188`):**
   - Introduce a clean Platform Abstraction Layer replacing scattered `#ifdef`s ([`#17`](https://github.com/stable-haskell/ghc/issues/17), [`#16`](https://github.com/stable-haskell/ghc/issues/16)); clean up `rts-headers`/`hsc2hs`/`libffi` boundaries ([`#12`](https://github.com/stable-haskell/ghc/issues/12), [`#61`](https://github.com/stable-haskell/ghc/issues/61), [`#6`](https://github.com/stable-haskell/ghc/issues/6), [`#5`](https://github.com/stable-haskell/ghc/issues/5)); run clean end-user OS container CI + Windows/RockyLinux/FreeBSD release builds & automated source-package publishing ([`#14`](https://github.com/stable-haskell/ghc/issues/14), [`#49`](https://github.com/stable-haskell/ghc/issues/49), [`#11`](https://github.com/stable-haskell/ghc/issues/11), [`PR #188`](https://github.com/stable-haskell/ghc/pull/188)); and track non-deterministic ("inverse-fragile") tests separately so real concurrency bugs aren't masked ([`#131`](https://github.com/stable-haskell/ghc/issues/131)).
 
+## Wave 2 Extensions & Follow-On Features (Idle-Slot Filler — After Wave 1)
+
+> **Scope-Creep Guard:** Completing all remaining Wave 1 core tracks (`zero-io-pkg-cas`, `qual-consolidation`, `testsuite-pixel`, `mstg-multibackend`, `jvm-performance`, `ccs-profiling`, `flagship-apps`, `stackage-conformance`) always takes **highest priority**. Wave 2 extensions below are tracked so they are never forgotten, and are worked on **only when free worker lanes exist** after Wave 1 work is saturated.
+
+- [ ] **`.pkg-cas` v2 — Distributed CAS, Merkle Sync, SLSA/in-toto Provenance & Trained-Dict Compression:** Wire end-to-end signed replica pull, self-healing mirror fallback, and SLSA attestation checks (`Slices 14–17`, `93fa7be10`) into the default `ghc`/`ghcd` driver path.
+- [ ] **Native Codegen & Binary Image Writer Hardening (`AArch64` PAC/BTI, `s390x` VX/TLS, `PowerPC64` ELFv2 IFUNC, `DWARFv5`):** Complete cross-arch DWARFv5/ELF/Mach-O/PE live-link & unwind qualification (`aa03e8ad4`, `d01cf3ee7`, `dfdb1c324`, `bb8a87647`) and ARMv6 32-bit NCG (`stable-haskell/ghc#198`).
+- [ ] **`ghcd` v2 IDE/Debugger & `PureTH + NativeHsCpp` v2 Follow-On Polish:** Track any further IDE/LSP/DAP (`Slices 19–21`, `2821bf16b`), macro/pattern-splice (`Slices 13–14`, `a3480f1f7`), or 1,000-module DeclSCC `.hie` symbol cache (`51384b393`) extensions strictly as Wave 2 idle-slot cards rather than expanding `DONE` v1 tracks.
+- [ ] **Closed-Loop `P2`/`P3` Perf & Testsuite Remediation Queue (`remediation-backlog.json`):** Drain ranked `stock=PASS` vs `jvm!=PASS` clusters and `>= 2.0×` perf outliers via `python3 scripts/generate_remediation_backlog.py --next-filler N` whenever free slots open.
+
 
 
 

@@ -65,12 +65,20 @@
       ],
       "missing_to_100": [
         {
-          "dep": "none",
-          "id": "ccs-prof-ways",
+          "id": "ccs-prof-frame-wire",
+          "title": "Wire CostCentreStack through IR/RTS frame path & restore ThunkUpdate",
+          "state": "READY_PARALLEL",
+          "resource_class": "M",
+          "est_min": 45,
+          "dep": "none"
+        },
+        {
+          "id": "ccs-prof-ways-matrix",
+          "title": "Run prof/prof_hb testsuite ways & verify -xc/.prof reports",
           "state": "DEP_GATED",
-          "title": "Unblock prof* testsuite ways in pixel matrix",
           "resource_class": "X",
-          "est_min": 240
+          "est_min": 90,
+          "dep": "ccs-prof-frame-wire"
         }
       ],
       "prod_pct": 75,
@@ -355,20 +363,28 @@
       ],
       "missing_to_100": [
         {
-          "dep": "none",
-          "id": "pixel-graal-o2",
-          "state": "READY_PARALLEL",
-          "title": "Run jvm-graal *_run facet (--warm-worker --reuse-compile-from) and O2 (-O2) facet",
-          "resource_class": "X",
-          "est_min": 240
+          "id": "pixel-o2-ingest",
+          "title": "Ingest darwin-3 jvm-temurin --way O2 run (95%+ done) into pixel matrix",
+          "state": "IN_FLIGHT",
+          "resource_class": "M",
+          "est_min": 30,
+          "dep": "none"
         },
         {
-          "dep": "none",
+          "id": "pixel-graal-opt-o2",
+          "title": "Run jvm-graal opt/O2 (--warm-worker --reuse-compile-from) on remote -j8",
+          "state": "READY_PARALLEL",
+          "resource_class": "X",
+          "est_min": 120,
+          "dep": "none"
+        },
+        {
           "id": "pixel-triage",
-          "state": "IN_FLIGHT",
           "title": "Triage and fix remaining FAIL:COMPILE + timeout cells",
+          "state": "IN_FLIGHT",
           "resource_class": "M",
-          "est_min": 30
+          "est_min": 30,
+          "dep": "none"
         }
       ],
       "prod_pct": 88,
@@ -411,20 +427,28 @@
       ],
       "missing_to_100": [
         {
-          "dep": "perf harness",
-          "id": "mb-canon-exec",
+          "id": "mb-canon-suite35",
+          "title": "Canonical .hs live execution across all 35 suite cells (LLVM+CLR+WasmGC, INV-TEST-004)",
           "state": "IN_FLIGHT",
-          "title": "Canonical .hs execution across all 35 suite + NoFib cells (INV-TEST-004)",
           "resource_class": "H",
-          "est_min": 180
+          "est_min": 60,
+          "dep": "perf harness"
         },
         {
-          "dep": "mb-canon-exec",
-          "id": "mb-dotnet",
+          "id": "mb-canon-nofib114",
+          "title": "Canonical .hs live execution across NoFib-114 (LLVM+CLR+WasmGC)",
           "state": "DEP_GATED",
+          "resource_class": "H",
+          "est_min": 90,
+          "dep": "mb-canon-suite35"
+        },
+        {
+          "id": "mb-dotnet",
           "title": ".NET 10 full 35/35 + NoFib-114 qualification",
+          "state": "DEP_GATED",
           "resource_class": "M",
-          "est_min": 30
+          "est_min": 30,
+          "dep": "mb-canon-nofib114"
         }
       ],
       "prod_pct": 70,
@@ -468,20 +492,36 @@
       ],
       "missing_to_100": [
         {
-          "dep": "none",
-          "id": "stackage-wave5",
+          "id": "stackage-w5a-core-text",
+          "title": "Wave 5A core/text/bytestring/containers topological package build",
           "state": "IN_FLIGHT",
-          "title": "Wave 5+ pure/core/text/containers/aeson topological package build",
           "resource_class": "X",
-          "est_min": 300
+          "est_min": 90,
+          "dep": "none"
         },
         {
-          "dep": "stackage-wave5",
-          "id": "stackage-pixel",
+          "id": "stackage-w5b-aeson-net",
+          "title": "Wave 5B aeson/attoparsec/network/http-client topological build",
           "state": "DEP_GATED",
-          "title": "Full stackage-914-conformance.json + pixel facet",
           "resource_class": "X",
-          "est_min": 240
+          "est_min": 90,
+          "dep": "stackage-w5a-core-text"
+        },
+        {
+          "id": "stackage-w6-full-diff",
+          "title": "Wave 6 Stackage 9.14 differential package test-suite run",
+          "state": "DEP_GATED",
+          "resource_class": "X",
+          "est_min": 90,
+          "dep": "stackage-w5b-aeson-net"
+        },
+        {
+          "id": "stackage-pixel-report",
+          "title": "Emit stackage-914-conformance.json + pixel facet",
+          "state": "DEP_GATED",
+          "resource_class": "M",
+          "est_min": 45,
+          "dep": "stackage-w6-full-diff"
         }
       ],
       "prod_pct": 35,
