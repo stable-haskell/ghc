@@ -98,6 +98,8 @@
 -- unpack NUL-terminated C strings into genuine @C#@-boxed @[Char]@
 -- spines (Latin-1 and validated UTF-8 respectively); 'eqString'
 -- compares @[Char]@ spines exactly; 'zip' pairs two lifted spines;
+-- 'lookup' searches an assoc list with structural key equality (see
+-- Note [Structural Assoc Lookup]);
 -- 'map' applies a lifted-to-lifted function over a lifted spine
 -- (strict spine, see Note [Strict Higher-Order List Combinators]);
 -- 'fst' projects the first component of a lifted pair (only as a
@@ -1148,6 +1150,7 @@ builtinInferredType callee
   | isBaseFn callee "GHC.Internal.Base" "eqString" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Base" "map" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.List" "zip" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.List" "lookup" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Foreign.Marshal.Alloc" "$wallocaBytesAligned" =
       Just [TyStruct False [TyPtr]]
   | isBaseFn callee "GHC.Internal.Err" "error" = Just [TyPtr]
@@ -2313,6 +2316,21 @@ lowerPrimop ctx name args rets tycon = case name of
   "geWord64#" -> intCmp False ICmpUge
   "ltWord64#" -> intCmp False ICmpUlt
   "leWord64#" -> intCmp False ICmpUle
+  -- 'Int64#' arithmetic (same two's-complement machine words as
+  -- 'Int#'; signed division semantics, like 'Int#').
+  "plusInt64#" -> intBinop True BAdd
+  "subInt64#" -> intBinop True BSub
+  "timesInt64#" -> intBinop True BMul
+  "quotInt64#" -> intBinop True BSDiv
+  "remInt64#" -> intBinop True BSRem
+  "negateInt64#" -> intNegate
+  -- 'Int64#' comparisons (signed, like 'Int#').
+  "eqInt64#" -> intCmp True ICmpEq
+  "neInt64#" -> intCmp True ICmpNe
+  "gtInt64#" -> intCmp True ICmpSgt
+  "geInt64#" -> intCmp True ICmpSge
+  "ltInt64#" -> intCmp True ICmpSlt
+  "leInt64#" -> intCmp True ICmpSle
   -- 'Char#' comparisons (unsigned codepoint order; identical to the
   -- signed order over the non-negative codepoint range).
   "eqChar#" -> intCmp False ICmpEq
@@ -2822,7 +2840,10 @@ extractComponent sval sty idx = do
 -- lone binder from the object payload at slot 0 ('bindFieldBinders',
 -- the same slot 'lowerCon' stores) or from the scalar itself;
 -- zero-binder ('MMultiAlt 0') cases bind nothing (the scrutinee was
--- already forced by 'lowerVal'). A lifted 'FieldReps' constructor or
+-- already forced by 'lowerVal'). A binderless 'DefaultAlt' next to
+-- the data alternative (pipeline-synthesized totality; GHC's own STG
+-- carries only the data alternative) is unreachable and dropped by
+-- 'soloMultiAlt'. A lifted 'FieldReps' constructor or
 -- any other binder shape refuses loudly: silently binding would
 -- miscompile.
 -- See Note [Solo Unboxed Scrutinees] at 'bindSoloPayload',
@@ -2861,6 +2882,22 @@ lowerScrutinee ctx scrut alttype alts = case scrut of
     Nothing -> lowerVal ctx scrut
   _ -> lowerVal ctx scrut
 
+-- | The payload alternative of a solo-unboxed case (see Note [Solo
+-- Unboxed Scrutinees]): exactly one data alternative, plus an
+-- optional binderless default the pipeline synthesizes for totality.
+-- GHC's own STG carries only the data alternative for these cases
+-- (verified on the canonical @read @Int@@ chain: @MkSolo#@ alone),
+-- so the default is unreachable by construction and the backend
+-- lowers the data path unconditionally. Anything else is 'Nothing'
+-- and refuses downstream.
+soloMultiAlt :: [AstAlt] -> Maybe (AstAltCon, [AstBinder], AstExpr)
+soloMultiAlt [AstAlt con binders rhs] = Just (con, binders, rhs)
+soloMultiAlt [AstAlt con binders rhs, AstAlt DefaultAlt [] _] =
+  Just (con, binders, rhs)
+soloMultiAlt [AstAlt DefaultAlt [] _, AstAlt con binders rhs] =
+  Just (con, binders, rhs)
+soloMultiAlt _ = Nothing
+
 -- | Single-lane object type pinned by a one-field-unwrap case: a
 -- single-alternative case scrutinizing exactly one lifted value
 -- through a data alternative ('MkSolo#'-style state-pair unwraps and
@@ -2868,15 +2905,16 @@ lowerScrutinee ctx scrut alttype alts = case scrut of
 -- heap object the alternative binds, so an unknown function
 -- application in scrutinee position must produce it.
 expectedScrutineeObject :: AstAltType -> [AstAlt] -> Maybe LlvmType
-expectedScrutineeObject alttype [AstAlt (DataAlt _) [binder] _]
-  | isSingleLiftedBinder binder
-  , pinsHeapObject alttype = Just TyPtr
+expectedScrutineeObject alttype alts = case soloMultiAlt alts of
+  Just (DataAlt _, [binder], _)
+    | isSingleLiftedBinder binder
+    , pinsHeapObject alttype -> Just TyPtr
+  _ -> Nothing
   where
     isSingleLiftedBinder b = map repSpelling (binderReps b) == ["lifted"]
     pinsHeapObject (AlgAlt _) = True
     pinsHeapObject (MultiAlt 1) = True
     pinsHeapObject _ = False
-expectedScrutineeObject _ _ = Nothing
 
 -- | Value-position case: every alternative block branches to a join
 -- block carrying a phi of the alternative values.
@@ -2893,8 +2931,8 @@ lowerCaseVal ctx scrut binder alttype alts = do
         lowerVal ctx rhs
       _ ->
         lowerFail "MstgToLlvmBitcode: PolyAlt needs one default alternative"
-    MultiAlt arity -> case alts of
-      [AstAlt con binders rhs] ->
+    MultiAlt arity -> case soloMultiAlt alts of
+      Just (con, binders, rhs) ->
         if length binders /= fromInteger arity
           then
             lowerFail
@@ -2908,8 +2946,13 @@ lowerCaseVal ctx scrut binder alttype alts = do
             _ -> do
               bindSoloPayload ctx con (sv, st) binders
               lowerVal ctx rhs
-      _ ->
-        lowerFail "MstgToLlvmBitcode: MultiAlt needs exactly one alternative"
+      Nothing ->
+        lowerFail
+          ("MstgToLlvmBitcode: MultiAlt needs exactly one alternative; got arity="
+            ++ show arity ++ " alts="
+            ++ take 600 (show (map altHead alts)))
+      where
+        altHead (AstAlt con bs _) = show con ++ "/" ++ show (length bs)
     PrimAlt rep -> do
       rt <- eitherFail (repType rep)
       key <- coerceTo (sv, st) rt
@@ -4020,8 +4063,8 @@ lowerCaseTail ctx self sig scrut binder alttype alts = do
         lowerTail ctx self sig rhs
       _ ->
         lowerFail "MstgToLlvmBitcode: PolyAlt needs one default alternative"
-    MultiAlt arity -> case alts of
-      [AstAlt con binders rhs] ->
+    MultiAlt arity -> case soloMultiAlt alts of
+      Just (con, binders, rhs) ->
         if length binders /= fromInteger arity
           then
             lowerFail
@@ -4035,8 +4078,13 @@ lowerCaseTail ctx self sig scrut binder alttype alts = do
             _ -> do
               bindSoloPayload ctx con (sv, st) binders
               lowerTail ctx self sig rhs
-      _ ->
-        lowerFail "MstgToLlvmBitcode: MultiAlt needs exactly one alternative"
+      Nothing ->
+        lowerFail
+          ("MstgToLlvmBitcode: MultiAlt needs exactly one alternative; got arity="
+            ++ show arity ++ " alts="
+            ++ take 600 (show (map altHead alts)))
+      where
+        altHead (AstAlt con bs _) = show con ++ "/" ++ show (length bs)
     PrimAlt rep -> do
       rt <- eitherFail (repType rep)
       key <- coerceTo (sv, st) rt
@@ -5797,16 +5845,19 @@ clockMonotonicBuiltin retTys = do
 -- lowered link by link with one private token standing in for the
 -- unrepresentable parser function:
 --
--- * '$w$sreadNumber2' matches ONLY the exact pinned shape
---   @($fReadInt2, minPrec, readEither7)@ (any other instance,
---   precision or continuation falls through to the honest
---   'unknown callee' refusal) and returns a fresh two-object token
---   (both objects carry a tag, @-4@, disjoint from every tag the
---   backend produces; 'mstg.forceThunk' passes it through). The
---   dictionary, precision and continuation arguments are never
---   evaluated: all three are pure values, so skipping them is
---   observationally silent. The token is meaningless outside this
---   chain by construction.
+-- * '$w$sreadNumber2' matches the pinned read-'Int' shape
+--   @($fReadInt2, minPrec, readEither7)@ (any other instance or
+--   continuation falls through to the honest refusal) and returns a
+--   fresh two-object token (both objects carry a tag, @-4@, disjoint
+--   from every tag the backend produces; 'mstg.forceThunk' passes it
+--   through). The precision argument arrives in either
+--   pipeline-legitimate form: the foreign @ReadPrec.minPrec@
+--   external, or its manifest-constant home-unit alias (@Prec 0@
+--   re-homed under the linking module by StgToMstg, same occurrence
+--   name; see 'isReadMinPrec'). The dictionary, precision and
+--   continuation arguments are never evaluated: all three are pure
+--   values, so skipping them is observationally silent. The token is
+--   meaningless outside this chain by construction.
 -- * 'Look' is ordinary constructor lowering (generic machinery): the
 --   token rides its single field.
 -- * 'ReadP.run' forces the parser, checks the 'Look' tag (from the
@@ -6133,15 +6184,35 @@ ratioPlusBuiltin ctx args = case args of
   _ -> lowerFail
     "MstgToLlvmBitcode: mstg.ratioPlus needs 4 heap arguments"
 
--- | '$w$sreadNumber2' at the exact pinned read-'Int' shape (see Note
--- [Read-Int Token Lowering]). The dictionary, precision and
--- continuation are matched by exact identity and never evaluated;
+-- | The @read @Int@ precision argument in either pipeline-legitimate
+-- form (see Note [Read-Int Token Lowering]): the foreign
+-- @ReadPrec.minPrec@ external, or its manifest-constant home-unit
+-- alias (@Prec 0@ re-homed under the linking module, same occurrence
+-- name and namespace, unit and module present, no parent
+-- or ordinal). Lambda-bound precision variables stay local-shaped
+-- (no unit\/module) and refuse; a renamed alias (disambiguation
+-- collision) no longer carries the occurrence name and refuses.
+isReadMinPrec :: AstIdent -> Bool
+isReadMinPrec ident =
+  identEntity ident == BindingEntity
+    && identNamespace ident == "v"
+    && identName ident == "minPrec"
+    && identParent ident == Nothing
+    && identOrdinal ident == Nothing
+    && identUnit ident /= Nothing
+    && identModule ident /= Nothing
+
+-- | '$w$sreadNumber2' at the pinned read-'Int' shape (see Note
+-- [Read-Int Token Lowering]). The dictionary and continuation are
+-- matched by exact identity; the precision accepts both
+-- pipeline-legitimate forms ('isReadMinPrec': the foreign external
+-- or its manifest home alias). All three are never evaluated;
 -- anything else falls through to the honest refusal.
 readNumberBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
 readNumberBuiltin ctx args = case args of
   [AstVar dict, AstVar prec, AstVar cont]
     | dict == baseIdent "GHC.Internal.Read" "$fReadInt2"
-    , prec == baseIdent "GHC.Internal.Text.ParserCombinators.ReadPrec" "minPrec"
+    , isReadMinPrec prec
     , cont == baseIdent "GHC.Internal.Text.Read" "readEither7" -> do
         tags <- resolveReadTags ctx
         ensureReadIntCore tags
@@ -6156,8 +6227,9 @@ readNumberBuiltin ctx args = case args of
         outerLink <- fieldAddr outer (objType 1) (ptrField 0)
         _ <- emit (IStore inner outerLink Nothing False)
         pure (outer, TyPtr)
-  _ -> lowerFail
-    "MstgToLlvmBitcode: $w$sreadNumber2 needs the pinned read-Int shape"
+  got -> lowerFail
+    ("MstgToLlvmBitcode: $w$sreadNumber2 needs the pinned read-Int shape; got args="
+      ++ take 2000 (show got))
 
 -- | 'ReadP.run': interpret a token parser over a 'String' (see Note
 -- [Read-Int Token Lowering]).
@@ -7151,8 +7223,12 @@ emitReadDigits tags =
       (\ node hb tp -> do
         c <- checkedCharCode tags hb
         (dv, valid) <- readDigit c base
+        -- A valid digit is consumed (accumulate and recurse on the
+        -- tail); anything else ends the maximal munch with the
+        -- current cons cell as the remainder. The arm order is
+        -- load-bearing: swapping them parses no digits at all (every
+        -- 'read @Int@' fails with 'no parse').
         branchValP retTy valid
-          (buildStruct [i64, i64, TyPtr] [(acc, i64), (count, i64), (node, TyPtr)])
           (do accB <- emitV (IBinop BMul [] i64 acc base)
               acc' <- emitV (IBinop BAdd [] i64 accB dv)
               count' <- emitV (IBinop BAdd [] i64 count (intConst i64 1))
@@ -7163,7 +7239,8 @@ emitReadDigits tags =
               (rCount, _) <- extractComponent v retTy 1
               (rTail, _) <- extractComponent v retTy 2
               buildStruct [i64, i64, TyPtr]
-                [(rAcc, i64), (rCount, i64), (rTail, TyPtr)]))
+                [(rAcc, i64), (rCount, i64), (rTail, TyPtr)])
+          (buildStruct [i64, i64, TyPtr] [(acc, i64), (count, i64), (node, TyPtr)]))
     _ <- emit (IRet (Just (retTy, out)))
     pure ()
 
@@ -7210,8 +7287,12 @@ emitReadIntRun tags =
         pfx16 <- emitV (IBinop BAnd [] i1 isZeroH isX)
         pfx8 <- emitV (IBinop BAnd [] i1 isZeroH isO)
         pfx2 <- emitV (IBinop BAnd [] i1 isZeroH isB)
+        -- Base priority is '0x' > '0o' > '0b': the '0x' flag
+        -- selects 16 over the '0o'/'0b' fallback ('ISelect' takes
+        -- the true arm first; selecting on 'pfx2' here would route
+        -- '0o' to 16).
         base8or2 <- emitV (ISelect i64 pfx8 (intConst i64 8) (intConst i64 2))
-        basePfx <- emitV (ISelect i64 pfx2 base8or2 (intConst i64 16))
+        basePfx <- emitV (ISelect i64 pfx16 (intConst i64 16) base8or2)
         hasPfx0 <- emitV (IBinop BOr [] i1 pfx16 pfx8)
         hasPfx <- emitV (IBinop BOr [] i1 hasPfx0 pfx2)
         base <- emitV (ISelect i64 hasPfx basePfx (intConst i64 10))
@@ -7538,6 +7619,10 @@ lowerBuiltinApp ctx callee args
       Just <$> mapBuiltin ctx args
   | isBaseFn callee "GHC.Internal.List" "zip" =
       Just <$> zipBuiltin ctx args
+  -- See Note [Structural Assoc Lookup]: structural key comparison,
+  -- never a dictionary-method call.
+  | isBaseFn callee "GHC.Internal.List" "lookup" =
+      Just <$> lookupBuiltin ctx args
   -- See Note [Program Arguments]: the @allocaBytesAligned#@ worker
   -- applied to @getArgs2@ materializes the argument vector.
   | isBaseFn callee "GHC.Internal.Foreign.Marshal.Alloc" "$wallocaBytesAligned" =
@@ -7986,6 +8071,227 @@ emitMapLoop ctx loopName loopSig funCode funSig frees tags = do
   addFunc
     (mkFunc loopName LInternal CCFast TyPtr
       (map (, []) (sigParams loopSig)) [] [] blocks)
+
+-- Note [Structural Assoc Lookup]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GHC.Internal.List.lookup' (@Eq a -> a -> [(a, b)] -> Maybe b@, see
+-- 'lookupBuiltin') compares keys structurally instead of applying the
+-- 'Eq' dictionary method: dictionary methods of external (base-package)
+-- instances are not callable code in this backend (external calls are
+-- unsupported), so the method closure cannot be applied. The call is
+-- admitted only when the dictionary argument is a GHC-generated 'Eq'
+-- dictionary ('isEqDictArg': the '$fEq' occurrence family from a base
+-- 'Eq' module, or carrying the '$s$' specialization marker GHC adds
+-- when specializing, top-level-shaped like every external reference),
+-- which proves the call really is an 'Eq'-class lookup rather than an
+-- arbitrary same-shaped application. The key comparison
+-- ('mstg.keyEq') is exact for every 'Eq' instance whose equality
+-- coincides with structural equality over observable first-order
+-- representations: 'Char'/'Int'/'Word' boxes compare by payload word
+-- and list spines compare element-wise (so 'String' keys compare
+-- exactly like 'eqString'). Anything else -- tuples, 'Float'/'Double'
+-- boxes (where @NaN /= NaN@ breaks payload equality), 'Integer'
+-- multi-constructor values, or differing key tags -- traps loudly
+-- instead of guessing. A hand-written 'Eq' instance with
+-- same-representation different-semantics (for example
+-- case-insensitive 'String' equality) would diverge from its method
+-- here; no such instance occurs at any canonical call site (every
+-- canonical lookup is 'Eq String' over a harness parameter list), and
+-- the dictionary gate keeps non-'Eq' applications out. Spine forcing
+-- matches the native evaluation order (spine-strict, value-lazy: the
+-- returned 'Just' payload is never forced), and 'Nothing'/'Just' are
+-- freshly allocated constructor objects with document-resolved tags.
+-- See Note [Structural Assoc Lookup] at 'lookupBuiltin',
+-- 'emitLookupKeyEq' and 'emitLookupLoop'.
+
+-- | Document tags the assoc-lookup builtins resolve once per document
+-- (see Note [Structural Assoc Lookup]).
+data LookupTags = LookupTags
+  { lkCons :: Integer
+  , lkNil :: Integer
+  , lkChar :: Integer
+  , lkIntBox :: Integer
+  , lkWordBox :: Integer
+  , lkPair :: Integer
+  , lkJust :: Integer
+  , lkNothing :: Integer
+  }
+
+-- | Resolve the assoc-lookup tags from the document's own constructor
+-- table (see Note [Structural Assoc Lookup]). A missing entry is a
+-- loud failure, never a guessed tag.
+resolveLookupTags :: Ctx -> M LookupTags
+resolveLookupTags ctx = do
+  tags <- resolveRtTags ctx
+  (pairTag, _) <- findCon ctx (conIdent "GHC.Internal.Tuple" "(,)")
+  (justTag, _) <- findCon ctx (conIdent "GHC.Internal.Maybe" "Just")
+  (nothingTag, _) <- findCon ctx (conIdent "GHC.Internal.Maybe" "Nothing")
+  pure
+    (LookupTags (rtCons tags) (rtNil tags) (rtChar tags) (rtIBox tags)
+      (rtWBox tags) pairTag justTag nothingTag)
+
+-- | GHC-generated 'Eq' dictionary argument of a 'lookup' call (see
+-- Note [Structural Assoc Lookup]): the '$fEq' occurrence family from a
+-- base 'Eq' module, or a specialization thereof (the '$s$' marker GHC
+-- adds when specializing, which user code never carries).
+isEqDictArg :: AstArg -> Bool
+isEqDictArg (AstVar ident) =
+  identEntity ident == BindingEntity
+    && identNamespace ident == "v"
+    && "$fEq" `isPrefixOf` identName ident
+    && identParent ident == Nothing
+    && identOrdinal ident == Nothing
+    && identUnit ident /= Nothing
+    && (identModule ident == Just "GHC.Internal.Classes"
+          || identModule ident == Just "GHC.Internal.Base"
+          || "$s$" `isInfixOf` identName ident)
+isEqDictArg _ = False
+
+-- | 'GHC.Internal.List.lookup' over an assoc list (see Note
+-- [Structural Assoc Lookup]): force the key and the spine, search
+-- with 'mstg.lookupLoop', and return the fresh 'Maybe' object.
+-- See Note [Structural Assoc Lookup].
+lookupBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+lookupBuiltin ctx args = case args of
+  [dictArg, keyArg, xysArg]
+    | isEqDictArg dictArg -> do
+        tags <- resolveLookupTags ctx
+        ensureLookupCore tags
+        key <- forceHeapArg keyArg
+        xys <- forceHeapArg xysArg
+        v <- emitV
+          (ICall TailNone CCFast (TyFun TyPtr [TyPtr, TyPtr] False)
+            (ValGlobal "mstg.lookupLoop") [key, xys] [])
+        pure (v, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: lookup needs an Eq dictionary, key and assoc list"
+
+-- | Emit the assoc-lookup helpers once (see Note [Structural Assoc
+-- Lookup]).
+ensureLookupCore :: LookupTags -> M ()
+ensureLookupCore tags = do
+  ensureHelper "mstg.keyEq" (emitLookupKeyEq tags)
+  ensureHelper "mstg.lookupLoop" (emitLookupLoop tags)
+
+-- | @mstg.keyEq(a, b) -> i1@: structural key equality (see Note
+-- [Structural Assoc Lookup]). Both sides are forced; differing tags
+-- trap (ill-typed). 'Char'/'Int'/'Word' boxes compare by payload
+-- word; @[]@ equals @[]@; @(:)@ compares heads then tails
+-- recursively; anything else traps loudly.
+-- See Note [Structural Assoc Lookup].
+emitLookupKeyEq :: LookupTags -> M ()
+emitLookupKeyEq tags =
+  emitIntHelper "mstg.keyEq" (TyInt 1) [(TyPtr, []), (TyPtr, [])] $ do
+    let a = ValArg 0
+        b = ValArg 1
+        sig = TyFun (TyInt 1) [TyPtr, TyPtr] False
+        false1 = ValConst (ConstInt (TyInt 1) 0)
+        true1 = ValConst (ConstInt (TyInt 1) 1)
+    oa <- forceObj a
+    ob <- forceObj b
+    ta <- loadTag oa
+    tb <- loadTag ob
+    sameTag <- emitV (ICmp ICmpEq i64 ta tb)
+    tTagBad <- fresh "keyeq.tagbad"
+    tTagOk <- fresh "keyeq.tagok"
+    _ <- emit (ICondBr sameTag tTagOk tTagBad)
+    beginBlock tTagBad
+    trapHere
+    beginBlock tTagOk
+    isNil <- emitV (ICmp ICmpEq i64 ta (intConst i64 (lkNil tags)))
+    out <- branchVal (TyInt 1) isNil
+      (pure (true1, TyInt 1))
+      (do isChar <- emitV
+            (ICmp ICmpEq i64 ta (intConst i64 (lkChar tags)))
+          isInt <- emitV
+            (ICmp ICmpEq i64 ta (intConst i64 (lkIntBox tags)))
+          isWord <- emitV
+            (ICmp ICmpEq i64 ta (intConst i64 (lkWordBox tags)))
+          isBoxAB <- emitV (IBinop BOr [] (TyInt 1) isChar isInt)
+          isBox <- emitV (IBinop BOr [] (TyInt 1) isBoxAB isWord)
+          branchValP (TyInt 1) isBox
+            (do wa <- loadWord oa 0
+                wb <- loadWord ob 0
+                e <- emitV (ICmp ICmpEq i64 wa wb)
+                pure (e, TyInt 1))
+            (do isCons <- emitV
+                  (ICmp ICmpEq i64 ta (intConst i64 (lkCons tags)))
+                tBad <- fresh "keyeq.bad"
+                tCons <- fresh "keyeq.cons"
+                _ <- emit (ICondBr isCons tCons tBad)
+                beginBlock tBad
+                trapHere
+                beginBlock tCons
+                ha <- loadPtr oa 0
+                hb <- loadPtr ob 0
+                e1 <- emitV
+                  (ICall TailNone CCFast sig (ValGlobal "mstg.keyEq")
+                    [ha, hb] [])
+                e1nz <- emitV (ICmp ICmpNe (TyInt 1) e1 false1)
+                branchValP (TyInt 1) e1nz
+                  (do tla <- loadPtr oa 1
+                      tlb <- loadPtr ob 1
+                      e2 <- emitV
+                        (ICall TailNone CCFast sig
+                          (ValGlobal "mstg.keyEq") [tla, tlb] [])
+                      pure (e2, TyInt 1))
+                  (pure (false1, TyInt 1))))
+    _ <- emit (IRet (Just (TyInt 1, out)))
+    pure ()
+
+-- | @mstg.lookupLoop(key, xs) -> ptr@: assoc-list search (see Note
+-- [Structural Assoc Lookup]). @[]@ yields a fresh 'Nothing'; a @(k, v)@
+-- head with a matching key yields a fresh @'Just' v@ (the value is
+-- never forced: lookup is value-lazy); anything else recurses on the
+-- tail. Malformed spines and non-pair heads trap loudly.
+-- See Note [Structural Assoc Lookup].
+emitLookupLoop :: LookupTags -> M ()
+emitLookupLoop tags =
+  emitIntHelper "mstg.lookupLoop" TyPtr [(TyPtr, []), (TyPtr, [])] $ do
+    let key = ValArg 0
+        xs = ValArg 1
+        sig = TyFun TyPtr [TyPtr, TyPtr] False
+        eqSig = TyFun (TyInt 1) [TyPtr, TyPtr] False
+        false1 = ValConst (ConstInt (TyInt 1) 0)
+    oxs <- forceObj xs
+    t <- loadTag oxs
+    isNil <- emitV (ICmp ICmpEq i64 t (intConst i64 (lkNil tags)))
+    out <- branchVal TyPtr isNil
+      (do (obj, _) <- allocObject (intConst i64 (lkNothing tags)) []
+          pure (obj, TyPtr))
+      (do isCons <- emitV
+            (ICmp ICmpEq i64 t (intConst i64 (lkCons tags)))
+          tBad <- fresh "lookup.bad"
+          tCons <- fresh "lookup.cons"
+          _ <- emit (ICondBr isCons tCons tBad)
+          beginBlock tBad
+          trapHere
+          beginBlock tCons
+          headObj <- loadPtr oxs 0
+          ohead <- forceObj headObj
+          ht <- loadTag ohead
+          isPair <- emitV (ICmp ICmpEq i64 ht (intConst i64 (lkPair tags)))
+          tPairBad <- fresh "lookup.pairbad"
+          tPair <- fresh "lookup.pair"
+          _ <- emit (ICondBr isPair tPair tPairBad)
+          beginBlock tPairBad
+          trapHere
+          beginBlock tPair
+          k <- loadPtr ohead 0
+          v <- loadPtr ohead 1
+          tl <- loadPtr oxs 1
+          eq <- emitV
+            (ICall TailNone CCFast eqSig (ValGlobal "mstg.keyEq") [key, k] [])
+          match <- emitV (ICmp ICmpNe (TyInt 1) eq false1)
+          branchValP TyPtr match
+            (do (obj, _) <- allocObject (intConst i64 (lkJust tags)) [(v, TyPtr)]
+                pure (obj, TyPtr))
+            (do r <- emitV
+                  (ICall TailNone CCFast sig (ValGlobal "mstg.lookupLoop")
+                    [key, tl] [])
+                pure (r, TyPtr)))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
 
 -- | Lower the address argument of a CString unpack builtin: any
 -- 'TyPtr' (an interned string global or any other 'Addr#') is a byte
