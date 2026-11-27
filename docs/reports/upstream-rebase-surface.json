@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "spec": "Additive-First GHC Customisations & Low-Friction Upstream Rebase Discipline",
   "scope": {
     "scan_dirs": [
@@ -612,7 +612,7 @@
       "frontend/src/GhcJvm/Frontend/Export.hs",
       "frontend/src/GhcJvm/Frontend/MstgPlugin.hs"
     ],
-    "scanned_files": 64,
+    "scanned_files": 63,
     "violations": []
   },
   "rebase_drill": {
@@ -681,5 +681,22 @@
         ]
       }
     ]
+  },
+  "patch_queue_audit": {
+    "patch_dir": "patches/ghc",
+    "patch_files": [],
+    "files_touched": 0,
+    "total_hunks": 0,
+    "total_added": 0,
+    "total_removed": 0,
+    "core_edit_files": [],
+    "hook_only_files": [],
+    "multi_patch_files": [],
+    "overlapping_contentions": [],
+    "forbidden_core_hits": [],
+    "undocumented_patches": [],
+    "malformed_patches": [],
+    "per_patch": [],
+    "status": "clean"
   }
 }

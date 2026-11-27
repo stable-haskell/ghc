@@ -24,10 +24,11 @@ report contains no timestamps.
 
 Usage::
 
-    python3 scripts/audit_upstream_rebase_surface.py --check   # verify report in sync + within budget
-    python3 scripts/audit_upstream_rebase_surface.py --write   # regenerate docs/reports/upstream-rebase-surface.json
-    python3 scripts/audit_upstream_rebase_surface.py --drill   # canned 9.14 -> 9.16 dry-run table
+    python3 scripts/audit_upstream_rebase_surface.py --check        # verify report in sync + within budget
+    python3 scripts/audit_upstream_rebase_surface.py --write        # regenerate docs/reports/upstream-rebase-surface.json
+    python3 scripts/audit_upstream_rebase_surface.py --drill        # canned 9.14 -> 9.16 dry-run table
     python3 scripts/audit_upstream_rebase_surface.py --drill-json delta.json
+    python3 scripts/audit_upstream_rebase_surface.py --patch-audit  # Slice 3: live patch-queue & hunk risk scan
 """
 
 from __future__ import annotations
@@ -322,7 +323,7 @@ def build_report(root: Path) -> dict:
         )
     summary["total_items"] = len(items)
     return {
-        "version": 2,
+        "version": 3,
         "spec": "Additive-First GHC Customisations & Low-Friction Upstream Rebase Discipline",
         "scope": {
             "scan_dirs": ["frontend", "native-hs", "jvm", "patches"],
@@ -349,6 +350,7 @@ def build_report(root: Path) -> dict:
         "items": doc_items,
         "adapter_boundary": build_adapter_boundary(root),
         "rebase_drill": build_rebase_drill(),
+        "patch_queue_audit": build_patch_queue_audit(root),
     }
 
 
@@ -728,6 +730,297 @@ def verify_canned_drills() -> list[str]:
     return problems
 
 
+# ---------------------------------------------------------------------------
+# Slice 3: patch-queue & hunk risk scanner (INV-COMP-001..004, additive-first).
+#
+# Scope is exactly the pinned overlay queue ``patches/ghc/`` (recursive
+# ``*.patch`` in sorted order): the quilt series that would be rebased onto
+# the next GHC. Every unified diff is parsed deterministically: all
+# ``---``/``+++``/``@@`` hunks with old-file line ranges, per-file net
+# added/deleted lines, and touched GHC subsystems. Each touched upstream file
+# is classified as an isolated ``hook`` touch (path names a hook/plugin
+# seam) or a ``core-edit`` (any other upstream file).
+#
+# Detections (all fail closed via --check):
+# * overlapping old-file line ranges from different patch files on the same
+#   upstream file, plus any multi-patch contention on one upstream file;
+# * forbidden core GHC patch creep (FORBIDDEN_CORE_PATCH_FILES, shared with
+#   the Slice 2 drill): version-adapter territory, never patched directly;
+# * undocumented patches whose leading header (text before the first
+#   ``diff --git``) carries no rationale keyword (Subject/rationale/purpose/
+#   motivation/background/reason/why/because);
+# * malformed patches (no diff, bad ``diff --git``/``@@`` headers, illegal
+#   hunk-body lines, NUL bytes): recorded, never guessed.
+#
+# Note [mbox trailer]: a line that is exactly ``--`` or starts with ``-- ``
+# followed by a digit ends patch content (git-format-patch signature). It is
+# skipped, not counted as a removed line and not flagged as malformed.
+# ---------------------------------------------------------------------------
+
+#: The pinned overlay queue this slice owns. Other ``patches/*`` trees
+#: (arch ports, driver cutovers, test fixtures) belong to their own slices.
+PATCH_QUEUE_DIR = "patches/ghc"
+
+RATIONALE_RE = re.compile(
+    r"(?i)\b(subject|rationale|purpose|motivation|background|reason|because|why)\b"
+)
+
+HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+DIFF_GIT_RE = re.compile(r"^diff --git a/(.+) b/(.+)$")
+
+HOOK_PATH_RE = re.compile(r"(?i)(hook|plugin)")
+
+MBOX_TRAILER_RE = re.compile(r"^--( |$)")
+
+
+def _hunk_interval(start: int, count: int | None) -> tuple[int, int]:
+    """Half-open old-file interval for a hunk; a zero-count hunk is a point."""
+    count = 1 if not count else count
+    return (start, start + count)
+
+
+def parse_queue_patch(raw: bytes) -> dict:
+    """Parse one queue patch; fail closed on bytes/structure, never guess.
+
+    Returns {"documented", "files": {upstream: {"hunks": [...], "added",
+    "removed"}}, "errors": [...]}. ``hunks`` entries carry old/new
+    start/count integers for contention analysis.
+    """
+    errors: list[str] = []
+    files: dict[str, dict] = {}
+    if b"\x00" in raw:
+        return {"documented": False, "files": files, "errors": ["NUL bytes: not a text diff"]}
+    text = raw.decode("utf-8", errors="replace")
+    lines = text.splitlines()
+    first_diff = next(
+        (i for i, line in enumerate(lines) if line.startswith("diff --git")), None
+    )
+    if first_diff is None:
+        return {
+            "documented": bool(RATIONALE_RE.search(text)),
+            "files": files,
+            "errors": ["no unified-diff hunks (missing diff --git header)"],
+        }
+    documented = bool(RATIONALE_RE.search("\n".join(lines[:first_diff])))
+    current: str | None = None
+    in_hunk = False
+    ended = False
+    for lineno, line in enumerate(lines[first_diff:], first_diff + 1):
+        if ended:
+            continue
+        if MBOX_TRAILER_RE.match(line):
+            ended = True
+            in_hunk = False
+            continue
+        if line.startswith("diff --git"):
+            m = DIFF_GIT_RE.match(line)
+            if not m:
+                errors.append("line %d: malformed diff --git header" % lineno)
+                current = None
+                in_hunk = False
+                continue
+            current = m.group(2)
+            files.setdefault(current, {"hunks": [], "added": 0, "removed": 0})
+            in_hunk = False
+            continue
+        if current is None:
+            continue
+        if line.startswith("@@ "):
+            m = HUNK_RE.match(line)
+            if not m:
+                errors.append("line %d: malformed hunk header" % lineno)
+                in_hunk = False
+                continue
+            old_start, old_count, new_start, new_count = (
+                int(m.group(1)),
+                int(m.group(2)) if m.group(2) is not None else 1,
+                int(m.group(3)),
+                int(m.group(4)) if m.group(4) is not None else 1,
+            )
+            files[current]["hunks"].append(
+                {
+                    "old_start": old_start,
+                    "old_count": old_count,
+                    "new_start": new_start,
+                    "new_count": new_count,
+                }
+            )
+            in_hunk = True
+            continue
+        if line.startswith("--- ") or line.startswith("+++ "):
+            continue
+        if in_hunk:
+            if line[:1] in (" ", "+", "-", "\\"):
+                if line.startswith("+"):
+                    files[current]["added"] += 1
+                elif line.startswith("-"):
+                    files[current]["removed"] += 1
+            else:
+                errors.append("line %d: illegal hunk-body line" % lineno)
+                in_hunk = False
+        # Outside a hunk, metadata (index/mode lines) is ignored, not refused.
+    return {"documented": documented, "files": files, "errors": sorted(set(errors))}
+
+
+def queue_file_kind(upstream: str) -> str:
+    """Isolated ``hook`` seam touch vs any other ``core-edit`` upstream file."""
+    return "hook" if HOOK_PATH_RE.search(upstream) else "core-edit"
+
+
+def build_patch_queue_audit(root: Path) -> dict:
+    """Scan PATCH_QUEUE_DIR; return the deterministic ``patch_queue_audit`` section."""
+    base = root / PATCH_QUEUE_DIR
+    rels = (
+        sorted(p.relative_to(root).as_posix() for p in base.rglob("*.patch") if p.is_file())
+        if base.is_dir()
+        else []
+    )
+    per_patch: list[dict] = []
+    by_file: dict[str, dict] = {}  # upstream -> {"patches": set, "hunks": [(rel, start, end)]}
+    undocumented: list[str] = []
+    malformed: list[dict] = []
+    for rel in rels:
+        try:
+            raw = (root / rel).read_bytes()
+        except OSError:
+            malformed.append({"patch": rel, "errors": ["unreadable patch file"]})
+            continue
+        parsed = parse_queue_patch(raw)
+        if parsed["errors"]:
+            malformed.append({"patch": rel, "errors": parsed["errors"]})
+        if not parsed["documented"]:
+            undocumented.append(rel)
+        entry: dict = {
+            "patch": rel,
+            "documented": parsed["documented"],
+            "files": sorted(parsed["files"]),
+            "hunks": 0,
+            "added": 0,
+            "removed": 0,
+            "core_edits": [],
+            "hook_only": [],
+        }
+        for upstream in sorted(parsed["files"]):
+            info = parsed["files"][upstream]
+            entry["hunks"] += len(info["hunks"])
+            entry["added"] += info["added"]
+            entry["removed"] += info["removed"]
+            kind = queue_file_kind(upstream)
+            if kind == "hook":
+                entry["hook_only"].append(upstream)
+            else:
+                entry["core_edits"].append(upstream)
+            slot = by_file.setdefault(upstream, {"patches": set(), "hunks": []})
+            slot["patches"].add(rel)
+            for hunk in info["hunks"]:
+                interval = _hunk_interval(hunk["old_start"], hunk["old_count"])
+                slot["hunks"].append((rel,) + interval)
+        entry["core_edits"].sort()
+        entry["hook_only"].sort()
+        per_patch.append(entry)
+    core_edit_files: list[str] = []
+    hook_only_files: list[str] = []
+    multi_patch_files: list[dict] = []
+    overlapping: list[dict] = []
+    forbidden: list[dict] = []
+    total_hunks = total_added = total_removed = 0
+    for upstream in sorted(by_file):
+        slot = by_file[upstream]
+        patches = sorted(slot["patches"])
+        if queue_file_kind(upstream) == "hook":
+            hook_only_files.append(upstream)
+        else:
+            core_edit_files.append(upstream)
+        if len(patches) > 1:
+            multi_patch_files.append({"file": upstream, "patches": patches})
+        ordered = sorted(slot["hunks"], key=lambda h: (h[1], h[2], h[0]))
+        for i in range(len(ordered)):
+            for j in range(i + 1, len(ordered)):
+                if ordered[i][0] == ordered[j][0]:
+                    continue
+                a_start, a_end = ordered[i][1], ordered[i][2]
+                b_start, b_end = ordered[j][1], ordered[j][2]
+                if a_start < b_end and b_start < a_end:
+                    overlapping.append(
+                        {
+                            "file": upstream,
+                            "patch_a": ordered[i][0],
+                            "patch_b": ordered[j][0],
+                            "range_a": [a_start, a_end],
+                            "range_b": [b_start, b_end],
+                        }
+                    )
+        if upstream in FORBIDDEN_CORE_PATCH_FILES:
+            forbidden.append({"file": upstream, "patches": patches})
+    for entry in per_patch:
+        total_hunks += entry["hunks"]
+        total_added += entry["added"]
+        total_removed += entry["removed"]
+    overlapping.sort(
+        key=lambda o: (o["file"], o["patch_a"], o["patch_b"], o["range_a"], o["range_b"])
+    )
+    malformed.sort(key=lambda m: m["patch"])
+    undocumented.sort()
+    status = (
+        "clean"
+        if not (overlapping or multi_patch_files or forbidden or undocumented or malformed)
+        else "attention"
+    )
+    return {
+        "patch_dir": PATCH_QUEUE_DIR,
+        "patch_files": rels,
+        "files_touched": len(by_file),
+        "total_hunks": total_hunks,
+        "total_added": total_added,
+        "total_removed": total_removed,
+        "core_edit_files": sorted(core_edit_files),
+        "hook_only_files": sorted(hook_only_files),
+        "multi_patch_files": multi_patch_files,
+        "overlapping_contentions": overlapping,
+        "forbidden_core_hits": sorted(forbidden, key=lambda f: f["file"]),
+        "undocumented_patches": undocumented,
+        "malformed_patches": malformed,
+        "per_patch": per_patch,
+        "status": status,
+    }
+
+
+def check_patch_queue_audit(section: dict) -> list[str]:
+    """Fail-closed --check gate for the Slice 3 patch-queue audit."""
+    problems = []
+    for entry in section.get("overlapping_contentions", []):
+        problems.append(
+            "patch-queue overlap: %s hunks overlap between %s %s and %s %s"
+            % (
+                entry["file"],
+                entry["patch_a"],
+                entry["range_a"],
+                entry["patch_b"],
+                entry["range_b"],
+            )
+        )
+    for entry in section.get("multi_patch_files", []):
+        problems.append(
+            "patch-queue contention: %s touched by %s"
+            % (entry["file"], ", ".join(entry["patches"]))
+        )
+    for entry in section.get("forbidden_core_hits", []):
+        problems.append(
+            "patch-queue forbidden core edit: %s by %s (consume via the version adapter)"
+            % (entry["file"], ", ".join(entry["patches"]))
+        )
+    for rel in section.get("undocumented_patches", []):
+        problems.append(
+            "patch-queue undocumented patch (missing rationale header): %s" % rel
+        )
+    for entry in section.get("malformed_patches", []):
+        problems.append(
+            "patch-queue malformed patch: %s: %s" % (entry["patch"], "; ".join(entry["errors"]))
+        )
+    return problems
+
+
 def check_budgets(report: dict) -> list[str]:
     problems = []
     s = report["summary"]
@@ -774,6 +1067,11 @@ def main(argv: list[str] | None = None) -> int:
         metavar="DELTA_JSON",
         help="score one synthetic rebase delta file (exit 2 when HIGH or malformed)",
     )
+    parser.add_argument(
+        "--patch-audit",
+        action="store_true",
+        help="print the Slice 3 patches/ghc patch-queue audit (exit 1 on contention/creep/undocumented/malformed)",
+    )
     args = parser.parse_args(argv)
     root = Path(args.root)
     report_path = Path(args.report) if args.report else root / REPORT_REL
@@ -808,6 +1106,25 @@ def main(argv: list[str] | None = None) -> int:
                 print("    - %s" % reason)
         return 0
 
+    if args.patch_audit:
+        section = build_patch_queue_audit(root)
+        print(json.dumps(section, indent=2))
+        problems = check_patch_queue_audit(section)
+        if problems:
+            for p in problems:
+                print("patch-queue attention: %s" % p, file=sys.stderr)
+            return 1
+        print(
+            "patch queue clean: %d patches, %d files (%d hook-only, %d core edits)"
+            % (
+                len(section["patch_files"]),
+                section["files_touched"],
+                len(section["hook_only_files"]),
+                len(section["core_edit_files"]),
+            )
+        )
+        return 0
+
     if args.write:
         report = build_report(root)
         report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -837,9 +1154,17 @@ def main(argv: list[str] | None = None) -> int:
         for p in verify_canned_drills():
             print(f"drill invariant broken: {p}", file=sys.stderr)
             problems.append(p)
+        for p in check_patch_queue_audit(fresh["patch_queue_audit"]):
+            print(f"patch-queue violated: {p}", file=sys.stderr)
+            problems.append(p)
         if problems:
             return 1
         print(f"rebase surface OK: {json.dumps(fresh['summary'])}")
+        pq = fresh["patch_queue_audit"]
+        print(
+            "patch queue OK: %d patches, %d files, status %s"
+            % (len(pq["patch_files"]), pq["files_touched"], pq["status"])
+        )
         print(
             "adapter boundary OK: %d files, 0 violations; drill table pinned (%s)"
             % (
