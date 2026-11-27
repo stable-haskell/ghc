@@ -21,7 +21,8 @@ refused (nonzero frontend exit, no usable ``.jstg.json``).
 Usage:
   python3 scripts/run_stackage_live_closure.py [--workdir DIR]
       [--frontend BIN] [--ghc BIN] [--build-root DIR] [--skip-jvm]
-      [--fixture {closure,slice4,slice5,slice6,slice7}] [--write-report]
+      [--fixture {closure,slice4,slice5,slice6,slice7,slice8}]
+      [--write-report]
 
 ``--fixture closure`` runs the diamond + ``.hs-boot`` pair smoke;
 ``--fixture slice4`` runs the flagship-feature closure (STM/MVar/
@@ -50,7 +51,18 @@ corpus, byte-identical across seeds) with the same closure set, plus
 the corrupt/cycle probes, the unclosed-delimiter differential probe
 (``NEGATIVE7_UNCLOSED`` via ``run_unclosed_delim_probe``), the
 corrupted-closure-dependency refusal probe (``run_corrupt_dep_probe``),
-and the unmasked-async lock-leak probe.
+and the unmasked-async lock-leak probe;
+``--fixture slice8`` runs the STM ``retry``/``orElse`` bounded work
+queue + streaming chunk-checksum accumulator + masked
+exception-safe-teardown flagship closure (``pushQ``/``popQ``
+back-pressure, ``popOrElse`` fallback, width-3 chunked FNV digests,
+``bracket`` + async-cancellation cleanup, seeded multi-input corpus,
+byte-identical across seeds) with the same closure set, plus the
+corrupt/cycle probes, the truncated-chunk differential probe
+(``NEGATIVE8_TRUNC`` via ``run_truncated_chunk_probe``), the
+corrupted-stream-dependency refusal probe
+(``run_corrupt_stream_dep_probe``), and the unmasked-async
+lock-leak probe.
 
 Exit status: 0 all green; 1 mismatch/refusal failure; 2 missing inputs.
 """
@@ -1506,6 +1518,311 @@ def fixture_slice7_sources() -> dict[str, str]:
     return dict(FIXTURE_SLICE7)
 
 
+#: Slice-8 flagship closure: STM retry/orElse bounded work queue +
+#: streaming ByteString/chunk checksum accumulator + masked
+#: exception-safe teardown (bracket + async cancellation) -
+#: compiled as ONE frontend -c batch and run live on Temurin
+#: byte-identically against the pinned native oracle.
+FIXTURE_SLICE8: dict[str, str] = {
+    "Queue.hs": """module Queue
+  ( BQueue
+  , newBQueue
+  , pushQ
+  , popQ
+  , popOrElse
+  , queueDepth
+  ) where
+
+import Control.Concurrent.STM
+
+-- | Bounded STM work queue. Pushing to a full queue retried
+-- (blocks); popping an empty queue retries; 'popOrElse' falls back
+-- to a default through 'orElse' instead of blocking.
+data BQueue a = BQueue (TVar [a]) (TVar Int) Int
+
+newBQueue :: Int -> IO (BQueue a)
+newBQueue cap = do
+  xs <- newTVarIO []
+  n <- newTVarIO 0
+  return (BQueue xs n cap)
+
+pushQ :: BQueue a -> a -> STM ()
+pushQ (BQueue xs n cap) x = do
+  c <- readTVar n
+  if c >= cap
+    then retry
+    else do
+      items <- readTVar xs
+      writeTVar xs (items ++ [x])
+      writeTVar n (c + 1)
+
+popQ :: BQueue a -> STM a
+popQ (BQueue xs n _) = do
+  items <- readTVar xs
+  case items of
+    [] -> retry
+    (y:ys) -> do
+      writeTVar xs ys
+      c <- readTVar n
+      writeTVar n (c - 1)
+      return y
+
+popOrElse :: BQueue a -> a -> STM a
+popOrElse q def = popQ q `orElse` return def
+
+queueDepth :: BQueue a -> STM Int
+queueDepth (BQueue _ n _) = readTVar n
+""",
+    "Stream.hs": """{-# LANGUAGE BangPatterns #-}
+module Stream
+  ( Chunk
+  , splitChunks
+  , fnvHex
+  , accumulate
+  , streamDigest
+  ) where
+
+import Data.Bits (xor, shiftR, (.&.))
+import Data.List (foldl')
+import Data.Word (Word8, Word32)
+
+-- | A stream chunk: a byte window of the logical ByteString payload.
+type Chunk = [Word8]
+
+-- | Split a payload into fixed-size chunks (last chunk may be short).
+-- Refuses non-positive widths fail-closed with an empty stream.
+splitChunks :: Int -> [Word8] -> [Chunk]
+splitChunks w _
+  | w <= 0 = []
+splitChunks _ [] = []
+splitChunks w xs = take w xs : splitChunks w (drop w xs)
+
+-- | FNV-1a 32-bit digest, hex-encoded. Pure and total.
+fnvHex :: [Word8] -> String
+fnvHex = word32Hex . foldl' step 0x811c9dc5
+  where
+    step h b = (h `xor` fromIntegral b) * 0x01000193
+
+word32Hex :: Word32 -> String
+word32Hex w = concatMap byteHex
+  [ fromIntegral ((w `shiftR` 24) .&. 0xff)
+  , fromIntegral ((w `shiftR` 16) .&. 0xff)
+  , fromIntegral ((w `shiftR` 8) .&. 0xff)
+  , fromIntegral (w .&. 0xff)
+  ]
+
+hexDigit :: Word8 -> Char
+hexDigit n
+  | n == 0 = '0' | n == 1 = '1' | n == 2 = '2' | n == 3 = '3'
+  | n == 4 = '4' | n == 5 = '5' | n == 6 = '6' | n == 7 = '7'
+  | n == 8 = '8' | n == 9 = '9' | n == 10 = 'a' | n == 11 = 'b'
+  | n == 12 = 'c' | n == 13 = 'd' | n == 14 = 'e' | otherwise = 'f'
+
+byteHex :: Word8 -> String
+byteHex b = [hexDigit (b `shiftR` 4), hexDigit (b .&. 0x0f)]
+
+-- | Streaming accumulator: fold chunks left-to-right, counting bytes
+-- and threading the running digest over the concatenation.
+accumulate :: [Chunk] -> (Int, String)
+accumulate chunks = (total, fnvHex (concat chunks))
+  where
+    total = foldl' (\\ !a c -> a + length c) 0 chunks
+
+-- | One-shot streaming digest: chunk the payload at width @w@, then
+-- accumulate. Widths <= 0 refuse fail-closed to the empty digest.
+streamDigest :: [Word8] -> Int -> String
+streamDigest bytes w = snd (accumulate (splitChunks w bytes))
+""",
+    "Pipe.hs": """module Pipe
+  ( runPipeline
+  , drainOrDefault
+  , pipelineCombo
+  ) where
+
+import Control.Concurrent (forkIO)
+import Control.Concurrent.MVar
+import Control.Concurrent.STM (atomically, retry)
+import Data.List (sortBy)
+import Data.Word (Word8)
+import Queue (BQueue, newBQueue, pushQ, popQ, popOrElse, queueDepth)
+import Stream (splitChunks, fnvHex)
+
+-- | Drain whatever is left without blocking: 'orElse' falls back to
+-- the default when the queue is empty instead of retry-blocking.
+drainOrDefault :: BQueue Int -> Int -> IO Int
+drainOrDefault q def = atomically (popOrElse q def)
+
+-- | Bounded-queue streaming pipeline. The producer pushes indexed
+-- payloads through a capacity-2 queue (exercising push-side 'retry'
+-- back-pressure); two consumers pop (pop-side 'retry' while empty),
+-- chunk each payload at width 3, and digest the chunks. Results are
+-- sorted by job index so stdout is schedule-independent.
+runPipeline :: [[Word8]] -> IO [(Int, String)]
+runPipeline payloads = do
+  q <- newBQueue 2
+  results <- newMVar ([] :: [(Int, String)])
+  done <- newEmptyMVar
+  let worker = loop
+        where
+          loop = do
+            (i, p) <- atomically (popQ q)
+            case i of
+              -1 -> return ()
+              _ -> do
+                let d = fnvHex (concat (splitChunks 3 p))
+                modifyMVar_ results (\\rs -> return ((i, d) : rs))
+                putMVar done ()
+                loop
+  _ <- mapM (\\_ -> forkIO worker) [1..(2 :: Int)]
+  let indexed = zip [0 :: Int ..] payloads
+  mapM_ (\\(i, p) -> atomically (pushQ q (i, p))) indexed
+  mapM_ (\\_ -> takeMVar done) indexed
+  -- Poison pills: one per worker so both consumers terminate; wait
+  -- until both pills are consumed (depth returns to zero).
+  mapM_ (\\_ -> atomically (pushQ q (-1, []))) [1..(2 :: Int)]
+  atomically (do
+    d <- queueDepth q
+    if d == 0 then return () else retry)
+  rs <- readMVar results
+  return (sortBy (\\(a, _) (b, _) -> compare a b) rs)
+
+-- | Checksum over the ordered per-job digests.
+pipelineCombo :: [(Int, String)] -> String
+pipelineCombo rs =
+  fnvHex (map (fromIntegral . fromEnum) (concatMap snd rs))
+""",
+    "Teardown.hs": """module Teardown
+  ( teardownLog
+  , maskedState
+  , cancelLog
+  ) where
+
+import Control.Concurrent (forkIO, threadDelay, throwTo)
+import Control.Concurrent.MVar
+import Control.Exception
+
+commas :: [String] -> String
+commas [] = ""
+commas [x] = x
+commas (x:xs) = x ++ "," ++ commas xs
+
+-- | 'bracket' with a failing body: acquire runs, the body throws, the
+-- release still runs, and the exception is caught deterministically.
+teardownLog :: IO String
+teardownLog = do
+  lg <- newMVar ([] :: [String])
+  let note s = modifyMVar_ lg (\\xs -> return (xs ++ [s]))
+  r <- try (bracket (note "open") (\\_ -> note "close") (\\_ -> do
+    note "work"
+    ioError (userError "S8-Boom"))) :: IO (Either IOException ())
+  en <- readMVar lg
+  let outcome = case r of
+        Left _ -> "caught"
+        Right _ -> "ok"
+  return ("teardown=" ++ commas en ++ "/" ++ outcome)
+
+-- | Masking-state observation under an interruptible mask.
+maskedState :: IO String
+maskedState = mask_ (do
+  st <- getMaskingState
+  return ("maskstate=" ++ show st))
+
+-- | Masked parent kills a blocked child: the child's 'finally'
+-- cleanup observably runs before we report.
+cancelLog :: IO String
+cancelLog = mask_ $ do
+  cleaned <- newEmptyMVar
+  started <- newEmptyMVar
+  tid <- forkIO ((do putMVar started (); threadDelay 5000000) `finally` putMVar cleaned ())
+  takeMVar started
+  throwTo tid ThreadKilled
+  takeMVar cleaned
+  return "cancelled=cleaned"
+""",
+    "App.hs": """module App
+  ( seedPayloads
+  , reportFor
+  , refusals
+  , prelude
+  ) where
+
+import Data.Word (Word8)
+import Pipe (runPipeline, drainOrDefault, pipelineCombo)
+import Queue (newBQueue)
+import Stream (splitChunks, streamDigest, accumulate)
+import Teardown (teardownLog, maskedState, cancelLog)
+
+-- | Deterministic per-seed corpus: four payloads whose bytes derive
+-- from the seed. Pure and total.
+seedPayloads :: Int -> [[Word8]]
+seedPayloads seed =
+  [ [ fromIntegral ((seed * (i + 1) + j) `mod` 251)
+    | j <- [0 .. 5 + i] ]
+  | i <- [1..4]
+  ]
+
+-- | One seed's end-to-end lane: bounded-queue streaming pipeline,
+-- ordered per-job digests, combo checksum, 'orElse' drain verdict,
+-- and chunk-width census.
+reportFor :: Int -> IO String
+reportFor seed = do
+  let payloads = seedPayloads seed
+  jobs <- runPipeline payloads
+  emptyQ <- newBQueue 4
+  drained <- drainOrDefault emptyQ (-99)
+  let combo = pipelineCombo jobs
+      widths = map (length . splitChunks 3) payloads
+      bytes = sum (map length payloads)
+  return ("seed=" ++ show seed
+          ++ "/jobs=" ++ show (length jobs)
+          ++ "/bytes=" ++ show bytes
+          ++ "/widths=" ++ show widths
+          ++ "/drain=" ++ show drained
+          ++ "/combo=" ++ combo)
+
+-- | Fail-closed legs: non-positive chunk widths refuse to the empty
+-- digest, and truncated streams surface deterministic messages.
+refusals :: [String]
+refusals =
+  [ "zerowidth=" ++ streamDigest [1, 2, 3] 0
+  , "negwidth=" ++ streamDigest [1, 2, 3] (-2)
+  , "emptyacc=" ++ show (accumulate (splitChunks 3 []))
+  ]
+
+prelude :: IO [String]
+prelude = sequence [teardownLog, maskedState, cancelLog]
+""",
+    "Main.hs": """module Main (main) where
+
+import App (prelude, reportFor, refusals)
+
+main :: IO ()
+main = do
+  intro <- prelude
+  mapM_ putStrLn intro
+  mapM_ (\\s -> reportFor s >>= putStrLn) [11, 23, 57]
+  mapM_ putStrLn refusals
+""",
+}
+
+EXPECTED_SLICE8_LINES = (
+    "teardown=open,work,close/caught",
+    "maskstate=MaskedInterruptible",
+    "cancelled=cleaned",
+    "seed=11/jobs=4/bytes=34/widths=[3,3,3,4]/drain=-99/combo=6b44f898",
+    "seed=23/jobs=4/bytes=34/widths=[3,3,3,4]/drain=-99/combo=25a52987",
+    "seed=57/jobs=4/bytes=34/widths=[3,3,3,4]/drain=-99/combo=49a9c3a8",
+    "zerowidth=811c9dc5",
+    "negwidth=811c9dc5",
+    'emptyacc=(0,"811c9dc5")',
+)
+
+
+def fixture_slice8_sources() -> dict[str, str]:
+    """Return the slice-8 flagship closure (module file -> source text)."""
+    return dict(FIXTURE_SLICE8)
+
+
 def write_closure(src_dir: Path,
                   fixture: dict[str, str] | None = None) -> list[Path]:
     """Write the fixture into ``src_dir``; return compiled units (.hs).
@@ -1671,6 +1988,12 @@ SLICE6_CLOSURE_DOCS: tuple[str, ...] = SLICE5_CLOSURE_DOCS
 #: Slice 7's worker pool uses only ``MVar``/``IORef``/``forkIO``
 #: (no new out-of-line STM worker), so no new mint is required.
 SLICE7_CLOSURE_DOCS: tuple[str, ...] = SLICE6_CLOSURE_DOCS
+
+#: Slice-8 ecosystem closure: the same four documents slices 5/6/7
+#: need. Slice 8's bounded queue uses only ``TVar``/``retry``/
+#: ``orElse`` (the slice-4-covered STM surface), so no new mint is
+#: required.
+SLICE8_CLOSURE_DOCS: tuple[str, ...] = SLICE7_CLOSURE_DOCS
 
 
 def closure_doc_paths(names: tuple[str, ...] | list[str]) -> list[Path]:
@@ -2273,6 +2596,123 @@ def run_corrupt_dep_probe(workdir: Path, frontend: Path) -> dict[str, object]:
             "detail": err[-300:]}
 
 
+#: Slice-8 truncated-stream negative probe: the real slice-8 Stream +
+#: Queue/Pipe modules driven by refusal-only inputs. Both runtimes
+#: must print the same deterministic refusal lines (fail-closed
+#: differential leg: degenerate widths and empty accumulations stay
+#: observable, never silently digested).
+NEGATIVE8_BADMAIN: str = """module Main (main) where
+
+import Pipe (drainOrDefault)
+import Queue (newBQueue)
+import Stream (splitChunks, streamDigest, accumulate)
+
+main :: IO ()
+main = do
+  putStrLn ("bad-zerowidth=" ++ streamDigest [9, 9, 9] 0)
+  putStrLn ("bad-negwidth=" ++ streamDigest [9, 9, 9] (-5))
+  putStrLn ("bad-empty=" ++ show (accumulate (splitChunks 7 [])))
+  q <- newBQueue 1
+  d <- drainOrDefault q (-7)
+  putStrLn ("bad-drain=" ++ show d)
+"""
+
+NEGATIVE8_MARKERS: tuple[str, ...] = (
+    "bad-zerowidth=811c9dc5",
+    "bad-negwidth=811c9dc5",
+    'bad-empty=(0,"811c9dc5")',
+    "bad-drain=-7",
+)
+
+NEGATIVE8_TRUNC: dict[str, str] = dict(
+    fixture_slice8_sources(), **{"Main.hs": NEGATIVE8_BADMAIN})
+
+
+def run_truncated_chunk_probe(workdir: Path, frontend: Path,
+                             ghc: Path | None,
+                             build_root: Path, java_bin: str,
+                             closure_docs: list[Path] | None = None
+                             ) -> dict[str, object]:
+    """Verify degenerate chunk widths refuse identically on both runtimes.
+
+    Compiles the slice-8 stream/queue modules with a refusal-only Main
+    as a real frontend ``-c`` batch, runs it under the native oracle,
+    links it through the real driver lane, and requires JVM stdout
+    byte-identical to the native stdout with every marker present.
+    """
+    tdir = workdir / "neg-truncated-chunk"
+    tdir.mkdir(parents=True, exist_ok=True)
+    src_dir = tdir / "src"
+    modules = write_closure(src_dir, NEGATIVE8_TRUNC)
+    jstg_dir, obj_dir = tdir / "jstg", tdir / "obj"
+    rc, err = compile_frontend_batch(frontend, src_dir, jstg_dir,
+                                     obj_dir, modules)
+    ok, bad = validate_docs(jstg_dir, [p.stem for p in modules])
+    record: dict[str, object] = {
+        "frontend_rc": rc,
+        "frontend_emitted": sorted(ok),
+        "frontend_missing": sorted(bad),
+        "frontend_stderr_tail": err[-300:],
+    }
+    if rc != 0 or bad or ghc is None:
+        record["holds"] = False
+        record["detail"] = ("frontend refused valid refusal-only source"
+                            " or no oracle")
+        return record
+    ok_nat, out_nat, detail_nat = compile_native(
+        ghc, src_dir, tdir / "oracle")
+    record["native_ok"] = ok_nat
+    record["native_detail"] = detail_nat
+    record["native_stdout"] = out_nat.decode("utf-8", "replace")
+    if not ok_nat:
+        record["holds"] = False
+        return record
+    jvm_rec = link_and_run_jvm(
+        jstg_dir, sorted(ok), tdir / "jvm-run", build_root, java_bin,
+        closure_docs=closure_docs)
+    record["jvm"] = jvm_rec
+    native_text = record["native_stdout"]
+    jvm_text = jvm_rec.get("jvm_stdout")
+    identical = (jvm_rec.get("ok") is True
+                 and isinstance(jvm_text, str)
+                 and jvm_text.encode("utf-8", "replace") == out_nat)
+    record["byte_identical_native"] = identical
+    record["holds"] = bool(
+        identical
+        and all(m in native_text for m in NEGATIVE8_MARKERS)
+        and all(m in str(jvm_text) for m in NEGATIVE8_MARKERS))
+    return record
+
+
+def run_corrupt_stream_dep_probe(workdir: Path,
+                                frontend: Path) -> dict[str, object]:
+    """Verify a corrupted slice-8 dependency is refused fail-closed.
+
+    Truncates the real ``Stream`` dependency of the slice-8 graph
+    mid-definition; the frontend batch must exit nonzero with no
+    usable ``Stream`` document.
+    """
+    cdir = workdir / "neg-corrupt-stream-dep"
+    cdir.mkdir(parents=True, exist_ok=True)
+    src_dir = cdir / "src"
+    fixture = fixture_slice8_sources()
+    fixture["Stream.hs"] = fixture["Stream.hs"][:400] + "\nbroken = (1 +\n"
+    modules = write_closure(src_dir, fixture)
+    jstg_dir, obj_dir = cdir / "jstg", cdir / "obj"
+    rc, err = compile_frontend_batch(frontend, src_dir, jstg_dir,
+                                     obj_dir, modules)
+    doc = jstg_dir / "Stream.jstg.json"
+    usable = False
+    if doc.is_file():
+        try:
+            json.loads(doc.read_text(encoding="utf-8"))
+            usable = True
+        except ValueError:
+            usable = False
+    return {"rc": rc, "refused": rc != 0 and not usable,
+            "detail": err[-300:]}
+
+
 def run_live_closure(workdir: Path, frontend: Path | None,
                      ghc: Path | None,
                      build_root: Path | None = None,
@@ -2380,7 +2820,7 @@ def fixture_for(name: str) -> tuple[
 
     The closure entry is ``None`` when the lane uses the driver's
     default closure set, otherwise the explicit closure-doc tuple the
-    link must be given (slices 5/6/7 need the genuine unit-``stm``
+    link must be given (slices 5/6/7/8 need the genuine unit-``stm``
     ``TQueue`` document). Returns ``(None, None, None)`` for unknown
     names.
     """
@@ -2395,6 +2835,9 @@ def fixture_for(name: str) -> tuple[
     if name == "slice7":
         return (fixture_slice7_sources(), EXPECTED_SLICE7_LINES,
                 SLICE7_CLOSURE_DOCS)
+    if name == "slice8":
+        return (fixture_slice8_sources(), EXPECTED_SLICE8_LINES,
+                SLICE8_CLOSURE_DOCS)
     if name == "closure":
         return (fixture_sources(), EXPECTED_LINES, None)
     return (None, None, None)
@@ -2410,7 +2853,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skip-jvm", action="store_true")
     ap.add_argument("--fixture", default="closure",
                     choices=("closure", "slice4", "slice5", "slice6",
-                             "slice7"),
+                             "slice7", "slice8"),
                     help="closure fixture to run live (default: closure)")
     ap.add_argument("--write-report", action="store_true")
     args = ap.parse_args(argv)

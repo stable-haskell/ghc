@@ -1850,7 +1850,7 @@
         },
         {
           "file": "scripts/run_stackage_live_closure.py",
-          "line": 1585,
+          "line": 1902,
           "role": "read",
           "detail": "get="
         },
@@ -2266,7 +2266,7 @@
         },
         {
           "file": "scripts/run_stackage_live_closure.py",
-          "line": 1535,
+          "line": 1852,
           "role": "mention",
           "detail": "mention"
         },
@@ -16848,7 +16848,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1174,
+          "line": 1265,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         }
@@ -17594,7 +17594,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 6287,
+          "line": 6378,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -22238,7 +22238,7 @@
         },
         {
           "file": "scripts/run_stackage_live_closure.py",
-          "line": 1822,
+          "line": 2145,
           "role": "override",
           "detail": "-D={info["
         },

@@ -843,20 +843,39 @@ public final class Linker {
           throw new Refused("binding in module " + module + " is missing id");
         }
         Map<String, Object> idObj = Json.obj(idRaw, "id");
-        // N1: binding identity module must match the declaring manifest.
-        // H0: GHC's root-main binder (:Main.main) is inserted into the main
-        // module, so its identity module is :Main while the manifest module is
-        // Main (or whatever -main-is names). Same exception as validator V3.2.
-        if (!module.equals(idObj.get("module")) && !rootMain(manifest, idObj)) {
+        String bk = key(idRaw);
+        // Home declaration: the manifest module matches the binding
+        // identity module. H0: GHC's root-main binder (:Main.main) is
+        // inserted into the main module, so its identity module is :Main
+        // while the manifest module is Main (or whatever -main-is
+        // names). Same exception as validator V3.2.
+        boolean home = module.equals(idObj.get("module")) || rootMain(manifest, idObj);
+        Binding prior = bindings.get(bk);
+        if (home) {
+          if (prior != null && isHomeBinding(prior, idObj)) {
+            // FE-08: duplicate binding entries silently overwrote.
+            throw new Refused("duplicate binding " + pretty(idRaw));
+          }
+          if (prior != null) {
+            // The true home declaration displaces an earlier fallback
+            // copy (see Note [Per-Module Manifest Constant Copies]).
+            retractBindingLookups(prior);
+          }
+          bindings.put(bk, new Binding(module, bm));
+        } else if (prior == null) {
+          // No declaration yet: a lone fallback copy links as-is (the
+          // closed-world case whose defining module is never linked).
+          bindings.put(bk, new Binding(module, bm));
+        } else if (isHomeBinding(prior, idObj)) {
+          // The home declaration wins; the fallback copy is dropped.
+        } else if (prior.entry().equals(bm)) {
+          // Exact-duplicate fallback copies collapse to the first, as in
+          // the merge lane.
+        } else {
+          // N1: a conflicting foreign binding still refuses fail-closed.
           throw new Refused("binding " + pretty(idRaw) + " is declared in module " + module
               + " but names module " + idObj.get("module"));
         }
-        String bk = key(idRaw);
-        // FE-08: duplicate binding entries silently overwrote.
-        if (bindings.containsKey(bk)) {
-          throw new Refused("duplicate binding " + pretty(idRaw));
-        }
-        bindings.put(bk, new Binding(module, bm));
       }
       for (Object c : Json.arr(manifest.get("constructors"), "constructors")) {
         Map<String, Object> cm = Json.obj(c, "constructor");
@@ -897,6 +916,78 @@ public final class Linker {
         }
       }
     }
+  }
+
+  /*
+   * Note [Per-Module Manifest Constant Copies]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The frontend materializes closed external manifest constants as
+   * synthesized home bindings carrying the external's own global
+   * identity (See Note [External Manifest Constants] in
+   * {@code StgToMstg}; the merge lane keeps one copy of each
+   * exact-duplicate binding, See Note [Merge Drops Exact-Duplicate
+   * Bindings]). The per-module link manifests therefore declare
+   * bindings whose identity module differs from the declaring
+   * manifest: a fallback copy, not a misattribution. Resolution is
+   * order-independent: a home declaration always wins and displaces
+   * fallback copies; exact-duplicate fallback copies collapse to the
+   * first; a lone fallback copy links as-is (its defining module is
+   * never linked); anything else — a conflicting copy, a second home
+   * declaration — refuses fail-closed exactly as before (N1/FE-08).
+   * Dropping a redundant copy is tamper-safe: the surviving entry is
+   * always byte-identical to the dropped one or the true home
+   * declaration, so no link can resolve a use to attacker bytes that
+   * the kept entry does not already carry.
+   */
+
+  /**
+   * True when a recorded binding is the authoritative home declaration
+   * for an identity: its declaring manifest module matches the
+   * identity module, or it was kept under the root-main (H0)
+   * exception (see Note [Per-Module Manifest Constant Copies]).
+   */
+  private boolean isHomeBinding(Binding b, Map<String, Object> idObj) throws Json.Refused {
+    if (b.module().equals(idObj.get("module"))) {
+      return true;
+    }
+    Map<String, Object> pm = manifests.get(b.module());
+    if (pm == null) {
+      return false;
+    }
+    Object pidRaw = b.entry().get("id");
+    if (pidRaw == null) {
+      return false;
+    }
+    return rootMain(pm, Json.obj(pidRaw, "id"));
+  }
+
+  /**
+   * Withdraw the lookup-index entries of a fallback copy displaced by
+   * its home declaration (see Note [Per-Module Manifest Constant
+   * Copies]). The entry index never holds fallback copies (it keys
+   * identity-module declarations only), so only the root index and the
+   * fstable export list can reference the copy.
+   */
+  private void retractBindingLookups(Binding prior) {
+    try {
+      Map<String, Object> pid = Json.obj(prior.entry().get("id"), "id");
+      Object modObj = pid.get("module");
+      Object nameObj = pid.get("name");
+      Object entObj = pid.get("entity");
+      Object unitObj = pid.get("unit");
+      Object nsObj = pid.get("ns");
+      if (!pid.containsKey("ord")
+          && modObj instanceof String idMod
+          && nameObj instanceof String idName
+          && entObj instanceof String ent
+          && unitObj instanceof String unit
+          && nsObj instanceof String ns) {
+        rootIndex.remove(new RootKey(prior.module(), ent, unit, idMod, idName, ns), prior);
+      }
+    } catch (Json.Refused ignored) {
+      // Unparseable ids are never indexed; nothing to retract.
+    }
+    fstableExports.removeIf(b -> b == prior);
   }
 
   /**
