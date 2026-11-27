@@ -14982,7 +14982,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 14,
+      "test_refs": 15,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15063,6 +15063,12 @@
         {
           "file": "Makefile",
           "line": 833,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_export_manifest_v32_triad.py",
+          "line": 49,
           "role": "mention",
           "detail": "mention"
         },

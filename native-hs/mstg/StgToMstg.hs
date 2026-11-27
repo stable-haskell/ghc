@@ -178,6 +178,7 @@ data St = St
   , stErr :: ![String]
   , stCallee :: !(M.Map Word64 CalleeInfo)
   , stManifest :: !(M.Map String ManifestConst)
+  , stHome :: !(String, String)
   }
 
 newtype Ex a = Ex {runEx :: St -> (a, St)}
@@ -271,7 +272,7 @@ exportMstgModule profile si = case reverse (stErr final) of
   [] -> Right mm
   errs -> Left errs
   where
-    (mm, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [] M.empty M.empty)
+    (mm, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [] M.empty M.empty (unit, modName))
     unit = unitString (moduleUnit (siModule si))
     modName = moduleNameString (moduleName (siModule si))
 
@@ -487,11 +488,36 @@ useId i = do
     (Just j, _) -> pure j
     (Nothing, Just j) -> pure j
     (Nothing, Nothing)
-      | isExternalName (idName i) -> do
-          j <- globalId "binding" (idName i)
-          external i j
-          pure j
+      | isExternalName (idName i) -> case manifestConst i of
+          -- See Note [External Manifest Constants]: a manifest
+          -- constant resolves to its synthesized home alias, so the
+          -- foreign unit never appears as a binder and no foreign
+          -- external entry is recorded for it.
+          Just _ -> do
+            j <- manifestAlias i
+            noteManifest i j
+            pure j
+          Nothing -> do
+            j <- globalId "binding" (idName i)
+            external i j
+            pure j
       | otherwise -> failWith ("unbound internal binder: " ++ occOf i) >> pure errorIdent
+
+-- | The home-unit alias identity for one external manifest constant
+-- (see Note [External Manifest Constants]): the foreign occurrence
+-- re-homed under this document's own unit and module, in
+-- global-binding shape (no ordinal, mirroring the JSON adapter's
+-- ord-less alias). Uses recorded before synthesis resolve to this
+-- alias and 'synthManifest' defines it, so the foreign unit never
+-- appears as a binder and a multi-module link supplying the foreign
+-- module cannot collide with it.
+manifestAlias :: Id -> Ex MstgIdent
+manifestAlias i = do
+  (homeUnit, homeMod) <- getsSt stHome
+  let (ns, parent) = nsPair occ
+  pure (MstgIdent (Just homeUnit) (Just homeMod) ns (occNameString occ) parent Nothing)
+  where
+    occ = nameOccName (idName i)
 
 external :: Id -> MstgIdent -> Ex ()
 external i j = do
@@ -536,9 +562,15 @@ external i j = do
 -- interface unfolding -- a value unfolding whose template is a
 -- data-constructor worker applied to types and literals only -- the
 -- adapter materializes it as a synthesized non-recursive home binding
--- carrying the external's own global identity, so every existing use
--- resolves unchanged and the stale external entry is dropped at
--- assembly.
+-- defining a home-unit alias: the foreign occurrence re-homed under
+-- the linking module's own unit and module, in global-binding shape
+-- (no ordinal). Every use of the constant recorded during the module
+-- traversal resolves to that alias ('useId' hands out the alias and
+-- records no foreign external entry), and 'synthManifest' defines the
+-- alias at assembly, so the foreign unit never appears as a binder
+-- (JSTG Rule V3.2) and a multi-module link supplying the foreign
+-- module cannot collide with it. The alias is module-private
+-- materialization ('exported' is 'False'), never an export.
 --
 -- The predicate is deliberately narrow and fail-closed: lifted heap
 -- types only (unlifted and erased tokens keep their backend token
@@ -607,8 +639,10 @@ manifestConst i = case typePrimRep_maybe (idType i) of
 -- | Emit the synthesized home binding for one external manifest
 -- constant (see Note [External Manifest Constants]): a non-recursive
 -- constructor binding over translated literal arguments. The binder
--- carries the external's own global identity, so uses recorded before
--- synthesis resolve without rewriting.
+-- defines the home alias from 'manifestAlias' (which 'useId' already
+-- handed to every recorded use), so the foreign unit never appears as
+-- a binder. The alias is module-private materialization, so
+-- 'exported' is 'False'.
 synthManifest :: ManifestConst -> Ex MstgItem
 synthManifest mc = do
   resetLocals
@@ -616,7 +650,7 @@ synthManifest mc = do
   cid <- conRef (manifestCon mc)
   as <- mapM (fmap MLitArg . lit) (manifestLits mc)
   let j = manifestIdent mc
-  pure (MBindGroup False [MstgBind (MstgBinder j reps (Just (isExportedId (manifestId mc)))) (MConRhs "caf" cid as Nothing)])
+  pure (MBindGroup False [MstgBind (MstgBinder j reps (Just False)) (MConRhs "caf" cid as Nothing)])
 
 conRef :: DataCon -> Ex MstgIdent
 conRef dc = do

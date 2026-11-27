@@ -137,6 +137,7 @@ data St = St
   , stErr :: ![String]
   , stCallee :: !(M.Map Word64 CalleeInfo)
   , stManifest :: !(M.Map String ManifestConst)
+  , stHome :: !(String, String)
   }
 
 newtype Ex a = Ex {runEx :: St -> (a, St)}
@@ -184,7 +185,7 @@ exportModule ei = case reverse (stErr final) of
   [] -> Right doc
   errs -> Left errs
   where
-    (doc, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [] M.empty M.empty)
+    (doc, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [] M.empty M.empty (unit, modName))
     unit = unitString (moduleUnit (eiModule ei))
     modName = moduleNameString (moduleName (eiModule ei))
 
@@ -401,11 +402,41 @@ useId i = do
     (Just j, _) -> pure j
     (Nothing, Just j) -> pure j
     (Nothing, Nothing)
-      | isExternalName (idName i) -> do
-          j <- globalId "binding" (idName i)
-          external i j
-          pure j
+      | isExternalName (idName i) -> case manifestConst i of
+          -- See Note [External Manifest Constants] in StgToMstg: a
+          -- manifest constant resolves to its synthesized home alias,
+          -- so the foreign unit never appears as a binder (Rule V3.2)
+          -- and no foreign external entry is recorded for it.
+          Just _ -> do
+            j <- manifestAlias i
+            noteManifest i j
+            pure j
+          Nothing -> do
+            j <- globalId "binding" (idName i)
+            external i j
+            pure j
       | otherwise -> failWith ("unbound internal binder: " ++ occOf i)
+
+-- | The home-unit alias identity for one external manifest constant
+-- (see Note [External Manifest Constants] in StgToMstg): the foreign
+-- occurrence re-homed under this document's own unit and module, in
+-- global-binding shape (no 'ord', so Rule V3.3 skips it). Uses
+-- recorded before synthesis resolve to this alias and 'synthManifest'
+-- defines it, so the foreign unit never appears as a binder
+-- (Rule V3.2) and a '--ref-doc' supplying the foreign module cannot
+-- collide with it.
+manifestAlias :: Id -> Ex J
+manifestAlias i = do
+  (homeUnit, homeMod) <- getsSt stHome
+  pure . obj $
+    [ ("entity", JStr "binding")
+    , ("unit", JStr homeUnit)
+    , ("module", JStr homeMod)
+    , ("name", JStr (occNameString occ))
+    ]
+      ++ nsFields occ
+  where
+    occ = nameOccName (idName i)
 
 external :: Id -> J -> Ex ()
 external i j = do
@@ -500,8 +531,10 @@ manifestConst i = case typePrimRep_maybe (idType i) of
 -- constant (see Note [External Manifest Constants] in StgToMstg): a
 -- non-recursive constructor binding over translated literal
 -- arguments, shaped exactly like a home 'StgRhsCon' item. The binder
--- carries the external's own global identity, so uses recorded before
--- synthesis resolve without rewriting.
+-- defines the home alias from 'manifestAlias' (which 'useId' already
+-- handed to every recorded use), so the foreign unit never appears as
+-- a binder (Rule V3.2). The alias is module-private materialization,
+-- never an export of this module, so 'exported' is 'False'.
 synthManifest :: ManifestConst -> Ex J
 synthManifest mc = do
   resetLocals
@@ -512,7 +545,7 @@ synthManifest mc = do
       rj = obj [("kind", JStr "con"), ("ccs", JStr "caf"), ("con", cid), ("args", JArr as)]
       bindJ =
         obj
-          [ ("binder", obj [("id", j), ("reps", reps), ("exported", JBool (isExportedId (manifestId mc)))])
+          [ ("binder", obj [("id", j), ("reps", reps), ("exported", JBool False)])
           , ("rhs", rj)
           ]
   pure (obj [("kind", JStr "bind"), ("rec", JBool False), ("binds", JArr [bindJ])])
