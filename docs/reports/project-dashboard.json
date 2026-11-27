@@ -1,5 +1,5 @@
 {
-  "branch": "feat/dashboard-tufte-pace-and-past-gantt",
+  "branch": "feat/dashboard-gantt-subrows",
   "breakdown": {
     "dep_gated": 11,
     "in_flight": 8,
@@ -57,14 +57,14 @@
     "p0_ready": 4,
     "p0_unblockers": 5
   },
-  "commits_14d": 899,
+  "commits_14d": 900,
   "commits_24h": 191,
-  "commits_28d": 1676,
-  "commits_56d": 4876,
-  "commits_72h": 348,
-  "commits_7d": 589,
-  "commits_90d": 6833,
-  "commits_since_start": 7372,
+  "commits_28d": 1677,
+  "commits_56d": 4877,
+  "commits_72h": 349,
+  "commits_7d": 590,
+  "commits_90d": 6834,
+  "commits_since_start": 7373,
   "daily_56d": [
     {
       "count": 15,
@@ -287,7 +287,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 118,
+      "count": 119,
       "day": "2026-11-27"
     }
   ],
@@ -649,7 +649,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 118,
+      "count": 119,
       "day": "2026-11-27"
     }
   ],
@@ -1051,7 +1051,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 118,
+      "count": 119,
       "day": "2026-11-27"
     }
   ],
@@ -1091,21 +1091,18 @@
     ],
     "working_now": {
       "flagship-apps": [
-        "wt-w31: b22_4b_stackage_and_flagship_s8",
-        "wt-w34b-jd: WO_LANE30_FLAGSHIP_SHELLCHECK"
+        "wt-w31: b22_4b_stackage_and_flagship_s8"
       ],
       "ghcd-daemon": [
         "wt-w29c: b22_3b_ghcd_slice8_completions_and_refs"
       ],
       "mstg-multibackend": [
+        "wt-cas-s1: WO_LANE31_MB_DOTNET",
+        "wt-clr-phase-1: WO_LANE32_PERF_BIGNUM_CONC",
         "wt-wasmgc-jsffi: b22_1b_native_hs_islands_fold5"
       ],
       "testsuite-pixel": [
-        "aarch64-darwin-3.lan: jvm-temurin-O2: 7,648/10,796 (70.8%)",
-        "wt-w30: b22_2b_pixel_typecheck_or_indexed"
-      ],
-      "zero-io-pkg-cas": [
-        "wt-clr-phase-1: WO_LANE28_PKGCAS_DYNTOO"
+        "aarch64-darwin-3.lan: jvm-temurin-O2: 7,648/10,796 (70.8%)"
       ]
     }
   },
@@ -1115,8 +1112,8 @@
     "total": 378
   },
   "gantt": {
-    "anchor_epoch": 1795749300,
-    "anchor_utc": "2026-11-27 03:15 UTC",
+    "anchor_epoch": 1795750740,
+    "anchor_utc": "2026-11-27 03:39 UTC",
     "items": [
       {
         "end_min": 180,
@@ -2039,7 +2036,7 @@
         "window": "-0h04m -> +0h00m"
       }
     ],
-    "projected_done_utc": "2026-11-27 14:15 UTC",
+    "projected_done_utc": "2026-11-27 14:39 UTC",
     "slots": {
       "local_h": 1,
       "local_lm": 6,
@@ -2047,8 +2044,8 @@
     },
     "total_work_min": 2600
   },
-  "generated_utc": "2026-11-27 03:15 UTC",
-  "head": "d6b1a6977",
+  "generated_utc": "2026-11-27 03:39 UTC",
+  "head": "446b901b1",
   "hourly_14d": {
     "2026-08-20T00": 0,
     "2026-08-20T01": 0,
@@ -4438,7 +4435,7 @@
     "2026-11-27T09": 15,
     "2026-11-27T10": 24,
     "2026-11-27T11": 11,
-    "2026-11-27T12": 1,
+    "2026-11-27T12": 2,
     "2026-11-27T13": 0,
     "2026-11-27T14": 0,
     "2026-11-27T15": 0,
@@ -6840,7 +6837,7 @@
     "2026-11-27T09": 15,
     "2026-11-27T10": 24,
     "2026-11-27T11": 11,
-    "2026-11-27T12": 1,
+    "2026-11-27T12": 2,
     "2026-11-27T13": 0,
     "2026-11-27T14": 0,
     "2026-11-27T15": 0,
@@ -9242,7 +9239,7 @@
     "2026-11-27T09": 15,
     "2026-11-27T10": 24,
     "2026-11-27T11": 11,
-    "2026-11-27T12": 1,
+    "2026-11-27T12": 2,
     "2026-11-27T13": 0,
     "2026-11-27T14": 0,
     "2026-11-27T15": 0,
@@ -9541,7 +9538,7 @@
       "hour": "2026-11-27T11"
     },
     {
-      "count": 1,
+      "count": 2,
       "hour": "2026-11-27T12"
     }
   ],
@@ -9753,6 +9750,15 @@
     "total": 10796
   },
   "recent_commits": [
+    {
+      "author": "Moritz Angermann",
+      "body": "- pace sparkline drops the shaded polygon for a gentle\n  hm-pace-fade gradient stroke with a tiny 2px end dot.\n- Gantt collects estimate-calibration completions from the\n  past 6h (lookback_min 360) into muted emerald DONE bars\n  left of the soft-red Now line, with past wash, full-hour\n  ticks across past and future, and waterfall order kept on\n  future items.\n- TuftePaceAndPastGanttTest triad (+/-/regression).",
+      "domain": "GEN",
+      "full_sha": "446b901b1e6adc32468359469759316578ab2da5",
+      "sha": "446b901b1",
+      "subject": "Dashboard: unshaded Tufte pace sparkline and past 6h completed work bars on Gantt",
+      "when": "2026-11-27 12:15"
+    },
     {
       "author": "Moritz Angermann",
       "body": "Heatmap window starts on exact Day 1 (2026-08-20, 3b26349e4) through\ntoday inclusive; pre-Day-1 stamps strictly excluded. Adds Since\n2026-08-20 total pill (comma-formatted), N-days sub-label, and\ncommits_since_start/days_since_start/daily_all snapshot keys with\nbackward-compatible window totals.\n\nGantt axis gridlines snap to exact local top-of-hour :00 ticks over\n[anchor, anchor+plot]; soft-red Now line keeps sliding live via\ntickNow() every 15s.\n\nINV-QUAL-007 triad: Day-1 regression + positive boundary/corpus cases\n+ negative pre-Day-1 refusal; Gantt :00-only axis + tickNow assertions;\nJS budget holds at 70/80 lines.",
@@ -10067,15 +10073,6 @@
       "sha": "f0a32e8eb",
       "subject": "feat(lane14): 207-boot-module DeclSCC/CoreSemHasher qualification (cas-boot207)",
       "when": "2026-11-27 10:08"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Add GitHub-style 14x24 hourly contribution grid plus last-72-hours\nbar strip to the Live Operations section, with fixed-position hover\ntooltip, Less/More legend, and 24h/72h/14d/peak pills. collect_commits\ngains a single 21-day git log call bucketed into 336 hourly buckets,\npeak_hour, and 72h strip, all fail-closed on empty history. Snapshot,\nmarkdown summary, and INV-QUAL-007 + / - / regression triad included.",
-      "domain": "GEN",
-      "full_sha": "9866aca4961d79939449489fd8fb0ae1f82ec2fb",
-      "sha": "9866aca49",
-      "subject": "Dashboard: hourly commit activity heatmap and 72h bar chart",
-      "when": "2026-11-27 10:04"
     }
   ],
   "remotes": {
@@ -11071,20 +11068,44 @@
   ],
   "worktrees": [
     {
-      "ahead": 1,
-      "behind": 1,
-      "branch": "feat/lane28-pkgcas-dynamic-too",
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/lane31-mb-dotnet-qual",
       "dirty": false,
-      "head": "359652194",
+      "head": "800be44a8",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s1",
+      "running": true,
+      "stale": false,
+      "task": "WO_LANE31_MB_DOTNET"
+    },
+    {
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/lane32-perf-bignum-conc",
+      "dirty": false,
+      "head": "800be44a8",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-clr-phase-1",
       "running": true,
       "stale": false,
-      "task": "WO_LANE28_PKGCAS_DYNTOO"
+      "task": "WO_LANE32_PERF_BIGNUM_CONC"
+    },
+    {
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/lane33-upstream-rebase-auditor",
+      "dirty": false,
+      "head": "800be44a8",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
+      "running": true,
+      "stale": false,
+      "task": "WO_LANE33_UPSTREAM_REBASE_AUDIT"
     },
     {
       "ahead": 2,
-      "behind": 52,
+      "behind": 59,
       "branch": "feat/b15-ghcd-and-ccs",
       "dirty": true,
       "head": "62f6b29c4",
@@ -11095,20 +11116,8 @@
       "task": "b22_3b_ghcd_slice8_completions_and_refs"
     },
     {
-      "ahead": 2,
-      "behind": 36,
-      "branch": "feat/b18-pixel-buckets",
-      "dirty": true,
-      "head": "51dbe4270",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
-      "running": true,
-      "stale": false,
-      "task": "b22_2b_pixel_typecheck_or_indexed"
-    },
-    {
       "ahead": 0,
-      "behind": 9,
+      "behind": 16,
       "branch": "feat/b17-canonical-and-th-cpp",
       "dirty": true,
       "head": "94513bdce",
@@ -11120,31 +11129,31 @@
     },
     {
       "ahead": 0,
-      "behind": 0,
-      "branch": "feat/dashboard-tufte-pace-and-past-gantt",
+      "behind": 6,
+      "branch": "feat/dashboard-gantt-subrows",
       "dirty": true,
-      "head": "d6b1a6977",
+      "head": "446b901b1",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
       "running": true,
       "stale": false,
-      "task": "WO_DASHBOARD_TUFTE_PACE_AND_PAST_GANTT"
+      "task": "WO_DASHBOARD_GANTT_SUBROWS"
     },
     {
       "ahead": 0,
-      "behind": 1,
-      "branch": "feat/lane30-flagship-shellcheck",
-      "dirty": true,
-      "head": "17839c768",
+      "behind": 0,
+      "branch": "feat/lane34-ppc64-ncg-s2",
+      "dirty": false,
+      "head": "800be44a8",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w34b-jd",
       "running": true,
       "stale": false,
-      "task": "WO_LANE30_FLAGSHIP_SHELLCHECK"
+      "task": "WO_LANE34_PPC64_S2"
     },
     {
       "ahead": 1,
-      "behind": 9,
+      "behind": 16,
       "branch": "feat/b18-w43-and-islands",
       "dirty": true,
       "head": "9ed627343",
@@ -11155,20 +11164,8 @@
       "task": "b22_1b_native_hs_islands_fold5"
     },
     {
-      "ahead": 1,
-      "behind": 1,
-      "branch": "feat/lane27-cas-default-on",
-      "dirty": false,
-      "head": "e679f46b1",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s1",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
       "ahead": 11,
-      "behind": 550,
+      "behind": 557,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -11180,19 +11177,7 @@
     },
     {
       "ahead": 1,
-      "behind": 1,
-      "branch": "feat/lane29-ccs-qual-corpus",
-      "dirty": false,
-      "head": "dacacf523",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 11,
+      "behind": 18,
       "branch": "feat/lane25-qual-notes-linter",
       "dirty": false,
       "head": "3c08c02ed",
@@ -11204,7 +11189,7 @@
     },
     {
       "ahead": 0,
-      "behind": 281,
+      "behind": 288,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -11216,7 +11201,7 @@
     },
     {
       "ahead": 0,
-      "behind": 751,
+      "behind": 758,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -11228,7 +11213,7 @@
     },
     {
       "ahead": 0,
-      "behind": 42,
+      "behind": 49,
       "branch": "feat/lane13-flag-sprawl-retire",
       "dirty": false,
       "head": "6239993ef",
@@ -11240,7 +11225,7 @@
     },
     {
       "ahead": 0,
-      "behind": 479,
+      "behind": 486,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -11252,7 +11237,7 @@
     },
     {
       "ahead": 1,
-      "behind": 247,
+      "behind": 254,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -11264,7 +11249,7 @@
     },
     {
       "ahead": 1,
-      "behind": 411,
+      "behind": 418,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -11276,7 +11261,7 @@
     },
     {
       "ahead": 1,
-      "behind": 237,
+      "behind": 244,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -11288,7 +11273,7 @@
     },
     {
       "ahead": 1,
-      "behind": 42,
+      "behind": 49,
       "branch": "feat/lane19-hls-dropin-wrapper",
       "dirty": false,
       "head": "358a3621e",
@@ -11300,7 +11285,7 @@
     },
     {
       "ahead": 5,
-      "behind": 762,
+      "behind": 769,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -11312,7 +11297,7 @@
     },
     {
       "ahead": 1,
-      "behind": 247,
+      "behind": 254,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -11323,8 +11308,20 @@
       "task": ""
     },
     {
+      "ahead": 2,
+      "behind": 43,
+      "branch": "feat/b18-pixel-buckets",
+      "dirty": false,
+      "head": "51dbe4270",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
       "ahead": 1,
-      "behind": 411,
+      "behind": 418,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

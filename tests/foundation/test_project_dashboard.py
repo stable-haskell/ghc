@@ -1599,5 +1599,171 @@ class TuftePaceAndPastGanttTest(unittest.TestCase):
         self.assertEqual(render.render_html(ctx), html)
 
 
+class GanttZeroOverlapAndArrowsTest(unittest.TestCase):
+    """+ / - / regression triad for WO-DASHBOARD-GANTT-SUBROWS (INV-QUAL-007).
+
+    Greedy sub-row packing guarantees zero overlapping bars (past and
+    future) in By Track and By Lane, and dependency connectors are clean
+    forward-only arrows anchored to packed sub-row centers.
+    """
+
+    @staticmethod
+    def _slice(sid, state="READY_PARALLEL", rc="M", est=30, dep="none"):
+        return {"id": sid, "title": f"Slice {sid}", "state": state,
+                "resource_class": rc, "est_min": est, "dep": dep}
+
+    @staticmethod
+    def _track(tid, deps=(), status="ACTIVE", priority="P1", slices=()):
+        return {"id": tid, "title": f"Title {tid}",
+                "short_title": tid[:12], "status": status,
+                "engine_pct": 50, "prod_pct": 40,
+                "evidence": "e", "blocker": "b",
+                "depends_on": list(deps), "priority": priority,
+                "missing_to_100": [dict(s) for s in slices]}
+
+    @staticmethod
+    def _past_record(anchor, minutes_ago, sid, tid, rc="M",
+                     actual=12, est=15):
+        done = anchor - datetime.timedelta(minutes=minutes_ago)
+        return {"slice_id": sid, "track_id": tid,
+                "resource_class": rc, "actual_min": actual,
+                "est_min": est,
+                "completed_at": done.isoformat()}
+
+    @classmethod
+    def _view_bars(cls, html_text, view):
+        seg = html_text.split(f'id="{view}"')[1].split("</svg>")[0]
+        return [(float(x), float(y), float(w)) for x, y, w in re.findall(
+            r'<rect class="gantt-bar [^"]*" x="([\d.]+)" y="([\d.]+)" '
+            r'width="([\d.]+)"', seg)]
+
+    @classmethod
+    def _view_deps(cls, html_text, view):
+        seg = html_text.split(f'id="{view}"')[1].split("</svg>")[0]
+        return re.findall(r'<path class="gantt-dep" d="([^"]+)"', seg)
+
+    @classmethod
+    def _assert_zero_overlap(cls, testcase, bars):
+        by_y: dict[float, list[tuple[float, float]]] = {}
+        for x, y, w in bars:
+            by_y.setdefault(y, []).append((x, w))
+        for y, spans in by_y.items():
+            spans.sort()
+            for (x0, w0), (x1, _w1) in zip(spans, spans[1:]):
+                testcase.assertGreaterEqual(
+                    x1, x0 + w0 - 1e-6,
+                    f"overlapping bars share y={y}: "
+                    f"[{x0}, {x0 + w0}] vs x={x1}")
+
+    @classmethod
+    def _assert_clean_arrows(cls, testcase, bars, deps):
+        centers = {round(y + 9.0, 1) for _x, y, _w in bars}
+        lefts = {round(x, 1) for x, _y, _w in bars}
+        rights = {round(x + w, 1) for x, _y, w in bars}
+        testcase.assertLessEqual(len(deps), 16)
+        for d in deps:
+            nums = [float(v) for v in re.findall(r"-?[\d.]+", d)]
+            x0, y0, x1, y1 = nums[0], nums[1], nums[-2], nums[-1]
+            testcase.assertGreaterEqual(
+                x1, x0 - 1.0, f"backward connector: {d}")
+            testcase.assertIn(round(y0, 1), centers,
+                              f"connector start y has no bar: {d}")
+            testcase.assertIn(round(y1, 1), centers,
+                              f"connector end y has no bar: {d}")
+            testcase.assertIn(round(x0, 1), rights,
+                              f"connector start x is no bar edge: {d}")
+            testcase.assertIn(round(x1, 1), lefts,
+                              f"connector end x is no bar edge: {d}")
+            if abs(y1 - y0) < 2.0:
+                testcase.assertEqual(
+                    d.count("L"), 1,
+                    f"same-row connector must be straight: {d}")
+            else:
+                testcase.assertEqual(
+                    d.count("L"), 3, f"elbow must have 3 segments: {d}")
+                mid = x0 + min(12.0, max(4.0, (x1 - x0) / 2.0))
+                testcase.assertIn(f"L{mid:.1f},{y0:.1f}", d,
+                                  f"elbow must hug the predecessor bar: {d}")
+
+    def test_positive_live_dashboard_zero_overlap_and_clean_arrows(self):
+        html_text = render.render_html(_live_context())
+        for view in ("gantt-lane", "gantt-track"):
+            bars = self._view_bars(html_text, view)
+            self.assertTrue(bars, f"no bars in {view}")
+            self._assert_zero_overlap(self, bars)
+        track_deps = self._view_deps(html_text, "gantt-track")
+        self.assertTrue(track_deps)
+        self._assert_clean_arrows(
+            self, self._view_bars(html_text, "gantt-track"), track_deps)
+        # By Lane stays a clean connector-free overview.
+        self.assertEqual(self._view_deps(html_text, "gantt-lane"), [])
+
+    def test_positive_stress_fixture_past_and_future_share_no_row(self):
+        anchor = datetime.datetime(2026, 11, 27, 3, 0,
+                                  tzinfo=datetime.timezone.utc)
+        future = [self._slice(f"f{i}", rc="M", est=60) for i in range(3)]
+        tracks = [self._track("bulk", slices=future)]
+        records = [self._past_record(anchor, 60 + 10 * i, f"p{i}", "bulk",
+                                     rc="M", actual=60, est=60)
+                   for i in range(4)]
+        gantt = render.compute_gantt_schedule(
+            tracks, now=anchor, past_records=records)
+        self.assertEqual(len(gantt["past_items"]), 4)
+        html_text = render.render_gantt_section(
+            {"tracks": tracks, "gantt": gantt, "calibration": {}})
+        for view in ("gantt-lane", "gantt-track"):
+            bars = self._view_bars(html_text, view)
+            # 3 concurrent future + 4 concurrent past bars in one group.
+            self.assertEqual(len(bars), 7, view)
+            self._assert_zero_overlap(self, bars)
+            ys = {y for _x, y, _w in bars}
+            self.assertGreaterEqual(len(ys), 4, view)
+        self._assert_clean_arrows(
+            self, self._view_bars(html_text, "gantt-track"),
+            self._view_deps(html_text, "gantt-track"))
+
+    def test_negative_empty_and_single_bar_tracks_render_cleanly(self):
+        lone = self._track("solo", slices=[self._slice("only")])
+        ctx = _live_context()
+        ctx["tracks"] = [lone]
+        ctx["gantt"] = render.compute_gantt_schedule(ctx["tracks"])
+        solo_html = render.render_gantt_section(ctx)
+        solo_bars = self._view_bars(solo_html, "gantt-track")
+        self.assertEqual(len(solo_bars), 1)
+        self._assert_zero_overlap(self, solo_bars)
+        self.assertEqual(self._view_deps(solo_html, "gantt-track"), [])
+        done = self._track("old", status="DONE",
+                           slices=[self._slice("d1")])
+        ctx["tracks"] = [done]
+        ctx["gantt"] = render.compute_gantt_schedule(ctx["tracks"])
+        empty_html = render.render_gantt_section(ctx)
+        self.assertNotIn("gantt-track", empty_html)
+        self.assertNotIn('class="gantt-dep"', empty_html)
+        self.assertIn("No remaining slices", empty_html)
+        problems = render.check_outputs(
+            empty_html, render.render_md(ctx), render.render_snapshot(ctx))
+        self.assertEqual(problems, [])
+
+    def test_regression_js_budget_fullhour_ticks_and_live_now(self):
+        self.assertLessEqual(len(render.JS.splitlines()), 80)
+        html_text = render.render_html(_live_context())
+        axes = re.findall(r'class="gantt-axis"[^>]*>([^<]+)</text>',
+                          html_text)
+        self.assertTrue(axes)
+        for axis in axes:
+            self.assertRegex(axis, r"^\d{2}:00$")
+        self.assertIn('class="gantt-now"', html_text)
+        self.assertIn('class="gantt-now-dot"', html_text)
+        self.assertIn("stroke=\"#ef4444\"", html_text)
+        self.assertIn("function tickNow()", render.JS)
+        self.assertIn("setInterval(tickNow,15000)", render.JS)
+        self.assertIn("tickNow()", html_text)
+        flat = html_text.replace(" ", "")
+        for tip in ('id="hm-tip"', 'id="gantt-tip"', 'id="commit-tip"'):
+            self.assertIn(tip, html_text)
+        self.assertGreaterEqual(html_text.count("position: fixed"), 3)
+        self.assertNotIn("position:absolute", flat)
+
+
 if __name__ == "__main__":
     unittest.main()

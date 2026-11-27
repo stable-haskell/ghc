@@ -1624,33 +1624,95 @@ def _gantt_bar_fill(state: str, priority: object) -> str:
         priority if isinstance(priority, str) else "", "gb-p2")
 
 
-def _gantt_bar_geom(start_min: int, end_min: int, row_idx: int,
-                     label_w: int = 176,
-                     min_min: int = 0) -> tuple[float, float, float]:
-    # Note [Gantt geometry]: single source of truth for bar rectangles and
-    # serial-dependency connector endpoints. top/row_h/hour_px mirror
-    # _gantt_bars_svg so connectors always land on bar edges. min_min is
-    # -lookback_min when past items exist, else 0.
-    top, row_h, hour_px = 30, 28, 90
+_GANTT_SUB_H = 22
+_GANTT_GROUP_PAD = 6
+_GANTT_BAR_H = 18
+
+
+def _gantt_xw(start_min: int, end_min: int, label_w: int = 176,
+              min_min: int = 0, hour_px: int = 90) -> tuple[float, float]:
+    # Note [Gantt geometry]: single source of truth for bar x/width.
+    # min_min is -lookback_min when past items exist, else 0. Width is
+    # floored at 4px so zero-duration milestones stay visible (and packed).
     x = label_w + (start_min - min_min) / 60.0 * hour_px
     w = max(max(end_min - start_min, 0) / 60.0 * hour_px, 4.0)
-    cy = top + row_idx * row_h + 14.0
-    return x, x + w, cy
+    return x, w
 
 
-def _gantt_track_edge_paths(items: list[dict], rows: list[tuple[str, str]],
+def _gantt_pack_layout(items: list[dict], rows: list[tuple[str, str]],
+                       label_w: int = 176, min_min: int = 0,
+                       hour_px: int = 90, top: int = 30,
+                       sub_h: int = _GANTT_SUB_H,
+                       group_pad: int = _GANTT_GROUP_PAD) -> dict:
+    """Greedy sub-row packing with zero bar overlap (Note [Gantt sub-rows]).
+
+    Every row group (a lane in By Lane, a track in By Track -- past AND
+    future bars together) sorts its bars by ``(start_min, end_min, id)``
+    and places each bar on the first sub-row whose rendered right edge
+    (plus a 1px visual breathing gap) sits left of the bar's left edge.
+    Overlapping ``[x, x + w]`` intervals therefore never share a ``y``.
+    Returns ``pos`` (item index -> ``(x, w, y, cy)``), ``by_obj``
+    (``id(item)`` -> same tuple for connector lookup), ``bands``
+    (rid -> ``(band_top, band_h, n_sub)``) and ``svg_h``.
+    """
+    members: dict[str, list[int]] = {rid: [] for rid, _label in rows}
+    for idx, it in enumerate(items):
+        if not isinstance(it, dict):
+            continue
+        rid = it.get("_row", it.get("lane"))
+        if rid in members:
+            members[rid].append(idx)
+    pos: dict[int, tuple[float, float, float, float]] = {}
+    by_obj: dict[int, tuple[float, float, float, float]] = {}
+    bands: dict[str, tuple[float, int, int]] = {}
+    band_top = float(top)
+    for rid, _label in rows:
+        order = sorted(
+            members[rid],
+            key=lambda i: (items[i]["start_min"], items[i]["end_min"],
+                           str(items[i].get("id", ""))))
+        ends: list[float] = []
+        sub_of: dict[int, int] = {}
+        for i in order:
+            x, w = _gantt_xw(items[i]["start_min"], items[i]["end_min"],
+                             label_w, min_min, hour_px)
+            slot = next((s for s, e in enumerate(ends) if x >= e + 1.0),
+                        len(ends))
+            if slot == len(ends):
+                ends.append(x + w)
+            else:
+                ends[slot] = x + w
+            sub_of[i] = slot
+        n_sub = max(1, len(ends))
+        band_h = n_sub * sub_h
+        bands[rid] = (band_top, band_h, n_sub)
+        bar_pad = (sub_h - _GANTT_BAR_H) / 2.0
+        for i in order:
+            x, w = _gantt_xw(items[i]["start_min"], items[i]["end_min"],
+                             label_w, min_min, hour_px)
+            y = band_top + sub_of[i] * sub_h + bar_pad
+            cell = (x, w, y, y + _GANTT_BAR_H / 2.0)
+            pos[i] = cell
+            by_obj[id(items[i])] = cell
+        band_top += band_h + group_pad
+    svg_h = int(band_top - group_pad + 8) if rows else top + 8
+    return {"pos": pos, "by_obj": by_obj, "bands": bands, "svg_h": svg_h,
+            "top": top, "sub_h": sub_h, "group_pad": group_pad}
+
+
+def _gantt_track_edge_paths(items: list[dict],
                             dep_of_slice: dict[str, str],
                             depends_on: dict[str, list[str]],
-                            label_w: int = 176,
-                            cap: int = 24,
-                            min_min: int = 0) -> str:
-    # Note [Gantt waterfall connectors]: subtle orthogonal serial-dependency
-    # elbows in the By Track view only (capped so the chart never turns into
+                            pos: dict[int, tuple[float, float, float, float]],
+                            cap: int = 16) -> str:
+    # Note [Gantt waterfall connectors]: subtle forward-only serial-dependency
+    # connectors in the By Track view (capped so the chart never turns into
     # spaghetti). Intra-track `dep` edges link slice bars directly;
     # inter-track `depends_on` handoffs link the parent track's latest bar to
     # the child track's earliest bar, and only when no slice-level edge from
-    # that parent already covers the handoff.
-    row_of = {rid: idx for idx, (rid, _label) in enumerate(rows)}
+    # that parent already covers the handoff. Each connector runs from the
+    # predecessor bar's packed right edge to the dependent bar's packed left
+    # edge at exact sub-row centers; backward arrows are never drawn.
     by_key: dict[tuple[str, str], dict] = {}
     for it in items:
         by_key.setdefault((it["track_id"], it["id"]), it)
@@ -1698,23 +1760,31 @@ def _gantt_track_edge_paths(items: list[dict], rows: list[tuple[str, str]],
     edges.sort(key=lambda e: (e[0]["end_min"], e[1]["start_min"],
                               e[0]["track_id"], e[0]["id"],
                               e[1]["track_id"], e[1]["id"]))
-    parts = ['<defs><marker id="gdep-arrow" markerWidth="7" markerHeight="7"'
-             ' refX="5.5" refY="3" orient="auto">'
-             '<path d="M0,0 L6,3 L0,6 z" fill="var(--text-muted)"/>'
+    parts = ['<defs><marker id="gdep-arrow" markerWidth="4" markerHeight="4"'
+             ' refX="3" refY="2" orient="auto">'
+             '<path d="M0,0 L4,2 L0,4 z" fill="var(--text-muted)"/>'
              "</marker></defs>"]
     for pred, dep_it in edges[:max(0, cap)]:
-        prow = row_of.get(pred.get("_row", ""))
-        drow = row_of.get(dep_it.get("_row", ""))
-        if prow is None or drow is None:
+        pcell = pos.get(id(pred))
+        dcell = pos.get(id(dep_it))
+        if pcell is None or dcell is None:
             continue
-        _, x1, y1 = _gantt_bar_geom(pred["start_min"], pred["end_min"],
-                                    prow, label_w, min_min)
-        x2, _, y2 = _gantt_bar_geom(dep_it["start_min"], dep_it["end_min"],
-                                    drow, label_w, min_min)
-        stub = min(6.0, max(2.0, (x2 - x1) / 2.0)) if x2 > x1 else 6.0
+        x_from, w_from, _, y_from = pcell
+        x_from += w_from
+        x_to, _, _, y_to = dcell
+        if x_to < x_from - 1.0:
+            continue
+        cross = pred["track_id"] != dep_it["track_id"]
+        dash = ' stroke-dasharray="3 2"' if cross else ""
+        if abs(y_to - y_from) < 2.0:
+            d = f"M{x_from:.1f},{y_from:.1f} L{x_to:.1f},{y_to:.1f}"
+        else:
+            mid_x = x_from + min(12.0, max(4.0, (x_to - x_from) / 2.0))
+            d = (f"M{x_from:.1f},{y_from:.1f} L{mid_x:.1f},{y_from:.1f} "
+                 f"L{mid_x:.1f},{y_to:.1f} L{x_to:.1f},{y_to:.1f}")
         parts.append(
-            f'<path class="gantt-dep" d="M{x1:.1f},{y1:.1f} h{stub:.1f} '
-            f'V{y2:.1f} H{x2 - 2:.1f}" marker-end="url(#gdep-arrow)">'
+            f'<path class="gantt-dep" d="{d}" stroke-opacity="0.32" '
+            f'stroke-width="1.15"{dash} marker-end="url(#gdep-arrow)">'
             f"<title>{_esc(pred['track_id'])}/{_esc(pred['id'])} -&gt; "
             f"{_esc(dep_it['track_id'])}/{_esc(dep_it['id'])}"
             "</title></path>")
@@ -1724,16 +1794,16 @@ def _gantt_track_edge_paths(items: list[dict], rows: list[tuple[str, str]],
 def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
                     anchor_epoch: int, label_w: int = 176,
                     prefix: str = "g", extra_svg: str = "",
-                    lookback_min: int = 0) -> str:
-    # Note [Gantt SVG]: one shared geometry helper serves the by-lane and
-    # by-track views. Bars carry schedule facts in data-* attributes for the
-    # position:fixed #gantt-tip card; labels are clipped to their bar via
-    # clipPath so long titles never overflow. extra_svg carries the By Track
-    # serial-dependency connectors (By Lane stays clean). lookback_min opens
-    # a past window [-lookback_min, 0] left of the soft-red Now line for
-    # completed DONE bars (class gb-done); min_min is -lookback_min when
-    # past items exist, else 0.
-    top, row_h, hour_px = 30, 28, 90
+                    lookback_min: int = 0, layout: dict | None = None) -> str:
+    # Note [Gantt SVG]: one shared packed layout serves the by-lane and
+    # by-track views (see Note [Gantt sub-rows]). Bars carry schedule facts
+    # in data-* attributes for the position:fixed #gantt-tip card; labels
+    # are clipped to their bar via clipPath so long titles never overflow.
+    # extra_svg carries the By Track serial-dependency connectors (By Lane
+    # stays clean). lookback_min opens a past window [-lookback_min, 0]
+    # left of the soft-red Now line for completed DONE bars (class
+    # gb-done); min_min is -lookback_min when past items exist, else 0.
+    top, hour_px = 30, 90
     try:
         lookback = int(lookback_min)
     except (TypeError, ValueError):
@@ -1750,8 +1820,17 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
         min_start = min(min_start, min_min)
         plot_w = max(180.0, (max_end - min_start) / 60.0 * hour_px)
     svg_w = label_w + plot_w + 16
-    svg_h = top + len(rows) * row_h + 8
-    row_of = {rid: idx for idx, (rid, _label) in enumerate(rows)}
+    # Note [Gantt sub-rows]: each row group (lane or track) owns a vertical
+    # band sized by its greedy sub-row count (sub_h 22 per sub-row, 6px pad
+    # between bands). Concurrent bars land on distinct sub-rows so no two
+    # bars ever share a y with overlapping [x, x + w].
+    if layout is None:
+        layout = _gantt_pack_layout(items, rows, label_w=label_w,
+                                    min_min=min_min, hour_px=hour_px, top=top)
+    pos = layout["pos"]
+    bands = layout["bands"]
+    group_pad = layout["group_pad"]
+    svg_h = layout["svg_h"]
     now_x = label_w + ((0 - min_min) / 60.0) * hour_px
     parts = [f'<svg viewBox="0 0 {svg_w:.0f} {svg_h}" width="100%" role="img"'
              ' aria-label="estimated completion timeline">']
@@ -1813,19 +1892,23 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
             f'width="{max(now_x - label_w, 0):.1f}" '
             f'height="{svg_h - (top - 8) - 4}" fill="var(--bg-subtle)" '
             'fill-opacity="0.45" style="pointer-events:none"/>')
-    for rid, label in rows:
-        y = top + row_of[rid] * row_h
+    for r, (rid, label) in enumerate(rows):
+        band_top, band_h, _n_sub = bands[rid]
         parts.append(
-            f'<text class="gantt-lane-label" x="{label_w - 8:.0f}" y="{y + 18:.0f}"'
+            f'<text class="gantt-lane-label" x="{label_w - 8:.0f}" '
+            f'y="{band_top + band_h / 2.0 + 4:.1f}"'
             f' text-anchor="end">{_esc(label)}</text>')
+        if r + 1 < len(rows):
+            sep_y = band_top + band_h + group_pad / 2.0
+            parts.append(
+                f'<line x1="8" y1="{sep_y:.1f}" x2="{svg_w - 8:.0f}" '
+                f'y2="{sep_y:.1f}" stroke="var(--border-hairline)" '
+                'stroke-width="1" opacity="0.6" style="pointer-events:none"/>')
     for b, it in enumerate(items):
-        rid = it.get("_row", it["lane"])
-        if rid not in row_of:
+        cell = pos.get(b)
+        if cell is None:
             continue
-        y = top + row_of[rid] * row_h + 5
-        x = label_w + (it["start_min"] - min_min) / 60.0 * hour_px
-        w = max(it["end_min"] - it["start_min"], 0) / 60.0 * hour_px
-        w = max(w, 4.0)
+        x, w, y, _cy = cell
         is_past = bool(it.get("is_past"))
         fill = "gb-done" if is_past else _gantt_bar_fill(it["state"],
                                                          it["priority"])
@@ -1900,10 +1983,12 @@ def render_gantt_section(ctx: dict) -> str:
                                prefix="gl", lookback_min=lookback)
     # By-track view: rows sorted top-to-bottom by (earliest start,
     # earliest end, priority rank, track id) so the timeline reads as a
-    # top-left -> bottom-right serial-dependency waterfall. Greedy sub-row
-    # packing per track keeps concurrent bars from painting over each other.
-    # Future remaining items drive the default waterfall order; past-only
-    # tracks (completed work with no remaining slices) sit at the top-left.
+    # top-left -> bottom-right serial-dependency waterfall. Each track owns
+    # one band; greedy sub-row packing inside the band (Note [Gantt
+    # sub-rows]) keeps concurrent past AND future bars from painting over
+    # each other. Future remaining items drive the default waterfall order;
+    # past-only tracks (completed work with no remaining slices) sit at the
+    # top-left.
     pri_of = {t["id"]: PRIORITY_RANK.get(t.get("priority"), 3)
               for t in ctx["tracks"] if isinstance(t, dict)}
     span_of: dict[str, tuple[int, int]] = {}
@@ -1921,26 +2006,11 @@ def render_gantt_section(ctx: dict) -> str:
                         if isinstance(p.get("track_id"), str)}
                        - set(future_order))
     track_order = past_only + future_order
-    depth = 1
-    per_track: dict[str, list[dict]] = {tid: [] for tid in track_order}
-    for it in sorted(items, key=lambda i: (i["start_min"], i["end_min"],
-                                           i["id"])):
-        per_track.setdefault(it["track_id"], []).append(it)
-    for tid in per_track:
-        ends: list[int] = []
-        for it in per_track[tid]:
-            slot = next((s for s, e in enumerate(ends) if e <= it["start_min"]),
-                        len(ends))
-            if slot == len(ends):
-                ends.append(it["end_min"])
-            else:
-                ends[slot] = it["end_min"]
-            it["_row"] = f"{tid}#{slot}"
-        depth = max(depth, len(ends))
+    for it in items:
+        it["_row"] = it["track_id"]
     for p in past_items:
-        p["_row"] = f"{p['track_id']}#0"
-    track_rows = [(f"{tid}#{s}", f"{tid} · {s + 1}" if depth > 1 else tid)
-                  for tid in track_order for s in range(depth)]
+        p["_row"] = p["track_id"]
+    track_rows = [(tid, tid) for tid in track_order]
     dep_of_slice: dict[str, str] = {}
     depends_on: dict[str, list[str]] = {}
     for t in ctx["tracks"]:
@@ -1957,12 +2027,14 @@ def render_gantt_section(ctx: dict) -> str:
                 if isinstance(dep, str) and dep not in ("", "none"):
                     dep_of_slice[f"{tid}\x00{m['id']}"] = dep
     min_min = -lookback if past_items else 0
-    track_extra = _gantt_track_edge_paths(items, track_rows, dep_of_slice,
-                                          depends_on, min_min=min_min)
+    track_layout = _gantt_pack_layout(all_items, track_rows, label_w=176,
+                                      min_min=min_min)
+    track_extra = _gantt_track_edge_paths(items, dep_of_slice, depends_on,
+                                          track_layout["by_obj"])
     track_svg = _gantt_bars_svg(all_items, track_rows,
                                 int(g.get("anchor_epoch", 0)), prefix="gt",
                                 extra_svg=track_extra,
-                                lookback_min=lookback)
+                                lookback_min=lookback, layout=track_layout)
     makespan_h = g["makespan_min"] / 60.0
     total_h = g["total_work_min"] / 60.0
     calib = ctx.get("calibration") or {}

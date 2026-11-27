@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `d6b1a6977` - feat/dashboard-tufte-pace-and-past-gantt - Generated 2026-11-27 03:15 UTC.
+HEAD `446b901b1` - feat/dashboard-gantt-subrows - Generated 2026-11-27 03:39 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -14,7 +14,7 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 191 commits; 7d: 589; 14d: 899; 28d: 1676; 56d: 4876; Since 2026-08-20: 7,372 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 191 commits; 7d: 590; 14d: 900; 28d: 1677; 56d: 4877; Since 2026-08-20: 7,373 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -61,6 +61,7 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `446b901b1` 2026-11-27 12:15 [GEN] Dashboard: unshaded Tufte pace sparkline and past 6h completed work bars on Gantt
 - `d6b1a6977` 2026-11-27 12:03 [GEN] Dashboard: Day-1 heatmap since 2026-08-20 with total pill, full-hour Gantt axis
 - `17839c768` 2026-11-27 11:51 [GEN] docs(todo): add additive-first GHC customisations and low-friction upstream rebase goal
 - `1b367dfaf` 2026-11-27 11:50 [STACKAGE] feat(lane26): Stackage C-FFI zlib/cbor/sqlite FFM shims with differential triad
@@ -96,7 +97,6 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 - `c3c94d951` 2026-11-27 10:08 [CAS/IR] feat(lane16): NativeHsCpp vs clang -E -traditional differential oracle (pkgcas-cpp-oracle)
 - `2270097e4` 2026-11-27 10:08 [GEN] feat(pureth): Slice 7 multi-module real-corpus aeson/lens qualification
 - `f0a32e8eb` 2026-11-27 10:08 [CAS/IR] feat(lane14): 207-boot-module DeclSCC/CoreSemHasher qualification (cas-boot207)
-- `9866aca49` 2026-11-27 10:04 [GEN] Dashboard: hourly commit activity heatmap and 72h bar chart
 
 ## Dependency Graph
 
@@ -155,7 +155,7 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 11.0h (done ~2026-11-27 14:15 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 11.0h (done ~2026-11-27 14:39 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calibrated ETA ~6.0h.
 
@@ -196,6 +196,7 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 
 ## Recent master Landings
 
+- `446b901b1` 2026-11-27 12:15 [GEN] Dashboard: unshaded Tufte pace sparkline and past 6h completed work bars on Gantt
 - `d6b1a6977` 2026-11-27 12:03 [GEN] Dashboard: Day-1 heatmap since 2026-08-20 with total pill, full-hour Gantt axis
 - `17839c768` 2026-11-27 11:51 [GEN] docs(todo): add additive-first GHC customisations and low-friction upstream rebase goal
 - `1b367dfaf` 2026-11-27 11:50 [STACKAGE] feat(lane26): Stackage C-FFI zlib/cbor/sqlite FFM shims with differential triad
@@ -231,7 +232,6 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 - `c3c94d951` 2026-11-27 10:08 [CAS/IR] feat(lane16): NativeHsCpp vs clang -E -traditional differential oracle (pkgcas-cpp-oracle)
 - `2270097e4` 2026-11-27 10:08 [GEN] feat(pureth): Slice 7 multi-module real-corpus aeson/lens qualification
 - `f0a32e8eb` 2026-11-27 10:08 [CAS/IR] feat(lane14): 207-boot-module DeclSCC/CoreSemHasher qualification (cas-boot207)
-- `9866aca49` 2026-11-27 10:04 [GEN] Dashboard: hourly commit activity heatmap and 72h bar chart
 
 ## Remote Hosts
 
