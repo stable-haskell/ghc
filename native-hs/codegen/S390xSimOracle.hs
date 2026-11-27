@@ -16,6 +16,16 @@
 -- (toward -inf), and @BRCL@. @CGDBR@ traps (fails closed) on
 -- unmodelled @M3@ values and on non-finite or out-of-range inputs,
 -- matching a trapping FPC mask model.
+--
+-- Slice 3 adds the 16-entry access-register file (@EAR@), the
+-- 32-entry 128-bit vector file (@VLEIB@\/@VLEIG@ inserts,
+-- @VFA@-family BFP-long adds in Haskell 'Double' semantics), word and
+-- double-wide compare-and-swap (@CS@ 32-bit, @CDSG@ 128-bit via
+-- 'Integer', CC 0 on swap taken and 1 with the first operand(s)
+-- reloaded on mismatch), @AGFI@ immediates, and @LGRL@ IE GOT-entry
+-- loads. @CDSG@ traps on odd register pairs and @VFA@ traps on
+-- unmodelled @M6@ values, matching specification-exception hardware
+-- behaviour.
 module S390xSimOracle
   ( Mem
   , Cpu (..)
@@ -29,15 +39,22 @@ module S390xSimOracle
   , entryAddr
   , runProc
   , runProcF
+  , runProcAR
+  , runProcV
+  , runProcFull
   , readReg
   , writeReg
   , readFReg
   , writeFReg
+  , readAReg
+  , writeAReg
+  , readVReg
+  , writeVReg
   , readMem64
   , writeMem64
   ) where
 
-import Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import Data.Bits ((.&.), (.|.), shiftL, shiftR, testBit)
 import Data.Int (Int16, Int32, Int64)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -55,11 +72,14 @@ import S390xBinaryEncode
 -- | Byte-addressed RAM.
 type Mem = Map Word64 Word8
 
--- | CPU state: 16 GPRs, 16 FPRs (raw double bits), condition code,
+-- | CPU state: 16 GPRs, 16 FPRs (raw double bits), 16 access
+-- registers, 32 128-bit vector registers @(hi, lo)@, condition code,
 -- PC, RAM, link stack.
 data Cpu = Cpu
   { cpuR :: !(Map Int Word64)
   , cpuF :: !(Map Int Word64)
+  , cpuA :: !(Map Int Word64)
+  , cpuV :: !(Map Int (Word64, Word64))
   , cpuCc :: !Int
   , cpuMem :: !Mem
   , cpuPc :: !Word64
@@ -84,7 +104,17 @@ sentinelLr :: Word64
 sentinelLr = 0xFFFFFFFFFFFFFFFE
 
 initCpu :: Cpu
-initCpu = Cpu Map.empty Map.empty 0 Map.empty 0 [] Nothing
+initCpu = Cpu
+  { cpuR = Map.empty
+  , cpuF = Map.empty
+  , cpuA = Map.empty
+  , cpuV = Map.empty
+  , cpuCc = 0
+  , cpuMem = Map.empty
+  , cpuPc = 0
+  , cpuLrStack = []
+  , cpuErr = Nothing
+  }
 
 readReg :: Cpu -> Int -> Word64
 readReg cpu r = Map.findWithDefault 0 r (cpuR cpu)
@@ -99,6 +129,24 @@ readFReg cpu f = Map.findWithDefault 0 f (cpuF cpu)
 -- | Write an FPR's raw IEEE-754 double bits.
 writeFReg :: Cpu -> Int -> Word64 -> Cpu
 writeFReg cpu f v = cpu{cpuF = Map.insert f v (cpuF cpu)}
+
+-- | Read an access register (zero if untouched). @%a0@ carries the
+-- thread pointer in the TLS sequences the Slice 3 tests exercise.
+readAReg :: Cpu -> Int -> Word64
+readAReg cpu a = Map.findWithDefault 0 a (cpuA cpu)
+
+-- | Write an access register.
+writeAReg :: Cpu -> Int -> Word64 -> Cpu
+writeAReg cpu a v = cpu{cpuA = Map.insert a v (cpuA cpu)}
+
+-- | Read a vector register as big-endian @(hi, lo)@ halves (zeroes
+-- if untouched).
+readVReg :: Cpu -> Int -> (Word64, Word64)
+readVReg cpu v = Map.findWithDefault (0, 0) v (cpuV cpu)
+
+-- | Write a vector register from big-endian @(hi, lo)@ halves.
+writeVReg :: Cpu -> Int -> (Word64, Word64) -> Cpu
+writeVReg cpu v w = cpu{cpuV = Map.insert v w (cpuV cpu)}
 
 -- | View an FPR as a Haskell 'Double' (BFP long).
 readFRegDbl :: Cpu -> Int -> Double
@@ -129,17 +177,54 @@ writeMem64 cpu a v = cpu{cpuMem = mem'}
     step m k = Map.insert (a + fromIntegral k)
       (fromIntegral (v `shiftR` (8 * (7 - k)))) m
 
+-- | Big-endian 32-bit RAM load (for @CS@).
+readMem32 :: Cpu -> Word64 -> Word32
+readMem32 cpu a = foldl step 0 [0 .. 3]
+  where
+    step :: Word32 -> Word64 -> Word32
+    step acc k = (acc `shiftL` 8)
+      .|. fromIntegral (Map.findWithDefault 0 (a + k) (cpuMem cpu))
+
+-- | Big-endian 32-bit RAM store (for @CS@).
+writeMem32 :: Cpu -> Word64 -> Word32 -> Cpu
+writeMem32 cpu a v = cpu{cpuMem = mem'}
+  where
+    mem' = foldl step (cpuMem cpu) [0 .. 3]
+    step :: Mem -> Int -> Mem
+    step m k = Map.insert (a + fromIntegral k)
+      (fromIntegral (v `shiftR` (8 * (3 - k)))) m
+
+-- | A vector register as 16 big-endian bytes (byte 0 most significant).
+vToBytes :: (Word64, Word64) -> [Word8]
+vToBytes (hi, lo) =
+  [fromIntegral (w `shiftR` n) | w <- [hi, lo], n <- [56, 48 .. 0]]
+
+-- | 16 big-endian bytes back to a vector register. Fails closed on
+-- short input (cannot arise from 'vToBytes').
+bytesToV :: [Word8] -> Either String (Word64, Word64)
+bytesToV bs
+  | length bs /= 16 = Left "s390x: bad vector byte length"
+  | otherwise = Right (foldl step 0 (take 8 bs), foldl step 0 (drop 8 bs))
+  where
+    step :: Word64 -> Word8 -> Word64
+    step acc b = (acc `shiftL` 8) .|. fromIntegral b
+
 -- | Instruction length from the first byte. 'Nothing' = unknown opcode.
 instrLength :: Word8 -> Maybe Int
 instrLength b
   | b == 0x07 = Just 2
   | b == 0x60 = Just 4
   | b == 0x68 = Just 4
+  | b == 0xB2 = Just 4
   | b == 0xB3 = Just 4
   | b == 0xB9 = Just 4
+  | b == 0xBA = Just 4
   | b == 0xA7 = Just 4
   | b == 0xC0 = Just 6
+  | b == 0xC2 = Just 6
+  | b == 0xC4 = Just 6
   | b == 0xE3 = Just 6
+  | b == 0xE7 = Just 6
   | b == 0xEB = Just 6
   | b == 0xED = Just 6
   | otherwise = Nothing
@@ -167,6 +252,14 @@ data MicroOp
   | MSTG !Int !Int !Int
   | MLG !Int !Int !Int
   | MCSG !Int !Int !Int !Int
+  | MCS !Int !Int !Int !Int -- ^ r1, r3, disp, base (word CAS)
+  | MCDSG !Int !Int !Int !Int -- ^ r1, r3, disp, base (double-wide CAS)
+  | MEAR !Int !Int -- ^ dst GPR, access register
+  | MAGFI !Int !Int32 -- ^ dst GPR, signed-32 immediate
+  | MLGRL !Int !Int32 -- ^ dst GPR, PC-relative halfword offset
+  | MVLEIB !Int !Int !Int -- ^ dst VR, signed-16 immediate, byte index
+  | MVLEIG !Int !Int !Int -- ^ dst VR, signed-16 immediate, doubleword index
+  | MVFA !Int !Int !Int !Int -- ^ dst VR, src VRs, M6 size selector
   | MLD !Int !Int !Int
   | MSTD !Int !Int !Int
   | MADB !Int !Int !Int
@@ -219,6 +312,14 @@ decodeAt code pc = do
       (fromIntegral ((bs !! 1) `shiftR` 4))
       (fromIntegral ((bs !! 1) .&. 0xF))
       (fromIntegral (get32 (drop 2 bs)) :: Int32)
+    (0xC2, 6) -> decodeRILC2
+      (fromIntegral ((bs !! 1) `shiftR` 4))
+      (fromIntegral ((bs !! 1) .&. 0xF))
+      (fromIntegral (get32 (drop 2 bs)) :: Int32)
+    (0xC4, 6) -> decodeRILC4
+      (fromIntegral ((bs !! 1) `shiftR` 4))
+      (fromIntegral ((bs !! 1) .&. 0xF))
+      (fromIntegral (get32 (drop 2 bs)) :: Int32)
     (0x60, 4) -> decodeRXA MSTD
       (fromIntegral ((bs !! 1) `shiftR` 4))
       (fromIntegral ((bs !! 2) `shiftR` 4))
@@ -227,9 +328,18 @@ decodeAt code pc = do
       (fromIntegral ((bs !! 1) `shiftR` 4))
       (fromIntegral ((bs !! 2) `shiftR` 4))
       (disp12 (bs !! 2) (bs !! 3))
+    (0xB2, 4) -> decodeB2 (bs !! 1)
+      (fromIntegral ((bs !! 3) `shiftR` 4))
+      (fromIntegral ((bs !! 3) .&. 0xF))
     (0xB3, 4) -> decodeB3 (bs !! 1) (bs !! 2)
       (fromIntegral ((bs !! 3) `shiftR` 4))
       (fromIntegral ((bs !! 3) .&. 0xF))
+    (0xBA, 4) -> Right
+      (MCS
+        (fromIntegral ((bs !! 1) `shiftR` 4))
+        (fromIntegral ((bs !! 1) .&. 0xF))
+        (disp12 (bs !! 2) (bs !! 3))
+        (fromIntegral ((bs !! 2) `shiftR` 4)), 4)
     (0xE3, 6) -> decodeRXY (bs !! 5)
       (fromIntegral ((bs !! 1) `shiftR` 4))
       (fromIntegral ((bs !! 2) `shiftR` 4))
@@ -238,6 +348,13 @@ decodeAt code pc = do
       (fromIntegral ((bs !! 1) `shiftR` 4))
       (fromIntegral ((bs !! 2) `shiftR` 4))
       (disp20 (bs !! 2) (bs !! 3) (bs !! 4))
+    (0xE7, 6) -> decodeVX (bs !! 5)
+      (fromIntegral ((bs !! 1) `shiftR` 4))
+      (fromIntegral ((bs !! 1) .&. 0xF))
+      (fromIntegral ((bs !! 2) `shiftR` 4))
+      (sx16 (drop 2 (take 4 bs)))
+      (fromIntegral ((bs !! 4) `shiftR` 4))
+      (fromIntegral ((bs !! 4) .&. 0xF))
     (0xEB, 6)
       | bs !! 5 == 0x0C -> Right
           (MSRLG
@@ -247,6 +364,12 @@ decodeAt code pc = do
             (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
       | bs !! 5 == 0x30 -> Right
           (MCSG
+            (fromIntegral ((bs !! 1) `shiftR` 4))
+            (fromIntegral ((bs !! 1) .&. 0xF))
+            (disp12 (bs !! 2) (bs !! 3))
+            (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
+      | bs !! 5 == 0x3E -> Right
+          (MCDSG
             (fromIntegral ((bs !! 1) `shiftR` 4))
             (fromIntegral ((bs !! 1) .&. 0xF))
             (disp12 (bs !! 2) (bs !! 3))
@@ -296,6 +419,39 @@ decodeAt code pc = do
       8 -> Right (MIIHF r (fromIntegral i2), 6)
       9 -> Right (MIILF r (fromIntegral i2), 6)
       _ -> Left "s390x: unknown RIL-a op"
+    -- RIL @C2@ group: only @AGFI@ (op2 8) in the Slice 3 subset.
+    decodeRILC2 :: Int -> Int -> Int32 -> Either String (MicroOp, Int)
+    decodeRILC2 r op i2 = case op of
+      8 -> Right (MAGFI r i2, 6)
+      _ -> Left "s390x: unknown RIL (C2) op"
+    -- RIL @C4@ group: only @LGRL@ (op2 12) in the Slice 3 subset.
+    decodeRILC4 :: Int -> Int -> Int32 -> Either String (MicroOp, Int)
+    decodeRILC4 r op i2 = case op of
+      12 -> Right (MLGRL r i2, 6)
+      _ -> Left "s390x: unknown RIL (C4) op"
+    -- @B2@-group RRE: only @EAR@ (0x4F) in the Slice 3 subset.
+    decodeB2 :: Word8 -> Int -> Int -> Either String (MicroOp, Int)
+    decodeB2 op2 r a = case op2 of
+      0x4F -> Right (MEAR r a, 4)
+      _ -> Left "s390x: unknown B2 op"
+    -- Vector decode: VRI-a (@VLEIB@ 0x40, @VLEIG@ 0x42) reads
+    -- @(v1, i2, m3)@; VRR-c (@VFA@ 0xE3) reads @(v1, v2, v3, m6)@.
+    -- RXB extension bits: bit 3 = v1x, bit 2 = v2x, bit 1 = v3x.
+    decodeVX :: Word8 -> Int -> Int -> Int -> Int -> Int -> Int
+      -> Either String (MicroOp, Int)
+    decodeVX op2 v1lo v2lo v3lo i2 m3 rxb = case op2 of
+      0x40 -> Right (MVLEIB (v1lo + v1x * 16) i2 m3, 6)
+      0x42 ->
+        if m3 > 1
+          then Left "s390x: bad VLEIG element"
+          else Right (MVLEIG (v1lo + v1x * 16) i2 m3, 6)
+      0xE3 -> Right
+        (MVFA (v1lo + v1x * 16) (v2lo + v2x * 16) (v3lo + v3x * 16) m3, 6)
+      _ -> Left "s390x: unknown vector op"
+      where
+        v1x = if rxb `testBit` 3 then 1 else 0
+        v2x = if rxb `testBit` 2 then 1 else 0
+        v3x = if rxb `testBit` 1 then 1 else 0
     -- RXY-a last byte selects load vs store.
     decodeRXY :: Word8 -> Int -> Int -> Int -> Either String (MicroOp, Int)
     decodeRXY op r b d = case op of
@@ -404,11 +560,39 @@ runProc prog entry regs sp fuel = runProcF prog entry regs [] sp fuel
 -- are raw IEEE-754 double bits (see 'GHC.Float.castDoubleToWord64').
 runProcF :: Prog -> Word64 -> [(Int, Word64)] -> [(Int, Word64)]
   -> Word64 -> Int -> Either String Cpu
-runProcF prog entry regs fregs sp fuel = go cpu0 fuel
+runProcF prog entry regs fregs sp fuel =
+  runProcFull prog entry regs fregs [] [] [] sp fuel
+
+-- | Run with an additional access-register file (Slice 3: @EAR@
+-- reads, e.g. the thread pointer in @%a0@ for TLS sequences).
+runProcAR :: Prog -> Word64 -> [(Int, Word64)] -> [(Int, Word64)]
+  -> [(Int, Word64)] -> Word64 -> Int -> Either String Cpu
+runProcAR prog entry regs fregs ars sp fuel =
+  runProcFull prog entry regs fregs ars [] [] sp fuel
+
+-- | Run with an additional vector-register file (Slice 3: 128-bit
+-- @(hi, lo)@ big-endian halves, e.g. pre-seeded BFP-long lanes).
+runProcV :: Prog -> Word64 -> [(Int, (Word64, Word64))] -> Word64 -> Int
+  -> Either String Cpu
+runProcV prog entry vregs sp fuel =
+  runProcFull prog entry [] [] [] vregs [] sp fuel
+
+-- | Run with every register file plus pre-seeded data memory (sparse
+-- @(address, byte)@ writes over empty RAM, e.g. the GOT entry an
+-- @LGRL@ IE load reads). @r14@ starts at the sentinel; branching
+-- there finishes the run. Code bytes are never visible to data
+-- loads: the oracle models separate code and data memories.
+runProcFull :: Prog -> Word64 -> [(Int, Word64)] -> [(Int, Word64)]
+  -> [(Int, Word64)] -> [(Int, (Word64, Word64))] -> [(Word64, Word8)]
+  -> Word64 -> Int -> Either String Cpu
+runProcFull prog entry regs fregs ars vregs memSeed sp fuel = go cpu0 fuel
   where
     cpu0 = (initCpu{cpuPc = entry})
       { cpuR = Map.fromList ((14, sentinelLr) : (15, sp) : regs)
       , cpuF = Map.fromList fregs
+      , cpuA = Map.fromList ars
+      , cpuV = Map.fromList vregs
+      , cpuMem = Map.fromList memSeed
       }
     go :: Cpu -> Int -> Either String Cpu
     go cpu n
@@ -517,6 +701,66 @@ execOp op len cpu = case op of
        then Right (advance (writeMem64 cpu{cpuCc = 0} a (readReg cpu r3)))
        else Right (advance
          ((writeReg cpu r1 old){cpuCc = 1}))
+  MCS r1 r3 disp b ->
+    let a = (if b == 0 then 0 else readReg cpu b) + fromIntegral disp
+        old = readMem32 cpu a
+        want = fromIntegral (readReg cpu r1) :: Word32
+    in if old == want
+       then Right (advance
+         (writeMem32 cpu{cpuCc = 0} a
+           (fromIntegral (readReg cpu r3) :: Word32)))
+       else Right (advance
+         ((writeReg cpu r1 (fromIntegral old)){cpuCc = 1}))
+  MCDSG r1 r3 disp b -> do
+    if odd r1 || odd r3
+      then Left "s390x: CDSG odd register pair"
+      else Right ()
+    let a = (if b == 0 then 0 else readReg cpu b) + fromIntegral disp
+        memHi = readMem64 cpu a
+        memLo = readMem64 cpu (a + 8)
+        mem128 = toInteger memHi `shiftL` 64 .|. toInteger memLo
+        op128 = toInteger (readReg cpu r1) `shiftL` 64
+          .|. toInteger (readReg cpu (r1 + 1))
+    if mem128 == op128
+      then Right (advance
+        ((writeMem64 (writeMem64 cpu{cpuCc = 0} a (readReg cpu r3))
+          (a + 8) (readReg cpu (r3 + 1)))))
+      else Right (advance
+        ((writeReg (writeReg cpu r1 memHi) (r1 + 1) memLo){cpuCc = 1}))
+  MEAR r a -> Right (advance (writeReg cpu r (readAReg cpu a)))
+  MAGFI r n ->
+    let addend = fromIntegral n :: Word64
+        v = readReg cpu r + addend
+    in Right (advance
+      (cpu{cpuR = Map.insert r v (cpuR cpu), cpuCc = addCc (readReg cpu r) addend}))
+  MLGRL r i2 ->
+    let a = cpuPc cpu + 2 * fromIntegral i2
+    in Right (advance (writeReg cpu r (readMem64 cpu a)))
+  MVLEIB v i m -> do
+    if m < 0 || m > 15
+      then Left "s390x: bad VLEIB element"
+      else Right ()
+    let bytes = vToBytes (readVReg cpu v)
+        patched = take m bytes ++ [fromIntegral (i .&. 0xFF)] ++ drop (m + 1) bytes
+    w <- bytesToV patched
+    Right (advance (writeVReg cpu v w))
+  MVLEIG v i m ->
+    if m < 0 || m > 1
+      then Left "s390x: bad VLEIG element"
+      else Right (advance (writeVReg cpu v placed))
+    where
+      ext = fromIntegral (fromIntegral i :: Int16) :: Word64
+      (hi, lo) = readVReg cpu v
+      placed = if m == 0 then (ext, lo) else (hi, ext)
+  MVFA d a b m6 ->
+    if m6 /= 3
+      then Left ("s390x: unmodelled VFA M6 " ++ show m6)
+      else Right (advance (writeVReg cpu d (laneAdd aHi bHi, laneAdd aLo bLo)))
+    where
+      (aHi, aLo) = readVReg cpu a
+      (bHi, bLo) = readVReg cpu b
+      laneAdd :: Word64 -> Word64 -> Word64
+      laneAdd x y = castDoubleToWord64 (castWord64ToDouble x + castWord64ToDouble y)
   MLD f disp b ->
     let a = effAddr cpu b disp
     in Right (advance (writeFReg cpu f (readMem64 cpu a)))

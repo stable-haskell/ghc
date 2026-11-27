@@ -1,13 +1,28 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Slot 9A check suite: s390x ELF64 relocations, long relative
--- branches, DWARF @.eh_frame@\/CFI frames, and the section\/@RELA@
--- verifier.
+-- branches, DWARF @.eh_frame@\/CFI frames, the section\/@RELA@
+-- verifier, and the Slice 3 atomic\/TLS\/vector subset.
 --
 -- Groups:
 --
 -- * @gRelocNumbers@: System V relocation number pins, including the
 --   PIC pair (See Note [s390x relocation numbers] in
 --   S390xBinaryEncode) and the @PLT32DBL@\/@GOTENT@ resolution domains;
+-- * @gAtomic@: @CS@\/@CDSG@\/@EAR@\/@AGFI@ byte goldens, the
+--   @BCR 14,0@\/@BCR 15,0@ serialization idiom, oracle-executed
+--   swap-taken and mismatch-reload paths, and fail-closed refusals
+--   (odd @CDSG@ register pairs at encode and simulate time,
+--   out-of-range displacements, bad access registers);
+-- * @gTLS@: TLS relocation numbers (@49@, @51@) and resolution
+--   domains, @LGRL@\/@AGFI@\/@EAR@ goldens, the PIC prologue golden
+--   (@%r12@ GOT base + @IEENT@ + @EAR@), oracle-executed IE self-load
+--   and LE thread-pointer computation, the TLS object round trip,
+--   and fail-closed refusals (odd @IEENT@ delta, @LE64@ range);
+-- * @gVector@: @VLEIB@\/@VLEIG@\/@VFA@\/@VFADB@ byte goldens
+--   (including the two GAS goldens and the @M6=3@ equivalence),
+--   oracle-executed inserts and BFP-long adds, and fail-closed
+--   refusals (bad @v0@..@v31@ operands, @M3@\/@I2@\/@M6@ range,
+--   hand-byte decode and unmodelled-@M6@ traps);
 -- * @gBranch@: @JG@\/@BRASL@\/@LARL@ byte goldens, the shared
 --   halfword PC-relative choke point ('halfwordReloc'), GOT\/PLT
 --   dispatch bytes, an oracle-executed @JG@ skip, and fail-closed
@@ -20,9 +35,10 @@
 --   [s390x verifiable relocatable subset] in S390xElfReloc).
 --
 -- CLI: no arguments runs the suite; @--dump-good PATH@ writes the
--- canonical good object shared with the python triad; any other
--- non-flag argument is a file to classify (@VERIFY-OK@ or
--- @VERIFY-REJECT@, never a crash).
+-- canonical good object and @--dump-tls-good PATH@ the canonical TLS
+-- object, both shared with the python triads; any other non-flag
+-- argument is a file to classify (@VERIFY-OK@ or @VERIFY-REJECT@,
+-- never a crash).
 module Main (main) where
 
 import Data.List (isInfixOf, isPrefixOf)
@@ -69,6 +85,51 @@ runEntry is label regs = do
 runR2 :: [S390xInstr] -> String -> [(Int, Word64)] -> Either String Word64
 runR2 is label regs = fmap (`readReg` 2) (runEntry is label regs)
 
+-- | Assemble @is@ at 'codeBase' and run @label@ with an
+-- access-register file.
+runEntryAR :: [S390xInstr] -> String -> [(Int, Word64)] -> [(Int, Word64)]
+  -> Either String Cpu
+runEntryAR is label regs ars = do
+  prog <- loadProc codeBase is
+  entry <- maybe (Left "s390x-check: no entry") Right (entryAddr prog label)
+  runProcAR prog entry regs [] ars 0x8000 2000000
+
+-- | Assemble @is@ at 'codeBase' and run @label@ with a
+-- vector-register file.
+runEntryV :: [S390xInstr] -> String -> [(Int, (Word64, Word64))]
+  -> Either String Cpu
+runEntryV is label vregs = do
+  prog <- loadProc codeBase is
+  entry <- maybe (Left "s390x-check: no entry") Right (entryAddr prog label)
+  runProcV prog entry vregs 0x8000 2000000
+
+-- | Run @label@ and return vector register @v@ as @(hi, lo)@.
+runV :: [S390xInstr] -> String -> [(Int, (Word64, Word64))] -> Int
+  -> Either String (Word64, Word64)
+runV is label vregs v = fmap (`readVReg` v) (runEntryV is label vregs)
+
+-- | Assemble @is@ at 'codeBase', seed data memory at @label@'s
+-- address with @seed@ bytes, and run @entry@. Used for PC-relative
+-- loads (@LGRL@) whose target is data, never code: the oracle keeps
+-- code and data memories separate.
+runEntrySeeded :: [S390xInstr] -> String -> String -> [Word8]
+  -> Either String Cpu
+runEntrySeeded is entry label seed = do
+  prog <- loadProc codeBase is
+  entryA <- maybe (Left "s390x-check: no entry") Right (entryAddr prog entry)
+  base <- maybe (Left "s390x-check: no seed label") Right (entryAddr prog label)
+  runProcFull prog entryA [] [] [] [] (zip [base ..] seed) 0x8000 2000000
+
+-- | Run hand-assembled bytes from 'codeBase' (bypasses the encoder,
+-- so the simulator's own fail-closed decode\/execute paths are
+-- tested instead of the encoder's refusals).
+runBytes :: [Word8] -> Either String Cpu
+runBytes bs =
+  runProc prog codeBase [] 0x8000 2000
+  where
+    prog = Prog (Map.fromList (zip [codeBase ..] bs))
+      (Map.fromList [("go", codeBase)])
+
 -- ---------------------------------------------------------------------------
 -- Relocation numbers.
 -- ---------------------------------------------------------------------------
@@ -80,6 +141,12 @@ gRelocNumbers =
   , ("reloc-plt32dbl", relocNumber RK_PLT32DBL == 20)
   , ("reloc-gotent", relocNumber RK_GOTENT == 26)
   , ("reloc-abs64", relocNumber RK_ABS64 == 22)
+  , ("reloc-tls-ieent", relocNumber RK_TLS_IEENT == 49)
+  , ("reloc-tls-le64", relocNumber RK_TLS_LE64 == 51)
+  , ("reloc-tls-distinct",
+      relocNumber RK_TLS_IEENT /= relocNumber RK_TLS_LE64
+      && relocNumber RK_TLS_IEENT /= relocNumber RK_GOTENT
+      && relocNumber RK_TLS_LE64 /= relocNumber RK_ABS64)
   , ("reloc-pic-distinct",
       relocNumber RK_PLT32DBL /= relocNumber RK_PC32DBL
       && relocNumber RK_GOTENT /= relocNumber RK_ABS64)
@@ -130,6 +197,239 @@ gBranch =
       halfwordReloc "T" 0 0x100000000 `failsWith` "out of range")
   , ("neg-bad-reg-mk", mkReg 16 == Nothing && mkReg (-1) == Nothing)
   , ("neg-bad-reg-enc", encodeInstr (SLARL (Reg 16) "x") == Nothing)
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 3 atomics: CS/CDSG/EAR/AGFI plus BCR serialization.
+-- ---------------------------------------------------------------------------
+
+-- | Scratch doubleword for the atomic kernels (fresh RAM per run,
+-- so sharing one address across kernels is safe).
+s3Word :: Word64
+s3Word = 0x9000
+
+gAtomic :: [Check]
+gAtomic =
+  [ ("cs-len", instrLen (SCS r1 r3 0 r4) == 4)
+  , ("cdsg-len", instrLen (SCDSG r2 r4 0 r5) == 6)
+  , ("ear-len", instrLen (SEAR r2 0) == 4)
+  , ("agfi-len", instrLen (SAGFI r2 64) == 6)
+  , ("cs-golden",
+      fmap progBytes (loadProc codeBase [SCS r1 r3 16 r4])
+        == Right [0xBA, 0x13, 0x40, 0x10])
+  , ("cdsg-golden",
+      fmap progBytes (loadProc codeBase [SCDSG r2 r4 32 r5])
+        == Right [0xEB, 0x24, 0x50, 0x20, 0x00, 0x3E])
+  , ("ear-golden",
+      fmap progBytes (loadProc codeBase [SEAR r2 0])
+        == Right [0xB2, 0x4F, 0x00, 0x20])
+  , ("agfi-golden",
+      fmap progBytes (loadProc codeBase [SAGFI r2 64])
+        == Right [0xC2, 0x28, 0x00, 0x00, 0x00, 0x40])
+  , ("bcr14-golden",
+      fmap progBytes (loadProc codeBase [SBCR 14 r0])
+        == Right [0x07, 0xE0])
+  , ("bcr15-golden",
+      fmap progBytes (loadProc codeBase [SBCR 15 r0])
+        == Right [0x07, 0xF0])
+  , ("cs-exec-taken", runR2
+      [ SLabel "go"
+      , SLGFI r6 (fromIntegral s3Word)
+      , SLGHI r1 41
+      , SSTG r1 0 r6
+      , SLGHI r1 41
+      , SLGHI r2 7
+      , SCS r1 r2 4 r6
+      , SBCR 14 r0
+      , SLG r2 0 r6
+      , SBR r14] "go" []
+      == Right 7)
+  , ("cs-exec-mismatch", runR2
+      [ SLabel "go"
+      , SLGFI r6 (fromIntegral s3Word)
+      , SLGHI r1 41
+      , SSTG r1 0 r6
+      , SLGHI r1 999
+      , SLGHI r2 7
+      , SCS r1 r2 4 r6
+      , SLGR r2 r1
+      , SBR r14] "go" []
+      == Right 41)
+  , ("cdsg-exec-taken", runR2
+      [ SLabel "go"
+      , SLGFI r6 (fromIntegral s3Word)
+      , SLGHI r7 1
+      , SSTG r7 0 r6
+      , SLGHI r7 2
+      , SSTG r7 8 r6
+      , SLGHI r2 1
+      , SLGHI r3 2
+      , SLGHI r4 3
+      , SLGHI r5 4
+      , SCDSG r2 r4 0 r6
+      , SBCR 15 r0
+      , SLG r2 0 r6
+      , SBR r14] "go" []
+      == Right 3)
+  , ("cdsg-exec-mismatch",
+      fmap (\c -> (readReg c 2, readReg c 3))
+        (runEntry
+          [ SLabel "go"
+          , SLGFI r6 (fromIntegral s3Word)
+          , SLGHI r7 1
+          , SSTG r7 0 r6
+          , SLGHI r7 2
+          , SSTG r7 8 r6
+          , SLGHI r2 9
+          , SLGHI r3 9
+          , SLGHI r4 3
+          , SLGHI r5 4
+          , SCDSG r2 r4 0 r6
+          , SBR r14] "go" [])
+      -- Mismatch reloads both halves (@r2:=1@, @r3:=2@); memory keeps
+      -- @1:2@, so the taken path storing @3:4@ pins the opposite side.
+      == Right (1, 2))
+  , ("ear-exec",
+      fmap (`readReg` 2)
+        (runEntryAR [SLabel "go", SEAR r2 0, SBR r14] "go" [] [(0, 0x10000)])
+        == Right 0x10000)
+  , ("agfi-exec",
+      fmap (`readReg` 2)
+        (runEntryAR
+          [SLabel "go", SEAR r2 0, SAGFI r2 0x40, SBR r14]
+          "go" [] [(0, 0x10000)])
+        == Right 0x10040)
+  , ("neg-cdsg-odd-r1",
+      encodeInstr (SCDSG (Reg 1) r3 0 r4) == Nothing)
+  , ("neg-cdsg-odd-r3",
+      encodeInstr (SCDSG r2 (Reg 3) 0 r4) == Nothing)
+  , ("neg-cdsg-disp",
+      encodeInstr (SCDSG r2 r4 4096 r5) == Nothing)
+  , ("neg-cs-disp",
+      encodeInstr (SCS r1 r3 4096 r4) == Nothing)
+  , ("neg-ear-bad-ar",
+      encodeInstr (SEAR r2 16) == Nothing)
+  , ("neg-cdsg-sim-odd",
+      runBytes [0xEB, 0x13, 0x50, 0x20, 0x00, 0x3E]
+        `failsWith` "odd register pair")
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 3 TLS: EAR thread pointer, IE (LGRL + IEENT) and LE (AGFI + LE64).
+-- ---------------------------------------------------------------------------
+
+gTLS :: [Check]
+gTLS =
+  [ ("ieent-bytes",
+      resolveReloc RK_TLS_IEENT 0x1000 0x2000 == Right [0, 0, 0x08, 0x00])
+  , ("le64-bytes",
+      resolveReloc RK_TLS_LE64 0 0x40 == Right [0, 0, 0, 0x40])
+  , ("le64-negative",
+      resolveReloc RK_TLS_LE64 0 0xFFFFFFFFFFFFFFC0
+        == Right [0xFF, 0xFF, 0xFF, 0xC0])
+  , ("lgrl-golden",
+      fmap progBytes (loadProc codeBase
+        [SLabel "g", STLS_IE r1 "g", SBR r14])
+        == Right [0xC4, 0x1C, 0x00, 0x00, 0x00, 0x00, 0x07, 0xFE])
+  , ("lgrl-exec",
+      fmap (`readReg` 1)
+        (runEntrySeeded
+          [SLabel "g", STLS_IE r1 "t", SBR r14, SLabel "t"]
+          "g" "t"
+          [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88])
+        == Right 0x1122334455667788)
+  , ("tls-pic-prologue",
+      fmap progBytes (loadProc codeBase
+        [ SLabel "go"
+        , SLARL r12 "got"
+        , STLS_IE r1 "tv"
+        , SEAR r3 0
+        , SLabel "got"
+        , SLabel "tv"])
+        == Right
+          [ 0xC0, 0xC0, 0x00, 0x00, 0x00, 0x08
+          , 0xC4, 0x1C, 0x00, 0x00, 0x00, 0x05
+          , 0xB2, 0x4F, 0x00, 0x30])
+  , ("tls-good-verifies",
+      fmap verifyRelocObject tlsGoodObject
+        == Right (Right (RelocSummary 18 64 2 2)))
+  , ("neg-ieent-odd",
+      resolveReloc RK_TLS_IEENT 0x1000 0x1001 `failsWith` "odd")
+  , ("neg-le64-range-hi",
+      resolveReloc RK_TLS_LE64 0 0x80000000 `failsWith` "out of range")
+  , ("neg-le64-range-lo",
+      resolveReloc RK_TLS_LE64 0 0xFFFFFFFF7FFFFFFF `failsWith` "out of range")
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 3 Vector Facility: VLEIB/VLEIG inserts and VFA BFP-long adds.
+-- ---------------------------------------------------------------------------
+
+gVector :: [Check]
+gVector =
+  [ ("vleib-len", instrLen (SVLEIB v0 0 0) == 6)
+  , ("vleig-len", instrLen (SVLEIG v0 0 0) == 6)
+  , ("vfa-len", instrLen (SVFA v0 v1 v2 3) == 6)
+  , ("vfadb-len", instrLen (SVFADB v0 v1 v2) == 6)
+  , ("vleib-golden",
+      fmap progBytes (loadProc codeBase [SVLEIB v15 (-32765) 12])
+        == Right [0xE7, 0xF0, 0x80, 0x03, 0xC0, 0x40])
+  , ("vleig-golden",
+      fmap progBytes (loadProc codeBase [SVLEIG v15 (-32765) 12])
+        == Right [0xE7, 0xF0, 0x80, 0x03, 0xC0, 0x42])
+  , ("vfadb-golden",
+      fmap progBytes (loadProc codeBase [SVFADB v15 v17 v20])
+        == Right [0xE7, 0xF1, 0x40, 0x00, 0x36, 0xE3])
+  , ("vleib-ext-golden",
+      fmap progBytes (loadProc codeBase [SVLEIB v20 1 0])
+        == Right [0xE7, 0x40, 0x00, 0x01, 0x08, 0x40])
+  , ("vfa-m6-equiv",
+      fmap progBytes (loadProc codeBase [SVFA v1 v2 v3 3])
+        == fmap progBytes (loadProc codeBase [SVFADB v1 v2 v3]))
+  , ("vleib-exec",
+      runV [SLabel "go", SVLEIB v1 0x41 0, SBR r14] "go" [] 1
+        == Right (0x4100000000000000, 0))
+  , ("vleig-exec",
+      runV
+        [ SLabel "go"
+        , SVLEIG v2 (-1) 0
+        , SVLEIG v2 0x0102 1
+        , SBR r14] "go" [] 2
+        == Right (0xFFFFFFFFFFFFFFFF, 0x0102))
+  , ("vfadb-exec",
+      runV [SLabel "go", SVFADB v1 v2 v3, SBR r14] "go"
+        [ (2, (0x3FF8000000000000, 0x4002000000000000))
+        , (3, (0x4004000000000000, 0x4008000000000000))] 1
+        == Right (0x4010000000000000, 0x4015000000000000))
+  , ("neg-vreg-mk", mkVReg 32 == Nothing && mkVReg (-1) == Nothing)
+  , ("neg-vreg-enc",
+      encodeInstr (SVLEIB (VReg 32) 0 0) == Nothing)
+  , ("neg-vleib-m3",
+      encodeInstr (SVLEIB v0 0 16) == Nothing)
+  , ("neg-vleig-m3",
+      encodeInstr (SVLEIG v0 0 16) == Nothing)
+  , ("vleig-m3-sim-split",
+      -- The assembler accepts @M3=2@ (any 4-bit mask), but only lanes
+      -- 0..1 exist, so simulation traps: encode-accept versus
+      -- execute-refuse, pinned end to end.
+      fmap (`readVReg` 2)
+        (runEntryV [SLabel "go", SVLEIG v2 0 2, SBR r14] "go" [])
+        `failsWith` "bad VLEIG element")
+  , ("neg-vleib-i2hi",
+      encodeInstr (SVLEIB v0 32768 0) == Nothing)
+  , ("neg-vleib-i2lo",
+      encodeInstr (SVLEIB v0 (-32769) 0) == Nothing)
+  , ("neg-vfa-m6",
+      encodeInstr (SVFA v0 v1 v2 16) == Nothing)
+  , ("neg-vx-decode",
+      runBytes [0xE7, 0x00, 0x00, 0x00, 0x00, 0x99]
+        `failsWith` "unknown vector op")
+  , ("neg-vfa-m6-sim",
+      runBytes [0xE7, 0x10, 0x20, 0x00, 0x70, 0xE3]
+        `failsWith` "unmodelled VFA M6")
+  , ("neg-vleig-m3-sim",
+      runBytes [0xE7, 0x00, 0x00, 0x00, 0x20, 0x42]
+        `failsWith` "bad VLEIG element")
   ]
 
 -- ---------------------------------------------------------------------------
@@ -285,6 +585,31 @@ goodSpec = RelocSpec
 goodObject :: Either String B.ByteString
 goodObject = emitRelocObject goodSpec
 
+-- | Canonical TLS object: an @LGRL@ IE slot (patched by
+-- @R_390_TLS_IEENT@), an @AGFI@ LE slot (patched by
+-- @R_390_TLS_LE64@), @EAR %r2,%a0@, then @BR %r14@. Shared with
+-- @--dump-tls-good@ and the python triad.
+tlsGoodSpec :: RelocSpec
+tlsGoodSpec = RelocSpec
+  { specText =
+      [0xC4, 0x1C, 0x00, 0x00, 0x00, 0x06
+      , 0xC2, 0x28, 0x00, 0x00, 0x00, 0x06
+      , 0xB2, 0x4F, 0x00, 0x20
+      , 0x07, 0xFE]
+  , specSyms =
+      [ SymSpec "main" 1 2 1 0 18
+      , SymSpec "tlsvar" 1 1 0 0 8
+      ]
+  , specRelas =
+      [ RelaEntry 2 2 49 0
+      , RelaEntry 8 2 51 0
+      ]
+  }
+
+-- | The TLS good object, or the emission error.
+tlsGoodObject :: Either String B.ByteString
+tlsGoodObject = emitRelocObject tlsGoodSpec
+
 -- | File offset of the @.rela.text@ entries in the good object,
 -- re-derived from the documented layout (@.text@ at 64, 8-aligned
 -- @.rela.text@ after it).
@@ -432,8 +757,20 @@ dumpGood path = case goodObject of
     putStrLn ("DUMP-OK " ++ path)
     return True
 
+-- | Write the canonical TLS object for the python triad.
+dumpTlsGood :: FilePath -> IO Bool
+dumpTlsGood path = case tlsGoodObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-tls-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
 allChecks :: [Check]
-allChecks = gRelocNumbers ++ gBranch ++ gDwarf ++ gElfReloc
+allChecks = gRelocNumbers ++ gAtomic ++ gTLS ++ gVector
+  ++ gBranch ++ gDwarf ++ gElfReloc
 
 runSuite :: IO Bool
 runSuite = do
@@ -453,9 +790,12 @@ main = do
     ("--dump-good" : path : _) -> do
       ok <- dumpGood path
       if ok then return () else exitFailure
+    ("--dump-tls-good" : path : _) -> do
+      ok <- dumpTlsGood path
+      if ok then return () else exitFailure
     _ -> if any ("--" `isPrefixOf`) args
       then do
-        hPutStrLn stderr "unknown flag (only --dump-good is supported)"
+        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good are supported)"
         exitFailure
       else case args of
         [] -> do

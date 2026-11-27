@@ -16,6 +16,18 @@
 -- tail calls, and the multi-argument stack-spill calling convention
 -- (@%r2@..@%r6@ + @%f0@,@%f2@,@%f4@,@%f6@ + 160-byte save area).
 --
+-- Slice 3 adds the atomic, thread-local-storage and Vector Facility
+-- subset: word compare-and-swap (@CS@, RS-a @BA@) and double-wide
+-- compare-and-swap (@CDSG@, RSY-a @EB..3E@, even register pairs only)
+-- with the @BCR 14,0@\/@BCR 15,0@ serialization idiom, Initial-Exec
+-- and Local-Exec TLS access (@EAR %r,%a0@, RRE @B2 4F@; @LGRL@
+-- @R_390_TLS_IEENT@ via the GOT entry; @AGFI@ @R_390_TLS_LE64@ adding
+-- the linker-computed TP-relative addend to the thread pointer), and
+-- Vector Facility SIMD (@VLEIB@\/@VLEIG@ byte\/doubleword element
+-- insert, VRI-a @E7..40@\/@E7..42@; @VFA@-family FP add, VRR-c
+-- @E7..E3@, with @VFADB@ pinning @M6=3@ for BFP-long lanes).
+-- See Note [s390x relocation numbers] for the TLS pair (@49@, @51@).
+--
 -- Opcode provenance: IBM z/Architecture Principles of Operation,
 -- RIL-a\/RIL-b (@C0@ group: @LARL=0@, @LGFI=1@, @BRCL=4@, @BRASL=5@,
 -- @IIHF=8@, @IILF=9@), RI-a (@A7@ group: @BRC=4@, @LGHI=9@,
@@ -51,6 +63,12 @@ module S390xBinaryEncode
   , FReg (..)
   , mkFReg
   , f0, f2, f4, f6
+  , VReg (..)
+  , mkVReg
+  , v0, v1, v2, v3, v4, v5, v6, v7
+  , v8, v9, v10, v11, v12, v13, v14, v15
+  , v16, v17, v18, v19, v20, v21, v22, v23
+  , v24, v25, v26, v27, v28, v29, v30, v31
   , S390xInstr (..)
   , SEnc (..)
   , SRelocKind (..)
@@ -138,6 +156,58 @@ f2 = FReg 2
 f4 = FReg 4
 f6 = FReg 6
 
+-- | A Vector Facility register @%v0@..@%v31@. Each holds 128 bits
+-- (sixteen bytes, eight halfwords, four words, two doublewords, or
+-- two BFP-long lanes); the fifth address bit travels in the RXB
+-- nibble (see 'encVRIa' and 'encVRRc').
+newtype VReg = VReg { vRegNum :: Int } deriving (Eq, Ord, Show)
+
+-- | Fail-closed vector register construction: only @0..31@ are valid.
+mkVReg :: Int -> Maybe VReg
+mkVReg n
+  | n >= 0 && n <= 31 = Just (VReg n)
+  | otherwise = Nothing
+
+v0, v1, v2, v3, v4, v5, v6, v7 :: VReg
+v0 = VReg 0
+v1 = VReg 1
+v2 = VReg 2
+v3 = VReg 3
+v4 = VReg 4
+v5 = VReg 5
+v6 = VReg 6
+v7 = VReg 7
+
+v8, v9, v10, v11, v12, v13, v14, v15 :: VReg
+v8 = VReg 8
+v9 = VReg 9
+v10 = VReg 10
+v11 = VReg 11
+v12 = VReg 12
+v13 = VReg 13
+v14 = VReg 14
+v15 = VReg 15
+
+v16, v17, v18, v19, v20, v21, v22, v23 :: VReg
+v16 = VReg 16
+v17 = VReg 17
+v18 = VReg 18
+v19 = VReg 19
+v20 = VReg 20
+v21 = VReg 21
+v22 = VReg 22
+v23 = VReg 23
+
+v24, v25, v26, v27, v28, v29, v30, v31 :: VReg
+v24 = VReg 24
+v25 = VReg 25
+v26 = VReg 26
+v27 = VReg 27
+v28 = VReg 28
+v29 = VReg 29
+v30 = VReg 30
+v31 = VReg 31
+
 -- | Slice 1 integer subset plus the Slice 2 BFP, @BRCL@ and
 -- calling-convention subset.
 data S390xInstr
@@ -173,6 +243,16 @@ data S390xInstr
   | SCGDBR !Reg !FReg !Int -- ^ BFP-to-fixed: @CGDBR r,f,m3@, @M3@ rounding 0..15
   | SBRCL !Int !String -- ^ long branch on mask (0..15) to a label
   | SJG !String -- ^ unconditional long jump (@JG@ = @BRCL 15@, RIL-c)
+  | SCS !Reg !Reg !Int !Reg -- ^ @CS r1,r3,disp(base)@, disp 0..4095
+  | SCDSG !Reg !Reg !Int !Reg -- ^ @CDSG r1,r3,disp(base)@, even pairs only
+  | SEAR !Reg !Int -- ^ @EAR r,a@: copy access register @a@ (0..15) to @r@
+  | SAGFI !Reg !Int -- ^ @AGFI r,i@: add signed-32 immediate, RIL-a @C2 8@
+  | STLS_IE !Reg !String -- ^ @LGRL r,sym\@indntpoff@: IE GOT entry (RK_TLS_IEENT)
+  | STLS_LE !Reg !String -- ^ @AGFI r,sym\@tpoff@: LE TP-relative addend (RK_TLS_LE64)
+  | SVLEIB !VReg !Int !Int -- ^ @VLEIB v1,i2,m3@: insert byte, i2 signed-16, m3 0..15
+  | SVLEIG !VReg !Int !Int -- ^ @VLEIG v1,i2,m3@: insert doubleword, m3 0..15 (lanes 0..1)
+  | SVFA !VReg !VReg !VReg !Int -- ^ @VFA v1,v2,v3,m6@: FP add, @M6@ size 0..15
+  | SVFADB !VReg !VReg !VReg -- ^ @VFADB v1,v2,v3@: BFP-long add (@M6=3@)
   | SLabel !String
   | SComment !String
   deriving (Eq, Ord, Show)
@@ -184,15 +264,17 @@ data SEnc
   | SReloc !SRelocKind !String ![Word8]
   deriving (Eq, Ord, Show)
 
--- | ELF64 s390x relocation kinds: the Slice 1 static trio plus the
--- PIC pair. See Note [s390x relocation numbers] for the numbering
--- provenance and the per-kind resolution domains.
+-- | ELF64 s390x relocation kinds: the Slice 1 static trio, the PIC
+-- pair, and the Slice 3 TLS pair. See Note [s390x relocation numbers]
+-- for the numbering provenance and the per-kind resolution domains.
 data SRelocKind
   = RK_PC16DBL -- ^ @R_390_PC16DBL@: @(S+A-P)>>1@ for @BRC@
   | RK_PC32DBL -- ^ @R_390_PC32DBL@: @(S+A-P)>>1@ for @LARL@\/@BRASL@
   | RK_PLT32DBL -- ^ @R_390_PLT32DBL@: @(L+A-P)>>1@, @L@ = PLT slot
   | RK_GOTENT -- ^ @R_390_GOTENT@: @(G+A-P)>>1@, @G@ = GOT entry address
   | RK_ABS64 -- ^ @R_390_64@: absolute 64-bit (info-table slots)
+  | RK_TLS_IEENT -- ^ @R_390_TLS_IEENT@: @(G+A-P)>>1@, @G@ = IE GOT entry
+  | RK_TLS_LE64 -- ^ @R_390_TLS_LE64@: signed-32 TP-relative addend
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- Note [s390x relocation numbers]
@@ -217,8 +299,23 @@ data SRelocKind
 -- resolves against the PLT slot address (@L@), @R_390_GOTENT@ against
 -- the GOT entry address (@G@): passing a direct symbol address to
 -- either is a caller bug the verifier cannot see, so the check suite
--- pins each kind's number and domain separately. This Note is
--- referenced by the matching verifier Note in @S390xElfReloc@.
+-- pins each kind's number and domain separately.
+--
+-- The Slice 3 TLS pair lives further along the same System V table:
+-- @R_390_TLS_IEENT=49@ and @R_390_TLS_LE64=51@ (numbers corroborated
+-- against @binutils@ @include\/elf\/s390.h@ @RELOC_NUMBER@ lines, the
+-- @glibc@ @readelf@ output @000a00000031 R_390_TLS_IEENT@ \/
+-- @000a00000033 R_390_TLS_LE64@, and Linux UAPI
+-- @arch\/s390\/include\/uapi\/asm\/elf.h@; the abandoned 2015 elfcpp
+-- draft numbering is superseded and not used). Their HOWTO shapes
+-- come from @bfd\/elf64-s390.c@: @IEENT@ is @(G+A-P)>>1@ into a
+-- 32-bit field exactly like @GOTENT@ (rightshift 1, pc-relative, so
+-- it rides the same 'halfwordReloc' choke point with its own domain
+-- name), while @LE64@ patches a 32-bit absolute field with no shift
+-- and no PC-relativity (the linker-computed signed TP-relative
+-- addend the @AGFI@ in the LE sequence adds to the thread pointer
+-- from @EAR %r,%a0@). This Note is referenced by the matching
+-- verifier Note in @S390xElfReloc@.
 
 -- | 'True' for hardware-valid register numbers.
 validReg :: Reg -> Bool
@@ -240,11 +337,18 @@ be16 w =
   , fromIntegral (w .&. 0xFF)
   ]
 
+-- | RIL skeleton with an explicit group byte: @C0@ for the classic
+-- group (@LARL@\/@LGFI@\/@BRCL@\/@BRASL@\/@IIHF@\/@IILF@), @C2@ for
+-- @AGFI@ (op2 @8@), @C4@ for @LGRL@ (op2 @C@). The immediate is always
+-- big-endian @i2@.
+encRILg :: Word8 -> Word8 -> Reg -> Word32 -> Maybe SEnc
+encRILg grp op2 reg imm
+  | not (validReg reg) = Nothing
+  | otherwise = Just (SWord ([grp, fromIntegral (regNum reg `shiftL` 4) + op2] ++ be32 imm))
+
 -- | RIL-a skeleton: @C0@ + @(reg, op2)@ + big-endian @i2@.
 encRIL :: Word8 -> Reg -> Word32 -> Maybe SEnc
-encRIL op2 reg imm
-  | not (validReg reg) = Nothing
-  | otherwise = Just (SWord ([0xC0, fromIntegral (regNum reg `shiftL` 4) + op2] ++ be32 imm))
+encRIL = encRILg 0xC0
 
 -- | RI-a skeleton: @A7@ + @(reg, op)@ + big-endian @i2@.
 encRIA :: Word8 -> Reg -> Int -> Maybe SEnc
@@ -254,6 +358,100 @@ encRIA op reg i
   | otherwise =
       let u = fromIntegral i :: Word16
       in Just (SWord ([0xA7, fromIntegral (regNum reg `shiftL` 4) + op] ++ be16 u))
+
+-- | RS-a skeleton (4 bytes): @op@ + @(r1, r3)@ + @(b2, dl)@ +
+-- @dh@. Covers @CS@ (@op=0xBA@) with a 12-bit displacement.
+encRS :: Word8 -> Reg -> Reg -> Int -> Reg -> Maybe SEnc
+encRS op q1 q3 disp b
+  | not (validReg q1) || not (validReg q3) || not (validReg b) = Nothing
+  | disp < 0 || disp > 4095 = Nothing
+  | otherwise =
+      Just (SWord
+        [ op
+        , fromIntegral (regNum q1 `shiftL` 4 + regNum q3)
+        , fromIntegral (regNum b `shiftL` 4 + ((disp `shiftR` 8) .&. 0xF))
+        , fromIntegral (disp .&. 0xFF)
+        ])
+
+-- | RSY-a skeleton (6 bytes): @EB@ + @(r1, r3)@ + @(b2, dl)@ + @dh@
+-- + @m3=0@ + @op@. Covers @CSG@ (@op=0x30@) and @CDSG@ (@op=0x3E@)
+-- with a 12-bit displacement; the CDSG even-pair check lives in
+-- 'encodeInstr' (an odd pair is a specification exception, not an
+-- encodable address).
+encRSYa :: Word8 -> Reg -> Reg -> Int -> Reg -> Maybe SEnc
+encRSYa op q1 q3 disp b
+  | not (validReg q1) || not (validReg q3) || not (validReg b) = Nothing
+  | disp < 0 || disp > 4095 = Nothing
+  | otherwise =
+      Just (SWord
+        [ 0xEB
+        , fromIntegral (regNum q1 `shiftL` 4 + regNum q3)
+        , fromIntegral (regNum b `shiftL` 4 + ((disp `shiftR` 8) .&. 0xF))
+        , fromIntegral (disp .&. 0xFF), 0x00, op
+        ])
+
+-- | @B2@-group RRE skeleton: @B2@ + @op2@ + @00@ + @(r1, r2)@.
+-- Covers @EAR@ (@op2=0x4F@); the second operand is an access
+-- register, range-checked by the caller.
+encB2 :: Word8 -> Int -> Int -> Maybe SEnc
+encB2 op2 a b
+  | a < 0 || a > 15 || b < 0 || b > 15 = Nothing
+  | otherwise =
+      Just (SWord [0xB2, op2, 0x00, fromIntegral (a `shiftL` 4 + b)])
+
+-- | 'True' for hardware-valid vector register numbers.
+validVReg :: VReg -> Bool
+validVReg (VReg n) = n >= 0 && n <= 31
+
+-- | VRI-a skeleton (6 bytes): @E7@ + @(v1, 0)@ + @i2@ BE16 +
+-- @(m3, v1x)@ + @op2@. Covers @VLEIB@ (@op2=0x40@) and @VLEIG@
+-- (@op2=0x42@); the fifth vector bit (@v16@..@v31@) travels as
+-- @v1x@ in bit 3 of the fifth byte (see the @v20@ golden in the
+-- check suite). Corroborated against the GAS goldens
+-- @e7 f0 80 03 c0 40 vleib %v15,-32765,12@ and
+-- @e7 f0 80 03 c0 42 vleig %v15,-32765,12@.
+encVRIa :: Word8 -> VReg -> Word16 -> Int -> Maybe SEnc
+encVRIa op2 v i2 m3
+  | not (validVReg v) = Nothing
+  | m3 < 0 || m3 > 15 = Nothing
+  | otherwise =
+      Just (SWord
+        [ 0xE7
+        , fromIntegral ((vRegNum v .&. 0xF) `shiftL` 4)
+        , fromIntegral (i2 `shiftR` 8)
+        , fromIntegral (i2 .&. 0xFF)
+        , fromIntegral (m3 `shiftL` 4 + v1x)
+        , op2
+        ])
+  where
+    v1x :: Int
+    v1x = if vRegNum v >= 16 then 8 else 0
+
+-- | VRR-c skeleton (6 bytes): @E7@ + @(v1, v2)@ + @(v3, m5=0)@ +
+-- @00@ + @(m6, rxb)@ + @op2@. Covers the @VFA@ FP-add family
+-- (@op2=0xE3@); @M5@ is 0 (no condition code) and @M6@ carries the
+-- element-size selector (@3@ = BFP long, per the
+-- @e7 f1 40 00 36 e3 vfadb %v15,%v17,%v20@ GAS golden). The RXB
+-- nibble carries @(v1x, v2x, v3x)@ in bits 3, 2, 1 (see the same
+-- golden: @RXB=6@ for @v15\/v17\/v20@).
+encVRRc :: Word8 -> VReg -> VReg -> VReg -> Int -> Maybe SEnc
+encVRRc op2 d a b m6
+  | not (validVReg d) || not (validVReg a) || not (validVReg b) = Nothing
+  | m6 < 0 || m6 > 15 = Nothing
+  | otherwise =
+      Just (SWord
+        [ 0xE7
+        , fromIntegral ((vRegNum d .&. 0xF) `shiftL` 4 + (vRegNum a .&. 0xF))
+        , fromIntegral ((vRegNum b .&. 0xF) `shiftL` 4)
+        , 0x00
+        , fromIntegral (m6 `shiftL` 4 + rxb)
+        , op2
+        ])
+  where
+    rxb :: Int
+    rxb = ext d `shiftL` 3 + ext a `shiftL` 2 + ext b `shiftL` 1
+    ext :: VReg -> Int
+    ext v = if vRegNum v >= 16 then 1 else 0
 
 -- | RRE skeleton: @B9@ + @op@ + @00@ + @(r1, r2)@ (4 bytes;
 -- corroborated with @llvm-mc@: @agr %r1,%r2@ = @b9 08 00 12@).
@@ -332,17 +530,42 @@ encodeInstr i = case i of
     -- @BRCL 15,label@ (RIL-c @C0 F4@); it assembles — and simulates,
     -- via the oracle's @MBRCL 15@ path — exactly like one.
     Just (Just (SReloc RK_PC32DBL l ([0xC0, 0xF4] ++ be32 0)))
-  SCSG q1 q3 disp b
-    | not (validReg q1) || not (validReg q3) || not (validReg b) -> Nothing
-    | disp < 0 || disp > 4095 -> Nothing
+  SCSG q1 q3 disp b -> fmap Just (encRSYa 0x30 q1 q3 disp b)
+  SCS q1 q3 disp b -> fmap Just (encRS 0xBA q1 q3 disp b)
+  SCDSG q1 q3 disp b
+    | odd (regNum q1) || odd (regNum q3) -> Nothing
+    | otherwise -> fmap Just (encRSYa 0x3E q1 q3 disp b)
+  SEAR r a
+    | not (validReg r) -> Nothing
+    | a < 0 || a > 15 -> Nothing
+    | otherwise -> fmap Just (encB2 0x4F (regNum r) a)
+  SAGFI r n
+    | not (validReg r) -> Nothing
+    | n < -2147483648 || n > 2147483647 -> Nothing
+    | otherwise -> fmap Just (encRILg 0xC2 8 r (fromIntegral n))
+  STLS_IE r l
+    | not (validReg r) -> Nothing
     | otherwise ->
-        -- RS-a @EB R1 R3 B2 DL DH M3 OP@ with @DH=0, M3=0, OP=0x30@.
-        Just (Just (SWord
-          [ 0xEB
-          , fromIntegral (regNum q1 `shiftL` 4 + regNum q3)
-          , fromIntegral (regNum b `shiftL` 4 + ((disp `shiftR` 8) .&. 0xF))
-          , fromIntegral (disp .&. 0xFF), 0x00, 0x30
-          ]))
+        Just (Just (SReloc RK_TLS_IEENT l
+          ([0xC4, fromIntegral (regNum r `shiftL` 4) + 0x0C] ++ be32 0)))
+  STLS_LE r l
+    | not (validReg r) -> Nothing
+    | otherwise ->
+        Just (Just (SReloc RK_TLS_LE64 l
+          ([0xC2, fromIntegral (regNum r `shiftL` 4) + 8] ++ be32 0)))
+  SVLEIB v i2 m3
+    | i2 < -32768 || i2 > 32767 -> Nothing
+    | m3 < 0 || m3 > 15 -> Nothing
+    | otherwise -> fmap Just (encVRIa 0x40 v (fromIntegral i2) m3)
+  SVLEIG v i2 m3
+    -- The assembler accepts any 4-bit @M3@ (the GAS golden assembles
+    -- @vleig %v15,-32765,12@); only lanes 0..1 exist, so the
+    -- simulator traps @M3 > 1@ instead (see 'MVLEIG').
+    | i2 < -32768 || i2 > 32767 -> Nothing
+    | m3 < 0 || m3 > 15 -> Nothing
+    | otherwise -> fmap Just (encVRIa 0x42 v (fromIntegral i2) m3)
+  SVFA d a b m6 -> fmap Just (encVRRc 0xE3 d a b m6)
+  SVFADB d a b -> fmap Just (encVRRc 0xE3 d a b 3)
   SLabel _ -> Just Nothing
   SComment _ -> Just Nothing
 
@@ -454,6 +677,16 @@ instrLen i = case i of
   SCGDBR _ _ _ -> 4
   SBRCL _ _ -> 6
   SJG _ -> 6
+  SCS _ _ _ _ -> 4
+  SCDSG _ _ _ _ -> 6
+  SEAR _ _ -> 4
+  SAGFI _ _ -> 6
+  STLS_IE _ _ -> 6
+  STLS_LE _ _ -> 6
+  SVLEIB _ _ _ -> 6
+  SVLEIG _ _ _ -> 6
+  SVFA _ _ _ _ -> 6
+  SVFADB _ _ _ -> 6
 
 -- | Encode a procedure: byte-offset stream with relocations.
 -- Meta instructions contribute no bytes.
@@ -597,6 +830,8 @@ relocNumber k = case k of
   RK_PLT32DBL -> 20
   RK_GOTENT -> 26
   RK_ABS64 -> 22
+  RK_TLS_IEENT -> 49
+  RK_TLS_LE64 -> 51
 
 -- | Shared halfword PC-relative check for the 32-bit @*DBL@ branch and
 -- load kinds (@LARL@, @BRASL@, @BRCL@, @JG@): the byte delta between
@@ -644,6 +879,18 @@ resolveReloc kind site target = case kind of
   RK_GOTENT -> do
     h <- halfwordReloc "GOTENT" site target
     Right (be32 h)
+  RK_TLS_IEENT -> do
+    h <- halfwordReloc "TLS_IEENT" site target
+    Right (be32 h)
+  RK_TLS_LE64 -> do
+    -- Absolute signed-32 TP-relative addend (no halving, no
+    -- PC-relativity, per the LE64 HOWTO): reinterpret the Word64
+    -- target as signed so linker-computed negative static-TLS-block
+    -- offsets survive the trip.
+    let s = toInteger (fromIntegral target :: Int64)
+    if s < -2147483648 || s > 2147483647
+      then Left "s390x: TLS_LE64 target out of range"
+      else Right (be32 (fromIntegral s :: Word32))
   RK_ABS64 -> Right (be64 target)
   where
     be64 :: Word64 -> [Word8]

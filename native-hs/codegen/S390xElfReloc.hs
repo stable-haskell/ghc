@@ -81,10 +81,15 @@ data RelocSummary = RelocSummary
   } deriving (Eq, Show)
 
 -- | Relocation type numbers in the verifiable subset: the two static
--- kinds plus the GOT\/PLT pair and absolute 64-bit.
+-- kinds, the GOT\/PLT pair, absolute 64-bit, and the Slice 3 TLS
+-- pair (@R_390_TLS_IEENT@ patches a 4-byte halved PC-relative field
+-- like @GOTENT@; @R_390_TLS_LE64@ patches a 4-byte absolute
+-- signed-32 field, so the existing field-size and addend-range rules
+-- cover both with no new cases).
 knownRelocTypes :: [Word32]
 knownRelocTypes = map relocNumber
-  [RK_PC16DBL, RK_PC32DBL, RK_PLT32DBL, RK_GOTENT, RK_ABS64]
+  [RK_PC16DBL, RK_PC32DBL, RK_PLT32DBL, RK_GOTENT, RK_ABS64
+  , RK_TLS_IEENT, RK_TLS_LE64]
 
 -- | @SHT_RELA@ entry point: an @RELA@ entry patches a 4-byte field,
 -- except @R_390_64@ (@RK_ABS64@) which patches 8 bytes.
