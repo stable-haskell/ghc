@@ -17070,8 +17070,8 @@
       "default": "false",
       "production_reads": 66,
       "production_mentions": 0,
-      "test_refs": 470,
-      "override_refs": 295,
+      "test_refs": 472,
+      "override_refs": 296,
       "hot_reads": 66,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1630",
       "values_seen": [],
@@ -20824,8 +20824,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 372,
-      "override_refs": 283,
+      "test_refs": 375,
+      "override_refs": 285,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -20934,19 +20934,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4339,
+          "line": 4357,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4480,
+          "line": 4498,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4487,
+          "line": 4505,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -24579,30 +24579,30 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 3,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:4488",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:4506",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4481,
+          "line": 4499,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4488,
+          "line": 4506,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4491,
+          "line": 4509,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 4496,
+          "line": 4514,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -25712,13 +25712,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
-          "line": 132,
+          "line": 147,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
-          "line": 137,
+          "line": 152,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -25742,13 +25742,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/StreamFoldFusionPass.java",
-          "line": 6836,
+          "line": 6847,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/StreamFoldFusionPass.java",
-          "line": 6842,
+          "line": 6853,
           "role": "read",
           "detail": "System.getProperty=false"
         },
