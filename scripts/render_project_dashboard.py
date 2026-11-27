@@ -37,6 +37,19 @@ import subprocess
 from collections import Counter
 from pathlib import Path
 
+try:
+    from scripts.dashboard_chrome import (
+        chrome_css as _chrome_css,
+        render_cockpit_nav as _render_cockpit_nav,
+        theme_toggle_js as _theme_toggle_js,
+    )
+except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
+    from dashboard_chrome import (
+        chrome_css as _chrome_css,
+        render_cockpit_nav as _render_cockpit_nav,
+        theme_toggle_js as _theme_toggle_js,
+    )
+
 REPO = Path(__file__).resolve().parents[1]
 
 TRACKS_REL = Path("docs/reports/project-tracks.json")
@@ -3403,11 +3416,11 @@ footer { margin-top: 26px; color: var(--text-muted); font-size: 12px; }
 """
 
 JS = """var root=document.documentElement;
-function theme(){var s=null;try{s=localStorage.getItem('ghcjvm-theme')}catch(e){}
+function theme(){var s=null;try{s=localStorage.getItem('ghc_jvm_theme')}catch(e){}
 if(!s){s=(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'}
 root.setAttribute('data-theme',s==='dark'?'dark':'light')}
 function toggle(){var d=root.getAttribute('data-theme')==='dark'?'light':'dark';
-root.setAttribute('data-theme',d);try{localStorage.setItem('ghcjvm-theme',d)}catch(e){}}
+root.setAttribute('data-theme',d);try{localStorage.setItem('ghc_jvm_theme',d)}catch(e){}}
 theme();
 var cur='all',q='';
 function vis(r){var st=r.getAttribute('data-status'),e=parseFloat(r.getAttribute('data-eng')),
@@ -4003,18 +4016,7 @@ def render_html(ctx: dict) -> str:
         "<p class=\"sub\">Architecture Progress and Live Operations Cockpit</p>"
         f"<p class=\"meta\">HEAD {_esc(c['head'])} &middot; {_esc(c['branch'])} "
         f"&middot; Generated {_esc(ctx['generated_utc'])}</p></div>"
-        '<nav class="nav">'
-        '<a href="perf-dashboard.html">Performance (log10) &#8599;</a>'
-        '<a href="estimation-dashboard.html">Estimation Model &#8599;</a>'
-        '<a href="testsuite-pixel-normal.html">10,796 Testsuite Matrix &#8599;</a>'
-        '<a href="PERF-DASHBOARD.md">PERF-DASHBOARD.md</a>'
-        '<a href="FLAG-SPRAWL-AUDIT.md">FLAG-SPRAWL-AUDIT.md</a>'
-        '<button class="theme-toggle" onclick="toggle()" aria-label="Toggle theme" title="Toggle theme">'
-        '<svg class="ico-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-        '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>'
-        '<svg class="ico-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-        '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>'
-        "</nav></header>")
+        + _render_cockpit_nav("project") + "</header>")
     kpi = render_kpi_strip(ctx)
     live = (
         '<section><h2>Currently In Progress <span class="side">live worktrees, '
@@ -4039,14 +4041,16 @@ def render_html(ctx: dict) -> str:
     return (
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
-        "<title>GHC-JVM Project Dashboard</title>\n<style>\n" + CSS + "\n</style>\n"
+        "<title>GHC-JVM Project Dashboard</title>\n<style>\n" + CSS + "\n"
+        + _chrome_css() + "\n</style>\n"
         "</head>\n<body>\n<script>try{var s=null;try{s=localStorage.getItem("
-        "'ghcjvm-theme')}catch(e){}if(s){document.documentElement.setAttribute("
+        "'ghc_jvm_theme')}catch(e){}if(s){document.documentElement.setAttribute("
         "'data-theme',s)}}catch(e){}</script>\n"
         f'<div class="shell">{topbar}'
         f'<section><h2>Executive KPI Strip <span class="side">computed live from '
         f"repo state</span></h2>{kpi}</section>{live}{dep}{gantt}{tracks}{open_todos}{foot}</div>\n"
-        "<script>\n" + JS + "\n</script>\n</body>\n</html>\n")
+        "<script>\n" + JS + "\n</script>\n"
+        "<script>\n" + _theme_toggle_js() + "\n</script>\n</body>\n</html>\n")
 
 
 def render_md(ctx: dict) -> str:

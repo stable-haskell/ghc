@@ -154,7 +154,7 @@ class WalkForwardPositiveTest(unittest.TestCase):
             self.assertIn(f'data-m="{key}"', html_text)
         self.assertIn('id="loss-tip"', html_text)
         self.assertIn("position: fixed", html_text)
-        self.assertIn("ghcjvm-theme", html_text)
+        self.assertIn("ghc_jvm_theme", html_text)
         self.assertIn('href="project-dashboard.html"', html_text)
         self.assertIn("y = x", html_text)
         self.assertNotIn("http://", html_text)

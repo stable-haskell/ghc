@@ -1461,8 +1461,9 @@ class RunSummaryHoverTest(unittest.TestCase):
         }]}
         doc = tpm.render_html(catalog, runs_data)
         # The payload JSON escapes </ so no hostile text closes the
-        # embedding <script> block (only the two genuine closers remain).
-        self.assertEqual(doc.count("</script>"), 2)
+        # embedding <script> block (only the four genuine closers remain:
+        # payload, viewer, theme preload, and theme toggle).
+        self.assertEqual(doc.count("</script>"), 4)
         self.assertIn("<\\/script>", doc)
         # Tooltip rendering escapes via esc(): the unescaped payload never
         # reaches innerHTML.

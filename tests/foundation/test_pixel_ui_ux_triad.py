@@ -39,7 +39,9 @@ SINGLE_IDS = ("id=\"howto\"", "id=\"clusterPanel\"", "id=\"legend\"",
               "id=\"bands\"")
 
 # Any of these in the bytes means the "standalone" report phones home.
-EXTERNAL_MARKERS = ("src=", "href=", "<link", "@import", "url(http",
+# Lane 46: the unified cockpit nav adds same-directory sibling links
+# (href="...-dashboard.html"); only remote href targets count as external.
+EXTERNAL_MARKERS = ("src=", 'href="http', "<link", "@import", "url(http",
                     "http://", "https://", "cdn.")
 
 

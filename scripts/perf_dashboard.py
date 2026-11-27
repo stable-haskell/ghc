@@ -48,6 +48,19 @@ except ImportError:
         render_nofib_scaling_md,
     )
 
+try:
+    from scripts.dashboard_chrome import (
+        chrome_css as _chrome_css,
+        render_cockpit_nav as _render_cockpit_nav,
+        theme_toggle_js as _theme_toggle_js,
+    )
+except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
+    from dashboard_chrome import (
+        chrome_css as _chrome_css,
+        render_cockpit_nav as _render_cockpit_nav,
+        theme_toggle_js as _theme_toggle_js,
+    )
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_HISTORY = ROOT / "docs" / "reports" / "perf-history.json"
 DEFAULT_MD_OUT = ROOT / "docs" / "reports" / "PERF-DASHBOARD.md"
@@ -4941,7 +4954,17 @@ def render_markdown(history: dict) -> str:
 _HTML_CSS = """
 :root { color-scheme: light; }
 body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-  color: #1f2937; background: #ffffff; margin: 0; line-height: 1.5; }
+  color: var(--text-primary); background: var(--bg-page); margin: 0; line-height: 1.5; }
+[data-theme="dark"] body { color-scheme: dark; }
+[data-theme="dark"] h2 { border-bottom-color: var(--border-hairline); }
+[data-theme="dark"] p.sub, [data-theme="dark"] .legend { color: var(--text-muted); }
+[data-theme="dark"] th, [data-theme="dark"] td { border-color: var(--border-hairline); }
+[data-theme="dark"] th { background: var(--bg-subtle); color: var(--text-primary); }
+[data-theme="dark"] td { color: var(--text-primary); }
+[data-theme="dark"] details.fold-section { background: var(--bg-surface); border-color: var(--border-hairline); }
+[data-theme="dark"] details.fold-section > summary { color: var(--text-primary); }
+[data-theme="dark"] details.fold-section[open] > summary { border-bottom-color: var(--border-hairline); }
+[data-theme="dark"] code { background: var(--bg-subtle); color: var(--text-primary); }
 main { padding: 24px 20px 64px; box-sizing: border-box; }
 main > :not(.ab-table-wrap) { max-width: 1120px; margin-left: auto;
   margin-right: auto; box-sizing: border-box; }
@@ -5630,7 +5653,7 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
                         f'font-weight="700" fill="{b_info["color"]}">'
                         f"<title>{xml_escape(b_info['label'])}: "
                         f"{fmt_ratio(float(rval))} on {xml_escape(cell_id)}"
-                        f"</title>\u2713</text></g>"
+                        f"</title>\u25CF</text></g>"
                     )
                 else:
                     parts.append(
@@ -8886,7 +8909,11 @@ def render_html(history: dict) -> str:
         "<!DOCTYPE html>",
         '<html lang="en"><head><meta charset="utf-8">',
         "<title>Managed/Native Performance Dashboard (log10)</title>",
-        f"<style>{_HTML_CSS}</style></head><body><main>",
+        f"<style>{_chrome_css()}\n{_HTML_CSS}</style></head><body>"
+        "<script>try{var s=null;try{s=localStorage.getItem("
+        "'ghc_jvm_theme')}catch(e){}if(s){document.documentElement.setAttribute("
+        "'data-theme',s)}}catch(e){}</script><main>",
+        _render_cockpit_nav("perf"),
         "<h1>Managed/Native Performance Dashboard</h1>",
         '<p class="sub">All ratio axes are log10(Target/Native): '
         "parity 1x is 0.0, 10x is 1.0, 100x is 2.0. "
@@ -8999,7 +9026,7 @@ def render_html(history: dict) -> str:
     ab_html = render_ab_html(history.get("ab_experiments") or [])
     if ab_html:
         parts.append(ab_html)
-    parts += ["</main></body></html>"]
+    parts += ["</main><script>" + _theme_toggle_js() + "</script></body></html>"]
     return "\n".join(parts)
 
 

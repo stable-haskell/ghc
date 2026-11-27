@@ -40,6 +40,19 @@ import math
 import re
 from pathlib import Path
 
+try:
+    from scripts.dashboard_chrome import (
+        chrome_css as _chrome_css,
+        render_cockpit_nav as _render_cockpit_nav,
+        theme_toggle_js as _theme_toggle_js,
+    )
+except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
+    from dashboard_chrome import (
+        chrome_css as _chrome_css,
+        render_cockpit_nav as _render_cockpit_nav,
+        theme_toggle_js as _theme_toggle_js,
+    )
+
 REPO = Path(__file__).resolve().parents[1]
 
 CALIB_REL = Path("docs/reports/estimate-calibration.json")
@@ -540,11 +553,11 @@ footer { margin-top: 26px; color: var(--text-muted); font-size: 12px; }
 """
 
 JS = """var root=document.documentElement;
-function theme(){var s=null;try{s=localStorage.getItem('ghcjvm-theme')}catch(e){}
+function theme(){var s=null;try{s=localStorage.getItem('ghc_jvm_theme')}catch(e){}
 if(!s){s=(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'}
 root.setAttribute('data-theme',s==='dark'?'dark':'light')}
 function toggle(){var d=root.getAttribute('data-theme')==='dark'?'light':'dark';
-root.setAttribute('data-theme',d);try{localStorage.setItem('ghcjvm-theme',d)}catch(e){}}
+root.setAttribute('data-theme',d);try{localStorage.setItem('ghc_jvm_theme',d)}catch(e){}}
 theme();
 var cur='cum_mae';
 function setM(m){cur=m;
@@ -679,20 +692,14 @@ def render_html(generated: str, rows: list[dict], summary: dict,
         "against completed work</p>"
         f"<p class=\"meta\">Generated {_esc(generated)} &middot; "
         f"{summary['samples']} samples</p></div>"
-        '<nav class="nav">'
-        '<a href="project-dashboard.html">Project Dashboard &#8599;</a>'
-        '<button class="theme-toggle" onclick="toggle()" aria-label="Toggle theme" title="Toggle theme">'
-        '<svg class="ico-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-        '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>'
-        '<svg class="ico-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-        '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>'
-        "</nav></header>")
+        + _render_cockpit_nav("estimation") + "</header>")
     return (
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
         "<title>Estimation Model and Loss Over Time</title>\n<style>\n" + CSS
+        + "\n" + _chrome_css()
         + "\n</style>\n</head>\n<body>\n<script>try{var s=null;try{s=localStorage.getItem("
-        "'ghcjvm-theme')}catch(e){}if(s){document.documentElement.setAttribute("
+        "'ghc_jvm_theme')}catch(e){}if(s){document.documentElement.setAttribute("
         "'data-theme',s)}}catch(e){}</script>\n"
         f'<div class="shell">{topbar}'
         '<section><h2>Key Metrics <span class="side">walk-forward, zero '
@@ -723,6 +730,7 @@ def render_html(generated: str, rows: list[dict], summary: dict,
         'Sibling view: <a href="project-dashboard.html">project-dashboard.html'
         "</a>.</footer></div>\n"
         f"<script>window.EST_DATA={data_json};\n" + JS + "\n</script>\n"
+        "<script>\n" + _theme_toggle_js() + "\n</script>\n"
         "</body>\n</html>\n")
 
 

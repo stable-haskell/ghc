@@ -95,7 +95,7 @@ class PositiveRenderTest(unittest.TestCase):
     def test_visual_contracts(self):
         self.assertIn("--accent-engine: #0d9488", self.html)
         self.assertIn('[data-theme="dark"]', self.html)
-        self.assertIn("ghcjvm-theme", self.html)
+        self.assertIn("ghc_jvm_theme", self.html)
         self.assertIn("font-variant-numeric: tabular-nums", self.html)
         self.assertIn("<svg", self.html)
         self.assertIn("viewBox=\"0 0 120 26\"", self.html)
