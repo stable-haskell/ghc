@@ -39,13 +39,17 @@ import java.util.concurrent.atomic.AtomicLong;
  * cryptographic re-verification fails closed with an attributed {@link
  * HookRefusal}: the build publishes nothing.
  *
- * <p>The hook is opt-in: {@link #disabled()} is the pass-through
- * identity (no store touch, every gate passes), and {@link
- * #of(CasStore)} enables caching against one store. A document the
+ * <p>The hook has three bindings: {@link #disabled()} is the
+ * pass-through identity (no store touch, every gate passes), {@link
+ * #of(CasStore)} enables caching against one store, and {@link
+ * #defaultOn()} is the zero-configuration default: a private
+ * in-memory store with per-SCC class-hash pinning. A document the
  * {@link Reader} refuses is not a cache event at all: the hook passes
  * it through untouched and the real compile refuses later with its own
  * admission diagnostics. An unreadable document refuses: the gate
  * never silently passes bytes it could not measure.
+ *
+ * <p>See Note [Cas Default-On Pinning].
  *
  * <p>The hook is immutable except for its observation ledger and
  * counters, which are thread-safe: worker threads may share one
@@ -103,6 +107,30 @@ import java.util.concurrent.atomic.AtomicLong;
  * once — at-most-once emission per miss is not guaranteed — but every
  * stored byte stream still re-verifies, so races cost work, never
  * correctness.
+ *
+ * <p>Note [Cas Default-On Pinning]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * {@link #defaultOn} enables the intra-unit cache with no
+ * configuration: a private in-memory store serves repeats within one
+ * build, so the filesystem is never touched (zero temp files — a
+ * directory-backed store moves through temp files on every write). A
+ * miss emits exactly once and stores, so a miss is observationally
+ * identical to the disabled adapter's direct emission; a hit serves
+ * byte-identical bytes with no second emission. Every served byte
+ * stream — hit or freshly emitted — is SHA-256 re-hashed and compared
+ * against the per-SCC pin recorded on first serve (see {@link
+ * #verifyPinnedClass}): a store entry rewritten consistently enough to
+ * pass the store's own manifest check after the pin still refuses
+ * fail-closed here, because the bytes no longer hash to the pinned
+ * SHA-256. The pin table holds hashes only (never bytecode), costs 32
+ * bytes per served SCC, and dies with the per-build instance; it never
+ * masks a store refusal (the store is always read and verified first)
+ * and never consults the emitter on a hit. Hit/miss telemetry stays on
+ * {@link #classHits} and {@link #classMisses}: a hit moves only the
+ * former, a miss only the latter, and the disabled adapter moves
+ * neither. A nondeterministic emitter racing two misses for one
+ * address fails closed on the pin race instead of silently freezing
+ * either byte stream.
  */
 public final class CasPhaseHookAdapter implements DriverPhaseHooks {
   /** Stage attribution for the transform/hashing gate. */
@@ -143,6 +171,14 @@ public final class CasPhaseHookAdapter implements DriverPhaseHooks {
   private final CasStore store; // null when disabled
   private final boolean enabled;
   private final ConcurrentHashMap<String, List<String>> observed = new ConcurrentHashMap<>();
+  /**
+   * Pinned SHA-256 of the class bytes first served per SCC. Hashes
+   * only: no bytecode is retained, so the table costs 32 bytes per
+   * served SCC and dies with the per-build instance.
+   *
+   * <p>See Note [Cas Default-On Pinning].
+   */
+  private final ConcurrentHashMap<Hash256, Hash256> pinnedClassHashes = new ConcurrentHashMap<>();
   private final AtomicLong hits = new AtomicLong();
   private final AtomicLong misses = new AtomicLong();
   private final AtomicLong classHits = new AtomicLong();
@@ -171,6 +207,19 @@ public final class CasPhaseHookAdapter implements DriverPhaseHooks {
   public static CasPhaseHookAdapter of(CasStore store) {
     Objects.requireNonNull(store, "store");
     return new CasPhaseHookAdapter(store, true);
+  }
+
+  /**
+   * Builds the default-on intra-unit cache: enabled against a private
+   * in-memory store, so repeated intra-unit resolutions within one
+   * build hit without re-emitting while the filesystem is never
+   * touched (zero temp files). One instance observes one build,
+   * exactly like {@link #of(CasStore)}.
+   *
+   * <p>See Note [Cas Default-On Pinning].
+   */
+  public static CasPhaseHookAdapter defaultOn() {
+    return of(CasStore.inMemory());
   }
 
   /** True when this adapter reconciles documents against a store. */
@@ -209,7 +258,12 @@ public final class CasPhaseHookAdapter implements DriverPhaseHooks {
    * the SCC first — an unobserved address refuses loudly instead of
    * inventing an entry outside the gate. Any corrupt or truncated
    * envelope, manifest, or class blob refuses with the store's {@code
-   * CorruptedException} and the emitter is never consulted.
+   * CorruptedException} and the emitter is never consulted. Every
+   * served byte stream is additionally SHA-256 pinned-and-verified
+   * against its first-serve hash, so a store entry rewritten after
+   * the pin still refuses fail-closed.
+   *
+   * <p>See Note [Cas Default-On Pinning].
    *
    * <p>The disabled adapter always emits directly: no store is touched
    * and no counter moves, so default compilation stays byte-identical.
@@ -238,18 +292,44 @@ public final class CasPhaseHookAdapter implements DriverPhaseHooks {
     CasStore.Entry observed = store.readScc(hMstg);
     try {
       byte[] hit = store.readClassArtifact(hMstg, CLASS_ARTIFACT_NAME);
+      verifyPinnedClass(hMstg, hit);
       classHits.incrementAndGet();
       return hit;
     } catch (CasStore.CorruptedException e) {
       if (!isAbsentClass(e)) {
         throw e;
       }
-      // No class stored yet: miss — emit once, store, and return.
+      // No class stored yet: miss — emit once, store, pin, and return.
       byte[] fresh = emitter.emit(hMstg);
       Objects.requireNonNull(fresh, "emitter must answer, never stay silent");
       store.putScc(hMstg, observed.canonicalBytes(), Map.of(CLASS_ARTIFACT_NAME, fresh));
+      verifyPinnedClass(hMstg, fresh);
       classMisses.incrementAndGet();
       return fresh;
+    }
+  }
+
+  /**
+   * Pins-and-verifies served class bytes. The first bytes served for
+   * an SCC pin their SHA-256; every later serve must re-hash
+   * byte-identical or the cache refuses fail-closed with the store's
+   * {@link CasStore.CorruptedException}, so a store entry rewritten
+   * after the pin is never served even when it still passes the
+   * store's own manifest check. Null bytes are rejected loudly and
+   * never pinned.
+   *
+   * <p>See Note [Cas Default-On Pinning].
+   */
+  private void verifyPinnedClass(Hash256 hMstg, byte[] classBytes) throws IOException {
+    Objects.requireNonNull(hMstg, "hMstg");
+    Objects.requireNonNull(classBytes, "classBytes");
+    Hash256 actual = Hash256.hashRaw(classBytes);
+    Hash256 pinned = pinnedClassHashes.putIfAbsent(hMstg, actual);
+    if (pinned != null && !pinned.equals(actual)) {
+      throw new CasStore.CorruptedException(
+          "class cache pin mismatch for "
+              + hMstg.toHex()
+              + ": cached bytecode no longer hashes to the pinned SHA-256");
     }
   }
 
