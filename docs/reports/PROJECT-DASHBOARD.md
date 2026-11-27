@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `beea74487` - master - Generated 2026-11-27 01:53 UTC.
+HEAD `291b783d8` - master - Generated 2026-11-27 01:57 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -14,7 +14,7 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 190 commits; 72h: 334; 14d: 877; peak 20/hr at 2026-11-14T01.
+Last 24h: 190 commits; 72h: 335; 14d: 878; peak 31/hr at 2026-11-12T06.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -61,6 +61,7 @@ Capacity and priority: P0 unblockers: 8 slices (2 IN_FLIGHT, 6 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `291b783d8` 2026-11-27 10:54 [GEN] fix(dashboard): allow .split grid cards to shrink so Recent master Landings clips cleanly
 - `beea74487` 2026-11-27 10:45 [GEN] Dashboard: By Track waterfall Gantt with dep connectors, 4px micro-heatmap
 - `5bcaed6c3` 2026-11-27 10:35 [GEN] Dashboard: Sugiyama crossing-minimization for dependency DAGs
 - `399ef8acc` 2026-11-27 10:29 [GEN] fix(dashboard): show clean local HH:MM clock times on Gantt axis instead of +Nh UTC
@@ -96,7 +97,6 @@ Capacity and priority: P0 unblockers: 8 slices (2 IN_FLIGHT, 6 READY_PARALLEL); 
 - `5b966fdba` 2026-11-27 08:38 [RTS] chore(reports): ingest darwin-3 O2 10,796-test run and refresh 08:35 JST dashboard
 - `2e34afc9f` 2026-11-27 08:38 [GEN] Lane 7E: s390x NCG Slice 1 (WO-S390X-NCG-SLICE1)
 - `977ecd9f7` 2026-11-27 08:38 [RTS] feat(lane5e): pre-bound critical(false) ccall unsafe fast path + triad (WO-RTS-FFI-UNSAFE-DIRECT)
-- `fceef3b0b` 2026-11-27 08:13 [RTS] feat(rts,prof): Slice 6 multi-module call-graph, async/STM unwind, fail-closed CCS
 
 ## Dependency Graph
 
@@ -155,7 +155,7 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 26.0h (done ~2026-11-28 03:53 UTC); total work: 54.6h; effective parallelism: 2.1x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 26.0h (done ~2026-11-28 03:57 UTC); total work: 54.6h; effective parallelism: 2.1x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calibrated ETA ~14.2h.
 
@@ -199,6 +199,7 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 
 ## Recent master Landings
 
+- `291b783d8` 2026-11-27 10:54 [GEN] fix(dashboard): allow .split grid cards to shrink so Recent master Landings clips cleanly
 - `beea74487` 2026-11-27 10:45 [GEN] Dashboard: By Track waterfall Gantt with dep connectors, 4px micro-heatmap
 - `5bcaed6c3` 2026-11-27 10:35 [GEN] Dashboard: Sugiyama crossing-minimization for dependency DAGs
 - `399ef8acc` 2026-11-27 10:29 [GEN] fix(dashboard): show clean local HH:MM clock times on Gantt axis instead of +Nh UTC
@@ -234,7 +235,6 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 - `5b966fdba` 2026-11-27 08:38 [RTS] chore(reports): ingest darwin-3 O2 10,796-test run and refresh 08:35 JST dashboard
 - `2e34afc9f` 2026-11-27 08:38 [GEN] Lane 7E: s390x NCG Slice 1 (WO-S390X-NCG-SLICE1)
 - `977ecd9f7` 2026-11-27 08:38 [RTS] feat(lane5e): pre-bound critical(false) ccall unsafe fast path + triad (WO-RTS-FFI-UNSAFE-DIRECT)
-- `fceef3b0b` 2026-11-27 08:13 [RTS] feat(rts,prof): Slice 6 multi-module call-graph, async/STM unwind, fail-closed CCS
 
 ## Remote Hosts
 

@@ -845,7 +845,7 @@ class HourlyCommitChartTest(unittest.TestCase):
         )
         buckets = render.bucket_hourly_commits(lines, now=anchor)
         hourly = buckets["hourly_14d"]
-        self.assertEqual(len(hourly), 14 * 24)
+        self.assertEqual(len(hourly), 28 * 24)
         self.assertEqual(hourly["2026-11-07T03"], 1)
         self.assertEqual(hourly["2026-11-08T14"], 4)
         self.assertEqual(hourly["2026-11-09T09"], 8)
@@ -876,7 +876,7 @@ class HourlyCommitChartTest(unittest.TestCase):
         self.assertEqual(html_text.count('<circle class="hm-cell"'), 72)
         self.assertIn("24h:", html_text)
         self.assertIn("72h: 7", html_text)
-        self.assertIn("14d: 32", html_text)
+        self.assertIn("28d: 32", html_text)
         self.assertIn("Peak:", html_text)
         md = render.render_md(ctx)
         self.assertIn("## Commit Velocity (Hourly)", md)
@@ -886,7 +886,7 @@ class HourlyCommitChartTest(unittest.TestCase):
         for bad in (None, [], ["", "not-a-date", "2026-13-99T99",
                                "2026-11-20 12:00", "2026/11/20T12", 123]):
             buckets = render.bucket_hourly_commits(bad, now=anchor)
-            self.assertEqual(len(buckets["hourly_14d"]), 336)
+            self.assertEqual(len(buckets["hourly_14d"]), 28 * 24)
             self.assertEqual(buckets["commits_72h"], 0)
             self.assertEqual(buckets["commits_14d"], 0)
             self.assertEqual(buckets["peak_hour"], {"hour": "", "count": 0})
@@ -1108,8 +1108,8 @@ class WaterfallAndMicroHeatmapTest(unittest.TestCase):
         cells = re.findall(
             r'<rect class="hm-cell hm-l\d" x="(\d+)" y="(\d+)" '
             r'width="4" height="4" rx="1"', html_text)
-        self.assertEqual(len(cells), 14 * 24)
-        self.assertEqual(len({x for x, _y in cells}), 14)
+        self.assertEqual(len(cells), 28 * 24)
+        self.assertEqual(len({x for x, _y in cells}), 28)
         self.assertEqual(len({y for _x, y in cells}), 24)
         match = re.search(
             r'<svg viewBox="0 0 (\d+) (\d+)"[^>]*'
@@ -1124,7 +1124,7 @@ class WaterfallAndMicroHeatmapTest(unittest.TestCase):
             r'<svg viewBox="0 0 (\d+) (\d+)"[^>]*'
             r'aria-label="last 72 hours commits sparkline"', html_text)
         self.assertIsNotNone(spark)
-        self.assertLessEqual(int(spark.group(2)), 120)
+        self.assertLessEqual(int(spark.group(2)), 60)
 
     def test_negative_empty_and_single_track_emit_no_dangling_deps(self):
         lone = self._track("solo", slices=[self._slice("only")])
