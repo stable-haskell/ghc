@@ -767,7 +767,7 @@ class HtmlUxTest(unittest.TestCase):
         runs_data = json.loads(
             (REPO / "docs" / "reports" / "testsuite-pixel-normal.json")
             .read_text(encoding="utf-8"))
-        self.assertEqual(tpm._stock_baseline_pass(catalog, runs_data), 6069)
+        self.assertEqual(tpm._stock_baseline_pass(catalog, runs_data), 7776)
 
     def test_commit_subject_graceful_fallback(self):
         self.assertEqual(tpm._commit_subject("UNBOUND:stock-oracle"), "")
@@ -905,9 +905,9 @@ class HtmlUx3Test(unittest.TestCase):
         (counts, parity_pct, parity_denom, _g, _r, _latest, _prev,
          _base, _t, _w) = tpm._latest_scope_stats(catalog, runs_data)
         self.assertEqual(sum(counts.values()), len(catalog["tests"]))
-        self.assertEqual(parity_denom, 6069)
+        self.assertEqual(parity_denom, 7776)
         doc = tpm.render_html(catalog, runs_data)
-        self.assertIn("of 6069 stock-passing", doc)
+        self.assertIn("of 7776 stock-passing", doc)
 
 
 class MultiwayUx4Test(unittest.TestCase):
