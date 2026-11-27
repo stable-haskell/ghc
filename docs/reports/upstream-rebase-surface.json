@@ -43,13 +43,13 @@
     "max_invasive_removed": 40
   },
   "summary": {
-    "additive_new_module": 22,
+    "additive_new_module": 21,
     "thin_hook_seam": 13,
     "invasive_patch_files": 19,
     "invasive_hunks": 42,
     "invasive_added": 246,
     "invasive_removed": 29,
-    "total_items": 54
+    "total_items": 53
   },
   "subsystems": {
     "CAS": {
@@ -61,7 +61,7 @@
       "invasive_removed": 0
     },
     "PureTH": {
-      "additive_new_module": 1,
+      "additive_new_module": 0,
       "thin_hook_seam": 1,
       "invasive_files": 0,
       "invasive_hunks": 0,
@@ -286,15 +286,6 @@
       "path": "frontend/src/GhcJvm/Frontend/PhaseHooks.hs",
       "class": "THIN_HOOK_SEAM",
       "subsystem": "Frontend",
-      "source": null,
-      "hunks": 0,
-      "added": 0,
-      "removed": 0
-    },
-    {
-      "path": "frontend/src/GhcJvm/Frontend/PureThSplice.hs",
-      "class": "ADDITIVE_NEW_MODULE",
-      "subsystem": "PureTH",
       "source": null,
       "hunks": 0,
       "added": 0,
@@ -612,7 +603,7 @@
       "frontend/src/GhcJvm/Frontend/Export.hs",
       "frontend/src/GhcJvm/Frontend/MstgPlugin.hs"
     ],
-    "scanned_files": 63,
+    "scanned_files": 64,
     "violations": []
   },
   "rebase_drill": {
