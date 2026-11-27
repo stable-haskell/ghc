@@ -16974,8 +16974,8 @@
       "default": "false",
       "production_reads": 66,
       "production_mentions": 0,
-      "test_refs": 465,
-      "override_refs": 291,
+      "test_refs": 466,
+      "override_refs": 292,
       "hot_reads": 66,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1630",
       "values_seen": [],
@@ -17126,7 +17126,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Capability.java",
-          "line": 334,
+          "line": 365,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -20246,13 +20246,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Capability.java",
-          "line": 67,
+          "line": 86,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Capability.java",
-          "line": 90,
+          "line": 109,
           "role": "read",
           "detail": "System.getProperty=24"
         },
@@ -20728,8 +20728,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 334,
-      "override_refs": 250,
+      "test_refs": 343,
+      "override_refs": 257,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -20772,7 +20772,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Capability.java",
-          "line": 334,
+          "line": 365,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -24150,13 +24150,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/RtsSwitchPoints.java",
-          "line": 119,
+          "line": 120,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/RtsSwitchPoints.java",
-          "line": 138,
+          "line": 139,
           "role": "read",
           "detail": "parseBoolean(getProperty)=false"
         },
@@ -24772,13 +24772,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/RtsSwitchPoints.java",
-          "line": 120,
+          "line": 121,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/RtsSwitchPoints.java",
-          "line": 139,
+          "line": 140,
           "role": "read",
           "detail": "parseBoolean(getProperty)=false"
         },
