@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `446b901b1` - feat/dashboard-gantt-subrows - Generated 2026-11-27 03:39 UTC.
+HEAD `27dbe6aa2` - master - Generated 2026-11-27 04:24 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,13 +8,13 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
-- Island consolidation: 228 -> 20 dirs (96.3% retired)
+- Island consolidation: 228 -> 21 dirs (95.8% retired)
 - TODO: 138 / 163 (84.7% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 191 commits / 24h; 22 worktrees tracked
+- Fleet: 194 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 191 commits; 7d: 590; 14d: 900; 28d: 1677; 56d: 4877; Since 2026-08-20: 7,373 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 194 commits; 7d: 599; 14d: 909; 28d: 1686; 56d: 4886; Since 2026-08-20: 7,382 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -26,7 +26,7 @@ Last 24h: 191 commits; 7d: 590; 14d: 900; 28d: 1677; 56d: 4877; Since 2026-08-20
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | PROD CUTOVER | 100% | 80% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired + S6 burndown (5b1846c43) + S7 corpus (2270097e4) | Splice PureTH hook directly into the jvm-unknown-java25-ghc driver and burn down the ~334 BLOCKED TH/QuasiQuote testsuite cells. |
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | ACTIVE | 90% | 75% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) | Land the WO-P1 zero-/tmp PATH="" unified driver cutover, then delete -dynamic-too. |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | ACTIVE | 95% | 72% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) | Prove GreenCst edit-script commutation over all 207 boot modules and clear JCStress litmus on the DAP runtime gate. |
-| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 96% | 96% | 228 -> 20 dirs (96.3% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
+| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 96% | 96% | 228 -> 21 dirs (95.8% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | QUALIFYING | 88% | 70% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x. |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 96% | 84% | 5,729/7,776 stock (73.7%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 92% | 65% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) | Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns. |
@@ -61,6 +61,15 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `27dbe6aa2` 2026-11-27 13:01 [MULTIBACKEND] feat(multibackend): canonical live-exec slice 2, external manifest constants 22-4A
+- `f57e70008` 2026-11-27 13:03 [PIXEL] chore(testsuite): ingest darwin-4 jvm-temurin normal -j8 run (2nd longitudinal commit)
+- `0f9fa6817` 2026-11-27 12:43 [GEN] Dashboard: zero-overlap Gantt sub-row packing and clean forward connectors
+- `800be44a8` 2026-11-27 12:38 [GEN] feat(lane30): flagship ShellCheck lexer/AST/linter kernel probe with differential triad
+- `c8fb3acd9` 2026-11-27 12:38 [GEN] feat(lane29): -prof/-xc multi-module qual corpus with .prof differential oracle
+- `1325f049c` 2026-11-27 12:38 [CAS/IR] feat(lane28): prebuilt .pkg-cas multi-way unit loader & -dynamic-too abolition
+- `9533f5895` 2026-11-27 12:38 [CAS/IR] feat(lane27): default-on intra-unit CAS hash cache with pin verification (cas-default-on)
+- `48c4566a3` 2026-11-27 11:36 [PIXEL] fix(pixels): elide wired global void# actual in pure-worker multi calls (Slot 2B)
+- `1849e5512` 2026-11-27 12:00 [PERF] perf(rts,w43): canonicalize ApplyBootstrap onto Apply's sealed lane readers
 - `446b901b1` 2026-11-27 12:15 [GEN] Dashboard: unshaded Tufte pace sparkline and past 6h completed work bars on Gantt
 - `d6b1a6977` 2026-11-27 12:03 [GEN] Dashboard: Day-1 heatmap since 2026-08-20 with total pill, full-hour Gantt axis
 - `17839c768` 2026-11-27 11:51 [GEN] docs(todo): add additive-first GHC customisations and low-friction upstream rebase goal
@@ -88,15 +97,6 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 - `5bcaed6c3` 2026-11-27 10:35 [GEN] Dashboard: Sugiyama crossing-minimization for dependency DAGs
 - `399ef8acc` 2026-11-27 10:29 [GEN] fix(dashboard): show clean local HH:MM clock times on Gantt axis instead of +Nh UTC
 - `65b661149` 2026-11-27 10:27 [PERF] Dashboard: compact 1/4-size hourly heatmap + Geomean-style 72h sparkline + estimate calibration
-- `eb859df88` 2026-11-27 10:15 [GEN] Dashboard: commit-feed overflow clip + full hover card, estimated DAG Gantt timeline
-- `2c2adc4be` 2026-11-27 10:11 [PIXEL] fix(testsuite): strip (way) suffix on stock junit ingest (7,776 PASS + verbatim summary, 67/67 tests OK)
-- `1bc457286` 2026-11-27 10:09 [PIXEL] feat(testsuite): ingest real upstream stock-ghc-oracle runtests.py -j8 baseline (7,780 PASS + verbatim summary)
-- `b4395f1f4` 2026-11-27 10:08 [GEN] feat(lane19): drop-in hls wrapper backed by ghcd --lsp
-- `dd41d2429` 2026-11-27 10:08 [RTS] feat(ccs): Lane 18 wire -prof/-fprof-auto/-xc CLI flags via DriverPhaseHooks
-- `c73ae1354` 2026-11-27 10:08 [GEN] feat(ghcd): Lane 17 weak-memory concurrency and safe-point litmus suite
-- `c3c94d951` 2026-11-27 10:08 [CAS/IR] feat(lane16): NativeHsCpp vs clang -E -traditional differential oracle (pkgcas-cpp-oracle)
-- `2270097e4` 2026-11-27 10:08 [GEN] feat(pureth): Slice 7 multi-module real-corpus aeson/lens qualification
-- `f0a32e8eb` 2026-11-27 10:08 [CAS/IR] feat(lane14): 207-boot-module DeclSCC/CoreSemHasher qualification (cas-boot207)
 
 ## Dependency Graph
 
@@ -155,7 +155,7 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 11.0h (done ~2026-11-27 14:39 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 11.0h (done ~2026-11-27 15:24 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calibrated ETA ~6.0h.
 
@@ -196,6 +196,15 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 
 ## Recent master Landings
 
+- `27dbe6aa2` 2026-11-27 13:01 [MULTIBACKEND] feat(multibackend): canonical live-exec slice 2, external manifest constants 22-4A
+- `f57e70008` 2026-11-27 13:03 [PIXEL] chore(testsuite): ingest darwin-4 jvm-temurin normal -j8 run (2nd longitudinal commit)
+- `0f9fa6817` 2026-11-27 12:43 [GEN] Dashboard: zero-overlap Gantt sub-row packing and clean forward connectors
+- `800be44a8` 2026-11-27 12:38 [GEN] feat(lane30): flagship ShellCheck lexer/AST/linter kernel probe with differential triad
+- `c8fb3acd9` 2026-11-27 12:38 [GEN] feat(lane29): -prof/-xc multi-module qual corpus with .prof differential oracle
+- `1325f049c` 2026-11-27 12:38 [CAS/IR] feat(lane28): prebuilt .pkg-cas multi-way unit loader & -dynamic-too abolition
+- `9533f5895` 2026-11-27 12:38 [CAS/IR] feat(lane27): default-on intra-unit CAS hash cache with pin verification (cas-default-on)
+- `48c4566a3` 2026-11-27 11:36 [PIXEL] fix(pixels): elide wired global void# actual in pure-worker multi calls (Slot 2B)
+- `1849e5512` 2026-11-27 12:00 [PERF] perf(rts,w43): canonicalize ApplyBootstrap onto Apply's sealed lane readers
 - `446b901b1` 2026-11-27 12:15 [GEN] Dashboard: unshaded Tufte pace sparkline and past 6h completed work bars on Gantt
 - `d6b1a6977` 2026-11-27 12:03 [GEN] Dashboard: Day-1 heatmap since 2026-08-20 with total pill, full-hour Gantt axis
 - `17839c768` 2026-11-27 11:51 [GEN] docs(todo): add additive-first GHC customisations and low-friction upstream rebase goal
@@ -223,19 +232,10 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 - `5bcaed6c3` 2026-11-27 10:35 [GEN] Dashboard: Sugiyama crossing-minimization for dependency DAGs
 - `399ef8acc` 2026-11-27 10:29 [GEN] fix(dashboard): show clean local HH:MM clock times on Gantt axis instead of +Nh UTC
 - `65b661149` 2026-11-27 10:27 [PERF] Dashboard: compact 1/4-size hourly heatmap + Geomean-style 72h sparkline + estimate calibration
-- `eb859df88` 2026-11-27 10:15 [GEN] Dashboard: commit-feed overflow clip + full hover card, estimated DAG Gantt timeline
-- `2c2adc4be` 2026-11-27 10:11 [PIXEL] fix(testsuite): strip (way) suffix on stock junit ingest (7,776 PASS + verbatim summary, 67/67 tests OK)
-- `1bc457286` 2026-11-27 10:09 [PIXEL] feat(testsuite): ingest real upstream stock-ghc-oracle runtests.py -j8 baseline (7,780 PASS + verbatim summary)
-- `b4395f1f4` 2026-11-27 10:08 [GEN] feat(lane19): drop-in hls wrapper backed by ghcd --lsp
-- `dd41d2429` 2026-11-27 10:08 [RTS] feat(ccs): Lane 18 wire -prof/-fprof-auto/-xc CLI flags via DriverPhaseHooks
-- `c73ae1354` 2026-11-27 10:08 [GEN] feat(ghcd): Lane 17 weak-memory concurrency and safe-point litmus suite
-- `c3c94d951` 2026-11-27 10:08 [CAS/IR] feat(lane16): NativeHsCpp vs clang -E -traditional differential oracle (pkgcas-cpp-oracle)
-- `2270097e4` 2026-11-27 10:08 [GEN] feat(pureth): Slice 7 multi-module real-corpus aeson/lens qualification
-- `f0a32e8eb` 2026-11-27 10:08 [CAS/IR] feat(lane14): 207-boot-module DeclSCC/CoreSemHasher qualification (cas-boot207)
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - jvm-temurin-O2: 7,648/10,796 (70.8%)
-- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - jvm-graal-normal: 2,264/10,796 (21.0%)
+- aarch64-darwin-4.lan: active - angerman         50163   0.0  0.1 435582944  15504   ??  SN    3:50PM   0:32.60 /Library/Developer/CommandLineTools/Libr
 - aarch64-darwin-5.lan: idle - reachable, queue idle

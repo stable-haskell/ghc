@@ -1778,8 +1778,18 @@ def _gantt_track_edge_paths(items: list[dict],
         dash = ' stroke-dasharray="3 2"' if cross else ""
         if abs(y_to - y_from) < 2.0:
             d = f"M{x_from:.1f},{y_from:.1f} L{x_to:.1f},{y_to:.1f}"
+        elif x_to - x_from < 12.0:
+            # S-bend when predecessor ends right as dependent starts (x_to ~= x_from):
+            # exit right, drop to mid-row, jog left before x_to, drop to y_to, and
+            # enter horizontally so the arrowhead always points right into the next bar.
+            rx = x_from + 8.0
+            lx = x_to - 8.0
+            mid_y = (y_from + y_to) / 2.0
+            d = (f"M{x_from:.1f},{y_from:.1f} L{rx:.1f},{y_from:.1f} "
+                 f"L{rx:.1f},{mid_y:.1f} L{lx:.1f},{mid_y:.1f} "
+                 f"L{lx:.1f},{y_to:.1f} L{x_to:.1f},{y_to:.1f}")
         else:
-            mid_x = x_from + min(12.0, max(4.0, (x_to - x_from) / 2.0))
+            mid_x = x_from + min(12.0, (x_to - x_from) / 2.0)
             d = (f"M{x_from:.1f},{y_from:.1f} L{mid_x:.1f},{y_from:.1f} "
                  f"L{mid_x:.1f},{y_to:.1f} L{x_to:.1f},{y_to:.1f}")
         parts.append(
@@ -1833,7 +1843,14 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
     svg_h = layout["svg_h"]
     now_x = label_w + ((0 - min_min) / 60.0) * hour_px
     parts = [f'<svg viewBox="0 0 {svg_w:.0f} {svg_h}" width="100%" role="img"'
-             ' aria-label="estimated completion timeline">']
+             ' aria-label="estimated completion timeline">',
+             f'<defs><pattern id="{prefix}gflight-stripes" width="8" height="8" '
+             'patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
+             '<rect x="0" y="0" width="3.5" height="8" fill="#ffffff" '
+             'fill-opacity="0.24"/>'
+             '<animateTransform attributeName="patternTransform" type="translate" '
+             'from="0 0" to="11.31 0" dur="1.1s" repeatCount="indefinite" '
+             'additive="sum"/></pattern></defs>']
     # Note [Gantt full-hour axis]: gridlines land on exact local
     # top-of-hour :00 marks covering [anchor - lookback, anchor + makespan].
     # The first tick is the first local :00 at/after the window start (or
@@ -1938,6 +1955,12 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
             f'data-est="{int(it["est_min"])}" '
             f'data-win="{_esc(it["window"])}" '
             f'data-lane="{_esc(it["lane"])}"><title>{_esc(tip)}</title></rect>')
+        if fill == "gb-flight":
+            parts.append(
+                f'<rect class="gantt-flight-stripes" x="{x:.1f}" y="{y:.1f}" '
+                f'width="{w:.1f}" height="18" rx="4" '
+                f'fill="url(#{prefix}gflight-stripes)" '
+                'style="pointer-events:none"/>')
         if w >= 64:
             parts.append(
                 f'<text class="gantt-bar-label" x="{x + 6:.1f}" y="{y + 13:.1f}"'
