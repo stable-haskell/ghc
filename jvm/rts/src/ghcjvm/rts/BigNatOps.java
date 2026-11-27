@@ -11953,9 +11953,18 @@ public final class BigNatOps {
       if (y == 0L) {
         return false;
       }
-      Con q = new Con.W1(infoNS, Long.divideUnsigned(x, y));
+      // W43-4: single-division unsigned pair. The zero-divisor refusal above
+      // already fired, so one divideUnsigned (still first, before any store,
+      // exactly like before) plus r = x - q*y recovers the exact remainder:
+      // Java longs wrap mod 2^64 and q*y + r == x holds over the integers
+      // with 0 <= r < y. Same discipline as quotRemMagSmall (W34AD),
+      // WordFamily.quotRemWord#, and EmitterSupport.emitQuotRemIntConst;
+      // the single-need naturalQuot/naturalRem legs keep their lone call.
+      long qv = Long.divideUnsigned(x, y);
+      long rv = x - qv * y;
+      Con q = new Con.W1(infoNS, qv);
       chargeCon(f, infoNS);
-      Con r = new Con.W1(infoNS, Long.remainderUnsigned(x, y));
+      Con r = new Con.W1(infoNS, rv);
       chargeCon(f, infoNS);
       f.r[0] = q;
       f.r[1] = r;

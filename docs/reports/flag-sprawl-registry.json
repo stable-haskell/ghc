@@ -1844,7 +1844,7 @@
         },
         {
           "file": "scripts/run_stackage_live_closure.py",
-          "line": 1024,
+          "line": 1585,
           "role": "read",
           "detail": "get="
         },
@@ -2236,7 +2236,7 @@
         },
         {
           "file": "scripts/run_stackage_live_closure.py",
-          "line": 974,
+          "line": 1535,
           "role": "mention",
           "detail": "mention"
         },
@@ -20122,8 +20122,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 249,
-      "override_refs": 176,
+      "test_refs": 250,
+      "override_refs": 177,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -22094,7 +22094,7 @@
         },
         {
           "file": "scripts/run_stackage_live_closure.py",
-          "line": 1256,
+          "line": 1822,
           "role": "override",
           "detail": "-D={info["
         },
