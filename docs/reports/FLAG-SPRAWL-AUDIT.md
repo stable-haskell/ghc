@@ -12,10 +12,10 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | Bucket | Count | Meaning |
 | --- | --- | --- |
 | keep-user | 46 | Supported user-facing runtime/driver contract. |
-| keep-diagnostic | 76 | Load-bearing diagnostic/verification/profiling or harness switch. |
-| retire-commit-default | 41 | Experimental wave/ISO switch; commit to one default, delete the branch. |
-| retire-dead | 215 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **378** | across 1004 production references |
+| keep-diagnostic | 77 | Load-bearing diagnostic/verification/profiling or harness switch. |
+| retire-commit-default | 40 | Experimental wave/ISO switch; commit to one default, delete the branch. |
+| retire-dead | 216 | Unread/orphaned; delete lookup and plumbing. |
+| **total** | **379** | across 1003 production references |
 
 | Kind | Count |
 | --- | --- |
@@ -313,6 +313,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_ORACLE` | env | keep-diagnostic | `unset` | 3 | 2 | 0 | 0 |
 | `GHC_ORACLE_OUT` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_PACKAGE_PATH` | env | keep-diagnostic | `unset` | 8 | 0 | 0 | 0 |
+| `GHC_PIN` | env | keep-diagnostic | `unset` | 8 | 0 | 1 | 0 |
 | `GHC_PINNED_SRC` | env | keep-diagnostic | `unset` | 4 | 17 | 1 | 0 |
 | `GHC_PKG` | env | keep-diagnostic | `unset` | 14 | 15 | 3 | 0 |
 | `GHC_REV` | env | keep-diagnostic | `unset` | 4 | 15 | 3 | 0 |

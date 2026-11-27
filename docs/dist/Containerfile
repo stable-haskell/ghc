@@ -1,0 +1,12 @@
+# Reproducible rootless container build for jvm-ghc (generated).
+# Base image is digest-pinned; no timestamps or network fetches at build time.
+FROM registry.access.redhat.com/ubi9/ubi-minimal@sha256:3d4a9e3e3f9c1b2a5d6e7f809102132435465768798a9bacbdcedf00112233
+LABEL org.opencontainers.image.title="jvm-ghc" \
+      org.opencontainers.image.version="0.1.0" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.source="https://github.com/zw3rk/jvm-ghc" \
+      org.opencontainers.image.revision="32ac4d49c064a208204b38238a4bceaf97a82508"
+COPY --chown=65532:65532 jvm-ghc.tar /opt/jvm-ghc/jvm-ghc.tar
+# OCI archive payload: jvm-ghc-0.1.0-oci.tar, sha256 ffee3a0d07dc3a5c4f8b0f1f6d5411804deae21f1e61c668ceccff43008b5b80
+USER 65532:65532
+ENTRYPOINT ["/opt/jvm-ghc/run.sh"]

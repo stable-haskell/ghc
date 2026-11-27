@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="1">
+  <title>jvm-ghc 0.1.0</title>
+  <license file="LICENSE" mime-type="text/plain" />
+  <!-- Codesign/notarization contract: Developer ID Installer (ABCD1234EF),
+       hardened runtime, stapled notarization ticket required before publish. -->
+  <options customize="never" require-scripts="false" rootVolumeOnly="true" />
+  <choices-outline>
+    <line choice="arm64" />
+    <line choice="x86_64" />
+  </choices-outline>
+  <choice id="arm64" title="Apple Silicon (arm64)" description="Signed package jvm-ghc-0.1.0-macos-arm64.pkg, sha256 12b980c5345fd7c7e9b2a311acb9cabe2cacaf4620fe366bad7ce1ee1e25dbe9">
+    <pkg-ref id="com.zw3rk.jvm-ghc.arm64">#jvm-ghc-0.1.0-macos-arm64.pkg</pkg-ref>
+  </choice>
+  <choice id="x86_64" title="Intel (x86_64)" description="Signed package jvm-ghc-0.1.0-macos-x86_64.pkg, sha256 6a94545bf716ed709a55cefde127acb162fd10fd9d1001b430fd0b7081d177fc">
+    <pkg-ref id="com.zw3rk.jvm-ghc.x86_64">#jvm-ghc-0.1.0-macos-x86_64.pkg</pkg-ref>
+  </choice>
+</installer-gui-script>

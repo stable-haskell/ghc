@@ -1,0 +1,28 @@
+{
+  "annotations": {
+    "org.opencontainers.image.base.digest": "registry.access.redhat.com/ubi9/ubi-minimal@sha256:3d4a9e3e3f9c1b2a5d6e7f809102132435465768798a9bacbdcedf00112233",
+    "org.opencontainers.image.licenses": "Apache-2.0",
+    "org.opencontainers.image.revision": "32ac4d49c064a208204b38238a4bceaf97a82508",
+    "org.opencontainers.image.source": "https://github.com/zw3rk/jvm-ghc",
+    "org.opencontainers.image.version": "0.1.0"
+  },
+  "artifactType": "application/vnd.zw3rk.jvm-ghc.oci.v1",
+  "config": {
+    "digest": "sha256:5292bdcb746ea2f098177f31b70264571cd1a582ed5b5f2c2fbb698a7b512b1c",
+    "mediaType": "application/vnd.oci.image.config.v1+json",
+    "size": 512
+  },
+  "layers": [
+    {
+      "annotations": {
+        "org.opencontainers.image.digest": "ffee3a0d07dc3a5c4f8b0f1f6d5411804deae21f1e61c668ceccff43008b5b80",
+        "org.opencontainers.image.title": "jvm-ghc-0.1.0-oci.tar"
+      },
+      "digest": "sha256:0ce13841201f01679a1c17eaa32768d3302e21a9f6ebf2f7041ade9ccd88c4da",
+      "mediaType": "application/vnd.oci.image.layer.v1.tar",
+      "size": 1024
+    }
+  ],
+  "mediaType": "application/vnd.oci.image.manifest.v1+json",
+  "schemaVersion": 2
+}

@@ -1,0 +1,119 @@
+{
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "creationInfo": {
+    "comment": "source commit 32ac4d49c064a208204b38238a4bceaf97a82508, ghc 9.14, jdk 25",
+    "created": "1970-01-01T00:00:00Z",
+    "creators": [
+      "Tool: jvm-ghc-build-platform-installers"
+    ],
+    "licenseListVersion": "3.24"
+  },
+  "dataLicense": "CC0-1.0",
+  "documentNamespace": "https://github.com/zw3rk/jvm-ghc/releases/download/v0.1.0/sbom.spdx.json",
+  "name": "jvm-ghc-0.1.0-sbom",
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-Package-1",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "12b980c5345fd7c7e9b2a311acb9cabe2cacaf4620fe366bad7ce1ee1e25dbe9"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://github.com/zw3rk/jvm-ghc/releases/download/v0.1.0/jvm-ghc-0.1.0-macos-arm64.pkg",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "name": "jvm-ghc-0.1.0-macos-arm64.pkg",
+      "supplier": "Organization: zw3rk",
+      "verificationCode": {
+        "packageVerificationCodeValue": "12b980c5345fd7c7e9b2a311acb9cabe2cacaf4620fe366bad7ce1ee1e25dbe9"
+      },
+      "versionInfo": "0.1.0"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-2",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "6a94545bf716ed709a55cefde127acb162fd10fd9d1001b430fd0b7081d177fc"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://github.com/zw3rk/jvm-ghc/releases/download/v0.1.0/jvm-ghc-0.1.0-macos-x86_64.pkg",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "name": "jvm-ghc-0.1.0-macos-x86_64.pkg",
+      "supplier": "Organization: zw3rk",
+      "verificationCode": {
+        "packageVerificationCodeValue": "6a94545bf716ed709a55cefde127acb162fd10fd9d1001b430fd0b7081d177fc"
+      },
+      "versionInfo": "0.1.0"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-3",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "a038c48b559c65936ee7377c8d4ef10d48124274088b480290b0120ed1080342"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://github.com/zw3rk/jvm-ghc/releases/download/v0.1.0/jvm-ghc-0.1.0-windows-x64.msi",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "name": "jvm-ghc-0.1.0-windows-x64.msi",
+      "supplier": "Organization: zw3rk",
+      "verificationCode": {
+        "packageVerificationCodeValue": "a038c48b559c65936ee7377c8d4ef10d48124274088b480290b0120ed1080342"
+      },
+      "versionInfo": "0.1.0"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-4",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "ffee3a0d07dc3a5c4f8b0f1f6d5411804deae21f1e61c668ceccff43008b5b80"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://github.com/zw3rk/jvm-ghc/releases/download/v0.1.0/jvm-ghc-0.1.0-oci.tar",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "name": "jvm-ghc-0.1.0-oci.tar",
+      "supplier": "Organization: zw3rk",
+      "verificationCode": {
+        "packageVerificationCodeValue": "ffee3a0d07dc3a5c4f8b0f1f6d5411804deae21f1e61c668ceccff43008b5b80"
+      },
+      "versionInfo": "0.1.0"
+    }
+  ],
+  "relationships": [
+    {
+      "relatedSpdxElement": "SPDXRef-Package-1",
+      "relationshipType": "DESCRIBES",
+      "spdxElementId": "SPDXRef-DOCUMENT"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-2",
+      "relationshipType": "DESCRIBES",
+      "spdxElementId": "SPDXRef-DOCUMENT"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-3",
+      "relationshipType": "DESCRIBES",
+      "spdxElementId": "SPDXRef-DOCUMENT"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-4",
+      "relationshipType": "DESCRIBES",
+      "spdxElementId": "SPDXRef-DOCUMENT"
+    }
+  ],
+  "spdxVersion": "SPDX-2.3"
+}

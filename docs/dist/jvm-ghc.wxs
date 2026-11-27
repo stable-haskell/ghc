@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- WiX MSI layout for jvm-ghc (generated; do not hand-edit). -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="jvm-ghc" Language="1033" Version="0.1.0"
+           Manufacturer="zw3rk" UpgradeCode="3F2504E0-4F89-11D3-9A0C-0305E82C3301">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" />
+    <MediaTemplate EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="jvm-ghc">
+          <!-- Msi payload: jvm-ghc-0.1.0-windows-x64.msi, sha256 a038c48b559c65936ee7377c8d4ef10d48124274088b480290b0120ed1080342 -->
+          <Component Id="JvmGhcMain" Guid="*" Win64="yes">
+            <File Id="JvmGhcExe" Source="jvm-ghc-0.1.0-windows-x64.msi" Checksum="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="ProductFeature" Title="jvm-ghc" Level="1">
+      <ComponentRef Id="JvmGhcMain" />
+    </Feature>
+  </Product>
+</Wix>

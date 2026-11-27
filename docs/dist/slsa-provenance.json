@@ -1,0 +1,77 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "predicate": {
+    "buildDefinition": {
+      "buildType": "https://zw3rk.dev/jvm-ghc/dist/v1",
+      "externalParameters": {
+        "ghc": "9.14",
+        "jdk": "25",
+        "source": "https://github.com/zw3rk/jvm-ghc",
+        "version": "0.1.0"
+      },
+      "resolvedDependencies": [
+        {
+          "digest": {
+            "gitCommit": "32ac4d49c064a208204b38238a4bceaf97a82508"
+          },
+          "uri": "git+https://github.com/zw3rk/jvm-ghc.git"
+        },
+        {
+          "digest": {
+            "sha256": "d9c0e8b6c3a1f587c1765e23d0d46cfe7cd4da4e110a0469f6fc41ffecf5d2e0"
+          },
+          "uri": "https://github.com/zw3rk/jvm-ghc/ghc-9.14"
+        },
+        {
+          "digest": {
+            "sha256": "38d362f268735f7df31cdc6da088ec26046ea7c71f434f27c7fa33d385009eea"
+          },
+          "uri": "https://github.com/zw3rk/jvm-ghc/jdk-25"
+        }
+      ]
+    },
+    "runDetails": {
+      "builder": {
+        "id": "https://github.com/zw3rk/jvm-ghc/dist-builder/v1"
+      },
+      "materials": [
+        {
+          "digest": {
+            "gitCommit": "32ac4d49c064a208204b38238a4bceaf97a82508"
+          },
+          "uri": "git+https://github.com/zw3rk/jvm-ghc.git"
+        }
+      ],
+      "metadata": {
+        "invocationId": "jvm-ghc-dist-0.1.0-32ac4d49c064"
+      }
+    }
+  },
+  "predicateType": "https://slsa.dev/provenance/v1",
+  "subject": [
+    {
+      "digest": {
+        "sha256": "12b980c5345fd7c7e9b2a311acb9cabe2cacaf4620fe366bad7ce1ee1e25dbe9"
+      },
+      "name": "jvm-ghc-0.1.0-macos-arm64.pkg"
+    },
+    {
+      "digest": {
+        "sha256": "6a94545bf716ed709a55cefde127acb162fd10fd9d1001b430fd0b7081d177fc"
+      },
+      "name": "jvm-ghc-0.1.0-macos-x86_64.pkg"
+    },
+    {
+      "digest": {
+        "sha256": "a038c48b559c65936ee7377c8d4ef10d48124274088b480290b0120ed1080342"
+      },
+      "name": "jvm-ghc-0.1.0-windows-x64.msi"
+    },
+    {
+      "digest": {
+        "sha256": "ffee3a0d07dc3a5c4f8b0f1f6d5411804deae21f1e61c668ceccff43008b5b80"
+      },
+      "name": "jvm-ghc-0.1.0-oci.tar"
+    }
+  ]
+}

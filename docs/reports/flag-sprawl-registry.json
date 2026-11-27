@@ -37,9 +37,9 @@
   "summary": {
     "total": 379,
     "keep-user": 46,
-    "keep-diagnostic": 76,
-    "retire-commit-default": 41,
-    "retire-dead": 215,
+    "keep-diagnostic": 77,
+    "retire-commit-default": 40,
+    "retire-dead": 216,
     "sysprop": 94,
     "env": 271,
     "compiler-flag": 14
@@ -15093,6 +15093,76 @@
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
           "line": 305,
+          "role": "mention",
+          "detail": "mention"
+        }
+      ]
+    },
+    {
+      "name": "GHC_PIN",
+      "kind": "env",
+      "bucket": "keep-diagnostic",
+      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 8,
+      "test_refs": 0,
+      "override_refs": 1,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "scripts/build_platform_installers_provenance.py",
+          "line": 46,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/build_platform_installers_provenance.py",
+          "line": 46,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "scripts/build_platform_installers_provenance.py",
+          "line": 101,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/build_platform_installers_provenance.py",
+          "line": 107,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/build_platform_installers_provenance.py",
+          "line": 302,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/build_platform_installers_provenance.py",
+          "line": 327,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/build_platform_installers_provenance.py",
+          "line": 337,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/build_platform_installers_provenance.py",
+          "line": 425,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/build_platform_installers_provenance.py",
+          "line": 428,
           "role": "mention",
           "detail": "mention"
         }
