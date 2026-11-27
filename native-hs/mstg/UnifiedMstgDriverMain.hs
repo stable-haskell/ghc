@@ -31,9 +31,15 @@
 -- stops unless @-o@ is also given), @--opt-mstg[=PASSES]@ (pass
 -- selection), @-dmstg-lint@\/@-fno-mstg-lint@ (lint boundary switch),
 -- @-o FILE@ (link), @-x LANG@,
--- @--entry NAME@, @--daemon@\/@--daemon-serve@\/@--daemon-status@\/
--- @--daemon-stop@\/@--no-daemon@\/@--socket PATH@ (target-isolated
--- persistent compiler daemon, 'UnifiedGhcdDaemon'), plus the live
+-- @--entry NAME@, @-O0@/@-O@/@-O1@/@-O2@ (higher levels clamp to
+-- @-O2@; @-Onot@ means @-O0@), @-outputdir DIR@ (object/interface
+-- root; @-odir@ and @-hidir@ override each half; @-hidir@ is accepted
+-- with no @.hi@ product in this slice), @--show-iface FILE@,
+-- @--abi-hash@, @--numeric-version@, @@@FILE@ response files (nested,
+-- quoted, cycle-capped), @--daemon@\/@--daemon-serve@\/
+-- @--daemon-status@\/@--daemon-stop@\/@--no-daemon@\/@--socket PATH@
+-- (target-isolated persistent compiler daemon, 'UnifiedGhcdDaemon'),
+-- plus the live
 -- protocol and tool modes (@--lsp@, @--dap@, @--mcp@,
 -- @--emit-legacy-hi@, @--pkg-cas@, @--native-cpp@) dispatched to
 -- 'runLiveProtocolMode' before compile mode. Backwards
@@ -50,6 +56,9 @@
 -- @process@ and @unix@ are used.
 module Main (main) where
 
+import Data.Bits (xor)
+import Data.Word (Word64, Word8)
+import Numeric (showHex)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
 import CliHelpAndCompletions
@@ -80,7 +89,7 @@ import System.FilePath
 import System.IO (stderr)
 import HostVmFfiAst (HostFfiPolicy (..), defaultHostFfiPolicy)
 import MstgAst
-import MstgCodec (freezeText, utf8ToString)
+import MstgCodec (freezeText, thawText, utf8ToString)
 import PureThAst (Exp (..), Lit (..), renderExp)
 import PureThBcoV2Eval
   ( EvalConfig (..)
@@ -100,6 +109,7 @@ import UnifiedCliFlags
   , InputLanguage (..)
   , PureThMode (..)
   , StopPhase (..)
+  , expandResponseArgs
   , parseCliFlags
   )
 import UnifiedGhcdDaemon
@@ -247,6 +257,14 @@ usageText = unlines
   , "  -E                   preprocess inputs to stdout (passthrough)"
   , "  -c                   stop after per-module .mstg objects"
   , "  -o FILE              link the bound target object to FILE"
+  , "  -O0|-O|-O1|-O2      optimization level (-O3+ clamps to -O2; -Onot: -O0)"
+  , "  -outputdir DIR      object/interface root (-odir/-hidir override each)"
+  , "  -odir DIR            object directory for -c (default: .)"
+  , "  -hidir DIR           accepted; no .hi product in this slice"
+  , "  --show-iface FILE    print the canonical .mstg of FILE"
+  , "  --abi-hash           print the content hash of one input file"
+  , "  --numeric-version    print the driver version number"
+  , "  @FILE                read more arguments from FILE (nested, quoted)"
   , "  --mstg-out DIR       write per-module .mstg files (--jstg-out: same)"
   , "  -ddump-mstg          dump the pre-opt module (--ddump-jstg: same)"
   , "  -ddump-mstg-core     dump the post-opt module and continue"
@@ -528,6 +546,79 @@ versionText :: TargetTriple -> String
 versionText target =
   targetProgramName target ++ " unified-mstg 1.0 (MSTG ABI " ++ mstgAbiVersion ++ ")"
 
+-- | The driver version number printed by @--numeric-version@ (the
+-- human-readable @--version@ line above carries the same number).
+driverNumericVersion :: String
+driverNumericVersion = "1.0"
+
+-- | FNV-1a 64-bit content hash of raw input bytes, rendered as 16
+-- lowercase hex digits. This backs @--abi-hash@: a stable,
+-- dependency-free digest of exactly the file the driver read.
+abiHashHex :: BS.ByteString -> String
+abiHashHex bytes = padLeft (showHex fnv "")
+  where
+    fnv :: Word64
+    fnv = BS.foldl' step 14695981039346656037 bytes
+    step :: Word64 -> Word8 -> Word64
+    step acc byte = (acc `xor` fromIntegral byte) * 1099511628211
+    padLeft digits = replicate (16 - length digits) '0' ++ digits
+
+-- | @--show-iface FILE@: print the canonical @.mstg@ text of the
+-- named file (thaw then re-freeze, so the output is normalized).
+-- A missing or non-canonical file fails closed.
+showIfaceShot :: FilePath -> FilePath -> IO OneShot
+showIfaceShot cwd fp = do
+  let full = resolveInputPath cwd fp
+  contentResult <- try (BS.readFile full) :: IO (Either SomeException BS.ByteString)
+  case contentResult of
+    Left _ -> return (failShot 1 ("error: --show-iface cannot read file: " ++ fp ++ "\n"))
+    Right bytes -> case thawText bytes of
+      Left err -> return (failShot 1 ("error: --show-iface " ++ fp ++ ": " ++ err ++ "\n"))
+      Right mm -> return (OneShot 0 (freezeText mm) BS.empty)
+
+-- | @--abi-hash@: print the content hash of exactly one input file.
+-- Zero or several inputs fail closed (there is no interface to hash).
+abiHashShot :: FilePath -> CliFlags -> IO OneShot
+abiHashShot cwd flags = case flagInputs flags of
+  [single] -> do
+    let full = resolveInputPath cwd single
+    contentResult <- try (BS.readFile full) :: IO (Either SomeException BS.ByteString)
+    case contentResult of
+      Left _ -> return (failShot 1 ("error: input file does not exist: " ++ single ++ "\n"))
+      Right bytes -> return (OneShot 0 (strBytes (abiHashHex bytes ++ "\n")) BS.empty)
+  _ -> return (failShot 1 "error: --abi-hash requires exactly one input file\n")
+
+-- | Answer the @--show-iface@\/@--abi-hash@ query flags: 'Just' when
+-- one of them is set (handled here, before any compilation), 'Nothing'
+-- otherwise. @--numeric-version@ is answered inline in 'runCompile'.
+queryShot :: FilePath -> CliFlags -> IO (Maybe OneShot)
+queryShot cwd flags = case flagShowIface flags of
+  Just fp -> fmap Just (showIfaceShot cwd fp)
+  Nothing -> case flagAbiHash flags of
+    True -> fmap Just (abiHashShot cwd flags)
+    False -> return Nothing
+
+-- | Effective @-c@ object directory: @-odir@ wins, else @-outputdir@
+-- sets both roots, else the client working directory. @-hidir@ names
+-- the interface root; this slice emits no @.hi@ files, so it has no
+-- filesystem effect and is retained for invocation compatibility.
+objOutDir :: CliFlags -> Maybe FilePath
+objOutDir flags = case flagObjDir flags of
+  Just dir -> Just dir
+  Nothing -> flagOutputDir flags
+
+-- | Effective optimizer pass selection: an explicit pass list wins;
+-- otherwise @-O0@ (or @-Onot@) selects zero passes while @-O1@,
+-- @-O2@ (and the clamped higher levels) select the default full
+-- pipeline. The single MSTG pipeline has no per-level split; the
+-- level boundary that matters is on versus off.
+effectiveOptSel :: CliFlags -> Maybe [String]
+effectiveOptSel flags = case flagOptMstg flags of
+  Just passes -> Just passes
+  Nothing
+    | flagOptLevel flags <= 0 -> Just []
+    | otherwise -> Nothing
+
 -- | Refuse @-C@\/@-S@: managed targets via 'stopRefusal'; the native
 -- target has no C or assembly product in this slice either, so it is
 -- refused with the same exit code and a slice message.
@@ -572,6 +663,13 @@ runCompile target cwd argv stdinBs = do
                 Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
                 Right top ->
                   return (OneShot 0 (strBytes (printLibdir top target ++ "\n")) BS.empty)
+          | flagNumericVersion flags ->
+              return (OneShot 0 (strBytes (driverNumericVersion ++ "\n")) BS.empty)
+          | flagShowIface flags /= Nothing || flagAbiHash flags -> do
+              query <- queryShot cwd flags
+              case query of
+                Just shot -> return shot
+                Nothing -> return (failShot 1 "error: internal: query flags accepted but unhandled\n")
           | flagProf flags -> case profRefusal target of
               Left (code, msg) ->
                 return (OneShot (exitInt code) BS.empty (strBytes (msg ++ "\n")))
@@ -731,7 +829,8 @@ finishModules target cwd pp flags namedMods = do
         | flagReuseAbi flags || flagRegenCodegen flags = strBytes (reuseReportText rep)
         | otherwise = BS.empty
   case flagStop flags of
-    Just StopCompile -> emitObjects (flagReuseAbi flags) (flagRegenCodegen flags) cwd (flagOutput flags) namedMods
+    Just StopCompile ->
+      emitObjects (flagReuseAbi flags) (flagRegenCodegen flags) cwd (objOutDir flags) (flagOutput flags) namedMods
     _ -> case mstgOutDir flags of
       Just dir -> do
         written <- writeMstgOut (flagReuseAbi flags) cwd dir namedMods
@@ -768,11 +867,16 @@ writeMstgOut reuse cwd dir namedMods = do
         Right False -> Right (ReuseReport 0 1))
 
 -- | @-c@: per-module @.mstg@ objects. A single module with @-o FILE@
--- lands at @FILE@; multiple modules with @-o@ are refused. Under
+-- lands at @FILE@ (an explicit @-o@ always wins over @-odir@);
+-- multiple modules with @-o@ are refused. Without @-o@, objects land
+-- in the effective object directory (@-odir@, else @-outputdir@,
+-- else the client working directory), which is created. Under
 -- @--reuse-abi@ byte-identical objects already on disk are reused and
 -- the counts ride on stderr.
-emitObjects :: Bool -> Bool -> FilePath -> Maybe FilePath -> [(FilePath, MstgModule)] -> IO OneShot
-emitObjects reuse regen cwd outOpt namedMods = case (outOpt, namedMods) of
+emitObjects
+  :: Bool -> Bool -> FilePath -> Maybe FilePath -> Maybe FilePath
+  -> [(FilePath, MstgModule)] -> IO OneShot
+emitObjects reuse regen cwd objDirOpt outOpt namedMods = case (outOpt, namedMods) of
   (Just _, _ : _ : _) ->
     return (failShot 1 "error: -c with multiple modules requires no -o (one object per module)\n")
   (Just out, [(_, mm)]) -> do
@@ -781,12 +885,20 @@ emitObjects reuse regen cwd outOpt namedMods = case (outOpt, namedMods) of
       Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
       Right rep -> return (OneShot 0 BS.empty (reportBytes rep))
   (_, mods) -> do
-    results <- mapM writeCwd mods
-    case [err | Left err <- results] of
-      (err : _) -> return (failShot 1 ("error: " ++ err ++ "\n"))
-      [] -> return (OneShot 0 BS.empty (reportBytes (foldl addRep emptyReuseReport [rep | Right rep <- results])))
+    let outBase = case objDirOpt of
+          Just dir -> resolveInputPath cwd dir
+          Nothing -> cwd
+    mkResult <- try (createDirectoryIfMissing True outBase) :: IO (Either SomeException ())
+    case mkResult of
+      Left ex ->
+        return (failShot 1 ("error: cannot create object directory: " ++ show ex ++ "\n"))
+      Right () -> do
+        results <- mapM (writeCwd outBase) mods
+        case [err | Left err <- results] of
+          (err : _) -> return (failShot 1 ("error: " ++ err ++ "\n"))
+          [] -> return (OneShot 0 BS.empty (reportBytes (foldl addRep emptyReuseReport [rep | Right rep <- results])))
   where
-    writeCwd (name, mm) = writeCounted (cwd </> objectName name) (freezeText mm)
+    writeCwd outBase (name, mm) = writeCounted (outBase </> objectName name) (freezeText mm)
     writeCounted path bytes = do
       res <- writeBytesReuse reuse path bytes
       pure (case res of
@@ -809,7 +921,7 @@ linkBound _target cwd pp flags bound linkOpts mods = do
     Left err -> return (failShot 1 ("error: link: " ++ err ++ "\n"))
     Right prepared -> do
       let preDump = if ppDumpMstg pp then freezeText prepared else BS.empty
-      case runMstgOptPhaseLint (linkTargetProfile bound) (flagOptMstg flags) (flagLint flags) prepared of
+      case runMstgOptPhaseLint (linkTargetProfile bound) (effectiveOptSel flags) (flagLint flags) prepared of
         Left err -> return (failShot 1 ("error: mstg-opt: " ++ err ++ "\n"))
         Right _optimized ->
           let postDump = if flagDumpMstgCore flags then freezeText _optimized else BS.empty
@@ -869,32 +981,39 @@ emitShot shot = do
   exitWith (if osCode shot == 0 then ExitSuccess else ExitFailure (osCode shot))
 
 -- | Program entry: resolve the bound target from the executable name,
--- route daemon modes, otherwise compile once in this process.
+-- expand @-response-files, route daemon modes, otherwise compile once
+-- in this process. Expansion happens once up front (relative paths
+-- resolve against this process directory), so daemon dispatch, stdin
+-- detection and 'runCompile' all see the expanded argument list.
 main :: IO ()
 main = do
   rawArgs <- getArgs
-  exeResult <- try getExecutablePath :: IO (Either SomeException FilePath)
-  progBase <- case exeResult of
-    Right path -> return (takeFileName path)
-    Left _ -> getProgName
-  case targetFromProgramName progBase of
-    Nothing -> do
-      BS.hPutStr stderr (strBytes (progBase ++ ": unknown target program name\n" ++ usageText))
-      exitWith (ExitFailure 1)
-    Just target -> case prePass rawArgs of
-      Left err -> emitShot (failShot 1 ("error: " ++ err ++ "\n" ++ usageText))
-      Right pp -> case parseCliFlags (ppArgs pp) of
-        Left err -> emitShot (failShot 1 ("error: " ++ err ++ "\n" ++ usageText))
-        Right flags0 -> do
-          liveResult <- runLiveProtocolMode flags0
-          case liveResult of
-            Just code ->
-              exitWith (if code == 0 then ExitSuccess else ExitFailure code)
-            Nothing -> do
-              handled <- daemonDispatch rawArgs flags0 target (serverRunner target)
-              unless handled $ do
-                stdinBs <- if hasStdinSource (ppArgs pp)
-                  then BS.getContents
-                  else return BS.empty
-                cwd <- getCurrentDirectory
-                emitShot =<< runCompile target cwd rawArgs stdinBs
+  expResult <- expandResponseArgs rawArgs
+  case expResult of
+    Left err -> emitShot (failShot 1 ("error: " ++ err ++ "\n"))
+    Right expArgs -> do
+      exeResult <- try getExecutablePath :: IO (Either SomeException FilePath)
+      progBase <- case exeResult of
+        Right path -> return (takeFileName path)
+        Left _ -> getProgName
+      case targetFromProgramName progBase of
+        Nothing -> do
+          BS.hPutStr stderr (strBytes (progBase ++ ": unknown target program name\n" ++ usageText))
+          exitWith (ExitFailure 1)
+        Just target -> case prePass expArgs of
+          Left err -> emitShot (failShot 1 ("error: " ++ err ++ "\n" ++ usageText))
+          Right pp -> case parseCliFlags (ppArgs pp) of
+            Left err -> emitShot (failShot 1 ("error: " ++ err ++ "\n" ++ usageText))
+            Right flags0 -> do
+              liveResult <- runLiveProtocolMode flags0
+              case liveResult of
+                Just code ->
+                  exitWith (if code == 0 then ExitSuccess else ExitFailure code)
+                Nothing -> do
+                  handled <- daemonDispatch expArgs flags0 target (serverRunner target)
+                  unless handled $ do
+                    stdinBs <- if hasStdinSource (ppArgs pp)
+                      then BS.getContents
+                      else return BS.empty
+                    cwd <- getCurrentDirectory
+                    emitShot =<< runCompile target cwd expArgs stdinBs

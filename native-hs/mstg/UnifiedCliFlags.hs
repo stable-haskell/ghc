@@ -14,6 +14,12 @@
 -- @-fallow-clr-ffi@/@-fno-allow-clr-ffi@,
 -- @-fallow-js-ffi@/@-fno-allow-js-ffi@). Parsing is pure:
 -- 'parseCliFlags' never touches the environment or the filesystem.
+-- Response-file expansion ('expandResponseArgs') is the one 'IO'
+-- entry point: it reads @-files before parsing. Optimization levels
+-- (@-O0@, @-O@, @-O1@, @-O2@, higher levels clamp to @-O2@, @-Onot@
+-- means @-O0@), output directories (@-outputdir@, @-odir@, @-hidir@)
+-- and query modes (@--show-iface@, @--abi-hash@, @--numeric-version@)
+-- are parsed here; their effects live in the driver.
 module UnifiedCliFlags
   ( StopPhase (..)
   , InputLanguage (..)
@@ -23,11 +29,18 @@ module UnifiedCliFlags
   , defaultCliFlags
   , parseCliFlags
   , parsePureThMode
+  , parseOptSuffix
+  , splitResponseArgs
+  , expandResponseArgs
+  , maxResponseDepth
   , protocolModeCount
   ) where
 
 import CliHelpAndCompletions (DriverKind (..), suggestUnknownFlag)
+import Control.Exception (SomeException, try)
+import Data.Char (isSpace)
 import JvmRtsAbi (RtsAbi, defaultRtsAbi, parseRtsAbi)
+import System.Directory (canonicalizePath, doesFileExist)
 import WayErasure (acceptDynamicToo)
 
 -- | Where a one-shot pipeline stops ('-E'/'-c'/'-C'/'-S').
@@ -115,6 +128,13 @@ data CliFlags = CliFlags
   , flagDynamicTooSeen :: Bool
   , flagPkgCas :: Maybe FilePath
   , flagNativeCpp :: Bool
+  , flagOptLevel :: Int
+  , flagOutputDir :: Maybe FilePath
+  , flagObjDir :: Maybe FilePath
+  , flagHiDir :: Maybe FilePath
+  , flagShowIface :: Maybe FilePath
+  , flagAbiHash :: Bool
+  , flagNumericVersion :: Bool
   }
   deriving (Eq, Show)
 
@@ -154,6 +174,13 @@ defaultCliFlags =
     , flagDynamicTooSeen = False
     , flagPkgCas = Nothing
     , flagNativeCpp = False
+    , flagOptLevel = 1
+    , flagOutputDir = Nothing
+    , flagObjDir = Nothing
+    , flagHiDir = Nothing
+    , flagShowIface = Nothing
+    , flagAbiHash = False
+    , flagNumericVersion = False
     }
 
 -- | Parse driver arguments. 'Left' carries a human-readable diagnostic;
@@ -189,6 +216,29 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
     go acc ("--ghc-settings" : fp : rest) = go acc {flagGhcSettings = Just fp} rest
     go acc ("--socket" : fp : rest) = go acc {flagDaemonSocket = Just fp} rest
     go acc ("-o" : fp : rest) = go acc {flagOutput = Just fp} rest
+    go acc ("-outputdir" : dir : rest)
+      | null dir = Left "-outputdir requires a directory argument"
+      | otherwise = go acc {flagOutputDir = Just dir} rest
+    go acc ("--outputdir" : dir : rest)
+      | null dir = Left "--outputdir requires a directory argument"
+      | otherwise = go acc {flagOutputDir = Just dir} rest
+    go acc ("-odir" : dir : rest)
+      | null dir = Left "-odir requires a directory argument"
+      | otherwise = go acc {flagObjDir = Just dir} rest
+    go acc ("--odir" : dir : rest)
+      | null dir = Left "--odir requires a directory argument"
+      | otherwise = go acc {flagObjDir = Just dir} rest
+    go acc ("-hidir" : dir : rest)
+      | null dir = Left "-hidir requires a directory argument"
+      | otherwise = go acc {flagHiDir = Just dir} rest
+    go acc ("--hidir" : dir : rest)
+      | null dir = Left "--hidir requires a directory argument"
+      | otherwise = go acc {flagHiDir = Just dir} rest
+    go acc ("--show-iface" : fp : rest)
+      | null fp = Left "--show-iface requires a file argument"
+      | otherwise = go acc {flagShowIface = Just fp} rest
+    go acc ("--abi-hash" : rest) = go acc {flagAbiHash = True} rest
+    go acc ("--numeric-version" : rest) = go acc {flagNumericVersion = True} rest
     go acc ("-x" : lang : rest) =
       case parseInputLanguage lang of
         Just l -> go acc {flagInputLanguage = Just l} rest
@@ -220,6 +270,13 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
     go acc ("--pkg-cas" : fp : rest) = go acc {flagPkgCas = Just fp} rest
     go _ ("--mstg-out" : []) = Left "--mstg-out requires a directory argument"
     go _ ("--jstg-out" : []) = Left "--jstg-out requires a directory argument"
+    go _ ("-outputdir" : []) = Left "-outputdir requires a directory argument"
+    go _ ("--outputdir" : []) = Left "--outputdir requires a directory argument"
+    go _ ("-odir" : []) = Left "-odir requires a directory argument"
+    go _ ("--odir" : []) = Left "--odir requires a directory argument"
+    go _ ("-hidir" : []) = Left "-hidir requires a directory argument"
+    go _ ("--hidir" : []) = Left "--hidir requires a directory argument"
+    go _ ("--show-iface" : []) = Left "--show-iface requires a file argument"
     go _ ("--ghc-settings" : []) = Left "--ghc-settings requires a file argument"
     go _ ("--socket" : []) = Left "--socket requires a path argument"
     go _ ("-o" : []) = Left "-o requires an output file argument"
@@ -260,6 +317,37 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
           go acc {flagGhcSettings = Just (drop (length "--ghc-settings=") arg)} rest
       | "--socket=" `isPrefixOf` arg =
           go acc {flagDaemonSocket = Just (drop (length "--socket=") arg)} rest
+      | arg == "-O" = go acc {flagOptLevel = 1} rest
+      | arg == "-Onot" = go acc {flagOptLevel = 0} rest
+      | "-O" `isPrefixOf` arg = case parseOptSuffix (drop 2 arg) of
+          Just lvl -> go acc {flagOptLevel = lvl} rest
+          Nothing ->
+            Left ("unknown flag: " ++ arg ++ suggestUnknownFlag DriverUnified arg)
+      | "-outputdir=" `isPrefixOf` arg = case drop (length "-outputdir=") arg of
+          [] -> Left "-outputdir requires a directory argument"
+          dir -> go acc {flagOutputDir = Just dir} rest
+      | "--outputdir=" `isPrefixOf` arg = case drop (length "--outputdir=") arg of
+          [] -> Left "--outputdir requires a directory argument"
+          dir -> go acc {flagOutputDir = Just dir} rest
+      | "-odir=" `isPrefixOf` arg = case drop (length "-odir=") arg of
+          [] -> Left "-odir requires a directory argument"
+          dir -> go acc {flagObjDir = Just dir} rest
+      | "--odir=" `isPrefixOf` arg = case drop (length "--odir=") arg of
+          [] -> Left "--odir requires a directory argument"
+          dir -> go acc {flagObjDir = Just dir} rest
+      | "-hidir=" `isPrefixOf` arg = case drop (length "-hidir=") arg of
+          [] -> Left "-hidir requires a directory argument"
+          dir -> go acc {flagHiDir = Just dir} rest
+      | "--hidir=" `isPrefixOf` arg = case drop (length "--hidir=") arg of
+          [] -> Left "--hidir requires a directory argument"
+          dir -> go acc {flagHiDir = Just dir} rest
+      | "--show-iface=" `isPrefixOf` arg = case drop (length "--show-iface=") arg of
+          [] -> Left "--show-iface requires a file argument"
+          fp -> go acc {flagShowIface = Just fp} rest
+      | "--abi-hash=" `isPrefixOf` arg =
+          Left ("unknown flag: " ++ arg ++ suggestUnknownFlag DriverUnified arg)
+      | "--numeric-version=" `isPrefixOf` arg =
+          Left ("unknown flag: " ++ arg ++ suggestUnknownFlag DriverUnified arg)
       | "--info" `isPrefixOf` arg && arg /= "--info" =
           Left ("unknown flag: " ++ arg ++ suggestUnknownFlag DriverUnified arg)
       | "-" `isPrefixOf` arg && arg /= "-" =
@@ -308,3 +396,112 @@ isPrefixOf :: String -> String -> Bool
 isPrefixOf [] _ = True
 isPrefixOf _ [] = False
 isPrefixOf (p : ps) (x : xs) = p == x && isPrefixOf ps xs
+
+-- | Parse the suffix of a @-O...@ flag to an optimization level 0..2.
+-- The empty suffix (bare @-O@) selects 1; @0@ selects 0; @1@ selects
+-- 1; @2@ and every higher numeric level clamp to 2. Anything else is
+-- 'Nothing': the caller reports it as an unknown flag and fails
+-- closed. @-Onot@ never reaches this function (it is matched
+-- literally in 'parseCliFlags'), but the mapping is the same 0.
+parseOptSuffix :: String -> Maybe Int
+parseOptSuffix [] = Just 1
+parseOptSuffix text
+  | all isDecDigit text = Just (foldl bump 0 text)
+  | otherwise = Nothing
+  where
+    isDecDigit c = c >= '0' && c <= '9'
+    bump acc c = min 2 (acc * 10 + fromEnum c - fromEnum '0')
+
+-- | Tokenizer state for response-file splitting.
+data RspState = RspBare | RspSingle | RspDouble deriving (Eq, Show)
+
+-- | Split response-file text into arguments: runs of non-whitespace
+-- separated by spaces, tabs, newlines and carriage returns, honoring
+-- single quotes (literal), double quotes (backslash escapes) and
+-- backslash escapes outside quotes. An unterminated quote or a
+-- trailing backslash is a 'Left' diagnostic and fails closed.
+splitResponseArgs :: String -> Either String [String]
+splitResponseArgs input = finishTop (walk input RspBare [] [])
+  where
+    walk [] RspBare cur acc = Right (pushToken cur acc)
+    walk [] RspSingle _ _ = Left "unterminated single quote in response file"
+    walk [] RspDouble _ _ = Left "unterminated double quote in response file"
+    walk (c : rest) RspSingle cur acc
+      | c == '\'' = walk rest RspBare cur acc
+      | otherwise = walk rest RspSingle (c : cur) acc
+    walk (c : rest) RspDouble cur acc
+      | c == '"' = walk rest RspBare cur acc
+      | c == '\\' = case rest of
+          [] -> Left "trailing backslash in response file"
+          (e : more) -> walk more RspDouble (e : cur) acc
+      | otherwise = walk rest RspDouble (c : cur) acc
+    walk (c : rest) RspBare cur acc
+      | c == '\'' = walk rest RspSingle cur acc
+      | c == '"' = walk rest RspDouble cur acc
+      | c == '\\' = case rest of
+          [] -> Left "trailing backslash in response file"
+          (e : more) -> walk more RspBare (e : cur) acc
+      | isSpace c = walk rest RspBare [] (pushToken cur acc)
+      | otherwise = walk rest RspBare (c : cur) acc
+    pushToken [] acc = acc
+    pushToken cur acc = reverse cur : acc
+    finishTop (Right toks) = Right (reverse toks)
+    finishTop (Left err) = Left err
+
+-- | Maximum nesting depth for @-response-files (the initial argument
+-- list is depth 0; each nested file adds one level).
+maxResponseDepth :: Int
+maxResponseDepth = 16
+
+-- | Expand @-response-file references in an argument list. Each
+-- @@@path@ argument is replaced by the tokens in that file (see
+-- 'splitResponseArgs'); a lone @@@ is a positional argument, not a
+-- file. Expansion is recursive with a 'maxResponseDepth' nesting cap
+-- and fail-closed cycle detection on canonical paths. A missing or
+-- unreadable file, a malformed file, a cycle, or excess nesting is a
+-- 'Left' diagnostic; callers exit non-zero on it. Relative paths
+-- resolve against the invoking process directory: daemon clients
+-- expand before dispatch, so the server only sees expanded arguments.
+expandResponseArgs :: [String] -> IO (Either String [String])
+expandResponseArgs args = expandStack [] args
+  where
+    expandStack _ [] = return (Right [])
+    expandStack stack (first : rest)
+      | first == "@" || not ("@" `isPrefixOf` first) = do
+          tailResult <- expandStack stack rest
+          case tailResult of
+            Left err -> return (Left err)
+            Right toks -> return (Right (first : toks))
+      | otherwise = do
+          fileResult <- expandFile stack (drop 1 first)
+          case fileResult of
+            Left err -> return (Left err)
+            Right toks -> do
+              tailResult <- expandStack stack rest
+              case tailResult of
+                Left err -> return (Left err)
+                Right more -> return (Right (toks ++ more))
+    expandFile stack path = do
+      usable <- doesFileExist path
+      if not usable
+        then return (Left ("cannot use response file (missing or unreadable): " ++ path))
+        else do
+          canonResult <- try (canonicalizePath path) :: IO (Either SomeException FilePath)
+          case canonResult of
+            Left ex ->
+              return (Left ("cannot resolve response file " ++ path ++ ": " ++ show ex))
+            Right canon
+              | canon `elem` stack ->
+                  return (Left ("response file cycle involving: " ++ path))
+              | length stack >= maxResponseDepth ->
+                  return (Left ("response files nested too deeply (cap "
+                    ++ show maxResponseDepth ++ "): " ++ path))
+              | otherwise -> do
+                  textResult <- try (readFile canon >>= forceText) :: IO (Either SomeException String)
+                  case textResult of
+                    Left ex ->
+                      return (Left ("cannot read response file " ++ path ++ ": " ++ show ex))
+                    Right text -> case splitResponseArgs text of
+                      Left err -> return (Left (path ++ ": " ++ err))
+                      Right toks -> expandStack (canon : stack) toks
+    forceText text = length text `seq` return text
