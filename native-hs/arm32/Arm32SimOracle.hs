@@ -547,7 +547,7 @@ decodeLdm w = Just (MLdm isLoad base regs)
 -- | Decode data-processing (immediate or shifted register).
 decodeDp :: Word32 -> Maybe MicroOp
 decodeDp w
-  | imm = Just (MDp s op d n (DImm (ror (fromIntegral (w .&. 0xFF)) (2 * rot))))
+  | imm = Just (MDp s op d n (DImm (ror (w .&. 0xFF) (2 * rot))))
   | bit4 == 0 =
       Just (MDp s op d n (DRegS m st (fromIntegral ((w `shiftR` 7) .&. 0x1F))))
   | otherwise =
