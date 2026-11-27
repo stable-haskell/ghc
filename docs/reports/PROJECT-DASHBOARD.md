@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `99072fe0a` - master - Generated 2026-11-27 05:38 UTC.
+HEAD `62bdb5b08` - master - Generated 2026-11-27 07:38 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 18 dirs (97.2% retired)
 - TODO: 138 / 163 (84.7% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 204 commits / 24h; 22 worktrees tracked
+- Fleet: 201 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 204 commits; 7d: 615; 14d: 925; 28d: 1702; 56d: 4902; Since 2026-08-20: 7,398 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 201 commits; 7d: 624; 14d: 934; 28d: 1711; 56d: 4911; Since 2026-08-20: 7,407 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -61,6 +61,15 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `62bdb5b08` 2026-11-27 15:43 [GEN] fix(frontend): home-unit aliases for synthesized manifest constants (Slot 2B)
+- `4e16512f3` 2026-11-27 15:27 [PIXEL] feat(pureth,cpp): Slice 8 name hygiene and versioned CPP matrix
+- `7f8bbbc40` 2026-11-27 15:36 [PERF] perf(compiler,w43): chain single-use intermediate adds on operand stack
+- `9b5154da2` 2026-11-27 15:30 [PERF] perf(rts,w43): outline ByteArray int8 epoch+locked tail under FreqInlineSize
+- `671d2c2a8` 2026-11-27 14:55 [RTS] feat(ecosystem): flagship slice 8 live closure — STM retry/orElse queue, streaming checksums, masked teardown 23-4B
+- `fb33b4917` 2026-11-27 14:56 [GEN] feat(ghcd): Slice 9 transitive multi-package and 207-boot invalidation
+- `46874e980` 2026-11-27 14:57 [PERF] perf(compiler,w43): forward single-use IR leaves past spill slots in emitInline
+- `c3df3ca4b` 2026-11-27 14:41 [PERF] perf(rts,w43): outline Apply.combineDrained deep-stack fold under FreqInlineSize
+- `b17317251` 2026-11-27 14:38 [CONSOLIDATION] chore(dashboard): 14:38 JST 2h refresh (32/32 parallel merges, native-hs 17 dirs)
 - `99072fe0a` 2026-11-27 14:38 [STACKAGE] feat(lane40): flagship cabal freeze-plan and pandoc richdoc probes with differential triad
 - `7021da78a` 2026-11-27 14:38 [PERF] feat(lane39): perf-unwind O(1) catch-unwind stress and differential triad
 - `46c7f30a3` 2026-11-27 14:38 [GEN] Lane 38: unified GHC.* umbrella hierarchy check (INV-QUAL-001)
@@ -88,15 +97,6 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 - `1849e5512` 2026-11-27 12:00 [PERF] perf(rts,w43): canonicalize ApplyBootstrap onto Apply's sealed lane readers
 - `446b901b1` 2026-11-27 12:15 [GEN] Dashboard: unshaded Tufte pace sparkline and past 6h completed work bars on Gantt
 - `d6b1a6977` 2026-11-27 12:03 [GEN] Dashboard: Day-1 heatmap since 2026-08-20 with total pill, full-hour Gantt axis
-- `17839c768` 2026-11-27 11:51 [GEN] docs(todo): add additive-first GHC customisations and low-friction upstream rebase goal
-- `1b367dfaf` 2026-11-27 11:50 [STACKAGE] feat(lane26): Stackage C-FFI zlib/cbor/sqlite FFM shims with differential triad
-- `d42d6a5f8` 2026-11-27 11:50 [GEN] feat(lane25): expand Note cross-ref linter to .py, repair dangling See Note refs
-- `2e6e9cf9e` 2026-11-27 11:50 [STACKAGE] feat(lane24): unified prefix installer for drop-in ghc/ghc-pkg/cabal/hls backed by ghcd
-- `8b443ee28` 2026-11-27 11:50 [CAS/IR] feat(lane23): unified GHC.Core.Cas / GHC.Driver.DeclScc namespace (cas-ghc-lib)
-- `877f46b39` 2026-11-27 11:50 [GEN] feat(lane22): 207-boot-module GreenCst random-edit commutation fuzzer (ghcd-fuzz207)
-- `dd31af926` 2026-11-27 11:39 [GEN] chore(dashboard): rotate heatmap X-axis labels -45deg and add live soft-red Gantt Now line
-- `99c7595ae` 2026-11-27 11:37 [GEN] chore(dashboard): extend micro-heatmap to 90d x 24h with one-line top pace sparkline
-- `94513bdce` 2026-11-27 11:28 [STACKAGE] chore(integrate): reconcile Batch-21 SourceDriver.Request overload, native-cli libdir, and triad checks
 
 ## Dependency Graph
 
@@ -149,13 +149,13 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class flagship-apps ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 11.0h (done ~2026-11-27 16:38 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 11.0h (done ~2026-11-27 18:38 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calibrated ETA ~6.0h.
 
@@ -196,6 +196,15 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 
 ## Recent master Landings
 
+- `62bdb5b08` 2026-11-27 15:43 [GEN] fix(frontend): home-unit aliases for synthesized manifest constants (Slot 2B)
+- `4e16512f3` 2026-11-27 15:27 [PIXEL] feat(pureth,cpp): Slice 8 name hygiene and versioned CPP matrix
+- `7f8bbbc40` 2026-11-27 15:36 [PERF] perf(compiler,w43): chain single-use intermediate adds on operand stack
+- `9b5154da2` 2026-11-27 15:30 [PERF] perf(rts,w43): outline ByteArray int8 epoch+locked tail under FreqInlineSize
+- `671d2c2a8` 2026-11-27 14:55 [RTS] feat(ecosystem): flagship slice 8 live closure — STM retry/orElse queue, streaming checksums, masked teardown 23-4B
+- `fb33b4917` 2026-11-27 14:56 [GEN] feat(ghcd): Slice 9 transitive multi-package and 207-boot invalidation
+- `46874e980` 2026-11-27 14:57 [PERF] perf(compiler,w43): forward single-use IR leaves past spill slots in emitInline
+- `c3df3ca4b` 2026-11-27 14:41 [PERF] perf(rts,w43): outline Apply.combineDrained deep-stack fold under FreqInlineSize
+- `b17317251` 2026-11-27 14:38 [CONSOLIDATION] chore(dashboard): 14:38 JST 2h refresh (32/32 parallel merges, native-hs 17 dirs)
 - `99072fe0a` 2026-11-27 14:38 [STACKAGE] feat(lane40): flagship cabal freeze-plan and pandoc richdoc probes with differential triad
 - `7021da78a` 2026-11-27 14:38 [PERF] feat(lane39): perf-unwind O(1) catch-unwind stress and differential triad
 - `46c7f30a3` 2026-11-27 14:38 [GEN] Lane 38: unified GHC.* umbrella hierarchy check (INV-QUAL-001)
@@ -223,19 +232,10 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 - `1849e5512` 2026-11-27 12:00 [PERF] perf(rts,w43): canonicalize ApplyBootstrap onto Apply's sealed lane readers
 - `446b901b1` 2026-11-27 12:15 [GEN] Dashboard: unshaded Tufte pace sparkline and past 6h completed work bars on Gantt
 - `d6b1a6977` 2026-11-27 12:03 [GEN] Dashboard: Day-1 heatmap since 2026-08-20 with total pill, full-hour Gantt axis
-- `17839c768` 2026-11-27 11:51 [GEN] docs(todo): add additive-first GHC customisations and low-friction upstream rebase goal
-- `1b367dfaf` 2026-11-27 11:50 [STACKAGE] feat(lane26): Stackage C-FFI zlib/cbor/sqlite FFM shims with differential triad
-- `d42d6a5f8` 2026-11-27 11:50 [GEN] feat(lane25): expand Note cross-ref linter to .py, repair dangling See Note refs
-- `2e6e9cf9e` 2026-11-27 11:50 [STACKAGE] feat(lane24): unified prefix installer for drop-in ghc/ghc-pkg/cabal/hls backed by ghcd
-- `8b443ee28` 2026-11-27 11:50 [CAS/IR] feat(lane23): unified GHC.Core.Cas / GHC.Driver.DeclScc namespace (cas-ghc-lib)
-- `877f46b39` 2026-11-27 11:50 [GEN] feat(lane22): 207-boot-module GreenCst random-edit commutation fuzzer (ghcd-fuzz207)
-- `dd31af926` 2026-11-27 11:39 [GEN] chore(dashboard): rotate heatmap X-axis labels -45deg and add live soft-red Gantt Now line
-- `99c7595ae` 2026-11-27 11:37 [GEN] chore(dashboard): extend micro-heatmap to 90d x 24h with one-line top pace sparkline
-- `94513bdce` 2026-11-27 11:28 [STACKAGE] chore(integrate): reconcile Batch-21 SourceDriver.Request overload, native-cli libdir, and triad checks
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - jvm-temurin-optasm-j8: 10,043/10,796 (93.0%)
-- aarch64-darwin-4.lan: active - angerman         57247   0.0  0.1 435578672  19968   ??  SN    8:03PM   0:30.96 /Library/Developer/CommandLineTools/Libr
+- aarch64-darwin-3.lan: active - jvm-graal-normal: 6,448/10,796 (59.7%)
+- aarch64-darwin-4.lan: active - angerman         57247   0.0  0.0 435580208   4160   ??  SN    8:03PM   0:46.65 /Library/Developer/CommandLineTools/Libr
 - aarch64-darwin-5.lan: idle - reachable, queue idle
