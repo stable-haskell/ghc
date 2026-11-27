@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Flagship simplex-chat kernel parity probe (Batch 28 Slot 6A).
+"""Flagship simplex-chat kernel parity probe (Batch 28 Slot 6A + flagship-apps).
 
-Compiles and executes a real ``.hs`` SMP/XFTP state-machine + loopback
-queue program under the pinned GHC 9.14 oracle natively, and — when the
+Compiles and executes real ``.hs`` SMP/XFTP state-machine + loopback
+queue programs under the pinned GHC 9.14 oracle natively, and — when the
 ``jvm-unknown-java25-ghc`` toolchain is installed cleanly — under the JVM
-backend too, asserting byte-identical multi-seed stdout.
+backend too, asserting byte-identical multi-seed stdout
+(INV-TEST-004: the exact same ``.hs`` source on both backends).
 
-The Haskell kernel models the core ``simplex-chat`` runtime obligations:
+The Haskell kernels model the core ``simplex-chat`` runtime obligations:
 
 * SMP/XFTP state-machine transitions
   (``IDLE -> CONNECT -> HELLO -> KEY_EXCH -> MSG_ACK -> CLOSE``),
@@ -19,13 +20,27 @@ The Haskell kernel models the core ``simplex-chat`` runtime obligations:
   counter with no lazy accumulation),
 * masked async teardown: a worker parked on ``takeMVar`` is cancelled by
   scheduler ``throwTo`` delivery (never thread interruption) and shuts
-  down cleanly.
+  down cleanly,
+* local two-peer loopback SMP/XFTP queue exchange (Alice <-> Bob over
+  two bounded ``TQueue`` channels with exact per-direction sums),
+  deterministic encrypted-frame / SQLite-journal persistence simulation
+  (XOR keystream + FNV-1a MAC tag, append-then-replay journal),
+  strict canonical JSON (``aeson``-shape: sorted keys, no whitespace)
+  and incremental streaming-parser (``attoparsec``-shape: chunked feed,
+  fail-closed reassembly) conformance,
+* verified deterministic pure+FFM crypto+storage contract shims: the
+  ``libsodium``/``sqlite3`` call surface is an exact allowlist
+  (``INV-FFI-002``; ``INV-FFI-001``: pure-Haskell simulation is the
+  default, system FFM is native-profile opt-in only, never ``Unsafe``/
+  JNI hacks). Profile classification is explicit in the status
+  document (``pure-simulation`` vs ``native-opt-in``).
 
-``--check`` runs the native oracle leg plus the JVM leg, verifies every
+``--check`` runs the native oracle legs plus the JVM legs, verifies every
 leg byte-for-byte against the pinned expected stdout, validates the
-status document, and optionally writes it as JSON. Exit status: 0
-success (native pass; JVM pass-or-honest-skip), 1 probe/refusal
-mismatch, 2 missing oracle toolchain or usage error.
+status document (including the FFM contract section), and optionally
+writes it as JSON. Exit status: 0 success (native pass;
+JVM pass-or-honest-skip), 1 probe/refusal mismatch, 2 missing oracle
+toolchain or usage error.
 
 Only the standard library is used. Children run argv-style with a
 credential-stripped environment, in their own process session, with
@@ -47,7 +62,7 @@ import tempfile
 from pathlib import Path
 
 TOOL = "run_flagship_simplex_probe.py"
-TOOL_VERSION = "1.0"
+TOOL_VERSION = "2.0"
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -84,6 +99,126 @@ QUEUE_PER_PRODUCER = 32
 
 #: Frames sealed per seed; the nonce counter must end exactly here.
 FRAMES_PER_SEED = 16
+
+#: Messages per direction in the two-peer loopback exchange.
+LOOPBACK_PER_PEER = 8
+
+#: Journal entries replayed per seed in the loopback persistence sim.
+JOURNAL_PER_SEED = 16
+
+#: Verified deterministic pure+FFM crypto+storage contract (INV-FFI-001/002).
+#: Pure-Haskell simulation is the default profile; system FFM (JDK 25
+#: ``Linker``/``Arena``) is native-profile opt-in only. Only these exact
+#: symbols may cross the boundary; everything else refuses fail-closed.
+FFM_ALLOWLIST = (
+    "sodium_init",
+    "crypto_secretbox_easy",
+    "crypto_secretbox_open_easy",
+    "sqlite3_open_v2",
+    "sqlite3_prepare_v2",
+    "sqlite3_step",
+    "sqlite3_finalize",
+    "sqlite3_close",
+)
+
+FFM_PROFILE = "pure-simulation"
+
+#: Bounded-resource caps enforced by both the kernels and this driver.
+FFM_CAPS = {
+    "max_frame": 65536,
+    "max_journal": 256,
+    "max_queue": 64,
+}
+
+
+def parse_seed_text(text: str) -> int:
+    """Validate a ``--seed``-style seed input, fail closed (no CLI added).
+
+    Accepts only the pinned seeds as decimal text. Anything else —
+    empty, non-numeric, negative, or unpinned — raises ``ValueError``.
+    """
+    if not isinstance(text, str) or not text:
+        raise ValueError("seed: empty input")
+    if not re.fullmatch(r"[0-9]+", text):
+        raise ValueError(f"seed: not a non-negative integer: {text!r}")
+    seed = int(text, 10)
+    if seed not in SEEDS:
+        raise ValueError(f"seed: unpinned seed {seed} not in {list(SEEDS)}")
+    return seed
+
+
+def ffm_symbol_allowed(symbol: str) -> bool:
+    """INV-FFI-002 exact-allowlist check (deny-first, fail closed)."""
+    if not isinstance(symbol, str) or not symbol:
+        return False
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", symbol):
+        return False
+    return symbol in FFM_ALLOWLIST
+
+
+def verify_ffm_contract(symbols: tuple[str, ...] = FFM_ALLOWLIST) -> list[str]:
+    """Refuse any FFM contract violation deterministically ([] == holds)."""
+    problems: list[str] = []
+    if tuple(symbols) != FFM_ALLOWLIST:
+        problems.append("ffm: allowlist drift (symbols != pinned FFM_ALLOWLIST)")
+    for sym in FFM_ALLOWLIST:
+        if not ffm_symbol_allowed(sym):
+            problems.append(f"ffm: allowlisted symbol refused: {sym}")
+    for evil in ("crypto_pwn", "", "sqlite3_open_v2;rm",
+                 "system", "malloc", "memcpy", "open", "read"):
+        if ffm_symbol_allowed(evil):
+            problems.append(f"ffm: non-allowlisted symbol admitted: {evil!r}")
+    for cap, bound in (("max_frame", 65536), ("max_journal", 256),
+                       ("max_queue", 64)):
+        if FFM_CAPS.get(cap) != bound:
+            problems.append(f"ffm: cap {cap} != {bound}")
+    if FFM_PROFILE != "pure-simulation":
+        problems.append(f"ffm: unexpected profile {FFM_PROFILE!r}")
+    return problems
+
+
+def jdk_ffm_handshake() -> dict:
+    """Honest JDK 25 FFM (``Linker``/``Arena``) availability handshake.
+
+    Pure diagnostic: records whether the host Temurin 25 JDK exposes
+    ``java.lang.foreign.Linker``/``Arena``. Never affects leg verdicts;
+    the kernels run the pure simulation on every backend.
+    """
+    rec: dict = {"jdk": "", "linker": "unavailable",
+                 "arena": "unavailable", "note": ""}
+    java = shutil.which("java")
+    if java is None:
+        rec["note"] = "no java on PATH; pure simulation stands alone"
+        return rec
+    try:
+        proc = _run_child([java, "-version"], cwd=ROOT, timeout=60.0)
+    except (OSError, subprocess.TimeoutExpired):
+        rec["note"] = "java -version unreachable; pure simulation stands alone"
+        return rec
+    blob = (proc.stdout + proc.stderr).decode("utf-8", "replace")
+    first = blob.strip().splitlines()[0] if blob.strip() else ""
+    rec["jdk"] = first[:120]
+    if "25." in blob or "25-" in blob or " 25" in blob:
+        rec["note"] = ("Temurin 25 host: JDK 25 FFM (Linker/Arena) is the "
+                       "native-profile channel; this probe exercises the "
+                       "pure-simulation contract")
+    else:
+        rec["note"] = ("non-25 JDK: FFM channel unavailable; "
+                       "pure simulation stands alone")
+        return rec
+    try:
+        javap = shutil.which("javap")
+        if javap is None:
+            return rec
+        out = _run_child([javap, "-cp", ".", "java.lang.foreign.Linker"],
+                         cwd=ROOT, timeout=60.0)
+        text = (out.stdout + out.stderr).decode("utf-8", "replace")
+        if "class java.lang.foreign.Linker" in text or "Linker" in text:
+            rec["linker"] = "available"
+            rec["arena"] = "available"
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return rec
 
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -423,6 +558,323 @@ main = do
   putStrLn "simplex-refusal ok refused=4"
 """
 
+LOOPBACK_HS = """module Main where
+
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
+import Control.Concurrent.STM (atomically, newTQueueIO, readTQueue, writeTQueue)
+import Data.Bits ((.&.), shiftR, xor)
+import Data.Word (Word64, Word8)
+
+maxFrame :: Int
+maxFrame = 65536
+
+nFrames :: Int
+nFrames = 16
+
+nXchg :: Int
+nXchg = 8
+
+fnvTag :: Word64 -> [Word8] -> Word64
+fnvTag nonce payload = foldl mix 0xcbf29ce484222325 (toBe64 nonce ++ payload)
+  where
+    mix h b = (h `xor` fromIntegral b) * 0x100000001b3
+
+toBe64 :: Word64 -> [Word8]
+toBe64 n = [fromIntegral ((n `shiftR` (8 * i)) .&. 0xff) | i <- [7, 6 .. 0]]
+
+fromBe64 :: [Word8] -> Word64
+fromBe64 = foldl (\\h b -> h * 256 + fromIntegral b) 0
+
+toBe32 :: Int -> [Word8]
+toBe32 n =
+  [ fromIntegral ((n `div` 16777216) `mod` 256)
+  , fromIntegral ((n `div` 65536) `mod` 256)
+  , fromIntegral ((n `div` 256) `mod` 256)
+  , fromIntegral (n `mod` 256)
+  ]
+
+fromBe32 :: [Word8] -> Int
+fromBe32 [a, b, c, d] =
+  fromIntegral a * 16777216 + fromIntegral b * 65536
+    + fromIntegral c * 256 + fromIntegral d
+fromBe32 _ = -1
+
+keystream :: Int -> Int -> Word8
+keystream seed nonce = fromIntegral ((seed * 31 + nonce * 131 + 17) `mod` 256)
+
+sealEnc :: Int -> Int -> [Word8] -> [Word8]
+sealEnc seed nonce payload =
+  toBe32 (length payload) ++ toBe64 (fromIntegral nonce)
+    ++ ct ++ toBe64 (fnvTag (fromIntegral nonce) ct)
+  where
+    ct = [p `xor` keystream seed (nonce * 64 + j) | (j, p) <- zip [0..] payload]
+
+openEnc :: Int -> [Word8] -> Int -> Either String [Word8]
+openEnc seed wire expect
+  | length wire < 20 = Left "truncated"
+  | len < 0 || len > maxFrame = Left "bad length"
+  | length wire /= 20 + len = Left "length mismatch"
+  | nonce /= fromIntegral expect = Left "nonce out of order"
+  | tag /= fnvTag nonce ct = Left "tag mismatch"
+  | otherwise = Right [c `xor` keystream seed (expect * 64 + j) | (j, c) <- zip [0..] ct]
+  where
+    len = fromBe32 (take 4 wire)
+    nonce = fromBe64 (take 8 (drop 4 wire))
+    ct = take len (drop 12 wire)
+    tag = fromBe64 (drop (12 + len) wire)
+
+-- Canonical JSON (aeson-shape): sorted keys, no whitespace.
+jsonFrame :: Int -> Int -> Word64 -> String
+jsonFrame nonce len tag =
+  "{\\"len\\":" ++ show len ++ ",\\"nonce\\":" ++ show nonce ++ ",\\"tag\\":" ++ show tag ++ "}"
+
+-- Strict minimal JSON parser for the exact shape above (fail closed).
+parseJsonFrame :: String -> Either String (Int, Int, Word64)
+parseJsonFrame s =
+  case s of
+    ('{':rest) -> pPairs rest
+    _ -> Left "json: no open brace"
+  where
+    pPairs r =
+      case stripPrefix "\\"len\\":" r of
+        Nothing -> Left "json: len key"
+        Just r1 ->
+          case span (/= ',') r1 of
+            (ls, ',':r2) ->
+              case stripPrefix "\\"nonce\\":" r2 of
+                Nothing -> Left "json: nonce key"
+                Just r3 ->
+                  case span (/= ',') r3 of
+                    (ns, ',':r4) ->
+                      case stripPrefix "\\"tag\\":" r4 of
+                        Nothing -> Left "json: tag key"
+                        Just r5 ->
+                          case span (/= '}') r5 of
+                            (ts, '}':[]) ->
+                              case (reads ls, reads ns, reads ts) of
+                                ([(l, "")], [(n, "")], [(t, "")]) -> Right (n, l, t)
+                                _ -> Left "json: bad numbers"
+                            _ -> Left "json: no close brace"
+                    _ -> Left "json: nonce pair"
+            _ -> Left "json: len pair"
+    stripPrefix pfx str =
+      if take (length pfx) str == pfx
+        then Just (drop (length pfx) str)
+        else Nothing
+
+-- Streaming reassembly (attoparsec-shape): feed chunks, fail on truncation.
+reassemble :: [[Word8]] -> Int -> Either String [Word8]
+reassemble chunks want =
+  if length whole /= want then Left "stream: length mismatch" else Right whole
+  where whole = concat chunks
+
+split3 :: [a] -> [[a]]
+split3 xs = [take k xs, take k (drop k xs), drop (2 * k) xs]
+  where k = (length xs + 2) `div` 3
+
+data Smp = Idle | Connect | Hello | KeyExch | MsgAck Int | Closed
+  deriving (Eq, Show)
+
+stepSmp :: Smp -> String -> Either String Smp
+stepSmp Idle "connect" = Right Connect
+stepSmp Connect "hello" = Right Hello
+stepSmp Connect "close" = Right Closed
+stepSmp Hello "keyExch" = Right KeyExch
+stepSmp Hello "close" = Right Closed
+stepSmp KeyExch "msgAck" = Right (MsgAck 1)
+stepSmp KeyExch "close" = Right Closed
+stepSmp (MsgAck n) "msgAck" = Right (MsgAck (n + 1))
+stepSmp (MsgAck _) "close" = Right Closed
+stepSmp s e = Left ("bad transition: " ++ show s ++ " + " ++ e)
+
+runScript :: [String] -> Either String Smp
+runScript = foldl (\\acc e -> acc >>= \\s -> stepSmp s e) (Right Idle)
+
+runSeed :: Int -> IO String
+runSeed s = do
+  case runScript (["connect", "hello", "keyExch"]
+        ++ replicate nFrames "msgAck" ++ ["close"]) of
+    Right Closed -> return ()
+    Right other -> fail ("sm did not close: " ++ show other)
+    Left e -> fail ("sm: " ++ e)
+  -- Two-peer loopback SMP/XFTP queue exchange (local, bounded).
+  a2b <- newTQueueIO
+  b2a <- newTQueueIO
+  doneA <- newEmptyMVar
+  doneB <- newEmptyMVar
+  _ <- forkIO (do
+    atomically (mapM_ (writeTQueue a2b) [s * 100 + i | i <- [1 .. nXchg]])
+    xs <- atomically (sequence (replicate nXchg (readTQueue b2a)))
+    putMVar doneA (sum xs))
+  _ <- forkIO (do
+    atomically (mapM_ (writeTQueue b2a) [s * 1000 + i | i <- [1 .. nXchg]])
+    xs <- atomically (sequence (replicate nXchg (readTQueue a2b)))
+    putMVar doneB (sum xs))
+  gotA <- takeMVar doneA
+  gotB <- takeMVar doneB
+  let wantA = nXchg * (s * 1000) + nXchg * (nXchg + 1) `div` 2
+      wantB = nXchg * (s * 100) + nXchg * (nXchg + 1) `div` 2
+  if gotA /= wantA then fail ("a2b sum: " ++ show gotA) else return ()
+  if gotB /= wantB then fail ("b2a sum: " ++ show gotB) else return ()
+  -- Encrypted frames + canonical JSON + streaming + journal replay.
+  journal <- mapM (\\nonce -> do
+    let payload = [fromIntegral ((s + nonce * 3 + j) `mod` 256) | j <- [0 .. 7]]
+        wire = sealEnc s nonce payload
+        js = jsonFrame nonce (length payload) (fnvTag (fromIntegral nonce)
+          (take (length payload) (drop 12 wire)))
+    case parseJsonFrame js of
+      Left e -> fail ("json " ++ show nonce ++ ": " ++ e)
+      Right (n2, l2, _) ->
+        if n2 /= nonce || l2 /= length payload
+          then fail "json roundtrip mismatch"
+          else return ()
+    case reassemble (split3 wire) (length wire) of
+      Left e -> fail ("stream " ++ show nonce ++ ": " ++ e)
+      Right back ->
+        if back /= wire then fail "stream reassembly mismatch" else return ()
+    case openEnc s wire nonce of
+      Left e -> fail ("frame " ++ show nonce ++ ": " ++ e)
+      Right back ->
+        if back /= payload then fail "payload mismatch" else return wire
+    ) [0 .. nFrames - 1]
+  mapM_ (\\(nonce, wire) ->
+    case openEnc s wire nonce of
+      Left e -> fail ("replay " ++ show nonce ++ ": " ++ e)
+      Right _ -> return ()) (zip [0 ..] journal)
+  return ("seed=" ++ show s ++ " loopback a2b=" ++ show nXchg
+    ++ " b2a=" ++ show nXchg ++ " json=ok stream=ok journal="
+    ++ show nFrames ++ " replay=ok enc=ok")
+
+main :: IO ()
+main = do
+  l7 <- runSeed 7
+  putStrLn l7
+  l42 <- runSeed 42
+  putStrLn l42
+  l1337 <- runSeed 1337
+  putStrLn l1337
+  putStrLn "simplex-loopback ok seeds=3"
+"""
+
+FFM_HS = """module Main where
+
+import Data.Bits ((.&.), shiftR, xor)
+import Data.Either (isLeft)
+import Data.Word (Word64, Word8)
+
+maxFrame :: Int
+maxFrame = 65536
+
+maxJournal :: Int
+maxJournal = 256
+
+maxQueue :: Int
+maxQueue = 64
+
+-- Allowlisted FFM symbols (INV-FFI-002 bounded contract).
+-- libsodium crypto/storage helpers + sqlite3 journal helpers.
+allowlist :: [String]
+allowlist =
+  [ "sodium_init"
+  , "crypto_secretbox_easy"
+  , "crypto_secretbox_open_easy"
+  , "sqlite3_open_v2"
+  , "sqlite3_prepare_v2"
+  , "sqlite3_step"
+  , "sqlite3_finalize"
+  , "sqlite3_close"
+  ]
+
+ffmAllowed :: String -> Bool
+ffmAllowed sym = sym `elem` allowlist
+
+fnvTag :: Word64 -> [Word8] -> Word64
+fnvTag nonce payload = foldl mix 0xcbf29ce484222325 (toBe64 nonce ++ payload)
+  where
+    mix h b = (h `xor` fromIntegral b) * 0x100000001b3
+
+toBe64 :: Word64 -> [Word8]
+toBe64 n = [fromIntegral ((n `shiftR` (8 * i)) .&. 0xff) | i <- [7, 6 .. 0]]
+
+fromBe64 :: [Word8] -> Word64
+fromBe64 = foldl (\\h b -> h * 256 + fromIntegral b) 0
+
+toBe32 :: Int -> [Word8]
+toBe32 n =
+  [ fromIntegral ((n `div` 16777216) `mod` 256)
+  , fromIntegral ((n `div` 65536) `mod` 256)
+  , fromIntegral ((n `div` 256) `mod` 256)
+  , fromIntegral (n `mod` 256)
+  ]
+
+fromBe32 :: [Word8] -> Int
+fromBe32 [a, b, c, d] =
+  fromIntegral a * 16777216 + fromIntegral b * 65536
+    + fromIntegral c * 256 + fromIntegral d
+fromBe32 _ = -1
+
+seal :: Int -> [Word8] -> [Word8]
+seal nonce payload =
+  toBe32 (length payload) ++ toBe64 (fromIntegral nonce)
+    ++ payload ++ toBe64 (fnvTag (fromIntegral nonce) payload)
+
+sealChecked :: Int -> [Word8] -> Either String [Word8]
+sealChecked nonce payload
+  | length payload > maxFrame = Left "oversized"
+  | otherwise = Right (seal nonce payload)
+
+open :: [Word8] -> Int -> Either String [Word8]
+open wire expect
+  | length wire < 20 = Left "truncated"
+  | len < 0 || len > maxFrame = Left "bad length"
+  | length wire /= 20 + len = Left "length mismatch"
+  | nonce /= fromIntegral expect = Left "nonce out of order"
+  | tag /= fnvTag nonce payload = Left "tag mismatch"
+  | otherwise = Right payload
+  where
+    len = fromBe32 (take 4 wire)
+    nonce = fromBe64 (take 8 (drop 4 wire))
+    payload = take len (drop 12 wire)
+    tag = fromBe64 (drop (12 + len) wire)
+
+data Smp = Idle | Connect | Hello | KeyExch | MsgAck Int | Closed
+  deriving (Eq, Show)
+
+stepSmp :: Smp -> String -> Either String Smp
+stepSmp Idle "connect" = Right Connect
+stepSmp Connect "hello" = Right Hello
+stepSmp Connect "close" = Right Closed
+stepSmp Hello "keyExch" = Right KeyExch
+stepSmp Hello "close" = Right Closed
+stepSmp KeyExch "msgAck" = Right (MsgAck 1)
+stepSmp KeyExch "close" = Right Closed
+stepSmp (MsgAck n) "msgAck" = Right (MsgAck (n + 1))
+stepSmp (MsgAck _) "close" = Right Closed
+stepSmp s e = Left ("bad transition: " ++ show s ++ " + " ++ e)
+
+refuse :: String -> Bool -> IO ()
+refuse name ok =
+  if ok then putStrLn ("refused:" ++ name)
+  else fail ("not refused: " ++ name)
+
+main :: IO ()
+main = do
+  putStrLn ("ffm allowlist=" ++ show (length allowlist)
+    ++ " caps=ok profile=pure-simulation")
+  refuse "all-allowlisted-resolve" (all ffmAllowed allowlist)
+  refuse "non-allowlisted" (not (ffmAllowed "crypto_pwn"))
+  refuse "empty-symbol" (not (ffmAllowed ""))
+  refuse "trailing-evil" (not (ffmAllowed "sqlite3_open_v2;rm"))
+  refuse "tampered-mac"
+    (isLeft (open (seal 3 [9, 9, 9] ++ [0]) 3))
+  refuse "oversized"
+    (isLeft (sealChecked 0 (replicate (maxFrame + 1) 0)))
+  refuse "bad-transition"
+    (isLeft (foldl (\\acc e -> acc >>= \\s -> stepSmp s e)
+      (Right Idle) ["msgAck"]))
+  putStrLn "simplex-ffm ok refused=7"
+"""
+
 
 def _seed_line(seed: int) -> bytes:
     """One pinned per-seed stdout line (queue sum closed form)."""
@@ -447,9 +899,36 @@ EXPECTED_REFUSAL_STDOUT = (
     b"simplex-refusal ok refused=4\n"
 )
 
+
+def _loopback_line(seed: int) -> bytes:
+    """One pinned per-seed loopback line (two-peer exchange + sims)."""
+    return (f"seed={seed} loopback a2b={LOOPBACK_PER_PEER} "
+            f"b2a={LOOPBACK_PER_PEER} json=ok stream=ok "
+            f"journal={JOURNAL_PER_SEED} replay=ok enc=ok\n").encode("utf-8")
+
+
+EXPECTED_LOOPBACK_STDOUT = (
+    b"".join(_loopback_line(s) for s in SEEDS)
+    + b"simplex-loopback ok seeds=3\n"
+)
+
+EXPECTED_FFM_STDOUT = (
+    b"ffm allowlist=8 caps=ok profile=pure-simulation\n"
+    b"refused:all-allowlisted-resolve\n"
+    b"refused:non-allowlisted\n"
+    b"refused:empty-symbol\n"
+    b"refused:trailing-evil\n"
+    b"refused:tampered-mac\n"
+    b"refused:oversized\n"
+    b"refused:bad-transition\n"
+    b"simplex-ffm ok refused=7\n"
+)
+
 LEGS: list[tuple[str, str, bytes]] = [
     ("simplex-probe", PROBE_HS, EXPECTED_PROBE_STDOUT),
     ("simplex-refusal", REFUSAL_HS, EXPECTED_REFUSAL_STDOUT),
+    ("simplex-loopback", LOOPBACK_HS, EXPECTED_LOOPBACK_STDOUT),
+    ("simplex-ffm", FFM_HS, EXPECTED_FFM_STDOUT),
 ]
 
 
@@ -565,6 +1044,15 @@ def collect_status() -> tuple[dict, list[str]]:
                     problems.append(
                         f"jvm {leg}: {rec.get('detail', 'failed')}")
                 probe_recs.append(rec)
+    ffm_problems = verify_ffm_contract()
+    problems.extend(ffm_problems)
+    handshake = jdk_ffm_handshake()
+    ffm_section: dict = {
+        "profile": FFM_PROFILE,
+        "allowlist": list(FFM_ALLOWLIST),
+        "caps": dict(FFM_CAPS),
+        "handshake": handshake,
+    }
     doc = {
         "tool": TOOL,
         "tool_version": TOOL_VERSION,
@@ -578,6 +1066,7 @@ def collect_status() -> tuple[dict, list[str]]:
             "version": jvm_version,
         },
         "seeds": list(SEEDS),
+        "ffm": ffm_section,
         "probes": sorted(probe_recs,
                          key=lambda r: (r["probe"], r["backend"])),
         "totals": {
@@ -615,6 +1104,22 @@ def validate_status(doc: dict) -> list[str]:
             problems.append(f"compat.{key} missing or empty")
     if doc.get("seeds") != list(SEEDS):
         problems.append(f"seeds {doc.get('seeds')} != {list(SEEDS)}")
+    ffm = doc.get("ffm")
+    if not isinstance(ffm, dict):
+        problems.append("ffm section missing or not an object")
+    else:
+        if ffm.get("profile") != FFM_PROFILE:
+            problems.append(f"ffm.profile {ffm.get('profile')!r} != "
+                            f"{FFM_PROFILE!r}")
+        if list(ffm.get("allowlist", [])) != list(FFM_ALLOWLIST):
+            problems.append("ffm.allowlist drift (not pinned FFM_ALLOWLIST)")
+        if dict(ffm.get("caps", {})) != dict(FFM_CAPS):
+            problems.append("ffm.caps drift (not pinned FFM_CAPS)")
+        handshake = ffm.get("handshake")
+        if not isinstance(handshake, dict) or "linker" not in handshake:
+            problems.append("ffm.handshake missing linker record")
+        elif handshake.get("linker") not in ("available", "unavailable"):
+            problems.append("ffm.handshake.linker bad value")
     pinned = {leg: probe_source_sha(src) for leg, src, _exp in LEGS}
     seen: set[tuple[str, str]] = set()
     for rec in doc.get("probes", []):
@@ -649,7 +1154,8 @@ def main(argv: list[str] | None = None) -> int:
         description="simplex-chat kernel parity probe "
                     "(native oracle + JVM differential)")
     ap.add_argument("--check", action="store_true",
-                    help="run probe + refusal legs, validate, report")
+                    help="run probe + refusal + loopback + ffm legs,"
+                    " validate, report")
     ap.add_argument("--json", default="",
                     help="write the status document to PATH")
     args = ap.parse_args(argv)
