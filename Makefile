@@ -7226,7 +7226,7 @@ check-x86_64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> x86-64 CodeA
 	MSTG_X86_64_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-x86_64-native" \
 	  timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/x86_64-codegen-check" +RTS -N2 -M1024m -RTS
 
-.PHONY: check-riscv64-codegen check-wasmgc-writer check-wasmgc-phase2 check-multiarch-native check-stg-multitarget check-arm32-mstg-direct check-clr-bench check-mstg-omni check-bitcode-pipe check-pure-jvm-suite check-declscc-multitarget
+.PHONY: check-riscv64-codegen check-wasmgc-writer check-wasmgc-closure-slice check-wasmgc-phase2 check-multiarch-native check-stg-multitarget check-arm32-mstg-direct check-clr-bench check-mstg-omni check-bitcode-pipe check-pure-jvm-suite check-declscc-multitarget
 check-riscv64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> RISC-V RV64IM CodeAtom -> direct ELF64 PIE compiler & Rv64SimOracle suite (778 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/rv64-cli-obj" "$(BUILD_ROOT)/native-cli/rv64-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -7262,6 +7262,17 @@ check-wasmgc-writer: ## Build and run the pure-Haskell MSTG 3.0 -> WebAssembly 3
 	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-writer-check"; \
 	MSTG_WASMGC_BIN="$(BUILD_ROOT)/native-cli/bin/mstg-wasmgc" \
 	  timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/wasmgc-writer-check" +RTS -N2 -M1024m -RTS
+
+check-wasmgc-closure-slice: ## Build and run the WasmGC rec type-group closure layout slice check (FUN/CON/THUNK descriptors + tail-call census + structural verifier triad)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/wasmgc-slice-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	 -inative-hs/wasmgc -inative-hs/mstg -inative-hs/jstg \
+	  -main-is Main native-hs/wasmgc/WasmGcClosureSliceCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-slice-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-closure-slice-check"; \
+	timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/wasmgc-closure-slice-check" +RTS -N2 -M1024m -RTS
 
 check-wasmgc-phase2: ## Build and run the Phase 2 multi-module WasmGC linker, return_call tail-call, WASI Preview 1 bridge & 15-kernel benchmark suite (763 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/wasmgc-p2-cli-obj" "$(BUILD_ROOT)/native-cli/wasmgc-p2-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
