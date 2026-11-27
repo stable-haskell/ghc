@@ -48,7 +48,15 @@ import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
                       workspaceRename, workspaceSignatureActions,
                       workspaceSignatureHelpAt,
                       workspaceSymbol,
-                      workspaceTokensDelta, workspaceTokensFull)
+                      workspaceTokensDelta, workspaceTokensFull,
+                      FoldingRange (..), SelectionRange (..),
+                      LinkedEdit (..),
+                      workspaceFoldingRanges, workspaceSelectionRanges,
+                      workspaceLinkedEditingRanges,
+                      workspaceApplyIncrementalEdit,
+                      workspaceInvalidate, sortDiagItems,
+                      workspaceDiagDelta, coalesceDiagBatches,
+                      workspaceDiagnosticReport)
 import GhcdSlice9 (BootIface (..), detectCycle, resolveClosure)
 import SidecarShard (decodeShardSummary, emptyShard, encodeShardSummary,
                      validateShard)
@@ -582,8 +590,11 @@ bpSource kvs = case lookup "source" kvs of
 -- (@setBreakpoints@ parks the live fiber, @pause@ records it) ->
 -- inspect (@threads@, @stackTrace@, @scopes@, @variables@,
 -- @evaluate@, plus the @inspectPaused@/@tsoState@/@costTrace@
--- observers) -> resume (@continue@, @next@, @stepIn@, @stepOut@,
--- @stepDemand@, @stepBack@, @toggleBreakpoint@), with per-breakpoint
+-- observers and the Slice 16 @shadowInspect@ structured value
+-- inspection) -> resume (@continue@, @next@, @stepIn@, @stepOut@,
+-- @stepDemand@, @stepBack@, @toggleBreakpoint@), with hot-swap
+-- generation tracking (@hotSwap@ installs, @syncBreakpoints@
+-- rebinds at a matching generation or refuses stale), with per-breakpoint
 -- @condition@\/@hitCondition@ gates validated by 'bpConds' and
 -- evaluated by @checkCond@ (See Note [DAP pause and conditional
 -- breakpoints] in GhcdDapEngine). Every argument lookup is total and
@@ -709,6 +720,27 @@ answerDap sess req = case dapMethod req of
     in case threadArg args of
       Left msg -> (sess, RespError msg)
       Right tid -> dispatch sess (ReqCostTrace tid)
+  Just "shadowInspect" ->
+    let args = reqArgs req
+    in case threadArg args of
+      Left msg -> (sess, RespError msg)
+      Right tid -> case argInt args "variablesReference" of
+        Nothing -> (sess, RespError "missing variablesReference")
+        Just ref -> case argInt args "fuel" of
+          Nothing -> (sess, RespError "missing fuel")
+          Just f -> dispatch sess (ReqShadowInspect tid ref f)
+  Just "hotSwap" ->
+    let args = reqArgs req
+    in case argInt args "generation" of
+      Nothing -> (sess, RespError "missing generation")
+      Just g -> dispatch sess (ReqHotSwap g)
+  Just "syncBreakpoints" ->
+    let args = reqArgs req
+    in case bpSource args of
+      Nothing -> (sess, RespError "missing source")
+      Just file -> case argInt args "generation" of
+        Nothing -> (sess, RespError "missing generation")
+        Just known -> dispatch sess (ReqSyncBreakpoints file (bpLines args) known)
   Just "pause" ->
     let args = reqArgs req
     in case threadArg args of
@@ -1564,6 +1596,184 @@ selfCheck = do
              == Left "unknown module Nope"
         && bindModuleBreakpoints demoHomeModules "Main" [99]
              == Left "unknown span Main:99"
+      slice15LibSrc = "module Lib\nhelper :: Int\nhelper =\n  1\nunused = 2\n"
+      slice15LibDs =
+        [Decl "helper" (Just "Int") SigComplete True "1" Nothing [] False False False
+        ,Decl "unused" (Just "Int") SigComplete True "2" Nothing [] False False False]
+      slice15MainSrc = "module Main\nimport Lib\nmain = helper\n"
+      slice15MainDs =
+        [Decl "main" Nothing SigComplete False "helper" Nothing [] False False False]
+      slice15Ws =
+        workspaceAddFile
+          (workspaceAddFile emptyWorkspace 1 slice15LibSrc []
+            slice15LibDs [] [])
+          2 slice15MainSrc [] slice15MainDs [("main", "helper")] []
+      slice15FoldOk =
+        case workspaceFoldingRanges slice15Ws 1 of
+          Right rs ->
+            [(frStartLine r, frEndLine r) | r <- rs]
+              == sort [(frStartLine r, frEndLine r) | r <- rs]
+            && all (\r -> frStartLine r < frEndLine r
+                           && frKind r == "region") rs
+            && any (\(s, e) -> s <= 2 && 2 <= e)
+                   [(frStartLine r, frEndLine r) | r <- rs]
+          Left _e -> False
+      slice15SelectOk =
+        workspaceSelectionRanges slice15Ws 2 3 0
+          == Right [SelectionRange 3 0 3 4, SelectionRange 3 0 3 1000]
+        && case workspaceSelectionRanges slice15Ws 2 3 7 of
+             Right [one] -> srLine one == 3 && srCol one == 7
+             _otherwise -> False
+      slice15LinkedOk =
+        workspaceLinkedEditingRanges slice15Ws 2 3 7
+          == Right (LinkedEdit "helper" [(3, 7)])
+      slice15DiagOk =
+        workspaceInvalidate slice15Ws 1 True
+          == ( [1, 2]
+             , sortDiagItems (workspaceRefreshDiagnostics slice15Ws [1, 2]))
+        && fst (workspaceInvalidate slice15Ws 1 False) == [1]
+        && coalesceDiagBatches [[(2, 1, "b"), (1, 5, "a")], [(1, 9, "c")]]
+             == [(1, 9, "c"), (2, 1, "b")]
+        && workspaceDiagDelta [(1, 2, "a")] [(1, 2, "a"), (1, 3, "b")]
+             == ([], [(1, 3, "b")])
+        && case workspaceDiagnosticReport slice15Ws Nothing Nothing of
+             Right (items, cur) ->
+               items == sortDiagItems (workspaceDiagnostics slice15Ws)
+               && take 5 cur == "diag-"
+               && workspaceDiagnosticReport slice15Ws Nothing (Just cur)
+                    == Right ([], cur)
+             Left _e -> False
+        && case workspaceApplyIncrementalEdit slice15Ws 1 2 0 3 0
+                                              ["helper =", "  1"] of
+             Right (dirty, wsAfter) ->
+               1 `elem` dirty
+               && workspaceDiagnosticsFor wsAfter (Just 2)
+                    == workspaceDiagnosticsFor slice15Ws (Just 2)
+             Left _e -> False
+      slice15FailOk =
+        workspaceFoldingRanges slice15Ws 9
+          == Left "folding-unknown-file: unknown file"
+        && workspaceSelectionRanges slice15Ws 9 1 0
+             == Left "select-unknown-file: unknown file"
+        && workspaceSelectionRanges slice15Ws 1 0 0
+             == Left "select-bad-position: invalid position"
+        && workspaceSelectionRanges slice15Ws 1 9 0
+             == Left "select-no-symbol: no symbol at cursor"
+        && workspaceLinkedEditingRanges slice15Ws 9 3 7
+             == Left "linked-unknown-file: unknown file"
+        && workspaceLinkedEditingRanges slice15Ws 1 1 (-1)
+             == Left "linked-bad-position: invalid position"
+        && workspaceLinkedEditingRanges slice15Ws 2 2 6
+             == Left "linked-no-word: no identifier at cursor"
+        && workspaceApplyIncrementalEdit slice15Ws 9 1 0 2 0 ["x"]
+             == Left "edit-unknown-file: unknown file"
+        && workspaceApplyIncrementalEdit slice15Ws 1 0 0 2 0 ["x"]
+             == Left "edit-bad-range: invalid range"
+        && workspaceApplyIncrementalEdit slice15Ws 1 2 0 1 0 ["x"]
+             == Left "edit-bad-range: invalid range"
+        && workspaceApplyIncrementalEdit slice15Ws 1 1 (-1) 2 0 ["x"]
+             == Left "edit-bad-range: invalid range"
+        && workspaceDiagnosticReport slice15Ws (Just 9) Nothing
+             == Left "diag-unknown-file: unknown file"
+        && workspaceInvalidate slice15Ws 9 True == ([], [])
+      slice16Live = parkLiveThread emptySession
+      slice16ShadowOk =
+        dispatch slice16Live (ReqShadowInspect 1 14 64)
+          == (slice16Live, RespOk (DapJson.JObj
+               [ ("variablesReference", DapJson.JNum 14)
+               , ("generation", DapJson.JNum 0)
+               , ("state", DapJson.JStr "value")
+               , ("result", DapJson.JStr "42")
+               , ("children", DapJson.JArr [])
+               , ("forced", DapJson.JBool False) ]))
+        && dispatch slice16Live (ReqShadowInspect 1 11 64)
+             == (slice16Live, RespOk (DapJson.JObj
+                  [ ("variablesReference", DapJson.JNum 11)
+                  , ("generation", DapJson.JNum 0)
+                  , ("state", DapJson.JStr "thunk")
+                  , ("result", DapJson.JStr "<thunk: Main.x +env(1W,2R)>")
+                  , ("children", DapJson.JArr [])
+                  , ("forced", DapJson.JBool False) ]))
+        && dispatch slice16Live (ReqShadowInspect 1 12 64)
+             == (slice16Live, RespOk (DapJson.JObj
+                  [ ("variablesReference", DapJson.JNum 12)
+                  , ("generation", DapJson.JNum 0)
+                  , ("state", DapJson.JStr "blackholed")
+                  , ("result", DapJson.JStr "<blackholed by paused Fiber #1>")
+                  , ("children", DapJson.JArr [])
+                  , ("forced", DapJson.JBool False) ]))
+        && dispatch slice16Live (ReqShadowInspect 1 15 64)
+             == (slice16Live, RespOk (DapJson.JObj
+                  [ ("variablesReference", DapJson.JNum 15)
+                  , ("generation", DapJson.JNum 0)
+                  , ("state", DapJson.JStr "cyclic")
+                  , ("result", DapJson.JStr "<cyclic 15>")
+                  , ("children", DapJson.JArr [])
+                  , ("forced", DapJson.JBool False) ]))
+        && dispatch slice16Live (ReqShadowInspect 1 13 0)
+             == (slice16Live, RespOk (DapJson.JObj
+                  [ ("variablesReference", DapJson.JNum 13)
+                  , ("generation", DapJson.JNum 0)
+                  , ("state", DapJson.JStr "fuel-exhausted")
+                  , ("result", DapJson.JStr "<fuel-exhausted 13>")
+                  , ("children", DapJson.JArr [])
+                  , ("forced", DapJson.JBool False) ]))
+        && dispatch slice16Live (ReqShadowInspect 1 13 64)
+             == (slice16Live, RespOk (DapJson.JObj
+                  [ ("variablesReference", DapJson.JNum 13)
+                  , ("generation", DapJson.JNum 0)
+                  , ("state", DapJson.JStr "value")
+                  , ("result", DapJson.JStr "Main.Cons(<thunk: Main.x +env(1W,2R)>,42)")
+                  , ("children", DapJson.JArr
+                      [ DapJson.JObj [ ("name", DapJson.JStr "field0")
+                                     , ("value", DapJson.JStr "<thunk: Main.x +env(1W,2R)>")
+                                     , ("variablesReference", DapJson.JNum 11) ]
+                      , DapJson.JObj [ ("name", DapJson.JStr "field1")
+                                     , ("value", DapJson.JStr "42")
+                                     , ("variablesReference", DapJson.JNum 0) ] ])
+                  , ("forced", DapJson.JBool False) ]))
+      (slice16Bp, _) = dispatch slice16Live (ReqSetBreakpoints "Live.hs" [9])
+      (slice16Swapped, slice16SwapResp) =
+        dispatch slice16Bp (ReqHotSwap 7)
+      slice16HotSwapOk =
+        slice16SwapResp
+          == RespOk (DapJson.JObj
+               [ ("generation", DapJson.JNum 7)
+               , ("breakpoints", DapJson.JArr
+                   [ DapJson.JObj [ ("file", DapJson.JStr "Live.hs")
+                                  , ("line", DapJson.JNum 9)
+                                  , ("verified", DapJson.JBool True) ] ]) ])
+        && dispatch slice16Swapped (ReqShadowInspect 1 14 64)
+             == (slice16Swapped, RespOk (DapJson.JObj
+                  [ ("variablesReference", DapJson.JNum 14)
+                  , ("generation", DapJson.JNum 7)
+                  , ("state", DapJson.JStr "value")
+                  , ("result", DapJson.JStr "42")
+                  , ("children", DapJson.JArr [])
+                  , ("forced", DapJson.JBool False) ]))
+        && case dispatch slice16Swapped (ReqSyncBreakpoints "Live.hs" [3] 7) of
+             (sSync, RespOk (DapJson.JObj
+               [ ("generation", DapJson.JNum 7)
+               , ("breakpoints", DapJson.JArr
+                   [ DapJson.JObj [ ("verified", DapJson.JBool True)
+                                  , ("line", DapJson.JNum 3) ] ]) ])) ->
+               sSync /= slice16Swapped
+             (_sSync, _otherResp) -> False
+        && dispatch slice16Swapped (ReqSyncBreakpoints "Live.hs" [3] 0)
+             == (slice16Swapped, RespError "stale generation 0 (current 7)")
+      slice16FailOk =
+        dispatch slice16Live (ReqShadowInspect 99 14 64)
+          == (slice16Live, RespError "unknown thread 99")
+        && dispatch slice16Live (ReqShadowInspect 1 999999 64)
+             == (slice16Live, RespError "unknown variablesReference 999999")
+        && dispatch slice16Live (ReqShadowInspect 1 14 (-1))
+             == (slice16Live, RespError "bad fuel -1")
+        && dispatch slice16Live (ReqShadowInspect 1 14 65)
+             == (slice16Live, RespError "bad fuel 65")
+        && dispatch slice16Live (ReqHotSwap (-1))
+             == (slice16Live, RespError "bad generation -1")
+        && dispatch slice16Live (ReqSyncBreakpoints "Live.hs" [3] 3)
+             == (slice16Live, RespError "stale generation 3 (current 0)")
       slice13FailOk =
         workspaceCodeActions slice13Ws 9 1 0 2 20
           == Left "codeaction-unknown-file: unknown file"
@@ -1622,7 +1832,15 @@ selfCheck = do
               ("slice14-inlay", slice14InlayOk),
               ("slice14-sigaction", slice14SigOk && slice14SigApplyOk),
               ("slice14-dap", slice14DapOk),
-              ("slice14-fail-closed", slice14FailOk)]
+              ("slice14-fail-closed", slice14FailOk),
+              ("slice15-folding", slice15FoldOk),
+              ("slice15-selection", slice15SelectOk),
+              ("slice15-linked", slice15LinkedOk),
+              ("slice15-diagnostic", slice15DiagOk),
+              ("slice15-fail-closed", slice15FailOk),
+              ("slice16-shadow", slice16ShadowOk),
+              ("slice16-hotswap", slice16HotSwapOk),
+              ("slice16-fail-closed", slice16FailOk)]
   mapM_ (\(name, ok) -> putStrLn ("self-check " ++ name ++ ": " ++ if ok then "ok" else "FAIL")) legs
   if all snd legs
     then putStrLn "ghcd self-check: PASS" >> exitSuccess

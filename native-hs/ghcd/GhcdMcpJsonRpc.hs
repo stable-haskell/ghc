@@ -194,7 +194,9 @@ srvErr :: String -> RpcResult
 srvErr msg = Left (-32000, msg, Nothing)
 
 -- | Method table: the ten tools + the position/shadow queries below +
--- the Slice 10 rename/token queries + commit_overlay + status.
+-- the Slice 10 rename/token queries + the Slice 11 symbol and call
+-- queries + the Slice 16 shadow inspection and hot-swap status +
+-- commit_overlay + status.
 callMethod :: RpcEnv -> String -> JVal -> IO RpcResult
 callMethod env m params = case m of
   "ghcd.speculate_patch" -> doSpeculate env params
@@ -216,6 +218,8 @@ callMethod env m params = case m of
   "ghcd.call_prepare" -> doCallPrepare env params
   "ghcd.call_incoming" -> doCallIncoming env params
   "ghcd.call_outgoing" -> doCallOutgoing env params
+  "ghcd.shadow_inspect" -> doShadowInspect env params
+  "ghcd.hotswap_status" -> doHotSwapStatus env params
   "ghcd.commit_overlay" -> doCommit env params
   "ghcd.status" -> doStatus env
   _unknown -> pure (Left (-32601, "method not found: " ++ m, Nothing))
@@ -746,6 +750,82 @@ doEvalShadow env params = case (getNum "epoch" params, getStr "expression" param
             , ("forced", jBool forced)
             ]))
   _otherwise -> pure (Left (-32602, "eval_shadow needs epoch/expression", Nothing))
+
+-- Note [Slice 16 shadow inspection and hot-swap status methods]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @ghcd.shadow_inspect@ and @ghcd.hotswap_status@ are dispatcher
+-- methods over the same resident epoch store as the ten listed tools,
+-- additionally reachable through @tools/call@ (see 'extraCallTools'
+-- in 'GhcdMcpTools'); @tools/list@ keeps reporting exactly the ten
+-- normative tools. Both are pure epoch queries: a refused lookup
+-- mutates nothing. @shadow_inspect@ takes
+-- @epoch\/symbol\/fuel?\/blackholes?@: a missing or empty symbol is
+-- @-32602@, an out-of-range fuel and a malformed @blackholes@ list
+-- are @-32602@, an unknown epoch or unresolvable symbol keeps the
+-- dispatcher code (@-32000@). @hotswap_status@ takes @epoch@ and
+-- reports the generation, file count and declaration count; a missing
+-- epoch is @-32602@, an unknown epoch keeps @-32000@.
+--
+-- See Note [Slice 16 MCP shadow inspection and hot-swap status] in
+-- 'GhcdMcpTools'.
+doShadowInspect :: RpcEnv -> JVal -> IO RpcResult
+doShadowInspect env params = case (getNum "epoch" params, getStr "symbol" params) of
+  (Just e, Just sym) -> do
+    mep <- lookupEpoch (rpcStore env) (ep e)
+    case mep of
+      Nothing -> pure (srvErr "unknown epoch")
+      Just wep ->
+        let fuel = maybe mcpShadowFuelMax fromInteger (getNum "fuel" params)
+        in case blackholesOf params of
+          Left err -> pure (Left (-32602, err, Nothing))
+          Right bhs -> case mcpShadowInspect wep sym bhs fuel of
+            Left err
+              | "shadow-unknown-symbol" `isPrefixOf` err ->
+                  pure (srvErr err)
+              | "shadow-" `isPrefixOf` err ->
+                  pure (Left (-32602, err, Nothing))
+              | otherwise -> pure (srvErr err)
+            Right b -> pure (Right (jObj
+              [ ("symbol", jStr (sbName b))
+              , ("signature", jStr (sbSig b))
+              , ("state", jStr (sbState b))
+              , ("rendered", jStr (sbRendered b))
+              , ("references", jArr (map jStr (sbRefs b)))
+              , ("span", jStr (spanToString (mcpShadowSpan wep (sbName b))))
+              , ("forced", jBool (sbForced b))
+              ]))
+  (Nothing, _sym) ->
+    pure (Left (-32602, "shadow_inspect needs epoch/symbol", Nothing))
+  (Just _e, Nothing) ->
+    pure (Left (-32602, "shadow_inspect needs epoch/symbol", Nothing))
+  where
+    blackholesOf :: JVal -> Either String [String]
+    blackholesOf (JObject kvs) = case lookup "blackholes" kvs of
+      Nothing -> Right []
+      Just (JArray xs) -> mapM holeOf xs
+      Just _nonArray ->
+        Left "shadow-bad-blackholes: blackholes must be a string array"
+    blackholesOf _nonObject = Right []
+    holeOf :: JVal -> Either String String
+    holeOf (JString s) = Right s
+    holeOf _nonString =
+      Left "shadow-bad-blackholes: blackholes must be a string array"
+
+doHotSwapStatus :: RpcEnv -> JVal -> IO RpcResult
+doHotSwapStatus env params = case getNum "epoch" params of
+  Just e -> do
+    mep <- lookupEpoch (rpcStore env) (ep e)
+    case mep of
+      Nothing -> pure (srvErr "unknown epoch")
+      Just wep ->
+        let (gen, files, decls) = mcpHotSwapStatus wep
+        in pure (Right (jObj
+          [ ("generation", jNum (toInteger gen))
+          , ("files", jNum (toInteger files))
+          , ("declarations", jNum (toInteger decls))
+          ]))
+  Nothing ->
+    pure (Left (-32602, "hotswap_status needs epoch", Nothing))
 
 doCommit :: RpcEnv -> JVal -> IO RpcResult
 doCommit env params = case getNum "epoch" params of

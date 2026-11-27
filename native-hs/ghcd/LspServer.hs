@@ -85,6 +85,21 @@ module LspServer
   , workspaceApplySignatureAction
   , deadImports
   , hasSigLine
+    -- * Slice 15 folding, selection, linked editing and workspace diagnostics
+  , FoldingRange (..)
+  , SelectionRange (..)
+  , LinkedEdit (..)
+  , workspaceFoldingRanges
+  , workspaceSelectionRanges
+  , workspaceLinkedEditingRanges
+  , workspaceApplyIncrementalEdit
+  , workspaceInvalidate
+  , sortDiagItems
+  , workspaceDiagDelta
+  , coalesceDiagBatches
+  , workspaceDiagResultId
+  , workspaceDiagnosticReport
+  , parseFileUri
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -1806,6 +1821,8 @@ dispatch srv m msg = case m of
              ++ "\"implementation\":true,\"references\":true,"
              ++ "\"rename\":true,\"inlayHint\":true,\"codeAction\":true,"
              ++ "\"codeLens\":true,\"diagnostic\":true,"
+             ++ "\"foldingRange\":true,\"selectionRange\":true,"
+             ++ "\"linkedEditingRange\":true,\"workspaceDiagnostic\":true,"
              ++ "\"workspaceSymbol\":true,\"documentSymbol\":true,"
              ++ "\"callHierarchy\":true,"
              ++ "\"semanticTokens\":{\"legend\":{\"tokenTypes\":"
@@ -1838,6 +1855,11 @@ dispatch srv m msg = case m of
   "textDocument/inlayHint" -> (srv, [inlayResp srv msg])
   "textDocument/codeAction" -> (srv, [respOk rid (actionsJson srv msg)])
     where rid = reqId msg
+  "textDocument/foldingRange" -> (srv, [foldingResp srv msg])
+  "textDocument/selectionRange" -> (srv, [selectionResp srv msg])
+  "textDocument/linkedEditingRange" -> (srv, [linkedResp srv msg])
+  "workspace/diagnostic" -> (srv, [workspaceDiagnosticResp srv msg])
+  "textDocument/incrementalEdit" -> incrementalEditResp srv msg
   "textDocument/codeLens" -> (srv, [respOk (reqId msg) (lensJson srv)])
   "textDocument/semanticTokens/full" ->
     (srv, [respOk (reqId msg) (tokensJson srv Nothing)])
@@ -1957,12 +1979,24 @@ didChange srv msg =
           srv' = refreshWorld old (srv { srvDoc = doc' })
       in (srv', pushAndAck srv' msg)
     Nothing ->
-      let sl = fromMaybe 1 (optInt msg "startLine")
-          el = fromMaybe 1 (optInt msg "endLine")
+      let mSl = optInt msg "startLine"
+          mEl = optInt msg "endLine"
+          mSc = optInt msg "startCol"
+          mEc = optInt msg "endCol"
+          sl = fromMaybe 1 mSl
+          el = fromMaybe 1 mEl
+          sc = fromMaybe 0 mSc
+          ec = fromMaybe 0 mEc
           txt = fromMaybe "" (optStr msg "text")
-          (doc', _stats) = applyEdit (srvDoc srv) sl el (lines txt)
-          srv' = refreshWorld (srvDoc srv) (srv { srvDoc = doc' })
-      in (srv', pushAndAck srv' msg)
+          explicit = mSl /= Nothing || mEl /= Nothing
+                     || mSc /= Nothing || mEc /= Nothing
+      in if explicit && not (validRange sl sc el ec)
+         then (srv, [respErr (reqId msg) (-32602)
+                              "edit-bad-range: invalid range"])
+         else
+           let (doc', _stats) = applyEdit (srvDoc srv) sl el (lines txt)
+               srv' = refreshWorld (srvDoc srv) (srv { srvDoc = doc' })
+           in (srv', pushAndAck srv' msg)
   where
     pushAndAck srv' m =
       let body = "{\"uri\":\"file://1\",\"diagnostics\":["
@@ -3275,4 +3309,514 @@ relinkImportersOf ws m =
         (\g srv -> if importer srv then linkState files modDir g srv else srv)
         files
   in refreshDirs (ws { wsFiles = files1 })
+
+-- Note [Slice 15 folding, selection, linked editing and workspace diagnostics]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'workspaceFoldingRanges' answers @textDocument/foldingRange@ over one
+-- home file: one @region@ fold per binder whose declaration window
+-- ('declRangeOf') spans more than one line. Single-line binders
+-- contribute nothing (there is nothing to fold), and directive chunks
+-- never contribute (they are not declarations). The result sorts by
+-- @(startLine, endLine)@, so repeated queries agree byte-for-byte.
+-- 'workspaceSelectionRanges' answers @textDocument/selectionRange@ for
+-- a cursor: the innermost token span first, then the owning binder's
+-- whole declaration window outermost (mirroring 'chunkSpan' columns
+-- @0..1000@). The token must be non-trivia ('isTriviaTok'); a cursor
+-- on whitespace, an unknown file, an invalid position and a dead
+-- cursor position refuse fail-closed with a @select-@-prefixed
+-- message. 'workspaceLinkedEditingRanges' answers
+-- @textDocument/linkedEditingRange@ for a cursor on an identifier
+-- token: the word plus every same-word occurrence start in the owning
+-- file, sorted and duplicate-free, rendered LSP-shaped with
+-- @wordPattern@. A cursor on a non-identifier refuses with
+-- @linked-no-word@. 'workspaceDiagnosticReport' answers
+-- @workspace/diagnostic@ over the workspace (or one scoped file):
+-- deterministically ordered items ('sortDiagItems') plus a content
+-- @resultId@; a matching @previousResultId@ coalesces to an empty
+-- item list (bounded: nothing is resent, no per-batch history is
+-- retained). 'workspaceDiagDelta' diffs two snapshots into sorted
+-- @(removed, added)@ sets and 'coalesceDiagBatches' merges a rapid
+-- @didChange@ batch sequence by letting the last snapshot win per
+-- file (bounded single pass, deterministic order). 'workspaceInvalidate'
+-- is the incremental cross-module invalidation entry: the ABI-gated
+-- dirty set ('workspaceDirtyFiles') plus the refreshed diagnostics
+-- over exactly those files. 'workspaceApplyIncrementalEdit' validates
+-- one line-span text edit ('validRange': 1-based lines, 0-based
+-- columns, non-decreasing) and runs the 'workspaceEditFile'
+-- incremental path with a conservative cascade (a text edit is
+-- interface-opaque, so importers recheck). The span is half-open
+-- @[startLine, endLine)@, matching 'applyEdit'. Unknown files and
+-- malformed ranges refuse fail-closed with the workspace unchanged. The
+-- single-file JSON-RPC loop additionally hardens @textDocument/didChange@:
+-- an explicitly carried but invalid span refuses with @-32602@
+-- @edit-bad-range@ instead of being silently applied with defaults
+-- (absent fields keep the historical defaults), and the new
+-- @textDocument/incrementalEdit@ method applies the same validated
+-- edit over the opened document with a @publishDiagnostics@ push.
+-- Request files resolve through 'resolveReqFile': an explicit @uri@
+-- (@file://N@) wins over the legacy numeric @file@ field; an
+-- unparseable URI refuses as an unknown file.
+--
+-- See Note [Slice 15 folding, selection, linked editing and workspace
+-- diagnostics] at 'FoldingRange', 'SelectionRange', 'LinkedEdit',
+-- 'workspaceFoldingRanges', 'workspaceSelectionRanges',
+-- 'workspaceLinkedEditingRanges', 'workspaceApplyIncrementalEdit',
+-- 'workspaceInvalidate', 'sortDiagItems', 'workspaceDiagDelta',
+-- 'coalesceDiagBatches', 'workspaceDiagResultId',
+-- 'workspaceDiagnosticReport', 'foldingResp', 'selectionResp',
+-- 'linkedResp', 'workspaceDiagnosticResp' and 'incrementalEditResp'.
+
+-- | One foldable region: 1-based inclusive line window plus the LSP
+-- kind (@region@). See Note [Slice 15 folding, selection, linked
+-- editing and workspace diagnostics].
+data FoldingRange = FoldingRange
+  { frStartLine :: !Int
+  , frEndLine :: !Int
+  , frKind :: !String
+  } deriving (Eq, Show)
+
+-- | One selection step: 1-based lines, 0-based columns. Chains run
+-- innermost-first. See Note [Slice 15 folding, selection, linked
+-- editing and workspace diagnostics].
+data SelectionRange = SelectionRange
+  { srLine :: !Int
+  , srCol :: !Int
+  , srEndLine :: !Int
+  , srEndCol :: !Int
+  } deriving (Eq, Show)
+
+-- | One linked-editing response: the word under the cursor plus every
+-- same-word occurrence start @(line, col)@ in the owning file,
+-- sorted. See Note [Slice 15 folding, selection, linked editing and
+-- workspace diagnostics].
+data LinkedEdit = LinkedEdit
+  { leWord :: !String
+  , leRanges :: ![(Int, Int)]
+  } deriving (Eq, Show)
+
+-- | Foldable regions of one home file: one @region@ fold per
+-- multi-line binder window, sorted by @(startLine, endLine)@. An
+-- unknown file refuses fail-closed. Pure query. See Note [Slice 15
+-- folding, selection, linked editing and workspace diagnostics].
+workspaceFoldingRanges :: Workspace -> FileId -> Either String [FoldingRange]
+workspaceFoldingRanges ws f = case Map.lookup f (wsFiles ws) of
+  Nothing -> Left "folding-unknown-file: unknown file"
+  Just srv -> Right (singleFoldingRanges srv)
+
+-- | Foldable regions of one server: multi-line binder windows only.
+-- See Note [Slice 15 folding, selection, linked editing and workspace
+-- diagnostics].
+singleFoldingRanges :: ServerState -> [FoldingRange]
+singleFoldingRanges srv =
+  sortBy (comparing frKey)
+  [FoldingRange s e "region"
+  | n <- Map.keys (wDecls (srvWorld srv))
+  , Just (s, e) <- [declRangeOf srv n]
+  , s < e]
+  where
+    frKey :: FoldingRange -> (Int, Int)
+    frKey r = (frStartLine r, frEndLine r)
+
+-- | First non-trivia token covering a cursor, or 'Nothing' on
+-- whitespace, past the end of the line, or dead lines. Tokens carry
+-- their own coordinates, so the probe is total. See Note [Slice 15
+-- folding, selection, linked editing and workspace diagnostics].
+tokAt :: ServerState -> Int -> Int -> Maybe Tok
+tokAt srv l c = case covering of
+  (t : _rest) -> Just t
+  [] -> Nothing
+  where
+    covering =
+      [t | ch <- docChunks (srvDoc srv)
+         , t <- chunkToks ch
+         , not (isTriviaTok t)
+         , tokLine t == l
+         , tokCol t <= c
+         , c < tokCol t + max 1 (length (tokText t))]
+
+-- | Identifier under a cursor, or 'Nothing' on non-identifiers and
+-- dead positions. See Note [Slice 15 folding, selection, linked
+-- editing and workspace diagnostics].
+wordAt :: ServerState -> Int -> Int -> Maybe String
+wordAt srv l c = case tokAt srv l c of
+  Just t -> case tokKind t of
+    TkIdent w -> Just w
+    _other -> Nothing
+  Nothing -> Nothing
+
+-- | Every same-word occurrence start in one server, sorted and
+-- duplicate-free. See Note [Slice 15 folding, selection, linked
+-- editing and workspace diagnostics].
+wordRanges :: ServerState -> String -> [(Int, Int)]
+wordRanges srv w =
+  sort (orderedNub [(tokLine t, tokCol t)
+                   | ch <- docChunks (srvDoc srv)
+                   , t <- chunkToks ch
+                   , hits t])
+  where
+    hits :: Tok -> Bool
+    hits t = case tokKind t of
+      TkIdent w2 -> w2 == w
+      _other -> False
+
+-- | Selection chain over the opened document: the innermost token
+-- span first, then the owning binder's declaration window (mirroring
+-- 'chunkSpan' columns). Unknown files, invalid positions and cursors
+-- on no token refuse fail-closed. Pure query. See Note [Slice 15
+-- folding, selection, linked editing and workspace diagnostics].
+singleSelectionRanges :: ServerState -> FileId -> Int -> Int
+                     -> Either String [SelectionRange]
+singleSelectionRanges srv file l c
+  | file /= srvFile srv = Left "select-unknown-file: unknown file"
+  | not (validPos l c) = Left "select-bad-position: invalid position"
+  | otherwise = case tokAt srv l c of
+      Nothing -> Left "select-no-symbol: no symbol at cursor"
+      Just t -> Right (tokenRange t : outer)
+  where
+    tokenRange :: Tok -> SelectionRange
+    tokenRange t = SelectionRange (tokLine t) (tokCol t)
+                                 (tokLine t)
+                                 (tokCol t + max 1 (length (tokText t)))
+    outer :: [SelectionRange]
+    outer = case stabCursor (srvIndex srv) file l c of
+      Just n -> case declRangeOf srv (symBinder srv n) of
+        Just (s, e) -> [SelectionRange s 0 e 1000]
+        Nothing -> []
+      Nothing -> []
+
+-- | Selection chain across home modules: the cursor resolves in the
+-- owning file's index, like 'workspaceDefinition'. Same fail-closed
+-- taxonomy with a @select-@ prefix. Pure query. See Note [Slice 15
+-- folding, selection, linked editing and workspace diagnostics].
+workspaceSelectionRanges :: Workspace -> FileId -> Int -> Int
+                        -> Either String [SelectionRange]
+workspaceSelectionRanges ws f l c = case Map.lookup f (wsFiles ws) of
+  Nothing -> Left "select-unknown-file: unknown file"
+  Just srv -> singleSelectionRanges srv f l c
+
+-- | Linked-editing ranges over the opened document: the identifier
+-- under the cursor plus every same-word occurrence start in the
+-- owning file. Unknown files, invalid positions and cursors on
+-- non-identifiers refuse fail-closed. Pure query. See Note [Slice 15
+-- folding, selection, linked editing and workspace diagnostics].
+singleLinkedEdit :: ServerState -> FileId -> Int -> Int
+                 -> Either String LinkedEdit
+singleLinkedEdit srv file l c
+  | file /= srvFile srv = Left "linked-unknown-file: unknown file"
+  | not (validPos l c) = Left "linked-bad-position: invalid position"
+  | otherwise = case wordAt srv l c of
+      Nothing -> Left "linked-no-word: no identifier at cursor"
+      Just w -> Right (LinkedEdit w (wordRanges srv w))
+
+-- | Linked-editing ranges across home modules, resolved in the owning
+-- file like 'workspaceDefinition'. Same fail-closed taxonomy with a
+-- @linked-@ prefix. Pure query. See Note [Slice 15 folding, selection,
+-- linked editing and workspace diagnostics].
+workspaceLinkedEditingRanges :: Workspace -> FileId -> Int -> Int
+                            -> Either String LinkedEdit
+workspaceLinkedEditingRanges ws f l c = case Map.lookup f (wsFiles ws) of
+  Nothing -> Left "linked-unknown-file: unknown file"
+  Just srv -> singleLinkedEdit srv f l c
+
+-- | Deterministic diagnostic order: @(file, line, message)@. Every
+-- push and every delta carries this order, so rapid sequences replay
+-- identically. See Note [Slice 15 folding, selection, linked editing
+-- and workspace diagnostics].
+sortDiagItems :: [(FileId, Int, String)] -> [(FileId, Int, String)]
+sortDiagItems = sort
+
+-- | Diff two diagnostic snapshots into sorted @(removed, added)@
+-- sets. Inputs need not be ordered. See Note [Slice 15 folding,
+-- selection, linked editing and workspace diagnostics].
+workspaceDiagDelta :: [(FileId, Int, String)] -> [(FileId, Int, String)]
+                  -> ([(FileId, Int, String)], [(FileId, Int, String)])
+workspaceDiagDelta old new =
+  let setOld = Set.fromList old
+      setNew = Set.fromList new
+  in (sort (Set.toList (setOld Set.\\ setNew))
+     ,sort (Set.toList (setNew Set.\\ setOld)))
+
+-- | Coalesce a rapid @didChange@ snapshot sequence into one net
+-- snapshot: the last snapshot wins per file, files union in 'FileId'
+-- order, items sort deterministically. Bounded single pass: only the
+-- net snapshot is retained, never the per-batch history. See Note
+-- [Slice 15 folding, selection, linked editing and workspace
+-- diagnostics].
+coalesceDiagBatches :: [[(FileId, Int, String)]]
+                    -> [(FileId, Int, String)]
+coalesceDiagBatches batches =
+  sortDiagItems (concatMap (latestFor batches) files)
+  where
+    files :: [FileId]
+    files = sort (orderedNub [f | b <- batches, (f, _l, _m) <- b])
+    latestFor :: [[(FileId, Int, String)]] -> FileId
+              -> [(FileId, Int, String)]
+    latestFor bs f = case reverse [b | b <- bs, mentions b] of
+      (b : _rest) -> [(g, l, m) | (g, l, m) <- b, g == f]
+      [] -> []
+      where
+        mentions :: [(FileId, Int, String)] -> Bool
+        mentions b = any (\(g, _l, _m) -> g == f) b
+
+-- | Content hash of a diagnostic snapshot for @resultId@: lowercase
+-- hex over the sorted items. See Note [Slice 15 folding, selection,
+-- linked editing and workspace diagnostics].
+workspaceDiagResultId :: [(FileId, Int, String)] -> String
+workspaceDiagResultId items = "diag-" ++ wordHex (hashStr' (show (sort items)))
+
+-- | Lowercase hex without a prefix; @0@ renders as @"0"@. Total.
+-- See Note [Slice 15 folding, selection, linked editing and workspace
+-- diagnostics].
+wordHex :: Word64 -> String
+wordHex w
+  | w == 0 = "0"
+  | otherwise = reverse (digits w)
+  where
+    digits :: Word64 -> String
+    digits 0 = []
+    digits n = hexDig (fromIntegral (n `mod` 16)) : digits (n `div` 16)
+
+-- | Workspace diagnostic report for @workspace/diagnostic@: the
+-- deterministically ordered items over the workspace (or one scoped
+-- file) plus the content @resultId@. A matching @previousResultId@
+-- coalesces to an empty item list with the same id (bounded: nothing
+-- is resent). An unknown scope refuses fail-closed. Pure query. See
+-- Note [Slice 15 folding, selection, linked editing and workspace
+-- diagnostics].
+workspaceDiagnosticReport :: Workspace -> Maybe FileId -> Maybe String
+                         -> Either String ([(FileId, Int, String)], String)
+workspaceDiagnosticReport ws mScope mPrev = case mScope of
+  Just f -> case Map.lookup f (wsFiles ws) of
+    Nothing -> Left "diag-unknown-file: unknown file"
+    Just _srv -> Right (answer (workspaceDiagnosticsFor ws (Just f)))
+  Nothing -> Right (answer (workspaceDiagnostics ws))
+  where
+    answer :: [(FileId, Int, String)] -> ([(FileId, Int, String)], String)
+    answer items =
+      let ordered = sortDiagItems items
+          cur = workspaceDiagResultId ordered
+      in case mPrev of
+           Just prev | prev == cur -> ([], cur)
+           _otherwise -> (ordered, cur)
+
+-- | Incremental cross-module invalidation for one edited file: the
+-- ABI-gated dirty set ('workspaceDirtyFiles') plus the refreshed
+-- diagnostics over exactly those files, in deterministic order. A
+-- signature-frozen edit rechecks only the edited file; a signature
+-- change cascades through every transitive importer. An unknown file
+-- plans nothing. Pure query. See Note [Slice 15 folding, selection,
+-- linked editing and workspace diagnostics].
+workspaceInvalidate :: Workspace -> FileId -> Bool
+                   -> ([FileId], [(FileId, Int, String)])
+workspaceInvalidate ws f sigChanged = case Map.lookup f (wsFiles ws) of
+  Nothing -> ([], [])
+  Just _srv ->
+    let dirty = workspaceDirtyFiles ws f sigChanged
+    in (dirty, sortDiagItems (workspaceRefreshDiagnostics ws dirty))
+
+-- | Validate and apply one line-span text edit to a home file: the
+-- 'workspaceEditFile' incremental path with a conservative cascade
+-- (a text edit is interface-opaque, so every transitive importer
+-- rechecks). The span is half-open @[startLine, endLine)@, matching
+-- 'applyEdit' (so @endLine == startLine@ inserts and
+-- @endLine == startLine + 1@ replaces one line). Unknown files and
+-- malformed ranges (non-positive lines, negative columns, an end
+-- before the start) refuse fail-closed with the workspace unchanged.
+-- See Note [Slice 15 folding, selection, linked editing and workspace
+-- diagnostics].
+workspaceApplyIncrementalEdit :: Workspace -> FileId -> Int -> Int -> Int
+                             -> Int -> [String]
+                             -> Either String ([FileId], Workspace)
+workspaceApplyIncrementalEdit ws f sl sc el ec newLs =
+  case Map.lookup f (wsFiles ws) of
+    Nothing -> Left "edit-unknown-file: unknown file"
+    Just _srv
+      | not (validRange sl sc el ec) ->
+          Left "edit-bad-range: invalid range"
+      | otherwise ->
+          let ws2 = workspaceEditFile ws f sl el newLs
+          in Right (workspaceDirtyFiles ws2 f True, ws2)
+
+-- | Parse a @file://N@ request URI to a 'FileId'. Anything else
+-- (missing prefix, non-numeric or negative suffix) is 'Nothing':
+-- the caller refuses it as an unknown file. See Note [Slice 15
+-- folding, selection, linked editing and workspace diagnostics].
+parseFileUri :: String -> Maybe FileId
+parseFileUri s = case splitAt 7 s of
+  ("file://", rest) -> case reads rest of
+    [(n, "")] | n >= 0 -> Just (fromIntegral (n :: Int))
+    _otherwise -> Nothing
+  _noScheme -> Nothing
+
+-- | Request file resolution: an explicit @uri@ wins over the legacy
+-- numeric @file@ field (defaulting to the opened file). An
+-- unparseable URI resolves to 'Nothing' (unknown file). See Note
+-- [Slice 15 folding, selection, linked editing and workspace
+-- diagnostics].
+resolveReqFile :: ServerState -> JVal -> Maybe FileId
+resolveReqFile srv v = case optStr v "uri" of
+  Just u -> parseFileUri u
+  Nothing -> Just (fromIntegral
+                    (fromMaybe (fromIntegral (srvFile srv)) (optInt v "file")))
+
+-- | @textDocument/foldingRange@: the opened document's folds, or a
+-- structured @-32602@ refusal for an unknown file. See Note [Slice 15
+-- folding, selection, linked editing and workspace diagnostics].
+foldingResp :: ServerState -> JVal -> String
+foldingResp srv msg =
+  let rid = reqId msg
+  in case resolveReqFile srv msg of
+       Just f | f == srvFile srv ->
+         respOk rid (foldingJson (singleFoldingRanges srv))
+       _otherwise ->
+         respErr rid (-32602) "folding-unknown-file: unknown file"
+
+-- | Render one fold list LSP-shaped. See Note [Slice 15 folding,
+-- selection, linked editing and workspace diagnostics].
+foldingJson :: [FoldingRange] -> String
+foldingJson rs =
+  "{\"ranges\":[" ++ intercalate "," (map item rs) ++ "]}"
+  where
+    item :: FoldingRange -> String
+    item r = "{\"startLine\":" ++ show (frStartLine r)
+             ++ ",\"endLine\":" ++ show (frEndLine r)
+             ++ ",\"kind\":\"" ++ jsonEscape (frKind r) ++ "\"}"
+
+-- | @textDocument/selectionRange@: the innermost-first chain with an
+-- LSP @parent@ spine, or a structured @-32602@ refusal. See Note
+-- [Slice 15 folding, selection, linked editing and workspace
+-- diagnostics].
+selectionResp :: ServerState -> JVal -> String
+selectionResp srv msg =
+  let rid = reqId msg
+      l = fromMaybe 0 (optInt msg "line")
+      c = fromMaybe 0 (optInt msg "col")
+  in case resolveReqFile srv msg of
+       Just f | f == srvFile srv -> case singleSelectionRanges srv f l c of
+         Right chain -> respOk rid (selectionJson chain)
+         Left err -> respErr rid (-32602) err
+       _otherwise ->
+         respErr rid (-32602) "select-unknown-file: unknown file"
+
+-- | Render one selection chain innermost-first with an LSP @parent@
+-- spine. See Note [Slice 15 folding, selection, linked editing and
+-- workspace diagnostics].
+selectionJson :: [SelectionRange] -> String
+selectionJson [] = "{\"selections\":[]}"
+selectionJson (r : rs) = "{\"selections\":[" ++ nest (r : rs) ++ "]}"
+  where
+    nest :: [SelectionRange] -> String
+    nest [] = "null"
+    nest (x : xs) =
+      "{\"startLine\":" ++ show (srLine x)
+      ++ ",\"startCol\":" ++ show (srCol x)
+      ++ ",\"endLine\":" ++ show (srEndLine x)
+      ++ ",\"endCol\":" ++ show (srEndCol x)
+      ++ parent xs ++ "}"
+    parent :: [SelectionRange] -> String
+    parent [] = ""
+    parent (y : ys) = ",\"parent\":" ++ nest (y : ys)
+
+-- | @textDocument/linkedEditingRange@: the word plus its ranges, or
+-- a structured @-32602@ refusal. See Note [Slice 15 folding, selection,
+-- linked editing and workspace diagnostics].
+linkedResp :: ServerState -> JVal -> String
+linkedResp srv msg =
+  let rid = reqId msg
+      l = fromMaybe 0 (optInt msg "line")
+      c = fromMaybe 0 (optInt msg "col")
+  in case resolveReqFile srv msg of
+       Just f | f == srvFile srv -> case singleLinkedEdit srv f l c of
+         Right le -> respOk rid (linkedJson le)
+         Left err -> respErr rid (-32602) err
+       _otherwise ->
+         respErr rid (-32602) "linked-unknown-file: unknown file"
+
+-- | Render one linked-editing response LSP-shaped. See Note [Slice 15
+-- folding, selection, linked editing and workspace diagnostics].
+linkedJson :: LinkedEdit -> String
+linkedJson le =
+  "{\"ranges\":[" ++ intercalate "," (map item (leRanges le)) ++ "]"
+  ++ ",\"wordPattern\":\"" ++ jsonEscape (leWord le) ++ "\"}"
+  where
+    item :: (Int, Int) -> String
+    item (l, c) =
+      "{\"startLine\":" ++ show l ++ ",\"startCol\":" ++ show c
+      ++ ",\"endLine\":" ++ show l
+      ++ ",\"endCol\":" ++ show (c + length (leWord le)) ++ "}"
+
+-- | @workspace/diagnostic@: the deterministically ordered items plus
+-- the content @resultId@ over the opened document (or its file
+-- scope), coalescing to empty items on a matching
+-- @previousResultId@. Unknown scopes refuse fail-closed. See Note
+-- [Slice 15 folding, selection, linked editing and workspace
+-- diagnostics].
+workspaceDiagnosticResp :: ServerState -> JVal -> String
+workspaceDiagnosticResp srv msg =
+  let rid = reqId msg
+      single = Workspace (Map.singleton (srvFile srv) srv)
+                         Map.empty Map.empty Map.empty
+      scope = case optStr msg "uri" of
+        Just u -> case parseFileUri u of
+          Just f -> Right (Just f)
+          Nothing -> Left "diag-unknown-file: unknown file"
+        Nothing -> case optInt msg "file" of
+          Just n -> Right (Just (fromIntegral n))
+          Nothing -> Right Nothing
+  in case scope of
+       Left err -> respErr rid (-32602) err
+       Right mScope -> case mScope of
+         Just f | f /= srvFile srv ->
+           respErr rid (-32602) "diag-unknown-file: unknown file"
+         _otherwise -> case workspaceDiagnosticReport single mScope
+                                                    (optStr msg "previousResultId") of
+           Right (items, cur) -> respOk rid (diagReportJson items cur)
+           Left err -> respErr rid (-32602) err
+
+-- | Render one diagnostic report: items plus @resultId@. See Note
+-- [Slice 15 folding, selection, linked editing and workspace
+-- diagnostics].
+diagReportJson :: [(FileId, Int, String)] -> String -> String
+diagReportJson items cur =
+  "{\"items\":[" ++ intercalate "," (map ditem items) ++ "]"
+  ++ ",\"resultId\":\"" ++ jsonEscape cur ++ "\"}"
+  where
+    ditem :: (FileId, Int, String) -> String
+    ditem (f, l, m) =
+      "{\"file\":" ++ show f ++ ",\"line\":" ++ show l
+      ++ ",\"message\":\"" ++ jsonEscape m ++ "\"}"
+
+-- | @textDocument/incrementalEdit@: validate one line-span edit over
+-- the opened document ('validRange'), rebuild its shards and push
+-- @publishDiagnostics@, acking @{"applied":true}@. Unknown files and
+-- malformed spans refuse with @-32602@ and leave the document
+-- untouched (no push). See Note [Slice 15 folding, selection, linked
+-- editing and workspace diagnostics].
+incrementalEditResp :: ServerState -> JVal -> (ServerState, [String])
+incrementalEditResp srv msg =
+  let rid = reqId msg
+  in case resolveReqFile srv msg of
+       Just f | f == srvFile srv ->
+         let mSl = optInt msg "startLine"
+             sl = fromMaybe 0 mSl
+             el = fromMaybe 0 (optInt msg "endLine")
+             sc = fromMaybe 0 (optInt msg "startCol")
+             ec = fromMaybe 0 (optInt msg "endCol")
+             txt = fromMaybe "" (optStr msg "text")
+         in if mSl /= Nothing && validRange sl sc el ec
+            then
+              let (doc', _stats) = applyEdit (srvDoc srv) sl el (lines txt)
+                  srv' = refreshWorld (srvDoc srv) (srv { srvDoc = doc' })
+                  body = "{\"uri\":\"file://1\",\"diagnostics\":["
+                         ++ intercalate ","
+                              (map diagJson (srvDiags srv')) ++ "]}"
+                  ack = case jField msg "id" of
+                    Just v -> case jInt v of
+                      Just i -> [respOk i "{\"applied\":true}"]
+                      Nothing -> []
+                    Nothing -> []
+              in (srv', notif "textDocument/publishDiagnostics" body : ack)
+            else (srv, [respErr rid (-32602) "edit-bad-range: invalid range"])
+       _otherwise -> (srv, [respErr rid (-32602)
+                                     "edit-unknown-file: unknown file"])
 

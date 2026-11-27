@@ -50,6 +50,10 @@ module GhcdMcpTools
   , mcpEvalShadow
   , mcpResolveQualified
   , mcpShadowSpan
+  , ShadowBinding (..)
+  , mcpShadowFuelMax
+  , mcpShadowInspect
+  , mcpHotSwapStatus
   , dapInspectSnapshot
   , toolNames
   , extraCallTools
@@ -758,6 +762,101 @@ mcpPrepareRename ep f l c
     mcpSpanArea sp = (spanEndLine sp - spanStartLine sp) * 1000
                      + (spanEndCol sp - spanStartCol sp)
 
+-- ---------------------------------------------------------------------------
+-- Slice 16 shadow inspection and hot-swap status
+-- ---------------------------------------------------------------------------
+--
+-- Note [Slice 16 MCP shadow inspection and hot-swap status]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mcpShadowInspect' answers @ghcd.shadow_inspect@ over one epoch: it
+-- resolves the head symbol (module-qualified via
+-- 'mcpResolveQualified', bare via 'lookupDeclByName') and describes
+-- its binding with the same state vocabulary as DAP 'ReqShadowInspect'
+-- (See Note [Slice 16 shadow-eval structured inspection and
+-- hot-swap generation] in 'GhcdDapEngine'): @"value"@ for an
+-- evaluated literal binding, @"thunk"@ for anything unevaluated, and
+-- @"blackholed"@ for a name the caller lists in @blackholes@
+-- (modeling a thunk owned by a paused fiber). The answer always
+-- carries @forced: False@: the peek never forces, exactly like
+-- 'mcpEvalShadow' and DAP @evaluate@ outside a @repl@ context. The
+-- fuel (0..'mcpShadowFuelMax', 64) bounds how many callee references
+-- the answer carries; a negative or over-cap fuel refuses fail-closed
+-- before any resolution. 'mcpHotSwapStatus' answers
+-- @ghcd.hotswap_status@: the epoch generation (the epoch id, minted
+-- atomically per speculation or commit), the file count and the
+-- declaration count, so a DAP client can install the generation via
+-- @hotSwap@ after a @.mstg@/@.ast@ reload. Both are pure queries over
+-- immutable snapshots. Empty symbols, malformed fuel and unknown
+-- files refuse with @shadow-@-prefixed messages (wired as @-32602@);
+-- unresolvable symbols keep the dispatcher code (@-32000@), matching
+-- the Slice 12 contract.
+--
+-- See Note [Slice 16 shadow-eval structured inspection and hot-swap
+-- generation] in 'GhcdDapEngine' for the shared state vocabulary.
+--
+-- See Note [Slice 12 cross-module type_at and eval_shadow] for the
+-- resolution and refusal contract this slice follows.
+
+-- | One structured shadow binding: the resolved name, the truncated
+-- signature, the shared evaluation state (@value@, @thunk@ or
+-- @blackholed@), the truncated symbolic render, the fuel-bounded
+-- callee references, and @forced@ (always 'False'). See Note
+-- [Slice 16 MCP shadow inspection and hot-swap status].
+data ShadowBinding = ShadowBinding
+  { sbName :: !String
+  , sbSig :: !String
+  , sbState :: !String
+  , sbRendered :: !String
+  , sbRefs :: ![String]
+  , sbForced :: !Bool
+  } deriving (Eq, Show)
+
+-- | Maximum shadow-inspection fuel: the most callee references one
+-- answer carries. See Note [Slice 16 MCP shadow inspection and hot-swap
+-- status].
+mcpShadowFuelMax :: Int
+mcpShadowFuelMax = 64
+
+-- | Shadow peek over one epoch: @(name, signature, state, rendered,
+-- references, forced)@ for the head symbol of a spelling, where
+-- @forced@ is always 'False' (nothing is ever forced). Caller-listed
+-- blackholes classify before the body shape; literal bodies classify
+-- as evaluated, everything else as thunks. Total and fail-closed.
+-- See Note [Slice 16 MCP shadow inspection and hot-swap status].
+mcpShadowInspect :: WorkspaceEpoch -> String -> [String] -> Int
+                 -> Either String ShadowBinding
+mcpShadowInspect ep spelling blackholes fuel
+  | null spelling =
+      Left ("shadow-bad-symbol: "
+            ++ "shadow_inspect needs a non-empty symbol")
+  | fuel < 0 || fuel > mcpShadowFuelMax =
+      Left ("shadow-bad-fuel: "
+            ++ "shadow_inspect fuel must be 0..64")
+  | otherwise = case mcpResolveQualified ep spelling of
+      Nothing -> Left ("shadow-unknown-symbol: unknown symbol: "
+                       ++ spelling)
+      Just d ->
+        let bodyE = either (const (Hole Nothing)) id (parseExpr (declBody d))
+            state
+              | declName d `elem` blackholes = "blackholed"
+              | otherwise = case bodyE of
+                  Lit _n -> "value"
+                  _otherBody -> "thunk"
+            callees = nub (freeFunRefs bodyE)
+        in Right (ShadowBinding (declName d)
+                   (truncateDetail slice12MaxDetail (declSig d))
+                   state
+                   (truncateDetail slice12MaxDetail (canonExpr bodyE))
+                   (take fuel callees)
+                   False)
+
+-- | Hot-swap status of one epoch: the generation (the epoch id), the
+-- file count and the declaration count. See Note [Slice 16 MCP
+-- shadow inspection and hot-swap status].
+mcpHotSwapStatus :: WorkspaceEpoch -> (Word64, Int, Int)
+mcpHotSwapStatus ep =
+  (epId ep, Map.size (epFiles ep), Map.size (epDecls ep))
+
 -- | 'True' for new names the rename plan must never introduce: empty
 -- text, reserved words, and operator spellings. Qualified @Q.name@
 -- spellings are refused separately as foreign. This is the same rule
@@ -1224,18 +1323,23 @@ toolNames =
 
 -- | Dispatcher methods additionally accepted by @tools/call@ beyond
 -- 'toolNames': the position query (@ghcd.type_at@), the shadow peek
--- (@ghcd.eval_shadow@), and the Slice 10 rename plan and token stream
--- (@ghcd.rename_plan@, @ghcd.tokens_full@). They stay out of
+-- (@ghcd.eval_shadow@), the Slice 10 rename plan and token stream
+-- (@ghcd.rename_plan@, @ghcd.tokens_full@), the Slice 11 symbol
+-- search, document symbols and call hierarchy, and the Slice 16
+-- shadow inspection and hot-swap status (@ghcd.shadow_inspect@,
+-- @ghcd.hotswap_status@). They stay out of
 -- @tools/list@, which reports exactly the ten normative tools (see
 -- Note [Position and shadow evaluation methods] and Note [Slice 10
--- MCP rename and token methods] in 'GhcdMcpJsonRpc', and Note
+-- MCP rename and token methods] in 'GhcdMcpJsonRpc', Note
 -- [Slice 11 MCP symbol search, document symbols and call hierarchy]
--- above).
+-- above, and Note [Slice 16 MCP shadow inspection and hot-swap
+-- status] above).
 extraCallTools :: [String]
 extraCallTools =
   ["ghcd.type_at", "ghcd.eval_shadow", "ghcd.rename_plan", "ghcd.tokens_full"
   , "ghcd.workspace_symbol", "ghcd.document_symbols", "ghcd.call_prepare"
-  , "ghcd.call_incoming", "ghcd.call_outgoing"]
+  , "ghcd.call_incoming", "ghcd.call_outgoing"
+  , "ghcd.shadow_inspect", "ghcd.hotswap_status"]
 
 -- ---------------------------------------------------------------------------
 -- Slice 4 code-intelligence tools

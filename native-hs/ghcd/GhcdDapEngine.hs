@@ -34,6 +34,14 @@ module GhcdDapEngine
   , liveHeap
   , livePausedSession
   , parkLiveThread
+    -- * Slice 16 shadow evaluation and hot-swap generation
+  , ShadowEvalContext (..)
+  , ShadowView (..)
+  , shadowFuelMax
+  , shadowContextOf
+  , shadowInspect
+  , shadowViewJson
+  , setGeneration
     -- * Requests / responses
   , DapRequest (..)
   , DapResponse (..)
@@ -60,7 +68,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (find, isSuffixOf)
+import Data.List (find, intercalate, isSuffixOf)
 import qualified Data.Map.Strict as Map
 import GhcdDapJson (Json (..))
 import GotInfoLayout
@@ -220,10 +228,11 @@ data Session = Session
   , sessGotTrapped :: [InfoId]
   , sessPaused :: [ThreadId]
   , sessConds :: Map.Map (String, Int) BpCond
+  , sessGeneration :: !Int
   } deriving (Eq, Show)
 
 emptySession :: Session
-emptySession = Session [] [] [] [] [] emptyRegistry [] [] Map.empty
+emptySession = Session [] [] [] [] [] emptyRegistry [] [] Map.empty 0
 
 addThread :: Session -> ThreadId -> ModelFiber -> Session
 addThread s tid f =
@@ -237,6 +246,7 @@ addThread s tid f =
     (sessGotTrapped s)
     (sessPaused s)
     (sessConds s)
+    (sessGeneration s)
 
 -- | Replace the model heap (total construction; no partial update).
 withHeap :: Session -> [(Int, HeapObj)] -> Session
@@ -251,6 +261,7 @@ withHeap s heap =
     (sessGotTrapped s)
     (sessPaused s)
     (sessConds s)
+    (sessGeneration s)
 
 -- | Replace the GOT registry and clear traps (total construction).
 withRegistry :: Session -> InfoRegistry -> Session
@@ -265,6 +276,7 @@ withRegistry s reg =
     []
     (sessPaused s)
     (sessConds s)
+    (sessGeneration s)
 
 setThreads :: Session -> [(ThreadId, ModelFiber)] -> Session
 setThreads s tf =
@@ -278,6 +290,7 @@ setThreads s tf =
     (sessGotTrapped s)
     (sessPaused s)
     (sessConds s)
+    (sessGeneration s)
 
 setFiberFrames :: ModelFiber -> [DapFrame] -> ModelFiber
 setFiberFrames f fr =
@@ -319,14 +332,17 @@ livePausedFiber = ModelFiber
   }
 
 -- | Heap behind the live paused fiber: an unevaluated thunk, a thunk
--- blackholed by the paused fiber, a constructor over a thunk id, and a
--- primitive. Total construction.
+-- blackholed by the paused fiber, a constructor over a thunk id, a
+-- primitive, and a self-cyclic constructor (the deterministic fuel-cap
+-- and cycle fixture for Slice 16 shadow inspection). Total
+-- construction.
 liveHeap :: [(Int, HeapObj)]
 liveHeap =
   [ (11, HThunk "Main.x" 1 2 Nothing)
   , (12, HThunk "Main.y" 0 1 (Just 1))
   , (13, HCon "Main.Cons" [11, 42])
   , (14, HPrim 42)
+  , (15, HCon "Main.Cyc" [15])
   ]
 
 -- | A session with exactly the live paused fiber parked (thread 1) over
@@ -348,7 +364,7 @@ parkLiveThread s = case lookupThread s 1 of
 
 -- ------------------------------------------------------- requests/responses
 
--- | The fifteen DAP requests of the Slice 4-6 surface. 'ReqToggleBp'
+-- | The eighteen DAP requests of the Slice 4-6 surface plus Slice 16. 'ReqToggleBp'
 -- models the native GOT-slot toggle (@ghcd --dap --toggle-bp <infoId>@).
 -- See Note [DAP GOT slot model]. The Slice 4 inspection requests
 -- ('ReqInspectPaused', 'ReqTsoState', 'ReqCostTrace') are read-only
@@ -356,6 +372,11 @@ parkLiveThread s = case lookupThread s 1 of
 -- cost-centre/eval trace. See Note [Paused TSO inspection]. The Slice 6
 -- 'ReqContinue' request resumes a paused thread with a read-only
 -- acknowledgement (no journal entry). See Note [DAP live session].
+-- The Slice 16 requests ('ReqShadowInspect', 'ReqHotSwap',
+-- 'ReqSyncBreakpoints') add fuel-capped structured value inspection
+-- and atomic hot-swap generation tracking without touching the
+-- Slice 4-6 shapes. See Note [Slice 16 shadow-eval structured
+-- inspection and hot-swap generation].
 data DapRequest
   = ReqSetBreakpoints String [Int]
   | ReqThreads
@@ -377,6 +398,9 @@ data DapRequest
   | ReqInspectPaused ThreadId
   | ReqTsoState ThreadId
   | ReqCostTrace ThreadId
+  | ReqShadowInspect ThreadId Int Int
+  | ReqHotSwap Int
+  | ReqSyncBreakpoints String [Int] Int
   deriving (Eq, Show)
 
 -- | One breakpoint condition: an optional watch expression plus an
@@ -418,21 +442,27 @@ frameToJson i f = JObj
       Nothing -> JNull)
   ]
 
--- | Peek-without-forcing renderer for the model heap: unevaluated thunks
--- render symbolically, blackholed thunks name their owner fiber, and no
--- model thunk is ever forced by rendering.
-peekHeap :: Session -> Int -> String
-peekHeap s varId = case lookup varId (sessHeap s) of
+-- | Peek-without-forcing renderer over a heap association list:
+-- unevaluated thunks render symbolically, blackholed thunks name their
+-- owner fiber, and no model thunk is ever forced by rendering.
+peekHeapList :: [(Int, HeapObj)] -> Int -> String
+peekHeapList heap varId = case lookup varId heap of
   Nothing -> "<unknown var " ++ show varId ++ ">"
   Just (HThunk name w r Nothing) ->
     "<thunk: " ++ name ++ " +env(" ++ show w ++ "W," ++ show r ++ "R)>"
-  Just (HThunk _ _ _ (Just k)) -> "<blackholed by paused Fiber #" ++ show k ++ ">"
+  Just (HThunk _name _w _r (Just k)) -> "<blackholed by paused Fiber #" ++ show k ++ ">"
   Just (HCon name fs) -> name ++ "(" ++ commaInts fs ++ ")"
   Just (HPrim n) -> show n
   where
     commaInts [] = []
     commaInts [x] = show x
     commaInts (x : xs) = show x ++ "," ++ commaInts xs
+
+-- | Peek-without-forcing renderer for the model heap: unevaluated thunks
+-- render symbolically, blackholed thunks name their owner fiber, and no
+-- model thunk is ever forced by rendering.
+peekHeap :: Session -> Int -> String
+peekHeap s = peekHeapList (sessHeap s)
 
 lookupThread :: Session -> ThreadId -> Maybe ModelFiber
 lookupThread s tid = lookup tid (sessThreads s)
@@ -452,6 +482,7 @@ pushJournal s =
     (sessGotTrapped s)
     (sessPaused s)
     (sessConds s)
+    (sessGeneration s)
 
 -- | Advance one cursor line (total construction; the call annotation only
 -- describes the line it was captured at).
@@ -603,6 +634,220 @@ resolveHeap s vid = case lookup vid (sessHeap s) of
       Just _found -> heapVar ("field" ++ show i) (peekHeap s fid) fid
       Nothing -> heapVar ("field" ++ show i) (show fid) 0
 
+-- ------------------------------------------- Slice 16 shadow evaluation
+
+-- Note [Slice 16 shadow-eval structured inspection and hot-swap generation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'ReqStackTrace', 'ReqScopes', 'ReqVariables' and 'ReqEvaluate' keep
+-- their exact Slice 4-6 response shapes (pinned by 'GhcdDapCheck'): the
+-- structured value inspection lives in the new 'ReqShadowInspect'
+-- request, which unifies the evaluated-vs-thunk distinction across the
+-- DAP and MCP surfaces with one shared state vocabulary
+-- (@value@/@thunk@/@blackholed@/@cyclic@/@fuel-exhausted@).
+--
+-- A 'ShadowEvalContext' is a pure snapshot of the heap plus a fuel
+-- budget: inspection never forces a thunk, never writes the committed
+-- heap, and the dispatch returns the session unchanged (the self-check
+-- pins @fst (dispatch s req) == s@ for every shadow request). The fuel
+-- ('shadowFuelMax', 64) bounds constructor-expansion depth; a negative
+-- or over-cap fuel refuses fail-closed (@bad fuel N@), an unknown
+-- reference refuses (@unknown variablesReference N@), and fuel 0 over
+-- a constructor answers the @fuel-exhausted@ view instead of
+-- suspending. Constructor fields that revisit an ancestor render
+-- @\<cyclic N\>@ and classify the whole view @cyclic@ (the live heap's
+-- id 15 is the deterministic self-cycle fixture). Thunks (including
+-- blackholed ones) and primitives cost no fuel: peeking never forces.
+--
+-- Hot-swap generation ('sessGeneration') counts the @.mstg@/@.ast@
+-- reloads observed by the session. 'ReqHotSwap' installs a generation
+-- atomically (one total construction, no torn state) and re-verifies
+-- every retained breakpoint line, so a reloaded target refreshes
+-- source breakpoints cleanly. 'ReqSyncBreakpoints' rebinds only when
+-- the client's generation matches the session's; anything else
+-- refuses @stale generation K (current G)@ with the session
+-- untouched. Every shadow and hot-swap answer carries its
+-- @generation@, so a client detects staleness deterministically. The
+-- MCP half ('GhcdMcpTools.mcpShadowInspect',
+-- 'GhcdMcpTools.mcpHotSwapStatus', @ghcd.shadow_inspect@,
+-- @ghcd.hotswap_status@) shares the state vocabulary; the MCP
+-- generation is the epoch id, which a DAP client installs via
+-- @hotSwap@ after a reload.
+--
+-- See Note [DAP variable references] for the reference scheme the
+-- shadow children reuse, and See Note [DAP live session] for the
+-- parked session the inspection observes.
+
+-- | Fuel budget for one shadow inspection: the maximum constructor
+-- expansion depth. See Note [Slice 16 shadow-eval structured
+-- inspection and hot-swap generation].
+shadowFuelMax :: Int
+shadowFuelMax = 64
+
+-- | A pure snapshot of the heap under inspection plus its fuel budget.
+-- Inspection reads this snapshot only: the committed RTS heap is
+-- never forced and never mutated. See Note [Slice 16 shadow-eval
+-- structured inspection and hot-swap generation].
+data ShadowEvalContext = ShadowEvalContext
+  { secHeap :: ![(Int, HeapObj)]
+  , secMaxFuel :: !Int
+  } deriving (Eq, Show)
+
+-- | Snapshot the session heap for shadow inspection (total: the
+-- committed heap is shared by pointer, never copied by value on
+-- this path, and never written). See Note [Slice 16 shadow-eval
+-- structured inspection and hot-swap generation].
+shadowContextOf :: Session -> ShadowEvalContext
+shadowContextOf s = ShadowEvalContext (sessHeap s) shadowFuelMax
+
+-- | One structured shadow view: an evaluated constructor or primitive
+-- with navigable children, an unevaluated thunk, a thunk blackholed
+-- by its owner fiber, a cyclic reference, or a fuel-exhausted
+-- expansion. 'forced' is always 'False' on the wire. See Note
+-- [Slice 16 shadow-eval structured inspection and hot-swap
+-- generation].
+data ShadowView
+  = ShValue !String ![(String, String, Int)]
+  | ShThunk !String
+  | ShBlackhole !ThreadId
+  | ShCyclic !Int
+  | ShFuelExhausted !Int
+  deriving (Eq, Show)
+
+-- | Inspect one heap reference under a fuel budget without forcing or
+-- mutating anything. Total and fail-closed: out-of-range fuel and
+-- unknown references refuse with stable messages. See Note [Slice 16
+-- shadow-eval structured inspection and hot-swap generation].
+shadowInspect :: ShadowEvalContext -> Int -> Int -> Either String ShadowView
+shadowInspect ctx ref fuel
+  | fuel < 0 || fuel > secMaxFuel ctx = Left ("bad fuel " ++ show fuel)
+  | otherwise = case lookup ref (secHeap ctx) of
+      Nothing -> Left ("unknown variablesReference " ++ show ref)
+      Just (HThunk name w r Nothing) ->
+        Right (ShThunk ("<thunk: " ++ name ++ " +env(" ++ show w ++ "W," ++ show r ++ "R)>"))
+      Just (HThunk _name _w _r (Just k)) -> Right (ShBlackhole k)
+      Just (HPrim n) -> Right (ShValue (show n) [])
+      Just (HCon _name _fs)
+        | fuel <= 0 -> Right (ShFuelExhausted ref)
+        | otherwise -> case renderDeep ctx [] fuel ref of
+            (_rendered, True) -> Right (ShCyclic ref)
+            (rendered, False) -> Right (ShValue rendered (childViews ctx ref))
+  where
+    childViews :: ShadowEvalContext -> Int -> [(String, String, Int)]
+    childViews c vid = case lookup vid (secHeap c) of
+      Just (HCon _name fs) -> zipWith (childView c) fs [0 :: Int ..]
+      Just (HThunk _name _w _r _bh) -> []
+      Just (HPrim _n) -> []
+      Nothing -> []
+    childView :: ShadowEvalContext -> Int -> Int -> (String, String, Int)
+    childView c fid i = case lookup fid (secHeap c) of
+      Just _found -> ("field" ++ show i, peekHeapList (secHeap c) fid, fid)
+      Nothing -> ("field" ++ show i, show fid, 0)
+
+-- | Deep constructor render under a depth budget with cycle
+-- detection: the second component reports whether any field
+-- revisited an ancestor. Thunks, blackholes and primitives render
+-- symbolically at any depth (peeking never forces). See Note [Slice
+-- 16 shadow-eval structured inspection and hot-swap generation].
+renderDeep :: ShadowEvalContext -> [Int] -> Int -> Int -> (String, Bool)
+renderDeep ctx visited depth vid = case lookup vid (secHeap ctx) of
+  Nothing -> (show vid, False)
+  Just (HThunk name w r Nothing) ->
+    ("<thunk: " ++ name ++ " +env(" ++ show w ++ "W," ++ show r ++ "R)>", False)
+  Just (HThunk _name _w _r (Just k)) ->
+    ("<blackholed by paused Fiber #" ++ show k ++ ">", False)
+  Just (HPrim n) -> (show n, False)
+  Just (HCon name fs)
+    | vid `elem` visited -> ("<cyclic " ++ show vid ++ ">", True)
+    | depth <= 0 -> ("<fuel-exhausted " ++ show vid ++ ">", False)
+    | otherwise ->
+        let (parts, sawCycle) = renderFields ctx (vid : visited) (depth - 1) fs
+        in (name ++ "(" ++ intercalate "," parts ++ ")", sawCycle)
+
+-- | Render one constructor field list at a shared depth budget. See
+-- Note [Slice 16 shadow-eval structured inspection and hot-swap
+-- generation].
+renderFields :: ShadowEvalContext -> [Int] -> Int -> [Int] -> ([String], Bool)
+renderFields _ctx _visited _depth [] = ([], False)
+renderFields ctx visited depth (f : fs) =
+  let (r1, c1) = renderDeep ctx visited depth f
+      (rs, c2) = renderFields ctx visited depth fs
+  in (r1 : rs, c1 || c2)
+
+-- | Wire rendering of one shadow view: the reference, the session
+-- generation, the shared state vocabulary, the symbolic render, the
+-- navigable children, and @forced: False@. See Note [Slice 16
+-- shadow-eval structured inspection and hot-swap generation].
+shadowViewJson :: Int -> Int -> ShadowView -> Json
+shadowViewJson gen ref view = JObj
+  [ ("variablesReference", jnum ref)
+  , ("generation", jnum gen)
+  , ("state", jstr (viewState view))
+  , ("result", jstr (viewRendered view))
+  , ("children", JArr (map childJson (viewChildren view)))
+  , ("forced", jbool False)
+  ]
+  where
+    viewState v = case v of
+      ShValue _rendered _children -> "value"
+      ShThunk _rendered -> "thunk"
+      ShBlackhole _owner -> "blackholed"
+      ShCyclic _at -> "cyclic"
+      ShFuelExhausted _at -> "fuel-exhausted"
+    viewRendered v = case v of
+      ShValue rendered _children -> rendered
+      ShThunk rendered -> rendered
+      ShBlackhole owner -> "<blackholed by paused Fiber #" ++ show owner ++ ">"
+      ShCyclic at -> "<cyclic " ++ show at ++ ">"
+      ShFuelExhausted at -> "<fuel-exhausted " ++ show at ++ ">"
+    viewChildren v = case v of
+      ShValue _rendered children -> children
+      ShThunk _rendered -> []
+      ShBlackhole _owner -> []
+      ShCyclic _at -> []
+      ShFuelExhausted _at -> []
+    childJson (name, rendered, childRef) = JObj
+      [ ("name", jstr name)
+      , ("value", jstr rendered)
+      , ("variablesReference", jnum childRef)
+      ]
+
+-- | Install a hot-swap generation atomically (one total
+-- construction). See Note [Slice 16 shadow-eval structured
+-- inspection and hot-swap generation].
+setGeneration :: Session -> Int -> Session
+setGeneration s g =
+  Session
+    (sessBreakpoints s)
+    (sessThreads s)
+    (sessHeap s)
+    (sessJournal s)
+    (sessEffects s)
+    (sessGotRegistry s)
+    (sessGotTrapped s)
+    (sessPaused s)
+    (sessConds s)
+    g
+
+-- | Install a breakpoint list with its condition-table pruning (the
+-- shared core of 'ReqSetBreakpoints' and 'ReqSyncBreakpoints').
+-- See Note [DAP pause and conditional breakpoints].
+applyBreakpoints :: Session -> String -> [Int] -> Session
+applyBreakpoints s file ls =
+  let bps = (file, ls) : filter ((/= file) . fst) (sessBreakpoints s)
+      live = [(f, l) | (f, lns) <- bps, l <- lns]
+      conds' = Map.filterWithKey (\(f, l) _cond -> (f, l) `elem` live) (sessConds s)
+  in Session bps (sessThreads s) (sessHeap s) (sessJournal s)
+       (sessEffects s) (sessGotRegistry s) (sessGotTrapped s)
+       (sessPaused s) conds' (sessGeneration s)
+
+-- | Verified-line payload shared by the breakpoint setters. See Note
+-- [DAP pause and conditional breakpoints].
+breakpointsJson :: [Int] -> Json
+breakpointsJson ls = JObj
+  [ ("breakpoints"
+    , JArr [ JObj [ ("verified", jbool True)
+                  , ("line", jnum l) ] | l <- ls ]) ]
+
 -- ------------------------------------------------- paused TSO inspection
 
 -- | TSO snapshot of one fiber (total: 'Nothing' for an unknown thread).
@@ -742,6 +987,7 @@ setPaused s p =
     (sessGotTrapped s)
     p
     (sessConds s)
+    (sessGeneration s)
 
 -- | Replace the breakpoint-condition table (total construction).
 -- See Note [DAP pause and conditional breakpoints].
@@ -757,6 +1003,7 @@ setConds s c =
     (sessGotTrapped s)
     (sessPaused s)
     c
+    (sessGeneration s)
 
 -- | Record one thread paused (idempotent).
 -- See Note [DAP pause and conditional breakpoints].
@@ -773,16 +1020,7 @@ resumeThread s tid = setPaused s (filter (/= tid) (sessPaused s))
 dispatch :: Session -> DapRequest -> (Session, DapResponse)
 dispatch s (ReqSetBreakpoints file ls) = case badBpLine ls of
   Just bad -> (s, RespError ("bad breakpoint line " ++ show bad))
-  Nothing ->
-    let bps = (file, ls) : filter ((/= file) . fst) (sessBreakpoints s)
-        live = [(f, l) | (f, lns) <- bps, l <- lns]
-        conds' = Map.filterWithKey (\(f, l) _cond -> (f, l) `elem` live) (sessConds s)
-    in ( Session bps (sessThreads s) (sessHeap s) (sessJournal s)
-             (sessEffects s) (sessGotRegistry s) (sessGotTrapped s)
-             (sessPaused s) conds'
-       , RespOk (JObj [ ("breakpoints"
-                        , JArr [ JObj [ ("verified", jbool True)
-                                      , ("line", jnum l) ] | l <- ls ]) ]))
+  Nothing -> (applyBreakpoints s file ls, RespOk (breakpointsJson ls))
 
 dispatch s ReqThreads =
   ( s
@@ -835,7 +1073,7 @@ dispatch s (ReqEvaluate tid expr forceInPlace) = case lookupThread s tid of
       ( Session (sessBreakpoints s) (sessThreads s) (sessHeap s) (sessJournal s)
           ((expr ++ " :: " ++ prim) : sessEffects s)
           (sessGotRegistry s) (sessGotTrapped s)
-          (sessPaused s) (sessConds s)
+          (sessPaused s) (sessConds s) (sessGeneration s)
       , RespOk (JObj [ ("result", jstr ("<effectful watch blocked: " ++ prim
                                        ++ " -- click Force In-Place to execute>"))
                      , ("type", jstr "fence") ]))
@@ -892,7 +1130,7 @@ dispatch s ReqStepBack = case sessJournal s of
   (snap : rest) ->
     let s' = Session (sessBreakpoints s) (sessThreads s) (sessHeap s) rest
           (sessEffects s) (sessGotRegistry s) (sessGotTrapped s)
-          (sessPaused s) (sessConds s)
+          (sessPaused s) (sessConds s) (sessGeneration s)
     in (restoreThreads s' snap, RespOk (JObj [("restored", jbool True)]))
 
 -- | 'ReqContinue': resume a paused thread with a read-only
@@ -980,6 +1218,48 @@ dispatch s (ReqCostTrace tid) = case costTraceJson s tid of
   Nothing -> (s, RespError ("unknown thread " ++ show tid))
   Just j -> (s, RespOk j)
 
+-- | 'ReqShadowInspect': fuel-capped structured value inspection over
+-- the shadow snapshot. Read-only: the session is returned unchanged.
+-- See Note [Slice 16 shadow-eval structured inspection and hot-swap
+-- generation].
+dispatch s (ReqShadowInspect tid ref fuel) = case lookupThread s tid of
+  Nothing -> (s, RespError ("unknown thread " ++ show tid))
+  Just _live -> case shadowInspect (shadowContextOf s) ref fuel of
+    Left err -> (s, RespError err)
+    Right view -> (s, RespOk (shadowViewJson (sessGeneration s) ref view))
+
+-- | 'ReqHotSwap': install a hot-swap generation atomically and
+-- re-verify every retained breakpoint line. See Note [Slice 16
+-- shadow-eval structured inspection and hot-swap generation].
+dispatch s (ReqHotSwap gen)
+  | gen < 0 = (s, RespError ("bad generation " ++ show gen))
+  | otherwise =
+      let s2 = setGeneration s gen
+      in (s2, RespOk (JObj
+           [ ("generation", jnum gen)
+           , ("breakpoints", JArr
+               [ JObj [ ("file", jstr f)
+                      , ("line", jnum l)
+                      , ("verified", jbool True) ]
+               | (f, ls) <- sessBreakpoints s2, l <- ls ]) ]))
+
+-- | 'ReqSyncBreakpoints': rebind a file's breakpoints only at a
+-- matching generation; a stale client refuses fail-closed with the
+-- session untouched. See Note [Slice 16 shadow-eval structured
+-- inspection and hot-swap generation].
+dispatch s (ReqSyncBreakpoints file ls known)
+  | known /= sessGeneration s =
+      (s, RespError ("stale generation " ++ show known
+                     ++ " (current " ++ show (sessGeneration s) ++ ")"))
+  | otherwise = case badBpLine ls of
+      Just bad -> (s, RespError ("bad breakpoint line " ++ show bad))
+      Nothing ->
+        ( applyBreakpoints s file ls
+        , RespOk (JObj [ ("generation", jnum known)
+                       , ("breakpoints", JArr
+                           [ JObj [ ("verified", jbool True)
+                                  , ("line", jnum l) ] | l <- ls ]) ]))
+
 dispatch s (ReqToggleBp rawId) = case toInfoId rawId of
   Nothing -> (s, RespError ("bad info id " ++ show rawId))
   Just iid -> case lookupCold iid (sessGotRegistry s) of
@@ -991,7 +1271,7 @@ dispatch s (ReqToggleBp rawId) = case toInfoId rawId of
             if isTrapped then filter (/= iid) trapped else iid : trapped
           s' = Session (sessBreakpoints s) (sessThreads s) (sessHeap s)
             (sessJournal s) (sessEffects s) (sessGotRegistry s) trapped'
-            (sessPaused s) (sessConds s)
+            (sessPaused s) (sessConds s) (sessGeneration s)
       in ( s'
          , RespOk (JObj [ ("infoId", jnum rawId)
                         , ("slot", jnum (gotSlotIndex iid))
