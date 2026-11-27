@@ -449,7 +449,8 @@ _FRONTEND_BOOL_FLAGS = frozenset({
 })
 
 # Flags taking a separate value token (``-package base``,
-# ``-outputdir DIR``, ...). The value is consumed with the flag and
+# ``-package-env FILE``, ``-outputdir DIR``, ...). The value is
+# consumed with the flag and
 # both ride verbatim -- literally, like GHC (even ``-optc -O2``,
 # whose value is dash-led). A trailing flag with no following token
 # rides lone: GHC itself reports the missing argument loudly
@@ -470,7 +471,7 @@ _FRONTEND_BOOL_FLAGS = frozenset({
 # value (testsuite ``package:T4806``), never ride as a joined
 # include path while its package name leaks into the sources.
 _FRONTEND_VALUE_FLAGS = frozenset({
-    "-package", "-package-id", "-package-db", "-hide-package", "-trust", "-distrust",
+    "-package", "-package-id", "-package-db", "-package-env", "-hide-package", "-trust", "-distrust",
     "-ignore-package", "-main-is", "-with-rtsopts",
     "-outputdir", "-odir", "-hidir", "-stubdir", "-dumpdir",
     "-hiedir", "-hpcdir", "-tmpdir",
@@ -1778,9 +1779,9 @@ def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
     ``-no-hs-main``/``-static``/``-hide-all-packages``/``-prof``,
     joined ``-D``/``-U``/``-I``/``-i`` and lone ``-I``/``-i``/
     ``-D``/``-U``/``-RTS``, ``-v<n>``, value-taking ``-package``/
-    ``-package-db``/``-main-is``/``-with-rtsopts``/``-outputdir``/
-    ``-odir``/``-hidir``/``-stubdir``/``-dumpdir``/``-fplugin``/
-    ``-dinline-check``/``-optc``/... pairs
+    ``-package-db``/``-package-env``/``-main-is``/``-with-rtsopts``/
+    ``-outputdir``/``-odir``/``-hidir``/``-stubdir``/``-dumpdir``/
+    ``-fplugin``/``-dinline-check``/``-optc``/... pairs
     (plus their ``=``-joined spellings), ``+RTS ... -RTS`` brackets,
     ``-rtsopts``/``-rtsopts=``, ``-j``/``-j<n>`` (normalized to
     ``-j1``, except invalid ``-j0`` which rides for GHC's own
@@ -2127,9 +2128,9 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     # driver, alongside the WO-COMPILE-TRIAGE passthrough shapes
     # (extended by WO-STDERR-FRONTEND-GAP: boolean -w/-haddock/-cpp/
     # -no-hs-main/-static/-hide-all-packages/-prof, -v<n> verbosity,
-    # value-taking -package/-package-db/-main-is/-with-rtsopts/
-    # -outputdir/-odir/-hidir/-stubdir/-dumpdir/-fplugin/
-    # -dinline-check/-optc/... pairs plus
+    # value-taking -package/-package-db/-package-env/-main-is/
+    # -with-rtsopts/-outputdir/-odir/-hidir/-stubdir/-dumpdir/
+    # -fplugin/-dinline-check/-optc/... pairs plus
     # their =-joined spellings, joined -D/-U/-I/-i and lone -I/-i/
     # -D/-U/-RTS, +RTS...-RTS brackets, -rtsopts/-rtsopts=, -j/-j<n>
     # (normalized to -j1 except invalid -j0), -m machine flags, and

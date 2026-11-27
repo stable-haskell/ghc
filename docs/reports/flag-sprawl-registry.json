@@ -7354,7 +7354,7 @@
       "default": "unset",
       "production_reads": 8,
       "production_mentions": 63,
-      "test_refs": 120,
+      "test_refs": 123,
       "override_refs": 3,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:21",
@@ -7596,7 +7596,7 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 878,
+          "line": 879,
           "role": "mention",
           "detail": "mention"
         }
@@ -11470,31 +11470,31 @@
       "defining": [
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 899,
+          "line": 900,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1412,
+          "line": 1413,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1435,
+          "line": 1436,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1737,
+          "line": 1738,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2199,
+          "line": 2200,
           "role": "mention",
           "detail": "mention"
         },
