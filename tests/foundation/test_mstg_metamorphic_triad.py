@@ -2,24 +2,26 @@
 """Metamorphic MstgOpt triad (INV-QUAL-003, INV-QUAL-007).
 
 Drives ``native-hs/mstg/MstgMetamorphicCheck.hs``: a deterministic seeded
-fuzzer generating 320 valid MSTG programs (expressions, let-bindings,
-closures, case-trees, primops) that verifies ``-dmstg-lint`` cleanliness
-BEFORE and AFTER every ``MstgOptGeneral`` pass plus ``eval before ==
-eval after`` semantics equivalence, with corrupt/cyclic/truncated
-negative mutations failing closed.
+fuzzer generating 400 valid MSTG programs (expressions, let-bindings,
+closures, case-trees, primops, manifest constructor/literal scrutiny)
+that verifies ``-dmstg-lint`` cleanliness BEFORE and AFTER every
+``MstgOptGeneral`` pass plus ``eval before == eval after`` semantics
+equivalence, with corrupt/cyclic/truncated negative mutations failing
+closed.
 
 Layout follows the INV-QUAL-007 ``+`` / ``-`` / regression triad:
 
-* regression pins: the verified-clean first-run contract (320 programs x
-  6 passes, 8 fail-closed negatives, deterministic seed base, exact
-  summary lines). No product defect was found: the first full run was
-  green, so the regression class pins verified-clean behavior rather
-  than a fixed bug. If a future run fails, the failing seed is the
-  reproducer.
+* regression pins: the verified-clean first-run contract (400 programs x
+  6 passes, 10 fail-closed negatives, deterministic seed base, exact
+  summary lines, nonzero R3 case-known site count). No product defect
+  was found: the first full run was green, so the regression class pins
+  verified-clean behavior rather than a fixed bug. If a future run
+  fails, the failing seed is the reproducer.
 * positives (``+``): the checker builds ``-Wall -Werror`` clean and every
   seeded program commutes through all six passes lint-clean with
-  identical evaluator outcomes.
-* negatives (``-``): all eight corrupt/cyclic/truncated mutations fail
+  identical evaluator outcomes; the M9/M10 families contribute R3
+  case-known elimination sites.
+* negatives (``-``): all ten corrupt/cyclic/truncated mutations fail
   closed (nonempty lint errors or evaluator refusal, never a crash or
   hang), and driver usage errors refuse with nonzero exit.
 
@@ -50,11 +52,16 @@ CHECK_SRC = REPO / "native-hs" / "mstg" / "MstgMetamorphicCheck.hs"
 BUILD_PACKAGES = ["base", "containers"]
 BUILD_INCLUDES = ["native-hs/mstg", "native-hs/jstg"]
 
-SUMMARY_LINE = "mmc: 320 programs x 6 passes, 8 negatives"
+SUMMARY_LINE = "mmc: 400 programs x 6 passes, 10 negatives"
 PASS_LINE = (
     "mmc: PASS (lint before/after every pass, "
     "eval equivalence, negatives fail closed)"
 )
+SITES_PREFIX = "mmc: case-known sites: "
+# Every direct/nested/default-first M9/M10 variant carries at least one
+# input R3 site; cascade variants fire post-R1. Floor keeps the pin
+# robust to seed-rotation while proving the tightening is exercised.
+MIN_CASE_KNOWN_SITES = 40
 
 EXPECTED_PASSES = [
     "lambda-lift",
@@ -72,6 +79,8 @@ EXPECTED_NEGATIVES = [
     "noncanonical-literal",
     "selector-out-of-range",
     "rec-depth-zero",
+    "case-alt-arity-mismatch",
+    "case-lit-alt-binds",
     "forced-blackhole",
     "truncated-missing-entry",
 ]
@@ -93,6 +102,13 @@ def find_checker():
     if cand.is_file():
         return str(cand)
     return None
+
+
+def _parse_sites(stdout):
+    for line in stdout.splitlines():
+        if line.startswith(SITES_PREFIX):
+            return int(line[len(SITES_PREFIX):].strip())
+    raise AssertionError("case-known sites line missing from checker output")
 
 
 def build_checker(ghc, out_dir):
@@ -136,11 +152,18 @@ class RegressionContractTest(unittest.TestCase):
 
     def test_program_count_and_dispatch(self):
         src = self._src()
-        self.assertIn("numPrograms = 320", src)
-        self.assertIn("`mod` 8", src)
+        self.assertIn("numPrograms = 400", src)
+        self.assertIn("`mod` 10", src)
         for family in ("genM1", "genM2", "genM3", "genM4",
-                       "genM5", "genM6", "genM7", "genM8"):
+                       "genM5", "genM6", "genM7", "genM8",
+                       "genM9", "genM10"):
             self.assertIn(family, src)
+
+    def test_case_known_site_reporting_wired(self):
+        src = self._src()
+        self.assertIn("countCaseKnownSites", src)
+        self.assertIn("totalCaseKnownSites", src)
+        self.assertIn("mmc: case-known sites: ", src)
 
     def test_all_six_general_passes_wired(self):
         src = self._src()
@@ -153,7 +176,7 @@ class RegressionContractTest(unittest.TestCase):
         self.assertIn("moGrinEvalDevirt", src)
         self.assertIn("moDemandProducerClone", src)
 
-    def test_all_eight_negatives_enumerated(self):
+    def test_all_ten_negatives_enumerated(self):
         src = self._src()
         for name in EXPECTED_NEGATIVES:
             self.assertIn('"%s"' % name, src)
@@ -173,6 +196,11 @@ class RegressionContractTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
         self.assertIn(SUMMARY_LINE, proc.stdout)
         self.assertIn(PASS_LINE, proc.stdout)
+        sites = _parse_sites(proc.stdout)
+        self.assertGreaterEqual(
+            sites, MIN_CASE_KNOWN_SITES,
+            "R3 tightening must be exercised across seeded inputs",
+        )
 
 
 class PositiveBuildAndCommuteTest(unittest.TestCase):
@@ -206,6 +234,11 @@ class PositiveBuildAndCommuteTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
         self.assertIn(SUMMARY_LINE, proc.stdout)
         self.assertIn(PASS_LINE, proc.stdout)
+        sites = _parse_sites(proc.stdout)
+        self.assertGreaterEqual(
+            sites, MIN_CASE_KNOWN_SITES,
+            "seeded inputs must exercise the R3 tightening",
+        )
 
 
 class NegativeRefusalTest(unittest.TestCase):

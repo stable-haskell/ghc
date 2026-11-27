@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Metamorphic @MSTG 3.0@ optimizer check: @-dmstg-lint@ cleanliness
 -- plus 'MstgEval' semantics equivalence across every 'MstgOptGeneral'
--- pass, over @320@ deterministically seeded programs, with corrupt,
+-- pass, over @400@ deterministically seeded programs, with corrupt,
 -- cyclic and truncated negative mutations refused fail-closed.
 --
 -- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
@@ -21,30 +21,37 @@ import System.IO (BufferMode (..), hPutStrLn, hSetBuffering, stderr, stdout)
 
 -- Note [Mmc Metamorphic Lint and Equivalence Fuzzing]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- A deterministic seeded generator ('Seed', 'Gen') builds @320@ lint-clean
--- 'MstgModule' programs (eight template families times forty seeds) over
+-- A deterministic seeded generator ('Seed', 'Gen') builds @400@ lint-clean
+-- 'MstgModule' programs (ten template families times forty seeds) over
 -- one shared table set (single-constructor 'PairT', multi-constructor
 -- 'ListT'\/'BoolT'): arithmetic diamonds, nested capturing closures,
 -- multi-way case trees, countdown recursion, even\/odd mutual recursion,
--- shared-thunk demand mixes, constructor scrutinee pipelines, and shared
--- multi-argument callees. Fresh locals come from the seed stream, top-level
--- binders are unit\/module-qualified globals, every nonrecursive group
--- holds exactly one binding, and literal spellings are canonical, so every
--- module is 'MstgLint'-clean by construction; the oracle re-checks that.
+-- shared-thunk demand mixes, constructor scrutinee pipelines, shared
+-- multi-argument callees, manifest-constructor scrutiny, and
+-- manifest-literal scrutiny. Fresh locals come from the seed stream,
+-- top-level binders are unit\/module-qualified globals, every
+-- nonrecursive group holds exactly one binding, and literal spellings are
+-- canonical, so every module is 'MstgLint'-clean by construction; the
+-- oracle re-checks that.
 --
 -- The metamorphic oracle ('checkProgram') lints the input once, snapshots
 -- the 'MstgEval' outcome, then runs each of the six 'MstgOptGeneral' pass
--- bodies in isolation ('lambdaLift', 'contify', 'strictFusion',
--- 'generalWorkerTier' at the @jvm25@ profile, 'grinEvalDevirt' and
--- 'demandProducerClone' at their default flags), demanding lint cleanliness
--- after every pass and exact outcome equality ('eval before == eval
--- after'). The evaluator's own bounded fuel classifies divergence as a
--- value ('Left'), so the oracle never hangs.
+-- bodies in isolation ('lambdaLift', 'contify', 'strictFusion' with R1
+-- producer inline, R2 accumulator sinking, and R3 case-of-known-value
+-- elimination, 'generalWorkerTier' at the @jvm25@ profile,
+-- 'grinEvalDevirt' and 'demandProducerClone' at their default flags),
+-- demanding lint cleanliness after every pass and exact outcome equality
+-- ('eval before == eval after'). The evaluator's own bounded fuel
+-- classifies divergence as a value ('Left'), so the oracle never hangs.
+-- 'countCaseKnownSites' reports the R3 elimination sites present across
+-- the seeded inputs, proving the tightening is exercised.
 --
 -- Negative mutations ('negatives') are corrupt (unknown constructor,
--- noncanonical literal, out-of-range selector, illegal recursion depth),
--- cyclic (a forced self-referential blackhole), duplicated (a repeated
--- top-level binder, an unbound variable reference), or truncated (a valid
+-- noncanonical literal, out-of-range selector, illegal recursion depth,
+-- case alternative arity mismatch), cyclic (a forced self-referential
+-- blackhole), duplicated (a repeated top-level binder, an unbound
+-- variable reference), ill-typed (a matching literal alternative that
+-- binds variables, which 'MstgEval' refuses), or truncated (a valid
 -- module evaluated at a missing entry) inputs. Each must fail closed: a
 -- nonempty 'lintErrors' list or an evaluator 'Left', never a crash or a
 -- hang.
@@ -527,11 +534,89 @@ genM8 = do
           (MLet False [MstgBind rs (MThunk rightCall)] (MOp (MPrimOp "+#") [MVarArg (binderIdent ls), MVarArg (binderIdent rs)] [rep] Nothing))
   return (mmcModule "M8" [MBindGroup False [fBind], MBindGroup False [topThunk mmcEntry [rep] combined]])
 
--- Program dispatcher: seed @i@ exercises family @(i mod 8)@, so @320@
--- consecutive seeds cover each of the eight families forty times.
+-- Template family M9: case over a manifest constructor scrutinee
+-- (exercises strict-fusion R3 'caseKnownValue'). A manifest 'PairT'
+-- application is scrutinized with the unique matching data head plus an
+-- optional dead default; seed-selected variants thread the producer
+-- through a single-use thunk (R1+R3 cascade) or nest a manifest
+-- literal case in the branch (double R3). Every variant keeps at
+-- least one firing R3 site with a dead case binder.
+-- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
+genM9 :: Gen MstgModule
+genM9 = do
+  op <- genArithOp
+  a <- genSmall
+  b <- genSmall
+  x <- freshB "x" liftedR
+  y <- freshB "y" liftedR
+  s <- freshB "s" liftedR
+  t <- freshB "t" liftedR
+  s2 <- freshB "s" intR
+  let leaf = MOp (MPrimOp op) [MVarArg (binderIdent x), MVarArg (binderIdent y)] [intR] Nothing
+  outerAlts <- genPairAlts x y leaf (MLit (numLit "int" 0))
+  let scrut = MCon pairC [numArg "int" (a + 1), numArg "int" (b + 2)]
+      direct = MCase scrut s (MAlgAlt pairT) outerAlts
+      -- Seed-fixed inner manifest literal case for the nesting
+      -- variant: matching binderless head plus a dead default.
+      inner =
+        MCase
+          (MLit (numLit "int" (a + 1)))
+          s2
+          (MPrimAlt intR)
+          [ MstgAlt (MLitAlt (numLit "int" (a + 1))) [] leaf
+          , MstgAlt MDefaultAlt [] (MLit (numLit "int" 0))
+          ]
+  variant <- genBelow 3
+  nestedAlts <- genPairAlts x y inner (MLit (numLit "int" 0))
+  let body
+        | variant == 0 = direct
+        | variant == 1 =
+            MLet
+              False
+              [MstgBind t (MThunk scrut)]
+              (MCase (MVar (binderIdent t)) s (MAlgAlt pairT) outerAlts)
+        | otherwise = MCase scrut s (MAlgAlt pairT) nestedAlts
+  return (mmcModule "M9" [MBindGroup False [topThunk mmcEntry [intR] body]])
+
+-- Template family M10: case over a manifest literal scrutinee
+-- (exercises strict-fusion R3 'matchLitAlt'). A canonical literal is
+-- scrutinized with the unique matching binderless head plus an
+-- optional dead default; seed-selected variants thread the literal
+-- through a single-use thunk (R1+R3 cascade) or place the dead
+-- default first in source order. Every variant keeps at least one
+-- firing R3 site with a dead case binder.
+-- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
+genM10 :: Gen MstgModule
+genM10 = do
+  repName <- genRepName
+  op <- genArithOp
+  n <- genSmall
+  k <- genSmall
+  s <- freshB "s" (MstgRep repName)
+  t <- freshB "t" (MstgRep repName)
+  let rep = MstgRep repName
+      litN = numLit repName (n + 1)
+      leaf = MOp (MPrimOp op) [numArg repName (n + 1), numArg repName (k + 2)] [rep] Nothing
+      match = MstgAlt (MLitAlt litN) [] leaf
+      defAlt = MstgAlt MDefaultAlt [] (MLit (numLit repName 0))
+  useDefault <- genBelow 2
+  variant <- genBelow 3
+  let altsOrdered = if useDefault == 0 then [match] else [match, defAlt]
+      body
+        | variant == 0 = MCase (MLit litN) s (MPrimAlt rep) altsOrdered
+        | variant == 1 =
+            MLet
+              False
+              [MstgBind t (MThunk (MLit litN))]
+              (MCase (MVar (binderIdent t)) s (MPrimAlt rep) altsOrdered)
+        | otherwise = MCase (MLit litN) s (MPrimAlt rep) [defAlt, match]
+  return (mmcModule "M10" [MBindGroup False [topThunk mmcEntry [rep] body]])
+
+-- Program dispatcher: seed @i@ exercises family @(i mod 10)@, so @400@
+-- consecutive seeds cover each of the ten families forty times.
 -- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
 genProgram :: Integer -> Gen MstgModule
-genProgram i = case i `mod` 8 of
+genProgram i = case i `mod` 10 of
   0 -> genM1
   1 -> genM2
   2 -> genM3
@@ -539,7 +624,9 @@ genProgram i = case i `mod` 8 of
   4 -> genM5
   5 -> genM6
   6 -> genM7
-  _ -> genM8
+  7 -> genM8
+  8 -> genM9
+  _ -> genM10
 
 -- Passes under test: every 'MstgOptGeneral' body, the gated pair at its
 -- default flag.
@@ -589,6 +676,8 @@ negatives =
   , ("noncanonical-literal", badLiteral, False)
   , ("selector-out-of-range", badSelector, False)
   , ("rec-depth-zero", badDepth, False)
+  , ("case-alt-arity-mismatch", badCaseArity, False)
+  , ("case-lit-alt-binds", badLitBinds, True)
   , ("forced-blackhole", blackhole, True)
   , ("truncated-missing-entry", truncated, True)
   ]
@@ -610,6 +699,48 @@ negatives =
       mmcModule "N5" [MBindGroup False [MstgBind (MstgBinder mmcEntry [intR] (Just False)) (MSelector 7 pairC (MLitArg (numLit "int" 1)))]]
     badDepth =
       mmcModule "N6" [MBindGroup False [topThunk mmcEntry [intR] (MPureRecCall (g "wMmcSelf") [] 0 [intR])]]
+    -- A known-constructor scrutiny whose data head binds one variable
+    -- against two fields: the arity gate in 'matchDataAlt' refuses it,
+    -- and '-dmstg-lint' rejects the module first (fail closed).
+    badCaseArity =
+      let sN = MstgBinder (localIdent "s" 9100) [liftedR] Nothing
+          xN = MstgBinder (localIdent "x" 9101) [liftedR] Nothing
+       in mmcModule
+            "N9"
+            [ MBindGroup
+                False
+                [ topThunk
+                    mmcEntry
+                    [intR]
+                    ( MCase
+                        (MCon pairC [numArg "int" 1, numArg "int" 2])
+                        sN
+                        (MAlgAlt pairT)
+                        [MstgAlt (MDataAlt pairC) [xN] (MVar (binderIdent xN))]
+                    )
+                ]
+            ]
+    -- A known-literal scrutiny whose matching head binds a variable:
+    -- lint-clean, but 'MstgEval' throws ("literal alternative binds no
+    -- variables") and 'matchLitAlt' refuses it (fail closed).
+    badLitBinds =
+      let sN = MstgBinder (localIdent "s" 9200) [intR] Nothing
+          bN = MstgBinder (localIdent "b" 9201) [intR] Nothing
+       in mmcModule
+            "N10"
+            [ MBindGroup
+                False
+                [ topThunk
+                    mmcEntry
+                    [intR]
+                    ( MCase
+                        (MLit (numLit "int" 5))
+                        sN
+                        (MPrimAlt intR)
+                        [MstgAlt (MLitAlt (numLit "int" 5)) [bN] (MVar (binderIdent bN))]
+                    )
+                ]
+            ]
     loopB = MstgBinder (localIdent "wLoop" 1) [liftedR] Nothing
     blackhole =
       mmcModule
@@ -635,10 +766,10 @@ checkNegative (name, mm, evalNeg)
       Right val -> ["negative " ++ name ++ ": evaluated to " ++ take 60 (show val)]
   | otherwise = ["negative " ++ name ++ ": passed -dmstg-lint and is not an eval negative"]
 
--- | Number of seeded programs (eight families times forty seeds).
+-- | Number of seeded programs (ten families times forty seeds).
 -- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
 numPrograms :: Integer
-numPrograms = 320
+numPrograms = 400
 
 -- | Seed base; family @(base + i) mod 8@ keeps dispatch stable.
 -- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
@@ -668,6 +799,17 @@ main = do
     ["--help"] -> putStrLn usageText
     _ -> runSuite
 
+-- | Total R3 elimination sites across the seeded inputs, proving the
+-- tightening is exercised (not merely present).
+-- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
+totalCaseKnownSites :: Int
+totalCaseKnownSites =
+  sum
+    [ countCaseKnownSites mm
+    | i <- [0 .. numPrograms - 1]
+    , let (mm, _) = runGen (genProgram i) (Seed (seedBase + i))
+    ]
+
 -- | Run the full metamorphic suite: seeded positives plus negatives.
 -- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
 runSuite :: IO ()
@@ -676,6 +818,7 @@ runSuite = do
       negFails = concatMap checkNegative negatives
       failures = progFails ++ negFails
   putStrLn ("mmc: " ++ show numPrograms ++ " programs x " ++ show (length mmcPasses) ++ " passes, " ++ show (length negatives) ++ " negatives")
+  putStrLn ("mmc: case-known sites: " ++ show totalCaseKnownSites)
   case failures of
     [] -> do
       putStrLn "mmc: PASS (lint before/after every pass, eval equivalence, negatives fail closed)"

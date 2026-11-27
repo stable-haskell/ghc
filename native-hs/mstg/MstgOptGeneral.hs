@@ -20,8 +20,10 @@
 --   deforestation. A constructor\/literal producer consumed once by a
 --   strict @case@ scrutinee is substituted at the use site; a
 --   single-use effect-free binding used in exactly one case branch is
---   sunk into that branch. Both rules are keyed on occurrence
---   cardinality and AST shape only.
+--   sunk into that branch; a @case@ over a manifest constructor or
+--   literal scrutinee selects its taken branch directly
+--   ('caseKnownValue'). All three rules are keyed on occurrence
+--   cardinality, arity agreement, and AST shape only.
 -- * 'passGeneralWorkerTier': totality\/lane-signature worker analysis.
 --   Eligible strict, total, scalar SCCs (size 1-8, all calls saturated)
 --   — including multi-scalar unboxed-tuple returning workers — have
@@ -65,6 +67,7 @@ module MstgOptGeneral
   , moDemandProducerClone
   , grinEvalDevirt
   , demandProducerClone
+  , countCaseKnownSites
   ) where
 
 import Data.List (isSuffixOf)
@@ -708,6 +711,15 @@ tryContify rec binds body = case traverse closureBody binds of
 -- cells, selectors, nullary closures) allocate without observable
 -- effects, so relocation preserves values; single cardinality avoids
 -- duplicating computations. Anything else is returned unchanged.
+--
+-- * R3 (case of known value): @case (C args) of { C xs -> rhs; _ ->
+--   ... }@ (or a literal scrutinee with its matching literal head)
+--   selects the taken branch directly, substituting the constructor
+--   fields for the branch binders. The alternative list must hold
+--   exactly the matching head plus dead defaults; the case binder must
+--   be dead in the branch; replacements must not capture, apply
+--   literals as callees, or strand nested closure free lists. See Note
+--   [Case-Known Constructor and Literal Elimination].
 strictFusion :: MstgModule -> MstgModule
 strictFusion mm = goFix (0 :: Int) mm
   where
@@ -733,7 +745,11 @@ strictFusion mm = goFix (0 :: Int) mm
 fuseExpr :: MstgExpr -> MstgExpr
 fuseExpr expr = case expr of
   MCase scrut binder altType alts ->
-    MCase (fuseExpr scrut) binder altType [MstgAlt con binders (fuseExpr rhs) | MstgAlt con binders rhs <- alts]
+    let scrut2 = fuseExpr scrut
+        alts2 = [MstgAlt con binders (fuseExpr rhs) | MstgAlt con binders rhs <- alts]
+     in case caseKnownValue scrut2 binder alts2 of
+          Just known -> fuseExpr known
+          Nothing -> MCase scrut2 binder altType alts2
   MLet rec binds body ->
     let binds2 = [MstgBind binder (fuseBindRhs rhs) | MstgBind binder rhs <- binds]
         body2 = fuseExpr body
@@ -894,6 +910,319 @@ effectFreeAlloc rhs = case rhs of
   MSelector _ _ _ -> True
   MClosure _ _ _ [] _ _ _ -> True
   MClosure _ _ _ _ _ _ _ -> False
+
+-- Note [Case-Known Constructor and Literal Elimination]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A @case@ scrutinizing a manifest constructor application or literal
+-- selects its taken branch at compile time, substituting the
+-- constructor fields for the branch binders:
+--
+-- @
+--   case (C v1 .. vn) of { C x1 .. xn -> rhs; _ -> ... }
+--     ==> rhs[x1 := v1, .., xn := vn]
+--   case L of { L -> rhs; _ -> ... } ==> rhs
+-- @
+--
+-- Every gate is keyed on AST shape, occurrence, and arity only; no
+-- gate inspects binder, constructor, primop, or literal identities or
+-- spellings. The rule fires only when all of the following hold:
+--
+-- * The scrutinee is a bare 'MCon' or 'MLit' node. Tick, charge, and
+--   allocation wrappers fail closed: they stay a runtime scrutiny.
+-- * The alternative list holds exactly one matching branch head (the
+--   scrutinee constructor with agreeing arity, or the equal literal
+--   with no binders); every remaining alternative is a dead
+--   'MDefaultAlt'. Any second data or literal head, any non-matching
+--   constructor head, or any data head under a literal scrutinee
+--   refuses. A preceding @"(#"@-style unboxed-tuple head, or a
+--   preceding data head ahead of a literal match in source order, can
+--   shadow or throw in 'MstgEval', so only the single-head shape is
+--   eliminated.
+-- * The case binder is dead in the taken branch: it would otherwise
+--   lose its binding when the scrutiny disappears.
+-- * No replacement variable is rebound inside the taken branch
+--   (capture would change meanings), no two branch binders share an
+--   identity, no literal replaces a binder applied in function
+--   position (a literal is not a callee), and no nested closure
+--   declares a replaced binder in its free list (the binder leaves
+--   scope with the scrutiny, which would fail @-dmstg-lint@ scope
+--   checks).
+--
+-- Soundness follows 'MstgEval' forcing semantics directly: the
+-- scrutinee is already a value, so exactly the matching branch runs
+-- (a default can only fire when no branch matches, which is
+-- impossible here). Field substitution splices atomic variables and
+-- literals, preserving sharing, laziness, and evaluation order. The
+-- rewrite strictly removes one 'MCase' node while substitution only
+-- copies atomic arguments, so bottom-up application terminates; the
+-- surrounding fixpoint additionally caps iterations. 'MstgLint'
+-- cleanliness is preserved by construction: every introduced
+-- occurrence is a scope-resident variable or a canonical literal
+-- spelling, binder structure is otherwise untouched, constructor
+-- argument counts are unchanged, and no slice-valued variable can
+-- enter through the scrutinee (it would already fail lint there).
+--
+-- See Note [Case-Known Constructor and Literal Elimination] at
+-- 'caseKnownValue' for the rule entry point.
+
+-- | R3 (case of known value) entry point: eliminate a @case@ over a
+-- manifest constructor or literal scrutinee. Anything else (including
+-- a second or non-matching branch head, a live case binder, or a
+-- capture, callee, or free-list hazard) returns 'Nothing' and the
+-- scrutiny stays (fail closed).
+-- See Note [Case-Known Constructor and Literal Elimination].
+caseKnownValue :: MstgExpr -> MstgBinder -> [MstgAlt] -> Maybe MstgExpr
+caseKnownValue scrut binder alts = case scrut of
+  MCon con args -> case matchDataAlt con alts of
+    Just (binders, rhs)
+      | length binders == length args
+      , binderIdent binder `Set.notMember` freeVarsExprSet rhs ->
+          substFieldArgs (zip (map binderIdent binders) args) rhs
+    _ -> Nothing
+  MLit lit -> case matchLitAlt lit alts of
+    Just rhs
+      | binderIdent binder `Set.notMember` freeVarsExprSet rhs -> Just rhs
+    _ -> Nothing
+  _ -> Nothing
+
+-- | Whether a @case@ is a 'caseKnownValue' elimination site. A thin
+-- wrapper over the rule itself, so the reported count always agrees
+-- with actual firing behavior.
+-- See Note [Case-Known Constructor and Literal Elimination].
+isCaseKnownSite :: MstgExpr -> MstgBinder -> [MstgAlt] -> Bool
+isCaseKnownSite scrut binder alts = case caseKnownValue scrut binder alts of
+  Just _ -> True
+  Nothing -> False
+
+-- | Count of 'caseKnownValue' elimination sites in a module: 'MCase'
+-- nodes over a bare 'MCon' or 'MLit' scrutinee whose alternative list
+-- holds the unique matching head. A structural testing query keyed on
+-- AST shape only; the metamorphic checker reports it to prove the R3
+-- tightening is exercised across seeded programs.
+-- See Note [Case-Known Constructor and Literal Elimination].
+countCaseKnownSites :: MstgModule -> Int
+countCaseKnownSites mm = sum (map countItem (mstgItems mm))
+  where
+    countItem (MBindGroup _ binds) = sum (map countBind binds)
+    countItem (MStringItem _ _) = 0
+    countBind (MstgBind _ rhs) = countRhs rhs
+    countRhs rhs = case rhs of
+      MClosure _ _ _ _ body _ _ -> countExpr body
+      MConRhs _ _ _ _ -> 0
+      MThunk body -> countExpr body
+      MSingleEntry body -> countExpr body
+      MSelector _ _ _ -> 0
+    countExpr e = here e + rest e
+      where
+        rest (MCase scrut _ _ alts) =
+          countExpr scrut + sum [countExpr altRhs | MstgAlt _ _ altRhs <- alts]
+        rest (MLet _ binds body) =
+          sum [countRhs rhs2 | MstgBind _ rhs2 <- binds] + countExpr body
+        rest (MLetNoEscape _ binds body) =
+          sum [countRhs rhs2 | MstgBind _ rhs2 <- binds] + countExpr body
+        rest (MTick _ body) = countExpr body
+        rest (MSpeculativeEval _ fast fallback) = countExpr fast + countExpr fallback
+        rest (MTmcLoop _ _ nil _ _ _) = countExpr nil
+        rest (MSimdCountedLoop _ _ _ body) = countExpr body
+        rest (MChargeBytes _ body) = countExpr body
+        rest (MApp _ _) = 0
+        rest (MVar _) = 0
+        rest (MLit _) = 0
+        rest (MCon _ _) = 0
+        rest (MOp _ _ _ _) = 0
+        rest (MDirectCall _ _ _) = 0
+        rest (MPureRecCall _ _ _ _) = 0
+        rest (MUnboxedReturn _ _) = 0
+        rest (MAllocCon _ _ _) = 0
+        rest (MAllocSelector _ _ _) = 0
+        rest (MRegionVirtualCon _ _) = 0
+        rest (MManagedSlice _ _ _) = 0
+        rest (MMakeHaskellWeak _ _ _) = 0
+    here e = case e of
+      MCase scrut binder _ alts -> if isCaseKnownSite scrut binder alts then 1 else 0
+      MLet _ _ _ -> 0
+      MLetNoEscape _ _ _ -> 0
+      MTick _ _ -> 0
+      MSpeculativeEval _ _ _ -> 0
+      MTmcLoop _ _ _ _ _ _ -> 0
+      MSimdCountedLoop _ _ _ _ -> 0
+      MChargeBytes _ _ -> 0
+      MApp _ _ -> 0
+      MVar _ -> 0
+      MLit _ -> 0
+      MCon _ _ -> 0
+      MOp _ _ _ _ -> 0
+      MDirectCall _ _ _ -> 0
+      MPureRecCall _ _ _ _ -> 0
+      MUnboxedReturn _ _ -> 0
+      MAllocCon _ _ _ -> 0
+      MAllocSelector _ _ _ -> 0
+      MRegionVirtualCon _ _ -> 0
+      MManagedSlice _ _ _ -> 0
+      MMakeHaskellWeak _ _ _ -> 0
+
+-- | The taken branch of a known-constructor scrutiny: exactly one
+-- 'MDataAlt' head equal to the scrutinee constructor, with every
+-- remaining alternative a dead 'MDefaultAlt'. Any other list shape
+-- fails closed ('Nothing').
+-- See Note [Case-Known Constructor and Literal Elimination].
+matchDataAlt :: MstgIdent -> [MstgAlt] -> Maybe ([MstgBinder], MstgExpr)
+matchDataAlt want = go Nothing
+  where
+    go found [] = found
+    go found (MstgAlt altCon binders rhs : rest) = case altCon of
+      MDataAlt got -> case found of
+        Just _ -> Nothing
+        Nothing
+          | got == want -> go (Just (binders, rhs)) rest
+          | otherwise -> Nothing
+      MDefaultAlt -> go found rest
+      MLitAlt _ -> Nothing
+
+-- | The taken branch of a known-literal scrutiny: exactly one
+-- 'MLitAlt' head equal to the scrutinee literal and binding nothing,
+-- with every remaining alternative a dead 'MDefaultAlt'. A 'MDataAlt'
+-- head anywhere refuses: ahead of the literal match in source order
+-- it would throw in 'MstgEval' ("data alternative against
+-- non-constructor scrutinee"), so the list is not provably equivalent
+-- to the taken branch alone.
+-- See Note [Case-Known Constructor and Literal Elimination].
+matchLitAlt :: MstgLit -> [MstgAlt] -> Maybe MstgExpr
+matchLitAlt want = go Nothing
+  where
+    go found [] = found
+    go found (MstgAlt altCon binders rhs : rest) = case altCon of
+      MLitAlt got -> case found of
+        Just _ -> Nothing
+        Nothing
+          | got == want && null binders -> go (Just rhs) rest
+          | otherwise -> Nothing
+      MDefaultAlt -> go found rest
+      MDataAlt _ -> Nothing
+
+-- | Capture-avoiding substitution of constructor-field arguments for
+-- the taken branch's binders, rewriting bare-variable ('MVar'),
+-- argument-position ('MVarArg'), and variable-callee function
+-- occurrences; occurrences under a rebinding of the replaced binder
+-- keep the inner meaning. Refuses ('Nothing') on duplicate branch
+-- binders, on a literal replacing a binder applied in function
+-- position, on any capture of a replacement variable, or when a
+-- nested closure declares a replaced binder free (the binder leaves
+-- scope with the scrutiny).
+-- See Note [Case-Known Constructor and Literal Elimination].
+substFieldArgs :: [(MstgIdent, MstgArg)] -> MstgExpr -> Maybe MstgExpr
+substFieldArgs pairs rhs
+  | null pairs = Just rhs
+  | length pairs /= Set.size targets = Nothing
+  | not (Set.null (litFuns `Set.intersection` appliedFunIdents rhs)) = Nothing
+  | not (Set.null (captured `Set.intersection` boundIdentsExpr rhs)) = Nothing
+  | not (Set.null (targets `Set.intersection` nestedFree rhs)) = Nothing
+  | otherwise = Just (go Set.empty rhs)
+  where
+    targets = Set.fromList (map fst pairs)
+    litFuns = Set.fromList [v | (v, MLitArg _) <- pairs]
+    captured = Set.unions [freeArg a | (_, a) <- pairs]
+    sub = Map.fromList pairs
+    freeArg (MVarArg v) = Set.singleton v
+    freeArg (MLitArg _) = Set.empty
+    goFun blocked fun
+      | fun `Set.member` blocked = fun
+      | otherwise = case Map.lookup fun sub of
+          Just (MVarArg v2) -> v2
+          _ -> fun
+    goVar blocked v
+      | v `Set.member` blocked = MVar v
+      | otherwise = case Map.lookup v sub of
+          Just (MVarArg v2) -> MVar v2
+          Just (MLitArg l) -> MLit l
+          Nothing -> MVar v
+    goArg blocked arg = case arg of
+      MVarArg v
+        | v `Set.member` blocked -> arg
+        | otherwise -> case Map.lookup v sub of
+            Just replacement -> replacement
+            Nothing -> arg
+      MLitArg _ -> arg
+    go blocked e = case e of
+      MApp fun args -> MApp (goFun blocked fun) (map (goArg blocked) args)
+      MVar v -> goVar blocked v
+      MLit _ -> e
+      MCon con args -> MCon con (map (goArg blocked) args)
+      MOp op args reps tycon -> MOp op (map (goArg blocked) args) reps tycon
+      MCase scrut binder altType alts ->
+        MCase (go blocked scrut) binder altType
+          [MstgAlt altCon bs (go (hideList (binder : bs) blocked) altRhs) | MstgAlt altCon bs altRhs <- alts]
+      MLet rec binds body ->
+        MLet rec (map (goBind blocked) binds) (go (hideBinds binds blocked) body)
+      MLetNoEscape rec binds body ->
+        MLetNoEscape rec (map (goBind blocked) binds) (go (hideBinds binds blocked) body)
+      MTick tick body -> MTick tick (go blocked body)
+      MDirectCall fun args reps -> MDirectCall (goFun blocked fun) (map (goArg blocked) args) reps
+      MPureRecCall fun args depth reps -> MPureRecCall (goFun blocked fun) (map (goArg blocked) args) depth reps
+      MUnboxedReturn con args -> MUnboxedReturn con (map (goArg blocked) args)
+      MAllocCon mode con args -> MAllocCon mode con (map (goArg blocked) args)
+      MAllocSelector field con scrut -> MAllocSelector field con (goArg blocked scrut)
+      MSpeculativeEval budget fast fallback ->
+        MSpeculativeEval budget (go blocked fast) (go blocked fallback)
+      MRegionVirtualCon con args -> MRegionVirtualCon con (map (goArg blocked) args)
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        MTmcLoop hole (goArg blocked input) (go (hideOne hole blocked) nil) cons (goFun blocked elemFn) (goFun blocked tailFn)
+      MManagedSlice owner off len ->
+        MManagedSlice (goArg blocked owner) (goArg blocked off) (goArg blocked len)
+      MSimdCountedLoop width idx bound body ->
+        MSimdCountedLoop width idx (goArg blocked bound) (go (hideOne idx blocked) body)
+      MMakeHaskellWeak key val fin ->
+        MMakeHaskellWeak (goArg blocked key) (goArg blocked val) (fmap (goArg blocked) fin)
+      MChargeBytes n body -> MChargeBytes n (go blocked body)
+    goBind blocked (MstgBind binder rhs2) = MstgBind binder (goRhs (hideOne binder blocked) rhs2)
+    goRhs blocked rhs2 = case rhs2 of
+      MClosure u c free args body tr dd ->
+        MClosure u c free args (go (hideList args blocked) body) tr dd
+      MConRhs c con args ticks -> MConRhs c con (map (goArg blocked) args) ticks
+      MThunk body -> MThunk (go blocked body)
+      MSingleEntry body -> MSingleEntry (go blocked body)
+      MSelector field con scrut -> MSelector field con (goArg blocked scrut)
+    hideOne binder blocked = Set.insert (binderIdent binder) blocked
+    hideList binders blocked = foldr (Set.insert . binderIdent) blocked binders
+    hideBinds binds blocked = hideList [binder | MstgBind binder _ <- binds] blocked
+    -- | Every free-list identity declared by a nested closure anywhere
+    -- inside the branch. A declared binder that the rewrite removes
+    -- would fail @-dmstg-lint@ scope checks, so any overlap with the
+    -- replaced binders refuses the whole rewrite.
+    -- See Note [Case-Known Constructor and Literal Elimination].
+    nestedFree :: MstgExpr -> Set.Set MstgIdent
+    nestedFree e = case e of
+      MCase scrut _ _ alts ->
+        Set.unions (nestedFree scrut : [nestedFree altRhs | MstgAlt _ _ altRhs <- alts])
+      MLet _ binds body ->
+        Set.unions ([nestedFreeRhs rhs2 | MstgBind _ rhs2 <- binds] ++ [nestedFree body])
+      MLetNoEscape _ binds body ->
+        Set.unions ([nestedFreeRhs rhs2 | MstgBind _ rhs2 <- binds] ++ [nestedFree body])
+      MTick _ body -> nestedFree body
+      MSpeculativeEval _ fast fallback -> nestedFree fast `Set.union` nestedFree fallback
+      MTmcLoop _ _ nil _ _ _ -> nestedFree nil
+      MSimdCountedLoop _ _ _ body -> nestedFree body
+      MChargeBytes _ body -> nestedFree body
+      MApp _ _ -> Set.empty
+      MVar _ -> Set.empty
+      MLit _ -> Set.empty
+      MCon _ _ -> Set.empty
+      MOp _ _ _ _ -> Set.empty
+      MDirectCall _ _ _ -> Set.empty
+      MPureRecCall _ _ _ _ -> Set.empty
+      MUnboxedReturn _ _ -> Set.empty
+      MAllocCon _ _ _ -> Set.empty
+      MAllocSelector _ _ _ -> Set.empty
+      MRegionVirtualCon _ _ -> Set.empty
+      MManagedSlice _ _ _ -> Set.empty
+      MMakeHaskellWeak _ _ _ -> Set.empty
+    nestedFreeRhs :: MstgRhs -> Set.Set MstgIdent
+    nestedFreeRhs rhs2 = case rhs2 of
+      MClosure _ _ free _ body _ _ -> Set.fromList free `Set.union` nestedFree body
+      MConRhs _ _ _ _ -> Set.empty
+      MThunk body -> nestedFree body
+      MSingleEntry body -> nestedFree body
+      MSelector _ _ _ -> Set.empty
 
 -- Pass 4: general worker tiering (totality/lane-signature direct workers).
 --------------------------------------------------------------------------------

@@ -656,7 +656,7 @@
       "bucket": "keep-diagnostic",
       "rationale": "Load-bearing diagnostic/verification/profiling switch.",
       "default": "off (opt-in MSTG lint pass)",
-      "production_reads": 55,
+      "production_reads": 58,
       "production_mentions": 0,
       "test_refs": 10,
       "override_refs": 0,
@@ -876,31 +876,31 @@
         },
         {
           "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
-          "line": 562,
+          "line": 649,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
-          "line": 569,
+          "line": 656,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
-          "line": 636,
+          "line": 704,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
+          "line": 767,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg/MstgMetamorphicFuzzCheck.hs",
           "line": 6,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/mstg/MstgMetamorphicFuzzCheck.hs",
-          "line": 18,
           "role": "read",
           "detail": "flag"
         }
