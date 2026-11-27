@@ -1208,11 +1208,11 @@ class JavaSlice13Gate(unittest.TestCase):
                        "java.net.Socket", "java.lang.Process", "SocketChannel"):
             self.assertNotIn(banned, hook,
                              "hook must not spawn processes or sockets: " + banned)
-        # Zero collision: the shared chokepoint files stay hook-free, and
-        # the hook never binds itself ambiently.
+        # Zero collision: the generic seam files and SourceDriver stay
+        # hook-free, and the hook never binds itself ambiently; Batch 38
+        # Slot 2B intentionally binds PureThPhaseHook in DriverPipeline.
         for path, needle in (
             (ROOT / "jvm/compiler/src/ghcjvm/compiler/driver/DriverPhaseHooks.java", "PureTh"),
-            (ROOT / "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java", "PureTh"),
             (ROOT / "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java", "PureTh"),
             (ROOT / "frontend/src/GhcJvm/Frontend/PhaseHooks.hs", "PureThSplice"),
         ):

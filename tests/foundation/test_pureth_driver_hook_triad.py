@@ -271,17 +271,14 @@ class JavaPureThPhaseHook(unittest.TestCase):
                        "java.net.Socket", "java.lang.Process", "SocketChannel"):
             self.assertNotIn(banned, hook,
                              "hook must not spawn processes or sockets: " + banned)
-        # Zero collision: the shared chokepoint files gain no hook wiring.
-        # The Java seam/pipeline stay PureTH-free; the Haskell seam
-        # legitimately documents the generic splice slot, so it must
-        # only stay free of this track's concrete module reference.
+        # Zero collision: the generic seam files and SourceDriver stay
+        # PureTH-free; Batch 38 Slot 2B intentionally binds PureThPhaseHook
+        # inside DriverPipeline (tested in test_p3_th_compile_timeout_triad).
         self.assertNotIn("PureTh", JAVA_SEAM.read_text(encoding="utf-8"),
                          "seam file must stay PureTH-free")
-        self.assertNotIn("PureTh", JAVA_PIPE.read_text(encoding="utf-8"),
-                         "pipeline file must stay PureTH-free")
         self.assertNotIn("PureThSplice", HS_SEAM.read_text(encoding="utf-8"),
                          "frontend seam file must stay unwired")
-        # Opt-in: the hook never binds itself ambiently.
+        # Opt-in at the hook module itself: the hook never binds itself ambiently.
         self.assertNotIn("DriverPhaseHooks.bind", hook,
                          "hook must stay opt-in, never self-bind")
 
