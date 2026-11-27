@@ -492,6 +492,30 @@
       "slice_id": "jvm-temurin-optasm-j8",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 16,
+      "completed_at": "2026-11-27T19:03:41.460711+09:00",
+      "delta_min": -9,
+      "est_min": 25,
+      "notes": "",
+      "ratio": 0.64,
+      "resource_class": "M",
+      "slice_id": "pkgcas-cpp-ci",
+      "status": "completed",
+      "track_id": "zero-io-pkg-cas"
+    },
+    {
+      "actual_min": 15,
+      "completed_at": "2026-11-27T19:03:41.547716+09:00",
+      "delta_min": -15,
+      "est_min": 30,
+      "notes": "",
+      "ratio": 0.5,
+      "resource_class": "M",
+      "slice_id": "flag-ghcup",
+      "status": "completed",
+      "track_id": "flagship-apps"
     }
   ],
   "schema": "estimate-calibration.v1"

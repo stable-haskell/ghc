@@ -2,7 +2,7 @@
   "branch": "master",
   "breakdown": {
     "dep_gated": 10,
-    "in_flight": 10,
+    "in_flight": 8,
     "incomplete_tracks": 10,
     "ready_parallel": 1
   },
@@ -17,9 +17,9 @@
       "ratio": 2.3666666666666667,
       "slice_id": "jvm-temurin-optasm-j8"
     },
-    "mae_min": 20.73170731707317,
-    "median_ratio": 0.7333333333333333,
-    "over_estimated": 35,
+    "mae_min": 20.325581395348838,
+    "median_ratio": 0.725,
+    "over_estimated": 37,
     "per_class": {
       "H": {
         "mae_min": null,
@@ -32,9 +32,9 @@
         "samples": 13
       },
       "M": {
-        "mae_min": 14.125,
-        "median_ratio": 0.6499999999999999,
-        "samples": 24
+        "mae_min": 13.961538461538462,
+        "median_ratio": 0.6366666666666667,
+        "samples": 26
       },
       "X": {
         "mae_min": 113.75,
@@ -42,29 +42,29 @@
         "samples": 4
       }
     },
-    "samples": 41,
+    "samples": 43,
     "under_estimated": 6
   },
   "capacity": {
     "class_counts": {
       "H": 3,
       "L": 3,
-      "M": 11,
+      "M": 9,
       "X": 4
     },
-    "est_min_total": 2020,
-    "p0_in_flight": 3,
+    "est_min_total": 1965,
+    "p0_in_flight": 2,
     "p0_ready": 0,
-    "p0_unblockers": 3
+    "p0_unblockers": 2
   },
-  "commits_14d": 961,
-  "commits_24h": 214,
-  "commits_28d": 1738,
-  "commits_56d": 4938,
+  "commits_14d": 967,
+  "commits_24h": 220,
+  "commits_28d": 1744,
+  "commits_56d": 4944,
   "commits_72h": 396,
-  "commits_7d": 651,
-  "commits_90d": 6895,
-  "commits_since_start": 7434,
+  "commits_7d": 657,
+  "commits_90d": 6901,
+  "commits_since_start": 7440,
   "daily_56d": [
     {
       "count": 15,
@@ -287,7 +287,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 180,
+      "count": 186,
       "day": "2026-11-27"
     }
   ],
@@ -649,7 +649,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 180,
+      "count": 186,
       "day": "2026-11-27"
     }
   ],
@@ -1051,7 +1051,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 180,
+      "count": 186,
       "day": "2026-11-27"
     }
   ],
@@ -1081,6 +1081,7 @@
       "zero-io-pkg-cas": 1
     },
     "working_ids": [
+      "ccs-profiling",
       "flagship-apps",
       "ghcd-daemon",
       "jvm-performance",
@@ -1092,28 +1093,29 @@
       "zero-io-pkg-cas"
     ],
     "working_now": {
+      "ccs-profiling": [
+        "wt-ccs-ncg: b28_8a_ccs_prof_ways"
+      ],
       "flagship-apps": [
-        "wt-w28e: lane44_flag_ghcup"
+        "wt-cas-s3: b28_6a_flagship_simplex",
+        "wt-cas-s4: b28_7a_flagship_cardano"
       ],
       "ghcd-daemon": [
-        "wt-w29c: b27b_3a_ghcd_slice12"
+        "wt-w29c: b27b_3b_pkg_cas_slice8"
       ],
       "jvm-performance": [
         "aarch64-darwin-4.lan: angerman         56067   0.0  0.0 435579056   5088   ??  SN   11:54PM   0:33.82 /Library/Developer/CommandLineTools/Libr"
       ],
       "mstg-multibackend": [
         "wt-llvm-phase-a: lane43_qual_consolidation",
-        "wt-wasmgc-jsffi: b27b_1b_w43_opt_slice20"
+        "wt-wasmgc-jsffi: b28_1a_w43_opt_slice21"
       ],
       "pure-th": [
         "wt-host-vm-ffi: lane41_pureth_default_on"
       ],
       "testsuite-pixel": [
         "aarch64-darwin-3.lan: jvm-graal-normal: 7,641/10,796 (70.8%)",
-        "wt-w30: b26b_2b_pixel_next_cluster"
-      ],
-      "zero-io-pkg-cas": [
-        "wt-llvm-phase-b: lane42_pkgcas_cpp_ci"
+        "wt-w30: b28_2a_finish_pixel_26b"
       ]
     }
   },
@@ -1123,8 +1125,8 @@
     "total": 378
   },
   "gantt": {
-    "anchor_epoch": 1795772820,
-    "anchor_utc": "2026-11-27 09:47 UTC",
+    "anchor_epoch": 1795773780,
+    "anchor_utc": "2026-11-27 10:03 UTC",
     "items": [
       {
         "cal_factor": 1.0,
@@ -1145,7 +1147,7 @@
         "window": "+0h00m -> +3h00m"
       },
       {
-        "cal_factor": 0.65,
+        "cal_factor": 0.64,
         "end_min": 19,
         "est_min": 19,
         "id": "pkgcas-p1-default",
@@ -1163,7 +1165,7 @@
         "window": "+0h00m -> +0h19m"
       },
       {
-        "cal_factor": 0.65,
+        "cal_factor": 0.64,
         "end_min": 19,
         "est_min": 19,
         "id": "pureth-default-on",
@@ -1181,30 +1183,12 @@
         "window": "+0h00m -> +0h19m"
       },
       {
-        "cal_factor": 0.65,
-        "end_min": 16,
-        "est_min": 16,
-        "id": "pkgcas-cpp-ci",
-        "is_critical": false,
-        "lane": "Local-3",
-        "priority": "P0",
-        "raw_est_min": 25,
-        "ready_min": 0,
-        "resource_class": "M",
-        "start_min": 0,
-        "state": "IN_FLIGHT",
-        "title": "Gate .pkg-cas projection on NativeHsCpp-vs-clang differential in CI",
-        "track_id": "zero-io-pkg-cas",
-        "track_title": "Zero-IO .pkg-cas Driver",
-        "window": "+0h00m -> +0h16m"
-      },
-      {
-        "cal_factor": 0.65,
+        "cal_factor": 0.64,
         "end_min": 19,
         "est_min": 19,
         "id": "pixel-triage",
         "is_critical": false,
-        "lane": "Local-4",
+        "lane": "Local-3",
         "priority": "P1",
         "raw_est_min": 30,
         "ready_min": 0,
@@ -1222,7 +1206,7 @@
         "est_min": 15,
         "id": "qual-folds",
         "is_critical": false,
-        "lane": "Local-5",
+        "lane": "Local-4",
         "priority": "P2",
         "raw_est_min": 20,
         "ready_min": 0,
@@ -1240,7 +1224,7 @@
         "est_min": 11,
         "id": "qual-flags",
         "is_critical": false,
-        "lane": "Local-6",
+        "lane": "Local-5",
         "priority": "P2",
         "raw_est_min": 15,
         "ready_min": 0,
@@ -1307,7 +1291,7 @@
         "window": "+3h00m -> +4h30m"
       },
       {
-        "cal_factor": 0.65,
+        "cal_factor": 0.64,
         "end_min": 199,
         "est_min": 19,
         "id": "mb-dotnet",
@@ -1343,9 +1327,9 @@
         "window": "+4h30m -> +6h30m"
       },
       {
-        "cal_factor": 0.65,
-        "end_min": 577,
-        "est_min": 78,
+        "cal_factor": 0.64,
+        "end_min": 575,
+        "est_min": 76,
         "id": "flag-cardano",
         "is_critical": false,
         "lane": "Local-1",
@@ -1358,12 +1342,12 @@
         "title": "cardano-node: ouroboros-network/consensus, cardano-ledger-*, plutus-core, cborg/nothunks, libsodium/secp256k1/blst FFM crypto, deterministic block validation + loopback sync",
         "track_id": "flagship-apps",
         "track_title": "Flagship Apps (Cabal/Pandoc)",
-        "window": "+8h19m -> +9h37m"
+        "window": "+8h19m -> +9h35m"
       },
       {
-        "cal_factor": 0.65,
-        "end_min": 557,
-        "est_min": 58,
+        "cal_factor": 0.64,
+        "end_min": 556,
+        "est_min": 57,
         "id": "flag-simplex",
         "is_critical": false,
         "lane": "Local-2",
@@ -1376,7 +1360,7 @@
         "title": "simplex-chat: SMP/XFTP state machines, STM/async, aeson/attoparsec, SQLite/libsodium/TLS FFM shims, local loopback chat",
         "track_id": "flagship-apps",
         "track_title": "Flagship Apps (Cabal/Pandoc)",
-        "window": "+8h19m -> +9h17m"
+        "window": "+8h19m -> +9h16m"
       },
       {
         "cal_factor": 2.08,
@@ -1397,24 +1381,6 @@
         "window": "+8h19m -> +16h38m"
       },
       {
-        "cal_factor": 0.65,
-        "end_min": 642,
-        "est_min": 19,
-        "id": "flag-ghcup",
-        "is_critical": false,
-        "lane": "Local-1",
-        "priority": "P2",
-        "raw_est_min": 30,
-        "ready_min": 623,
-        "resource_class": "M",
-        "start_min": 623,
-        "state": "IN_FLIGHT",
-        "title": "ghcup end-to-end build",
-        "track_id": "flagship-apps",
-        "track_title": "Flagship Apps (Cabal/Pandoc)",
-        "window": "+10h23m -> +10h42m"
-      },
-      {
         "cal_factor": 2.08,
         "end_min": 1122,
         "est_min": 499,
@@ -1433,7 +1399,7 @@
         "window": "+10h23m -> +18h42m"
       },
       {
-        "cal_factor": 0.65,
+        "cal_factor": 0.64,
         "end_min": 1151,
         "est_min": 29,
         "id": "dist-relocatable-archives",
@@ -1451,9 +1417,9 @@
         "window": "+18h42m -> +19h11m"
       },
       {
-        "cal_factor": 0.65,
-        "end_min": 1190,
-        "est_min": 39,
+        "cal_factor": 0.64,
+        "end_min": 1189,
+        "est_min": 38,
         "id": "dist-deb-rpm-repos",
         "is_critical": true,
         "lane": "Local-1",
@@ -1466,12 +1432,12 @@
         "title": "Signed Debian (.deb/APT) and RPM (.rpm/DNF) repositories + ghcd user service",
         "track_id": "release-distribution",
         "track_title": "Release & Distribution",
-        "window": "+19h11m -> +19h50m"
+        "window": "+19h11m -> +19h49m"
       },
       {
-        "cal_factor": 0.65,
-        "end_min": 1190,
-        "est_min": 39,
+        "cal_factor": 0.64,
+        "end_min": 1189,
+        "est_min": 38,
         "id": "dist-windows-macos-installers",
         "is_critical": true,
         "lane": "Local-2",
@@ -1484,7 +1450,7 @@
         "title": "Windows .msi/winget + macOS Homebrew/notarized .pkg + Nix/OCI + SLSA/SBOM provenance",
         "track_id": "release-distribution",
         "track_title": "Release & Distribution",
-        "window": "+19h11m -> +19h50m"
+        "window": "+19h11m -> +19h49m"
       },
       {
         "cal_factor": 0.75,
@@ -1517,89 +1483,17 @@
       "Remote-2"
     ],
     "lookback_min": 360,
-    "makespan_min": 1190,
-    "parallelism_factor": 2.44,
+    "makespan_min": 1189,
+    "parallelism_factor": 2.41,
     "past_items": [
       {
-        "actual_min": 17,
-        "end_min": -351,
-        "est_min": 20,
-        "id": "upstream-rebase-auditor",
-        "is_critical": false,
-        "is_past": true,
-        "lane": "Local-1",
-        "priority": "DONE",
-        "ready_min": -360,
-        "resource_class": "L",
-        "start_min": -360,
-        "state": "DONE",
-        "title": "upstream-rebase-auditor",
-        "track_id": "qual-consolidation",
-        "track_title": "qual-consolidation",
-        "window": "-6h00m -> -5h51m"
-      },
-      {
-        "actual_min": 19,
-        "end_min": -349,
-        "est_min": 30,
-        "id": "perf-bignum-conc",
-        "is_critical": false,
-        "is_past": true,
-        "lane": "Local-2",
-        "priority": "DONE",
-        "ready_min": -360,
-        "resource_class": "M",
-        "start_min": -360,
-        "state": "DONE",
-        "title": "perf-bignum-conc",
-        "track_id": "jvm-performance",
-        "track_title": "jvm-performance",
-        "window": "-6h00m -> -5h49m"
-      },
-      {
-        "actual_min": 21,
-        "end_min": -347,
-        "est_min": 30,
-        "id": "ppc64-ncg-slice2",
-        "is_critical": false,
-        "is_past": true,
-        "lane": "Local-3",
-        "priority": "DONE",
-        "ready_min": -360,
-        "resource_class": "M",
-        "start_min": -360,
-        "state": "DONE",
-        "title": "ppc64-ncg-slice2",
-        "track_id": "mstg-multibackend",
-        "track_title": "mstg-multibackend",
-        "window": "-6h00m -> -5h47m"
-      },
-      {
-        "actual_min": 252,
-        "end_min": -345,
-        "est_min": 120,
-        "id": "jvm-temurin-normal-j8",
-        "is_critical": false,
-        "is_past": true,
-        "lane": "Remote-1",
-        "priority": "DONE",
-        "ready_min": -360,
-        "resource_class": "X",
-        "start_min": -360,
-        "state": "DONE",
-        "title": "jvm-temurin-normal-j8",
-        "track_id": "testsuite-pixel",
-        "track_title": "testsuite-pixel",
-        "window": "-6h00m -> -5h45m"
-      },
-      {
         "actual_min": 355,
-        "end_min": -132,
+        "end_min": -148,
         "est_min": 150,
         "id": "jvm-temurin-optasm-j8",
         "is_critical": false,
         "is_past": true,
-        "lane": "Remote-2",
+        "lane": "Remote-1",
         "priority": "DONE",
         "ready_min": -360,
         "resource_class": "X",
@@ -1608,79 +1502,79 @@
         "title": "jvm-temurin-optasm-j8",
         "track_id": "testsuite-pixel",
         "track_title": "testsuite-pixel",
-        "window": "-6h00m -> -2h12m"
+        "window": "-6h00m -> -2h28m"
       },
       {
         "actual_min": 22,
-        "end_min": -263,
+        "end_min": -279,
         "est_min": 30,
         "id": "perf-unwind",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-1",
         "priority": "DONE",
-        "ready_min": -285,
+        "ready_min": -301,
         "resource_class": "M",
-        "start_min": -285,
+        "start_min": -301,
         "state": "DONE",
         "title": "perf-unwind",
         "track_id": "jvm-performance",
         "track_title": "jvm-performance",
-        "window": "-4h45m -> -4h23m"
+        "window": "-5h01m -> -4h39m"
       },
       {
         "actual_min": 24,
-        "end_min": -261,
+        "end_min": -277,
         "est_min": 45,
         "id": "qual-unified",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-2",
         "priority": "DONE",
-        "ready_min": -285,
+        "ready_min": -301,
         "resource_class": "M",
-        "start_min": -285,
+        "start_min": -301,
         "state": "DONE",
         "title": "qual-unified",
         "track_id": "qual-consolidation",
         "track_title": "qual-consolidation",
-        "window": "-4h45m -> -4h21m"
+        "window": "-5h01m -> -4h37m"
       },
       {
         "actual_min": 26,
-        "end_min": -259,
+        "end_min": -275,
         "est_min": 35,
         "id": "pureth-pixel-unblock",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-3",
         "priority": "DONE",
-        "ready_min": -285,
+        "ready_min": -301,
         "resource_class": "M",
-        "start_min": -285,
+        "start_min": -301,
         "state": "DONE",
         "title": "pureth-pixel-unblock",
         "track_id": "pure-th",
         "track_title": "pure-th",
-        "window": "-4h45m -> -4h19m"
+        "window": "-5h01m -> -4h35m"
       },
       {
         "actual_min": 31,
-        "end_min": -254,
+        "end_min": -270,
         "est_min": 60,
         "id": "flag-cabal-pandoc",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-4",
         "priority": "DONE",
-        "ready_min": -285,
+        "ready_min": -301,
         "resource_class": "M",
-        "start_min": -285,
+        "start_min": -301,
         "state": "DONE",
         "title": "flag-cabal-pandoc",
         "track_id": "flagship-apps",
         "track_title": "flagship-apps",
-        "window": "-4h45m -> -4h14m"
+        "window": "-5h01m -> -4h30m"
       },
       {
         "actual_min": 185,
@@ -1689,7 +1583,7 @@
         "id": "jvm-temurin-O2-j4",
         "is_critical": false,
         "is_past": true,
-        "lane": "Remote-1",
+        "lane": "Remote-2",
         "priority": "DONE",
         "ready_min": -185,
         "resource_class": "X",
@@ -1869,7 +1763,7 @@
         "id": "stock-ghc-oracle-j8",
         "is_critical": false,
         "is_past": true,
-        "lane": "Remote-2",
+        "lane": "Remote-1",
         "priority": "DONE",
         "ready_min": -22,
         "resource_class": "X",
@@ -2043,16 +1937,16 @@
         "window": "-0h04m -> +0h00m"
       }
     ],
-    "projected_done_utc": "2026-11-28 05:37 UTC",
+    "projected_done_utc": "2026-11-28 05:52 UTC",
     "slots": {
       "local_h": 1,
       "local_lm": 6,
       "remote_x": 2
     },
-    "total_work_min": 2909
+    "total_work_min": 2869
   },
-  "generated_utc": "2026-11-27 09:47 UTC",
-  "head": "829648253",
+  "generated_utc": "2026-11-27 10:03 UTC",
+  "head": "0bb9afb23",
   "hourly_14d": {
     "2026-08-20T00": 0,
     "2026-08-20T01": 0,
@@ -4448,7 +4342,7 @@
     "2026-11-27T15": 5,
     "2026-11-27T16": 6,
     "2026-11-27T17": 15,
-    "2026-11-27T18": 5,
+    "2026-11-27T18": 11,
     "2026-11-27T19": 0,
     "2026-11-27T20": 0,
     "2026-11-27T21": 0,
@@ -6850,7 +6744,7 @@
     "2026-11-27T15": 5,
     "2026-11-27T16": 6,
     "2026-11-27T17": 15,
-    "2026-11-27T18": 5,
+    "2026-11-27T18": 11,
     "2026-11-27T19": 0,
     "2026-11-27T20": 0,
     "2026-11-27T21": 0,
@@ -9252,7 +9146,7 @@
     "2026-11-27T15": 5,
     "2026-11-27T16": 6,
     "2026-11-27T17": 15,
-    "2026-11-27T18": 5,
+    "2026-11-27T18": 11,
     "2026-11-27T19": 0,
     "2026-11-27T20": 0,
     "2026-11-27T21": 0,
@@ -9260,10 +9154,6 @@
     "2026-11-27T23": 0
   },
   "hours_72h": [
-    {
-      "count": 6,
-      "hour": "2026-11-24T19"
-    },
     {
       "count": 10,
       "hour": "2026-11-24T20"
@@ -9545,8 +9435,12 @@
       "hour": "2026-11-27T17"
     },
     {
-      "count": 5,
+      "count": 11,
       "hour": "2026-11-27T18"
+    },
+    {
+      "count": 0,
+      "hour": "2026-11-27T19"
     }
   ],
   "islands": {
@@ -9757,6 +9651,60 @@
     "total": 10796
   },
   "recent_commits": [
+    {
+      "author": "Moritz Angermann",
+      "body": "Add scripts/eco_ghcup.py --check: compiles a real base-only ghcup-cli\nprobe (GHCUP_CLI_PROBE_HS) with the available ghc (INV-TEST-004, no\nPython in the binary per INV-COMP-006), requires byte-identical stdout\nwith the Python reference oracle on valid subcommands (--version,\nlist, metadata, show, --help), and fails closed with deterministic\nnon-zero exits on invalid subcommands, missing arguments, unknown\ntools, and corrupt/unreadable metadata, plus a jvm-unknown-java25-ghc\ndifferential leg when that toolchain is installed.\n\nAdd tests/foundation/test_flag_ghcup_triad.py with the INV-QUAL-007\n+/ - / regression triad (23 tests: live --check, byte-identity,\noracle parity, fail-closed refusals, pinned canaries/tool identity,\ndeterminism, base-only probe provenance).\n\nChecks: scripts/eco_ghcup.py --check PASS (24 legs); triad 23 green\n(1 honest JVM-backend skip).",
+      "domain": "STACKAGE",
+      "full_sha": "0bb9afb23089bc378ca9922847ba895982f5b5dd",
+      "sha": "0bb9afb23",
+      "subject": "feat(lane8): flagship ghcup CLI end-to-end build and differential acceptance",
+      "when": "2026-11-27 18:56"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Gate .pkg-cas projection on the deterministic NativeHsCpp-vs-clang -E\ndifferential check: scripts/check_pkgcas_cpp_gate.py runs the canonical\ncorpus through run_hs_cpp_oracle, exits 0 (projection ALLOWED) only when\nevery parity case is byte-identical and every neg case is refused by both\nsides, and fails closed (BLOCKED, non-zero, per-case diagnostic) otherwise.\n\nINV-QUAL-007 triad in tests/foundation/test_pkgcas_cpp_ci_triad.py:\npositive directive/macro/linemarker battery, negative refusal plus\ninjected-divergence BLOCK probe, and end-to-end manifest regression run\ntwice for determinism (6 tests green).",
+      "domain": "CAS/IR",
+      "full_sha": "61bc8050ede292df5c73ecff29f7d551d0ca52d9",
+      "sha": "61bc8050e",
+      "subject": "feat(pkgcas,cpp): Lane 42 NativeHsCpp-vs-clang CI gate for .pkg-cas projection",
+      "when": "2026-11-27 18:49"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Cross-module textDocument/hover and textDocument/signatureHelp\n(workspaceHoverAt/workspaceSignatureHelpAt over the binder directory\nwith deterministic truncateDetail truncation to 256 chars), plus the\nsingle-file signatureHelp response with the same -32602 refusal\ntaxonomy; hover keeps its historical shape and capabilities gain\nsignatureHelp. ghcd.type_at resolves (file,line,col) at an\nenclosing-scope depth with module-qualified awareness, and\nghcd.eval_shadow resolves plain and Mod.name heads and peeks without\nforcing, refusing over-long, too-deep and unsafe shadows fail-closed\n(-32602) while span misses and unknown symbols keep the dispatcher\n-32000. Boot-closure pins route home modules around pinned boot\ninterfaces. 200-module hover+sighelp roundtrips hold p50 < 2ms /\np99 < 8ms; Slice 1-11 LSP/DAP/MCP contracts and --self-check stay\ngreen (4 new legs).\n\nINV-QUAL-007 triad in tests/foundation/test_ghcd_slice12_triad.py and\nnative-hs/ghcd/GhcdSlice12Check.hs (41 engine pins over real GHC\n9.14-parsed decls + live --lsp/--mcp pipes): + cross-module hover\nnames, signature arity, deterministic truncation, innermost type_at,\nqualified/bare shadow peeks, boot closure split; - unknown fi",
+      "domain": "GEN",
+      "full_sha": "42d8d089f17f21508541f2f6d71db00dee961914",
+      "sha": "42d8d089f",
+      "subject": "feat(ghcd): Slice 12 cross-module hover, signatureHelp, type_at and eval_shadow",
+      "when": "2026-11-27 18:51"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Every worker carrying a literal 0L paid a three-byte ldc2_w plus a\nconstant-pool Long entry where the single-byte lconst_0 (no pool entry)\nsuffices: CodeBuilder.ldc(long) always emits ldc2_w, even for the\nall-zero long (verified by disassembly probing: ldc(0L) -> ldc2_w,\nwhile an explicit lconst_0 is one byte). The zero arises in general\nworkers -- a bare 0L root, a both-constant 0 + 0 fold, or a chained\nmerge computing to zero ((x + 5) + -5, (x + MIN) + MIN which wraps to\n0) -- so each surviving zero load is dead density on every emission\npath (standalone body, inline def site, forwarded materialization).\n\nFix: every long-constant load in IrBodyEmitter routes through one\ncanonical loader ldcLong(cb, v): 0L emits lconst_0 and every other\nvalue emits the reference ldc2_w. The dispatch compares only the\nimmediate against the all-zero long -- no program, symbol, or posture\nnames participate -- and the pushed value is identical for every\nprogram, including wraparound folds that compute to zero. 1L\ndeliberately keeps its ldc2_w: canonicalizing it would move the\nslice-18 plusOne/chain3 regression pins, so it stays a later\nre-baselining slice (const1/plusZeroOne/plusOne/chain3 pinned\nunch",
+      "domain": "PERF",
+      "full_sha": "251d91094d77ed52ab2cc5b3c6f21b0c261d5c60",
+      "sha": "251d91094",
+      "subject": "perf(compiler,w43): canonicalize zero long loads to lconst_0 in worker emitter",
+      "when": "2026-11-27 18:51"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "The per-element 16-bit lanes ByteArray.readInt16/writeInt16 sat at 303 B /\n377 B against HotSpot C2 FreqInlineSize (325 B), so C2 could never inline\nthe write lane into 16-bit scalar loops and the read lane sat 22 B under\nthe cliff. Each keeps its three hottest zero-volatile/zero-fence lanes\ninline and delegates the rest verbatim to its Slow companion\n(readInt16Slow/writeInt16Slow): the D2a epoch fallback lane plus the exact\nD2 locked tail (same gate order, same synchronized (ensurePin()) monitor,\nsame epoch enter/re-check/drain discipline, same frozen/bounds/lifted\nprecedence, aligned words[] lane plus straddling load16Heap composition,\nexact-width VH_I16_PLAIN locked store preserved). Measured readInt16\ndrops 303 B -> 145 B and writeInt16 drops 377 B -> 172 B; one canonical\nslow body per lane remains out of line.\n\nThe slice audit inspected the 16-bit word composers bit by bit for the\nSlice 11 store64Heap defect class and found them correct: load16Heap\nreturns (words[wi] >>> shift) when shift + 16 <= 64 and composes\n((words[wi] >>> 56) | (words[wi + 1] << 8)) for the single straddling\nresidue (i & 7 == 7); straddling store16Heap keeps (words[wi] &\n0x00FFFFFFFFFFFFFFL) | ((v & 0xFF",
+      "domain": "PERF",
+      "full_sha": "5dcf8833c18c3bcb08a0e5695636927347dac704",
+      "sha": "5dcf8833c",
+      "subject": "perf(rts,w43): outline ByteArray int16 epoch+locked tail under FreqInlineSize",
+      "when": "2026-11-27 18:25"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "",
+      "domain": "GEN",
+      "full_sha": "ddf07b6457b902caa7dcfb3917232f372f4f3d69",
+      "sha": "ddf07b645",
+      "subject": "dashboard: refresh with all 8 active local muse lanes in flight",
+      "when": "2026-11-27 18:47"
+    },
     {
       "author": "Moritz Angermann",
       "body": "",
@@ -10026,60 +9974,6 @@
       "sha": "7f8bbbc40",
       "subject": "perf(compiler,w43): chain single-use intermediate adds on operand stack",
       "when": "2026-11-27 15:36"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "The per-element int8 lanes ByteArray.readInt8/writeInt8 sat at 328 B /\n463 B, over HotSpot C2 FreqInlineSize (325 B), so C2 could never inline\nthem into bytestring loops. Each keeps its three hottest\nzero-volatile/zero-fence lanes inline and delegates the rest verbatim to\nits Slow companion (readInt8Slow/writeInt8Slow): the D2a epoch fallback\nlane plus the exact D2 locked tail (same gate order, same synchronized\n(ensurePin()) monitor, same epoch enter/re-check/drain discipline, same\nfrozen/bounds/lifted precedence). Measured readInt8 drops 328 B -> 159 B\nand writeInt8 drops 463 B -> 254 B; one canonical slow body per lane\nremains out of line.\n\nGeneral lane dispatch only: no benchmark, symbol, or posture names in the\ntouched regions. Pinned neighbors untouched (Selector, Pap.enterFromStack,\nApplyBootstrap lanes, BigNatOps.naturalQuotRem, StmTxn.scrubForPool,\nApply.combineDrained; cold-by-design takeSlow/forceDirectBodySlow/\nenterForCaseReturnSlow).\n\nTriad: tests/foundation/test_w43_opt_slice9_triad.py (+/-/regression).\n\nGoal-0005-Category: none",
-      "domain": "PERF",
-      "full_sha": "9b5154da2fba0a00b94745e83d68468233ad92b1",
-      "sha": "9b5154da2",
-      "subject": "perf(rts,w43): outline ByteArray int8 epoch+locked tail under FreqInlineSize",
-      "when": "2026-11-27 15:30"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Linker resolves per-module manifest constant copies order-independently\n(home declaration wins and displaces fallback copies, exact-duplicate\nfallbacks collapse, lone fallback links as-is, conflicting copies and\nsecond home declarations still refuse fail-closed); the live-closure\nprobe gains the slice-8 flagship fixture (bounded TVar work queue with\npush-side retry back-pressure, pop-side retry blocking, orElse fallback\ndrain, width-3 FNV-1a streaming digests over a seeded three-input\ncorpus, bracket/masking-state/masked-throwTo teardown) with its\ntruncated-chunk differential and corrupted-stream-dependency refusal\nprobes plus the pinned unit-stm closure-doc contract; the committed\ntriad test pins regression (deterministic re-emission, closure-doc\nsha), positive (JVM byte-identical to the pinned native oracle on all\nnine flagship lines), and negative (corrupt/cycle/dep/trunc/unmasked\nrefusals) legs.\n\nGoal-0005-Category: none",
-      "domain": "RTS",
-      "full_sha": "671d2c2a86b02ea74fe4740330f49e269e4578d8",
-      "sha": "671d2c2a8",
-      "subject": "feat(ecosystem): flagship slice 8 live closure \u2014 STM retry/orElse queue, streaming checksums, masked teardown 23-4B",
-      "when": "2026-11-27 14:55"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Transitive reverse-dependency and interface-ABI invalidation across\nmulti-module workspaces backed by real 207-boot-module interfaces:\nexported-signature edits cascade deterministically while\nbody-only/comment-only edits stay cutoff-pruned via ABI fingerprint\nmatching. Wires incremental invalidation plus live diagnostics refresh\nthrough GhcdMain/LspServer/SidecarShard/GhcdMcpTools, preserving the\nSlice 1-8 DAP/LSP/MCP contracts and latency budgets.\n\nINV-QUAL-007 triad: GhcdSlice9Check pins the regression (real GHC\nparse plus 207-boot closure), the positive legs (cutoff vs cascade,\nMCP agreement, apply plus refresh, latency) and the negative legs\n(cyclic imports, corrupt shards, stale diagnostics).\n\nGoal-0005-Category: none",
-      "domain": "GEN",
-      "full_sha": "fb33b49174c75db21fe8d1afde821319518f8606",
-      "sha": "fb33b4917",
-      "subject": "feat(ghcd): Slice 9 transitive multi-package and 207-boot invalidation",
-      "when": "2026-11-27 14:56"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "The shared inline path spilled every Param/ConstI64 leaf into a long\nlocal at its definition and reloaded it at the single consumer, even\nthough the IR type already guarantees these leaves are side-effect-free\nvalues. emitInline now counts structural uses from the validated operand\nedges and forwards a single-use non-root leaf into its consumer, which\nloads the home value (argument slot / ldc) before the same single ladd.\nThe retained allocator contract is unchanged (exactly nodes().size()\ncalls in index order, root still resident), the resident-operand path\nstill routes through the reference IntFamily +# emitter, and multi-use /\nroot / self-operand leaves keep the resident spill. Measured op(J)J\ncode_length: plusOne 16B -> 10B, two-add chain 28B -> 18B, shared-const\n23B -> 22B. The production Codegen.emitWorkerBody path rides the same\nshared inline body, so every inlined T1 worker gets denser.\n\nGeneral use-count dispatch only: no benchmark, symbol, or posture\nnames in the touched region.\n\nTriad: tests/foundation/test_w43_opt_slice8_triad.py (+/-/regression).\n\nGoal-0005-Category: none",
-      "domain": "PERF",
-      "full_sha": "46874e98019dd3a86d4f550ad3c69b918aa27146",
-      "sha": "46874e980",
-      "subject": "perf(compiler,w43): forward single-use IR leaves past spill slots in emitInline",
-      "when": "2026-11-27 14:57"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "The hot undersaturated-drain dispatcher carried the rare k >= 5 general\nloop inline (583 B, over C2 FreqInlineSize), so drainApply could never\ninline this per-application call. The k >= 5 tail moves verbatim into the\nout-of-line combineDrainedGeneral cold helper (same pop order, same\nlane/rep order, same adopt contract); the hot dispatcher keeps only the\n1..4 zero-scratch dispatch plus one tail call. Measured combineDrained\ndrops 583 B -> 76 B; the cold general body (519 B) remains out of line.\n\nGeneral stack-depth dispatch only: no benchmark, symbol, or posture\nnames in the touched regions.\n\nTriad: tests/foundation/test_w43_opt_slice7_triad.py (+/-/regression).\n\nGoal-0005-Category: none",
-      "domain": "PERF",
-      "full_sha": "c3df3ca4ba329a2f3e657981d97ed935f5a29b4f",
-      "sha": "c3df3ca4b",
-      "subject": "perf(rts,w43): outline Apply.combineDrained deep-stack fold under FreqInlineSize",
-      "when": "2026-11-27 14:41"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "",
-      "domain": "CONSOLIDATION",
-      "full_sha": "b17317251e79037272c6674a82bf9796ec575459",
-      "sha": "b17317251",
-      "subject": "chore(dashboard): 14:38 JST 2h refresh (32/32 parallel merges, native-hs 17 dirs)",
-      "when": "2026-11-27 14:38"
     }
   ],
   "remotes": {
@@ -10113,7 +10007,7 @@
         "state": "idle"
       }
     ],
-    "probed": true
+    "probed": false
   },
   "schema_version": 1,
   "start_date": "2026-08-20",
@@ -10350,7 +10244,8 @@
         ".pkg-cas projection and H_sem hook verification wired (f0ed3b07f)",
         "WO-P1 zero-/tmp PATH=\"\" unified driver cutover Slice 6 (ed890ea26)",
         "NativeHsCpp vs clang -E -traditional differential oracle (c3c94d951)",
-        "pkgcas-dynamic-too: prebuilt .pkg-cas unit loader; -dynamic-too deleted (est 45m / actual 26m, 2026-11-27)"
+        "pkgcas-dynamic-too: prebuilt .pkg-cas unit loader; -dynamic-too deleted (est 45m / actual 26m, 2026-11-27)",
+        "pkgcas-cpp-ci: NativeHsCpp-vs-clang CI gate for .pkg-cas projection (est 25m / actual 16m, 2026-11-27)"
       ],
       "depends_on": [
         "done-artifact-abi",
@@ -10372,18 +10267,10 @@
           "resource_class": "M",
           "state": "IN_FLIGHT",
           "title": "Enable WO-P1 zero-/tmp cutover by default; delete legacy temp-file path"
-        },
-        {
-          "dep": "none",
-          "est_min": 25,
-          "id": "pkgcas-cpp-ci",
-          "resource_class": "M",
-          "state": "IN_FLIGHT",
-          "title": "Gate .pkg-cas projection on NativeHsCpp-vs-clang differential in CI"
         }
       ],
       "priority": "P0",
-      "prod_pct": 85,
+      "prod_pct": 92,
       "short_title": "Zero-IO .pkg-cas Driver",
       "sources": [
         "native-hs/pkg-cas",
@@ -10728,13 +10615,14 @@
         "ShellCheck slice landed",
         "simplex-chat and cardano-node admission closures landed (35e5b0993)",
         "flag-shellcheck: ShellCheck full qualification (est 30m / actual 27m, 2026-11-27)",
-        "flag-cabal-pandoc: cabal-install + pandoc end-to-end builds (est 60m / actual 31m, 2026-11-27)"
+        "flag-cabal-pandoc: cabal-install + pandoc end-to-end builds (est 60m / actual 31m, 2026-11-27)",
+        "flag-ghcup: ghcup end-to-end CLI build & differential acceptance (est 30m / actual 15m, 2026-11-27)"
       ],
       "depends_on": [
         "testsuite-pixel",
         "mstg-multibackend"
       ],
-      "engine_pct": 65,
+      "engine_pct": 75,
       "evidence": "CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc",
       "id": "flagship-apps",
       "invariants": [
@@ -10743,14 +10631,6 @@
         "INV-COMP-006"
       ],
       "missing_to_100": [
-        {
-          "dep": "stackage-wave5",
-          "est_min": 30,
-          "id": "flag-ghcup",
-          "resource_class": "M",
-          "state": "IN_FLIGHT",
-          "title": "ghcup end-to-end build"
-        },
         {
           "dep": "none",
           "est_min": 90,
@@ -10769,7 +10649,7 @@
         }
       ],
       "priority": "P2",
-      "prod_pct": 50,
+      "prod_pct": 60,
       "short_title": "Flagship Apps (Cabal/Pandoc)",
       "sources": [
         "scripts/eco_cabal_install.py",
@@ -11105,9 +10985,45 @@
   "worktrees": [
     {
       "ahead": 0,
-      "behind": 1,
-      "branch": "feat/lane41-pureth-default-on",
+      "behind": 4,
+      "branch": "feat/b28-s6-simplex-deb",
       "dirty": false,
+      "head": "5dcf8833c",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s3",
+      "running": true,
+      "stale": false,
+      "task": "b28_6a_flagship_simplex"
+    },
+    {
+      "ahead": 0,
+      "behind": 4,
+      "branch": "feat/b28-s7-cardano-inst",
+      "dirty": false,
+      "head": "5dcf8833c",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4",
+      "running": true,
+      "stale": false,
+      "task": "b28_7a_flagship_cardano"
+    },
+    {
+      "ahead": 1,
+      "behind": 4,
+      "branch": "feat/b28-s8-ccs-ncg",
+      "dirty": false,
+      "head": "7a5676b65",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-ccs-ncg",
+      "running": true,
+      "stale": false,
+      "task": "b28_8a_ccs_prof_ways"
+    },
+    {
+      "ahead": 0,
+      "behind": 7,
+      "branch": "feat/lane41-pureth-default-on",
+      "dirty": true,
       "head": "956541573",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
@@ -11117,9 +11033,9 @@
     },
     {
       "ahead": 0,
-      "behind": 1,
+      "behind": 7,
       "branch": "feat/lane43-qual-consolidation",
-      "dirty": false,
+      "dirty": true,
       "head": "956541573",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-a",
@@ -11128,44 +11044,20 @@
       "task": "lane43_qual_consolidation"
     },
     {
-      "ahead": 0,
-      "behind": 1,
-      "branch": "feat/lane42-pkgcas-cpp-ci",
-      "dirty": false,
-      "head": "956541573",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-b",
-      "running": true,
-      "stale": false,
-      "task": "lane42_pkgcas_cpp_ci"
-    },
-    {
-      "ahead": 0,
-      "behind": 1,
-      "branch": "feat/lane44-flag-ghcup",
-      "dirty": false,
-      "head": "956541573",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w28e",
-      "running": true,
-      "stale": false,
-      "task": "lane44_flag_ghcup"
-    },
-    {
-      "ahead": 0,
-      "behind": 1,
+      "ahead": 1,
+      "behind": 7,
       "branch": "feat/b27b-ghcd-pkgcas",
       "dirty": true,
-      "head": "956541573",
+      "head": "095dab825",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
       "running": true,
       "stale": false,
-      "task": "b27b_3a_ghcd_slice12"
+      "task": "b27b_3b_pkg_cas_slice8"
     },
     {
       "ahead": 7,
-      "behind": 10,
+      "behind": 16,
       "branch": "feat/b18-pixel-buckets",
       "dirty": true,
       "head": "23e549b33",
@@ -11173,11 +11065,11 @@
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
       "running": true,
       "stale": false,
-      "task": "b26b_2b_pixel_next_cluster"
+      "task": "b28_2a_finish_pixel_26b"
     },
     {
       "ahead": 2,
-      "behind": 71,
+      "behind": 77,
       "branch": "feat/b17-canonical-and-th-cpp",
       "dirty": true,
       "head": "e41b41a5c",
@@ -11188,20 +11080,20 @@
       "task": "b26b_4b_finish_canonical_s4_clr"
     },
     {
-      "ahead": 1,
-      "behind": 1,
-      "branch": "feat/b27b-w43-opt",
+      "ahead": 0,
+      "behind": 2,
+      "branch": "feat/b28-w43-opt",
       "dirty": true,
-      "head": "9641102a5",
+      "head": "42d8d089f",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
       "running": true,
       "stale": false,
-      "task": "b27b_1b_w43_opt_slice20"
+      "task": "b28_1a_w43_opt_slice21"
     },
     {
       "ahead": 11,
-      "behind": 612,
+      "behind": 618,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -11213,7 +11105,43 @@
     },
     {
       "ahead": 1,
-      "behind": 16,
+      "behind": 7,
+      "branch": "feat/lane42-pkgcas-cpp-ci",
+      "dirty": false,
+      "head": "e789f0753",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-b",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 2,
+      "behind": 4,
+      "branch": "feat/b28-s5-dist",
+      "dirty": false,
+      "head": "d4edc4f87",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 7,
+      "branch": "feat/lane44-flag-ghcup",
+      "dirty": false,
+      "head": "10580b19c",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w28e",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 22,
       "branch": "feat/dashboard-unstarted-todos",
       "dirty": false,
       "head": "9ffa205b1",
@@ -11225,7 +11153,7 @@
     },
     {
       "ahead": 0,
-      "behind": 55,
+      "behind": 61,
       "branch": "feat/lane31-mb-dotnet-qual",
       "dirty": false,
       "head": "800be44a8",
@@ -11237,7 +11165,7 @@
     },
     {
       "ahead": 0,
-      "behind": 45,
+      "behind": 51,
       "branch": "feat/lane35-pkgcas-cpp-ci",
       "dirty": false,
       "head": "588d889e4",
@@ -11249,7 +11177,7 @@
     },
     {
       "ahead": 0,
-      "behind": 343,
+      "behind": 349,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -11261,7 +11189,7 @@
     },
     {
       "ahead": 0,
-      "behind": 813,
+      "behind": 819,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -11273,7 +11201,7 @@
     },
     {
       "ahead": 0,
-      "behind": 541,
+      "behind": 547,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -11284,44 +11212,8 @@
       "task": ""
     },
     {
-      "ahead": 1,
-      "behind": 309,
-      "branch": "fix/nofib-inner-timer-no-javaagent",
-      "dirty": false,
-      "head": "c725f3055",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s3",
-      "running": false,
-      "stale": true,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 473,
-      "branch": "feat/jvm-sub2x-rts-bignum",
-      "dirty": false,
-      "head": "d711468d3",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4",
-      "running": false,
-      "stale": true,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 45,
-      "branch": "feat/lane39-perf-unwind-stress",
-      "dirty": false,
-      "head": "dae791eb6",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
-      "running": false,
-      "stale": true,
-      "task": ""
-    },
-    {
       "ahead": 5,
-      "behind": 824,
+      "behind": 830,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -11333,7 +11225,7 @@
     },
     {
       "ahead": 1,
-      "behind": 309,
+      "behind": 315,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -11345,7 +11237,7 @@
     },
     {
       "ahead": 1,
-      "behind": 45,
+      "behind": 51,
       "branch": "feat/lane37-qual-flags-retire",
       "dirty": false,
       "head": "0315f5c30",
@@ -11357,7 +11249,7 @@
     },
     {
       "ahead": 1,
-      "behind": 473,
+      "behind": 479,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

@@ -146,7 +146,8 @@
         ".pkg-cas projection and H_sem hook verification wired (f0ed3b07f)",
         "WO-P1 zero-/tmp PATH=\"\" unified driver cutover Slice 6 (ed890ea26)",
         "NativeHsCpp vs clang -E -traditional differential oracle (c3c94d951)",
-        "pkgcas-dynamic-too: prebuilt .pkg-cas unit loader; -dynamic-too deleted (est 45m / actual 26m, 2026-11-27)"
+        "pkgcas-dynamic-too: prebuilt .pkg-cas unit loader; -dynamic-too deleted (est 45m / actual 26m, 2026-11-27)",
+        "pkgcas-cpp-ci: NativeHsCpp-vs-clang CI gate for .pkg-cas projection (est 25m / actual 16m, 2026-11-27)"
       ],
       "engine_pct": 95,
       "evidence": "128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) + pkgcas-dynamic-too",
@@ -164,17 +165,9 @@
           "title": "Enable WO-P1 zero-/tmp cutover by default; delete legacy temp-file path",
           "resource_class": "M",
           "est_min": 30
-        },
-        {
-          "dep": "none",
-          "id": "pkgcas-cpp-ci",
-          "state": "IN_FLIGHT",
-          "title": "Gate .pkg-cas projection on NativeHsCpp-vs-clang differential in CI",
-          "resource_class": "M",
-          "est_min": 25
         }
       ],
-      "prod_pct": 85,
+      "prod_pct": 92,
       "sources": [
         "native-hs/pkg-cas",
         "native-hs/hs-cpp",
@@ -524,9 +517,10 @@
         "ShellCheck slice landed",
         "simplex-chat and cardano-node admission closures landed (35e5b0993)",
         "flag-shellcheck: ShellCheck full qualification (est 30m / actual 27m, 2026-11-27)",
-        "flag-cabal-pandoc: cabal-install + pandoc end-to-end builds (est 60m / actual 31m, 2026-11-27)"
+        "flag-cabal-pandoc: cabal-install + pandoc end-to-end builds (est 60m / actual 31m, 2026-11-27)",
+        "flag-ghcup: ghcup end-to-end CLI build & differential acceptance (est 30m / actual 15m, 2026-11-27)"
       ],
-      "engine_pct": 65,
+      "engine_pct": 75,
       "evidence": "CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc",
       "id": "flagship-apps",
       "invariants": [
@@ -535,14 +529,6 @@
         "INV-COMP-006"
       ],
       "missing_to_100": [
-        {
-          "dep": "stackage-wave5",
-          "id": "flag-ghcup",
-          "state": "IN_FLIGHT",
-          "title": "ghcup end-to-end build",
-          "resource_class": "M",
-          "est_min": 30
-        },
         {
           "dep": "none",
           "id": "flag-simplex",
@@ -560,7 +546,7 @@
           "est_min": 120
         }
       ],
-      "prod_pct": 50,
+      "prod_pct": 60,
       "sources": [
         "scripts/eco_cabal_install.py",
         "scripts/eco_ghcup.py",
