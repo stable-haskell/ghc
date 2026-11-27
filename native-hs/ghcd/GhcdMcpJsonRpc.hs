@@ -225,6 +225,8 @@ callMethod env m params = case m of
   "ghcd_call_hierarchy" -> doCallHierarchy env params
   "ghcd.scc_impact" -> doSccImpact env params
   "ghcd_scc_impact" -> doSccImpact env params
+  "ghcd.type_hole_candidates" -> doHoleCandidates env params
+  "ghcd_type_hole_candidates" -> doHoleCandidates env params
   "ghcd.shadow_inspect" -> doShadowInspect env params
   "ghcd.hotswap_status" -> doHotSwapStatus env params
   "ghcd.rename_symbol" -> doRenameSymbol env params
@@ -786,6 +788,46 @@ doSccImpact env params =
                  , Nothing))
     _otherwise ->
       pure (Left (-32602, "scc_impact needs epoch/symbol", Nothing))
+
+-- Note [Slice 21 MCP typed-hole candidates method]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @ghcd.type_hole_candidates@ (and the
+-- @ghcd_type_hole_candidates@ spelling) is a dispatcher method
+-- over the same resident epoch store as the ten listed tools,
+-- additionally reachable through @tools/call@ (see
+-- 'extraCallTools' in 'GhcdMcpTools'); @tools/list@ keeps
+-- reporting exactly the ten normative tools. It takes
+-- @epoch\/symbol@ (the symbol names one declaration, see Note
+-- [Slice 21 MCP typed-hole candidates] in 'GhcdMcpTools') and
+-- answers the declaration plus its deterministic sorted candidate
+-- list through the exact 'mcpHoleCandidates' engine. A refused
+-- lookup mutates nothing: an empty key, an unresolvable symbol, a
+-- declaration with no holes and an unparsable body are @-32602@,
+-- unknown epochs keep @-32000@, and a missing parameter is
+-- @-32602@.
+--
+-- See Note [Slice 21 MCP typed-hole candidates method] at
+-- 'doHoleCandidates'.
+doHoleCandidates :: RpcEnv -> JVal -> IO RpcResult
+doHoleCandidates env params =
+  case (getNum "epoch" params, getStr "symbol" params) of
+    (Just e, Just sym)
+      | not (null sym) -> do
+          mep <- lookupEpoch (rpcStore env) (ep e)
+          case mep of
+            Nothing -> pure (srvErr "unknown epoch")
+            Just wep -> case mcpHoleCandidates wep sym of
+              Left err
+                | "hole-" `isPrefixOf` err ->
+                    pure (Left (-32602, err, Nothing))
+                | otherwise -> pure (srvErr err)
+              Right rep -> pure (Right (renderHoleCandidates rep))
+    (Just _e, Just _sym) ->
+      pure (Left (-32602, "type_hole_candidates needs a non-empty symbol"
+                 , Nothing))
+    _otherwise ->
+      pure (Left (-32602, "type_hole_candidates needs epoch/symbol"
+                 , Nothing))
 
 -- Note [Position and shadow evaluation methods]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

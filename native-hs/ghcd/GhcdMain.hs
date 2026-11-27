@@ -33,6 +33,7 @@ import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
                       FolderDelta (..), WatchedDelta (..),
                       emptyWorkspace, handleJson,
                       isExitRequest, newServer, newServerAt,
+                      declStartOf,
                       workspaceAddFile,
                       workspaceApplyCodeAction, workspaceApplyDeclEdit,
                       workspaceApplySignatureAction,
@@ -43,6 +44,11 @@ import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
                       workspaceDiagnostics, workspaceDiagnosticsFor,
                       workspaceDocumentSymbols, workspaceHoverAt,
                       workspaceInlayHints,
+                      workspacePullDiagnostic,
+                      workspacePullDiagnosticReport,
+                      pullDiagnosticJson,
+                      workspaceCodeActionEdits,
+                      importLineOf,
                       workspacePlanEdit, workspacePlanWatchedDelta,
                       workspacePrepareRename, workspacePrepareRenameIn,
                       workspaceReferencesAt, workspaceRefreshDiagnostics,
@@ -131,6 +137,8 @@ import GhcdMcpTools (McpRenamePlan (..), SccImpact (..),
                              mcpEvalShadow, mcpHotSwapDiff,
                              mcpMultiDirty, mcpPrepareRename,
                              mcpRenamePlan, mcpRenameSymbol, mcpSccImpact,
+                             mcpHoleCandidates,
+                             renderHoleCandidates,
                              mcpSlice17Cap,
                              mcpSymbolReferencesAt,
                              mcpSymbolSearch, mcpTokensFull, mcpTypeAt,
@@ -925,6 +933,26 @@ answerDap sess req = case dapMethod req of
     in case dataBpsOf args of
       Left msg -> (sess, RespError msg)
       Right pairs -> dispatch sess (ReqSetDataBreakpoints pairs)
+  -- | @evalWatchpoint@: read-only conditional watchpoint evaluation
+  -- over one heap data id at a pinned snapshot depth (Slice 21).
+  -- Missing or mistyped arguments refuse fail-closed before any
+  -- dispatch; see Note [Slice 21 conditional watchpoint
+  -- evaluation] in GhcdDapEngine for the engine contract.
+  Just "evalWatchpoint" ->
+    let args = reqArgs req
+    in case threadArg args of
+      Left msg -> (sess, RespError msg)
+      Right tid -> case argInt args "frameId" of
+        Nothing -> (sess, RespError "missing frameId")
+        Just fid -> case argInt args "dataId" of
+          Nothing -> (sess, RespError "missing dataId")
+          Just did -> case lookup "condition" args of
+            Just (DapJson.JStr cond) -> case argInt args "snapshotDepth" of
+              Nothing -> dispatch sess (ReqEvalWatchpoint tid fid did cond 0)
+              Just known ->
+                dispatch sess (ReqEvalWatchpoint tid fid did cond known)
+            Just _nonStr -> (sess, RespError "bad condition")
+            Nothing -> (sess, RespError "missing condition")
   Just "setLogpoint" ->
     let args = reqArgs req
     in case bpSource args of
@@ -1303,6 +1331,22 @@ selfCheck = do
        , Ep.declHSem = 0
        })]
   mcpEpFound <- lookupEpoch store mcpEpId
+  -- Slice 21 hole epoch: one declaration over a typed hole, so the
+  -- candidate tool has snapshot scope to report.
+  holeEpId <- baseEpoch store
+    [("HoleM.hs", ["module HoleM where", "holeF = _"])]
+    [(symIdOf "main" "HoleM" "holeF" NsValue, Ep.DeclRecord
+       { Ep.declSym = symIdOf "main" "HoleM" "holeF" NsValue
+       , Ep.declName = "holeF"
+       , Ep.declSig = "Int"
+       , Ep.declBody = "_"
+       , Ep.declFile = "HoleM.hs"
+       , Ep.declSpan = Span "HoleM.hs" 2 1 2 9
+       , Ep.declParams = []
+       , Ep.declHSig = 0
+       , Ep.declHSem = 0
+       })]
+  holeEpFound <- lookupEpoch store holeEpId
   let fixture = "module SelfCheck where\nvalue :: Int\nvalue = 1\n"
       roundTrip = renderGreenCst (chunkModule [] fixture) == fixture
       (_srv, lspOuts) = handleJson (newServer "" [] [] [] [])
@@ -2797,6 +2841,204 @@ selfCheck = do
                      && mcpSccImpact mcpEp ""
                        == Left ("symbol-bad-query: scc_impact needs "
                                 ++ "a non-empty symbol or module"))
+      -- Slice 21 fixtures reuse the Slice 19 hole server (a typed
+      -- hole over @helper@), the parked live session and the hole
+      -- epoch for the pull-diagnostic delta, range inlay,
+      -- reversible edits, conditional watchpoints and hole
+      -- candidates.
+      slice21Ws = workspaceAddFile emptyWorkspace 1 "module Lib\nhelper = _\n" []
+        [Decl "helper" (Just "Int") SigComplete True "_" Nothing [] False False False]
+        [] []
+      slice21First = workspacePullDiagnostic slice19HoleSrv Nothing
+      slice21DiagOk =
+        case slice21First of
+          ("full", tag, items) ->
+            take 5 tag == "diag-"
+            && not (null items)
+            && workspacePullDiagnostic slice19HoleSrv (Just tag)
+                 == ("unchanged", tag, [])
+            && workspacePullDiagnostic slice19HoleSrv (Just "diag-stale")
+                 == ("full", tag, items)
+            && pullDiagnosticJson ("full", tag, [(1, 7, "hole \"x\"")])
+                 == ("{\"kind\":\"full\",\"resultId\":\"" ++ tag
+                     ++ "\",\"items\":[{\"file\":1,\"line\":7,"
+                     ++ "\"message\":\"hole \\\"x\\\"\"}]}")
+            && case workspacePullDiagnosticReport slice21Ws (Just 1) Nothing of
+                 Right ("full", tagB, _itemsB) ->
+                   take 5 tagB == "diag-"
+                   && workspacePullDiagnosticReport slice21Ws (Just 1)
+                                                    (Just tagB)
+                        == Right ("unchanged", tagB, [])
+                 _otherwise -> False
+          _otherwise -> False
+      slice21DiagFailOk =
+        workspacePullDiagnosticReport slice21Ws (Just 9) Nothing
+          == Left "diag-unknown-file: unknown file"
+      slice21EditOk =
+        case handleJson slice19HoleSrv
+               ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":"
+                ++ "\"textDocument/didChange\",\"params\":"
+                ++ "{\"contentChanges\":[{\"text\":"
+                ++ "\"module Lib\\nhelper = 1\\n\"}]}}") of
+          (srvAfter, _outs) ->
+            case (workspacePullDiagnostic slice19HoleSrv Nothing,
+                  workspacePullDiagnostic srvAfter Nothing) of
+              (("full", tagBefore, _), ("full", tagAfter, _)) ->
+                tagBefore /= tagAfter
+                && workspacePullDiagnostic srvAfter (Just tagAfter)
+                     == ("unchanged", tagAfter, [])
+                && case snd (handleJson srvAfter
+                              ("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":"
+                               ++ "\"textDocument/diagnostic\","
+                               ++ "\"params\":{}}")) of
+                     [body] -> isInfixOf "\"kind\":\"full\"" body
+                               && isInfixOf tagAfter body
+                               && isInfixOf "\"resultId\"" body
+                     _otherwise -> False
+              _otherwise -> False
+      slice21WireOk =
+        case workspacePullDiagnostic slice19HoleSrv Nothing of
+          ("full", tag, _) ->
+            case snd (handleJson slice19HoleSrv
+                       ("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":"
+                        ++ "\"textDocument/diagnostic\",\"params\":"
+                        ++ "{\"previousResultId\":\"" ++ tag ++ "\"}}")) of
+              [body] -> isInfixOf "\"kind\":\"unchanged\"" body
+                        && isInfixOf "\"items\":[]" body
+                        && isInfixOf tag body
+              _otherwise -> False
+          _otherwise -> False
+        && case snd (handleJson slice19HoleSrv
+                     ("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":"
+                      ++ "\"textDocument/diagnostic\","
+                      ++ "\"params\":{\"file\":9}}")) of
+             [body] -> isInfixOf "diag-unknown-file" body
+                       && isInfixOf "-32602" body
+             _otherwise -> False
+      slice21HintOk =
+        let run21 msg = snd (handleJson slice19HoleSrv msg)
+            full = concat (run21 ("{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":"
+                                  ++ "\"textDocument/inlayHint\","
+                                  ++ "\"params\":{}}"))
+            narrow = concat (run21 ("{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":"
+                                    ++ "\"textDocument/inlayHint\","
+                                    ++ "\"params\":{\"range\":{\"start\":"
+                                    ++ "{\"line\":0,\"character\":0},"
+                                    ++ "\"end\":{\"line\":5,"
+                                    ++ "\"character\":0}}}}"))
+            legacy = concat (run21 ("{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":"
+                                    ++ "\"textDocument/inlayHint\","
+                                    ++ "\"params\":{\"startLine\":1,"
+                                    ++ "\"endLine\":6}}"))
+            bad = concat (run21 ("{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":"
+                                 ++ "\"textDocument/inlayHint\","
+                                 ++ "\"params\":{\"range\":{\"start\":1,"
+                                 ++ "\"end\":{\"line\":5,"
+                                 ++ "\"character\":0}}}}"))
+        in isInfixOf "\"label\"" full
+           && not (null narrow)
+           && narrow == legacy
+           && isInfixOf "inlay-bad-range" bad
+           && isInfixOf "-32602" bad
+           && importLineOf ["module Lib", "import Data.List", "helper = 1"]
+                           "Data.List"
+                == Just 2
+           && importLineOf ["  import qualified Data.Map as M", "x = 1"]
+                           "Data.Map"
+                == Just 1
+           && importLineOf ["module Lib", "helper = 1"] "Data.List"
+                == Nothing
+      slice21ActionsOk =
+        let noSigSrv = newServerAt 1 "module Lib\nhelper = 1\n" []
+              [Decl "helper" Nothing SigComplete False "1" Nothing [] False False False]
+              [] []
+            impSrv = newServerAt 1 "module Lib\nimport Lib\nhelper = 1\n" []
+              [Decl "helper" (Just "Int") SigComplete True "1" Nothing [] False False False]
+              [] []
+            docLs = lines "module Lib\nimport Lib\nhelper = 1\n"
+        in case workspaceCodeActionEdits noSigSrv 2 of
+             ("add missing signature", "quickfix", editJson) : _rest ->
+               let s = declStartOf noSigSrv "helper"
+               in isInfixOf "\"changes\"" editJson
+                  && isInfixOf ("\"startLine\":" ++ show s) editJson
+                  && isInfixOf ("\"endLine\":" ++ show s) editJson
+                  && isInfixOf "\\n\"" editJson
+                  && isInfixOf "\"newText\":\"helper :: " editJson
+                  && case workspaceCodeActionEdits impSrv 3 of
+                       triples ->
+                         any (\(t, k, e) -> t == "remove unused import Lib"
+                                             && k == "quickfix"
+                                             && isInfixOf "\"newText\":\"\"" e
+                                             && isInfixOf "\"startLine\":2" e)
+                             triples
+                         && case importLineOf docLs "Lib" of
+                              Just ln ->
+                                case drop (ln - 1) docLs of
+                                  (deleted : _restLs) ->
+                                    let afterDelete = take (ln - 1) docLs
+                                                      ++ drop ln docLs
+                                        restored = take (ln - 1) afterDelete
+                                                   ++ [deleted]
+                                                   ++ drop (ln - 1) afterDelete
+                                    in restored == docLs
+                                  [] -> False
+                              Nothing -> False
+             _otherwise -> False
+      slice21WatchOk =
+        dispatch slice16Live (ReqEvalWatchpoint 1 1 11 "r0" 0)
+          == (slice16Live, RespOk (DapJson.JObj
+               [ ("dataId", DapJson.JStr "11")
+               , ("condition", DapJson.JStr "r0")
+               , ("value", DapJson.JStr "Main.x")
+               , ("type", DapJson.JStr "binding")
+               , ("verified", DapJson.JBool True) ]))
+      slice21WatchFailOk =
+        dispatch slice16Live (ReqEvalWatchpoint 9 1 11 "r0" 0)
+          == (slice16Live, RespError "unknown thread 9")
+        && dispatch slice16Live (ReqEvalWatchpoint 1 9 11 "r0" 0)
+          == (slice16Live, RespError "unknown frame 9")
+        && dispatch slice16Live (ReqEvalWatchpoint 1 1 99 "r0" 0)
+          == (slice16Live, RespError "unknown variablesReference 99")
+        && dispatch slice16Live (ReqEvalWatchpoint 1 1 11 "r0" 5)
+          == (slice16Live, RespError "stale snapshot 5 (current 0)")
+        && dispatch slice16Live (ReqEvalWatchpoint 1 1 11 "putStrLn x" 0)
+          == (slice16Live
+             , RespError "refusing effectful expression: putStrLn x")
+        && dispatch slice16Live (ReqEvalWatchpoint 1 1 11 "9lives" 0)
+          == (slice16Live
+             , RespError ("bad expression: not a simple snapshot binding: "
+                          ++ "9lives"))
+        && dispatch slice16Live (ReqEvalWatchpoint 1 1 11 "nope" 0)
+          == (slice16Live, RespError "unknown symbol nope")
+        && case dispatch slice16Live (ReqPause 1) of
+             (paused, RespOk _) ->
+               dispatch paused (ReqEvalWatchpoint 1 1 11 "r0" 0)
+                 == (paused, RespError "paused thread 1")
+             (_sess, RespError _m) -> False
+      (slice21McpOk, slice21McpFailOk) =
+        case (holeEpFound, mcpEpFound) of
+          (Just holeEp, Just mcpEp) ->
+            let candOk =
+                  mcpHoleCandidates holeEp "holeF"
+                    == Right ("holeF", ["0", "1", "holeF"])
+                  && McpJson.renderJson
+                       (renderHoleCandidates ("holeF", ["0", "1", "holeF"]))
+                       == ("{\"symbol\":\"holeF\",\"candidates\":"
+                           ++ "[\"0\",\"1\",\"holeF\"]}")
+                  && "ghcd.type_hole_candidates" `elem` extraCallTools
+                  && "ghcd_type_hole_candidates" `elem` extraCallTools
+                  && "ghcd.type_hole_candidates" `notElem` toolNames
+            in (candOk
+               , mcpHoleCandidates holeEp ""
+                   == Left ("hole-bad-query: type_hole_candidates needs "
+                            ++ "a non-empty symbol")
+                 && mcpHoleCandidates holeEp "nope"
+                      == Left ("hole-unknown-symbol: unknown declaration: "
+                               ++ "nope")
+                 && mcpHoleCandidates mcpEp "incM"
+                      == Left ("hole-no-hole: no typed holes in "
+                               ++ "declaration: incM"))
+          (_holeEp, _mcpEp) -> (False, False)
       slice13FailOk =
         workspaceCodeActions slice13Ws 9 1 0 2 20
           == Left "codeaction-unknown-file: unknown file"
@@ -2887,7 +3129,16 @@ selfCheck = do
               ("slice20-mcp", slice20SccOk),
               ("slice20-fail-closed", slice20RestartFailOk
                                       && slice20HoverFailOk
-                                      && slice20SccFailOk)]
+                                      && slice20SccFailOk),
+              ("slice21-diag", slice21DiagOk && slice21EditOk
+                               && slice21WireOk),
+              ("slice21-hints", slice21HintOk),
+              ("slice21-actions", slice21ActionsOk),
+              ("slice21-watch", slice21WatchOk),
+              ("slice21-mcp", slice21McpOk),
+              ("slice21-fail-closed", slice21DiagFailOk
+                                      && slice21WatchFailOk
+                                      && slice21McpFailOk)]
   mapM_ (\(name, ok) -> putStrLn ("self-check " ++ name ++ ": " ++ if ok then "ok" else "FAIL")) legs
   if all snd legs
     then putStrLn "ghcd self-check: PASS" >> exitSuccess

@@ -140,6 +140,13 @@ module LspServer
   , workspaceApplyFolders
   , workspaceFoldersOf
   , workspaceApplyWatchedOverlay
+    -- * Slice 21 pull diagnostics with delta, range inlay and edit actions
+  , workspacePullDiagnostic
+  , workspacePullDiagnosticReport
+  , pullDiagnosticJson
+  , inlayRangeOf
+  , workspaceCodeActionEdits
+  , importLineOf
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -1866,10 +1873,7 @@ dispatch srv m msg = case m of
   "textDocument/didChange" -> didChange srv msg
   "shutdown" -> (srv, [respOk (reqId msg) "null"])
   "exit" -> (srv, [])
-  "textDocument/diagnostic" -> (srv, [respOk rid body])
-    where
-      rid = reqId msg
-      body = "{\"items\":[" ++ intercalate "," (map diagJson (srvDiags srv)) ++ "]}"
+  "textDocument/diagnostic" -> (srv, [pullDiagResp srv msg])
   "textDocument/hover" -> (srv, [hoverJson srv msg])
   "textDocument/signatureHelp" -> (srv, [signatureHelpResp srv msg])
   "textDocument/completion" -> (srv, [respOk rid (completionJson srv msg)])
@@ -2517,10 +2521,19 @@ inlayResp srv msg =
   in if file /= srvFile srv
      then respErr rid (-32602) "inlay-unknown-file: unknown file"
      else case (optInt msg "startLine", optInt msg "endLine") of
-       (Nothing, Nothing) -> respOk rid (inlayJson srv)
        (Just sl, Just el)
          | validRange sl 0 el 0 -> respOk rid (inlayJsonIn srv sl el)
          | otherwise -> respErr rid (-32602) "inlay-bad-range: invalid range"
+       -- No flat window: honor the LSP 3.17 @range@ object form, or
+       -- answer every hint when no window is carried at all (the
+       -- historical shape). See Note [Slice 21 pull diagnostics,
+       -- range inlay and reversible code actions].
+       (Nothing, Nothing) -> case inlayRangeOf msg of
+         Nothing -> respOk rid (inlayJson srv)
+         Just (Left err) -> respErr rid (-32602) err
+         Just (Right (sl, el))
+           | validRange sl 0 el 0 -> respOk rid (inlayJsonIn srv sl el)
+           | otherwise -> respErr rid (-32602) "inlay-bad-range: invalid range"
        (_sl, _el) -> respErr rid (-32602) "inlay-bad-range: invalid range"
 
 -- | Hints restricted to binders overlapping @[sl..el]@: the same labels
@@ -2564,7 +2577,7 @@ inlayJsonIn srv sl el =
 -- See Note [Slice 14 inlay hints and signature code actions].
 actionsJson :: ServerState -> JVal -> String
 actionsJson srv msg =
-  "{\"actions\":[" ++ intercalate "," (sigActs ++ holeActs ++ leakActs ++ importActs) ++ "]}"
+  "{\"actions\":[" ++ intercalate "," (editActs ++ holeActs ++ leakActs) ++ "]}"
   where
     l = fromMaybe 0 (optInt msg "line")
     declsAtLine = [d | d <- Map.elems (wDecls (srvWorld srv))
@@ -2572,12 +2585,14 @@ actionsJson srv msg =
     inDeclRange n line = case declRangeOf srv n of
       Just (s, e) -> s <= line && line <= e
       Nothing -> False
-    sigActs =
-      ["{\"title\":\"add missing signature\",\"kind\":\"quickfix\"}"
-      | d <- declsAtLine, declSig d == Nothing]
-    importActs =
-      ["{\"title\":\"remove unused import " ++ jsonEscape m ++ "\",\"kind\":\"quickfix\"}"
-      | m <- deadImports srv]
+    -- Slice 21: the signature/import fixes carry their reversible
+    -- WorkspaceEdit (see 'workspaceCodeActionEdits'). Titles are
+    -- unchanged, so older clients keep matching. See Note [Slice 21
+    -- pull diagnostics, range inlay and reversible code actions].
+    editActs =
+      ["{\"title\":\"" ++ jsonEscape t ++ "\",\"kind\":\"" ++ jsonEscape k
+       ++ "\",\"edit\":" ++ e ++ "}"
+      | (t, k, e) <- workspaceCodeActionEdits srv l]
     holeActs =
       ["{\"title\":\"fill typed hole\",\"kind\":\"quickfix\"}"
       | (hl, m) <- srvDiags srv, hl == l, take 4 m == "hole"]
@@ -5037,4 +5052,203 @@ foldersChangeResp srv msg =
            (srv { srvFolders = folders },
             [respOk rid ("{\"applied\":true,"
                          ++ drop 1 (foldersJson (srv { srvFolders = folders })))])
+-- Note [Slice 21 pull diagnostics, range inlay and reversible code actions]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 21 turns @textDocument/diagnostic@ into a real LSP 3.17 pull
+-- report: @{"kind","resultId","items"}@ where @resultId@ is
+-- epoch-tagged (@diag-<epoch>-<hex>@ over the sorted snapshot, see
+-- 'pullResultIdOf'). A repeated query carrying the unchanged
+-- @previousResultId@ answers @{"kind":"unchanged","items":[]}@
+-- without resending anything; a semantic edit (which bumps the
+-- checker epoch through 'refreshWorld') or an upstream SCC bump
+-- relayed by the Slice 20 watched-file overlay (which rebuilds the
+-- world and its generation) changes the tag and answers a
+-- deterministic @{"kind":"full"}@ snapshot. The workspace twin
+-- ('workspacePullDiagnosticReport') shares the tag over
+-- 'workspaceEpoch' with the same @diag-unknown-file@ taxonomy as
+-- 'workspaceDiagnosticReport'. Neither path retains per-batch
+-- history: only the tag is compared.
+--
+-- @textDocument/inlayHint@ additionally honors the LSP 3.17 @range@
+-- object form (@range.start.line@..@range.end.line@, 0-based, mapped
+-- to the 1-based @[startLine..endLine]@ window of 'workspaceInlayHints';
+-- see 'inlayRangeOf'). The flat legacy @startLine@\/@endLine@ fields
+-- keep working and win when present; an absent window answers every
+-- hint (the historical shape) and a malformed @range@ refuses with
+-- @inlay-bad-range@ instead of guessing.
+--
+-- @textDocument/codeAction@ signature/import fixes now carry their
+-- reversible WorkspaceEdit ('workspaceCodeActionEdits'): @add
+-- missing signature@ inserts one @name :: Type@ line (the inferred
+-- 'factType') above the declaration start, and @remove unused
+-- import M@ deletes exactly the first dead import line naming @M@
+-- (see 'importLineOf'). Both edits round-trip: deleting the inserted
+-- line (respectively re-inserting the deleted line) restores the
+-- document byte-for-byte. Titles and kinds are unchanged.
+--
+-- See Note [Slice 21 pull diagnostics, range inlay and reversible
+-- code actions] at 'workspacePullDiagnostic',
+-- 'workspacePullDiagnosticReport', 'pullDiagnosticJson',
+-- 'pullDiagResp', 'inlayRangeOf', 'workspaceCodeActionEdits' and
+-- 'importLineOf'.
+
+-- | Epoch-tagged content tag of one pull-diagnostic snapshot:
+-- @"diag-<epoch>-<hex>"@ over the deterministically sorted items.
+-- A semantic edit bumps the checker epoch ('refreshWorld') and an
+-- upstream SCC bump rebuilds the world, so both change the tag and
+-- force a @full@ re-pull. See Note [Slice 21 pull diagnostics,
+-- range inlay and reversible code actions].
+pullResultIdOf :: Int -> [(FileId, Int, String)] -> String
+pullResultIdOf epoch items =
+  "diag-" ++ show epoch ++ "-" ++ wordHex (hashStr' (show (sort items)))
+
+-- | Single-file pull-diagnostic snapshot: @(kind, resultId, items)@.
+-- @(unchanged, tag, [])@ on a matching @previousResultId@, @(full,
+-- tag, sorted items)@ otherwise. Pure query. See Note [Slice 21 pull
+-- diagnostics, range inlay and reversible code actions].
+workspacePullDiagnostic :: ServerState -> Maybe String
+                        -> (String, String, [(Int, String)])
+workspacePullDiagnostic srv mPrev =
+  let items = sort [(l, m) | (l, m) <- srvDiags srv]
+      cur = pullResultIdOf (wEpoch (srvWorld srv))
+                           [(srvFile srv, l, m) | (l, m) <- items]
+  in case mPrev of
+       Just prev | prev == cur -> ("unchanged", cur, [])
+       _otherwise -> ("full", cur, items)
+
+-- | Workspace pull-diagnostic snapshot over one scoped file (or the
+-- whole workspace): @(kind, resultId, items)@ tagged by
+-- 'workspaceEpoch', coalescing to @(unchanged, tag, [])@ on a
+-- matching @previousResultId@. An unknown scope refuses fail-closed
+-- with the @diag-unknown-file@ taxonomy. Pure query. See Note [Slice
+-- 21 pull diagnostics, range inlay and reversible code actions].
+workspacePullDiagnosticReport :: Workspace -> Maybe FileId -> Maybe String
+                              -> Either String (String, String, [(FileId, Int, String)])
+workspacePullDiagnosticReport ws mScope mPrev = case mScope of
+  Just f -> case Map.lookup f (wsFiles ws) of
+    Nothing -> Left "diag-unknown-file: unknown file"
+    Just _srv -> Right (answer (workspaceDiagnosticsFor ws (Just f)))
+  Nothing -> Right (answer (workspaceDiagnostics ws))
+  where
+    answer :: [(FileId, Int, String)] -> (String, String, [(FileId, Int, String)])
+    answer items =
+      let ordered = sortDiagItems items
+          cur = pullResultIdOf (workspaceEpoch ws) ordered
+      in case mPrev of
+           Just prev | prev == cur -> ("unchanged", cur, [])
+           _otherwise -> ("full", cur, ordered)
+
+-- | Render one pull-diagnostic report LSP-shaped. See Note [Slice 21
+-- pull diagnostics, range inlay and reversible code actions].
+pullDiagnosticJson :: (String, String, [(FileId, Int, String)]) -> String
+pullDiagnosticJson (kind, cur, items) =
+  "{\"kind\":\"" ++ jsonEscape kind ++ "\",\"resultId\":\""
+  ++ jsonEscape cur ++ "\",\"items\":["
+  ++ intercalate "," (map pitem items) ++ "]}"
+  where
+    pitem :: (FileId, Int, String) -> String
+    pitem (f, l, m) =
+      "{\"file\":" ++ show f ++ ",\"line\":" ++ show l
+      ++ ",\"message\":\"" ++ jsonEscape m ++ "\"}"
+
+-- | @textDocument/diagnostic@: the epoch-tagged pull report over the
+-- opened document (or its file scope), coalescing to @unchanged@
+-- items on a matching @previousResultId@. Unknown scopes refuse
+-- fail-closed. See Note [Slice 21 pull diagnostics, range inlay and
+-- reversible code actions].
+pullDiagResp :: ServerState -> JVal -> String
+pullDiagResp srv msg =
+  let rid = reqId msg
+      single = Workspace (Map.singleton (srvFile srv) srv)
+                         Map.empty Map.empty Map.empty Set.empty
+      scope = case optStr msg "uri" of
+        Just u -> case parseFileUri u of
+          Just f -> Right (Just f)
+          Nothing -> Left "diag-unknown-file: unknown file"
+        Nothing -> case optInt msg "file" of
+          Just n -> Right (Just (fromIntegral n))
+          Nothing -> Right Nothing
+  in case scope of
+       Left err -> respErr rid (-32602) err
+       Right mScope -> case mScope of
+         Just f | f /= srvFile srv ->
+           respErr rid (-32602) "diag-unknown-file: unknown file"
+         _otherwise -> case workspacePullDiagnosticReport single mScope
+                                                       (optStr msg "previousResultId") of
+           Right rep -> respOk rid (pullDiagnosticJson rep)
+           Left err -> respErr rid (-32602) err
+
+-- | LSP 3.17 @range@ window of an inlayHint request, mapped to the
+-- 1-based @[startLine..endLine]@ window of 'workspaceInlayHints':
+-- 'Nothing' when no @range@ is carried, @Just (Left _)@ when the
+-- carried @range@ is malformed, @Just (Right _)@ for the window.
+-- See Note [Slice 21 pull diagnostics, range inlay and reversible
+-- code actions].
+inlayRangeOf :: JVal -> Maybe (Either String (Int, Int))
+inlayRangeOf v = case jField (scopeOf v) "range" of
+  Nothing -> Nothing
+  Just (JObj fs) -> case (lookup "start" fs, lookup "end" fs) of
+    (Just (JObj sfs), Just (JObj efs)) ->
+      case (lookup "line" sfs >>= jInt, lookup "line" efs >>= jInt) of
+        (Just sl, Just el) | sl >= 0 && el >= 0 -> Just (Right (sl + 1, el + 1))
+        _badLines -> Just (Left "inlay-bad-range: invalid range")
+    _badEnds -> Just (Left "inlay-bad-range: invalid range")
+  _badRange -> Just (Left "inlay-bad-range: invalid range")
+
+-- | Line number (1-based) of the first import line naming a module:
+-- @import [qualified] M@ heads with leading whitespace skipped
+-- (exactly like 'importsOf'). 'Nothing' when no line imports @M@.
+-- See Note [Slice 21 pull diagnostics, range inlay and reversible
+-- code actions].
+importLineOf :: [String] -> String -> Maybe Int
+importLineOf ls m = case [n | (n, l) <- zip [(1 :: Int) ..] ls, isImportOf l] of
+  (n : _rest) -> Just n
+  [] -> Nothing
+  where
+    isImportOf :: String -> Bool
+    isImportOf l = case words (dropWhile isSpace l) of
+      ("import" : "qualified" : w : _rest) -> takeMod w == m
+      ("import" : w : _rest) -> takeMod w == m
+      _otherwise -> False
+    takeMod :: String -> String
+    takeMod w = takeWhile isModChar w
+    isModChar :: Char -> Bool
+    isModChar c = isAlphaNum c || c == '.' || c == '_' || c == '\''
+
+-- | Reversible WorkspaceEdit quick fixes over the opened document at
+-- one line: @(title, kind, editJson)@ triples. @add missing
+-- signature@ inserts one @name :: Type@ line (the inferred
+-- 'factType') above the declaration start; @remove unused import M@
+-- deletes exactly the first dead import line naming @M@. Both edits
+-- round-trip (deleting the inserted line, respectively re-inserting
+-- the deleted line, restores the document). Pure query. See Note
+-- [Slice 21 pull diagnostics, range inlay and reversible code
+-- actions].
+workspaceCodeActionEdits :: ServerState -> Int -> [(String, String, String)]
+workspaceCodeActionEdits srv l = sigEdits ++ importEdits
+  where
+    declsAtLine = [d | d <- Map.elems (wDecls (srvWorld srv))
+                     , inDeclRange (declName d) l]
+    inDeclRange n line = case declRangeOf srv n of
+      Just (s, e) -> s <= line && line <= e
+      Nothing -> False
+    uri = "file://" ++ show (srvFile srv)
+    sigEdits =
+      [ ("add missing signature", "quickfix", sigEdit d)
+      | d <- declsAtLine, declSig d == Nothing ]
+    sigEdit d =
+      let s = declStartOf srv (declName d)
+          ins = declName d ++ " :: " ++ factType (stageA d) ++ "\n"
+      in "{\"changes\":{\"" ++ jsonEscape uri ++ "\":[{\"range\":"
+         ++ "{\"startLine\":" ++ show s ++ ",\"startCol\":0,\"endLine\":"
+         ++ show s ++ ",\"endCol\":0},\"newText\":\""
+         ++ jsonEscape ins ++ "\"}]}}"
+    importEdits =
+      [ ("remove unused import " ++ m, "quickfix", importEdit m ln)
+      | m <- deadImports srv
+      , Just ln <- [importLineOf (docLines (srvDoc srv)) m] ]
+    importEdit _m ln =
+      "{\"changes\":{\"" ++ jsonEscape uri ++ "\":[{\"range\":"
+      ++ "{\"startLine\":" ++ show ln ++ ",\"startCol\":0,\"endLine\":"
+      ++ show (ln + 1) ++ ",\"endCol\":0},\"newText\":\"\"}]}}"
 

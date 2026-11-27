@@ -429,6 +429,9 @@ parkLiveThread s = case lookupThread s 1 of
 -- ('ReqRestartFrame', 'ReqHoverEval') add snapshot-pinned frame
 -- restart and a read-only hover inspector over snapshot bindings.
 -- See Note [Slice 20 restartFrame and read-only hover evaluation].
+-- The Slice 21 request ('ReqEvalWatchpoint') adds snapshot-pinned
+-- read-only conditional watchpoint evaluation over one heap data
+-- id. See Note [Slice 21 conditional watchpoint evaluation].
 data DapRequest
   = ReqSetBreakpoints String [Int]
   | ReqThreads
@@ -450,6 +453,7 @@ data DapRequest
   | ReqToggleBp Int
   | ReqRestartFrame ThreadId Int Int
   | ReqHoverEval ThreadId Int String
+  | ReqEvalWatchpoint ThreadId Int Int String Int
   | ReqInspectPaused ThreadId
   | ReqTsoState ThreadId
   | ReqCostTrace ThreadId
@@ -1609,6 +1613,71 @@ dispatch s (ReqHoverEval tid frameId expr)
                 (s, RespOk (JObj [ ("result", jstr rendered)
                                  , ("type", jstr kind) ]))
               Nothing -> (s, RespError ("unknown symbol " ++ expr))
+
+-- Note [Slice 21 conditional watchpoint evaluation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 21 adds 'ReqEvalWatchpoint': read-only evaluation of one
+-- watch condition against one heap data id, pinned to a snapshot
+-- depth. The request carries @(threadId, frameId, dataId,
+-- condition, knownDepth)@ and is heap-neutral in every path: the
+-- session (journal included) is returned unchanged on success and
+-- on every refusal, and no heap object is ever forced.
+--
+-- * The thread must be live (a paused thread refuses like every
+--   other stepping request), known, and the snapshot pin must equal
+--   the journal depth: a stale client refuses with @stale snapshot
+--   D (current C)@ before any lookup.
+-- * The frame must exist and the data id must name the heap:
+--   unknown frames refuse as @unknown frame N@ and unresolvable
+--   data ids as @unknown variablesReference R@ (the Slice 17
+--   vocabulary), so a watch can never dangle off a dead snapshot.
+-- * The condition must be one simple snapshot binding (the
+--   'validHoverIdent' gate): mutating\/IO markers refuse as
+--   @refusing effectful expression ...@ and anything else malformed
+--   as @bad expression ...@ (the shared 'hoverRefusal' taxonomy),
+--   before any resolution or forcing.
+-- * The condition resolves through 'hoverBindingOf' (registers,
+--   frame names, then heap names, all peek-without-forcing); an
+--   unresolvable name refuses as @unknown symbol X@. The answer
+--   carries strings only (@dataId@, @condition@, @value@, @type@,
+--   @verified@) and no @variablesReference@, so no raw closure
+--   escapes into arbitrary client code (INV-HEAP-005).
+--
+-- See Note [Slice 21 conditional watchpoint evaluation] at
+-- 'ReqEvalWatchpoint'.
+
+-- | 'ReqEvalWatchpoint': read-only conditional watchpoint
+-- evaluation over one heap data id at a pinned snapshot depth. Every
+-- path returns the session unchanged; refusals never force the heap
+-- and never leak a handle. See Note [Slice 21 conditional
+-- watchpoint evaluation].
+dispatch s (ReqEvalWatchpoint tid frameId dataId cond knownDepth)
+  | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
+  | otherwise = case lookupThread s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just f
+        | knownDepth /= length (sessJournal s) ->
+            (s, RespError ("stale snapshot " ++ show knownDepth
+                           ++ " (current "
+                           ++ show (length (sessJournal s)) ++ ")"))
+        | otherwise -> case frameAt (fiberFrames f) frameId of
+            Nothing -> (s, RespError ("unknown frame " ++ show frameId))
+            Just _fr -> case lookup dataId (sessHeap s) of
+              Nothing ->
+                (s, RespError ("unknown variablesReference "
+                               ++ show dataId))
+              Just _obj
+                | not (validHoverIdent cond) ->
+                    (s, RespError (hoverRefusal cond))
+                | otherwise -> case hoverBindingOf s f cond of
+                    Just (rendered, kind) ->
+                      (s, RespOk (JObj [ ("dataId", jstr (show dataId))
+                                       , ("condition", jstr cond)
+                                       , ("value", jstr rendered)
+                                       , ("type", jstr kind)
+                                       , ("verified", jbool True) ]))
+                    Nothing ->
+                      (s, RespError ("unknown symbol " ++ cond))
 
 -- | 'ReqContinue': resume a paused thread with a read-only
 -- acknowledgement (no journal entry: resume is not time travel).

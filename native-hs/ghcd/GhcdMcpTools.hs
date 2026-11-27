@@ -71,6 +71,9 @@ module GhcdMcpTools
   , SccImpact (..)
   , mcpSccImpact
   , renderSccImpact
+    -- * Slice 21 typed-hole candidates
+  , mcpHoleCandidates
+  , renderHoleCandidates
   ) where
 
 import Control.Concurrent.MVar (MVar)
@@ -1361,16 +1364,19 @@ toolNames =
 -- watchpoints and symbol search (@ghcd.cross_refs@,
 -- @ghcd.watchpoint@, @ghcd.symbol_search@), the Slice 19
 -- unified call hierarchy (@ghcd.call_hierarchy@,
--- @ghcd_call_hierarchy@), and the Slice 20 dependency-graph impact
--- scope (@ghcd.scc_impact@, @ghcd_scc_impact@). They stay out of
+-- @ghcd_call_hierarchy@), the Slice 20 dependency-graph impact
+-- scope (@ghcd.scc_impact@, @ghcd_scc_impact@), and the Slice 21
+-- typed-hole candidates (@ghcd.type_hole_candidates@,
+-- @ghcd_type_hole_candidates@). They stay out of
 -- @tools/list@, which reports exactly the ten normative tools (see
 -- Note [Position and shadow evaluation methods] and Note [Slice 10
 -- MCP rename and token methods] in 'GhcdMcpJsonRpc', Note
 -- [Slice 11 MCP symbol search, document symbols and call hierarchy]
 -- above, Note [Slice 16 MCP shadow inspection and hot-swap
 -- status] above, Note [Slice 17 MCP cross references,
--- watchpoints and symbol search] below, and Note [Slice 20 MCP
--- dependency-graph impact scope] below).
+-- watchpoints and symbol search] below, Note [Slice 20 MCP
+-- dependency-graph impact scope] below, and Note [Slice 21 MCP
+-- typed-hole candidates] below).
 extraCallTools :: [String]
 extraCallTools =
   ["ghcd.type_at", "ghcd.eval_shadow", "ghcd.rename_plan", "ghcd.tokens_full"
@@ -1381,7 +1387,8 @@ extraCallTools =
   , "ghcd.rename_symbol", "ghcd.hot_swap_diff"
   , "ghcd_rename_symbol", "ghcd_hot_swap_diff"
   , "ghcd.call_hierarchy", "ghcd_call_hierarchy"
-  , "ghcd.scc_impact", "ghcd_scc_impact"]
+  , "ghcd.scc_impact", "ghcd_scc_impact"
+  , "ghcd.type_hole_candidates", "ghcd_type_hole_candidates"]
 
 -- ---------------------------------------------------------------------------
 -- Slice 4 code-intelligence tools
@@ -1958,4 +1965,62 @@ renderSccImpact s = jObj
   , ("dependents", jArr (map jStr (sciDependents s)))
   , ("scope", jArr (map jStr (sciScope s)))
   , ("files", jArr (map jStr (sciFiles s)))
+  ]
+
+-- Note [Slice 21 MCP typed-hole candidates]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mcpHoleCandidates' answers @ghcd.type_hole_candidates@ (and the
+-- @ghcd_type_hole_candidates@ spelling) over one epoch: the
+-- deterministic sorted candidate list for the typed holes of one
+-- declaration. The key names one declaration (exact 'declName'); an
+-- empty key fails closed (@hole-bad-query@), an unresolvable key
+-- fails closed (@hole-unknown-symbol@), and a declaration with no
+-- typed holes fails closed (@hole-no-hole@) instead of answering an
+-- empty guess. Candidates union the in-scope locals of every hole in
+-- the declaration (parameters plus the top-level environment, the
+-- same scope 'inspectHoles' reports per hole) with the other
+-- top-level declarations and the @0@\/@1@ literals, then sort
+-- duplicate-free -- the exact vocabulary 'fillHole' accepts, so the
+-- tool and the filler agree byte-for-byte on what a hole may take.
+-- A pure query over an immutable snapshot (INV-COMP-006: no Python,
+-- no search engine, no execution): a refused lookup mutates nothing.
+--
+-- See Note [Slice 21 MCP typed-hole candidates] at
+-- 'mcpHoleCandidates' and 'renderHoleCandidates'.
+
+-- | Deterministic sorted candidate list for the typed holes of one
+-- declaration: @(declName, candidates)@. Pure query: a refusal
+-- mutates nothing. See Note [Slice 21 MCP typed-hole candidates].
+mcpHoleCandidates :: WorkspaceEpoch -> String -> Either String (String, [String])
+mcpHoleCandidates ep key
+  | null key =
+      Left "hole-bad-query: type_hole_candidates needs a non-empty symbol"
+  | otherwise = case lookupDeclByName ep key of
+      Nothing -> Left ("hole-unknown-symbol: unknown declaration: " ++ key)
+      Just d -> case parseExpr (declBody d) of
+        Left err ->
+          Left ("hole-bad-body: cannot parse body of " ++ key ++ ": " ++ err)
+        Right body ->
+          let sig = parseSig (declSig d)
+              (argTs, resT) = splitTopSig sig
+              env = Map.union (Map.fromList (zip (declParamsOf ep d) argTs))
+                              (topEnvOf ep)
+          in case collectHoles env body resT of
+               [] ->
+                 Left ("hole-no-hole: no typed holes in declaration: "
+                       ++ key)
+               holes ->
+                 let locals = [n | (_i, _want, scope) <- holes
+                                 , (n, _t) <- scope]
+                     exports = [declName c | c <- Map.elems (epDecls ep)
+                                           , declName c /= key]
+                 in Right (key, sort (nub (locals ++ ["0", "1"]
+                                                 ++ exports)))
+
+-- | Render one candidate list for the dispatcher. See Note [Slice 21
+-- MCP typed-hole candidates].
+renderHoleCandidates :: (String, [String]) -> JVal
+renderHoleCandidates (name, cands) = jObj
+  [ ("symbol", jStr name)
+  , ("candidates", jArr (map jStr cands))
   ]
