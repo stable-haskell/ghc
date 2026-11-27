@@ -7017,6 +7017,20 @@ check-image-writer-unwind: ## Build and run the image-writer Mach-O LC_FUNCTION_
 	EMITDIR="$(BUILD_ROOT)/native-cli/image-writer-unwind-emit"; mkdir -p "$$EMITDIR"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-unwind-buildid-check" "$$EMITDIR" +RTS -M384m -RTS
 
+.PHONY: check-image-writer-pe-chained
+check-image-writer-pe-chained: ## Build and run the image-writer PE32+ .pdata/.xdata SEH + .tls + Mach-O LC_DYLD_CHAINED_FIXUPS audit gate (146 checks + external oracles)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/image-writer-pe-chained-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package process \
+	 -inative-hs/image-writer -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/image-writer/ImageWriterPeChainedCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-pe-chained-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-pe-chained-check"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-pe-chained-check" +RTS -M384m -RTS; \
+	EMITDIR="$(BUILD_ROOT)/native-cli/image-writer-pe-chained-emit"; mkdir -p "$$EMITDIR"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-pe-chained-check" "$$EMITDIR" +RTS -M384m -RTS
+
 check-clr-driver: ## Build and run the pure-Haskell CLR Phase 3 unified driver, SuppressGCTransition FFI, Cabal clr-sources, and daemon suite (167 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/clr-driver-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
