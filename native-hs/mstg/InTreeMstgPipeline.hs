@@ -21,7 +21,8 @@
 -- * 'emitJarBytes' \/ 'emitDllBytes' \/ 'emitWasmBytes' \/ 'emitBcBytes'
 --   lower the merged module in memory to runnable @ClassFile v69@ @.jar@
 --   ('MstgToJvmClass' + manifest assembly), verified @PE32+@ @.dll@
---   ('MstgToCilDll'), @WasmGC@ @.wasm@ ('MstgToWasmGc'), and LLVM
+--   ('MstgToCilDll'), @WasmGC@ @.wasm@ ('WasmGcClosureLayout' over
+--   'MstgToWasmGc'), and LLVM
 --   @.bc@ ('MstgToLlvmBitcode').
 --
 -- Zero subprocesses, zero @java@\/@python@ at compile time
@@ -134,7 +135,7 @@ import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, runMstgPipeline
 import MstgToCilDll (mstgToDll, mstgToDllEntry)
 import MstgToJvmClass (jvmAssembleJar, mstgToJvmProgram)
 import MstgToLlvmBitcode (lowerDocWith)
-import MstgToWasmGc (compileModule)
+import WasmGcClosureLayout (emitAndVerify, layoutClosureModule)
 import StgMultiTargetPipeline
   ( checkUniqueTopNames
   , mergeMstgModules
@@ -143,8 +144,6 @@ import StgMultiTargetPipeline
   , unboxIntEntry
   )
 import StgToMstg (StgInput (..), exportMstgModule)
-import WasmGcBinaryWriter (writeWasm)
-import WasmGcVerifier (verifyWasmGcBytes)
 
 -- ---------------------------------------------------------------------------
 -- Targets and configuration
@@ -839,14 +838,19 @@ emitDllEntry mm entry = do
   mstgToDllEntry entry linked
 
 -- | Deterministic @WasmGC@ @.wasm@ image bytes whose entry closure is
--- exported as @main@. The image is verified before it is returned.
+-- exported as @main@. Lowering runs through the canonical rec type-group
+-- closure layout ('WasmGcClosureLayout.layoutClosureModule': the genuine
+-- 'MstgToWasmGc.compileModule' pipeline, never a hand-written emitter),
+-- and the image passes both structural verifiers ('emitAndVerify': the
+-- AST check plus the byte-level LEB128\/section-framing check) before it
+-- is returned. Any refusal carries the uniform @refuse-wasmgc:@ \/
+-- @verify-wasmgc:@ prefix.
 emitWasmBytes :: MstgModule -> String -> Either String BS.ByteString
 emitWasmBytes mm want = do
   (linked, entryName) <- linkForEmit want mm
   entry <- resolveWasmEntry entryName linked
-  wmod <- compileModule wasmGcProfile linked entry
-  let bytes = writeWasm wmod
-  _ <- verifyWasmGcBytes bytes
+  (wmod, _layout) <- layoutClosureModule wasmGcProfile linked entry
+  (bytes, _summary) <- emitAndVerify wmod
   Right bytes
 
 -- | LLVM @.bc@ bitcode bytes via the JSTG bridge ('toJstgDoc' lowers
