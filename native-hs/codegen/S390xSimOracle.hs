@@ -42,6 +42,16 @@
 -- in Haskell arithmetic semantics. The VRR-c M5 nibble and reserved
 -- RXB bit 0 trap like unmodelled @M6@ values, matching
 -- specification-exception hardware behaviour.
+--
+-- Slice 7 adds @SLLG@ shifts, @LOCG@\/@STOCG@ conditional 64-bit
+-- loads\/stores (taken exactly when the @M3@ mask selects the current
+-- condition code, CC itself unchanged; See Note [s390x conditional
+-- load\/store] in S390xBinaryEncode), and @LRL@\/@STRL@ 32-bit
+-- PC-relative literal-pool access (low word only, high word preserved;
+-- misaligned pool addresses trap; See Note [s390x literal pool] in
+-- S390xBinaryEncode). The access-register thread pointer (@(%a0 <<
+-- 32) | %a1@) needs no new operation: two @EAR@ reads plus @SLLG@
+-- combine it with full 64-bit wrap semantics.
 module S390xSimOracle
   ( Mem
   , Cpu (..)
@@ -321,6 +331,11 @@ data MicroOp
   | MCGHI !Int !Int
   | MMGHI !Int !Int
   | MSRLG !Int !Int !Int !Int -- ^ dst, r3, disp, base
+  | MSLLG !Int !Int !Int !Int -- ^ dst, r3, disp, base (shift left)
+  | MLOCG !Int !Int !Int !Int -- ^ dst, mask, disp, base (load if CC in mask)
+  | MSTOCG !Int !Int !Int !Int -- ^ src, mask, disp, base (store if CC in mask)
+  | MLRL !Int !Int32 -- ^ dst GPR, PC-relative halfword offset (32-bit pool load)
+  | MSTRL !Int !Int32 -- ^ src GPR, PC-relative halfword offset (32-bit pool store)
   | MSTG !Int !Int !Int
   | MLG !Int !Int !Int
   | MMLG !Int !Int !Int -- ^ @MLG r,disp(base)@: 128-bit multiply, even pair
@@ -456,6 +471,24 @@ decodeAt code pc = do
             (fromIntegral ((bs !! 1) .&. 0xF))
             (disp20 (bs !! 2) (bs !! 3) (bs !! 4))
             (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
+      | bs !! 5 == 0x0D -> Right
+          (MSLLG
+            (fromIntegral ((bs !! 1) `shiftR` 4))
+            (fromIntegral ((bs !! 1) .&. 0xF))
+            (disp20 (bs !! 2) (bs !! 3) (bs !! 4))
+            (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
+      | bs !! 5 == 0xE2 -> Right
+          (MLOCG
+            (fromIntegral ((bs !! 1) `shiftR` 4))
+            (fromIntegral ((bs !! 1) .&. 0xF))
+            (disp20 (bs !! 2) (bs !! 3) (bs !! 4))
+            (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
+      | bs !! 5 == 0xE3 -> Right
+          (MSTOCG
+            (fromIntegral ((bs !! 1) `shiftR` 4))
+            (fromIntegral ((bs !! 1) .&. 0xF))
+            (disp20 (bs !! 2) (bs !! 3) (bs !! 4))
+            (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
       | bs !! 5 == 0x30 -> Right
           (MCSG
             (fromIntegral ((bs !! 1) `shiftR` 4))
@@ -530,10 +563,13 @@ decodeAt code pc = do
     decodeRILC2 r op i2 = case op of
       8 -> Right (MAGFI r i2, 6)
       _ -> Left "s390x: unknown RIL (C2) op"
-    -- RIL @C4@ group: only @LGRL@ (op2 12) in the Slice 3 subset.
+    -- RIL @C4@ group: @LGRL@ (op2 12, Slice 3) plus @LRL@
+    -- (op2 13) and @STRL@ (op2 15, Slice 7).
     decodeRILC4 :: Int -> Int -> Int32 -> Either String (MicroOp, Int)
     decodeRILC4 r op i2 = case op of
       12 -> Right (MLGRL r i2, 6)
+      13 -> Right (MLRL r i2, 6)
+      15 -> Right (MSTRL r i2, 6)
       _ -> Left "s390x: unknown RIL (C4) op"
     -- @B2@-group RRE: only @EAR@ (0x4F) in the Slice 3 subset.
     decodeB2 :: Word8 -> Int -> Int -> Either String (MicroOp, Int)
@@ -846,6 +882,26 @@ execOp op len cpu = case op of
           ((toInteger disp + toInteger base + toInteger extra) `mod` 64) :: Int
         v = readReg cpu d `shiftR` amt
     in Right (advance (writeReg cpu d v))
+  MSLLG d r3 disp b ->
+    let base = if b == 0 then 0 else readReg cpu b
+        extra = if r3 == 0 then 0 else readReg cpu r3
+        amt = fromIntegral
+          ((toInteger disp + toInteger base + toInteger extra) `mod` 64) :: Int
+        v = readReg cpu d `shiftL` amt
+    in Right (advance (writeReg cpu d v))
+  MLOCG d m disp b ->
+    -- The mask tests CC with the @BRC@ bit rule; CC survives both
+    -- paths (See Note [s390x conditional load and store] in
+    -- S390xBinaryEncode).
+    if maskTakes m (cpuCc cpu)
+    then let a = effAddr cpu b disp
+         in Right (advance (writeReg cpu d (readMem64 cpu a)))
+    else Right (advance cpu)
+  MSTOCG s m disp b ->
+    if maskTakes m (cpuCc cpu)
+    then let a = effAddr cpu b disp
+         in Right (advance (writeMem64 cpu a (readReg cpu s)))
+    else Right (advance cpu)
   MSTG s disp b ->
     let a = readReg cpu b + fromIntegral disp
     in Right (advance (writeMem64 cpu a (readReg cpu s)))
@@ -925,6 +981,18 @@ execOp op len cpu = case op of
   MLGRL r i2 ->
     let a = cpuPc cpu + 2 * fromIntegral i2
     in Right (advance (writeReg cpu r (readMem64 cpu a)))
+  MLRL r i2 -> do
+    -- Like @L@, only bits 32-63 are replaced; bits 0-31 survive (See
+    -- Note [s390x literal pool] in S390xBinaryEncode).
+    a <- poolAddr cpu i2
+    let old = readReg cpu r
+        v = (old .&. 0xFFFFFFFF00000000)
+          .|. fromIntegral (readMem32 cpu a)
+    Right (advance (writeReg cpu r v))
+  MSTRL r i2 -> do
+    a <- poolAddr cpu i2
+    let w = fromIntegral (readReg cpu r .&. 0xFFFFFFFF) :: Word32
+    Right (advance (writeMem32 cpu a w))
   MVLEIB v i m -> do
     if m < 0 || m > 15
       then Left "s390x: bad VLEIB element"
@@ -1081,6 +1149,16 @@ execOp op len cpu = case op of
     effAddr :: Cpu -> Int -> Int -> Word64
     effAddr c b disp =
       (if b == 0 then 0 else readReg c b) + fromIntegral disp
+    -- | PC-relative literal-pool address: @PC + 2*i2@, fail-closed
+    -- unless 4-byte aligned (See Note [s390x literal pool] in
+    -- S390xBinaryEncode; 'S390xBinaryEncode.checkLiteralAlign' is the
+    -- static half of the same gate).
+    poolAddr :: Cpu -> Int32 -> Either String Word64
+    poolAddr c i2 = do
+      let a = cpuPc c + 2 * fromIntegral i2
+      if a `mod` 4 /= 0
+        then Left "s390x: misaligned literal pool access"
+        else Right a
 
 -- | BFP-to-fixed conversion for @CGDBR@: Haskell 'Double' to signed
 -- 64-bit with the @M3@ rounding mode. Modes 0 and 4 round to nearest

@@ -92,22 +92,26 @@ data RelocSummary = RelocSummary
 -- pair (@R_390_TLS_IEENT@ patches a 4-byte halved PC-relative field
 -- like @GOTENT@; @R_390_TLS_LE64@ patches a 4-byte absolute
 -- signed-32 field, so the existing field-size and addend-range rules
--- cover both with no new cases), and the Slice 6 @.got.plt@
+-- cover both with no new cases), the Slice 6 @.got.plt@
 -- lazy-binding kind (@R_390_JMP_SLOT@ patches an 8-byte absolute
 -- slot like @R_390_64@, but against the PLT slot address with a
--- pinned zero addend).
+-- pinned zero addend), and the Slice 7 Initial-Exec kind
+-- (@R_390_TLS_IE64@ patches an 8-byte absolute GOT-entry address like
+-- @R_390_64@, against the GOT entry address).
+-- See Note [s390x relocation numbers] in S390xBinaryEncode.
 knownRelocTypes :: [Word32]
 knownRelocTypes = map relocNumber
   [RK_PC16DBL, RK_PC32DBL, RK_PLT32DBL, RK_GOTENT, RK_ABS64
-  , RK_TLS_IEENT, RK_TLS_LE64, RK_JMPSLOT]
+  , RK_TLS_IEENT, RK_TLS_LE64, RK_JMPSLOT, RK_TLS_IE64]
 
 -- | @SHT_RELA@ entry point: an @RELA@ entry patches a 4-byte field,
--- except @R_390_64@ (@RK_ABS64@) and @R_390_JMP_SLOT@ (@RK_JMPSLOT@)
--- which patch 8 bytes.
+-- except @R_390_64@ (@RK_ABS64@), @R_390_JMP_SLOT@ (@RK_JMPSLOT@) and
+-- @R_390_TLS_IE64@ (@RK_TLS_IE64@) which patch 8 bytes.
 relaFieldSize :: Word32 -> Int
 relaFieldSize t
   | t == relocNumber RK_ABS64 = 8
   | t == relocNumber RK_JMPSLOT = 8
+  | t == relocNumber RK_TLS_IE64 = 8
   | otherwise = 4
 
 -- | Encode one @Elf64_Rela@: big-endian offset, info, addend.
@@ -263,11 +267,12 @@ checkRelaSpec textLen numSyms e = do
 -- @*DBL@ kind halves @(S+A-P)@: the symbol value and the patch site
 -- are both halfword-aligned inside the verifiable subset, so an odd
 -- addend can never resolve to an aligned target and fails closed
--- here instead of at link time. Absolute (@R_390_64@) and
--- TP-relative (@R_390_TLS_LE64@) fields carry no halving and admit
--- any in-range addend. @R_390_JMP_SLOT@ is a lazy @.got.plt@ slot:
--- the dynamic linker writes the bound address at bind time, so any
--- nonzero static addend is a malformed entry and fails closed.
+-- here instead of at link time. Absolute (@R_390_64@,
+-- @R_390_TLS_IE64@) and TP-relative (@R_390_TLS_LE64@) fields carry
+-- no halving and admit any in-range addend. @R_390_JMP_SLOT@ is a
+-- lazy @.got.plt@ slot: the dynamic linker writes the bound address
+-- at bind time, so any nonzero static addend is a malformed entry and
+-- fails closed.
 checkRelaAddend :: Word32 -> Int64 -> Either String ()
 checkRelaAddend t addend
   | t == relocNumber RK_PC16DBL
@@ -725,7 +730,8 @@ data LinkUnit = LinkUnit
 -- resolved @UNDEF@ references, and the cross-object dispatch
 -- relocations (@R_390_PLT32DBL@ call slots and @R_390_JMP_SLOT@
 -- @.got.plt@ lazy slots counted together as PLT refs, plus
--- @R_390_GOTENT@ GOT slots) carried across @.rela.text@.
+-- @R_390_GOTENT@ GOT slots and @R_390_TLS_IE64@ Initial-Exec GOT-entry
+-- slots counted together as GOT refs) carried across @.rela.text@.
 data LinkSummary = LinkSummary
   { linkUnits :: !Int
   , linkDefined :: !Int
@@ -834,6 +840,7 @@ linkRelocObjects objs = do
   let isPlt e = relaType e == relocNumber RK_PLT32DBL
         || relaType e == relocNumber RK_JMPSLOT
       isGot e = relaType e == relocNumber RK_GOTENT
+        || relaType e == relocNumber RK_TLS_IE64
       plt = length [e | u <- units, e <- unitRelas u, isPlt e]
       got = length [e | u <- units, e <- unitRelas u, isGot e]
   Right (LinkSummary (length units) (length defined) resolved plt got)

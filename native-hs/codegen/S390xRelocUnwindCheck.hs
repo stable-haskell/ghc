@@ -75,6 +75,27 @@
 --   VRR-c M5, nonzero integer M6, bad VRS-b field\/mask nibbles,
 --   misaligned spill addresses and truncated VRR-c bytes at simulate
 --   time, unmodelled @VFMDB@ @M6@);
+-- * @gTlsAr@: Slice 7 access-register thread pointer
+--   (@(%a0 << 32) | %a1@ via @EAR@\/@EAR@\/@SLLG@\/@AGR@, exact to the
+--   wrap bit) with the Local-Exec template (@tlsLETemplate@,
+--   @R_390_TLS_LE64@) and the GOT-entry Initial-Exec template
+--   (@tlsIE64Template@, @R_390_TLS_IE64=48@ absolute-64), the IE64
+--   object round trip and link accounting, and fail-closed refusals
+--   (misaligned IE64 targets and slots, bad access registers, corrupt
+--   TLS relocation link indices, unresolved IE references);
+-- * @gCond@: Slice 7 conditional load\/store (@LOCG@ RSY-b @EB..E2@,
+--   @STOCG@ RSY-b @EB..E3@, mask in the second-byte low nibble per the
+--   GAS goldens), oracle-executed taken\/skipped paths with the
+--   condition code preserved, a branch-free maximum kernel, and
+--   fail-closed refusals (bad masks, displacements and registers,
+--   truncated 6-byte shapes, unknown @EB@ ops, bad @SLLG@ amounts);
+-- * @gPool@: Slice 7 PC-relative literal pool (@LRL@ RIL-b @C4 0D@,
+--   @STRL@ RIL-b @C4 0F@ via @R_390_PC32DBL@, low word only with the
+--   high word preserved), the 4-byte entry-alignment gate
+--   ('checkLiteralAlign'), the pool object round trip, and
+--   fail-closed refusals (odd entry alignment at emission and simulate
+--   time, out-of-range @PC32DBL@ offsets, bad registers, truncated
+--   RIL-b bytes).
 -- * @gCasPlt@: Slice 6 @CDSG@ CAS-loop shape (@casLoop128@: even-pair
 --   @CDSG@, retry-on-@CC1@ @BRC@, @BCR 14,0@ fence) with an
 --   oracle-executed taken path, the @R_390_JMP_SLOT@ lazy-binding
@@ -87,15 +108,18 @@
 -- canonical good object, @--dump-tls-good PATH@ the canonical TLS
 -- object, @--dump-plt-good PATH@ the canonical PLT\/GOT dispatch
 -- object, @--dump-caller-good PATH@ the canonical caller object,
--- @--dump-callee-good PATH@ the canonical callee object, and
+-- @--dump-callee-good PATH@ the canonical callee object,
 -- @--dump-gotplt-good PATH@ the canonical @.got.plt@ lazy-binding
--- object, all shared with the python triads; @--link A B@ links two
+-- object, @--dump-tlsie64-good PATH@ the canonical @R_390_TLS_IE64@
+-- Initial-Exec object, @--dump-tlsext-good PATH@ its provider, and
+-- @--dump-pool-good PATH@ the canonical literal-pool object, all
+-- shared with the python triads; @--link A B@ links two
 -- objects (@LINK-OK@ or @LINK-REJECT@, never a crash); any other
 -- non-flag argument is a file to classify (@VERIFY-OK@ or
 -- @VERIFY-REJECT@, never a crash).
 module Main (main) where
 
-import Data.Bits ((.|.), shiftL, shiftR)
+import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.List (isInfixOf, isPrefixOf)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word64)
@@ -191,6 +215,22 @@ runV :: [S390xInstr] -> String -> [(Int, (Word64, Word64))] -> Int
   -> Either String (Word64, Word64)
 runV is label vregs v = fmap (`readVReg` v) (runEntryV is label vregs)
 
+-- | Assemble @is@ at 'codeBase' and run @entry@ with GPRs,
+-- access registers, and absolute data-memory seeds (@(address, byte)@
+-- pairs). Used for the Slice 7 TLS templates, whose thread-pointer
+-- arithmetic lands outside any code label.
+runEntryARAbs :: [S390xInstr] -> String -> [(Int, Word64)]
+  -> [(Int, Word64)] -> [(Word64, Word8)] -> Either String Cpu
+runEntryARAbs is entry regs ars seed = do
+  prog <- loadProc codeBase is
+  entryA <- maybe (Left "s390x-check: no entry") Right (entryAddr prog entry)
+  runProcFull prog entryA regs [] ars [] seed 0x8000 2000000
+
+-- | Big-endian 8-byte data seed at an absolute address.
+seed64 :: Word64 -> Word64 -> [(Word64, Word8)]
+seed64 addr v = zip [addr ..]
+  [fromIntegral (v `shiftR` n) | n <- [56, 48 .. 0]]
+
 -- | Assemble @is@ at 'codeBase', seed data memory at @label@'s
 -- address with @seed@ bytes, and run @entry@. Used for PC-relative
 -- loads (@LGRL@) whose target is data, never code: the oracle keeps
@@ -226,10 +266,17 @@ gRelocNumbers =
   , ("reloc-abs64", relocNumber RK_ABS64 == 22)
   , ("reloc-tls-ieent", relocNumber RK_TLS_IEENT == 49)
   , ("reloc-tls-le64", relocNumber RK_TLS_LE64 == 51)
+  , ("reloc-tls-ie64", relocNumber RK_TLS_IE64 == 48)
   , ("reloc-tls-distinct",
       relocNumber RK_TLS_IEENT /= relocNumber RK_TLS_LE64
       && relocNumber RK_TLS_IEENT /= relocNumber RK_GOTENT
       && relocNumber RK_TLS_LE64 /= relocNumber RK_ABS64)
+  , ("reloc-ie64-distinct",
+      relocNumber RK_TLS_IE64 /= relocNumber RK_ABS64
+      && relocNumber RK_TLS_IE64 /= relocNumber RK_JMPSLOT
+      && relocNumber RK_TLS_IE64 /= relocNumber RK_GOTENT
+      && relocNumber RK_TLS_IE64 /= relocNumber RK_TLS_IEENT
+      && relocNumber RK_TLS_IE64 /= relocNumber RK_TLS_LE64)
   , ("reloc-pic-distinct",
       relocNumber RK_PLT32DBL /= relocNumber RK_PC32DBL
       && relocNumber RK_GOTENT /= relocNumber RK_ABS64)
@@ -1668,6 +1715,465 @@ gCasPlt =
   ]
 
 -- ---------------------------------------------------------------------------
+-- Slice 7 access-register thread pointer and TLS templates.
+-- ---------------------------------------------------------------------------
+
+-- | Local-Exec kernel: the @tlsLETemplate@ sequence plus a load, with
+-- the pool label trailing the return. @lePoolA@ is the pool address
+-- the @STLS_LE@ tail folds into @AGFI@ as the TP-relative addend.
+leKernel :: [S390xInstr]
+leKernel =
+  [SLabel "go"] ++ tlsLETemplate r1 r2 "pool"
+  ++ [SLG r2 0 r1, SBR r14, SLabel "pool"]
+
+-- | Pool address of the Local-Exec kernel (re-derived, never copied).
+lePoolA :: Either String Word64
+lePoolA = do
+  prog <- loadProc codeBase leKernel
+  maybe (Left "s390x-check: no pool") Right (entryAddr prog "pool")
+
+-- | Run the Local-Exec kernel with @TP = (a0 << 32) | a1@ and the
+-- variable word seeded at @TP + pool@. Returns the whole CPU so the
+-- address and the value are pinned by one run.
+runLE :: Word64 -> Word64 -> Either String Cpu
+runLE a0 a1 = case lePoolA of
+  Left err -> Left err
+  Right poolA ->
+    let tp = (a0 `shiftL` 32) .|. a1
+    in runEntryARAbs leKernel "go" [] [(0, a0), (1, a1)]
+      (seed64 (tp + poolA) 0x1122334455667788)
+
+-- | Local-Exec store kernel: the template plus an immediate store, so
+-- the written word is pinned through the same TP arithmetic.
+leStoreKernel :: [S390xInstr]
+leStoreKernel =
+  [SLabel "go"] ++ tlsLETemplate r1 r2 "pool"
+  ++ [SLGHI r2 0x1234, SSTG r2 0 r1, SBR r14, SLabel "pool"]
+
+-- | Initial-Exec kernel: the @tlsIE64Template@ sequence plus a load.
+-- @iePoolA@ is the pool slot holding the GOT-entry address.
+ieKernel :: [S390xInstr]
+ieKernel =
+  [SLabel "go"] ++ tlsIE64Template r1 r2 r3 "pool"
+  ++ [SLG r2 0 r1, SBR r14, SLabel "pool"]
+
+-- | Pool address of the Initial-Exec kernel.
+iePoolA :: Either String Word64
+iePoolA = do
+  prog <- loadProc codeBase ieKernel
+  maybe (Left "s390x-check: no pool") Right (entryAddr prog "pool")
+
+-- | GOT-entry address and TP-relative offset pinned for the
+-- Initial-Exec run.
+ieGotA, ieOff :: Word64
+ieGotA = 0x9100
+ieOff = 0x40
+
+-- | Run the Initial-Exec kernel with @TP = 0x9000@: the pool seeds the
+-- GOT-entry address, the entry seeds the offset, and the variable
+-- word sits at @TP + off@.
+runIE :: Either String Cpu
+runIE = case iePoolA of
+  Left err -> Left err
+  Right poolA ->
+    runEntryARAbs ieKernel "go" [] [(0, 0), (1, 0x9000)]
+      (seed64 poolA ieGotA
+        ++ seed64 ieGotA ieOff
+        ++ seed64 (0x9000 + ieOff) 0x8877665544332211)
+
+-- | Canonical Initial-Exec object: the 8-byte @R_390_TLS_IE64@ slot
+-- opens @.text@ at offset 0 (8-aligned), followed by the template code
+-- with its pool label at 0 (the @LARL@ delta is pre-folded; only the
+-- IE64 slot carries a @RELA@ entry). Shared with
+-- @--dump-tlsie64-good@ and the python triad.
+tlsie64Code :: [Word8]
+tlsie64Code =
+  case loadProc codeBase ([SLabel "pool"] ++ tlsIE64Template r1 r2 r3 "pool") of
+    Right prog -> progBytes prog
+    Left _ -> []
+
+-- | Canonical Initial-Exec object spec.
+tlsie64GoodSpec :: RelocSpec
+tlsie64GoodSpec = RelocSpec
+  { specText = replicate 8 0 ++ tlsie64Code
+  , specSyms =
+      [ SymSpec "main" 1 2 1 0 48
+      , SymSpec "tlsext" 1 2 0 0 0
+      ]
+  , specRelas =
+      [ RelaEntry 0 2 48 0
+      ]
+  }
+
+-- | The Initial-Exec good object, or the emission error.
+tlsie64GoodObject :: Either String B.ByteString
+tlsie64GoodObject = emitRelocObject tlsie64GoodSpec
+
+-- | @.rela.text@ file offset of the Initial-Exec object, re-derived
+-- from the documented layout (@.text@ at 64, 8-aligned after it).
+tlsie64RelaOff :: Int
+tlsie64RelaOff = alignUp8 (64 + length (specText tlsie64GoodSpec))
+
+-- | Minimal provider of @tlsext@ for the link-accounting check:
+-- @LGHI %r2,42@, then @BR %r14@. Shared with @--dump-tlsext-good@
+-- and the python triad.
+tlsextSpec :: RelocSpec
+tlsextSpec = RelocSpec
+  { specText = [0xA7, 0x29, 0x00, 0x2A, 0x07, 0xFE]
+  , specSyms =
+      [ SymSpec "tlsext" 1 2 1 0 6
+      ]
+  , specRelas = []
+  }
+
+-- | The @tlsext@ provider object, or the emission error.
+tlsextObject :: Either String B.ByteString
+tlsextObject = emitRelocObject tlsextSpec
+
+-- | Write the @tlsext@ provider object for the python triad.
+dumpTlsextGood :: FilePath -> IO Bool
+dumpTlsextGood path = case tlsextObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-tlsext-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
+-- | Write the canonical Initial-Exec object for the python triad.
+dumpTlsie64Good :: FilePath -> IO Bool
+dumpTlsie64Good path = case tlsie64GoodObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-tlsie64-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
+gTlsAr :: [Check]
+gTlsAr =
+  [ ("sllg-len", instrLen (SSLLG r1 32) == 6)
+  , ("sllg-golden",
+      fmap progBytes (loadProc codeBase [SSLLG r1 32])
+        == Right [0xEB, 0x10, 0x00, 0x20, 0x00, 0x0D])
+  , ("sllg-exec",
+      runR2 [SLabel "go", SLGHI r2 1, SSLLG r2 32, SBR r14] "go" []
+        == Right 0x100000000)
+  , ("tlsle-shape",
+      tlsLETemplate r1 r2 "pool"
+        == [SEAR r1 0, SEAR r2 1, SSLLG r1 32, SAGR r1 r2, STLS_LE r1 "pool"])
+  , ("tlsle-read",
+      fmap (`readReg` 2) (runLE 0 0x9000) == Right 0x1122334455667788)
+  , ("tlsle-addr",
+      case lePoolA of
+        Right poolA -> fmap (`readReg` 1) (runLE 0 0x9000)
+          == Right (0x9000 + poolA)
+        Left _ -> False)
+  , ("tlsle-wrap",
+      -- @TP = 0x9000 - pool@ wraps the low word into the high word:
+      -- the combine and the addend are exact across @2^64@.
+      case lePoolA of
+        Right poolA ->
+          let tp = 0x9000 - poolA
+          in fmap (`readReg` 2)
+            (runLE (tp `shiftR` 32) (tp .&. 0xFFFFFFFF))
+            == Right 0x1122334455667788
+            && fmap (`readReg` 1)
+              (runLE (tp `shiftR` 32) (tp .&. 0xFFFFFFFF))
+            == Right 0x9000
+        Left _ -> False)
+  , ("tlsle-write",
+      case loadProc codeBase leStoreKernel of
+        Right prog -> case entryAddr prog "pool" of
+          Just poolA ->
+            let varA = 0x9000 + poolA
+            in case runEntryARAbs leStoreKernel "go" []
+              [(0, 0), (1, 0x9000)] [] of
+              Right cpu -> readMem64 cpu varA == 0x1234
+              Left _ -> False
+          Nothing -> False
+        Left _ -> False)
+  , ("tlsie-shape",
+      tlsIE64Template r1 r2 r3 "pool"
+        == [ SEAR r1 0, SEAR r2 1, SSLLG r1 32, SAGR r1 r2
+           , SLARL r3 "pool", SLG r3 0 r3, SLG r3 0 r3, SAGR r1 r3 ])
+  , ("tlsie-read",
+      fmap (`readReg` 2) runIE == Right 0x8877665544332211)
+  , ("tlsie-addr",
+      fmap (`readReg` 1) runIE == Right (0x9000 + ieOff))
+  , ("tlsie64-number", relocNumber RK_TLS_IE64 == 48)
+  , ("tlsie64-bytes",
+      resolveReloc RK_TLS_IE64 0x1000 0x2000
+        == Right [0, 0, 0, 0, 0, 0, 0x20, 0])
+  , ("tlsie64-verifies",
+      fmap verifyRelocObject tlsie64GoodObject
+        == Right (Right (RelocSummary 48 64 2 1)))
+  , ("tlsie64-extract",
+      fmap extractLinkUnit tlsie64GoodObject
+        == Right (Right (LinkUnit 48
+          [ LinkSym "main" 1 1 0
+          , LinkSym "tlsext" 1 0 0
+          ]
+          [RelaEntry 0 2 48 0])))
+  , ("tlsie64-link",
+      case (tlsie64GoodObject, tlsextObject) of
+        (Right ie, Right ext) ->
+          linkRelocObjects [ie, ext]
+            == Right (LinkSummary 2 2 1 0 1)
+        _ -> False)
+  , ("neg-ie64-misaligned",
+      resolveReloc RK_TLS_IE64 0x1000 0x1001 `failsWith` "misaligned")
+  , ("neg-ie64-offset-emit",
+      emitRelocObject
+        (tlsie64GoodSpec { specRelas = [RelaEntry 2 2 48 0] })
+        `failsWith` "misaligned relocation offset")
+  , ("neg-ie64-badlink",
+      case tlsie64GoodObject of
+        Right ie -> fmap verifyRelocObject
+          (patchBytes ie [(tlsie64RelaOff + 11, 0x63)])
+          `failsWith2` "symbol index out of range"
+        _ -> False)
+  , ("neg-ie64-unresolved",
+      case tlsie64GoodObject of
+        Right ie -> linkRelocObjects [ie]
+          `failsWith` "unresolved UNDEF reference `tlsext`"
+        _ -> False)
+  , ("neg-ear16",
+      encodeInstr (SEAR r2 16) == Nothing)
+  , ("neg-le-badreg",
+      loadProc codeBase [SEAR (Reg 16) 0, SBR r14]
+        `failsWith` "unencodable")
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 7 conditional load/store.
+-- ---------------------------------------------------------------------------
+
+-- | Scratch doubleword for the conditional kernels (fresh RAM per run).
+condWord :: Word64
+condWord = 0x9200
+
+gCond :: [Check]
+gCond =
+  [ ("locg-len", instrLen (SLOCG r2 0 r3 8) == 6)
+  , ("stocg-len", instrLen (SSTOCG r2 0 r3 8) == 6)
+  , ("locg-golden",
+      -- Mask 8 (equal only) rides in the second-byte low nibble; the
+      -- fifth byte is @DH@, zero in the 12-bit subset (see Note [s390x
+      -- conditional load and store] in S390xBinaryEncode; the @eb 61
+      -- 7a 4d fe e2 locgo@ GAS golden pins the same layout with a
+      -- 20-bit displacement).
+      fmap progBytes (loadProc codeBase [SLOCG r2 16 r3 8])
+        == Right [0xEB, 0x28, 0x30, 0x10, 0x00, 0xE2])
+  , ("stocg-golden",
+      fmap progBytes (loadProc codeBase [SSTOCG r4 32 r5 4])
+        == Right [0xEB, 0x44, 0x50, 0x20, 0x00, 0xE3])
+  , ("locg-taken",
+      -- @CC0@ (equal) is in mask 8: the load fires.
+      fmap (`readReg` 4)
+        (runEntryARAbs
+          [SLabel "go", SCGHI r2 7, SLOCG r4 0 r6 8, SBR r14] "go"
+          [(2, 7), (4, 0xDEAD), (6, condWord)]
+          []
+          (seed64 condWord 0x5EED))
+        == Right 0x5EED)
+  , ("locg-skipped",
+      -- @CC1@ (low) is outside mask 8: the register survives and CC
+      -- survives with it.
+      case runEntryARAbs
+        [SLabel "go", SCGHI r2 8, SLOCG r4 0 r6 8, SBR r14] "go"
+        [(2, 7), (4, 0xDEAD), (6, condWord)]
+        []
+        (seed64 condWord 0x5EED) of
+        Right cpu -> readReg cpu 4 == 0xDEAD && cpuCc cpu == 1
+        Left _ -> False)
+  , ("locg-cc-preserved",
+      case runEntryARAbs
+        [SLabel "go", SCGHI r2 7, SLOCG r4 0 r6 8, SBR r14] "go"
+        [(2, 7), (4, 0xDEAD), (6, condWord)]
+        []
+        (seed64 condWord 0x5EED) of
+        Right cpu -> cpuCc cpu == 0
+        Left _ -> False)
+  , ("stocg-taken",
+      case runEntryARAbs
+        [SLabel "go", SCGHI r2 7, SSTOCG r4 0 r6 8, SBR r14] "go"
+        [(2, 7), (4, 0xABCD), (6, condWord)]
+        []
+        (seed64 condWord 0) of
+        Right cpu -> readMem64 cpu condWord == 0xABCD && cpuCc cpu == 0
+        Left _ -> False)
+  , ("stocg-skipped",
+      case runEntryARAbs
+        [SLabel "go", SCGHI r2 8, SSTOCG r4 0 r6 8, SBR r14] "go"
+        [(2, 7), (4, 0xABCD), (6, condWord)]
+        []
+        (seed64 condWord 0) of
+        Right cpu -> readMem64 cpu condWord == 0 && cpuCc cpu == 1
+        Left _ -> False)
+  , ("locg-max-lo",
+      -- Branch-free maximum: @CGR@ sets CC, @LOCG@ with mask 12
+      -- (@CC0@|@CC1@) loads the other operand exactly when
+      -- @r1 <= r2@. No @BRC@ in the kernel.
+      fmap (`readReg` 1)
+        (runEntryARAbs
+          [SLabel "go", SCGR r1 r2, SLOCG r1 0 r6 12, SBR r14] "go"
+          [(1, 5), (2, 7), (6, condWord)]
+          []
+          (seed64 condWord 7))
+        == Right 7)
+  , ("locg-max-hi",
+      fmap (`readReg` 1)
+        (runEntryARAbs
+          [SLabel "go", SCGR r1 r2, SLOCG r1 0 r6 12, SBR r14] "go"
+          [(1, 9), (2, 7), (6, condWord)]
+          []
+          (seed64 condWord 7))
+        == Right 9)
+  , ("neg-locg-mask",
+      encodeInstr (SLOCG r2 0 r3 16) == Nothing)
+  , ("neg-stocg-mask",
+      encodeInstr (SSTOCG r2 0 r3 (-1)) == Nothing)
+  , ("neg-locg-disp",
+      encodeInstr (SLOCG r2 4096 r3 8) == Nothing)
+  , ("neg-locg-badreg",
+      encodeInstr (SLOCG (Reg 16) 0 r3 8) == Nothing)
+  , ("neg-stocg-badreg",
+      encodeInstr (SSTOCG (Reg 16) 0 r3 8) == Nothing)
+  , ("neg-cond-trunc",
+      runBytes [0xEB, 0x28, 0x30, 0x10]
+        `failsWith` "fetch outside code")
+  , ("neg-cond-eb",
+      runBytes [0xEB, 0x28, 0x30, 0x10, 0x00, 0xFF]
+        `failsWith` "unknown EB op")
+  , ("neg-sllg-amt-hi",
+      encodeInstr (SSLLG r1 64) == Nothing)
+  , ("neg-sllg-amt-neg",
+      encodeInstr (SSLLG r1 (-1)) == Nothing)
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 7 PC-relative literal pool.
+-- ---------------------------------------------------------------------------
+
+-- | Literal-pool kernel: two 32-bit entries addressed forward, with a
+-- 6-byte filler keeping the trailing pool 4-aligned (See Note [s390x
+-- literal pool] in S390xBinaryEncode).
+poolKernel :: [S390xInstr]
+poolKernel =
+  [ SLabel "go", SLRL r2 "pa", SLRL r3 "pb", SSLLG r0 0, SBR r14
+  , SLabel "pa", SLGHI r0 0, SLabel "pb"]
+
+gPool :: [Check]
+gPool =
+  [ ("lrl-len", instrLen (SLRL r2 "p") == 6)
+  , ("strl-len", instrLen (SSTRL r2 "p") == 6)
+  , ("lrl-golden",
+      fmap progBytes (loadProc codeBase [SLRL r2 "p", SLabel "p"])
+        == Right [0xC4, 0x2D, 0x00, 0x00, 0x00, 0x03])
+  , ("strl-golden",
+      fmap progBytes (loadProc codeBase [SSTRL r3 "p", SLabel "p"])
+        == Right [0xC4, 0x3F, 0x00, 0x00, 0x00, 0x03])
+  , ("lrl-exec",
+      -- The high word survives the 32-bit load (the failing-first
+      -- regression: a naive whole-image overwrite would clobber it).
+      fmap (`readReg` 2)
+        (runEntrySeeded
+          ([SLabel "go"] ++ matConst r2 0xDEADBEEF00000000
+            ++ [SLRL r2 "pool", SBR r14, SLabel "pool"])
+          "go" "pool"
+          [0x11, 0x22, 0x33, 0x44])
+        == Right 0xDEADBEEF11223344)
+  , ("strl-exec",
+      -- Only bits 32-63 hit memory: the high 32 bits of the source
+      -- never leak into the pool entry. Big-endian layout puts the
+      -- stored word at the high end of a 64-bit read of the entry.
+      case loadProc codeBase
+        [SLabel "go", SSTRL r2 "pool", SBR r14, SLabel "pool"] of
+        Right prog -> case entryAddr prog "pool" of
+          Just poolA ->
+            case runEntryF
+              [SLabel "go", SSTRL r2 "pool", SBR r14, SLabel "pool"]
+              "go" [(2, 0x11223344AABBCCDD)] [] of
+              Right cpu -> readMem64 cpu poolA == 0xAABBCCDD00000000
+              Left _ -> False
+          Nothing -> False
+        Left _ -> False)
+  , ("pool-two",
+      case runEntrySeeded poolKernel "go" "pa"
+        [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88] of
+        Right cpu -> readReg cpu 2 == 0x11223344
+          && readReg cpu 3 == 0x55667788
+        Left _ -> False)
+  , ("pool-align-ok",
+      checkLiteralAlign "LRL" 0x1000 == Right ()
+      && checkLiteralAlign "STRL" 0x100C == Right ())
+  , ("pool-verifies",
+      fmap verifyRelocObject poolGoodObject
+        == Right (Right (RelocSummary 20 64 2 2)))
+  , ("neg-pool-lrl-align",
+      checkLiteralAlign "LRL" 0x1002 `failsWith` "literal pool")
+  , ("neg-pool-strl-align",
+      checkLiteralAlign "STRL" 0x1003 `failsWith` "literal pool")
+  , ("neg-lrl-misaligned",
+      -- @PC + 2@ lands on an odd halfword: the execute-time half of
+      -- the alignment gate.
+      runBytes [0xC4, 0x2D, 0x00, 0x00, 0x00, 0x01]
+        `failsWith` "literal pool")
+  , ("neg-strl-misaligned",
+      runBytes [0xC4, 0x2F, 0x00, 0x00, 0x00, 0x01]
+        `failsWith` "literal pool")
+  , ("neg-lrl-trunc",
+      runBytes [0xC4, 0x2D, 0x00]
+        `failsWith` "fetch outside code")
+  , ("neg-lrl-range",
+      resolveReloc RK_PC32DBL 0 0x100000000 `failsWith` "out of range")
+  , ("neg-lrl-badreg",
+      encodeInstr (SLRL (Reg 16) "p") == Nothing)
+  ]
+
+-- | Canonical literal-pool object: two RIL pool slots (patched by
+-- @R_390_PC32DBL@) followed by two 4-byte zero entries at offsets 12
+-- and 16 (both 4-aligned). Shared with @--dump-pool-good@ and the
+-- python triad.
+poolCode :: [Word8]
+poolCode =
+  case loadProc codeBase [SLRL r2 "p1", SSTRL r3 "p2", SLabel "p1", SLabel "p2"] of
+    Right prog -> progBytes prog
+    Left _ -> []
+
+-- | Canonical literal-pool object spec.
+poolGoodSpec :: RelocSpec
+poolGoodSpec = RelocSpec
+  { specText = poolCode ++ replicate 8 0
+  , specSyms =
+      [ SymSpec "main" 1 2 1 0 20
+      , SymSpec "poolvar" 1 1 0xFFF1 0 8
+      ]
+  , specRelas =
+      [ RelaEntry 2 2 19 0
+      , RelaEntry 8 2 19 0
+      ]
+  }
+
+-- | The literal-pool good object, or the emission error.
+poolGoodObject :: Either String B.ByteString
+poolGoodObject = emitRelocObject poolGoodSpec
+
+-- | Write the canonical literal-pool object for the python triad.
+dumpPoolGood :: FilePath -> IO Bool
+dumpPoolGood path = case poolGoodObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-pool-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
+-- ---------------------------------------------------------------------------
 -- File classification mode.
 -- ---------------------------------------------------------------------------
 
@@ -1779,6 +2285,7 @@ allChecks = gRelocNumbers ++ gAtomic ++ gTLS ++ gVector
   ++ gFPReg ++ gFrame ++ gDispatch
   ++ gExtInt ++ gLink ++ gMultiFde
   ++ gVec6 ++ gCasPlt
+  ++ gTlsAr ++ gCond ++ gPool
 
 runSuite :: IO Bool
 runSuite = do
@@ -1816,10 +2323,19 @@ main = do
     ("--dump-extfn-good" : path : _) -> do
       ok <- dumpExtFnGood path
       if ok then return () else exitFailure
+    ("--dump-tlsie64-good" : path : _) -> do
+      ok <- dumpTlsie64Good path
+      if ok then return () else exitFailure
+    ("--dump-tlsext-good" : path : _) -> do
+      ok <- dumpTlsextGood path
+      if ok then return () else exitFailure
+    ("--dump-pool-good" : path : _) -> do
+      ok <- dumpPoolGood path
+      if ok then return () else exitFailure
     ("--link" : a : b : _) -> linkFiles a b
     _ -> if any ("--" `isPrefixOf`) args
       then do
-        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good/--dump-plt-good/--dump-caller-good/--dump-callee-good/--dump-gotplt-good/--dump-extfn-good/--link are supported)"
+        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good/--dump-plt-good/--dump-caller-good/--dump-callee-good/--dump-gotplt-good/--dump-extfn-good/--dump-tlsie64-good/--dump-tlsext-good/--dump-pool-good/--link are supported)"
         exitFailure
       else case args of
         [] -> do

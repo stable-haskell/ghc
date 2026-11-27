@@ -62,6 +62,18 @@
 -- fence) and the @.got.plt@ lazy-binding relocation
 -- @R_390_JMP_SLOT@ (See Note [s390x relocation numbers]).
 --
+-- Slice 7 adds the access-register thread-pointer TLS pair, the
+-- conditional load\/store pair, and the PC-relative literal pool: the
+-- @EAR %rN,%a0@\/@EAR %rN,%a1@ thread-pointer combine (TP is
+-- @(%a0 << 32) | %a1@, built with @SLLG@; See Note [s390x
+-- access-register thread pointer]), @LOCG@\/@STOCG@ (RSY-b @EB..E2@\/
+-- @EB..E3@, the 6-byte memory\/displacement conditional forms with the
+-- @M3@ mask in the low nibble of the second byte; See Note [s390x
+-- conditional load and store]), @LRL@\/@STRL@ (RIL-b @C4 0D@\/@C4 0F@,
+-- 32-bit PC-relative pool access via @R_390_PC32DBL@; See Note [s390x
+-- literal pool]), and the @R_390_TLS_IE64@ absolute-64 GOT-entry
+-- Initial-Exec relocation (See Note [s390x relocation numbers]).
+--
 -- Opcode provenance: IBM z/Architecture Principles of Operation,
 -- RIL-a\/RIL-b (@C0@ group: @LARL=0@, @LGFI=1@, @BRCL=4@, @BRASL=5@,
 -- @IIHF=8@, @IILF=9@), RI-a (@A7@ group: @BRC=4@, @LGHI=9@,
@@ -139,6 +151,9 @@ module S390xBinaryEncode
   , tailCall
   , checkSiblingTailCall
   , casLoop128
+  , checkLiteralAlign
+  , tlsLETemplate
+  , tlsIE64Template
   ) where
 
 import Data.Bits (shiftL, shiftR, (.&.))
@@ -322,6 +337,11 @@ data S390xInstr
   | SVAF !VReg !VReg !VReg -- ^ @VAF v1,v2,v3@: word-lane add, VRR-c @E7..FA@
   | SVAG !VReg !VReg !VReg -- ^ @VAG v1,v2,v3@: doubleword-lane add, VRR-c @E7..FB@
   | SVFMDB !VReg !VReg !VReg -- ^ @VFMDB v1,v2,v3@: BFP-double multiply (@M6=3@)
+  | SSLLG !Reg !Int -- ^ @SLLG d,amt@: shift left by 0..63 (RSY-a @EB..0D@)
+  | SLOCG !Reg !Int !Reg !Int -- ^ @LOCG r1,disp(base),mask@: 64-bit load if CC in mask (RSY-b @EB..E2@), disp 0..4095, mask 0..15
+  | SSTOCG !Reg !Int !Reg !Int -- ^ @STOCG r1,disp(base),mask@: 64-bit store if CC in mask (RSY-b @EB..E3@), disp 0..4095, mask 0..15
+  | SLRL !Reg !String -- ^ @LRL r,pool@: 32-bit PC-relative pool load (RIL-b @C4 0D@ via @R_390_PC32DBL@)
+  | SSTRL !Reg !String -- ^ @STRL r,pool@: 32-bit PC-relative pool store (RIL-b @C4 0F@ via @R_390_PC32DBL@)
   | SLabel !String
   | SComment !String
   deriving (Eq, Ord, Show)
@@ -344,6 +364,7 @@ data SRelocKind
   | RK_ABS64 -- ^ @R_390_64@: absolute 64-bit (info-table slots)
   | RK_TLS_IEENT -- ^ @R_390_TLS_IEENT@: @(G+A-P)>>1@, @G@ = IE GOT entry
   | RK_TLS_LE64 -- ^ @R_390_TLS_LE64@: signed-32 TP-relative addend
+  | RK_TLS_IE64 -- ^ @R_390_TLS_IE64@: absolute-64 GOT-entry address for Initial-Exec
   | RK_JMPSLOT -- ^ @R_390_JMP_SLOT@: absolute 64-bit @.got.plt@ slot (@L@ = PLT slot)
   deriving (Eq, Ord, Show, Enum, Bounded)
 
@@ -398,6 +419,75 @@ data SRelocKind
 -- addend the @AGFI@ in the LE sequence adds to the thread pointer
 -- from @EAR %r,%a0@). This Note is referenced by the matching
 -- verifier Note in @S390xElfReloc@.
+--
+-- The Slice 7 @R_390_TLS_IE64=48@ ("64 bit address of GOT entry for
+-- initial-exec") sits two slots before that pair in the same table
+-- (@R_390_TLS_IE32=47@, @R_390_TLS_IE64=48@, @R_390_TLS_IEENT=49@;
+-- corroborated against @binutils@ @include\/elf\/s390.h@
+-- @RELOC_NUMBER@ lines and Linux UAPI
+-- @arch\/s390\/include\/uapi\/asm\/elf.h@). Its HOWTO patches an
+-- absolute 64-bit field with no shift and no PC-relativity (like
+-- @R_390_64@ and @R_390_JMP_SLOT@): the value is the GOT entry address
+-- (@G@), so the slot must be 8-aligned and 'resolveReloc' fails a
+-- misaligned target closed. The neighbouring @R_390_TLS_GOTIE12=42@,
+-- @R_390_TLS_GOTIE32=43@ and @R_390_TLS_GOTIE64=44@ ("GOT offset for
+-- static TLS") are the displacement-field siblings the NCG does not
+-- emit: its GOT-relative loads address the entry address, never a
+-- folded offset. This Note is referenced by the matching verifier
+-- Note in @S390xElfReloc@.
+--
+-- Note [s390x access-register thread pointer]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- On s390 Linux the thread pointer is not a general register: it is
+-- the 64-bit concatenation of access registers @%a0@ (high word) and
+-- @%a1@ (low word). The NCG reads it with two @EAR@ instructions
+-- (@B2 4F@, Slice 3), combines the halves with @SLLG@ by 32 and @AGR@,
+-- and adds the model offset: the Local-Exec template ('tlsLETemplate')
+-- adds the linker-computed TP-relative addend with @AGFI@ (patched by
+-- @R_390_TLS_LE64@), while the Initial-Exec template
+-- ('tlsIE64Template') loads the TP-relative offset through the GOT
+-- entry whose address travels in an 8-byte literal-pool slot (patched
+-- by @R_390_TLS_IE64@) and adds it the same way. Both templates leave
+-- the variable address in a GPR, ready for @LG@\/@STG@. The oracle
+-- executes the combine with full 64-bit wrap semantics, so a TP near
+-- @2^64@ still resolves exactly. See Note [s390x relocation numbers]
+-- for the relocation domains.
+--
+-- Note [s390x conditional load and store]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @LOCG@ (load on condition, 64-bit) and @STOCG@ (store on condition,
+-- 64-bit) are the memory\/displacement conditional forms that replace
+-- a compare-plus-branch skeleton: the second operand address is an
+-- ordinary @D2(B2)@ and the @M3@ mask tests the current condition code
+-- with the same bit rule as @BRC@ (bit @(3-CC)@ set means take), while
+-- the condition code itself is left unchanged. Their format is RSY-b
+-- (@EB@ ... @E2@ for @LOCG@, @EB@ ... @E3@ for @STOCG@; corroborated
+-- against @binutils@ @opcodes\/s390-opc.txt@ @RSY_RURD2@ rows and the
+-- @gas\/testsuite\/gas\/s390\/zarch-z196.d@ goldens @eb 61 7a 4d fe e2
+-- locgo@ and @eb 61 7a 4d fe f3 stoco@): the @M3@ mask rides in the low
+-- nibble of the second byte (where RSY-a carries @R3@), the fifth byte
+-- is the @DH@ high byte of the 20-bit displacement (the NCG subset
+-- emits 12-bit displacements, so @DH@ is @0x00@ exactly like the @STG@
+-- family), and the sixth byte is the opcode. The 4-byte RRF register
+-- forms (@LOCR@\/@LOCGR@, @B9 F2@\/@B9 E3@) have no store sibling, so
+-- the NCG only emits the RSY-b pair: @STOCG@ exists in no other form.
+-- A zero mask is encodable (never takes); the oracle traps neither the
+-- taken nor the skipped path and preserves CC on both.
+--
+-- Note [s390x literal pool]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- 32-bit constants that do not fit @LGFI@ live in a PC-relative literal
+-- pool addressed by @LRL@ (load relative long, RIL-b @C4 0D@) and
+-- @STRL@ (store relative long, RIL-b @C4 0F@; opcodes corroborated
+-- against @binutils@ @opcodes\/s390-opc.txt@ @RIL_RP@ rows). Both ride
+-- @R_390_PC32DBL@, so the shared 'halfwordReloc' choke point covers
+-- their range; on top of that every pool entry must be 4-byte aligned
+-- ('checkLiteralAlign'): a 32-bit datum at an odd-halfword address
+-- cannot be addressed exactly through the halved @PC32DBL@ field, so an
+-- odd entry fails closed at emission time instead of loading a rotated
+-- word at link time. Like @L@, @LRL@ replaces only bits 32-63 of the
+-- destination (bits 0-31 survive) and @STRL@ stores only bits 32-63;
+-- neither touches the condition code.
 
 -- | 'True' for hardware-valid register numbers.
 validReg :: Reg -> Bool
@@ -469,6 +559,26 @@ encRSYa op q1 q3 disp b
         [ 0xEB
         , fromIntegral (regNum q1 `shiftL` 4 + regNum q3)
         , fromIntegral (regNum b `shiftL` 4 + ((disp `shiftR` 8) .&. 0xF))
+        , fromIntegral (disp .&. 0xFF), 0x00, op
+        ])
+
+-- | RSY-b skeleton (6 bytes): @EB@ + @(r1, m3)@ + @(b2, dl)@ +
+-- @dh@ + @00@ + @op@. Covers @SLLG@ (@op=0x0D@, mask nibble 0),
+-- @LOCG@ (@op=0xE2@) and @STOCG@ (@op=0xE3@) with the @M3@ condition
+-- mask in the low nibble of the second byte (see Note [s390x
+-- conditional load and store]). The subset emits 12-bit
+-- displacements, so @DH@ is @0x00@; the oracle decodes the full
+-- 20-bit field.
+encRSYb :: Word8 -> Reg -> Int -> Int -> Reg -> Maybe SEnc
+encRSYb op dst m3 disp base
+  | not (validReg dst) || not (validReg base) = Nothing
+  | m3 < 0 || m3 > 15 = Nothing
+  | disp < 0 || disp > 4095 = Nothing
+  | otherwise =
+      Just (SWord
+        [ 0xEB
+        , fromIntegral (regNum dst `shiftL` 4 + m3)
+        , fromIntegral (regNum base `shiftL` 4 + ((disp `shiftR` 8) .&. 0xF))
         , fromIntegral (disp .&. 0xFF), 0x00, op
         ])
 
@@ -711,6 +821,25 @@ encodeInstr i = case i of
   SVAF d a b -> fmap Just (encVRRc 0xFA d a b 0)
   SVAG d a b -> fmap Just (encVRRc 0xFB d a b 0)
   SVFMDB d a b -> fmap Just (encVRRc 0xE7 d a b 3)
+  SSLLG d amt
+    | amt < 0 || amt > 63 -> Nothing
+    | otherwise -> fmap Just (encRSYa 0x0D d (Reg 0) amt (Reg 0))
+  SLOCG dst disp base m
+    | m < 0 || m > 15 -> Nothing
+    | otherwise -> fmap Just (encRSYb 0xE2 dst m disp base)
+  SSTOCG src disp base m
+    | m < 0 || m > 15 -> Nothing
+    | otherwise -> fmap Just (encRSYb 0xE3 src m disp base)
+  SLRL r l
+    | not (validReg r) -> Nothing
+    | otherwise ->
+        Just (Just (SReloc RK_PC32DBL l
+          ([0xC4, fromIntegral (regNum r `shiftL` 4) + 0x0D] ++ be32 0)))
+  SSTRL r l
+    | not (validReg r) -> Nothing
+    | otherwise ->
+        Just (Just (SReloc RK_PC32DBL l
+          ([0xC4, fromIntegral (regNum r `shiftL` 4) + 0x0F] ++ be32 0)))
   SLabel _ -> Just Nothing
   SComment _ -> Just Nothing
 
@@ -872,6 +1001,11 @@ instrLen i = case i of
   SVAF _ _ _ -> 6
   SVAG _ _ _ -> 6
   SVFMDB _ _ _ -> 6
+  SSLLG _ _ -> 6
+  SLOCG _ _ _ _ -> 6
+  SSTOCG _ _ _ _ -> 6
+  SLRL _ _ -> 6
+  SSTRL _ _ -> 6
 
 -- | Encode a procedure: byte-offset stream with relocations.
 -- Meta instructions contribute no bytes.
@@ -1076,6 +1210,40 @@ casLoop128 :: String -> Reg -> Reg -> Int -> Reg -> [S390xInstr]
 casLoop128 retry q1 q3 disp b =
   [ SLabel retry, SCDSG q1 q3 disp b, SBRC 4 retry, SBCR 14 r0 ]
 
+-- Note [s390x TLS code templates]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The two templates below are the NCG's only Thread-Local Storage
+-- access sequences (See Note [s390x access-register thread pointer]):
+-- both read the thread pointer from @%a0@\/@%a1@, combine it with
+-- @SLLG@\/@AGR@, and add the model offset, leaving the variable address
+-- in @t@. The Local-Exec form adds the linker-computed TP-relative
+-- addend in place (@AGFI@ patched by @R_390_TLS_LE64@); the
+-- Initial-Exec form loads the TP-relative offset through the GOT entry
+-- whose 8-byte address travels in the literal-pool slot at @pool@
+-- (patched by @R_390_TLS_IE64@, 8-aligned like every absolute-64
+-- slot). The caller owns @t@, @t2@ (and @t3@) across the sequence and
+-- appends the terminating branch plus the @pool@ label: the pool slot
+-- itself is data memory seeded at @pool@, never code (the oracle keeps
+-- code and data memories separate).
+
+-- | Local-Exec TLS template: @t = TP + sym\@tpoff@, where @TP@ is
+-- @(%a0 << 32) | %a1@. The @STLS_LE@ tail carries the @R_390_TLS_LE64@
+-- relocation, so the sequence resolves exactly once the linker folds
+-- the TP-relative addend in.
+tlsLETemplate :: Reg -> Reg -> String -> [S390xInstr]
+tlsLETemplate t t2 sym =
+  [ SEAR t 0, SEAR t2 1, SSLLG t 32, SAGR t t2, STLS_LE t sym ]
+
+-- | Initial-Exec TLS template: @t = TP + mem64[mem64[pool]]@, where
+-- @pool@ holds the @R_390_TLS_IE64@-patched GOT-entry address and the
+-- GOT entry holds the TP-relative offset. Two @LG@ hops separate the
+-- pool indirection from the GOT indirection, so each hop resolves
+-- against its own domain.
+tlsIE64Template :: Reg -> Reg -> Reg -> String -> [S390xInstr]
+tlsIE64Template t t2 t3 pool =
+  [ SEAR t 0, SEAR t2 1, SSLLG t 32, SAGR t t2
+  , SLARL t3 pool, SLG t3 0 t3, SLG t3 0 t3, SAGR t t3 ]
+
 -- | @EM_S390@ machine number.
 emS390 :: Word32
 emS390 = 22
@@ -1099,6 +1267,7 @@ relocNumber k = case k of
   RK_ABS64 -> 22
   RK_TLS_IEENT -> 49
   RK_TLS_LE64 -> 51
+  RK_TLS_IE64 -> 48
   RK_JMPSLOT -> 11
 
 -- | Shared halfword PC-relative check for the 32-bit @*DBL@ branch and
@@ -1120,13 +1289,24 @@ halfwordReloc name site target = do
     then Left ("s390x: " ++ name ++ " target out of range")
     else Right (fromIntegral h)
 
+-- | A literal-pool entry address must be 4-byte aligned: @LRL@ and
+-- @STRL@ move a 32-bit datum through the halved @PC32DBL@ field, so an
+-- entry at an odd-halfword address has no exact encoding (See Note
+-- [s390x literal pool]). Fails closed on any other alignment.
+checkLiteralAlign :: String -> Word64 -> Either String ()
+checkLiteralAlign name addr
+  | addr `mod` 4 == 0 = Right ()
+  | otherwise = Left ("s390x: misaligned " ++ name ++ " literal pool entry "
+      ++ show addr)
+
 -- | Resolve a relocation to its big-endian field bytes. @site@ is @P@,
 -- the address of the referencing instruction; @target@ is the
 -- addend-folded resolution address whose domain depends on the kind:
 -- the symbol address (@S@) for @PC16DBL@\/@PC32DBL@\/@ABS64@, the PLT
 -- slot address (@L@) for @PLT32DBL@\/@JMPSLOT@, the GOT entry address
--- (@G@) for @GOTENT@. Fails closed on odd (halfword-misaligned)
--- deltas, misaligned @.got.plt@ slots, and out-of-range targets.
+-- (@G@) for @GOTENT@\/@TLS_IE64@. Fails closed on odd
+-- (halfword-misaligned) deltas, misaligned @.got.plt@ slots and GOT
+-- entries, and out-of-range targets.
 resolveReloc :: SRelocKind -> Word64 -> Word64 -> Either String [Word8]
 resolveReloc kind site target = case kind of
   RK_PC16DBL -> do
@@ -1168,6 +1348,13 @@ resolveReloc kind site target = case kind of
     -- 'S390xElfReloc.checkRelaAddend').
     if target `mod` 8 /= 0
       then Left "s390x: misaligned JMP_SLOT target"
+      else Right (be64 target)
+  RK_TLS_IE64 -> do
+    -- The GOT entry address (@G@) is an 8-byte aligned absolute
+    -- address, resolved exactly like @R_390_64@: an unaligned entry is
+    -- a malformed dynamic table, not a truncatable value.
+    if target `mod` 8 /= 0
+      then Left "s390x: misaligned TLS_IE64 target"
       else Right (be64 target)
   where
     be64 :: Word64 -> [Word8]
