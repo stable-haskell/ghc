@@ -311,7 +311,8 @@ public final class DriverPipeline {
           pkgCasRestore(pkgCas, staged, request, diagnostics);
         } else {
           diagnostics.mark("compiler");
-          Subprocess.Outcome compiledOnly = inProcessBuildJvm()
+          Subprocess.Outcome compiledOnly = withJstgOptSpec(request.opt(),
+              () -> inProcessBuildJvm()
               ? runCompilerInProcess(
                   compileToolArgv(staged, userDocs, bootDocs, false),
                   resources)
@@ -320,7 +321,7 @@ public final class DriverPipeline {
                       compileJvmArgs(request, active)),
                   resources.installHome(),
                   request.timeout(),
-                  Map.of());
+                  Map.of()));
           diagnostics.done("compiler", "exit " + compiledOnly.exit());
           requireStage("compiler", compiledOnly, request.timeout());
           String storeFailure = pkgCasStore(pkgCas, staged, request, diagnostics);
@@ -370,7 +371,8 @@ public final class DriverPipeline {
         pkgCasRestore(linkCache, programJar, request, diagnostics);
       } else {
         diagnostics.mark("compiler");
-        Subprocess.Outcome compiled = inProcessBuildJvm()
+        Subprocess.Outcome compiled = withJstgOptSpec(request.opt(),
+            () -> inProcessBuildJvm()
             ? runCompilerInProcess(
                 compileToolArgv(programJar, allDocs, List.of(), true),
                 resources)
@@ -379,7 +381,7 @@ public final class DriverPipeline {
                     compileJvmArgs(request, active)),
                 resources.installHome(),
                 request.timeout(),
-                Map.of());
+                Map.of()));
         diagnostics.done("compiler", "exit " + compiled.exit());
         requireStage("compiler", compiled, request.timeout());
         String storeFailure = pkgCasStore(linkCache, programJar, request, diagnostics);
@@ -807,6 +809,87 @@ public final class DriverPipeline {
   }
 
   /**
+   * The {@code ghcjvm.compiler.Main} JSTG optimization spec property
+   * (see {@code OptSettings.current}): {@code "default"} runs the full
+   * ten-pass pipeline, {@code "none"} returns every document
+   * identically with zero passes and zero lint verifications.
+   */
+  static final String JSTG_OPT_JVM_PROPERTY = "ghcjvm.opt.jstg";
+
+  /**
+   * Maps the request's canonical {@code -O} level to the JSTG
+   * optimization spec for the compiler stage. {@code -O0} selects
+   * {@code "none"}; every other level (including the {@code -O1}
+   * default and unknown spellings) keeps {@code "default"}.
+   *
+   * <p>This mirrors GHC itself ({@code -O0} runs no Core-to-Core
+   * pipeline) and the existing frontend co-tuning gate ({@code
+   * resolveFrontendCotune} is already off at {@code -O0}): the
+   * ten-pass JSTG pipeline plus its eleven per-document lint
+   * verifications are optimization work, so an unoptimized build must
+   * not pay them on any of its ~207 immutable boot documents. The
+   * passes are semantics-preserving by contract and {@code "none"}
+   * returns the identical {@code Doc} (Zero-Pass Byte-Identity), so
+   * unoptimized programs keep exact runtime behavior; the self-check
+   * is vacuous with zero passes. The CLI only stores normalized
+   * levels ({@code -O0}/{@code -O1}/{@code -O2}), so the canonical
+   * comparison covers every spelling the parser accepts.
+   */
+  static String jstgOptSpecFor(String opt) {
+    if ("-O0".equals(opt)) {
+      return "none";
+    }
+    return "default";
+  }
+
+  /**
+   * The effective JSTG spec for one compiler stage: an explicitly set
+   * {@code ghcjvm.opt.jstg} system property always wins (operator
+   * override), otherwise the request's {@code -O} level decides via
+   * {@link #jstgOptSpecFor}. The cold child inherits nothing ambient,
+   * so the explicit value is forwarded in argv (see {@link
+   * #compileJvmArgs}); the in-process lane observes it directly.
+   */
+  static String effectiveJstgOptSpec(String opt) {
+    String explicit = System.getProperty(JSTG_OPT_JVM_PROPERTY);
+    if (explicit != null && !explicit.isEmpty()) {
+      return explicit;
+    }
+    return jstgOptSpecFor(opt);
+  }
+
+  /** A compiler-stage thunk (the cold spawn throws like the direct call). */
+  private interface CompilerStage {
+    Subprocess.Outcome run() throws java.io.IOException;
+  }
+
+  /**
+   * Runs one compiler stage with the request's JSTG spec in effect on
+   * both lanes. The cold child receives the spec through argv (see
+   * {@link #compileJvmArgs}); the in-process lane needs the same
+   * value ambient, so it is scoped around the call exactly like
+   * {@code user.dir} in {@link #runToolInProcess} and restored
+   * afterwards. Requests that keep {@code "default"} (or carry an
+   * explicit operator setting, which already governs) run untouched.
+   * Single-flight like the resident worker itself: one compile task
+   * per JVM at a time, so the scoped set cannot leak into a
+   * concurrent request; timeouts stay honest (no bound is relaxed).
+   */
+  private static Subprocess.Outcome withJstgOptSpec(String opt, CompilerStage stage)
+      throws java.io.IOException {
+    if (!"none".equals(effectiveJstgOptSpec(opt))
+        || System.getProperty(JSTG_OPT_JVM_PROPERTY) != null) {
+      return stage.run();
+    }
+    System.setProperty(JSTG_OPT_JVM_PROPERTY, "none");
+    try {
+      return stage.run();
+    } finally {
+      System.clearProperty(JSTG_OPT_JVM_PROPERTY);
+    }
+  }
+
+  /**
    * The compiler tool argv the child {@code java} would receive after
    * its launcher prefix ({@code java}, lease flags, {@code -cp},
    * classpath, {@code ghcjvm.compiler.Main}). The in-process lane runs
@@ -905,6 +988,14 @@ public final class DriverPipeline {
     List<String> combined = combinedExtraFrontendArgs(request, hooks);
     List<String> out = new ArrayList<>(CcsProfPhaseHook.compileJvmArgsFor(combined));
     out.addAll(CcsProfPhaseHook.compileJvmScopeArgsFor(combined));
+    // The cold child inherits no ambient properties, so a non-default
+    // JSTG spec travels as an explicit launcher flag. At -O1/-O2 (and
+    // with no explicit override) the spec stays "default" and the
+    // argv is byte-identical to the legacy form.
+    String spec = effectiveJstgOptSpec(request.opt());
+    if (!"default".equals(spec)) {
+      out.add("-D" + JSTG_OPT_JVM_PROPERTY + "=" + spec);
+    }
     return List.copyOf(out);
   }
 

@@ -20655,18 +20655,18 @@
       "test_refs": 7,
       "override_refs": 4,
       "hot_reads": 3,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java:802",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java:804",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 802,
+          "line": 804,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 806,
+          "line": 808,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -22080,11 +22080,11 @@
       "bucket": "retire-commit-default",
       "rationale": "Experimental opt wave/ISO switch: commit to a single default (in-repo default 'default') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
       "default": "default",
-      "production_reads": 2,
-      "production_mentions": 0,
-      "test_refs": 6,
-      "override_refs": 3,
-      "hot_reads": 2,
+      "production_reads": 4,
+      "production_mentions": 1,
+      "test_refs": 15,
+      "override_refs": 15,
+      "hot_reads": 5,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:95",
       "values_seen": [],
       "defining": [
@@ -22099,6 +22099,42 @@
           "line": 123,
           "role": "read",
           "detail": "System.getProperty=default"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
+          "line": 817,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
+          "line": 854,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
+          "line": 881,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
+          "line": 884,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
+          "line": 888,
+          "role": "override",
+          "detail": "clearProperty"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
+          "line": 997,
+          "role": "override",
+          "detail": "-D+const"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave28BJstgOptFoundationCheck.java",
@@ -22135,6 +22171,60 @@
           "line": 993,
           "role": "override",
           "detail": "setProperty"
+        },
+        {
+          "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
+          "line": 27,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
+          "line": 42,
+          "role": "override",
+          "detail": "-D=none"
+        },
+        {
+          "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
+          "line": 309,
+          "role": "override",
+          "detail": "-D=none"
+        },
+        {
+          "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
+          "line": 327,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
+          "line": 349,
+          "role": "override",
+          "detail": "-D=none"
+        },
+        {
+          "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
+          "line": 371,
+          "role": "override",
+          "detail": "-D=none"
+        },
+        {
+          "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
+          "line": 373,
+          "role": "override",
+          "detail": "-D=none"
+        },
+        {
+          "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
+          "line": 387,
+          "role": "override",
+          "detail": "-D=none"
+        },
+        {
+          "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
+          "line": 405,
+          "role": "override",
+          "detail": "-D=bogus-spec"
         }
       ]
     },
