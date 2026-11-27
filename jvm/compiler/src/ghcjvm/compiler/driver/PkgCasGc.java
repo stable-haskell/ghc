@@ -9,10 +9,14 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Stream;
 
@@ -73,6 +77,41 @@ import java.util.stream.Stream;
  * by atomic rename, and lookups share nothing, so sequential requests
  * through one resident worker JVM reuse the same directory safely — a
  * replan resolves the same program key and hits with no new codegen.
+ *
+ * <p>Note [PkgCas Cross-Package GC]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * One build fans out across several cache directories (per-package
+ * shards plus the incremental store), and several compiler workers
+ * share them at once. The cross-package collector therefore verifies
+ * every directory before deleting in any of them:
+ *
+ * <ol>
+ *   <li>Multi-root planning ({@link #planAcross}): every directory
+ *       resolves its own root program keys (the fresh plans' live
+ *       epoch roots) through the same verified transitive closure as
+ *       {@link #reachableKeys}. A corrupt live entry in any directory
+ *       aborts the whole collection with nothing deleted anywhere,
+ *       so a sick shard can never mask the evidence beside a healthy
+ *       one.</li>
+ *   <li>Orphan sweeping ({@link #collectAcross}): orphans are deleted
+ *       in sorted filename order per directory, after every directory
+ *       verified. Concurrent readers stay safe throughout — live
+ *       entries are never mutated in place, stores land by atomic
+ *       rename, and only orphan paths are removed, so a lookup of a
+ *       live key running beside a sweep observes its verified bytes
+ *       or, for an orphan key, a clean miss. A file that raced away
+ *       between planning and deletion (a concurrent worker repaired
+ *       or already swept it) is skipped, never an error.</li>
+ *   <li>Epoch unions ({@link #collectUnion}): overlapping compiler
+ *       epochs each name their live roots; the union is the retained
+ *       set, so an entry live in any epoch survives every sweep.</li>
+ * </ol>
+ *
+ * <p>See Note [PkgCas Slice 8 Contention] in {@code PkgCasIncCache}
+ * for the writer side: bounded-retry atomic publication that
+ * converges concurrent workers onto identical bytes, and the strict
+ * schema gate that refuses downgraded or epoch-skewed materials
+ * without touching a live entry.
  */
 public final class PkgCasGc {
   private PkgCasGc() {}
@@ -112,6 +151,142 @@ public final class PkgCasGc {
             + retainedEntries + " reclaimed=" + reclaimedEntries + " bytes=" + reclaimedBytes);
       }
     }
+  }
+
+  /**
+   * One cross-package collection plan: the per-directory {@link GcPlan}
+   * in path-sorted order plus the summed orphan bytes. Planning
+   * verifies every reachable entry in every directory but deletes
+   * nothing.
+   */
+  public record GcAcrossPlan(Map<Path, GcPlan> perDir, long totalOrphanBytes) {
+    /** Copies the per-directory map; rejects nulls and negative counts. */
+    public GcAcrossPlan {
+      Objects.requireNonNull(perDir, "perDir");
+      perDir = Map.copyOf(perDir);
+      if (totalOrphanBytes < 0) {
+        throw new IllegalArgumentException(
+            "totalOrphanBytes must not be negative: " + totalOrphanBytes);
+      }
+    }
+  }
+
+  /**
+   * One cross-package collection outcome: the per-directory {@link
+   * GcReport} in path-sorted order plus the aggregated counters. The
+   * retained count sums every directory's retained entries.
+   */
+  public record GcAcrossReport(
+      Map<Path, GcReport> perDir, int retainedEntries, int reclaimedEntries, long reclaimedBytes) {
+    /** Copies the per-directory map; rejects nulls and negative counters. */
+    public GcAcrossReport {
+      Objects.requireNonNull(perDir, "perDir");
+      perDir = Map.copyOf(perDir);
+      if (retainedEntries < 0 || reclaimedEntries < 0 || reclaimedBytes < 0) {
+        throw new IllegalArgumentException("counters must not be negative: retained="
+            + retainedEntries + " reclaimed=" + reclaimedEntries + " bytes=" + reclaimedBytes);
+      }
+    }
+  }
+
+  /**
+   * Plans one cross-package collection: verifies every reachable entry
+   * in every directory first, then reports each directory's sorted
+   * orphan keys. A corrupt live entry in any directory throws before
+   * any plan publishes, so a later sweep deletes nothing anywhere.
+   * An empty roots collection is the documented wipe for that
+   * directory; an empty directory map plans nothing.
+   */
+  public static GcAcrossPlan planAcross(Map<Path, ? extends Collection<String>> rootsByDir)
+      throws IOException, CacheCorruptException {
+    Objects.requireNonNull(rootsByDir, "rootsByDir");
+    Map<Path, GcPlan> plans = new TreeMap<>(Comparator.comparing(Path::toString));
+    long totalBytes = 0;
+    for (Map.Entry<Path, ? extends Collection<String>> entry : rootsByDir.entrySet()) {
+      Objects.requireNonNull(entry.getKey(), "rootsByDir key");
+      Objects.requireNonNull(entry.getValue(), "rootsByDir value");
+      GcPlan one = plan(entry.getKey(), entry.getValue());
+      plans.put(entry.getKey(), one);
+      totalBytes += one.orphanBytes();
+    }
+    return new GcAcrossPlan(Map.copyOf(plans), totalBytes);
+  }
+
+  /**
+   * Runs one cross-package collection: plans (verifying every
+   * reachable entry in every directory first), then sweeps the orphans
+   * per directory in path-sorted, filename-sorted order. A corrupt live
+   * entry anywhere aborts before any deletion anywhere; a file that
+   * raced away between planning and deletion is skipped. Concurrent
+   * readers of live keys stay safe throughout: live entries are never
+   * mutated, and only planned orphan paths are removed. One collector
+   * owns the directory set at a time.
+   */
+  public static GcAcrossReport collectAcross(Map<Path, ? extends Collection<String>> rootsByDir)
+      throws IOException, CacheCorruptException {
+    Objects.requireNonNull(rootsByDir, "rootsByDir");
+    GcAcrossPlan across = planAcross(rootsByDir);
+    Map<Path, GcReport> reports = new LinkedHashMap<>();
+    int retained = 0;
+    int reclaimed = 0;
+    long bytes = 0;
+    List<Path> dirs = new ArrayList<>(across.perDir().keySet());
+    dirs.sort(Comparator.comparing(Path::toString));
+    for (Path dir : dirs) {
+      GcPlan one = across.perDir().get(dir);
+      List<String> swept = new ArrayList<>();
+      long sweptBytes = 0;
+      for (String orphan : one.orphans()) {
+        Path file = dir.resolve(orphan + PkgCasModuleCache.ENTRY_SUFFIX);
+        long size;
+        try {
+          size = Files.size(file);
+        } catch (IOException e) {
+          if (!Files.exists(file)) {
+            continue;
+          }
+          throw new IOException(
+              "pkg-cas gc: cannot size orphan " + file.getFileName() + ": " + e.getMessage(), e);
+        }
+        if (Files.deleteIfExists(file)) {
+          swept.add(orphan);
+          sweptBytes += size;
+        }
+      }
+      GcReport report = new GcReport(
+          across.perDir().get(dir).reachable().size(), swept.size(), sweptBytes,
+          List.copyOf(swept));
+      reports.put(dir, report);
+      retained += report.retainedEntries();
+      reclaimed += report.reclaimedEntries();
+      bytes += report.reclaimedBytes();
+    }
+    return new GcAcrossReport(Map.copyOf(reports), retained, reclaimed, bytes);
+  }
+
+  /**
+   * Runs one collection over the union of several epoch root sets: an
+   * entry live in any epoch survives. Overlapping compiler epochs each
+   * name the program keys their fresh plans still look up; the union
+   * is the retained set and every other entry file is an orphan. A
+   * corrupt entry reachable from any epoch aborts before anything is
+   * deleted.
+   */
+  public static GcReport collectUnion(
+      Path cacheDir, Collection<? extends Collection<String>> rootSets)
+      throws IOException, CacheCorruptException {
+    Objects.requireNonNull(cacheDir, "cacheDir");
+    Objects.requireNonNull(rootSets, "rootSets");
+    Set<String> union = new TreeSet<>();
+    for (Collection<String> roots : rootSets) {
+      Objects.requireNonNull(roots, "rootSets element");
+      for (String root : roots) {
+        Objects.requireNonNull(root, "rootSets element entry");
+        requireDigest("rootSets element entry", root);
+        union.add(root);
+      }
+    }
+    return collect(cacheDir, union);
   }
 
   /**

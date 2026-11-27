@@ -6,11 +6,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -75,6 +77,41 @@ import java.util.stream.Stream;
  * proceeds independently. Quarantine specimens ({@code quarantine/} plus
  * a {@code .bad} suffix) are never entry candidates: the collector only
  * scans top-level digest-named entry files.
+ *
+ * <p>Note [PkgCas Slice 8 Contention]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Several compiler workers share one cache directory at once, and a
+ * collector may sweep beside them
+ * (See Note [PkgCas Cross-Package GC] in {@code PkgCasGc}).
+ * The writer side therefore coordinates without locks:
+ *
+ * <ol>
+ *   <li>Publication ({@link WriterGate#storeOnce}): one atomic
+ *       temp-file plus rename per attempt, retried a bounded number of
+ *       times on transient filesystem failures. A fast path first
+ *       re-reads the entry: verified identical bytes already on disk
+ *       converge to {@code HIT_IDENTICAL} with zero writes, so any
+ *       number of workers storing the same deterministic key never
+ *       hammer the filesystem. A present-but-corrupt entry refuses
+ *       fail-closed instead of being overwritten blindly — repair
+ *       stays the quarantine path of {@link #recover} — and divergent
+ *       bytes under one key refuse as key skew.</li>
+ *   <li>Sweeping ({@link WriterGate#sweepOrphans}): the collector's
+ *       orphan list minus the live epoch roots, deleted in sorted
+ *       order. A live root is never unlinked even when mislisted, and
+ *       a file that raced away between planning and deletion is
+ *       skipped. The sweep writes nothing and mutates no live
+ *       entry.</li>
+ *   <li>Schema evolution ({@link #checkSchema}): epoch-bound materials
+ *       carry exactly one {@code epoch=} and one {@code unit=} line
+ *       under the {@code pkg-cas-inc-cache/v1} domain. An older or
+ *       unknown domain, a missing or duplicated epoch/unit line, a
+ *       malformed digest, or a digest that does not match the plan's
+ *       epoch/unit refuses fail-closed — a downgraded or skew worker
+ *       can never slip bytes past the gate — and the gate itself never
+ *       creates, moves, or deletes an entry, so a refusal leaves every
+ *       live entry untouched.</li>
+ * </ol>
  */
 public final class PkgCasIncCache {
   /** Domain tag heading every canonical incremental key-material document. */
@@ -91,6 +128,9 @@ public final class PkgCasIncCache {
 
   /** Suffix marking a quarantined corrupt-entry specimen. */
   public static final String QUARANTINE_SUFFIX = ".bad";
+
+  /** Domain tag heading every canonical epoch document. */
+  public static final String EPOCH_DOMAIN = "pkg-cas-epoch/v1";
 
   private PkgCasIncCache() {}
 
@@ -225,6 +265,163 @@ public final class PkgCasIncCache {
     /** The number of installed snapshots. */
     public int size() {
       return snapshots.size();
+    }
+  }
+
+  /**
+   * Bounded-retry lock-free writer coordination over one {@code
+   * .pkg-cas} directory (Track #1, Slice 8). No locks, no mutation of
+   * live entries: publication is an atomic temp-file plus rename per
+   * attempt, and sweeping only unlinks planned orphans outside the
+   * live epoch roots. See Note [PkgCas Slice 8 Contention].
+   */
+  public static final class WriterGate {
+    /** Upper bound on publication/sweep attempts per call. */
+    public static final int MAX_ATTEMPTS = 8;
+
+    /** The outcome of one {@link #storeOnce} call. */
+    public enum StoreOutcome {
+      /** The entry was published atomically and re-verified. */
+      STORED,
+      /** Verified identical bytes were already on disk; nothing written. */
+      HIT_IDENTICAL,
+    }
+
+    /**
+     * One publication outcome: what happened plus the verified bytes
+     * (a copy). Concurrent workers storing the same deterministic key
+     * converge: exactly one logical write wins and every worker
+     * observes identical bytes.
+     */
+    public record StoreResult(StoreOutcome outcome, byte[] bytes) {
+      /** Copies the bytes; rejects nulls and empty payloads. */
+      public StoreResult {
+        Objects.requireNonNull(outcome, "outcome");
+        Objects.requireNonNull(bytes, "bytes");
+        bytes = bytes.clone();
+        if (bytes.length == 0) {
+          throw new IllegalArgumentException("bytes must not be empty");
+        }
+      }
+    }
+
+    private WriterGate() {}
+
+    /**
+     * Publishes one entry with bounded-retry contention coordination: a
+     * fast path first re-reads the entry (verified identical bytes
+     * already on disk converge to {@link StoreOutcome#HIT_IDENTICAL}
+     * with zero writes), otherwise one atomic temp-file plus rename
+     * per attempt, retried on transient filesystem failures up to
+     * {@code maxAttempts} (1 to 64). A present-but-corrupt entry
+     * refuses fail-closed instead of being overwritten blindly, and
+     * divergent bytes under one key refuse as key skew — repair stays
+     * the quarantine path of {@link PkgCasIncCache#recover}. The final
+     * read-your-write verification rejects a concurrent divergent
+     * write under the same key.
+     */
+    public static StoreResult storeOnce(
+        Path cacheDir, String keyHex, byte[] material, byte[] artifact, int maxAttempts)
+        throws IOException, CacheCorruptException {
+      Objects.requireNonNull(cacheDir, "cacheDir");
+      Objects.requireNonNull(keyHex, "keyHex");
+      Objects.requireNonNull(material, "material");
+      Objects.requireNonNull(artifact, "artifact");
+      requireDigest("keyHex", keyHex);
+      if (maxAttempts < 1 || maxAttempts > 64) {
+        throw new IllegalArgumentException(
+            "maxAttempts must be 1..64, got: " + maxAttempts);
+      }
+      byte[] materialCopy = material.clone();
+      byte[] artifactCopy = artifact.clone();
+      try {
+        Optional<byte[]> hit = PkgCasModuleCache.lookup(cacheDir, keyHex);
+        if (hit.isPresent()) {
+          if (Arrays.equals(hit.get(), artifactCopy)) {
+            return new StoreResult(StoreOutcome.HIT_IDENTICAL, hit.get());
+          }
+          throw new CacheCorruptException(PkgCasModuleCache.STAGE_KEY,
+              "pkg-cas writer gate: live entry holds divergent bytes for " + keyHex);
+        }
+      } catch (CacheCorruptException corrupt) {
+        throw new CacheCorruptException(corrupt.stage(),
+            "pkg-cas writer gate: refusing to overwrite a corrupt entry: "
+                + corrupt.getMessage());
+      }
+      FileSystemException last = null;
+      for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          PkgCasModuleCache.store(cacheDir, keyHex, materialCopy, artifactCopy);
+          last = null;
+          break;
+        } catch (FileSystemException busy) {
+          last = busy;
+          Thread.yield();
+        }
+      }
+      if (last != null) {
+        throw new IOException("pkg-cas writer gate: publication failed after "
+            + maxAttempts + " attempts: " + last.getMessage(), last);
+      }
+      Optional<byte[]> roundTrip = PkgCasModuleCache.lookup(cacheDir, keyHex);
+      if (roundTrip.isEmpty() || !Arrays.equals(roundTrip.get(), artifactCopy)) {
+        throw new CacheCorruptException(PkgCasModuleCache.STAGE_DIGEST,
+            "pkg-cas writer gate: concurrent writer diverged under " + keyHex);
+      }
+      return new StoreResult(StoreOutcome.STORED, roundTrip.get());
+    }
+
+    /**
+     * Sweeps the collector's orphan list minus the live epoch roots in
+     * sorted order, with bounded retries on transient filesystem
+     * failures. A live root is never unlinked even when mislisted, and
+     * a file that raced away between planning and deletion is skipped.
+     * Returns the swept count. Nothing is written and no live entry is
+     * mutated.
+     */
+    public static int sweepOrphans(
+        Path cacheDir, List<String> orphans, Set<String> liveEpochRoots, int maxAttempts)
+        throws IOException {
+      Objects.requireNonNull(cacheDir, "cacheDir");
+      Objects.requireNonNull(orphans, "orphans");
+      Objects.requireNonNull(liveEpochRoots, "liveEpochRoots");
+      if (maxAttempts < 1 || maxAttempts > 64) {
+        throw new IllegalArgumentException(
+            "maxAttempts must be 1..64, got: " + maxAttempts);
+      }
+      Set<String> live = new TreeSet<>();
+      for (String root : liveEpochRoots) {
+        Objects.requireNonNull(root, "liveEpochRoots element");
+        requireDigest("liveEpochRoots element", root);
+        live.add(root);
+      }
+      Set<String> targets = new TreeSet<>();
+      for (String orphan : orphans) {
+        Objects.requireNonNull(orphan, "orphans element");
+        requireDigest("orphans element", orphan);
+        if (!live.contains(orphan)) {
+          targets.add(orphan);
+        }
+      }
+      int swept = 0;
+      for (String target : targets) {
+        Path file = cacheDir.resolve(target + PkgCasModuleCache.ENTRY_SUFFIX);
+        for (int attempt = 1; ; attempt++) {
+          try {
+            if (Files.deleteIfExists(file)) {
+              swept++;
+            }
+            break;
+          } catch (FileSystemException busy) {
+            if (attempt >= maxAttempts) {
+              throw new IOException("pkg-cas writer gate: sweep failed after "
+                  + maxAttempts + " attempts: " + file.getFileName(), busy);
+            }
+            Thread.yield();
+          }
+        }
+      }
+      return swept;
     }
   }
 
@@ -395,6 +592,113 @@ public final class PkgCasIncCache {
   }
 
   /**
+   * Renders the canonical epoch document (the exact bytes hashed into
+   * an epoch digest): the epoch domain tag plus one {@code epoch=}
+   * line for the epoch token, each {@code \n}-terminated. A rotated
+   * epoch names another token, so every epoch-bound key moves with
+   * it; replaying an older epoch document against a newer plan refuses
+   * at {@link #checkSchema} as epoch skew.
+   */
+  public static byte[] epochDocument(String epochToken) {
+    Objects.requireNonNull(epochToken, "epochToken");
+    requireToken("epochToken", epochToken);
+    return (EPOCH_DOMAIN + "\n" + "epoch=" + epochToken + "\n")
+        .getBytes(StandardCharsets.UTF_8);
+  }
+
+  /**
+   * Renders the canonical epoch-bound key material: the {@link
+   * #renderIncMaterial} document plus exactly one {@code epoch=} and
+   * one {@code unit=} line, each {@code \n}-terminated. Epoch-bound
+   * keys still walk the {@code PkgCasGc} collector unchanged (only
+   * {@code dep=} lines name the next layer); the trailing lines bind
+   * the material to one compiler epoch and one unit digest, which
+   * {@link #checkSchema} enforces before any trust.
+   */
+  public static byte[] renderEpochMaterial(
+      String moduleName,
+      String normalizedDigestHex,
+      String jstgAbi,
+      String opt,
+      String flagFingerprintHex,
+      String bootClosureHex,
+      Map<String, String> sortedDepKeys,
+      String epochHex,
+      String unitHex) {
+    Objects.requireNonNull(epochHex, "epochHex");
+    Objects.requireNonNull(unitHex, "unitHex");
+    requireDigest("epochHex", epochHex);
+    requireDigest("unitHex", unitHex);
+    String base = new String(renderIncMaterial(moduleName, normalizedDigestHex, jstgAbi, opt,
+        flagFingerprintHex, bootClosureHex, sortedDepKeys), StandardCharsets.UTF_8);
+    return (base + "epoch=" + epochHex + "\n" + "unit=" + unitHex + "\n")
+        .getBytes(StandardCharsets.UTF_8);
+  }
+
+  /**
+   * Enforces the strict schema gate over one epoch-bound material
+   * without touching any entry: the material must open with the
+   * {@code pkg-cas-inc-cache/v1} domain (an older or unknown domain is
+   * a downgrade and refuses with the version stage), carry exactly one
+   * {@code epoch=} and one {@code unit=} line with well-formed digest
+   * values (otherwise the bounds stage), and name exactly the plan's
+   * epoch/unit digests (otherwise the key stage). Any refusal throws
+   * fail-closed and creates, moves, or deletes nothing, so every live
+   * entry survives the gate untouched.
+   */
+  public static void checkSchema(byte[] material, String wantEpochHex, String wantUnitHex)
+      throws CacheCorruptException {
+    Objects.requireNonNull(material, "material");
+    Objects.requireNonNull(wantEpochHex, "wantEpochHex");
+    Objects.requireNonNull(wantUnitHex, "wantUnitHex");
+    requireDigest("wantEpochHex", wantEpochHex);
+    requireDigest("wantUnitHex", wantUnitHex);
+    String text = new String(material, StandardCharsets.UTF_8);
+    if (!text.startsWith(INC_DOMAIN + "\n")) {
+      throw new CacheCorruptException(PkgCasModuleCache.STAGE_VERSION,
+          "pkg-cas schema gate: want domain " + INC_DOMAIN + ", material opens with "
+              + headLine(text));
+    }
+    String epoch = null;
+    String unit = null;
+    int epochs = 0;
+    int units = 0;
+    int start = 0;
+    while (start <= text.length()) {
+      int end = text.indexOf('\n', start);
+      if (end < 0) {
+        end = text.length();
+      }
+      String line = text.substring(start, end);
+      if (line.startsWith("epoch=")) {
+        epochs++;
+        epoch = line.substring("epoch=".length());
+      } else if (line.startsWith("unit=")) {
+        units++;
+        unit = line.substring("unit=".length());
+      }
+      start = end + 1;
+    }
+    if (epochs != 1 || units != 1) {
+      throw new CacheCorruptException(PkgCasModuleCache.STAGE_BOUNDS,
+          "pkg-cas schema gate: want exactly one epoch= and one unit= line, saw "
+              + epochs + " and " + units);
+    }
+    if (!PkgCasModuleCache.isDigest(epoch) || !PkgCasModuleCache.isDigest(unit)) {
+      throw new CacheCorruptException(PkgCasModuleCache.STAGE_BOUNDS,
+          "pkg-cas schema gate: malformed epoch/unit digest");
+    }
+    if (!epoch.equals(wantEpochHex)) {
+      throw new CacheCorruptException(PkgCasModuleCache.STAGE_KEY,
+          "pkg-cas schema gate: epoch skew (material names another epoch)");
+    }
+    if (!unit.equals(wantUnitHex)) {
+      throw new CacheCorruptException(PkgCasModuleCache.STAGE_KEY,
+          "pkg-cas schema gate: unit skew (material names another unit)");
+    }
+  }
+
+  /**
    * Reads one entry through the snapshot cache, repairing it when the
    * disk is corrupt and the key is absent from {@code liveRoots} (the
    * program keys a fresh plan still looks up): a hit returns verified
@@ -531,6 +835,25 @@ public final class PkgCasIncCache {
       throw new IllegalArgumentException(
           field + " must be a non-empty =/newline-free token");
     }
+  }
+
+  /**
+   * The printable first line of a material, capped for diagnostics:
+   * non-printable bytes become {@code ?} so a downgrade report can
+   * never smuggle control bytes into a log.
+   */
+  private static String headLine(String text) {
+    int end = text.indexOf('\n');
+    String first = end < 0 ? text : text.substring(0, end);
+    if (first.length() > 64) {
+      first = first.substring(0, 64) + "...";
+    }
+    StringBuilder out = new StringBuilder();
+    for (int i = 0; i < first.length(); i++) {
+      char c = first.charAt(i);
+      out.append(c >= 0x20 && c < 0x7F ? c : '?');
+    }
+    return out.toString();
   }
 
   private static void requireArg(String field, String value) {
