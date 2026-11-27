@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "lane": "lane22-ghcd-fuzz207",
+  "seed": 4060553895,
+  "seed_hex": "0xF20722A7",
+  "corpus": {
+    "roots": ["frontend/src", "native-hs"],
+    "slice": "first-207-sorted",
+    "module_target": 207,
+    "module_count": 207,
+    "slice_files": 207,
+    "skipped": 0,
+    "largest_lines": 5571
+  },
+  "edits": {
+    "per_file": 4,
+    "edit_script_count": 828,
+    "per_class": {
+      "single-char": 139,
+      "multi-paste": 130,
+      "comment-toggle": 132,
+      "string-edit": 157,
+      "layout-shift": 134,
+      "unicode-ident": 136
+    }
+  },
+  "corrupt": {
+    "checks": 22,
+    "failed": 0
+  },
+  "verification": {
+    "round_trip_failures": 0,
+    "mismatches": 0,
+    "crashes": 0,
+    "hangs": 0,
+    "divergences": 0,
+    "status": "PASS"
+  },
+  "tooling": {
+    "ghc": "ghc-914",
+    "git_rev": "506eb4841"
+  }
+}
