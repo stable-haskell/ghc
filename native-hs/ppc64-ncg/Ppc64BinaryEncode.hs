@@ -1,26 +1,45 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Slice 1: PowerPC64 little-endian (@ppc64le@, ELFv2 ABI) NCG binary
+-- | Slices 1--2: PowerPC64 little-endian (@ppc64le@, ELFv2 ABI) NCG binary
 -- encoder.
 --
 -- Covers the literal-pool-free Slice 1 subset: 32x64-bit GPRs (@%r0@..@%r31@),
 -- D-form @ADDI@\/@ADDIS@\/@ORI@\/@ORIS@, @LI@\/@LIS@ idioms, X-form arithmetic
 -- (@ADD@\/@SUBF@\/@MULLD@\/@DIVD@\/@AND@\/@OR@\/@XOR@), shifts
 -- (@SLD@\/@SRD@\/@SRAD@), DS-form @LD@\/@STD@ spills, X-form @CMPD@, B-form
--- @BC@, I-form @B@\/@BL@, XL-form @BLR@, XFX-form @MFLR@\/@MTLR@, and the
--- @LI@\/@ORI@\/@SLD@ 64-bit materialisation of 'matConst'. All multi-byte
--- fields are little-endian.
+-- @BC@, I-form @B@\/@BL@ (including tail-call @B@ after an ELFv2 frame
+-- tear-down), XL-form @BLR@, XFX-form @MFLR@\/@MTLR@, and the
+-- @LI@\/@ORI@\/@SLD@ 64-bit materialisation of 'matConst'; plus the Slice 2
+-- IEEE-754 double-precision subset over 32x64-bit FPRs (@%f0@..@%f31@):
+-- D-form @LFD@\/@STFD@, @PO=63@ arithmetic (@FADD@\/@FSUB@\/@FMUL@\/@FDIV@),
+-- @FCMPU@, and conversions (@FCFID@\/@FCTIDZ@). All multi-byte fields are
+-- little-endian. Multi-argument ELFv2 calls pass @%r3@..@%r10@ and
+-- @%f1@..@%f13@ in registers with further words spilled above the 32-byte
+-- ELFv2 parameter\/TOC save area (see Note [PowerPC64 ELFv2 multi-argument
+-- spills]); the kernels in 'Ppc64NcgCheck' pin that layout.
 --
 -- Opcode provenance: Power ISA 3.0, Book I: D-form @ADDI=14@, @ADDIS=15@,
--- @ORI=24@, @ORIS=25@, @BC=16@, @B=18@; DS-form @LD=58@, @STD=62@;
--- X-form @PO=31@ with @ADD=266@, @SUBF=40@, @MULLD=233@, @DIVD=489@,
--- @AND=28@, @OR=444@, @XOR=316@, @SLD=27@, @SRD=539@, @SRAD=794@,
--- @CMPD@ (@XO=0@, @L=1@), @MFLR@ (@XO=339@, @SPR=256@), @MTLR@ (@XO=467@,
--- @SPR=256@); XL-form @PO=19@, @BLR@ (@BO=20@, @XO=16@). Corroborated
--- against the fixed encodings @BLR=0x4E800020@, @MFLR %r0=0x7C0802A6@,
--- @MTLR %r0=0x7C0803A6@ and @ADDI %r3,%r3,1=0x38630001@.
+-- @ORI=24@, @ORIS=25@, @BC=16@, @B=18@, @LFD=50@, @STFD=54@; DS-form
+-- @LD=58@, @STD=62@; X-form @PO=31@ with @ADD=266@, @SUBF=40@, @MULLD=233@,
+-- @DIVD=489@, @AND=28@, @OR=444@, @XOR=316@, @SLD=27@, @SRD=539@,
+-- @SRAD=794@, @CMPD@ (@XO=0@, @L=1@), @MFLR@ (@XO=339@, @SPR=256@),
+-- @MTLR@ (@XO=467@, @SPR=256@); @PO=63@ with @FADD=21@, @FSUB=20@,
+-- @FMUL=25@, @FDIV=18@, @FCMPU@ (@XO=0@), @FCFID=846@, @FCTIDZ=815@;
+-- XL-form @PO=19@, @BLR@ (@BO=20@, @XO=16@). Corroborated against the fixed
+-- encodings @BLR=0x4E800020@, @MFLR %r0=0x7C0802A6@, @MTLR %r0=0x7C0803A6@,
+-- @ADDI %r3,%r3,1=0x38630001@, @FADD %f0,%f0,%f0=0xFC00002A@,
+-- @FSUB %f0,%f0,%f0=0xFC000028@, @FMUL %f0,%f0,%f0=0xFC000032@ and
+-- @FDIV %f0,%f0,%f0=0xFC000024@.
 -- Relocation numbers follow the ELFv2\/glibc @EM_PPC64@ table from memory:
 -- @R_PPC64_REL24=10@ (shared with @R_PPC_REL24@, used for 26-bit branch
 -- displacements), @R_PPC64_TOC16_HA=50@, @R_PPC64_TOC16_LO_DS=52@.
+--
+-- Note [PowerPC64 ELFv2 multi-argument spills]:
+-- A Slice 2 call passes the first eight doublewords in @%r3@..@%r10@ and
+-- the first thirteen doubles in @%f1@..@%f13@. The caller reserves the
+-- 32-byte ELFv2 parameter\/TOC save area (@0..31(%r1)@; LR is saved at
+-- @16(%r1)@ by framed kernels) and spills further argument words above it
+-- at @32(%r1)@, @40(%r1)@, and so on. A frameless leaf callee shares the
+-- caller's @%r1@, so it loads the spilled words from the same offsets.
 --
 -- Note [PowerPC64 LI/ORI/SLD materialisation]:
 -- @ORI@\/@ORIS@ zero-extend their 16-bit operand and touch only the low
@@ -45,6 +64,12 @@ module Ppc64BinaryEncode
   , r8, r9, r10, r11, r12, r13, r14, r15
   , r16, r17, r18, r19, r20, r21, r22, r23
   , r24, r25, r26, r27, r28, r29, r30, r31
+  , FReg (..)
+  , mkFReg
+  , f0, f1, f2, f3, f4, f5, f6, f7
+  , f8, f9, f10, f11, f12, f13, f14, f15
+  , f16, f17, f18, f19, f20, f21, f22, f23
+  , f24, f25, f26, f27, f28, f29, f30, f31
   , regSP
   , regTOC
   , PpcInstr (..)
@@ -116,6 +141,56 @@ r29 = Reg 29
 r30 = Reg 30
 r31 = Reg 31
 
+-- | A PowerPC64 floating-point register @%f0@..@%f31@, holding one
+-- IEEE-754 double-precision value as 64 raw bits.
+newtype FReg = FReg { fregNum :: Int } deriving (Eq, Ord, Show)
+
+-- | Fail-closed construction: only @0..31@ are valid.
+mkFReg :: Int -> Maybe FReg
+mkFReg n
+  | n >= 0 && n <= 31 = Just (FReg n)
+  | otherwise = Nothing
+
+f0, f1, f2, f3, f4, f5, f6, f7 :: FReg
+f0 = FReg 0
+f1 = FReg 1
+f2 = FReg 2
+f3 = FReg 3
+f4 = FReg 4
+f5 = FReg 5
+f6 = FReg 6
+f7 = FReg 7
+
+f8, f9, f10, f11, f12, f13, f14, f15 :: FReg
+f8 = FReg 8
+f9 = FReg 9
+f10 = FReg 10
+f11 = FReg 11
+f12 = FReg 12
+f13 = FReg 13
+f14 = FReg 14
+f15 = FReg 15
+
+f16, f17, f18, f19, f20, f21, f22, f23 :: FReg
+f16 = FReg 16
+f17 = FReg 17
+f18 = FReg 18
+f19 = FReg 19
+f20 = FReg 20
+f21 = FReg 21
+f22 = FReg 22
+f23 = FReg 23
+
+f24, f25, f26, f27, f28, f29, f30, f31 :: FReg
+f24 = FReg 24
+f25 = FReg 25
+f26 = FReg 26
+f27 = FReg 27
+f28 = FReg 28
+f29 = FReg 29
+f30 = FReg 30
+f31 = FReg 31
+
 -- | Stack pointer (callee kernels spill against @%r1@).
 regSP :: Reg
 regSP = r1
@@ -152,6 +227,15 @@ data PpcInstr
   | PBLR -- ^ branch to link register (return)
   | PMFLR !Reg -- ^ move from link register
   | PMTLR !Reg -- ^ move to link register
+  | PLFD !FReg !Int !Reg -- ^ @FRT,D(RA)@: 8-byte double load
+  | PSTFD !FReg !Int !Reg -- ^ @FRS,D(RA)@: 8-byte double store
+  | PFADD !FReg !FReg !FReg -- ^ @FRT,FRA,FRB@: IEEE-754 @FRT <- FRA+FRB@
+  | PFSUB !FReg !FReg !FReg -- ^ @FRT,FRA,FRB@: IEEE-754 @FRT <- FRA-FRB@
+  | PFMUL !FReg !FReg !FReg -- ^ @FRT,FRA,FRB@: IEEE-754 @FRT <- FRA*FRB@
+  | PFDIV !FReg !FReg !FReg -- ^ @FRT,FRA,FRB@: IEEE-754 @FRT <- FRA\/FRB@
+  | PFCMPU !Int !FReg !FReg -- ^ @BF,FRA,FRB@: unordered compare into @CR[BF]@
+  | PFCFID !FReg !FReg -- ^ @FRT,FRB@: @FRT <- (double)(int64)FRB@
+  | PFCTIDZ !FReg !FReg -- ^ @FRT,FRB@: @FRT <- (int64)FRB@, round to zero
   | PLabel !String
   | PComment !String
   deriving (Eq, Ord, Show)
@@ -231,6 +315,46 @@ encDS op t d b
              .|. fromIntegral (regNum b) `shiftL` 16
              .|. ((ds .&. 0x3FFF) `shiftL` 2))))
 
+-- | 'True' for hardware-valid floating-point register numbers.
+validFReg :: FReg -> Bool
+validFReg (FReg n) = n >= 0 && n <= 31
+
+-- | D-form floating-point skeleton (@LFD@\/@STFD@): full 16-bit signed
+-- displacement, no DS split.
+encDF :: Word8 -> FReg -> Reg -> Int -> Maybe PEnc
+encDF op fr a d
+  | not (validFReg fr) || not (validReg a) = Nothing
+  | d < -32768 || d > 32767 = Nothing
+  | otherwise =
+      let u = fromIntegral (fromIntegral d :: Word16) :: Word32
+      in Just (PWord (le32
+           (fromIntegral op `shiftL` 26
+             .|. fromIntegral (fregNum fr) `shiftL` 21
+             .|. fromIntegral (regNum a) `shiftL` 16
+             .|. u)))
+
+-- | @PO=63@ three-operand floating-point skeleton (@Rc=0@).
+encF3 :: Word16 -> FReg -> FReg -> FReg -> Maybe PEnc
+encF3 xo t a b
+  | not (validFReg t) || not (validFReg a) || not (validFReg b) = Nothing
+  | otherwise = Just (PWord (le32
+      ((63 :: Word32) `shiftL` 26
+        .|. fromIntegral (fregNum t) `shiftL` 21
+        .|. fromIntegral (fregNum a) `shiftL` 16
+        .|. fromIntegral (fregNum b) `shiftL` 11
+        .|. fromIntegral xo `shiftL` 1)))
+
+-- | @PO=63@ conversion skeleton (@FCFID@\/@FCTIDZ@): the middle @FRA@
+-- field reads zero.
+encFCVT :: Word16 -> FReg -> FReg -> Maybe PEnc
+encFCVT xo t b
+  | not (validFReg t) || not (validFReg b) = Nothing
+  | otherwise = Just (PWord (le32
+      ((63 :: Word32) `shiftL` 26
+        .|. fromIntegral (fregNum t) `shiftL` 21
+        .|. fromIntegral (fregNum b) `shiftL` 11
+        .|. fromIntegral xo `shiftL` 1)))
+
 -- | Encode one instruction. 'Nothing' means out of contract
 -- (bad register, out-of-range immediate\/displacement\/field).
 encodeInstr :: PpcInstr -> Maybe (Maybe PEnc)
@@ -285,6 +409,22 @@ encodeInstr i = case i of
           .|. fromIntegral (regNum s) `shiftL` 21
           .|. (256 :: Word32) `shiftL` 11
           .|. (467 :: Word32) `shiftL` 1))))
+  PLFD t d b -> fmap Just (encDF 50 t b d)
+  PSTFD s d b -> fmap Just (encDF 54 s b d)
+  PFADD t a b -> fmap Just (encF3 21 t a b)
+  PFSUB t a b -> fmap Just (encF3 20 t a b)
+  PFMUL t a b -> fmap Just (encF3 25 t a b)
+  PFDIV t a b -> fmap Just (encF3 18 t a b)
+  PFCMPU bf a b
+    | bf < 0 || bf > 7 -> Nothing
+    | not (validFReg a) || not (validFReg b) -> Nothing
+    | otherwise -> Just (Just (PWord (le32
+        ((63 :: Word32) `shiftL` 26
+          .|. fromIntegral bf `shiftL` 23
+          .|. fromIntegral (fregNum a) `shiftL` 16
+          .|. fromIntegral (fregNum b) `shiftL` 11))))
+  PFCFID t b -> fmap Just (encFCVT 846 t b)
+  PFCTIDZ t b -> fmap Just (encFCVT 815 t b)
   PLabel _ -> Just Nothing
   PComment _ -> Just Nothing
 

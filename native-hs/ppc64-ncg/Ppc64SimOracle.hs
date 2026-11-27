@@ -1,20 +1,30 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Slice 1: pure-Haskell PowerPC64 little-endian execution oracle.
+-- | Slices 1--2: pure-Haskell PowerPC64 little-endian execution oracle.
 --
 -- The oracle decodes the exact little-endian byte stream emitted by
 -- 'Ppc64BinaryEncode' through an independent field-level decode path and
--- executes it with an explicit 32x64-bit register file, link register,
+-- executes it with an explicit 32x64-bit register file, a 32-entry
+-- floating-point register file (raw IEEE-754 double bits), link register,
 -- 8-field condition register and little-endian RAM. Branches resolve
 -- through the same 'Ppc64BinaryEncode.resolveReloc' the linker uses, so
--- the oracle executes real machine code rather than mocked ASTs.
+-- the oracle executes real machine code rather than mocked ASTs. A
+-- tail-call @B@ after an ELFv2 frame tear-down needs no special case: it
+-- is an ordinary link-less branch that keeps the caller's return address
+-- in @LR@ while the torn-down frame restores @%r1@.
 --
--- Note [PowerPC64 deterministic Slice 1 choices]:
+-- Note [PowerPC64 deterministic Slices 1--2 choices]:
 -- Unsigned 64-bit division by zero fails closed ('Left'); the
 -- @0x8000000000000000 \/ -1@ overflow quotient wraps to @0x8000000000000000@
 -- (a conforming pick: hardware leaves it undefined without @OE@).
 -- @SRAD@ amounts use the low 7 bits and saturate past 63 to the sign fill.
 -- @Rc=1@ record forms, @AA@\/@LK@-decorated branches and @XO@ variants
--- outside the Slice 1 subset fail closed as unsupported.
+-- outside the Slices 1--2 subset fail closed as unsupported.
+-- Floating-point arithmetic follows the host IEEE-754 double semantics
+-- bit-for-bit through 'GHC.Float.castWord64ToDouble' round trips, so
+-- @FADD@\/@FSUB@\/@FMUL@\/@FDIV@ (including @Inf@\/@NaN@ results) agree with
+-- hardware; @FCMPU@ reports unordered (@UN=1@) when either operand is @NaN@.
+-- @FCTIDZ@ on @NaN@, infinities, or doubles outside the @int64@ range fails
+-- closed (hardware leaves the result undefined there).
 module Ppc64SimOracle
   ( Mem
   , Cpu (..)
@@ -25,8 +35,11 @@ module Ppc64SimOracle
   , loadProc
   , entryAddr
   , runProc
+  , runProcF
   , readReg
   , writeReg
+  , readFReg
+  , writeFReg
   , readMem64
   , writeMem64
   ) where
@@ -36,6 +49,7 @@ import Data.Int (Int16, Int32, Int64)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word16, Word32, Word64)
+import GHC.Float (castDoubleToWord64, castWord64ToDouble)
 
 import Ppc64BinaryEncode
   ( PpcInstr
@@ -49,9 +63,11 @@ import Ppc64BinaryEncode
 -- | Byte-addressed RAM.
 type Mem = Map Word64 Word8
 
--- | CPU state: 32 GPRs, link register, condition register, RAM, PC.
+-- | CPU state: 32 GPRs, 32 FPRs (raw double bits), link register,
+-- condition register, RAM, PC.
 data Cpu = Cpu
   { cpuR :: !(Map Int Word64)
+  , cpuF :: !(Map Int Word64)
   , cpuLr :: !Word64
   , cpuCr :: !Word32
   , cpuMem :: !Mem
@@ -69,13 +85,20 @@ sentinelLr :: Word64
 sentinelLr = 0xFFFFFFFFFFFFFFFC
 
 initCpu :: Cpu
-initCpu = Cpu Map.empty sentinelLr 0 Map.empty 0
+initCpu = Cpu Map.empty Map.empty sentinelLr 0 Map.empty 0
 
 readReg :: Cpu -> Int -> Word64
 readReg cpu r = Map.findWithDefault 0 r (cpuR cpu)
 
 writeReg :: Cpu -> Int -> Word64 -> Cpu
 writeReg cpu r v = cpu{cpuR = Map.insert r v (cpuR cpu)}
+
+-- | Raw double bits in floating-point register @fN@ (missing = @+0.0@).
+readFReg :: Cpu -> Int -> Word64
+readFReg cpu r = Map.findWithDefault 0 r (cpuF cpu)
+
+writeFReg :: Cpu -> Int -> Word64 -> Cpu
+writeFReg cpu r v = cpu{cpuF = Map.insert r v (cpuF cpu)}
 
 -- | Little-endian 64-bit RAM load.
 readMem64 :: Cpu -> Word64 -> Word64
@@ -113,6 +136,15 @@ data MicroOp
   | MSrad !Int !Int !Int
   | MLd !Int !Int !Int -- ^ RT, RA (0 = literal zero), signed D
   | MStd !Int !Int !Int -- ^ RS, RA (0 = literal zero), signed D
+  | MLfd !Int !Int !Int -- ^ FRT, RA (0 = literal zero), signed D
+  | MStfd !Int !Int !Int -- ^ FRS, RA (0 = literal zero), signed D
+  | MFadd !Int !Int !Int -- ^ FRT, FRA, FRB
+  | MFsub !Int !Int !Int -- ^ FRT, FRA, FRB
+  | MFmul !Int !Int !Int -- ^ FRT, FRA, FRB
+  | MFdiv !Int !Int !Int -- ^ FRT, FRA, FRB
+  | MFcmpu !Int !Int !Int -- ^ BF, FRA, FRB
+  | MFcfid !Int !Int -- ^ FRT, FRB
+  | MFctidz !Int !Int -- ^ FRT, FRB
   | MCmpd !Int !Int !Int -- ^ BF, RA, RB
   | MBc !Int !Int !Word64 -- ^ BO, BI, target
   | MB !Word64 !Bool -- ^ target, link?
@@ -164,6 +196,9 @@ decodeAt code pc = do
     31 -> decodeX w
     58 -> decodeDS MLd w
     62 -> decodeDS MStd w
+    50 -> decodeDF MLfd w
+    54 -> decodeDF MStfd w
+    63 -> decodeF w
     16 -> do
       let bo = field w 21
           bi = field w 16
@@ -243,6 +278,41 @@ decodeAt code pc = do
             then Left "ppc64: MTLR with bad SPR"
             else Right (MMtlr rt)
         _ -> Left "ppc64: unknown X-form XO"
+    -- | D-form floating-point dispatch (@LFD@\/@STFD@: the low 16
+    -- bits are all displacement, with no @XO@ sub-field).
+    decodeDF :: (Int -> Int -> Int -> MicroOp) -> Word32 -> Either String MicroOp
+    decodeDF con w =
+      Right (con (field w 21) (field w 16)
+        (sx16 (fromIntegral (w .&. 0xFFFF))))
+    -- | @PO=63@ floating-point dispatch on the 10-bit @XO@ field.
+    decodeF :: Word32 -> Either String MicroOp
+    decodeF w = do
+      let xo = fromIntegral ((w `shiftR` 1) .&. 0x3FF) :: Int
+          rc = w .&. 1
+          frt = field w 21
+          fra = field w 16
+          frb = field w 11
+      if rc /= 0
+        then Left "ppc64: FP record (@Rc=1@) form unsupported"
+        else Right ()
+      case xo of
+        21 -> Right (MFadd frt fra frb)
+        20 -> Right (MFsub frt fra frb)
+        25 -> Right (MFmul frt fra frb)
+        18 -> Right (MFdiv frt fra frb)
+        0 -> do
+          if frt `mod` 4 /= 0
+            then Left "ppc64: FCMPU with nonzero reserved bits"
+            else Right (MFcmpu (frt `div` 4) fra frb)
+        846 -> do
+          if fra /= 0
+            then Left "ppc64: FCFID with nonzero FRA"
+            else Right (MFcfid frt frb)
+        815 -> do
+          if fra /= 0
+            then Left "ppc64: FCTIDZ with nonzero FRA"
+            else Right (MFctidz frt frb)
+        _ -> Left "ppc64: unknown FP XO"
     -- | DS-form dispatch (LD\/STD share the field layout).
     decodeDS :: (Int -> Int -> Int -> MicroOp) -> Word32 -> Either String MicroOp
     decodeDS con w = do
@@ -294,6 +364,11 @@ entryAddr prog l = Map.lookup l (progSyms prog)
 sx64 :: Word64 -> Int64
 sx64 = fromIntegral
 
+-- | Binary IEEE-754 double operation over two FPRs' raw bits.
+fop :: Int -> Int -> (Double -> Double -> Double) -> Cpu -> Double
+fop a b f cpu =
+  f (castWord64ToDouble (readFReg cpu a)) (castWord64ToDouble (readFReg cpu b))
+
 -- | Set condition-register field @bf@ to @LT=8\/GT=4\/EQ=2@ (@SO=0@).
 setCr :: Cpu -> Int -> Word64 -> Word64 -> Cpu
 setCr cpu bf a b =
@@ -301,6 +376,19 @@ setCr cpu bf a b =
         LT -> 8
         GT -> 4
         EQ -> 2
+      sh = 4 * (7 - bf)
+      cleared = cpuCr cpu .&. complement (0xF `shiftL` sh)
+  in cpu{cpuCr = cleared .|. (f `shiftL` sh)}
+
+-- | Set condition-register field @bf@ to the @FCMPU@ result:
+-- @LT=8\/GT=4\/EQ=2@, or unordered @UN=1@ when either operand is @NaN@.
+setCrFpu :: Cpu -> Int -> Double -> Double -> Cpu
+setCrFpu cpu bf a b =
+  let f
+        | isNaN a || isNaN b = 1
+        | a < b = 8
+        | a > b = 4
+        | otherwise = 2
       sh = 4 * (7 - bf)
       cleared = cpuCr cpu .&. complement (0xF `shiftL` sh)
   in cpu{cpuCr = cleared .|. (f `shiftL` sh)}
@@ -317,10 +405,18 @@ crBit cpu bi =
 -- @LR@ starts at the sentinel; branching there finishes the run.
 runProc :: Prog -> Word64 -> [(Int, Word64)] -> Word64 -> Int
   -> Either String Cpu
-runProc prog entry regs sp fuel = go cpu0 fuel
+runProc prog entry regs sp fuel = runProcF prog entry regs [] sp fuel
+
+-- | Run from @entry@ with general and floating-point register files.
+runProcF :: Prog -> Word64 -> [(Int, Word64)] -> [(Int, Word64)] -> Word64
+  -> Int -> Either String Cpu
+runProcF prog entry regs fregs sp fuel = go cpu0 fuel
   where
     cpu0 = (initCpu{cpuPc = entry})
-      { cpuR = Map.fromList ((1, sp) : regs), cpuLr = sentinelLr }
+      { cpuR = Map.fromList ((1, sp) : regs)
+      , cpuF = Map.fromList fregs
+      , cpuLr = sentinelLr
+      }
     go :: Cpu -> Int -> Either String Cpu
     go cpu n
       | n <= 0 = Left "ppc64: fuel exhausted"
@@ -397,6 +493,40 @@ execOp op cpu = case op of
     let base = if a == 0 then 0 else readReg cpu a
         ea = base + fromIntegral d
     in Right (advance (writeMem64 cpu ea (readReg cpu s)))
+  MLfd t a d ->
+    let base = if a == 0 then 0 else readReg cpu a
+        ea = base + fromIntegral d
+    in Right (advance (writeFReg cpu t (readMem64 cpu ea)))
+  MStfd s a d ->
+    let base = if a == 0 then 0 else readReg cpu a
+        ea = base + fromIntegral d
+    in Right (advance (writeMem64 cpu ea (readFReg cpu s)))
+  MFadd t a b -> Right (advance (writeFReg cpu t
+    (castDoubleToWord64 (fop a b (+) cpu))))
+  MFsub t a b -> Right (advance (writeFReg cpu t
+    (castDoubleToWord64 (fop a b (-) cpu))))
+  MFmul t a b -> Right (advance (writeFReg cpu t
+    (castDoubleToWord64 (fop a b (*) cpu))))
+  MFdiv t a b -> Right (advance (writeFReg cpu t
+    (castDoubleToWord64 (fop a b (/) cpu))))
+  MFcmpu bf a b -> Right (advance
+    (setCrFpu cpu bf (castWord64ToDouble (readFReg cpu a))
+      (castWord64ToDouble (readFReg cpu b))))
+  MFcfid t b ->
+    let v = fromIntegral (sx64 (readFReg cpu b)) :: Double
+    in Right (advance (writeFReg cpu t (castDoubleToWord64 v)))
+  MFctidz t b -> do
+    let d = castWord64ToDouble (readFReg cpu b)
+    if isNaN d || isInfinite d
+      then Left "ppc64: FCTIDZ of NaN or infinity"
+      else Right ()
+    -- Below @2^63@ every finite double truncates into @int64@ range;
+    -- hardware leaves the out-of-range result undefined, so fail closed.
+    if d >= 9223372036854775808.0 || d < -9223372036854775808.0
+      then Left "ppc64: FCTIDZ out of int64 range"
+      else Right ()
+    let v = fromIntegral (truncate d :: Integer) :: Word64
+    Right (advance (writeFReg cpu t v))
   MCmpd bf a b -> Right (advance (setCr cpu bf (readReg cpu a) (readReg cpu b)))
   MBc bo bi target ->
     if bo /= 4 && bo /= 12 && bo /= 20

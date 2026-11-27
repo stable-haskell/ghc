@@ -1,22 +1,30 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Slice 1 check suite: @ppc64le@ NCG encoder, little-endian ELF64
+-- | Slices 1--2 check suite: @ppc64le@ NCG encoder, little-endian ELF64
 -- relocatable writer, differential simulator oracle, canonical kernels.
 --
 -- Groups:
 --
 -- * @gEncode@: byte-exact encoder goldens (every word below follows the
---   Power ISA 3.0 field layout; @BLR@\/@MFLR@\/@MTLR@\/@ADDI@ anchor the
---   layout against fixed famous encodings; the length table mirrors
---   @instrLen@ through an independent literal);
+--   Power ISA 3.0 field layout; @BLR@\/@MFLR@\/@MTLR@\/@ADDI@ and
+--   @FADD@\/@FSUB@\/@FMUL@\/@FDIV %f0,%f0,%f0@ anchor the layout against
+--   fixed famous encodings; the length table mirrors @instrLen@ through
+--   an independent literal);
 -- * @gMatConst@: positive materialisation battery, executed on the
 --   oracle against expected values;
 -- * @gNeg@: refusal tests (invalid registers, out-of-range
 --   immediates\/displacements\/fields, unresolved symbols, misaligned and
 --   out-of-range relocations, misaligned bases, corrupt ELF objects,
---   unknown opcodes, fuel exhaustion, division by zero);
+--   unknown opcodes\/XOs, @FCTIDZ@ domain errors, fuel exhaustion,
+--   division by zero);
 -- * @gKernels@: differential kernel runs (@fib@, @gcd@, @fact@, @sum@,
 --   nested ELFv2 calls, arithmetic, bitwise, shifts, @LD@\/@STD@) and
 --   @TOC16@ relocation math;
+-- * @gFp@: differential IEEE-754 kernel runs (@FADD@\/@FSUB@\/@FMUL@\/@FDIV@
+--   including @Inf@\/@NaN@, @FCMPU@ select, @FCFID@\/@FCTIDZ@ conversion,
+--   @LFD@\/@STFD@ memory traffic);
+-- * @gAbi@: ELFv2 multi-argument calls (@%r3@..@%r10@ plus spills above
+--   the 32-byte save area, @%f1@..@%f13@ plus a spilled double) and the
+--   tail-call @B@ after a frame tear-down (result, restored @%r1@);
 -- * @gElf@: writer\/verifier round trip plus header pins;
 -- * @gRegression@: pinned whole-kernel bytes and image bytes that must
 --   never change without a deliberate golden update.
@@ -27,6 +35,7 @@ import Data.Int (Int64)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word16, Word32, Word64)
 import qualified Data.ByteString as B
+import GHC.Float (castDoubleToWord64, castWord64ToDouble)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
@@ -53,6 +62,32 @@ runEntry is label regs = do
 -- | Run @label@ and return @%r3@.
 runR3 :: [PpcInstr] -> String -> [(Int, Word64)] -> Either String Word64
 runR3 is label regs = fmap (`readReg` 3) (runEntry is label regs)
+
+-- | Assemble @is@ at 'codeBase' and run @label@ with general and
+-- floating-point register files.
+runEntryF :: [PpcInstr] -> String -> [(Int, Word64)] -> [(Int, Word64)]
+  -> Either String Cpu
+runEntryF is label regs fregs = do
+  prog <- loadProc codeBase is
+  entry <- maybe (Left "ppc64-check: no entry") Right (entryAddr prog label)
+  runProcF prog entry regs fregs stackPtr 2000000
+
+-- | Run @label@ and return @%r3@ with a float register file.
+runR3F :: [PpcInstr] -> String -> [(Int, Word64)] -> [(Int, Word64)]
+  -> Either String Word64
+runR3F is label regs fregs = fmap (`readReg` 3) (runEntryF is label regs fregs)
+
+-- | Run @label@ and return the raw double bits in @%f1@.
+runF1 :: [PpcInstr] -> String -> [(Int, Word64)] -> [(Int, Word64)]
+  -> Either String Word64
+runF1 is label regs fregs = fmap (`readFReg` 1) (runEntryF is label regs fregs)
+
+-- | Double\/bits coercions for the expected-value side.
+d2w :: Double -> Word64
+d2w = castDoubleToWord64
+
+w2d :: Word64 -> Double
+w2d = castWord64ToDouble
 
 -- | Raw code bytes of an assembled image, in address order.
 progBytes :: Prog -> [Word8]
@@ -244,6 +279,190 @@ memKernel =
   ]
 
 -- ---------------------------------------------------------------------------
+-- Slice 2 kernels: IEEE-754 doubles, tail calls, multi-argument spills.
+-- ---------------------------------------------------------------------------
+
+-- | @fpadd@: @%f1 <- %f1+%f2@.
+fpAddKernel :: [PpcInstr]
+fpAddKernel = [PLabel "fpadd", PFADD f1 f1 f2, PBLR]
+
+-- | @fpsub@: @%f1 <- %f1-%f2@.
+fpSubKernel :: [PpcInstr]
+fpSubKernel = [PLabel "fpsub", PFSUB f1 f1 f2, PBLR]
+
+-- | @fparith(a,b,c,d) = (a+b)*(c-d)@ over @%f1@..@%f4@, result in @%f1@.
+fpArithKernel :: [PpcInstr]
+fpArithKernel =
+  [ PLabel "fparith"
+  , PFADD f5 f1 f2
+  , PFSUB f6 f3 f4
+  , PFMUL f1 f5 f6
+  , PBLR
+  ]
+
+-- | @fpdiv@: @%f1 <- %f1\/%f2@.
+fpDivKernel :: [PpcInstr]
+fpDivKernel = [PLabel "fpdiv", PFDIV f1 f1 f2, PBLR]
+
+-- | @fpmemd(x) = 2*x@ through @dataAddr@: @STFD@, @LFD@ into @%f2@,
+-- then @FADD@. Exercises double memory traffic end to end.
+fpMemDoubleKernel :: [PpcInstr]
+fpMemDoubleKernel =
+  [PLabel "fpmemd"] ++ matConst r5 dataAddr ++
+  [ PSTFD f1 0 r5
+  , PLFD f2 0 r5
+  , PFADD f1 f1 f2
+  , PBLR
+  ]
+
+-- | @fpcmp@: @FCMPU@ on @%f1@\/@%f2@ selecting @1\/0\/-1@ into @%r3@
+-- (greater\/equal\/less-or-unordered).
+fpCmpKernel :: [PpcInstr]
+fpCmpKernel =
+  [ PLabel "fpcmp"
+  , PFCMPU 0 f1 f2
+  , PLI r3 1
+  , PBC 12 1 "fcmp_done"
+  , PLI r3 0
+  , PBC 12 2 "fcmp_done"
+  , PLI r3 (-1)
+  , PLabel "fcmp_done"
+  , PBLR
+  ]
+
+-- | @fpcvt(n)@: @int64@ in @%r3@ round-trips through @FCFID@\/@FCTIDZ@
+-- (spilling through a framed 8-byte slot at @8(%r1)@).
+fpCvtKernel :: [PpcInstr]
+fpCvtKernel =
+  [ PLabel "fpcvt"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PSTD r3 8 r1
+  , PLFD f1 8 r1
+  , PFCFID f2 f1
+  , PFCTIDZ f3 f2
+  , PSTFD f3 8 r1
+  , PLD r3 8 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Single @FCTIDZ %f1,%f1@ for domain probing (@NaN@\/@Inf@\/range).
+fctidzKernel :: [PpcInstr]
+fctidzKernel = [PLabel "fctidz", PFCTIDZ f1 f1, PBLR]
+
+-- | Single @FCFID %f1,%f1@ for conversion probing.
+fcfidKernel :: [PpcInstr]
+fcfidKernel = [PLabel "fcfid", PFCFID f1 f1, PBLR]
+
+-- | Tail-call pair: @tailEntry@ tears its 32-byte frame down and falls
+-- into a link-less @B@ to @tailTarget@, keeping the caller's @LR@.
+tailCallerKernel, tailTargetKernel :: [PpcInstr]
+tailCallerKernel =
+  [ PLabel "tailEntry"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PLI r3 40
+  , PLI r4 2
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PB "tailTarget"
+  ]
+
+tailTargetKernel =
+  [ PLabel "tailTarget"
+  , PADD r3 r3 r4
+  , PBLR
+  ]
+
+-- | Ten doubleword arguments: @%r3@..@%r10@ plus two words the caller
+-- spills at @32(%r1)@\/@40(%r1)@ above its 32-byte save area. The leaf
+-- callee shares the caller's @%r1@ and sums all ten into @%r3@.
+manyCallerKernel, manyKernel :: [PpcInstr]
+manyCallerKernel =
+  [ PLabel "manyCaller"
+  , PMFLR r0
+  , PADDI r1 r1 (-64)
+  , PSTD r0 16 r1
+  , PLI r3 1
+  , PLI r4 2
+  , PLI r5 3
+  , PLI r6 4
+  , PLI r7 5
+  , PLI r8 6
+  , PLI r9 7
+  , PLI r10 8
+  , PLI r11 9
+  , PSTD r11 32 r1
+  , PLI r11 10
+  , PSTD r11 40 r1
+  , PBL "many"
+  , PLD r0 16 r1
+  , PADDI r1 r1 64
+  , PMTLR r0
+  , PBLR
+  ]
+
+manyKernel =
+  [ PLabel "many"
+  , PADD r3 r3 r4
+  , PADD r3 r3 r5
+  , PADD r3 r3 r6
+  , PADD r3 r3 r7
+  , PADD r3 r3 r8
+  , PADD r3 r3 r9
+  , PADD r3 r3 r10
+  , PLD r11 32 r1
+  , PADD r3 r3 r11
+  , PLD r11 40 r1
+  , PADD r3 r3 r11
+  , PBLR
+  ]
+
+-- | Materialise one double (given as raw bits) into @fr@ via the
+-- 56-byte scratch slot of a 64-byte caller frame.
+putDouble :: FReg -> Word64 -> [PpcInstr]
+putDouble fr bits = matConst r11 bits ++ [PSTD r11 56 r1, PLFD fr 56 r1]
+
+-- | Six double arguments (@0.5, 1, 1.5, 2, 2.5@ in @%f1@..@%f5@ plus
+-- @3.0@ spilled at @32(%r1)@); the leaf sums them into @%f1@ (@10.5@).
+fpManyCallerKernel, fpManyKernel :: [PpcInstr]
+fpManyCallerKernel =
+  [ PLabel "fpManyCaller"
+  , PMFLR r0
+  , PADDI r1 r1 (-64)
+  , PSTD r0 16 r1
+  ] ++ putDouble f1 0x3FE0000000000000
+    ++ putDouble f2 0x3FF0000000000000
+    ++ putDouble f3 0x3FF8000000000000
+    ++ putDouble f4 0x4000000000000000
+    ++ putDouble f5 0x4004000000000000
+    ++ matConst r11 0x4008000000000000
+    ++ [ PSTD r11 32 r1
+       , PBL "fpMany"
+       , PLD r0 16 r1
+       , PADDI r1 r1 64
+       , PMTLR r0
+       , PBLR
+       ]
+
+fpManyKernel =
+  [ PLabel "fpMany"
+  , PLFD f6 32 r1
+  , PFADD f1 f1 f2
+  , PFADD f1 f1 f3
+  , PFADD f1 f1 f4
+  , PFADD f1 f1 f5
+  , PFADD f1 f1 f6
+  , PBLR
+  ]
+
+-- ---------------------------------------------------------------------------
 -- Encoder goldens.
 -- ---------------------------------------------------------------------------
 
@@ -276,7 +495,18 @@ gEncode =
   , ("mflr", encB (PMFLR r0) == Just [0xA6, 0x02, 0x08, 0x7C])
   , ("mtlr", encB (PMTLR r0) == Just [0xA6, 0x03, 0x08, 0x7C])
   , ("blr", encB PBLR == Just [0x20, 0x00, 0x80, 0x4E])
+  , ("lfd", encB (PLFD f1 16 r1) == Just [0x10, 0x00, 0x21, 0xC8])
+  , ("stfd", encB (PSTFD f2 8 r1) == Just [0x08, 0x00, 0x41, 0xD8])
+  , ("fadd", encB (PFADD f1 f2 f3) == Just [0x2A, 0x18, 0x22, 0xFC])
+  , ("fsub", encB (PFSUB f1 f2 f3) == Just [0x28, 0x18, 0x22, 0xFC])
+  , ("fmul", encB (PFMUL f1 f2 f3) == Just [0x32, 0x18, 0x22, 0xFC])
+  , ("fdiv", encB (PFDIV f1 f2 f3) == Just [0x24, 0x18, 0x22, 0xFC])
+  , ("fcmpu", encB (PFCMPU 0 f1 f2) == Just [0x00, 0x10, 0x01, 0xFC])
+  , ("fcfid", encB (PFCFID f1 f2) == Just [0x9C, 0x16, 0x20, 0xFC])
+  , ("fctidz", encB (PFCTIDZ f1 f2) == Just [0x5E, 0x16, 0x20, 0xFC])
   , ("len-x", instrLen (PADD r1 r2 r3) == 4)
+  , ("len-f", instrLen (PFADD f1 f2 f3) == 4)
+  , ("len-df", instrLen (PLFD f1 8 r2) == 4)
   , ("len-d", instrLen (PADDI r1 r2 3) == 4)
   , ("len-ds", instrLen (PLD r1 8 r2) == 4)
   , ("len-b", instrLen (PB "x") == 4)
@@ -374,6 +604,42 @@ gNeg =
   , ("neg-ds-misaligned2", encodeInstr (PSTD r1 6 r2) == Nothing)
   , ("neg-ds-hi", encodeInstr (PLD r1 32768 r2) == Nothing)
   , ("neg-ds-lo", encodeInstr (PLD r1 (-32772) r2) == Nothing)
+  , ("neg-mkfreg-32", mkFReg 32 == Nothing)
+  , ("neg-mkfreg-neg", mkFReg (-1) == Nothing)
+  , ("neg-mkfreg-ok", mkFReg 0 == Just (FReg 0) && mkFReg 31 == Just (FReg 31))
+  , ("neg-reg-lfd", encodeInstr (PLFD (FReg 32) 0 r1) == Nothing)
+  , ("neg-reg-stfd", encodeInstr (PSTFD f1 0 (Reg 99)) == Nothing)
+  , ("neg-reg-fadd", encodeInstr (PFADD f1 f2 (FReg 40)) == Nothing)
+  , ("neg-reg-fcvt", encodeInstr (PFCFID (FReg (-1)) f2) == Nothing)
+  , ("neg-bf-fcmpu", encodeInstr (PFCMPU 8 f1 f2) == Nothing)
+  , ("neg-bf-fcmpu-neg", encodeInstr (PFCMPU (-1) f1 f2) == Nothing)
+  , ("neg-lfd-hi", encodeInstr (PLFD f1 32768 r1) == Nothing)
+  , ("neg-lfd-lo", encodeInstr (PLFD f1 (-32769) r1) == Nothing)
+  , ("neg-stfd-hi", encodeInstr (PSTFD f1 32768 r1) == Nothing)
+  , ("neg-fp-unknown-xo",
+      decodeAt (Map.fromList (xoBytes 0xFC0007CE)) codeBase
+        `failsWith` "unknown FP XO")
+  , ("neg-fp-rc",
+      decodeAt (Map.fromList (xoBytes 0xFC22182B)) codeBase
+        `failsWith` "Rc=1")
+  , ("neg-fcmpu-reserved",
+      decodeAt (Map.fromList (xoBytes 0xFC211000)) codeBase
+        `failsWith` "reserved")
+  , ("neg-fcfid-fra",
+      decodeAt (Map.fromList (xoBytes 0xFC23169C)) codeBase
+        `failsWith` "nonzero FRA")
+  , ("neg-fctidz-fra",
+      decodeAt (Map.fromList (xoBytes 0xFC23165E)) codeBase
+        `failsWith` "nonzero FRA")
+  , ("neg-fctidz-nan",
+      runF1 fctidzKernel "fctidz" [] [(1, 0x7FF8000000000000)]
+        `failsWith` "NaN or infinity")
+  , ("neg-fctidz-inf",
+      runF1 fctidzKernel "fctidz" [] [(1, 0x7FF0000000000000)]
+        `failsWith` "NaN or infinity")
+  , ("neg-fctidz-range",
+      runF1 fctidzKernel "fctidz" [] [(1, d2w 1.0e300)]
+        `failsWith` "out of int64 range")
   , ("neg-unresolved",
       loadProc codeBase [PBL "nope"] `failsWith` "unresolved")
   , ("neg-odd-base",
@@ -501,6 +767,95 @@ gKernels =
       Right (readReg cpu 1)
 
 -- ---------------------------------------------------------------------------
+-- Differential IEEE-754 kernel checks (simulator vs Haskell 'Double').
+-- ---------------------------------------------------------------------------
+
+gFp :: [Check]
+gFp =
+  [ ("fp-add", runF1 fpAddKernel "fpadd" [] [(1, d2w 1.5), (2, d2w 2.25)]
+      == Right (d2w 3.75))
+  , ("fp-add-model", (1.5 + 2.25 :: Double) == 3.75)
+  , ("fp-sub", runF1 fpSubKernel "fpsub" [] [(1, d2w 5.5), (2, d2w 2.25)]
+      == Right (d2w 3.25))
+  , ("fp-sub-model", (5.5 - 2.25 :: Double) == 3.25)
+  , ("fp-arith", runF1 fpArithKernel "fparith" []
+      [(1, d2w 1.5), (2, d2w 2.5), (3, d2w 10.0), (4, d2w 4.0)]
+      == Right (d2w 24.0))
+  , ("fp-arith-model", ((1.5 + 2.5) * (10.0 - 4.0) :: Double) == 24.0)
+  , ("fp-div", runF1 fpDivKernel "fpdiv" [] [(1, d2w 1.0), (2, d2w 4.0)]
+      == Right (d2w 0.25))
+  , ("fp-div-model", (1.0 / 4.0 :: Double) == 0.25)
+  , ("fp-div-zero", runF1 fpDivKernel "fpdiv" [] [(1, d2w 1.0), (2, d2w 0.0)]
+      == Right 0x7FF0000000000000)
+  , ("fp-div-zero-model", isInfinite (1.0 / 0.0 :: Double))
+  , ("fp-div-nan", isNaNResult)
+  , ("fp-mem-double", runF1 fpMemDoubleKernel "fpmemd" [] [(1, d2w 3.25)]
+      == Right (d2w 6.5))
+  , ("fp-cmp-gt", runR3F fpCmpKernel "fpcmp" [] [(1, d2w 2.0), (2, d2w 1.0)]
+      == Right 1)
+  , ("fp-cmp-eq", runR3F fpCmpKernel "fpcmp" [] [(1, d2w 1.5), (2, d2w 1.5)]
+      == Right 0)
+  , ("fp-cmp-lt", runR3F fpCmpKernel "fpcmp" [] [(1, d2w 1.0), (2, d2w 2.0)]
+      == Right 0xFFFFFFFFFFFFFFFF)
+  , ("fp-cmp-un", runR3F fpCmpKernel "fpcmp"
+      [] [(1, 0x7FF8000000000000), (2, d2w 1.0)]
+      == Right 0xFFFFFFFFFFFFFFFF)
+  , ("fp-cvt-42", runR3 fpCvtKernel "fpcvt" [(3, 42)] == Right 42)
+  , ("fp-cvt-neg", runR3 fpCvtKernel "fpcvt" [(3, 0xFFFFFFFFFFFFFF9C)]
+      == Right 0xFFFFFFFFFFFFFF9C)
+  , ("fp-cvt-zero", runR3 fpCvtKernel "fpcvt" [(3, 0)] == Right 0)
+  , ("fp-cvt-2e60", runR3 fpCvtKernel "fpcvt" [(3, 0x1000000000000000)]
+      == Right 0x1000000000000000)
+  , ("fp-fcfid-42", runF1 fcfidKernel "fcfid" [] [(1, 42)]
+      == Right (d2w 42.0))
+  , ("fp-fcfid-neg", runF1 fcfidKernel "fcfid" []
+      [(1, 0xFFFFFFFFFFFFFF9C)] == Right (d2w (-100.0)))
+  , ("fp-fctidz-whole", runF1 fctidzKernel "fctidz" [] [(1, d2w 3.75)]
+      == Right 3)
+  , ("fp-fctidz-neg", runF1 fctidzKernel "fctidz" [] [(1, d2w (-3.75))]
+      == Right 0xFFFFFFFFFFFFFFFD)
+  ]
+  where
+    -- | 'NaN /= NaN', so compare the oracle result through 'isNaN'
+    -- instead of '(==)'.
+    isNaNResult :: Bool
+    isNaNResult = case runF1 fpDivKernel "fpdiv" [] [(1, d2w 0.0), (2, d2w 0.0)] of
+      Right w -> isNaN (w2d w)
+      Left _ -> False
+
+-- ---------------------------------------------------------------------------
+-- ELFv2 multi-argument and tail-call checks.
+-- ---------------------------------------------------------------------------
+
+gAbi :: [Check]
+gAbi =
+  [ ("tail-call", runR3 (tailCallerKernel ++ tailTargetKernel) "tailEntry" []
+      == Right 42)
+  , ("tail-sp", tailSp == Right stackPtr)
+  , ("many-10", runR3 (manyCallerKernel ++ manyKernel) "manyCaller" []
+      == Right 55)
+  , ("many-10-model", sum [1 .. 10 :: Word64] == 55)
+  , ("many-sp", manySp == Right stackPtr)
+  , ("fpmany", runF1 (fpManyCallerKernel ++ fpManyKernel) "fpManyCaller" [] []
+      == Right (d2w 10.5))
+  , ("fpmany-model", (0.5 + 1.0 + 1.5 + 2.0 + 2.5 + 3.0 :: Double) == 10.5)
+  , ("fpmany-sp", fpManySp == Right stackPtr)
+  ]
+  where
+    tailSp :: Either String Word64
+    tailSp = do
+      cpu <- runEntry (tailCallerKernel ++ tailTargetKernel) "tailEntry" []
+      Right (readReg cpu 1)
+    manySp :: Either String Word64
+    manySp = do
+      cpu <- runEntry (manyCallerKernel ++ manyKernel) "manyCaller" []
+      Right (readReg cpu 1)
+    fpManySp :: Either String Word64
+    fpManySp = do
+      cpu <- runEntryF (fpManyCallerKernel ++ fpManyKernel) "fpManyCaller" [] []
+      Right (readReg cpu 1)
+
+-- ---------------------------------------------------------------------------
 -- ELF writer/verifier checks.
 -- ---------------------------------------------------------------------------
 
@@ -547,6 +902,10 @@ tocObj :: Either String B.ByteString
 tocObj = emitPpc64Obj [("t", [PLI r3 1, PBLR])] [("mydata", 0x12345678)]
   [(0, RK_TOC16_HA, "mydata", 0), (4, RK_TOC16_LO_DS, "mydata", 0)]
 
+-- | The single-function floating-point object under test.
+fpObj :: Either String B.ByteString
+fpObj = emitPpc64Obj [("fpadd", fpAddKernel)] [] []
+
 gElf :: [Check]
 gElf =
   [ ("elf-roundtrip", fmap poText (verifyPpc64Obj objBytes) == Right mainPlusAdd2)
@@ -567,6 +926,11 @@ gElf =
                , PpcRela 4 RK_TOC16_LO_DS "mydata" 0 ])
   , ("elf-toc-syms", fmap poSyms (verifyPpc64Obj tocBytes)
       == Right [("t", 0), ("mydata", 0x12345678)])
+  , ("elf-fp-roundtrip", fmap poText (verifyPpc64Obj fpObjBytes)
+      == Right (concatMap instrBytes fpAddKernel))
+  , ("elf-fp-syms", fmap poSyms (verifyPpc64Obj fpObjBytes)
+      == Right [("fpadd", 0)])
+  , ("elf-fp-relas", fmap poRelas (verifyPpc64Obj fpObjBytes) == Right [])
   , ("elf-neg-truncated",
       verifyPpc64Obj (B.take 60 objBytes) `failsWith` "too short")
   , ("elf-neg-magic",
@@ -607,6 +971,10 @@ gElf =
     tocBytes = case tocObj of
       Right bs -> bs
       Left _ -> B.empty
+    fpObjBytes :: B.ByteString
+    fpObjBytes = case fpObj of
+      Right bs -> bs
+      Left _ -> B.empty
     -- | The emitter is a pure function: a second evaluation agrees.
     emitAgain :: Either String B.ByteString
     emitAgain =
@@ -638,6 +1006,16 @@ gRegression =
   , ("regression-gcd-pin", (gcd 1071 462 :: Word64) == 21)
   , ("regression-fact-pin", runR3 factKernel "fact" [(3, 10)] == Right 3628800)
   , ("regression-call-pin", runR3 (mainKernel ++ add2Kernel) "main" [] == Right 42)
+  , ("regression-fpadd-bytes", fmap progBytes (loadProc codeBase fpAddKernel)
+      == Right [0x2A, 0x10, 0x21, 0xFC, 0x20, 0x00, 0x80, 0x4E])
+  , ("regression-fpadd-pin", runF1 fpAddKernel "fpadd"
+      [] [(1, d2w 1.5), (2, d2w 2.25)] == Right (d2w 3.75))
+  , ("regression-tail-pin", runR3 (tailCallerKernel ++ tailTargetKernel)
+      "tailEntry" [] == Right 42)
+  , ("regression-many-pin", runR3 (manyCallerKernel ++ manyKernel)
+      "manyCaller" [] == Right 55)
+  , ("regression-fpmany-pin", runF1 (fpManyCallerKernel ++ fpManyKernel)
+      "fpManyCaller" [] [] == Right (d2w 10.5))
   , ("regression-elf-head",
       B.unpack (B.take 24 objHeadBytes)
         == [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0]
@@ -662,7 +1040,7 @@ gRegression =
 
 allChecks :: [Check]
 allChecks = concat
-  [ gEncode, gMatConst, gNeg, gKernels, gElf, gRegression ]
+  [ gEncode, gMatConst, gNeg, gKernels, gFp, gAbi, gElf, gRegression ]
 
 main :: IO ()
 main = do
