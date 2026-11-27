@@ -7372,7 +7372,7 @@ check-x86_64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> x86-64 CodeA
 	MSTG_X86_64_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-x86_64-native" \
 	  timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/x86_64-codegen-check" +RTS -N2 -M1024m -RTS
 
-.PHONY: check-riscv64-codegen check-wasmgc-writer check-wasmgc-closure-slice check-wasmgc-jsffi-abi check-wasmgc-exn-dispatch check-wasmgc-simd-tables check-wasmgc-link-section check-wasmgc-wasi-host check-wasmgc-gc-heap check-wasmgc-canonical-e2e check-wasmgc-wit-component check-wasmgc-safepoint check-wasmgc-callback-table check-wasmgc-array-simd check-wasmgc-phase2 check-multiarch-native check-stg-multitarget check-arm32-mstg-direct check-clr-bench check-mstg-omni check-bitcode-pipe check-pure-jvm-suite check-declscc-multitarget check-declscc-granular-cutoff check-declscc-wave-sched
+.PHONY: check-riscv64-codegen check-wasmgc-writer check-wasmgc-closure-slice check-wasmgc-jsffi-abi check-wasmgc-exn-dispatch check-wasmgc-exn-table check-wasmgc-simd-tables check-wasmgc-link-section check-wasmgc-wasi-host check-wasmgc-gc-heap check-wasmgc-canonical-e2e check-wasmgc-wit-component check-wasmgc-safepoint check-wasmgc-callback-table check-wasmgc-array-simd check-wasmgc-phase2 check-multiarch-native check-stg-multitarget check-arm32-mstg-direct check-clr-bench check-mstg-omni check-bitcode-pipe check-pure-jvm-suite check-declscc-multitarget check-declscc-granular-cutoff check-declscc-wave-sched
 check-riscv64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> RISC-V RV64IM CodeAtom -> direct ELF64 PIE compiler & Rv64SimOracle suite (778 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/rv64-cli-obj" "$(BUILD_ROOT)/native-cli/rv64-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -7441,6 +7441,17 @@ check-wasmgc-exn-dispatch: ## Build and run the WasmGC exception-tag & cast-disp
 	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-exn-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-exn-dispatch-check"; \
 	timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/wasmgc-exn-dispatch-check" +RTS -N2 -M1024m -RTS
+
+check-wasmgc-exn-table: ## Build and run the WasmGC structured try_table unwinding table slice check (catch/mask/uninterruptible handlers, mask-restore discipline, exn-table probe triad)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/wasmgc-extbl-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	 -inative-hs/wasmgc \
+	  -main-is Main native-hs/wasmgc/WasmGcExnTableCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-extbl-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-exn-table-check"; \
+	timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/wasmgc-exn-table-check" +RTS -N2 -M1024m -RTS
 
 check-wasmgc-simd-tables: ## Build and run the WasmGC typed-global / element+data segment / v128 SIMD slice check (mut const/var inits, active/passive segments, lane extract/replace/add triad)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/wasmgc-simd-obj" "$(BUILD_ROOT)/native-cli/bin"
