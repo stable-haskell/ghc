@@ -42,8 +42,8 @@ foundation-tests: ## Run Goal 0000 unit tests for manifests, later leases/runner
 	@$(PYTHON) -m unittest discover -s tests/foundation -v
 
 .PHONY: check-aarch64-ncg
-check-aarch64-ncg: ## AArch64 NCG Slices 1-6: strict Haskell checks + Python + / - / regression triads (PINNED_GHC -Wall -Werror)
-	@$(PYTHON) -m unittest tests.foundation.test_aarch64_ncg_abi_triad tests.foundation.test_aarch64_ncg_slice2_triad tests.foundation.test_aarch64_ncg_slice3_triad tests.foundation.test_aarch64_ncg_slice4_triad tests.foundation.test_aarch64_ncg_slice5_triad tests.foundation.test_aarch64_ncg_slice6_triad -v
+check-aarch64-ncg: ## AArch64 NCG Slices 1-7: strict Haskell checks + Python + / - / regression triads (PINNED_GHC -Wall -Werror)
+	@$(PYTHON) -m unittest tests.foundation.test_aarch64_ncg_abi_triad tests.foundation.test_aarch64_ncg_slice2_triad tests.foundation.test_aarch64_ncg_slice3_triad tests.foundation.test_aarch64_ncg_slice4_triad tests.foundation.test_aarch64_ncg_slice5_triad tests.foundation.test_aarch64_ncg_slice6_triad tests.foundation.test_aarch64_ncg_slice7_triad -v
 
 archive-agent-logs: ## Archive sanitized jvm-ghc agent transcripts to Google Drive My Drive/jvm-ghc-agent-logs/
 	@$(PYTHON) scripts/archive_agent_transcripts.py --jobs 4
