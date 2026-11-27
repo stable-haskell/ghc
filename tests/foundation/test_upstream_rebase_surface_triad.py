@@ -114,13 +114,13 @@ class RegressionTest(unittest.TestCase):
         self.assertEqual(
             committed["summary"],
             {
-                "additive_new_module": 22,
+                "additive_new_module": 21,
                 "thin_hook_seam": 13,
                 "invasive_patch_files": 19,
                 "invasive_hunks": 42,
                 "invasive_added": 246,
                 "invasive_removed": 29,
-                "total_items": 54,
+                "total_items": 53,
             },
         )
 

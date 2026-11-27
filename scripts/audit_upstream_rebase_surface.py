@@ -29,6 +29,7 @@ Usage::
     python3 scripts/audit_upstream_rebase_surface.py --drill        # canned 9.14 -> 9.16 dry-run table
     python3 scripts/audit_upstream_rebase_surface.py --drill-json delta.json
     python3 scripts/audit_upstream_rebase_surface.py --patch-audit  # Slice 3: live patch-queue & hunk risk scan
+    python3 scripts/audit_upstream_rebase_surface.py --api-tier-audit  # Slice 4: GHC import tier scan
 """
 
 from __future__ import annotations
@@ -323,7 +324,7 @@ def build_report(root: Path) -> dict:
         )
     summary["total_items"] = len(items)
     return {
-        "version": 3,
+        "version": 4,
         "spec": "Additive-First GHC Customisations & Low-Friction Upstream Rebase Discipline",
         "scope": {
             "scan_dirs": ["frontend", "native-hs", "jvm", "patches"],
@@ -351,6 +352,7 @@ def build_report(root: Path) -> dict:
         "adapter_boundary": build_adapter_boundary(root),
         "rebase_drill": build_rebase_drill(),
         "patch_queue_audit": build_patch_queue_audit(root),
+        "api_tier_audit": build_api_tier_audit(root),
     }
 
 
@@ -1021,6 +1023,279 @@ def check_patch_queue_audit(section: dict) -> list[str]:
     return problems
 
 
+# ---------------------------------------------------------------------------
+# Slice 4: GHC module import tier classifier (INV-COMP-001..004).
+#
+# Scope is every `import ... GHC.*` line in every `.hs`/`.hs-boot` file
+# under `frontend/src/` and `patches/ghc/` (repository fixture, corpus,
+# observed, and fakes directories excluded, as in every other slice: they
+# are test-data inputs, not adapter code). Parsing is line-based, like the
+# Slice 2 boundary scan: one `import [qualified] GHC[.Sub...]` per line;
+# a module name split across lines is not recognised (fail closed: such a
+# file would need review, and GHC import lists never require wrapping the
+# module name itself).
+#
+# Each imported GHC module classifies deterministically into exactly one
+# tier (INV-COMP-003: compatibility claims name the GHC source profile, so
+# the surface we touch must be enumerated, not guessed):
+# * Tier 1 (Public Plugin/Driver API) -- stable upstream plugin/driver
+#   surface plus stable base/utility families. Importable from any
+#   in-scope file.
+# * Tier 2 (Sanctioned Adapter Boundary) -- deep compiler internals that
+#   only the version-adapter owners may name. TIER_2_OWNERS is a strict
+#   per-module owner allowlist: admitting a new (module, file) pair needs
+#   an explicit, reviewed edit here.
+# * Tier 3 (Disallowed Private Internal) -- every other GHC.* module.
+#   Never importable from an in-scope file: always a violation.
+#
+# --check fails closed on any violation, on tier-2 record growth above
+# MAX_TIER2_IMPORTS, and on any tier-3 record (budget zero).
+# ---------------------------------------------------------------------------
+
+#: Scope of the import-tier scan: the version-adapter side of the tree that
+#: may name GHC compiler modules at all.
+API_TIER_SCOPE_DIRS = ("frontend/src", "patches/ghc")
+
+API_TIER_SUFFIXES = (".hs", ".hs-boot")
+
+#: Tier display names, in classification order.
+API_TIER_NAMES = {
+    "tier1": "Tier 1 (Public Plugin/Driver API)",
+    "tier2": "Tier 2 (Sanctioned Adapter Boundary)",
+    "tier3": "Tier 3 (Disallowed Private Internal)",
+}
+
+#: Tier 1: stable public plugin/driver API modules, importable from any
+#: in-scope file. New membership needs an explicit, reviewed edit here.
+TIER_1_MODULES = frozenset(
+    {
+        "GHC",
+        "GHC.Plugins",
+        "GHC.Driver.Plugins",
+        "GHC.Driver.Monad",
+        "GHC.Driver.Env",
+        "GHC.Driver.Session",
+        "GHC.Driver.Hooks",
+        "GHC.Tc.Plugin",
+        "GHC.Tc.Types",
+        "GHC.Core.Opt.Monad",
+        "GHC.Core.Opt.Pipeline.Types",
+        "GHC.Exts",
+        "GHC.TypeLits",
+        "GHC.TypeNats",
+        "GHC.Float",
+        "GHC.Platform",
+        "GHC.Version",
+        "GHC.Unit.Finder",
+    }
+)
+
+#: Tier 1 by family prefix: stable base/utility surface (types, units,
+#: data, diagnostics, builtin names) that upstream renames only with a
+#: major, announced break.
+TIER_1_PREFIXES = (
+    "GHC.Builtin.",
+    "GHC.Data.",
+    "GHC.Types.",
+    "GHC.Unit.",
+    "GHC.Utils.",
+)
+
+#: Version-adapter hook-boundary owners (INV-COMP-001): the normalizing
+#: JSTG serializer and the hook installer.
+API_TIER_ADAPTER_OWNERS = (
+    "frontend/src/GhcJvm/Frontend/Export.hs",
+    "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
+)
+
+#: Typechecker-plugin owner: the sanctioned Tc plugin source.
+API_TIER_TC_PLUGIN = "patches/ghc/plugin/Ac8TcPlugin.hs"
+
+#: Tier 2: sanctioned adapter-boundary internals with a strict per-module
+#: owner allowlist. An explicit, reviewed edit here admits a new pair.
+TIER_2_OWNERS: dict[str, tuple[str, ...]] = {
+    "GHC.Core": (
+        "frontend/src/GhcJvm/Frontend/Export.hs",
+        "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
+    ),
+    "GHC.Core.Coercion": (API_TIER_TC_PLUGIN,),
+    "GHC.Core.DataCon": ("frontend/src/GhcJvm/Frontend/Export.hs",),
+    "GHC.Core.Reduction": (API_TIER_TC_PLUGIN,),
+    "GHC.Core.TyCon": (
+        "frontend/src/GhcJvm/Frontend/Export.hs",
+        "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
+        API_TIER_TC_PLUGIN,
+    ),
+    "GHC.Core.Type": (
+        "frontend/src/GhcJvm/Frontend/Export.hs",
+        API_TIER_TC_PLUGIN,
+    ),
+    "GHC.Core.TyCo.FVs": ("frontend/src/GhcJvm/Frontend/Export.hs",),
+    "GHC.Core.TyCo.Rep": (
+        "frontend/src/GhcJvm/Frontend/Export.hs",
+        API_TIER_TC_PLUGIN,
+    ),
+    "GHC.Stg.Syntax": (
+        "frontend/src/GhcJvm/Frontend/Export.hs",
+        "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
+    ),
+    "GHC.StgToCmm.Config": ("frontend/src/GhcJvm/Frontend/MstgPlugin.hs",),
+    "GHC.StgToCmm.Closure": ("frontend/src/GhcJvm/Frontend/MstgPlugin.hs",),
+    "GHC.StgToCmm.Layout": ("frontend/src/GhcJvm/Frontend/MstgPlugin.hs",),
+    "GHC.StgToCmm.Types": (
+        "frontend/src/GhcJvm/Frontend/Export.hs",
+        "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
+    ),
+}
+
+#: Import-tier budgets: the sanctioned surface never grows silently.
+#: Tier 3 is disallowed everywhere, so its budget is zero.
+MAX_TIER2_IMPORTS = 20
+MAX_TIER3_IMPORTS = 0
+
+HS_TIER_IMPORT_RE = re.compile(
+    r"^\s*import\s+(?:qualified\s+)?(GHC(?:\.[A-Za-z0-9_']+)*)(?![\w.'])"
+)
+
+
+def classify_ghc_module(module: str) -> str:
+    """Classify one GHC module name into "tier1" | "tier2" | "tier3"."""
+    if module in TIER_1_MODULES or module.startswith(TIER_1_PREFIXES):
+        return "tier1"
+    if module in TIER_2_OWNERS:
+        return "tier2"
+    return "tier3"
+
+
+def iter_api_tier_files(root: Path) -> list[str]:
+    """Repo-relative posix paths of .hs/.hs-boot files in the tier scope."""
+    out: list[str] = []
+    for base in API_TIER_SCOPE_DIRS:
+        top = root / base
+        if not top.is_dir():
+            continue
+        for path in sorted(top.rglob("*")):
+            if not path.is_file():
+                continue
+            if path.suffix not in API_TIER_SUFFIXES:
+                continue
+            rel = path.relative_to(root)
+            if _excluded(rel):
+                continue
+            out.append(rel.as_posix())
+    return sorted(set(out))
+
+
+def build_api_tier_audit(root: Path) -> dict:
+    """Scan the tier scope; return the deterministic ``api_tier_audit`` section."""
+    rels = iter_api_tier_files(root)
+    imports: list[dict] = []
+    violations: list[dict] = []
+    counts = {"tier1": 0, "tier2": 0, "tier3": 0}
+    for rel in rels:
+        try:
+            text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            m = HS_TIER_IMPORT_RE.match(line)
+            if not m:
+                continue
+            module = m.group(1)
+            tier = classify_ghc_module(module)
+            counts[tier] += 1
+            imports.append(
+                {
+                    "path": rel,
+                    "line": lineno,
+                    "module": module,
+                    "tier": API_TIER_NAMES[tier],
+                }
+            )
+            if tier == "tier2" and rel not in TIER_2_OWNERS[module]:
+                violations.append(
+                    {
+                        "path": rel,
+                        "line": lineno,
+                        "module": module,
+                        "tier": API_TIER_NAMES[tier],
+                        "reason": "tier-2 module imported outside owner allowlist (%s)"
+                        % ", ".join(TIER_2_OWNERS[module]),
+                    }
+                )
+            elif tier == "tier3":
+                violations.append(
+                    {
+                        "path": rel,
+                        "line": lineno,
+                        "module": module,
+                        "tier": API_TIER_NAMES[tier],
+                        "reason": "tier-3 disallowed private internal: no in-scope importer",
+                    }
+                )
+    imports.sort(key=lambda e: (e["path"], e["line"], e["module"]))
+    violations.sort(key=lambda v: (v["path"], v["line"], v["module"]))
+    status = (
+        "clean"
+        if rels
+        and not violations
+        and counts["tier2"] <= MAX_TIER2_IMPORTS
+        and counts["tier3"] <= MAX_TIER3_IMPORTS
+        else "attention"
+    )
+    return {
+        "scope": list(API_TIER_SCOPE_DIRS),
+        "suffixes": list(API_TIER_SUFFIXES),
+        "excluded_dir_names": sorted(EXCLUDE_DIR_NAMES),
+        "scanned_files": len(rels),
+        "tier_names": dict(API_TIER_NAMES),
+        "tier1_modules": sorted(TIER_1_MODULES),
+        "tier1_prefixes": list(TIER_1_PREFIXES),
+        "tier2_owners": {
+            module: list(TIER_2_OWNERS[module]) for module in sorted(TIER_2_OWNERS)
+        },
+        "imports": imports,
+        "tier_counts": dict(counts),
+        "violations": violations,
+        "budgets": {
+            "max_tier2_imports": MAX_TIER2_IMPORTS,
+            "max_tier3_imports": MAX_TIER3_IMPORTS,
+        },
+        "status": status,
+    }
+
+
+def check_api_tier_audit(section: dict) -> list[str]:
+    """Fail-closed --check gate for the Slice 4 import-tier audit."""
+    problems = []
+    for entry in section.get("violations", []):
+        problems.append(
+            "api-tier violation: %s line %d imports %s %s (%s)"
+            % (
+                entry["path"],
+                entry["line"],
+                entry["module"],
+                entry["tier"],
+                entry["reason"],
+            )
+        )
+    counts = section.get("tier_counts", {})
+    budgets = section.get("budgets", {})
+    if counts.get("tier2", 0) > budgets.get("max_tier2_imports", MAX_TIER2_IMPORTS):
+        problems.append(
+            "api-tier budget exceeded: tier-2 imports %d > budget %d"
+            % (counts.get("tier2", 0), budgets.get("max_tier2_imports", MAX_TIER2_IMPORTS))
+        )
+    if counts.get("tier3", 0) > budgets.get("max_tier3_imports", MAX_TIER3_IMPORTS):
+        problems.append(
+            "api-tier budget exceeded: tier-3 imports %d > budget %d (disallowed)"
+            % (counts.get("tier3", 0), budgets.get("max_tier3_imports", MAX_TIER3_IMPORTS))
+        )
+    if section.get("scanned_files", 0) < 1:
+        problems.append("api-tier scan empty (fail closed: nothing scanned)")
+    return problems
+
+
 def check_budgets(report: dict) -> list[str]:
     problems = []
     s = report["summary"]
@@ -1071,6 +1346,11 @@ def main(argv: list[str] | None = None) -> int:
         "--patch-audit",
         action="store_true",
         help="print the Slice 3 patches/ghc patch-queue audit (exit 1 on contention/creep/undocumented/malformed)",
+    )
+    parser.add_argument(
+        "--api-tier-audit",
+        action="store_true",
+        help="print the Slice 4 GHC import tier audit (exit 1 on unallowlisted tier-2/tier-3 imports or budget growth)",
     )
     args = parser.parse_args(argv)
     root = Path(args.root)
@@ -1125,6 +1405,26 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
+    if args.api_tier_audit:
+        section = build_api_tier_audit(root)
+        print(json.dumps(section, indent=2))
+        problems = check_api_tier_audit(section)
+        if problems:
+            for p in problems:
+                print(f"api-tier attention: {p}", file=sys.stderr)
+            return 1
+        print(
+            "api tiers clean: %d files, %d imports (%d tier-1, %d tier-2, %d tier-3)"
+            % (
+                section["scanned_files"],
+                len(section["imports"]),
+                section["tier_counts"]["tier1"],
+                section["tier_counts"]["tier2"],
+                section["tier_counts"]["tier3"],
+            )
+        )
+        return 0
+
     if args.write:
         report = build_report(root)
         report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1157,6 +1457,9 @@ def main(argv: list[str] | None = None) -> int:
         for p in check_patch_queue_audit(fresh["patch_queue_audit"]):
             print(f"patch-queue violated: {p}", file=sys.stderr)
             problems.append(p)
+        for p in check_api_tier_audit(fresh["api_tier_audit"]):
+            print(f"api-tier violated: {p}", file=sys.stderr)
+            problems.append(p)
         if problems:
             return 1
         print(f"rebase surface OK: {json.dumps(fresh['summary'])}")
@@ -1173,6 +1476,18 @@ def main(argv: list[str] | None = None) -> int:
                     "%s=%s" % (c["name"], c["risk"])
                     for c in fresh["rebase_drill"]["canned"]
                 ),
+            )
+        )
+        tier = fresh["api_tier_audit"]
+        print(
+            "api tiers OK: %d files, %d imports (%d tier-1, %d tier-2, %d tier-3), status %s"
+            % (
+                tier["scanned_files"],
+                len(tier["imports"]),
+                tier["tier_counts"]["tier1"],
+                tier["tier_counts"]["tier2"],
+                tier["tier_counts"]["tier3"],
+                tier["status"],
             )
         )
         return 0

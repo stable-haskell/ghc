@@ -111,7 +111,7 @@ def run_audit(*args: str) -> subprocess.CompletedProcess:
 class RegressionTest(unittest.TestCase):
     def test_committed_report_carries_live_patch_queue_audit(self):
         committed = json.loads((REPO / REPORT_REL).read_text(encoding="utf-8"))
-        self.assertEqual(committed["version"], 3)
+        self.assertEqual(committed["version"], 4)
         live = audit.build_patch_queue_audit(REPO)
         self.assertEqual(committed["patch_queue_audit"], live)
         self.assertEqual(live["status"], "clean")
