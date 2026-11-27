@@ -2391,7 +2391,8 @@ section h2 .side { font-weight: 400; text-transform: none; letter-spacing: 0; fo
 .segbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin-top: 8px;
   border: 1px solid var(--border-hairline); }
 .segbar > i { display: block; height: 100%; }
-.split { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 16px; }
+.split { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 16px; }
+.split > .card { min-width: 0; overflow: hidden; }
 @media (max-width: 960px) { .split { grid-template-columns: 1fr; } }
 h3.block { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
   color: var(--text-muted); margin: 14px 0 8px; }
@@ -2418,9 +2419,10 @@ tr:last-child td { border-bottom: 0; }
 .feed li { display: flex; gap: 8px; align-items: baseline; padding: 5px 0;
   border-bottom: 1px solid var(--border-hairline); font-size: 12.5px; }
 .feed li:last-child { border-bottom: 0; }
-.feed .sha { color: var(--text-muted); font-size: 12px; }
-.feed .when { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
-.feed li.commit-row { min-width: 0; }
+.feed .sha { color: var(--text-muted); font-size: 12px; flex: 0 0 auto; }
+.feed .when { color: var(--text-muted); font-size: 12px; white-space: nowrap; flex: 0 0 auto; }
+.feed .pill { flex: 0 0 auto; }
+.feed li.commit-row { min-width: 0; overflow: hidden; }
 .feed .subj { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #commit-tip { position: fixed; display: none; z-index: 50; max-width: 520px;
   background: var(--bg-surface); color: var(--text-primary);

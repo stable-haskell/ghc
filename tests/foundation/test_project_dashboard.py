@@ -1169,6 +1169,11 @@ class WaterfallAndMicroHeatmapTest(unittest.TestCase):
         self.assertNotIn("position:absolute", flat)
         # By Lane remains exactly one click away from the default view.
         self.assertIn('data-g="lane"', html_text)
+        # CSS Grid children of .split must allow shrinking so .feed .subj
+        # actually clips with ellipsis instead of expanding the right column.
+        self.assertIn("minmax(0, 1.15fr) minmax(0, 0.85fr)", html_text)
+        self.assertIn(".split > .card { min-width: 0; overflow: hidden; }",
+                      html_text)
 
 
 if __name__ == "__main__":
