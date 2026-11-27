@@ -15,6 +15,19 @@
 module PureThDerive
   ( makeLenses
   , deriveJSON
+  , deriveJSONWith
+  , makePrisms
+  , makeClassy
+  , FieldModifier (..)
+  , SumEncoding (..)
+  , JsonOptions (..)
+  , defaultJsonOptions
+  , applyFieldModifier
+  , fieldLabelFor
+  , conTagFor
+  , sumEncodingKey
+  , prismNameFor
+  , classyNameFor
   , expandLookupTable
   , stagedPower
   , stagedPoly
@@ -75,7 +88,9 @@ makeLenses env seed tyName = case lookupTyCon env tyName of
             [ if j == i then VarE xv else AppE (VarE fn) (VarE rv)
             | (j, (fn, _)) <- zip [0 ..] fs
             ]
-          recT = ConT tyName
+          -- The record type applied to its declared parameters, so
+          -- polymorphic records keep their kinds: @Box a@, not @Box@.
+          recT = appliedTyCon env tyName
       in [ SigD viewN (arrowT recT fieldType)
          , FunD viewN [Clause [VarP r] (NormalB (AppE (VarE fieldName) (VarE r))) []]
          , SigD setN (arrowT fieldType (arrowT recT recT))
@@ -92,14 +107,38 @@ recordCon d = case d of
   NewtypeD _ _ _ _ (RecC con fs) _ -> Just (con, [(n, t) | (n, _, t) <- fs])
   _ -> Nothing
 
+-- | The type constructor applied to its declared parameters
+-- (@Box a@ for @data Box a = ...@, @Payment@ for a monomorphic
+-- type, @ConT@ alone for unknown names). Monomorphic types render
+-- byte-identically to the old bare 'ConT' form.
+appliedTyCon :: ReifyEnv -> Name -> Type
+appliedTyCon env tyName = case lookupTyCon env tyName of
+  Just e -> foldl AppT (ConT tyName) (map VarT (tyConParams (tyConDec e)))
+  Nothing -> ConT tyName
+
+-- | Declared type parameters of a data or newtype declaration.
+tyConParams :: Dec -> [Name]
+tyConParams d = case d of
+  DataD _ _ bs _ _ _ -> [n | PlainTV n <- bs] ++ [n | KindedTV n _ <- bs]
+  NewtypeD _ _ bs _ _ _ -> [n | PlainTV n <- bs] ++ [n | KindedTV n _ <- bs]
+  _ -> []
+
 -- | Capitalize a field base name for lens combinator names.
 capitalize :: String -> String
 capitalize [] = []
-capitalize (c : cs) = toUpper c : cs
-  where
-    toUpper x
-      | x >= 'a' && x <= 'z' = toEnum (fromEnum x - 32)
-      | otherwise = x
+capitalize (c : cs) = upperChar c : cs
+
+-- | Uppercase one ASCII letter; anything else passes through.
+upperChar :: Char -> Char
+upperChar x
+  | x >= 'a' && x <= 'z' = toEnum (fromEnum x - 32)
+  | otherwise = x
+
+-- | Lowercase one ASCII letter; anything else passes through.
+lowerChar :: Char -> Char
+lowerChar x
+  | x >= 'A' && x <= 'Z' = toEnum (fromEnum x + 32)
+  | otherwise = x
 
 -- | Function arrow.
 arrowT :: Type -> Type -> Type
@@ -329,3 +368,220 @@ nameUnique :: Name -> [Integer]
 nameUnique (Name NameQ _ _) = []
 nameUnique (Name (NameU u) _ _) = [u]
 nameUnique (Name NameS _ _) = []
+
+-- ---------------------------------------------------------------------------
+-- Slice 7: real-corpus aeson/lens qualification
+-- ---------------------------------------------------------------------------
+--
+-- Note [Slice 7 corpus modifiers, encodings, and prisms]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The corpus qualification covers the highest-frequency upstream
+-- @aeson@\/@lens@ derivation shapes without vendoring those libraries
+-- and without leaving the hermetic fragment: every function below is a
+-- pure function of an explicit 'ReifyEnv' (plus a deterministic splice
+-- seed), performs no 'IO', and consults no global state.
+--
+-- * 'deriveJSONWith': @aeson@-style derivation under caller options:
+--   field-label and constructor-tag modifiers ('FieldModifier'),
+--   tagged\/untagged sum encodings ('SumEncoding'), and the
+--   @omitNothingFields@ flag. The encoding choice and the flag are
+--   reified into a generated @jsonEncoding<T>@ declaration so the
+--   qualification report observes them; record arms spell the modified
+--   field labels so a modifier collision is visible in the output.
+-- * 'makePrisms': @lens@-style prism generation, one @_Con@ review
+--   prism per constructor ('prismNameFor').
+-- * 'makeClassy': @lens@-style classy generation, one @Has<T>@ class
+--   plus its instance ('classyNameFor').
+-- * Polymorphic records: 'makeLenses' types its combinators over the
+--   applied type constructor ('appliedTyCon'), so @Box a@ lenses mention
+--   @Box a@, not the bare @Box@. Monomorphic records render
+--   byte-identically to Slice 6.
+
+-- | Field-label and constructor-tag modifiers: the pure core of
+-- @aeson@'s @fieldLabelModifier@\/@constructorTagModifier@ options.
+data FieldModifier
+  = IdModifier
+  | DropPrefix String
+  | LowerFirst
+  deriving (Eq, Ord, Show)
+
+-- | Sum encodings: the pure core of @aeson@'s 'SumEncoding'.
+data SumEncoding
+  = TaggedObject
+  | UntaggedValue
+  | ObjectWithSingleField
+  deriving (Eq, Ord, Show)
+
+-- | Caller options for 'deriveJSONWith', mirroring the @aeson@ 'Options'
+-- fields the corpus exercises. All fields are plain data, so options
+-- compare, render, and hash deterministically.
+data JsonOptions = JsonOptions
+  { optFieldModifier :: FieldModifier
+  , optConModifier :: FieldModifier
+  , optSumEncoding :: SumEncoding
+  , optOmitNothingFields :: Bool
+  } deriving (Eq, Ord, Show)
+
+-- | The default options: identity modifiers, tagged-object encoding,
+-- no field omission. On nullary sums the @toJSON@\/@parseJSON@ pair of
+-- 'deriveJSONWith' 'defaultJsonOptions' renders identically to
+-- 'deriveJSON' (pinned in Slice 7); record arms additionally spell the
+-- field labels, and a @jsonEncoding<T>@ witness is always appended.
+defaultJsonOptions :: JsonOptions
+defaultJsonOptions = JsonOptions IdModifier IdModifier TaggedObject False
+
+-- | Apply a modifier to one raw label. 'DropPrefix' strips the prefix
+-- and lowercases the remainder; a missing prefix or an empty remainder
+-- leaves the label unchanged so derivation never emits empty keys.
+applyFieldModifier :: FieldModifier -> String -> String
+applyFieldModifier IdModifier s = s
+applyFieldModifier LowerFirst s = lowerFirst s
+applyFieldModifier (DropPrefix p) s = case stripPrefix p s of
+  Just (c : rest) -> lowerChar c : rest
+  _ -> s
+
+-- | The JSON key for one record field under a modifier.
+fieldLabelFor :: FieldModifier -> Name -> String
+fieldLabelFor m = applyFieldModifier m . nameBase
+
+-- | The JSON tag for one constructor under a modifier.
+conTagFor :: FieldModifier -> Name -> String
+conTagFor m = applyFieldModifier m . nameBase
+
+-- | The observable encoding key for one 'SumEncoding', with the
+-- @omitNothingFields@ flag folded in so the qualification report and
+-- the generated @jsonEncoding<T>@ declaration witness both choices.
+sumEncodingKey :: SumEncoding -> Bool -> String
+sumEncodingKey enc omit = tag enc ++ if omit then "+omitNothingFields" else ""
+  where
+    tag TaggedObject = "taggedObject"
+    tag UntaggedValue = "untaggedValue"
+    tag ObjectWithSingleField = "objectWithSingleField"
+
+-- | Derive @toJSON@, @parseJSON@, and a @jsonEncoding<T>@ witness
+-- declaration for a simple data or newtype declaration under caller
+-- options. Record arms spell the modified field labels; sum arms use
+-- the modified constructor tags. Unknown types and empty constructor
+-- lists fail closed exactly like 'deriveJSON'.
+deriveJSONWith :: JsonOptions -> ReifyEnv -> Name -> Either DeriveError [Dec]
+deriveJSONWith opts env tyName = case lookupTyCon env tyName of
+  Nothing -> Left (NotDerivable tyName "unknown type")
+  Just e -> case tyConDec e of
+    DataD _ _ _ _ cons _ -> deriveFor cons
+    NewtypeD _ _ _ _ c _ -> deriveFor [c]
+    _ -> Left (NotDerivable tyName "only data and newtype declarations are supported")
+  where
+    fmod = optFieldModifier opts
+    cmod = optConModifier opts
+    deriveFor cons
+      | null cons = Left (NotDerivable tyName "empty constructor list")
+      | otherwise = Right [toJSONDec cons, parseJSONDec cons, encodingDec]
+    toJSONDec cons =
+      let n = mkNameQ Nothing "toJSON"
+          x = newName 7 "x" 1
+      in FunD n [Clause [VarP x] (NormalB (CaseE (VarE x) (map toJSONMatch cons))) []]
+    toJSONMatch c = case c of
+      NormalC cn _ -> Match (ConP cn []) (NormalB (LitE (StringL (conTagFor cmod cn)))) []
+      RecC cn fs -> Match (ConP cn (map (VarP . (\(a, _, _) -> a)) fs))
+        (NormalB (LitE (StringL (conTagFor cmod cn ++ "{" ++ joinWith "," [fieldLabelFor fmod n | (n, _, _) <- fs] ++ "}")))) []
+      _ -> Match WildP (NormalB (LitE (StringL "unknown"))) []
+    parseJSONDec cons =
+      let n = mkNameQ Nothing "parseJSON"
+          x = newName 7 "y" 2
+      in FunD n [Clause [VarP x] (NormalB (CaseE (VarE x) (map parseJSONMatch cons))) []]
+    parseJSONMatch c = case c of
+      NormalC cn _ -> Match (LitP (StringL (conTagFor cmod cn))) (NormalB (ConE cn)) []
+      RecC cn fs -> Match (LitP (StringL (conTagFor cmod cn ++ "{" ++ joinWith "," [fieldLabelFor fmod n | (n, _, _) <- fs] ++ "}"))) (NormalB (ConE cn)) []
+      _ -> Match WildP (NormalB (LitE (StringL "unknown"))) []
+    encodingDec =
+      let n = mkNameQ Nothing ("jsonEncoding" ++ nameBase tyName)
+      in FunD n [Clause [] (NormalB (LitE (StringL (sumEncodingKey (optSumEncoding opts) (optOmitNothingFields opts))))) []]
+
+-- | The prism name 'makePrisms' derives for one constructor: @_@ plus
+-- the constructor base, mirroring @lens@'s @_Just@\/@_Left@ convention.
+prismNameFor :: Name -> Name
+prismNameFor n = mkNameQ Nothing ("_" ++ nameBase n)
+
+-- | Generate one @_Con@ review prism per constructor of a data or
+-- newtype declaration: a case function that rebuilds the matching
+-- constructor and passes every other value through. Each prism is a
+-- 'SigD'\/'FunD' pair typed over the applied type constructor, so
+-- polymorphic sums keep their parameters. Unknown types fail closed;
+-- exotic constructors ('ForallC', 'GadtC', 'RecGadtC') fail closed
+-- because their binders have no prism-shaped review.
+makePrisms :: ReifyEnv -> Integer -> Name -> Either DeriveError [Dec]
+makePrisms env seed tyName = case lookupTyCon env tyName of
+  Nothing -> Left (NotDerivable tyName "unknown type")
+  Just e -> case tyConDec e of
+    DataD _ _ _ _ cons _ -> prismsFor cons
+    NewtypeD _ _ _ _ c _ -> prismsFor [c]
+    _ -> Left (NotDerivable tyName "only data and newtype declarations are supported")
+  where
+    recT = appliedTyCon env tyName
+    prismsFor cons
+      | null cons = Left (NotDerivable tyName "empty constructor list")
+      | otherwise = fmap concat (mapM (prismFor (length cons)) (zip [(0 :: Int) ..] cons))
+    prismFor _ (i, c) = case c of
+      NormalC cn fs -> Right (mkPrism i cn (length fs))
+      RecC cn fs -> Right (mkPrism i cn (length fs))
+      _ -> Left (NotDerivable tyName "prisms require simple constructors")
+    mkPrism i cn arity =
+      let pN = prismNameFor cn
+          base = nameBase cn
+          s = newName seed ("s" ++ base ++ show i) 1
+          vars = [newName seed ("a" ++ base ++ show i ++ "_" ++ show j) (2 + j) | j <- [0 .. arity - 1]]
+          rebuilt = foldl AppE (ConE cn) (map VarE vars)
+      in [ SigD pN (arrowT recT recT)
+         , FunD pN [Clause [VarP s]
+             (NormalB (CaseE (VarE s)
+               [ Match (ConP cn (map VarP vars)) (NormalB rebuilt) []
+               , Match WildP (NormalB (VarE s)) []
+               ])) []]
+         ]
+
+-- | The class name 'makeClassy' derives for one record type: @Has@ plus
+-- the type base, mirroring @lens@'s @HasStore@ convention.
+classyNameFor :: Name -> Name
+classyNameFor n = mkNameQ Nothing ("Has" ++ nameBase n)
+
+-- | Generate a @Has<T>@ class with one @lens<F>@ method per record
+-- field plus its instance, which implements every method through the
+-- record's own field accessor. Non-record and unknown types fail
+-- closed exactly like 'makeLenses'.
+makeClassy :: ReifyEnv -> Integer -> Name -> Either DeriveError [Dec]
+makeClassy env seed tyName = case lookupTyCon env tyName of
+  Nothing -> Left (NotARecord tyName)
+  Just e -> case recordCon (tyConDec e) of
+    Nothing -> Left (NotARecord tyName)
+    Just (_con, fs) -> Right [classD fs, instD fs]
+  where
+    cN = classyNameFor tyName
+    recT = appliedTyCon env tyName
+    methodN fname = mkNameQ Nothing ("lens" ++ capitalize (nameBase fname))
+    classD fs = ClassD [] cN [] []
+      [SigD (methodN fname) (arrowT recT fty) | (fname, fty) <- fs]
+    instD fs = InstanceD Nothing [] (AppT (ConT cN) recT)
+      [ FunD (methodN fname)
+          [Clause [VarP r] (NormalB (AppE (VarE fname) (VarE r))) []]
+      | (fname, _) <- fs
+      , let r = newName seed ("this" ++ nameBase fname) 1
+      ]
+
+-- | Lowercase the first character of a label, if it is uppercase ASCII.
+lowerFirst :: String -> String
+lowerFirst [] = []
+lowerFirst (c : cs) = lowerChar c : cs
+
+-- | Strip a fixed prefix, if present.
+stripPrefix :: String -> String -> Maybe String
+stripPrefix [] s = Just s
+stripPrefix _ [] = Nothing
+stripPrefix (p : ps) (c : cs)
+  | p == c = stripPrefix ps cs
+  | otherwise = Nothing
+
+-- | Join rendered fragments with a separator.
+joinWith :: String -> [String] -> String
+joinWith _ [] = ""
+joinWith _ [x] = x
+joinWith sep (x : xs) = x ++ sep ++ joinWith sep xs

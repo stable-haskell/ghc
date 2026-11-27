@@ -70,6 +70,7 @@ main = do
   sGateExtra ref
   sSlice6 ref
   sSlice6Burndown ref
+  sSlice7Corpus ref
   sCrossTarget ref
   sDriver ref
   Counts pass nFail _ <- readIORef ref
@@ -1549,3 +1550,207 @@ sDriver ref = do
       readCreateProcessWithExitCode
         ((proc bin args) { env = Just [("PATH", "/nonexistent-poison")] })
         ""
+
+-- ---------------------------------------------------------------------------
+-- Slice 7: multi-module real-corpus aeson/lens qualification
+-- ---------------------------------------------------------------------------
+--
+-- Note [Slice 7 corpus qualification]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Four corpus modules mirror the highest-frequency upstream @aeson@
+-- (sum types with field-label modifiers, tagged\/untagged object
+-- encodings, @omitNothingFields@) and @lens@ (polymorphic record
+-- lenses, class-based @makeClassy@, prism generation @makePrisms@)
+-- derivation shapes. The modules parse through the real 'parseDecs'
+-- front end, combine into one multi-module 'ReifyEnv' (as a cabal
+-- unit with four modules would), and every derivation runs purely
+-- through 'PureThDerive' with zero 'IO' and zero @iserv@. This section
+-- pins the modifier\/encoding rules, the generated declaration shapes
+-- and counts, cross-module reification, polymorphic lens types, prism
+-- and classy generation, and the gate-cleanliness of every generated
+-- group.
+
+-- | Corpus module sources: payment sums, user records, expression
+-- sums, and a polymorphic record box.
+corpusPaymentSrc :: String
+corpusPaymentSrc = "data Payment = CardPay { cardNumber :: Int, cardCvv :: Int } | CashPay { cashAmount :: Int }"
+
+corpusUserSrc :: String
+corpusUserSrc = "data User = MkUser { userName :: Int, userAge :: Int }"
+
+corpusExprSrc :: String
+corpusExprSrc = "data Expr = Lit Int | Add Expr Expr"
+
+corpusBoxSrc :: String
+corpusBoxSrc = "data Box a = MkBox { boxVal :: a, boxCount :: Int }"
+
+sSlice7Corpus :: IORef Counts -> IO ()
+sSlice7Corpus ref = do
+  -- every corpus module parses to exactly one declaration ...
+  pDecs <- mustParseDecs ref "corpus payment" corpusPaymentSrc
+  uDecs <- mustParseDecs ref "corpus user" corpusUserSrc
+  eDecs <- mustParseDecs ref "corpus expr" corpusExprSrc
+  bDecs <- mustParseDecs ref "corpus box" corpusBoxSrc
+  checkEq ref "payment decl count" 1 (length pDecs)
+  checkEq ref "user decl count" 1 (length uDecs)
+  checkEq ref "expr decl count" 1 (length eDecs)
+  checkEq ref "box decl count" 1 (length bDecs)
+  let cenv = envFromDecs (pDecs ++ uDecs ++ eDecs ++ bDecs)
+      payment = mkNameQ Nothing "Payment"
+      user = mkNameQ Nothing "User"
+      expr = mkNameQ Nothing "Expr"
+      box = mkNameQ Nothing "Box"
+  -- ... and every module reifies from the combined multi-module env.
+  mapM_ (checkTyCon ref cenv) ["Payment", "User", "Expr", "Box"]
+  -- modifier rules: the exact aeson fieldLabelModifier core ...
+  checkEq ref "modifier id" "userName" (applyFieldModifier IdModifier "userName")
+  checkEq ref "modifier drop" "name" (applyFieldModifier (DropPrefix "user") "userName")
+  checkEq ref "modifier drop age" "age" (applyFieldModifier (DropPrefix "user") "userAge")
+  checkEq ref "modifier missing prefix" "cashAmount" (applyFieldModifier (DropPrefix "card") "cashAmount")
+  checkEq ref "modifier empty remainder" "user" (applyFieldModifier (DropPrefix "user") "user")
+  checkEq ref "modifier lower" "cardPay" (applyFieldModifier LowerFirst "CardPay")
+  checkEq ref "modifier lower idempotent" "name" (applyFieldModifier LowerFirst "name")
+  checkEq ref "field label" "name" (fieldLabelFor (DropPrefix "user") (mkNameQ Nothing "userName"))
+  checkEq ref "con tag" "cardPay" (conTagFor LowerFirst (mkNameQ Nothing "CardPay"))
+  -- ... and the encoding keys, with omitNothingFields folded in.
+  checkEq ref "default options" (JsonOptions IdModifier IdModifier TaggedObject False) defaultJsonOptions
+  checkEq ref "key tagged" "taggedObject" (sumEncodingKey TaggedObject False)
+  checkEq ref "key untagged+omit" "untaggedValue+omitNothingFields" (sumEncodingKey UntaggedValue True)
+  checkEq ref "key single" "objectWithSingleField" (sumEncodingKey ObjectWithSingleField False)
+  -- prism/classy naming rules mirror the lens conventions.
+  checkEq ref "prism name" "_CardPay" (nameBase (prismNameFor (mkNameQ Nothing "CardPay")))
+  checkEq ref "prism name lit" "_Lit" (nameBase (prismNameFor (mkNameQ Nothing "Lit")))
+  checkEq ref "classy name" "HasBox" (nameBase (classyNameFor box))
+  checkEq ref "classy name user" "HasUser" (nameBase (classyNameFor user))
+  -- deriveJSONWith over the payment sum: modified tags and field
+  -- labels are spelled in both directions, raw prefixed names are gone.
+  let payOpts = JsonOptions (DropPrefix "card") LowerFirst TaggedObject False
+  case deriveJSONWith payOpts cenv payment of
+    Right [toJ, parseJ, encJ] -> do
+      let tr = renderDec toJ
+          pr = renderDec parseJ
+          er = renderDec encJ
+      check ref "payment toJSON card tag" ("\"cardPay{number,cvv}\"" `isInfixOf` tr)
+      check ref "payment toJSON cash tag" ("\"cashPay{cashAmount}\"" `isInfixOf` tr)
+      check ref "payment raw con literal gone" (not ("\"CardPay" `isInfixOf` tr))
+      check ref "payment raw field literal gone" (not ("{cardNumber" `isInfixOf` tr))
+      check ref "payment parse cash tag" ("\"cashPay{cashAmount}\"" `isInfixOf` pr)
+      check ref "payment parse raw literal gone" (not ("\"CashPay" `isInfixOf` pr))
+      check ref "payment encoding name" ("jsonEncodingPayment" `isInfixOf` er)
+      check ref "payment encoding key" ("\"taggedObject\"" `isInfixOf` er)
+      check ref "payment group gate clean" (gatePassed (checkDecs (1, 1) [toJ, parseJ, encJ]))
+      checkEq ref "payment generated count" 3 (length [toJ, parseJ, encJ])
+    Right ds -> check ref ("payment shape (got " ++ show (length ds) ++ ")") False
+    Left err -> check ref ("payment derives (" ++ show err ++ ")") False
+  -- the default options agree with deriveJSON on nullary sums ...
+  case (deriveJSON cenv expr, deriveJSONWith defaultJsonOptions cenv expr) of
+    (Right [t1, p1], Right [t2, p2, _]) -> do
+      checkEq ref "default toJSON agrees" (renderDec t1) (renderDec t2)
+      checkEq ref "default parseJSON agrees" (renderDec p1) (renderDec p2)
+    _ -> check ref "default options agree" False
+  -- ... while omitNothingFields flips only the witness key.
+  case deriveJSONWith defaultJsonOptions cenv expr of
+    Right [_, _, enc] ->
+      check ref "omit off key" ("\"taggedObject\"" `isInfixOf` renderDec enc
+        && not ("omitNothing" `isInfixOf` renderDec enc))
+    _ -> check ref "omit off derives" False
+  case deriveJSONWith defaultJsonOptions { optOmitNothingFields = True } cenv expr of
+    Right [_, _, enc] ->
+      check ref "omit on key" ("\"taggedObject+omitNothingFields\"" `isInfixOf` renderDec enc)
+    _ -> check ref "omit on derives" False
+  -- untagged and single-field encodings witness their own keys.
+  case deriveJSONWith defaultJsonOptions { optSumEncoding = UntaggedValue } cenv expr of
+    Right ds@[_, _, enc] -> do
+      checkEq ref "untagged count" 3 (length ds)
+      check ref "untagged key" ("\"untaggedValue\"" `isInfixOf` renderDec enc)
+    _ -> check ref "untagged derives" False
+  case deriveJSONWith defaultJsonOptions { optSumEncoding = ObjectWithSingleField } cenv expr of
+    Right [_, _, enc] ->
+      check ref "single key" ("\"objectWithSingleField\"" `isInfixOf` renderDec enc)
+    _ -> check ref "single derives" False
+  -- unknown and exotic inputs fail closed.
+  case deriveJSONWith defaultJsonOptions cenv (mkNameQ Nothing "Nope") of
+    Left _ -> check ref "deriveWith unknown fails" True
+    Right _ -> check ref "deriveWith unknown fails" False
+  case makePrisms cenv 7 (mkNameQ Nothing "Nope") of
+    Left _ -> check ref "prisms unknown fails" True
+    Right _ -> check ref "prisms unknown fails" False
+  case makeClassy cenv 7 (mkNameQ Nothing "Nope") of
+    Left (NotARecord _) -> check ref "classy unknown fails" True
+    _ -> check ref "classy unknown fails" False
+  case makeClassy cenv 7 expr of
+    Left (NotARecord _) -> check ref "classy sum fails" True
+    _ -> check ref "classy sum fails" False
+  -- makePrisms over the expression sum: one SigD/FunD pair per
+  -- constructor, bodies mention the constructor, group is gate-clean.
+  case makePrisms cenv 42 expr of
+    Right ds -> do
+      checkEq ref "prism count" 4 (length ds)
+      mapM_ (checkPrism ref ds) ["_Lit", "_Add"]
+      case [b | FunD n [Clause _ (NormalB b) _] <- ds, nameBase n == "_Add"] of
+        [addBody] -> do
+          check ref "prism add mentions con" ("Add" `isInfixOf` renderExp addBody)
+          check ref "prism add scrutinee" ("sAdd1" `isInfixOf` renderExp addBody)
+        _ -> check ref "prism add body found" False
+      check ref "prism group gate clean" (gatePassed (checkDecs (1, 1) ds))
+      -- seed hygiene: renders agree, uniques differ.
+      case makePrisms cenv 43 expr of
+        Right ds2 -> do
+          check ref "prism renders agree" (map renderDec ds == map renderDec ds2)
+          check ref "prism uniques differ" (ds /= ds2)
+        _ -> check ref "prism seed 43 expands" False
+    Left err -> check ref ("prisms derive (" ++ show err ++ ")") False
+  -- makeClassy over the polymorphic box: one class plus its instance.
+  case makeClassy cenv 42 box of
+    Right [ClassD _ cn _ _ methods, InstanceD _ _ headT meths] -> do
+      checkEq ref "classy class name" "HasBox" (nameBase cn)
+      checkEq ref "classy method count" 2 (length methods)
+      checkEq ref "classy impl count" 2 (length meths)
+      mapM_ (checkClassyMethod ref methods meths) ["lensBoxVal", "lensBoxCount"]
+      check ref "classy instance head" ("HasBox" `isInfixOf` renderType headT)
+      check ref "classy group gate clean" (gatePassed (checkDecs (1, 1)
+        [ClassD [] cn [] [] methods, InstanceD Nothing [] headT meths]))
+    Right ds -> check ref ("classy shape (got " ++ show (length ds) ++ ")") False
+    Left err -> check ref ("classy derives (" ++ show err ++ ")") False
+  -- polymorphic makeLenses: two fields keep the triple rule and the
+  -- combinator types mention the applied @Box a@ record type.
+  case makeLenses cenv 42 box of
+    Right ds -> do
+      checkEq ref "poly lens count" 12 (length ds)
+      mapM_ (checkLensName ref ds)
+        ["viewBoxVal", "setBoxVal", "overBoxVal", "viewBoxCount", "setBoxCount", "overBoxCount"]
+      case [t | SigD n t <- ds, nameBase n == "viewBoxVal"] of
+        [vt] -> check ref "poly lens applied type" ("(Box a)" `isInfixOf` renderType vt)
+        _ -> check ref "poly lens sig found" False
+      check ref "poly lens gate clean" (gatePassed (checkDecs (1, 1) ds))
+    Left err -> check ref ("poly lenses (" ++ show err ++ ")") False
+  -- cross-module records from the combined env keep Slice 6 shapes.
+  case makeLenses cenv 42 user of
+    Right ds -> checkEq ref "user lens count" 12 (length ds)
+    Left err -> check ref ("user lenses (" ++ show err ++ ")") False
+  where
+    isInfixOf needle hay = any (needle `isPrefixOf`) (tails hay)
+    isPrefixOf [] _ = True
+    isPrefixOf _ [] = False
+    isPrefixOf (a : as) (b : bs) = a == b && isPrefixOf as bs
+    tails [] = [[]]
+    tails xs@(_ : rest) = xs : tails rest
+    mustParseDecs r label src = case parseDecs src of
+      Right ds -> do
+        check r (label ++ " parses") True
+        return ds
+      Left err -> do
+        check r (label ++ " parses (" ++ show err ++ ")") False
+        return []
+    checkTyCon r env n = case reify env (mkNameQ Nothing n) of
+      Right (TyConI _) -> check r ("reify " ++ n) True
+      Right _ -> check r ("reify " ++ n ++ " shape") False
+      Left err -> check r ("reify " ++ n ++ " (" ++ show err ++ ")") False
+    checkLensName r ds n =
+      check r ("lens " ++ n) (any (\d -> case d of SigD m _ -> nameBase m == n; FunD m _ -> nameBase m == n; _ -> False) ds)
+    checkPrism r ds n =
+      check r ("prism " ++ n) (any (\d -> case d of SigD m _ -> nameBase m == n; FunD m _ -> nameBase m == n; _ -> False) ds)
+    checkClassyMethod r methods meths n =
+      check r ("classy " ++ n)
+        ( any (\d -> case d of SigD m _ -> nameBase m == n; _ -> False) methods
+          && any (\d -> case d of FunD m _ -> nameBase m == n; _ -> False) meths)

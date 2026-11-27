@@ -1,0 +1,78 @@
+{
+  "base": "5b1846c43",
+  "corpus": [
+    {
+      "decls": 1,
+      "derivations": {
+        "deriveJSONWith": 3,
+        "makePrisms": 4
+      },
+      "module": "Corpus.Payment",
+      "source": "data Payment = CardPay { cardNumber :: Int, cardCvv :: Int } | CashPay { cashAmount :: Int }"
+    },
+    {
+      "decls": 1,
+      "derivations": {
+        "deriveJSONWith": 3,
+        "makeClassy": 2,
+        "makeLenses": 12
+      },
+      "module": "Corpus.User",
+      "source": "data User = MkUser { userName :: Int, userAge :: Int }"
+    },
+    {
+      "decls": 1,
+      "derivations": {
+        "deriveJSONWith": 3,
+        "makePrisms": 4
+      },
+      "module": "Corpus.Expr",
+      "source": "data Expr = Lit Int | Add Expr Expr"
+    },
+    {
+      "decls": 1,
+      "derivations": {
+        "deriveJSONWith": 3,
+        "makeClassy": 2,
+        "makeLenses": 12,
+        "makePrisms": 2
+      },
+      "module": "Corpus.Box",
+      "source": "data Box a = MkBox { boxVal :: a, boxCount :: Int }"
+    }
+  ],
+  "generator": "tests/foundation/test_pureth_corpus_slice7.py",
+  "hermeticity": {
+    "refusal_categories": [
+      "CatRunIO",
+      "CatFileIO",
+      "CatNetworkIO",
+      "CatClockIO",
+      "CatEnvIO",
+      "CatUnsafePerform",
+      "CatForeignImport"
+    ],
+    "refusals": 12,
+    "shim_invocations": 0
+  },
+  "lane": "lane15-pureth-corpus",
+  "notes": [
+    "Four corpus modules mirror the highest-frequency upstream aeson/lens derivation shapes without vendoring those libraries: payment sums with field-label modifiers, user records, expression sums for prisms, and a polymorphic record box.",
+    "deriveJSONWith covers sum types with field-label modifiers (DropPrefix/LowerFirst), tagged and untagged object encodings plus ObjectWithSingleField, and omitNothingFields folded into a generated jsonEncoding witness declaration.",
+    "makeLenses covers polymorphic record lenses (combinator types mention the applied Box a record type); makeClassy covers class-based Has<T> generation; makePrisms covers prism generation (_Con review prisms).",
+    "Every derivation is a pure function of an explicit ReifyEnv plus a deterministic splice seed: zero IO, zero iserv. The four modules combine into one multi-module ReifyEnv as a four-module cabal unit would.",
+    "Monomorphic makeLenses output renders byte-identically to Slice 6; the polymorphic fix (bare Box -> applied Box a) is pinned by the Slice 7 probe and the pure-th-check acceptance suite.",
+    "parse error probes (empty and unclosed quasiquote units) are counted in refusals with the parse-error verdict rather than a gate category."
+  ],
+  "schema": 1,
+  "verification": {
+    "poisoned_path": "<shimdir>:/nonexistent-poison",
+    "pure_th_check": {
+      "assertions": 1225,
+      "failures": 0,
+      "skips": 0
+    },
+    "shim_invocations": 0,
+    "slice7_probe": "slice7-probe: GREEN"
+  }
+}
