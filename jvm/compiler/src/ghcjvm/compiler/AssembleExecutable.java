@@ -39,7 +39,14 @@ public final class AssembleExecutable {
     System.exit(run(argv));
   }
 
-  static int run(String[] argv) {
+  /**
+   * In-process entry for the resident driver lane (see
+   * {@code ghcjvm.compiler.driver.DriverPipeline}): identical to the
+   * subprocess entry, minus the exit call so a host JVM can serve many
+   * assemblies. Never calls {@code System.exit}; returns the exit code
+   * the CLI would have produced.
+   */
+  public static int run(String[] argv) {
     Path program = null;
     Path rts = null;
     List<Path> deps = new ArrayList<>();

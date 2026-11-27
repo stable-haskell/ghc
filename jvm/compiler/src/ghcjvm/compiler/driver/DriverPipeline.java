@@ -2,9 +2,13 @@
 package ghcjvm.compiler.driver;
 
 import ghcjvm.compiler.AssembleExecutable;
+import ghcjvm.compiler.Main;
 import ghcjvm.compiler.SourceDriver;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -63,7 +67,11 @@ import java.util.stream.Stream;
  * ghcjvm.compiler.AssembleExecutable}) as bounded {@code java}
  * subprocesses on the pinned install trees under the build lease
  * ({@code -Xmx1g -XX:ActiveProcessorCount=4}); no JNI, {@code
- * Unsafe}, or private JVM APIs are involved. The validator step runs
+ * Unsafe}, or private JVM APIs are involved. Inside the resident
+ * worker (see {@link #inProcessBuildJvm}) the same tool argv runs
+ * in-process through {@code Main.run}/{@code AssembleExecutable.run},
+ * skipping the two cold JVM spawns while the {@code requireStage}
+ * gates observe identical outcomes. The validator step runs
  * the JVM validator ({@code ghcjvm.validator.Validator}); no Python
  * runs on this path.
  *
@@ -303,12 +311,16 @@ public final class DriverPipeline {
           pkgCasRestore(pkgCas, staged, request, diagnostics);
         } else {
           diagnostics.mark("compiler");
-          Subprocess.Outcome compiledOnly = Subprocess.run(
-              compileArgv(resources, staged, userDocs, bootDocs, false,
-                  compileJvmArgs(request, active)),
-              resources.installHome(),
-              request.timeout(),
-              Map.of());
+          Subprocess.Outcome compiledOnly = inProcessBuildJvm()
+              ? runCompilerInProcess(
+                  compileToolArgv(staged, userDocs, bootDocs, false),
+                  resources)
+              : Subprocess.run(
+                  compileArgv(resources, staged, userDocs, bootDocs, false,
+                      compileJvmArgs(request, active)),
+                  resources.installHome(),
+                  request.timeout(),
+                  Map.of());
           diagnostics.done("compiler", "exit " + compiledOnly.exit());
           requireStage("compiler", compiledOnly, request.timeout());
           String storeFailure = pkgCasStore(pkgCas, staged, request, diagnostics);
@@ -358,12 +370,16 @@ public final class DriverPipeline {
         pkgCasRestore(linkCache, programJar, request, diagnostics);
       } else {
         diagnostics.mark("compiler");
-        Subprocess.Outcome compiled = Subprocess.run(
-            compileArgv(resources, programJar, allDocs, List.of(), true,
-                compileJvmArgs(request, active)),
-            resources.installHome(),
-            request.timeout(),
-            Map.of());
+        Subprocess.Outcome compiled = inProcessBuildJvm()
+            ? runCompilerInProcess(
+                compileToolArgv(programJar, allDocs, List.of(), true),
+                resources)
+            : Subprocess.run(
+                compileArgv(resources, programJar, allDocs, List.of(), true,
+                    compileJvmArgs(request, active)),
+                resources.installHome(),
+                request.timeout(),
+                Map.of());
         diagnostics.done("compiler", "exit " + compiled.exit());
         requireStage("compiler", compiled, request.timeout());
         String storeFailure = pkgCasStore(linkCache, programJar, request, diagnostics);
@@ -376,11 +392,14 @@ public final class DriverPipeline {
       // No driver progress chatter here either (see the frontend step):
       // GHC's own progress is the only verbose output.
       diagnostics.mark("assembly");
-      Subprocess.Outcome assembly = Subprocess.run(
-          assembleArgv(resources, programJar, building),
-          resources.installHome(),
-          request.timeout(),
-          Map.of());
+      Subprocess.Outcome assembly = inProcessBuildJvm()
+          ? runAssemblyInProcess(
+              assembleToolArgv(resources, programJar, building), resources)
+          : Subprocess.run(
+              assembleArgv(resources, programJar, building),
+              resources.installHome(),
+              request.timeout(),
+              Map.of());
       diagnostics.done("assembly", "exit " + assembly.exit());
       requireStage("assembly", assembly, request.timeout());
 
@@ -767,6 +786,113 @@ public final class DriverPipeline {
   }
 
   /**
+   * Resident-lane gate: when {@code ghcjvm.driver.inProcessBuildJvm} is
+   * {@code true} the driver runs its build-JVM stages (compiler,
+   * assembly) in-process instead of spawning a cold {@code java} per
+   * request. Only the resident worker
+   * ({@code ghcjvm.compiler.driver.ResidentSourceWorker}) sets this at
+   * startup; every other entry point leaves it unset and keeps the
+   * legacy cold-subprocess route byte-identical.
+   *
+   * <p>Timeouts stay honest: an overrunning in-process stage has no
+   * inner bound of its own; the resident worker's outer per-request
+   * bound governs and halts a stale JVM exactly like a stale child,
+   * surfacing the same {@code FAIL:COMPILE_TIMEOUT} verdict.
+   */
+  static final String IN_PROCESS_BUILD_JVM_PROPERTY = "ghcjvm.driver.inProcessBuildJvm";
+
+  static boolean inProcessBuildJvm() {
+    return Boolean.parseBoolean(
+        System.getProperty(IN_PROCESS_BUILD_JVM_PROPERTY, "false"));
+  }
+
+  /**
+   * The compiler tool argv the child {@code java} would receive after
+   * its launcher prefix ({@code java}, lease flags, {@code -cp},
+   * classpath, {@code ghcjvm.compiler.Main}). The in-process lane runs
+   * exactly these args through {@code Main.run}; the subprocess lane
+   * prepends the launcher prefix via {@link #compileArgv}.
+   */
+  static List<String> compileToolArgv(
+      Path programJar, List<Path> documents, List<Path> refDocs,
+      boolean requireEntry) {
+    List<String> argv = new ArrayList<>();
+    if (requireEntry) {
+      argv.add("--require-entry");
+    }
+    for (Path refDoc : refDocs) {
+      argv.add("--ref-doc");
+      argv.add(refDoc.toAbsolutePath().toString());
+    }
+    argv.add("--jar");
+    argv.add(programJar.toAbsolutePath().toString());
+    for (Path document : documents) {
+      argv.add(document.toAbsolutePath().toString());
+    }
+    return List.copyOf(argv);
+  }
+
+  /**
+   * Runs one compiler stage in-process and reports it in the same
+   * {@link Subprocess.Outcome} shape the subprocess lane returns, so
+   * the {@code requireStage} gates below observe identical inputs.
+   * {@code user.dir} is pinned to the install home for the call (the
+   * exact cwd a child would see) and restored afterwards; the stage's
+   * own stdout/stderr are captured, never mixed into our streams.
+   */
+  static Subprocess.Outcome runCompilerInProcess(
+      List<String> toolArgv, Resources resources) {
+    return runToolInProcess(toolArgv, resources, Main::run);
+  }
+
+  /**
+   * Runs one assembly stage in-process; same {@link Subprocess.Outcome}
+   * contract as {@link #runCompilerInProcess}.
+   */
+  static Subprocess.Outcome runAssemblyInProcess(
+      List<String> toolArgv, Resources resources) {
+    return runToolInProcess(toolArgv, resources, AssembleExecutable::run);
+  }
+
+  /** Shared capture/pin harness for the two in-process build stages. */
+  private static Subprocess.Outcome runToolInProcess(
+      List<String> toolArgv, Resources resources,
+      java.util.function.Function<String[], Integer> tool) {
+    PrintStream prevOut = System.out;
+    PrintStream prevErr = System.err;
+    String prevUserDir = System.getProperty("user.dir");
+    ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+    ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+    System.setOut(new PrintStream(outBuf, true, StandardCharsets.UTF_8));
+    System.setErr(new PrintStream(errBuf, true, StandardCharsets.UTF_8));
+    System.setProperty("user.dir", resources.installHome().toString());
+    int exit;
+    try {
+      exit = tool.apply(toolArgv.toArray(new String[0]));
+    } catch (RuntimeException | Error e) {
+      StringBuilder failure = new StringBuilder(e.toString()).append('\n');
+      for (StackTraceElement frame : e.getStackTrace()) {
+        failure.append("    at ").append(frame).append('\n');
+        if (failure.length() > 16_384) {
+          break;
+        }
+      }
+      return new Subprocess.Outcome(1,
+          outBuf.toString(StandardCharsets.UTF_8),
+          errBuf.toString(StandardCharsets.UTF_8) + failure, false, false, false);
+    } finally {
+      System.setOut(prevOut);
+      System.setErr(prevErr);
+      if (prevUserDir != null) {
+        System.setProperty("user.dir", prevUserDir);
+      }
+    }
+    return new Subprocess.Outcome(exit,
+        outBuf.toString(StandardCharsets.UTF_8),
+        errBuf.toString(StandardCharsets.UTF_8), false, false, false);
+  }
+
+  /**
    * Slice-2 profiling: backend build-JVM flags for this request,
    * derived from the request's profiling spellings (see {@link
    * CcsProfPhaseHook#compileJvmArgsFor} plus the Slice-4 scope property
@@ -799,34 +925,18 @@ public final class DriverPipeline {
     argv.add("-cp");
     argv.add(PruneSeam.buildClasspath(resources));
     argv.add("ghcjvm.compiler.Main");
-    if (requireEntry) {
-      argv.add("--require-entry");
-    }
-    for (Path refDoc : refDocs) {
-      argv.add("--ref-doc");
-      argv.add(refDoc.toAbsolutePath().toString());
-    }
-    argv.add("--jar");
-    argv.add(programJar.toAbsolutePath().toString());
-    for (Path document : documents) {
-      argv.add(document.toAbsolutePath().toString());
-    }
+    argv.addAll(compileToolArgv(programJar, documents, refDocs, requireEntry));
     return List.copyOf(argv);
   }
 
   /**
-   * {@code java <native-access> <lease> -cp ... AssembleExecutable
-   * --program ... --rts ... --dep ... --native ... --licenses ... --out ...}.
+   * The assembly tool argv the child {@code java} would receive after
+   * its launcher prefix. The in-process lane runs exactly these args
+   * through {@code AssembleExecutable.run}.
    */
-  private static List<String> assembleArgv(
+  static List<String> assembleToolArgv(
       Resources resources, Path programJar, Path building) {
     List<String> argv = new ArrayList<>();
-    argv.add(resources.javaExe().toString());
-    argv.add(NATIVE_ACCESS_FLAG);
-    argv.addAll(BUILD_JVM_OPTS);
-    argv.add("-cp");
-    argv.add(PruneSeam.buildClasspath(resources));
-    argv.add("ghcjvm.compiler.AssembleExecutable");
     argv.add("--program");
     argv.add(programJar.toAbsolutePath().toString());
     argv.add("--rts");
@@ -839,6 +949,23 @@ public final class DriverPipeline {
     argv.add(resources.licensesDir().toString());
     argv.add("--out");
     argv.add(building.toAbsolutePath().toString());
+    return List.copyOf(argv);
+  }
+
+  /**
+   * {@code java <native-access> <lease> -cp ... AssembleExecutable
+   * --program ... --rts ... --dep ... --native ... --licenses ... --out ...}.
+   */
+  static List<String> assembleArgv(
+      Resources resources, Path programJar, Path building) {
+    List<String> argv = new ArrayList<>();
+    argv.add(resources.javaExe().toString());
+    argv.add(NATIVE_ACCESS_FLAG);
+    argv.addAll(BUILD_JVM_OPTS);
+    argv.add("-cp");
+    argv.add(PruneSeam.buildClasspath(resources));
+    argv.add("ghcjvm.compiler.AssembleExecutable");
+    argv.addAll(assembleToolArgv(resources, programJar, building));
     return List.copyOf(argv);
   }
 

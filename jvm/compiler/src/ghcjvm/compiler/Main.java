@@ -333,7 +333,14 @@ public final class Main {
     sb.append('"');
   }
 
-  static int run(String[] argv) {
+  /**
+   * In-process entry for the resident driver lane (see
+   * {@code ghcjvm.compiler.driver.DriverPipeline}): identical to the
+   * subprocess entry, minus the exit call so a host JVM can serve many
+   * compilations. Never calls {@code System.exit}; returns the exit code
+   * the CLI would have produced.
+   */
+  public static int run(String[] argv) {
     Trace trace = null;
     for (int i = 0; i < argv.length; i++) {
       if ((argv[i].equals("--jar") || argv[i].equals("--boot-docs") || argv[i].equals("--ref-doc")

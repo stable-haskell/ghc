@@ -64,6 +64,13 @@ public final class ResidentSourceWorker {
   private ResidentSourceWorker() {}
 
   public static void main(String[] args) throws Exception {
+    // Resident-lane gate (see DriverPipeline#inProcessBuildJvm): this
+    // JVM serves every request, so the compiler and assembly stages run
+    // in-process instead of paying a cold JVM spawn per compile. The
+    // property never leaves this JVM (child argv is untouched), so the
+    // cold CLI path keeps its subprocess route byte-identical.
+    System.setProperty(
+        DriverPipeline.IN_PROCESS_BUILD_JVM_PROPERTY, "true");
     PrintStream protocolOut = System.out;
     BufferedReader in = new BufferedReader(
         new InputStreamReader(System.in, StandardCharsets.UTF_8));
