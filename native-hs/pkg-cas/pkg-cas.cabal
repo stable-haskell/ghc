@@ -20,6 +20,7 @@ library
     , PkgCasPhaseHook
     , PkgCasWriter
     , PkgCasReader
+    , PkgCasUnitLoader
   build-depends:
       base >= 4.14 && < 5
     , bytestring
@@ -44,6 +45,20 @@ executable PkgCasCheck
     , filepath
     , pkg-cas
     , unix
+  ghc-options:
+    -O1 -Wall -Werror -Wcompat
+    -Wincomplete-uni-patterns -Wincomplete-record-updates
+    -Widentities -Wredundant-constraints -Wmissing-export-lists
+  default-language: Haskell2010
+
+executable PkgCasP1CutoverCheck
+  main-is:          PkgCasP1CutoverCheck.hs
+  hs-source-dirs:   .
+  build-depends:
+      base >= 4.14 && < 5
+    , bytestring
+    , containers
+    , pkg-cas
   ghc-options:
     -O1 -Wall -Werror -Wcompat
     -Wincomplete-uni-patterns -Wincomplete-record-updates
