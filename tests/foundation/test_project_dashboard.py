@@ -541,6 +541,149 @@ class PriorityResourceTriadTest(unittest.TestCase):
         self.assertIn("P0 Unblockers:", html)
 
 
+class GanttAndCommitHoverTest(unittest.TestCase):
+    """+ / - / regression triad for WO-DASHBOARD-GANTT-COMMIT-HOVER (INV-QUAL-007)."""
+
+    @staticmethod
+    def _slice(sid, state="READY_PARALLEL", rc="M", est=30, dep="none"):
+        return {"id": sid, "title": f"Slice {sid}", "state": state,
+                "resource_class": rc, "est_min": est, "dep": dep}
+
+    @staticmethod
+    def _track(tid, deps=(), status="ACTIVE", priority="P1", slices=()):
+        return {"id": tid, "title": f"Title {tid}",
+                "short_title": tid[:12], "status": status,
+                "engine_pct": 50, "prod_pct": 40,
+                "evidence": "e", "blocker": "b",
+                "depends_on": list(deps), "priority": priority,
+                "missing_to_100": [dict(s) for s in slices]}
+
+    @staticmethod
+    def _by_id(gantt):
+        return {i["id"]: i for i in gantt["items"]}
+
+    def test_positive_intra_track_dep_ordering(self):
+        tracks = [self._track("t1", slices=[
+            self._slice("a1", est=30), self._slice("a2", est=20, dep="a1")])]
+        by = self._by_id(render.compute_gantt_schedule(tracks))
+        self.assertGreaterEqual(by["a2"]["start_min"], by["a1"]["end_min"])
+        self.assertEqual(by["a2"]["end_min"] - by["a2"]["start_min"], 20)
+
+    def test_positive_inter_track_depends_on_ordering(self):
+        parent = self._track("pa", priority="P0", slices=[
+            self._slice("p1", rc="L", est=60)])
+        child = self._track("ch", deps=["pa"], priority="P1", slices=[
+            self._slice("c1", rc="L", est=30)])
+        by = self._by_id(render.compute_gantt_schedule([parent, child]))
+        self.assertGreaterEqual(by["c1"]["start_min"], by["p1"]["end_min"])
+
+    def test_positive_h_build_lock_serialized(self):
+        tracks = [self._track("t1", priority="P0", slices=[
+            self._slice("h1", rc="H", est=60),
+            self._slice("h2", rc="H", est=45)])]
+        items = render.compute_gantt_schedule(tracks)["items"]
+        self.assertEqual(len(items), 2)
+        for it in items:
+            self.assertEqual(it["lane"], "BuildLock-1")
+        a, b = items
+        self.assertTrue(a["end_min"] <= b["start_min"]
+                        or b["end_min"] <= a["start_min"])
+
+    def test_positive_lm_packs_concurrently(self):
+        tracks = [self._track("t1", slices=[
+            self._slice(f"l{i}", rc="L", est=30) for i in range(6)])]
+        items = render.compute_gantt_schedule(tracks)["items"]
+        self.assertEqual(len(items), 6)
+        self.assertTrue(all(i["start_min"] == 0 for i in items))
+        self.assertEqual(len({i["lane"] for i in items}), 6)
+        self.assertTrue(all(i["lane"].startswith("Local-") for i in items))
+
+    def test_positive_in_flight_first(self):
+        tracks = [self._track("t1", slices=[
+            self._slice("ready", state="READY_PARALLEL", est=30),
+            self._slice("hot", state="IN_FLIGHT", est=30)])]
+        by = self._by_id(
+            render.compute_gantt_schedule(tracks, local_lm_slots=1))
+        self.assertEqual(by["hot"]["start_min"], 0)
+        self.assertGreaterEqual(by["ready"]["start_min"], by["hot"]["end_min"])
+
+    def test_positive_rendered_cards_and_hover(self):
+        ctx = _live_context()
+        html = render.render_html(ctx)
+        flat = html.replace(" ", "")
+        for token in (".gantt-card", ".gantt-bar", 'id="commit-tip"',
+                      'id="gantt-tip"', "ByLane", "Est.Makespan:",
+                      "EffectiveParallelism:", "BuildLock-1", "Local-6",
+                      "Remote-2", "position:fixed", "text-overflow:ellipsis"):
+            self.assertIn(token.replace(" ", ""), flat, token)
+        self.assertNotIn("position:absolute", flat)
+        self.assertNotIn("<lititle=", flat)
+        self.assertIn('class="feed"', html)
+        self.assertIn("data-full-sha", html)
+        recent = ctx["commits"]["recent"]
+        self.assertTrue(recent)
+        first = recent[0]
+        for key in ("full_sha", "author", "body"):
+            self.assertIn(key, first, key)
+        self.assertEqual(len(first["full_sha"]), 40)
+        self.assertLessEqual(len(first["body"]), 1200)
+        self.assertIn(f'data-full-sha="{first["full_sha"]}"', html)
+        snap = render.render_snapshot(ctx)
+        self.assertIn("gantt", snap)
+        self.assertIn("makespan_min", snap["gantt"])
+        self.assertIn("items", snap["gantt"])
+
+    def test_negative_cycle_and_bad_est_fail_closed(self):
+        import math
+        tracks = [
+            self._track("a", deps=["b"], slices=[
+                self._slice("a1", est=0),
+                self._slice("a2", est=-5)]),
+            self._track("b", deps=["a"], slices=[
+                self._slice("b1", est=None),
+                self._slice("b2", est="30"),
+                self._slice("b3", est=True)]),
+        ]
+        gantt = render.compute_gantt_schedule(tracks)
+        self.assertEqual(len(gantt["items"]), 5)
+        self.assertGreaterEqual(gantt["makespan_min"], 0)
+        self.assertTrue(math.isfinite(gantt["parallelism_factor"]))
+        # Zero-work schedule must not divide by zero.
+        empty = render.compute_gantt_schedule(
+            [self._track("z", slices=[self._slice("z1", est=0)])])
+        self.assertEqual(empty["makespan_min"], 0)
+        self.assertEqual(empty["parallelism_factor"], 1.0)
+
+    def test_negative_hostile_commit_body_escaped(self):
+        ctx = _live_context()
+        ctx["commits"]["recent"][0]["body"] = "<script>alert(1)</script>"
+        ctx["commits"]["recent"][0]["subject"] = 'XSS <img src=x onerror=alert(2)>'
+        html = render.render_html(ctx)
+        self.assertNotIn("<script>alert", html)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
+        self.assertIn("&lt;img", html)
+        self.assertNotIn("<lititle=", html.replace(" ", ""))
+        problems = render.check_outputs(
+            html, render.render_md(ctx), render.render_snapshot(ctx))
+        self.assertEqual(problems, [])
+
+    def test_regression_check_audit_and_gantt_determinism(self):
+        self.assertEqual(
+            render.main(["--repo-root", str(REPO), "--check",
+                         "--audit-breakdown"]), 0)
+        ctx = _live_context()
+        html = render.render_html(ctx)
+        self.assertEqual(render.render_html(ctx), html)
+        self.assertLessEqual(len(render.JS.splitlines()), 80)
+        gantt = render.render_snapshot(ctx)["gantt"]
+        for key in ("makespan_min", "total_work_min", "parallelism_factor",
+                    "projected_done_utc", "lanes", "items", "slots"):
+            self.assertIn(key, gantt, key)
+        self.assertEqual(len(gantt["lanes"]), 9)
+        crit = [i for i in gantt["items"] if i["is_critical"]]
+        self.assertTrue(crit)
+
+
 class HourlyCommitChartTest(unittest.TestCase):
     """+ / - / regression triad for hourly commit heatmap (INV-QUAL-007)."""
 

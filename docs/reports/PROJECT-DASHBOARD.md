@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `4d032d7e8` - feat/dashboard-hourly-commits - Generated 2026-11-27 01:04 UTC.
+HEAD `9866aca49` - feat/dashboard-gantt-and-commit-hover - Generated 2026-11-27 01:14 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
 - Island consolidation: 228 -> 21 dirs (95.8% retired)
 - TODO: 138 / 162 (85.2% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 178 commits / 24h; 22 worktrees tracked
+- Fleet: 180 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 178 commits; 72h: 319; 14d: 862; peak 20/hr at 2026-11-14T01.
+Last 24h: 180 commits; 72h: 321; 14d: 864; peak 20/hr at 2026-11-14T01.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -61,6 +61,8 @@ Capacity and priority: P0 unblockers: 8 slices (2 IN_FLIGHT, 6 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `9866aca49` 2026-11-27 10:04 [GEN] Dashboard: hourly commit activity heatmap and 72h bar chart
+- `2ce50adda` 2026-11-27 09:53 [STACKAGE] feat(ecosystem): flagship strict-State/CPS-parser live parity Slice 7
 - `4d032d7e8` 2026-11-27 09:53 [GEN] feat(ghcd): Slice 7 multi-module check and cross-module DAP stepping
 - `d16ac54e7` 2026-11-27 09:02 [PIXEL] fix(driver): close driver pixel FAIL cluster without test-name special-casing
 - `238aff36c` 2026-11-27 09:01 [PERF] perf(rts,w43): enterFromStack reads shared sealed count tables, back under FreqInlineSize
@@ -95,8 +97,6 @@ Capacity and priority: P0 unblockers: 8 slices (2 IN_FLIGHT, 6 READY_PARALLEL); 
 - `6b4eddd14` 2026-11-27 06:13 [GEN] fix(closure): include GHC.Internal.CString for desugarer string-literal workers
 - `bf40cbf50` 2026-11-27 06:32 [CONSOLIDATION] refactor(native-hs): fold micro-islands and update folded test paths
 - `a3e216761` 2026-11-27 06:10 [PERF] perf(compiler,rts,w43): selector known-unevaluated shorten skips redundant slot acquire
-- `6362cbd7d` 2026-11-27 04:44 [STACKAGE] feat(lane7d): flagship live-exec slice 2 — cabal solver + pandoc renderer kernel probes (WO-FLAGSHIP-LIVE-EXEC-SLICE2)
-- `1af38e6cd` 2026-11-27 06:35 [GEN] chore(dashboard): 06:35 JST 2h refresh with 4-host live telemetry
 
 ## Dependency Graph
 
@@ -149,11 +149,56 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ccs-profiling ghcd-daemon jvm-performance mstg-multibackend pure-th qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
+
+
+## Estimated Timeline (Gantt)
+
+Est. makespan: 26.0h (done ~2026-11-28 03:14 UTC); total work: 54.6h; effective parallelism: 2.1x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+
+- zero-io-pkg-cas/pkgcas-p1-cutover: +0h00m -> +1h30m on BuildLock-1 [P0 H 90m]
+- cas-declscc/cas-wire-driver: +0h00m -> +0h45m on Local-1 [P0 M 45m]
+- cas-declscc/cas-ghc-lib: +0h00m -> +0h20m on Local-2 [P0 L 20m]
+- zero-io-pkg-cas/pkgcas-cpp-oracle: +0h00m -> +0h25m on Local-3 [P0 L 25m]
+- ghcd-daemon/ghcd-jcstress: +0h00m -> +0h45m on Local-4 [P0 M 45m]
+- pure-th/pureth-burndown: +0h00m -> +3h00m on Remote-1 [P0 X 180m] [critical]
+- cas-declscc/cas-boot207: +1h30m -> +3h30m on BuildLock-1 [P0 H 120m]
+- pure-th/pureth-corpus: +3h00m -> +4h00m on Local-1 [P0 M 60m] [critical]
+- mstg-multibackend/mb-canon-exec: +3h30m -> +6h30m on BuildLock-1 [P1 H 180m]
+- mstg-multibackend/mb-s390x: +3h30m -> +4h15m on Local-2 [P1 M 45m]
+- jvm-performance/perf-bignum: +3h30m -> +4h00m on Local-3 [P2 M 30m]
+- jvm-performance/perf-conc: +3h30m -> +4h00m on Local-4 [P2 M 30m]
+- jvm-performance/perf-unwind: +3h30m -> +4h00m on Local-5 [P2 M 30m]
+- jvm-performance/perf-w41-promo: +6h30m -> +8h00m on BuildLock-1 [P2 H 90m]
+- zero-io-pkg-cas/pkgcas-dynamic-too: +8h00m -> +9h30m on BuildLock-1 [P0 H 90m]
+- ghcd-daemon/ghcd-fuzz207: +9h30m -> +11h30m on BuildLock-1 [P0 H 120m]
+- testsuite-pixel/pixel-triage: +9h30m -> +10h30m on Local-1 [P1 M 60m]
+- testsuite-pixel/pixel-graal-o2: +9h30m -> +14h30m on Remote-1 [P1 X 300m] [critical]
+- ghcd-daemon/ghcd-single-binary: +11h30m -> +12h30m on BuildLock-1 [P0 H 60m]
+- mstg-multibackend/mb-dotnet: +12h30m -> +15h00m on BuildLock-1 [P1 H 150m]
+- ghcd-daemon/ghcd-hls-wrapper: +12h30m -> +12h50m on Local-1 [P0 L 20m]
+- ccs-profiling/ccs-frontend-wire: +12h50m -> +13h20m on Local-1 [P2 M 30m]
+- qual-consolidation/qual-folds: +12h50m -> +13h10m on Local-2 [P2 L 20m]
+- qual-consolidation/qual-flags: +12h50m -> +13h05m on Local-3 [P2 L 15m]
+- qual-consolidation/qual-notes: +12h50m -> +13h05m on Local-4 [P2 L 15m]
+- qual-consolidation/qual-unified: +13h10m -> +13h55m on Local-2 [P2 M 45m]
+- ccs-profiling/ccs-prof-ways: +13h20m -> +17h20m on Remote-2 [P2 X 240m]
+- jvm-performance/perf-tier5: +15h00m -> +17h00m on BuildLock-1 [P2 H 120m]
+- stackage-conformance/stackage-ffi: +15h00m -> +15h40m on Local-1 [P2 M 40m]
+- stackage-conformance/stackage-wave5: +15h00m -> +20h00m on Remote-1 [P2 X 300m] [critical]
+- stackage-conformance/stackage-pixel: +20h00m -> +24h00m on Remote-1 [P2 X 240m] [critical]
+- flagship-apps/flag-cardano: +24h00m -> +26h00m on Local-1 [P2 M 120m] [critical]
+- flagship-apps/flag-simplex: +24h00m -> +25h30m on Local-2 [P2 M 90m]
+- flagship-apps/flag-cabal: +24h00m -> +25h00m on Local-3 [P2 M 60m]
+- flagship-apps/flag-ghcup: +24h00m -> +25h00m on Local-4 [P2 M 60m]
+- flagship-apps/flag-pandoc: +24h00m -> +25h00m on Local-5 [P2 M 60m]
+- flagship-apps/flag-shellcheck: +24h00m -> +24h30m on Local-6 [P2 M 30m]
 
 ## Recent master Landings
 
+- `9866aca49` 2026-11-27 10:04 [GEN] Dashboard: hourly commit activity heatmap and 72h bar chart
+- `2ce50adda` 2026-11-27 09:53 [STACKAGE] feat(ecosystem): flagship strict-State/CPS-parser live parity Slice 7
 - `4d032d7e8` 2026-11-27 09:53 [GEN] feat(ghcd): Slice 7 multi-module check and cross-module DAP stepping
 - `d16ac54e7` 2026-11-27 09:02 [PIXEL] fix(driver): close driver pixel FAIL cluster without test-name special-casing
 - `238aff36c` 2026-11-27 09:01 [PERF] perf(rts,w43): enterFromStack reads shared sealed count tables, back under FreqInlineSize
@@ -188,8 +233,6 @@ flowchart LR
 - `6b4eddd14` 2026-11-27 06:13 [GEN] fix(closure): include GHC.Internal.CString for desugarer string-literal workers
 - `bf40cbf50` 2026-11-27 06:32 [CONSOLIDATION] refactor(native-hs): fold micro-islands and update folded test paths
 - `a3e216761` 2026-11-27 06:10 [PERF] perf(compiler,rts,w43): selector known-unevaluated shorten skips redundant slot acquire
-- `6362cbd7d` 2026-11-27 04:44 [STACKAGE] feat(lane7d): flagship live-exec slice 2 — cabal solver + pandoc renderer kernel probes (WO-FLAGSHIP-LIVE-EXEC-SLICE2)
-- `1af38e6cd` 2026-11-27 06:35 [GEN] chore(dashboard): 06:35 JST 2h refresh with 4-host live telemetry
 
 ## Remote Hosts
 

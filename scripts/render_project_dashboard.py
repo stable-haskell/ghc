@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import heapq
 import html
 import json
 import math
@@ -352,21 +353,29 @@ def bucket_hourly_commits(lines: list[str] | None,
 
 
 def collect_commits(repo: Path) -> dict:
-    last12: list[dict] = []
+    # Note [Commit feed metadata]: one `git log` call fetches all 36 rows
+    # with full metadata (no per-commit subprocesses). Records are split on
+    # \x1e and fields on \x1f; bodies are stripped and capped at 1200 chars.
+    recent: list[dict] = []
     raw = _run(
-        ["git", "log", "-n", "36", "--format=%h%x1f%ad%x1f%s",
+        ["git", "log", "-n", "36",
+         "--format=%H%x1f%h%x1f%ad%x1f%an%x1f%s%x1f%b%x1e",
          "--date=format:%Y-%m-%d %H:%M"],
         cwd=repo, timeout=20,
     )
     if raw:
-        for line in raw.splitlines():
-            parts = line.split("\x1f")
-            if len(parts) != 3:
+        for record in raw.split("\x1e"):
+            parts = record.strip("\n").split("\x1f")
+            if len(parts) != 6:
                 continue
-            sha, when, subject = parts
-            last12.append({"sha": sha.strip(), "when": when.strip(),
-                           "subject": subject.strip(),
-                           "domain": infer_domain(subject)})
+            full_sha, sha, when, author, subject, body = parts
+            subject = subject.strip()
+            recent.append({"sha": sha.strip(), "when": when.strip(),
+                           "subject": subject,
+                           "domain": infer_domain(subject),
+                           "full_sha": full_sha.strip(),
+                           "author": author.strip(),
+                           "body": body.strip()[:1200]})
     day = _run(["git", "log", "--since=24 hours ago", "--oneline"],
                cwd=repo, timeout=20)
     head = _run(["git", "rev-parse", "--short=9", "HEAD"], cwd=repo, timeout=10)
@@ -379,7 +388,7 @@ def collect_commits(repo: Path) -> dict:
     hourly_lines = hourly_raw.splitlines() if hourly_raw else []
     buckets = bucket_hourly_commits(hourly_lines)
     return {
-        "recent": last12,
+        "recent": recent,
         "commits_24h": len(day.splitlines()) if day and day.strip() else 0,
         "head": (head or "").strip(),
         "branch": (branch or "").strip() or "master",
@@ -1257,6 +1266,167 @@ def render_dep_graph_section(ctx: dict) -> str:
         f"{render_dep_tracks_svg(ctx)}{render_dep_slices_svg(ctx)}</section>")
 
 
+def _gantt_bar_fill(state: str, priority: object) -> str:
+    if state == "IN_FLIGHT":
+        return "gb-flight"
+    return {"P0": "gb-p0", "P1": "gb-p1"}.get(
+        priority if isinstance(priority, str) else "", "gb-p2")
+
+
+def _gantt_clock(epoch: int, offset_h: int) -> str:
+    try:
+        dt = datetime.datetime.fromtimestamp(
+            int(epoch) + int(offset_h) * 3600,
+            tz=datetime.timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "--:--"
+    return dt.strftime("%H:%M")
+
+
+def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
+                    anchor_epoch: int, label_w: int = 176,
+                    prefix: str = "g") -> str:
+    # Note [Gantt SVG]: one shared geometry helper serves the by-lane and
+    # by-track views. Bars carry schedule facts in data-* attributes for the
+    # position:fixed #gantt-tip card; labels are clipped to their bar via
+    # clipPath so long titles never overflow.
+    top, row_h, hour_px = 30, 28, 90
+    plot_w = 180
+    if items:
+        plot_w = max(180.0, max(i["end_min"] for i in items) / 60.0 * hour_px)
+    svg_w = label_w + plot_w + 16
+    svg_h = top + len(rows) * row_h + 8
+    row_of = {rid: idx for idx, (rid, _label) in enumerate(rows)}
+    parts = [f'<svg viewBox="0 0 {svg_w:.0f} {svg_h}" width="100%" role="img"'
+             ' aria-label="estimated completion timeline">']
+    hours = int(plot_w // hour_px) + 1
+    for h in range(hours + 1):
+        x = label_w + h * hour_px
+        if x > label_w + plot_w + 1:
+            break
+        parts.append(
+            f'<line x1="{x:.1f}" y1="{top - 6}" x2="{x:.1f}" y2="{svg_h - 4}"'
+            ' stroke="var(--border-hairline)" stroke-width="1"/>')
+        clock = _gantt_clock(anchor_epoch, h)
+        tag = f"Now {clock}" if h == 0 else f"+{h}h {clock}"
+        parts.append(
+            f'<text class="gantt-axis" x="{x + 3:.1f}" y="20">{_esc(tag)}</text>')
+    for rid, label in rows:
+        y = top + row_of[rid] * row_h
+        parts.append(
+            f'<text class="gantt-lane-label" x="{label_w - 8:.0f}" y="{y + 18:.0f}"'
+            f' text-anchor="end">{_esc(label)}</text>')
+    for b, it in enumerate(items):
+        rid = it.get("_row", it["lane"])
+        if rid not in row_of:
+            continue
+        y = top + row_of[rid] * row_h + 5
+        x = label_w + it["start_min"] / 60.0 * hour_px
+        w = max(it["end_min"] - it["start_min"], 0) / 60.0 * hour_px
+        w = max(w, 4.0)
+        fill = _gantt_bar_fill(it["state"], it["priority"])
+        stroke = ('stroke="var(--text-primary)" stroke-width="1.4"'
+                   if it["is_critical"] else 'stroke="none"')
+        tip = (f'{it["id"]}: {it["title"]} [{it["track_id"]} '
+               f'{it["priority"] or "n/a"} {it["resource_class"]} '
+               f'{it["est_min"]}m] {it["window"]} on {it["lane"]}')
+        parts.append(
+            f'<clipPath id="{prefix}gclip{b}"><rect x="{x:.1f}" y="{y:.1f}" '
+            f'width="{w:.1f}" height="18" rx="4"/></clipPath>')
+        parts.append(
+            f'<rect class="gantt-bar {fill}" x="{x:.1f}" y="{y:.1f}" '
+            f'width="{w:.1f}" height="18" rx="4" {stroke} '
+            f'data-id="{_esc(it["id"])}" data-t="{_esc(it["title"])}" '
+            f'data-tr="{_esc(it["track_id"])}" '
+            f'data-p="{_esc(it["priority"] or "n/a")}" '
+            f'data-rc="{_esc(it["resource_class"])}" '
+            f'data-est="{int(it["est_min"])}" '
+            f'data-win="{_esc(it["window"])}" '
+            f'data-lane="{_esc(it["lane"])}"><title>{_esc(tip)}</title></rect>')
+        if w >= 64:
+            parts.append(
+                f'<text class="gantt-bar-label" x="{x + 6:.1f}" y="{y + 13:.1f}"'
+                f' clip-path="url(#{prefix}gclip{b})">{_esc(it["id"])}</text>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def render_gantt_section(ctx: dict) -> str:
+    g = ctx.get("gantt") or compute_gantt_schedule(ctx["tracks"])
+    items = [dict(i) for i in g.get("items", [])]
+    slots = g.get("slots", {})
+    lm_n = slots.get("local_lm", 6)
+    h_n = slots.get("local_h", 1)
+    x_n = slots.get("remote_x", 2)
+    for it in items:
+        it["_row"] = it["lane"]
+    lane_rows = [(lane, lane) for lane in g.get("lanes", [])]
+    lane_svg = _gantt_bars_svg(items, lane_rows, int(g.get("anchor_epoch", 0)),
+                               prefix="gl")
+    # By-track view: greedy sub-row packing per track so concurrent bars in
+    # one track never paint over each other.
+    track_order = [t["id"] for t in ctx["tracks"]
+                   if isinstance(t, dict) and t.get("status") != "DONE"
+                   and any(i["track_id"] == t.get("id") for i in items)]
+    depth = 1
+    per_track: dict[str, list[dict]] = {tid: [] for tid in track_order}
+    for it in sorted(items, key=lambda i: (i["start_min"], i["end_min"],
+                                           i["id"])):
+        per_track.setdefault(it["track_id"], []).append(it)
+    for tid in per_track:
+        ends: list[int] = []
+        for it in per_track[tid]:
+            slot = next((s for s, e in enumerate(ends) if e <= it["start_min"]),
+                        len(ends))
+            if slot == len(ends):
+                ends.append(it["end_min"])
+            else:
+                ends[slot] = it["end_min"]
+            it["_row"] = f"{tid}#{slot}"
+        depth = max(depth, len(ends))
+    track_rows = [(f"{tid}#{s}", f"{tid} · {s + 1}" if depth > 1 else tid)
+                  for tid in track_order for s in range(depth)]
+    track_svg = _gantt_bars_svg(items, track_rows,
+                                int(g.get("anchor_epoch", 0)), prefix="gt")
+    makespan_h = g["makespan_min"] / 60.0
+    total_h = g["total_work_min"] / 60.0
+    pills = (
+        '<div class="hm-pills">'
+        f'<span class="pill amber">Est. Makespan: {makespan_h:.1f}h</span>'
+        f'<span class="pill blue">Total Work: {total_h:.1f}h</span>'
+        f'<span class="pill green">Effective Parallelism: '
+        f'{g["parallelism_factor"]:.1f}x</span>'
+        f'<span class="pill slate">Model: {lm_n} Local L/M &#183; {h_n} '
+        f'Build Lock &#183; {x_n} Remote -j8</span>'
+        f'<span class="pill slate">Done ~{_esc(g["projected_done_utc"])}</span>'
+        "</div>")
+    body = (f"{pills}"
+            '<div class="controls gantt-toggle">'
+            '<button data-g="lane" class="on">By Lane '
+            f'({len(g.get("lanes", []))} capacity lanes)</button>'
+            '<button data-g="track">By Track '
+            f'({len(track_order)} tracks)</button>'
+            '<span class="legend"><span><span class="sw" '
+            'style="background:#10b981"></span>IN_FLIGHT</span><span>'
+            '<span class="sw" style="background:#f59e0b"></span>P0</span><span>'
+            '<span class="sw" style="background:#0ea5e9"></span>P1</span><span>'
+            '<span class="sw" style="background:#64748b"></span>P2</span><span>'
+            '<span class="sw" style="background:none;border:1px solid '
+            'var(--text-primary)"></span>critical</span></span></div>'
+            f'<div id="gantt-lane" class="hm-grid-wrap">{lane_svg}</div>'
+            f'<div id="gantt-track" class="hm-grid-wrap" style="display:none">'
+            f"{track_svg}</div>"
+            '<div id="gantt-tip" role="tooltip"></div>')
+    if not items:
+        body = (f"{pills}<p class=\"k-sub\">No remaining slices - "
+                "all tracks DONE.</p>"
+                '<div id="gantt-tip" role="tooltip"></div>')
+    return ('<section><h2>Estimated Completion Timeline (Gantt) '
+            '<span class="side">critical-path list schedule - hover a bar, '
+            "outline marks critical slices</span></h2>"
+            f'<div class="card gantt-card">{body}</div></section>')
+
+
 def render_dep_mermaid(ctx: dict) -> str:
     live = live_working_map(ctx)
     working = dep_working_ids(ctx["tracks"], live)
@@ -1356,6 +1526,242 @@ def capacity_summary(tracks: list[dict]) -> dict:
     return out
 
 
+# ---------------------------------------------------------------------------
+# Estimated timeline: critical-path list scheduler (WO-DASHBOARD-GANTT-COMMIT-HOVER)
+# ---------------------------------------------------------------------------
+
+# Note [Gantt scheduler]: pure deterministic list scheduler over the
+# remaining-work DAG. A slice is ready when its intra-track `dep` (matched
+# against a real slice id, same track first, any track as fallback) is
+# complete AND every slice of its parent track's non-DONE `depends_on`
+# tracks is complete. Unknown resource classes land on the local pool and
+# invalid `est_min` values schedule as zero-duration ticks, so corrupt input
+# degrades the estimate instead of raising. Deadlocks (dependency cycles)
+# are broken deterministically by waiving the unmet prerequisites of the
+# highest-priority blocked slice, so scheduling ALWAYS terminates.
+PRIORITY_RANK = {"P0": 0, "P1": 1, "P2": 2}
+GANTT_LANES_LM = tuple(f"Local-{i + 1}" for i in range(6))
+GANTT_LANES_H = ("BuildLock-1",)
+GANTT_LANES_X = ("Remote-1", "Remote-2")
+GANTT_POOL_OF = {"L": "lm", "M": "lm", "H": "h", "X": "x"}
+
+
+def _gantt_est(value: object) -> int:
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int) and value > 0:
+        return value
+    return 0
+
+
+def _fmt_offset(mins: int) -> str:
+    mins = max(0, int(mins))
+    return f"+{mins // 60}h{mins % 60:02d}m"
+
+
+def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
+                           local_h_slots: int = 1, remote_x_slots: int = 2,
+                           now: datetime.datetime | None = None) -> dict:
+    """Schedule non-DONE tracks' remaining slices onto capacity lanes.
+
+    Returns items with ``start_min``/``end_min``/``lane``/``is_critical``
+    plus ``makespan_min``, ``total_work_min``, ``parallelism_factor`` and
+    ``projected_done_utc`` anchored at ``now`` (generation time).
+    """
+    lm_n = max(1, int(local_lm_slots)) if isinstance(local_lm_slots, int) \
+        and not isinstance(local_lm_slots, bool) else 6
+    h_n = max(1, int(local_h_slots)) if isinstance(local_h_slots, int) \
+        and not isinstance(local_h_slots, bool) else 1
+    x_n = max(1, int(remote_x_slots)) if isinstance(remote_x_slots, int) \
+        and not isinstance(remote_x_slots, bool) else 2
+    lanes = {"lm": [f"Local-{i + 1}" for i in range(lm_n)],
+             "h": [f"BuildLock-{i + 1}" for i in range(h_n)],
+             "x": [f"Remote-{i + 1}" for i in range(x_n)]}
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=datetime.timezone.utc)
+    anchor = now.astimezone(datetime.timezone.utc).replace(second=0,
+                                                           microsecond=0)
+
+    order_tracks = [t for t in tracks
+                    if isinstance(t, dict) and t.get("status") != "DONE"
+                    and isinstance(t.get("id"), str)]
+    nodes: dict[tuple[str, str], dict] = {}
+    for t in order_tracks:
+        tid = t["id"]
+        pri = t.get("priority") if t.get("priority") in PRIORITIES else None
+        for m in t.get("missing_to_100", []) or []:
+            if not isinstance(m, dict) or not isinstance(m.get("id"), str):
+                continue
+            rc = m.get("resource_class")
+            rc = rc if rc in RESOURCE_CLASSES else "L"
+            nodes[(tid, m["id"])] = {
+                "track_id": tid,
+                "track_title": str(t.get("short_title") or t.get("title", tid)),
+                "id": m["id"], "title": str(m.get("title", m["id"])),
+                "state": m.get("state") if m.get("state") in STATES
+                else "DEP_GATED",
+                "dep": m.get("dep"), "priority": pri,
+                "resource_class": rc, "dur": _gantt_est(m.get("est_min")),
+            }
+    by_track: dict[str, list[tuple[str, str]]] = {}
+    for key in nodes:
+        by_track.setdefault(key[0], []).append(key)
+    slice_ids: dict[str, list[tuple[str, str]]] = {}
+    for key in nodes:
+        slice_ids.setdefault(key[1], []).append(key)
+
+    def _track_done_gate(tid: str) -> bool:
+        for t in tracks:
+            if isinstance(t, dict) and t.get("id") == tid:
+                return t.get("status") == "DONE"
+        return True
+
+    prereqs: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    for key, s in nodes.items():
+        pre: set[tuple[str, str]] = set()
+        dep = s["dep"]
+        if isinstance(dep, str) and dep not in ("", "none"):
+            same = (s["track_id"], dep)
+            if same in nodes:
+                pre.add(same)
+            elif dep in slice_ids:
+                pre.update(sorted(slice_ids[dep]))
+        for t in order_tracks:
+            if t.get("id") != s["track_id"]:
+                continue
+            for d in t.get("depends_on", []) or []:
+                if not isinstance(d, str) or _track_done_gate(d):
+                    continue
+                pre.update(by_track.get(d, []))
+        pre.discard(key)
+        prereqs[key] = pre
+    succ: dict[tuple[str, str], set[tuple[str, str]]] = {k: set() for k in nodes}
+    for key, pre in prereqs.items():
+        for p in pre:
+            if p in succ:
+                succ[p].add(key)
+
+    def _fanout(key: tuple[str, str]) -> int:
+        seen: set[tuple[str, str]] = set()
+        stack = list(succ.get(key, ()))
+        while stack:
+            cur = stack.pop()
+            if cur in seen or cur not in nodes:
+                continue
+            seen.add(cur)
+            stack.extend(succ.get(cur, ()))
+        return len(seen)
+
+    fanout = {k: _fanout(k) for k in nodes}
+
+    def _rank(key: tuple[str, str]) -> tuple:
+        s = nodes[key]
+        pri = PRIORITY_RANK.get(s["priority"], 3) \
+            if s["priority"] in PRIORITIES else 3
+        return (0 if s["state"] == "IN_FLIGHT" else 1, pri,
+                -fanout[key], -s["dur"], s["id"], s["track_id"])
+
+    # Critical path (CPM) over the enforced edge set: Kahn topological order
+    # with sorted-id tie-break; cyclic leftovers append in sorted order so
+    # the analysis itself always terminates.
+    indeg = {k: len(v) for k, v in prereqs.items()}
+    zero = sorted(k for k, d in indeg.items() if d == 0)
+    topo: list[tuple[str, str]] = []
+    while zero:
+        winner = zero.pop(0)
+        topo.append(winner)
+        for nxt in sorted(succ[winner]):
+            indeg[nxt] -= 1
+            if indeg[nxt] == 0:
+                zero.append(nxt)
+        zero.sort()
+    for key in sorted(set(nodes) - set(topo)):
+        topo.append(key)
+    earliest = {k: 0 for k in nodes}
+    for key in topo:
+        for nxt in succ[key]:
+            if earliest[nxt] < earliest[key] + nodes[key]["dur"]:
+                earliest[nxt] = earliest[key] + nodes[key]["dur"]
+    cpm_span = max([earliest[k] + nodes[k]["dur"] for k in nodes] or [0])
+    latest = {k: cpm_span - nodes[k]["dur"] for k in nodes}
+    for key in reversed(topo):
+        for nxt in succ[key]:
+            cand = latest[nxt] - nodes[key]["dur"]
+            if latest[key] > cand:
+                latest[key] = cand
+    critical = {k: (latest[k] - earliest[k] <= 0) for k in nodes}
+
+    # Event-driven list scheduling with deterministic deadlock waiver.
+    lane_free = {lane: 0 for pool in lanes.values() for lane in pool}
+    completed: set[tuple[str, str]] = set()
+    unscheduled = set(nodes)
+    in_progress: list[tuple[int, tuple[str, str]]] = []
+    start_of: dict[tuple[str, str], int] = {}
+    end_of: dict[tuple[str, str], int] = {}
+    lane_of: dict[tuple[str, str], str] = {}
+    cur = 0
+    guard = len(nodes) * (len(nodes) + 2) + 8
+    steps = 0
+    while unscheduled and steps < guard:
+        steps += 1
+        ready = sorted([k for k in unscheduled if prereqs[k] <= completed],
+                       key=_rank)
+        for key in ready:
+            pool = GANTT_POOL_OF[nodes[key]["resource_class"]]
+            free = sorted(l for l in lanes[pool] if lane_free[l] <= cur)
+            if not free:
+                continue
+            lane = free[0]
+            dur = nodes[key]["dur"]
+            start_of[key] = cur
+            end_of[key] = cur + dur
+            lane_of[key] = lane
+            lane_free[lane] = cur + dur
+            heapq.heappush(in_progress, (cur + dur, key))
+            unscheduled.discard(key)
+        if in_progress:
+            cur = in_progress[0][0]
+            while in_progress and in_progress[0][0] <= cur:
+                _, done_key = heapq.heappop(in_progress)
+                completed.add(done_key)
+        elif unscheduled:
+            blocked = min(unscheduled, key=_rank)
+            prereqs[blocked] &= completed
+
+    items = []
+    for key in sorted(nodes, key=lambda k: (start_of.get(k, 0),
+                                            lane_of.get(k, ""),
+                                            nodes[k]["id"])):
+        s = nodes[key]
+        st, en = start_of.get(key, 0), end_of.get(key, 0)
+        items.append({
+            "id": s["id"], "title": s["title"], "track_id": s["track_id"],
+            "track_title": s["track_title"], "priority": s["priority"],
+            "state": s["state"], "resource_class": s["resource_class"],
+            "est_min": s["dur"], "start_min": st, "end_min": en,
+            "lane": lane_of.get(key, lanes["lm"][0]),
+            "is_critical": bool(critical[key]),
+            "window": f"{_fmt_offset(st)} -> {_fmt_offset(en)}",
+        })
+    makespan = max([i["end_min"] for i in items] or [0])
+    total = sum(i["est_min"] for i in items)
+    parallel = round(total / makespan, 2) if makespan > 0 else 1.0
+    done_at = anchor + datetime.timedelta(minutes=makespan)
+    return {
+        "anchor_utc": anchor.strftime("%Y-%m-%d %H:%M UTC"),
+        "anchor_epoch": int(anchor.timestamp()),
+        "projected_done_utc": done_at.strftime("%Y-%m-%d %H:%M UTC"),
+        "makespan_min": makespan,
+        "total_work_min": total,
+        "parallelism_factor": parallel,
+        "slots": {"local_lm": lm_n, "local_h": h_n, "remote_x": x_n},
+        "lanes": lanes["lm"] + lanes["h"] + lanes["x"],
+        "items": items,
+    }
+
+
 def priority_pill(priority: object) -> str:
     cls = PRIORITY_PILL_CLS.get(priority) if isinstance(priority, str) else None
     if cls is None:
@@ -1401,8 +1807,9 @@ def _node_pills_svg(x: int, y: int,
 def build_context(repo: Path, probe: bool,
                   tracks_rel: Path = TRACKS_REL,
                   remotes_rel: Path = REMOTES_REL) -> dict:
-    generated = datetime.datetime.now(datetime.timezone.utc).strftime(
-        "%Y-%m-%d %H:%M UTC")
+    generated_dt = datetime.datetime.now(datetime.timezone.utc).replace(
+        second=0, microsecond=0)
+    generated = generated_dt.strftime("%Y-%m-%d %H:%M UTC")
     perf = collect_perf(repo)
     pixel = collect_pixel(repo)
     islands = collect_islands(repo)
@@ -1422,6 +1829,7 @@ def build_context(repo: Path, probe: bool,
     }
     ctx["tracks"] = enrich_tracks(tracks, ctx)
     ctx["capacity"] = capacity_summary(ctx["tracks"])
+    ctx["gantt"] = compute_gantt_schedule(ctx["tracks"], now=generated_dt)
     counts = Counter()
     for t in ctx["tracks"]:
         for m in t.get("missing_to_100", []):
@@ -1560,7 +1968,41 @@ tr:last-child td { border-bottom: 0; }
 .feed li:last-child { border-bottom: 0; }
 .feed .sha { color: var(--text-muted); font-size: 12px; }
 .feed .when { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
-.feed .subj { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feed li.commit-row { min-width: 0; }
+.feed .subj { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#commit-tip { position: fixed; display: none; z-index: 50; max-width: 520px;
+  background: var(--bg-surface); color: var(--text-primary);
+  border: 1px solid var(--border-strong); border-radius: 8px; padding: 10px 12px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18); font-size: 12px; pointer-events: none; }
+#commit-tip .ct-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  color: var(--text-muted); font-size: 11px; margin-bottom: 6px;
+  font-variant-numeric: tabular-nums; }
+#commit-tip .ct-subj { font-weight: 650; margin-bottom: 6px; }
+#commit-tip pre { white-space: pre-wrap; font-size: 11.5px; margin: 0; max-width: 520px;
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.gantt-card { margin-top: 0; }
+.gantt-bar { cursor: pointer; }
+.gb-flight { fill: #10b981; } .gb-p0 { fill: #f59e0b; }
+.gb-p1 { fill: #0ea5e9; } .gb-p2 { fill: #64748b; }
+[data-theme="dark"] .gb-flight { fill: #34d399; }
+[data-theme="dark"] .gb-p0 { fill: #fbbf24; }
+[data-theme="dark"] .gb-p1 { fill: #38bdf8; }
+[data-theme="dark"] .gb-p2 { fill: #94a3b8; }
+.gantt-axis { font-size: 10px; fill: var(--text-muted); font-variant-numeric: tabular-nums; }
+.gantt-lane-label { font-size: 11px; fill: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.gantt-bar-label { font-size: 10px; font-weight: 600; fill: #ffffff; pointer-events: none; }
+[data-theme="dark"] .gantt-bar-label { fill: #0b1120; }
+#gantt-tip { position: fixed; display: none; z-index: 50; max-width: 520px;
+  background: var(--bg-surface); color: var(--text-primary);
+  border: 1px solid var(--border-strong); border-radius: 8px; padding: 10px 12px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18); font-size: 12px; pointer-events: none; }
+#gantt-tip .ct-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  color: var(--text-muted); font-size: 11px; margin: 6px 0;
+  font-variant-numeric: tabular-nums; }
+#gantt-tip .ct-subj { font-weight: 650; }
+#gantt-tip .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums; }
 .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
 .controls button { border: 1px solid var(--border-strong); background: var(--bg-surface);
   color: var(--text-secondary); border-radius: 999px; padding: 4px 12px; font-size: 12px;
@@ -1702,7 +2144,15 @@ function hmHide(){if(hmTip)hmTip.style.display='none'}
 document.querySelectorAll('.hm-cell,.hm-bar').forEach(function(el){
 el.addEventListener('mouseenter',function(e){hmShow(el.getAttribute('data-tip'),e.clientX,e.clientY)});
 el.addEventListener('mousemove',function(e){hmShow(el.getAttribute('data-tip'),e.clientX,e.clientY)});
-el.addEventListener('mouseleave',hmHide)});"""
+el.addEventListener('mouseleave',hmHide)});
+var cTip=document.getElementById('commit-tip'),gTip=document.getElementById('gantt-tip');
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return c==='&'?'&amp;':c==='<'?'&lt;':c==='>'?'&gt;':'&quot;'})}
+function place(el,x,y){if(!el)return;el.style.display='block';var r=el.getBoundingClientRect(),W=document.documentElement.clientWidth,H=document.documentElement.clientHeight;el.style.left=Math.max(8,Math.min(x+12,W-r.width-8))+'px';el.style.top=Math.max(8,Math.min(y+12,H-r.height-8))+'px'}
+function hideTip(el){if(el)el.style.display='none'}
+document.querySelectorAll('.feed li.commit-row').forEach(function(li){function show(e){var d=li.dataset;cTip.innerHTML='<div class="ct-meta"><span class="mono">'+esc(d.fullSha)+'</span><span>'+esc(d.author)+'</span><span class="mono">'+esc(d.when)+'</span><span class="pill slate">'+esc(d.domain)+'</span></div><div class="ct-subj">'+esc(d.subject)+'</div>'+(d.body?'<pre>'+esc(d.body)+'</pre>':'');place(cTip,e.clientX,e.clientY)}li.addEventListener('mouseenter',show);li.addEventListener('mousemove',show);li.addEventListener('mouseleave',function(){hideTip(cTip)})});
+var gMode='lane';function setG(m){gMode=m;document.getElementById('gantt-lane').style.display=m==='lane'?'':'none';document.getElementById('gantt-track').style.display=m==='track'?'':'none';document.querySelectorAll('.gantt-toggle button').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-g')===m)})}
+document.querySelectorAll('.gantt-toggle button').forEach(function(b){b.addEventListener('click',function(){setG(b.getAttribute('data-g'))})});
+document.querySelectorAll('.gantt-bar').forEach(function(b){function show(e){var d=b.dataset;gTip.innerHTML='<div class="ct-subj">'+esc(d.id)+'</div><div>'+esc(d.t)+'</div><div class="ct-meta"><span>'+esc(d.tr)+'</span><span>'+esc(d.p)+'</span><span>'+esc(d.rc)+' - '+esc(d.est)+'m</span></div><div class="mono">'+esc(d.win)+' on '+esc(d.lane)+'</div>';place(gTip,e.clientX,e.clientY)}b.addEventListener('mouseenter',show);b.addEventListener('mousemove',show);b.addEventListener('mouseleave',function(){hideTip(gTip)})});"""
 
 
 def _fmt_float(value: object, digits: int = 2) -> str:
@@ -1893,16 +2343,26 @@ def _domain_pill_cls(domain: str) -> str:
 
 
 def render_feed(ctx: dict) -> str:
+    # Note [Commit hover card]: each row clips to one line via CSS and
+    # carries full metadata in data-* attributes; a single position:fixed
+    # #commit-tip card (populated with textContent-safe esc()) shows the
+    # full SHA, author, timestamp, domain, subject and body on hover.
     items = []
     for c in ctx["commits"]["recent"][:36]:
         cls = _domain_pill_cls(c["domain"])
         items.append(
-            f'<li title="{_esc(c["subject"])}"><span class="sha mono">{_esc(c["sha"])}'
+            f'<li class="commit-row" data-full-sha="{_esc(c.get("full_sha", c["sha"]))}"'
+            f' data-author="{_esc(c.get("author", ""))}"'
+            f' data-when="{_esc(c["when"])}" data-domain="{_esc(c["domain"])}"'
+            f' data-subject="{_esc(c["subject"])}"'
+            f' data-body="{_esc(c.get("body", ""))}">'
+            f'<span class="sha mono">{_esc(c["sha"])}'
             f'</span><span class="when mono">{_esc(c["when"])}</span>'
             f'<span class="pill {cls}">{_esc(c["domain"])}</span>'
             f'<span class="subj">{_esc(c["subject"])}</span></li>')
-    return '<ul class="feed">' + "".join(items) + "</ul>" if items else \
+    feed = '<ul class="feed">' + "".join(items) + "</ul>" if items else \
         '<p class="k-sub">No commits found.</p>'
+    return feed + '<div id="commit-tip" role="tooltip"></div>'
 
 
 def _hm_peak_label(peak: dict) -> str:
@@ -2146,6 +2606,7 @@ def render_html(ctx: dict) -> str:
         'Qualification Tracks <span class="side">click a row to expand</span></h2>'
         f"{render_tracks(ctx)}</section>")
     dep = render_dep_graph_section(ctx)
+    gantt = render_gantt_section(ctx)
     foot = (
         "<footer>Deterministic zero-LLM render from project-tracks.json plus live "
         "repo signals. Sibling views: perf-dashboard.html, testsuite-pixel-normal.html, "
@@ -2159,7 +2620,7 @@ def render_html(ctx: dict) -> str:
         "'data-theme',s)}}catch(e){}</script>\n"
         f'<div class="shell">{topbar}'
         f'<section><h2>Executive KPI Strip <span class="side">computed live from '
-        f"repo state</span></h2>{kpi}</section>{live}{dep}{tracks}{foot}</div>\n"
+        f"repo state</span></h2>{kpi}</section>{live}{dep}{gantt}{tracks}{foot}</div>\n"
         "<script>\n" + JS + "\n</script>\n</body>\n</html>\n")
 
 
@@ -2243,6 +2704,23 @@ def render_md(ctx: dict) -> str:
     lines.append("")
     lines.append(render_dep_mermaid(ctx))
     lines.append("")
+    g = ctx.get("gantt") or compute_gantt_schedule(ctx["tracks"])
+    lines += ["", "## Estimated Timeline (Gantt)", "",
+              f"Est. makespan: {g['makespan_min'] / 60:.1f}h "
+              f"(done ~{g['projected_done_utc']}); total work: "
+              f"{g['total_work_min'] / 60:.1f}h; effective parallelism: "
+              f"{g['parallelism_factor']:.1f}x; model: "
+              f"{g['slots']['local_lm']} Local L/M, "
+              f"{g['slots']['local_h']} Build Lock, "
+              f"{g['slots']['remote_x']} Remote -j8.",
+              ""]
+    for it in g["items"]:
+        crit = " [critical]" if it["is_critical"] else ""
+        lines.append(
+            f"- {it['track_id']}/{it['id']}: {it['window']} on {it['lane']} "
+            f"[{it['priority'] or 'n/a'} {it['resource_class']} "
+            f"{it['est_min']}m]{crit}")
+    lines.append("")
     lines += ["## Recent master Landings", ""]
     for cmt in ctx["commits"]["recent"][:36]:
         lines.append(f"- `{cmt['sha']}` {cmt['when']} [{cmt['domain']}] "
@@ -2261,6 +2739,7 @@ def render_snapshot(ctx: dict) -> dict:
         "schema_version": SCHEMA_VERSION,
         "generated_utc": ctx["generated_utc"],
         "capacity": ctx.get("capacity") or capacity_summary(ctx["tracks"]),
+        "gantt": ctx.get("gantt") or compute_gantt_schedule(ctx["tracks"]),
         "dep_graph": {
             "layers": dict(sorted(dep_layers(ctx["tracks"]).items())),
             "working_now": dict(sorted(
