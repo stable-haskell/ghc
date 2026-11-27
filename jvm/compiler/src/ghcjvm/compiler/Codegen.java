@@ -4908,19 +4908,25 @@ final class Codegen {
    * in-shard out-of-range labels all fault exactly like the single shape.
    *
    * <p>WO-NOFIB-O2-C2-BAILOUT: past {@link ClassLimits#RUN_MID_FANOUT} shards
-   * the dispatcher goes two-level ({@code run} over {@code runMid$g} over
-   * {@code runRange$k}) so {@code run} itself stays a small dispatcher (the
-   * sharding checks cap it at 512 B) and every level stays under C2
-   * {@code FreqInlineSize}. A single-level switch over 84 shards reached
-   * 956 B. Group routing is exact: labels per group form a multiple of
-   * {@code RUN_SHARD_BLOCKS}, so {@code label / stride == (label /
-   * RUN_SHARD_BLOCKS) / RUN_MID_FANOUT} and each mid owns a contiguous
-   * quotient slice; out-of-slice quotients fault through the mid default.
+   * per group the dispatcher goes two-level ({@code run} over
+   * {@code runMid$g} over {@code runRange$k}) so {@code run} itself stays a
+   * small dispatcher (the sharding checks cap it at 512 B) and every level
+   * stays under C2 {@code FreqInlineSize}. A single-level switch over 84
+   * shards reached 956 B. The P2 rb-tree-map remediation keeps the
+   * single-level quotient switch up to
+   * {@link ClassLimits#RUN_SINGLE_LEVEL_SHARDS_MAX} shards (that
+   * {@code run} still fits under {@code FreqInlineSize}) and reserves the
+   * two-level shape for larger modules, removing one dispatch hop per block
+   * transition in between. Group routing is exact: labels per group form a
+   * multiple of {@code RUN_SHARD_BLOCKS}, so
+   * {@code label / stride == (label / RUN_SHARD_BLOCKS) / RUN_MID_FANOUT}
+   * and each mid owns a contiguous quotient slice; out-of-slice quotients
+   * fault through the mid default.
    */
   private void runSharded(ClassBuilder clb) {
     int n = blocks.size();
     int shards = ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS);
-    if (shards > ClassLimits.RUN_MID_FANOUT) {
+    if (shards > ClassLimits.RUN_SINGLE_LEVEL_SHARDS_MAX) {
       runShardedTwoLevel(clb, shards);
       return;
     }
@@ -5126,7 +5132,7 @@ final class Codegen {
         int hi = Math.min(lo + ClassLimits.RUN_SHARD_BLOCKS, n);
         runRangeShard(clb, k, lo, hi);
       }
-      if (runShards > ClassLimits.RUN_MID_FANOUT) {
+      if (runShards > ClassLimits.RUN_SINGLE_LEVEL_SHARDS_MAX) {
         int fanout = ClassLimits.RUN_MID_FANOUT;
         int groups = (runShards + fanout - 1) / fanout;
         for (int g = 0; g < groups; g++) {
@@ -5166,7 +5172,7 @@ final class Codegen {
         ClassLimits.requireShardEstimate(null, "runRange$" + k, entries, ClassLimits.RUN_BYTES_PER_BLOCK_MAX);
       }
       helpers += runShards;
-      if (runShards > ClassLimits.RUN_MID_FANOUT) {
+      if (runShards > ClassLimits.RUN_SINGLE_LEVEL_SHARDS_MAX) {
         helpers += (runShards + ClassLimits.RUN_MID_FANOUT - 1) / ClassLimits.RUN_MID_FANOUT;
       }
     }

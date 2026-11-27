@@ -68,17 +68,28 @@ public final class ClassLimits {
 
   /**
    * Run shards per mid dispatcher ({@code runMid$g}); envelope: 16
-   * (WO-NOFIB-O2-C2-BAILOUT). When a module needs more than this many
-   * {@code runRange$k} shards, {@code run} switches to a two-level dispatch
-   * ({@code run} over {@code runMid$g} over {@code runRange$k}) so every
-   * dispatcher level stays under {@link HotMethodOutliner#FREQ_INLINE_SIZE}:
-   * a full mid (16 shards) costs about {@code 16 * 10 + 64 = 224 B} and
-   * {@code run} costs about {@code groups * 10 + 64} (11 groups for a
-   * 4001-block module, ~174 B), both far from the 512 B dispatcher cap the
-   * sharding checks pin. A single-level quotient switch over 84+ shards
-   * reached 956 B and tripped that cap.
+   * (WO-NOFIB-O2-C2-BAILOUT). A full mid (16 shards) costs about
+   * {@code 16 * 10 + 64 = 224 B}, far from the 512 B dispatcher cap the
+   * sharding checks pin and under {@link HotMethodOutliner#FREQ_INLINE_SIZE}.
    */
   public static final int RUN_MID_FANOUT = 16;
+
+  /**
+   * Shards at or below which {@code run} dispatches single-level (P2
+   * rb-tree-map remediation): one guarded quotient switch straight to the
+   * owning {@code runRange$k}, with no {@code runMid$g} level in between.
+   * A single-level {@code run} costs about {@code shards * 10 + 64} for the
+   * switch and fault epilogue, plus the {@code iflt}/{@code idiv} guard
+   * (about a dozen bytes): 24 shards land near 316 B, under
+   * {@link HotMethodOutliner#FREQ_INLINE_SIZE}, while 25 shards would reach
+   * past it. Past this many shards {@code run} switches to the two-level
+   * dispatch ({@code run} over {@code runMid$g} over {@code runRange$k}) so
+   * every dispatcher level stays small and inlinable no matter how large
+   * the module gets: a single-level quotient switch over 84+ shards reached
+   * 956 B and tripped the 512 B cap. General shape budget only; no
+   * benchmark, module, or symbol enters this decision.
+   */
+  public static final int RUN_SINGLE_LEVEL_SHARDS_MAX = 24;
 
   /**
    * Backstop for shard helpers ({@code initInfos$k}/{@code fillCafs$k}):
