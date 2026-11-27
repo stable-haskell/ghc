@@ -3102,11 +3102,7 @@ public final class Scheduler implements Waker {
     // terminal state or leave a stale queue. Pure check, no marker
     // mutation; the atomic begin below still guards the actual dispatch.
     if (isDispatchOccupied(c)) {
-      if (recordTrace) {
-        synchronized (RtsLock.LOCK) {
-          trace.add("nested-runone-refuse cap=" + c.id + " fiber=" + f.id);
-        }
-      }
+      traceNestedRunoneRefuseSlow(c, f);
       return;
     }
     // D-015: the owner activity spans the whole runOne body — foreign-fault
@@ -3117,70 +3113,131 @@ public final class Scheduler implements Waker {
     OwnerActivity act = beginOwnerActivity(c);
     boolean runNormal = false;
     try {
-    String foreignFault = f.faultMessage();
-    if (foreignFault != null) {
-      // Owner-applied foreign-lane fault: the lane worker recorded the
-      // message as data and woke the fiber through the normal handoff;
-      // the owner applies the standard fault cleanup here. No other
-      // path dispatches a faulted fiber: dispatch-path faults return
-      // FAULT and go DONE in the arm below, and carrier-loop faults go
-      // DONE in the Exception arm.
-      System.err.println("ghc-jvm: fault: " + foreignFault);
-      exitStatus = Abi.EXIT_FAULT;
-      recordRootStatus(f, Abi.FAULT);
-      synchronized (RtsLock.LOCK) {
-        publishDoneLocked(f);
-        if (recordTrace) {
-          trace.add("fault " + f.id);
-        }
-      }
-      f.revertOwnedBlackholes();
-      ackThrowers(f, "dead");
-      drainOwnerInbox(c);
-      runNormal = true;
-      return;
-    }
-    f.next = f.next == null ? Stop.frame(0, 0) : f.next;
-    // D-014: refuse an occupied dispatch record BEFORE entering the
-    // call and its finally cleanup (the public step/stepCapability
-    // guards stay the outer refusal; this is the direct-nested-runOne
-    // guard). Clearing removes ONLY this invocation's own marker, so a
-    // nested refusal can never destroy the outer record. Not an
-    // exception-type blocker: a refused nested entry simply returns.
-    if (!markDispatchBegin(c, f)) {
-      if (recordTrace) {
-        synchronized (RtsLock.LOCK) {
-          trace.add("nested-runone-refuse cap=" + c.id + " fiber=" + f.id);
-        }
-      }
-      runNormal = true;
-      return;
-    }
-    int st;
-    try {
-      try {
-        st = Dispatcher.run(f);
-      } catch (Exception e) {
-        String msg = String.valueOf(e);
-        System.err.println("ghc-jvm: fault: " + msg);
-        f.fault(msg);
-        exitStatus = Abi.EXIT_FAULT;
-        recordRootStatus(f, Abi.FAULT);
-        synchronized (RtsLock.LOCK) {
-          publishDoneLocked(f);
-          if (recordTrace) {
-            trace.add("fault " + f.id);
-          }
-        }
-        f.revertOwnedBlackholes();
-        ackThrowers(f, "dead");
-        drainOwnerInbox(c);
+      String foreignFault = f.faultMessage();
+      if (foreignFault != null) {
+        runOneForeignFaultSlow(c, f, foreignFault);
         runNormal = true;
         return;
       }
+      f.next = f.next == null ? Stop.frame(0, 0) : f.next;
+      // D-014: refuse an occupied dispatch record BEFORE entering the
+      // call and its finally cleanup (the public step/stepCapability
+      // guards stay the outer refusal; this is the direct-nested-runOne
+      // guard). Clearing removes ONLY this invocation's own marker, so a
+      // nested refusal can never destroy the outer record. Not an
+      // exception-type blocker: a refused nested entry simply returns.
+      if (!markDispatchBegin(c, f)) {
+        traceNestedRunoneRefuseSlow(c, f);
+        runNormal = true;
+        return;
+      }
+      int st;
+      try {
+        try {
+          st = Dispatcher.run(f);
+        } catch (Exception e) {
+          runOneDispatchFaultSlow(c, f, e);
+          runNormal = true;
+          return;
+        }
+      } finally {
+        markDispatchEnd(c, f);
+      }
+      runOneFinishSlow(c, f, st);
+      runNormal = true;
     } finally {
-      markDispatchEnd(c, f);
+      if (runNormal) {
+        act.markNormal();
+      }
+      act.close();
     }
+  }
+
+  /**
+   * Wave 43 slice 27: shared nested-refuse trace for the two D-014
+   * {@link #runOne} guards. The guard verdicts stay inline (the FIRST
+   * runOne action and the pre-dispatch marker check); only the cold
+   * record-trace emission moves out of line. The trace text and the
+   * lock discipline ({@link RtsLock#LOCK}, guarded by
+   * {@code recordTrace}) are verbatim.
+   */
+  private void traceNestedRunoneRefuseSlow(Capability c, Fiber f) {
+    if (recordTrace) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("nested-runone-refuse cap=" + c.id + " fiber=" + f.id);
+      }
+    }
+  }
+
+  /**
+   * Wave 43 slice 27: owner-applied foreign-lane fault arm of
+   * {@link #runOne}, out of line. The lane worker recorded the message
+   * as data and woke the fiber through the normal handoff; the owner
+   * applies the standard fault cleanup here. No other path dispatches
+   * a faulted fiber: dispatch-path faults return FAULT and go DONE in
+   * the finish arm below, and carrier-loop faults go DONE in the
+   * dispatch-fault arm. Verbatim body: same belch, same
+   * {@link Abi#EXIT_FAULT} publication, same root-status record, same
+   * {@link RtsLock#LOCK} DONE publication and trace, same black-hole
+   * revert, same thrower ack, same owner-inbox drain.
+   */
+  private void runOneForeignFaultSlow(Capability c, Fiber f, String foreignFault) {
+    System.err.println("ghc-jvm: fault: " + foreignFault);
+    exitStatus = Abi.EXIT_FAULT;
+    recordRootStatus(f, Abi.FAULT);
+    synchronized (RtsLock.LOCK) {
+      publishDoneLocked(f);
+      if (recordTrace) {
+        trace.add("fault " + f.id);
+      }
+    }
+    f.revertOwnedBlackholes();
+    ackThrowers(f, "dead");
+    drainOwnerInbox(c);
+  }
+
+  /**
+   * Wave 43 slice 27: dispatch-fault arm of {@link #runOne}, out of
+   * line. A caught Dispatcher {@code Exception} still settles normally
+   * (D-015): the message is recorded on the fiber first, then the
+   * identical fault cleanup as the foreign-fault arm runs. Verbatim
+   * body and order: message render, fiber fault record,
+   * {@link Abi#EXIT_FAULT} publication, root-status record,
+   * {@link RtsLock#LOCK} DONE publication and trace, black-hole
+   * revert, thrower ack, owner-inbox drain. {@link Error} is not
+   * caught (MF-6) and still aborts through the owner-activity
+   * finally/abort pair.
+   */
+  private void runOneDispatchFaultSlow(Capability c, Fiber f, Exception e) {
+    String msg = String.valueOf(e);
+    System.err.println("ghc-jvm: fault: " + msg);
+    f.fault(msg);
+    exitStatus = Abi.EXIT_FAULT;
+    recordRootStatus(f, Abi.FAULT);
+    synchronized (RtsLock.LOCK) {
+      publishDoneLocked(f);
+      if (recordTrace) {
+        trace.add("fault " + f.id);
+      }
+    }
+    f.revertOwnedBlackholes();
+    ackThrowers(f, "dead");
+    drainOwnerInbox(c);
+  }
+
+  /**
+   * Wave 43 slice 27: post-dispatch finish of {@link #runOne}, out of
+   * line so the hot dispatch wrapper stays under HotSpot C2
+   * {@code FreqInlineSize}. Verbatim order: Goal 0024 D1 raw root-status
+   * record BEFORE any drain, the D-014 terminal pre-publish (D-101 /
+   * D-170 revert-before-release under the fast runtime, DONE publication
+   * under {@link RtsLock#LOCK} before the post-return drain), the named
+   * drain, then the YIELD / BLOCK / DONE / FAULT / EXIT_REQUEST / unknown
+   * status arms with their original trace/ack/revert work. The dispatch
+   * marker is already cleared on entry, so BLOCK/YIELD legs still wake
+   * and requeue normally; they are not terminal.
+   */
+  private void runOneFinishSlow(Capability c, Fiber f, int st) {
     // Goal 0024 D1: record the raw root status BEFORE any drain.
     recordRootStatus(f, st);
     // D-014: terminal raw statuses publish DONE under the lock BEFORE
@@ -3285,13 +3342,6 @@ public final class Scheduler implements Waker {
           trace.add("status " + st + " " + f.id);
         }
       }
-    }
-    runNormal = true;
-    } finally {
-      if (runNormal) {
-        act.markNormal();
-      }
-      act.close();
     }
   }
 
