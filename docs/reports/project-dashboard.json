@@ -1,5 +1,5 @@
 {
-  "branch": "feat/dashboard-compact-heatmap-calibration",
+  "branch": "master",
   "breakdown": {
     "dep_gated": 11,
     "in_flight": 10,
@@ -57,9 +57,9 @@
     "p0_ready": 6,
     "p0_unblockers": 8
   },
-  "commits_14d": 873,
-  "commits_24h": 188,
-  "commits_72h": 330,
+  "commits_14d": 874,
+  "commits_24h": 189,
+  "commits_72h": 331,
   "dep_graph": {
     "layers": {
       "cas-declscc": 1,
@@ -97,11 +97,13 @@
       "ghcd-daemon": [
         "wt-w29c: b21_3a_finish_pkg_cas_gc_and_fuzz"
       ],
+      "jvm-performance": [
+        "aarch64-darwin-4.lan: angerman         50163   0.0  0.0 435581920   3424   ??  SN    3:50PM   0:17.96 /Library/Developer/CommandLineTools/Libr"
+      ],
       "mstg-multibackend": [
         "wt-wasmgc-jsffi: b21_1b_native_hs_islands_fold4"
       ],
       "testsuite-pixel": [
-        "aarch64-darwin-3.lan: jvm-temurin-O2: 7,648/10,796 (70.8%)",
         "wt-w30: b21_2a_pixel_simplcore_root_cause"
       ]
     }
@@ -112,8 +114,8 @@
     "total": 378
   },
   "gantt": {
-    "anchor_epoch": 1795742820,
-    "anchor_utc": "2026-11-27 01:27 UTC",
+    "anchor_epoch": 1795742880,
+    "anchor_utc": "2026-11-27 01:28 UTC",
     "items": [
       {
         "end_min": 90,
@@ -684,7 +686,7 @@
     ],
     "makespan_min": 1560,
     "parallelism_factor": 2.1,
-    "projected_done_utc": "2026-11-28 03:27 UTC",
+    "projected_done_utc": "2026-11-28 03:28 UTC",
     "slots": {
       "local_h": 1,
       "local_lm": 6,
@@ -692,8 +694,8 @@
     },
     "total_work_min": 3275
   },
-  "generated_utc": "2026-11-27 01:27 UTC",
-  "head": "eb859df88",
+  "generated_utc": "2026-11-27 01:28 UTC",
+  "head": "65b661149",
   "hourly_14d": {
     "2026-11-14T00": 16,
     "2026-11-14T01": 20,
@@ -1017,7 +1019,7 @@
     "2026-11-27T07": 5,
     "2026-11-27T08": 8,
     "2026-11-27T09": 15,
-    "2026-11-27T10": 10,
+    "2026-11-27T10": 11,
     "2026-11-27T11": 0,
     "2026-11-27T12": 0,
     "2026-11-27T13": 0,
@@ -1318,14 +1320,14 @@
       "hour": "2026-11-27T09"
     },
     {
-      "count": 10,
+      "count": 11,
       "hour": "2026-11-27T10"
     }
   ],
   "islands": {
-    "current": 22,
+    "current": 23,
     "peak": 228,
-    "retired_pct": 95.37037037037037
+    "retired_pct": 94.9074074074074
   },
   "peak_hour": {
     "count": 20,
@@ -1530,6 +1532,15 @@
     "total": 10796
   },
   "recent_commits": [
+    {
+      "author": "Moritz Angermann",
+      "body": "- Compact Commit Activity card into a Tufte 2-column strip: 14x24\n  micro-heatmap (8px cells, sparse MM-DD/00-23h labels, inline legend)\n  beside a JVM Warm Geomean-style 72h sparkline (polyline + translucent\n  area, day hairlines, Latest/Peak/24h tabular-nums callouts, fixed\n  hover tooltip). Inline JS unchanged at 67 lines.\n- Track estimate accuracy in docs/reports/estimate-calibration.json\n  (schema estimate-calibration.v1, 20 verified samples) with median\n  actual/est, MAE, per-class breakdown, calibrated makespan; surfaced\n  as a Gantt Calibration pill plus closed-by-default breakdown,\n  project-dashboard.json calibration key, and a PROJECT-DASHBOARD.md\n  line.\n- Tests: CompactHeatmapAndCalibrationTest (+/- /regression triad);\n  hourly chart test now asserts the sparkline contract.",
+      "domain": "PERF",
+      "full_sha": "65b661149b58e6a359c1f3a925e20e3e631c81b2",
+      "sha": "65b661149",
+      "subject": "Dashboard: compact 1/4-size hourly heatmap + Geomean-style 72h sparkline + estimate calibration",
+      "when": "2026-11-27 10:27"
+    },
     {
       "author": "Moritz Angermann",
       "body": "Clip Recent master Landings rows to one line and replace the title\nattribute with a viewport-clamped position:fixed hover card carrying\nfull SHA, author, timestamp, domain, subject and body (single git log\ncall, no per-commit subprocesses).\n\nAdd deterministic critical-path list scheduler compute_gantt_schedule\nover non-DONE tracks (intra-track dep + inter-track depends_on gating,\nIN_FLIGHT first, P0/P1/P2 with downstream fanout, 6 Local L/M + 1\nBuildLock + 2 Remote -j8 lanes, cycle-safe termination) rendered as an\ninline-SVG Estimated Completion Timeline card with By Lane / By Track\nviews, critical-path outlines and fixed hover tooltips.\n\nTests: GanttAndCommitHoverTest + / - / regression triad.",
@@ -1844,15 +1855,6 @@
       "sha": "d01e34201",
       "subject": "perf(compiler,w43): single-division unsigned quotRemWord# and quotRemWord2# fast path",
       "when": "2026-11-27 07:43"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "",
-      "domain": "PIXEL",
-      "full_sha": "2c117e51e105bc095c267c9826d26ef0e1575d4b",
-      "sha": "2c117e51e",
-      "subject": "fix(pixel-matrix): use position:fixed for #compTip so hover tracks cursor",
-      "when": "2026-11-27 07:26"
     }
   ],
   "remotes": {
@@ -1865,18 +1867,18 @@
         "state": "idle"
       },
       {
-        "detail": "jvm-temurin-O2: 7,648/10,796 (70.8%)",
+        "detail": "reachable, queue idle",
         "eta": "",
         "host": "aarch64-darwin-3.lan",
-        "progress_pct": 70.8,
-        "state": "active"
+        "progress_pct": null,
+        "state": "idle"
       },
       {
-        "detail": "reachable, queue idle",
+        "detail": "angerman         50163   0.0  0.0 435581920   3424   ??  SN    3:50PM   0:17.96 /Library/Developer/CommandLineTools/Libr",
         "eta": "",
         "host": "aarch64-darwin-4.lan",
         "progress_pct": null,
-        "state": "idle"
+        "state": "active"
       },
       {
         "detail": "reachable, queue idle",
@@ -2203,8 +2205,8 @@
         "done-artifact-abi",
         "ghcd-daemon"
       ],
-      "engine_pct": 95.4,
-      "evidence": "228 -> 22 dirs (95.4% retired toward GHC.* hierarchy)",
+      "engine_pct": 94.9,
+      "evidence": "228 -> 23 dirs (94.9% retired toward GHC.* hierarchy)",
       "id": "qual-consolidation",
       "invariants": [
         "INV-QUAL-001",
@@ -2248,7 +2250,7 @@
         }
       ],
       "priority": "P2",
-      "prod_pct": 95.4,
+      "prod_pct": 94.9,
       "short_title": "Island + Flag Consolidation",
       "sources": [
         "native-hs",
@@ -2861,7 +2863,7 @@
   "worktrees": [
     {
       "ahead": 1,
-      "behind": 26,
+      "behind": 27,
       "branch": "feat/b15-ghcd-and-ccs",
       "dirty": true,
       "head": "39bc40fe8",
@@ -2873,7 +2875,7 @@
     },
     {
       "ahead": 0,
-      "behind": 10,
+      "behind": 11,
       "branch": "feat/b18-pixel-buckets",
       "dirty": true,
       "head": "2ce50adda",
@@ -2884,20 +2886,8 @@
       "task": "b21_2a_pixel_simplcore_root_cause"
     },
     {
-      "ahead": 0,
-      "behind": 0,
-      "branch": "feat/dashboard-compact-heatmap-calibration",
-      "dirty": true,
-      "head": "eb859df88",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
-      "running": true,
-      "stale": false,
-      "task": "WO_DASHBOARD_COMPACT_HEATMAP_AND_CALIBRATION"
-    },
-    {
       "ahead": 1,
-      "behind": 10,
+      "behind": 11,
       "branch": "feat/b18-w43-and-islands",
       "dirty": true,
       "head": "e0dff4542",
@@ -2909,7 +2899,7 @@
     },
     {
       "ahead": 1,
-      "behind": 16,
+      "behind": 17,
       "branch": "feat/lane14-cas-boot207",
       "dirty": false,
       "head": "5b94e5bfe",
@@ -2921,7 +2911,7 @@
     },
     {
       "ahead": 11,
-      "behind": 524,
+      "behind": 525,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -2933,7 +2923,7 @@
     },
     {
       "ahead": 1,
-      "behind": 16,
+      "behind": 17,
       "branch": "feat/lane15-pureth-corpus",
       "dirty": false,
       "head": "3eb75fa31",
@@ -2945,7 +2935,7 @@
     },
     {
       "ahead": 1,
-      "behind": 16,
+      "behind": 17,
       "branch": "feat/lane16-pkgcas-cpp-oracle",
       "dirty": false,
       "head": "9374e2726",
@@ -2957,7 +2947,7 @@
     },
     {
       "ahead": 1,
-      "behind": 16,
+      "behind": 17,
       "branch": "feat/lane17-ghcd-jcstress",
       "dirty": false,
       "head": "3f46632af",
@@ -2969,7 +2959,7 @@
     },
     {
       "ahead": 1,
-      "behind": 16,
+      "behind": 17,
       "branch": "feat/lane19-hls-dropin-wrapper",
       "dirty": false,
       "head": "358a3621e",
@@ -2981,7 +2971,19 @@
     },
     {
       "ahead": 1,
-      "behind": 16,
+      "behind": 1,
+      "branch": "feat/dashboard-compact-heatmap-calibration",
+      "dirty": false,
+      "head": "76212da61",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 17,
       "branch": "feat/lane18-ccs-frontend-wire",
       "dirty": false,
       "head": "9f31abda5",
@@ -2993,7 +2995,7 @@
     },
     {
       "ahead": 0,
-      "behind": 255,
+      "behind": 256,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -3005,7 +3007,7 @@
     },
     {
       "ahead": 0,
-      "behind": 725,
+      "behind": 726,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -3017,7 +3019,7 @@
     },
     {
       "ahead": 0,
-      "behind": 16,
+      "behind": 17,
       "branch": "feat/lane13-flag-sprawl-retire",
       "dirty": false,
       "head": "6239993ef",
@@ -3029,7 +3031,7 @@
     },
     {
       "ahead": 0,
-      "behind": 453,
+      "behind": 454,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -3041,7 +3043,7 @@
     },
     {
       "ahead": 1,
-      "behind": 221,
+      "behind": 222,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -3053,7 +3055,7 @@
     },
     {
       "ahead": 1,
-      "behind": 385,
+      "behind": 386,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -3065,7 +3067,7 @@
     },
     {
       "ahead": 1,
-      "behind": 211,
+      "behind": 212,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -3077,7 +3079,7 @@
     },
     {
       "ahead": 5,
-      "behind": 736,
+      "behind": 737,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -3089,7 +3091,7 @@
     },
     {
       "ahead": 1,
-      "behind": 221,
+      "behind": 222,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -3101,7 +3103,7 @@
     },
     {
       "ahead": 4,
-      "behind": 37,
+      "behind": 38,
       "branch": "feat/b17-canonical-and-th-cpp",
       "dirty": false,
       "head": "89e14135a",
@@ -3113,7 +3115,7 @@
     },
     {
       "ahead": 1,
-      "behind": 385,
+      "behind": 386,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

@@ -1378,8 +1378,7 @@ def _gantt_bar_fill(state: str, priority: object) -> str:
 def _gantt_clock(epoch: int, offset_h: int) -> str:
     try:
         dt = datetime.datetime.fromtimestamp(
-            int(epoch) + int(offset_h) * 3600,
-            tz=datetime.timezone.utc)
+            int(epoch) + int(offset_h) * 3600).astimezone()
     except (TypeError, ValueError, OverflowError, OSError):
         return "--:--"
     return dt.strftime("%H:%M")
@@ -1410,9 +1409,8 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
             f'<line x1="{x:.1f}" y1="{top - 6}" x2="{x:.1f}" y2="{svg_h - 4}"'
             ' stroke="var(--border-hairline)" stroke-width="1"/>')
         clock = _gantt_clock(anchor_epoch, h)
-        tag = f"Now {clock}" if h == 0 else f"+{h}h {clock}"
         parts.append(
-            f'<text class="gantt-axis" x="{x + 3:.1f}" y="20">{_esc(tag)}</text>')
+            f'<text class="gantt-axis" x="{x + 3:.1f}" y="20">{_esc(clock)}</text>')
     for rid, label in rows:
         y = top + row_of[rid] * row_h
         parts.append(

@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `eb859df88` - feat/dashboard-compact-heatmap-calibration - Generated 2026-11-27 01:27 UTC.
+HEAD `65b661149` - master - Generated 2026-11-27 01:28 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,13 +8,13 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
-- Island consolidation: 228 -> 22 dirs (95.4% retired)
+- Island consolidation: 228 -> 23 dirs (94.9% retired)
 - TODO: 138 / 162 (85.2% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 188 commits / 24h; 22 worktrees tracked
+- Fleet: 189 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 188 commits; 72h: 330; 14d: 873; peak 20/hr at 2026-11-14T01.
+Last 24h: 189 commits; 72h: 331; 14d: 874; peak 20/hr at 2026-11-14T01.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -26,7 +26,7 @@ Last 24h: 188 commits; 72h: 330; 14d: 873; peak 20/hr at 2026-11-14T01.
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | PROD CUTOVER | 100% | 65% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired (e04200dbe, d57a93f4f) | Splice PureTH hook directly into the jvm-unknown-java25-ghc driver and burn down the ~334 BLOCKED TH/QuasiQuote testsuite cells. |
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | ACTIVE | 80% | 62% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector | Land the WO-P1 zero-/tmp PATH="" unified driver cutover, then delete -dynamic-too. |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | ACTIVE | 85% | 50% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack | Prove GreenCst edit-script commutation over all 207 boot modules and clear JCStress litmus on the DAP runtime gate. |
-| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 95% | 95% | 228 -> 22 dirs (95.4% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
+| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 95% | 95% | 228 -> 23 dirs (94.9% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | QUALIFYING | 88% | 70% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x. |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 96% | 84% | 5,729/7,776 stock (73.7%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 90% | 58% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images | Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns. |
@@ -61,6 +61,7 @@ Capacity and priority: P0 unblockers: 8 slices (2 IN_FLIGHT, 6 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `65b661149` 2026-11-27 10:27 [PERF] Dashboard: compact 1/4-size hourly heatmap + Geomean-style 72h sparkline + estimate calibration
 - `eb859df88` 2026-11-27 10:15 [GEN] Dashboard: commit-feed overflow clip + full hover card, estimated DAG Gantt timeline
 - `2c2adc4be` 2026-11-27 10:11 [PIXEL] fix(testsuite): strip (way) suffix on stock junit ingest (7,776 PASS + verbatim summary, 67/67 tests OK)
 - `1bc457286` 2026-11-27 10:09 [PIXEL] feat(testsuite): ingest real upstream stock-ghc-oracle runtests.py -j8 baseline (7,780 PASS + verbatim summary)
@@ -96,7 +97,6 @@ Capacity and priority: P0 unblockers: 8 slices (2 IN_FLIGHT, 6 READY_PARALLEL); 
 - `ca73a6739` 2026-11-27 07:47 [CAS/IR] feat(pkg-cas): Slice 5 multi-module closure invalidation
 - `51e3b3087` 2026-11-27 08:10 [CONSOLIDATION] refactor(native-hs): fold artifact-abi, proc-adapter, prune islands; repair canonical-rts closure and scanner root
 - `d01e34201` 2026-11-27 07:43 [PERF] perf(compiler,w43): single-division unsigned quotRemWord# and quotRemWord2# fast path
-- `2c117e51e` 2026-11-27 07:26 [PIXEL] fix(pixel-matrix): use position:fixed for #compTip so hover tracks cursor
 
 ## Dependency Graph
 
@@ -155,7 +155,7 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 26.0h (done ~2026-11-28 03:27 UTC); total work: 54.6h; effective parallelism: 2.1x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 26.0h (done ~2026-11-28 03:28 UTC); total work: 54.6h; effective parallelism: 2.1x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calibrated ETA ~14.2h.
 
@@ -199,6 +199,7 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 
 ## Recent master Landings
 
+- `65b661149` 2026-11-27 10:27 [PERF] Dashboard: compact 1/4-size hourly heatmap + Geomean-style 72h sparkline + estimate calibration
 - `eb859df88` 2026-11-27 10:15 [GEN] Dashboard: commit-feed overflow clip + full hover card, estimated DAG Gantt timeline
 - `2c2adc4be` 2026-11-27 10:11 [PIXEL] fix(testsuite): strip (way) suffix on stock junit ingest (7,776 PASS + verbatim summary, 67/67 tests OK)
 - `1bc457286` 2026-11-27 10:09 [PIXEL] feat(testsuite): ingest real upstream stock-ghc-oracle runtests.py -j8 baseline (7,780 PASS + verbatim summary)
@@ -234,11 +235,10 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 - `ca73a6739` 2026-11-27 07:47 [CAS/IR] feat(pkg-cas): Slice 5 multi-module closure invalidation
 - `51e3b3087` 2026-11-27 08:10 [CONSOLIDATION] refactor(native-hs): fold artifact-abi, proc-adapter, prune islands; repair canonical-rts closure and scanner root
 - `d01e34201` 2026-11-27 07:43 [PERF] perf(compiler,w43): single-division unsigned quotRemWord# and quotRemWord2# fast path
-- `2c117e51e` 2026-11-27 07:26 [PIXEL] fix(pixel-matrix): use position:fixed for #compTip so hover tracks cursor
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - jvm-temurin-O2: 7,648/10,796 (70.8%)
-- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: idle - reachable, queue idle
+- aarch64-darwin-4.lan: active - angerman         50163   0.0  0.0 435581920   3424   ??  SN    3:50PM   0:17.96 /Library/Developer/CommandLineTools/Libr
 - aarch64-darwin-5.lan: idle - reachable, queue idle
