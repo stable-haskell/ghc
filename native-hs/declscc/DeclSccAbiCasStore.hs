@@ -65,6 +65,7 @@ module DeclSccAbiCasStore
   , linkCheckedEntries
   , freezeEntry
   , thawEntry
+  , verifyEntryDigest
   , wrapEntryForDisk
   , loadEntryFromDiskBytes
   , countReuse
@@ -532,6 +533,22 @@ thawEntry input = do
       lane <- laneFromName name
       (blob, rest1) <- takeFramed rest0
       go (n - 1) rest1 (Map.insert lane blob acc)
+
+-- | Fail-closed digest recheck: recompute the content digest of the
+-- entry's key and require it to equal the stored digest, then require
+-- the key to match itself ('entryMatchesKey'). Any in-memory or
+-- on-disk tampering with @H_sem@, @H_mstg@, the target identity, or a
+-- global\/per-SCC ABI layer is refused loudly instead of addressing or
+-- linking a suspect entry. The granular declaration cutoff reuses this
+-- recheck before trusting a cached cone member.
+-- See Note [Granular Decl-SCC Cutoff] in 'DeclSccGranularCutoff'.
+verifyEntryDigest :: SccCacheEntry -> Either String ()
+verifyEntryDigest entry
+  | sceDigest entry /= storeKeyDigest (sceKey entry) =
+      Left "DeclSccAbiCasStore: entry digest mismatch (tampered content key)"
+  | not (entryMatchesKey (sceKey entry) entry) =
+      Left "DeclSccAbiCasStore: entry key mismatch (tampered target or ABI stamp)"
+  | otherwise = Right ()
 
 -- | Wrap an entry for disk with its per-SCC stamp
 -- ('ArtifactAbi.wrapArtifactWithAbi'): header, payload length, payload,

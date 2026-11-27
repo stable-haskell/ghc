@@ -51,6 +51,9 @@ module GhcParserExtractor
   , parseHsUnitGhc
   , parseHsModuleText
   , extractGhcModule
+  , DeclAbiClass (..)
+  , declAbiClassOf
+  , moduleExportNames
   ) where
 
 import Data.Char (isUpper)
@@ -102,6 +105,47 @@ parseHsUnitGhc mLibDir files = do
       Right ghcMod -> case extractGhcModule (takeBaseName fname) ghcMod of
         Left msg -> Left (GhcParseError fname msg)
         Right m -> Right m
+
+-- | Interface-vs-body classification of one extracted surface
+-- declaration for the granular declaration cutoff. See Note [Granular
+-- Decl-SCC Cutoff] in 'DeclSccGranularCutoff'. An edit to an
+-- 'AbiInterface' declaration invalidates its exact transitive dependent
+-- cone, while an edit to an 'AbiBody' declaration with an unchanged
+-- signature is cut off at the edited SCC and keeps every dependent
+-- cached. Types, classes, instances, signatures, and splices are
+-- interface: each one shapes the sealed signature environment or the
+-- splice fence of its importers. Plain value bindings are body: their
+-- callers observe only the (separately hashed) signature.
+data DeclAbiClass = AbiInterface | AbiBody
+  deriving (Eq, Show)
+
+-- | Classify one surface declaration. Total over 'Decl'.
+declAbiClassOf :: Decl -> DeclAbiClass
+declAbiClassOf decl = case decl of
+  DData _ _ _ -> AbiInterface
+  DNewtype _ _ _ -> AbiInterface
+  DTypeSyn _ _ _ -> AbiInterface
+  DClass _ _ _ -> AbiInterface
+  DInst _ _ _ -> AbiInterface
+  DSig _ _ -> AbiInterface
+  DVal _ _ -> AbiBody
+  DSplice _ -> AbiInterface
+
+-- | Exported occurrence names of one extracted module: @Nothing@
+-- (export-everything) is reported as @[]@ because an omitted export
+-- list constrains nothing, while an explicit list constrains exactly
+-- its members. Re-exported modules ('XMod') contribute no occurrence
+-- of their own. The granular cutoff treats an export-list removal as
+-- an interface edit of the owning SCC.
+moduleExportNames :: Module -> [Name]
+moduleExportNames m = case modExports m of
+  Nothing -> []
+  Just specs -> concatMap one specs
+  where
+    one spec = case spec of
+      XVar v -> [v]
+      XData t mcs -> t : maybe [] id mcs
+      XMod _ -> []
 
 -- | Strip directories and the file extension: @src\/A.hs@ becomes @A@.
 takeBaseName :: String -> String

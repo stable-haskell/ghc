@@ -26,6 +26,9 @@ module DeclSccGraph
   , valueGraphFull
   , valueGraphCut
   , sccsOf
+  , declSccLabelOf
+  , sccCallGraph
+  , sccMembersByKey
   , sccLayers
   , condensationDepth
   , typecheckDepth
@@ -35,7 +38,7 @@ module DeclSccGraph
   ) where
 
 import Data.Graph (SCC (..), stronglyConnComp)
-import Data.List (nub, sort)
+import Data.List (intercalate, nub, sort)
 import Data.Map.Strict (Map)
 import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as Map
@@ -134,6 +137,35 @@ valueGraphCut ru =
     hasSig rv = case rvSig rv of
       Just _ -> True
       Nothing -> False
+
+-- | Deterministic SCC label: sorted occurrence names joined with
+-- @+@. Occurrence-only by construction, so file splits and declaration
+-- order never leak into the label. See Note [Granular Decl-SCC Cutoff]
+-- in 'DeclSccGranularCutoff'. This is the bare analysis label; the
+-- lowering work key ('DeclSccToMstg.sccKeyOf') adds the @scc:@ prefix
+-- carried by cached store entries.
+declSccLabelOf :: [QName] -> String
+declSccLabelOf scc = intercalate "+" (sort (map qnameOcc scc))
+
+-- | SCC condensation call graph over SCC labels: each label maps to the
+-- sorted labels of the SCCs it directly depends on (self-edges dropped,
+-- unknown targets dropped). The granular cutoff planner
+-- ('DeclSccGranularCutoff.planGranularCutoff') consumes exactly this
+-- graph, so per-declaration ABI invalidation stays file-split
+-- invariant end to end.
+sccCallGraph :: Map QName [QName] -> Map String [String]
+sccCallGraph graph =
+  Map.fromList [(declSccLabelOf members, depsOf members) | members <- sccsOf graph]
+  where
+    sccOf = Map.fromList [(v, declSccLabelOf scc) | scc <- sccsOf graph, v <- scc]
+    depsOf members =
+      sort (nub [depKey | v <- members, d <- Map.findWithDefault [] v graph
+                       , Just depKey <- [Map.lookup d sccOf], depKey /= declSccLabelOf members])
+
+-- | Index full-graph value SCCs by their deterministic label.
+sccMembersByKey :: Map QName [QName] -> Map String [QName]
+sccMembersByKey graph =
+  Map.fromList [(declSccLabelOf members, members) | members <- sccsOf graph]
 
 -- | Minimal Tarjan SCCs of a dependency graph. Singletons and cycles
 -- alike; each member list is sorted for determinism.

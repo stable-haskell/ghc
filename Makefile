@@ -7251,7 +7251,7 @@ check-x86_64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> x86-64 CodeA
 	MSTG_X86_64_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-x86_64-native" \
 	  timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/x86_64-codegen-check" +RTS -N2 -M1024m -RTS
 
-.PHONY: check-riscv64-codegen check-wasmgc-writer check-wasmgc-closure-slice check-wasmgc-jsffi-abi check-wasmgc-exn-dispatch check-wasmgc-phase2 check-multiarch-native check-stg-multitarget check-arm32-mstg-direct check-clr-bench check-mstg-omni check-bitcode-pipe check-pure-jvm-suite check-declscc-multitarget
+.PHONY: check-riscv64-codegen check-wasmgc-writer check-wasmgc-closure-slice check-wasmgc-jsffi-abi check-wasmgc-exn-dispatch check-wasmgc-phase2 check-multiarch-native check-stg-multitarget check-arm32-mstg-direct check-clr-bench check-mstg-omni check-bitcode-pipe check-pure-jvm-suite check-declscc-multitarget check-declscc-granular-cutoff
 check-riscv64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> RISC-V RV64IM CodeAtom -> direct ELF64 PIE compiler & Rv64SimOracle suite (778 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/rv64-cli-obj" "$(BUILD_ROOT)/native-cli/rv64-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -7486,6 +7486,19 @@ check-declscc-multitarget: ## Build and run the module-free DeclSCC -> ArtifactA
 	timeout -k 5 240 "$(BUILD_ROOT)/native-cli/bin/declscc-multitarget-check" \
 	  --cli="$(BUILD_ROOT)/native-cli/bin/ghc-declscc-build" \
 	  --java="$(JAVA_HOME)/bin/java" +RTS -N2 -M2048m -RTS
+
+check-declscc-granular-cutoff: ## Build and run the fine-grained DeclSCC incremental ABI hashing + cutoff propagation suite (63 checks, real GHC 9.14-parsed multi-module decls)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/declscc-granular-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 280 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package ghc -package ghc-boot \
+	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
+	  -main-is Main native-hs/declscc/DeclSccGranularCutoffCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-granular-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-granular-cutoff-check"; \
+	PINNED_LIBDIR="$$(timeout -k 5 30 "$(PINNED_GHC)" --print-libdir)"; \
+	timeout -k 5 120 "$(BUILD_ROOT)/native-cli/bin/declscc-granular-cutoff-check" \
+	  --ghc-libdir="$$PINNED_LIBDIR" +RTS -N2 -M2048m -RTS
 
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")

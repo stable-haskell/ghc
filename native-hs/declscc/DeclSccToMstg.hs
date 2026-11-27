@@ -44,6 +44,8 @@ module DeclSccToMstg
   , sccHsem
   , sccHmstg
   , globalIdentFor
+  , renderTy
+  , renderRExpr
   ) where
 
 import Control.Monad (foldM, when)
@@ -275,6 +277,12 @@ renderLit lit = case lit of
   LChar c -> show c
   LString str -> show str
 
+-- | Canonical surface renderers, shared with the granular declaration
+-- cutoff. Per-declaration interface\/body ABI hashes reuse exactly
+-- these encodings, so split hashes agree byte-for-byte with the
+-- SCC-level 'sccHsem' they refine.
+-- See Note [Granular Decl-SCC Cutoff] in 'DeclSccGranularCutoff'.
+--
 -- | Canonical 'H_sem' of one full-graph value SCC (hex SHA-256 over
 -- the occurrence-sorted canonical surface encoding).
 sccHsem :: ResolvedUnit -> [QName] -> String
