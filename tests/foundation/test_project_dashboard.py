@@ -2084,7 +2084,8 @@ class OpenTodosSectionTest(unittest.TestCase):
             any("Production-Grade Multi-Platform Distribution" in t
                 for t in titles))
         for item in items:
-            self.assertEqual(item["status"], "UNSTARTED")
+            self.assertIn(item["status"],
+                          ("IN PROGRESS", "ISOLATED", "BLOCKED", "UNSTARTED"))
             self.assertTrue(item["section"])
             self.assertTrue(item["title"])
             self.assertLessEqual(len(item["title"]), 143)
@@ -2105,8 +2106,10 @@ class OpenTodosSectionTest(unittest.TestCase):
         self.assertIn("open_items", snap["todo"])
         self.assertEqual(snap["todo"]["open_items"], items)
         self.assertTrue(
-            all(i["status"] == "UNSTARTED"
+            all(i["status"] in ("IN PROGRESS", "ISOLATED", "BLOCKED", "UNSTARTED")
                 for i in snap["todo"]["open_items"]))
+        self.assertTrue(
+            any(i["status"] == "UNSTARTED" for i in snap["todo"]["open_items"]))
         self.assertEqual(
             render.check_outputs(html, md, snap), [])
 

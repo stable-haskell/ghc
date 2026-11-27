@@ -273,6 +273,18 @@ def _clean_open_title(raw: str) -> str:
     return title
 
 
+def _infer_open_todo_status(section: str, raw_line: str) -> str:
+    low_line = raw_line.lower()
+    low_sec = section.lower()
+    if "blocked by" in low_line:
+        return "BLOCKED"
+    if "strictly isolated" in low_line:
+        return "ISOLATED"
+    if "packaging & multi-platform distribution" in low_sec or "unstarted" in low_line:
+        return "UNSTARTED"
+    return "IN PROGRESS"
+
+
 def collect_todo(repo: Path) -> dict:
     done = todo = 0
     open_items: list[dict] = []
@@ -294,8 +306,9 @@ def collect_todo(repo: Path) -> dict:
             done += 1
         elif re.match(r"[-*]\s+\[ \]", line):
             title = _clean_open_title(line[m.end():])
+            status = _infer_open_todo_status(section, line)
             open_items.append({"section": section, "title": title,
-                               "status": "UNSTARTED"})
+                               "status": status})
     return {"done": done, "total": todo,
             "pct": (100.0 * done / todo) if todo else None,
             "open_items": open_items}
@@ -3829,11 +3842,15 @@ def render_open_todos(ctx: dict) -> str:
             grouped[sec] = []
             order.append(sec)
         grouped[sec].append(item)
+    pill_map = {"IN PROGRESS": "blue", "ISOLATED": "violet",
+                "BLOCKED": "amber", "UNSTARTED": "slate"}
     rows = []
     for sec in order:
         for item in grouped[sec]:
+            st = str(item.get("status") or "UNSTARTED")
+            pcls = pill_map.get(st, "slate")
             rows.append(
-                '<tr><td><span class="pill slate">UNSTARTED</span></td>'
+                f'<tr><td><span class="pill {pcls}">{_esc(st)}</span></td>'
                 f'<td class="t-tags">{_esc(sec)}</td>'
                 f"<td>{_esc(item.get('title', ''))}</td></tr>")
     body = ("".join(rows) if rows else

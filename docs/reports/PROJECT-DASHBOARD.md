@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `1c26d7f35` - master - Generated 2026-11-27 08:31 UTC.
+HEAD `bf3420233` - master - Generated 2026-11-27 08:40 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,12 +9,12 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 18 dirs (97.2% retired)
-- TODO: 138 / 164 (84.1% [x]); flags: 122 permanent, 256 slated for retirement
+- TODO: 143 / 164 (87.2% [x]); flags: 122 permanent, 256 slated for retirement
 - Fleet: 210 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 210 commits; 7d: 637; 14d: 947; 28d: 1724; 56d: 4924; Since 2026-08-20: 7,420 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 210 commits; 7d: 638; 14d: 948; 28d: 1725; 56d: 4925; Since 2026-08-20: 7,421 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -61,26 +61,20 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 
 ## Open & Distant TODOs (UNSTARTED)
 
-21 unchecked items in TODO.md, tracked as UNSTARTED.
+16 unchecked items in TODO.md, tracked as UNSTARTED.
 
-- Compiler driver:
-  - [UNSTARTED] §5 In-Tree Pure-Haskell Backend Integration & `JSTG 2.3 → MSTG 3.0` (Managed STG) Transition (queued strictly after Waves 22–26 stabilize...
 - JVM backend performance experiments & ADR amendments:
   - [UNSTARTED] Fix `copyAddrToAddr#` span bounds bug in NoFib `fannkuch-redux` (`MallocOps.java`)
-  - [UNSTARTED] Wave 29 (Zero-Overhead RTS Fast Paths — Split `Fiber.pushContinuation`, $O(1)$ `lowestCatchRsp` Unwind, Lock-Free Uncontended `MVar`/`STM`...
   - [UNSTARTED] Wave 32 (Fault-Reverting `OptimisticEval` — Runtime Force-Rate Speculative Thunk Elision) (`OptimisticEval.java`, `Thunk.java`...
   - [UNSTARTED] Wave 33 (Graal Partial Escape Analysis, Project Valhalla `value class` Flattened `Con`/`Pap` `ValhallaValueCarriers.java`, & Leyden Tier-4...
   - [UNSTARTED] Wave 41 (Creative General Lazy-Haskell Breakthroughs — Breaking the Thunk, `Fiber`-Escape, & Megamorphic `eval` Walls Without Overfitting —...
   - [UNSTARTED] Extended Real-World Haskell Benchmark Suite (`benchmarks/suite/tier5/` — Layers 1 & 2, measurement gated strictly until `< 2.0×` across the...
 - Multi-Target Managed Backend Track: `MSTG 3.0` (*Managed STG*) & CLR Target (`clr-unknown-net10-ghc`):
-  - [UNSTARTED] Phase 0 (`JSTG 2.3 → MSTG 3.0` Managed STG & Composable `opt :: MSTG -> MSTG` (`Mstg2Mstg`) Transformer Pipeline — benefits JVM, CLR, LLVM...
   - [UNSTARTED] Phase 3 (`[SuppressGCTransition]` Native C FFI, `clr-unknown-net10-ghc` Driver, Cabal `clr-sources`, Warm Daemon, & Perf Dashboard...
   - [UNSTARTED] Phase 4 (NoFib-114, Upstream GHC Testsuite, Self-Hosted `ghc.dll`, & `.NET NativeAOT` `clr-unknown-net10-aot-ghc`)
 - Lofty Compiler Architecture Goals:
   - [UNSTARTED] Zero-Temp-File In-Memory Compiler Pipeline, `-dynamic-too` Abolition, & Zero-Copy `mmap` Package Interface/Atom Packs (`.pkg-cas` —...
-  - [UNSTARTED] Sub-Millisecond Content-Addressed Language Server (`ghcd --lsp`), Zero-Deopt Lazy/Time-Travel Debug Server (`ghcd --dap`), & Agent-Native...
 - Upstream / Stable-GHC Native Backend Track: ARMv7-A & z/Linux `s390x` Native Code Generators (`-fasm`):
-  - [UNSTARTED] ARMv7-A (A32) Native Code Generator for GHC (`GHC.CmmToAsm.ARM32.`, `HARD` / `SOFTFP` / `SOFT` ABIs, & ARM↔Thumb-2 Interworking)
   - [UNSTARTED] z/Linux `s390x` Native Code Generator (`-fasm` `GHC.CmmToAsm.S390X.` & `MSTG 3.0 -> s390x` Direct Big-Endian `ELF64` `EM_S390`) (low...
 - Pre-Release Cleanup & Hardening:
   - [UNSTARTED] Industrial-Grade Upstream-GHC Consolidation, `native-hs/` Island Retirement, Totality/`Note [...]` Gate, & Adversarial Qualification...
@@ -97,6 +91,7 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `bf3420233` 2026-11-27 17:31 [GEN] fix(dashboard): enforce >=6-day gap before final heatmap date label so 11-26/11-27 never overlap
 - `1c26d7f35` 2026-11-27 17:30 [GEN] feat(dashboard): add live-parsed Open & Distant TODOs (UNSTARTED) section from TODO.md
 - `5ce16812d` 2026-11-27 17:26 [GEN] chore(dashboard): full-scale horizontally scrollable taller Gantt + right-aligned SVG moon/sun theme button
 - `d3874bec5` 2026-11-27 17:09 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin optasm-j8 10,796-test run
@@ -132,7 +127,6 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 - `d342542cc` 2026-11-27 14:01 [GEN] Lane 33: additive-first GHC upstream rebase patch-surface auditor
 - `0ec88f94b` 2026-11-27 14:01 [PERF] feat(lane32): perf-bignum & perf-conc RTS fast-path verification & contention stress triad
 - `14108425f` 2026-11-27 13:36 [CAS/IR] chore(integrate): reconcile cas-ghc-lib docstring, remove got-info-table, pin 21b baseline
-- `f99e3e869` 2026-11-27 13:24 [CONSOLIDATION] feat(fold,22-1B): fold boot/metadata into driver, core-sem-cas into mstg
 
 ## Dependency Graph
 
@@ -191,7 +185,7 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 20.0h (done ~2026-11-28 04:31 UTC); total work: 46.4h; effective parallelism: 2.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 20.0h (done ~2026-11-28 04:40 UTC); total work: 46.4h; effective parallelism: 2.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calibrated ETA ~14.7h.
 
@@ -215,6 +209,7 @@ Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calib
 
 ## Recent master Landings
 
+- `bf3420233` 2026-11-27 17:31 [GEN] fix(dashboard): enforce >=6-day gap before final heatmap date label so 11-26/11-27 never overlap
 - `1c26d7f35` 2026-11-27 17:30 [GEN] feat(dashboard): add live-parsed Open & Distant TODOs (UNSTARTED) section from TODO.md
 - `5ce16812d` 2026-11-27 17:26 [GEN] chore(dashboard): full-scale horizontally scrollable taller Gantt + right-aligned SVG moon/sun theme button
 - `d3874bec5` 2026-11-27 17:09 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin optasm-j8 10,796-test run
@@ -250,7 +245,6 @@ Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calib
 - `d342542cc` 2026-11-27 14:01 [GEN] Lane 33: additive-first GHC upstream rebase patch-surface auditor
 - `0ec88f94b` 2026-11-27 14:01 [PERF] feat(lane32): perf-bignum & perf-conc RTS fast-path verification & contention stress triad
 - `14108425f` 2026-11-27 13:36 [CAS/IR] chore(integrate): reconcile cas-ghc-lib docstring, remove got-info-table, pin 21b baseline
-- `f99e3e869` 2026-11-27 13:24 [CONSOLIDATION] feat(fold,22-1B): fold boot/metadata into driver, core-sem-cas into mstg
 
 ## Remote Hosts
 
