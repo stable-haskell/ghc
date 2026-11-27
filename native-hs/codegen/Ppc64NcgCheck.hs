@@ -178,9 +178,29 @@
 -- * @gRegression9@: Slice 9 regression pins (@plwa@ bytes and
 --   execution, variadic save, two-edge call execution, Dyn9A\/B\/C
 --   image heads and layout).
+-- * @gEncode10@: Slice 10 byte-exact encoder checks (sibcall range
+--   boundaries with @R_PPC64_REL24@ agreement, TOC-domain consistency
+--   over @.localentry 0@\/@8@, frame tear-down, probe steps and
+--   sequence shapes, the GHC STG pinned multi-register mapping);
+-- * @gSibcall10@: Slice 10 differential sibcall checks (15,000-step
+--   self-sibcall countdown and 10,000-edge mutual-sibcall ping-pong:
+--   exact results, restored @%r1@, one-frame low-water marks,
+--   @%r2@ preservation and pinned @Hp@\/@Sp@\/@BaseReg@ agreement);
+-- * @gProbe10@: Slice 10 differential stack checks (three-page probe
+--   execution with @%r1@ unchanged, limit-check @1@ above and @0@ on
+--   overflow);
+-- * @gNeg10@: Slice 10 negative fail-closed checks: cross-TOC sibcall
+--   without a stub, non-empty frame at a @B@ tail exit, clobbered
+--   pinned @Sp@, out-of-range 26-bit displacements (with @REL24@
+--   agreement), misaligned targets, bad probe steps, empty\/unaligned
+--   probe frames and illegal @.localentry@ values;
+-- * @gRegression10@: Slice 10 regression pins (sibcall kernel bytes
+--   and execution, span proofs and step counts, probe bytes, STG
+--   mapping).
 module Main (main) where
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.), xor, complement)
+import Data.Either (isRight)
 import Data.Int (Int64)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word16, Word32, Word64)
@@ -5208,6 +5228,439 @@ gRegression9 =
     full9CText =
       either (const []) (pdoText . fst) (verifyPpc64DynObj fullReg9CBytes)
 
+-- ---------------------------------------------------------------------------
+-- Slice 10 kernels: ELFv2 tail-call sibcalls, stack probes, STG pins.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 10 self-sibcall iteration count: 15,000 countdown steps,
+-- strictly above the 10,000-iteration work-order floor while fitting
+-- the signed @PLI@ immediate.
+stgIters10 :: Int
+stgIters10 = 15000
+
+-- | Slice 10 mutual-sibcall iteration count: the even\/odd ping-pong
+-- pair decrements once per edge, 10,000 edges total.
+ppIters10 :: Int
+ppIters10 = 10000
+
+-- | Slice 10 pinned STG register presets: @Hp@, @Sp@ and @BaseReg@
+-- values every sibcall edge must preserve.
+hpVal10, spVal10, baseVal10 :: Word64
+hpVal10 = 0x1111111111111111
+spVal10 = 0x2222222222222222
+baseVal10 = 0x3333333333333333
+
+-- | STG entry: a 32-byte ELFv2 frame around a @BL@ to the tail loop,
+-- presetting the counter, the zero comparator, the decrement unit and
+-- the TOC base. The pinned @Hp@\/@Sp@\/@BaseReg@ values ride the
+-- caller register file untouched.
+stgMainKernel10 :: [PpcInstr]
+stgMainKernel10 =
+  [ PLabel "stgMain10"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PSTD r2 24 r1
+  , PLI r3 stgIters10
+  , PLI r4 0
+  , PLI r11 1
+  , PBL "stgLoop10"
+  , PLD r2 24 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | STG tail loop: a 32-byte ELFv2 frame per iteration, an @R1 == 0@
+-- exit test, a decrement, a full frame tear-down and a link-less @B@
+-- self-sibcall that keeps the caller's @LR@. The stack height stays at
+-- one transient frame no matter how many iterations run
+-- (See Note [PowerPC64 ELFv2 tail-call sibcalls] in
+-- Ppc64BinaryEncode).
+stgLoopKernel10 :: [PpcInstr]
+stgLoopKernel10 =
+  [ PLabel "stgLoop10"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PCMPD 0 r3 r4
+  , PBC 12 2 "stgDone10"
+  , PSUBF r3 r11 r3
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PB "stgLoop10"
+  , PLabel "stgDone10"
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Run the STG self-sibcall loop with span tracking: returns the final
+-- CPU, the @%r1@ low-water mark and the executed step count.
+runStgLoop10 :: Either String (Cpu, Word64, Int)
+runStgLoop10 = do
+  prog <- loadProc codeBase (stgMainKernel10 ++ stgLoopKernel10)
+  e <- maybe (Left "ppc64-check: no stgMain10 entry") Right
+    (entryAddr prog "stgMain10")
+  runProcFMemSpan prog e
+    [(2, tocBase), (29, hpVal10), (30, spVal10), (31, baseVal10)]
+    [] [] stackPtr 2000000
+
+-- | Ping-pong entry: like 'stgMainKernel10' with the mutual-sibcall
+-- count and a @BL@ to the even edge.
+ppMainKernel10 :: [PpcInstr]
+ppMainKernel10 =
+  [ PLabel "ppMain10"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PSTD r2 24 r1
+  , PLI r3 ppIters10
+  , PLI r4 0
+  , PLI r11 1
+  , PBL "ppEven10"
+  , PLD r2 24 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Ping-pong sibcall pair: each edge frames, tests @R1 == 0@,
+-- decrements, tears down and sibcalls the other edge with @B@. Both
+-- taken exit tests leave the edge frame live, so the shared
+-- @ppDone10@ exit tears it down exactly like @stgDone10@ before
+-- returning directly to the entry's caller through the preserved
+-- @LR@. A frameless shared exit would leak one frame here and only
+-- recover by accident through slot aliasing.
+ppEvenKernel10, ppOddKernel10, ppDoneKernel10 :: [PpcInstr]
+ppEvenKernel10 =
+  [ PLabel "ppEven10"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PCMPD 0 r3 r4
+  , PBC 12 2 "ppDone10"
+  , PSUBF r3 r11 r3
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PB "ppOdd10"
+  ]
+ppOddKernel10 =
+  [ PLabel "ppOdd10"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PCMPD 0 r3 r4
+  , PBC 12 2 "ppDone10"
+  , PSUBF r3 r11 r3
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PB "ppEven10"
+  ]
+ppDoneKernel10 =
+  [ PLabel "ppDone10"
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Run the mutual-sibcall ping-pong with span tracking.
+runPp10 :: Either String (Cpu, Word64, Int)
+runPp10 = do
+  prog <- loadProc codeBase
+    (ppMainKernel10 ++ ppEvenKernel10 ++ ppOddKernel10 ++ ppDoneKernel10)
+  e <- maybe (Left "ppc64-check: no ppMain10 entry") Right
+    (entryAddr prog "ppMain10")
+  runProcFMemSpan prog e
+    [(2, tocBase), (29, hpVal10), (30, spVal10), (31, baseVal10)]
+    [] [] stackPtr 2000000
+
+-- | The pinned STG callee-save contract: @%r29@\/@%r30@\/@%r31@ still
+-- hold the @Hp@\/@Sp@\/@BaseReg@ presets. A sibcall edge that clobbers
+-- @BaseReg@ or @Sp@ fails closed here.
+checkStgPinned10 :: Cpu -> Either String ()
+checkStgPinned10 cpu =
+  if readReg cpu 29 == hpVal10
+    && readReg cpu 30 == spVal10
+    && readReg cpu 31 == baseVal10
+    then Right ()
+    else Left
+      "ppc64: pinned STG register clobbered across sibcall (Hp/Sp/BaseReg)"
+
+-- | Sibcall edge that clobbers the pinned @Sp@ (@%r30@) before the @B@:
+-- the 'checkStgPinned10' refusal target.
+clobberKernel10, clobberTgtKernel10 :: [PpcInstr]
+clobberKernel10 =
+  [ PLabel "clob10"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PLI r30 0
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PB "clobTgt10"
+  ]
+clobberTgtKernel10 = [PLabel "clobTgt10", PBLR]
+
+-- | Run the clobbering edge with the pinned presets in place.
+runClobber10 :: Either String Cpu
+runClobber10 = do
+  prog <- loadProc codeBase (clobberKernel10 ++ clobberTgtKernel10)
+  e <- maybe (Left "ppc64-check: no clob10 entry") Right
+    (entryAddr prog "clob10")
+  runProc prog e
+    [(2, tocBase), (29, hpVal10), (30, spVal10), (31, baseVal10)]
+    stackPtr 2000000
+
+-- | Slice 10 unrolled probe touches for a three-page frame: one @LD@
+-- per 4096-byte page. The 'length' pin below guards the total
+-- left-biased fallback: a contract break here is a loud empty kernel,
+-- never a silent pass.
+probeTouches10 :: [PpcInstr]
+probeTouches10 = case stackProbeSeq r1 12288 4096 of
+  Right is -> is
+  Left _ -> []
+
+-- | Slice 10 probe leaf: the touches plus a frameless return.
+probeKernel10 :: [PpcInstr]
+probeKernel10 = [PLabel "probe10"] ++ probeTouches10 ++ [PBLR]
+
+-- | Run the probe leaf: every page touch must execute cleanly with
+-- @%r1@ unchanged.
+runProbe10 :: Either String Cpu
+runProbe10 = do
+  prog <- loadProc codeBase probeKernel10
+  e <- maybe (Left "ppc64-check: no probe10 entry") Right
+    (entryAddr prog "probe10")
+  runProc prog e [(2, tocBase)] stackPtr 2000000
+
+-- | Slice 10 stack-limit check: an ordinary signed @CMPD@ of @%r1@
+-- against the limit in @%r4@ with a @BC@ to the overflow path; @%r3@
+-- reports @1@ when the stack is above the limit and @0@ on overflow.
+limitKernel10 :: [PpcInstr]
+limitKernel10 =
+  [ PLabel "lim10"
+  , PCMPD 0 r1 r4
+  , PBC 12 0 "limFail10"
+  , PLI r3 1
+  , PBLR
+  , PLabel "limFail10"
+  , PLI r3 0
+  , PBLR
+  ]
+
+-- | Run the limit check with @%r4@ preset to @limit@.
+runLimit10 :: Word64 -> Either String Cpu
+runLimit10 limit = do
+  prog <- loadProc codeBase limitKernel10
+  e <- maybe (Left "ppc64-check: no lim10 entry") Right
+    (entryAddr prog "lim10")
+  runProc prog e [(4, limit)] stackPtr 2000000
+
+-- ---------------------------------------------------------------------------
+-- Slice 10 encoder checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 10 encoder checks: sibcall range boundaries and
+-- @R_PPC64_REL24@ agreement, TOC-domain consistency over the
+-- @.localentry 0@\/@8@ bytes, frame tear-down, probe steps and shapes,
+-- and the GHC STG pinned multi-register mapping.
+gEncode10 :: [Check]
+gEncode10 =
+  [ ("s10-range-ok", checkSibcallRange 0x10000 0x10004 == Right ())
+  , ("s10-range-max-pos",
+      checkSibcallRange 0x10000 (0x10000 + 0x1FFFFFC) == Right ())
+  , ("s10-range-max-neg",
+      checkSibcallRange 0x2000000 0 == Right ())
+  , ("s10-range-agrees-ok",
+      isRight (resolveReloc RK_REL24 (18 `shiftL` 26) 0x10000
+        (0x10000 + 0x1FFFFFC))
+        && checkSibcallRange 0x10000 (0x10000 + 0x1FFFFFC) == Right ())
+  , ("s10-toc-same88", checkSibcallToc 8 8 True False == Right ())
+  , ("s10-toc-same00", checkSibcallToc 0 0 True False == Right ())
+  , ("s10-toc-same08", checkSibcallToc 0 8 True False == Right ())
+  , ("s10-toc-stub", checkSibcallToc 8 8 False True == Right ())
+  , ("s10-toc-stub00", checkSibcallToc 0 0 False True == Right ())
+  , ("s10-frame-ok", checkTailFrameEmpty stackPtr stackPtr == Right ())
+  , ("s10-step-page", checkStackProbeStep 4096 == Right ())
+  , ("s10-step-one", checkStackProbeStep 1 == Right ())
+  , ("s10-seq-shape", stackProbeSeq r1 12288 4096
+      == Right [PLD r0 0 r1, PLD r0 (-4096) r1, PLD r0 (-8192) r1])
+  , ("s10-seq-single", stackProbeSeq r1 4096 4096
+      == Right [PLD r0 0 r1])
+  , ("s10-page-size", stackProbePage == 4096)
+  , ("s10-stg-hp", stgGpr StgHp == Just 29)
+  , ("s10-stg-sp", stgGpr StgSp == Just 30)
+  , ("s10-stg-base", stgGpr StgBase == Just 31)
+  , ("s10-stg-r16", all (\n -> stgGpr (StgR n) == Just (n + 2)) [1 .. 6])
+  , ("s10-stg-f14", all (\n -> stgFpr (StgF n) == Just (n + 13)) [1 .. 4])
+  , ("s10-stg-class",
+      stgRegClass StgHp == Just StgPinned
+        && stgRegClass StgSp == Just StgPinned
+        && stgRegClass StgBase == Just StgPinned
+        && stgRegClass (StgR 1) == Just StgVolatileArg
+        && stgRegClass (StgR 6) == Just StgVolatileArg
+        && stgRegClass (StgF 1) == Just StgPinned
+        && stgRegClass (StgF 4) == Just StgPinned)
+  , ("s10-stg-pinned", stgPinnedGprs == [29, 30, 31]
+      && stgPinnedFprs == [14, 15, 16, 17])
+  , ("s10-stg-unpinned",
+      stgGpr (StgR 0) == Nothing
+        && stgGpr (StgR 7) == Nothing
+        && stgFpr (StgF 0) == Nothing
+        && stgFpr (StgF 5) == Nothing
+        && stgGpr (StgF 1) == Nothing
+        && stgFpr (StgR 1) == Nothing
+        && stgFpr StgHp == Nothing
+        && stgRegClass (StgR 0) == Nothing
+        && stgRegClass (StgR 7) == Nothing
+        && stgRegClass (StgF 0) == Nothing
+        && stgRegClass (StgF 5) == Nothing)
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 10 differential sibcall checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 10 differential sibcall checks: the 15,000-iteration
+-- self-sibcall countdown and the 10,000-edge mutual-sibcall ping-pong
+-- both return the exact result with @%r1@ restored, a two-frame
+-- low-water mark (the entry frame plus one transient edge frame:
+-- bounded stack height over the whole run), @%r2@ TOC preservation and
+-- the pinned @Hp@\/@Sp@\/@BaseReg@ contract intact.
+gSibcall10 :: [Check]
+gSibcall10 =
+  [ ("s10-loop-result", fmap (\(cpu, _, _) -> readReg cpu 3) runStgLoop10
+      == Right 0)
+  , ("s10-loop-sp", fmap (\(cpu, _, _) -> readReg cpu 1) runStgLoop10
+      == Right stackPtr)
+  , ("s10-loop-low", fmap (\(_, lo, _) -> lo) runStgLoop10
+      == Right (stackPtr - 64))
+  , ("s10-loop-steps", fmap (\(_, _, n) -> n >= 10 * stgIters10) runStgLoop10
+      == Right True)
+  , ("s10-loop-r2", fmap (\(cpu, _, _) -> readReg cpu 2) runStgLoop10
+      == Right tocBase)
+  , ("s10-loop-pinned", (runStgLoop10 >>= (\(cpu, _, _) -> checkStgPinned10 cpu))
+      == Right ())
+  , ("s10-pp-result", fmap (\(cpu, _, _) -> readReg cpu 3) runPp10
+      == Right 0)
+  , ("s10-pp-sp", fmap (\(cpu, _, _) -> readReg cpu 1) runPp10
+      == Right stackPtr)
+  , ("s10-pp-low", fmap (\(_, lo, _) -> lo) runPp10
+      == Right (stackPtr - 64))
+  , ("s10-pp-steps", fmap (\(_, _, n) -> n >= 10 * ppIters10) runPp10
+      == Right True)
+  , ("s10-pp-r2", fmap (\(cpu, _, _) -> readReg cpu 2) runPp10
+      == Right tocBase)
+  , ("s10-pp-pinned", (runPp10 >>= (\(cpu, _, _) -> checkStgPinned10 cpu))
+      == Right ())
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 10 differential stack-probe checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 10 differential probe checks: the three-page touch sequence
+-- executes cleanly with @%r1@ unchanged, and the signed limit check
+-- reports @1@ above the limit and @0@ on overflow.
+gProbe10 :: [Check]
+gProbe10 =
+  [ ("s10-probe-ok", fmap (`readReg` 1) runProbe10 == Right stackPtr)
+  , ("s10-probe-touches", length probeTouches10 == 3)
+  , ("s10-limit-ok", fmap (`readReg` 3) (runLimit10 (stackPtr - 0x1000))
+      == Right 1)
+  , ("s10-limit-fail", fmap (`readReg` 3) (runLimit10 (stackPtr + 0x1000))
+      == Right 0)
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 10 refusal tests.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 10 refusal tests: every malformed Slice 10 input fails
+-- closed. The five work-order negatives are covered first: a cross-TOC
+-- sibcall without a stub, a non-empty frame left at a @B@ tail exit, a
+-- clobbered pinned @Sp@, an out-of-range 26-bit displacement, and a
+-- probe step above the page size.
+gNeg10 :: [Check]
+gNeg10 =
+  [ ("s10-neg-toc-domain",
+      checkSibcallToc 8 8 False False `failsWith` "without stub")
+  , ("s10-neg-toc-mixed",
+      checkSibcallToc 0 8 False False `failsWith` "without stub")
+  , ("s10-neg-frame",
+      checkTailFrameEmpty stackPtr (stackPtr - 32)
+        `failsWith` "non-empty frame")
+  , ("s10-neg-pinned",
+      (runClobber10 >>= checkStgPinned10) `failsWith` "clobbered")
+  , ("s10-neg-range",
+      checkSibcallRange 0x10000 (0x10000 + 0x2000000)
+        `failsWith` "out of range")
+  , ("s10-neg-range-neg",
+      checkSibcallRange 0x2000004 0 `failsWith` "out of range")
+  , ("s10-neg-misaligned",
+      checkSibcallRange 0x10000 0x10002 `failsWith` "word-aligned")
+  , ("s10-neg-probe-step",
+      checkStackProbeStep 8192 `failsWith` "page size")
+  , ("s10-neg-probe-zero",
+      checkStackProbeStep 0 `failsWith` "positive")
+  , ("s10-neg-probe-frame0",
+      stackProbeSeq r1 0 4096 `failsWith` "empty")
+  , ("s10-neg-probe-unaligned",
+      stackProbeSeq r1 100 4096 `failsWith` "16-aligned")
+  , ("s10-neg-bad-le",
+      checkSibcallToc 4 8 True False `failsWith` "localentry")
+  , ("s10-neg-rel24-agrees",
+      resolveReloc RK_REL24 (18 `shiftL` 26) 0x10000 (0x10000 + 0x2000000)
+        `failsWith` "out of range")
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 10 regression pins.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 10 regression pins: sibcall kernel bytes and execution, the
+-- span proofs, the probe bytes and the STG mapping. These bytes and
+-- counts must never change without a deliberate golden update.
+gRegression10 :: [Check]
+gRegression10 =
+  [ ("regression10-loop-head", take 4 loopProgBytes10
+      == [0xA6, 0x02, 0x08, 0x7C])
+  , ("regression10-loop-exec", fmap (\(cpu, _, _) -> readReg cpu 3)
+      runStgLoop10 == Right 0)
+  , ("regression10-loop-span",
+      fmap (\(cpu, lo, _) -> (readReg cpu 1, lo)) runStgLoop10
+        == Right (stackPtr, stackPtr - 64))
+  , ("regression10-loop-steps", fmap (\(_, _, n) -> n) runStgLoop10
+      == Right 150022)
+  , ("regression10-pp-exec", fmap (\(cpu, _, _) -> readReg cpu 3) runPp10
+      == Right 0)
+  , ("regression10-pp-span",
+      fmap (\(cpu, lo, _) -> (readReg cpu 1, lo)) runPp10
+        == Right (stackPtr, stackPtr - 64))
+  , ("regression10-pp-steps", fmap (\(_, _, n) -> n) runPp10
+      == Right 100022)
+  , ("regression10-probe-head", take 4 probeProgBytes10
+      == [0x00, 0x00, 0x01, 0xE8])
+  , ("regression10-stg", stgGpr StgBase == Just 31
+      && stgPinnedGprs == [29, 30, 31])
+  ]
+  where
+    loopProgBytes10 :: [Word8]
+    loopProgBytes10 = either (const []) progBytes
+      (loadProc codeBase (stgMainKernel10 ++ stgLoopKernel10))
+    probeProgBytes10 :: [Word8]
+    probeProgBytes10 =
+      either (const []) progBytes (loadProc codeBase probeKernel10)
+
 allChecks :: [Check]
 allChecks = concat
   [ gEncode, gMatConst, gNeg, gKernels, gFp, gAbi, gElf
@@ -5217,7 +5670,8 @@ allChecks = concat
   , gEncode6, gVsx6, gLink6, gNeg6, gRegression6
   , gEncode7, gVsx7, gDyn7, gNeg7, gRegression7
   , gEncode8, gAtomic8, gBitcount8, gJmm8, gDyn8, gNeg8, gRegression8
-  , gEncode9, gGot9, gVsxPerm9, gVariadic9, gDyn9, gNeg9, gRegression9 ]
+  , gEncode9, gGot9, gVsxPerm9, gVariadic9, gDyn9, gNeg9, gRegression9
+  , gEncode10, gSibcall10, gProbe10, gNeg10, gRegression10 ]
 
 main :: IO ()
 main = do

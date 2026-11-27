@@ -77,7 +77,10 @@
 -- the PC-relative @R@ bit, a suffix with a nonzero @RA@ field, a
 -- truncated prefixed fetch, or an out-of-range 34-bit delta fails
 -- closed; legacy @PCREL34@ @LD@\/@STD@ pairs keep their established
--- layouts. Three shared objects link at once: 'loadProcDyn3' chains a
+-- layouts. 'runProcFMemSpan' additionally reports the @%r1@ low-water
+-- mark and the executed step count, so Slice 10 tail-call loops prove a
+-- bounded stack height over 10,000+ iterations. Three shared objects
+-- link at once: 'loadProcDyn3' chains a
 -- provider, a middle and a consumer DSO so PIC, GOT
 -- (@JMP_SLOT@\/@RELATIVE@) and large-model (@PCREL34@\/@GOT_PCREL34@)
 -- resolution agree across two cross-DSO edges.
@@ -126,6 +129,7 @@ module Ppc64SimOracle
   , runProc
   , runProcF
   , runProcFMem
+  , runProcFMemSpan
   , readReg
   , writeReg
   , readFReg
@@ -1252,6 +1256,41 @@ runProcFMem prog entry regs fregs mem sp fuel = go cpu0 fuel
       | otherwise = case stepCpu prog cpu of
           Left e -> Left e
           Right (cpu', done) -> if done then Right cpu' else go cpu' (n - 1)
+
+-- | Run with a preloaded 64-bit little-endian data image while
+-- tracking the stack span: returns the final CPU, the lowest @%r1@
+-- value observed after entry (the stack low-water mark, proving a
+-- bounded stack height for tail-call loops), and the executed step
+-- count (proving the iteration count). The low-water mark starts at
+-- the entry @%r1@ and only moves down.
+-- (See Note [PowerPC64 ELFv2 tail-call sibcalls] in
+-- Ppc64BinaryEncode.)
+runProcFMemSpan :: Prog -> Word64 -> [(Int, Word64)] -> [(Int, Word64)]
+  -> [(Word64, Word64)] -> Word64 -> Int
+  -> Either String (Cpu, Word64, Int)
+runProcFMemSpan prog entry regs fregs mem sp fuel = go cpu0 fuel sp 0
+  where
+    cpu0 = (initCpu{cpuPc = entry})
+      { cpuR = Map.fromList ((1, sp) : regs)
+      , cpuF = Map.fromList fregs
+      , cpuLr = sentinelLr
+      , cpuMem = foldl storeWord Map.empty mem
+      }
+    storeWord :: Mem -> (Word64, Word64) -> Mem
+    storeWord m (a, v) = foldl
+      (\m' k -> Map.insert (a + k)
+        (fromIntegral ((v `shiftR` (8 * fromIntegral k)) .&. 0xFF)) m')
+      m
+      [0 .. 7]
+    go :: Cpu -> Int -> Word64 -> Int -> Either String (Cpu, Word64, Int)
+    go cpu n lo steps
+      | n <= 0 = Left "ppc64: fuel exhausted"
+      | otherwise = case stepCpu prog cpu of
+          Left e -> Left e
+          Right (cpu', done) ->
+            let lo' = min lo (readReg cpu' 1)
+                steps' = steps + 1
+            in if done then Right (cpu', lo', steps') else go cpu' (n - 1) lo' steps'
 
 -- | One step. The 'Bool' is 'True' when the run finished.
 stepCpu :: Prog -> Cpu -> Either String (Cpu, Bool)

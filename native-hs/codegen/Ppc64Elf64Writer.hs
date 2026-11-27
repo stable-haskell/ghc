@@ -32,6 +32,10 @@
 -- against @.got@ slots at emit time exactly like @PCREL34@
 -- (See Note [PowerPC64 GOT PCREL34 large model] in Ppc64BinaryEncode).
 --
+-- Slice 10 adds no new sections: tail-call sibcalls reuse @R_PPC64_REL24@
+-- branches and the existing @st_other@ local-entry bytes, and the
+-- stack-probe sequence is plain @LD@ traffic.
+--
 -- Note [PowerPC64 dynamic shared objects]:
 -- A Slice 7 shared object is a deterministic little-endian @ET_DYN@
 -- (@e_type = 3@, @EM_PPC64@, @EF_PPC64_ABI@) image with eight sections:

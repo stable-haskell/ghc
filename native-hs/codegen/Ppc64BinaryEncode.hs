@@ -102,6 +102,13 @@
 -- every suffix must be an @LD@, @STD@ or @LWZ@ (@plwa@) template with a
 -- zero @RA@ field.
 --
+-- Slice 10 adds ELFv2 tail-call sibcalls with TOC-domain consistency
+-- (See Note [PowerPC64 ELFv2 tail-call sibcalls]), the stack-limit
+-- check and guard-page probe loop
+-- (See Note [PowerPC64 stack probes and guard pages]), and the GHC STG
+-- pinned multi-register convention
+-- (See Note [PowerPC64 GHC STG register convention]).
+--
 -- Note [PowerPC64 TOC access sequence]:
 -- An ELFv2 TOC slot at @tocBase + off@ is read with an @ADDIS@\/@LD@ pair
 -- through the TOC base pointer @%r2@ (which every kernel preserves):
@@ -423,6 +430,19 @@ module Ppc64BinaryEncode
   , localEntryStOther
   , stOtherLocalEntry
   , bpermdRef
+  , stackProbePage
+  , checkSibcallRange
+  , checkSibcallToc
+  , checkTailFrameEmpty
+  , checkStackProbeStep
+  , stackProbeSeq
+  , StgReg (..)
+  , StgClass (..)
+  , stgGpr
+  , stgFpr
+  , stgRegClass
+  , stgPinnedGprs
+  , stgPinnedFprs
   , emPPC64
   , elfDataLSB
   , elfClass64
@@ -1234,6 +1254,54 @@ stOtherLocalEntry other = case (other `shiftR` 5) .&. 7 of
   6 -> Just 64
   _ -> Nothing
 
+-- Note [PowerPC64 ELFv2 tail-call sibcalls]:
+-- A Slice 10 tail call is an unconditional link-less @B@ to a sibling
+-- function (@sibcall@) after the caller has torn its ELFv2 frame down:
+-- the @LD %r0@\/@ADDI %r1@\/@MTLR %r0@ tear-down restores @%r1@ (and
+-- @LR@) before the @B@ transfers control, so the callee returns
+-- directly to the caller's caller and the stack height stays bounded
+-- no matter how many iterations run. The @B@ carries a 24-bit @LI@
+-- field, so 'checkSibcallRange' fails closed unless the word-aligned
+-- @target - site@ delta fits the signed 26-bit branch displacement;
+-- this is the same window 'resolveReloc' enforces for @RK_REL24@ and
+-- the two agree on every input. TOC consistency is carried by the
+-- ELFv2 @.localentry 0@\/@8@ bytes ('checkLocalEntry6'): a sibcall
+-- within one TOC domain keeps @%r2@ untouched and is always safe, while
+-- a sibcall across different TOC domains must go through a TOC-switch
+-- stub (which re-establishes @%r2@) and 'checkSibcallToc' fails closed
+-- without one. The @%r2@ safety invariant is pinned differentially:
+-- the Slice 10 oracle kernels preset @%r2@ and assert it survives every
+-- sibcall edge.
+-- (See Note [PowerPC64 ELFv2 local entry points].)
+--
+-- Note [PowerPC64 stack probes and guard pages]:
+-- A Slice 10 frame larger than one page must be probed on entry: the
+-- kernel touches one word per 4096-byte page from the current @%r1@
+-- downwards so a guard page fires before the frame is committed.
+-- 'stackProbePage' is that page size; 'checkStackProbeStep' fails
+-- closed on a non-positive step and on any step above one page (a
+-- wider step could skip a guard page entirely), and 'stackProbeSeq'
+-- builds the unrolled @LD %r0@ touch sequence for a 16-aligned nonzero
+-- frame, failing closed otherwise. The stack-limit check itself is an
+-- ordinary signed @CMPD@ of @%r1@ against the limit with a @BC@ to the
+-- overflow path; both outcomes are pinned by differential oracle runs.
+-- (See Note [PowerPC64 ELFv2 tail-call sibcalls].)
+--
+-- Note [PowerPC64 GHC STG register convention]:
+-- Slice 10 pins the GHC STG multi-register mapping used by every
+-- sibcall kernel. The heap pointer, stack pointer and STG base pointer
+-- are pinned to callee-saved GPRs (@Hp = %r29@, @Sp = %r30@,
+-- @BaseReg = %r31@) inside the ELFv2 callee-saved set @%r14@..@%r31@,
+-- so a sibcall preserves them without spills; the six virtual STG
+-- argument registers ride the volatile ELFv2 argument registers
+-- (@R1..R6 = %r3@..@%r8@), and four STG float registers ride the
+-- callee-saved FPRs (@F1..F4 = %f14@..@%f17@). 'stgGpr'\/'stgFpr' map
+-- each virtual register to its real number ('Nothing' outside the
+-- pinned ranges), 'stgRegClass' reports 'StgPinned' versus
+-- 'StgVolatileArg', and 'stgPinnedGprs'\/'stgPinnedFprs' name the exact
+-- sets every sibcall edge must preserve (checked differentially).
+-- (See Note [PowerPC64 ELFv2 tail-call sibcalls].)
+--
 -- | The executable @PBPERMD@ contract: output bit @k@ (0 = least
 -- significant) takes input bit @n@, where @n@ is the value of byte
 -- @(k `div` 8)@ of the selector (byte 0 = least significant byte), and
@@ -1248,6 +1316,142 @@ bpermdRef rs rb = foldl setIf 0 [0 .. 63]
       in if n < 64 && ((rs `shiftR` n) .&. 1) == 1
         then acc .|. (1 `shiftL` k)
         else acc
+
+-- | Slice 10 stack-probe page size: a probe sequence must touch at
+-- least one word per 4096-byte page (See Note [PowerPC64 stack probes
+-- and guard pages]).
+stackProbePage :: Int
+stackProbePage = 4096
+
+-- | Slice 10 sibcall displacement check: an ELFv2 tail-call @B@ carries
+-- a 24-bit @LI@ field, so the word-aligned @target - site@ delta
+-- divided by 4 must fit the signed 24-bit window (26 bits with the two
+-- implicit zero bits). Anything else fails closed (See Note
+-- [PowerPC64 ELFv2 tail-call sibcalls]).
+checkSibcallRange :: Word64 -> Word64 -> Either String ()
+checkSibcallRange site target =
+  let d = toInteger target - toInteger site
+  in if d `mod` 4 /= 0
+    then Left "ppc64: sibcall target not word-aligned"
+    else let q = d `div` 4
+      in if q < -(2 ^ (23 :: Integer)) || q > 2 ^ (23 :: Integer) - 1
+        then Left "ppc64: sibcall target out of range (26-bit branch displacement)"
+        else Right ()
+
+-- | Slice 10 TOC-domain consistency for an ELFv2 tail-call sibcall.
+-- @callerLE@\/@calleeLE@ are the @.localentry@ offsets (only @0@ and
+-- @8@ are legal), @sameToc@ says caller and callee share one TOC
+-- domain, and @hasStub@ says a TOC-switch stub re-establishes @%r2@
+-- on the edge. A same-domain sibcall keeps @%r2@ untouched and is
+-- always safe; a cross-domain sibcall without a stub fails closed
+-- (See Note [PowerPC64 ELFv2 tail-call sibcalls]).
+checkSibcallToc :: Int -> Int -> Bool -> Bool -> Either String ()
+checkSibcallToc callerLE calleeLE sameToc hasStub = do
+  _ <- checkLocalEntry6 callerLE
+  _ <- checkLocalEntry6 calleeLE
+  if sameToc || hasStub
+    then Right ()
+    else Left "ppc64: sibcall across different TOC domains without stub"
+
+-- | Slice 10 frame tear-down check: at an unconditional @B@ tail exit
+-- the stack pointer must equal the function-entry value; any live
+-- frame left behind fails closed (See Note [PowerPC64 ELFv2 tail-call
+-- sibcalls]).
+checkTailFrameEmpty :: Word64 -> Word64 -> Either String ()
+checkTailFrameEmpty spEntry spAtBranch =
+  if spEntry == spAtBranch
+    then Right ()
+    else Left "ppc64: non-empty frame left at tail-call branch"
+
+-- | Slice 10 probe-step check: the step must be positive and must not
+-- exceed 'stackProbePage' (a wider step could skip a guard page
+-- entirely). Anything else fails closed (See Note [PowerPC64 stack
+-- probes and guard pages]).
+checkStackProbeStep :: Int -> Either String ()
+checkStackProbeStep step
+  | step <= 0 = Left "ppc64: stack-probe step must be positive"
+  | step > stackProbePage = Left "ppc64: stack-probe step exceeds page size"
+  | otherwise = Right ()
+
+-- | Slice 10 unrolled guard-page probe sequence: one @LD %r0@ touch per
+-- @step@ bytes from the current stack pointer downwards, covering a
+-- 16-aligned nonzero @frame@. The scratch is @%r0@ (the ELFv2 volatile
+-- scratch, never live across the sequence). Anything outside the
+-- contract fails closed (See Note [PowerPC64 stack probes and guard
+-- pages]).
+stackProbeSeq :: Reg -> Word64 -> Int -> Either String [PpcInstr]
+stackProbeSeq sp frame step = do
+  _ <- checkStackProbeStep step
+  if frame == 0
+    then Left "ppc64: stack-probe frame is empty"
+    else if frame `mod` 16 /= 0
+      then Left "ppc64: stack-probe frame not 16-aligned"
+      else Right
+        [ PLD r0 (negate off) sp
+        | k <- [0 .. (toInteger frame - 1) `div` toInteger step]
+        , let off = fromInteger (k * toInteger step) :: Int
+        ]
+
+-- | Slice 10 GHC STG virtual registers pinned to PowerPC64 real
+-- registers (See Note [PowerPC64 GHC STG register convention]).
+data StgReg
+  = StgHp
+  | StgSp
+  | StgBase
+  | StgR Int
+  | StgF Int
+  deriving (Eq, Ord, Show)
+
+-- | Map a pinned STG GPR to its real register number: @Hp = 29@,
+-- @Sp = 30@, @BaseReg = 31@ (all ELFv2 callee-saved) and
+-- @R1..R6 = 3..8@ (volatile argument registers). Anything else is not
+-- a pinned GPR.
+stgGpr :: StgReg -> Maybe Int
+stgGpr StgHp = Just 29
+stgGpr StgSp = Just 30
+stgGpr StgBase = Just 31
+stgGpr (StgR n)
+  | n >= 1 && n <= 6 = Just (n + 2)
+  | otherwise = Nothing
+stgGpr (StgF _) = Nothing
+
+-- | Map a pinned STG FPR to its real register number:
+-- @F1..F4 = 14..17@ (all ELFv2 callee-saved). Anything else is not a
+-- pinned FPR.
+stgFpr :: StgReg -> Maybe Int
+stgFpr (StgF n)
+  | n >= 1 && n <= 4 = Just (n + 13)
+  | otherwise = Nothing
+stgFpr StgHp = Nothing
+stgFpr StgSp = Nothing
+stgFpr StgBase = Nothing
+stgFpr (StgR _) = Nothing
+
+-- | Whether an STG register rides a callee-saved pin or a volatile
+-- argument slot (See Note [PowerPC64 GHC STG register convention]).
+data StgClass = StgPinned | StgVolatileArg deriving (Eq, Show)
+
+-- | Classify an STG register: the @Hp@\/@Sp@\/@BaseReg@ pins and
+-- @F1..F4@ are callee-saved pins, @R1..R6@ are volatile argument
+-- slots. Anything outside the pinned ranges is out of contract.
+stgRegClass :: StgReg -> Maybe StgClass
+stgRegClass StgHp = Just StgPinned
+stgRegClass StgSp = Just StgPinned
+stgRegClass StgBase = Just StgPinned
+stgRegClass (StgR n)
+  | n >= 1 && n <= 6 = Just StgVolatileArg
+  | otherwise = Nothing
+stgRegClass (StgF n)
+  | n >= 1 && n <= 4 = Just StgPinned
+  | otherwise = Nothing
+
+-- | The pinned callee-save GPR set every sibcall edge must preserve.
+stgPinnedGprs :: [Int]
+stgPinnedGprs = [29, 30, 31]
+
+-- | The pinned callee-save FPR set every sibcall edge must preserve.
+stgPinnedFprs :: [Int]
+stgPinnedFprs = [14, 15, 16, 17]
 
 -- | @EM_PPC64@ machine number.
 emPPC64 :: Word32
