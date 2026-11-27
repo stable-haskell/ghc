@@ -8,6 +8,10 @@ Lane 6F extends the fold with eight more single-purpose islands
 `stackage-conformance`) into `codegen` / `frontend-tools` / `driver`,
 taking `native-hs/` from 28 down to 20 directories.
 
+Batch 21 Slot 1B folds `probes/` and `self-hosted/` (plus its `Data/`
+shim tree) into `driver/`, taking `native-hs/` from 21 down to 19
+directories.
+
 Regression guard for INV-QUAL-001 island folding: the retired island
 directories must stay gone, every folded file must exist under its
 unified directory, the Makefile must carry the unified `-i` closures
@@ -59,6 +63,8 @@ RETIRED = (
     "native-hs/nofib-scaling",
     "native-hs/pure-jvm-suite",
     "native-hs/stackage-conformance",
+    "native-hs/probes",
+    "native-hs/self-hosted",
 )
 
 # Every file moved by the fold, grouped by unified directory.
@@ -266,6 +272,24 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "StackageReportEmitter.hs",
         "StackageSnapshotModel.hs",
         "StackageTestRunner.hs",
+        "ResourceDigestBatch.hs",
+        "ResourceDigestBatchCheck.hs",
+        "SchemaProbe.hs",
+        "SchemaProbeCheck.hs",
+        "SchemaProbeInput.hs",
+        "SchemaWorkCheck.hs",
+        "StagePolicyOsProbe.hs",
+        "StagePolicyOsProbeCheck.hs",
+        "README-resource-digest-batch.md",
+        "README-schema-probe.md",
+        "fixtures-stage-policy-os-probe/os-probe/StagePolicyOsProbeFixture.java",
+        "SelfHostedCompilerMain.hs",
+        "stage2-shims/Data/ByteString.hs",
+        "stage2-shims/Data/ByteString/Builder.hs",
+        "stage2-shims/Data/IntMap/Strict.hs",
+        "stage2-shims/Data/IntSet.hs",
+        "stage2-shims/Data/Map/Strict.hs",
+        "stage2-shims/Data/Set.hs",
     ),
 }
 
@@ -276,7 +300,8 @@ OLD_ALTERNATION = (
     "canonical-multibackend|got-info-table|legacy-hi-projector|"
     "artifact-abi|proc-adapter|prune|"
     "bcov2|demo-highlights|host-vm-ffi|hs-cpp|"
-    "multiarch-native|nofib-scaling|pure-jvm-suite|stackage-conformance"
+    "multiarch-native|nofib-scaling|pure-jvm-suite|stackage-conformance|"
+    "probes|self-hosted"
 )
 
 STALE_RES = (
@@ -291,6 +316,9 @@ GUARD_FILES = frozenset(
     {
         SELF,
         "tests/foundation/test_prune_island_fold.py",
+        "tests/foundation/test_probes_island_fold.py",
+        "tests/foundation/test_q5_domain_final_fold.py",
+        "tests/foundation/test_batch21_slot1b_folds_triad.py",
     }
 )
 
@@ -358,6 +386,8 @@ class RemainingIslandFoldTests(unittest.TestCase):
             "nofib-scaling",
             "pure-jvm-suite",
             "stackage-conformance",
+            "probes",
+            "self-hosted",
         ):
             self.assertNotRegex(text, r"-inative-hs/" + old + r"(?![A-Za-z0-9_-])")
 
@@ -385,6 +415,10 @@ class RemainingIslandFoldTests(unittest.TestCase):
             "native-hs/driver/SupervisedCaptureCheck.hs",
             "native-hs/driver/PruneStageJavaCheck.hs",
             "native-hs/driver/NativePruneStageCheck.hs",
+            "native-hs/driver/ResourceDigestBatchCheck.hs",
+            "native-hs/driver/StagePolicyOsProbeCheck.hs",
+            "native-hs/driver/SchemaProbeCheck.hs",
+            "native-hs/driver/SchemaWorkCheck.hs",
         ):
             self.assertIn(entry, text)
 

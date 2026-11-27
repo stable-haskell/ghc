@@ -37,11 +37,11 @@ cases for spaces, newline, backslash, Unicode, duplicates, and a missing file.
   --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
   -package base -package bytestring -package text -package directory \
   -package filepath -package unix \
-  -inative-hs/probes -inative-hs/driver \
+  -inative-hs/driver \
   -inative-hs/jstg \
   -inative-hs/driver -inative-hs/jstg \
   -outputdir OWNED_DIR \
-  native-hs/probes/ResourceDigestBatchCheck.hs \
+  native-hs/driver/ResourceDigestBatchCheck.hs \
   -o OWNED_DIR/resource-digest-batch-check
 OWNED_DIR/resource-digest-batch-check SUPERVISOR SHA256SUM
 ```

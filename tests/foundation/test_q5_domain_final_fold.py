@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """WO-Q5-DOMAIN-FINAL: fold final domain micro-islands into unified packages.
 
+Batch 21 Slot 1B history: `native-hs/self-hosted/` (plus its `Data/`
+shim tree) is folded into `native-hs/driver/`; every other unified home
+below is untouched.
+
 Regression guard for INV-QUAL-001 island folding: the retired island
 directories must stay gone, every folded file must exist under its
 unified directory (README/fixture collisions resolved with per-source
@@ -40,6 +44,7 @@ RETIRED = (
     "native-hs/metadata-prune-transport",
     "native-hs/metadata-reachability",
     "native-hs/self-hosted-shims",
+    "native-hs/self-hosted",
 )
 
 # Every file moved by the fold, grouped by unified directory.
@@ -160,14 +165,17 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "fixtures-metadata-prune-transport/unsorted.json",
         "fixtures-metadata-prune-transport/util.link.json",
     ),
-    "native-hs/self-hosted": (
+    "native-hs/driver": (
         "SelfHostedCompilerMain.hs",
-        "Data/ByteString.hs",
-        "Data/ByteString/Builder.hs",
-        "Data/IntMap/Strict.hs",
-        "Data/IntSet.hs",
-        "Data/Map/Strict.hs",
-        "Data/Set.hs",
+        # Base-only Stage-2 container/ByteString shims: nested under
+        # `stage2-shims/` so the `-i driver` root keeps resolving
+        # `Data.*` to the packages every driver-closure recipe needs.
+        "stage2-shims/Data/ByteString.hs",
+        "stage2-shims/Data/ByteString/Builder.hs",
+        "stage2-shims/Data/IntMap/Strict.hs",
+        "stage2-shims/Data/IntSet.hs",
+        "stage2-shims/Data/Map/Strict.hs",
+        "stage2-shims/Data/Set.hs",
     ),
 }
 
@@ -187,7 +195,7 @@ OLD_ALTERNATION = (
     "wasmgc-jsffi|wasmgc-link|wasmgc-live|"
     "llvm-phaseb-suite|llvm-proto|bitcode-pipe|"
     "link-metadata|metadata-prune-transport|metadata-reachability|"
-    "self-hosted-shims"
+    "self-hosted-shims|self-hosted"
 )
 
 STALE_RES = (
@@ -197,6 +205,15 @@ STALE_RES = (
 )
 
 SELF = "tests/foundation/test_q5_domain_final_fold.py"
+# Sibling INV-QUAL-001 guards intentionally name the retired island paths too.
+GUARD_FILES = frozenset(
+    {
+        SELF,
+        "tests/foundation/test_probes_island_fold.py",
+        "tests/foundation/test_remaining_island_folds.py",
+        "tests/foundation/test_batch21_slot1b_folds_triad.py",
+    }
+)
 
 
 def _code_files() -> list[Path]:
@@ -272,8 +289,8 @@ class DomainFinalFoldTests(unittest.TestCase):
         stale: list[str] = []
         for path in _code_files():
             rel = str(path.relative_to(ROOT))
-            if rel == SELF:
-                continue  # this guard intentionally names the retired dirs
+            if rel in GUARD_FILES:
+                continue  # these guards intentionally name the retired dirs
             for i, line in enumerate(
                 path.read_text(encoding="utf-8").splitlines(), 1
             ):

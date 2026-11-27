@@ -52,7 +52,7 @@ import java.util.zip.CRC32;
 
 /**
  * Self-hosted Stage 2 compiler bootstrap driver (Goal 0033): compiles
- * {@code native-hs/self-hosted/SelfHostedCompilerMain.hs} and its pure-Haskell
+ * {@code native-hs/driver/SelfHostedCompilerMain.hs} and its pure-Haskell
  * compiler module closure ({@code Jstg.Json}, {@code Jstg.Ast},
  * {@code PlanModel}, {@code FinishedMethod}, {@code ModuleTailLower},
  * {@code LinkMetadata}, {@code ClassFileWriter}, {@code JarWriter},
@@ -511,17 +511,17 @@ public final class SelfHostedBootstrapDriver {
         "-hide-all-packages",
         "-package",
         "base",
-        "-i" + repoRoot.resolve("native-hs/self-hosted-shims"),
-        "-i" + repoRoot.resolve("native-hs/classfile-writer"),
-        "-i" + repoRoot.resolve("native-hs/plan-model"),
+        "-i" + repoRoot.resolve("native-hs/driver/stage2-shims"),
+        "-i" + repoRoot.resolve("native-hs/codegen"),
+        "-i" + repoRoot.resolve("native-hs/plan"),
         "-i" + repoRoot.resolve("native-hs/jstg"),
-        "-i" + repoRoot.resolve("native-hs/link-metadata"),
-        "-i" + repoRoot.resolve("native-hs/metadata-reachability"),
+        "-i" + repoRoot.resolve("native-hs/metadata"),
+        "-i" + repoRoot.resolve("native-hs/metadata"),
         "-main-is",
         "Main",
         "-outputdir",
         objDir.toString(),
-        repoRoot.resolve("native-hs/self-hosted/SelfHostedCompilerMain.hs").toString());
+        repoRoot.resolve("native-hs/driver/SelfHostedCompilerMain.hs").toString());
     ProcessBuilder pb = new ProcessBuilder(cmd);
     pb.directory(repoRoot.toFile());
     pb.environment().clear();

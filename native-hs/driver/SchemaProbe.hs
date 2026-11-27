@@ -19,7 +19,7 @@
 -- ghc --make -Wall -Werror -threaded -rtsopts -hide-all-packages
 --   -package base -package bytestring -package text -inative-hs/jstg
 --   -inative-hs/jstg
---   -inative-hs/boot -inative-hs/probes SchemaProbe.hs
+--   -inative-hs/boot -inative-hs/driver SchemaProbe.hs
 {-# LANGUAGE BangPatterns #-}
 module Main (main) where
 

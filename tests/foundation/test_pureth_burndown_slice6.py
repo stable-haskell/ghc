@@ -369,7 +369,7 @@ class PositiveTest(unittest.TestCase):
             build = subprocess.run(
                 [ghc, "--make", "-O1", "-Wall", "-Werror",
                  "-hide-all-packages", "-package", "base",
-                 "-inative-hs/pure-th", "-inative-hs/bcov2",
+                 "-inative-hs/pure-th", "-inative-hs/codegen",
                  "-inative-hs/mstg", "-inative-hs/jstg",
                  str(src), "-outputdir", str(objdir), "-o", str(out)],
                 capture_output=True, text=True, timeout=600, cwd=ROOT,
