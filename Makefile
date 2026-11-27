@@ -7770,6 +7770,18 @@ check-declscc-wave-bench: ## Build and run the Boot-207 wave schedule replay + i
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-wave-bench-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-wave-bench-check" +RTS -N2 -M512m -RTS
 
+.PHONY: check-declscc-iface-delta
+check-declscc-iface-delta: ## Build and run the incremental .hi interface delta-hash cutoff + content-addressed .dyn_hi/worker-wrapper stability oracle triad (Boot-207 ABI pruning, cutoff-proof receipts, fail-closed negatives)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/declscc-ifacedelta-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers \
+	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
+	  -main-is Main native-hs/declscc/DeclSccIfaceDeltaCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-ifacedelta-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-iface-delta-check"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-iface-delta-check" +RTS -N2 -M512m -RTS
+
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
 	@nix develop --offline --ignore-environment -c python3 scripts/run_native_vs_jvm_bench.py $(BENCH_ARGS)
