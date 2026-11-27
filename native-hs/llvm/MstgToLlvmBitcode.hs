@@ -712,6 +712,48 @@ rtsInterface = Map.fromList
   , entry "free" TyVoid [TyPtr] CCC
   , entry "mstg.printU64" TyVoid [i64] CCFast
   , entry "mstg.printI64" TyVoid [i64] CCFast
+  , entry "mstg.integerAdd" TyPtr [TyPtr, TyPtr] CCFast
+  , entry "mstg.integerSub" TyPtr [TyPtr, TyPtr] CCFast
+  , entry "mstg.integerMul" TyPtr [TyPtr, TyPtr] CCFast
+  , entry "mstg.integerDivModQR" (TyStruct False [TyPtr, TyPtr])
+      [TyPtr, TyPtr, i1] CCFast
+  , entry "mstg.integerAbs" TyPtr [TyPtr] CCFast
+  , entry "mstg.integerNegate" TyPtr [TyPtr] CCFast
+  , entry "mstg.integerCmp" i64 [TyPtr, TyPtr] CCFast
+  , entry "mstg.integerToInt" i64 [TyPtr] CCFast
+  , entry "mstg.integerPow" TyPtr [TyPtr, i64] CCFast
+  , entry "mstg.integerPowLoop" TyPtr [TyPtr, TyPtr, i64] CCFast
+  , entry "mstg.integerGcd" TyPtr [TyPtr, TyPtr] CCFast
+  , entry "mstg.ratioReduce" (TyStruct False [TyPtr, TyPtr])
+      [TyPtr, TyPtr] CCFast
+  , entry "mstg.ratioPercent" (TyStruct False [TyPtr, TyPtr])
+      [TyPtr, TyPtr] CCFast
+  , entry "mstg.ratioPlus" (TyStruct False [TyPtr, TyPtr])
+      [TyPtr, TyPtr, TyPtr, TyPtr] CCFast
+  , entry "mstg.integerNormN" i64 [TyPtr, i64] CCFast
+  , entry "mstg.integerCopyDown" TyVoid [TyPtr, TyPtr, i64] CCFast
+  , entry "mstg.integerCmpMag" i64 [i64, TyPtr, i64, TyPtr] CCFast
+  , entry "mstg.integerCmpScan" i64 [TyPtr, TyPtr, i64] CCFast
+  , entry "mstg.integerAddMag" i64 [TyPtr, TyPtr, TyPtr, i64, i64, i64] CCFast
+  , entry "mstg.integerSubMag" i64 [TyPtr, TyPtr, TyPtr, i64, i64, i64] CCFast
+  , entry "mstg.integerMulMag" TyVoid
+      [TyPtr, TyPtr, i64, TyPtr, i64] CCFast
+  , entry "mstg.integerMulOuter" TyVoid
+      [TyPtr, TyPtr, i64, TyPtr, i64, i64] CCFast
+  , entry "mstg.integerMulInner" TyVoid
+      [TyPtr, TyPtr, TyPtr, i64, i64, i64, i64] CCFast
+  , entry "mstg.integerMulProp" TyVoid [TyPtr, i64, i64] CCFast
+  , entry "mstg.integerShl1" i64 [TyPtr, TyPtr, i64, i64, i64] CCFast
+  , entry "mstg.integerDivMag" TyVoid
+      [TyPtr, i64, TyPtr, i64, TyPtr, TyPtr, i64] CCFast
+  , entry "mstg.readSkipWs" TyPtr [TyPtr] CCFast
+  , entry "mstg.readHead" i64 [TyPtr] CCFast
+  , entry "mstg.readDigits" (TyStruct False [i64, i64, TyPtr])
+      [TyPtr, i64, i64, i64] CCFast
+  , entry "mstg.readIntRun" TyPtr [TyPtr, TyPtr] CCFast
+  , entry "mstg.readIntDigits" (TyStruct False [i64, i64, TyPtr])
+      [TyPtr, i64, i64, i64] CCFast
+  , entry "mstg.readEitherFull" TyPtr [TyPtr] CCFast
   ]
   where
     entry name ret params cc =
@@ -1121,6 +1163,33 @@ builtinInferredType callee
       Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Real" "overflowError" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Real" "divZeroError" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerAbs" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerNegate" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerAdd" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerSub" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerMul" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerDiv" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerMod" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerDivMod" =
+      Just [TyStruct False [TyPtr, TyPtr]]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerQuotRem" =
+      Just [TyStruct False [TyPtr, TyPtr]]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerNe" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerGe" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerToInt#" = Just [i64]
+  | isBaseFn callee "GHC.Internal.Real" "$w$spowImpl1" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Real" "$w$s%" =
+      Just [TyStruct False [TyPtr, TyPtr]]
+  | isBaseFn callee "GHC.Internal.Real" "$w$sreduce" =
+      Just [TyStruct False [TyPtr, TyPtr]]
+  | isBaseFn callee "GHC.Internal.Real" "$w$s$c+" =
+      Just [TyStruct False [TyPtr, TyPtr]]
+  | isBaseFn callee "GHC.Internal.Read" "$w$sreadNumber2" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Text.ParserCombinators.ReadP" "run" =
+      Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Text.Read" "readEither8" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Err" "errorWithoutStackTrace" =
+      Just [TyPtr]
   | otherwise = Nothing
 
 -- | Pure syntactic result-type inference. Returns 'Nothing' when the
@@ -1801,11 +1870,57 @@ isUnitRet TyVoid = True
 isUnitRet (TyStruct False []) = True
 isUnitRet _ = False
 
+-- Note [Expected-Type Higher-Order Apply]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A function applied through a heap value ('applyClosure') is
+-- identified only by its explicit parameter shapes; when several
+-- same-shaped functions disagree on the result, the unadorned site
+-- refuses loudly rather than guess ('candidate result mismatch').
+-- Some call sites pin the result type independently: a tail call must
+-- produce the enclosing signature's return ('lowerDirectTail'
+-- fallback), and a single-alternative one-field-unwrap case
+-- scrutinizes the one-field heap object its alternative binds
+-- ('expectedScrutineeObject', notably 'MkSolo#'-style state-pair
+-- unwraps, which 'lowerCon' keeps allocated). There the backend
+-- filters candidates to exactly the expected return
+-- ('applyClosureExpected') and dispatches as usual. This is sound
+-- for well-typed programs: the true callee's registered signature is
+-- its actual signature, so it always survives the filter while
+-- same-shaped impostors drop out, and the runtime dispatch still
+-- selects by exact code pointer. An empty candidate set keeps
+-- refusing loudly: the fragment is unsupported, never guessed.
+-- See Note [Expected-Type Higher-Order Apply] at
+-- 'applyClosureExpected', 'lowerDirectTail' and 'lowerScrutinee'.
+
 -- | Apply an unknown closure object to explicit actuals (see Note
 -- [First-Class Function Values]).
 applyClosure
   :: Ctx -> AstIdent -> LlvmValue -> [AstArg] -> M (LlvmValue, LlvmType)
-applyClosure ctx callee fv args
+applyClosure ctx callee fv args =
+  applyClosureOn ctx callee fv args Nothing
+
+-- | Apply an unknown closure object with an independently pinned
+-- result type (see Note [Expected-Type Higher-Order Apply]): keep
+-- only the candidates returning exactly the expected type, then
+-- dispatch as usual. Refuses loudly on an empty set.
+applyClosureExpected
+  :: Ctx
+  -> AstIdent
+  -> LlvmValue
+  -> [AstArg]
+  -> LlvmType
+  -> M (LlvmValue, LlvmType)
+applyClosureExpected ctx callee fv args want =
+  applyClosureOn ctx callee fv args (Just want)
+
+applyClosureOn
+  :: Ctx
+  -> AstIdent
+  -> LlvmValue
+  -> [AstArg]
+  -> Maybe LlvmType
+  -> M (LlvmValue, LlvmType)
+applyClosureOn ctx callee fv args mWant
   | null args = pure (fv, TyPtr)
   | otherwise = do
       actuals <- mapM lowerArg args
@@ -1816,23 +1931,39 @@ applyClosure ctx callee fv args
       -- functions drop out. Functions returning no observable value
       -- ('isUnitRet') drop out too: a value-position apply consumes
       -- the result, which they cannot supply. Any remaining
-      -- result-type ambiguity refuses loudly below.
+      -- result-type ambiguity refuses loudly below, unless the call
+      -- site pins the result independently ('mWant'), which drops
+      -- every impostor while the true callee always survives.
       let actualTys = map snd actuals
+          wantOk cs = case mWant of
+            Nothing -> True
+            Just want -> sigRet (csSig cs) == want
           matching =
             sortBy (\a b -> compare (csCode a) (csCode b))
               [ cs
               | cs <- sites
               , explicitCS cs == actualTys
               , not (isUnitRet (sigRet (csSig cs)))
+              , wantOk cs
               ]
       case matching of
-        [] ->
-          lowerFail
-            ("MstgToLlvmBitcode: no function with explicit parameters "
-               ++ show actualTys
-               ++ " (cannot apply): "
-               ++ show callee
-            )
+        [] -> case mWant of
+          Just want ->
+            lowerFail
+              ("MstgToLlvmBitcode: no function with explicit parameters "
+                 ++ show actualTys
+                 ++ " returns "
+                 ++ show want
+                 ++ " (cannot apply): "
+                 ++ show callee
+              )
+          Nothing ->
+            lowerFail
+              ("MstgToLlvmBitcode: no function with explicit parameters "
+                 ++ show actualTys
+                 ++ " (cannot apply): "
+                 ++ show callee
+              )
         (first : _) -> do
           let wantTys = explicitCS first
               retTy = sigRet (csSig first)
@@ -2714,13 +2845,46 @@ bindSoloPayload ctx con (sv, st) binders = case con of
       _ ->
         lowerFail "MstgToLlvmBitcode: MultiAlt solo shape mismatch"
 
+-- | Scrutinee lowering with an expected object type for unknown
+-- function applications (see Note [Expected-Type Higher-Order
+-- Apply]). Anything else lowers exactly as before.
+lowerScrutinee
+  :: Ctx -> AstExpr -> AstAltType -> [AstAlt] -> M (LlvmValue, LlvmType)
+lowerScrutinee ctx scrut alttype alts = case scrut of
+  AstApp callee args -> case expectedScrutineeObject alttype alts of
+    Just want -> do
+      found <- lookupEnv callee
+      case found of
+        Just (EVVal fv TyPtr) ->
+          applyClosureExpected ctx callee fv args want
+        _ -> lowerVal ctx scrut
+    Nothing -> lowerVal ctx scrut
+  _ -> lowerVal ctx scrut
+
+-- | Single-lane object type pinned by a one-field-unwrap case: a
+-- single-alternative case scrutinizing exactly one lifted value
+-- through a data alternative ('MkSolo#'-style state-pair unwraps and
+-- single-constructor projections). The scrutinee is the one-field
+-- heap object the alternative binds, so an unknown function
+-- application in scrutinee position must produce it.
+expectedScrutineeObject :: AstAltType -> [AstAlt] -> Maybe LlvmType
+expectedScrutineeObject alttype [AstAlt (DataAlt _) [binder] _]
+  | isSingleLiftedBinder binder
+  , pinsHeapObject alttype = Just TyPtr
+  where
+    isSingleLiftedBinder b = map repSpelling (binderReps b) == ["lifted"]
+    pinsHeapObject (AlgAlt _) = True
+    pinsHeapObject (MultiAlt 1) = True
+    pinsHeapObject _ = False
+expectedScrutineeObject _ _ = Nothing
+
 -- | Value-position case: every alternative block branches to a join
 -- block carrying a phi of the alternative values.
 lowerCaseVal
   :: Ctx -> AstExpr -> AstBinder -> AstAltType -> [AstAlt]
   -> M (LlvmValue, LlvmType)
 lowerCaseVal ctx scrut binder alttype alts = do
-  (sv, st) <- lowerVal ctx scrut
+  (sv, st) <- lowerScrutinee ctx scrut alttype alts
   bindBinder binder (sv, st)
   case alttype of
     PolyAlt -> case alts of
@@ -3022,15 +3186,20 @@ lowerTail ctx self sig expr = case expr of
             recordBackedge current (capVs ++ keptU)
             _ <- emit (IBr (liHdr info))
             pure ()
-      _ | null args -> do
-        -- A zero-argument application in tail position is a bare
-        -- variable reference (worker parameter, let-bound value) unless
-        -- the callee is a known nullary function. 'lowerVal' already
-        -- encodes exactly that decision, so reuse it and return.
-        (v, t) <- lowerVal ctx expr
-        out <- coerceTo (v, t) (sigRet sig)
-        _ <- emit (IRet (Just (sigRet sig, out)))
-        pure ()
+      _ | null args -> case expr of
+        -- A bottom tail never produces a value: return the expected
+        -- type's 'undef' in the dead continuation block (see
+        -- 'isBottomCallee'). Anything else reuses 'lowerVal', which
+        -- already encodes the bare-variable-versus-nullary-function
+        -- decision, and returns.
+        AstApp bottomCallee _ | isBottomCallee bottomCallee -> do
+          _ <- lowerVal ctx expr
+          retBottom (sigRet sig)
+        _ -> do
+          (v, t) <- lowerVal ctx expr
+          out <- coerceTo (v, t) (sigRet sig)
+          _ <- emit (IRet (Just (sigRet sig, out)))
+          pure ()
       _ -> lowerDirectTail ctx self sig callee args
   _ -> do
     (v, t) <- lowerVal ctx expr
@@ -3112,10 +3281,24 @@ lowerDirectTail ctx _self sig callee args = do
               pure ()
     _ -> do
       tickDirectDepth
-      (v, t) <- lowerApp ctx callee args
-      out <- coerceTo (v, t) (sigRet sig)
-      _ <- emit (IRet (Just (sigRet sig, out)))
-      pure ()
+      -- An unknown function value in tail position must produce the
+      -- enclosing return (see Note [Expected-Type Higher-Order
+      -- Apply]); anything else lowers exactly as before.
+      case found of
+        Just (EVVal fv TyPtr) -> do
+          (v, t) <- applyClosureExpected ctx callee fv args (sigRet sig)
+          out <- coerceTo (v, t) (sigRet sig)
+          _ <- emit (IRet (Just (sigRet sig, out)))
+          pure ()
+        _ -> do
+          (v, t) <- lowerApp ctx callee args
+          -- A bottom tail never produces a value (see 'isBottomCallee').
+          if isBottomCallee callee
+            then retBottom (sigRet sig)
+            else do
+              out <- coerceTo (v, t) (sigRet sig)
+              _ <- emit (IRet (Just (sigRet sig, out)))
+              pure ()
   where
     coerceTo' (v, t) want = coerceTo (v, t) want
 
@@ -3222,6 +3405,34 @@ isBaseFn ident modName target =
     && identModule ident == Just modName
     && identNamespace ident == "v"
     && identName ident == target
+
+-- | Bottom callees (see Note [Diagnostic Bottoms] and the
+-- division-error helpers): calls that trap and never produce a value.
+-- A tail call to one returns the expected type's 'undef' in the dead
+-- continuation block (see 'retBottom') instead of coercing the
+-- placeholder the value-position lowering produces.
+isBottomCallee :: AstIdent -> Bool
+isBottomCallee callee =
+  isBaseFn callee "GHC.Internal.Real" "divZeroError"
+    || isBaseFn callee "GHC.Internal.Real" "overflowError"
+    || isBaseFn callee "GHC.Internal.Err" "errorWithoutStackTrace"
+    || isBaseFn callee "GHC.Internal.Err" "error"
+    || isBaseFn callee "GHC.Internal.System.Exit" "exitFailure"
+
+-- | Terminate a dead bottom tail with the expected type's 'undef' (a
+-- bare return for @void@). The callee already trapped
+-- ('lowerVal'/'lowerApp' emitted the abort into the dead path), so no
+-- value is ever observed; the 'undef' only satisfies the
+-- terminator's type, which 'coerceTo' cannot conjure from the
+-- single-lane placeholder (notably for multi-lane pair returns).
+retBottom :: LlvmType -> M ()
+retBottom ret
+  | ret == TyVoid = do
+      _ <- emit (IRet Nothing)
+      pure ()
+  | otherwise = do
+      _ <- emit (IRet (Just (ret, ValConstTy ret ConstUndef)))
+      pure ()
 
 -- | Nullary base constants that the constructor table does not carry:
 -- statically-allocated 'Char'/'Int' values GHC floats for 'Show'
@@ -3800,7 +4011,7 @@ lowerCaseTail
   :: Ctx -> AstIdent -> Sig -> AstExpr -> AstBinder -> AstAltType -> [AstAlt]
   -> M ()
 lowerCaseTail ctx self sig scrut binder alttype alts = do
-  (sv, st) <- lowerVal ctx scrut
+  (sv, st) <- lowerScrutinee ctx scrut alttype alts
   bindBinder binder (sv, st)
   case alttype of
     PolyAlt -> case alts of
@@ -4246,9 +4457,17 @@ freeDecl =
 -- 'mstg.abort'. 'exitFailure' calls libc 'exit' with status 1
 -- directly. Both are dead paths on every valid benchmark input (the
 -- native oracle proves it); a genuine trigger fails loudly instead of
--- continuing with a fabricated value.
--- See Note [Diagnostic Bottoms] at 'errorBuiltin' and
--- 'exitFailureBuiltin'.
+-- continuing with a fabricated value. The nullary division-error
+-- helpers ('divZeroError', 'overflowError') trap the same way.
+-- Every bottom produces only a single-lane placeholder in value
+-- position, so a tail call to one ('isBottomCallee') returns the
+-- expected type's 'undef' ('retBottom') in the dead continuation
+-- block instead of coercing: notably, a dead divisor check inside a
+-- multi-lane pair-returning join point terminates with a pair-typed
+-- 'undef' no live path observes.
+-- See Note [Diagnostic Bottoms] at 'errorBuiltin',
+-- 'exitFailureBuiltin', 'divErrorBuiltin', 'isBottomCallee' and
+-- 'retBottom'.
 --
 -- Note [Buffering Is Write-Through]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -4348,34 +4567,41 @@ resolveRtTags ctx = do
 runtimeConFallbacks :: [AstConstructor] -> [AstTycon] -> [AstConstructor]
 runtimeConFallbacks present tycons =
   [ AstConstructor con tyconId tag arity (FieldReps (map AstRep reps))
-  | (tyconName, conName, reps, arity, canonTag) <- wanted
-  , let con = conIdent "GHC.Internal.Types" conName
+  | (conModule, tyconName, conName, reps, arity, canonTag) <- wanted
+  , let con = conIdent conModule conName
   , con `notElem` [c | AstConstructor c _ _ _ _ <- present]
-  , let (tyconId, tag) = resolveRuntimeTag tyconName con canonTag
+  , let (tyconId, tag) = resolveRuntimeTag conModule tyconName con canonTag
   ]
   where
     wanted =
-      [ ("List", ":", ["lifted", "lifted"], 2, 2)
-      , ("List", "[]", [], 0, 1)
-      , ("Bool", "True", [], 0, 2)
-      , ("Bool", "False", [], 0, 1)
-      , ("Int", "I#", ["int"], 1, 1)
-      , ("Word", "W#", ["word"], 1, 1)
-      , ("Char", "C#", ["word"], 1, 1)
+      [ ("GHC.Internal.Types", "List", ":", ["lifted", "lifted"], 2, 2)
+      , ("GHC.Internal.Types", "List", "[]", [], 0, 1)
+      , ("GHC.Internal.Types", "Bool", "True", [], 0, 2)
+      , ("GHC.Internal.Types", "Bool", "False", [], 0, 1)
+      , ("GHC.Internal.Types", "Int", "I#", ["int"], 1, 1)
+      , ("GHC.Internal.Types", "Word", "W#", ["word"], 1, 1)
+      , ("GHC.Internal.Types", "Char", "C#", ["word"], 1, 1)
+      -- Canonical 'Integer' constructors (see Note [Canonical Integer
+      -- Bignum Lowering]): 'IS' carries the 'Int#' magnitude word,
+      -- 'IP'/'IN' carry the 'BigNat#' word-array pointer. Tags mirror
+      -- the GHC declaration order.
+      , ("GHC.Internal.Bignum.Integer", "Integer", "IS", ["int"], 1, 1)
+      , ("GHC.Internal.Bignum.Integer", "Integer", "IP", ["unlifted"], 1, 2)
+      , ("GHC.Internal.Bignum.Integer", "Integer", "IN", ["unlifted"], 1, 3)
       ]
-    resolveRuntimeTag tyconName con canonTag =
-      case find (isTyconEntry tyconName con) tycons of
+    resolveRuntimeTag conModule tyconName con canonTag =
+      case find (isTyconEntry conModule tyconName) tycons of
         Just (AstTycon tyconId entries) ->
           case lookup con entries of
             Just tag -> (tyconId, tag)
             Nothing -> (tyconId, canonTag)
         Nothing ->
           ( AstIdent TyconEntity (Just "ghc-internal")
-              (Just "GHC.Internal.Types") "t" tyconName Nothing Nothing
+              (Just conModule) "t" tyconName Nothing Nothing
           , canonTag
           )
-    isTyconEntry tyconName _ (AstTycon tyconId _) =
-      identModule tyconId == Just "GHC.Internal.Types"
+    isTyconEntry conModule tyconName (AstTycon tyconId _) =
+      identModule tyconId == Just conModule
         && identName tyconId == tyconName
 
 -- | The shared @True@/@False@ globals (emitted by
@@ -4462,6 +4688,15 @@ branchVal ty cond thenM elseM = do
   _ <- emit (IBr jBlock)
   beginBlock jBlock
   emitV (IPhi ty [(tv', tExit), (fv', fExit)])
+
+-- | 'branchVal' whose result rides as a typed pair, for nesting a
+-- join inside another join arm.
+branchValP
+  :: LlvmType -> LlvmValue -> M (LlvmValue, LlvmType) -> M (LlvmValue, LlvmType)
+  -> M (LlvmValue, LlvmType)
+branchValP ty cond thenM elseM = do
+  v <- branchVal ty cond thenM elseM
+  pure (v, ty)
 
 -- | External @calloc@ declaration (zeroed fresh memory).
 callocDecl :: LlvmFunc
@@ -5481,6 +5716,1794 @@ clockMonotonicBuiltin retTys = do
   out <- coerceTo (ns, i64) ret
   pure (out, ret)
 
+-- Note [Canonical Integer Bignum Lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The canonical tier-2 suite threads exact 'Integer' arithmetic
+-- through the 'GHC.Internal.Bignum.Integer' entry points that survive
+-- @-O2@ ('bernoulli' needs 'integerAbs', 'integerAdd', 'integerSub',
+-- 'integerMul', 'integerDiv', 'integerNegate' and 'integerToInt#';
+-- 'integer-divmod' additionally needs 'integerMod',
+-- 'integerDivMod', 'integerQuotRem', 'integerNe', 'integerGe' and the
+-- '(^)' worker '$w$spowImpl1'). The simplifier keeps every 'BigNat'
+-- manipulation inside those un-inlined calls: home-module STG only
+-- constructs small 'IS' values, discriminates 'IS'\/'IP'\/'IN' (whose
+-- big payloads are dead), and passes whole values back into the
+-- entry points, so lowering exactly this value-level set closes the
+-- suite. Anything else from that module ('integerGcd', bitwise
+-- ops, shifts, 'integerLog2', ...) still refuses loudly at the
+-- 'unknown callee' gate: supported means differentially proven
+-- ('mstg.integerGcd' below is an internal helper, not that entry
+-- point).
+--
+-- 'bernoulli' additionally threads exact 'Rational's through the
+-- pinned-9.14 SPECIALIZE workers '$w$s%' (@(%)@), '$w$sreduce'
+-- (@reduce@) and '$w$s$c+' (@(+)@ on 'Ratio Integer'), each
+-- returning the reduced @(numerator, denominator)@ pair. They lower
+-- through one shared 'mstg.ratioReduce' core: Euclid's loop on the
+-- truncating remainder ('mstg.integerGcd'; @gcd 0 0 = 0@ exactly like
+-- the pinned oracle, no trap), exact truncating quotients, and the
+-- pinned sign rules ('reduce' preserves signs, e.g. @reduce 6 (-9) =
+-- 2/:-3@; @3 % (-2) = -3/:2@ and @0 % (-5) = 0/:1@ via the sign
+-- fold in 'mstg.ratioPercent'; '(+)' reduces the cross sum in
+-- 'mstg.ratioPlus'). A zero denominator traps ('mstg.abort'):
+-- native raises 'divZeroError', and taken paths never supply one.
+-- Anything else from 'GHC.Internal.Real' ('gcd', 'lcm',
+-- 'fromRational', ...) still refuses loudly.
+--
+-- Values cross the boundary as genuine backend heap objects, so
+-- GHC-compiled discrimination keeps working:
+--
+-- * 'IS' @x@: data object with the document's 'IS' tag, payload word
+--   lane @x@ ('i64', two's complement).
+-- * 'IP'\/'IN' @buf@: data object with the document's 'IP'\/'IN' tag,
+--   payload pointer lane a zeroed @calloc@ buffer of @n + 1@ 'i64'
+--   words: word 0 is the limb count @n@ (@n >= 1@, no leading zero
+--   limbs), words @1..n@ the little-endian magnitude limbs. Zero is
+--   always 'IS' @0@, never a big zero: the encoder normalizes.
+--
+-- Tags always resolve from the linked document's own constructor
+-- table ('findCon'), with GHC-canonical fallbacks ('IS' 1, 'IP' 2,
+-- 'IN' 3) when the table omits them (see 'runtimeConFallbacks').
+-- Nothing about the encoding is observable except through the tag
+-- (GHC code discriminates) and these helpers (which decode): no
+-- GHC-compiled code in the supported fragment applies a 'BigNat'
+-- primop to a payload directly, and any future program that does
+-- refuses loudly on that unsupported primop instead of misreading.
+--
+-- Arithmetic is schoolbook over the decoded @(sign, limbs)@ form
+-- with exact (wrapping-free-by-construction) 'i128' accumulators for
+-- multiply and binary restoring division; every buffer is 'calloc'
+-- zeroed so no uninitialized memory is observable. Signs follow GHC
+-- exactly: 'Div'\/'Mod' round toward negative infinity, 'Quot'\/'Rem'
+-- toward zero (one shared 'DivModQR' core with a floor flag), 'ToInt'
+-- wraps modulo 2^64 (the low limb, negated for negatives), division
+-- by zero traps ('mstg.abort': callers guard with an explicit zero
+-- check that lowers to 'divZeroError', so the trap is unreachable on
+-- taken paths). Negative exponents to the power worker trap the same
+-- way (native raises @"Negative exponent"@; both fail, and taken
+-- paths never supply one).
+-- See Note [Read-Int Token Lowering] for the @(^)@--adjacent
+-- 'read @Int' chain the same benchmarks need.
+--
+-- Note [Read-Int Token Lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Canonical benchmarks parse @--key=value@ parameters with @read ::
+-- String -> Int@, which GHC lowers through the higher-order 'ReadP'
+-- machine: '$w$sreadNumber2' (parameterized by the 'Int' dictionary,
+-- precision and return continuation) scrutinized by 'MkSolo#',
+-- wrapped in the 'Look' parser constructor, interpreted by 'ReadP.run'
+-- and filtered by 'readEither8'. The parser continuations are genuine
+-- higher-order values the backend cannot apply, so the chain is
+-- lowered link by link with one private token standing in for the
+-- unrepresentable parser function:
+--
+-- * '$w$sreadNumber2' matches ONLY the exact pinned shape
+--   @($fReadInt2, minPrec, readEither7)@ (any other instance,
+--   precision or continuation falls through to the honest
+--   'unknown callee' refusal) and returns a fresh two-object token
+--   (both objects carry a tag, @-4@, disjoint from every tag the
+--   backend produces; 'mstg.forceThunk' passes it through). The
+--   dictionary, precision and continuation arguments are never
+--   evaluated: all three are pure values, so skipping them is
+--   observationally silent. The token is meaningless outside this
+--   chain by construction.
+-- * 'Look' is ordinary constructor lowering (generic machinery): the
+--   token rides its single field.
+-- * 'ReadP.run' forces the parser, checks the 'Look' tag (from the
+--   document table) and the token tag (anything else traps: an
+--   ill-typed parser cannot arise from GHC code), then parses the
+--   forced @[Char]@ spine with the exact native 'read @Int'
+--   lexical rules (leading\/interior\/trailing ASCII whitespace
+--   @[\\t\\n\\r ]@, optional single @-@ (never @+@), @0x\/0X@,
+--   @0o\/0O@, @0b\/0B@ prefixes with at least one valid digit, maximal
+--   decimal munch otherwise, value modulo 2^64 with negation
+--   wrapping) and returns a genuine @[(Int, String)]@ list: one pair
+--   with a real 'I#' box and the real input suffix as remainder, or
+--   @[]@ when no digits parse.
+-- * 'readEither8' is a general full-consumption filter over any
+--   @[(a, String)]@ list (keeps pairs with an empty remainder):
+--   faithful to the base worker, with malformed spines or non-pair
+--   heads trapping loudly.
+--
+-- The observable contract is @read s :: Int@ for the whole chain:
+-- valid inputs parse byte-identically to native GHC (proven by the
+-- differential param-spelling legs), invalid inputs fail on both
+-- sides (native raises, the target aborts; both nonzero, never a
+-- fabricated value). Error-message strings ('readEither2\/5' CAFs)
+-- are never forced: 'errorWithoutStackTrace' ignores its message and
+-- aborts (see Note [Diagnostic Bottoms]), since the message may name
+-- an unmaterializable external CAF.
+-- See Note [Canonical Integer Bignum Lowering] for the bignum core
+-- the same benchmarks need.
+--
+-- | 128-bit accumulator type for exact schoolbook multiply.
+i128 :: LlvmType
+i128 = TyInt 128
+
+-- | Parser-token tag (see Note [Read-Int Token Lowering]): disjoint
+-- from thunk (0), indirection (-1), file-handle (-2), function (-3)
+-- and every positive data tag.
+readTokTag :: Integer
+readTokTag = -4
+
+-- | Constructor tags the integer core resolves per document.
+data IntTags = IntTags
+  { itIS :: Integer
+  , itIP :: Integer
+  , itIN :: Integer
+  }
+
+-- | Constructor tags plus shared globals the read chain resolves per
+-- document. Resolved separately from 'IntTags': pure-bignum modules
+-- carry no 'ReadP' constructors, and tag-less modules must keep
+-- compiling (see 'ensureHelper').
+data ReadTags = ReadTags
+  { rdLook :: Integer
+  , rdPair :: Integer
+  , rdIBox :: Integer
+  , rdChar :: Integer
+  , rdRt :: RtTags
+  , rdNil :: LlvmValue
+  }
+
+intConIdent :: String -> AstIdent
+intConIdent = conIdent "GHC.Internal.Bignum.Integer"
+
+-- | Resolve the integer constructor tags from the linked document's
+-- own table (see Note [Canonical Integer Bignum Lowering]). A
+-- missing entry is a loud lowering failure, never a guessed tag.
+resolveIntTags :: Ctx -> M IntTags
+resolveIntTags ctx = do
+  (tIS, _) <- findCon ctx (intConIdent "IS")
+  (tIP, _) <- findCon ctx (intConIdent "IP")
+  (tIN, _) <- findCon ctx (intConIdent "IN")
+  pure (IntTags tIS tIP tIN)
+
+-- | Resolve the read-chain tags and the shared @[]@ global (see Note
+-- [Read-Int Token Lowering]).
+resolveReadTags :: Ctx -> M ReadTags
+resolveReadTags ctx = do
+  (tLook, _) <-
+    findCon ctx (conIdent "GHC.Internal.Text.ParserCombinators.ReadP" "Look")
+  (tPair, _) <- findCon ctx (conIdent "GHC.Internal.Tuple" "(,)")
+  (tIBox, _) <- findCon ctx (conIdent "GHC.Internal.Types" "I#")
+  (tChar, _) <- findCon ctx (conIdent "GHC.Internal.Types" "C#")
+  rt <- resolveRtTags ctx
+  nil <- nilGlobal ctx
+  pure (ReadTags tLook tPair tIBox tChar rt nil)
+
+-- | Address of raw word @idx@ in a 'calloc' limb buffer. Word 0
+-- holds the limb count; use 'limbAddr' for magnitude limbs.
+wordAddr :: LlvmValue -> LlvmValue -> M LlvmValue
+wordAddr base idx = emitV (IGetElementPtr True i64 base [idx])
+
+-- | Load raw word @idx@.
+wordLoad :: LlvmValue -> LlvmValue -> M LlvmValue
+wordLoad base idx = do
+  addr <- wordAddr base idx
+  emitV (ILoad i64 addr Nothing False)
+
+-- | Store raw word @idx@.
+wordStore :: LlvmValue -> LlvmValue -> LlvmValue -> M ()
+wordStore base idx val = do
+  addr <- wordAddr base idx
+  _ <- emit (IStore val addr Nothing False)
+  pure ()
+
+-- | Address of magnitude limb @k@ (buffer word @k + 1@).
+limbAddr :: LlvmValue -> LlvmValue -> M LlvmValue
+limbAddr base k = do
+  k1 <- emitV (IBinop BAdd [] i64 k (intConst i64 1))
+  wordAddr base k1
+
+-- | Load magnitude limb @k@.
+limbLoad :: LlvmValue -> LlvmValue -> M LlvmValue
+limbLoad base k = do
+  addr <- limbAddr base k
+  emitV (ILoad i64 addr Nothing False)
+
+-- | Store magnitude limb @k@.
+limbStore :: LlvmValue -> LlvmValue -> LlvmValue -> M ()
+limbStore base k val = do
+  addr <- limbAddr base k
+  _ <- emit (IStore val addr Nothing False)
+  pure ()
+
+-- | @calloc@ a zeroed @n@-word buffer (@n@ 'i64' words).
+callocLimbs :: LlvmValue -> M LlvmValue
+callocLimbs nwords = do
+  let callocTy = TyFun TyPtr [i64, i64] False
+  emitV
+    (ICall TailNone CCC callocTy (ValGlobal "calloc")
+      [nwords, intConst i64 8] [])
+
+-- | @calloc@ a zeroed limb buffer for @n@ magnitude limbs (word 0
+-- holds the count @n@, words @1..n@ the limbs).
+callocMagBuf :: LlvmValue -> M LlvmValue
+callocMagBuf n = do
+  n1 <- emitV (IBinop BAdd [] i64 n (intConst i64 1))
+  buf <- callocLimbs n1
+  _ <- wordStore buf (intConst i64 0) n
+  pure buf
+
+-- | Emit the integer core once per document (see 'ensureHelper'): the
+-- key is a function the group always defines.
+ensureIntegerCore :: IntTags -> M ()
+ensureIntegerCore tags =
+  ensureHelper "mstg.integerNormN" (emitIntegerHelpers tags)
+
+-- | Emit the read chain once per document (see 'ensureHelper').
+ensureReadIntCore :: ReadTags -> M ()
+ensureReadIntCore tags =
+  ensureHelper "mstg.readSkipWs" (emitReadHelpers tags)
+
+-- | Binary integer builtin: force both heap arguments and call the
+-- named helper.
+integerBinBuiltin :: Ctx -> [AstArg] -> String -> M (LlvmValue, LlvmType)
+integerBinBuiltin ctx args name = case args of
+  [xArg, yArg] -> do
+    tags <- resolveIntTags ctx
+    ensureIntegerCore tags
+    x <- forceHeapArg xArg
+    y <- forceHeapArg yArg
+    v <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr, TyPtr] False)
+        (ValGlobal name) [x, y] [])
+    pure (v, TyPtr)
+  _ -> lowerFail
+    ("MstgToLlvmBitcode: " ++ name ++ " needs 2 heap arguments")
+
+-- | Unary integer builtin.
+integerUnBuiltin :: Ctx -> [AstArg] -> String -> M (LlvmValue, LlvmType)
+integerUnBuiltin ctx args name = case args of
+  [xArg] -> do
+    tags <- resolveIntTags ctx
+    ensureIntegerCore tags
+    x <- forceHeapArg xArg
+    v <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr] False)
+        (ValGlobal name) [x] [])
+    pure (v, TyPtr)
+  _ -> lowerFail
+    ("MstgToLlvmBitcode: " ++ name ++ " needs 1 heap argument")
+
+integerAbsBuiltin, integerNegateBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+integerAbsBuiltin ctx args = integerUnBuiltin ctx args "mstg.integerAbs"
+integerNegateBuiltin ctx args = integerUnBuiltin ctx args "mstg.integerNegate"
+
+integerAddBuiltin, integerSubBuiltin, integerMulBuiltin
+  :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+integerAddBuiltin ctx args = integerBinBuiltin ctx args "mstg.integerAdd"
+integerSubBuiltin ctx args = integerBinBuiltin ctx args "mstg.integerSub"
+integerMulBuiltin ctx args = integerBinBuiltin ctx args "mstg.integerMul"
+
+-- | Division pair builtin: call 'mstg.integerDivModQR' and project or
+-- reify both lanes.
+integerDivQRBuiltin :: Ctx -> [AstArg] -> Bool -> Maybe Int -> M (LlvmValue, LlvmType)
+integerDivQRBuiltin ctx args wantFloor project = case args of
+  [xArg, yArg] -> do
+    tags <- resolveIntTags ctx
+    ensureIntegerCore tags
+    x <- forceHeapArg xArg
+    y <- forceHeapArg yArg
+    let flag = if wantFloor
+               then ValConst (ConstInt (TyInt 1) 1)
+               else ValConst (ConstInt (TyInt 1) 0)
+        qrTy = TyStruct False [TyPtr, TyPtr]
+    both <- emitV
+      (ICall TailNone CCFast (TyFun qrTy [TyPtr, TyPtr, TyInt 1] False)
+        (ValGlobal "mstg.integerDivModQR") [x, y, flag] [])
+    (q, _) <- extractComponent both qrTy 0
+    (r, _) <- extractComponent both qrTy 1
+    case project of
+      Just 0 -> pure (q, TyPtr)
+      Just _ -> pure (r, TyPtr)
+      Nothing -> buildStruct [TyPtr, TyPtr] [(q, TyPtr), (r, TyPtr)]
+  _ -> lowerFail
+    "MstgToLlvmBitcode: integer division needs 2 heap arguments"
+
+integerDivBuiltin, integerModBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+integerDivBuiltin ctx args = integerDivQRBuiltin ctx args True (Just 0)
+integerModBuiltin ctx args = integerDivQRBuiltin ctx args True (Just 1)
+
+integerDivModBuiltin, integerQuotRemBuiltin
+  :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+integerDivModBuiltin ctx args = integerDivQRBuiltin ctx args True Nothing
+integerQuotRemBuiltin ctx args = integerDivQRBuiltin ctx args False Nothing
+
+-- | Comparison builtin: 'integerCmp' then select the shared
+-- 'True'\/'False' globals (a real 'Bool' object, exactly what an
+-- 'AlgAlt' on 'Bool' scrutinizes).
+integerCmpBuiltin :: Ctx -> [AstArg] -> ICmpPred -> M (LlvmValue, LlvmType)
+integerCmpBuiltin ctx args pred' = case args of
+  [xArg, yArg] -> do
+    tags <- resolveIntTags ctx
+    ensureIntegerCore tags
+    x <- forceHeapArg xArg
+    y <- forceHeapArg yArg
+    c <- emitV
+      (ICall TailNone CCFast (TyFun i64 [TyPtr, TyPtr] False)
+        (ValGlobal "mstg.integerCmp") [x, y] [])
+    cond <- emitV (ICmp pred' i64 c (intConst i64 0))
+    t <- trueGlobal ctx
+    f <- falseGlobal ctx
+    out <- emitV (ISelect TyPtr cond t f)
+    pure (out, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: integer comparison needs 2 heap arguments"
+
+integerNeBuiltin, integerGeBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+integerNeBuiltin ctx args = integerCmpBuiltin ctx args ICmpNe
+integerGeBuiltin ctx args = integerCmpBuiltin ctx args ICmpSge
+
+-- | 'integerToInt#': the low 64 bits, wrapping (see Note [Canonical
+-- Integer Bignum Lowering]). The unboxed 'Int#' result rides the
+-- bare lane, exactly like a single-rep primop result.
+integerToIntBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+integerToIntBuiltin ctx args = case args of
+  [xArg] -> do
+    tags <- resolveIntTags ctx
+    ensureIntegerCore tags
+    x <- forceHeapArg xArg
+    v <- emitV
+      (ICall TailNone CCFast (TyFun i64 [TyPtr] False)
+        (ValGlobal "mstg.integerToInt") [x] [])
+    pure (v, i64)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: integerToInt# needs 1 heap argument"
+
+-- | '$w$spowImpl1': @Integer -> Int# -> Integer@. The exponent arrives
+-- as a bare 'i64' (or a box that coerces to one); anything else is a
+-- loud refusal, never a guessed exponent.
+integerPowBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+integerPowBuiltin ctx args = case args of
+  [bArg, eArg] -> do
+    tags <- resolveIntTags ctx
+    ensureIntegerCore tags
+    b <- forceHeapArg bArg
+    (ev, et) <- lowerArg eArg
+    e <- coerceTo (ev, et) i64
+    v <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr, i64] False)
+        (ValGlobal "mstg.integerPow") [b, e] [])
+    pure (v, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: $w$spowImpl1 needs a heap base and an Int# exponent"
+
+-- | Specialized 'Ratio Integer' pair builtin: call the named helper
+-- with two forced heap arguments and reify the @(num, den)@ struct
+-- (see Note [Canonical Integer Bignum Lowering]).
+ratioPairBuiltin :: Ctx -> [AstArg] -> String -> M (LlvmValue, LlvmType)
+ratioPairBuiltin ctx args name = case args of
+  [xArg, yArg] -> do
+    tags <- resolveIntTags ctx
+    ensureIntegerCore tags
+    x <- forceHeapArg xArg
+    y <- forceHeapArg yArg
+    let qrTy = TyStruct False [TyPtr, TyPtr]
+    v <- emitV
+      (ICall TailNone CCFast (TyFun qrTy [TyPtr, TyPtr] False)
+        (ValGlobal name) [x, y] [])
+    pure (v, qrTy)
+  _ -> lowerFail
+    ("MstgToLlvmBitcode: " ++ name ++ " needs 2 heap arguments")
+
+ratioReduceBuiltin, ratioPercentBuiltin
+  :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+ratioReduceBuiltin ctx args = ratioPairBuiltin ctx args "mstg.ratioReduce"
+ratioPercentBuiltin ctx args = ratioPairBuiltin ctx args "mstg.ratioPercent"
+
+-- | '$w$s$c+': @(x, y, x', y')@ are the four stored lanes of the two
+-- 'Ratio Integer' operands (see Note [Canonical Integer Bignum
+-- Lowering]).
+ratioPlusBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+ratioPlusBuiltin ctx args = case args of
+  [xArg, yArg, xpArg, ypArg] -> do
+    tags <- resolveIntTags ctx
+    ensureIntegerCore tags
+    x <- forceHeapArg xArg
+    y <- forceHeapArg yArg
+    xp <- forceHeapArg xpArg
+    yp <- forceHeapArg ypArg
+    let qrTy = TyStruct False [TyPtr, TyPtr]
+    v <- emitV
+      (ICall TailNone CCFast (TyFun qrTy [TyPtr, TyPtr, TyPtr, TyPtr] False)
+        (ValGlobal "mstg.ratioPlus") [x, y, xp, yp] [])
+    pure (v, qrTy)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: mstg.ratioPlus needs 4 heap arguments"
+
+-- | '$w$sreadNumber2' at the exact pinned read-'Int' shape (see Note
+-- [Read-Int Token Lowering]). The dictionary, precision and
+-- continuation are matched by exact identity and never evaluated;
+-- anything else falls through to the honest refusal.
+readNumberBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+readNumberBuiltin ctx args = case args of
+  [AstVar dict, AstVar prec, AstVar cont]
+    | dict == baseIdent "GHC.Internal.Read" "$fReadInt2"
+    , prec == baseIdent "GHC.Internal.Text.ParserCombinators.ReadPrec" "minPrec"
+    , cont == baseIdent "GHC.Internal.Text.Read" "readEither7" -> do
+        tags <- resolveReadTags ctx
+        ensureReadIntCore tags
+        inner <- callocLimbs (intConst i64 1)
+        innerTag <- fieldAddr inner (objType 0) 0
+        _ <- emit (IStore (intConst i64 readTokTag) innerTag Nothing False)
+        outer <- callocLimbs (intConst i64 3)
+        outerTag <- fieldAddr outer (objType 1) 0
+        _ <- emit (IStore (intConst i64 readTokTag) outerTag Nothing False)
+        outerWord <- fieldAddr outer (objType 1) 1
+        _ <- emit (IStore (intConst i64 0) outerWord Nothing False)
+        outerLink <- fieldAddr outer (objType 1) (ptrField 0)
+        _ <- emit (IStore inner outerLink Nothing False)
+        pure (outer, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: $w$sreadNumber2 needs the pinned read-Int shape"
+
+-- | 'ReadP.run': interpret a token parser over a 'String' (see Note
+-- [Read-Int Token Lowering]).
+readRunBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+readRunBuiltin ctx args = case args of
+  [parserArg, strArg] -> do
+    tags <- resolveReadTags ctx
+    ensureReadIntCore tags
+    parser <- forceHeapArg parserArg
+    str <- forceHeapArg strArg
+    v <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr, TyPtr] False)
+        (ValGlobal "mstg.readIntRun") [parser, str] [])
+    pure (v, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: ReadP.run needs a parser and a String"
+
+-- | 'readEither8': the general full-consumption filter (see Note
+-- [Read-Int Token Lowering]).
+readEitherFullBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+readEitherFullBuiltin ctx args = case args of
+  [xsArg] -> do
+    tags <- resolveReadTags ctx
+    ensureReadIntCore tags
+    xs <- forceHeapArg xsArg
+    v <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr] False)
+        (ValGlobal "mstg.readEitherFull") [xs] [])
+    pure (v, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: readEither8 needs 1 heap argument"
+
+-- | 'errorWithoutStackTrace': ignore the message (it may name an
+-- unmaterializable external CAF) and abort (see Note [Read-Int Token
+-- Lowering] and Note [Diagnostic Bottoms]).
+errorNoStackBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
+errorNoStackBuiltin _ = do
+  _ <- emit
+    (ICall TailNone CCFast (TyFun TyVoid [] False)
+      (ValGlobal "mstg.abort") [] [])
+  _ <- emit IUnreachable
+  cont <- fresh "errns.cont"
+  beginBlock cont
+  pure (ValConstTy TyPtr ConstUndef, TyPtr)
+
+-- | Force a heap object and dispatch on its 'Integer' tag with
+-- explicit blocks (never a trap inside a 'branchVal' arm): 'IS'
+-- materializes a 1-limb buffer so every arm yields a uniform
+-- @(sign, n, limbs)@ triple. Anything else traps loudly.
+-- See Note [Canonical Integer Bignum Lowering].
+intDecode :: IntTags -> LlvmValue -> M (LlvmValue, LlvmValue, LlvmValue)
+intDecode tags obj = do
+  forced <- forceObj obj
+  tag <- loadTag forced
+  isIS <- emitV (ICmp ICmpEq i64 tag (intConst i64 (itIS tags)))
+  isIP <- emitV (ICmp ICmpEq i64 tag (intConst i64 (itIP tags)))
+  isIN <- emitV (ICmp ICmpEq i64 tag (intConst i64 (itIN tags)))
+  tIS <- fresh "intdec.is"
+  tChkIP <- fresh "intdec.chkIP"
+  tIP <- fresh "intdec.ip"
+  tChkIN <- fresh "intdec.chkIN"
+  tIN <- fresh "intdec.in"
+  tBad <- fresh "intdec.bad"
+  tJoin <- fresh "intdec.join"
+  _ <- emit (ICondBr isIS tIS tChkIP)
+  beginBlock tChkIP
+  _ <- emit (ICondBr isIP tIP tChkIN)
+  beginBlock tChkIN
+  _ <- emit (ICondBr isIN tIN tBad)
+  beginBlock tBad
+  trapHere
+  -- 'IS': sign from the word, magnitude materialized.
+  beginBlock tIS
+  w <- loadWord forced 0
+  isZero <- emitV (ICmp ICmpEq i64 w (intConst i64 0))
+  isPos <- emitV (ICmp ICmpSgt i64 w (intConst i64 0))
+  negW <- emitV (IBinop BSub [] i64 (intConst i64 0) w)
+  sNonZero <- emitV (ISelect i64 isPos (intConst i64 1) (intConst i64 (-1)))
+  sIS <- emitV (ISelect i64 isZero (intConst i64 0) sNonZero)
+  magIS <- emitV (ISelect i64 isPos w negW)
+  nIS <- emitV (ISelect i64 isZero (intConst i64 0) (intConst i64 1))
+  bufIS <- callocMagBuf (intConst i64 1)
+  _ <- limbStore bufIS (intConst i64 0) magIS
+  eIS <- currentBlock
+  _ <- emit (IBr tJoin)
+  -- 'IP'/'IN': sign from the tag, limbs from the buffer.
+  beginBlock tIP
+  bufIP <- loadPtr forced 0
+  nIP <- wordLoad bufIP (intConst i64 0)
+  eIP <- currentBlock
+  _ <- emit (IBr tJoin)
+  beginBlock tIN
+  bufIN <- loadPtr forced 0
+  nIN <- wordLoad bufIN (intConst i64 0)
+  eIN <- currentBlock
+  _ <- emit (IBr tJoin)
+  beginBlock tJoin
+  s <- emitV (IPhi i64
+    [ (sIS, eIS), (intConst i64 1, eIP), (intConst i64 (-1), eIN) ])
+  n <- emitV (IPhi i64 [(nIS, eIS), (nIP, eIP), (nIN, eIN)])
+  p <- emitV (IPhi TyPtr [(bufIS, eIS), (bufIP, eIP), (bufIN, eIN)])
+  pure (s, n, p)
+
+-- | Allocate an 'IS' object for the 'i64' word (see Note [Canonical
+-- Integer Bignum Lowering]).
+intBoxIS :: IntTags -> LlvmValue -> M LlvmValue
+intBoxIS tags w = do
+  (obj, _) <- allocObject (intConst i64 (itIS tags)) [(w, i64)]
+  pure obj
+
+-- | Largest 'Int64' magnitude (2^63 - 1) and the largest negative
+-- magnitude (2^63): an 'IS' holds @[-2^63, 2^63 - 1]@.
+maxIntMag, minNegMag :: Integer
+maxIntMag = 9223372036854775807
+minNegMag = 9223372036854775808
+
+-- | Normalize and box @(sign, n, limbs)@: strip leading zero limbs,
+-- then 'IS' when the value fits and 'IP'\/'IN' otherwise. Zero is
+-- always 'IS' @0@. See Note [Canonical Integer Bignum Lowering].
+intEncode :: IntTags -> LlvmValue -> LlvmValue -> LlvmValue -> M LlvmValue
+intEncode tags s n p = do
+  k0 <- emitV (IBinop BSub [] i64 n (intConst i64 1))
+  n' <- emitV
+    (ICall TailNone CCFast (TyFun i64 [TyPtr, i64] False)
+      (ValGlobal "mstg.integerNormN") [p, k0] [])
+  isZeroN <- emitV (ICmp ICmpEq i64 n' (intConst i64 0))
+  out <- branchVal TyPtr isZeroN
+    (do z <- intBoxIS tags (intConst i64 0)
+        pure (z, TyPtr))
+    (do isSingle <- emitV (ICmp ICmpEq i64 n' (intConst i64 1))
+        vSingle <- branchVal TyPtr isSingle
+          (do lo <- limbLoad p (intConst i64 0)
+              sPos <- emitV (ICmp ICmpSgt i64 s (intConst i64 0))
+              fitsPos <- emitV
+                (ICmp ICmpUle i64 lo (intConst i64 maxIntMag))
+              fitsNeg <- emitV
+                (ICmp ICmpUle i64 lo (intConst i64 minNegMag))
+              fits <- emitV (ISelect (TyInt 1) sPos fitsPos fitsNeg)
+              isFit <- emitV
+                (ICmp ICmpNe (TyInt 1) fits
+                  (ValConst (ConstInt (TyInt 1) 0)))
+              negLo <- emitV (IBinop BSub [] i64 (intConst i64 0) lo)
+              val <- emitV (ISelect i64 sPos lo negLo)
+              vFit <- branchVal TyPtr isFit
+                (do b <- intBoxIS tags val
+                    pure (b, TyPtr))
+                (do big1 <- encodeBig tags s n' p
+                    pure (big1, TyPtr))
+              pure (vFit, TyPtr))
+          (do big <- encodeBig tags s n' p
+              pure (big, TyPtr))
+        pure (vSingle, TyPtr))
+  pure out
+
+-- | Allocate an 'IP'\/'IN' object for @(sign, n', limbs)@ with
+-- @n' >= 1@ normalized limbs (see Note [Canonical Integer Bignum
+-- Lowering]).
+encodeBig :: IntTags -> LlvmValue -> LlvmValue -> LlvmValue -> M LlvmValue
+encodeBig tags s n' p = do
+  buf <- callocMagBuf n'
+  _ <- emit
+    (ICall TailNone CCFast (TyFun TyVoid [TyPtr, TyPtr, i64] False)
+      (ValGlobal "mstg.integerCopyDown") [buf, p, n'] [])
+  sPos <- emitV (ICmp ICmpSgt i64 s (intConst i64 0))
+  tag <- emitV
+    (ISelect i64 sPos (intConst i64 (itIP tags)) (intConst i64 (itIN tags)))
+  (obj, _) <- allocObject tag [(buf, TyPtr)]
+  pure obj
+
+-- | Emit one integer runtime helper with the given signature.
+emitIntHelper :: String -> LlvmType -> [(LlvmType, [LlvmAttr])] -> M () -> M ()
+emitIntHelper name ret params body = do
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] body
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast ret params [] [] blocks)
+
+-- | @mstg.integerNormN(p, k) -> i64@: number of significant limbs
+-- scanning down from @k@ (see Note [Canonical Integer Bignum
+-- Lowering]). @k < 0@ yields 0 without touching memory.
+emitIntegerNormN :: M ()
+emitIntegerNormN = emitIntHelper "mstg.integerNormN" i64 [(TyPtr, []), (i64, [])] $ do
+  let p = ValArg 0
+      k = ValArg 1
+      sig = TyFun i64 [TyPtr, i64] False
+      call k' = emitV (ICall TailNone CCFast sig (ValGlobal "mstg.integerNormN") [p, k'] [])
+  neg <- emitV (ICmp ICmpSlt i64 k (intConst i64 0))
+  out <- branchVal i64 neg
+    (pure (intConst i64 0, i64))
+    (do v <- limbLoad p k
+        nz <- emitV (ICmp ICmpNe i64 v (intConst i64 0))
+        branchValP i64 nz
+          (do k1 <- emitV (IBinop BAdd [] i64 k (intConst i64 1))
+              pure (k1, i64))
+          (do k1 <- emitV (IBinop BSub [] i64 k (intConst i64 1))
+              r <- call k1
+              pure (r, i64)))
+  _ <- emit (IRet (Just (i64, out)))
+  pure ()
+
+-- | @mstg.integerCopyDown(dst, src, k)@: copy limbs @0..k-1@
+-- (see Note [Canonical Integer Bignum Lowering]).
+emitIntegerCopyDown :: M ()
+emitIntegerCopyDown =
+  emitIntHelper "mstg.integerCopyDown" TyVoid [(TyPtr, []), (TyPtr, []), (i64, [])] $ do
+    let dst = ValArg 0
+        src = ValArg 1
+        k = ValArg 2
+        sig = TyFun TyVoid [TyPtr, TyPtr, i64] False
+    tDone <- fresh "copy.done"
+    tStep <- fresh "copy.step"
+    done <- emitV (ICmp ICmpEq i64 k (intConst i64 0))
+    _ <- emit (ICondBr done tDone tStep)
+    beginBlock tStep
+    k1 <- emitV (IBinop BSub [] i64 k (intConst i64 1))
+    v <- limbLoad src k1
+    _ <- limbStore dst k1 v
+    _ <- emit (ICall TailNone CCFast sig (ValGlobal "mstg.integerCopyDown") [dst, src, k1] [])
+    _ <- emit (IBr tDone)
+    beginBlock tDone
+    _ <- emit (IRet Nothing)
+    pure ()
+
+-- | @mstg.integerCmpMag(nA, pA, nB, pB) -> i64@: signed comparison of
+-- magnitudes, leading-zero tolerant (see Note [Canonical Integer
+-- Bignum Lowering]).
+emitIntegerCmpMag :: M ()
+emitIntegerCmpMag =
+  emitIntHelper "mstg.integerCmpMag" i64 [(i64, []), (TyPtr, []), (i64, []), (TyPtr, [])] $ do
+    let nA = ValArg 0
+        pA = ValArg 1
+        nB = ValArg 2
+        pB = ValArg 3
+        normSig = TyFun i64 [TyPtr, i64] False
+        norm p n = do
+          k0 <- emitV (IBinop BSub [] i64 n (intConst i64 1))
+          emitV (ICall TailNone CCFast normSig (ValGlobal "mstg.integerNormN") [p, k0] [])
+        scanSig = TyFun i64 [TyPtr, TyPtr, i64] False
+        scan a b kk = emitV
+          (ICall TailNone CCFast scanSig (ValGlobal "mstg.integerCmpScan") [a, b, kk] [])
+    nA' <- norm pA nA
+    nB' <- norm pB nB
+    lenGt <- emitV (ICmp ICmpSgt i64 nA' nB')
+    lenLt <- emitV (ICmp ICmpSlt i64 nA' nB')
+    out <- branchVal i64 lenGt
+      (pure (intConst i64 1, i64))
+      (branchValP i64 lenLt
+        (pure (intConst i64 (-1), i64))
+        (do k0 <- emitV (IBinop BSub [] i64 nA' (intConst i64 1))
+            r <- scan pA pB k0
+            pure (r, i64)))
+    _ <- emit (IRet (Just (i64, out)))
+    pure ()
+
+-- | @mstg.integerCmpScan(pA, pB, k) -> i64@: top-down limb scan of
+-- equal-length magnitudes (see Note [Canonical Integer Bignum
+-- Lowering]).
+emitIntegerCmpScan :: M ()
+emitIntegerCmpScan =
+  emitIntHelper "mstg.integerCmpScan" i64 [(TyPtr, []), (TyPtr, []), (i64, [])] $ do
+    let pA = ValArg 0
+        pB = ValArg 1
+        k = ValArg 2
+        sig = TyFun i64 [TyPtr, TyPtr, i64] False
+        call k' = emitV (ICall TailNone CCFast sig (ValGlobal "mstg.integerCmpScan") [pA, pB, k'] [])
+    neg <- emitV (ICmp ICmpSlt i64 k (intConst i64 0))
+    out <- branchVal i64 neg
+      (pure (intConst i64 0, i64))
+      (do av <- limbLoad pA k
+          bv <- limbLoad pB k
+          ne <- emitV (ICmp ICmpNe i64 av bv)
+          gt <- emitV (ICmp ICmpUgt i64 av bv)
+          neVal <- emitV (ISelect i64 gt (intConst i64 1) (intConst i64 (-1)))
+          branchValP i64 ne
+            (pure (neVal, i64))
+            (do k1 <- emitV (IBinop BSub [] i64 k (intConst i64 1))
+                r <- call k1
+                pure (r, i64)))
+    _ <- emit (IRet (Just (i64, out)))
+    pure ()
+
+-- | @mstg.integerDivMag(q, qn, r, rn, a, bPad, shift)@: one binary
+-- restoring-division bit step, recursing down to @-1@ (see Note
+-- [Canonical Integer Bignum Lowering]). @bPad@ holds the divisor in
+-- @rn@ limbs; @shift@ starts at @64*qn - 1@ so every index stays in
+-- range by construction.
+emitIntegerDivMag :: M ()
+emitIntegerDivMag =
+  emitIntHelper "mstg.integerDivMag" TyVoid
+    [(TyPtr, []), (i64, []), (TyPtr, []), (i64, []), (TyPtr, []), (TyPtr, []), (i64, [])] $ do
+    let q = ValArg 0
+        qn = ValArg 1
+        r = ValArg 2
+        rn = ValArg 3
+        a = ValArg 4
+        bPad = ValArg 5
+        shift = ValArg 6
+        shlSig = TyFun i64 [TyPtr, TyPtr, i64, i64, i64] False
+        cmpSig = TyFun i64 [i64, TyPtr, i64, TyPtr] False
+        subSig = TyFun i64 [TyPtr, TyPtr, TyPtr, i64, i64, i64] False
+        selfSig = TyFun TyVoid [TyPtr, i64, TyPtr, i64, TyPtr, TyPtr, i64] False
+    neg <- emitV (ICmp ICmpSlt i64 shift (intConst i64 0))
+    tNeg <- fresh "divmag.neg"
+    tStep <- fresh "divmag.step"
+    _ <- emit (ICondBr neg tNeg tStep)
+    beginBlock tStep
+    li <- emitV (IBinop BLShr [] i64 shift (intConst i64 6))
+    bi <- emitV (IBinop BAnd [] i64 shift (intConst i64 63))
+    abit0 <- limbLoad a li
+    abit1 <- emitV (IBinop BLShr [] i64 abit0 bi)
+    abit <- emitV (IBinop BAnd [] i64 abit1 (intConst i64 1))
+    _ <- emitV
+      (ICall TailNone CCFast shlSig (ValGlobal "mstg.integerShl1")
+        [r, r, rn, intConst i64 0, intConst i64 0] [])
+    r0 <- limbLoad r (intConst i64 0)
+    r0' <- emitV (IBinop BOr [] i64 r0 abit)
+    _ <- limbStore r (intConst i64 0) r0'
+    c <- emitV
+      (ICall TailNone CCFast cmpSig (ValGlobal "mstg.integerCmpMag") [rn, r, rn, bPad] [])
+    ge <- emitV (ICmp ICmpSge i64 c (intConst i64 0))
+    tSub <- fresh "divmag.sub"
+    tNext <- fresh "divmag.next"
+    tRec <- fresh "divmag.rec"
+    _ <- emit (ICondBr ge tSub tNext)
+    beginBlock tSub
+    _ <- emitV
+      (ICall TailNone CCFast subSig (ValGlobal "mstg.integerSubMag")
+        [r, r, bPad, rn, intConst i64 0, intConst i64 0] [])
+    one <- emitV (IBinop BShl [] i64 (intConst i64 1) bi)
+    ql <- limbLoad q li
+    ql' <- emitV (IBinop BOr [] i64 ql one)
+    _ <- limbStore q li ql'
+    _ <- emit (IBr tRec)
+    beginBlock tNext
+    _ <- emit (IBr tRec)
+    beginBlock tRec
+    shift1 <- emitV (IBinop BSub [] i64 shift (intConst i64 1))
+    _ <- emit
+      (ICall TailNone CCFast selfSig (ValGlobal "mstg.integerDivMag")
+        [q, qn, r, rn, a, bPad, shift1] [])
+    _ <- emit (IBr tNeg)
+    beginBlock tNeg
+    _ <- emit (IRet Nothing)
+    pure ()
+
+-- | Shared @Div@\/@Mod@\/@DivMod@\/@QuotRem@ core with a floor flag
+-- (see Note [Canonical Integer Bignum Lowering]).
+emitIntegerDivModQR :: IntTags -> M ()
+emitIntegerDivModQR tags =
+  emitIntHelper "mstg.integerDivModQR" (TyStruct False [TyPtr, TyPtr])
+    [(TyPtr, []), (TyPtr, []), (TyInt 1, [])] $ do
+    let aObj = ValArg 0
+        bObj = ValArg 1
+        floorF = ValArg 2
+        qrTy = TyStruct False [TyPtr, TyPtr]
+    (sA, nA, pA) <- intDecode tags aObj
+    (sB, nB, _pB) <- intDecode tags bObj
+    bZero <- emitV (ICmp ICmpEq i64 nB (intConst i64 0))
+    tBad <- fresh "divqr.bad"
+    tOk <- fresh "divqr.ok"
+    _ <- emit (ICondBr bZero tBad tOk)
+    beginBlock tBad
+    trapHere
+    beginBlock tOk
+    aZero <- emitV (ICmp ICmpEq i64 nA (intConst i64 0))
+    out <- branchVal qrTy aZero
+      (do z <- intBoxIS tags (intConst i64 0)
+          buildStruct [TyPtr, TyPtr] [(z, TyPtr), (z, TyPtr)])
+      (do c <- emitV
+            (ICall TailNone CCFast (TyFun i64 [i64, TyPtr, i64, TyPtr] False)
+              (ValGlobal "mstg.integerCmpMag") [nA, pA, nB, _pB] [])
+          aLtB <- emitV (ICmp ICmpSlt i64 c (intConst i64 0))
+          branchValP qrTy aLtB
+            (do z <- intBoxIS tags (intConst i64 0)
+                ra <- intEncode tags sA nA pA
+                buildStruct [TyPtr, TyPtr] [(z, TyPtr), (ra, TyPtr)])
+            (computeQR tags sA nA pA sB nB _pB floorF))
+    _ <- emit (IRet (Just (qrTy, out)))
+    pure ()
+
+-- | Quotient\/remainder magnitudes plus sign logic (see Note
+-- [Canonical Integer Bignum Lowering]).
+computeQR :: IntTags -> LlvmValue -> LlvmValue -> LlvmValue -> LlvmValue
+  -> LlvmValue -> LlvmValue -> LlvmValue -> M (LlvmValue, LlvmType)
+computeQR tags sA nA pA sB nB pB floorF = do
+  let qrTy = TyStruct False [TyPtr, TyPtr]
+  qn0 <- emitV (IBinop BSub [] i64 nA nB)
+  qn1 <- emitV (IBinop BAdd [] i64 qn0 (intConst i64 1))
+  rn <- emitV (IBinop BAdd [] i64 nB (intConst i64 1))
+  q <- callocMagBuf qn1
+  r <- callocMagBuf rn
+  bPad <- callocMagBuf rn
+  _ <- emit
+    (ICall TailNone CCFast (TyFun TyVoid [TyPtr, TyPtr, i64] False)
+      (ValGlobal "mstg.integerCopyDown") [bPad, pB, nB] [])
+  t64 <- emitV (IBinop BMul [] i64 qn1 (intConst i64 64))
+  shift0 <- emitV (IBinop BSub [] i64 t64 (intConst i64 1))
+  _ <- emit
+    (ICall TailNone CCFast
+      (TyFun TyVoid [TyPtr, i64, TyPtr, i64, TyPtr, TyPtr, i64] False)
+      (ValGlobal "mstg.integerDivMag") [q, qn1, r, rn, pA, bPad, shift0] [])
+  sEq <- emitV (ICmp ICmpEq i64 sA sB)
+  sq <- emitV (ISelect i64 sEq (intConst i64 1) (intConst i64 (-1)))
+  qq <- intEncode tags sq qn1 q
+  rr <- intEncode tags sA rn r
+  rrK0 <- emitV (IBinop BSub [] i64 rn (intConst i64 1))
+  rrN <- emitV
+    (ICall TailNone CCFast (TyFun i64 [TyPtr, i64] False)
+      (ValGlobal "mstg.integerNormN") [r, rrK0] [])
+  rrNonZero <- emitV (ICmp ICmpNe i64 rrN (intConst i64 0))
+  sNe <- emitV (ICmp ICmpNe i64 sA sB)
+  needAdj0 <- emitV (IBinop BAnd [] i1 rrNonZero sNe)
+  wantFloor <- emitV (ICmp ICmpNe i1 floorF (ValConst (ConstInt (TyInt 1) 0)))
+  adjust <- emitV (IBinop BAnd [] i1 needAdj0 wantFloor)
+  vAdj <- branchVal qrTy adjust
+    (do one <- callocMagBuf (intConst i64 1)
+        _ <- limbStore one (intConst i64 0) (intConst i64 1)
+        onePad <- callocMagBuf qn1
+        _ <- emit
+          (ICall TailNone CCFast (TyFun TyVoid [TyPtr, TyPtr, i64] False)
+            (ValGlobal "mstg.integerCopyDown") [onePad, one, intConst i64 1] [])
+        qn2 <- emitV (IBinop BAdd [] i64 qn1 (intConst i64 1))
+        need <- callocMagBuf qn2
+        _ <- emitV
+          (ICall TailNone CCFast
+            (TyFun i64 [TyPtr, TyPtr, TyPtr, i64, i64, i64] False)
+            (ValGlobal "mstg.integerAddMag") [need, q, onePad, qn1, intConst i64 0, intConst i64 0] [])
+        negSq <- emitV (IBinop BSub [] i64 (intConst i64 0) sq)
+        q2 <- intEncode tags negSq qn2 need
+        sub <- callocMagBuf nB
+        _ <- emitV
+          (ICall TailNone CCFast
+            (TyFun i64 [TyPtr, TyPtr, TyPtr, i64, i64, i64] False)
+            (ValGlobal "mstg.integerSubMag") [sub, pB, r, nB, intConst i64 0, intConst i64 0] [])
+        r2 <- intEncode tags sB nB sub
+        buildStruct [TyPtr, TyPtr] [(q2, TyPtr), (r2, TyPtr)])
+    (buildStruct [TyPtr, TyPtr] [(qq, TyPtr), (rr, TyPtr)])
+  pure (vAdj, qrTy)
+
+-- | Shared addition body over decoded triples (see Note [Canonical
+-- Integer Bignum Lowering]).
+emitIntegerAddBody :: IntTags -> LlvmValue -> LlvmValue -> LlvmValue
+  -> LlvmValue -> LlvmValue -> LlvmValue -> M LlvmValue
+emitIntegerAddBody tags sA nA pA sB nB pB = do
+  aZero <- emitV (ICmp ICmpEq i64 sA (intConst i64 0))
+  bZero <- emitV (ICmp ICmpEq i64 sB (intConst i64 0))
+  out <- branchVal TyPtr aZero
+    (do v <- intEncode tags sB nB pB
+        pure (v, TyPtr))
+    (branchValP TyPtr bZero
+      (do v <- intEncode tags sA nA pA
+          pure (v, TyPtr))
+      (do sEq <- emitV (ICmp ICmpEq i64 sA sB)
+          branchValP TyPtr sEq
+            (do nGt <- emitV (ICmp ICmpUgt i64 nA nB)
+                mx <- emitV (ISelect i64 nGt nA nB)
+                mx1 <- emitV (IBinop BAdd [] i64 mx (intConst i64 1))
+                padA <- callocMagBuf mx
+                _ <- emit
+                  (ICall TailNone CCFast (TyFun TyVoid [TyPtr, TyPtr, i64] False)
+                    (ValGlobal "mstg.integerCopyDown") [padA, pA, nA] [])
+                padB <- callocMagBuf mx
+                _ <- emit
+                  (ICall TailNone CCFast (TyFun TyVoid [TyPtr, TyPtr, i64] False)
+                    (ValGlobal "mstg.integerCopyDown") [padB, pB, nB] [])
+                dst <- callocMagBuf mx1
+                _ <- emitV
+                  (ICall TailNone CCFast
+                    (TyFun i64 [TyPtr, TyPtr, TyPtr, i64, i64, i64] False)
+                    (ValGlobal "mstg.integerAddMag")
+                    [dst, padA, padB, mx, intConst i64 0, intConst i64 0] [])
+                v <- intEncode tags sA mx1 dst
+                pure (v, TyPtr))
+            (do c <- emitV
+                  (ICall TailNone CCFast (TyFun i64 [i64, TyPtr, i64, TyPtr] False)
+                    (ValGlobal "mstg.integerCmpMag") [nA, pA, nB, pB] [])
+                cZero <- emitV (ICmp ICmpEq i64 c (intConst i64 0))
+                branchValP TyPtr cZero
+                  (do z <- intBoxIS tags (intConst i64 0)
+                      pure (z, TyPtr))
+                  (do cPos <- emitV (ICmp ICmpSgt i64 c (intConst i64 0))
+                      branchValP TyPtr cPos
+                        (do v <- emitIntegerSubPadded tags sA nA pA sB nB pB
+                            pure (v, TyPtr))
+                        (do v <- emitIntegerSubPadded tags sB nB pB sA nA pA
+                            pure (v, TyPtr))))))
+  pure out
+
+-- | Subtract magnitudes of possibly different lengths by padding the
+-- shorter operand (a plain copy when already equal; see Note [Canonical
+-- Integer Bignum Lowering]). Requires @|big| >= |small|@.
+emitIntegerSubPadded :: IntTags -> LlvmValue -> LlvmValue -> LlvmValue
+  -> LlvmValue -> LlvmValue -> LlvmValue -> M LlvmValue
+emitIntegerSubPadded tags sBig nBig pBig _sSmall nSmall pSmall = do
+  padS <- callocMagBuf nBig
+  _ <- emit
+    (ICall TailNone CCFast (TyFun TyVoid [TyPtr, TyPtr, i64] False)
+      (ValGlobal "mstg.integerCopyDown") [padS, pSmall, nSmall] [])
+  dst <- callocMagBuf nBig
+  _ <- emitV
+    (ICall TailNone CCFast
+      (TyFun i64 [TyPtr, TyPtr, TyPtr, i64, i64, i64] False)
+      (ValGlobal "mstg.integerSubMag")
+      [dst, pBig, padS, nBig, intConst i64 0, intConst i64 0] [])
+  intEncode tags sBig nBig dst
+
+-- | Public op wrapper: decode both operands, run the body, box.
+emitIntegerBinOp :: IntTags -> String
+  -> (LlvmValue -> LlvmValue -> LlvmValue -> LlvmValue -> LlvmValue
+      -> LlvmValue -> M LlvmValue)
+  -> M ()
+emitIntegerBinOp tags name body =
+  emitIntHelper name TyPtr [(TyPtr, []), (TyPtr, [])] $ do
+    (sA, nA, pA) <- intDecode tags (ValArg 0)
+    (sB, nB, pB) <- intDecode tags (ValArg 1)
+    out <- body sA nA pA sB nB pB
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+
+-- | @mstg.integerAdd@\/@Sub@ (see Note [Canonical Integer Bignum
+-- Lowering]).
+emitIntegerAdd, emitIntegerSub :: IntTags -> M ()
+emitIntegerAdd tags = emitIntegerBinOp tags "mstg.integerAdd"
+  (emitIntegerAddBody tags)
+emitIntegerSub tags = emitIntegerBinOp tags "mstg.integerSub"
+  (\ sA nA pA sB nB pB -> do
+    sBNeg <- emitV (IBinop BSub [] i64 (intConst i64 0) sB)
+    emitIntegerAddBody tags sA nA pA sBNeg nB pB)
+
+-- | @mstg.integerMul@ (see Note [Canonical Integer Bignum Lowering]).
+emitIntegerMul :: IntTags -> M ()
+emitIntegerMul tags = emitIntegerBinOp tags "mstg.integerMul"
+  (\ sA nA pA sB nB pB -> do
+    aZero <- emitV (ICmp ICmpEq i64 sA (intConst i64 0))
+    bZero <- emitV (ICmp ICmpEq i64 sB (intConst i64 0))
+    eitherZero <- emitV (IBinop BOr [] i1 aZero bZero)
+    out <- branchVal TyPtr eitherZero
+      (do z <- intBoxIS tags (intConst i64 0)
+          pure (z, TyPtr))
+      (do magN <- emitV (IBinop BAdd [] i64 nA nB)
+          dst <- callocMagBuf magN
+          _ <- emit
+            (ICall TailNone CCFast
+              (TyFun TyVoid [TyPtr, TyPtr, i64, TyPtr, i64] False)
+              (ValGlobal "mstg.integerMulMag") [dst, pA, nA, pB, nB] [])
+          sEq <- emitV (ICmp ICmpEq i64 sA sB)
+          sq <- emitV (ISelect i64 sEq (intConst i64 1) (intConst i64 (-1)))
+          v <- intEncode tags sq magN dst
+          pure (v, TyPtr))
+    pure out)
+
+-- | @mstg.integerAbs@\/@mstg.integerNegate@ (see Note [Canonical
+-- Integer Bignum Lowering]).
+emitIntegerAbs, emitIntegerNegate :: IntTags -> M ()
+emitIntegerAbs tags =
+  emitIntHelper "mstg.integerAbs" TyPtr [(TyPtr, [])] $ do
+    (s, n, p) <- intDecode tags (ValArg 0)
+    neg <- emitV (ICmp ICmpSlt i64 s (intConst i64 0))
+    sAbs <- emitV (IBinop BSub [] i64 (intConst i64 0) s)
+    s' <- emitV (ISelect i64 neg sAbs s)
+    out <- intEncode tags s' n p
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+emitIntegerNegate tags =
+  emitIntHelper "mstg.integerNegate" TyPtr [(TyPtr, [])] $ do
+    (s, n, p) <- intDecode tags (ValArg 0)
+    sNeg <- emitV (IBinop BSub [] i64 (intConst i64 0) s)
+    out <- intEncode tags sNeg n p
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+
+-- | @mstg.integerCmp -> i64@: signed comparison (see Note [Canonical
+-- Integer Bignum Lowering]).
+emitIntegerCmpOp :: IntTags -> M ()
+emitIntegerCmpOp tags =
+  emitIntHelper "mstg.integerCmp" i64 [(TyPtr, []), (TyPtr, [])] $ do
+    (sA, nA, pA) <- intDecode tags (ValArg 0)
+    (sB, nB, pB) <- intDecode tags (ValArg 1)
+    sNe <- emitV (ICmp ICmpNe i64 sA sB)
+    out <- branchVal i64 sNe
+      (do gt <- emitV (ICmp ICmpSgt i64 sA sB)
+          v <- emitV (ISelect i64 gt (intConst i64 1) (intConst i64 (-1)))
+          pure (v, i64))
+      (do aZero <- emitV (ICmp ICmpEq i64 sA (intConst i64 0))
+          branchValP i64 aZero
+            (pure (intConst i64 0, i64))
+            (do c <- emitV
+                  (ICall TailNone CCFast (TyFun i64 [i64, TyPtr, i64, TyPtr] False)
+                    (ValGlobal "mstg.integerCmpMag") [nA, pA, nB, pB] [])
+                sPos <- emitV (ICmp ICmpSgt i64 sA (intConst i64 0))
+                negC <- emitV (IBinop BSub [] i64 (intConst i64 0) c)
+                v <- emitV (ISelect i64 sPos c negC)
+                pure (v, i64)))
+    _ <- emit (IRet (Just (i64, out)))
+    pure ()
+
+-- | @mstg.integerToInt -> i64@: low 64 bits, wrapping (see Note
+-- [Canonical Integer Bignum Lowering]).
+emitIntegerToIntOp :: IntTags -> M ()
+emitIntegerToIntOp tags =
+  emitIntHelper "mstg.integerToInt" i64 [(TyPtr, [])] $ do
+    (s, n, p) <- intDecode tags (ValArg 0)
+    isZero <- emitV (ICmp ICmpEq i64 n (intConst i64 0))
+    out <- branchVal i64 isZero
+      (pure (intConst i64 0, i64))
+      (do lo <- limbLoad p (intConst i64 0)
+          sPos <- emitV (ICmp ICmpSgt i64 s (intConst i64 0))
+          negLo <- emitV (IBinop BSub [] i64 (intConst i64 0) lo)
+          v <- emitV (ISelect i64 sPos lo negLo)
+          pure (v, i64))
+    _ <- emit (IRet (Just (i64, out)))
+    pure ()
+
+-- | @mstg.integerPow(base, exp)@: exponentiation by squaring; negative
+-- exponents trap (see Note [Canonical Integer Bignum Lowering]).
+emitIntegerPowOp :: IntTags -> M ()
+emitIntegerPowOp tags =
+  emitIntHelper "mstg.integerPow" TyPtr [(TyPtr, []), (i64, [])] $ do
+    let base = ValArg 0
+        e = ValArg 1
+    neg <- emitV (ICmp ICmpSlt i64 e (intConst i64 0))
+    tBad <- fresh "pow.bad"
+    tOk <- fresh "pow.ok"
+    _ <- emit (ICondBr neg tBad tOk)
+    beginBlock tBad
+    trapHere
+    beginBlock tOk
+    one <- intBoxIS tags (intConst i64 1)
+    out <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr, TyPtr, i64] False)
+        (ValGlobal "mstg.integerPowLoop") [one, base, e] [])
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+
+-- | Power loop: @loop(r, b, e) = e == 0 ? r : loop(e`&`1 ? r*b : r,
+-- b*b, e>>1)@ (see Note [Canonical Integer Bignum Lowering]).
+emitIntegerPowLoop :: M ()
+emitIntegerPowLoop =
+  emitIntHelper "mstg.integerPowLoop" TyPtr [(TyPtr, []), (TyPtr, []), (i64, [])] $ do
+    let r = ValArg 0
+        b = ValArg 1
+        e = ValArg 2
+        mulSig = TyFun TyPtr [TyPtr, TyPtr] False
+        loopSig = TyFun TyPtr [TyPtr, TyPtr, i64] False
+        mul x y = emitV (ICall TailNone CCFast mulSig (ValGlobal "mstg.integerMul") [x, y] [])
+    done <- emitV (ICmp ICmpEq i64 e (intConst i64 0))
+    out <- branchVal TyPtr done
+      (pure (r, TyPtr))
+      (do bit <- emitV (IBinop BAnd [] i64 e (intConst i64 1))
+          isOdd <- emitV (ICmp ICmpNe i64 bit (intConst i64 0))
+          b2 <- mul b b
+          r2 <- branchVal TyPtr isOdd
+            (do m <- mul r b
+                pure (m, TyPtr))
+            (pure (r, TyPtr))
+          e2 <- emitV (IBinop BLShr [] i64 e (intConst i64 1))
+          v <- emitV (ICall TailNone CCFast loopSig (ValGlobal "mstg.integerPowLoop") [r2, b2, e2] [])
+          pure (v, TyPtr))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+
+-- | Emit the whole integer core (see 'ensureIntegerCore').
+emitIntegerHelpers :: IntTags -> M ()
+emitIntegerHelpers tags = do
+  emitIntegerNormN
+  emitIntegerCopyDown
+  emitIntegerCmpMag
+  emitIntegerCmpScan
+  emitIntegerAddMag
+  emitIntegerSubMag
+  emitIntegerMulMag
+  emitIntegerMulOuter
+  emitIntegerMulInner
+  emitIntegerMulProp
+  emitIntegerShl1
+  emitIntegerDivMag
+  emitIntegerAdd tags
+  emitIntegerSub tags
+  emitIntegerMul tags
+  emitIntegerDivModQR tags
+  emitIntegerAbs tags
+  emitIntegerNegate tags
+  emitIntegerCmpOp tags
+  emitIntegerToIntOp tags
+  emitIntegerPowOp tags
+  emitIntegerPowLoop
+  emitIntegerGcd tags
+  emitRatioReduce tags
+  emitRatioPercent tags
+  emitRatioPlus
+
+-- | @mstg.integerGcd(a, b) -> Integer@: the non-negative greatest
+-- common divisor via Euclid's loop on the truncating remainder (see
+-- Note [Canonical Integer Bignum Lowering]). Magnitudes shrink every
+-- step, so the self-recursion terminates; @gcd 0 0 = 0@ exactly like
+-- the pinned oracle (no trap). The result is always non-negative
+-- (zero encodes as 'IS' @0@ through 'intEncode').
+emitIntegerGcd :: IntTags -> M ()
+emitIntegerGcd tags =
+  emitIntHelper "mstg.integerGcd" TyPtr [(TyPtr, []), (TyPtr, [])] $ do
+    let qrTy = TyStruct False [TyPtr, TyPtr]
+        qrSig = TyFun qrTy [TyPtr, TyPtr, TyInt 1] False
+        selfSig = TyFun TyPtr [TyPtr, TyPtr] False
+        truncFlag = ValConst (ConstInt (TyInt 1) 0)
+        a = ValArg 0
+        b = ValArg 1
+    (sA, nA, pA) <- intDecode tags a
+    (_sB, nB, _pB) <- intDecode tags b
+    bZero <- emitV (ICmp ICmpEq i64 nB (intConst i64 0))
+    out <- branchVal TyPtr bZero
+      (do neg <- emitV (ICmp ICmpSlt i64 sA (intConst i64 0))
+          sAbs <- emitV (ISelect i64 neg (intConst i64 1) sA)
+          v <- intEncode tags sAbs nA pA
+          pure (v, TyPtr))
+      (do both <- emitV
+            (ICall TailNone CCFast qrSig
+              (ValGlobal "mstg.integerDivModQR") [a, b, truncFlag] [])
+          (r, _) <- extractComponent both qrTy 1
+          v <- emitV
+            (ICall TailNone CCFast selfSig (ValGlobal "mstg.integerGcd") [b, r] [])
+          pure (v, TyPtr))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+
+-- | @mstg.ratioReduce(x, y) -> {num, den}@: the pinned-9.14
+-- 'GHC.Internal.Real.reduce' worker shape (see Note [Canonical
+-- Integer Bignum Lowering]). A zero denominator traps ('mstg.abort':
+-- native raises 'divZeroError', and taken paths never supply one).
+-- Otherwise @g = gcd x y@ (@g >= 1@ since @y /= 0@) and the pair is
+-- the exact truncating quotients @(x `quot` g, y `quot` g)@, signs
+-- preserved (no normalization: @reduce 6 (-9) = 2/:-3@ per the
+-- oracle).
+emitRatioReduce :: IntTags -> M ()
+emitRatioReduce tags =
+  emitIntHelper "mstg.ratioReduce" (TyStruct False [TyPtr, TyPtr])
+    [(TyPtr, []), (TyPtr, [])] $ do
+    let qrTy = TyStruct False [TyPtr, TyPtr]
+        qrSig = TyFun qrTy [TyPtr, TyPtr, TyInt 1] False
+        gcdSig = TyFun TyPtr [TyPtr, TyPtr] False
+        truncFlag = ValConst (ConstInt (TyInt 1) 0)
+        x = ValArg 0
+        y = ValArg 1
+    (_, nY, _) <- intDecode tags y
+    yZero <- emitV (ICmp ICmpEq i64 nY (intConst i64 0))
+    tBad <- fresh "ratio.bad"
+    tOk <- fresh "ratio.ok"
+    _ <- emit (ICondBr yZero tBad tOk)
+    beginBlock tBad
+    trapHere
+    beginBlock tOk
+    g <- emitV
+      (ICall TailNone CCFast gcdSig (ValGlobal "mstg.integerGcd") [x, y] [])
+    bothN <- emitV
+      (ICall TailNone CCFast qrSig (ValGlobal "mstg.integerDivModQR") [x, g, truncFlag] [])
+    (num, _) <- extractComponent bothN qrTy 0
+    bothD <- emitV
+      (ICall TailNone CCFast qrSig (ValGlobal "mstg.integerDivModQR") [y, g, truncFlag] [])
+    (den, _) <- extractComponent bothD qrTy 0
+    (out, _) <- buildStruct [TyPtr, TyPtr] [(num, TyPtr), (den, TyPtr)]
+    _ <- emit (IRet (Just (qrTy, out)))
+    pure ()
+
+-- | @mstg.ratioPercent(x, y) -> {num, den}@: the pinned-9.14
+-- @GHC.Internal.Real.(%)@ worker shape @x % y = reduce (x * signum y)
+-- (abs y)@ (see Note [Canonical Integer Bignum Lowering]):
+-- @3 % (-2) = -3/:2@, @0 % (-5) = 0/:1@ per the oracle. A zero
+-- denominator traps; otherwise the sign-folded pair reduces through
+-- 'mstg.ratioReduce'.
+emitRatioPercent :: IntTags -> M ()
+emitRatioPercent tags =
+  emitIntHelper "mstg.ratioPercent" (TyStruct False [TyPtr, TyPtr])
+    [(TyPtr, []), (TyPtr, [])] $ do
+    let qrTy = TyStruct False [TyPtr, TyPtr]
+        redSig = TyFun qrTy [TyPtr, TyPtr] False
+        negSig = TyFun TyPtr [TyPtr] False
+        x = ValArg 0
+        y = ValArg 1
+    (sY, nY, _) <- intDecode tags y
+    yZero <- emitV (ICmp ICmpEq i64 nY (intConst i64 0))
+    tBad <- fresh "percent.bad"
+    tOk <- fresh "percent.ok"
+    _ <- emit (ICondBr yZero tBad tOk)
+    beginBlock tBad
+    trapHere
+    beginBlock tOk
+    neg <- emitV (ICmp ICmpSlt i64 sY (intConst i64 0))
+    n0 <- branchVal TyPtr neg
+      (do v <- emitV
+            (ICall TailNone CCFast negSig (ValGlobal "mstg.integerNegate") [x] [])
+          pure (v, TyPtr))
+      (pure (x, TyPtr))
+    d0 <- branchVal TyPtr neg
+      (do v <- emitV
+            (ICall TailNone CCFast negSig (ValGlobal "mstg.integerNegate") [y] [])
+          pure (v, TyPtr))
+      (pure (y, TyPtr))
+    out <- emitV
+      (ICall TailNone CCFast redSig (ValGlobal "mstg.ratioReduce") [n0, d0] [])
+    _ <- emit (IRet (Just (qrTy, out)))
+    pure ()
+
+-- | @mstg.ratioPlus(x, y, x', y') -> {num, den}@: the pinned-9.14
+-- @(+)@ on 'Ratio Integer' worker shape
+-- @(x:%y) + (x':%y') = reduce (x*y' + x'*y) (y*y')@ (see Note
+-- [Canonical Integer Bignum Lowering]). All four lanes are exact
+-- 'Integer' values; the cross sum reduces through
+-- 'mstg.ratioReduce' (whose zero-denominator trap covers the
+-- degenerate @y*y' == 0@ case exactly like native 'divZeroError').
+emitRatioPlus :: M ()
+emitRatioPlus =
+  emitIntHelper "mstg.ratioPlus" (TyStruct False [TyPtr, TyPtr])
+    [(TyPtr, []), (TyPtr, []), (TyPtr, []), (TyPtr, [])] $ do
+    let qrTy = TyStruct False [TyPtr, TyPtr]
+        binSig = TyFun TyPtr [TyPtr, TyPtr] False
+        redSig = TyFun qrTy [TyPtr, TyPtr] False
+        x = ValArg 0
+        y = ValArg 1
+        xp = ValArg 2
+        yp = ValArg 3
+        mul a b = emitV
+          (ICall TailNone CCFast binSig (ValGlobal "mstg.integerMul") [a, b] [])
+        add a b = emitV
+          (ICall TailNone CCFast binSig (ValGlobal "mstg.integerAdd") [a, b] [])
+    t1 <- mul x yp
+    t2 <- mul xp y
+    num <- add t1 t2
+    den <- mul y yp
+    out <- emitV
+      (ICall TailNone CCFast redSig (ValGlobal "mstg.ratioReduce") [num, den] [])
+    _ <- emit (IRet (Just (qrTy, out)))
+    pure ()
+
+-- | Load a 'C#' codepoint as a zero-extended 'i64' (ASCII comparisons
+-- only; see Note [Read-Int Token Lowering]).
+charCode :: LlvmValue -> M LlvmValue
+charCode box = do
+  forced <- forceObj box
+  w <- loadWord forced 0
+  c32 <- emitV (ICast CTrunc w i32)
+  emitV (ICast CZExt c32 i64)
+
+-- | Gate a list spine: 'Nil' runs @nilM@, a cons cell runs @consM@
+-- with @(headBox, tailRaw)@, anything else traps loudly. Validity is
+-- gated up front with an explicit trap block, so the join only ever
+-- sees well-formed arms (see Note [Read-Int Token Lowering]).
+gateCons :: ReadTags -> LlvmValue -> LlvmType
+  -> M (LlvmValue, LlvmType)
+  -> (LlvmValue -> LlvmValue -> LlvmValue -> M (LlvmValue, LlvmType))
+  -> M (LlvmValue, LlvmType)
+gateCons tags xs retTy nilM consM = do
+  let rt = rdRt tags
+  forced <- forceObj xs
+  tag <- loadTag forced
+  isNil <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtNil rt)))
+  isCons <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtCons rt)))
+  valid <- emitV (IBinop BOr [] i1 isNil isCons)
+  tBad <- fresh "rd.bad"
+  tOk <- fresh "rd.ok"
+  _ <- emit (ICondBr valid tOk tBad)
+  beginBlock tBad
+  trapHere
+  beginBlock tOk
+  v <- branchVal retTy isNil nilM $ do
+    hb <- loadPtr forced 0
+    tp <- loadPtr forced 1
+    consM forced hb tp
+  pure (v, retTy)
+
+-- | Gate a heap object tag: trap loudly on mismatch, continue
+-- otherwise (single live path, no join).
+gateTagVal :: LlvmValue -> Integer -> M ()
+gateTagVal obj want = do
+  tag <- loadTag obj
+  ok <- emitV (ICmp ICmpEq i64 tag (intConst i64 want))
+  tBad <- fresh "gate.bad"
+  tOk <- fresh "gate.ok"
+  _ <- emit (ICondBr ok tOk tBad)
+  beginBlock tBad
+  trapHere
+  beginBlock tOk
+  pure ()
+
+-- | Checked 'C#' codepoint load (see Note [Read-Int Token Lowering]).
+checkedCharCode :: ReadTags -> LlvmValue -> M LlvmValue
+checkedCharCode tags box = do
+  forced <- forceObj box
+  gateTagVal forced (rdChar tags)
+  charCode forced
+
+-- | @mstg.readSkipWs(s) -> ptr@: drop leading @[\\t\\n\\r ]@
+-- (see Note [Read-Int Token Lowering]).
+emitReadSkipWs :: ReadTags -> M ()
+emitReadSkipWs tags =
+  emitIntHelper "mstg.readSkipWs" TyPtr [(TyPtr, [])] $ do
+    let s = ValArg 0
+        rt = rdRt tags
+        selfSig = TyFun TyPtr [TyPtr] False
+    forced <- forceObj s
+    tag <- loadTag forced
+    isNil <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtNil rt)))
+    out <- branchVal TyPtr isNil
+      (pure (forced, TyPtr))
+      (do isCons <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtCons rt)))
+          valid <- emitV (IBinop BOr [] i1 isNil isCons)
+          tBad <- fresh "skipws.bad"
+          tOk <- fresh "skipws.ok"
+          _ <- emit (ICondBr valid tOk tBad)
+          beginBlock tBad
+          trapHere
+          beginBlock tOk
+          hb <- loadPtr forced 0
+          tp <- loadPtr forced 1
+          c <- checkedCharCode tags hb
+          w9 <- emitV (ICmp ICmpEq i64 c (intConst i64 9))
+          w10 <- emitV (ICmp ICmpEq i64 c (intConst i64 10))
+          w13 <- emitV (ICmp ICmpEq i64 c (intConst i64 13))
+          w32 <- emitV (ICmp ICmpEq i64 c (intConst i64 32))
+          wA <- emitV (IBinop BOr [] i1 w9 w10)
+          wB <- emitV (IBinop BOr [] i1 w13 w32)
+          ws <- emitV (IBinop BOr [] i1 wA wB)
+          branchValP TyPtr ws
+            (do v <- emitV
+                  (ICall TailNone CCFast selfSig (ValGlobal "mstg.readSkipWs") [tp] [])
+                pure (v, TyPtr))
+            (pure (forced, TyPtr)))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+
+-- | @mstg.readHead(s) -> i64@: head codepoint, or -1 on 'Nil'
+-- (see Note [Read-Int Token Lowering]).
+emitReadHead :: ReadTags -> M ()
+emitReadHead tags =
+  emitIntHelper "mstg.readHead" i64 [(TyPtr, [])] $ do
+    (out, _) <- gateCons tags (ValArg 0) i64
+      (pure (intConst i64 (-1), i64))
+      (\ _ hb _ -> do
+        c <- checkedCharCode tags hb
+        pure (c, i64))
+    _ <- emit (IRet (Just (i64, out)))
+    pure ()
+
+-- | Digit value and validity for a codepoint in the given base
+-- (see Note [Read-Int Token Lowering]).
+readDigit :: LlvmValue -> LlvmValue -> M (LlvmValue, LlvmValue)
+readDigit c base = do
+  is10 <- emitV (ICmp ICmpEq i64 base (intConst i64 10))
+  is16 <- emitV (ICmp ICmpEq i64 base (intConst i64 16))
+  is8 <- emitV (ICmp ICmpEq i64 base (intConst i64 8))
+  ge0 <- emitV (ICmp ICmpUge i64 c (intConst i64 48))
+  le9 <- emitV (ICmp ICmpUle i64 c (intConst i64 57))
+  is09 <- emitV (IBinop BAnd [] i1 ge0 le9)
+  dv09 <- emitV (IBinop BSub [] i64 c (intConst i64 48))
+  geA <- emitV (ICmp ICmpUge i64 c (intConst i64 97))
+  leF <- emitV (ICmp ICmpUle i64 c (intConst i64 102))
+  isLO <- emitV (IBinop BAnd [] i1 geA leF)
+  dvLO0 <- emitV (IBinop BSub [] i64 c (intConst i64 97))
+  dvLO <- emitV (IBinop BAdd [] i64 dvLO0 (intConst i64 10))
+  geAH <- emitV (ICmp ICmpUge i64 c (intConst i64 65))
+  leFH <- emitV (ICmp ICmpUle i64 c (intConst i64 70))
+  isHI <- emitV (IBinop BAnd [] i1 geAH leFH)
+  dvHI0 <- emitV (IBinop BSub [] i64 c (intConst i64 65))
+  dvHI <- emitV (IBinop BAdd [] i64 dvHI0 (intConst i64 10))
+  dvHexLO <- emitV (ISelect i64 isLO dvLO dvHI)
+  dvHex <- emitV (ISelect i64 is09 dv09 dvHexLO)
+  hex0 <- emitV (IBinop BOr [] i1 is09 isLO)
+  hexValid <- emitV (IBinop BOr [] i1 hex0 isHI)
+  le7 <- emitV (ICmp ICmpUle i64 c (intConst i64 55))
+  octValid <- emitV (IBinop BAnd [] i1 is09 le7)
+  is0 <- emitV (ICmp ICmpEq i64 c (intConst i64 48))
+  is1 <- emitV (ICmp ICmpEq i64 c (intConst i64 49))
+  binValid <- emitV (IBinop BOr [] i1 is0 is1)
+  octOrBin <- emitV (ISelect i1 is8 octValid binValid)
+  hexOrRest <- emitV (ISelect i1 is16 hexValid octOrBin)
+  valid <- emitV (ISelect i1 is10 is09 hexOrRest)
+  dv <- emitV (ISelect i64 is16 dvHex dv09)
+  pure (dv, valid)
+
+-- | @mstg.readDigits(s, base, acc, count) -> {acc, count, tail}@:
+-- maximal digit munch (see Note [Read-Int Token Lowering]).
+emitReadDigits :: ReadTags -> M ()
+emitReadDigits tags =
+  emitIntHelper "mstg.readDigits" (TyStruct False [i64, i64, TyPtr])
+    [(TyPtr, []), (i64, []), (i64, []), (i64, [])] $ do
+    let s = ValArg 0
+        base = ValArg 1
+        acc = ValArg 2
+        count = ValArg 3
+        retTy = TyStruct False [i64, i64, TyPtr]
+        selfSig = TyFun retTy [TyPtr, i64, i64, i64] False
+    (out, _) <- gateCons tags s retTy
+      (buildStruct [i64, i64, TyPtr] [(acc, i64), (count, i64), (s, TyPtr)])
+      (\ node hb tp -> do
+        c <- checkedCharCode tags hb
+        (dv, valid) <- readDigit c base
+        branchValP retTy valid
+          (buildStruct [i64, i64, TyPtr] [(acc, i64), (count, i64), (node, TyPtr)])
+          (do accB <- emitV (IBinop BMul [] i64 acc base)
+              acc' <- emitV (IBinop BAdd [] i64 accB dv)
+              count' <- emitV (IBinop BAdd [] i64 count (intConst i64 1))
+              v <- emitV
+                (ICall TailNone CCFast selfSig (ValGlobal "mstg.readDigits")
+                  [tp, base, acc', count'] [])
+              (rAcc, _) <- extractComponent v retTy 0
+              (rCount, _) <- extractComponent v retTy 1
+              (rTail, _) <- extractComponent v retTy 2
+              buildStruct [i64, i64, TyPtr]
+                [(rAcc, i64), (rCount, i64), (rTail, TyPtr)]))
+    _ <- emit (IRet (Just (retTy, out)))
+    pure ()
+
+-- | @mstg.readIntRun(parser, str) -> [(Int, String)]@: interpret the
+-- token parser (see Note [Read-Int Token Lowering]).
+emitReadIntRun :: ReadTags -> M ()
+emitReadIntRun tags =
+  emitIntHelper "mstg.readIntRun" TyPtr [(TyPtr, []), (TyPtr, [])] $ do
+    let rt = rdRt tags
+        skipSig = TyFun TyPtr [TyPtr] False
+        headSig = TyFun i64 [TyPtr] False
+        digitsTy = TyStruct False [i64, i64, TyPtr]
+        digitsSig = TyFun digitsTy [TyPtr, i64, i64, i64] False
+        skip s = emitV (ICall TailNone CCFast skipSig (ValGlobal "mstg.readSkipWs") [s] [])
+        hd s = emitV (ICall TailNone CCFast headSig (ValGlobal "mstg.readHead") [s] [])
+    pF <- forceObj (ValArg 0)
+    gateTagVal pF (rdLook tags)
+    tok <- loadPtr pF 0
+    gateTagVal tok readTokTag
+    s1 <- skip (ValArg 1)
+    h1 <- hd s1
+    isMinus <- emitV (ICmp ICmpEq i64 h1 (intConst i64 45))
+    sA <- branchVal TyPtr isMinus
+      (do s1F <- forceObj s1
+          t1 <- loadPtr s1F 1
+          v <- skip t1
+          pure (v, TyPtr))
+      (pure (s1, TyPtr))
+    (out, _) <- gateCons tags sA TyPtr
+      (pure (rdNil tags, TyPtr))
+      (\ n2 hb2 t2 -> do
+        c2 <- checkedCharCode tags hb2
+        isZeroH <- emitV (ICmp ICmpEq i64 c2 (intConst i64 48))
+        h3 <- hd t2
+        xLo <- emitV (ICmp ICmpEq i64 h3 (intConst i64 120))
+        xHi <- emitV (ICmp ICmpEq i64 h3 (intConst i64 88))
+        isX <- emitV (IBinop BOr [] i1 xLo xHi)
+        oLo <- emitV (ICmp ICmpEq i64 h3 (intConst i64 111))
+        oHi <- emitV (ICmp ICmpEq i64 h3 (intConst i64 79))
+        isO <- emitV (IBinop BOr [] i1 oLo oHi)
+        bLo <- emitV (ICmp ICmpEq i64 h3 (intConst i64 98))
+        bHi <- emitV (ICmp ICmpEq i64 h3 (intConst i64 66))
+        isB <- emitV (IBinop BOr [] i1 bLo bHi)
+        pfx16 <- emitV (IBinop BAnd [] i1 isZeroH isX)
+        pfx8 <- emitV (IBinop BAnd [] i1 isZeroH isO)
+        pfx2 <- emitV (IBinop BAnd [] i1 isZeroH isB)
+        base8or2 <- emitV (ISelect i64 pfx8 (intConst i64 8) (intConst i64 2))
+        basePfx <- emitV (ISelect i64 pfx2 base8or2 (intConst i64 16))
+        hasPfx0 <- emitV (IBinop BOr [] i1 pfx16 pfx8)
+        hasPfx <- emitV (IBinop BOr [] i1 hasPfx0 pfx2)
+        base <- emitV (ISelect i64 hasPfx basePfx (intConst i64 10))
+        s3 <- branchVal TyPtr hasPfx
+          (do t2F <- forceObj t2
+              tt <- loadPtr t2F 1
+              pure (tt, TyPtr))
+          (pure (n2, TyPtr))
+        dig <- emitV
+          (ICall TailNone CCFast digitsSig (ValGlobal "mstg.readDigits")
+            [s3, base, intConst i64 0, intConst i64 0] [])
+        (acc, _) <- extractComponent dig digitsTy 0
+        (count, _) <- extractComponent dig digitsTy 1
+        (tailR, _) <- extractComponent dig digitsTy 2
+        hasDigits <- emitV (ICmp ICmpNe i64 count (intConst i64 0))
+        branchValP TyPtr hasDigits
+          (do negAcc <- emitV (IBinop BSub [] i64 (intConst i64 0) acc)
+              value <- emitV (ISelect i64 isMinus negAcc acc)
+              tail2 <- skip tailR
+              (box, _) <- allocObject (intConst i64 (rdIBox tags)) [(value, i64)]
+              (pair, _) <- allocObject (intConst i64 (rdPair tags))
+                [(box, TyPtr), (tail2, TyPtr)]
+              single <- consCell (rtCons rt) (pair, TyPtr) (rdNil tags, TyPtr)
+              pure (single, TyPtr))
+          (pure (rdNil tags, TyPtr)))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+
+-- | @mstg.readEitherFull(xs) -> [a]@: keep pairs with an empty
+-- remainder (see Note [Read-Int Token Lowering]).
+emitReadEitherFull :: ReadTags -> M ()
+emitReadEitherFull tags =
+  emitIntHelper "mstg.readEitherFull" TyPtr [(TyPtr, [])] $ do
+    let rt = rdRt tags
+        selfSig = TyFun TyPtr [TyPtr] False
+    (out, _) <- gateCons tags (ValArg 0) TyPtr
+      (pure (rdNil tags, TyPtr))
+      (\ _ hb tp -> do
+        hbF <- forceObj hb
+        gateTagVal hbF (rdPair tags)
+        x <- loadPtr hbF 0
+        rest <- loadPtr hbF 1
+        restF <- forceObj rest
+        restTag <- loadTag restF
+        restNil <- emitV (ICmp ICmpEq i64 restTag (intConst i64 (rtNil rt)))
+        restCons <- emitV (ICmp ICmpEq i64 restTag (intConst i64 (rtCons rt)))
+        restValid <- emitV (IBinop BOr [] i1 restNil restCons)
+        tBad <- fresh "either.bad"
+        tOk <- fresh "either.ok"
+        _ <- emit (ICondBr restValid tOk tBad)
+        beginBlock tBad
+        trapHere
+        beginBlock tOk
+        branchValP TyPtr restNil
+          (do tl <- emitV
+                (ICall TailNone CCFast selfSig (ValGlobal "mstg.readEitherFull") [tp] [])
+              kept <- consCell (rtCons rt) (x, TyPtr) (tl, TyPtr)
+              pure (kept, TyPtr))
+          (do tl <- emitV
+                (ICall TailNone CCFast selfSig (ValGlobal "mstg.readEitherFull") [tp] [])
+              pure (tl, TyPtr)))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+
+-- | Emit the whole read chain (see 'ensureReadIntCore').
+emitReadHelpers :: ReadTags -> M ()
+emitReadHelpers tags = do
+  emitReadSkipWs tags
+  emitReadHead tags
+  emitReadDigits tags
+  emitReadIntRun tags
+  emitReadEitherFull tags
+
+-- | Zero-extend an 'i64' limb to the exact 'i128' accumulator lane.
+zext128 :: LlvmValue -> M LlvmValue
+zext128 v = emitV (ICast CZExt v i128)
+
+-- | @mstg.integerAddMag(dst, a, b, n) -> i64@: equal-length limb add,
+-- returning the final carry (see Note [Canonical Integer Bignum
+-- Lowering]).
+emitIntegerAddMag :: M ()
+emitIntegerAddMag =
+  emitIntHelper "mstg.integerAddMag" i64 [(TyPtr, []), (TyPtr, []), (TyPtr, []), (i64, []), (i64, []), (i64, [])] $ do
+    let dst = ValArg 0
+        a = ValArg 1
+        b = ValArg 2
+        n = ValArg 3
+        k = ValArg 4
+        carry = ValArg 5
+        sig = TyFun i64 [TyPtr, TyPtr, TyPtr, i64, i64, i64] False
+        call k' c' = emitV
+          (ICall TailNone CCFast sig (ValGlobal "mstg.integerAddMag") [dst, a, b, n, k', c'] [])
+    done <- emitV (ICmp ICmpEq i64 k n)
+    (out, _) <- branchValP i64 done
+      (pure (carry, i64))
+      (do av <- limbLoad a k
+          bv <- limbLoad b k
+          x <- zext128 av
+          y <- zext128 bv
+          c <- zext128 carry
+          xy <- emitV (IBinop BAdd [] i128 x y)
+          s <- emitV (IBinop BAdd [] i128 xy c)
+          lo <- emitV (ICast CTrunc s i64)
+          _ <- limbStore dst k lo
+          hi <- emitV (IBinop BLShr [] i128 s (intConst i128 64))
+          carry' <- emitV (ICast CTrunc hi i64)
+          k1 <- emitV (IBinop BAdd [] i64 k (intConst i64 1))
+          r <- call k1 carry'
+          pure (r, i64))
+    _ <- emit (IRet (Just (i64, out)))
+    pure ()
+
+-- | @mstg.integerSubMag(dst, a, b, n) -> i64@: equal-length limb
+-- subtract (@a >= b@), returning the final borrow (see Note [Canonical
+-- Integer Bignum Lowering]).
+emitIntegerSubMag :: M ()
+emitIntegerSubMag =
+  emitIntHelper "mstg.integerSubMag" i64 [(TyPtr, []), (TyPtr, []), (TyPtr, []), (i64, []), (i64, []), (i64, [])] $ do
+    let dst = ValArg 0
+        a = ValArg 1
+        b = ValArg 2
+        n = ValArg 3
+        k = ValArg 4
+        borrow = ValArg 5
+        sig = TyFun i64 [TyPtr, TyPtr, TyPtr, i64, i64, i64] False
+        call k' bw' = emitV
+          (ICall TailNone CCFast sig (ValGlobal "mstg.integerSubMag") [dst, a, b, n, k', bw'] [])
+    done <- emitV (ICmp ICmpEq i64 k n)
+    (out, _) <- branchValP i64 done
+      (pure (borrow, i64))
+      (do av <- limbLoad a k
+          bv <- limbLoad b k
+          t <- emitV (IBinop BSub [] i64 av bv)
+          b1 <- emitV (ICmp ICmpUlt i64 av bv)
+          s <- emitV (IBinop BSub [] i64 t borrow)
+          b2 <- emitV (ICmp ICmpUlt i64 t borrow)
+          bw1 <- emitV (IBinop BOr [] i1 b1 b2)
+          bw' <- emitV (ICast CZExt bw1 i64)
+          _ <- limbStore dst k s
+          k1 <- emitV (IBinop BAdd [] i64 k (intConst i64 1))
+          r <- call k1 bw'
+          pure (r, i64))
+    _ <- emit (IRet (Just (i64, out)))
+    pure ()
+
+-- | @mstg.integerMulMag(dst, a, nA, b, nB)@: schoolbook product into
+-- the zeroed @(nA + nB)@-limb @dst@ (see Note [Canonical Integer
+-- Bignum Lowering]).
+emitIntegerMulMag :: M ()
+emitIntegerMulMag =
+  emitIntHelper "mstg.integerMulMag" TyVoid [(TyPtr, []), (TyPtr, []), (i64, []), (TyPtr, []), (i64, [])] $ do
+    let dst = ValArg 0
+        a = ValArg 1
+        nA = ValArg 2
+        b = ValArg 3
+        nB = ValArg 4
+        sig = TyFun TyVoid [TyPtr, TyPtr, i64, TyPtr, i64, i64] False
+    _ <- emit
+      (ICall TailNone CCFast sig (ValGlobal "mstg.integerMulOuter") [dst, a, nA, b, nB, intConst i64 0] [])
+    _ <- emit (IRet Nothing)
+    pure ()
+
+-- | Outer schoolbook loop over @i@.
+emitIntegerMulOuter :: M ()
+emitIntegerMulOuter =
+  emitIntHelper "mstg.integerMulOuter" TyVoid [(TyPtr, []), (TyPtr, []), (i64, []), (TyPtr, []), (i64, []), (i64, [])] $ do
+    let dst = ValArg 0
+        a = ValArg 1
+        nA = ValArg 2
+        b = ValArg 3
+        nB = ValArg 4
+        i = ValArg 5
+        outSig = TyFun TyVoid [TyPtr, TyPtr, i64, TyPtr, i64, i64] False
+        inSig = TyFun TyVoid [TyPtr, TyPtr, TyPtr, i64, i64, i64, i64] False
+    done <- emitV (ICmp ICmpEq i64 i nA)
+    tDone <- fresh "mulouter.done"
+    tStep <- fresh "mulouter.step"
+    _ <- emit (ICondBr done tDone tStep)
+    beginBlock tStep
+    _ <- emit
+      (ICall TailNone CCFast inSig (ValGlobal "mstg.integerMulInner") [dst, a, b, nB, i, intConst i64 0, intConst i64 0] [])
+    iNext <- emitV (IBinop BAdd [] i64 i (intConst i64 1))
+    _ <- emit (ICall TailNone CCFast outSig (ValGlobal "mstg.integerMulOuter") [dst, a, nA, b, nB, iNext] [])
+    _ <- emit (IBr tDone)
+    beginBlock tDone
+    _ <- emit (IRet Nothing)
+    pure ()
+
+-- | Inner schoolbook loop over @j@ with carry.
+emitIntegerMulInner :: M ()
+emitIntegerMulInner =
+  emitIntHelper "mstg.integerMulInner" TyVoid [(TyPtr, []), (TyPtr, []), (TyPtr, []), (i64, []), (i64, []), (i64, []), (i64, [])] $ do
+    let dst = ValArg 0
+        a = ValArg 1
+        b = ValArg 2
+        nB = ValArg 3
+        i = ValArg 4
+        j = ValArg 5
+        carry = ValArg 6
+        inSig = TyFun TyVoid [TyPtr, TyPtr, TyPtr, i64, i64, i64, i64] False
+        propSig = TyFun TyVoid [TyPtr, i64, i64] False
+    done <- emitV (ICmp ICmpEq i64 j nB)
+    tDone <- fresh "mulinner.done"
+    tStep <- fresh "mulinner.step"
+    _ <- emit (ICondBr done tDone tStep)
+    beginBlock tStep
+    k <- emitV (IBinop BAdd [] i64 i j)
+    dk <- limbLoad dst k
+    ai <- limbLoad a i
+    bj <- limbLoad b j
+    x <- zext128 dk
+    y <- zext128 ai
+    z <- zext128 bj
+    c <- zext128 carry
+    yz <- emitV (IBinop BMul [] i128 y z)
+    xyc <- emitV (IBinop BAdd [] i128 x yz)
+    t <- emitV (IBinop BAdd [] i128 xyc c)
+    lo <- emitV (ICast CTrunc t i64)
+    _ <- limbStore dst k lo
+    hi <- emitV (IBinop BLShr [] i128 t (intConst i128 64))
+    carry' <- emitV (ICast CTrunc hi i64)
+    j1 <- emitV (IBinop BAdd [] i64 j (intConst i64 1))
+    _ <- emit (ICall TailNone CCFast inSig (ValGlobal "mstg.integerMulInner") [dst, a, b, nB, i, j1, carry'] [])
+    _ <- emit (IBr tDone)
+    beginBlock tDone
+    tProp <- fresh "mulinner.prop"
+    tRet <- fresh "mulinner.ret"
+    _ <- emit (ICondBr done tProp tRet)
+    beginBlock tProp
+    k2 <- emitV (IBinop BAdd [] i64 i j)
+    _ <- emit (ICall TailNone CCFast propSig (ValGlobal "mstg.integerMulProp") [dst, k2, carry] [])
+    _ <- emit (IBr tRet)
+    beginBlock tRet
+    _ <- emit (IRet Nothing)
+    pure ()
+
+-- | Carry propagation for the final column.
+emitIntegerMulProp :: M ()
+emitIntegerMulProp =
+  emitIntHelper "mstg.integerMulProp" TyVoid [(TyPtr, []), (i64, []), (i64, [])] $ do
+    let dst = ValArg 0
+        k = ValArg 1
+        cy = ValArg 2
+        sig = TyFun TyVoid [TyPtr, i64, i64] False
+    done <- emitV (ICmp ICmpEq i64 cy (intConst i64 0))
+    tDone <- fresh "mulprop.done"
+    tStep <- fresh "mulprop.step"
+    _ <- emit (ICondBr done tDone tStep)
+    beginBlock tStep
+    dk <- limbLoad dst k
+    x <- zext128 dk
+    c <- zext128 cy
+    t <- emitV (IBinop BAdd [] i128 x c)
+    lo <- emitV (ICast CTrunc t i64)
+    _ <- limbStore dst k lo
+    hi <- emitV (IBinop BLShr [] i128 t (intConst i128 64))
+    cy' <- emitV (ICast CTrunc hi i64)
+    k1 <- emitV (IBinop BAdd [] i64 k (intConst i64 1))
+    _ <- emit (ICall TailNone CCFast sig (ValGlobal "mstg.integerMulProp") [dst, k1, cy'] [])
+    _ <- emit (IBr tDone)
+    beginBlock tDone
+    _ <- emit (IRet Nothing)
+    pure ()
+
+-- | @mstg.integerShl1(dst, src, n) -> i64@: shift left by one,
+-- returning the dropped carry (see Note [Canonical Integer Bignum
+-- Lowering]).
+emitIntegerShl1 :: M ()
+emitIntegerShl1 =
+  emitIntHelper "mstg.integerShl1" i64 [(TyPtr, []), (TyPtr, []), (i64, []), (i64, []), (i64, [])] $ do
+    let dst = ValArg 0
+        src = ValArg 1
+        n = ValArg 2
+        k = ValArg 3
+        carry = ValArg 4
+        sig = TyFun i64 [TyPtr, TyPtr, i64, i64, i64] False
+        call k' c' = emitV
+          (ICall TailNone CCFast sig (ValGlobal "mstg.integerShl1") [dst, src, n, k', c'] [])
+    done <- emitV (ICmp ICmpEq i64 k n)
+    out <- branchVal i64 done
+      (pure (carry, i64))
+      (do v <- limbLoad src k
+          shifted <- emitV (IBinop BShl [] i64 v (intConst i64 1))
+          nv <- emitV (IBinop BOr [] i64 shifted carry)
+          _ <- limbStore dst k nv
+          carry' <- emitV (IBinop BLShr [] i64 v (intConst i64 63))
+          k1 <- emitV (IBinop BAdd [] i64 k (intConst i64 1))
+          r <- call k1 carry'
+          pure (r, i64))
+    _ <- emit (IRet (Just (i64, out)))
+    pure ()
+
 -- | Attempt to lower an application of a recognized base-library
 -- function ('Nothing' = ordinary callee; the normal resolution path
 -- and its loud refusals apply).
@@ -5552,11 +7575,72 @@ lowerBuiltinApp ctx callee args
       Just <$> divErrorBuiltin args
   | isBaseFn callee "GHC.Internal.Real" "divZeroError" =
       Just <$> divErrorBuiltin args
+  -- Canonical bignum core (see Note [Canonical Integer Bignum
+  -- Lowering]): the exact 'GHC.Internal.Bignum.Integer' entry points
+  -- surviving @-O2@ in the canonical suite ('bernoulli',
+  -- 'integer-divmod'). Anything else from that module falls through
+  -- to the honest 'unknown callee' refusal.
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerAbs" =
+      Just <$> integerAbsBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerNegate" =
+      Just <$> integerNegateBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerAdd" =
+      Just <$> integerAddBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerSub" =
+      Just <$> integerSubBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerMul" =
+      Just <$> integerMulBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerDiv" =
+      Just <$> integerDivBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerMod" =
+      Just <$> integerModBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerDivMod" =
+      Just <$> integerDivModBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerQuotRem" =
+      Just <$> integerQuotRemBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerNe" =
+      Just <$> integerNeBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerGe" =
+      Just <$> integerGeBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerToInt#" =
+      Just <$> integerToIntBuiltin ctx args
+  -- Integer power worker (see Note [Canonical Integer Bignum
+  -- Lowering]): the strict worker for '(^)' at 'Integer', exact shape
+  -- 'Integer -> Int# -> Integer'. Any other arity or exponent
+  -- representation falls through to the honest refusal.
+  | isBaseFn callee "GHC.Internal.Real" "$w$spowImpl1" =
+      Just <$> integerPowBuiltin ctx args
+  -- Specialized 'Ratio Integer' workers (see Note [Canonical Integer
+  -- Bignum Lowering]): '$w$s%' (@(%)@), '$w$sreduce' (@reduce@) and
+  -- '$w$s$c+' (@(+)@). Anything else from 'GHC.Internal.Real'
+  -- ('gcd', 'lcm', 'fromRational', ...) falls through to the honest
+  -- refusal.
+  | isBaseFn callee "GHC.Internal.Real" "$w$s%" =
+      Just <$> ratioPercentBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Real" "$w$sreduce" =
+      Just <$> ratioReduceBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Real" "$w$s$c+" =
+      Just <$> ratioPlusBuiltin ctx args
+  -- 'read @Int' chain (see Note [Read-Int Token Lowering]): the exact
+  -- pinned-GHC-9.14 worker shapes. Anything else falls through.
+  | isBaseFn callee "GHC.Internal.Read" "$w$sreadNumber2" =
+      Just <$> readNumberBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Text.ParserCombinators.ReadP" "run" =
+      Just <$> readRunBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Text.Read" "readEither8" =
+      Just <$> readEitherFullBuiltin ctx args
+  -- 'errorWithoutStackTrace' (see Note [Diagnostic Bottoms]): the
+  -- message may name an unmaterializable external CAF, so unlike
+  -- 'error' the message is never forced or printed; the abort is the
+  -- whole observable behavior on the taken path.
+  | isBaseFn callee "GHC.Internal.Err" "errorWithoutStackTrace" =
+      Just <$> errorNoStackBuiltin args
   | otherwise = pure Nothing
 
--- | Division error helpers (see 'lowerBuiltinApp'): trap the dead
--- branch and continue in a fresh block with a dead 'undef' value
--- (the 'mstg.abort' call is 'noreturn', so the value never observes).
+-- | Division error helpers (see 'lowerBuiltinApp' and Note [Diagnostic
+-- Bottoms]): trap the dead branch and continue in a fresh block with
+-- a dead 'undef' value (the 'mstg.abort' call is 'noreturn', so the
+-- value never observes).
 divErrorBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
 divErrorBuiltin args = case args of
   [] -> do
@@ -7069,7 +9153,7 @@ mstgForce = mkFunc "mstg.forceThunk" LInternal CCFast TyPtr [(TyPtr, []), (TyPtr
     view = objType 1
     nullLink = ValConstTy TyPtr ConstNull
     tagAddr obj = IGetElementPtr True view obj [intConst i64 0, intConst i32 0]
-    wordAddr obj = IGetElementPtr True view obj [intConst i64 0, intConst i32 1]
+    wordLaneAddr obj = IGetElementPtr True view obj [intConst i64 0, intConst i32 1]
     linkAddr obj = IGetElementPtr True view obj [intConst i64 0, intConst i32 2]
     blocks =
       [ LlvmBlock "entry"
@@ -7090,7 +9174,7 @@ mstgForce = mkFunc "mstg.forceThunk" LInternal CCFast TyPtr [(TyPtr, []), (TyPtr
           , IExtractValue (ValTmp 6) [1]
           , tagAddr (ValArg 0)
           , IStore (intConst i64 indTag) (ValTmp 9) Nothing False
-          , wordAddr (ValArg 0)
+          , wordLaneAddr (ValArg 0)
           , IStore (ValTmp 7) (ValTmp 10) Nothing False
           , linkAddr (ValArg 0)
           , IStore (ValTmp 8) (ValTmp 11) Nothing False

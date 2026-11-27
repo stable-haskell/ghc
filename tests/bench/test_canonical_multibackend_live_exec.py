@@ -322,12 +322,29 @@ class HonestGapTests(unittest.TestCase):
             self.assertIn("CANONICAL_COMPILE_UNSUPPORTED", stdout)
             self.assertIn(needle, stdout)
 
-    def test_bernoulli_llvm_gap_names_dictionary(self) -> None:
-        # Since 22-4A the manifest constants link, so the honest
-        # gap moved downstream to the ``integerMul`` bignum callee.
-        self.assert_gap("llvm-pb",
-                        SUITE_DIR / "tier2" / "bernoulli" / "Main.hs",
-                        "integerMul")
+    def test_bernoulli_llvm_gap_closed_by_slice3(self) -> None:
+        # Slice 3 closed the ``integerMul`` bignum gap (see Note
+        # [Canonical Integer Bignum Lowering]): bernoulli compiles
+        # to ``llvm-pb`` instead of refusing. Full 2-seed live
+        # parity lives in
+        # ``test_canonical_multibackend_live_exec_s3.py``.
+        self.assertTrue(COMPILER.is_file(),
+                        msg=f"missing compiler binary: {COMPILER}")
+        with tempfile.TemporaryDirectory(prefix="canon-live-gap-") as tmp:
+            work = Path(tmp)
+            artifact = work / "bern.bc"
+            proc = compile_target(str(COMPILER), "llvm-pb",
+                                  SUITE_DIR / "tier2" / "bernoulli"
+                                  / "Main.hs",
+                                  work, artifact)
+            stdout = (proc.stdout or b"").decode("utf-8", "replace")
+            self.assertEqual(proc.returncode, 0,
+                             msg="bernoulli llvm-pb must compile: "
+                             + stdout[:1000])
+            self.assertIn("CANONICAL_COMPILE_OK", stdout)
+            self.assertNotIn("CANONICAL_COMPILE_UNSUPPORTED", stdout)
+            self.assertTrue(artifact.is_file())
+            self.assertEqual(artifact.read_bytes()[:4], BC_MAGIC)
 
     def test_fib_clr_gap_names_higher_order_global(self) -> None:
         self.assert_gap("clr",

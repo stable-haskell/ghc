@@ -119,6 +119,70 @@ boundIdentsExpr expr = go Set.empty expr
     foldArg acc (MLitArg _) = acc
     foldArgs acc = foldl foldArg acc
 
+-- Note [Lifted Higher-Order Pair Results]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The LLVM ('MstgToLlvmBitcode'), CLR ('JstgToCil') and WasmGC
+-- ('MstgToWasmGc') backends bind every function parameter
+-- single-lane (a heap-pointer value): applying a parameter can only
+-- produce a single value there, never an unboxed pair. A local
+-- closure whose declared result is multi-lane and whose body applies
+-- a lexically enclosing function lowers today as a direct call to
+-- that known-callee (whose pair signature the backend reads off its
+-- own binding), so lifting it would strand the pair: the helper
+-- keeps the multi-lane result declaration but its body can only
+-- apply the now-parameter single-lane. 'tryLift' therefore leaves
+-- exactly those closures local (the direct callee stays in scope).
+-- The guard is deliberately conservative: a needed application whose
+-- value is consumed singly would lower, but skipping the lift is
+-- always sound (the unlifted program lowers as before) and such
+-- bodies are rare. See 'isMultiLaneResult' and 'appliedFunIdents'.
+-- See Note [Lifted Higher-Order Pair Results] at 'tryLift'.
+--
+-- | Whether a closure result declaration carries more than one lane.
+isMultiLaneResult :: Maybe [MstgRep] -> Bool
+isMultiLaneResult = maybe False ((> 1) . length)
+
+-- | Every function-position identifier in an expression ('MApp',
+-- 'MPureRecCall' and 'MDirectCall' targets, including under nested
+-- binders). Callers invoke this only where the watched variables are
+-- unshadowed (established by the adjacent 'boundIdentsExpr' guard in
+-- 'tryLift'), so no binder tracking is needed.
+-- See Note [Lifted Higher-Order Pair Results].
+appliedFunIdents :: MstgExpr -> Set.Set MstgIdent
+appliedFunIdents expr = go expr
+  where
+    go e = case e of
+      MApp fun _ -> Set.singleton fun
+      MVar _ -> Set.empty
+      MLit _ -> Set.empty
+      MCon _ _ -> Set.empty
+      MOp _ _ _ _ -> Set.empty
+      MCase scrut _ _ alts ->
+        Set.unions (go scrut : [go rhs | MstgAlt _ _ rhs <- alts])
+      MLet _ binds body ->
+        Set.unions (go body : [goRhs rhs | MstgBind _ rhs <- binds])
+      MLetNoEscape _ binds body ->
+        Set.unions (go body : [goRhs rhs | MstgBind _ rhs <- binds])
+      MTick _ body -> go body
+      MDirectCall fun _ _ -> Set.singleton fun
+      MPureRecCall fun _ _ _ -> Set.singleton fun
+      MUnboxedReturn _ _ -> Set.empty
+      MAllocCon _ _ _ -> Set.empty
+      MAllocSelector _ _ _ -> Set.empty
+      MSpeculativeEval _ fast fallback -> go fast `Set.union` go fallback
+      MRegionVirtualCon _ _ -> Set.empty
+      MTmcLoop _ _ nil _ _ _ -> go nil
+      MManagedSlice _ _ _ -> Set.empty
+      MSimdCountedLoop _ _ _ body -> go body
+      MMakeHaskellWeak _ _ _ -> Set.empty
+      MChargeBytes _ body -> go body
+    goRhs rhs = case rhs of
+      MClosure _ _ _ _ body _ _ -> go body
+      MConRhs _ _ _ _ -> Set.empty
+      MThunk body -> go body
+      MSingleEntry body -> go body
+      MSelector _ _ _ -> Set.empty
+
 -- | Every free occurrence of a watched variable as
 -- @(variable, tailPosition, saturatedCall)@. A saturated call is an
 -- 'MApp', 'MPureRecCall', or 'MDirectCall' in function position whose
@@ -413,13 +477,17 @@ tryLift st avail body binds = case binds of
                     globalRefs = Set.toList (captured `Set.difference` Set.fromList needed)
                 -- Captured locals are few, all lexically enclosing, and
                 -- unshadowed at every call site and inside the worker;
-                -- captured globals are all module-qualified.
+                -- captured globals are all module-qualified. A worker
+                -- whose declared result is multi-lane and whose body
+                -- applies a captured local stays local (see Note
+                -- [Lifted Higher-Order Pair Results]).
                 if length needed > lambdaLiftCap
                   || any (`Map.notMember` avail) needed
                   || not (Set.null (Set.fromList needed `Set.intersection` boundIdentsExpr body))
                   || not (Set.null (Set.fromList needed `Set.intersection` boundIdentsExpr closureBody))
                   || binderIdent binder `Set.member` boundIdentsExpr body
                   || any (== Nothing) [miModule ident | ident <- globalRefs]
+                  || (isMultiLaneResult tr && not (Set.null (Set.fromList needed `Set.intersection` appliedFunIdents closureBody)))
                   then Nothing
                   else do
                     let ordered = Set.toAscList (Set.fromList needed)

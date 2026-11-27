@@ -41,8 +41,9 @@ Test triad (INV-QUAL-007) for the 22-4A defects:
 Targets whose host runtimes are absent are skipped dynamically;
 the test reports the pinned oracle version it actually ran.
 Only ``llvm-pb`` + ``clang`` could execute live (fib/tak/rfib,
-covered by ``test_canonical_multibackend_live_exec.py``);
-``bernoulli`` has no executable leg on any backend yet.
+covered by ``test_canonical_multibackend_live_exec.py``); the
+Slice 3 test adds the executable ``bernoulli`` leg.
+``bernoulli`` still has no ``clr``/``wasmgc`` leg (honest gaps).
 """
 from __future__ import annotations
 
@@ -223,23 +224,33 @@ class BernoulliGapProgressionTests(unittest.TestCase):
         return (proc.stdout or b"").decode("utf-8", "replace")
 
     def test_manifest_link_gap_closed_integer_mul_refused(self) -> None:
-        """Regression: no ``unknown identifier`` link refusal remains;
-        Negative: the ``integerMul`` emit-target gap fails closed."""
+        """Regression: no ``unknown identifier`` link refusal remains.
+
+        Slice 3 then closed the ``integerMul`` emit-target gap as
+        well (see Note [Canonical Integer Bignum Lowering]), so the
+        compile now succeeds: the ``unknown identifier`` link
+        refusal is still gone, and the ``integerMul`` refusal is
+        gone too. Full 2-seed live parity lives in the Slice 3
+        test (``test_canonical_multibackend_live_exec_s3.py``).
+        """
         with tempfile.TemporaryDirectory(prefix="canon-s2-bern-gap-") as tmp:
             work = Path(tmp)
             proc = self.compile_bernoulli("llvm-pb", work, "bern.bc")
-            self.assertEqual(proc.returncode, 3,
-                             msg="expected honest gap (exit 3), got "
-                             f"rc={proc.returncode}")
+            self.assertEqual(proc.returncode, 0,
+                             msg="expected Slice 3 compile success, got "
+                             f"rc={proc.returncode}: "
+                             + self.gap_stdout(proc)[:500])
             stdout = self.gap_stdout(proc)
-            self.assertIn("CANONICAL_COMPILE_UNSUPPORTED", stdout)
+            self.assertIn("CANONICAL_COMPILE_OK", stdout)
+            self.assertNotIn("CANONICAL_COMPILE_UNSUPPORTED", stdout)
             self.assertNotIn("unknown identifier", stdout,
                              msg="manifest link gap persists after 22-4A: "
                              + stdout[:500])
-            self.assertIn("stage=emit-target", stdout)
-            self.assertIn("integerMul", stdout)
-            self.assertFalse((work / "bern.bc").exists(),
-                             msg="honest gap must emit no artifact")
+            self.assertNotIn("integerMul", stdout,
+                             msg="integerMul gap persists after Slice 3: "
+                             + stdout[:500])
+            self.assertTrue((work / "bern.bc").is_file(),
+                            msg="Slice 3 must emit the bernoulli artifact")
 
     def test_bernoulli_clr_gap_names_higher_order_global(self) -> None:
         with tempfile.TemporaryDirectory(prefix="canon-s2-bern-clr-") as tmp:
