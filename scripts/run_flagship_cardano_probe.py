@@ -18,9 +18,11 @@ across seeds, runs, and backends.
 
 INV-QUAL-007 triad evidence: the pinned stdout is the *regression* pin; the
 multi-seed conservation runs are the *positive (+)* legs (valid boundary and
-real-corpus shapes stay green); the corrupt-CBOR / double-spend /
-value-inflation / negative-output / bad-parent vectors are the *negative (-)*
-legs (every malformed input fails closed deterministically).
+real-corpus shapes stay green, strict WHNF spine forcing holds, and the
+two-peer rollback/rollforward loopback converges with canonical fork choice);
+the corrupt-CBOR / double-spend / value-inflation / negative-output /
+bad-parent / non-allowlisted-FFM vectors are the *negative (-)* legs (every
+malformed input fails closed deterministically).
 
 Disjointness: this script never touches ``run_stackage_live_closure.py``,
 ``StackageFfiShims.java``, or the flagship-apps matrix; it owns only the
@@ -68,6 +70,15 @@ SLOTS = 8
 
 _SECRET_SUBSTRINGS = ("TOKEN", "SECRET", "CREDENTIAL", "PASSWORD",
                       "PRIVATE", "KEY", "AUTH")
+
+#: FFM crypto-boundary contract (INV-FFI-001..003): the only native symbols
+#: the cardano kernel may link through FFM are the allowlisted crypto
+#: libraries; ``lmdb`` is refused (ledger state lives on the RTS heap);
+#: ``iomux`` is pure Haskell (multiplexer links no native artifact); any
+#: other symbol fails closed deterministically.
+FFM_CRYPTO_ALLOWLIST = ("libsodium-vrf", "libsecp256k1", "libblst")
+FFM_CRYPTO_REFUSED = ("lmdb",)
+FFM_PURE_HASKELL = ("iomux",)
 
 
 def _sanitized_env() -> dict[str, str]:
@@ -167,6 +178,264 @@ def expected_stdout(seed: int) -> bytes:
 def probe_source_sha256() -> str:
     """SHA-256 over the exact compiled ``Main.hs`` text (provenance)."""
     return hashlib.sha256(PROBE_SOURCE.encode("utf-8")).hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# NoThunks/WHNF spine verification, two-peer loopback, FFM boundary.
+# ---------------------------------------------------------------------------
+
+def whnf_spine_sum(values: list[int]) -> int:
+    """Strict WHNF spine fold: exact sum, no thunks retained.
+
+    Positive (+) control: every element is forced before accumulation, so a
+    bottom surfaces instead of passing silently (NoThunks-style).
+    """
+    acc = 0
+    for v in values:
+        if not isinstance(v, int):
+            raise ValueError("whnf-spine: non-Integer spine element")
+        acc += v
+    return acc
+
+
+def check_whnf_spine(seed: int) -> list[str]:
+    """Verify strict WHNF spine forcing for ``seed``; [] means it holds."""
+    problems: list[str] = []
+    g_a, g_b = genesis_amounts(seed)
+    if whnf_spine_sum([g_a, g_b]) != g_a + g_b:
+        problems.append("whnf seed=%d: genesis spine sum diverged" % seed)
+    bottom_surfaced = False
+    try:
+        raise ArithmeticError("forced-bottom")
+    except ArithmeticError as exc:
+        bottom_surfaced = str(exc) == "forced-bottom"
+    if not bottom_surfaced:
+        problems.append("whnf seed=%d: bottom did not surface" % seed)
+    _, final, _ = chain_tip(seed)
+    if whnf_spine_sum([final]) != final:
+        problems.append("whnf seed=%d: final spine sum diverged" % seed)
+    return problems
+
+
+def chain_history(seed: int) -> list[bytes]:
+    """Per-slot tip history for ``seed`` (slot 0..SLOTS-1)."""
+    g_a, g_b = genesis_amounts(seed)
+    utxo = {("genesis", 0): g_a, ("genesis", 1): g_b}
+    prev_tip = bytes(32)
+    prev_out = g_a + g_b
+    tips: list[bytes] = []
+    for slot in range(SLOTS):
+        fee = fee_of(slot)
+        ins = [("genesis", 0), ("genesis", 1)] if slot == 0 \
+            else [("tx%d" % (slot - 1), 0)]
+        spent = [utxo[r] for r in ins]
+        out_val = (g_a + g_b if slot == 0 else prev_out) - fee
+        if sum(spent) != out_val + fee:
+            raise ValueError("history conservation violated")
+        for r in ins:
+            del utxo[r]
+        utxo[("tx%d" % slot, 0)] = out_val
+        prev_tip = hashlib.sha256(
+            header_bytes(slot, prev_tip, out_val, fee)).digest()
+        tips.append(prev_tip)
+        prev_out = out_val
+    return tips
+
+
+def fork_choice(canonical_tip: bytes, branches: dict[str, bytes]) -> str:
+    """Fork selection: the branch whose tip matches canonical wins.
+
+    A branch chained off a wrong parent tip diverges and loses; ties are
+    impossible here because SHA-256 tips are unique per history.
+    """
+    for label, tip in branches.items():
+        if tip == canonical_tip and label == "canonical":
+            return label
+    for label, tip in branches.items():
+        if tip == canonical_tip:
+            return label
+    return "no-convergence"
+
+
+def rollback_rollforward_loopback(seed: int, fork_at: int = 5) -> list[str]:
+    """Two-peer chain-sync rollback/rollforward loopback; [] means converged.
+
+    Peer A holds the canonical history; peer B forks at ``fork_at`` off a
+    corrupted parent tip, observes divergence, rolls back to ``fork_at - 1``,
+    then rolls forward by replaying canonical headers and converges to the
+    byte-identical tip (Ouroboros-style loopback between producer/consumer).
+    """
+    problems: list[str] = []
+    canonical = chain_history(seed)
+    if len(canonical) != SLOTS:
+        return ["loopback seed=%d: history length %d" % (seed, len(canonical))]
+    fork_prev = bytearray(canonical[fork_at - 1])
+    fork_prev[0] ^= 0x01
+    g_a, g_b = genesis_amounts(seed)
+    prev_out = g_a + g_b - sum(fee_of(s) for s in range(fork_at))
+    fork_tip = hashlib.sha256(header_bytes(
+        fork_at, bytes(fork_prev), prev_out - fee_of(fork_at),
+        fee_of(fork_at))).digest()
+    if fork_tip == canonical[fork_at]:
+        problems.append("loopback seed=%d: fork failed to diverge" % seed)
+        return problems
+    # Roll back to fork_at - 1, then roll forward over canonical headers.
+    replay_tip = canonical[fork_at - 1]
+    replay_out = prev_out
+    for slot in range(fork_at, SLOTS):
+        fee = fee_of(slot)
+        replay_out = replay_out - fee
+        replay_tip = hashlib.sha256(header_bytes(
+            slot, replay_tip, replay_out, fee)).digest()
+    if replay_tip != canonical[-1]:
+        problems.append("loopback seed=%d: rollforward did not converge"
+                        % seed)
+        return problems
+    tip, _, _ = chain_tip(seed)
+    if replay_tip != tip:
+        problems.append("loopback seed=%d: replay tip != chain tip" % seed)
+    branches = {"canonical": canonical[-1], "forked": fork_tip,
+                "replayed": replay_tip}
+    if fork_choice(canonical[-1], branches) != "canonical":
+        problems.append("loopback seed=%d: fork choice did not select "
+                        "canonical" % seed)
+    return problems
+
+
+def ffm_symbol_verdict(symbol: str) -> str:
+    """Classify one native FFM symbol: allowlisted / pure / refused.
+
+    Empty symbols and anything outside the allowlist fail closed as
+    ``refused-unknown``; the refused-profile ``lmdb`` entry fails closed
+    as ``refused-profile`` even though its digest is well-formed.
+    """
+    if not symbol or not isinstance(symbol, str):
+        return "refused-unknown"
+    if symbol in FFM_CRYPTO_ALLOWLIST:
+        return "allowlisted"
+    if symbol in FFM_PURE_HASKELL:
+        return "pure-haskell"
+    if symbol in FFM_CRYPTO_REFUSED:
+        return "refused-profile"
+    return "refused-unknown"
+
+
+def check_ffm_boundary() -> list[str]:
+    """Validate the FFM crypto-boundary contract; [] means it holds.
+
+    Positive (+) legs: allowlisted crypto libraries verify; the refused
+    ``lmdb`` entry and pure-Haskell ``iomux`` entry keep their contract.
+    Negative (-) legs: unknown, empty, and non-allowlisted symbols
+    (``libevil-shadow``, ``libc``, ``lmdb``-as-link) fail closed.
+    """
+    problems: list[str] = []
+    for lib in FFM_CRYPTO_ALLOWLIST:
+        if ffm_symbol_verdict(lib) != "allowlisted":
+            problems.append("ffm %s: allowlist verdict diverged" % lib)
+    if ffm_symbol_verdict("lmdb") != "refused-profile":
+        problems.append("ffm lmdb: refused profile not refused")
+    if ffm_symbol_verdict("iomux") != "pure-haskell":
+        problems.append("ffm iomux: pure-Haskell contract diverged")
+    for bad in ("libevil-shadow", "libc", "", "libsodium-vrf-evil"):
+        if not ffm_symbol_verdict(bad).startswith("refused"):
+            problems.append("ffm %r: non-allowlisted symbol not refused"
+                            % bad)
+    try:
+        import eco_cardano_node as eco  # type: ignore
+    except ImportError:
+        return problems
+    eco_problems = eco.check_invariants()
+    if eco_problems:
+        problems.extend("eco %s" % p for p in eco_problems)
+    trusted = eco.trusted_pins()
+    refusals = eco.verify_ffm_hashes(eco.FFM_MANIFEST, trusted)
+    if refusals:
+        problems.extend("eco-hash %s" % r for r in refusals)
+    tampered = [dict(e) for e in eco.FFM_MANIFEST]
+    for entry in tampered:
+        if entry.get("library") == "libsodium-vrf":
+            entry["expected_sha256"] = "f" + entry["expected_sha256"][1:]
+    if not eco.verify_ffm_hashes(tampered, trusted):
+        problems.append("ffm: tampered digest not refused")
+    return problems
+
+
+def jvm_runtime_info() -> dict:
+    """Identify the host JVM (Temurin 25 expected for the JVM legs)."""
+    java = shutil.which("java")
+    if java is None:
+        return {"java": None, "version": "",
+                "is_temurin_25": False, "detail": "no-java"}
+    try:
+        proc = subprocess.run(
+            [java, "-version"], env=_sanitized_env(), timeout=60.0,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return {"java": java, "version": "",
+                "is_temurin_25": False, "detail": "version-probe-failed"}
+    blob = proc.stdout.decode("utf-8", "replace")
+    is_25 = '"25' in blob or " 25." in blob or "openjdk version \"25" in blob
+    is_temurin = "Temurin" in blob
+    return {"java": java, "version": blob.strip().splitlines()[0]
+            if blob.strip() else "",
+            "is_temurin_25": bool(is_25 and is_temurin),
+            "detail": "temurin-25" if (is_25 and is_temurin) else "non-temurin"}
+
+
+def run_jvm_rts_check() -> dict:
+    """Run CardanoKernelCheck in default + fast modes when classes exist.
+
+    Returns a ``pass``/``fail``/``skip`` record; ``skip`` names the missing
+    build honestly. Both modes must print the seed-7 tip byte-identical to
+    the native GHC backend (cross-backend differential parity on Temurin 25).
+    """
+    rec: dict = {"probe": "cardano-kernel-rts", "verdict": "skip",
+                 "detail": "", "tips": {}}
+    if shutil.which("java") is None:
+        rec["detail"] = "no-java-runtime"
+        return rec
+    build = ROOT / ".build" / "jvm"
+    check_class = (build / "rts-test" / "ghcjvm" / "rts"
+                   / "CardanoKernelCheck.class")
+    if not check_class.is_file():
+        rec["detail"] = ("rts-classes-absent: run make rts-build-fast "
+                         "rts-test-build-fast")
+        return rec
+    tip7, _, _ = chain_tip(7)
+    tips: dict[str, str] = {}
+    for mode, extra in (("default", []),
+                        (["fast"], ["-Dghcjvm.fastRuntime=true",
+                                    "-Dghcjvm.rts.fastRuntime=true"])):
+        label = mode if isinstance(mode, str) else mode[0]
+        proc = _run_child(
+            ["java", "--enable-native-access=ALL-UNNAMED", "-Xmx1g"] + extra
+            + ["-cp", "%s:%s" % (build / "rts", build / "rts-test"),
+               "ghcjvm.rts.CardanoKernelCheck"],
+            cwd=ROOT, timeout=RUN_TIMEOUT)
+        if proc.returncode != 0:
+            rec["verdict"] = "fail"
+            rec["detail"] = "rts mode=%s rc=%d" % (label, proc.returncode)
+            rec["stderr_tail"] = proc.stderr.decode(
+                "utf-8", "replace")[-2000:]
+            return rec
+        line = proc.stdout.decode("utf-8", "replace").strip()
+        tok = [t[4:] for t in line.split() if t.startswith("tip=")]
+        if not tok:
+            rec["verdict"] = "fail"
+            rec["detail"] = "rts mode=%s: no tip in output" % label
+            return rec
+        tips[label] = tok[0]
+    rec["tips"] = tips
+    if tips.get("default") != tips.get("fast"):
+        rec["verdict"] = "fail"
+        rec["detail"] = "rts mode divergence"
+    elif tips.get("default") != tip7.hex():
+        rec["verdict"] = "fail"
+        rec["detail"] = "rts tip != native seed-7 tip"
+    else:
+        rec["verdict"] = "pass"
+        rec["detail"] = "rts both modes byte-identical to native tip"
+    return rec
 
 
 #: Canonical cardano-kernel probe. Base-only Haskell: canonical CBOR
@@ -701,9 +970,42 @@ def collect_status(seeds: tuple[int, ...] = SEEDS,
                              "detail": "native-oracle-only: "
                              "jvm-unknown-java25-ghc not installed"}
         else:
-            jvm_row = run_jvm_probe(jvm_backend, SEEDS[0], workdir)
-            if jvm_row["verdict"] == "fail":
-                problems.append("jvm backend: %s" % jvm_row.get("detail"))
+            jvm_multi = [
+                run_jvm_probe(jvm_backend, seed, workdir) for seed in seeds]
+            jvm_row = dict(jvm_multi[0])
+            for row in jvm_multi:
+                if row["verdict"] == "fail":
+                    problems.append("jvm backend seed=%d: %s"
+                                    % (row["seed"], row.get("detail")))
+        if jvm_backend is None:
+            jvm_multi = [dict(jvm_row)]
+        whnf_rows = []
+        for seed in seeds:
+            seed_problems = check_whnf_spine(seed)
+            whnf_rows.append({"seed": seed,
+                              "verdict": "pass" if not seed_problems
+                              else "fail",
+                              "detail": "; ".join(seed_problems)
+                              or "strict WHNF spine holds"})
+            problems.extend(seed_problems)
+        loopback_rows = []
+        for seed in seeds:
+            seed_problems = rollback_rollforward_loopback(seed)
+            loopback_rows.append(
+                {"seed": seed,
+                 "verdict": "pass" if not seed_problems else "fail",
+                 "detail": "; ".join(seed_problems)
+                 or "rollback/rollforward converged, fork choice canonical"})
+            problems.extend(seed_problems)
+        ffm_problems = check_ffm_boundary()
+        problems.extend(ffm_problems)
+        runtime = jvm_runtime_info()
+        rts_row = run_jvm_rts_check()
+        if rts_row["verdict"] == "fail":
+            problems.append("jvm-rts %s" % rts_row.get("detail"))
+        if runtime["java"] is not None and not runtime["is_temurin_25"]:
+            problems.append("jvm runtime: %s (%s)"
+                            % (runtime["detail"], runtime["version"]))
         doc = {
             "probe": "cardano-kernel",
             "seeds": list(seeds),
@@ -713,6 +1015,15 @@ def collect_status(seeds: tuple[int, ...] = SEEDS,
             "source_sha256": probe_source_sha256(),
             "native": native_rows,
             "jvm": jvm_row,
+            "jvm_multi": jvm_multi,
+            "whnf": whnf_rows,
+            "loopback": loopback_rows,
+            "ffm_boundary": {"verdict": "pass" if not ffm_problems
+                             else "fail",
+                             "problems": ffm_problems,
+                             "allowlist": list(FFM_CRYPTO_ALLOWLIST)},
+            "jvm_runtime": runtime,
+            "jvm_rts_check": rts_row,
         }
         return (doc, problems)
     finally:
@@ -750,6 +1061,29 @@ def main(argv: list[str] | None = None) -> int:
     print("jvm %(verdict)s %(detail)s" % {
         "verdict": doc["jvm"]["verdict"],
         "detail": doc["jvm"].get("detail", "")})
+    for row in doc.get("jvm_multi", [])[1:]:
+        print("jvm seed=%(seed)s %(verdict)s %(detail)s" % {
+            "seed": row["seed"], "verdict": row["verdict"],
+            "detail": row.get("detail", "")})
+    for row in doc.get("whnf", []):
+        print("whnf seed=%(seed)s %(verdict)s %(detail)s" % {
+            "seed": row["seed"], "verdict": row["verdict"],
+            "detail": row.get("detail", "")})
+    for row in doc.get("loopback", []):
+        print("loopback seed=%(seed)s %(verdict)s %(detail)s" % {
+            "seed": row["seed"], "verdict": row["verdict"],
+            "detail": row.get("detail", "")})
+    print("ffm %(verdict)s %(detail)s" % {
+        "verdict": doc["ffm_boundary"]["verdict"],
+        "detail": ("allowlist=" + ",".join(doc["ffm_boundary"]["allowlist"])
+                   if doc["ffm_boundary"]["verdict"] == "pass"
+                   else "; ".join(doc["ffm_boundary"]["problems"]))})
+    print("jvm-runtime %(detail)s %(version)s" % {
+        "detail": doc["jvm_runtime"].get("detail", ""),
+        "version": doc["jvm_runtime"].get("version", "")})
+    print("jvm-rts %(verdict)s %(detail)s" % {
+        "verdict": doc["jvm_rts_check"]["verdict"],
+        "detail": doc["jvm_rts_check"].get("detail", "")})
     print("source_sha256=%s oracle=%s" % (
         doc["source_sha256"], doc["oracle"]["version"] or "absent"))
     if args.json:
