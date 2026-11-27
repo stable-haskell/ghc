@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Audit coordinator token-burn rate and Three-Tier setup drift.
+
+Checks:
+1. Coordinator planner turns/hr over 2h and 6h windows (from transcript.jsonl)
+   to catch accidental wakeup thrash or unbatched sequential tool loops.
+2. Zero built-in ``invoke_subagent`` calls (strict coordinator rule).
+3. Live local ``muse exec`` workers: count vs 8-slot floor, 100%
+   ``muse-spark-1.3`` model purity, zero ``--no-session-log``.
+4. Tier-2 (``%37``) tmux task count ``<= 2`` (zero per-slot ``run_slotN.sh``
+   background task thrash).
+
+Usage::
+
+    python3 scripts/audit_token_burn.py
+    python3 scripts/audit_token_burn.py --json
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+DEFAULT_COORDINATORS = (
+    ("tier1_neon", "2cb081a5-b2cc-4e0b-8385-d95635c19de2", 30.0),
+    ("tier2_hydrogen", "7af90dd7-94f2-4a73-a53a-ed820b53a764", 35.0),
+)
+BRAIN_DIR = Path.home() / ".gemini" / "antigravity-cli" / "brain"
+
+
+def audit_transcript(path: Path, *, now: float | None = None) -> dict:
+    """Summarize 2h/6h planner turns and invoke_subagent count."""
+    now_ts = time.time() if now is None else float(now)
+    c2 = now_ts - 7200.0
+    c6 = now_ts - 21600.0
+    if not path.is_file():
+        return {"present": False, "turns_2h": 0, "turns_6h": 0,
+                "rate_2h": 0.0, "rate_6h": 0.0, "invoke_subagent_6h": 0}
+    turns_2h = turns_6h = subagents_6h = 0
+    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if obj.get("type") != "PLANNER_RESPONSE":
+            continue
+        ts_s = obj.get("created_at") or ""
+        try:
+            ts = datetime.datetime.fromisoformat(
+                ts_s.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            continue
+        if ts >= c6:
+            turns_6h += 1
+            for tc in obj.get("tool_calls") or []:
+                if isinstance(tc, dict) and tc.get("name") == "invoke_subagent":
+                    subagents_6h += 1
+        if ts >= c2:
+            turns_2h += 1
+    return {
+        "present": True,
+        "turns_2h": turns_2h,
+        "turns_6h": turns_6h,
+        "rate_2h": round(turns_2h / 2.0, 1),
+        "rate_6h": round(turns_6h / 6.0, 1),
+        "invoke_subagent_6h": subagents_6h,
+    }
+
+
+def audit_muse_ps_lines(lines: list[str]) -> dict:
+    """Inspect ``ps`` command lines for live muse worker compliance."""
+    live = 0
+    wrong_model: list[str] = []
+    no_log: list[str] = []
+    for raw in lines:
+        line = raw.strip()
+        if "muse exec" not in line:
+            continue
+        if "muse-kill-trap" in line or "timeout -k" in line or "timeout " in line.split("muse exec")[0]:
+            continue
+        live += 1
+        if "muse-spark-1.3" not in line:
+            wrong_model.append(line[:120])
+        if "--no-session-log" in line:
+            no_log.append(line[:120])
+    return {
+        "live_muse_count": live,
+        "wrong_model": wrong_model,
+        "no_session_log": no_log,
+    }
+
+
+def audit_tmux_task_bar(pane_text: str) -> dict:
+    """Parse Tier-2 bottom bar task count and detect per-slot thrash."""
+    m = re.search(r"(\d+)\s+task\(s\)", pane_text)
+    task_count = int(m.group(1)) if m else 0
+    per_slot = len(re.findall(r"run_slot\d+\.sh", pane_text))
+    return {"task_count": task_count, "per_slot_scripts": per_slot}
+
+
+def evaluate_findings(report: dict, *, tier2_warn_rate: float = 35.0,
+                      min_muse_slots: int = 8) -> list[str]:
+    """Return list of human-readable warnings/drift items (empty == clean)."""
+    warns: list[str] = []
+    for name, stats in report.get("coordinators", {}).items():
+        if stats.get("invoke_subagent_6h", 0) > 0:
+            warns.append(
+                f"DRIFT {name}: {stats['invoke_subagent_6h']} invoke_subagent calls in 6h"
+            )
+        if name == "tier2_hydrogen" and stats.get("rate_2h", 0.0) > tier2_warn_rate:
+            warns.append(
+                f"BURN {name}: {stats['rate_2h']}/hr turns in 2h (> {tier2_warn_rate}/hr budget; batch harvest/refill)"
+            )
+    muse = report.get("muse", {})
+    if muse.get("wrong_model"):
+        warns.append(f"DRIFT muse: {len(muse['wrong_model'])} non-muse-spark-1.3 worker(s)")
+    if muse.get("no_session_log"):
+        warns.append(f"DRIFT muse: {len(muse['no_session_log'])} worker(s) with --no-session-log")
+    if muse.get("live_muse_count", 0) < min_muse_slots:
+        warns.append(
+            f"LOW_CONCURRENCY: live_muse_count={muse.get('live_muse_count', 0)} (< {min_muse_slots} floor)"
+        )
+    tmux = report.get("tier2_tmux", {})
+    if tmux.get("task_count", 0) > 2 or tmux.get("per_slot_scripts", 0) > 0:
+        warns.append(
+            f"THRASH tier2_tmux: task_count={tmux.get('task_count')} per_slot_scripts={tmux.get('per_slot_scripts')}"
+        )
+    return warns
+
+
+def collect_live_report() -> dict:
+    coords = {}
+    for name, cid, _ in DEFAULT_COORDINATORS:
+        tp = BRAIN_DIR / cid / ".system_generated" / "logs" / "transcript.jsonl"
+        coords[name] = audit_transcript(tp)
+    try:
+        ps_out = subprocess.check_output(
+            ["ps", "-eo", "pid,command"], text=True, timeout=10
+        ).splitlines()
+    except Exception:
+        ps_out = []
+    muse = audit_muse_ps_lines(ps_out)
+    try:
+        tmux_out = subprocess.check_output(
+            ["tmux", "capture-pane", "-t", "%37", "-p"],
+            text=True, stderr=subprocess.DEVNULL, timeout=5,
+        )
+        pane_tail = "\n".join(tmux_out.splitlines()[-12:])
+    except Exception:
+        pane_tail = ""
+    tmux = audit_tmux_task_bar(pane_tail)
+    report = {"coordinators": coords, "muse": muse, "tier2_tmux": tmux}
+    report["warnings"] = evaluate_findings(report)
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Audit coordinator token burn and setup drift.")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    rep = collect_live_report()
+    if args.json:
+        print(json.dumps(rep, indent=2, sort_keys=True))
+        return 0
+    for name, st in rep["coordinators"].items():
+        print(f"{name:16s} | 2h={st['turns_2h']:3d} ({st['rate_2h']:4.1f}/hr) "
+              f"| 6h={st['turns_6h']:3d} ({st['rate_6h']:4.1f}/hr) "
+              f"| invoke_subagent(6h)={st['invoke_subagent_6h']}")
+    m = rep["muse"]
+    t = rep["tier2_tmux"]
+    print(f"muse_fleet       | live={m['live_muse_count']} wrong_model={len(m['wrong_model'])} "
+          f"no_session_log={len(m['no_session_log'])} | tier2_tasks={t['task_count']}")
+    if rep["warnings"]:
+        for w in rep["warnings"]:
+            print(f"WARN: {w}")
+    else:
+        print("STATUS: OPTIMAL (0 drift, 0 burn warnings)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
