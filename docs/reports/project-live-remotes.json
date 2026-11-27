@@ -8,14 +8,14 @@
       "state": "idle"
     },
     {
-      "detail": "jvm-graal-normal: 7,641/10,796 (70.8%)",
+      "detail": "angerman         63100   0.0  0.0 435448752   3040   ??  SN    6:44AM   0:32.38 /Library/Developer/CommandLineTools/Libr",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
-      "progress_pct": 70.8,
+      "progress_pct": null,
       "state": "active"
     },
     {
-      "detail": "angerman         56067   0.0  0.0 435579056   5088   ??  SN   11:54PM   0:33.82 /Library/Developer/CommandLineTools/Libr",
+      "detail": "angerman         95785   0.0  0.9 435321824 146880   ??  S     7:39AM   2:33.44 /Library/Developer/CommandLineTools/Libr",
       "eta": "",
       "host": "aarch64-darwin-4.lan",
       "progress_pct": null,
