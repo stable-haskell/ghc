@@ -1085,6 +1085,13 @@ def check_compile_stderr(suite_dir: Path, name: str,
 
 
 def run_one(test: dict, args, out_dir: Path) -> dict:
+    # Absolute-dir contract: per-test scratch (and the TMPDIR/HOME/cwd
+    # handed to the compiler) derives from out_dir. A relative out_dir
+    # would hand the child a relative TMPDIR that GHC joins onto its own
+    # cwd -- a nonexistent nested path, so every compile dies with
+    # ``createDirectory: does not exist`` while compile_fail tests
+    # bogus-PASS as "correctly rejected" (observed live, T9208).
+    out_dir = Path(out_dir).absolute()
     started = time.time()
     tid = test["id"]
     way = args.way
