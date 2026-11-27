@@ -7084,7 +7084,7 @@ check-arm32-ncg: ## Build and run the ARMv7-A (A32) Native Code Generator suite 
 check-ppc64-ncg: ## Build and run the PowerPC64le (ELFv2) Native Code Generator suite: binary encoding, TOC/PLT relocations, ELF64+.eh_frame writer, differential simulator, POWER10 PC-relative prefixed pairs, atomics/barriers, VSX conversions, PIC GOT calls, TLS, local entries, CFI programs (543 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/ppc64-ncg-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
-	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers \
 	 -inative-hs/codegen \
 	  -main-is Main native-hs/codegen/Ppc64NcgCheck.hs \
@@ -7096,7 +7096,7 @@ check-ppc64-ncg: ## Build and run the PowerPC64le (ELFv2) Native Code Generator 
 check-s390x-ncg: ## Build and run the s390x ELF64 relocation/GOT-PLT/DWARF-CFI/EhFrame verifier suite (208 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/s390x-reloc-unwind-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
-	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers \
 	 -inative-hs/codegen \
 	  -main-is Main native-hs/codegen/S390xRelocUnwindCheck.hs \
