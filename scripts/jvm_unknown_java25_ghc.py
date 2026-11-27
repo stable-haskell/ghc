@@ -42,6 +42,14 @@ convenience only; a set ``GHC_JVM_HOME`` never falls back).
 with no git checkout, no install tree, and no JDK. Every other import
 is lazy.
 
+PureTH splicing is on by default: marker-free modules compile
+exactly as before, pure ``$(...)`` / ``$$(...)`` / ``[| |]`` /
+blessed-quasiquote sources flow to real frontend expansion, and
+impure splices (``runIO``, ``unsafePerformIO``, unknown quoters,
+...) fail closed with exit 3 and no artifact. ``-fno-pureth`` (or
+``GHC_JVM_PURETH=0``) restores the pre-cutover straight-to-frontend
+behavior; ``-fpureth`` re-enables it explicitly.
+
 Documented subset (v1): exactly one existing ``.hs`` file, plus ``-c`` /
 ``-fno-link`` (compile only: no ``:Main.main`` entry, no Main-pruning,
 no fat-JAR packaging) and ``-v`` / ``--verbose`` (progress chatter;

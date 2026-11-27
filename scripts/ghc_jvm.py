@@ -855,7 +855,10 @@ def replay_command(argv: list[str]) -> int:
 # progress (printed by the frontend itself) and successful step output
 # print only with `-v`/`--verbose`; a frontend failure forwards the
 # frontend's exact stdout/stderr verbatim and exits with the
-# frontend's status.
+# frontend's status. PureTH splicing is on by default: pure
+# splice/quote sources flow to real frontend expansion while impure
+# ones fail closed with exit 3 and no artifact (`-fno-pureth` /
+# `GHC_JVM_PURETH=0` opts out, `-fpureth` re-enables).
 # The user's source compiles fresh every run; only the validated
 # boot-library cache (`bootlib.index.json`) is reused, after per-file
 # sha256 re-verification. Exit codes mirror `build`: 0 success;
@@ -1357,6 +1360,369 @@ def frontend_typecheck_only(returncode: int, user_docs: list[str]) -> bool:
     return returncode == 0 and not user_docs
 
 
+# ---------------------------------------------------------------------------
+# PureTH default-on gate (lane 41: pureth-default-on).
+#
+# PureTH splicing is ON by default in this driver: marker-free (non-TH)
+# sources pass through untouched, marker-carrying sources with a pure
+# splice/quote vocabulary pass through to the pinned frontend for real
+# expansion, and sources naming impure effects fail closed here with
+# an attributed diagnostic (exit 3, no artifact), never reaching an
+# interpreter round-trip (INV-COMP-006: zero iserv).
+#
+# Escape hatch (differential fallback): ``-fno-pureth`` on the command
+# line, or ``GHC_JVM_PURETH=0`` (also ``false``/``no``/``off``,
+# case-insensitive) in the environment, restores the pre-cutover
+# behavior of forwarding every source straight to the frontend.
+# ``-fpureth`` explicitly re-enables it. A CLI flag always wins over
+# the environment; among CLI flags the last one wins, like GHC ``-f``
+# flags. Both spellings are consumed by the driver and never reach
+# the frontend (GHC would reject them as unknown flags).
+#
+# The scan below is the file-local mirror of
+# ``GhcJvm.Frontend.PureThSplice`` (``pureThSpliceHook`` with an empty
+# define environment) over the raw source text: directive-free sources
+# agree with the committed Haskell gate verdict-for-verdict (the
+# maintained triad asserts banned-table parity against the ``.hs``
+# source). Sources carrying column-zero CPP directives are the
+# documented boundary: the Haskell gate threads ``#define``/``#include``
+# environments before classifying, while this driver gate classifies
+# the raw text (a macro body still names its identifiers, so impure
+# bodies fail closed; a macro *name* aliasing an impure effect is
+# judged by the Haskell reference gate, not here).
+# ---------------------------------------------------------------------------
+
+PURETH_OPT_IN = "-fpureth"
+PURETH_OPT_OUT = "-fno-pureth"
+PURETH_ENV_VAR = "GHC_JVM_PURETH"
+
+# Splice and quotation markers requiring PureTH attention (mirrors
+# ``spliceTokens`` in PureThSplice.hs; a false positive only costs an
+# impurity scan, never a wrong refusal).
+PURETH_SPLICE_TOKENS = ("$(", "$$(", "[|", "[e|", "[d|", "[t|", "[p|", "[||")
+
+# Single-letter quote brackets are quotation kinds, not quoters.
+PURETH_QUOTE_KINDS = frozenset(("e", "d", "t", "p"))
+
+# The blessed pure quasi-quoters (mirrors ``blessedQuoters``).
+PURETH_BLESSED_QUOTERS = frozenset(("sql", "regex", "uri", "fmt"))
+
+# (category, token) in deterministic scan order (mirrors
+# ``bannedTokens`` in PureThSplice.hs: the same categories, matched
+# with token boundaries so a pure identifier that merely contains a
+# banned word (``spoke`` vs ``poke``) never refuses). Remediation
+# advice lives in the Haskell table; the driver diagnostic points at
+# the category and symbol.
+PURETH_BANNED_TOKENS: tuple[tuple[str, str], ...] = (
+    ("CatRunIO", "runIO"),
+    ("CatRunIO", "runQ"),
+    ("CatRunIO", "qRunIO"),
+    ("CatRunIO", "qAddModFinalizer"),
+    ("CatFileIO", "qAddDependentFile"),
+    ("CatFileIO", "qAddTempFile"),
+    ("CatFileIO", "qAddForeignFilePath"),
+    ("CatFileIO", "qAddCorePlugin"),
+    ("CatFileIO", "readFile"),
+    ("CatFileIO", "writeFile"),
+    ("CatDirIO", "getDirectoryContents"),
+    ("CatDirIO", "listDirectory"),
+    ("CatDirIO", "createDirectory"),
+    ("CatDirIO", "getCurrentDirectory"),
+    ("CatEnvIO", "getEnv"),
+    ("CatEnvIO", "lookupEnv"),
+    ("CatClockIO", "getCurrentTime"),
+    ("CatClockIO", "getPOSIXTime"),
+    ("CatNetworkIO", "socket"),
+    ("CatNetworkIO", "getAddrInfo"),
+    ("CatProcessIO", "readProcess"),
+    ("CatProcessIO", "callProcess"),
+    ("CatProcessIO", "createProcess"),
+    ("CatForeignPtr", "Foreign.Ptr"),
+    ("CatForeignPtr", "FunPtr"),
+    ("CatForeignPtr", "Addr#"),
+    ("CatStorable", "Storable"),
+    ("CatStorable", "sizeOf"),
+    ("CatStorable", "peek"),
+    ("CatStorable", "poke"),
+    ("CatWordSizeProbe", "bitSize"),
+    ("CatWordSizeProbe", "finiteBitSize"),
+    ("CatSystemInfo", "System.Info"),
+    ("CatSystemInfo", "compilerVersion"),
+    ("CatForeignImport", "foreign import"),
+    ("CatForeignImport", "foreign export"),
+    ("CatIservRpc", "iserv"),
+    ("CatIservRpc", "dlopen"),
+    ("CatUnsafePerform", "unsafePerformIO"),
+    ("CatUnsafePerform", "unsafeDupablePerformIO"),
+    ("CatUnsafePerform", "unsafeInterleaveIO"),
+    ("CatFileIO", "appendFile"),
+    ("CatFileIO", "withFile"),
+    ("CatFileIO", "openFile"),
+    ("CatFileIO", "hGetContents"),
+    ("CatFileIO", "hPutStr"),
+    ("CatFileIO", "doesFileExist"),
+    ("CatFileIO", "getFileSize"),
+    ("CatDirIO", "doesDirectoryExist"),
+    ("CatDirIO", "setCurrentDirectory"),
+    ("CatEnvIO", "getEnvironment"),
+    ("CatEnvIO", "setEnv"),
+    ("CatClockIO", "getCPUTime"),
+    ("CatNetworkIO", "connect"),
+    ("CatNetworkIO", "simpleHttp"),
+    ("CatProcessIO", "readCreateProcess"),
+    ("CatProcessIO", "getProcessID"),
+    ("CatForeignPtr", "Foreign.ForeignPtr"),
+    ("CatForeignPtr", "Foreign.StablePtr"),
+    ("CatForeignPtr", "Ptr"),
+    ("CatStorable", "alignment"),
+    ("CatStorable", "peekByteOff"),
+    ("CatStorable", "pokeByteOff"),
+    ("CatWordSizeProbe", "bitSizeMaybe"),
+    ("CatWordSizeProbe", "wordSizeAsInt"),
+    ("CatWordSizeProbe", "intSizeInBits"),
+    ("CatEndiannessProbe", "getSystemEndianness"),
+    ("CatEndiannessProbe", "targetByteOrder"),
+    ("CatIservRpc", "dlsym"),
+)
+
+
+def _pureth_is_token_char(ch: str) -> bool:
+    """Identifier characters for boundary purposes (mirrors
+    ``isTokenChar``: dots excluded so qualified names still match)."""
+    return ("a" <= ch <= "z" or "A" <= ch <= "Z" or "0" <= ch <= "9"
+            or ch in "_'#")
+
+
+def _pureth_token_hit(token: str, source: str) -> bool:
+    """Token match with identifier boundaries (mirrors ``tokenHit``)."""
+    start = 0
+    while True:
+        at = source.find(token, start)
+        if at < 0:
+            return False
+        before_ok = at == 0 or not _pureth_is_token_char(source[at - 1])
+        end = at + len(token)
+        after_ok = end >= len(source) or not _pureth_is_token_char(source[end])
+        if before_ok and after_ok:
+            return True
+        start = at + 1
+
+
+def _pureth_is_ascii_letter(ch: str) -> bool:
+    """ASCII letter test (mirrors ``isQuoterHead`` exactly)."""
+    return "a" <= ch <= "z" or "A" <= ch <= "Z"
+
+
+def _pureth_span_quoter(text: str) -> tuple[str, str] | None:
+    """Split a quoter name off a ``[`` bracket (mirrors ``spanQuoter``)."""
+    if not text or not _pureth_is_ascii_letter(text[0]):
+        return None
+    i = 1
+    while i < len(text) and (_pureth_is_ascii_letter(text[i])
+                             or "0" <= text[i] <= "9" or text[i] in "_'"):
+        i += 1
+    if i < len(text) and text[i] == "|":
+        return text[:i], text[i + 1:]
+    return None
+
+
+def _pureth_find_quasi(source: str) -> str | None:
+    """First quasi-quoter name in the source, if any (mirrors ``findQuasi``)."""
+    i = 0
+    while i < len(source):
+        if source[i] == "[" and i + 1 < len(source) \
+                and _pureth_is_ascii_letter(source[i + 1]):
+            hit = _pureth_span_quoter(source[i + 1:])
+            if hit is not None:
+                name, rest = hit
+                if name not in PURETH_QUOTE_KINDS:
+                    return name
+                i += 1 + len(name) + 1
+                continue
+        i += 1
+    return None
+
+
+def pureth_has_splice_markers(source: str) -> bool:
+    """Whether the source carries any splice or quotation marker
+    (mirrors ``hasSpliceMarkers``)."""
+    return (any(tok in source for tok in PURETH_SPLICE_TOKENS)
+            or _pureth_find_quasi(source) is not None)
+
+
+def _pureth_has_empty_splice(source: str) -> bool:
+    """Whether the source carries an empty splice (mirrors
+    ``hasEmptySplice``)."""
+    for marker in ("$$(", "$("):
+        start = 0
+        while True:
+            at = source.find(marker, start)
+            if at < 0:
+                break
+            if re.match(r"[ \t\n\r]*\)", source[at + len(marker):]):
+                return True
+            start = at + 1
+    return False
+
+
+def _pureth_has_unclosed_quasi(source: str) -> bool:
+    """Whether the source opens a quasi-quote that never closes
+    (mirrors ``hasUnclosedQuasi``)."""
+    i = 0
+    while i < len(source):
+        if source.startswith("[|", i):
+            if "|]" not in source[i + 2:]:
+                return True
+            i += 2
+            continue
+        if source[i] == "[" and i + 1 < len(source) \
+                and _pureth_is_ascii_letter(source[i + 1]):
+            hit = _pureth_span_quoter(source[i + 1:])
+            if hit is not None:
+                if "|]" not in source[i + 1 + len(hit[0]) + 1:]:
+                    return True
+                i += 1 + len(hit[0]) + 1
+                continue
+        i += 1
+    return False
+
+
+def _pureth_is_sandboxed_dep(path: str) -> bool:
+    """Whether a ``qAddDependentFile`` path stays inside the hermetic
+    sandbox (mirrors ``isSandboxedDepPath``)."""
+    if not path or "\0" in path:
+        return False
+    if path[0] in ("/", "\\"):
+        return False
+    if len(path) >= 2 and path[1] == ":" \
+            and _pureth_is_ascii_letter(path[0]):
+        return False
+    return all(seg != ".." for seg in re.split(r"[/\\]", path))
+
+
+def _pureth_strip_sandboxed_deps(source: str) -> str:
+    """Blank sandboxed ``qAddDependentFile "path"`` occurrences (mirrors
+    ``stripSandboxedDeps``); anything else stays visible and fails
+    closed through the banned table."""
+    sym = "qAddDependentFile"
+
+    def is_tok(ch: str | None) -> bool:
+        return ch is not None and _pureth_is_token_char(ch)
+
+    out: list[str] = []
+    i = 0
+    while i < len(source):
+        if source.startswith(sym, i) \
+                and not is_tok(source[i - 1] if i > 0 else None) \
+                and not is_tok(source[i + len(sym)] if i + len(sym) < len(source) else None):
+            j = i + len(sym)
+            while j < len(source) and source[j] in " \t\n\r":
+                j += 1
+            if j < len(source) and source[j] == '"':
+                k = j + 1
+                body: list[str] = []
+                closed = False
+                while k < len(source):
+                    c = source[k]
+                    if c == "\\" and k + 1 < len(source):
+                        body.append(source[k + 1])
+                        k += 2
+                        continue
+                    if c == '"':
+                        closed = True
+                        break
+                    body.append(c)
+                    k += 1
+                if closed and _pureth_is_sandboxed_dep("".join(body)):
+                    out.append(" " * (k + 1 - i))
+                    i = k + 1
+                    continue
+        out.append(source[i])
+        i += 1
+    return "".join(out)
+
+
+def pureth_find_impurity(source: str) -> tuple[str, str] | None:
+    """First impurity finding in deterministic table order, if any:
+    ``(category, symbol)`` (mirrors ``findImpurity`` over raw source).
+    ``None`` means the source is clean for hermetic splice expansion."""
+    gate = _pureth_strip_sandboxed_deps(source)
+    for category, token in PURETH_BANNED_TOKENS:
+        if _pureth_token_hit(token, gate):
+            return (category, token)
+    quoter = _pureth_find_quasi(gate)
+    if quoter is not None and quoter not in PURETH_BLESSED_QUOTERS:
+        return ("CatRunIO", "quasiquoter " + quoter)
+    if _pureth_has_empty_splice(gate):
+        return ("CatRunIO", "empty splice")
+    if _pureth_has_unclosed_quasi(gate):
+        return ("CatRunIO", "unclosed quasiquoter")
+    return None
+
+
+def pureth_gate_source(module: str, source: str) -> str | None:
+    """Classify one source for default-on PureTH (mirrors
+    ``pureThSpliceHook``): marker-free sources pass untouched, pure
+    splice sources pass through for frontend expansion, impure sources
+    return an attributed refusal diagnostic. Never raises on ``str``
+    input; never performs I/O."""
+    if not pureth_has_splice_markers(source):
+        return None
+    hit = pureth_find_impurity(source)
+    if hit is None:
+        return None
+    category, symbol = hit
+    return ("pureth: module " + module + " refused [" + category + "] "
+            + symbol + " -- express the splice purely (no iserv)")
+
+
+def split_pureth_flags(extra: list[str]) -> tuple[list[str], str | None]:
+    """Pull driver-level ``-fpureth``/``-fno-pureth`` out of the
+    frontend-bound extras. Returns ``(cleaned, decision)`` where
+    *decision* is ``"on"``/``"off"`` from the last flag seen, or
+    ``None`` when neither was passed."""
+    cleaned: list[str] = []
+    decision: str | None = None
+    for tok in extra:
+        if tok == PURETH_OPT_IN:
+            decision = "on"
+        elif tok == PURETH_OPT_OUT:
+            decision = "off"
+        else:
+            cleaned.append(tok)
+    return cleaned, decision
+
+
+def pureth_is_enabled(cli: str | None, env: dict[str, str] | None = None) -> tuple[bool, str | None]:
+    """Resolve whether default-on PureTH applies. The CLI decision
+    (``split_pureth_flags``) always wins; otherwise ``GHC_JVM_PURETH``
+    ``0``/``false``/``no``/``off`` disables and ``1``/``true``/
+    ``yes``/``on`` (or unset/empty) enables. Returns
+    ``(enabled, error)``: an unrecognized non-empty env value is a
+    usage error, never a silent default."""
+    if cli == "off":
+        return False, None
+    if cli == "on":
+        return True, None
+    raw = (env if env is not None else os.environ).get(PURETH_ENV_VAR, "")
+    norm = raw.strip().lower()
+    if norm in ("", "1", "true", "yes", "on"):
+        return True, None
+    if norm in ("0", "false", "no", "off"):
+        return False, None
+    return True, (PURETH_ENV_VAR + "=" + raw
+                  + ": expected 0/1, true/false, yes/no, or on/off")
+
+
+def pureth_module_of(source_path: str, source: str) -> str:
+    """Module name for PureTH diagnostics: the ``module M`` header when
+    present, else the file stem (deterministic either way)."""
+    match = re.match(r"\s*module\s+([A-Za-z][\w.']*)", source)
+    if match:
+        return match.group(1)
+    return Path(source_path).stem
+
+
 def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
                              src: Path, tmp: Path) -> list[str]:
     """Frontend argv for the executable pipeline.
@@ -1733,7 +2099,14 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
         else:
             extra_positionals.append(tok)
     a.verbose = bool(a.verbose or pass_verbose)
+    # PureTH default-on (lane 41): -fpureth/-fno-pureth are driver
+    # flags consumed here, never forwarded to the frontend.
+    extra_frontend, pureth_cli = split_pureth_flags(extra_frontend)
+    pureth_on, pureth_err = pureth_is_enabled(pureth_cli)
+    if pureth_err is not None:
+        parser.error(pureth_err)
     a.extra_frontend_args = extra_frontend
+    a.pureth_enabled = pureth_on
     if a.version:
         print(f"{DEMO_VERSION}; java: {java()}")
         return 0
@@ -1767,6 +2140,23 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     # No module-header sniffing: the pinned frontend compiles what it is
     # given and the compiler's --require-entry records (or refuses) the
     # entry. A wrong-module file fails with real diagnostics, never a guess.
+    # PureTH default-on gate (lane 41): with PureTH enabled, classify
+    # the entry source before tool discovery runs. Pure splice/quote
+    # sources and marker-free (non-TH) sources pass through to the
+    # real pipeline; impure sources fail closed here with exit 3 and
+    # no published artifact (no toolchain step runs, and no interpreter
+    # is consulted). Disabled via -fno-pureth / GHC_JVM_PURETH=0.
+    if bool(getattr(a, "pureth_enabled", True)):
+        try:
+            entry_text = src.read_text(encoding="utf-8")
+        except OSError as exc:
+            print(f"{prog}: cannot read source {src}: {exc}", file=sys.stderr)
+            return 2
+        refusal = pureth_gate_source(
+            pureth_module_of(str(src), entry_text), entry_text)
+        if refusal is not None:
+            print(f"{prog}: {refusal}", file=sys.stderr)
+            return 3
     a.compile_only = bool(a.compile_only or a.no_link)
     if a.compile_only and a.prune_metadata:
         print(f"{prog}: -c cannot be combined with --prune-metadata",
