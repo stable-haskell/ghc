@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `18550f0b5` - feat/lane8-dashboard-priority-resources - Generated 2026-11-26 23:52 UTC.
+HEAD `1c0ca5d58` - master - Generated 2026-11-27 00:25 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,9 +8,9 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
-- Island consolidation: 228 -> 28 dirs (92.6% retired)
+- Island consolidation: 228 -> 22 dirs (95.4% retired)
 - TODO: 138 / 162 (85.2% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 163 commits / 24h; 22 worktrees tracked
+- Fleet: 172 commits / 24h; 22 worktrees tracked
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
@@ -21,7 +21,7 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | PROD CUTOVER | 100% | 65% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired (e04200dbe, d57a93f4f) | Splice PureTH hook directly into the jvm-unknown-java25-ghc driver and burn down the ~334 BLOCKED TH/QuasiQuote testsuite cells. |
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | ACTIVE | 80% | 62% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector | Land the WO-P1 zero-/tmp PATH="" unified driver cutover, then delete -dynamic-too. |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | ACTIVE | 85% | 50% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack | Prove GreenCst edit-script commutation over all 207 boot modules and clear JCStress litmus on the DAP runtime gate. |
-| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 93% | 93% | 228 -> 28 dirs (92.6% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
+| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 95% | 95% | 228 -> 22 dirs (95.4% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | QUALIFYING | 88% | 70% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x. |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 96% | 84% | 5,729/6,069 stock (94.4%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 90% | 58% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images | Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns. |
@@ -56,18 +56,18 @@ Capacity and priority: P0 unblockers: 7 slices (1 IN_FLIGHT, 6 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `1c0ca5d58` 2026-11-27 09:24 [CONSOLIDATION] refactor(native-hs): fold 8 micro-islands into codegen/frontend-tools/driver (Lane 6F)
+- `0be295bd9` 2026-11-27 09:24 [GEN] feat(ghcd): Lane 12 single installed ghcd binary (--lsp/--dap/--mcp + --health)
+- `ed890ea26` 2026-11-27 09:24 [CAS/IR] feat(pkg-cas): Slice 6 zero-/tmp PATH="" in-memory pipeline & prebuilt unit loader
+- `5b1846c43` 2026-11-27 09:24 [GEN] feat(pureth): Slice 6 burndown expansion -- lenses, JSON tags, typed splices, nested spans
+- `69b9c3ee7` 2026-11-27 09:24 [CAS/IR] feat(lane9): wire content-addressed CAS class cache into intra-unit driver (cas-wire-driver)
+- `b25b1b1c7` 2026-11-27 09:24 [GEN] Lane 8 (Class L): priority and resource-class metadata on dashboard and DAG
+- `255a23687` 2026-11-27 09:24 [STACKAGE] feat(lane7f): flagship live-exec slice 3 — ghcup + simplex-chat + cardano-node kernel probes (WO-FLAGSHIP-LIVE-EXEC-SLICE3)
+- `7f1033715` 2026-11-27 09:24 [GEN] Lane 5F: PowerPC64 NCG Slice 1 (WO-PPC64-NCG-SLICE1)
+- `d6928493d` 2026-11-27 08:54 [GEN] docs(ops): codify tiered parallel fleet scheduling, resource classes, and escalation
 - `18550f0b5` 2026-11-27 08:28 [GEN] feat(pureth,cpp): QuasiQuotes, sandboxed dependent files, header-define threading Slice 6
 - `aff6dcf01` 2026-11-27 08:38 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin O2 10,796-test run (5,589 PASS)
 - `5b966fdba` 2026-11-27 08:38 [RTS] chore(reports): ingest darwin-3 O2 10,796-test run and refresh 08:35 JST dashboard
-- `2e34afc9f` 2026-11-27 08:38 [GEN] Lane 7E: s390x NCG Slice 1 (WO-S390X-NCG-SLICE1)
-- `977ecd9f7` 2026-11-27 08:38 [RTS] feat(lane5e): pre-bound critical(false) ccall unsafe fast path + triad (WO-RTS-FFI-UNSAFE-DIRECT)
-- `fceef3b0b` 2026-11-27 08:13 [RTS] feat(rts,prof): Slice 6 multi-module call-graph, async/STM unwind, fail-closed CCS
-- `ca73a6739` 2026-11-27 07:47 [CAS/IR] feat(pkg-cas): Slice 5 multi-module closure invalidation
-- `51e3b3087` 2026-11-27 08:10 [CONSOLIDATION] refactor(native-hs): fold artifact-abi, proc-adapter, prune islands; repair canonical-rts closure and scanner root
-- `d01e34201` 2026-11-27 07:43 [PERF] perf(compiler,w43): single-division unsigned quotRemWord# and quotRemWord2# fast path
-- `2c117e51e` 2026-11-27 07:26 [PIXEL] fix(pixel-matrix): use position:fixed for #compTip so hover tracks cursor
-- `2089e71f8` 2026-11-27 07:22 [PIXEL] pixel-matrix: record end-of-run summary and show on hover
-- `5395ac683` 2026-11-27 07:25 [CONSOLIDATION] chore(integrate): reconcile Batch-18 ghcd/codegen path, GHC 9.14 foldl' import, and flag-sprawl registry
 
 ## Dependency Graph
 
@@ -80,7 +80,7 @@ flowchart LR
     pure-th["PureTH (Zero iserv) (100/65 · P0)"]
     zero-io-pkg-cas["Zero-IO .pkg-cas Driver (80/62 · P0)"]
     ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (85/50 · P0)"]
-    qual-consolidation["Island + Flag Consolidation (93/93 · P2)"]
+    qual-consolidation["Island + Flag Consolidation (95/95 · P2)"]
     jvm-performance["JVM Perf (Waves <2x/<1x) (88/70 · P2)"]
     testsuite-pixel["Pixel Matrix (10,796) (96/84 · P1)"]
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (90/58 · P1)"]
@@ -120,27 +120,27 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling ghcd-daemon jvm-performance mstg-multibackend pure-th qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ccs-profiling ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 ## Recent master Landings
 
+- `1c0ca5d58` 2026-11-27 09:24 [CONSOLIDATION] refactor(native-hs): fold 8 micro-islands into codegen/frontend-tools/driver (Lane 6F)
+- `0be295bd9` 2026-11-27 09:24 [GEN] feat(ghcd): Lane 12 single installed ghcd binary (--lsp/--dap/--mcp + --health)
+- `ed890ea26` 2026-11-27 09:24 [CAS/IR] feat(pkg-cas): Slice 6 zero-/tmp PATH="" in-memory pipeline & prebuilt unit loader
+- `5b1846c43` 2026-11-27 09:24 [GEN] feat(pureth): Slice 6 burndown expansion -- lenses, JSON tags, typed splices, nested spans
+- `69b9c3ee7` 2026-11-27 09:24 [CAS/IR] feat(lane9): wire content-addressed CAS class cache into intra-unit driver (cas-wire-driver)
+- `b25b1b1c7` 2026-11-27 09:24 [GEN] Lane 8 (Class L): priority and resource-class metadata on dashboard and DAG
+- `255a23687` 2026-11-27 09:24 [STACKAGE] feat(lane7f): flagship live-exec slice 3 — ghcup + simplex-chat + cardano-node kernel probes (WO-FLAGSHIP-LIVE-EXEC-SLICE3)
+- `7f1033715` 2026-11-27 09:24 [GEN] Lane 5F: PowerPC64 NCG Slice 1 (WO-PPC64-NCG-SLICE1)
+- `d6928493d` 2026-11-27 08:54 [GEN] docs(ops): codify tiered parallel fleet scheduling, resource classes, and escalation
 - `18550f0b5` 2026-11-27 08:28 [GEN] feat(pureth,cpp): QuasiQuotes, sandboxed dependent files, header-define threading Slice 6
 - `aff6dcf01` 2026-11-27 08:38 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin O2 10,796-test run (5,589 PASS)
 - `5b966fdba` 2026-11-27 08:38 [RTS] chore(reports): ingest darwin-3 O2 10,796-test run and refresh 08:35 JST dashboard
-- `2e34afc9f` 2026-11-27 08:38 [GEN] Lane 7E: s390x NCG Slice 1 (WO-S390X-NCG-SLICE1)
-- `977ecd9f7` 2026-11-27 08:38 [RTS] feat(lane5e): pre-bound critical(false) ccall unsafe fast path + triad (WO-RTS-FFI-UNSAFE-DIRECT)
-- `fceef3b0b` 2026-11-27 08:13 [RTS] feat(rts,prof): Slice 6 multi-module call-graph, async/STM unwind, fail-closed CCS
-- `ca73a6739` 2026-11-27 07:47 [CAS/IR] feat(pkg-cas): Slice 5 multi-module closure invalidation
-- `51e3b3087` 2026-11-27 08:10 [CONSOLIDATION] refactor(native-hs): fold artifact-abi, proc-adapter, prune islands; repair canonical-rts closure and scanner root
-- `d01e34201` 2026-11-27 07:43 [PERF] perf(compiler,w43): single-division unsigned quotRemWord# and quotRemWord2# fast path
-- `2c117e51e` 2026-11-27 07:26 [PIXEL] fix(pixel-matrix): use position:fixed for #compTip so hover tracks cursor
-- `2089e71f8` 2026-11-27 07:22 [PIXEL] pixel-matrix: record end-of-run summary and show on hover
-- `5395ac683` 2026-11-27 07:25 [CONSOLIDATION] chore(integrate): reconcile Batch-18 ghcd/codegen path, GHC 9.14 foldl' import, and flag-sprawl registry
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - jvm-temurin-O2: 7,648/10,796 (70.8%)
-- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: idle - reachable, queue idle
+- aarch64-darwin-4.lan: active - angerman         50163   0.0  0.0 435581920   3424   ??  SN    3:50PM   0:17.96 /Library/Developer/CommandLineTools/Libr
 - aarch64-darwin-5.lan: idle - reachable, queue idle

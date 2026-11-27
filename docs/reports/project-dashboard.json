@@ -1,5 +1,5 @@
 {
-  "branch": "feat/lane8-dashboard-priority-resources",
+  "branch": "master",
   "breakdown": {
     "dep_gated": 11,
     "in_flight": 9,
@@ -18,7 +18,7 @@
     "p0_ready": 6,
     "p0_unblockers": 7
   },
-  "commits_24h": 163,
+  "commits_24h": 172,
   "dep_graph": {
     "layers": {
       "cas-declscc": 1,
@@ -47,7 +47,6 @@
       "ghcd-daemon",
       "jvm-performance",
       "mstg-multibackend",
-      "pure-th",
       "qual-consolidation",
       "stackage-conformance",
       "testsuite-pixel",
@@ -55,25 +54,16 @@
     ],
     "working_now": {
       "ghcd-daemon": [
-        "wt-llvm-phase-a: WO_LANE12_GHCD_SINGLE_BINARY",
-        "wt-w29c: b20_3a_ghcd_slice7_lsp_multi_module"
+        "wt-w29c: b20_3b_pkg_cas_slice6_cache_daemon"
+      ],
+      "jvm-performance": [
+        "aarch64-darwin-4.lan: angerman         50163   0.0  0.0 435581920   3424   ??  SN    3:50PM   0:17.96 /Library/Developer/CommandLineTools/Libr"
       ],
       "mstg-multibackend": [
-        "wt-wasmgc-jsffi: b20_1a_w43_opt_sieve_and_stm"
-      ],
-      "pure-th": [
-        "wt-clr-phase-1: WO_LANE10_PURETH_BURNDOWN"
-      ],
-      "qual-consolidation": [
-        "wt-w32: WO_LANE6F_ISLAND_FOLD"
+        "wt-wasmgc-jsffi: b20_1b_native_hs_islands_fold3"
       ],
       "testsuite-pixel": [
-        "aarch64-darwin-3.lan: jvm-temurin-O2: 7,648/10,796 (70.8%)",
-        "wt-testsuite-pixel: WO_LANE7F_FLAGSHIP_SLICE3",
-        "wt-w30: b20_2a_finish_pixel_driver_bucket"
-      ],
-      "zero-io-pkg-cas": [
-        "wt-host-vm-ffi: WO_LANE11_PKGCAS_P1_CUTOVER"
+        "wt-w30: b20_2b_pixel_simplcore_or_numeric"
       ]
     }
   },
@@ -82,12 +72,12 @@
     "retire": 256,
     "total": 378
   },
-  "generated_utc": "2026-11-26 23:52 UTC",
-  "head": "18550f0b5",
+  "generated_utc": "2026-11-27 00:25 UTC",
+  "head": "1c0ca5d58",
   "islands": {
-    "current": 28,
+    "current": 22,
     "peak": 228,
-    "retired_pct": 92.5925925925926
+    "retired_pct": 95.37037037037037
   },
   "perf": {
     "cold_geomean": 5.965137772376424,
@@ -289,6 +279,60 @@
   },
   "recent_commits": [
     {
+      "domain": "CONSOLIDATION",
+      "sha": "1c0ca5d58",
+      "subject": "refactor(native-hs): fold 8 micro-islands into codegen/frontend-tools/driver (Lane 6F)",
+      "when": "2026-11-27 09:24"
+    },
+    {
+      "domain": "GEN",
+      "sha": "0be295bd9",
+      "subject": "feat(ghcd): Lane 12 single installed ghcd binary (--lsp/--dap/--mcp + --health)",
+      "when": "2026-11-27 09:24"
+    },
+    {
+      "domain": "CAS/IR",
+      "sha": "ed890ea26",
+      "subject": "feat(pkg-cas): Slice 6 zero-/tmp PATH=\"\" in-memory pipeline & prebuilt unit loader",
+      "when": "2026-11-27 09:24"
+    },
+    {
+      "domain": "GEN",
+      "sha": "5b1846c43",
+      "subject": "feat(pureth): Slice 6 burndown expansion -- lenses, JSON tags, typed splices, nested spans",
+      "when": "2026-11-27 09:24"
+    },
+    {
+      "domain": "CAS/IR",
+      "sha": "69b9c3ee7",
+      "subject": "feat(lane9): wire content-addressed CAS class cache into intra-unit driver (cas-wire-driver)",
+      "when": "2026-11-27 09:24"
+    },
+    {
+      "domain": "GEN",
+      "sha": "b25b1b1c7",
+      "subject": "Lane 8 (Class L): priority and resource-class metadata on dashboard and DAG",
+      "when": "2026-11-27 09:24"
+    },
+    {
+      "domain": "STACKAGE",
+      "sha": "255a23687",
+      "subject": "feat(lane7f): flagship live-exec slice 3 \u2014 ghcup + simplex-chat + cardano-node kernel probes (WO-FLAGSHIP-LIVE-EXEC-SLICE3)",
+      "when": "2026-11-27 09:24"
+    },
+    {
+      "domain": "GEN",
+      "sha": "7f1033715",
+      "subject": "Lane 5F: PowerPC64 NCG Slice 1 (WO-PPC64-NCG-SLICE1)",
+      "when": "2026-11-27 09:24"
+    },
+    {
+      "domain": "GEN",
+      "sha": "d6928493d",
+      "subject": "docs(ops): codify tiered parallel fleet scheduling, resource classes, and escalation",
+      "when": "2026-11-27 08:54"
+    },
+    {
       "domain": "GEN",
       "sha": "18550f0b5",
       "subject": "feat(pureth,cpp): QuasiQuotes, sandboxed dependent files, header-define threading Slice 6",
@@ -305,60 +349,6 @@
       "sha": "5b966fdba",
       "subject": "chore(reports): ingest darwin-3 O2 10,796-test run and refresh 08:35 JST dashboard",
       "when": "2026-11-27 08:38"
-    },
-    {
-      "domain": "GEN",
-      "sha": "2e34afc9f",
-      "subject": "Lane 7E: s390x NCG Slice 1 (WO-S390X-NCG-SLICE1)",
-      "when": "2026-11-27 08:38"
-    },
-    {
-      "domain": "RTS",
-      "sha": "977ecd9f7",
-      "subject": "feat(lane5e): pre-bound critical(false) ccall unsafe fast path + triad (WO-RTS-FFI-UNSAFE-DIRECT)",
-      "when": "2026-11-27 08:38"
-    },
-    {
-      "domain": "RTS",
-      "sha": "fceef3b0b",
-      "subject": "feat(rts,prof): Slice 6 multi-module call-graph, async/STM unwind, fail-closed CCS",
-      "when": "2026-11-27 08:13"
-    },
-    {
-      "domain": "CAS/IR",
-      "sha": "ca73a6739",
-      "subject": "feat(pkg-cas): Slice 5 multi-module closure invalidation",
-      "when": "2026-11-27 07:47"
-    },
-    {
-      "domain": "CONSOLIDATION",
-      "sha": "51e3b3087",
-      "subject": "refactor(native-hs): fold artifact-abi, proc-adapter, prune islands; repair canonical-rts closure and scanner root",
-      "when": "2026-11-27 08:10"
-    },
-    {
-      "domain": "PERF",
-      "sha": "d01e34201",
-      "subject": "perf(compiler,w43): single-division unsigned quotRemWord# and quotRemWord2# fast path",
-      "when": "2026-11-27 07:43"
-    },
-    {
-      "domain": "PIXEL",
-      "sha": "2c117e51e",
-      "subject": "fix(pixel-matrix): use position:fixed for #compTip so hover tracks cursor",
-      "when": "2026-11-27 07:26"
-    },
-    {
-      "domain": "PIXEL",
-      "sha": "2089e71f8",
-      "subject": "pixel-matrix: record end-of-run summary and show on hover",
-      "when": "2026-11-27 07:22"
-    },
-    {
-      "domain": "CONSOLIDATION",
-      "sha": "5395ac683",
-      "subject": "chore(integrate): reconcile Batch-18 ghcd/codegen path, GHC 9.14 foldl' import, and flag-sprawl registry",
-      "when": "2026-11-27 07:25"
     }
   ],
   "remotes": {
@@ -371,18 +361,18 @@
         "state": "idle"
       },
       {
-        "detail": "jvm-temurin-O2: 7,648/10,796 (70.8%)",
+        "detail": "reachable, queue idle",
         "eta": "",
         "host": "aarch64-darwin-3.lan",
-        "progress_pct": 70.8,
-        "state": "active"
+        "progress_pct": null,
+        "state": "idle"
       },
       {
-        "detail": "reachable, queue idle",
+        "detail": "angerman         50163   0.0  0.0 435581920   3424   ??  SN    3:50PM   0:17.96 /Library/Developer/CommandLineTools/Libr",
         "eta": "",
         "host": "aarch64-darwin-4.lan",
         "progress_pct": null,
-        "state": "idle"
+        "state": "active"
       },
       {
         "detail": "reachable, queue idle",
@@ -392,7 +382,7 @@
         "state": "idle"
       }
     ],
-    "probed": false
+    "probed": true
   },
   "schema_version": 1,
   "todo": {
@@ -701,8 +691,8 @@
         "done-artifact-abi",
         "ghcd-daemon"
       ],
-      "engine_pct": 92.6,
-      "evidence": "228 -> 28 dirs (92.6% retired toward GHC.* hierarchy)",
+      "engine_pct": 95.4,
+      "evidence": "228 -> 22 dirs (95.4% retired toward GHC.* hierarchy)",
       "id": "qual-consolidation",
       "invariants": [
         "INV-QUAL-001",
@@ -746,7 +736,7 @@
         }
       ],
       "priority": "P2",
-      "prod_pct": 92.6,
+      "prod_pct": 95.4,
       "short_title": "Island + Flag Consolidation",
       "sources": [
         "native-hs",
@@ -1358,104 +1348,32 @@
   ],
   "worktrees": [
     {
-      "ahead": 0,
-      "behind": 0,
-      "branch": "feat/lane9-cas-wire-driver",
-      "dirty": true,
-      "head": "18550f0b5",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s1",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE9_CAS_WIRE_DRIVER"
-    },
-    {
-      "ahead": 0,
-      "behind": 0,
-      "branch": "feat/lane10-pureth-burndown",
-      "dirty": false,
-      "head": "18550f0b5",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-clr-phase-1",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE10_PURETH_BURNDOWN"
-    },
-    {
-      "ahead": 0,
-      "behind": 0,
-      "branch": "feat/lane11-pkgcas-p1-cutover",
-      "dirty": false,
-      "head": "18550f0b5",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE11_PKGCAS_P1_CUTOVER"
-    },
-    {
-      "ahead": 0,
-      "behind": 0,
-      "branch": "feat/lane12-ghcd-single-binary",
-      "dirty": false,
-      "head": "18550f0b5",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-a",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE12_GHCD_SINGLE_BINARY"
-    },
-    {
-      "ahead": 0,
-      "behind": 1,
-      "branch": "feat/lane7f-flagship-s3",
-      "dirty": true,
-      "head": "aff6dcf01",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE7F_FLAGSHIP_SLICE3"
-    },
-    {
-      "ahead": 0,
-      "behind": 0,
-      "branch": "feat/lane8-dashboard-priority-resources",
-      "dirty": true,
-      "head": "18550f0b5",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w28e",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE8_DASHBOARD_PRIORITY"
-    },
-    {
-      "ahead": 0,
-      "behind": 0,
+      "ahead": 1,
+      "behind": 9,
       "branch": "feat/b15-ghcd-and-ccs",
       "dirty": true,
-      "head": "18550f0b5",
+      "head": "39bc40fe8",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
       "running": true,
       "stale": false,
-      "task": "b20_3a_ghcd_slice7_lsp_multi_module"
+      "task": "b20_3b_pkg_cas_slice6_cache_daemon"
     },
     {
-      "ahead": 0,
-      "behind": 11,
+      "ahead": 1,
+      "behind": 20,
       "branch": "feat/b18-pixel-buckets",
-      "dirty": true,
-      "head": "5395ac683",
+      "dirty": false,
+      "head": "4f0957ae1",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
       "running": true,
       "stale": false,
-      "task": "b20_2a_finish_pixel_driver_bucket"
+      "task": "b20_2b_pixel_simplcore_or_numeric"
     },
     {
       "ahead": 1,
-      "behind": 11,
+      "behind": 20,
       "branch": "feat/b17-canonical-and-th-cpp",
       "dirty": true,
       "head": "b3a3355d3",
@@ -1467,43 +1385,31 @@
     },
     {
       "ahead": 1,
-      "behind": 1,
-      "branch": "feat/lane6f-island-fold",
-      "dirty": false,
-      "head": "9b440d9b5",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE6F_ISLAND_FOLD"
-    },
-    {
-      "ahead": 0,
-      "behind": 1,
-      "branch": "feat/lane5f-ppc64-ncg",
-      "dirty": false,
-      "head": "aff6dcf01",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w34b-jd",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE5F_PPC64"
-    },
-    {
-      "ahead": 0,
-      "behind": 0,
+      "behind": 9,
       "branch": "feat/b18-w43-and-islands",
       "dirty": true,
-      "head": "18550f0b5",
+      "head": "cde393252",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
       "running": true,
       "stale": false,
-      "task": "b20_1a_w43_opt_sieve_and_stm"
+      "task": "b20_1b_native_hs_islands_fold3"
+    },
+    {
+      "ahead": 1,
+      "behind": 9,
+      "branch": "feat/lane9-cas-wire-driver",
+      "dirty": false,
+      "head": "c274dc198",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s1",
+      "running": false,
+      "stale": false,
+      "task": ""
     },
     {
       "ahead": 11,
-      "behind": 498,
+      "behind": 507,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -1514,8 +1420,92 @@
       "task": ""
     },
     {
+      "ahead": 1,
+      "behind": 9,
+      "branch": "feat/lane10-pureth-burndown",
+      "dirty": false,
+      "head": "eda901a14",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-clr-phase-1",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 9,
+      "branch": "feat/lane11-pkgcas-p1-cutover",
+      "dirty": false,
+      "head": "c33bc5dcf",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 9,
+      "branch": "feat/lane12-ghcd-single-binary",
+      "dirty": false,
+      "head": "8229576ad",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-a",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 10,
+      "branch": "feat/lane7f-flagship-s3",
+      "dirty": false,
+      "head": "4d9590445",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 9,
+      "branch": "feat/lane8-dashboard-priority-resources",
+      "dirty": false,
+      "head": "f94a821df",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w28e",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 10,
+      "branch": "feat/lane6f-island-fold",
+      "dirty": false,
+      "head": "9b440d9b5",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 10,
+      "branch": "feat/lane5f-ppc64-ncg",
+      "dirty": false,
+      "head": "e5c9c91e4",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w34b-jd",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
       "ahead": 0,
-      "behind": 229,
+      "behind": 238,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -1527,7 +1517,7 @@
     },
     {
       "ahead": 0,
-      "behind": 699,
+      "behind": 708,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -1539,7 +1529,7 @@
     },
     {
       "ahead": 0,
-      "behind": 427,
+      "behind": 436,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -1551,7 +1541,7 @@
     },
     {
       "ahead": 1,
-      "behind": 195,
+      "behind": 204,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -1563,7 +1553,7 @@
     },
     {
       "ahead": 1,
-      "behind": 359,
+      "behind": 368,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -1575,7 +1565,7 @@
     },
     {
       "ahead": 1,
-      "behind": 185,
+      "behind": 194,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -1587,7 +1577,7 @@
     },
     {
       "ahead": 5,
-      "behind": 710,
+      "behind": 719,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -1599,7 +1589,7 @@
     },
     {
       "ahead": 1,
-      "behind": 195,
+      "behind": 204,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -1611,7 +1601,7 @@
     },
     {
       "ahead": 1,
-      "behind": 359,
+      "behind": 368,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",
