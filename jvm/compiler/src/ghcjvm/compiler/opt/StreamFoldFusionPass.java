@@ -5085,6 +5085,17 @@ public final class StreamFoldFusionPass implements JstgPass {
     return new JoinExit(b.binder().id().key(), b.binder().id(), p, entry);
   }
 
+  /**
+   * Record one outlining refusal under {@code matched/outline-join-refuse-*}.
+   * Refusals are pure telemetry: every site was already counted as an {@code
+   * outline-join-loop-candidate}, and naming the gate that vetoed it keeps
+   * future remediation honest without changing any rewrite behavior.
+   */
+  private static Expr refuse(OptCtx ctx, String reason) {
+    ctx.recordMatch(NAME, "outline-join-refuse-" + reason);
+    return null;
+  }
+
   private Expr tryOutlineJoinLoop(OptCtx ctx, Bind loopBind, Closure cl,
       Expr lBody, JoinExit j, Map<String, Binder> scope, List<JoinExit> joins,
       Set<String> enclosingNoEscape, Set<String> taken, Set<String> topKeys,
@@ -5095,7 +5106,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     // let-no-escape helper that merely jumps to the exit join has no
     // back edge and must never outline.
     if (countSelfCalls(cl.body(), loopKey) < 1) {
-      return null;
+      return refuse(ctx, "not-recursive");
     }
     // W28F: never outline a SpeculativeIsLoopLowering loop. A 2-formal
     // (LIFTED, INT/WORD) loop whose body only calls total
@@ -5113,7 +5124,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     int[] exits = new int[1];
     String refuse = scanLoopTails(cl.body(), loopKey, nargs, j, doc, exits);
     if (refuse != null || exits[0] == 0) {
-      return null;
+      return refuse(ctx, refuse == null ? "no-exits" : "tail-" + refuse);
     }
     Set<String> extKeys =
         doc.externals() == null ? Set.of() : doc.externals().keySet();
@@ -5127,7 +5138,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     free.removeAll(extKeys);
     free.removeAll(ctorKeys);
     if (free.size() > 8) {
-      return null;
+      return refuse(ctx, "too-many-captures");
     }
     Set<String> joinKeys = new HashSet<>();
     for (JoinExit je : joins) {
@@ -5138,27 +5149,27 @@ public final class StreamFoldFusionPass implements JstgPass {
     List<Binder> capBinders = new ArrayList<>();
     for (String k : caps) {
       if (joinKeys.contains(k)) {
-        return null;
+        return refuse(ctx, "captures-join");
       }
       // M2: never capture an enclosing no-escape join (multi-arg joins,
       // non-strict joins, enclosing loops) as a worker value parameter:
       // the call site would pass a join as a value, so it escapes, and a
       // tail call to it inside the worker would return into the exit join.
       if (enclosingNoEscape.contains(k)) {
-        return null;
+        return refuse(ctx, "captures-noescape");
       }
       Binder b = scope.get(k);
       if (b == null || b.reps().size() != 1 || b.reps().get(0).isVoid()) {
-        return null;
+        return refuse(ctx, "capture-unscoped");
       }
       capBinders.add(b);
     }
     if (!capBinders.isEmpty() && scrutinizesListTop(cl.body())
         && !hasNonSelfCall(cl.body(), loopKey, j.key())) {
-      return null;
+      return refuse(ctx, "list-top-no-nonself");
     }
     if (!callSitesOk(lBody, loopKey, nargs)) {
-      return null;
+      return refuse(ctx, "callsites");
     }
     Ident workerId = topIdent("sff_jloop", doc, taken, topKeys);
     Map<String, Ident> sub = new HashMap<>();
@@ -5196,7 +5207,7 @@ public final class StreamFoldFusionPass implements JstgPass {
         substLoopBody(cl.body(), sub, loopKey, workerId, extra, j.key(),
             formalByKey);
     if (workerBody == null) {
-      return null;
+      return refuse(ctx, "subst-body");
     }
     int[] hooked = new int[1];
     // hookCallSites mints a fresh result binder per call site, so no two
@@ -5204,7 +5215,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     Expr next = hookCallSites(lBody, loopKey, nargs, workerId, callExtra,
         j.id(), j.param().reps(), taken, j.entryAlt(), hooked);
     if (next == null || hooked[0] == 0) {
-      return null;
+      return refuse(ctx, next == null ? "hook-failed" : "hook-unreached");
     }
     // W29G/W34L: stride-step inner tile for foreign counted loops (see
     // tryOutlineForeignTile). The tile lives on the exact non-speculative

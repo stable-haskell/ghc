@@ -66,6 +66,14 @@ import java.util.function.Function;
  *       that arm where the variable's constructor fields are already unboxed,
  *       keeping 0-iteration laziness intact while running iterations {@code 1..N-1}
  *       with zero boxed forces or {@code Dispatcher} bounces.</li>
+ *   <li><b>Loop-invariant multi-arm {@code prim} guard unswitching
+ *       ({@code licm-prim-guard}).</b> When a small recursive loop cases a
+ *       loop-invariant unboxed scrutinee with one {@code default} (hot) arm
+ *       and literal (cold) arms (e.g. GHC's {@code remInt#} divisor guard
+ *       {@code case d# of -1# -> ...; 0# -> divZeroError; default -> ...}
+ *       inside a filter worker), specializes a guard-free hot inner loop
+ *       clone inside the hot arm; cold arms keep the original loop, so
+ *       laziness and cold-path behavior are unchanged.</li>
  *   <li>Canonical {@code Integer} zero-divisor guard folding
  *       ({@code nonzero-int-guard-fold}). A {@code case m of default -> D;
  *       IS x -> case x of default -> R; 0# -> divZeroError/overflowError}
@@ -115,6 +123,13 @@ public final class PeepholeLicmPass implements JstgPass {
   private static final int MAX_UNSWITCH_SPINE_DEPTH = 4;
   private static final int MAX_NZ_SPINE_DEPTH = 7;
   private static final int MAX_UNSWITCH_NODES = 160;
+  /**
+   * Maximum arms of one loop-invariant {@code prim} guard
+   * ({@code licm-prim-guard}): one {@code default} (hot) arm plus at most
+   * three literal (cold) arms, so a single unswitch adds exactly one loop
+   * clone however many cold paths the guard distinguishes.
+   */
+  private static final int MAX_PRIM_GUARD_ARMS = 4;
 
   private int freshSeq;
   private Set<String> takenKeys;
@@ -1861,6 +1876,11 @@ public final class PeepholeLicmPass implements JstgPass {
         if (unswitchedHere != null) {
           return unswitchedHere;
         }
+        CaseE unswitchedPrim = tryUnswitchInvariantPrimCase(
+            ctx, noEscape, gBinder, cl, c, boundInsideLoop);
+        if (unswitchedPrim != null) {
+          return unswitchedPrim;
+        }
       }
       Expr unswitchedNz = tryUnswitchNonZeroGuard(
           ctx, noEscape, gBinder, cl, c, boundInsideLoop, envAtSite, nzAtSite,
@@ -1998,6 +2018,350 @@ public final class PeepholeLicmPass implements JstgPass {
     LetE hotLet = new LetE(noEscape, hotSelfRec, List.of(new Bind(gHotBinder, clHot)), redirectedFirstIter);
     Alt newDataAlt = new Alt(dataAlt.c(), dataAlt.con(), dataAlt.lit(), dataAlt.binders(), hotLet);
     return new CaseE(innerCase.scrut(), innerCase.binder(), innerCase.altType(), List.of(newDataAlt));
+  }
+
+  /**
+   * Rule ({@code licm-prim-guard}): 1-iteration unswitching of a
+   * loop-invariant multi-arm {@code prim} guard.
+   *
+   * <p>When a small single-binding recursive loop bodies a spine case on a
+   * loop-invariant unboxed scrutinee with one {@code default} (hot) arm and
+   * one or more literal (cold) arms — the canonical shape is GHC's
+   * {@code remInt#}/{@code quotInt#} divisor guard ({@code case d# of
+   * -1# -> ...; 0# -> divZeroError; default -> ...}) inside a
+   * {@code filter}-style worker whose divisor never changes — the guard is
+   * re-inspected on every iteration even though its outcome is fixed for the
+   * whole invocation. The rewrite specializes the hot arm: a fresh inner
+   * loop {@code g_hot} runs the loop body with the guard replaced by the
+   * hot arm's right-hand side (self-calls redirected inward, the guard's
+   * case binder substituted by the invariant scrutinee), and the original
+   * guard's hot arm enters it on the first iteration. Cold arms keep
+   * calling the original loop, so their behavior (including divergence and
+   * exception order) is bit-for-bit unchanged.
+   *
+   * <p>Soundness gates (all fail closed):
+   *
+   * <ul>
+   *   <li>unboxed scrutinee only ({@code prim} alternative type over a bare
+   *       variable): unboxed values are always evaluated, so inspecting them
+   *       has no strictness, divergence, or exception effect, and hoisting
+   *       the dispatch cannot reorder any observable forcing (the spine
+   *       above the guard is preserved verbatim in the clone);</li>
+   *   <li>loop invariance: an outer-bound scrutinee is invariant by scope
+   *       (every loop-internal binder is recorded in {@code
+   *       boundInsideLoop}); a loop formal is invariant only when every
+   *       self-call passes it through unchanged (or forwards the guard's
+   *       own case binder, which provably equals the scrutinee);</li>
+   *   <li>the hot arm drives the loop (it mentions the loop binder outside
+   *       any shadowing), so the clone pays for itself; cold arms are
+   *       untouched, so 0-iteration laziness and cold-path behavior are
+   *       identical by construction;</li>
+   *   <li>all substitutions are capture-avoiding ({@link Substitution#apply}
+   *       fails closed), arm binders are empty, and the loop stays small
+   *       (the caller's {@code MAX_UNSWITCH_NODES} cap plus at most {@link
+   *       #MAX_PRIM_GUARD_ARMS} arms bound the single clone).</li>
+   * </ul>
+   *
+   * <p>No benchmark, module, symbol, or literal recognition of any kind:
+   * the rule keys only on alternative types, binder scope, and use counts.
+   * In particular the guarded literal values are never inspected — any
+   * loop-invariant unboxed multi-arm guard unswitches, whether it guards a
+   * divisor, a tag, or a flag.
+   */
+  private CaseE tryUnswitchInvariantPrimCase(
+      OptCtx ctx,
+      boolean noEscape,
+      Binder gBinder,
+      Closure cl,
+      CaseE innerCase,
+      Set<String> boundInsideLoop) {
+    if (!"prim".equals(innerCase.altType().t())) {
+      return null;
+    }
+    if (!(innerCase.scrut() instanceof App scrutApp) || scrutApp.args() == null
+        || !scrutApp.args().isEmpty() || scrutApp.fun() == null) {
+      return null;
+    }
+    String vKey = scrutApp.fun().key();
+    List<Alt> alts = innerCase.alts();
+    if (alts == null || alts.size() < 2 || alts.size() > MAX_PRIM_GUARD_ARMS) {
+      return null;
+    }
+    Alt hot = null;
+    for (Alt a : alts) {
+      if (a.binders() == null || !a.binders().isEmpty()) {
+        return null;
+      }
+      if ("default".equals(a.c())) {
+        if (hot != null) {
+          return null;
+        }
+        hot = a;
+      } else if (!"lit".equals(a.c()) || a.lit() == null) {
+        return null;
+      }
+    }
+    if (hot == null) {
+      return null;
+    }
+    String gKey = gBinder.id().key();
+    Set<String> hotShadow = new HashSet<>();
+    if (innerCase.binder() != null && innerCase.binder().id() != null) {
+      hotShadow.add(innerCase.binder().id().key());
+    }
+    if (!occursFree(hot.rhs(), gKey, hotShadow)) {
+      return null;
+    }
+    // Loop invariance of the scrutinee (see method javadoc).
+    int formalIdx = -1;
+    List<Binder> formals = cl.args();
+    for (int i = 0; i < formals.size(); i++) {
+      Binder f = formals.get(i);
+      if (f != null && f.id() != null && vKey.equals(f.id().key())) {
+        formalIdx = i;
+        break;
+      }
+    }
+    String wildKey = innerCase.binder() == null || innerCase.binder().id() == null
+        ? null : innerCase.binder().id().key();
+    if (boundInsideLoop.contains(vKey)) {
+      // A rebound formal still denotes a loop-varying value at the guard,
+      // so only formals qualify, and only when the hot arm provably threads
+      // the value through unchanged (see hotArmPreservesInvariant).
+      if (formalIdx < 0
+          || !hotArmPreservesInvariant(hot.rhs(), gKey, formals.size(), formalIdx,
+              vKey, wildKey)) {
+        return null;
+      }
+    }
+    ctx.recordMatch(NAME, "licm-prim-guard");
+    Ident gHotId = freshLocal(gBinder.id().name() + "_hot");
+    // Two independent substitutions (fresh nodes each) so the clone and the
+    // first-iteration arm never share a DAG node: the guard binder becomes
+    // the invariant scrutinee, self-calls redirect into the hot loop.
+    Map<String, Arg> sub = new HashMap<>();
+    if (wildKey != null) {
+      sub.put(wildKey, new VarArg(scrutApp.fun()));
+    }
+    sub.put(gKey, new VarArg(gHotId));
+    Expr hotArm = Substitution.apply(sub, hot.rhs());
+    Expr hotArmCopy = Substitution.apply(sub, hot.rhs());
+    if (hotArm == null || hotArmCopy == null) {
+      return null;
+    }
+    Expr hotBody = replaceCaseNode(cl.body(), innerCase, hotArmCopy);
+    if (hotBody == null) {
+      return null;
+    }
+    ctx.recordRewrite(NAME, "licm-prim-guard");
+    boolean hotSelfRec = occursFree(hotBody, gHotId.key(), argKeySet(cl.args()));
+    Closure clHot = new Closure(cl.update(), cl.ccs(), List.of(), cl.args(), hotBody,
+        cl.typeReps(), cl.deadEnd());
+    Binder gHotBinder = new Binder(gHotId, gBinder.reps(), false);
+    LetE hotLet =
+        new LetE(noEscape, hotSelfRec, List.of(new Bind(gHotBinder, clHot)), hotArm);
+    List<Alt> newAlts = new ArrayList<>(alts.size());
+    for (Alt a : alts) {
+      newAlts.add(a == hot
+          ? new Alt(a.c(), a.con(), a.lit(), a.binders(), hotLet)
+          : a);
+    }
+    return new CaseE(innerCase.scrut(), innerCase.binder(), innerCase.altType(),
+        List.copyOf(newAlts));
+  }
+
+  /**
+   * True when the hot arm provably threads the loop-invariant scrutinee
+   * through unchanged, so the guard-free clone observes the same guard
+   * outcome on every iteration it runs.
+   *
+   * <p>Two fail-closed gates. First, no binder anywhere inside the hot arm
+   * may reuse a loop-meaningful key ({@code gKey}, the guard binder, or the
+   * scrutinized formal): keys are unique, so every remaining occurrence
+   * transparently denotes the loop-level variable and no shadow set is
+   * needed. Second, every self-call in the hot arm is saturated and passes
+   * either the formal itself or the guard binder (which provably equals the
+   * scrutinee at every site the guard dominates) at the formal position.
+   * Cold arms keep the original loop, so only the hot arm is audited.
+   */
+  private static boolean hotArmPreservesInvariant(Expr hotArm, String gKey, int nargs,
+      int formalIdx, String formalKey, String wildKey) {
+    Set<String> fenced = new HashSet<>();
+    fenced.add(gKey);
+    fenced.add(formalKey);
+    if (wildKey != null) {
+      fenced.add(wildKey);
+    }
+    if (bindsFencedKey(hotArm, fenced)) {
+      return false;
+    }
+    return checkHotCalls(hotArm, gKey, nargs, formalIdx, formalKey, wildKey);
+  }
+
+  /** True when any nested binder in {@code e} reuses a fenced key. */
+  private static boolean bindsFencedKey(Expr e, Set<String> fenced) {
+    if (e == null) {
+      return false;
+    }
+    if (e instanceof CaseE c) {
+      if (c.binder() != null && c.binder().id() != null
+          && fenced.contains(c.binder().id().key())) {
+        return true;
+      }
+      if (bindsFencedKey(c.scrut(), fenced)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        for (Binder bd : a.binders()) {
+          if (bd != null && bd.id() != null && fenced.contains(bd.id().key())) {
+            return true;
+          }
+        }
+        if (bindsFencedKey(a.rhs(), fenced)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.binder() != null && b.binder().id() != null
+            && fenced.contains(b.binder().id().key())) {
+          return true;
+        }
+        if (b.rhs() instanceof Closure cl) {
+          for (Binder ba : cl.args()) {
+            if (ba != null && ba.id() != null && fenced.contains(ba.id().key())) {
+              return true;
+            }
+          }
+          if (bindsFencedKey(cl.body(), fenced)) {
+            return true;
+          }
+        }
+      }
+      return bindsFencedKey(l.body(), fenced);
+    }
+    if (e instanceof TickE t) {
+      return bindsFencedKey(t.body(), fenced);
+    }
+    return false;
+  }
+
+  /**
+   * True when every self-call in {@code e} is saturated and threads the
+   * invariant (formal or guard binder) through at {@code formalIdx}.
+   */
+  private static boolean checkHotCalls(Expr e, String gKey, int nargs,
+      int formalIdx, String formalKey, String wildKey) {
+    if (e == null) {
+      return true;
+    }
+    if (e instanceof App a) {
+      if (a.fun().key().equals(gKey)) {
+        if (a.args().size() != nargs || formalIdx >= a.args().size()) {
+          return false;
+        }
+        Arg at = a.args().get(formalIdx);
+        if (!(at instanceof VarArg v) || (!v.id().key().equals(formalKey)
+            && (wildKey == null || !v.id().key().equals(wildKey)))) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof LitE || e instanceof ConE || e instanceof OpE) {
+      return true;
+    }
+    if (e instanceof CaseE c) {
+      if (!checkHotCalls(c.scrut(), gKey, nargs, formalIdx, formalKey, wildKey)) {
+        return false;
+      }
+      for (Alt a : c.alts()) {
+        if (!checkHotCalls(a.rhs(), gKey, nargs, formalIdx, formalKey, wildKey)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl
+            && !checkHotCalls(cl.body(), gKey, nargs, formalIdx, formalKey, wildKey)) {
+          return false;
+        }
+      }
+      return checkHotCalls(l.body(), gKey, nargs, formalIdx, formalKey, wildKey);
+    }
+    if (e instanceof TickE t) {
+      return checkHotCalls(t.body(), gKey, nargs, formalIdx, formalKey, wildKey);
+    }
+    return true;
+  }
+
+  /**
+   * Replace the exact {@code target} {@link CaseE} node (by reference) with
+   * {@code replacement}, or null when the target is absent. Binders are
+   * untouched; the caller substitutes the target's binder where needed.
+   */
+  private static Expr replaceCaseNode(Expr e, CaseE target, Expr replacement) {
+    if (e == null) {
+      return null;
+    }
+    if (e instanceof CaseE c) {
+      if (c == target) {
+        return replacement;
+      }
+      Expr scrut = replaceCaseNode(c.scrut(), target, replacement);
+      if (scrut == null) {
+        return null;
+      }
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Expr rhs = replaceCaseNode(a.rhs(), target, replacement);
+        if (rhs == null) {
+          return null;
+        }
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : c;
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure cl) {
+          Expr body = replaceCaseNode(cl.body(), target, replacement);
+          if (body == null) {
+            return null;
+          }
+          if (body != cl.body()) {
+            nb = new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(),
+                cl.args(), body, cl.typeReps(), cl.deadEnd()));
+          }
+        }
+        binds.add(nb);
+        changed |= nb != b;
+      }
+      Expr body = replaceCaseNode(l.body(), target, replacement);
+      if (body == null) {
+        return null;
+      }
+      changed |= body != l.body();
+      return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+    }
+    if (e instanceof TickE t) {
+      Expr body = replaceCaseNode(t.body(), target, replacement);
+      if (body == null) {
+        return null;
+      }
+      return body == t.body() ? t : new TickE(t.tick(), body);
+    }
+    return e;
   }
 
   private static boolean isPureGuardSpineToTarget(
