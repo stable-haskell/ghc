@@ -23,6 +23,17 @@ Only the standard library is used. All invocations use ``argv`` lists
 are byte-stable. Heavy JVM work runs exclusively under ``slices`` /
 ``full`` modes (one JVM build job at a time); ``audit`` never spawns
 a JVM or a compiler.
+
+``--check`` runs the flagship CLI acceptance: it compiles a real,
+base-only ``ghcup-cli`` probe (``GHCUP_CLI_PROBE_HS``) with the
+available ``ghc`` (``INV-TEST-004`` real ``.hs`` compilation, no Python
+in the shipped binary per ``INV-COMP-006``), executes the valid
+subcommands (``--version``, ``list``, ``metadata``, ``show``,
+``--help``) and requires byte-identical stdout with the Python
+reference oracle, then verifies corrupt-metadata / invalid-subcommand
+/ missing-argument inputs fail closed with deterministic non-zero
+exits (plus a ``jvm-unknown-java25-ghc`` differential leg when that
+toolchain is installed).
 """
 from __future__ import annotations
 
@@ -57,6 +68,8 @@ LIBICONV_LIB = Path(
     "/nix/store/wl602np9yz9kw3a9ydpn68nqd63g0xda-libiconv-115.100.1/lib")
 
 SCHEMA = 1
+TOOL = "eco_ghcup.py"
+TOOL_VERSION = "1.1"
 # Compatibility profile. The ``ghc_source_profile``, ``jstg_abi``,
 # ``rts_abi``, ``jvm_version`` and ``machine_model`` keys carry the exact
 # ABI strings from the artifacts; the legacy keys keep their
@@ -1618,6 +1631,692 @@ def do_slices(work: Path, inputs: dict[str, str],
     return out
 
 
+# ---------------------------------------------------------------------------
+# Flagship CLI acceptance: ``--check`` differential contract
+# ---------------------------------------------------------------------------
+# ``GHCUP_CLI_PROBE_HS`` is a real, base-only Haskell CLI (``ghcup-cli``)
+# compiled with the available ``ghc`` (``INV-TEST-004``: the binary under
+# test is always produced from this exact ``.hs`` source; no Python ships
+# in the binary per ``INV-COMP-006``). The Python oracle below mirrors the
+# probe's version ordering, strict metadata parsing, SHA-256 plan
+# verification and CLI dispatch; ``run_check`` requires byte-identical
+# stdout on every valid subcommand and deterministic non-zero exits on
+# every invalid one.
+
+class CheckError(ValueError):
+    """A ``--check`` CLI acceptance violation (fail-closed, deterministic)."""
+
+
+def probe_source_sha(source: str) -> str:
+    """SHA-256 provenance over the exact compiled probe ``Main.hs`` text."""
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
+def check_stdout_equal(expected: bytes, actual: bytes) -> bool:
+    """Byte-identity verdict over CLI stdout.
+
+    Empty expected output never matches (a silent run is a failure,
+    not a pass), so a weakened oracle cannot normalize away a
+    divergence.
+    """
+    return bool(expected) and expected == actual
+
+
+#: Seeded download entries mirrored by the CLI probe: (tool, version,
+#: payload bytes, expected SHA-256 pin or "" for decoys). Same pins as
+#: ``tests/flagship/GhcupPlanProbe.hs`` and the flagship matrix oracle.
+GHCUP_CHECK_INDEX: list[tuple[str, str, str, str]] = [
+    ("ghc", "9.12.2", "ghc-9.12.2-tarball-seed-v0-unused", ""),
+    ("ghc", "9.14.1", "ghc-9.14.1-linux-aarch64-tarball-seed-v1",
+     "bc454e0c97058a9d66a762a99dd4a88b6ac693cdb6043843d84ea415f3391117"),
+    ("cabal-install", "3.17.0.0", "cabal-install-3.17.0.0-plan-seed-v1",
+     "798f0a969d52487da1fe41a61f79a5f6ca94af06a607e0ba902175e6d5e6dcc8"),
+    ("hls", "2.9.0.1", "hls-2.9.0.1-exe-seed-v1",
+     "02b4cdbcc58f8d26ffc341b80122010fd28c5ac3d5ae51349318437c6862ebb3"),
+    ("hls", "2.8.0.0", "hls-2.8.0.0-exe-seed-v0-unused", ""),
+]
+
+#: Seeded metadata snapshot mirrored by the CLI probe's ``metadata`` leg.
+GHCUP_CHECK_META = (
+    "# ghcup metadata snapshot (seeded)\n"
+    "tool: ghc\n"
+    "version: 9.14.1\n"
+    "url: https://downloads.haskell.org/ghc-9.14.1.tar.xz\n"
+    "sha256: bc454e0c97058a9d66a762a99dd4a88b6ac693cdb6043843d84ea415f3391117\n"
+)
+
+#: ``--version`` line (``putStrLn`` appends the newline).
+GHCUP_CHECK_VERSION = "ghcup 0.1.9"
+
+#: ``--help`` / ``help`` document, one line per entry (``unlines`` shape).
+GHCUP_CHECK_USAGE_LINES = [
+    "usage: ghcup-cli [--version] <command>",
+    "",
+    "commands:",
+    "  list",
+    "  metadata [--file PATH]",
+    "  show <tool>",
+    "  help",
+]
+
+
+def ghcup_check_usage() -> bytes:
+    """Pinned ``--help`` bytes (``unlines`` rendering, trailing newline)."""
+    return ("\n".join(GHCUP_CHECK_USAGE_LINES) + "\n").encode("utf-8")
+
+
+def ghcup_check_sha256hex(payload: str) -> str:
+    """SHA-256 pin over a seeded download payload (ASCII)."""
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def ghcup_check_parse_version(ver: str) -> tuple[list[int], str | None]:
+    """Parse ``N.N[.N...][-prerelease]``; fail-closed on malformed input."""
+    core, dash, pre = ver.partition("-")
+    parts = core.split(".")
+    if len(parts) < 2 or any(not p or not p.isdigit() for p in parts):
+        raise CheckError(f"bad-version {ver!r}")
+    if dash and (not pre or any(c.isspace() for c in pre)):
+        raise CheckError(f"bad-prerelease {ver!r}")
+    return ([int(p) for p in parts], pre or None)
+
+
+def ghcup_check_cmp_versions(a: tuple[list[int], str | None],
+                             b: tuple[list[int], str | None]) -> int:
+    """Three-way version comparison (numeric core, release beats prerelease)."""
+    (an, ap), (bn, bp) = a, b
+    n = max(len(an), len(bn))
+    pa, pb = an + [0] * (n - len(an)), bn + [0] * (n - len(bn))
+    if pa != pb:
+        return 1 if pa > pb else -1
+    if ap == bp:
+        return 0
+    if ap is None:
+        return 1
+    if bp is None:
+        return -1
+    return (ap > bp) - (ap < bp)
+
+
+def ghcup_check_parse_yaml(doc: str) -> dict[str, str]:
+    """Strict ``key: value`` snapshot parser; fail-closed on bad lines."""
+    out: dict[str, str] = {}
+    for line in doc.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        key, sep, value = stripped.partition(":")
+        if not sep or not key.strip():
+            raise CheckError(f"malformed-yaml-line: {line!r}")
+        out[key.strip()] = value.strip()
+    return out
+
+
+def ghcup_check_resolve_plan(
+        index: list[tuple[str, str, str, str]] | None = None
+        ) -> list[tuple[str, str]]:
+    """Reference plan: max-version selection with SHA-256 verification.
+
+    Raises ``CheckError`` fail-closed on same-version SHA conflicts,
+    tampered payloads, or malformed versions (mirrors the probe).
+    """
+    index = GHCUP_CHECK_INDEX if index is None else index
+    groups: dict[str, list[tuple[str, str, str, str]]] = {}
+    for entry in index:
+        groups.setdefault(entry[0], []).append(entry)
+    plan: list[tuple[str, str]] = []
+    for name, entries in groups.items():
+        best = entries[0]
+        for cand in entries[1:]:
+            c = ghcup_check_cmp_versions(
+                ghcup_check_parse_version(cand[1]),
+                ghcup_check_parse_version(best[1]))
+            if c > 0:
+                best = cand
+        for cand in entries:
+            if (ghcup_check_cmp_versions(
+                    ghcup_check_parse_version(cand[1]),
+                    ghcup_check_parse_version(best[1])) == 0
+                    and cand[3] != best[3]):
+                raise CheckError(f"sha-conflict: {name}")
+        if ghcup_check_sha256hex(best[2]) != best[3]:
+            raise CheckError(f"sha-mismatch: {name}")
+        plan.append((name, best[1]))
+    return plan
+
+
+def _check_render_meta(kvs: dict[str, str]) -> bytes:
+    """Normalized ``key: value`` document bytes (document order)."""
+    return "".join(f"{k}: {v}\n" for k, v in kvs.items()).encode("utf-8")
+
+
+def check_cli_expected(argv: list[str]) -> bytes:
+    """Python-oracle stdout for valid CLI invocations.
+
+    Raises ``CheckError`` fail-closed for invalid subcommands, missing
+    required arguments, unreadable/corrupt metadata files, and unknown
+    tools (mirrors the probe's exit contract).
+    """
+    if argv == ["--version"]:
+        return (GHCUP_CHECK_VERSION + "\n").encode("utf-8")
+    if argv == ["list"]:
+        plan = ghcup_check_resolve_plan()
+        selected = ",".join(f"{name}-{ver}" for name, ver in plan)
+        return (f"ghcup-list ok tools={len(plan)} "
+                f"selected={selected}\n").encode("utf-8")
+    if argv == ["metadata"]:
+        return _check_render_meta(
+            ghcup_check_parse_yaml(GHCUP_CHECK_META))
+    if len(argv) == 3 and argv[:2] == ["metadata", "--file"]:
+        try:
+            doc = Path(argv[2]).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise CheckError(f"cannot read file {argv[2]!r}: {exc}")
+        return _check_render_meta(ghcup_check_parse_yaml(doc))
+    if len(argv) == 2 and argv[0] == "show":
+        plan = ghcup_check_resolve_plan()
+        for name, ver in plan:
+            if name == argv[1]:
+                return f"{name}: {ver}\n".encode("utf-8")
+        raise CheckError(f"unknown tool {argv[1]!r}")
+    if argv in (["--help"], ["-h"], ["help"]):
+        return ghcup_check_usage()
+    if not argv:
+        raise CheckError("missing command (try 'help')")
+    if argv == ["show"]:
+        raise CheckError("'show' requires a tool argument")
+    if argv == ["metadata", "--file"]:
+        raise CheckError("'metadata --file' requires a PATH argument")
+    raise CheckError(f"unknown command {argv[0]!r}")
+
+
+GHCUP_CLI_PROBE_HS = r"""
+module Main (main) where
+
+import Control.Exception (IOException, catch)
+import Data.Bits (complement, rotateR, shiftL, shiftR, xor, (.&.), (.|.))
+import Data.Char (isDigit, isSpace, ord)
+import Data.List (foldl', intercalate, maximumBy)
+import Data.Ord (comparing)
+import Data.Word (Word8, Word32, Word64)
+import System.Environment (getArgs)
+import System.Exit (ExitCode(..), exitWith)
+import System.IO (hPutStrLn, stderr)
+
+k256 :: [Word32]
+k256 =
+  [ 0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5
+  , 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5
+  , 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3
+  , 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174
+  , 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc
+  , 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da
+  , 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7
+  , 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967
+  , 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13
+  , 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85
+  , 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3
+  , 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070
+  , 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5
+  , 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3
+  , 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208
+  , 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ]
+
+h256init :: [Word32]
+h256init =
+  [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a
+  , 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+  ]
+
+padMsg :: [Word8] -> [Word8]
+padMsg msg = msg ++ [0x80] ++ replicate padZeros 0x00 ++ lenBytes
+  where
+    bitLen :: Word64
+    bitLen = fromIntegral (length msg) * 8
+    padZeros = (56 - ((length msg + 1) `mod` 64)) `mod` 64
+    lenBytes = [fromIntegral (bitLen `shiftR` s) | s <- [56,48,40,32,24,16,8,0]]
+
+chunksOf :: Int -> [a] -> [[a]]
+chunksOf _ [] = []
+chunksOf n xs = take n xs : chunksOf n (drop n xs)
+
+bytesToWords :: [Word8] -> [Word32]
+bytesToWords [] = []
+bytesToWords (a:b:c:d:rest) =
+  (fromIntegral a `shiftL` 24 .|. fromIntegral b `shiftL` 16 .|.
+   fromIntegral c `shiftL` 8 .|. fromIntegral d) : bytesToWords rest
+bytesToWords _ = [0]
+
+smallSig0 :: Word32 -> Word32
+smallSig0 x = rotateR x 7 `xor` rotateR x 18 `xor` (x `shiftR` 3)
+
+smallSig1 :: Word32 -> Word32
+smallSig1 x = rotateR x 17 `xor` rotateR x 19 `xor` (x `shiftR` 10)
+
+compress :: [Word32] -> [Word8] -> [Word32]
+compress h chunk = zipWith (+) h [a',b',c',d',e',f',g',h']
+  where
+    w0 = bytesToWords chunk
+    w = w0 ++ [ smallSig1 (w !! (t-2)) + (w !! (t-7))
+              + smallSig0 (w !! (t-15)) + (w !! (t-16))
+              | t <- [16..63] ]
+    (a',b',c',d',e',f',g',h') =
+      foldl' step (h !! 0, h !! 1, h !! 2, h !! 3,
+                   h !! 4, h !! 5, h !! 6, h !! 7)
+                 (zip [0..63] w)
+    step (a,b,c,d,e,f,g,hh) (t, wt) = (t1 + t2, a, b, c, d + t1, e, f, g)
+      where
+        bigS1 = rotateR e 6 `xor` rotateR e 11 `xor` rotateR e 25
+        ch = (e .&. f) `xor` (complement e .&. g)
+        t1 = hh + bigS1 + ch + (k256 !! t) + wt
+        bigS0 = rotateR a 2 `xor` rotateR a 13 `xor` rotateR a 22
+        maj = (a .&. b) `xor` (a .&. c) `xor` (b .&. c)
+        t2 = bigS0 + maj
+
+sha256 :: [Word8] -> [Word8]
+sha256 msg = concatMap wordToBE final
+  where
+    final = foldl' compress h256init (chunksOf 64 (padMsg msg))
+    wordToBE w = [fromIntegral (w `shiftR` s) | s <- [24,16,8,0]]
+
+hexOf :: [Word8] -> String
+hexOf = concatMap (\b -> [hexChar (b `shiftR` 4), hexChar (b .&. 0x0f)])
+  where
+    hexChar w = "0123456789abcdef" !! fromIntegral w
+
+sha256hex :: String -> String
+sha256hex = hexOf . sha256 . map (fromIntegral . ord)
+
+data SemVer = SemVer [Int] (Maybe String) deriving (Eq, Show)
+
+instance Ord SemVer where
+  compare = cmpSemVer
+
+splitOn :: Char -> String -> [String]
+splitOn _ [] = [""]
+splitOn d (c:cs)
+  | c == d = "" : splitOn d cs
+  | otherwise = let (h:t) = splitOn d cs in (c:h) : t
+
+parseSemVer :: String -> Maybe SemVer
+parseSemVer s = case (splitOn '.' core, pre) of
+  (parts, rest)
+    | length parts >= 2 && all isNum parts && validPre rest ->
+        Just (SemVer (map read parts) (toPre rest))
+  _ -> Nothing
+  where
+    (core, pre) = break (== '-') s
+    isNum x = not (null x) && all isDigit x
+    validPre "" = True
+    validPre ('-':p) = not (null p) && all (not . isSpace) p
+    validPre _ = False
+    toPre "" = Nothing
+    toPre ('-':p) = Just p
+    toPre _ = Nothing
+
+padTo :: Int -> [Int] -> [Int]
+padTo n xs = xs ++ replicate (n - length xs) 0
+
+cmpSemVer :: SemVer -> SemVer -> Ordering
+cmpSemVer (SemVer a p) (SemVer b q) =
+  compare (padTo m a) (padTo m b) `mappend` comparePre p q
+  where
+    m = max (length a) (length b)
+    comparePre Nothing Nothing = EQ
+    comparePre Nothing (Just _) = GT
+    comparePre (Just _) Nothing = LT
+    comparePre (Just u) (Just v) = compare u v
+
+trim :: String -> String
+trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
+
+parseYamlKv :: String -> Either String [(String, String)]
+parseYamlKv = mapM go . filter keep . lines
+  where
+    keep l = case trim l of
+      "" -> False
+      (c : _) -> c /= '#'
+    go l = case break (== ':') (trim l) of
+      (k, ':':v)
+        | not (null (trim k)) -> Right (trim k, trim v)
+      _ -> Left ("malformed-yaml-line: " ++ l)
+
+data ToolEntry = ToolEntry
+  { teName :: String, teVer :: SemVer, tePayload :: String, teSha :: String }
+
+resolvePlan :: [ToolEntry] -> Either String [(String, SemVer)]
+resolvePlan entries = mapM pick (groupByName entries)
+  where
+    groupByName = foldl' ins []
+    ins acc e = case lookup (teName e) acc of
+      Nothing -> (teName e, [e]) : acc
+      Just _ -> map (\(n, es) -> if n == teName e then (n, e:es) else (n, es)) acc
+    pick (name, es) =
+      let best = maximumBy (comparing teVer) es
+          sameVer = filter ((== teVer best) . teVer) es
+      in if any ((/= teSha best) . teSha) sameVer
+           then Left ("sha-conflict: " ++ name)
+           else if sha256hex (tePayload best) /= teSha best
+                  then Left ("sha-mismatch: " ++ name)
+                  else Right (name, teVer best)
+
+showVer :: SemVer -> String
+showVer (SemVer parts Nothing) = intercalate "." (map show parts)
+showVer (SemVer parts (Just p)) = intercalate "." (map show parts) ++ "-" ++ p
+
+mustVer :: String -> SemVer
+mustVer s = case parseSemVer s of
+  Just v -> v
+  Nothing -> error ("bad seeded version: " ++ s)
+
+index :: [ToolEntry]
+index =
+  [ ToolEntry "ghc" (mustVer "9.12.2") "ghc-9.12.2-tarball-seed-v0-unused" ""
+  , ToolEntry "ghc" (mustVer "9.14.1")
+      "ghc-9.14.1-linux-aarch64-tarball-seed-v1"
+      "bc454e0c97058a9d66a762a99dd4a88b6ac693cdb6043843d84ea415f3391117"
+  , ToolEntry "cabal-install" (mustVer "3.17.0.0")
+      "cabal-install-3.17.0.0-plan-seed-v1"
+      "798f0a969d52487da1fe41a61f79a5f6ca94af06a607e0ba902175e6d5e6dcc8"
+  , ToolEntry "hls" (mustVer "2.9.0.1")
+      "hls-2.9.0.1-exe-seed-v1"
+      "02b4cdbcc58f8d26ffc341b80122010fd28c5ac3d5ae51349318437c6862ebb3"
+  , ToolEntry "hls" (mustVer "2.8.0.0") "hls-2.8.0.0-exe-seed-v0-unused" ""
+  ]
+
+sampleMeta :: String
+sampleMeta = unlines
+  [ "# ghcup metadata snapshot (seeded)"
+  , "tool: ghc"
+  , "version: 9.14.1"
+  , "url: https://downloads.haskell.org/ghc-9.14.1.tar.xz"
+  , "sha256: bc454e0c97058a9d66a762a99dd4a88b6ac693cdb6043843d84ea415f3391117"
+  ]
+
+versionLine :: String
+versionLine = "ghcup 0.1.9"
+
+usageDoc :: String
+usageDoc = unlines
+  [ "usage: ghcup-cli [--version] <command>"
+  , ""
+  , "commands:"
+  , "  list"
+  , "  metadata [--file PATH]"
+  , "  show <tool>"
+  , "  help"
+  ]
+
+failWith :: Int -> String -> IO a
+failWith code msg = hPutStrLn stderr ("ghcup-cli: " ++ msg)
+  >> exitWith (if code == 2 then ExitFailure 2 else ExitFailure 1)
+
+doList :: IO ()
+doList = case resolvePlan index of
+  Right picks ->
+    let ordered = reverse picks
+    in putStrLn ("ghcup-list ok tools=" ++ show (length ordered)
+          ++ " selected=" ++ intercalate ","
+               (map (\(n, v) -> n ++ "-" ++ showVer v) ordered))
+  Left err -> failWith 1 err
+
+doShow :: String -> IO ()
+doShow tool = case resolvePlan index of
+  Left err -> failWith 1 err
+  Right picks -> case lookup tool (reverse picks) of
+    Just v -> putStrLn (tool ++ ": " ++ showVer v)
+    Nothing -> failWith 1 ("unknown tool '" ++ tool ++ "'")
+
+doMetadata :: IO ()
+doMetadata = case parseYamlKv sampleMeta of
+  Left err -> failWith 1 err
+  Right kvs -> mapM_ (\(k, v) -> putStrLn (k ++ ": " ++ v)) kvs
+
+doMetaFile :: FilePath -> IO ()
+doMetaFile path = do
+  content <- catch (readFile path) missing
+  case parseYamlKv content of
+    Left err -> failWith 1 err
+    Right kvs -> mapM_ (\(k, v) -> putStrLn (k ++ ": " ++ v)) kvs
+  where
+    missing :: IOException -> IO String
+    missing _ = failWith 1 ("cannot read file '" ++ path ++ "'") >> return ""
+
+main :: IO ()
+main = do
+  args <- getArgs
+  case args of
+    ["--version"] -> putStrLn versionLine
+    ["list"] -> doList
+    ["metadata"] -> doMetadata
+    ["metadata", "--file", path] -> doMetaFile path
+    ["show", tool] -> doShow tool
+    ["--help"] -> putStr usageDoc
+    ["-h"] -> putStr usageDoc
+    ["help"] -> putStr usageDoc
+    [] -> failWith 2 "missing command (try 'help')"
+    ["show"] -> failWith 2 "'show' requires a tool argument"
+    ["metadata", "--file"] ->
+      failWith 2 "'metadata --file' requires a PATH argument"
+    (cmd : _) -> failWith 1 ("unknown command '" ++ cmd ++ "'")
+"""
+
+
+#: Valid CLI cases exercised byte-identically by ``run_check``.
+CHECK_VALID_CASES: list[list[str]] = [
+    ["--version"],
+    ["list"],
+    ["metadata"],
+    ["show", "ghc"],
+    ["show", "cabal-install"],
+    ["show", "hls"],
+    ["--help"],
+    ["help"],
+]
+
+#: Invalid CLI cases: (argv, expected exit code, stderr needle).
+CHECK_INVALID_CASES: list[tuple[list[str], int, str]] = [
+    (["frobnicate"], 1, "unknown command"),
+    ([], 2, "missing command"),
+    (["show"], 2, "requires a tool argument"),
+    (["metadata", "--file"], 2, "requires a PATH argument"),
+    (["show", "no-such-tool"], 1, "unknown tool"),
+]
+
+
+def _check_compiler() -> str:
+    """Locate an executable ``ghc`` for the ``--check`` probe compile."""
+    found = shutil.which("ghc")
+    if found:
+        return found
+    cand = ORACLE / "bin/ghc"
+    if cand.is_file():
+        return str(cand)
+    return ""
+
+
+def run_check() -> int:
+    """End-to-end flagship CLI acceptance (``--check``).
+
+    Compiles ``GHCUP_CLI_PROBE_HS`` with the available ``ghc`` (real
+    ``.hs`` compilation), requires byte-identical stdout with the Python
+    oracle on every valid subcommand, and requires deterministic
+    non-zero exits (with stable stderr needles) on invalid subcommands,
+    missing arguments, and corrupt/unreadable metadata. A
+    ``jvm-unknown-java25-ghc`` differential leg runs when that toolchain
+    is installed; otherwise the JVM leg is an explicit skip, not claimed
+    evidence. Exit 0 on success, 1 on a divergence/refusal failure, 2 on
+    a missing-tool usage/environment error.
+    """
+    ghc = _check_compiler()
+    if not ghc:
+        print("eco-ghcup --check: no executable ghc on PATH or pinned "
+              "oracle", file=sys.stderr)
+        return 2
+    failures: list[str] = []
+    passed = 0
+    jvm_status = "skip (jvm-unknown-java25-ghc not installed)"
+    with tempfile.TemporaryDirectory(prefix="eco-ghcup-check-") as tmp:
+        work = Path(tmp)
+        src = work / "Main.hs"
+        src.write_text(GHCUP_CLI_PROBE_HS, encoding="utf-8")
+        exe = work / "ghcup-cli"
+
+        def cli(argv: list[str]) -> subprocess.CompletedProcess | None:
+            try:
+                return _run([str(exe), *argv], work, 60)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                failures.append(f"{' '.join(argv) or '(no args)'}: "
+                                f"spawn failed: {exc}")
+                return None
+
+        try:
+            r = _run([ghc, "-O1", "--make", str(src), "-o", str(exe)],
+                     work, 300)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"eco-ghcup --check: probe compile spawn failed: {exc}",
+                  file=sys.stderr)
+            return 1
+        if r.returncode != 0 or not exe.is_file():
+            tail = (_dec(r.stderr) + _dec(r.stdout)).strip().splitlines()
+            detail = "; ".join(ln.strip() for ln in tail[-4:]
+                               if ln.strip())[:400]
+            print(f"eco-ghcup --check: probe compile failed: {detail}",
+                  file=sys.stderr)
+            return 1
+        # Positive leg: every valid subcommand is byte-identical.
+        for argv in CHECK_VALID_CASES:
+            try:
+                expected = check_cli_expected(argv)
+            except CheckError as exc:
+                failures.append(f"{' '.join(argv)}: oracle refused a "
+                                f"valid case: {exc}")
+                continue
+            rec = cli(argv)
+            if rec is None:
+                continue
+            if rec.returncode != 0:
+                failures.append(
+                    f"{' '.join(argv)}: exit {rec.returncode}: "
+                    f"{_dec(rec.stderr).strip()[:200]}")
+            elif not check_stdout_equal(expected, bytes(rec.stdout or b"")):
+                failures.append(f"{' '.join(argv)}: stdout divergence")
+            else:
+                passed += 1
+        # Positive leg: ``metadata --file`` over the seeded snapshot.
+        good = work / "good.meta"
+        good.write_text(GHCUP_CHECK_META, encoding="utf-8")
+        argv = ["metadata", "--file", str(good)]
+        try:
+            expected = check_cli_expected(argv)
+        except CheckError as exc:
+            failures.append(f"metadata --file (valid): oracle refused: {exc}")
+            expected = b""
+        if expected:
+            rec = cli(argv)
+            if rec is not None:
+                if rec.returncode != 0 or not check_stdout_equal(
+                        expected, bytes(rec.stdout or b"")):
+                    failures.append("metadata --file (valid): divergence")
+                else:
+                    passed += 1
+        # Negative leg: invalid inputs fail closed with stable exits.
+        for argv, code, needle in CHECK_INVALID_CASES:
+            rec = cli(argv)
+            if rec is None:
+                continue
+            if rec.returncode != code:
+                failures.append(
+                    f"{' '.join(argv) or '(no args)'}: exit "
+                    f"{rec.returncode} != {code}")
+            elif needle.encode("utf-8") not in bytes(rec.stderr or b""):
+                failures.append(
+                    f"{' '.join(argv) or '(no args)'}: stderr needle "
+                    f"{needle!r} absent")
+            else:
+                passed += 1
+        # Negative leg: corrupt and unreadable metadata files.
+        bad = work / "bad.meta"
+        bad.write_text("tool ghc\n", encoding="utf-8")
+        rec = cli(["metadata", "--file", str(bad)])
+        if rec is not None:
+            if rec.returncode != 1 or b"malformed-yaml-line" not in bytes(
+                    rec.stderr or b""):
+                failures.append("metadata --file (corrupt): not refused")
+            else:
+                passed += 1
+        rec = cli(["metadata", "--file", str(work / "absent.meta")])
+        if rec is not None:
+            if rec.returncode != 1 or b"cannot read file" not in bytes(
+                    rec.stderr or b""):
+                failures.append("metadata --file (missing): not refused")
+            else:
+                passed += 1
+        # Negative leg: the oracle refuses exactly what the binary refuses.
+        oracle_bad: list[list[str]] = (
+            [argv for argv, _code, _needle in CHECK_INVALID_CASES]
+            + [["show", "no-such-tool"]])
+        for argv in oracle_bad:
+            try:
+                check_cli_expected(argv)
+                failures.append(f"oracle accepted "
+                                f"{' '.join(argv) or '(no args)'}")
+            except CheckError:
+                passed += 1
+        for doc in ("tool ghc\n", ": novalue\n"):
+            try:
+                ghcup_check_parse_yaml(doc)
+                failures.append(f"oracle accepted corrupt doc {doc!r}")
+            except CheckError:
+                passed += 1
+        # JVM differential leg when the backend toolchain is installed.
+        jvm = shutil.which("jvm-unknown-java25-ghc")
+        if jvm:
+            jvm_src = work / "JvmMain.hs"
+            jvm_src.write_text(GHCUP_CLI_PROBE_HS, encoding="utf-8")
+            jvm_exe = work / "ghcup-cli-jvm"
+            try:
+                jr = _run([jvm, "-O1", "--make", str(jvm_src),
+                           "-o", str(jvm_exe)], work, 600)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                failures.append(f"jvm probe compile spawn failed: {exc}")
+                jr = None
+            if jr is not None:
+                if jr.returncode != 0 or not jvm_exe.is_file():
+                    failures.append("jvm probe compile failed")
+                else:
+                    ok = True
+                    for argv in (["--version"], ["list"]):
+                        try:
+                            expected = check_cli_expected(argv)
+                            run = _run([str(jvm_exe), *argv], work, 120)
+                        except (OSError, subprocess.TimeoutExpired) as exc:
+                            failures.append(f"jvm {' '.join(argv)} spawn "
+                                            f"failed: {exc}")
+                            ok = False
+                            break
+                        if run.returncode != 0 or not check_stdout_equal(
+                                expected, bytes(run.stdout or b"")):
+                            failures.append(f"jvm {' '.join(argv)}: "
+                                            "divergence")
+                            ok = False
+                            break
+                    jvm_status = ("pass (byte-identical --version/list)"
+                                  if ok else "FAIL (see above)")
+                    if ok:
+                        passed += 1
+    if failures:
+        for problem in failures:
+            print(f"eco-ghcup --check: {problem}", file=sys.stderr)
+        print(f"eco-ghcup: --check FAIL "
+              f"({passed} legs passed, {len(failures)} failed; "
+              f"jvm: {jvm_status})", file=sys.stderr)
+        return 1
+    print(f"eco-ghcup: --check PASS ({passed} legs; jvm: {jvm_status})")
+    return 0
+
+
 def summarize(inputs: dict[str, str], batches: list[dict], classes: dict,
               slices: list[dict], ffi: dict, ghcup: dict,
               pkgdb: dict | None = None) -> dict:
@@ -1899,6 +2598,7 @@ def render_report(summary: dict) -> str:
     A("## Reproduce")
     A("")
     A("```")
+    A("python3 scripts/eco_ghcup.py --check")
     A("python3 scripts/eco_ghcup.py --mode full --allow-user-c-ffi "
       "--work /tmp/eco-ghcup-work")
     A("python3 -m unittest discover -s tests -p \"test_eco_ghcup.py\" -v")
@@ -1926,7 +2626,13 @@ def main(argv: list[str] | None = None) -> int:
                     "(default <work>/ECO-GHCUP.md)")
     ap.add_argument("--allow-user-c-ffi", action="store_true",
                     help="set -Dghcjvm.allowUserFfi=true for JVM compiles")
+    ap.add_argument("--check", action="store_true",
+                    help="flagship CLI acceptance: compile the real .hs "
+                    "ghcup-cli probe and verify byte-identical CLI "
+                    "differential output (ignores --mode)")
     args = ap.parse_args(argv)
+    if args.check:
+        return run_check()
     work = Path(args.work)
     work.mkdir(parents=True, exist_ok=True)
     out_dir = Path(args.out) if args.out else work / "jstg"
