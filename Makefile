@@ -7251,7 +7251,7 @@ check-x86_64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> x86-64 CodeA
 	MSTG_X86_64_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-x86_64-native" \
 	  timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/x86_64-codegen-check" +RTS -N2 -M1024m -RTS
 
-.PHONY: check-riscv64-codegen check-wasmgc-writer check-wasmgc-closure-slice check-wasmgc-jsffi-abi check-wasmgc-exn-dispatch check-wasmgc-simd-tables check-wasmgc-phase2 check-multiarch-native check-stg-multitarget check-arm32-mstg-direct check-clr-bench check-mstg-omni check-bitcode-pipe check-pure-jvm-suite check-declscc-multitarget check-declscc-granular-cutoff
+.PHONY: check-riscv64-codegen check-wasmgc-writer check-wasmgc-closure-slice check-wasmgc-jsffi-abi check-wasmgc-exn-dispatch check-wasmgc-simd-tables check-wasmgc-phase2 check-multiarch-native check-stg-multitarget check-arm32-mstg-direct check-clr-bench check-mstg-omni check-bitcode-pipe check-pure-jvm-suite check-declscc-multitarget check-declscc-granular-cutoff check-declscc-wave-sched
 check-riscv64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> RISC-V RV64IM CodeAtom -> direct ELF64 PIE compiler & Rv64SimOracle suite (778 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/rv64-cli-obj" "$(BUILD_ROOT)/native-cli/rv64-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -7510,6 +7510,18 @@ check-declscc-granular-cutoff: ## Build and run the fine-grained DeclSCC increme
 	PINNED_LIBDIR="$$(timeout -k 5 30 "$(PINNED_GHC)" --print-libdir)"; \
 	timeout -k 5 120 "$(BUILD_ROOT)/native-cli/bin/declscc-granular-cutoff-check" \
 	  --ghc-libdir="$$PINNED_LIBDIR" +RTS -N2 -M2048m -RTS
+
+.PHONY: check-declscc-wave-sched
+check-declscc-wave-sched: ## Build and run the parallel Decl-SCC wave scheduler + cross-unit re-export ABI verifier suite (42 checks, canonical waves, permutation-identical digests)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/declscc-wave-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers \
+	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
+	  -main-is Main native-hs/declscc/DeclSccWaveSchedCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-wave-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-wave-sched-check"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/declscc-wave-sched-check" +RTS -N2 -M512m -RTS
 
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
