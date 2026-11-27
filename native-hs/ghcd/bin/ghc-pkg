@@ -1,0 +1,261 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# ghc-pkg: stock `ghc-pkg` drop-in over `.pkg-cas` / package-db metadata.
+#
+# Cabal and configure scripts query `$PREFIX/bin/ghc-pkg` for the unit
+# database: `--version`, `--numeric-version`, `list`, `field`, and
+# `describe` (plus `dump`) are answered here by reading installed
+# `package.conf.d` `InstalledPackageInfo` files. The default database is
+# `$PREFIX/lib/package.conf.d`; extra databases come from repeatable
+# `--package-db DIR` flags and colon-separated `$GHC_PACKAGE_PATH`.
+#
+# Anything else (unknown commands, unknown flags, missing databases, or
+# queries matching no unit) fails closed on stderr with a nonzero exit
+# and zero stdout bytes. Zero Python on this path (INV-COMP-006): POSIX
+# sh plus `sed` only.
+set -eu
+
+PROJECT_GHC_VERSION="9.14.1"
+
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PREFIX=$(CDPATH= cd -- "$SELF_DIR/.." && pwd)
+DEFAULT_DB="$PREFIX/lib/package.conf.d"
+
+usage() {
+  # $1 (optional): error line printed before the usage text.
+  if [ "${1-}" != "" ]; then
+    printf '%s\n' "ghc-pkg: $1" >&2
+  fi
+  cat >&2 <<EOF
+usage: ghc-pkg [--package-db DIR]... [--global] [--user] COMMAND
+       ghc-pkg (--version | --numeric-version | --help | -h)
+  list [FILTER] [--names-only] [--simple-output]
+                      list installed units (optional substring FILTER)
+  field UNIT FIELD [--simple-output]
+                      print FIELD lines of units matching UNIT
+  describe UNIT       print full registration files of units matching UNIT
+  dump                print all registration files in the selected DBs
+Databases: $DEFAULT_DB [--package-db DIR]... [\$GHC_PACKAGE_PATH]
+EOF
+  if [ "${1-}" != "" ]; then exit 2; else exit 0; fi
+}
+
+conf_field() {
+  # $1 = file, $2 = field name: print the field value, trailing blank trimmed.
+  sed -n -e "s/^$2:[[:space:]]*//p" "$1" | head -n 1 | sed -e 's/[[:space:]]*$//'
+}
+
+unit_id() {
+  # $1 = file: print "<name>-<version>" or "" when unparseable.
+  name=$(conf_field "$1" "name")
+  ver=$(conf_field "$1" "version")
+  if [ "${name-}" = "" ] || [ "${ver-}" = "" ]; then
+    printf ''
+  else
+    printf '%s-%s' "$name" "$ver"
+  fi
+}
+
+unit_matches() {
+  # $1 = file, $2 = pattern: match against id or bare name (substring).
+  pat="$2"
+  id=$(unit_id "$1")
+  name=$(conf_field "$1" "name")
+  case "$id" in *"$pat"*) return 0 ;; esac
+  case "$name" in *"$pat"*) return 0 ;; esac
+  return 1
+}
+
+EXTRA_DBS=""
+USE_GLOBAL=1
+SIMPLE=0
+NAMES_ONLY=0
+CMD=""
+CMD_ARGS=""
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --version)
+      printf 'GHC package manager version %s\n' "$PROJECT_GHC_VERSION"
+      exit 0 ;;
+    --numeric-version)
+      printf '%s\n' "$PROJECT_GHC_VERSION"
+      exit 0 ;;
+    -h|--help) usage ;;
+    --package-db)
+      if [ "${2-}" = "" ]; then usage "missing directory for --package-db"; fi
+      EXTRA_DBS="$EXTRA_DBS${EXTRA_DBS:+:}$2"; shift 2 ;;
+    --package-db=*) EXTRA_DBS="$EXTRA_DBS${EXTRA_DBS:+:}${1#--package-db=}"; shift ;;
+    --global|--global-package-db) USE_GLOBAL=1; shift ;;
+    --no-user-package-db) shift ;;
+    --user) shift ;;
+    --simple-output) SIMPLE=1; shift ;;
+    --names-only) NAMES_ONLY=1; shift ;;
+    --*) usage "refusing unknown flag $1" ;;
+    -*) usage "refusing unknown flag $1" ;;
+    *)
+      if [ "$CMD" = "" ]; then CMD="$1"; else CMD_ARGS="$CMD_ARGS${CMD_ARGS:+ }$1"; fi
+      shift ;;
+  esac
+done
+
+if [ "$CMD" = "" ]; then
+  usage "no command given (expected list, field, describe, or dump)"
+fi
+
+DBS=""
+if [ "$USE_GLOBAL" -eq 1 ]; then
+  DBS="$DEFAULT_DB"
+fi
+if [ "${GHC_PACKAGE_PATH-}" != "" ]; then
+  DBS="$DBS${DBS:+:}$GHC_PACKAGE_PATH"
+fi
+if [ "$EXTRA_DBS" != "" ]; then
+  DBS="$DBS${DBS:+:}$EXTRA_DBS"
+fi
+
+FOUND_DB=0
+CHECKED=""
+OLD_IFS="$IFS"
+IFS=":"
+# shellcheck disable=SC2162
+for db in $DBS; do
+  IFS="$OLD_IFS"
+  if [ "$db" = "" ]; then continue; fi
+  case "$CHECKED" in *"|$db|"*) continue ;; esac
+  CHECKED="$CHECKED|$db|"
+  if [ -d "$db" ]; then
+    FOUND_DB=1
+  else
+    # An explicitly requested --package-db that does not exist is fatal;
+    # a missing default/user DB is skipped so partial layouts still work.
+    case ":$EXTRA_DBS:" in *":$db:"*)
+      printf '%s\n' "ghc-pkg: package db does not exist: $db" >&2
+      exit 1 ;;
+    esac
+  fi
+done
+IFS="$OLD_IFS"
+
+if [ "$FOUND_DB" -eq 0 ]; then
+  printf '%s\n' "ghc-pkg: no package database found (looked in $DEFAULT_DB)" >&2
+  exit 1
+fi
+
+conf_db_loop_pre() {
+  # Begin a colon-split iteration over $DBS that tolerates spaces in $db.
+  # Call sites follow this with: for db in $DBS; do ...; done; conf_db_loop_post
+  OLD_LOOP_IFS="$IFS"
+  IFS=":"
+}
+
+conf_db_loop_post() {
+  IFS="$OLD_LOOP_IFS"
+}
+
+case "$CMD" in
+  list)
+    FILTER=""
+    for a in $CMD_ARGS; do
+      case "$FILTER" in "") FILTER="$a" ;; *) usage "list takes at most one FILTER" ;; esac
+    done
+    if [ "$SIMPLE" -eq 1 ] || [ "$NAMES_ONLY" -eq 1 ]; then
+      conf_db_loop_pre
+      for db in $DBS; do
+        if [ "$db" = "" ] || [ ! -d "$db" ]; then continue; fi
+        for f in "$db"/*.conf; do
+          if [ ! -f "$f" ]; then continue; fi
+          id=$(unit_id "$f")
+          if [ "$id" = "" ]; then continue; fi
+          case "$FILTER" in "") ;; *) unit_matches "$f" "$FILTER" || continue ;; esac
+          if [ "$NAMES_ONLY" -eq 1 ]; then conf_field "$f" "name"; else printf '%s\n' "$id"; fi
+        done
+      done
+      conf_db_loop_post
+    else
+      OLD_IFS3="$IFS"
+      IFS=":"
+      for db in $DBS; do
+        IFS="$OLD_IFS3"
+        if [ "$db" = "" ] || [ ! -d "$db" ]; then continue; fi
+        printf '%s:\n' "$db"
+        for f in "$db"/*.conf; do
+          if [ ! -f "$f" ]; then continue; fi
+          id=$(unit_id "$f")
+          if [ "$id" = "" ]; then continue; fi
+          case "$FILTER" in "") ;; *) unit_matches "$f" "$FILTER" || continue ;; esac
+          printf '    %s\n' "$id"
+        done
+      done
+      IFS="$OLD_IFS3"
+    fi
+    exit 0 ;;
+  field)
+    set -- $CMD_ARGS
+    if [ "$#" -ne 2 ]; then
+      usage "field needs exactly UNIT and FIELD (got: $CMD_ARGS)"
+    fi
+    MATCHED=0
+    conf_db_loop_pre
+    for db in $DBS; do
+      if [ "$db" = "" ] || [ ! -d "$db" ]; then continue; fi
+      for f in "$db"/*.conf; do
+        if [ ! -f "$f" ]; then continue; fi
+        if unit_matches "$f" "$1"; then
+          MATCHED=1
+          if [ "$SIMPLE" -eq 1 ]; then
+            conf_field "$f" "$2"
+          else
+            val=$(conf_field "$f" "$2")
+            printf '%s: %s\n' "$2" "$val"
+          fi
+        fi
+      done
+    done
+    conf_db_loop_post
+    if [ "$MATCHED" -eq 0 ]; then
+      printf '%s\n' "ghc-pkg: no package matches '$1'" >&2
+      exit 1
+    fi
+    exit 0 ;;
+  describe)
+    set -- $CMD_ARGS
+    if [ "$#" -ne 1 ]; then
+      usage "describe needs exactly UNIT (got: $CMD_ARGS)"
+    fi
+    MATCHED=0
+    conf_db_loop_pre
+    for db in $DBS; do
+      if [ "$db" = "" ] || [ ! -d "$db" ]; then continue; fi
+      for f in "$db"/*.conf; do
+        if [ ! -f "$f" ]; then continue; fi
+        if unit_matches "$f" "$1"; then
+          MATCHED=1
+          cat -- "$f"
+        fi
+      done
+    done
+    conf_db_loop_post
+    if [ "$MATCHED" -eq 0 ]; then
+      printf '%s\n' "ghc-pkg: cannot find package '$1'" >&2
+      exit 1
+    fi
+    exit 0 ;;
+  dump)
+    if [ "$CMD_ARGS" != "" ]; then
+      usage "dump takes no arguments (got: $CMD_ARGS)"
+    fi
+    conf_db_loop_pre
+    for db in $DBS; do
+      if [ "$db" = "" ] || [ ! -d "$db" ]; then continue; fi
+      for f in "$db"/*.conf; do
+        if [ ! -f "$f" ]; then continue; fi
+        cat -- "$f"
+        printf '\n---\n'
+      done
+    done
+    conf_db_loop_post
+    exit 0 ;;
+  *)
+    usage "refusing unknown command $CMD" ;;
+esac

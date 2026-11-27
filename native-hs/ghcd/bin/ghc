@@ -1,0 +1,125 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# ghc: stock-GHC drop-in backed by `jvm-unknown-java25-ghc-java`.
+#
+# Cabal, editors, and CI scripts invoke `$PREFIX/bin/ghc` with stock GHC
+# flags. Version probes (`--numeric-version`, `--version`, `--info`,
+# `--print-libdir`, `--print-global-package-db`) are answered here from
+# the pinned project GHC version so they work with no backend present.
+# Every other invocation (compile, `--make`, `-c`, `-o`, `-O0`/`-O1`/`-O2`,
+# `-prof`, `-package-db`, ...) is forwarded verbatim to the sibling
+# `jvm-unknown-java25-ghc-java` launcher; when that backend is absent the
+# wrapper fails closed on stderr with a nonzero exit and zero stdout.
+#
+# Self-locating: the install prefix is resolved from this script's own
+# path, so the installer copies this file verbatim (no substitution step
+# to get wrong). Zero Python on this path (INV-COMP-006): POSIX sh plus
+# exec only, so the wrapper works with `python3` absent or broken.
+set -eu
+
+PROJECT_GHC_VERSION="9.14.1"
+
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PREFIX=$(CDPATH= cd -- "$SELF_DIR/.." && pwd)
+LIBDIR="$PREFIX/lib"
+GLOBAL_DB="$PREFIX/lib/package.conf.d"
+JAVA_BACKEND="$PREFIX/bin/jvm-unknown-java25-ghc-java"
+
+usage() {
+  # $1 (optional): error line printed before the usage text.
+  if [ "${1-}" != "" ]; then
+    printf '%s\n' "ghc: $1" >&2
+  fi
+  cat >&2 <<EOF
+usage: ghc [--numeric-version | --version | --info |
+            --print-libdir | --print-global-package-db | --help]
+       ghc [--make] [-c] [-o FILE] [-O0|-O1|-O2] [FLAGS...] FILES...
+  --numeric-version   bare project GHC version number
+  --version           stock-compatible GHC version banner
+  --info              stock-compatible GHC info list (includes LibDir)
+  --print-libdir      print $LIBDIR
+  --print-global-package-db
+                      print $GLOBAL_DB
+Compile flags are forwarded verbatim to:
+  $JAVA_BACKEND
+EOF
+  if [ "${1-}" != "" ]; then exit 2; else exit 0; fi
+}
+
+print_info() {
+  cat <<EOF
+ [("Project name","The Glorious Glasgow Haskell Compilation System")
+ ,("Project version","$PROJECT_GHC_VERSION")
+ ,("Project Git commit id","jvm-ghc-dropin")
+ ,("GHC version","$PROJECT_GHC_VERSION")
+ ,("GHC licence","BSD-3-Clause")
+ ,("GHC copyright","1993-2026 The GHC Team")
+ ,("LibDir","$LIBDIR")
+ ,("Global Package DB","$GLOBAL_DB")
+ ,("Target platform","aarch64-apple-darwin")
+ ,("Target word size in bits","64")
+ ,("Target arch OS","darwin")
+ ,("Have interpreter","YES")
+ ,("Have native code generator","YES")
+ ,("Target default backend","JVM via ghcd")
+ ,("Support parallel --make","YES")
+ ,("Support reexported-modules","YES")
+ ,("Support thinning and renaming package flags","YES")
+ ,("Support Backpack","YES")
+ ,("Uses unit IDs","YES")
+ ,("Debug on","NO")
+ ]
+EOF
+}
+
+WANT_NUMERIC=0
+WANT_VERSION=0
+WANT_INFO=0
+WANT_LIBDIR=0
+WANT_GLOBAL_DB=0
+
+for arg in "$@"; do
+  case "$arg" in
+    --numeric-version) WANT_NUMERIC=1 ;;
+    --version|-V) WANT_VERSION=1 ;;
+    --info) WANT_INFO=1 ;;
+    --print-libdir) WANT_LIBDIR=1 ;;
+    --print-global-package-db) WANT_GLOBAL_DB=1 ;;
+    -h|--help) usage ;;
+  esac
+done
+
+if [ "$WANT_NUMERIC" -eq 1 ]; then
+  printf '%s\n' "$PROJECT_GHC_VERSION"
+  exit 0
+fi
+if [ "$WANT_VERSION" -eq 1 ]; then
+  printf 'The Glorious Glasgow Haskell Compilation System, version %s\n' "$PROJECT_GHC_VERSION"
+  exit 0
+fi
+if [ "$WANT_INFO" -eq 1 ]; then
+  print_info
+  exit 0
+fi
+if [ "$WANT_LIBDIR" -eq 1 ]; then
+  printf '%s\n' "$LIBDIR"
+  exit 0
+fi
+if [ "$WANT_GLOBAL_DB" -eq 1 ]; then
+  printf '%s\n' "$GLOBAL_DB"
+  exit 0
+fi
+
+if [ "$#" -eq 0 ]; then
+  usage "no input files (version probes need no backend)"
+fi
+
+# Compilation path: hand off verbatim to the sibling Java backend so its
+# stdout, stderr, and exit status reach the caller unchanged.
+if [ -f "$JAVA_BACKEND" ] && [ -x "$JAVA_BACKEND" ]; then
+  exec "$JAVA_BACKEND" "$@"
+fi
+
+printf '%s\n' "ghc: compilation backend not found (looked in $JAVA_BACKEND)" >&2
+printf '%s\n' "ghc: version probes (--numeric-version, --version, --info, --print-libdir) work without a backend" >&2
+exit 1

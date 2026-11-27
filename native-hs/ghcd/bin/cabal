@@ -1,0 +1,128 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# cabal: stock `cabal-install` drop-in over the `ghc`/`ghc-pkg` shims.
+#
+# Developers and CI invoke `$PREFIX/bin/cabal` with stock cabal-install
+# flags. Version probes (`--version`, `--numeric-version`) are answered
+# here so they work with no system cabal present. Every other invocation
+# is forwarded to the first system `cabal` found on `$PATH` (skipping this
+# wrapper itself), with `--with-compiler=$PREFIX/bin/ghc` and
+# `--with-hc-pkg=$PREFIX/bin/ghc-pkg` injected for build-like subcommands
+# unless the caller already passed them. When no system cabal exists the
+# wrapper fails closed on stderr with a nonzero exit, zero stdout bytes,
+# and an actionable diagnostic.
+#
+# Self-locating: the install prefix is resolved from this script's own
+# path, so the installer copies this file verbatim (no substitution step
+# to get wrong). Zero Python on this path (INV-COMP-006): POSIX sh plus
+# exec only, so the wrapper works with `python3` absent or broken.
+set -eu
+
+CABAL_VERSION="3.12.1.0"
+
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PREFIX=$(CDPATH= cd -- "$SELF_DIR/.." && pwd)
+WITH_COMPILER="$PREFIX/bin/ghc"
+WITH_HC_PKG="$PREFIX/bin/ghc-pkg"
+
+usage() {
+  # $1 (optional): error line printed before the usage text.
+  if [ "${1-}" != "" ]; then
+    printf '%s\n' "cabal: $1" >&2
+  fi
+  cat >&2 <<EOF
+usage: cabal (--version | --numeric-version | --help | -h)
+       cabal COMMAND [FLAGS...]
+Build-like commands (build, test, run, repl, configure, install, ...)
+are forwarded to system cabal-install with:
+  --with-compiler=$WITH_COMPILER --with-hc-pkg=$WITH_HC_PKG
+unless already given. All other commands forward verbatim.
+EOF
+  if [ "${1-}" != "" ]; then exit 2; else exit 0; fi
+}
+
+for arg in "$@"; do
+  case "$arg" in
+    --numeric-version) printf '%s\n' "$CABAL_VERSION"; exit 0 ;;
+    --version)
+      printf 'cabal-install version %s\ncompiled using version %s of the Cabal library\n' \
+        "$CABAL_VERSION" "$CABAL_VERSION"
+      exit 0 ;;
+    -h|--help) usage ;;
+  esac
+done
+
+find_system_cabal() {
+  # Print the first `cabal` on PATH that is not this wrapper (or "" if none).
+  OLD_IFS="$IFS"
+  IFS=":"
+  # shellcheck disable=SC2162
+  for dir in $PATH; do
+    IFS="$OLD_IFS"
+    if [ "$dir" = "" ]; then dir="."; fi
+    cand="$dir/cabal"
+    if [ "$cand" != "$SELF_DIR/cabal" ] && [ -f "$cand" ] && [ -x "$cand" ]; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  IFS="$OLD_IFS"
+  printf ''
+  return 1
+}
+
+SYS_CABAL=$(find_system_cabal || true)
+if [ "${SYS_CABAL-}" = "" ]; then
+  printf '%s\n' "cabal: no system cabal-install found on PATH (this wrapper only supplies --version/--numeric-version)" >&2
+  printf '%s\n' "cabal: install cabal-install and retry, e.g. via ghcup (https://www.haskell.org/ghcup/)" >&2
+  exit 1
+fi
+
+# The subcommand is the first non-flag argument (stock `cabal` layout).
+SUB=""
+for arg in "$@"; do
+  case "$arg" in
+    -*) continue ;;
+    *) SUB="$arg"; break ;;
+  esac
+done
+
+case "$SUB" in
+  build|test|tests|run|repl|ghci|configure|install|exec|bench|benchmarks|\
+haddock|freeze|list-bin|v2-build|v2-test|v2-run|v2-repl|v2-configure|\
+v2-install|v2-exec|v2-bench|v2-haddock|v2-freeze|new-build|new-test|\
+new-run|new-repl|new-configure|new-install|new-exec|new-bench|new-haddock|\
+new-freeze)
+    NEED_INJECT=1 ;;
+  *) NEED_INJECT=0 ;;
+esac
+
+if [ "$NEED_INJECT" -eq 0 ]; then
+  exec "$SYS_CABAL" "$@"
+fi
+
+HAVE_COMPILER=0
+HAVE_HC_PKG=0
+PREV=""
+for arg in "$@"; do
+  case "$arg" in
+    --with-compiler=*) HAVE_COMPILER=1 ;;
+    --with-compiler) HAVE_COMPILER=1 ;;
+    --with-hc-pkg=*) HAVE_HC_PKG=1 ;;
+    --with-hc-pkg) HAVE_HC_PKG=1 ;;
+  esac
+  case "$PREV" in
+    --with-compiler) HAVE_COMPILER=1 ;;
+    --with-hc-pkg) HAVE_HC_PKG=1 ;;
+  esac
+  PREV="$arg"
+done
+
+if [ "$HAVE_COMPILER" -eq 0 ]; then
+  set -- "$@" "--with-compiler=$WITH_COMPILER"
+fi
+if [ "$HAVE_HC_PKG" -eq 0 ]; then
+  set -- "$@" "--with-hc-pkg=$WITH_HC_PKG"
+fi
+
+exec "$SYS_CABAL" "$@"
