@@ -215,7 +215,8 @@ funTag = -3
 -- | Black-hole tag: written by 'mstg.forceThunk' on entry to a thunk
 -- under evaluation and replaced by the indirection tag on completion
 -- (see Note [Thunk Blackholing and Update Frames]). Disjoint from
--- every other tag, so no existing tag switch can observe it: the
+-- every other tag (including the @-5@ parser token, see
+-- 'readTokTag'), so no existing tag switch can observe it: the
 -- only path that reads it aborts the program deterministically.
 bhTag :: Integer
 bhTag = -4
@@ -6220,9 +6221,12 @@ clockMonotonicBuiltin retTys = do
 -- * '$w$sreadNumber2' matches the pinned read-'Int' shape
 --   @($fReadInt2, minPrec, readEither7)@ (any other instance or
 --   continuation falls through to the honest refusal) and returns a
---   fresh two-object token (both objects carry a tag, @-4@, disjoint
---   from every tag the backend produces; 'mstg.forceThunk' passes it
---   through). The precision argument arrives in either
+--   fresh two-object token (both objects carry a tag, @-5@, disjoint
+--   from every tag the backend produces -- notably the black-hole tag
+--   @-4@, on which 'mstg.forceThunk' aborts; @-5@ falls through to
+--   the pass-through arm. See 'readTokTag' and Note [Thunk
+--   Blackholing and Update Frames]). The precision argument arrives
+--   in either
 --   pipeline-legitimate form: the foreign @ReadPrec.minPrec@
 --   external, or its manifest-constant home-unit alias (@Prec 0@
 --   re-homed under the linking module by StgToMstg, same occurrence
@@ -6264,10 +6268,13 @@ i128 :: LlvmType
 i128 = TyInt 128
 
 -- | Parser-token tag (see Note [Read-Int Token Lowering]): disjoint
--- from thunk (0), indirection (-1), file-handle (-2), function (-3)
--- and every positive data tag.
+-- from thunk (0), indirection (-1), file-handle (-2), function (-3),
+-- the black-hole tag (-4, see Note [Thunk Blackholing and Update
+-- Frames]) and every positive data tag. @-4@ is deliberately NOT
+-- reused here: 'mstg.forceThunk' aborts on it, so a token carrying
+-- it would misfire as @<<loop>>@ the first time the parser is run.
 readTokTag :: Integer
-readTokTag = -4
+readTokTag = -5
 
 -- | Constructor tags the integer core resolves per document.
 data IntTags = IntTags
@@ -8627,15 +8634,29 @@ emitMapLoop ctx loopName loopSig funCode funSig frees tags = do
 -- 'Eq' module, or carrying the '$s$' specialization marker GHC adds
 -- when specializing, top-level-shaped like every external reference),
 -- which proves the call really is an 'Eq'-class lookup rather than an
--- arbitrary same-shaped application. The key comparison
--- ('mstg.keyEq') is exact for every 'Eq' instance whose equality
--- coincides with structural equality over observable first-order
--- representations: 'Char'/'Int'/'Word' boxes compare by payload word
--- and list spines compare element-wise (so 'String' keys compare
--- exactly like 'eqString'). Anything else -- tuples, 'Float'/'Double'
--- boxes (where @NaN /= NaN@ breaks payload equality), 'Integer'
--- multi-constructor values, or differing key tags -- traps loudly
--- instead of guessing. A hand-written 'Eq' instance with
+-- arbitrary same-shaped application. The key comparison is split by
+-- position (see 'emitLookupKeyEq' and 'emitLookupKeyEqBox') because
+-- document constructor tags are numbered per tycon and collide:
+-- @[]@, 'C#', 'I#' and 'W#' boxes can all carry the same numeric tag
+-- (notably @1@), so a single tag-switching helper cannot tell a nil
+-- spine terminator from an element box. Comparing both levels in one
+-- helper returned @True@ for any two same-tag boxes without comparing
+-- payloads (the nil check fired first), which made misses descend
+-- into length-mismatch aborts and equal-length mismatches compare
+-- wrong -- observed live as a 'mstg.abort' in the parameter lookup of
+-- any 'lookup'-plus-'read' benchmark. 'mstg.keyEq' therefore operates
+-- only at SPINE level (@[]@ equals @[]@; @(:)@ recurses; anything else
+-- traps, since boxes never occupy spine positions by construction),
+-- and element heads compare through 'mstg.keyEqBox' (forced, same-tag
+-- gated, payload-word equality; a @(:)@ cell there is an ill-typed
+-- element and traps). The split is exact for every 'Eq' instance
+-- whose equality coincides with structural equality over observable
+-- first-order representations: 'Char'/'Int'/'Word' boxes compare by
+-- payload word and list spines compare element-wise (so 'String' keys
+-- compare exactly like 'eqString'). Anything else -- tuples,
+-- 'Float'/'Double' boxes (where @NaN /= NaN@ breaks payload equality),
+-- 'Integer' multi-constructor values, or differing key tags -- traps
+-- loudly instead of guessing. A hand-written 'Eq' instance with
 -- same-representation different-semantics (for example
 -- case-insensitive 'String' equality) would diverge from its method
 -- here; no such instance occurs at any canonical call site (every
@@ -8652,9 +8673,6 @@ emitMapLoop ctx loopName loopSig funCode funSig frees tags = do
 data LookupTags = LookupTags
   { lkCons :: Integer
   , lkNil :: Integer
-  , lkChar :: Integer
-  , lkIntBox :: Integer
-  , lkWordBox :: Integer
   , lkPair :: Integer
   , lkJust :: Integer
   , lkNothing :: Integer
@@ -8670,8 +8688,7 @@ resolveLookupTags ctx = do
   (justTag, _) <- findCon ctx (conIdent "GHC.Internal.Maybe" "Just")
   (nothingTag, _) <- findCon ctx (conIdent "GHC.Internal.Maybe" "Nothing")
   pure
-    (LookupTags (rtCons tags) (rtNil tags) (rtChar tags) (rtIBox tags)
-      (rtWBox tags) pairTag justTag nothingTag)
+    (LookupTags (rtCons tags) (rtNil tags) pairTag justTag nothingTag)
 
 -- | GHC-generated 'Eq' dictionary argument of a 'lookup' call (see
 -- Note [Structural Assoc Lookup]): the '$fEq' occurrence family from a
@@ -8715,20 +8732,25 @@ lookupBuiltin ctx args = case args of
 ensureLookupCore :: LookupTags -> M ()
 ensureLookupCore tags = do
   ensureHelper "mstg.keyEq" (emitLookupKeyEq tags)
+  ensureHelper "mstg.keyEqBox" (emitLookupKeyEqBox tags)
   ensureHelper "mstg.lookupLoop" (emitLookupLoop tags)
 
--- | @mstg.keyEq(a, b) -> i1@: structural key equality (see Note
--- [Structural Assoc Lookup]). Both sides are forced; differing tags
--- trap (ill-typed). 'Char'/'Int'/'Word' boxes compare by payload
--- word; @[]@ equals @[]@; @(:)@ compares heads then tails
--- recursively; anything else traps loudly.
+-- | @mstg.keyEq(a, b) -> i1@: structural key equality at SPINE level
+-- (see Note [Structural Assoc Lookup]). Both sides are forced;
+-- differing tags trap (ill-typed). @[]@ equals @[]@; @(:)@ compares
+-- heads with 'mstg.keyEqBox' and tails recursively with 'mstg.keyEq';
+-- anything else traps loudly. Boxes never reach this helper: element
+-- positions lower through 'mstg.keyEqBox', so a box tag here is an
+-- ill-typed key and traps instead of miscomparing (see Note
+-- [Structural Assoc Lookup]).
 -- See Note [Structural Assoc Lookup].
 emitLookupKeyEq :: LookupTags -> M ()
 emitLookupKeyEq tags =
   emitIntHelper "mstg.keyEq" (TyInt 1) [(TyPtr, []), (TyPtr, [])] $ do
     let a = ValArg 0
         b = ValArg 1
-        sig = TyFun (TyInt 1) [TyPtr, TyPtr] False
+        boxSig = TyFun (TyInt 1) [TyPtr, TyPtr] False
+        spineSig = TyFun (TyInt 1) [TyPtr, TyPtr] False
         false1 = ValConst (ConstInt (TyInt 1) 0)
         true1 = ValConst (ConstInt (TyInt 1) 1)
     oa <- forceObj a
@@ -8742,45 +8764,79 @@ emitLookupKeyEq tags =
     beginBlock tTagBad
     trapHere
     beginBlock tTagOk
+    isCons <- emitV (ICmp ICmpEq i64 ta (intConst i64 (lkCons tags)))
+    tBad <- fresh "keyeq.bad"
+    tCons <- fresh "keyeq.cons"
+    _ <- emit (ICondBr isCons tCons tBad)
+    beginBlock tBad
+    -- A non-cons spine position holds @[]@ (equal) or an ill-typed
+    -- key (loud trap): boxes never appear here (see Note [Structural
+    -- Assoc Lookup]), so there is no payload to compare.
     isNil <- emitV (ICmp ICmpEq i64 ta (intConst i64 (lkNil tags)))
-    out <- branchVal (TyInt 1) isNil
-      (pure (true1, TyInt 1))
-      (do isChar <- emitV
-            (ICmp ICmpEq i64 ta (intConst i64 (lkChar tags)))
-          isInt <- emitV
-            (ICmp ICmpEq i64 ta (intConst i64 (lkIntBox tags)))
-          isWord <- emitV
-            (ICmp ICmpEq i64 ta (intConst i64 (lkWordBox tags)))
-          isBoxAB <- emitV (IBinop BOr [] (TyInt 1) isChar isInt)
-          isBox <- emitV (IBinop BOr [] (TyInt 1) isBoxAB isWord)
-          branchValP (TyInt 1) isBox
-            (do wa <- loadWord oa 0
-                wb <- loadWord ob 0
-                e <- emitV (ICmp ICmpEq i64 wa wb)
-                pure (e, TyInt 1))
-            (do isCons <- emitV
-                  (ICmp ICmpEq i64 ta (intConst i64 (lkCons tags)))
-                tBad <- fresh "keyeq.bad"
-                tCons <- fresh "keyeq.cons"
-                _ <- emit (ICondBr isCons tCons tBad)
-                beginBlock tBad
-                trapHere
-                beginBlock tCons
-                ha <- loadPtr oa 0
-                hb <- loadPtr ob 0
-                e1 <- emitV
-                  (ICall TailNone CCFast sig (ValGlobal "mstg.keyEq")
-                    [ha, hb] [])
-                e1nz <- emitV (ICmp ICmpNe (TyInt 1) e1 false1)
-                branchValP (TyInt 1) e1nz
-                  (do tla <- loadPtr oa 1
-                      tlb <- loadPtr ob 1
-                      e2 <- emitV
-                        (ICall TailNone CCFast sig
-                          (ValGlobal "mstg.keyEq") [tla, tlb] [])
-                      pure (e2, TyInt 1))
-                  (pure (false1, TyInt 1))))
+    tNil <- fresh "keyeq.nil"
+    tTrap <- fresh "keyeq.trap"
+    _ <- emit (ICondBr isNil tNil tTrap)
+    beginBlock tTrap
+    trapHere
+    beginBlock tNil
+    tJoin <- fresh "keyeq.join"
+    _ <- emit (IBr tJoin)
+    beginBlock tCons
+    ha <- loadPtr oa 0
+    hb <- loadPtr ob 0
+    e1 <- emitV
+      (ICall TailNone CCFast boxSig (ValGlobal "mstg.keyEqBox")
+        [ha, hb] [])
+    e1nz <- emitV (ICmp ICmpNe (TyInt 1) e1 false1)
+    (outConsV, _) <- branchValP (TyInt 1) e1nz
+      (do tla <- loadPtr oa 1
+          tlb <- loadPtr ob 1
+          e2 <- emitV
+            (ICall TailNone CCFast spineSig
+              (ValGlobal "mstg.keyEq") [tla, tlb] [])
+          pure (e2, TyInt 1))
+      (pure (false1, TyInt 1))
+    consExit <- currentBlock
+    _ <- emit (IBr tJoin)
+    beginBlock tJoin
+    out <- emitV (IPhi (TyInt 1) [(true1, tNil), (outConsV, consExit)])
     _ <- emit (IRet (Just (TyInt 1, out)))
+    pure ()
+
+-- | @mstg.keyEqBox(a, b) -> i1@: payload equality at ELEMENT level
+-- (see Note [Structural Assoc Lookup]). Both sides are forced;
+-- differing tags trap (ill-typed). 'Char'/'Int'/'Word' boxes compare
+-- by payload word. A @(:)@ cell here is an ill-typed element (nested
+-- spines are compared by 'mstg.keyEq', never here) and traps loudly,
+-- as does any other non-box shape.
+-- See Note [Structural Assoc Lookup].
+emitLookupKeyEqBox :: LookupTags -> M ()
+emitLookupKeyEqBox tags =
+  emitIntHelper "mstg.keyEqBox" (TyInt 1) [(TyPtr, []), (TyPtr, [])] $ do
+    let a = ValArg 0
+        b = ValArg 1
+    oa <- forceObj a
+    ob <- forceObj b
+    ta <- loadTag oa
+    tb <- loadTag ob
+    sameTag <- emitV (ICmp ICmpEq i64 ta tb)
+    tTagBad <- fresh "keyeqbox.tagbad"
+    tTagOk <- fresh "keyeqbox.tagok"
+    _ <- emit (ICondBr sameTag tTagOk tTagBad)
+    beginBlock tTagBad
+    trapHere
+    beginBlock tTagOk
+    isCons <- emitV (ICmp ICmpEq i64 ta (intConst i64 (lkCons tags)))
+    tBad <- fresh "keyeqbox.bad"
+    tBox <- fresh "keyeqbox.box"
+    _ <- emit (ICondBr isCons tBad tBox)
+    beginBlock tBad
+    trapHere
+    beginBlock tBox
+    wa <- loadWord oa 0
+    wb <- loadWord ob 0
+    e <- emitV (ICmp ICmpEq i64 wa wb)
+    _ <- emit (IRet (Just (TyInt 1, e)))
     pure ()
 
 -- | @mstg.lookupLoop(key, xs) -> ptr@: assoc-list search (see Note

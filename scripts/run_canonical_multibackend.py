@@ -280,6 +280,9 @@ def main() -> int:
         except (subprocess.TimeoutExpired, IndexError) as exc:
             print(f"cannot determine ghc libdir: {exc}", file=sys.stderr)
             return 2
+        except OSError as exc:
+            print(f"ghc toolchain unavailable: {exc}", file=sys.stderr)
+            return 2
 
     work = Path(tempfile.mkdtemp(prefix="canonical-multibackend-"))
     results: list[dict] = []
@@ -452,6 +455,14 @@ def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
         record["status"] = STATUS_TIMEOUT
         record["note"] = "native ghc -O2 compile timed out"
         return record
+    except OSError as exc:
+        # Missing ghc (or an unrunnable toolchain) fails this cell
+        # closed instead of aborting the whole campaign with a
+        # traceback: no timing is recorded and the receipt still
+        # names the missing tool.
+        record["status"] = STATUS_NATIVE_FAILED
+        record["note"] = f"native ghc toolchain unavailable: {exc}"
+        return record
     if proc.returncode != 0 or not native_exe.is_file():
         record["note"] = ("native ghc -O2 failed: "
                           + (proc.stderr or b"").decode("utf-8", "replace")
@@ -473,6 +484,10 @@ def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
     except subprocess.TimeoutExpired:
         record["status"] = STATUS_TIMEOUT
         record["note"] = "target compile timed out"
+        return record
+    except OSError as exc:
+        record["status"] = STATUS_TARGET_EXEC_FAILED
+        record["note"] = (f"target compiler toolchain unavailable: {exc}")
         return record
     stdout_text = (proc.stdout or b"").decode("utf-8", "replace")
     if proc.returncode == 3 or "CANONICAL_COMPILE_UNSUPPORTED" in stdout_text:
@@ -509,6 +524,10 @@ def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
         record["status"] = STATUS_TIMEOUT
         record["note"] = "native execution timed out"
         return record
+    except OSError as exc:
+        record["status"] = STATUS_NATIVE_FAILED
+        record["note"] = f"native execution toolchain unavailable: {exc}"
+        return record
     if native_proc.returncode != 0:
         record["note"] = ("native execution failed: "
                           + (native_proc.stderr or b"").decode("utf-8",
@@ -525,6 +544,10 @@ def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
             record["status"] = STATUS_TIMEOUT
             record["note"] = "clang link of target .bc timed out"
             return record
+        except OSError as exc:
+            record["status"] = STATUS_TARGET_EXEC_FAILED
+            record["note"] = f"clang link toolchain unavailable: {exc}"
+            return record
         if link.returncode != 0 or not exe.is_file():
             record["status"] = STATUS_TARGET_EXEC_FAILED
             record["note"] = ("clang link of target .bc failed: "
@@ -539,6 +562,13 @@ def _run_cell_inner(cell: dict, target: str, args: argparse.Namespace,
     except subprocess.TimeoutExpired:
         record["status"] = STATUS_TIMEOUT
         record["note"] = "target execution timed out"
+        return record
+    except OSError as exc:
+        # Missing executor (dotnet/wasmtime) or an unrunnable target
+        # binary is an honest host gap, never a fabricated run: the
+        # cell closes here with the tool named and no timing paired.
+        record["status"] = STATUS_TARGET_EXEC_FAILED
+        record["note"] = (f"target execution toolchain unavailable: {exc}")
         return record
     if target_proc.returncode != 0:
         record["status"] = STATUS_TARGET_EXEC_FAILED
