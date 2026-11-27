@@ -398,6 +398,89 @@ BACKPACK_COMPILE_ONLY = frozenset({
 })
 
 
+# Note [P3 concurrent/rts C-input fast-fail] (Batch 41 Slot 4A).
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# JVM-wrapper compilers (``jvm-unknown-java25-ghc`` and siblings) take
+# exactly one Haskell source and never compile C inputs (see
+# ``jvm_entry_unique``): staged ``.c``/``.s``/``.cmm``/``.o``/``.a``
+# companions -- whether named positionally in ``hc`` (upstream
+# ``testlib`` c_src, e.g. ``rts/T21465 T21465_c.c``) or collected as
+# catalog ``cs`` rows -- are stripped from the entry argv by suffix.
+# The pinned frontend runs with ``-no-link``, so the missing native
+# symbol is never caught there (``T21465.hs`` alone exports JSTG with
+# exit 0 in ~0.7s); the link lane then recompiles the full ~207
+# boot-document closure (~76s cold, over the 30s per-test deadline)
+# before the program could ever fail at run time for the absent
+# object. The outcome is deterministic: the link is unbuildable on
+# this lane, yet the matrix burns the whole budget proving it --
+# ``FAIL:COMPILE_TIMEOUT`` for ``concurrent/should_run``
+# ``hs_try_putmvar002`` and ``rts`` ``T21465``/``T21556a``/
+# ``T21556b``/``T2615`` on ``jvm-temurin/normal``.
+#
+# ``jvm_lane_c_inputs_refusal`` fails these closed before any compile
+# is spawned: link-lane tests (every ``RUNNERS_RUN`` runner plus the
+# linking ``compile_and_link``/``compile_artifact``) on a JVM lane
+# whose staged tree carries C/Cmm companions (arch-filtered exactly
+# like ``c_inputs``, but independent of ``hc`` naming so an
+# ``hc``-named ``.c`` is caught too) or whose gates demand a C
+# toolchain (``req_c``) report
+# ``BLOCKED:UNSUPPORTED_C_INPUTS`` with attribution instead of
+# burning the deadline. Compile-only lanes never link, so a lone
+# ``.hs`` that typechecks still compiles exactly as before; native
+# targets drive gcc/as for the companions exactly as before. The
+# rule is property-based (staged companion shape, never test names);
+# the suite leash is the Slot 4A rollout scope -- concurrent and rts
+# triage only, every other suite byte-identical -- matching the slot
+# constraint while Slots 2 & 7 own their suites.
+def _p3_concurrent_rts_suite(suite: str) -> bool:
+    """Whether *suite* is in this slot's triage scope.
+
+    ``concurrent`` / ``rts`` and everything below them
+    (``concurrent/should_run``, ``rts/continuations``,
+    ``rts/flags``, ``rts/ipe``, ``rts/linker``, ...).
+    """
+    return (suite in ("concurrent", "rts")
+            or suite.startswith("concurrent/")
+            or suite.startswith("rts/"))
+
+
+#: Runners whose JVM-lane invocation links (and therefore needs every
+#: native companion): all run runners plus the linking compile-only
+#: shapes (see the ``link`` binding in ``run_one``).
+LINK_RUNNERS_NEEDING_C = frozenset(RUNNERS_RUN) | {
+    "compile_and_link", "compile_artifact",
+}
+
+
+def jvm_lane_c_inputs_refusal(*, runner: str, native: bool, suite: str,
+                              staged, gates) -> str | None:
+    """Fast-fail a JVM-lane link that cannot consume its C companions.
+
+    Returns the ``BLOCKED:UNSUPPORTED_C_INPUTS`` detail, or ``None``
+    when the test may proceed. Pure and unit-testable: ``staged`` is
+    the staged path list, ``gates`` the catalog ``g`` list. Never
+    fires for native targets (gcc/as own the companions there),
+    never for non-linking runners (``-c`` never needs the objects),
+    and never outside this slot's suite scope.
+    """
+    if native:
+        return None
+    if runner not in LINK_RUNNERS_NEEDING_C:
+        return None
+    if not _p3_concurrent_rts_suite(suite or ""):
+        return None
+    names = sorted({p.name for p in (staged or [])
+                    if p.suffix in NON_HASKELL_UNIT_SUFFIXES
+                    and _arch_match(p.name)})
+    if names:
+        return ("BLOCKED:UNSUPPORTED_C_INPUTS " + ",".join(names)
+                + " (JVM lane strips C/Cmm inputs; link needs them)")
+    if isinstance(gates, list) and "req_c" in gates:
+        return ("BLOCKED:UNSUPPORTED_C_INPUTS req_c"
+                " (JVM lane strips C/Cmm inputs; link needs them)")
+    return None
+
+
 # --------------------------------------------------------------------------
 # Normalizers (same contract as run_upstream_testsuite_campaign.py)
 # --------------------------------------------------------------------------
@@ -1222,6 +1305,19 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
         # tests finish. No test names.
         compile_timeout = effective_compile_timeout(
             getattr(args, "test_timeout", 30), staged, test)
+        # Slot 4A C-input fast-fail (see Note [P3 concurrent/rts
+        # C-input fast-fail]): a JVM-lane link carrying native
+        # companions is deterministically unbuildable -- refuse
+        # before spawning any compile instead of burning the
+        # per-test deadline. Scoped to concurrent/rts suites; every
+        # other suite and target flows through untouched.
+        c_refusal = jvm_lane_c_inputs_refusal(
+            runner=runner,
+            native=args.target in NATIVE_ORACLE_TARGETS,
+            suite=str(test.get("s", test.get("suite", ""))),
+            staged=staged, gates=test.get("g") or [])
+        if c_refusal is not None:
+            return done("BLOCKED", c_refusal)
         if is_backpack and not bkp_staged:
             return done("SKIPPED", "SKIPPED:MISSING_BACKPACK_RECIPE staging found no .bkp")
         if not hs_staged and not (is_backpack and bkp_staged):
