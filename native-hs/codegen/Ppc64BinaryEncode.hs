@@ -23,19 +23,36 @@
 -- @DIVD=489@, @AND=28@, @OR=444@, @XOR=316@, @SLD=27@, @SRD=539@,
 -- @SRAD=794@, @CMPD@ (@XO=0@, @L=1@), @MFLR@ (@XO=339@, @SPR=256@),
 -- @MTLR@ (@XO=467@, @SPR=256@); @PO=63@ with @FADD=21@, @FSUB=20@,
--- @FMUL=25@, @FDIV=18@, @FCMPU@ (@XO=0@), @FCFID=846@, @FCTIDZ=815@;
--- XL-form @PO=19@, @BLR@ (@BO=20@, @XO=16@). Corroborated against the fixed
--- encodings @BLR=0x4E800020@, @MFLR %r0=0x7C0802A6@, @MTLR %r0=0x7C0803A6@,
--- @ADDI %r3,%r3,1=0x38630001@, @FADD %f0,%f0,%f0=0xFC00002A@,
+-- @FMUL=25@, @FDIV=18@, @FCMPU@ (@XO=0@), @FCFID=846@, @FCTIDZ=815@,
+-- @FRSP=12@, @FCTIWZ=15@; X-form @PO=31@ with @LWARX=20@, @LDARX=84@,
+-- @STWCX=150@, @STDCX=214@, @MFVSRD=179@, @MTVSRD=178@, @SYNC=598@,
+-- @MTCTR@ (@SPR=9@, @XO=467@); XL-form @PO=19@, @BLR@ (@BO=20@, @XO=16@),
+-- @BCTR@\/@BCTRL@ (@BO=20@, @XO=528@); prefixed @PO=1@ with the
+-- PC-relative @R@ bit. Corroborated against the fixed
+-- encodings @BLR=0x4E800020@, @BCTR=0x4E800420@, @MFLR %r0=0x7C0802A6@,
+-- @MTLR %r0=0x7C0803A6@, @ADDI %r3,%r3,1=0x38630001@,
+-- @LWSYNC=0x7C2004AC@, @HWSYNC=0x7C0004AC@,
+-- @FADD %f0,%f0,%f0=0xFC00002A@,
 -- @FSUB %f0,%f0,%f0=0xFC000028@, @FMUL %f0,%f0,%f0=0xFC000032@ and
 -- @FDIV %f0,%f0,%f0=0xFC000024@.
 -- Relocation numbers follow the ELFv2\/glibc @EM_PPC64@ table from memory:
 -- @R_PPC64_REL24=10@ (shared with @R_PPC_REL24@, used for 26-bit branch
--- displacements), @R_PPC64_TOC16_HA=50@, @R_PPC64_TOC16_LO_DS=52@.
+-- displacements), @R_PPC64_TOC16_HA=50@, @R_PPC64_TOC16_LO_DS=52@,
+-- @R_PPC64_PCREL34=132@ (binutils @include\/elf\/ppc64.h@, corroborated by
+-- Apple @objdump@ printing @R_PPC64_PCREL34@).
 --
 -- Slice 3 adds real TOC access instructions
 -- (See Note [PowerPC64 TOC access sequence]) and documents external PLT
 -- calls (See Note [PowerPC64 PLT calls are REL24 to UNDEF]).
+--
+-- Slice 4 adds POWER10 PC-relative prefixed loads\/stores
+-- (See Note [PowerPC64 PC-relative prefixed loads and stores]), memory
+-- barriers and atomic load-reserve\/store-conditional pairs
+-- (See Note [PowerPC64 atomic LL/SC and barriers]), IEEE-754 scalar
+-- single-precision conversions plus VSX scalar moves
+-- (See Note [PowerPC64 VSX scalar conversions]), and count-register
+-- branches for PIC GOT-indirect calls
+-- (See Note [PowerPC64 PIC GOT calls are PCREL34 plus BCTRL]).
 --
 -- Note [PowerPC64 TOC access sequence]:
 -- An ELFv2 TOC slot at @tocBase + off@ is read with an @ADDIS@\/@LD@ pair
@@ -52,6 +69,56 @@
 -- relocation against an @UNDEF FUNC@ symbol: the ELFv2 PLT call
 -- convention. Intra-object @PBL@ targets keep resolving statically.
 -- (See Note [PowerPC64 TOC access sequence].)
+--
+-- Note [PowerPC64 PC-relative prefixed loads and stores]:
+-- A Slice 4 PC-relative doubleword access is an 8-byte POWER10-style
+-- pair: a @PO=1@ prefix word carrying the PC-relative @R@ bit plus the
+-- high 20 bits of the word offset, followed by a classic DS-form @LD@
+-- (@PO=58@) or @STD@ (@PO=62@) suffix holding the low 14 bits. The link
+-- step ('resolvePrefReloc') splits the word-aligned @target - site@
+-- delta (@q = d `div` 4@, signed 34 bits) into @hi20 = (q `shiftR` 14)@
+-- and @lo14 = q .&. 0x3FFF@ and ORs them into zero placeholders; the
+-- oracle decodes the pair back through the same split. Out-of-range or
+-- misaligned deltas, a prefix without @PO=1@\/@R@, and a suffix outside
+-- @LD@\/@STD@ fail closed. The layout is the Slice 4 work-order
+-- contract (POWER10-style @PO=1@ prefix plus @LD@\/@STD@ suffix); byte
+-- identity with hardware @pld@ is not claimed.
+-- (See Note [PowerPC64 PIC GOT calls are PCREL34 plus BCTRL].)
+--
+-- Note [PowerPC64 atomic LL/SC and barriers]:
+-- @PLWARX@\/@PLDARX@ (@PO=31@, @XO=20@\/@84@, @Rc=0@) load a word or
+-- doubleword and take a single-threaded reservation on its address; a
+-- misaligned effective address fails closed. @PSTWCX@\/@PSTDCX@
+-- (@XO=150@\/@214@) require @Rc=1@ and store only when the reservation
+-- still covers the same address and width, reporting success in @CR0@
+-- (@EQ=1@) exactly as polled by a @PBC@ retry loop; any other store
+-- clears the reservation. @PLWSYNC@ (@SYNC L=1 = 0x7C2004AC@) and
+-- @PHWSYNC@ (@SYNC L=0 = 0x7C0004AC@) are ordering barriers that the
+-- sequential oracle executes as no-ops; @SYNC L>=2@ fails closed as a
+-- reserved form.
+-- (See Note [PowerPC64 PC-relative prefixed loads and stores].)
+--
+-- Note [PowerPC64 VSX scalar conversions]:
+-- @PFRSP@ (@PO=63@, @XO=12@) rounds a double to single precision (host
+-- @Float@ round trip, bit-for-bit through the oracle), @PFCTIWZ@
+-- (@XO=15@) truncates a double to a zero-extended 32-bit int and fails
+-- closed on @NaN@, infinities and out-of-@int32@-range doubles, and
+-- @PMFVSRD@\/@PMTVSRD@ (@PO=31@, @XO=179@\/@178@) move raw 64-bit scalar
+-- patterns between a GPR and a VSX scalar (floating-point) register.
+-- The @FRA@ field of the @PO=63@ conversions, the @RA@ field of
+-- @PMFVSRD@ and the @RB@ field of @PMTVSRD@ are reserved zero and fail
+-- closed when nonzero.
+-- (See Note [PowerPC64 atomic LL/SC and barriers].)
+--
+-- Note [PowerPC64 PIC GOT calls are PCREL34 plus BCTRL]:
+-- A position-independent GOT-indirect call loads the callee address
+-- from its GOT slot with @PPLD_PC@ (an @R_PPC64_PCREL34@ relocation
+-- against the absolute slot symbol, resolved @target - site@ exactly
+-- like @REL24@), moves it to the count register with @PMTCTR@ and
+-- transfers control with @PBCTRL@, which sets @LR@ to the return
+-- address exactly like @PBL@. The caller keeps its ELFv2 frame across
+-- the call, so the sequence composes with ordinary framed calls.
+-- (See Note [PowerPC64 PC-relative prefixed loads and stores].)
 --
 -- Note [PowerPC64 ELFv2 multi-argument spills]:
 -- A Slice 2 call passes the first eight doublewords in @%r3@..@%r10@ and
@@ -107,6 +174,7 @@ module Ppc64BinaryEncode
   , eFlagsPPC64ABI
   , relocNumber
   , resolveReloc
+  , resolvePrefReloc
   ) where
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
@@ -247,6 +315,21 @@ data PpcInstr
   | PBL !String -- ^ branch-and-link (call) a label
   | PADDIS_TOC !Reg !String -- ^ @RT,%r2,0 + RK_TOC16_HA@: TOC slot high
   | PLD_TOC !Reg !String -- ^ @RT,0(%r2) + RK_TOC16_LO_DS@: TOC slot load
+  | PPLD_PC !Reg !String -- ^ @RT,sym + RK_PCREL34@: PC-relative prefixed doubleword load (8 bytes)
+  | PPSTD_PC !Reg !String -- ^ @RS,sym + RK_PCREL34@: PC-relative prefixed doubleword store (8 bytes)
+  | PLWSYNC -- ^ lightweight barrier (@SYNC L=1@)
+  | PHWSYNC -- ^ heavyweight barrier (@SYNC L=0@)
+  | PLWARX !Reg !Reg !Reg -- ^ @RT,RA,RB@: load word and reserve indexed
+  | PLDARX !Reg !Reg !Reg -- ^ @RT,RA,RB@: load doubleword and reserve indexed
+  | PSTWCX !Reg !Reg !Reg -- ^ @RS,RA,RB@: store word conditional (@Rc=1@)
+  | PSTDCX !Reg !Reg !Reg -- ^ @RS,RA,RB@: store doubleword conditional (@Rc=1@)
+  | PFRSP !FReg !FReg -- ^ @FRT,FRB@: round double to single precision
+  | PFCTIWZ !FReg !FReg -- ^ @FRT,FRB@: convert double to 32-bit int, round to zero
+  | PMFVSRD !Reg !FReg -- ^ @RT,XS@: move VSX scalar double bits to GPR
+  | PMTVSRD !FReg !Reg -- ^ @XT,RS@: move GPR bits to VSX scalar register
+  | PMTCTR !Reg -- ^ move to count register
+  | PBCTR -- ^ branch to count register (PIC indirect tail)
+  | PBCTRL -- ^ branch-and-link to count register (PIC indirect call)
   | PBLR -- ^ branch to link register (return)
   | PMFLR !Reg -- ^ move from link register
   | PMTLR !Reg -- ^ move to link register
@@ -264,17 +347,20 @@ data PpcInstr
   deriving (Eq, Ord, Show)
 
 -- | An encoded instruction: raw little-endian bytes, or a placeholder
--- plus a relocation resolved by the oracle\/linker.
+-- plus a relocation resolved by the oracle\/linker. 'PRelocPref' carries
+-- a POWER10-style prefix\/suffix template pair (8 bytes).
 data PEnc
   = PWord ![Word8]
   | PReloc !PRelocKind !String !Word32
+  | PRelocPref !PRelocKind !String !Word32 !Word32
   deriving (Eq, Ord, Show)
 
--- | ELFv2 relocation kinds used by Slice 1.
+-- | ELFv2 relocation kinds used by Slices 1--4.
 data PRelocKind
   = RK_REL24 -- ^ @R_PPC64_REL24@: 26-bit branch displacement
   | RK_TOC16_HA -- ^ @R_PPC64_TOC16_HA@: TOC-relative high adjusted
   | RK_TOC16_LO_DS -- ^ @R_PPC64_TOC16_LO_DS@: TOC-relative low, DS-form
+  | RK_PCREL34 -- ^ @R_PPC64_PCREL34@: PC-relative 34-bit prefixed pair
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | 'True' for hardware-valid register numbers.
@@ -314,16 +400,23 @@ encU op t s ui
         .|. fromIntegral (regNum s) `shiftL` 16
         .|. fromIntegral ui)))
 
--- | X-form skeleton: @PO=31@, @XO@ 10 bits, @Rc=0@.
-encX :: Word16 -> Reg -> Reg -> Reg -> Maybe PEnc
-encX xo t a b
+-- | X-form skeleton with an explicit record bit: @PO=31@, @XO@
+-- 10 bits, @Rc@ as given (load-reserve uses @Rc=0@, store-conditional
+-- uses @Rc=1@).
+encXRc :: Word16 -> Reg -> Reg -> Reg -> Bool -> Maybe PEnc
+encXRc xo t a b rc
   | not (validReg t) || not (validReg a) || not (validReg b) = Nothing
   | otherwise = Just (PWord (le32
       (31 `shiftL` 26
         .|. fromIntegral (regNum t) `shiftL` 21
         .|. fromIntegral (regNum a) `shiftL` 16
         .|. fromIntegral (regNum b) `shiftL` 11
-        .|. fromIntegral xo `shiftL` 1)))
+        .|. fromIntegral xo `shiftL` 1
+        .|. (if rc then 1 else 0))))
+
+-- | X-form skeleton: @PO=31@, @XO@ 10 bits, @Rc=0@.
+encX :: Word16 -> Reg -> Reg -> Reg -> Maybe PEnc
+encX xo t a b = encXRc xo t a b False
 
 -- | DS-form skeleton: 14-bit signed offset, low two bits must be zero.
 encDS :: Word8 -> Reg -> Int -> Reg -> Maybe PEnc
@@ -366,6 +459,30 @@ encF3 xo t a b
         .|. fromIntegral (fregNum a) `shiftL` 16
         .|. fromIntegral (fregNum b) `shiftL` 11
         .|. fromIntegral xo `shiftL` 1)))
+
+-- | POWER10-style prefix template: @PO=1@ with the PC-relative @R@
+-- bit; the low 20 bits are a zero high-displacement placeholder filled
+-- by 'resolvePrefReloc' (See Note [PowerPC64 PC-relative prefixed
+-- loads and stores]).
+prefPCWord :: Word32
+prefPCWord = 0x06000000
+
+-- | DS-form suffix template for a prefixed load or store: the @LD@ or
+-- @STD@ opcode plus the target register; the 14-bit @DS@ field is a
+-- zero low-displacement placeholder.
+suffLDWord, suffSTDWord :: Reg -> Word32
+suffLDWord t = (58 `shiftL` 26) .|. (fromIntegral (regNum t) `shiftL` 21)
+suffSTDWord s = (62 `shiftL` 26) .|. (fromIntegral (regNum s) `shiftL` 21)
+
+-- | XFX-form move-to-special-register skeleton: @PO=31@, @XO=467@.
+encMTSPR :: Word16 -> Reg -> Maybe PEnc
+encMTSPR spr s
+  | not (validReg s) = Nothing
+  | otherwise = Just (PWord (le32
+      ((31 :: Word32) `shiftL` 26
+        .|. fromIntegral (regNum s) `shiftL` 21
+        .|. fromIntegral spr `shiftL` 11
+        .|. (467 :: Word32) `shiftL` 1)))
 
 -- | @PO=63@ conversion skeleton (@FCFID@\/@FCTIDZ@): the middle @FRA@
 -- field reads zero.
@@ -460,15 +577,48 @@ encodeInstr i = case i of
           .|. fromIntegral (fregNum b) `shiftL` 11))))
   PFCFID t b -> fmap Just (encFCVT 846 t b)
   PFCTIDZ t b -> fmap Just (encFCVT 815 t b)
+  PPLD_PC t sym
+    | not (validReg t) -> Nothing
+    | otherwise -> Just (Just (PRelocPref RK_PCREL34 sym prefPCWord (suffLDWord t)))
+  PPSTD_PC s sym
+    | not (validReg s) -> Nothing
+    | otherwise -> Just (Just (PRelocPref RK_PCREL34 sym prefPCWord (suffSTDWord s)))
+  PLWSYNC -> Just (Just (PWord (le32 0x7C2004AC)))
+  PHWSYNC -> Just (Just (PWord (le32 0x7C0004AC)))
+  PLWARX t a b -> fmap Just (encX 20 t a b)
+  PLDARX t a b -> fmap Just (encX 84 t a b)
+  PSTWCX s a b -> fmap Just (encXRc 150 s a b True)
+  PSTDCX s a b -> fmap Just (encXRc 214 s a b True)
+  PFRSP t b -> fmap Just (encFCVT 12 t b)
+  PFCTIWZ t b -> fmap Just (encFCVT 15 t b)
+  PMFVSRD t f
+    | not (validReg t) || not (validFReg f) -> Nothing
+    | otherwise -> Just (Just (PWord (le32
+        ((31 :: Word32) `shiftL` 26
+          .|. fromIntegral (regNum t) `shiftL` 21
+          .|. fromIntegral (fregNum f) `shiftL` 11
+          .|. (179 :: Word32) `shiftL` 1))))
+  PMTVSRD f s
+    | not (validFReg f) || not (validReg s) -> Nothing
+    | otherwise -> Just (Just (PWord (le32
+        ((31 :: Word32) `shiftL` 26
+          .|. fromIntegral (fregNum f) `shiftL` 21
+          .|. fromIntegral (regNum s) `shiftL` 16
+          .|. (178 :: Word32) `shiftL` 1))))
+  PMTCTR s -> fmap Just (encMTSPR 9 s)
+  PBCTR -> Just (Just (PWord (le32 0x4E800420)))
+  PBCTRL -> Just (Just (PWord (le32 0x4E800421)))
   PLabel _ -> Just Nothing
   PComment _ -> Just Nothing
 
--- | Length of an encoded instruction in bytes: always 4; meta
--- instructions contribute no bytes.
+-- | Length of an encoded instruction in bytes: 4, except the 8-byte
+-- POWER10-style prefixed pair; meta instructions contribute no bytes.
 instrLen :: PpcInstr -> Int
 instrLen i = case i of
   PLabel _ -> 0
   PComment _ -> 0
+  PPLD_PC _ _ -> 8
+  PPSTD_PC _ _ -> 8
   _ -> 4
 
 -- | Encode a procedure: byte-offset stream with relocations.
@@ -571,14 +721,63 @@ relocNumber k = case k of
   RK_REL24 -> 10
   RK_TOC16_HA -> 50
   RK_TOC16_LO_DS -> 52
+  RK_PCREL34 -> 132
+
+-- | Resolve a PC-relative prefixed relocation against its prefix and
+-- suffix templates, returning the full patched 8-byte little-endian
+-- pair. @site@ is the address of the prefix word. The word-aligned
+-- @target - site@ delta (@q = d `div` 4@) must fit in signed 34 bits
+-- and splits into a 20-bit high part (@(q `shiftR` 14)@) ORed into the
+-- prefix low 20 bits and a 14-bit low part ORed into the suffix @DS@
+-- field (See Note [PowerPC64 PC-relative prefixed loads and stores]).
+-- Fails closed on misaligned or out-of-range targets and on templates
+-- whose placeholder fields are already occupied.
+resolvePrefReloc :: Word32 -> Word32 -> Word64 -> Word64 -> Either String [Word8]
+resolvePrefReloc pref suff site target = do
+  if pref `shiftR` 26 /= 1
+    then Left "ppc64: PCREL34 prefix is not a PO=1 prefix"
+    else Right ()
+  if (pref `shiftR` 25) .&. 1 /= 1
+    then Left "ppc64: PCREL34 prefix lacks the PC-relative R bit"
+    else Right ()
+  if pref .&. 0xFFFFF /= 0
+    then Left "ppc64: PCREL34 patch overlaps prefix placeholder bits"
+    else Right ()
+  let sop = suff `shiftR` 26
+  if sop /= 58 && sop /= 62
+    then Left "ppc64: PCREL34 suffix is not LD/STD"
+    else Right ()
+  if suff .&. 3 /= 0
+    then Left "ppc64: PCREL34 suffix has nonzero XO bits"
+    else Right ()
+  if (suff `shiftR` 2) .&. 0x3FFF /= 0
+    then Left "ppc64: PCREL34 patch overlaps suffix placeholder bits"
+    else Right ()
+  let d = toInteger target - toInteger site
+  if d `mod` 4 /= 0
+    then Left "ppc64: PCREL34 target not word-aligned"
+    else Right ()
+  let q = d `div` 4
+      qLo = -(2 ^ (33 :: Integer))
+      qHi = 2 ^ (33 :: Integer) - 1
+  if q < qLo || q > qHi
+    then Left "ppc64: PCREL34 target out of range"
+    else Right ()
+  let masked = q .&. (2 ^ (34 :: Integer) - 1)
+      hi20 = fromInteger ((masked `shiftR` 14) .&. 0xFFFFF) :: Word32
+      loField = fromInteger ((masked .&. 0x3FFF) `shiftL` 2) :: Word32
+  Right (le32 (pref .|. hi20) ++ le32 (suff .|. loField))
 
 -- | Resolve a relocation against a 32-bit instruction template,
 -- returning the full patched little-endian word. @site@ is the address
 -- of the referencing instruction for 'RK_REL24' (PC-relative branch) and
 -- the TOC base for the @RK_TOC16_*@ kinds. Fails closed on misaligned
--- or out-of-range targets.
+-- or out-of-range targets. 'RK_PCREL34' needs a prefix\/suffix pair
+-- and is resolved by 'resolvePrefReloc' instead.
 resolveReloc :: PRelocKind -> Word32 -> Word64 -> Word64 -> Either String [Word8]
 resolveReloc kind tmpl site target = case kind of
+  RK_PCREL34 ->
+    Left "ppc64: PCREL34 needs a prefixed template pair (see resolvePrefReloc)"
   RK_REL24 -> do
     let d = toInteger target - toInteger site
     if d `mod` 4 /= 0

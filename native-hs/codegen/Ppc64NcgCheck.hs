@@ -42,10 +42,32 @@
 -- * @gNeg3@: Slice 3 negative fail-closed checks: out-of-range branch
 --   offsets, unaligned relocation targets, unknown register classes and
 --   corrupt Full objects;
+-- * @gEncode4@: Slice 4 byte-exact encoder goldens (barriers, LL\/SC,
+--   VSX scalar moves, single-precision conversions, count-register
+--   branches, prefixed templates, @R_PPC64_PCREL34=132@ and the 34-bit
+--   split math both directions);
+-- * @gAtomic4@: Slice 4 differential atomic checks (word and doubleword
+--   CAS success\/failure with memory pins, reservation loss on ordinary
+--   stores, width-mismatch failure, barrier pass-through);
+-- * @gPic4@: Slice 4 PIC GOT-indirect call execution (result, restored
+--   @%r1@, count register) plus the prefixed decode round trip;
+-- * @gConv4@: Slice 4 differential conversion checks (@FRSP@ rounding,
+--   @FCTIWZ@ truncation, VSX scalar round trip, conversion leaf);
+-- * @gNeg4@: Slice 4 negative fail-closed checks: bad registers at
+--   encode time, misaligned\/out-of-range PC-relative displacements,
+--   occupied placeholders, reserved prefix\/suffix\/record\/SYNC\/VSX
+--   fields at decode time, unaligned atomics and conversion domain
+--   errors at run time, corrupt Full objects at verify time;
+-- * @gElfFull4@: Slice 4 Full seven-section object round trip (atomic,
+--   GOT-call, conversion and PLT functions, @PCREL34@ plus @REL24@
+--   relocations, @.eh_frame@ coverage), header pins, determinism and
+--   emission refusals;
 -- * @gRegression@: pinned whole-kernel bytes and image bytes that must
 --   never change without a deliberate golden update;
 -- * @gRegression3@: Slice 3 regression pins (TOC bytes and execution,
---   PLT execution, @.eh_frame@ head, Full image head).
+--   PLT execution, @.eh_frame@ head, Full image head);
+-- * @gRegression4@: Slice 4 regression pins (CAS bytes and execution,
+--   GOT-call execution, conversion execution, Full image head).
 module Main (main) where
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
@@ -556,6 +578,226 @@ runExtCpu = do
   runProc merged entry [(3, 40), (4, 2)] stackPtr 2000000
 
 -- ---------------------------------------------------------------------------
+-- Slice 4 kernels: atomics, barriers, prefixed PC-relative loads, VSX
+-- scalar conversions, count-register branches, PIC GOT calls.
+-- ---------------------------------------------------------------------------
+
+-- | Word compare-and-swap: @%r3@ = cell address, @%r4@ = expected,
+-- @%r5@ = new value; returns @1@ on success, @0@ on mismatch. The retry
+-- polls @CR0 EQ@ set by @PSTWCX@
+-- (See Note [PowerPC64 atomic LL/SC and barriers]).
+casKernel :: [PpcInstr]
+casKernel =
+  [ PLabel "cas"
+  , PLWARX r6 r0 r3
+  , PCMPD 0 r6 r4
+  , PBC 4 2 "cas_fail"
+  , PSTWCX r5 r0 r3
+  , PBC 4 2 "cas"
+  , PLI r3 1
+  , PBLR
+  , PLabel "cas_fail"
+  , PLI r3 0
+  , PBLR
+  ]
+
+-- | Doubleword compare-and-swap over @PLDARX@\/@PSTDCX@ (same @%r3@\/
+-- @%r4@\/%r5@ contract, 64-bit values).
+dcasKernel :: [PpcInstr]
+dcasKernel =
+  [ PLabel "dcas"
+  , PLDARX r6 r0 r3
+  , PCMPD 0 r6 r4
+  , PBC 4 2 "dcas_fail"
+  , PSTDCX r5 r0 r3
+  , PBC 4 2 "dcas"
+  , PLI r3 1
+  , PBLR
+  , PLabel "dcas_fail"
+  , PLI r3 0
+  , PBLR
+  ]
+
+-- | Reservation-loss probe: @PLWARX@, then an ordinary @PSTD@ to the
+-- same cell (which clears the reservation), then @PSTWCX@ must fail and
+-- the kernel returns @0@. @%r7@ carries the clobber value.
+clobKernel :: [PpcInstr]
+clobKernel =
+  [ PLabel "clob"
+  , PLWARX r6 r0 r3
+  , PSTD r7 0 r3
+  , PSTWCX r5 r0 r3
+  , PBC 12 2 "clob_won"
+  , PLI r3 0
+  , PBLR
+  , PLabel "clob_won"
+  , PLI r3 1
+  , PBLR
+  ]
+
+-- | Width-mismatch probe: @PLWARX@ (4-byte reservation) followed by
+-- @PSTDCX@ (8-byte conditional) to the same address must fail.
+mixKernel :: [PpcInstr]
+mixKernel =
+  [ PLabel "mixw"
+  , PLWARX r6 r0 r3
+  , PCMPD 0 r6 r4
+  , PBC 4 2 "mixw_fail"
+  , PSTDCX r5 r0 r3
+  , PBC 12 2 "mixw_won"
+  , PLI r3 0
+  , PBLR
+  , PLabel "mixw_fail"
+  , PLI r3 0
+  , PBLR
+  , PLabel "mixw_won"
+  , PLI r3 1
+  , PBLR
+  ]
+
+-- | Barrier pass-through: both syncs execute as ordering no-ops and the
+-- kernel returns @7@.
+syncKernel :: [PpcInstr]
+syncKernel =
+  [ PLabel "syncp"
+  , PLWSYNC
+  , PHWSYNC
+  , PLI r3 7
+  , PBLR
+  ]
+
+-- | Conversion leaf: @%r3@ enters carrying raw double bits, rides
+-- through @PMTVSRD@, @PFRSP@, @PFCTIWZ@ and @PMFVSRD@ back into @%r3@
+-- (See Note [PowerPC64 VSX scalar conversions]).
+convKernel :: [PpcInstr]
+convKernel =
+  [ PLabel "conv"
+  , PLWSYNC
+  , PHWSYNC
+  , PMTVSRD f1 r3
+  , PFRSP f2 f1
+  , PFCTIWZ f3 f2
+  , PMFVSRD r3 f3
+  , PBLR
+  ]
+
+-- | Single @PFRSP %f1,%f1@ probe for rounding checks.
+frspKernel :: [PpcInstr]
+frspKernel = [PLabel "frsp", PFRSP f1 f1, PBLR]
+
+-- | Single @PFCTIWZ %f1,%f1@ probe for truncation and domain checks.
+fctiwzKernel :: [PpcInstr]
+fctiwzKernel = [PLabel "fctiwz", PFCTIWZ f1 f1, PBLR]
+
+-- | VSX scalar round trip: @%r3@ bits through @%f2@ and back.
+vsxKernel :: [PpcInstr]
+vsxKernel = [PLabel "vsx", PMTVSRD f2 r3, PMFVSRD r3 f2, PBLR]
+
+-- | PIC GOT-indirect callee: @%r3 <- %r3+%r4@.
+gotTargetKernel :: [PpcInstr]
+gotTargetKernel =
+  [ PLabel "gotTgt"
+  , PADD r3 r3 r4
+  , PBLR
+  ]
+
+-- | Framed PIC GOT caller: PC-relative prefixed load of the GOT slot
+-- through @%r12@, @PMTCTR@, @PBCTRL@
+-- (See Note [PowerPC64 PIC GOT calls are PCREL34 plus BCTRL]).
+gotCallerKernel :: [PpcInstr]
+gotCallerKernel =
+  [ PLabel "gotCall"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PPLD_PC r12 "gotSlot4"
+  , PMTCTR r12
+  , PBCTRL
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Framed caller of the Slice 4 external @helper4@ (a PLT call, kept
+-- as @R_PPC64_REL24@ against @UNDEF FUNC@ like Slice 3).
+extCaller4Kernel :: [PpcInstr]
+extCaller4Kernel =
+  [ PLabel "extcall"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PLI r3 40
+  , PLI r4 2
+  , PBL "helper4"
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Slice 4 link addresses: atomic cells plus the GOT slot holding the
+-- callee address.
+casCell, dcasCell, gotSlot4Addr :: Word64
+casCell = 0xA000
+dcasCell = 0xA008
+gotSlot4Addr = 0x20200
+
+-- | Run @casKernel@ (@%r3@ = cell, @%r4@ = expected, @%r5@ = new,
+-- @cell@ preloaded with @old@).
+runCasCpu :: Word64 -> Word64 -> Word64 -> Word64 -> Either String Cpu
+runCasCpu cell old expected new = do
+  prog <- loadProc codeBase casKernel
+  entry <- maybe (Left "ppc64-check: no cas entry") Right
+    (entryAddr prog "cas")
+  runProcFMem prog entry [(3, cell), (4, expected), (5, new)] []
+    [(cell, old)] stackPtr 2000000
+
+-- | Run @dcasKernel@ (same contract, 64-bit values).
+runDcasCpu :: Word64 -> Word64 -> Word64 -> Word64 -> Either String Cpu
+runDcasCpu cell old expected new = do
+  prog <- loadProc codeBase dcasKernel
+  entry <- maybe (Left "ppc64-check: no dcas entry") Right
+    (entryAddr prog "dcas")
+  runProcFMem prog entry [(3, cell), (4, expected), (5, new)] []
+    [(cell, old)] stackPtr 2000000
+
+-- | Run @clobKernel@: @%r3@ is the cell (preloaded with @old@) and
+-- @%r7@ is the clobber value stored by @PSTD@.
+runClobCpu :: Word64 -> Word64 -> Word64 -> Either String Cpu
+runClobCpu cell old clob = do
+  prog <- loadProc codeBase clobKernel
+  entry <- maybe (Left "ppc64-check: no clob entry") Right
+    (entryAddr prog "clob")
+  runProcFMem prog entry [(3, cell), (4, old), (5, 99), (7, clob)] []
+    [(cell, old)] stackPtr 2000000
+
+-- | Run @mixKernel@: @%r3@ is the cell (preloaded with @old@);
+-- width-mismatched @PSTDCX@ after @PLWARX@ must fail.
+runMixCpu :: Word64 -> Word64 -> Word64 -> Either String Cpu
+runMixCpu cell old expected = do
+  prog <- loadProc codeBase mixKernel
+  entry <- maybe (Left "ppc64-check: no mixw entry") Right
+    (entryAddr prog "mixw")
+  runProcFMem prog entry [(3, cell), (4, expected), (5, 99)] []
+    [(cell, old)] stackPtr 2000000
+
+-- | Link @gotCallerKernel@ against a separately assembled @gotTgt@
+-- object through the @gotSlot4@ GOT slot and run the PIC indirect call.
+runGotCpu :: Either String Cpu
+runGotCpu = do
+  progT <- loadProc baseH gotTargetKernel
+  addrT <- maybe (Left "ppc64-check: no gotTgt entry") Right
+    (entryAddr progT "gotTgt")
+  progC <- loadProcFull baseM tocBase [("gotSlot4", gotSlot4Addr)] gotCallerKernel
+  entry <- maybe (Left "ppc64-check: no gotCall entry") Right
+    (entryAddr progC "gotCall")
+  let merged = Prog (Map.union (progCode progC) (progCode progT))
+        (Map.union (progSyms progC) (progSyms progT))
+  runProcFMem merged entry [(3, 40), (4, 2)] []
+    [(gotSlot4Addr, addrT)] stackPtr 2000000
+
+-- ---------------------------------------------------------------------------
 -- Encoder goldens.
 -- ---------------------------------------------------------------------------
 
@@ -570,6 +812,17 @@ encB i = case encodeInstr i of
 encR :: PpcInstr -> Maybe (PRelocKind, String, Word32)
 encR i = case encodeInstr i of
   Just (Just (PReloc kind sym tmpl)) -> Just (kind, sym, tmpl)
+  Just (Just (PRelocPref _ _ _ _)) -> Nothing
+  Just (Just (PWord _)) -> Nothing
+  Just Nothing -> Nothing
+  Nothing -> Nothing
+
+-- | Encode a prefixed PC-relative instruction to its kind, symbol and
+-- prefix\/suffix template words (explicit cases: no silent catch-all).
+encRP :: PpcInstr -> Maybe (PRelocKind, String, Word32, Word32)
+encRP i = case encodeInstr i of
+  Just (Just (PRelocPref kind sym pref suff)) -> Just (kind, sym, pref, suff)
+  Just (Just (PReloc _ _ _)) -> Nothing
   Just (Just (PWord _)) -> Nothing
   Just Nothing -> Nothing
   Nothing -> Nothing
@@ -1398,10 +1651,381 @@ gRegression3 =
     tocFullText =
       either (const []) pfoText (verifyPpc64ObjFull fullRegBytes)
 
+-- ---------------------------------------------------------------------------
+-- Slice 4: POWER10 prefixed, barriers, atomics, VSX conversions, PIC GOT.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 4 byte-exact encoder goldens: every new word below follows
+-- the Power ISA 3.0 field layout; @LWSYNC@\/@HWSYNC@ and @BCTR@ anchor
+-- against fixed famous encodings, and the 34-bit PC-relative split is
+-- pinned in both directions.
+gEncode4 :: [Check]
+gEncode4 =
+  [ ("s4-lwsync", encB PLWSYNC == Just [0xAC, 0x04, 0x20, 0x7C])
+  , ("s4-hwsync", encB PHWSYNC == Just [0xAC, 0x04, 0x00, 0x7C])
+  , ("s4-lwarx", encB (PLWARX r3 r4 r5) == Just [0x28, 0x28, 0x64, 0x7C])
+  , ("s4-ldarx", encB (PLDARX r3 r4 r5) == Just [0xA8, 0x28, 0x64, 0x7C])
+  , ("s4-stwcx", encB (PSTWCX r6 r4 r5) == Just [0x2D, 0x29, 0xC4, 0x7C])
+  , ("s4-stdcx", encB (PSTDCX r6 r4 r5) == Just [0xAD, 0x29, 0xC4, 0x7C])
+  , ("s4-frsp", encB (PFRSP f1 f2) == Just [0x18, 0x10, 0x20, 0xFC])
+  , ("s4-fctiwz", encB (PFCTIWZ f1 f2) == Just [0x1E, 0x10, 0x20, 0xFC])
+  , ("s4-mfvrsrd", encB (PMFVSRD r3 f2) == Just [0x66, 0x11, 0x60, 0x7C])
+  , ("s4-mtvrsrd", encB (PMTVSRD f1 r4) == Just [0x64, 0x01, 0x24, 0x7C])
+  , ("s4-mtctr", encB (PMTCTR r3) == Just [0xA6, 0x4B, 0x60, 0x7C])
+  , ("s4-bctr", encB PBCTR == Just [0x20, 0x04, 0x80, 0x4E])
+  , ("s4-bctrl", encB PBCTRL == Just [0x21, 0x04, 0x80, 0x4E])
+  , ("s4-ppld-tmpl", encRP (PPLD_PC r5 "g")
+      == Just (RK_PCREL34, "g", 0x06000000, 0xE8A00000))
+  , ("s4-ppstd-tmpl", encRP (PPSTD_PC r5 "g")
+      == Just (RK_PCREL34, "g", 0x06000000, 0xF8A00000))
+  , ("s4-reloc-pcrel34", relocNumber RK_PCREL34 == 132)
+  , ("s4-len-prefixed", instrLen (PPLD_PC r3 "g") == 8
+      && instrLen (PPSTD_PC r3 "g") == 8)
+  , ("s4-len-s4", all (== 4)
+      [ instrLen PLWSYNC, instrLen PHWSYNC
+      , instrLen (PLWARX r1 r2 r3), instrLen (PSTWCX r1 r2 r3)
+      , instrLen (PFRSP f1 f2), instrLen (PMTVSRD f1 r2)
+      , instrLen (PMTCTR r3), instrLen PBCTRL ])
+  , ("s4-pcrel34-fwd", resolvePrefReloc 0x06000000 0xE8A00000 0x10000 0x10200
+      == Right [0x00, 0x00, 0x00, 0x06, 0x00, 0x02, 0xA0, 0xE8])
+  , ("s4-pcrel34-back", resolvePrefReloc 0x06000000 0xE8A00000 0x10200 0x10000
+      == Right [0xFF, 0xFF, 0x0F, 0x06, 0x00, 0xFE, 0xA0, 0xE8])
+  ]
+
+-- | Slice 4 differential atomic checks (simulator vs expected values
+-- with memory pins).
+gAtomic4 :: [Check]
+gAtomic4 =
+  [ ("s4-cas-ok", fmap (`readReg` 3)
+      (runCasCpu casCell 10 10 20) == Right 1)
+  , ("s4-cas-mem", fmap (`readMem64` casCell)
+      (runCasCpu casCell 10 10 20) == Right 20)
+  , ("s4-cas-fail", fmap (`readReg` 3)
+      (runCasCpu casCell 10 11 20) == Right 0)
+  , ("s4-cas-mem-pinned", fmap (`readMem64` casCell)
+      (runCasCpu casCell 10 11 20) == Right 10)
+  , ("s4-dcas-ok", fmap (`readReg` 3)
+      (runDcasCpu dcasCell 0x1234567887654321 0x1234567887654321 0x0FEDCBA987654321)
+      == Right 1)
+  , ("s4-dcas-mem", fmap (`readMem64` dcasCell)
+      (runDcasCpu dcasCell 0x1234567887654321 0x1234567887654321 0x0FEDCBA987654321)
+      == Right 0x0FEDCBA987654321)
+  , ("s4-dcas-fail", fmap (`readReg` 3)
+      (runDcasCpu dcasCell 7 8 9) == Right 0)
+  , ("s4-clob-loses", fmap (`readReg` 3)
+      (runClobCpu casCell 10 77) == Right 0)
+  , ("s4-clob-mem", fmap (`readMem64` casCell)
+      (runClobCpu casCell 10 77) == Right 77)
+  , ("s4-mixw-fails", fmap (`readReg` 3)
+      (runMixCpu casCell 10 10) == Right 0)
+  , ("s4-mixw-mem-pinned", fmap (`readMem64` casCell)
+      (runMixCpu casCell 10 10) == Right 10)
+  , ("s4-sync-exec", runR3 syncKernel "syncp" [] == Right 7)
+  ]
+
+-- | Slice 4 PIC GOT-indirect call execution plus the prefixed decode
+-- round trip (linked bytes decode back to the same displacement the
+-- linker patched).
+gPic4 :: [Check]
+gPic4 =
+  [ ("s4-gotcall-exec", fmap (`readReg` 3) runGotCpu == Right 42)
+  , ("s4-gotcall-sp", fmap (`readReg` 1) runGotCpu == Right stackPtr)
+  , ("s4-gotcall-ctr", fmap cpuCtr runGotCpu == Right baseH)
+  , ("s4-pcrel34-decode", decodePrefAt == Right (MPldPc 12 0x101F4))
+  ]
+  where
+    -- | Link the GOT caller and decode the prefixed load back: the
+    -- site is @baseM + 12@ and the slot is @gotSlot4Addr@.
+    decodePrefAt :: Either String MicroOp
+    decodePrefAt = do
+      prog <- loadProcFull baseM tocBase [("gotSlot4", gotSlot4Addr)] gotCallerKernel
+      decodeAt (progCode prog) (baseM + 12)
+
+-- | Slice 4 differential conversion checks (simulator vs host
+-- IEEE-754 model, the same modeling discipline as Slice 2).
+gConv4 :: [Check]
+gConv4 =
+  [ ("s4-conv-42", runR3 convKernel "conv" [(3, d2w 42.0)] == Right 42)
+  , ("s4-conv-frac", runR3 convKernel "conv" [(3, d2w 3.75)] == Right 3)
+  , ("s4-conv-neg", runR3 convKernel "conv" [(3, d2w (-100.0))]
+      == Right 0xFFFFFF9C)
+  , ("s4-frsp-pi", runF1 frspKernel "frsp" [] [(1, d2w piD)]
+      == Right 0x400921FB60000000)
+  -- ^ @0x400921FB60000000@ is the independently computed (Python
+  -- @struct@: single-round @pi@, widen back to double) bit pattern, not
+  -- a host-nested conversion: GHC fuses a nested
+  -- @float2Double (double2Float x)@ into @x@ at @-O1@, so the
+  -- expectation must be a literal.
+  , ("s4-fctiwz-whole", runF1 fctiwzKernel "fctiwz" [] [(1, d2w 3.75)]
+      == Right 3)
+  , ("s4-fctiwz-neg", runF1 fctiwzKernel "fctiwz" [] [(1, d2w (-3.75))]
+      == Right 0xFFFFFFFD)
+  -- ^ Zero-extended 32-bit result, per the Slice 4 work-order contract.
+  , ("s4-vsx-roundtrip",
+      runR3 vsxKernel "vsx" [(3, 0xDEADBEEFCAFE1234)]
+        == Right 0xDEADBEEFCAFE1234)
+  ]
+  where
+    piD :: Double
+    piD = 3.141592653589793
+
+-- | Slice 4 refusal tests: every malformed Slice 4 input fails closed.
+-- Hand-crafted words go through 'decodeAt' at 'codeBase' exactly like
+-- machine-fetched bytes.
+gNeg4 :: [Check]
+gNeg4 =
+  [ ("s4-neg-lwarx-reg", encodeInstr (PLWARX (Reg 32) r1 r2) == Nothing)
+  , ("s4-neg-stwcx-reg", encodeInstr (PSTWCX r1 r2 (Reg 99)) == Nothing)
+  , ("s4-neg-ldarx-reg", encodeInstr (PLDARX (Reg (-1)) r1 r2) == Nothing)
+  , ("s4-neg-ppld-reg", encodeInstr (PPLD_PC (Reg 40) "g") == Nothing)
+  , ("s4-neg-ppstd-reg", encodeInstr (PPSTD_PC (Reg 40) "g") == Nothing)
+  , ("s4-neg-frsp-reg", encodeInstr (PFRSP (FReg 32) f1) == Nothing)
+  , ("s4-neg-fctiwz-reg", encodeInstr (PFCTIWZ f1 (FReg (-2))) == Nothing)
+  , ("s4-neg-mfvrsrd-reg", encodeInstr (PMFVSRD (Reg 33) f1) == Nothing)
+  , ("s4-neg-mtvrsrd-reg", encodeInstr (PMTVSRD f1 (Reg 33)) == Nothing)
+  , ("s4-neg-mtctr-reg", encodeInstr (PMTCTR (Reg 32)) == Nothing)
+  , ("s4-neg-pcrel34-misaligned",
+      resolvePrefReloc 0x06000000 0xE8A00000 0x10000 0x10002
+        `failsWith` "word-aligned")
+  , ("s4-neg-pcrel34-range",
+      resolvePrefReloc 0x06000000 0xE8A00000 0 0x800000000
+        `failsWith` "out of range")
+  , ("s4-neg-pcrel34-via-reloc",
+      resolveReloc RK_PCREL34 0 0 4 `failsWith` "prefixed template pair")
+  , ("s4-neg-pcrel34-bad-prefix",
+      resolvePrefReloc 0x04000000 0xE8A00000 0x10000 0x10200
+        `failsWith` "R bit")
+  , ("s4-neg-pcrel34-overlap-pref",
+      resolvePrefReloc 0x06000001 0xE8A00000 0x10000 0x10200
+        `failsWith` "placeholder")
+  , ("s4-neg-pcrel34-bad-suffix",
+      resolvePrefReloc 0x06000000 0x7C000000 0x10000 0x10200
+        `failsWith` "not LD/STD")
+  , ("s4-neg-pcrel34-suffix-xo",
+      resolvePrefReloc 0x06000000 0xE8A00001 0x10000 0x10200
+        `failsWith` "nonzero XO")
+  , ("s4-neg-pcrel34-far-link",
+      loadProcFull codeBase tocBase [("far", codeBase + 0x800000000)]
+        [PLabel "m", PPLD_PC r3 "far", PBLR] `failsWith` "out of range")
+  , ("s4-neg-pcrel34-odd-link",
+      loadProcFull codeBase tocBase [("odd", codeBase + 0x201)]
+        [PLabel "m", PPLD_PC r3 "odd", PBLR] `failsWith` "word-aligned")
+  , ("s4-neg-lwarx-rc",
+      decodeAt (Map.fromList (xoBytes 0x7C642829)) codeBase
+        `failsWith` "record")
+  , ("s4-neg-stwcx-norc",
+      decodeAt (Map.fromList (xoBytes 0x7CC4292C)) codeBase
+        `failsWith` "without Rc")
+  , ("s4-neg-sync-l2",
+      decodeAt (Map.fromList (xoBytes 0x7C4004AC)) codeBase
+        `failsWith` "reserved L")
+  , ("s4-neg-sync-rc",
+      decodeAt (Map.fromList (xoBytes 0x7C2004AD)) codeBase
+        `failsWith` "record")
+  , ("s4-neg-mfvrsrd-ra",
+      decodeAt (Map.fromList (xoBytes 0x7C611166)) codeBase
+        `failsWith` "nonzero RA")
+  , ("s4-neg-mtvrsrd-rb",
+      decodeAt (Map.fromList (xoBytes 0x7C240964)) codeBase
+        `failsWith` "nonzero RB")
+  , ("s4-neg-frsp-fra",
+      decodeAt (Map.fromList (xoBytes 0xFC211018)) codeBase
+        `failsWith` "nonzero FRA")
+  , ("s4-neg-fctiwz-fra",
+      decodeAt (Map.fromList (xoBytes 0xFC21101E)) codeBase
+        `failsWith` "nonzero FRA")
+  , ("s4-neg-pref-no-r",
+      decodeAt (Map.fromList (prefBytes 0x04000000 0xE8000000)) codeBase
+        `failsWith` "R bit")
+  , ("s4-neg-pref-reserved",
+      decodeAt (Map.fromList (prefBytes 0x06100000 0xE8000000)) codeBase
+        `failsWith` "reserved bits")
+  , ("s4-neg-pref-bad-suffix",
+      decodeAt (Map.fromList (prefBytes 0x06000000 0x00000000)) codeBase
+        `failsWith` "not LD/STD")
+  , ("s4-neg-pref-truncated",
+      decodeAt (Map.fromList (take 4 (prefBytes 0x06000000 0xE8000000))) codeBase
+        `failsWith` "fetch outside")
+  , ("s4-neg-bctr-bo",
+      decodeAt (Map.fromList (xoBytes 0x4C000420)) codeBase
+        `failsWith` "want BLR/BCTR")
+  , ("s4-neg-cas-unaligned",
+      runCasCpu (casCell + 1) 10 10 20 `failsWith` "unaligned")
+  , ("s4-neg-stcx-unaligned",
+      runMixCpu (casCell + 1) 10 10 `failsWith` "unaligned")
+  , ("s4-neg-fctiwz-nan",
+      runF1 fctiwzKernel "fctiwz" [] [(1, 0x7FF8000000000000)]
+        `failsWith` "NaN or infinity")
+  , ("s4-neg-fctiwz-inf",
+      runF1 fctiwzKernel "fctiwz" [] [(1, 0x7FF0000000000000)]
+        `failsWith` "NaN or infinity")
+  , ("s4-neg-fctiwz-range",
+      runF1 fctiwzKernel "fctiwz" [] [(1, d2w 1.0e300)]
+        `failsWith` "out of int32 range")
+  , ("s4-neg-elf4-truncated",
+      verifyPpc64ObjFull (B.take 60 fullNeg4Bytes) `failsWith` "too short")
+  , ("s4-neg-elf4-magic",
+      verifyPpc64ObjFull (patchByte fullNeg4Bytes 0 0) `failsWith` "magic")
+  , ("s4-neg-elf4-shnum",
+      verifyPpc64ObjFull (patchByte fullNeg4Bytes 60 6) `failsWith` "shnum")
+  , ("s4-neg-elf4-rela-type",
+      verifyPpc64ObjFull (patchByte fullNeg4Bytes (shSecOff fullNeg4Bytes 2 + 8) 99)
+        `failsWith` "unknown rela type")
+  , ("s4-neg-elf4-fde-outside",
+      verifyPpc64ObjFull (patchBytes fullNeg4Bytes (shSecOff fullNeg4Bytes 3 + 32)
+        (B.pack [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]))
+        `failsWith` "outside .text")
+  ]
+  where
+    -- | Little-endian bytes of a hand-crafted word at 'codeBase'.
+    xoBytes :: Word32 -> [(Word64, Word8)]
+    xoBytes w =
+      [ (codeBase + fromIntegral k,
+         fromIntegral ((w `shiftR` (8 * k)) .&. 0xFF))
+      | k <- [0 .. 3 :: Int] ]
+    -- | Little-endian bytes of a hand-crafted prefix\/suffix pair at
+    -- 'codeBase'.
+    prefBytes :: Word32 -> Word32 -> [(Word64, Word8)]
+    prefBytes pref suff =
+      [ (codeBase + fromIntegral k,
+         fromIntegral (((if k < 4 then pref else suff) `shiftR` (8 * (k `mod` 4))) .&. 0xFF))
+      | k <- [0 .. 7 :: Int] ]
+    fullNeg4Bytes :: B.ByteString
+    fullNeg4Bytes = either (const B.empty) id fullObj4
+
+-- ---------------------------------------------------------------------------
+-- Slice 4: Full seven-section ELF objects with PCREL34 GOT calls.
+-- ---------------------------------------------------------------------------
+
+-- | The Slice 4 Full object under test: an atomic CAS loop, a framed
+-- PIC GOT caller, a conversion leaf and a framed caller of the @UNDEF@
+-- PLT external @helper4@, with the @gotSlot4@ absolute slot.
+fullObj4 :: Either String B.ByteString
+fullObj4 = emitPpc64ObjFull
+  [("cas", casKernel), ("gotcall", gotCallerKernel)
+  , ("conv", convKernel), ("extcall", extCaller4Kernel)]
+  [("gotSlot4", gotSlot4Addr)] ["helper4"]
+
+-- | Slice 4 Full object checks: functions with exact extents, the
+-- absolute GOT slot and @UNDEF@ PLT external, exact @PCREL34@\/@REL24@
+-- relocations, @.eh_frame@ coverage, header pins, byte determinism and
+-- emission refusals
+-- (See Note [PowerPC64 PIC GOT calls are PCREL34 plus BCTRL]).
+gElfFull4 :: [Check]
+gElfFull4 =
+  [ ("s4-full-syms", fmap pfoSyms (verifyPpc64ObjFull fullBytes4)
+      == Right [("cas", 0), ("gotcall", 36), ("conv", 80), ("extcall", 108)
+               , ("gotSlot4", gotSlot4Addr), ("helper4", 0)])
+  , ("s4-full-relas", fmap pfoRelas (verifyPpc64ObjFull fullBytes4)
+      == Right [ PpcRela 48 RK_PCREL34 "gotSlot4" 0
+               , PpcRela 128 RK_REL24 "helper4" 0 ])
+  , ("s4-full-eh-len", fmap (length . pfoEh) (verifyPpc64ObjFull fullBytes4)
+      == Right 112)
+  , ("s4-full-eh-cover", fmap pfoEh (verifyPpc64ObjFull fullBytes4)
+      == Right (ehFrameFor [("cas", 0, 36), ("gotcall", 36, 44)
+                           , ("conv", 80, 28), ("extcall", 108, 40)]))
+  , ("s4-full-text-len", fmap (length . pfoText) (verifyPpc64ObjFull fullBytes4)
+      == Right 148)
+  , ("s4-full-text-head", take 4 (drop 64 (B.unpack fullBytes4))
+      == [0x28, 0x18, 0xC0, 0x7C])
+  , ("s4-full-magic", B.unpack (B.take 4 fullBytes4) == [0x7F, 0x45, 0x4C, 0x46])
+  , ("s4-full-class-data", B.index fullBytes4 4 == 2 && B.index fullBytes4 5 == 1)
+  , ("s4-full-type", getU16LE fullBytes4 16 == 1)
+  , ("s4-full-machine", getU16LE fullBytes4 18 == 21)
+  , ("s4-full-flags", B.index fullBytes4 48 == 2)
+  , ("s4-full-shnum", B.index fullBytes4 60 == 7)
+  , ("s4-full-shstrndx", B.index fullBytes4 62 == 6)
+  , ("s4-full-eh-size", shSecSize fullBytes4 3 == 112)
+  , ("s4-full-emit-twice", emitAgainFull4 == fullObj4)
+  , ("s4-full-neg-empty", (emitPpc64ObjFull [] [] []
+      :: Either String B.ByteString) `failsWith` "no functions")
+  , ("s4-full-neg-dup-ext", (emitPpc64ObjFull [("cas", casKernel)]
+      [("gotSlot4", gotSlot4Addr)] ["helper4", "helper4"]
+      :: Either String B.ByteString) `failsWith` "duplicate external")
+  , ("s4-full-neg-ext-func", (emitPpc64ObjFull [("cas", casKernel)]
+      [("gotSlot4", gotSlot4Addr)] ["cas"]
+      :: Either String B.ByteString) `failsWith` "collides with function")
+  , ("s4-full-neg-ext-abs", (emitPpc64ObjFull [("cas", casKernel)]
+      [("gotSlot4", gotSlot4Addr)] ["gotSlot4"]
+      :: Either String B.ByteString) `failsWith` "collides with absolute")
+  , ("s4-full-neg-undef", (emitPpc64ObjFull
+      [("c", [PBL "ghost", PBLR])] [] []
+      :: Either String B.ByteString) `failsWith` "undefined symbol")
+  , ("s4-full-neg-undef-pref", (emitPpc64ObjFull
+      [("c", [PPLD_PC r3 "ghost", PBLR])] [] []
+      :: Either String B.ByteString) `failsWith` "undefined symbol")
+  , ("s4-full-neg-fde-outside",
+      verifyPpc64ObjFull (patchBytes fullBytes4 (shSecOff fullBytes4 3 + 32)
+        (B.pack [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]))
+        `failsWith` "outside .text")
+  , ("s4-full-neg-rela-type",
+      verifyPpc64ObjFull (patchByte fullBytes4 (shSecOff fullBytes4 2 + 8) 99)
+        `failsWith` "unknown rela type")
+  , ("s4-full-neg-rela-link",
+      verifyPpc64ObjFull (patchByte fullBytes4 (shdrLinkOff fullBytes4 2) 3)
+        `failsWith` "linkage")
+  , ("s4-full-neg-sym-link",
+      verifyPpc64ObjFull (patchByte fullBytes4 (shdrLinkOff fullBytes4 4) 4)
+        `failsWith` "linkage")
+  , ("s4-full-neg-rela-oob",
+      verifyPpc64ObjFull (patchBytes fullBytes4 (shSecOff fullBytes4 2)
+        (B.pack [0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00]))
+        `failsWith` "out of .text")
+  ]
+  where
+    fullBytes4 :: B.ByteString
+    fullBytes4 = either (const B.empty) id fullObj4
+    -- | The emitter is a pure function: a second evaluation agrees.
+    emitAgainFull4 :: Either String B.ByteString
+    emitAgainFull4 = emitPpc64ObjFull
+      [("cas", casKernel), ("gotcall", gotCallerKernel)
+      , ("conv", convKernel), ("extcall", extCaller4Kernel)]
+      [("gotSlot4", gotSlot4Addr)] ["helper4"]
+
+-- ---------------------------------------------------------------------------
+-- Slice 4 regression pins.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 4 regression pins: CAS bytes and execution, GOT-call
+-- execution, conversion execution, @.eh_frame@ head and Full image
+-- head. These bytes must never change without a deliberate golden
+-- update.
+gRegression4 :: [Check]
+gRegression4 =
+  [ ("regression4-cas-head", take 8 casProgBytes
+      == [0x28, 0x18, 0xC0, 0x7C, 0x00, 0x20, 0x26, 0x7C])
+  , ("regression4-cas-len", length casProgBytes == 36)
+  , ("regression4-cas-exec", fmap (`readReg` 3)
+      (runCasCpu casCell 10 10 20) == Right 1)
+  , ("regression4-dcas-exec", fmap (`readReg` 3)
+      (runDcasCpu dcasCell 7 7 8) == Right 1)
+  , ("regression4-gotcall-exec", fmap (`readReg` 3) runGotCpu == Right 42)
+  , ("regression4-gotcall-sp", fmap (`readReg` 1) runGotCpu == Right stackPtr)
+  , ("regression4-conv-exec", runR3 convKernel "conv" [(3, d2w 42.0)]
+      == Right 42)
+  , ("regression4-eh-head", take 16 (ehFrameFor [("cas", 0, 36)])
+      == [0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+         , 0x01, 0x00, 0x04, 0x78, 0x41, 0x00, 0x00, 0x00])
+  , ("regression4-full-head", B.unpack (B.take 24 fullReg4Bytes)
+      == [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0]
+        ++ replicate 8 0
+        ++ [1, 0, 21, 0, 1, 0, 0, 0])
+  , ("regression4-full-text-len", length full4Text == 148)
+  ]
+  where
+    casProgBytes :: [Word8]
+    casProgBytes = either (const []) progBytes (loadProc codeBase casKernel)
+    fullReg4Bytes :: B.ByteString
+    fullReg4Bytes = either (const B.empty) id fullObj4
+    full4Text :: [Word8]
+    full4Text =
+      either (const []) pfoText (verifyPpc64ObjFull fullReg4Bytes)
+
 allChecks :: [Check]
 allChecks = concat
   [ gEncode, gMatConst, gNeg, gKernels, gFp, gAbi, gElf
-  , gReloc3, gEhFrame, gElfFull, gNeg3, gRegression, gRegression3 ]
+  , gReloc3, gEhFrame, gElfFull, gNeg3, gRegression, gRegression3
+  , gEncode4, gAtomic4, gPic4, gConv4, gNeg4, gElfFull4, gRegression4 ]
 
 main :: IO ()
 main = do
@@ -1409,6 +2033,8 @@ main = do
   case args of
     ["--emit-full", path] -> emitFull path
     ["--verify-full", path] -> verifyFull path
+    ["--emit-full4", path] -> emitFull4 path
+    ["--verify-full4", path] -> verifyFull4 path
     _knownOrEmpty -> runChecks
 
 -- | Write the Slice 3 Full object to @path@ for external structural
@@ -1424,6 +2050,30 @@ emitFull path = case fullObj of
 -- symbol and relocation counts. Fails closed on any malformed input.
 verifyFull :: FilePath -> IO ()
 verifyFull path = do
+  bs <- B.readFile path
+  case verifyPpc64ObjFull bs of
+    Right obj -> putStrLn ("ppc64-ncg: verified "
+      ++ show (length (pfoSyms obj)) ++ " symbols, "
+      ++ show (length (pfoRelas obj)) ++ " relocations, "
+      ++ show (length (pfoEh obj)) ++ " eh_frame bytes")
+    Left err -> do
+      hPutStrLn stderr ("ppc64-ncg: verify failed: " ++ err)
+      exitFailure
+
+-- | Write the Slice 4 Full object to @path@ for external structural
+-- verification (See Note [PowerPC64 PIC GOT calls are PCREL34 plus
+-- BCTRL]).
+emitFull4 :: FilePath -> IO ()
+emitFull4 path = case fullObj4 of
+  Right bs -> B.writeFile path bs
+  Left err -> do
+    hPutStrLn stderr ("ppc64-ncg: emit failed: " ++ err)
+    exitFailure
+
+-- | Verify the Slice 4 object at @path@ with 'verifyPpc64ObjFull'.
+-- Fails closed on any malformed input.
+verifyFull4 :: FilePath -> IO ()
+verifyFull4 path = do
   bs <- B.readFile path
   case verifyPpc64ObjFull bs of
     Right obj -> putStrLn ("ppc64-ncg: verified "

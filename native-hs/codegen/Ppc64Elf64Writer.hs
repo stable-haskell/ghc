@@ -9,6 +9,12 @@
 -- (See Note [PowerPC64 PLT calls are REL24 to UNDEF]).
 -- Unwind record layout: See Note [PowerPC64 eh_frame layout].
 --
+-- Slice 4 adds @R_PPC64_PCREL34@ POWER10-style prefixed pairs (8-byte
+-- @.text@ entries resolved @target - site@) to the relocation-class
+-- table shared by both verifiers, covering PC-relative slot loads and
+-- PIC GOT-indirect calls in Full objects
+-- (See Note [PowerPC64 PIC GOT calls are PCREL34 plus BCTRL]).
+--
 -- A Slice 1 object carries @.text@ (100% Slice 1 instructions, 4-byte
 -- aligned), @.rela.text@ (one entry per branch relocation plus any
 -- caller-supplied synthetic entries, e.g. @TOC16@ probes), @.symtab@
@@ -58,6 +64,7 @@ import Ppc64BinaryEncode
   , collectLabels
   , relocNumber
   , resolveReloc
+  , resolvePrefReloc
   )
 
 -- | One validated relocation entry.
@@ -93,6 +100,8 @@ w64 = BB.word64LE
 -- | Assemble all functions into one @.text@ image starting at offset 0.
 -- Returns the raw bytes, the function extents @(name, offset, size)@ and
 -- the branch relocations @(offset, kind, symbol)@ in emission order.
+-- POWER10-style prefixed pairs contribute 8 bytes; every other
+-- instruction contributes 4.
 assembleText
   :: [(String, [PpcInstr])]
   -> Either String ([Word8], [(String, Int, Int)], [(String, Int, PRelocKind, String)])
@@ -134,6 +143,9 @@ assembleText funcs = do
         PWord bs -> Right (bytes ++ bs, relas, off + 4)
         PReloc kind sym tmpl ->
           Right (bytes ++ tmplBytes tmpl, relas ++ [(fname, absOff, kind, sym)], off + 4)
+        PRelocPref kind sym pref suff ->
+          Right (bytes ++ tmplBytes pref ++ tmplBytes suff
+            , relas ++ [(fname, absOff, kind, sym)], off + 8)
     -- | Template word bytes, little-endian (zero displacement field).
     tmplBytes :: Word32 -> [Word8]
     tmplBytes w =
@@ -243,19 +255,29 @@ emitPpc64Obj funcs absSyms extraRelas = do
             _ -> []
         step acc (fname, off, kind, sym) = do
           (bytes, kept) <- acc
-          case lookup sym (labelsOf fname) of
-            Just target -> do
+          case (kind, lookup sym (labelsOf fname)) of
+            (RK_PCREL34, Just target) -> do
+              let (pref, suff) = wordsAt8 bytes off
+              patch <- resolvePrefReloc pref suff
+                (fromIntegral off) (fromIntegral target)
+              Right (patchAt8 bytes off patch, kept)
+            (RK_PCREL34, Nothing) ->
+              Right (bytes, kept ++ [(off, kind, sym)])
+            (_, Just target) -> do
               let tmpl = wordAt bytes off
               patch <- resolveReloc kind tmpl
                 (fromIntegral off) (fromIntegral target)
               Right (patchAt bytes off patch, kept)
-            Nothing -> Right (bytes, kept ++ [(off, kind, sym)])
+            (_, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
         wordAt :: [Word8] -> Int -> Word32
         wordAt bs off =
           fromIntegral (bytesAt bs off 0)
             .|. (fromIntegral (bytesAt bs off 1) `shiftL` 8)
             .|. (fromIntegral (bytesAt bs off 2) `shiftL` 16)
             .|. (fromIntegral (bytesAt bs off 3) `shiftL` 24)
+        -- | Prefix\/suffix template pair of an 8-byte PC-relative entry.
+        wordsAt8 :: [Word8] -> Int -> (Word32, Word32)
+        wordsAt8 bs off = (wordAt bs off, wordAt bs (off + 4))
         bytesAt :: [Word8] -> Int -> Int -> Word8
         bytesAt bs off k = case drop (off + k) bs of
           (b : _) -> b
@@ -263,6 +285,10 @@ emitPpc64Obj funcs absSyms extraRelas = do
         patchAt :: [Word8] -> Int -> [Word8] -> [Word8]
         patchAt bs off patch =
           take off bs ++ patch ++ drop (off + 4) bs
+        -- | Patch an 8-byte PC-relative entry in place.
+        patchAt8 :: [Word8] -> Int -> [Word8] -> [Word8]
+        patchAt8 bs off patch =
+          take off bs ++ patch ++ drop (off + 8) bs
     checkSym funcOffs absNames sym =
       case (lookup sym funcOffs, lookup sym absNames) of
         (Just _, _) -> Right ()
@@ -450,12 +476,14 @@ getName bs tabOff off = go (tabOff + off) []
           else go (p + 1) (toEnum (fromIntegral b) : acc)
 
 -- | Classify an ELFv2 relocation number shared by both verifiers (the
--- Slice 1 and Full readers must agree on the relocation class table).
+-- Slice 1 and Full readers must agree on the relocation class table;
+-- Slice 4 adds @R_PPC64_PCREL34@ for POWER10-style prefixed pairs).
 classifyRela :: Word32 -> Either String PRelocKind
 classifyRela typ
   | typ == 10 = Right RK_REL24
   | typ == 50 = Right RK_TOC16_HA
   | typ == 52 = Right RK_TOC16_LO_DS
+  | typ == 132 = Right RK_PCREL34
   | otherwise = Left "ppc64-elf: unknown rela type"
 
 -- | Verify a Slice 1 relocatable object. Fails closed on: short files,
@@ -895,6 +923,13 @@ emitPpc64ObjFull funcs absSyms extSyms = do
                 (fromIntegral off) (fromIntegral target)
               Right (patchAt bytes off patch, kept)
             (RK_REL24, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
+            (RK_PCREL34, Just target) -> do
+              let (pref, suff) = wordsAt8 bytes off
+              patch <- resolvePrefReloc pref suff
+                (fromIntegral off) (fromIntegral target)
+              Right (patchAt8 bytes off patch, kept)
+            (RK_PCREL34, Nothing) ->
+              Right (bytes, kept ++ [(off, kind, sym)])
             (RK_TOC16_HA, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
             (RK_TOC16_LO_DS, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
             (_, Just _) -> Left "emitPpc64Obj: TOC symbol must be absolute"
@@ -904,6 +939,9 @@ emitPpc64ObjFull funcs absSyms extSyms = do
             .|. (fromIntegral (bytesAt bs off 1) `shiftL` 8)
             .|. (fromIntegral (bytesAt bs off 2) `shiftL` 16)
             .|. (fromIntegral (bytesAt bs off 3) `shiftL` 24)
+        -- | Prefix\/suffix template pair of an 8-byte PC-relative entry.
+        wordsAt8 :: [Word8] -> Int -> (Word32, Word32)
+        wordsAt8 bs off = (wordAt bs off, wordAt bs (off + 4))
         bytesAt :: [Word8] -> Int -> Int -> Word8
         bytesAt bs off k = case drop (off + k) bs of
           (b : _) -> b
@@ -911,6 +949,10 @@ emitPpc64ObjFull funcs absSyms extSyms = do
         patchAt :: [Word8] -> Int -> [Word8] -> [Word8]
         patchAt bs off patch =
           take off bs ++ patch ++ drop (off + 4) bs
+        -- | Patch an 8-byte PC-relative entry in place.
+        patchAt8 :: [Word8] -> Int -> [Word8] -> [Word8]
+        patchAt8 bs off patch =
+          take off bs ++ patch ++ drop (off + 8) bs
     checkFullSym funcOffs sym =
       case (lookup sym funcOffs, lookup sym absSyms) of
         (Just _, _) -> Right ()
@@ -921,6 +963,7 @@ emitPpc64ObjFull funcs absSyms extSyms = do
             else Left ("emitPpc64Obj: undefined symbol " ++ sym)
     checkTocAbs funcOffs (_, kind, sym) = case kind of
       RK_REL24 -> Right ()
+      RK_PCREL34 -> Right ()
       RK_TOC16_HA -> requireAbs sym
       RK_TOC16_LO_DS -> requireAbs sym
       where

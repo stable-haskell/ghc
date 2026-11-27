@@ -11,7 +11,8 @@ through ``%r2`` and external PLT calls (``R_PPC64_REL24`` against ``UNDEF``
 FDE per function, assembly CFI directives, and a structural verifier.
 
 Positive (+): the ``make check-ppc64-ncg`` suite builds clean under the
-strict Slice 3 warning set and all 320 checks pass; the emitted Full object
+strict Slice 3 warning set and all 441 checks pass (Slices 1-4 share the
+``make check-ppc64-ncg`` gate); the emitted Full object
 is valid ELF64 (magic, class, data, type, machine, flags), its section
 headers name the expected sections with boundary-correct sizes, its three
 relocations carry the valid relocation classes at the expected offsets, its
@@ -32,7 +33,7 @@ Haskell suite (``gNeg3``).
 
 Regression: the pristine emitted object verifies byte-identically across
 repeated emissions (deterministic output), pins the 24-byte ELF header and
-the 4-function-symbol table, and the ``make`` target replays the full 320
+the 4-function-symbol table, and the ``make`` target replays the full 441
 differential/behavioral suite (TOC slot execution, cross-object PLT call).
 A pre-existing corpus object with six sections is still rejected by the
 seven-section Full verifier (section-count boundary).
@@ -243,7 +244,7 @@ class Slice3Regression(unittest.TestCase):
         cls.make_output = ensure_built()
 
     def test_make_check_ppc64_ncg_green(self) -> None:
-        self.assertIn("ppc64-ncg: 320/320 passed", self.make_output)
+        self.assertIn("ppc64-ncg: 441/441 passed", self.make_output)
 
     def test_pristine_object_verifies(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

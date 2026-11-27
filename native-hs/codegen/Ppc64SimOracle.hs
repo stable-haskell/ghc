@@ -1,30 +1,42 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Slices 1--2: pure-Haskell PowerPC64 little-endian execution oracle.
+-- | Slices 1--4: pure-Haskell PowerPC64 little-endian execution oracle.
 --
 -- The oracle decodes the exact little-endian byte stream emitted by
 -- 'Ppc64BinaryEncode' through an independent field-level decode path and
 -- executes it with an explicit 32x64-bit register file, a 32-entry
--- floating-point register file (raw IEEE-754 double bits), link register,
--- 8-field condition register and little-endian RAM. Branches resolve
--- through the same 'Ppc64BinaryEncode.resolveReloc' the linker uses, so
--- the oracle executes real machine code rather than mocked ASTs. A
--- tail-call @B@ after an ELFv2 frame tear-down needs no special case: it
--- is an ordinary link-less branch that keeps the caller's return address
--- in @LR@ while the torn-down frame restores @%r1@.
+-- floating-point register file (raw IEEE-754 double bits), link and
+-- count registers, 8-field condition register and little-endian RAM.
+-- Branches resolve through the same 'Ppc64BinaryEncode.resolveReloc'
+-- the linker uses, so the oracle executes real machine code rather than
+-- mocked ASTs. A tail-call @B@ after an ELFv2 frame tear-down needs no
+-- special case: it is an ordinary link-less branch that keeps the
+-- caller's return address in @LR@ while the torn-down frame restores
+-- @%r1@.
 --
--- Note [PowerPC64 deterministic Slices 1--2 choices]:
+-- Note [PowerPC64 deterministic Slices 1--4 choices]:
 -- Unsigned 64-bit division by zero fails closed ('Left'); the
 -- @0x8000000000000000 \/ -1@ overflow quotient wraps to @0x8000000000000000@
 -- (a conforming pick: hardware leaves it undefined without @OE@).
 -- @SRAD@ amounts use the low 7 bits and saturate past 63 to the sign fill.
 -- @Rc=1@ record forms, @AA@\/@LK@-decorated branches and @XO@ variants
--- outside the Slices 1--2 subset fail closed as unsupported.
+-- outside the Slices 1--4 subset fail closed as unsupported.
 -- Floating-point arithmetic follows the host IEEE-754 double semantics
 -- bit-for-bit through 'GHC.Float.castWord64ToDouble' round trips, so
 -- @FADD@\/@FSUB@\/@FMUL@\/@FDIV@ (including @Inf@\/@NaN@ results) agree with
 -- hardware; @FCMPU@ reports unordered (@UN=1@) when either operand is @NaN@.
 -- @FCTIDZ@ on @NaN@, infinities, or doubles outside the @int64@ range fails
 -- closed (hardware leaves the result undefined there).
+-- Slice 4 runs POWER10-style prefixed pairs through the same
+-- prefix\/suffix split the linker uses (See Note [PowerPC64 PC-relative
+-- prefixed loads and stores]); barriers are ordering no-ops on the
+-- sequential model; the single-threaded reservation model takes a
+-- reservation on every load-reserve, performs a store-conditional only
+-- when the reservation still covers the same address and width, reports
+-- the outcome in @CR0@ (@EQ=1@ on success), and clears the reservation
+-- on any other store (See Note [PowerPC64 atomic LL/SC and barriers]).
+-- @FRSP@ rounds through the host @Float@ type bit-for-bit;
+-- @FCTIWZ@ fails closed on @NaN@, infinities and doubles outside the
+-- @int32@ range (See Note [PowerPC64 VSX scalar conversions]).
 module Ppc64SimOracle
   ( Mem
   , Cpu (..)
@@ -44,6 +56,8 @@ module Ppc64SimOracle
   , writeFReg
   , readMem64
   , writeMem64
+  , readMem32
+  , writeMem32
   ) where
 
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, xor)
@@ -51,7 +65,7 @@ import Data.Int (Int16, Int32, Int64)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word16, Word32, Word64)
-import GHC.Float (castDoubleToWord64, castWord64ToDouble)
+import GHC.Float (castDoubleToWord64, castWord64ToDouble, double2Float, float2Double)
 
 import Ppc64BinaryEncode
   ( PpcInstr
@@ -60,20 +74,24 @@ import Ppc64BinaryEncode
   , collectLabels
   , encodeProc
   , resolveReloc
+  , resolvePrefReloc
   )
 
 -- | Byte-addressed RAM.
 type Mem = Map Word64 Word8
 
--- | CPU state: 32 GPRs, 32 FPRs (raw double bits), link register,
--- condition register, RAM, PC.
+-- | CPU state: 32 GPRs, 32 FPRs (raw double bits), link and count
+-- registers, condition register, RAM, PC, and the single-threaded
+-- load-reserve reservation (address plus width in bytes, if any).
 data Cpu = Cpu
   { cpuR :: !(Map Int Word64)
   , cpuF :: !(Map Int Word64)
   , cpuLr :: !Word64
+  , cpuCtr :: !Word64
   , cpuCr :: !Word32
   , cpuMem :: !Mem
   , cpuPc :: !Word64
+  , cpuRsv :: !(Maybe (Word64, Int))
   } deriving (Eq, Show)
 
 -- | Assembled program: byte-addressed code plus entry symbols.
@@ -87,7 +105,7 @@ sentinelLr :: Word64
 sentinelLr = 0xFFFFFFFFFFFFFFFC
 
 initCpu :: Cpu
-initCpu = Cpu Map.empty Map.empty sentinelLr 0 Map.empty 0
+initCpu = Cpu Map.empty Map.empty sentinelLr 0 0 Map.empty 0 Nothing
 
 readReg :: Cpu -> Int -> Word64
 readReg cpu r = Map.findWithDefault 0 r (cpuR cpu)
@@ -115,6 +133,23 @@ writeMem64 :: Cpu -> Word64 -> Word64 -> Cpu
 writeMem64 cpu a v = cpu{cpuMem = mem'}
   where
     mem' = foldl step (cpuMem cpu) [0 .. 7]
+    step :: Mem -> Word64 -> Mem
+    step m k = Map.insert (a + k)
+      (fromIntegral ((v `shiftR` (8 * fromIntegral k)) .&. 0xFF)) m
+
+-- | Little-endian 32-bit RAM load (zero-extended).
+readMem32 :: Cpu -> Word64 -> Word32
+readMem32 cpu a = foldl step 0 [0 .. 3]
+  where
+    step :: Word32 -> Word64 -> Word32
+    step acc k = acc
+      .|. (fromIntegral (Map.findWithDefault 0 (a + k) (cpuMem cpu)) `shiftL` (8 * fromIntegral k))
+
+-- | Little-endian 32-bit RAM store.
+writeMem32 :: Cpu -> Word64 -> Word32 -> Cpu
+writeMem32 cpu a v = cpu{cpuMem = mem'}
+  where
+    mem' = foldl step (cpuMem cpu) [0 .. 3]
     step :: Mem -> Word64 -> Mem
     step m k = Map.insert (a + k)
       (fromIntegral ((v `shiftR` (8 * fromIntegral k)) .&. 0xFF)) m
@@ -147,12 +182,26 @@ data MicroOp
   | MFcmpu !Int !Int !Int -- ^ BF, FRA, FRB
   | MFcfid !Int !Int -- ^ FRT, FRB
   | MFctidz !Int !Int -- ^ FRT, FRB
+  | MFrsp !Int !Int -- ^ FRT, FRB: round double to single
+  | MFctiwz !Int !Int -- ^ FRT, FRB: truncate double to 32-bit int
+  | MMfvsrd !Int !Int -- ^ GPR dest, VSX scalar source (raw bits)
+  | MMtvsrd !Int !Int -- ^ VSX scalar dest, GPR source (raw bits)
   | MCmpd !Int !Int !Int -- ^ BF, RA, RB
   | MBc !Int !Int !Word64 -- ^ BO, BI, target
   | MB !Word64 !Bool -- ^ target, link?
+  | MBctr !Bool -- ^ branch to count register, link?
   | MBlr
   | MMflr !Int
   | MMtlr !Int
+  | MMtctr !Int -- ^ move to count register
+  | MLwarx !Int !Int !Int -- ^ RT, RA, RB: load word and reserve
+  | MLdarx !Int !Int !Int -- ^ RT, RA, RB: load doubleword and reserve
+  | MStwcx !Int !Int !Int -- ^ RS, RA, RB: store word conditional
+  | MStdcx !Int !Int !Int -- ^ RS, RA, RB: store doubleword conditional
+  | MLwsync -- ^ lightweight barrier (ordering no-op)
+  | MHwsync -- ^ heavyweight barrier (ordering no-op)
+  | MPldPc !Int !Int64 -- ^ RT, PC-relative byte displacement
+  | MPstPc !Int !Int64 -- ^ RS, PC-relative byte displacement
   deriving (Eq, Show)
 
 -- | Read a little-endian 32-bit word.
@@ -227,9 +276,20 @@ decodeAt code pc = do
           bi = field w 16
           xo = fromIntegral ((w `shiftR` 1) .&. 0x3FF) :: Int
           lk = w .&. 1
-      if xo /= 16 || lk /= 0 || bo /= 20 || bi /= 0
-        then Left "ppc64: unsupported XL form (want BLR)"
-        else Right MBlr
+      if bo /= 20 || bi /= 0
+        then Left "ppc64: unsupported XL form (want BLR/BCTR)"
+        else Right ()
+      if xo /= 16 && xo /= 528
+        then Left "ppc64: unsupported XL form (want BLR/BCTR)"
+        else Right ()
+      if xo == 16
+        then if lk /= 0
+          then Left "ppc64: unsupported XL form (want BLR/BCTR)"
+          else Right MBlr
+        else Right (MBctr (lk == 1))
+    1 -> do
+      suffix <- mapM fetchByte [4 .. 7]
+      decodePref w (get32 suffix)
     _ -> Left "ppc64: unknown opcode"
   where
     fetchByte :: Word64 -> Either String Word8
@@ -241,7 +301,10 @@ decodeAt code pc = do
     field w n = fromIntegral ((w `shiftR` n) .&. 31)
     pcOffset :: Word64 -> Integer -> Word64
     pcOffset base d = fromInteger (toInteger base + d)
-    -- | X-form dispatch on the 10-bit @XO@ field.
+    -- | X-form dispatch on the 10-bit @XO@ field. Record-bit and
+    -- reserved-field discipline is per-instruction: load-reserve and
+    -- VSX moves require @Rc=0@, store-conditionals require @Rc=1@,
+    -- and the VSX reserved register fields must read zero.
     decodeX :: Word32 -> Either String MicroOp
     decodeX w = do
       let xo = fromIntegral ((w `shiftR` 1) .&. 0x3FF) :: Int
@@ -249,37 +312,98 @@ decodeAt code pc = do
           rt = field w 21
           ra = field w 16
           rb = field w 11
-      if rc /= 0
-        then Left "ppc64: record (@Rc=1@) form unsupported"
-        else Right ()
       case xo of
-        266 -> Right (MAdd rt ra rb)
-        40 -> Right (MSubf rt ra rb)
-        233 -> Right (MMulld rt ra rb)
-        489 -> Right (MDivd rt ra rb)
-        28 -> Right (MAnd rt ra rb)
-        444 -> Right (MOr rt ra rb)
-        316 -> Right (MXor rt ra rb)
-        27 -> Right (MSld rt ra rb)
-        539 -> Right (MSrd rt ra rb)
-        794 -> Right (MSrad rt ra rb)
-        0 -> do
-          let bf = fromIntegral ((w `shiftR` 23) .&. 7) :: Int
-              l = fromIntegral ((w `shiftR` 21) .&. 1) :: Int
-          if l /= 1
-            then Left "ppc64: CMPW (L=0) unsupported"
-            else Right (MCmpd bf ra rb)
-        339 -> do
-          let spr = fromIntegral ((w `shiftR` 11) .&. 0x3FF) :: Int
-          if spr /= 256
-            then Left "ppc64: MFLR with bad SPR"
-            else Right (MMflr rt)
-        467 -> do
-          let spr = fromIntegral ((w `shiftR` 11) .&. 0x3FF) :: Int
-          if spr /= 256
-            then Left "ppc64: MTLR with bad SPR"
-            else Right (MMtlr rt)
-        _ -> Left "ppc64: unknown X-form XO"
+        150 -> do
+          if rc /= 1
+            then Left "ppc64: store-conditional without Rc=1"
+            else Right (MStwcx rt ra rb)
+        214 -> do
+          if rc /= 1
+            then Left "ppc64: store-conditional without Rc=1"
+            else Right (MStdcx rt ra rb)
+        598 -> do
+          if rc /= 0
+            then Left "ppc64: record (@Rc=1@) form unsupported"
+            else Right ()
+          case rt of
+            0 -> Right MHwsync
+            1 -> Right MLwsync
+            _ -> Left "ppc64: SYNC with reserved L field"
+        _ -> do
+          if rc /= 0
+            then Left "ppc64: record (@Rc=1@) form unsupported"
+            else Right ()
+          case xo of
+            266 -> Right (MAdd rt ra rb)
+            40 -> Right (MSubf rt ra rb)
+            233 -> Right (MMulld rt ra rb)
+            489 -> Right (MDivd rt ra rb)
+            28 -> Right (MAnd rt ra rb)
+            444 -> Right (MOr rt ra rb)
+            316 -> Right (MXor rt ra rb)
+            27 -> Right (MSld rt ra rb)
+            539 -> Right (MSrd rt ra rb)
+            794 -> Right (MSrad rt ra rb)
+            20 -> Right (MLwarx rt ra rb)
+            84 -> Right (MLdarx rt ra rb)
+            179 -> do
+              if ra /= 0
+                then Left "ppc64: MFVSRD with nonzero RA"
+                else Right (MMfvsrd rt rb)
+            178 -> do
+              if rb /= 0
+                then Left "ppc64: MTVSRD with nonzero RB"
+                else Right (MMtvsrd rt ra)
+            0 -> do
+              let bf = fromIntegral ((w `shiftR` 23) .&. 7) :: Int
+                  l = fromIntegral ((w `shiftR` 21) .&. 1) :: Int
+              if l /= 1
+                then Left "ppc64: CMPW (L=0) unsupported"
+                else Right (MCmpd bf ra rb)
+            339 -> do
+              let spr = fromIntegral ((w `shiftR` 11) .&. 0x3FF) :: Int
+              if spr /= 256
+                then Left "ppc64: MFLR with bad SPR"
+                else Right (MMflr rt)
+            467 -> do
+              let spr = fromIntegral ((w `shiftR` 11) .&. 0x3FF) :: Int
+              case spr of
+                256 -> Right (MMtlr rt)
+                9 -> Right (MMtctr rt)
+                _ -> Left "ppc64: MTSPR with bad SPR"
+            _ -> Left "ppc64: unknown X-form XO"
+    -- | POWER10-style prefixed pair decode: a @PO=1@ prefix word with
+    -- the PC-relative @R@ bit and a 20-bit high displacement, followed
+    -- by an @LD@\/@STD@ suffix holding the low 14 bits. The 34-bit word
+    -- offset is sign-extended and scaled back to a byte displacement
+    -- against the prefix address
+    -- (See Note [PowerPC64 PC-relative prefixed loads and stores]).
+    decodePref :: Word32 -> Word32 -> Either String MicroOp
+    decodePref pref suff = do
+      if (pref `shiftR` 25) .&. 1 /= 1
+        then Left "ppc64: prefix without PC-relative R bit"
+        else Right ()
+      if (pref `shiftR` 20) .&. 0x1F /= 0
+        then Left "ppc64: prefix with nonzero reserved bits"
+        else Right ()
+      let hi20 = toInteger (pref .&. 0xFFFFF)
+          sop = suff `shiftR` 26
+          rt = field suff 21
+      case sop of
+        58 -> Right ()
+        62 -> Right ()
+        _ -> Left "ppc64: prefixed suffix is not LD/STD"
+      if suff .&. 3 /= 0
+        then Left "ppc64: prefixed suffix has nonzero XO bits"
+        else Right ()
+      let lo14 = toInteger ((suff `shiftR` 2) .&. 0x3FFF)
+          q = (hi20 `shiftL` 14) .|. lo14
+          disp = if q >= 2 ^ (33 :: Integer)
+            then (q - 2 ^ (34 :: Integer)) * 4
+            else q * 4
+      case sop of
+        58 -> Right (MPldPc rt (fromInteger disp))
+        _ -> Right (MPstPc rt (fromInteger disp))
     -- | D-form floating-point dispatch (@LFD@\/@STFD@: the low 16
     -- bits are all displacement, with no @XO@ sub-field).
     decodeDF :: (Int -> Int -> Int -> MicroOp) -> Word32 -> Either String MicroOp
@@ -314,6 +438,14 @@ decodeAt code pc = do
           if fra /= 0
             then Left "ppc64: FCTIDZ with nonzero FRA"
             else Right (MFctidz frt frb)
+        12 -> do
+          if fra /= 0
+            then Left "ppc64: FRSP with nonzero FRA"
+            else Right (MFrsp frt frb)
+        15 -> do
+          if fra /= 0
+            then Left "ppc64: FCTIWZ with nonzero FRA"
+            else Right (MFctiwz frt frb)
         _ -> Left "ppc64: unknown FP XO"
     -- | DS-form dispatch (LD\/STD share the field layout).
     decodeDS :: (Int -> Int -> Int -> MicroOp) -> Word32 -> Either String MicroOp
@@ -355,6 +487,11 @@ loadProc base is
           Just target -> resolveReloc RK_REL24 tmpl site target
         PReloc _ sym _ ->
           Left ("ppc64: TOC relocation needs a TOC base: " ++ sym)
+        PRelocPref RK_PCREL34 sym pref suff -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolvePrefReloc pref suff site target
+        PRelocPref _ sym _ _ ->
+          Left ("ppc64: prefixed TOC relocation needs a TOC base: " ++ sym)
       let addrs = [site .. site + fromIntegral (length bytes - 1)]
       Right (foldl (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
 
@@ -394,6 +531,13 @@ loadProcFull base tocBase extras is
         PReloc RK_TOC16_LO_DS sym tmpl -> case Map.lookup sym syms of
           Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
           Just target -> resolveReloc RK_TOC16_LO_DS tmpl tocBase target
+        PRelocPref RK_PCREL34 sym pref suff -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolvePrefReloc pref suff site target
+        PRelocPref _ sym _ _ ->
+          Left ("ppc64: prefixed TOC relocation must be absolute: " ++ sym)
+        PReloc RK_PCREL34 sym _ ->
+          Left ("ppc64: PCREL34 needs a prefixed template pair: " ++ sym)
       let addrs = [site .. site + fromIntegral (length bytes - 1)]
       Right (foldl (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
 
@@ -420,6 +564,23 @@ setCr cpu bf a b =
       sh = 4 * (7 - bf)
       cleared = cpuCr cpu .&. complement (0xF `shiftL` sh)
   in cpu{cpuCr = cleared .|. (f `shiftL` sh)}
+
+-- | Set condition-register field 0 to @bits@ (store-conditional
+-- outcome: @EQ=1@ on success, all clear on failure).
+setCr0 :: Cpu -> Word32 -> Cpu
+setCr0 cpu bits =
+  let cleared = cpuCr cpu .&. complement (0xF `shiftL` 28)
+  in cpu{cpuCr = cleared .|. (bits `shiftL` 28)}
+
+-- | Clear the load-reserve reservation (any ordinary store does this).
+clearRsv :: Cpu -> Cpu
+clearRsv cpu = cpu{cpuRsv = Nothing}
+
+-- | Indexed effective address: @base + index@ with @RA=0@ meaning
+-- literal zero.
+idxEA :: Cpu -> Int -> Int -> Word64
+idxEA cpu a b =
+  (if a == 0 then 0 else readReg cpu a) + readReg cpu b
 
 -- | Set condition-register field @bf@ to the @FCMPU@ result:
 -- @LT=8\/GT=4\/EQ=2@, or unordered @UN=1@ when either operand is @NaN@.
@@ -547,7 +708,7 @@ execOp op cpu = case op of
   MStd s a d ->
     let base = if a == 0 then 0 else readReg cpu a
         ea = base + fromIntegral d
-    in Right (advance (writeMem64 cpu ea (readReg cpu s)))
+    in Right (advance (clearRsv (writeMem64 cpu ea (readReg cpu s))))
   MLfd t a d ->
     let base = if a == 0 then 0 else readReg cpu a
         ea = base + fromIntegral d
@@ -555,7 +716,70 @@ execOp op cpu = case op of
   MStfd s a d ->
     let base = if a == 0 then 0 else readReg cpu a
         ea = base + fromIntegral d
-    in Right (advance (writeMem64 cpu ea (readFReg cpu s)))
+    in Right (advance (clearRsv (writeMem64 cpu ea (readFReg cpu s))))
+  MPldPc t d ->
+    let ea = fromIntegral (toInteger (cpuPc cpu) + toInteger d) :: Word64
+    in Right (advance8 (writeReg cpu t (readMem64 cpu ea)))
+  MPstPc s d ->
+    let ea = fromIntegral (toInteger (cpuPc cpu) + toInteger d) :: Word64
+    in Right (advance8 (clearRsv (writeMem64 cpu ea (readReg cpu s))))
+  MLwarx t a b -> do
+    let ea = idxEA cpu a b
+    if ea `mod` 4 /= 0
+      then Left "ppc64: unaligned load-reserve address"
+      else Right ()
+    let v = fromIntegral (readMem32 cpu ea) :: Word64
+    Right (advance ((writeReg cpu t v){cpuRsv = Just (ea, 4)}))
+  MLdarx t a b -> do
+    let ea = idxEA cpu a b
+    if ea `mod` 8 /= 0
+      then Left "ppc64: unaligned load-reserve address"
+      else Right ()
+    Right (advance ((writeReg cpu t (readMem64 cpu ea)){cpuRsv = Just (ea, 8)}))
+  MStwcx s a b -> do
+    let ea = idxEA cpu a b
+    if ea `mod` 4 /= 0
+      then Left "ppc64: unaligned store-conditional address"
+      else Right ()
+    let ok = cpuRsv cpu == Just (ea, 4)
+        cpu1 = if ok
+          then writeMem32 cpu ea (fromIntegral (readReg cpu s))
+          else cpu
+    Right (advance ((setCr0 cpu1 (if ok then 2 else 0)){cpuRsv = Nothing}))
+  MStdcx s a b -> do
+    let ea = idxEA cpu a b
+    if ea `mod` 8 /= 0
+      then Left "ppc64: unaligned store-conditional address"
+      else Right ()
+    let ok = cpuRsv cpu == Just (ea, 8)
+        cpu1 = if ok
+          then writeMem64 cpu ea (readReg cpu s)
+          else cpu
+    Right (advance ((setCr0 cpu1 (if ok then 2 else 0)){cpuRsv = Nothing}))
+  MLwsync -> Right (advance cpu)
+  MHwsync -> Right (advance cpu)
+  MFrsp t b ->
+    let d = castWord64ToDouble (readFReg cpu b)
+    in Right (advance (writeFReg cpu t
+      (castDoubleToWord64 (float2Double (double2Float d)))))
+  MFctiwz t b -> do
+    let d = castWord64ToDouble (readFReg cpu b)
+    if isNaN d || isInfinite d
+      then Left "ppc64: FCTIWZ of NaN or infinity"
+      else Right ()
+    if d >= 2147483648.0 || d < -2147483648.0
+      then Left "ppc64: FCTIWZ out of int32 range"
+      else Right ()
+    let v = fromIntegral (fromIntegral (truncate d :: Int32) :: Word32) :: Word64
+    Right (advance (writeFReg cpu t v))
+  MMfvsrd t f -> Right (advance (writeReg cpu t (readFReg cpu f)))
+  MMtvsrd f s -> Right (advance (writeFReg cpu f (readReg cpu s)))
+  MMtctr s -> Right (advance cpu{cpuCtr = readReg cpu s})
+  MBctr link ->
+    let target = cpuCtr cpu
+    in if link
+      then Right cpu{cpuPc = target, cpuLr = cpuPc cpu + 4}
+      else Right cpu{cpuPc = target}
   MFadd t a b -> Right (advance (writeFReg cpu t
     (castDoubleToWord64 (fop a b (+) cpu))))
   MFsub t a b -> Right (advance (writeFReg cpu t
@@ -599,3 +823,6 @@ execOp op cpu = case op of
   where
     advance :: Cpu -> Cpu
     advance c = c{cpuPc = cpuPc c + 4}
+    -- | Prefixed pairs occupy two words.
+    advance8 :: Cpu -> Cpu
+    advance8 c = c{cpuPc = cpuPc c + 8}
