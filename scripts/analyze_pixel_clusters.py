@@ -27,6 +27,13 @@ Modes: ``--json <path>`` and ``--markdown <path>`` write reports,
 strict schema/parity gate (refuses corrupt stores, empty-outcome runs,
 a missing ``stock-ghc-oracle`` baseline, or duplicate/non-deterministic
 run IDs) printing a one-line-per-facet summary and writing zero files.
+
+Cross-facet mode: ``--compare-facets BASE=OTHER`` (repeatable) compares
+the latest run of two ``(target, way)`` facets written as
+``target/way`` pairs, e.g. ``jvm-temurin/normal=jvm-temurin/O2`` for
+pure ``-O2`` optimization/lowering regressions or
+``jvm-temurin/normal=jvm-graal/normal`` for VM/JIT divergences.
+Unknown facets, malformed specs, and corrupt stores fail closed.
 """
 
 from __future__ import annotations
@@ -56,6 +63,151 @@ PARITY_STATUSES = ("PASS", "FAIL", "FAIL:COMPILE", "FAIL:COMPILE_TIMEOUT",
                    "BLOCKED", "SKIPPED")
 # A stock-PASS row counts as regressed when the JVM run lands here.
 REGRESSED = frozenset({"FAIL", "FAIL:COMPILE", "FAIL:COMPILE_TIMEOUT"})
+
+# Tests absent from one side of a cross-facet comparison render as
+# NOT_RUN in transition keys so a missing outcome never silently
+# equals a recorded one.
+MISSING_OUTCOME = "NOT_RUN"
+
+
+def parse_facet_ref(text, spec):
+    """Parse one ``target/way`` facet reference from a compare spec.
+
+    Raises :class:`StoreError` on any malformed reference (missing
+    slash, empty target/way, extra slashes) so callers fail closed.
+    """
+    if not isinstance(text, str):
+        raise StoreError("bad --compare-facets %r: facet must be text"
+                         % (spec,))
+    parts = text.strip().split("/")
+    if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
+        raise StoreError("bad --compare-facets %r: want target/way=target/way"
+                         % (spec,))
+    return (parts[0].strip(), parts[1].strip())
+
+
+def parse_compare_spec(spec):
+    """Parse one ``BASE=OTHER`` compare spec into a facet pair.
+
+    Each side is a ``target/way`` reference (see :func:`parse_facet_ref`).
+    Raises :class:`StoreError` on malformed specs.
+    """
+    if not isinstance(spec, str) or "=" not in spec:
+        raise StoreError("bad --compare-facets %r: want target/way=target/way"
+                         % (spec,))
+    base_text, other_text = spec.split("=", 1)
+    base = parse_facet_ref(base_text, spec)
+    other = parse_facet_ref(other_text, spec)
+    return (base, other)
+
+
+def normalize_compare_spec(spec):
+    """Canonical ``target/way=target/way`` spelling of a compare spec."""
+    (base, other) = parse_compare_spec(spec) if isinstance(spec, str) \
+        else spec
+    return "%s/%s=%s/%s" % (base[0], base[1], other[0], other[1])
+
+
+def latest_run_for_facet(runs, target, way, spec):
+    """Latest chronological run for one facet; fail closed when absent."""
+    sel = [r for r in runs
+           if r.get("target") == target and r.get("way") == way]
+    if not sel:
+        raise StoreError("unknown facet %s/%s in --compare-facets %r"
+                         % (target, way, spec))
+    sel.sort(key=_run_sort_key)
+    return sel[-1]
+
+
+def _run_identity(run):
+    return {"target": run["target"], "way": run["way"],
+            "run_id": run["run_id"], "commit": run["commit"],
+            "timestamp": run["timestamp"]}
+
+
+def compute_cross_facet(base_run, other_run):
+    """Differential matrix between two facet runs (deterministic).
+
+    ``pass_to_fail`` holds tests that PASS on the base facet yet land in
+    ``REGRESSED`` (``FAIL``/``FAIL:COMPILE``/``FAIL:COMPILE_TIMEOUT``) on
+    the other facet -- the pure ``-O2`` lowering-regression signal when
+    base is ``jvm-temurin/normal`` and other is ``jvm-temurin/O2``.
+    ``fail_to_pass`` is the reverse direction; ``diverged`` is every
+    test whose recorded status differs (the VM/JIT divergence signal
+    for ``jvm-temurin`` vs ``jvm-graal`` pairs).  ``transitions`` counts
+    each ``(base -> other)`` status pair, ordered by
+    ``(-count, from, to)``.
+    """
+    base_out = base_run["outcomes"]
+    other_out = other_run["outcomes"]
+    pass_to_fail, fail_to_pass, diverged = [], [], []
+    transitions: dict = {}
+    for tid in sorted(set(base_out) | set(other_out)):
+        b = base_out.get(tid, MISSING_OUTCOME)
+        o = other_out.get(tid, MISSING_OUTCOME)
+        if b != o:
+            diverged.append(tid)
+            transitions[(b, o)] = transitions.get((b, o), 0) + 1
+        if b == "PASS" and o in REGRESSED:
+            pass_to_fail.append(tid)
+        if o == "PASS" and b in REGRESSED:
+            fail_to_pass.append(tid)
+    transition_rows = [{"from": b, "to": o, "count": n}
+                       for (b, o), n in sorted(
+                           transitions.items(),
+                           key=lambda kv: (-kv[1], kv[0][0], kv[0][1]))]
+    compared = len(set(base_out) | set(other_out))
+    return {
+        "base": _run_identity(base_run),
+        "other": _run_identity(other_run),
+        "spec": "%s/%s=%s/%s" % (base_run["target"], base_run["way"],
+                                 other_run["target"], other_run["way"]),
+        "label": "%s/%s vs %s/%s" % (base_run["target"], base_run["way"],
+                                     other_run["target"], other_run["way"]),
+        "counts": {
+            "compared": compared,
+            "diverged": len(diverged),
+            "identical": compared - len(diverged),
+            "pass_to_fail": len(pass_to_fail),
+            "fail_to_pass": len(fail_to_pass),
+        },
+        "transitions": transition_rows,
+        "pass_to_fail": pass_to_fail,
+        "fail_to_pass": fail_to_pass,
+        "diverged": diverged,
+    }
+
+
+def compute_cross_facets(runs, specs):
+    """Compare the latest run of each requested facet pair in order.
+
+    *specs* is an iterable of ``BASE=OTHER`` strings (or pre-parsed
+    ``((target, way), (target, way))`` pairs).  Unknown facets and
+    malformed specs raise :class:`StoreError`.
+    """
+    out = []
+    for spec in specs or ():
+        if isinstance(spec, str):
+            pair = parse_compare_spec(spec)
+            label = normalize_compare_spec(spec)
+        else:
+            try:
+                (base_ref, other_ref) = spec
+                base_ref = (str(base_ref[0]), str(base_ref[1]))
+                other_ref = (str(other_ref[0]), str(other_ref[1]))
+            except (TypeError, IndexError, ValueError):
+                raise StoreError("bad --compare-facets %r: "
+                                 "want target/way=target/way" % (spec,))
+            if not all(base_ref) or not all(other_ref):
+                raise StoreError("bad --compare-facets %r: "
+                                 "want target/way=target/way" % (spec,))
+            pair = (base_ref, other_ref)
+            label = "%s/%s=%s/%s" % (pair[0][0], pair[0][1],
+                                     pair[1][0], pair[1][1])
+        base_run = latest_run_for_facet(runs, pair[0][0], pair[0][1], label)
+        other_run = latest_run_for_facet(runs, pair[1][0], pair[1][1], label)
+        out.append(compute_cross_facet(base_run, other_run))
+    return out
 
 
 class StoreError(ValueError):
@@ -283,12 +435,19 @@ def compute_clusters(stock_outcomes, latest, by_id, closed_globs=()):
     return clusters
 
 
-def analyze(store_path, catalog_path=None, closed_globs=()):
-    """Full deterministic analysis; returns the JSON-able report dict."""
+def analyze(store_path, catalog_path=None, closed_globs=(),
+            compare_facets=()):
+    """Full deterministic analysis; returns the JSON-able report dict.
+
+    *compare_facets* is an iterable of ``BASE=OTHER`` facet-pair specs
+    (see :func:`parse_compare_spec`); unknown facets or malformed specs
+    raise :class:`StoreError`.
+    """
     store = load_store(store_path)
     by_id = load_catalog(catalog_path) if catalog_path is not None else {}
     stock = pick_stock_baseline(store["runs"])
     series = facet_series(store["runs"])
+    cross_facets = compute_cross_facets(store["runs"], compare_facets)
     parity = []
     clusters = []
     for (target, way), runs in series.items():
@@ -308,9 +467,11 @@ def analyze(store_path, catalog_path=None, closed_globs=()):
             "stock_commit": stock["commit"],
             "stock_timestamp": stock["timestamp"],
             "facets": sorted(["%s:%s" % k for k in series]),
+            "compare_facets": [c["spec"] for c in cross_facets],
         },
         "parity": parity,
         "clusters": clusters,
+        "cross_facets": cross_facets,
     }
 
 
@@ -351,12 +512,23 @@ def summarize(report):
         "count": c["count"],
         "status": c["status"],
     } for c in report.get("clusters", [])]
+    cross = [{
+        "spec": c["spec"],
+        "label": c["label"],
+        "base_run_id": c["base"]["run_id"],
+        "other_run_id": c["other"]["run_id"],
+        "compared": c["counts"]["compared"],
+        "diverged": c["counts"]["diverged"],
+        "pass_to_fail": c["counts"]["pass_to_fail"],
+        "fail_to_pass": c["counts"]["fail_to_pass"],
+    } for c in report.get("cross_facets", [])]
     return {
         "meta": report.get("meta", {}),
         "facets": facets,
         "open_cluster_count": sum(1 for c in clusters
                                   if c["status"] == "open"),
         "clusters": clusters,
+        "cross_facets": cross,
     }
 
 
@@ -403,6 +575,37 @@ def render_markdown(report):
                           cl["runner"], cl["transition"], cl["open_count"],
                           cl["count"], cl["status"]))
     out.append("")
+    for cross in report.get("cross_facets", []):
+        out.append("## Cross-facet: %s" % cross["label"])
+        out.append("")
+        counts = cross["counts"]
+        out.append("Base run `%s`, other run `%s`; "
+                   "compared %d, diverged %d, identical %d." % (
+                       cross["base"]["run_id"], cross["other"]["run_id"],
+                       counts["compared"], counts["diverged"],
+                       counts["identical"]))
+        out.append("PASS(base)->FAIL*(other): %d; "
+                   "FAIL*(base)->PASS(other): %d." % (
+                       counts["pass_to_fail"], counts["fail_to_pass"]))
+        out.append("")
+        if cross["transitions"]:
+            out.append("| base | other | count |")
+            out.append("| --- | --- | ---: |")
+            for tr in cross["transitions"][:8]:
+                out.append("| %s | %s | %d |"
+                           % (tr["from"], tr["to"], tr["count"]))
+            out.append("")
+        if cross["pass_to_fail"]:
+            shown = ", ".join("`%s`" % t
+                              for t in cross["pass_to_fail"][:12])
+            more = ("" if len(cross["pass_to_fail"]) <= 12
+                    else " (+%d more)"
+                    % (len(cross["pass_to_fail"]) - 12))
+            out.append("Regressions (PASS->FAIL*): %s%s" % (shown, more))
+            out.append("")
+        elif not cross["diverged"]:
+            out.append("No divergences: facets agree on every compared test.")
+            out.append("")
     return "\n".join(out)
 
 
@@ -428,6 +631,12 @@ def build_parser():
                     help="analyze without runner metadata")
     ap.add_argument("--closed-globs", nargs="*", default=[],
                     help="fnmatch globs for closed-triad test IDs to exclude")
+    ap.add_argument("--compare-facets", action="append", default=None,
+                    metavar="BASE=OTHER",
+                    help="cross-facet differential matrix for one "
+                    "target/way=target/way pair (repeatable), e.g. "
+                    "jvm-temurin/normal=jvm-temurin/O2; unknown facets or "
+                    "malformed specs fail closed")
     ap.add_argument("--json", default=None,
                     help="write full report JSON to <path>")
     ap.add_argument("--markdown", default=None,
@@ -448,7 +657,8 @@ def main(argv=None):
         return 2
     try:
         report = analyze(args.store, _resolve_catalog(args),
-                         tuple(args.closed_globs or ()))
+                         tuple(args.closed_globs or ()),
+                         tuple(args.compare_facets or ()))
     except StoreError as exc:
         print("pixel-clusters: error: %s" % exc, file=sys.stderr)
         return 2
@@ -463,6 +673,13 @@ def main(argv=None):
                             if c["status"] == "open")
         print("clusters: %d (%d open)" % (len(report["clusters"]),
                                           open_clusters))
+        for cross in report.get("cross_facets", []):
+            print("compare %s: compared=%d diverged=%d pass_to_fail=%d "
+                  "fail_to_pass=%d" % (
+                      cross["label"], cross["counts"]["compared"],
+                      cross["counts"]["diverged"],
+                      cross["counts"]["pass_to_fail"],
+                      cross["counts"]["fail_to_pass"]))
         return 0
     if args.json:
         Path(args.json).write_text(

@@ -2317,6 +2317,126 @@ def cluster_unavailable_html(reason):
         "</details>\n" % html.escape(reason))
 
 
+# Canonical cross-facet pairs for the viewer drilldown: the pure -O2
+# optimization/lowering regression pair plus the VM/JIT divergence pair.
+# ``render-html`` computes the subset whose facets both exist in the run
+# store; explicitly requested pairs that are missing fail closed instead.
+CANONICAL_CROSS_SPECS = (
+    "jvm-temurin/normal=jvm-temurin/O2",
+    "jvm-temurin/normal=jvm-graal/normal",
+)
+
+
+def _store_facets(runs_data):
+    """Sorted ``(target, way)`` facets present in a run store."""
+    return sorted({(r.get("target"), r.get("way"))
+                   for r in runs_data.get("runs", [])})
+
+
+def auto_cross_specs(runs_data, candidates=CANONICAL_CROSS_SPECS):
+    """Split *candidates* into ``(present, skipped)`` spec lists.
+
+    A candidate is present only when both facets hold at least one run
+    in *runs_data*; skipped specs are reported, never computed, so the
+    default rendering degrades cleanly on stores without a
+    ``jvm-graal`` facet while explicit requests still fail closed.
+    """
+    have = set(_store_facets(runs_data))
+    present, skipped = [], []
+    for spec in candidates:
+        try:
+            from analyze_pixel_clusters import parse_compare_spec
+            pair = parse_compare_spec(spec)
+        except ValueError:
+            skipped.append(spec)
+            continue
+        if pair[0] in have and pair[1] in have:
+            present.append(spec)
+        else:
+            skipped.append(spec)
+    return present, skipped
+
+
+def cross_facet_panel_html(cross_facets, unavailable_reason=None,
+                           skipped=(), max_members=8, max_transitions=6):
+    """Static cross-facet differential-matrix drilldown panel.
+
+    *cross_facets* is the ``cross_facets`` list of an
+    :func:`analyze_pixel_clusters.analyze` report (or ``None`` when no
+    comparison was computed, rendering an explicit unavailable notice
+    naming *unavailable_reason* instead of fabricating content).
+    Each comparison lists PASS(base)->FAIL*(other) regressions (the -O2
+    lowering signal), the reverse fixes, the top status transitions, and
+    up to *max_members* example test IDs per direction.  Exactly one
+    ``<details id="crossFacetPanel">`` per page.
+    """
+    if cross_facets is None:
+        return (
+            "<details id=\"crossFacetPanel\" class=\"card\">\n"
+            "<summary><b>Cross-Facet Differential Matrix</b> "
+            "<span>comparison unavailable</span></summary>\n"
+            "<p class=\"cluster-empty\">No cross-facet comparison was "
+            "computed for this rendering (%s). Re-render via "
+            "<code>render-html --compare-facets "
+            "BASE=OTHER</code>.</p>\n"
+            "</details>\n" % html.escape(unavailable_reason or
+                                        "no cross-facet comparison computed"))
+    head = ("<details id=\"crossFacetPanel\" class=\"card\" open>\n"
+            "<summary><b>Cross-Facet Differential Matrix</b> "
+            "<span>%d comparison%s — PASS(base) vs FAIL*(other) "
+            "regressions and VM/JIT divergences</span></summary>\n"
+            % (len(cross_facets),
+               "" if len(cross_facets) == 1 else "s"))
+    body = ""
+    if skipped:
+        body += ("<p class=\"hint\">Not in this store, skipped: %s.</p>\n"
+                 % html.escape(", ".join(skipped)))
+    if not cross_facets:
+        body += ("<p class=\"cluster-empty\">Both facets agree on every "
+                 "compared test, or no comparison was requested.</p>\n")
+    for comp in cross_facets:
+        counts = comp["counts"]
+        body += ("<div class=\"cluster-facets\"><b>%s</b> "
+                 "(base <code>%s</code> vs other <code>%s</code>)<br>\n"
+                 "compared %d · diverged %d · identical %d · "
+                 "PASS-&gt;FAIL* <b>%d</b> · FAIL*-&gt;PASS %d</div>\n"
+                 % (html.escape(comp["label"]),
+                    html.escape(comp["base"]["run_id"]),
+                    html.escape(comp["other"]["run_id"]),
+                    counts["compared"], counts["diverged"],
+                    counts["identical"], counts["pass_to_fail"],
+                    counts["fail_to_pass"]))
+        if comp["transitions"]:
+            body += "<ul class=\"clusters\">\n"
+            for tr in comp["transitions"][:max_transitions]:
+                body += ("<li>%s -&gt; %s — <b>%d</b></li>\n"
+                         % (html.escape(str(tr["from"])),
+                            html.escape(str(tr["to"])), tr["count"]))
+            body += "</ul>\n"
+        for key, title in (("pass_to_fail",
+                            "PASS(base)-&gt;FAIL*(other) regressions"),
+                           ("fail_to_pass",
+                            "FAIL*(base)-&gt;PASS(other) fixes")):
+            members = comp.get(key, [])
+            if not members:
+                continue
+            shown = members[:max_members]
+            more = ("" if len(members) <= max_members
+                    else " (+%d more)" % (len(members) - max_members))
+            body += ("<div><b>%s</b> (%d):<span class=\"cluster-eg\">%s%s"
+                     "</span></div>\n"
+                     % (title, len(members),
+                        html.escape(", ".join(shown)), more))
+        if not comp["diverged"]:
+            body += ("<p class=\"cluster-empty\">No divergences: facets "
+                     "agree on every compared test.</p>\n")
+    body += ("<p class=\"hint\">Full machine-readable data: "
+             "analyzer <code>--json</code> report "
+             "<code>cross_facets</code> · analyzer: "
+             "scripts/analyze_pixel_clusters.py</p>\n")
+    return head + body + "</details>\n"
+
+
 def _default_facet_target_way(runs_data):
     """Mirror the viewer's ``defaultFacet``: most rows wins, else non-stock."""
     seen = []
@@ -2644,13 +2764,19 @@ def _composition_card_html(catalog, runs_data):
 
 def render_html(catalog, runs_data, title="Testsuite pixel matrix",
                 cluster_report=None,
-                cluster_unavailable_reason="no analysis payload"):
+                cluster_unavailable_reason="no analysis payload",
+                cross_facets=None,
+                cross_unavailable_reason=(
+                    "no cross-facet comparison computed"),
+                cross_skipped=()):
     """Render the standalone viewer HTML.
 
     *cluster_report* is the :func:`analyze_pixel_clusters.analyze` report
     dict; when ``None`` the cluster panel renders an explicit
     unavailable notice naming *cluster_unavailable_reason* instead of
-    fabricating content.
+    fabricating content.  *cross_facets* is that report's
+    ``cross_facets`` list (or ``None`` when no comparison was computed);
+    *cross_skipped* names canonical pairs absent from this store.
     """
     payload = viewer_payload(catalog, runs_data)
     # ``<\/`` parses to ``</`` in JS but never closes the embedding
@@ -2704,6 +2830,11 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
         cluster_html = cluster_unavailable_html(cluster_unavailable_reason)
     else:
         cluster_html = cluster_panel_html(cluster_report)
+    if cross_facets is None and cluster_report is not None:
+        # Reports pre-dating the cross-facet matrix carry no key.
+        cross_facets = cluster_report.get("cross_facets", [])
+    cross_html = cross_facet_panel_html(
+        cross_facets, cross_unavailable_reason, skipped=cross_skipped)
     doc = ("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
            "<title>" + html.escape(title) + "</title>\n<style>\n"
            "body{background:#0b1120;color:#e2e8f0;font-family:system-ui,-apple-system,"
@@ -2763,6 +2894,9 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            "#clusterPanel{margin:0 0 12px}\n"
            "#clusterPanel summary{cursor:pointer;font-size:13px}\n"
            "#clusterPanel summary span{color:#94a3b8;font-size:12px}\n"
+           "#crossFacetPanel{margin:0 0 12px}\n"
+           "#crossFacetPanel summary{cursor:pointer;font-size:13px}\n"
+           "#crossFacetPanel summary span{color:#94a3b8;font-size:12px}\n"
            ".cluster-facets{font-size:12px;color:#cbd5e1}\n"
            ".cluster-facets ul,.clusters{margin:6px 0;padding-left:18px;font-size:12px;color:#cbd5e1}\n"
            ".clusters li{margin:3px 0}\n"
@@ -2858,6 +2992,7 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            "<span class=\"badge extra\" title=\"tests with extra_ways markers\">"
            "extra-opts " + str(badges["extra_opts"]) + "</span></div>\n"
            + cluster_html
+           + cross_html
            + "<nav id=\"bands\" aria-label=\"Band filter\">" + chips + "</nav>\n"
            "<div class=\"controls\">\n"
            "<label>Target × Way <select id=\"facet\"></select></label>\n"
@@ -2998,22 +3133,49 @@ def cmd_render_html(args):
     except ImportError as exc:
         raise SystemExit("render-html: cannot load cluster analyzer: %s"
                          % exc)
+    # Explicitly requested pairs fail closed on unknown facets; the
+    # default renders the canonical pairs present in this store and
+    # merely notes the skipped ones (e.g. jvm-graal on stores without
+    # that facet).
+    requested = list(getattr(args, "compare_facets", None) or ())
+    if requested:
+        specs, skipped = tuple(requested), ()
+    else:
+        specs, skipped = auto_cross_specs(runs_data)
     try:
-        cluster_report = analyze(args.runs, args.catalog)
+        cluster_report = analyze(args.runs, args.catalog,
+                                 compare_facets=specs)
         unavailable_reason = "no analysis payload"
+        cross_facets = cluster_report.get("cross_facets", [])
+        cross_reason = "no cross-facet comparison computed"
     except MissingBaselineError:
         # A well-formed store without a stock baseline still renders:
         # the pixel raster needs no baseline, and the cluster panel
         # names exactly what is missing instead of fabricating parity.
+        # The cross-facet matrix needs no baseline either, so compute
+        # it directly; unknown explicitly-requested facets still fail
+        # closed here.
         cluster_report, unavailable_reason = None, \
             "missing stock-ghc-oracle baseline"
+        try:
+            from analyze_pixel_clusters import (load_store,
+                                                compute_cross_facets)
+            cross_facets = compute_cross_facets(
+                load_store(args.runs)["runs"], specs)
+        except ValueError as exc:
+            raise SystemExit("render-html: refusing to render "
+                             "cross-facet matrix: %s" % exc)
+        cross_reason = "no analysis payload"
     except ValueError as exc:
         raise SystemExit("render-html: corrupt run store, refusing to "
                          "render clusters: %s" % exc)
     Path(args.out).write_text(render_html(
         catalog, runs_data, title=args.title,
         cluster_report=cluster_report,
-        cluster_unavailable_reason=unavailable_reason), encoding="utf-8")
+        cluster_unavailable_reason=unavailable_reason,
+        cross_facets=cross_facets,
+        cross_unavailable_reason=cross_reason,
+        cross_skipped=skipped), encoding="utf-8")
     print("facets=%d tests=%d runs=%d out=%s"
           % (len({(r["target"], r["way"]) for r in runs_data["runs"]}),
              len(catalog["tests"]), len(runs_data["runs"]), args.out))
@@ -3117,6 +3279,12 @@ def main(argv=None):
     p.add_argument("--runs", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--title", default="Testsuite pixel matrix")
+    p.add_argument("--compare-facets", action="append", default=None,
+                   metavar="BASE=OTHER",
+                   help="cross-facet differential pair as "
+                   "target/way=target/way (repeatable; default: canonical "
+                   "normal-vs-O2 and normal-vs-graal pairs present in the "
+                   "store; unknown facets fail closed)")
     p.set_defaults(func=cmd_render_html)
 
     p = sub.add_parser("update-catalog",

@@ -52,6 +52,9 @@ header h1{font-size:22px;margin:0 0 4px}
 #clusterPanel{margin:0 0 12px}
 #clusterPanel summary{cursor:pointer;font-size:13px}
 #clusterPanel summary span{color:#94a3b8;font-size:12px}
+#crossFacetPanel{margin:0 0 12px}
+#crossFacetPanel summary{cursor:pointer;font-size:13px}
+#crossFacetPanel summary span{color:#94a3b8;font-size:12px}
 .cluster-facets{font-size:12px;color:#cbd5e1}
 .cluster-facets ul,.clusters{margin:6px 0;padding-left:18px;font-size:12px;color:#cbd5e1}
 .clusters li{margin:3px 0}
@@ -132,6 +135,23 @@ select,input{background:#0b1120;color:#e2e8f0;border:1px solid #475569;border-ra
 <li>(+530 further clusters in testsuite-pixel-normal.json)</li>
 </ul>
 <p class="hint">Full machine-readable data: testsuite-pixel-normal.json · analyzer: scripts/analyze_pixel_clusters.py</p>
+</details>
+<details id="crossFacetPanel" class="card" open>
+<summary><b>Cross-Facet Differential Matrix</b> <span>1 comparison — PASS(base) vs FAIL*(other) regressions and VM/JIT divergences</span></summary>
+<p class="hint">Not in this store, skipped: jvm-temurin/normal=jvm-graal/normal.</p>
+<div class="cluster-facets"><b>jvm-temurin/normal vs jvm-temurin/O2</b> (base <code>matrix:18550f0b55:jvm-temurin:normal</code> vs other <code>matrix:f57e700085:jvm-temurin:O2</code>)<br>
+compared 10796 · diverged 458 · identical 10338 · PASS-&gt;FAIL* <b>17</b> · FAIL*-&gt;PASS 6</div>
+<ul class="clusters">
+<li>PASS -&gt; SKIPPED — <b>286</b></li>
+<li>FAIL:COMPILE_TIMEOUT -&gt; SKIPPED — <b>124</b></li>
+<li>PASS -&gt; FAIL — <b>12</b></li>
+<li>FAIL:COMPILE -&gt; SKIPPED — <b>11</b></li>
+<li>EXPECTED_BROKEN -&gt; SKIPPED — <b>5</b></li>
+<li>FAIL -&gt; SKIPPED — <b>5</b></li>
+</ul>
+<div><b>PASS(base)-&gt;FAIL*(other) regressions</b> (17):<span class="cluster-eg">deSugar/should_compile:T22719, deSugar/should_compile:T2431, deriving/should_compile:drv-empty-data, generics/T10604:T10604_deriving, generics:GenDerivOutput, generics:GenDerivOutput1_0, generics:GenDerivOutput1_1, linear/should_compile:LinearListComprehension (+9 more)</span></div>
+<div><b>FAIL*(base)-&gt;PASS(other) fixes</b> (6):<span class="cluster-eg">codeGen/should_compile:T23002, codeGen/should_compile:massive_array, dmdanal/should_compile:T20510, dmdanal/should_compile:T23398, perf/compiler:T13379, simd/should_run:T22187</span></div>
+<p class="hint">Full machine-readable data: analyzer <code>--json</code> report <code>cross_facets</code> · analyzer: scripts/analyze_pixel_clusters.py</p>
 </details>
 <nav id="bands" aria-label="Band filter"><button class="band allbands" data-band="_all_" title="Reset selection to _all_ (show all tests). Clicking the active band or pressing Escape does the same."><span class="bname">All bands</span><span class="bcount">10796</span><span class="bandbar"><i style="width:56%"></i></span></button><button class="band" data-band="1" title="01-parser-diagnostics | 730 tests | latest pass 62%"><span class="bname">01-parser-diagnostics</span><span class="bcount">730</span><span class="bandbar"><i style="width:62%"></i></span></button><button class="band" data-band="2" title="02-rename-iface | 726 tests | latest pass 89%"><span class="bname">02-rename-iface</span><span class="bcount">726</span><span class="bandbar"><i style="width:89%"></i></span></button><button class="band" data-band="3" title="03-typecheck-core | 1760 tests | latest pass 88%"><span class="bname">03-typecheck-core</span><span class="bcount">1760</span><span class="bandbar"><i style="width:88%"></i></span></button><button class="band" data-band="4" title="04-types-dependent-families | 1070 tests | latest pass 93%"><span class="bname">04-types-dependent-families</span><span class="bcount">1070</span><span class="bandbar"><i style="width:93%"></i></span></button><button class="band" data-band="5" title="05-types-data-unlifted | 630 tests | latest pass 80%"><span class="bname">05-types-data-unlifted</span><span class="bcount">630</span><span class="bandbar"><i style="width:80%"></i></span></button><button class="band" data-band="6" title="06-deriving-sugar-extensions | 747 tests | latest pass 78%"><span class="bname">06-deriving-sugar-extensions</span><span class="bcount">747</span><span class="bandbar"><i style="width:78%"></i></span></button><button class="band" data-band="7" title="07-desugar-pmcheck | 349 tests | latest pass 70%"><span class="bname">07-desugar-pmcheck</span><span class="bcount">349</span><span class="bandbar"><i style="width:70%"></i></span></button><button class="band" data-band="8" title="08-core-opt-demand | 628 tests | latest pass 37%"><span class="bname">08-core-opt-demand</span><span class="bcount">628</span><span class="bandbar"><i style="width:37%"></i></span></button><button class="band" data-band="9" title="09-stg-cmm-codegen-ir | 98 tests | latest pass 16%"><span class="bname">09-stg-cmm-codegen-ir</span><span class="bcount">98</span><span class="bandbar"><i style="width:16%"></i></span></button><button class="band" data-band="10" title="10-codegen | 295 tests | latest pass 11%"><span class="bname">10-codegen</span><span class="bcount">295</span><span class="bandbar"><i style="width:11%"></i></span></button><button class="band" data-band="11" title="11-primops-numeric-simd | 259 tests | latest pass 10%"><span class="bname">11-primops-numeric-simd</span><span class="bcount">259</span><span class="bandbar"><i style="width:10%"></i></span></button><button class="band" data-band="12" title="12-rts-exceptions-profiling | 341 tests | latest pass 0%"><span class="bname">12-rts-exceptions-profiling</span><span class="bcount">341</span><span class="bandbar"><i style="width:0%"></i></span></button><button class="band" data-band="13" title="13-concurrent-io-os | 131 tests | latest pass 0%"><span class="bname">13-concurrent-io-os</span><span class="bcount">131</span><span class="bandbar"><i style="width:0%"></i></span></button><button class="band" data-band="14" title="14-ffi-foreign-targets | 164 tests | latest pass 26%"><span class="bname">14-ffi-foreign-targets</span><span class="bcount">164</span><span class="bandbar"><i style="width:26%"></i></span></button><button class="band" data-band="15" title="15-th-ghci-plugins-interp | 1321 tests | latest pass 31%"><span class="bname">15-th-ghci-plugins-interp</span><span class="bcount">1321</span><span class="bandbar"><i style="width:31%"></i></span></button><button class="band" data-band="16" title="16-driver-packages-libraries-perf | 1547 tests | latest pass 21%"><span class="bname">16-driver-packages-libraries-perf</span><span class="bcount">1547</span><span class="bandbar"><i style="width:21%"></i></span></button></nav>
 <div class="controls">
