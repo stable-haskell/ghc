@@ -187,6 +187,33 @@ def _build_testsuite_items(store: object) -> tuple[list[dict], dict]:
             if latest_outcomes.get(tid) == "PASS":
                 continue
             status = str(latest_outcomes.get(tid))
+            note = ""
+            details = latest.get("details")
+            if isinstance(details, dict):
+                raw_note = details.get(tid)
+                if isinstance(raw_note, str) and raw_note.strip():
+                    note = " ".join(raw_note.split())[:500]
+            title = f"Testsuite regression: {tid} [{target}/{way}]"
+            detail = (
+                f"Test {tid} was PASS in {prev['run_id']} "
+                f"(commit {prev.get('commit')}) and became "
+                f"{status} in {latest['run_id']} "
+                f"(commit {latest.get('commit')})."
+            )
+            if note:
+                detail += f" Diagnostic: {note}"
+            evidence = {
+                "test": tid,
+                "facet": f"{target}/{way}",
+                "prev_run_id": prev["run_id"],
+                "prev_commit": prev.get("commit"),
+                "latest_run_id": latest["run_id"],
+                "latest_commit": latest.get("commit"),
+                "prev_status": "PASS",
+                "latest_status": status,
+            }
+            if note:
+                evidence["detail_note"] = note
             items.append(
                 {
                     "id": (
@@ -200,23 +227,9 @@ def _build_testsuite_items(store: object) -> tuple[list[dict], dict]:
                     "resource_class": "M",
                     "est_min": 30,
                     "impact_score": 95.0,
-                    "title": f"Testsuite regression: {tid} [{target}/{way}]",
-                    "detail": (
-                        f"Test {tid} was PASS in {prev['run_id']} "
-                        f"(commit {prev.get('commit')}) and became "
-                        f"{status} in {latest['run_id']} "
-                        f"(commit {latest.get('commit')})."
-                    ),
-                    "evidence": {
-                        "test": tid,
-                        "facet": f"{target}/{way}",
-                        "prev_run_id": prev["run_id"],
-                        "prev_commit": prev.get("commit"),
-                        "latest_run_id": latest["run_id"],
-                        "latest_commit": latest.get("commit"),
-                        "prev_status": "PASS",
-                        "latest_status": status,
-                    },
+                    "title": title,
+                    "detail": detail,
+                    "evidence": evidence,
                 }
             )
 

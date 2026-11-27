@@ -551,17 +551,40 @@ _RUNTESTS_ENTRY_RE = re.compile(
 _TESTCASE_NAME_RE = re.compile(r"^(?P<test>.+)\((?P<way>[^()]+)\)\s*$")
 
 
-def parse_runtests_junit(junit_path):
-    """Parse upstream JUnit XML into ``(dir, test, way, raw)`` entries.
+def _junit_detail_text(tc):
+    """Compact diagnostic note for one JUnit ``<testcase>`` element.
 
-    ``dir`` is always ``None``: upstream ``junit()`` emits only
-    ``classname=<way>`` + ``name=<testname>(<way>)``, so suite-directory
-    disambiguation comes from the summary file (see
-    :func:`parse_runtests_summary`).  Bare testcases are ``PASS``;
-    ``<skipped/>`` is ``SKIPPED``; a ``<failure>``/``<error>`` whose
-    ``type`` names an unexpected pass is ``unexpected_pass`` (an expected
-    failure is ``fail_expected``); any other failure is ``FAIL``.
-    Malformed XML or a wrong root raises ``ValueError``.
+    Concatenates the ``type``/``message`` attributes and element text of
+    the first ``<failure>``/``<error>``/``<skipped>`` child (whitespace
+    collapsed, capped at 2000 chars).  Bare ``PASS`` cases carry ``""``.
+    """
+    for child in tc:
+        if child.tag in ("failure", "error", "skipped"):
+            bits = []
+            for attr in ("type", "message"):
+                val = (child.get(attr) or "").strip()
+                if val:
+                    bits.append(" ".join(val.split()))
+            # Element text keeps its line structure (never whitespace-
+            # collapsed): catalog ``em`` normalisers such as
+            # ``grep_errmsg`` match per line, so collapsing newlines
+            # here would destroy their fidelity.
+            text = "".join(child.itertext()).strip("\n")
+            text = "\n".join(line.rstrip() for line in text.split("\n"))
+            text = text.strip()
+            if text:
+                bits.append(text)
+            note = ": ".join(bits)
+            return note[:2000]
+    return ""
+
+
+def parse_runtests_junit_with_details(junit_path):
+    """Parse upstream JUnit XML into ``(dir, test, way, raw, detail)``.
+
+    ``detail`` is the compact ``<failure>``/``<error>``/``<skipped>``
+    diagnostic note from :func:`_junit_detail_text` (``""`` for bare
+    ``PASS``).  Malformed XML or a wrong root raises ``ValueError``.
     """
     try:
         tree = ET.parse(str(junit_path))
@@ -598,8 +621,29 @@ def parse_runtests_junit(junit_path):
                     raw = "fail_expected"
                     break
                 raw = "FAIL"
-        entries.append((None, test, way, raw))
+        entries.append((None, test, way, raw, _junit_detail_text(tc)))
     return entries
+
+
+def parse_runtests_junit(junit_path):
+    """Parse upstream JUnit XML into ``(dir, test, way, raw)`` entries.
+
+    ``dir`` is always ``None``: upstream ``junit()`` emits only
+    ``classname=<way>`` + ``name=<testname>(<way>)``, so suite-directory
+    disambiguation comes from the summary file (see
+    :func:`parse_runtests_summary`).  Bare testcases are ``PASS``;
+    ``<skipped/>`` is ``SKIPPED``; a ``<failure>``/``<error>`` whose
+    ``type`` names an unexpected pass is ``unexpected_pass`` (an expected
+    failure is ``fail_expected``); any other failure is ``FAIL``.
+    Malformed XML or a wrong root raises ``ValueError``.
+
+    Diagnostic text is dropped here; use
+    :func:`parse_runtests_junit_with_details` when the caller needs the
+    per-test ``details`` note.
+    """
+    return [(d, t, w, r)
+            for (d, t, w, r, _detail)
+            in parse_runtests_junit_with_details(junit_path)]
 
 
 def parse_runtests_summary(summary_path):
@@ -782,6 +826,71 @@ def _runtests_resolve(directory, testname, by_id, by_name):
     return None
 
 
+def _apply_em_filters(text, test):
+    """Apply a catalog test's ``em`` errmsg normalisers to *text*.
+
+    Mirrors ``run_full_testsuite_matrix.apply_errmsg_filters`` for the
+    three upstream ``extra_errmsg_normaliser`` shapes (``grep_errmsg``,
+    ``check_errmsg``, ``multiline_grep_errmsg``) so JUnit diagnostic
+    notes stored in ``details`` carry the same fidelity as matrix-runner
+    notes.  Unknown shapes raise ``ValueError`` (fail closed, never
+    silently passed through).  Tests without ``em`` pass through verbatim.
+    """
+    import re as _re
+    out = text
+    for spec in (test.get("em") if isinstance(test, dict) else None) or []:
+        fname = spec.get("f") if isinstance(spec, dict) else None
+        needle = spec.get("needle") if isinstance(spec, dict) else None
+        if not isinstance(needle, str):
+            raise ValueError("bad errmsg filter (needle must be str): %r"
+                             % (spec,))
+        if fname == "grep_errmsg":
+            groups = spec.get("groups")
+            if groups is None:
+                out = "".join(line for line in out.splitlines(keepends=True)
+                              if _re.search(needle, line))
+            else:
+                if (not isinstance(groups, list)
+                        or not all(isinstance(g, int) for g in groups)):
+                    raise ValueError(
+                        "bad errmsg filter (groups must be [int]): %r"
+                        % (spec,))
+                matches = []
+                for line in out.splitlines(keepends=True):
+                    m = _re.search(needle, line)
+                    if m:
+                        try:
+                            got = "".join(
+                                g for g in
+                                (m.group(i) for i in groups)
+                                if g is not None)
+                        except IndexError:
+                            raise ValueError(
+                                "bad errmsg filter (group out of range): %r"
+                                % (spec,))
+                        matches.append(got)
+                out = "\n".join(x for x in matches if x)
+        elif fname == "check_errmsg":
+            if "groups" in spec:
+                raise ValueError(
+                    "bad errmsg filter (check_errmsg takes no groups): %r"
+                    % (spec,))
+            if needle in out:
+                out = "%s contained in -ddump-simpl\n" % needle
+            else:
+                out = "%s not contained in -ddump-simpl\n" % needle
+        elif fname == "multiline_grep_errmsg":
+            if "groups" in spec:
+                raise ValueError(
+                    "bad errmsg filter (multiline_grep_errmsg takes no "
+                    "groups): %r" % (spec,))
+            m = _re.search(needle, out)
+            out = m.group(0) if m is not None else ""
+        else:
+            raise ValueError("unknown errmsg filter: %r" % (spec,))
+    return out
+
+
 def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
                     way="normal", commit="UNKNOWN", timestamp=None):
     """Ingest one upstream ``runtests.py`` run (JUnit XML + summary).
@@ -795,6 +904,11 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     :func:`facet_matrix` (they are simply absent from ``outcomes``).
     Raw verdicts flow through :func:`classify_ingested`, so a JUnit ``PASS``
     on an ``expect_broken``-gated test still lands ``UNEXPECTED_PASS``.
+    JUnit ``<failure>``/``<error>``/``<skipped>`` diagnostic text is
+    preserved in the run's ``details`` map (non-PASS only, ``em``
+    normalisers applied per catalog test) so ``--by-error-sig``
+    clustering and the remediation backlog see the same evidence as
+    matrix-runner notes.  No matched verdict is dropped.
     """
     if not target or not way:
         raise ValueError("--from-runtests requires --target and --way")
@@ -802,17 +916,24 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     for tid, test in by_id.items():
         by_name.setdefault(test.get("n", ""), []).append(tid)
     raws, unknown = {}, []
+    raw_details = {}
     pending = []
+    pending_details = {}
     seen_ways = set()
-    for directory, test, entry_way, raw in parse_runtests_junit(junit_path):
+    for directory, test, entry_way, raw, detail in \
+            parse_runtests_junit_with_details(junit_path):
         seen_ways.add(entry_way)
         if entry_way != way:
             continue
         tid = _runtests_resolve(directory, test, by_id, by_name)
         if tid is None:
             pending.append((test, raw))
+            if detail:
+                pending_details[test] = detail
         else:
             raws[tid] = raw
+            if detail:
+                raw_details[tid] = detail
     seen = set()
     if summary_path:
         for directory, test, entry_way, raw in parse_runtests_summary(
@@ -834,6 +955,8 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
             unknown.append(test)
         else:
             raws[tid] = raw
+            if test in pending_details:
+                raw_details[tid] = pending_details[test]
     if unknown:
         raise ValueError("unknown runtests test IDs (%d): %s"
                          % (len(unknown),
@@ -865,6 +988,17 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
                      .strftime("%Y-%m-%dT%H:%M:%SZ"))
     outcomes = {tid: classify_ingested(raw, by_id[tid], way)
                 for tid, raw in raws.items()}
+    details = {}
+    for tid, note in raw_details.items():
+        status = outcomes.get(tid)
+        if status == "PASS" or not note:
+            continue
+        try:
+            details[tid] = _apply_em_filters(note, by_id[tid])
+        except ValueError:
+            raise
+        if not details[tid]:
+            del details[tid]
     run = {
         "run_id": "runtests:%s:%s:%s" % (target, way, commit[:12]),
         "source": "runtests",
@@ -875,6 +1009,7 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
         "ghc_rev": "",
         "outcomes": outcomes,
         "attempts": len(raws),
+        "details": dict(sorted(details.items())),
     }
     if summary_path is not None:
         block = extract_overall_summary_block(summary_path)

@@ -771,6 +771,38 @@ def _resolve_catalog(args):
     return None
 
 
+# Canonical cross-facet pairs for the auto-summary: the pure -O2
+# optimization/lowering pair plus the VM/JIT divergence pair.  Mirrors
+# ``testsuite_pixel_matrix.CANONICAL_CROSS_SPECS`` without importing it
+# (this module stays import-light for the viewer).
+CANONICAL_COMPARE_SPECS = (
+    "jvm-temurin/normal=jvm-temurin/O2",
+    "jvm-temurin/normal=jvm-graal/normal",
+)
+
+
+def default_compare_specs(runs):
+    """Present canonical ``BASE=OTHER`` specs for an auto-summary.
+
+    Returns the subset of :data:`CANONICAL_COMPARE_SPECS` whose facets
+    both hold at least one run in *runs*; missing facets are skipped
+    (never fail closed) so stores without a ``jvm-graal`` facet still
+    get the ``normal``-vs-``O2`` diff.  Malformed canonical specs are
+    never emitted (they are constants validated here).
+    """
+    have = {(r.get("target"), r.get("way")) for r in runs
+            if isinstance(r, dict)}
+    present = []
+    for spec in CANONICAL_COMPARE_SPECS:
+        try:
+            pair = parse_compare_spec(spec)
+        except StoreError:
+            continue
+        if pair[0] in have and pair[1] in have:
+            present.append(spec)
+    return present
+
+
 def build_parser():
     """CLI parser (flags registered in ``flag-sprawl-registry.json``)."""
     ap = argparse.ArgumentParser(
@@ -800,7 +832,10 @@ def build_parser():
     ap.add_argument("--markdown", default=None,
                     help="write Markdown report to <path>")
     ap.add_argument("--summary", default=None,
-                    help="write compact JSON summary to <path>")
+                    help="write compact JSON summary to <path> (when no "
+                    "explicit --compare-facets is given, the present "
+                    "canonical pairs auto-fill the summary cross-facet "
+                    "matrix; --json/--markdown/stdout stay explicit-only)")
     ap.add_argument("--check", action="store_true",
                     help="strict schema/parity gate; writes zero files")
     return ap
@@ -813,14 +848,37 @@ def main(argv=None):
         print("error: --check writes zero files; "
               "drop --json/--markdown/--summary", file=sys.stderr)
         return 2
+    requested = tuple(args.compare_facets or ())
     try:
         report = analyze(args.store, _resolve_catalog(args),
                          tuple(args.closed_globs or ()),
-                         tuple(args.compare_facets or ()),
+                         requested,
                          by_error_sig=args.by_error_sig)
     except StoreError as exc:
         print("pixel-clusters: error: %s" % exc, file=sys.stderr)
         return 2
+    # Auto-summary wiring: a bare ``--summary`` carries the present
+    # canonical cross-facet diffs so the compact payload always names
+    # the -O2/VM divergences without requiring an explicit repeat of
+    # the canonical pair.  Explicit requests still fail closed on
+    # unknown facets; --json/--markdown/--check/stdout keep the
+    # legacy explicit-only shape.
+    summary_report = report
+    if args.summary and not requested:
+        try:
+            auto = default_compare_specs(load_store(args.store)["runs"])
+        except StoreError as exc:
+            print("pixel-clusters: error: %s" % exc, file=sys.stderr)
+            return 2
+        if auto:
+            try:
+                summary_report = analyze(
+                    args.store, _resolve_catalog(args),
+                    tuple(args.closed_globs or ()),
+                    tuple(auto), by_error_sig=args.by_error_sig)
+            except StoreError as exc:
+                print("pixel-clusters: error: %s" % exc, file=sys.stderr)
+                return 2
     if args.check:
         for facet in report["parity"]:
             last = facet["runs"][-1]
@@ -856,7 +914,8 @@ def main(argv=None):
                                        encoding="utf-8")
     if args.summary:
         Path(args.summary).write_text(
-            json.dumps(summarize(report), indent=2, sort_keys=True) + "\n",
+            json.dumps(summarize(summary_report), indent=2, sort_keys=True)
+            + "\n",
             encoding="utf-8")
     if not args.json and not args.markdown and not args.summary:
         sys.stdout.write(render_markdown(report))
