@@ -373,7 +373,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.wideFlatThunk` | sysprop | retire-commit-default | `unset` | 1 | 3 | 2 | 1 |
 | `ghcjvm.compiler` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.driver.inProcessBuildJvm` | sysprop | retire-commit-default | `false` | 3 | 7 | 4 | 3 |
-| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 28 | 375 | 285 | 28 |
+| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 28 | 382 | 290 | 28 |
 | `ghcjvm.ffi.allowJavaFfi` | sysprop | retire-commit-default | `false` | 1 | 6 | 7 | 1 |
 | `ghcjvm.ffi.javaAllowlist` | sysprop | retire-commit-default | `unset` | 1 | 6 | 7 | 1 |
 | `ghcjvm.fixture` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
@@ -409,7 +409,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.reexec.xrs` | sysprop | keep-user | `unset` | 5 | 32 | 47 | 3 |
 | `ghcjvm.regionEscape` | sysprop | retire-commit-default | `true` | 1 | 27 | 25 | 1 |
 | `ghcjvm.rts.directThunkForce` | sysprop | retire-commit-default | `true` | 4 | 14 | 13 | 4 |
-| `ghcjvm.rts.fastRuntime` | sysprop | retire-commit-default | `false` | 0 | 39 | 39 | 0 |
+| `ghcjvm.rts.fastRuntime` | sysprop | retire-commit-default | `false` | 0 | 40 | 40 | 0 |
 | `ghcjvm.rts.flatExactPic` | sysprop | retire-commit-default | `false` | 1 | 2 | 1 | 1 |
 | `ghcjvm.rts.flatPap` | sysprop | retire-commit-default | `unset` | 1 | 17 | 14 | 1 |
 | `ghcjvm.rts.prof` | sysprop | retire-commit-default | `false` | 2 | 15 | 23 | 2 |
