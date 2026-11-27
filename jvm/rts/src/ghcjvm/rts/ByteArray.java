@@ -2673,6 +2673,25 @@ public final class ByteArray {
     return grown;
   }
 
+  /**
+   * Range fill ({@code setByteArray#} seam): {@code len} bytes at {@code
+   * [offset, offset + len)} become {@code value}. Out-of-logical ranges
+   * throw exactly like the other range-checked ops; frozen destinations
+   * refuse on every tier; lifted-cell intersections refuse on the exact D2
+   * tail. Three tiers: W20-1 single-capability {@code words[]} fill, the
+   * D2b zero-fence direct slice fill, the D2a epoch-guarded slice fill
+   * under {@code -N > 1}, and the exact D2 locked fill otherwise.
+   *
+   * <p>Note [W43 SetRange Inline Budget]: Wave 43 keeps the two hottest
+   * zero-volatile/zero-fence fill lanes inline and delegates the rest verbatim
+   * to {@link #setRangeSlow} (the D2a epoch-guarded slice-fill lane plus the
+   * exact D2 locked tail: same gate order, same {@code synchronized
+   * (ensurePin())} monitor, same epoch enter/re-check/drain discipline, same
+   * bounds-throw precedence, same frozen/lifted refusal order), so this
+   * accessor sits under HotSpot C2 {@code FreqInlineSize} (325 B; was 438 B).
+   * General lane dispatch only, no benchmark or symbol special-casing
+   * (INV-QUAL-006).
+   */
   public void setRange(int offset, int len, byte value) {
     // W20-1: single-capability zero-volatile words[] fill (edge masks +
     // Arrays.fill over whole words; no heapView volatile, no FFM dispatch).
@@ -2700,6 +2719,15 @@ public final class ByteArray {
         }
       }
     }
+    // See Note [W43 SetRange Inline Budget]: epoch fallback + locked tail.
+    setRangeSlow(offset, len, value);
+  }
+
+  /**
+   * See Note [W43 SetRange Inline Budget]: the epoch-guarded slice-fill lane plus the exact
+   * D2 locked tail of {@link #setRange}, verbatim out of line.
+   */
+  private void setRangeSlow(int offset, int len, byte value) {
     // D2a: vectorized slice fill on the cached heap segment inside the
     // epoch (lifecycle quiescence drains in-epoch fills before any
     // shrink-zero, so the fill cannot land late).
