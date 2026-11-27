@@ -56,6 +56,21 @@
 -- @MIN_VERSION_<pkg>@ conditionals over threaded @VERSION_<pkg>@
 -- triples (See Note [PureTH Slice 8 name hygiene and versioned CPP]).
 --
+-- Slice 9 carries function-like macros, compound conditionals, and
+-- staged cross-module reification
+-- (See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification]):
+-- @#define F(x, y)@ calls expand with argument substitution in live
+-- content lines and inside @#if@\/@#elif@ expressions (a malformed
+-- call stays verbatim, so a bad call can never hide an effect),
+-- @#if@\/@#elif@ decide compound expressions over known macros
+-- (@!@, @&&@, @||@, comparisons, and arithmetic; unknown names stay
+-- undecided exactly as before), and 'pureChainQueries' names the
+-- @Quote@\/@Code@\/@reifyModule@ vocabulary staged splices reify
+-- across dependent local modules with. Anything undecidable keeps
+-- the Slice 8 reading (@#if@ inactive, @#else@ and undecidable
+-- @#elif@ live), so Slice 9 only ever moves verdicts the oracle
+-- itself moves.
+--
 -- See Note [Frontend PhaseHooks Seam] in PhaseHooks.
 module GhcJvm.Frontend.PureThSplice
   ( ImpurityHit (..)
@@ -67,10 +82,19 @@ module GhcJvm.Frontend.PureThSplice
   , pureEnvQueries
   , pureFixityQueries
   , pureNameQueries
+  , pureChainQueries
   , pureQuasiDirections
   , pureTopDecls
   , unitCacheKey
   , unitCacheKeyEnv
+  , unitCacheKeyFull
+  , evalGateIf
+  , evalGateIfFull
+  , parseFuncDefine
+  , headerDefinesFullOf
+  , threadHeaderDefinesFull
+  , expandCppForGateFull
+  , findImpurityWithFullEnv
   , isSandboxedDepPath
   , stripSandboxedDeps
   , headerDefinesOf
@@ -92,6 +116,7 @@ module GhcJvm.Frontend.PureThSplice
   , pureThSpliceHooks
   ) where
 
+import Data.Bits (complement, xor, (.&.), (.|.))
 import GhcJvm.Frontend.PhaseHooks
   ( FrontendPhaseHooks (..)
   , PhaseHookRefusal (..)
@@ -604,6 +629,113 @@ pureNameQueries =
   , "reifyRoles"
   ]
 
+-- Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 9 closes the three gaps Slice 8 left against real Stackage 9.14
+-- packages, which guard feature matrices with compound conditionals,
+-- configure code with function-like macros, and reify declarations
+-- across dependent local modules through staged splices:
+--
+-- * Function-like macros: a @#define F(x, y) body@ records its
+--   parameters and body ('parseFuncDefine'); live content lines
+--   expand well-formed calls with verbatim argument substitution
+--   ('expandGateLine'), to a bounded fixpoint, with literals
+--   shielded, identifier boundaries honoured (a tick keeps @f'@
+--   distinct from @f@), and per-name blue paint so a recursive macro
+--   terminates. Token pasting (@##@) still needs no rule: traditional
+--   mode substitutes no paste (the oracle normalizes entry spacing
+--   the same way in @NativeHsCpp@), so the substituted text already
+--   agrees with the oracle. A malformed call (unterminated, arity mismatch,
+--   or a @MIN_VERSION_*@ predicate, which the Slice 8 decision owns)
+--   stays verbatim: the raw tokens stay visible to the banned-table
+--   scan, so a bad call can only refuse, never pass. @#define@ lines
+--   themselves are still emitted verbatim (the Slice 5 conservatism),
+--   so an impure body refuses even when no call site names it.
+-- * Compound conditionals: 'evalGateIf' keeps every Slice 8 decision
+--   (@1@, @0@, bare @1@\/@0@ names, @MIN_VERSION_<pkg>@, bare
+--   @defined@) and then falls back to 'evalGateCompound', which
+--   expands object-like and function-like macros in the expression,
+--   substitutes @defined@ queries, and evaluates @! ~ - + * \/ % +
+--   - << >> < <= > >= == != & ^ | && ||@ over 'Integer's with C
+--   precedence and parentheses. The evaluation decides only when
+--   every identifier resolves (an object-like integer body, a
+--   @defined@ query, or a number); an unknown name, a malformed
+--   @defined@, an unexpandable call, a division by zero, or a parse
+--   failure stays undecided ('Nothing'), keeping the Slice 8 reading
+--   (the @#if@ group inactive, @#else@ and undecided @#elif@ live).
+--   The gate therefore moves a verdict only where the oracle provably
+--   moves it: @#if !defined(X)@ with @X@ undefined, @#if A && B@
+--   with both @1@, and @#elif@ chains over known macros.
+-- * Staged reification: @Quote@, @Code@, @liftCode@, @unTypeQ@,
+--   @reifyModule@, and @TExp@ name the multi-stage vocabulary
+--   upstream splices chain with (@Code Q@ quotes exported from one
+--   local module and spliced with @$$(...)@ in the next, resolved
+--   through @lookupTypeName@\/@reifyModule@): 'pureChainQueries'
+--   names the exact set so discriminators pin it. Only a banned
+--   token refuses; determinism and the transitive sibling walk are
+--   unchanged (the driver classifies every local module in the
+--   chain under its own header-threaded environment).
+--
+-- | Multi-stage vocabulary covered by Slice 9
+-- (See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification]):
+-- the staged quote\/splice and module-reification names upstream
+-- packages chain across dependent local modules with. Naming one
+-- alongside a splice marker stays pure; only a banned token refuses.
+pureChainQueries :: [String]
+pureChainQueries =
+  [ "Quote"
+  , "Code"
+  , "liftCode"
+  , "unTypeQ"
+  , "reifyModule"
+  , "TExp"
+  ]
+
+-- | Total association-list lookup (the environments are tiny
+-- association lists and this file takes no extra dependencies).
+lookupGateAssoc :: String -> [(String, a)] -> Maybe a
+lookupGateAssoc key pairs = case pairs of
+  [] -> Nothing
+  ((k, v) : rest) -> if k == key then Just v else lookupGateAssoc key rest
+
+-- | A function-like macro: parameter names and the raw body.
+type FuncDef = ([String], String)
+
+-- | A function-like macro environment: names in first-seen order.
+type FuncEnv = [(String, FuncDef)]
+
+-- | Parse a function-like @#define@ payload: the name, its parameter
+-- names, and the body with blank edges trimmed (exactly as object
+-- bodies trim, and as the oracle normalizes). The @(@ must
+-- immediately follow the name, exactly as the oracle requires of
+-- function-like invocations; parameters are comma-separated macro
+-- names (a @...@ variadic or a malformed list is not a fixed call
+-- shape and stays defined-only). Anything else is not a
+-- function-like definition.
+parseFuncDefine :: String -> Maybe (String, [String], String)
+parseFuncDefine expr = case parseGateName (dropWhile isBlank expr) of
+  Just (name, '(' : rest) -> case parseFuncParams rest of
+    Just (params, body) -> Just (name, params, trimGate body)
+    Nothing -> Nothing
+  _other -> Nothing
+
+-- | Parse a @(p1, p2) body@ parameter list: the names plus the raw
+-- body after the closing paren. Empty lists are allowed
+-- (@#define F() body@); every parameter must be a macro name.
+parseFuncParams :: String -> Maybe ([String], String)
+parseFuncParams s = case dropWhile isBlank s of
+  (')' : body) -> Just ([], body)
+  _other -> parseParamList s
+  where
+    parseParamList t = case parseGateName (dropWhile isBlank t) of
+      Nothing -> Nothing
+      Just (param, after) -> case dropWhile isBlank after of
+        (',' : rest) -> case parseParamList rest of
+          Just (params, body) -> Just (param : params, body)
+          Nothing -> Nothing
+        (')' : body) -> Just ([param], body)
+        _other -> Nothing
+
 -- | Quasiquote-direction vocabulary covered by Slice 6:
 -- blessed quasiquotes expand in expression position
 -- (@quoteExp@) and in pattern position (@quotePat@). Naming one
@@ -844,12 +976,15 @@ data CppFrame = CppFrame
 -- | The gate-pass accumulator: emitted lines, collected active
 -- quote-includes, first-seen define order, the define environment
 -- (@Nothing@ marks a function-like name: defined for conditionals,
--- never expanded), and the conditional stack.
+-- expanded only through 'accFuncs'), the function-like bodies, and
+-- the conditional stack.
+-- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
 data GateAccum = GateAccum
   { accOut :: [String]
   , accIncludes :: [String]
   , accDefineOrder :: [String]
   , accDefines :: [(String, Maybe String)]
+  , accFuncs :: FuncEnv
   , accCond :: [CppFrame]
   }
 
@@ -860,7 +995,7 @@ gateLive st = all frameActive (accCond st)
 -- | Replace the conditional stack, keeping every other field.
 withCond :: GateAccum -> [CppFrame] -> GateAccum
 withCond st frames =
-  GateAccum (accOut st) (accIncludes st) (accDefineOrder st) (accDefines st) frames
+  GateAccum (accOut st) (accIncludes st) (accDefineOrder st) (accDefines st) (accFuncs st) frames
 
 -- | Whether a name is defined (object-like, function-like, or
 -- command-line predefined).
@@ -874,7 +1009,11 @@ objectDefines defs = case defs of
   ((name, Just body) : rest) -> (name, body) : objectDefines rest
   ((_, Nothing) : rest) -> objectDefines rest
 
--- | Insert or replace a define, recording first-seen order.
+-- | Insert or replace a define, recording first-seen order. An
+-- object-like body always kills a same-named function-like body
+-- (and vice versa through 'insertGateFunc'), matching the oracle's
+-- redefinition rule, so a stale body can never expand under a new
+-- meaning.
 insertGateDefine :: GateAccum -> String -> Maybe String -> GateAccum
 insertGateDefine st name body =
   GateAccum
@@ -882,6 +1021,7 @@ insertGateDefine st name body =
     (accIncludes st)
     (if name `elem` accDefineOrder st then accDefineOrder st else accDefineOrder st ++ [name])
     (insertAssoc name body (accDefines st))
+    (filter (\(n, _) -> n /= name) (accFuncs st))
     (accCond st)
   where
     insertAssoc _ _ [] = [(name, body)]
@@ -889,7 +1029,27 @@ insertGateDefine st name body =
       | k == key = (key, val) : rest
       | otherwise = (k, v) : insertAssoc key val rest
 
--- | Delete a define, keeping first-seen order for reporting.
+-- | Insert or replace a function-like body. A malformed parameter
+-- list never reaches here ('gateDirective' only calls this on a
+-- successful 'parseFuncDefine').
+insertGateFunc :: GateAccum -> String -> FuncDef -> GateAccum
+insertGateFunc st name def =
+  GateAccum
+    (accOut st)
+    (accIncludes st)
+    (accDefineOrder st)
+    (accDefines st)
+    (insertFunc name def (accFuncs st))
+    (accCond st)
+  where
+    insertFunc _ _ [] = [(name, def)]
+    insertFunc key val ((k, v) : rest)
+      | k == key = (key, val) : rest
+      | otherwise = (k, v) : insertFunc key val rest
+
+-- | Delete a define, keeping first-seen order for reporting. A
+-- function-like body dies with its name, so an @#undef@ can never
+-- leave a callable ghost behind.
 deleteGateDefine :: GateAccum -> String -> GateAccum
 deleteGateDefine st name =
   GateAccum
@@ -897,6 +1057,7 @@ deleteGateDefine st name =
     (accIncludes st)
     (accDefineOrder st)
     (filter (\(n, _) -> n /= name) (accDefines st))
+    (filter (\(n, _) -> n /= name) (accFuncs st))
     (accCond st)
 
 -- | Parse a @#define@ payload: the name, and the object body unless a
@@ -912,13 +1073,24 @@ parseGateDefine expr = case parseGateName (dropWhile isBlank expr) of
 -- | Decide an @#if@ expression: @1@ is live, @0@ is dead, a bare
 -- object-like @1@\/@0@ name decides over its body,
 -- @MIN_VERSION_<pkg>(a,b,c)@ decides over the threaded @VERSION_<pkg>@
--- triple, and @defined@ queries (bare or parenthesised) decide over
--- the environment. Anything else is undecidable ('Nothing'): the
--- caller keeps the unknown-as-0 reading (the @#if@ group stays
--- inactive while @#else@ and undecidable @#elif@ stay live).
--- See Note [PureTH Slice 8 name hygiene and versioned CPP].
+-- triple, and a bare @defined@ query (nothing but blanks trailing)
+-- decides over the environment. Anything the Slice 8 rules leave
+-- undecided falls back to 'evalGateCompound' (which decides only
+-- compound expressions over fully known macros) and stays undecidable
+-- ('Nothing') otherwise: the caller keeps the unknown-as-0 reading
+-- (the @#if@ group stays inactive while @#else@ and undecidable
+-- @#elif@ stay live).
+-- See Note [PureTH Slice 8 name hygiene and versioned CPP] and
+-- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
 evalGateIf :: [(String, Maybe String)] -> String -> Maybe Bool
-evalGateIf defs expr =
+evalGateIf defs expr = evalGateIfFull defs [] expr
+
+-- | 'evalGateIf' over a full environment with function-like bodies:
+-- the Slice 9 decision used by the gate pass, which expands calls
+-- inside @#if@\/@#elif@ expressions before deciding them.
+-- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
+evalGateIfFull :: [(String, Maybe String)] -> FuncEnv -> String -> Maybe Bool
+evalGateIfFull defs funcs expr =
   let s = dropWhile isBlank expr
   in if s == "1"
     then Just True
@@ -928,7 +1100,9 @@ evalGateIf defs expr =
         Just decided -> Just decided
         Nothing -> case evalBareIf defs s of
           Just decided -> Just decided
-          Nothing -> evalGateDefined defs s
+          Nothing -> case evalGateDefined defs s of
+            Just decided -> Just decided
+            Nothing -> evalGateCompound defs funcs s
 
 -- | Decide a bare @#if NAME@ over an object-like @1@\/@0@ body, the
 -- way the oracle's own expansion reads it (bare @-DNAME@ flags define
@@ -1043,7 +1217,11 @@ parseDec s = case spanWhile isDecDigit s of
 isDecDigit :: Char -> Bool
 isDecDigit c = c >= '0' && c <= '9'
 
--- | Decide a @defined@ query, if one opens here.
+-- | Decide a bare @defined@ query, if one opens here and nothing
+-- but blanks trail it. A @defined@ leading a longer expression
+-- (@defined(A) && B@) stays undecided here so 'evalGateCompound'
+-- decides the whole expression instead of only its head.
+-- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
 evalGateDefined :: [(String, Maybe String)] -> String -> Maybe Bool
 evalGateDefined defs s = case stripGatePrefix "defined" s of
   Nothing -> Nothing
@@ -1052,12 +1230,339 @@ evalGateDefined defs s = case stripGatePrefix "defined" s of
     in case u of
       ('(' : rest) -> case parseGateName (dropWhile isBlank rest) of
         Just (name, afterName) -> case dropWhile isBlank afterName of
-          (')' : _) -> Just (isGateDefined defs name)
+          (')' : tailAfter)
+            | all isBlank tailAfter -> Just (isGateDefined defs name)
           _other -> Nothing
         Nothing -> Nothing
       _other -> case parseGateName u of
-        Just (name, _) -> Just (isGateDefined defs name)
+        Just (name, rest)
+          | all isBlank rest -> Just (isGateDefined defs name)
+        _other -> Nothing
+
+-- | Whether a name is a @MIN_VERSION_*@ predicate. Predicates stay
+-- under the Slice 8 decision ('evalMinVersion') and are never
+-- expanded inside @#if@\/@#elif@ expressions: expanding the call
+-- would answer from the macro body instead of the threaded version
+-- triple.
+isMinVersionName :: String -> Bool
+isMinVersionName name = "MIN_VERSION_" `isPrefixOf` name
+
+-- | Decide a compound @#if@\/@#elif@ expression over known macros
+-- (See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification]):
+-- expand object-like and function-like macros with @defined@ queries
+-- decided inline (a @defined@ argument is never expanded, exactly as
+-- the oracle treats it), then evaluate with C precedence. The
+-- decision fires only when every identifier resolves; an unknown
+-- name, a malformed @defined@, an unexpandable call, a division by
+-- zero, or a parse failure stays undecided ('Nothing'), keeping the
+-- Slice 8 reading.
+evalGateCompound :: [(String, Maybe String)] -> FuncEnv -> String -> Maybe Bool
+evalGateCompound defs funcs s = do
+  expanded <- expandGateExprText defs (objectDefines defs) funcs [] s
+  toks <- lexGateExpr expanded
+  val <- evalGateToks toks
+  return (val /= 0)
+
+-- | Expand macros in an @#if@\/@#elif@ expression: object-like names
+-- and well-formed function-like calls (painted per name so a
+-- recursive macro terminates). A @MIN_VERSION_*@ predicate stays
+-- verbatim (the Slice 8 decision owns it); an unknown name stays
+-- verbatim too (the lexer rejects it, so the expression stays
+-- undecided). 'Nothing' means the expression is unexpandable
+-- (an unterminated call or an arity mismatch): the caller keeps the
+-- branch live.
+expandGateExprText :: [(String, Maybe String)] -> [(String, String)] -> FuncEnv -> [String] -> String -> Maybe String
+expandGateExprText defs objs funcs painted t = case t of
+  [] -> Just []
+  (c : rest)
+    | isGateIdentStart c ->
+        let (nm, after) = spanWhile isGateIdentChar rest
+        in expandExprName defs objs funcs painted (c : nm) after
+    | otherwise -> fmap (c :) (expandGateExprText defs objs funcs painted rest)
+
+-- | Expand one macro name inside an expression. A @defined@ query is
+-- decided inline over the full environment and its argument is never
+-- expanded, exactly as the oracle treats it.
+expandExprName :: [(String, Maybe String)] -> [(String, String)] -> FuncEnv -> [String] -> String -> String -> Maybe String
+expandExprName defs objs funcs painted name after
+  | name == "defined" = case parseDefinedArg (dropWhile isBlank after) of
+      Just (val, tailAfter) ->
+        fmap ((if val then "1" else "0") ++) (expandGateExprText defs objs funcs painted tailAfter)
+      Nothing -> Nothing
+  | name `elem` painted = keepVerbatim
+  | isMinVersionName name = keepVerbatim
+  | otherwise = case lookupGateAssoc name objs of
+      Just body -> do
+        expBody <- expandGateExprText defs objs funcs (name : painted) body
+        rest <- expandGateExprText defs objs funcs painted after
+        return (expBody ++ rest)
+      Nothing -> case lookupGateAssoc name funcs of
+        Nothing -> keepVerbatim
+        Just (params, body) -> case after of
+          ('(' : rest) -> case takeFuncCallArgs rest of
+            Nothing -> Nothing
+            Just (args, closing) ->
+              let actual = if null params && args == [""] then [] else args
+              in if length actual /= length params
+                then Nothing
+                else do
+                  expArgs <- mapM (expandGateExprText defs objs funcs painted) actual
+                  expSub <- expandGateExprText defs objs funcs (name : painted)
+                    (substFuncArgs (zip params expArgs) body)
+                  tailAfter <- expandGateExprText defs objs funcs painted closing
+                  return (expSub ++ tailAfter)
+          _other -> keepVerbatim
+  where
+    keepVerbatim = fmap (name ++) (expandGateExprText defs objs funcs painted after)
+    parseDefinedArg u = case u of
+      ('(' : rest2) -> case parseGateName (dropWhile isBlank rest2) of
+        Just (dname, afterName) -> case dropWhile isBlank afterName of
+          (')' : tailAfter) -> Just (isGateDefined defs dname, tailAfter)
+          _other -> Nothing
         Nothing -> Nothing
+      _other -> case parseGateName u of
+        Just (dname, tailAfter) -> Just (isGateDefined defs dname, tailAfter)
+        Nothing -> Nothing
+
+-- | Take a function-like call's argument list: the text just after
+-- the opening paren is scanned with nesting, strings, and character
+-- literals honoured, and top-level commas split the arguments.
+-- 'Nothing' means the call never closes.
+takeFuncCallArgs :: String -> Maybe ([String], String)
+takeFuncCallArgs t = scanArgs t (0 :: Int) "" []
+  where
+    scanArgs u depth cur done = case u of
+      [] -> Nothing
+      ('"' : _) ->
+        let (lit, rest) = takeGateString u
+        in scanArgs rest depth (cur ++ lit) done
+      ('\'' : _) -> case takeGateCharLit u of
+        Just (lit, rest) -> scanArgs rest depth (cur ++ lit) done
+        Nothing -> scanArgs (drop 1 u) depth (cur ++ "'") done
+      '(' : rest -> scanArgs rest (depth + 1) (cur ++ "(") done
+      ')' : rest ->
+        if depth == 0
+          then Just (done ++ [cur], rest)
+          else scanArgs rest (depth - 1) (cur ++ ")") done
+      ',' : rest ->
+        if depth == 0
+          then scanArgs rest depth "" (done ++ [cur])
+          else scanArgs rest depth (cur ++ ",") done
+      (c : rest) -> scanArgs rest depth (cur ++ [c]) done
+
+-- | Substitute bound parameters into a function body: parameter
+-- names match on identifier boundaries (literals shielded, so a
+-- tick keeps @f'@ distinct from @f@). Substitution is verbatim:
+-- traditional mode pastes nothing, exactly as the oracle behaves.
+substFuncArgs :: [(String, String)] -> String -> String
+substFuncArgs bound t = case t of
+  [] -> []
+  ('"' : _) ->
+    let (lit, rest) = takeGateString t
+    in lit ++ substFuncArgs bound rest
+  ('\'' : _) -> case takeGateCharLit t of
+    Just (lit, rest) -> lit ++ substFuncArgs bound rest
+    Nothing -> '\'' : substFuncArgs bound (drop 1 t)
+  (c : rest)
+    | isGateIdentStart c ->
+        let (nm, after) = spanWhile isGateIdentChar rest
+            full = c : nm
+        in case lookupGateAssoc full bound of
+          Just arg -> arg ++ substFuncArgs bound after
+          Nothing -> full ++ substFuncArgs bound after
+    | otherwise -> c : substFuncArgs bound rest
+
+-- | Tokens of a compound @#if@ expression: numbers, C operators,
+-- and parentheses. Identifiers never reach the lexer (unknown
+-- names fail it on purpose, so the expression stays undecided).
+data GateTok
+  = GTokNum Integer
+  | GTokOp String
+  | GTokLParen
+  | GTokRParen
+  deriving (Eq, Show)
+
+-- | Tokenize a compound expression. Anything but numbers, blanks,
+-- parentheses, and C operators fails ('Nothing'): strings,
+-- character constants, ternaries, identifiers, and trailing
+-- punctuation all keep the branch live.
+lexGateExpr :: String -> Maybe [GateTok]
+lexGateExpr t = case dropWhile isBlank t of
+  [] -> Just []
+  ('(' : rest) -> fmap (GTokLParen :) (lexGateExpr rest)
+  (')' : rest) -> fmap (GTokRParen :) (lexGateExpr rest)
+  (c : rest)
+    | isDecDigit c -> case parseGateNumber (c : rest) of
+        Just (val, tailAfter) -> fmap (GTokNum val :) (lexGateExpr tailAfter)
+        Nothing -> Nothing
+    | isGateIdentStart c -> Nothing
+    | otherwise -> case matchGateOp (c : rest) of
+        Just (op, tailAfter) -> fmap (GTokOp op :) (lexGateExpr tailAfter)
+        Nothing -> Nothing
+
+-- | Parse a non-negative number: decimal, or @0x@ hexadecimal.
+-- At least one digit must follow the prefix.
+parseGateNumber :: String -> Maybe (Integer, String)
+parseGateNumber s = case s of
+  ('0' : 'x' : rest) -> hexDigits rest
+  ('0' : 'X' : rest) -> hexDigits rest
+  _other -> decDigits s
+  where
+    decDigits t = case spanWhile isDecDigit t of
+      ([], _) -> Nothing
+      (ds, tailAfter) -> Just (foldl step 0 ds, tailAfter)
+    hexDigits t = case spanWhile isHexGateDigit t of
+      ([], _) -> Nothing
+      (ds, tailAfter) -> Just (foldl hexStep 0 ds, tailAfter)
+    step acc c = acc * 10 + toInteger (fromEnum c - fromEnum '0')
+    hexStep acc c = acc * 16 + toInteger (hexGateVal c)
+    hexGateVal c
+      | isDecDigit c = fromEnum c - fromEnum '0'
+      | c >= 'a' && c <= 'f' = fromEnum c - fromEnum 'a' + 10
+      | otherwise = fromEnum c - fromEnum 'A' + 10
+
+-- | Whether a character is a hexadecimal digit.
+isHexGateDigit :: Char -> Bool
+isHexGateDigit c =
+  isDecDigit c || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+
+-- | Match a C operator at the head: two-character operators first.
+matchGateOp :: String -> Maybe (String, String)
+matchGateOp u = case u of
+  ('<' : '<' : rest) -> Just ("<<", rest)
+  ('>' : '>' : rest) -> Just (">>", rest)
+  ('=' : '=' : rest) -> Just ("==", rest)
+  ('!' : '=' : rest) -> Just ("!=", rest)
+  ('<' : '=' : rest) -> Just ("<=", rest)
+  ('>' : '=' : rest) -> Just (">=", rest)
+  ('&' : '&' : rest) -> Just ("&&", rest)
+  ('|' : '|' : rest) -> Just ("||", rest)
+  (c : rest)
+    | c `elem` ("+-*/%<>&|^!~" :: String) -> Just ([c], rest)
+    | otherwise -> Nothing
+  [] -> Nothing
+
+-- | Evaluate tokenized @#if@ expression with C precedence
+-- (@||@ lowest, unary highest, parentheses override). Division and
+-- remainder by zero, negative or gigantic shifts (which would hang
+-- the evaluator), and trailing tokens all fail ('Nothing').
+evalGateToks :: [GateTok] -> Maybe Integer
+evalGateToks toks = case parseGateOr toks of
+  Just (val, []) -> Just val
+  _other -> Nothing
+
+-- | One left-associative binary level.
+parseGateBinary :: ([GateTok] -> Maybe (Integer, [GateTok])) -> [String]
+                -> [GateTok] -> Maybe (Integer, [GateTok])
+parseGateBinary sub ops toks = case sub toks of
+  Just (lhs, rest) -> loopGate lhs rest
+    where
+      loopGate acc u = case u of
+        (GTokOp op : tailAfter)
+          | op `elem` ops -> case sub tailAfter of
+              Just (rhs, rest2) -> case applyGateOp op acc rhs of
+                Just val -> loopGate val rest2
+                Nothing -> Nothing
+              Nothing -> Nothing
+          | otherwise -> Just (acc, u)
+        _other -> Just (acc, u)
+  Nothing -> Nothing
+
+-- | Apply one binary operator. Shifts and division mirror
+-- @NativeHsCpp@: truncating division, floor right shifts, and no
+-- negative shifts.
+applyGateOp :: String -> Integer -> Integer -> Maybe Integer
+applyGateOp op lhs rhs = case op of
+  "||" -> Just (if lhs /= 0 || rhs /= 0 then 1 else 0)
+  "&&" -> Just (if lhs /= 0 && rhs /= 0 then 1 else 0)
+  "|" -> Just (lhs .|. rhs)
+  "^" -> Just (lhs `xor` rhs)
+  "&" -> Just (lhs .&. rhs)
+  "==" -> Just (if lhs == rhs then 1 else 0)
+  "!=" -> Just (if lhs /= rhs then 1 else 0)
+  "<" -> Just (if lhs < rhs then 1 else 0)
+  "<=" -> Just (if lhs <= rhs then 1 else 0)
+  ">" -> Just (if lhs > rhs then 1 else 0)
+  ">=" -> Just (if lhs >= rhs then 1 else 0)
+  "<<" -> shiftGate lhs rhs True
+  ">>" -> shiftGate lhs rhs False
+  "+" -> Just (lhs + rhs)
+  "-" -> Just (lhs - rhs)
+  "*" -> Just (lhs * rhs)
+  "/" -> if rhs == 0 then Nothing else Just (lhs `quot` rhs)
+  "%" -> if rhs == 0 then Nothing else Just (lhs `rem` rhs)
+  _other -> Nothing
+
+-- | Shift with the oracle's failure modes: a negative shift is an
+-- error, and a gigantic shift (which would hang the evaluator
+-- materialising @2 ^ rhs@) stays undecided instead. Right shifts
+-- floor like the oracle's @div@.
+shiftGate :: Integer -> Integer -> Bool -> Maybe Integer
+shiftGate lhs rhs isLeft
+  | rhs < 0 || rhs > 1024 = Nothing
+  | isLeft = Just (lhs * (2 ^ rhs))
+  | otherwise = Just (lhs `div` (2 ^ rhs))
+
+-- | Expression precedence levels, lowest (@||@) first: each level
+-- is left-associative over the next-higher level, and parentheses
+-- or a number or a unary operator bottom out in 'parseGateUnary'.
+parseGateOr :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateOr = parseGateBinary parseGateAnd ["||"]
+
+-- | @&&@ binds tighter than @||@.
+parseGateAnd :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateAnd = parseGateBinary parseGateBitOr ["&&"]
+
+-- | @|@ binds tighter than @&&@.
+parseGateBitOr :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateBitOr = parseGateBinary parseGateBitXor ["|"]
+
+-- | @^@ binds tighter than @|@.
+parseGateBitXor :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateBitXor = parseGateBinary parseGateBitAnd ["^"]
+
+-- | @&@ binds tighter than @^@.
+parseGateBitAnd :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateBitAnd = parseGateBinary parseGateEq ["&"]
+
+-- | @==@ and @!=@ bind tighter than @&@.
+parseGateEq :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateEq = parseGateBinary parseGateRel ["==", "!="]
+
+-- | Comparisons bind tighter than equality.
+parseGateRel :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateRel = parseGateBinary parseGateShift ["<=", ">=", "<", ">"]
+
+-- | Shifts bind tighter than comparisons.
+parseGateShift :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateShift = parseGateBinary parseGateAdd ["<<", ">>"]
+
+-- | Addition binds tighter than shifts.
+parseGateAdd :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateAdd = parseGateBinary parseGateMul ["+", "-"]
+
+-- | Multiplication binds tighter than addition.
+parseGateMul :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateMul = parseGateBinary parseGateUnary ["*", "/", "%"]
+
+-- | Unary operators, parentheses, and numbers.
+parseGateUnary :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateUnary toks = case toks of
+  (GTokOp "!" : rest) -> case parseGateUnary rest of
+    Just (val, rest2) -> Just (if val == 0 then 1 else 0, rest2)
+    Nothing -> Nothing
+  (GTokOp "~" : rest) -> case parseGateUnary rest of
+    Just (val, rest2) -> Just (complement val, rest2)
+    Nothing -> Nothing
+  (GTokOp "-" : rest) -> case parseGateUnary rest of
+    Just (val, rest2) -> Just (negate val, rest2)
+    Nothing -> Nothing
+  (GTokOp "+" : rest) -> parseGateUnary rest
+  (GTokLParen : rest) -> case parseGateOr rest of
+    Just (val, GTokRParen : rest2) -> Just (val, rest2)
+    _other -> Nothing
+  (GTokNum val : rest) -> Just (val, rest)
+  _other -> Nothing
 
 -- | Push a conditional frame: a decided-true branch is live and
 -- taken; a decided-false branch under a live outer is dead; an
@@ -1079,15 +1584,22 @@ runGatePass predefined source =
   runGatePassEnv [(name, Just body) | (name, body) <- predefined] source
 
 -- | 'runGatePass' over a full define environment where 'Nothing'
--- marks a function-like name (defined for conditionals, never
--- expanded): the vocabulary headers thread into the includer.
+-- marks a function-like name (defined for conditionals, expanded
+-- only through the threaded 'accFuncs' bodies): the vocabulary
+-- headers thread into the includer.
 -- See Note [PureTH Slice 6 quasiquote directions and header defines].
 -- Backslash continuations join into logical lines first
 -- (See Note [PureTH Slice 8 name hygiene and versioned CPP]).
 runGatePassEnv :: [(String, Maybe String)] -> String -> GateAccum
-runGatePassEnv predefined source = foldLines initial (joinGateLines (lines source))
+runGatePassEnv predefined source = runGatePassFull predefined [] source
+
+-- | 'runGatePassEnv' over a full environment with function-like
+-- bodies: headers and command-line threading feed both tables.
+-- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
+runGatePassFull :: [(String, Maybe String)] -> FuncEnv -> String -> GateAccum
+runGatePassFull predefined funcs source = foldLines initial (joinGateLines (lines source))
   where
-    initial = GateAccum [] [] [] predefined []
+    initial = GateAccum [] [] [] predefined funcs []
     foldLines st [] = st
     foldLines st (ln : rest) = foldLines (gateLine st ln) rest
 
@@ -1101,30 +1613,41 @@ gateLine st ln = case ln of
       | otherwise -> gateContent st ln
   _other -> gateContent st ln
 
--- | Emit a content line when live, expanding object-like macros.
+-- | Emit a content line when live, expanding object-like macros
+-- and well-formed function-like calls
+-- (See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification]).
 gateContent :: GateAccum -> String -> GateAccum
 gateContent st ln
   | gateLive st =
       GateAccum
-        (expandGateLine (objectDefines (accDefines st)) ln : accOut st)
+        (expandGateLine (objectDefines (accDefines st)) (accFuncs st) ln : accOut st)
         (accIncludes st)
         (accDefineOrder st)
         (accDefines st)
+        (accFuncs st)
         (accCond st)
   | otherwise = st
 
 -- | Handle one known directive (the line is dropped from the scan,
 -- except @#define@ lines, which stay visible so impure macro bodies
--- fail closed even when the gate does not expand them).
+-- fail closed even when the gate does not expand them). A
+-- function-like body is recorded for expansion only when its
+-- parameter list parses; anything else stays defined-only, exactly
+-- as the Slice 8 gate classified it.
+-- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
 gateDirective :: GateAccum -> String -> String -> String -> GateAccum
 gateDirective st ln word expr = case word of
   "define" ->
     if gateLive st
       then case parseGateDefine expr of
-        Nothing -> GateAccum (ln : accOut st) (accIncludes st) (accDefineOrder st) (accDefines st) (accCond st)
+        Nothing -> GateAccum (ln : accOut st) (accIncludes st) (accDefineOrder st) (accDefines st) (accFuncs st) (accCond st)
         Just (name, body) ->
           let st2 = insertGateDefine st name body
-          in GateAccum (ln : accOut st2) (accIncludes st2) (accDefineOrder st2) (accDefines st2) (accCond st2)
+              st3 = case parseFuncDefine expr of
+                Just (fname, params, fbody)
+                  | fname == name -> insertGateFunc st2 fname (params, fbody)
+                _other -> st2
+          in GateAccum (ln : accOut st3) (accIncludes st3) (accDefineOrder st3) (accDefines st3) (accFuncs st3) (accCond st3)
       else st
   "undef" ->
     if gateLive st
@@ -1138,7 +1661,7 @@ gateDirective st ln word expr = case word of
   "ifndef" -> case parseGateName (dropWhile isBlank expr) of
     Just (name, _) -> pushGate st (Just (not (isGateDefined (accDefines st) name)))
     Nothing -> pushGate st Nothing
-  "if" -> pushGate st (evalGateIf (accDefines st) expr)
+  "if" -> pushGate st (evalGateIfFull (accDefines st) (accFuncs st) expr)
   "elif" -> elifGate st expr
   "else" -> elseGate st
   "endif" -> withCond st (drop 1 (accCond st))
@@ -1156,7 +1679,7 @@ elifGate st expr = case accCond st of
     | not (frameOuter fr) -> st
     | frameTaken fr ->
         withCond st (CppFrame (frameOuter fr) True (frameSawElse fr) False : rest)
-    | otherwise -> case evalGateIf (accDefines st) expr of
+    | otherwise -> case evalGateIfFull (accDefines st) (accFuncs st) expr of
         Just True ->
           withCond st (CppFrame (frameOuter fr) True (frameSawElse fr) (frameOuter fr) : rest)
         Just False ->
@@ -1179,7 +1702,7 @@ includeGate :: GateAccum -> String -> GateAccum
 includeGate st expr = case parseGateInclude expr of
   Just name
     | gateLive st ->
-        GateAccum (accOut st) (name : accIncludes st) (accDefineOrder st) (accDefines st) (accCond st)
+        GateAccum (accOut st) (name : accIncludes st) (accDefineOrder st) (accDefines st) (accFuncs st) (accCond st)
   _other -> st
 
 -- | Parse an include payload: @"..."@ or @<...>@.
@@ -1221,6 +1744,85 @@ threadHeaderDefines :: [(String, Maybe String)] -> [String] -> [(String, Maybe S
 threadHeaderDefines env [] = env
 threadHeaderDefines env (content : rest) =
   threadHeaderDefines (headerDefinesOf env content) rest
+
+-- | The defines and function-like bodies one header contributes
+-- under the includer's environment: the accumulated tables after
+-- the gate pass, which already folds the header's own @#define@,
+-- @#undef@, and conditional decisions over the incoming defines.
+-- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
+headerDefinesFullOf :: [(String, Maybe String)] -> FuncEnv -> String
+                    -> ([(String, Maybe String)], FuncEnv)
+headerDefinesFullOf env funcs content =
+  let final = runGatePassFull env funcs content
+  in (accDefines final, accFuncs final)
+
+-- | Fold header contents (in inclusion order) into one threaded
+-- environment with function-like bodies, starting from the
+-- command-line predefined defines.
+-- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
+threadHeaderDefinesFull :: [(String, Maybe String)] -> FuncEnv -> [String]
+                        -> ([(String, Maybe String)], FuncEnv)
+threadHeaderDefinesFull env funcs [] = (env, funcs)
+threadHeaderDefinesFull env funcs (content : rest) =
+  let (env2, funcs2) = headerDefinesFullOf env funcs content
+  in threadHeaderDefinesFull env2 funcs2 rest
+
+-- | 'expandCppForGateEnv' over a full environment with function-like
+-- bodies: a macro-fed splice is judged by what the oracle parses,
+-- including calls whose bodies arrive through @#include@d headers.
+-- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
+expandCppForGateFull :: [(String, Maybe String)] -> FuncEnv -> String -> String
+expandCppForGateFull predefined funcs source =
+  unlines (reverse (accOut (runGatePassFull predefined funcs source)))
+
+-- | 'findImpurityWithEnvDefines' over a full environment with
+-- function-like bodies.
+-- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
+findImpurityWithFullEnv :: [(String, Maybe String)] -> FuncEnv -> String -> Maybe ImpurityHit
+findImpurityWithFullEnv predefined funcs source = case firstTokenHit bannedTokens gate of
+  Just hit -> Just hit
+  Nothing -> case findQuasi gate of
+    Just name ->
+      if name `elem` blessedQuoters
+        then findIllScoped gate
+        else Just (ImpurityHit "CatRunIO" ("quasiquoter " ++ name) "unknown quasi-quoters may run arbitrary IO at compile time; use one of sql, regex, uri, fmt")
+    Nothing -> findIllScoped gate
+  where
+    gate = stripSandboxedDeps (expandCppForGateFull predefined funcs source)
+
+-- | 'unitCacheKeyEnv' over a full environment with function-like
+-- bodies: object-like pairs render @name=body;@ and function-like
+-- pairs render @name(p1,p2)=body;@, sorted by name, so flag order
+-- and header threading order never split the cache.
+-- See Note [PureTH Slice 7 typed chains, fixity, and unit keys] and
+-- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
+unitCacheKeyFull :: String -> [(String, Maybe String)] -> FuncEnv -> String -> String
+unitCacheKeyFull modName env funcs source =
+  modName ++ "\NUL" ++ renderKeyDefinesFull env funcs ++ "\NUL"
+    ++ stripKeyNewlines (expandCppForGateFull env funcs source)
+
+-- | Render a full define environment for the cache key.
+renderKeyDefinesFull :: [(String, Maybe String)] -> FuncEnv -> String
+renderKeyDefinesFull env funcs = concatMap renderOne (sortPairsFull allPairs)
+  where
+    allPairs =
+      [(name, name ++ "=" ++ body ++ ";") | (name, Just body) <- env]
+        ++ [(name, name ++ "(" ++ joinParams params ++ ")=" ++ fbody ++ ";")
+             | (name, (params, fbody)) <- funcs]
+    renderOne (_, rendered) = rendered
+    joinParams [] = []
+    joinParams [p] = p
+    joinParams (p : ps) = p ++ "," ++ joinParams ps
+
+-- | Sort key pairs by name (insertion sort: the environment is tiny
+-- and this file takes no extra dependencies).
+sortPairsFull :: [(String, String)] -> [(String, String)]
+sortPairsFull = foldr insertByName []
+  where
+    insertByName x [] = [x]
+    insertByName x (y : ys)
+      | fst x <= fst y = x : y : ys
+      | otherwise = y : insertByName x ys
 
 -- | The deterministic multi-unit splice cache key over
 -- command-line defines (@-DNAME@, @-DNAME=body@): the owning module
@@ -1311,10 +1913,16 @@ takeGateCharLit s = case s of
       ('\\' : []) -> Nothing
       (d : ds) -> lexGateChar (acc ++ [d]) ds
 
--- | Expand object-like macros on one line (literals shielded) to a
--- bounded fixpoint, so recursive defines terminate.
-expandGateLine :: [(String, String)] -> String -> String
-expandGateLine defs ln = expandFix 64 ln
+-- | Expand object-like macros and well-formed function-like calls
+-- on one line (literals shielded) to a bounded fixpoint, so
+-- recursive defines terminate. A @MIN_VERSION_*@ call expands like
+-- any other call in content lines (the Slice 8 decision owns only
+-- @#if@\/@#elif@ predicates); anything malformed (an unterminated
+-- call or an arity mismatch) stays verbatim, so it can only refuse,
+-- never pass.
+-- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
+expandGateLine :: [(String, String)] -> FuncEnv -> String -> String
+expandGateLine defs funcs ln = expandFix 64 ln
   where
     expandFix :: Int -> String -> String
     expandFix n cur
@@ -1334,10 +1942,21 @@ expandGateLine defs ln = expandFix 64 ln
         | isGateIdentStart c ->
             let (name, after) = spanWhile isGateIdentChar rest
                 full = c : name
-            in case lookup full defs of
-              Just body -> body ++ expandOnce after
-              Nothing -> full ++ expandOnce after
+            in expandContentName full after
         | otherwise -> c : expandOnce rest
+    expandContentName name after = case lookup name defs of
+      Just body -> body ++ expandOnce after
+      Nothing -> case lookupGateAssoc name funcs of
+        Nothing -> name ++ expandOnce after
+        Just (params, body) -> case after of
+          ('(' : rest) -> case takeFuncCallArgs rest of
+            Just (args, closing) ->
+              let actual = if null params && args == [""] then [] else args
+              in if length actual /= length params
+                then name ++ expandOnce after
+                else substFuncArgs (zip params actual) body ++ expandOnce closing
+            Nothing -> name ++ expandOnce after
+          _other -> name ++ expandOnce after
 
 -- | Cut a @--@ line comment, respecting string and character
 -- literals (a commented-out @import@ names nothing).

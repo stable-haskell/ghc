@@ -3,6 +3,7 @@ package ghcjvm.compiler.driver;
 
 import ghcjvm.compiler.SourceDriver;
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -88,6 +89,20 @@ import java.util.Set;
  * MIN_VERSION_<pkg>} conditionals over threaded {@code VERSION_<pkg>}
  * triples. See Note [PureTH Slice 8 name hygiene and versioned CPP]
  * in {@code GhcJvm.Frontend.PureThSplice}.
+ *
+ * <p>Slice 9 carries function-like macros, compound conditionals, and
+ * staged cross-module reification: {@code #define F(x, y)} calls
+ * expand with argument substitution in live content lines and inside
+ * {@code #if}/{@code #elif} expressions (malformed calls stay
+ * verbatim, so a bad call can never hide an effect), {@code #if} /
+ * {@code #elif} decide compound expressions over known macros
+ * ({@code !}, {@code &&}, {@code ||}, comparisons, and arithmetic;
+ * unknown names stay undecided exactly as before), and {@link
+ * #pureChainQueriesForCheck} names the {@code Quote} / {@code Code} /
+ * {@code reifyModule} vocabulary staged splices reify across
+ * dependent local modules with. See Note [PureTH Slice 9
+ * function-like CPP, elif chains, and staged reification] in {@code
+ * GhcJvm.Frontend.PureThSplice}.
  *
  * <p>See Note [Frontend PhaseHooks Seam] in PhaseHooks.
  *
@@ -337,6 +352,18 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       "reifyType", "reifyRoles");
 
   /**
+   * Multi-stage vocabulary covered by Slice 9 (See Note [PureTH Slice
+   * 9 function-like CPP, elif chains, and staged reification] in
+   * {@code GhcJvm.Frontend.PureThSplice}): the staged quote/splice
+   * and module-reification names upstream packages chain across
+   * dependent local modules with. Naming one alongside a splice
+   * marker stays pure; only a banned token refuses. Older vocabulary
+   * lists are untouched: earlier slices pin their exact contents.
+   */
+  private static final List<String> PURE_CHAIN_QUERIES = List.of(
+      "Quote", "Code", "liftCode", "unTypeQ", "reifyModule", "TExp");
+
+  /**
    * Quasiquote-direction vocabulary covered by Slice 6 (See Note
    * [PureTH Slice 6 quasiquote directions and header defines] in
    * {@code GhcJvm.Frontend.PureThSplice}): blessed quasiquotes
@@ -376,45 +403,73 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   /** One conditional-group frame: outer conjunction, taken, else-seen, live. */
   private record CondFrame(boolean outer, boolean taken, boolean sawElse, boolean active) {}
 
+  /** One function-like macro: parameter names and the raw body. */
+  record FuncMacro(List<String> params, String body) {
+    FuncMacro {
+      Objects.requireNonNull(params, "params");
+      Objects.requireNonNull(body, "body");
+      params = List.copyOf(params);
+    }
+  }
+
   /**
-   * The gate define environment: object-like bodies expand, function-like
-   * names are only defined for conditionals, and insertion order reports
+   * The gate define environment: object-like bodies expand,
+   * function-like names are defined for conditionals and expand
+   * through {@code funcs} (See Note [PureTH Slice 9 function-like
+   * CPP, elif chains, and staged reification] in {@code
+   * GhcJvm.Frontend.PureThSplice}), and insertion order reports
    * file-local defines deterministically.
    */
   static final class CppDefineEnv {
     final Map<String, String> objects = new LinkedHashMap<>();
     final Set<String> functionLike = new LinkedHashSet<>();
+    final Map<String, FuncMacro> funcs = new LinkedHashMap<>();
     final List<String> order = new ArrayList<>();
 
     boolean isDefined(String name) {
-      return objects.containsKey(name) || functionLike.contains(name);
+      return objects.containsKey(name)
+          || functionLike.contains(name)
+          || funcs.containsKey(name);
     }
 
     void defineObject(String name, String body) {
-      if (!objects.containsKey(name) && !functionLike.contains(name)) {
+      if (!isDefined(name)) {
         order.add(name);
       }
       functionLike.remove(name);
+      funcs.remove(name);
       objects.put(name, body);
     }
 
     void defineFunction(String name) {
-      if (!objects.containsKey(name) && !functionLike.contains(name)) {
+      if (!isDefined(name)) {
+        order.add(name);
+      }
+      objects.remove(name);
+      funcs.remove(name);
+      functionLike.add(name);
+    }
+
+    void defineFunc(String name, List<String> params, String body) {
+      if (!isDefined(name)) {
         order.add(name);
       }
       objects.remove(name);
       functionLike.add(name);
+      funcs.put(name, new FuncMacro(params, body));
     }
 
     void undefine(String name) {
       objects.remove(name);
       functionLike.remove(name);
+      funcs.remove(name);
     }
 
     CppDefineEnv copy() {
       CppDefineEnv dup = new CppDefineEnv();
       dup.objects.putAll(objects);
       dup.functionLike.addAll(functionLike);
+      dup.funcs.putAll(funcs);
       dup.order.addAll(order);
       return dup;
     }
@@ -610,10 +665,10 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     }
   }
 
-  /** Emits a content line when live, expanding object-like macros. */
+  /** Emits a content line when live, expanding macros. */
   static void gateContent(GatePass pass, String line) {
     if (pass.live()) {
-      pass.out.add(expandGateLine(pass.env.objects, line));
+      pass.out.add(expandGateLine(pass.env.objects, pass.env.funcs, line));
     }
   }
 
@@ -627,6 +682,12 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
             pass.out.add(line);
           } else if (parsed[1] == null) {
             pass.env.defineFunction(parsed[0]);
+            String[] func = parseFuncDefine(expr);
+            if (func != null && func[0].equals(parsed[0])) {
+              List<String> params =
+                  func[1].isEmpty() ? List.of() : List.of(func[1].split(","));
+              pass.env.defineFunc(func[0], params, func[2]);
+            }
             pass.out.add(line);
           } else {
             pass.env.defineObject(parsed[0], parsed[1]);
@@ -732,8 +793,8 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
 
   /**
    * Parses a {@code #define} payload: {@code [name, body]}, where a
-   * null body marks a function-like name (defined, never expanded).
-   * Null means malformed.
+   * null body marks a function-like name (defined for conditionals,
+   * expanded through the {@code funcs} table). Null means malformed.
    */
   static String[] parseGateDefine(String expr) {
     String[] parsed = parseGateName(skipBlanks(expr));
@@ -748,14 +809,161 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   }
 
   /**
+   * Parses a function-like {@code #define} payload: {@code [name,
+   * params, body]}, where params are comma-joined (empty for {@code
+   * F()}) and the body has blank edges trimmed (exactly as object
+   * bodies trim, and as the oracle normalizes). The {@code (} must
+   * immediately follow the name, exactly as the oracle requires of
+   * function-like invocations; a {@code ...} variadic or a malformed
+   * list is not a fixed call shape and returns null (the name stays
+   * defined-only). See Note [PureTH Slice 9 function-like CPP, elif
+   * chains, and staged reification] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  static String[] parseFuncDefine(String expr) {
+    String[] named = parseGateName(skipBlanks(expr));
+    if (named == null || !named[1].startsWith("(")) {
+      return null;
+    }
+    String tail = skipBlanks(named[1].substring(1));
+    List<String> params = new ArrayList<>();
+    if (tail.startsWith(")")) {
+      return new String[] {named[0], "", trimGate(tail.substring(1))};
+    }
+    while (true) {
+      String[] param = parseGateName(skipBlanks(tail));
+      if (param == null) {
+        return null;
+      }
+      params.add(param[0]);
+      String after = skipBlanks(param[1]);
+      if (after.startsWith(",")) {
+        tail = after.substring(1);
+      } else if (after.startsWith(")")) {
+        tail = after.substring(1);
+        break;
+      } else {
+        return null;
+      }
+    }
+    return new String[] {named[0], String.join(",", params), trimGate(tail)};
+  }
+
+  /** One function-like call: the argument texts and the remainder. */
+  private record FuncCall(List<String> args, String rest) {}
+
+  /**
+   * Takes a function-like call's argument list: the text just after
+   * the opening paren is scanned with nesting, strings, and
+   * character literals honoured, and top-level commas split the
+   * arguments. Null means the call never closes.
+   */
+  static FuncCall takeFuncCallArgs(String text) {
+    List<String> done = new ArrayList<>();
+    StringBuilder current = new StringBuilder();
+    int depth = 0;
+    int i = 0;
+    while (i < text.length()) {
+      char c = text.charAt(i);
+      if (c == '"') {
+        String[] lit = takeGateString(text.substring(i));
+        current.append(lit[0]);
+        i += lit[0].length();
+      } else if (c == '\'') {
+        String lit = takeGateCharLit(text.substring(i));
+        if (lit == null) {
+          current.append('\'');
+          i++;
+        } else {
+          current.append(lit);
+          i += lit.length();
+        }
+      } else if (c == '(') {
+        current.append('(');
+        depth++;
+        i++;
+      } else if (c == ')') {
+        if (depth == 0) {
+          done.add(current.toString());
+          return new FuncCall(List.copyOf(done), text.substring(i + 1));
+        }
+        current.append(')');
+        depth--;
+        i++;
+      } else if (c == ',' && depth == 0) {
+        done.add(current.toString());
+        current.setLength(0);
+        i++;
+      } else {
+        current.append(c);
+        i++;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Substitutes bound parameters into a function body: parameter
+   * names match on identifier boundaries (literals shielded).
+   * Substitution is verbatim: traditional mode pastes nothing.
+   */
+  static String substFuncArgs(List<String> params, List<String> args, String body) {
+    Map<String, String> bound = new LinkedHashMap<>();
+    for (int k = 0; k < params.size(); k++) {
+      bound.put(params.get(k), args.get(k));
+    }
+    StringBuilder out = new StringBuilder(body.length());
+    int i = 0;
+    while (i < body.length()) {
+      char c = body.charAt(i);
+      if (c == '"') {
+        String[] lit = takeGateString(body.substring(i));
+        out.append(lit[0]);
+        i += lit[0].length();
+      } else if (c == '\'') {
+        String lit = takeGateCharLit(body.substring(i));
+        if (lit == null) {
+          out.append('\'');
+          i++;
+        } else {
+          out.append(lit);
+          i += lit.length();
+        }
+      } else if (isGateIdentStart(c)) {
+        int j = i + 1;
+        while (j < body.length() && isGateIdentChar(body.charAt(j))) {
+          j++;
+        }
+        String name = body.substring(i, j);
+        String arg = bound.get(name);
+        out.append(arg == null ? name : arg);
+        i = j;
+      } else {
+        out.append(c);
+        i++;
+      }
+    }
+    return out.toString();
+  }
+
+  /** Whether a name is a {@code MIN_VERSION_<pkg>} predicate. */
+  static boolean isMinVersionName(String name) {
+    return name.startsWith("MIN_VERSION_");
+  }
+
+  /**
    * Decides an {@code #if} expression: {@code 1} is live, {@code 0}
    * is dead, a bare object-like {@code 1}/{@code 0} name decides over
    * its body, {@code MIN_VERSION_<pkg>(a,b,c)} decides over the
-   * threaded {@code VERSION_<pkg>} triple, and {@code defined}
-   * queries decide over the environment. Null means undecidable (the
+   * threaded {@code VERSION_<pkg>} triple, and a bare {@code
+   * defined} query (nothing but blanks trailing) decides over the
+   * environment. Anything the Slice 8 rules leave undecided falls
+   * back to {@link #evalGateCompound}, which decides only compound
+   * expressions over fully known macros; null means undecidable (the
    * {@code #if} group stays inactive while {@code #else} and
    * undecidable {@code #elif} stay live). See Note [PureTH Slice 8
-   * name hygiene and versioned CPP] in {@code
+   * name hygiene and versioned CPP] and See Note [PureTH Slice 9
+   * function-like CPP, elif chains, and staged reification] in {@code
    * GhcJvm.Frontend.PureThSplice}.
    */
   static Boolean evalGateIf(CppDefineEnv env, String expr) {
@@ -774,7 +982,149 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     if (bare != null) {
       return bare;
     }
-    return evalGateDefined(env, rest);
+    Boolean defined = evalGateDefined(env, rest);
+    if (defined != null) {
+      return defined;
+    }
+    return evalGateCompound(env, rest);
+  }
+
+  /**
+   * Decides a compound {@code #if} / {@code #elif} expression over
+   * known macros (See Note [PureTH Slice 9 function-like CPP, elif
+   * chains, and staged reification] in {@code
+   * GhcJvm.Frontend.PureThSplice}): expands object-like and
+   * function-like macros, substitutes {@code defined} queries, then
+   * evaluates with C precedence. Null unless every identifier
+   * resolves; an unknown name, a malformed {@code defined}, an
+   * unexpandable call, a division by zero, or a parse failure keeps
+   * the Slice 8 reading.
+   */
+  static Boolean evalGateCompound(CppDefineEnv env, String expr) {
+    String expanded = expandGateExprText(
+        env, env.objects, env.funcs, new LinkedHashSet<>(), expr);
+    if (expanded == null) {
+      return null;
+    }
+    List<GateTok> toks = lexGateExpr(expanded);
+    if (toks == null) {
+      return null;
+    }
+    BigInteger value = evalGateToks(toks);
+    if (value == null) {
+      return null;
+    }
+    return !value.equals(BigInteger.ZERO);
+  }
+
+  /**
+   * Expands macros in an {@code #if} / {@code #elif} expression:
+   * object-like names and well-formed function-like calls (painted
+   * per name so a recursive macro terminates). A {@code
+   * MIN_VERSION_*} predicate stays verbatim (the Slice 8 decision
+   * owns it); an unknown name stays verbatim too (the lexer rejects
+   * it, so the expression stays undecided). Null means the
+   * expression is unexpandable (an unterminated call or an arity
+   * mismatch): the caller keeps the branch live.
+   */
+  static String expandGateExprText(
+      CppDefineEnv env,
+      Map<String, String> objects,
+      Map<String, FuncMacro> funcs,
+      Set<String> painted,
+      String text) {
+    if (text.isEmpty()) {
+      return "";
+    }
+    char c = text.charAt(0);
+    if (!isGateIdentStart(c)) {
+      String tail = expandGateExprText(env, objects, funcs, painted, text.substring(1));
+      return tail == null ? null : c + tail;
+    }
+    int j = 1;
+    while (j < text.length() && isGateIdentChar(text.charAt(j))) {
+      j++;
+    }
+    String name = text.substring(0, j);
+    String after = text.substring(j);
+    if (name.equals("defined")) {
+      // A defined query is decided inline over the full environment
+      // and its argument is never expanded, exactly as the oracle
+      // treats it.
+      String[] query = parseDefinedQuery(env, skipBlanks(after));
+      if (query == null) {
+        return null;
+      }
+      String tail = expandGateExprText(env, objects, funcs, painted, query[1]);
+      return tail == null ? null : query[0] + tail;
+    }
+    if (painted.contains(name) || isMinVersionName(name)) {
+      String tail = expandGateExprText(env, objects, funcs, painted, after);
+      return tail == null ? null : name + tail;
+    }
+    if (objects.containsKey(name)) {
+      Set<String> inner = new LinkedHashSet<>(painted);
+      inner.add(name);
+      String body = expandGateExprText(env, objects, funcs, inner, objects.get(name));
+      String tail = expandGateExprText(env, objects, funcs, painted, after);
+      return body == null || tail == null ? null : body + tail;
+    }
+    FuncMacro func = funcs.get(name);
+    if (func == null || !after.startsWith("(")) {
+      String tail = expandGateExprText(env, objects, funcs, painted, after);
+      return tail == null ? null : name + tail;
+    }
+    FuncCall call = takeFuncCallArgs(after.substring(1));
+    if (call == null) {
+      return null;
+    }
+    List<String> actual = call.args();
+    if (func.params().isEmpty() && actual.size() == 1 && actual.get(0).isEmpty()) {
+      actual = List.of();
+    }
+    if (actual.size() != func.params().size()) {
+      return null;
+    }
+    List<String> expandedArgs = new ArrayList<>(actual.size());
+    for (String arg : actual) {
+      String expanded = expandGateExprText(env, objects, funcs, painted, arg);
+      if (expanded == null) {
+        return null;
+      }
+      expandedArgs.add(expanded);
+    }
+    Set<String> inner = new LinkedHashSet<>(painted);
+    inner.add(name);
+    String substituted = substFuncArgs(func.params(), expandedArgs,
+        func.body());
+    String expandedSub = expandGateExprText(env, objects, funcs, inner, substituted);
+    String tail = expandGateExprText(env, objects, funcs, painted, call.rest());
+    return expandedSub == null || tail == null ? null : expandedSub + tail;
+  }
+
+  /**
+   * Parses a {@code defined} query argument: {@code [value, rest]}
+   * where value is {@code 1} when the name is defined and {@code 0}
+   * otherwise. Null when the query is malformed.
+   */
+  static String[] parseDefinedQuery(CppDefineEnv env, String after) {
+    if (after.startsWith("(")) {
+      String[] parsed = parseGateName(skipBlanks(after.substring(1)));
+      if (parsed == null) {
+        return null;
+      }
+      String closing = skipBlanks(parsed[1]);
+      if (!closing.startsWith(")")) {
+        return null;
+      }
+      return new String[] {env.isDefined(parsed[0]) ? "1" : "0",
+          closing.substring(1)};
+    }
+    String[] parsed = parseGateName(after);
+    if (parsed == null) {
+      return null;
+    }
+    return new String[] {env.isDefined(parsed[0]) ? "1" : "0", parsed[1]};
   }
 
   /**
@@ -941,7 +1291,13 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     return text;
   }
 
-  /** Decides a {@code defined} query; null when no query opens here. */
+  /**
+   * Decides a bare {@code defined} query; null when no query opens
+   * here or when tokens trail it. A {@code defined} leading a longer
+   * expression ({@code defined(A) && B}) stays undecided here so
+   * {@link #evalGateCompound} decides the whole expression instead
+   * of only its head.
+   */
   static Boolean evalGateDefined(CppDefineEnv env, String rest) {
     if (!rest.startsWith("defined")) {
       return null;
@@ -949,13 +1305,308 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     String after = skipBlanks(rest.substring("defined".length()));
     if (after.startsWith("(")) {
       String[] parsed = parseGateName(skipBlanks(after.substring(1)));
-      if (parsed == null || !skipBlanks(parsed[1]).startsWith(")")) {
+      if (parsed == null) {
+        return null;
+      }
+      String tail = skipBlanks(parsed[1]);
+      if (!tail.startsWith(")") || !skipBlanks(tail.substring(1)).isEmpty()) {
         return null;
       }
       return env.isDefined(parsed[0]);
     }
     String[] parsed = parseGateName(after);
-    return parsed == null ? null : env.isDefined(parsed[0]);
+    if (parsed == null || !skipBlanks(parsed[1]).isEmpty()) {
+      return null;
+    }
+    return env.isDefined(parsed[0]);
+  }
+
+  /** One compound-expression token: number, operator, or paren. */
+  private record GateTok(int kind, BigInteger num, String op) {
+    static final int NUM = 0;
+    static final int OP = 1;
+    static final int LPAREN = 2;
+    static final int RPAREN = 3;
+  }
+
+  /**
+   * Tokenizes a compound expression. Anything but numbers, blanks,
+   * parentheses, and C operators fails (null): strings, character
+   * constants, ternaries, identifiers, and trailing punctuation all
+   * keep the branch live.
+   */
+  static List<GateTok> lexGateExpr(String text) {
+    List<GateTok> toks = new ArrayList<>();
+    int i = 0;
+    while (i < text.length()) {
+      char c = text.charAt(i);
+      if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+        i++;
+      } else if (c == '(') {
+        toks.add(new GateTok(GateTok.LPAREN, null, null));
+        i++;
+      } else if (c == ')') {
+        toks.add(new GateTok(GateTok.RPAREN, null, null));
+        i++;
+      } else if (c >= '0' && c <= '9') {
+        String head = text.substring(i);
+        String[] number = parseGateNumber(head);
+        if (number == null) {
+          return null;
+        }
+        toks.add(new GateTok(GateTok.NUM, new BigInteger(number[0]), null));
+        // number[1] is the unconsumed suffix: advance past the digits.
+        i += head.length() - number[1].length();
+      } else if (isGateIdentStart(c)) {
+        // An unresolved identifier: the expression stays undecided.
+        return null;
+      } else {
+        String[] op = matchGateOp(text.substring(i));
+        if (op == null) {
+          return null;
+        }
+        toks.add(new GateTok(GateTok.OP, null, op[0]));
+        i += op[0].length();
+      }
+    }
+    return List.copyOf(toks);
+  }
+
+  /**
+   * Parses a non-negative number: decimal, or {@code 0x}
+   * hexadecimal. Returns {@code [digits, rest]}, or null when no
+   * digits follow the prefix.
+   */
+  static String[] parseGateNumber(String text) {
+    int j = 0;
+    int base = 10;
+    if (text.startsWith("0x") || text.startsWith("0X")) {
+      base = 16;
+      j = 2;
+    }
+    int start = j;
+    while (j < text.length()) {
+      char c = text.charAt(j);
+      boolean digit = c >= '0' && c <= '9'
+          || (base == 16 && c >= 'a' && c <= 'f')
+          || (base == 16 && c >= 'A' && c <= 'F');
+      if (!digit) {
+        break;
+      }
+      j++;
+    }
+    if (j == start) {
+      return null;
+    }
+    String digits = text.substring(base == 16 ? start : 0, j);
+    BigInteger value = BigInteger.ZERO;
+    BigInteger radix = BigInteger.valueOf(base);
+    for (int k = 0; k < digits.length(); k++) {
+      char c = digits.charAt(k);
+      int digit = c <= '9' ? c - '0'
+          : (c <= 'F' ? c - 'A' + 10 : c - 'a' + 10);
+      value = value.multiply(radix).add(BigInteger.valueOf(digit));
+    }
+    return new String[] {value.toString(), text.substring(j)};
+  }
+
+  /**
+   * Matches a C operator at the head: {@code [operator, rest]}, two
+   * characters first, or null.
+   */
+  static String[] matchGateOp(String text) {
+    String[] two = {"<<", ">>", "==", "!=", "<=", ">=", "&&", "||"};
+    for (String op : two) {
+      if (text.startsWith(op)) {
+        return new String[] {op, text.substring(2)};
+      }
+    }
+    if (!text.isEmpty() && "+-*/%<>&|^!~".indexOf(text.charAt(0)) >= 0) {
+      return new String[] {text.substring(0, 1), text.substring(1)};
+    }
+    return null;
+  }
+
+  /**
+   * Evaluates a tokenized {@code #if} expression with C precedence
+   * ({@code ||} lowest, unary highest, parentheses override).
+   * Division and remainder by zero, negative or gigantic shifts
+   * (which would hang the evaluator), and trailing tokens all fail
+   * (null).
+   */
+  static BigInteger evalGateToks(List<GateTok> toks) {
+    int[] pos = {0};
+    BigInteger value = parseGateOr(toks, pos);
+    if (value == null || pos[0] != toks.size()) {
+      return null;
+    }
+    return value;
+  }
+
+  /** One left-associative binary level over the next-higher level. */
+  static BigInteger parseGateBinary(
+      List<GateTok> toks, int[] pos,
+      java.util.function.BiFunction<List<GateTok>, int[], BigInteger> sub,
+      Set<String> ops) {
+    BigInteger lhs = sub.apply(toks, pos);
+    if (lhs == null) {
+      return null;
+    }
+    while (pos[0] < toks.size()) {
+      GateTok tok = toks.get(pos[0]);
+      if (tok.kind() != GateTok.OP || !ops.contains(tok.op())) {
+        return lhs;
+      }
+      pos[0]++;
+      BigInteger rhs = sub.apply(toks, pos);
+      if (rhs == null) {
+        return null;
+      }
+      lhs = applyGateOp(tok.op(), lhs, rhs);
+      if (lhs == null) {
+        return null;
+      }
+    }
+    return lhs;
+  }
+
+  static BigInteger parseGateOr(List<GateTok> toks, int[] pos) {
+    return parseGateBinary(toks, pos,
+        PureThPhaseHook::parseGateAnd, Set.of("||"));
+  }
+
+  static BigInteger parseGateAnd(List<GateTok> toks, int[] pos) {
+    return parseGateBinary(toks, pos,
+        PureThPhaseHook::parseGateBitOr, Set.of("&&"));
+  }
+
+  static BigInteger parseGateBitOr(List<GateTok> toks, int[] pos) {
+    return parseGateBinary(toks, pos,
+        PureThPhaseHook::parseGateBitXor, Set.of("|"));
+  }
+
+  static BigInteger parseGateBitXor(List<GateTok> toks, int[] pos) {
+    return parseGateBinary(toks, pos,
+        PureThPhaseHook::parseGateBitAnd, Set.of("^"));
+  }
+
+  static BigInteger parseGateBitAnd(List<GateTok> toks, int[] pos) {
+    return parseGateBinary(toks, pos,
+        PureThPhaseHook::parseGateEq, Set.of("&"));
+  }
+
+  static BigInteger parseGateEq(List<GateTok> toks, int[] pos) {
+    return parseGateBinary(toks, pos,
+        PureThPhaseHook::parseGateRel, Set.of("==", "!="));
+  }
+
+  static BigInteger parseGateRel(List<GateTok> toks, int[] pos) {
+    return parseGateBinary(toks, pos,
+        PureThPhaseHook::parseGateShift, Set.of("<=", ">=", "<", ">"));
+  }
+
+  static BigInteger parseGateShift(List<GateTok> toks, int[] pos) {
+    return parseGateBinary(toks, pos,
+        PureThPhaseHook::parseGateAdd, Set.of("<<", ">>"));
+  }
+
+  static BigInteger parseGateAdd(List<GateTok> toks, int[] pos) {
+    return parseGateBinary(toks, pos,
+        PureThPhaseHook::parseGateMul, Set.of("+", "-"));
+  }
+
+  static BigInteger parseGateMul(List<GateTok> toks, int[] pos) {
+    return parseGateBinary(toks, pos,
+        PureThPhaseHook::parseGateUnary, Set.of("*", "/", "%"));
+  }
+
+  /** Unary operators, parentheses, and numbers. */
+  static BigInteger parseGateUnary(List<GateTok> toks, int[] pos) {
+    if (pos[0] >= toks.size()) {
+      return null;
+    }
+    GateTok tok = toks.get(pos[0]);
+    if (tok.kind() == GateTok.OP && tok.op().equals("!")) {
+      pos[0]++;
+      BigInteger value = parseGateUnary(toks, pos);
+      return value == null
+          ? null
+          : (value.equals(BigInteger.ZERO) ? BigInteger.ONE : BigInteger.ZERO);
+    }
+    if (tok.kind() == GateTok.OP && tok.op().equals("~")) {
+      pos[0]++;
+      BigInteger value = parseGateUnary(toks, pos);
+      return value == null ? null : value.not();
+    }
+    if (tok.kind() == GateTok.OP && tok.op().equals("-")) {
+      pos[0]++;
+      BigInteger value = parseGateUnary(toks, pos);
+      return value == null ? null : value.negate();
+    }
+    if (tok.kind() == GateTok.OP && tok.op().equals("+")) {
+      pos[0]++;
+      return parseGateUnary(toks, pos);
+    }
+    if (tok.kind() == GateTok.LPAREN) {
+      pos[0]++;
+      BigInteger value = parseGateOr(toks, pos);
+      if (value == null
+          || pos[0] >= toks.size()
+          || toks.get(pos[0]).kind() != GateTok.RPAREN) {
+        return null;
+      }
+      pos[0]++;
+      return value;
+    }
+    if (tok.kind() == GateTok.NUM) {
+      pos[0]++;
+      return tok.num();
+    }
+    return null;
+  }
+
+  /**
+   * Applies one binary operator. Shifts and division mirror the
+   * native oracle: truncating division, arithmetic right shifts,
+   * and no negative shifts.
+   */
+  static BigInteger applyGateOp(String op, BigInteger lhs, BigInteger rhs) {
+    return switch (op) {
+      case "||" -> (!lhs.equals(BigInteger.ZERO) || !rhs.equals(BigInteger.ZERO))
+          ? BigInteger.ONE : BigInteger.ZERO;
+      case "&&" -> (!lhs.equals(BigInteger.ZERO) && !rhs.equals(BigInteger.ZERO))
+          ? BigInteger.ONE : BigInteger.ZERO;
+      case "|" -> lhs.or(rhs);
+      case "^" -> lhs.xor(rhs);
+      case "&" -> lhs.and(rhs);
+      case "==" -> lhs.equals(rhs) ? BigInteger.ONE : BigInteger.ZERO;
+      case "!=" -> lhs.equals(rhs) ? BigInteger.ZERO : BigInteger.ONE;
+      case "<" -> lhs.compareTo(rhs) < 0 ? BigInteger.ONE : BigInteger.ZERO;
+      case "<=" -> lhs.compareTo(rhs) <= 0 ? BigInteger.ONE : BigInteger.ZERO;
+      case ">" -> lhs.compareTo(rhs) > 0 ? BigInteger.ONE : BigInteger.ZERO;
+      case ">=" -> lhs.compareTo(rhs) >= 0 ? BigInteger.ONE : BigInteger.ZERO;
+      case "<<" -> shiftGate(lhs, rhs, true);
+      case ">>" -> shiftGate(lhs, rhs, false);
+      case "+" -> lhs.add(rhs);
+      case "-" -> lhs.subtract(rhs);
+      case "*" -> lhs.multiply(rhs);
+      case "/" -> rhs.equals(BigInteger.ZERO) ? null : lhs.divide(rhs);
+      case "%" -> rhs.equals(BigInteger.ZERO) ? null : lhs.remainder(rhs);
+      default -> null;
+    };
+  }
+
+  /**
+   * Shifts with the oracle's failure modes: a negative shift is an
+   * error, and a gigantic shift (which would hang the evaluator)
+   * stays undecided instead.
+   */
+  static BigInteger shiftGate(BigInteger lhs, BigInteger rhs, boolean left) {
+    if (rhs.signum() < 0 || rhs.compareTo(BigInteger.valueOf(1024)) > 0) {
+      return null;
+    }
+    int count = rhs.intValue();
+    return left ? lhs.shiftLeft(count) : lhs.shiftRight(count);
   }
 
   /** Parses a macro name at the head: {@code [name, rest]}, or null. */
@@ -970,11 +1621,17 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     return new String[] {text.substring(0, j), text.substring(j)};
   }
 
-  /** Expands object-like macros on one line to a bounded fixpoint. */
-  static String expandGateLine(Map<String, String> objects, String line) {
+  /**
+   * Expands object-like macros and well-formed function-like calls
+   * on one line to a bounded fixpoint, so recursive defines
+   * terminate. Anything malformed (an unterminated call or an arity
+   * mismatch) stays verbatim, so it can only refuse, never pass.
+   */
+  static String expandGateLine(
+      Map<String, String> objects, Map<String, FuncMacro> funcs, String line) {
     String current = line;
     for (int n = 0; n < 64; n++) {
-      String next = expandOnce(objects, current);
+      String next = expandOnce(objects, funcs, current);
       if (next.equals(current)) {
         return current;
       }
@@ -984,7 +1641,8 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   }
 
   /** One identifier-substitution sweep, literals shielded. */
-  static String expandOnce(Map<String, String> objects, String line) {
+  static String expandOnce(
+      Map<String, String> objects, Map<String, FuncMacro> funcs, String line) {
     StringBuilder out = new StringBuilder(line.length() + 16);
     int i = 0;
     while (i < line.length()) {
@@ -1008,9 +1666,38 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
           j++;
         }
         String name = line.substring(i, j);
+        String after = line.substring(j);
         String body = objects.get(name);
-        out.append(body == null ? name : body);
-        i = j;
+        if (body != null) {
+          out.append(body);
+          i = j;
+          continue;
+        }
+        FuncMacro func = funcs.get(name);
+        if (func == null || !after.startsWith("(")) {
+          out.append(name);
+          i = j;
+          continue;
+        }
+        FuncCall call = takeFuncCallArgs(after.substring(1));
+        if (call == null) {
+          out.append(name);
+          i = j;
+          continue;
+        }
+        List<String> actual = call.args();
+        if (func.params().isEmpty()
+            && actual.size() == 1
+            && actual.get(0).isEmpty()) {
+          actual = List.of();
+        }
+        if (actual.size() != func.params().size()) {
+          out.append(name);
+          i = j;
+          continue;
+        }
+        out.append(substFuncArgs(func.params(), actual, func.body()));
+        i = j + (after.length() - call.rest().length());
       } else {
         out.append(c);
         i++;
@@ -1248,6 +1935,17 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     }
     String after = parsed[1];
     if (after.startsWith("(")) {
+      String[] func = parseFuncDefine(payload);
+      if (func != null && func[0].equals(parsed[0])) {
+        int eq = func[2].indexOf('=');
+        if (eq >= 0) {
+          List<String> params = func[1].isEmpty()
+              ? List.of()
+              : List.of(func[1].split(","));
+          env.defineFunc(func[0], params, func[2].substring(eq + 1));
+          return;
+        }
+      }
       env.defineFunction(parsed[0]);
     } else if (after.startsWith("=")) {
       env.defineObject(parsed[0], after.substring(1));
@@ -1867,6 +2565,8 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     threaded.objects.putAll(folded.objects);
     threaded.functionLike.clear();
     threaded.functionLike.addAll(folded.functionLike);
+    threaded.funcs.clear();
+    threaded.funcs.putAll(folded.funcs);
     for (String name : folded.order) {
       if (!threaded.order.contains(name)) {
         threaded.order.add(name);
@@ -1916,24 +2616,34 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    * The deterministic multi-unit splice cache key: the owning module
    * name, the sorted define environment ({@code -D} flags plus
    * threaded header defines), and the gate text, separated by NUL
-   * characters with trailing newlines stripped. The same triple
-   * always renders the same key; different modules never share one;
-   * define order never matters. See Note [PureTH Slice 7 typed
-   * chains, fixity, and unit keys] in {@code
-   * GhcJvm.Frontend.PureThSplice}.
+   * characters with trailing newlines stripped. Object-like pairs
+   * render {@code name=body;}, function-like pairs render {@code
+   * name(p1,p2)=body;} (body-less flag functions render {@code
+   * name=<fn>;}). The same triple always renders the same key;
+   * different modules never share one; define order never matters.
+   * See Note [PureTH Slice 7 typed chains, fixity, and unit keys]
+   * and See Note [PureTH Slice 9 function-like CPP, elif chains, and
+   * staged reification] in {@code GhcJvm.Frontend.PureThSplice}.
    */
   public static String unitCacheKey(
       String moduleName, CppDefineEnv predefined, String source) {
     Objects.requireNonNull(moduleName, "moduleName");
     Objects.requireNonNull(predefined, "predefined");
     Objects.requireNonNull(source, "source");
-    List<String> names = new ArrayList<>(predefined.objects.keySet());
+    Set<String> names = new LinkedHashSet<>();
+    names.addAll(predefined.objects.keySet());
     names.addAll(predefined.functionLike);
-    names.sort(String::compareTo);
+    names.addAll(predefined.funcs.keySet());
+    List<String> sorted = new ArrayList<>(names);
+    sorted.sort(String::compareTo);
     StringBuilder defines = new StringBuilder();
-    for (String name : new LinkedHashSet<>(names)) {
+    for (String name : sorted) {
       if (predefined.objects.containsKey(name)) {
         defines.append(name).append('=').append(predefined.objects.get(name)).append(';');
+      } else if (predefined.funcs.containsKey(name)) {
+        FuncMacro func = predefined.funcs.get(name);
+        defines.append(name).append('(').append(String.join(",", func.params()))
+            .append(")=").append(func.body()).append(';');
       } else {
         defines.append(name).append("=<fn>;");
       }
@@ -2071,6 +2781,15 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   static List<String> pureNameQueriesForCheck() {
     return List.copyOf(PURE_NAME_QUERIES);
+  }
+
+  /**
+   * Multi-stage queries covered by Slice 9, for the check harness.
+   * The returned list is a copy; mutating it never affects the gate.
+   * See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
+   */
+  static List<String> pureChainQueriesForCheck() {
+    return List.copyOf(PURE_CHAIN_QUERIES);
   }
 
   /**
