@@ -62,15 +62,20 @@ module GhcdMcpTools
   , mcpCrossRefs
   , mcpWatchpoint
   , mcpSymbolSearch
+    -- * Slice 18 rename-by-symbol and hot-swap epoch diff
+  , mcpRenameSymbol
+  , mcpHotSwapDiff
+  , renamePlanForName
   ) where
 
 import Control.Concurrent.MVar (MVar)
-import Data.Char (isAlpha, isAlphaNum)
+import Data.Char (isAlphaNum)
 import Data.List (intercalate, nub, sort, sortOn, isPrefixOf, isSuffixOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import GhcDiagnosticsJson
+import GhcdDapEngine (HotSwapDiff (..), hotSwapDiff, renameSymbolCheck)
 import GhcdMcpCore
 import GhcdMcpEpoch
 import qualified GreenCst as Green
@@ -862,54 +867,38 @@ mcpHotSwapStatus :: WorkspaceEpoch -> (Word64, Int, Int)
 mcpHotSwapStatus ep =
   (epId ep, Map.size (epFiles ep), Map.size (epDecls ep))
 
--- | 'True' for new names the rename plan must never introduce: empty
--- text, reserved words, and operator spellings. Qualified @Q.name@
--- spellings are refused separately as foreign. This is the same rule
--- as 'LspServer' single-file validation (see Note [Slice 10
--- cross-module rename and semantic tokens] in 'LspServer').
-mcpReservedRename :: String -> Bool
-mcpReservedRename s = case s of
-  "" -> True
-  _uM1 | s `elem` mcpRenameReserved -> True
-       | otherwise -> not (mcpPlainIdent s)
-  where
-    mcpRenameReserved :: [String]
-    mcpRenameReserved =
-      ["case", "class", "data", "default", "deriving", "do", "else"
-      , "foreign", "hiding", "if", "import", "in", "infix", "infixl"
-      , "infixr", "instance", "let", "module", "newtype", "of"
-      , "qualified", "then", "type", "where", "_"]
-    mcpPlainIdent :: String -> Bool
-    mcpPlainIdent (c : cs) =
-      (isAlpha c || c == '_') && all mcpIdentChar cs
-    mcpPlainIdent [] = False
-    mcpIdentChar :: Char -> Bool
-    mcpIdentChar c = isAlphaNum c || c == '_' || c == '\''
-
 -- | Cross-module rename plan over one epoch, or the structured
--- refusal. Pure query: epochs are immutable snapshots. See Note
--- [Slice 10 MCP rename plan and semantic tokens].
+-- refusal. Pure query: epochs are immutable snapshots. New-name
+-- validation shares 'GhcdDapEngine.renameSymbolCheck' with the DAP
+-- and LSP surfaces (See Note [Slice 18 MCP rename-by-symbol and
+-- hot-swap epoch diff]). See Note [Slice 10 MCP rename plan and
+-- semantic tokens].
 mcpRenamePlan :: WorkspaceEpoch -> String -> Int -> Int -> String
               -> Either String McpRenamePlan
 mcpRenamePlan ep f l c newName = case mcpPrepareRename ep f l c of
   Left err -> Left err
-  Right (name, _sp)
-    | '.' `elem` newName ->
-        Left ("rename-foreign-symbol: target outside home modules: "
-              ++ newName)
-    | mcpReservedRename newName ->
-        Left ("rename-reserved-name: reserved rename target: " ++ newName)
-    | newName /= name
-      && any ((== newName) . declName) (Map.elems (epDecls ep)) ->
-        Left ("rename-collision: rename target already bound: " ++ newName)
-    | otherwise -> case lookupDeclByName ep name of
-        Nothing -> Left ("unknown symbol: " ++ name)
-        Just d ->
-          case mcpReferences ep (declSym d) (Map.size (epDecls ep)) of
-            Nothing -> Left ("unknown symbol: " ++ name)
-            Just (callers, callees) ->
-              Right (McpRenamePlan f name newName
-                (nub ((name, declSpan d) : callers ++ callees)))
+  Right (name, _sp) -> case renameSymbolCheck homeBinders name newName of
+    Left err -> Left err
+    Right () -> renamePlanForName ep f name newName
+  where
+    homeBinders :: [String]
+    homeBinders = [declName d | d <- Map.elems (epDecls ep)]
+
+-- | Rename plan for an already-resolved name in a file: the target
+-- declaration plus every caller and callee span, or the structured
+-- refusal for an unknown symbol. Pure query over an immutable
+-- snapshot. See Note [Slice 18 MCP rename-by-symbol and hot-swap
+-- epoch diff].
+renamePlanForName :: WorkspaceEpoch -> String -> String -> String
+                  -> Either String McpRenamePlan
+renamePlanForName ep file name newName = case lookupDeclByName ep name of
+  Nothing -> Left ("unknown symbol: " ++ name)
+  Just d ->
+    case mcpReferences ep (declSym d) (Map.size (epDecls ep)) of
+      Nothing -> Left ("unknown symbol: " ++ name)
+      Just (callers, callees) ->
+        Right (McpRenamePlan file name newName
+          (nub ((name, declSpan d) : callers ++ callees)))
 
 -- | One epoch file's @semanticTokens/full@ stream, or 'Nothing' for
 -- an unknown file. See Note [Slice 10 MCP rename plan and semantic
@@ -1348,7 +1337,9 @@ extraCallTools =
   , "ghcd.workspace_symbol", "ghcd.document_symbols", "ghcd.call_prepare"
   , "ghcd.call_incoming", "ghcd.call_outgoing"
   , "ghcd.shadow_inspect", "ghcd.hotswap_status"
-  , "ghcd.cross_refs", "ghcd.watchpoint", "ghcd.symbol_search"]
+  , "ghcd.cross_refs", "ghcd.watchpoint", "ghcd.symbol_search"
+  , "ghcd.rename_symbol", "ghcd.hot_swap_diff"
+  , "ghcd_rename_symbol", "ghcd_hot_swap_diff"]
 
 -- ---------------------------------------------------------------------------
 -- Slice 4 code-intelligence tools
@@ -1771,3 +1762,65 @@ mcpSymbolSearch ep q limit
     tailsOf :: [a] -> [[a]]
     tailsOf [] = [[]]
     tailsOf s@(_ : rest) = s : tailsOf rest
+
+-- ---------------------------------------------------------------------------
+-- Slice 18 rename-by-symbol and hot-swap epoch diff
+-- ---------------------------------------------------------------------------
+--
+-- Note [Slice 18 MCP rename-by-symbol and hot-swap epoch diff]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mcpRenameSymbol' answers @ghcd.rename_symbol@ over one epoch: the
+-- by-name twin of the cursor-addressed @ghcd.rename_plan@ (See Note
+-- [Slice 10 MCP rename plan and semantic tokens]). The old name
+-- resolves through the epoch declaration map (an empty symbol
+-- refuses as @rename-bad-symbol@, an unknown one keeps the
+-- dispatcher code @unknown symbol@); the new name validates through
+-- the shared 'GhcdDapEngine.renameSymbolCheck' (See Note [Slice 18
+-- rename preview and hot-swap epoch diff] there), so MCP, DAP and
+-- LSP refuse reserved/shadowed/foreign/invalid-module targets with
+-- byte-identical codes. The plan lists the target declaration plus
+-- every caller and callee span via 'renamePlanForName'.
+-- 'mcpHotSwapDiff' answers @ghcd.hot_swap_diff@ over two epochs
+-- plus a retained breakpoint table: it projects both epochs to
+-- @(function, file, startLine, endLine)@ inventories from their
+-- declaration spans and runs the shared
+-- 'GhcdDapEngine.hotSwapDiff' core, so the exact
+-- changed/invalidated functions and affected breakpoints match the
+-- DAP @hotSwapDiff@ rendering verbatim. Both are pure queries over
+-- immutable snapshots: refused calls mutate nothing.
+--
+-- See Note [Slice 18 MCP rename-by-symbol and hot-swap epoch diff]
+-- at 'mcpRenameSymbol', 'mcpHotSwapDiff' and 'renamePlanForName'.
+
+-- | Rename plan for an already-resolved symbol name in one epoch, or
+-- the structured refusal. Pure query over an immutable snapshot.
+-- See Note [Slice 18 MCP rename-by-symbol and hot-swap epoch diff].
+mcpRenameSymbol :: WorkspaceEpoch -> String -> String
+                -> Either String McpRenamePlan
+mcpRenameSymbol ep name newName
+  | null name =
+      Left "rename-bad-symbol: rename_symbol needs a non-empty symbol"
+  | otherwise = case renameSymbolCheck homeBinders name newName of
+      Left err -> Left err
+      Right () -> case lookupDeclByName ep name of
+        Nothing -> Left ("unknown symbol: " ++ name)
+        Just d -> renamePlanForName ep (declFile d) name newName
+  where
+    homeBinders :: [String]
+    homeBinders = [declName d | d <- Map.elems (epDecls ep)]
+
+-- | Hot-swap epoch diff over two epochs plus a retained breakpoint
+-- table: the exact changed, added and removed functions plus the
+-- retained breakpoints they invalidate. Pure query over immutable
+-- snapshots. See Note [Slice 18 MCP rename-by-symbol and hot-swap
+-- epoch diff].
+mcpHotSwapDiff :: WorkspaceEpoch -> WorkspaceEpoch -> [(String, [Int])]
+               -> HotSwapDiff
+mcpHotSwapDiff oldEp newEp bps =
+  hotSwapDiff (proj oldEp) (proj newEp) bps
+  where
+    proj :: WorkspaceEpoch -> [(String, String, Int, Int)]
+    proj ep =
+      [(declName d, declFile d
+       , spanStartLine (declSpan d), spanEndLine (declSpan d))
+      | d <- Map.elems (epDecls ep)]

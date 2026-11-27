@@ -117,6 +117,8 @@ data GateAction
   | GDataBreakpointInfo Int
   | GSetDataBreakpoints [(Int, String)]
   | GSetLogpoint String Int String String String
+  | GRenameSymbol String String
+  | GHotSwapDiff Int [(String, String, Int, Int)] [(String, String, Int, Int)]
   deriving (Eq, Show)
 
 -- | Shadow classification of one watch evaluation.
@@ -218,6 +220,19 @@ runAction g act = case act of
   GSetLogpoint file line msg cond hit ->
     modifyMVar (gateSession g)
       (\s -> return (dispatch s (ReqSetLogpoint file line msg cond hit)))
+  -- | Slice 18 rename preview and hot-swap diff are observationally
+  -- pure ('readMVar' only, no writer lock): concurrent previews never
+  -- perturb mutating operations. See Note [Shadow evaluation] and
+  -- Note [Slice 18 rename preview and hot-swap epoch diff] in
+  -- GhcdDapEngine.
+  GRenameSymbol old new -> do
+    s <- readMVar (gateSession g)
+    let (_, resp) = dispatch s (ReqRenameSymbol old new)
+    return resp
+  GHotSwapDiff known oldFns newFns -> do
+    s <- readMVar (gateSession g)
+    let (_, resp) = dispatch s (ReqHotSwapDiff known oldFns newFns)
+    return resp
 
 -- | Pause the thread iff the watch expression classifies as a plain
 -- value on a session snapshot (peek without forcing): thunks, effect

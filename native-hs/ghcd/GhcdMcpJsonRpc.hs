@@ -34,6 +34,7 @@ import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import GhcDiagnosticsJson (diagnosticToJson)
+import GhcdDapEngine (HotSwapDiff (..))
 import GhcdMcpEpoch
 import GhcdMcpJson
 import GhcdMcpTools
@@ -197,6 +198,7 @@ srvErr msg = Left (-32000, msg, Nothing)
 -- the Slice 10 rename/token queries + the Slice 11 symbol and call
 -- queries + the Slice 16 shadow inspection and hot-swap status +
 -- the Slice 17 cross references, watchpoint and symbol search +
+-- the Slice 18 rename-by-symbol and hot-swap epoch diff +
 -- commit_overlay + status.
 callMethod :: RpcEnv -> String -> JVal -> IO RpcResult
 callMethod env m params = case m of
@@ -221,6 +223,10 @@ callMethod env m params = case m of
   "ghcd.call_outgoing" -> doCallOutgoing env params
   "ghcd.shadow_inspect" -> doShadowInspect env params
   "ghcd.hotswap_status" -> doHotSwapStatus env params
+  "ghcd.rename_symbol" -> doRenameSymbol env params
+  "ghcd_rename_symbol" -> doRenameSymbol env params
+  "ghcd.hot_swap_diff" -> doHotSwapDiff env params
+  "ghcd_hot_swap_diff" -> doHotSwapDiff env params
   "ghcd.cross_refs" -> doCrossRefs env params
   "ghcd.watchpoint" -> doWatchpoint params
   "ghcd.symbol_search" -> doSymbolSearch env params
@@ -520,6 +526,8 @@ doRenamePlan env params =
               | "rename-collision" `isPrefixOf` err ->
                   pure (Left (-32602, err, Nothing))
               | "rename-foreign-symbol" `isPrefixOf` err ->
+                  pure (Left (-32602, err, Nothing))
+              | "rename-bad-module" `isPrefixOf` err ->
                   pure (Left (-32602, err, Nothing))
               | "rename-bad-position" `isPrefixOf` err ->
                   pure (Left (-32602, err, Nothing))
@@ -830,6 +838,104 @@ doHotSwapStatus env params = case getNum "epoch" params of
           ]))
   Nothing ->
     pure (Left (-32602, "hotswap_status needs epoch", Nothing))
+
+-- Note [Slice 18 MCP rename-by-symbol and hot-swap diff methods]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @ghcd.rename_symbol@ (@ghcd_rename_symbol@ alias) and
+-- @ghcd.hot_swap_diff@ (@ghcd_hot_swap_diff@ alias) are dispatcher
+-- methods over the same resident epoch store as the ten listed
+-- tools, additionally reachable through @tools/call@ (see
+-- 'extraCallTools' in 'GhcdMcpTools'); @tools/list@ keeps reporting
+-- exactly the ten normative tools. Both are pure epoch queries: a
+-- refused call mutates nothing. @rename_symbol@ takes
+-- @epoch\\/symbol\\/new_name@: an empty symbol, reserved, colliding,
+-- foreign or invalid-module target is @-32602@, an unknown epoch or
+-- unresolvable symbol keeps the dispatcher code (@-32000@), and a
+-- missing parameter is @-32602@. @hot_swap_diff@ takes
+-- @epoch\\/other_epoch\\/breakpoints@ (@{file, line}@ rows) and
+-- reports the exact changed, added and removed functions plus the
+-- affected breakpoints; unknown epochs are @-32000@, a missing
+-- parameter or a mistyped breakpoint table is @-32602@.
+--
+-- See Note [Slice 18 MCP rename-by-symbol and hot-swap epoch diff]
+-- in 'GhcdMcpTools'.
+doRenameSymbol :: RpcEnv -> JVal -> IO RpcResult
+doRenameSymbol env params =
+  case (getNum "epoch" params, getStr "symbol" params,
+        getStr "new_name" params) of
+    (Just e, Just sym, Just newN) -> do
+      mep <- lookupEpoch (rpcStore env) (ep e)
+      case mep of
+        Nothing -> pure (srvErr "unknown epoch")
+        Just wep ->
+          case mcpRenameSymbol wep sym newN of
+            Left err
+              | "rename-bad-symbol" `isPrefixOf` err ->
+                  pure (Left (-32602, err, Nothing))
+              | "rename-reserved-name" `isPrefixOf` err ->
+                  pure (Left (-32602, err, Nothing))
+              | "rename-collision" `isPrefixOf` err ->
+                  pure (Left (-32602, err, Nothing))
+              | "rename-foreign-symbol" `isPrefixOf` err ->
+                  pure (Left (-32602, err, Nothing))
+              | "rename-bad-module" `isPrefixOf` err ->
+                  pure (Left (-32602, err, Nothing))
+              | otherwise -> pure (srvErr err)
+            Right plan -> pure (Right (jObj
+              [ ("file", jStr (mrpFile plan))
+              , ("symbol", jStr (mrpSymbol plan))
+              , ("new_name", jStr (mrpNewName plan))
+              , ("sites", jArr
+                  [ jObj [ ("name", jStr n)
+                         , ("file", jStr (spanFile sp))
+                         , ("span", jStr (spanToString sp)) ]
+                  | (n, sp) <- mrpSites plan ])
+              ]))
+    _otherwise ->
+      pure (Left (-32602, "rename_symbol needs epoch/symbol/new_name"
+                 , Nothing))
+
+doHotSwapDiff :: RpcEnv -> JVal -> IO RpcResult
+doHotSwapDiff env params =
+  case (getNum "epoch" params, getNum "other_epoch" params) of
+    (Just e, Just o) -> do
+      mold <- lookupEpoch (rpcStore env) (ep e)
+      mnew <- lookupEpoch (rpcStore env) (ep o)
+      case (mold, mnew) of
+        (Just oldEp, Just newEp) -> case bpsOf params of
+          Left err -> pure (Left (-32602, err, Nothing))
+          Right bps ->
+            let d = mcpHotSwapDiff oldEp newEp bps
+            in pure (Right (jObj
+              [ ("generation", jNum (toInteger (epId newEp)))
+              , ("changed", jArr (map jStr (hsdChanged d)))
+              , ("added", jArr (map jStr (hsdAdded d)))
+              , ("removed", jArr (map jStr (hsdRemoved d)))
+              , ("affectedBreakpoints", jArr
+                  [ jObj [ ("file", jStr f)
+                         , ("line", jNum (toInteger l)) ]
+                  | (f, l) <- hsdAffected d ])
+              ]))
+        _missing -> pure (srvErr "unknown epoch")
+    _otherwise ->
+      pure (Left (-32602
+                 , "hot_swap_diff needs epoch/other_epoch/breakpoints"
+                 , Nothing))
+  where
+    bpsOf :: JVal -> Either String [(String, [Int])]
+    bpsOf (JObject kvs) = case lookup "breakpoints" kvs of
+      Just (JArray xs) -> Right (concatMap one xs)
+      Just _nonArray ->
+        Left "hot_swap_diff breakpoints must be an array"
+      Nothing -> Right []
+    bpsOf _nonObject =
+      Left "hot_swap_diff breakpoints must be an array"
+    one :: JVal -> [(String, [Int])]
+    one (JObject fs) = case (lookup "file" fs, lookup "line" fs) of
+      (Just (JString f), Just (JNumber l))
+        | not (null f) && l >= 1 -> [(f, [fromInteger l])]
+      _otherwise -> []
+    one _nonObject = []
 
 -- Note [Slice 17 MCP cross references, watchpoint and symbol search methods]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

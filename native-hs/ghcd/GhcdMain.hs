@@ -58,6 +58,7 @@ import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
                       workspaceInvalidate, sortDiagItems,
                       workspaceDiagDelta, coalesceDiagBatches,
                       workspaceDiagnosticReport,
+                      workspaceDirtyFiles,
                       slice17SymbolCap,
                       workspaceDefinitionRangesAt,
                       workspaceReferencesToggled,
@@ -69,17 +70,30 @@ import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
                       workspaceSymbolSearchGen,
                       singleDefinitionRanges,
                       singleReferencesToggled,
-                      singleSymbolSearch)
+                      singleSymbolSearch,
+                      isValidModuleId,
+                      workspacePrepareRenameGen,
+                      workspaceRenameGen,
+                      workspaceRenameEditJson,
+                      workspaceHighlightsAt,
+                      workspaceHighlightsGen,
+                      workspaceCodeLens18,
+                      workspaceCodeLensGen,
+                      singleHighlightsAt,
+                      singleCodeLens18,
+                      singlePrepareGen,
+                      singleRenameGen)
 import GhcdSlice9 (BootIface (..), detectCycle, resolveClosure)
 import SidecarShard (decodeShardSummary, emptyShard, encodeShardSummary,
                      validateShard)
 import GhcdDapEngine (DapRequest (..), DapResponse (RespError, RespOk),
-                      Logpoint (..), Session, ThreadId,
+                      HotSwapDiff (..), Logpoint (..), Session, ThreadId,
                       bindModuleBreakpoints, demoHomeModules, dispatch,
                       emptySession, encodeFrame, evalLogpointAt,
-                      parkLiveThread, resolveFrameSpan, sessExcFilters,
-                      sessLogpoints, sessPaused, sessWatchpoints,
-                      validExceptionFilters, validWatchAccess)
+                      hotSwapDiff, parkLiveThread, resolveFrameSpan,
+                      sessExcFilters, sessLogpoints, sessPaused,
+                      sessWatchpoints, validExceptionFilters,
+                      validWatchAccess)
 import IncrementalChecker (Decl (..), SigStatus (..), buildModGraph,
                                multiDirtyModules)
 import GhcdDapJson (Json)
@@ -96,9 +110,10 @@ import GhcdMcpTypes (NameSpaceTag (NsValue), Span (..), symIdOf)
 import GhcdMcpTools (McpRenamePlan (..), extraCallTools, mcpAbiDirty,
                              mcpCallIncoming, mcpCallOutgoing,
                              mcpCallPrepare, mcpCrossRefs, mcpDocumentSymbols,
-                             mcpEvalShadow,
+                             mcpEvalShadow, mcpHotSwapDiff,
                              mcpMultiDirty, mcpPrepareRename,
-                             mcpRenamePlan, mcpSlice17Cap, mcpSymbolReferencesAt,
+                             mcpRenamePlan, mcpRenameSymbol, mcpSlice17Cap,
+                             mcpSymbolReferencesAt,
                              mcpSymbolSearch, mcpTokensFull, mcpTypeAt,
                              mcpWatchpoint, mcpWorkspaceSymbol,
                              parseWorkspaceFile, toolNames)
@@ -639,6 +654,31 @@ dataBpsOf kvs = case lookup "breakpoints" kvs of
       _noParse -> Nothing
     dataIdOf _nonId = Nothing
 
+-- | A posted function inventory for @hotSwapDiff@: an array of
+-- @{function, file, startLine, endLine}@ objects with non-empty
+-- names and a valid @1 <= startLine <= endLine@ span. A missing or
+-- mistyped array refuses fail-closed; unparseable entries refuse the
+-- whole inventory (no partial diffs). See Note [Unified CLI
+-- dispatch].
+fnInvOf :: [(String, Json)] -> String -> Either String [(String, String, Int, Int)]
+fnInvOf kvs key = case lookup key kvs of
+  Nothing -> Left ("missing " ++ key)
+  Just (DapJson.JArr xs) -> mapM one xs
+  Just _nonArr -> Left ("bad " ++ key ++ ": " ++ key ++ " must be an array")
+  where
+    one (DapJson.JObj fs) =
+      case (lookup "function" fs, lookup "file" fs,
+            lookup "startLine" fs >>= asInt,
+            lookup "endLine" fs >>= asInt) of
+        (Just (DapJson.JStr fn), Just (DapJson.JStr f),
+         Just s, Just e)
+          | not (null fn) && not (null f) && s >= 1 && s <= e ->
+              Right (fn, f, s, e)
+        _badEntry ->
+          Left ("bad " ++ key ++ ": entries need function/file/startLine/endLine")
+    one _badEntry =
+      Left ("bad " ++ key ++ ": entries need function/file/startLine/endLine")
+
 -- | A @hitCondition@ logpoint threshold: absent is @""@ (no gate),
 -- a string is the gate, anything else refuses fail-closed. The
 -- numeric validation lives in 'dispatch'. See Note [Unified CLI
@@ -865,6 +905,24 @@ answerDap sess req = case dapMethod req of
           Just _nonStr ->
             (sess, RespError "malformed expression: logMessage must be a string")
           Nothing -> (sess, RespError "missing logMessage")
+  Just "renameSymbol" ->
+    let args = reqArgs req
+    in case lookup "oldName" args of
+      Just (DapJson.JStr old) -> case lookup "newName" args of
+        Just (DapJson.JStr new) -> dispatch sess (ReqRenameSymbol old new)
+        Just _nonStr -> (sess, RespError "bad newName")
+        Nothing -> (sess, RespError "missing newName")
+      Just _nonStr -> (sess, RespError "bad oldName")
+      Nothing -> (sess, RespError "missing oldName")
+  Just "hotSwapDiff" ->
+    let args = reqArgs req
+    in case argInt args "generation" of
+      Nothing -> (sess, RespError "missing generation")
+      Just known -> case fnInvOf args "oldFunctions" of
+        Left msg -> (sess, RespError msg)
+        Right oldFns -> case fnInvOf args "newFunctions" of
+          Left msg -> (sess, RespError msg)
+          Right newFns -> dispatch sess (ReqHotSwapDiff known oldFns newFns)
   Just "pause" ->
     let args = reqArgs req
     in case threadArg args of
@@ -1016,8 +1074,9 @@ answerVersioned env kvs = case lookup "params" kvs of
     isObjP _notObj = False
 
 -- | Dispatch one MCP method. Standard MCP methods first, then the
--- native @ghcd.*@ dialect passed to the real dispatcher, then the
--- legacy probes; anything else is @-32601@.
+-- native @ghcd.*@ dialect (plus the @ghcd_@ Slice 18 aliases) passed
+-- to the real dispatcher, then the legacy probes; anything else is
+-- @-32601@.
 -- See Note [Unified CLI dispatch].
 callMcp :: RpcEnv -> JVal -> String -> JVal -> IO (Maybe JVal)
 callMcp env i m params
@@ -1043,7 +1102,7 @@ callMcp env i m params
   | m == "ping" =
       return (Just (jObj [("jsonrpc", jStr "2.0"), ("id", i),
                     ("result", jObj [("pong", jBool True)])]))
-  | "ghcd." `isPrefixOf` m = dispatchOne env
+  | "ghcd." `isPrefixOf` m || "ghcd_" `isPrefixOf` m = dispatchOne env
       (jObj [("jsonrpc", jStr "2.0"), ("id", i),
              ("method", jStr m), ("params", params)])
   | otherwise =
@@ -1082,6 +1141,10 @@ toolDesc name
   | name == "ghcd.cross_refs" = "Cross references with roles and declaration toggle"
   | name == "ghcd.watchpoint" = "Validate a thunk/MVar/closure watchpoint without forcing"
   | name == "ghcd.symbol_search" = "Fuzzy symbol search with kinds and containers"
+  | name == "ghcd.rename_symbol" = "Rename plan for a symbol with a shared rename vocabulary"
+  | name == "ghcd_rename_symbol" = "Rename plan for a symbol with a shared rename vocabulary"
+  | name == "ghcd.hot_swap_diff" = "Changed functions and affected breakpoints between epochs"
+  | name == "ghcd_hot_swap_diff" = "Changed functions and affected breakpoints between epochs"
   | otherwise = "ghcd tool"
 
 -- | Dispatch one @tools/call@: @{"name", "arguments"}@ against the real
@@ -2097,6 +2160,256 @@ selfCheck = do
       slice17SrvSingle = newServerAt 1 "module Lib\nhelper = 1\n" []
         [Decl "helper" (Just "Int") SigComplete True "1" Nothing [] False False False]
         [] []
+      -- Slice 18 fixtures reuse the Slice 17 two-module workspace
+      -- (Lib helper used by Main main) and the parked live session.
+      slice18Ws = slice17Ws
+      slice18Gen = workspaceEpoch slice17Ws
+      slice18Stale g = "stale generation " ++ show g
+                        ++ " (current " ++ show slice18Gen ++ ")"
+      slice18RenameOk =
+        (case workspacePrepareRenameGen slice18Ws slice18Gen 2 3 8 of
+           Right (_df, b, _pos) -> b == "helper"
+           Left _err -> False)
+        && (case workspacePrepareRenameGen slice18Ws (slice18Gen + 3)
+                    2 3 8 of
+              Left e -> e == slice18Stale (slice18Gen + 3)
+              Right _ok -> False)
+        && (case workspaceRenameGen slice18Ws slice18Gen 2 3 8 "helper2" of
+              Right sites -> sites == sort sites
+                             && length sites >= 2
+                             && all (\(g, l, c) -> g `elem` [1, 2]
+                                                       && l >= 1 && c >= 0)
+                                    sites
+              Left _err -> False)
+        && (case (workspaceRenameGen slice18Ws slice18Gen 2 3 8 "helper2"
+                 , workspaceRenameGen slice18Ws slice18Gen 2 3 8 "helper2") of
+              (Right s1, Right s2) -> s1 == s2
+              (_e1, _e2) -> False)
+        && isValidModuleId "Lib"
+        && isValidModuleId "Main.Sub"
+        && not (isValidModuleId "9bad")
+        && not (isValidModuleId "lib")
+        && not (isValidModuleId "")
+        && workspaceRenameGen slice18Ws slice18Gen 2 3 8 "9bad.helper2"
+             == Left ("rename-bad-module: invalid module identifier: "
+                     ++ "9bad.helper2")
+        && workspaceRenameGen slice18Ws slice18Gen 2 3 8 "Lib.helper2"
+             == Left ("rename-foreign-symbol: target outside home "
+                     ++ "modules: Lib.helper2")
+        && workspaceRenameGen slice18Ws slice18Gen 2 3 8 "where"
+             == Left "rename-reserved-name: reserved rename target: where"
+        && workspaceRenameGen slice18Ws slice18Gen 2 3 8 "main"
+             == Left "rename-collision: rename target already bound: main"
+        && (case workspaceRenameGen slice18Ws slice18Gen 2 3 8 "helper2" of
+              Right sites ->
+                let body = workspaceRenameEditJson sites "helper" "helper2"
+                in isInfixOf "\"documentChanges\"" body
+                   && isInfixOf "\"uri\":\"file://1\"" body
+                   && isInfixOf "\"uri\":\"file://2\"" body
+                   && isInfixOf "\"newText\":\"helper2\"" body
+              Left _err -> False)
+        && (case workspaceRenameGen slice18Ws (slice18Gen + 3) 2 3 8
+                    "helper2" of
+              Left e -> e == slice18Stale (slice18Gen + 3)
+              Right _ok -> False)
+      slice18HighOk =
+        let hits = workspaceHighlightsAt slice18Ws 2 3 8
+        in not (null hits)
+           && hits == sort hits
+           && any (\(_f, _a, _b, _c, _d, k) -> k == 3) hits
+           && any (\(_f, _a, _b, _c, _d, k) -> k == 2) hits
+           && workspaceHighlightsAt slice18Ws 9 1 1 == []
+           && workspaceHighlightsAt slice18Ws 2 0 0 == []
+           && (case workspaceHighlightsGen slice18Ws slice18Gen 2 3 8 of
+                 Right h -> h == hits
+                 Left _err -> False)
+           && workspaceHighlightsGen slice18Ws (slice18Gen + 5) 2 3 8
+                == Left (slice18Stale (slice18Gen + 5))
+           && slice18WireHigh
+      slice18WireHigh =
+        let srv18 = newServerAt 1 "module Lib\nhelper = 1\nmain = helper\n"
+                      []
+                      [Decl "helper" (Just "Int") SigComplete True "1"
+                        Nothing [] False False False
+                      ,Decl "main" Nothing SigComplete False "helper"
+                        Nothing [] False False False]
+                      [("main", "helper")] []
+            run18 msg = snd (handleJson srv18 msg)
+            hlOut = concat
+              (run18 ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":"
+                      ++ "\"textDocument/documentHighlight\",\"params\":"
+                      ++ "{\"file\":1,\"line\":3,\"col\":8}}"))
+            hlStale = run18 ("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":"
+                             ++ "\"textDocument/documentHighlight\","
+                             ++ "\"params\":{\"file\":1,\"line\":3,"
+                             ++ "\"col\":8,\"generation\":9999}}")
+            hlBad = concat
+              (run18 ("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":"
+                      ++ "\"textDocument/documentHighlight\",\"params\":"
+                      ++ "{\"file\":1,\"line\":99,\"col\":0}}"))
+            rnEdit = concat
+              (run18 ("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":"
+                      ++ "\"textDocument/rename\",\"params\":"
+                      ++ "{\"file\":1,\"line\":3,\"col\":8,"
+                      ++ "\"newName\":\"helper2\","
+                      ++ "\"workspaceEdit\":true}}"))
+            rnStale = run18 ("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":"
+                             ++ "\"textDocument/rename\",\"params\":"
+                             ++ "{\"file\":1,\"line\":3,\"col\":8,"
+                             ++ "\"newName\":\"helper2\","
+                             ++ "\"generation\":9999}}")
+        in isInfixOf "\"kind\":3" hlOut
+           && isInfixOf "\"kind\":2" hlOut
+           && any (isInfixOf "-32602") hlStale
+           && any (isInfixOf "stale generation") hlStale
+           && isInfixOf "\"highlights\":[]" hlBad
+           && isInfixOf "\"documentChanges\"" rnEdit
+           && isInfixOf "\"newText\":\"helper2\"" rnEdit
+           && any (isInfixOf "-32602") rnStale
+      slice18LensOk =
+        let lenses = workspaceCodeLens18 slice18Ws 1
+        in not (null lenses)
+           && lenses == sort lenses
+           && any (\(_l, t) -> "refs: " `isPrefixOf` t) lenses
+           && any (\(_l, t) -> ": " `isPrefixOf` t) lenses
+           && workspaceCodeLens18 slice18Ws 9 == []
+           && (case workspaceCodeLensGen slice18Ws slice18Gen 1 of
+                 Right ls -> ls == lenses
+                 Left _err -> False)
+           && workspaceCodeLensGen slice18Ws (slice18Gen + 5) 1
+                == Left (slice18Stale (slice18Gen + 5))
+           && 2 `elem` workspaceDirtyFiles slice18Ws 1 True
+           && workspaceDirtyFiles slice18Ws 1 False == [1]
+           && workspaceDirtyFiles slice18Ws 9 True == []
+           && slice18WireLens
+      slice18WireLens =
+        let srv18 = newServerAt 1 "module Lib\nhelper = 1\nmain = helper\n"
+                      []
+                      [Decl "helper" (Just "Int") SigComplete True "1"
+                        Nothing [] False False False
+                      ,Decl "main" Nothing SigComplete False "helper"
+                        Nothing [] False False False]
+                      [("main", "helper")] []
+            run18 msg = snd (handleJson srv18 msg)
+            lensOut = concat
+              (run18 ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":"
+                      ++ "\"textDocument/codeLens\",\"params\":{}}"))
+            prepStale = run18 ("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":"
+                               ++ "\"textDocument/prepareRename\","
+                               ++ "\"params\":{\"file\":1,\"line\":3,"
+                               ++ "\"col\":8,\"generation\":9999}}")
+        in isInfixOf "\"refs: " lensOut
+           && isInfixOf "\": Int\"" lensOut
+           && any (isInfixOf "-32602") prepStale
+      slice18SwapOk =
+        dispatch slice16Live (ReqRenameSymbol "main" "main2")
+          == (slice16Live, RespOk (DapJson.JObj
+               [ ("oldName", DapJson.JStr "main")
+               , ("newName", DapJson.JStr "main2")
+               , ("generation", DapJson.JNum 0)
+               , ("affected", DapJson.JArr
+                   [ DapJson.JObj [ ("threadId", DapJson.JNum 1)
+                                  , ("name", DapJson.JStr "main") ] ]) ]))
+        && dispatch slice16Live (ReqRenameSymbol "nope" "x2")
+             == (slice16Live
+                , RespError "rename-no-symbol: unknown symbol: nope")
+        && dispatch slice16Live (ReqRenameSymbol "main" "where")
+             == (slice16Live
+                , RespError "rename-reserved-name: reserved rename target: where")
+        && dispatch slice16Live (ReqRenameSymbol "main" "strictAdd")
+             == (slice16Live
+                , RespError "rename-collision: rename target already bound: strictAdd")
+        && dispatch slice16Live (ReqRenameSymbol "main" "Lib.x2")
+             == (slice16Live
+                , RespError "rename-foreign-symbol: target outside home modules: Lib.x2")
+        && dispatch slice16Live (ReqRenameSymbol "main" "9bad.x2")
+             == (slice16Live
+                , RespError "rename-bad-module: invalid module identifier: 9bad.x2")
+        && hotSwapDiff [("f", "F.hs", 1, 3)] [("f", "F.hs", 1, 4)
+                                             ,("g", "G.hs", 1, 2)]
+                       [("F.hs", [2]), ("G.hs", [9])]
+             == HotSwapDiff ["f"] ["g"] [] [("F.hs", 2)]
+        && (case dispatch slice16Live
+                   (ReqHotSwapDiff 0 [("main", "Main.hs", 9, 20)]
+                                      [("main", "Main.hs", 9, 21)]) of
+              (_s, RespOk _) -> True
+              (_s, RespError _msg) -> False)
+        && dispatch slice16Live (ReqHotSwapDiff 7 [] [])
+             == (slice16Live
+                , RespError "stale generation 7 (current 0)")
+        && slice18HotMcp
+      slice18HotMcp = case mcpEpFound of
+        Just ep0 ->
+          let dSame = mcpHotSwapDiff ep0 ep0 []
+              dBps = mcpHotSwapDiff ep0 ep0 [("LibM.hs", [2])]
+          in hsdChanged dSame == []
+             && hsdAdded dSame == []
+             && hsdRemoved dSame == []
+             && hsdAffected dSame == []
+             && hsdAffected dBps == []
+             && hotSwapDiff (mcpInv ep0) (mcpInv ep0) []
+                  == HotSwapDiff [] [] [] []
+        Nothing -> False
+        where
+          mcpInv ep = [(n, f, s, e)
+                      | d <- Map.elems (Ep.epDecls ep)
+                      , let n = Ep.declName d
+                      , let f = Ep.declFile d
+                      , let s = spanStartLine (Ep.declSpan d)
+                      , let e = spanEndLine (Ep.declSpan d)]
+      slice18McpOk = case mcpEpFound of
+        Just ep0 ->
+          (case mcpRenameSymbol ep0 "incM" "incM2" of
+             Right plan ->
+               mrpSymbol plan == "incM"
+               && mrpNewName plan == "incM2"
+               && sort [n | (n, _sp) <- mrpSites plan]
+                    == ["incM", "useM"]
+             Left _err -> False)
+          && mcpRenameSymbol ep0 "incM" "where"
+               == Left "rename-reserved-name: reserved rename target: where"
+          && mcpRenameSymbol ep0 "incM" "useM"
+               == Left "rename-collision: rename target already bound: useM"
+          && mcpRenameSymbol ep0 "incM" "LibM.incM2"
+               == Left ("rename-foreign-symbol: target outside home "
+                        ++ "modules: LibM.incM2")
+          && mcpRenameSymbol ep0 "incM" "9bad.incM2"
+               == Left ("rename-bad-module: invalid module identifier: "
+                        ++ "9bad.incM2")
+          && mcpRenameSymbol ep0 "" "x"
+               == Left ("rename-bad-symbol: "
+                        ++ "rename_symbol needs a non-empty symbol")
+          && mcpRenameSymbol ep0 "nope" "x"
+               == Left "unknown symbol: nope"
+          && "ghcd.rename_symbol" `elem` extraCallTools
+          && "ghcd.hot_swap_diff" `elem` extraCallTools
+          && "ghcd_rename_symbol" `elem` extraCallTools
+          && "ghcd_hot_swap_diff" `elem` extraCallTools
+        Nothing -> False
+      slice18FailOk =
+        workspacePrepareRenameGen slice18Ws (slice18Gen + 3) 2 3 8
+          == Left (slice18Stale (slice18Gen + 3))
+        && workspaceRenameGen slice18Ws (slice18Gen + 3) 2 3 8 "helper2"
+             == Left (slice18Stale (slice18Gen + 3))
+        && workspaceHighlightsGen slice18Ws (slice18Gen + 5) 2 3 8
+             == Left (slice18Stale (slice18Gen + 5))
+        && workspaceCodeLensGen slice18Ws (slice18Gen + 5) 1
+             == Left (slice18Stale (slice18Gen + 5))
+        && singlePrepareGen slice17SrvSingle 41 1 2 1
+             == Left "stale generation 41 (current 0)"
+        && singleRenameGen slice17SrvSingle 41 1 2 1 "helper2"
+             == Left "stale generation 41 (current 0)"
+        && singleHighlightsAt slice17SrvSingle 9 1 1 == []
+        && singleCodeLens18 slice17SrvSingle
+             == sort (singleCodeLens18 slice17SrvSingle)
+        && dispatch slice16Live (ReqRenameSymbol "main" "")
+             == (slice16Live
+                , RespError "rename-reserved-name: reserved rename target: ")
+        && dispatch slice16Live (ReqHotSwapDiff 3 [] [])
+             == (slice16Live
+                , RespError "stale generation 3 (current 0)")
+        && "ghcd.rename_symbol" `notElem` toolNames
+        && "ghcd.hot_swap_diff" `notElem` toolNames
       slice13FailOk =
         workspaceCodeActions slice13Ws 9 1 0 2 20
           == Left "codeaction-unknown-file: unknown file"
@@ -2168,7 +2481,13 @@ selfCheck = do
               ("slice17-exc-watch", slice17ExcOk && slice17WatchOk),
               ("slice17-logpoint", slice17LogOk),
               ("slice17-mcp", slice17McpOk),
-              ("slice17-fail-closed", slice17FailOk)]
+              ("slice17-fail-closed", slice17FailOk),
+              ("slice18-rename", slice18RenameOk),
+              ("slice18-highlight", slice18HighOk),
+              ("slice18-codelens", slice18LensOk),
+              ("slice18-hotswap", slice18SwapOk),
+              ("slice18-mcp", slice18McpOk),
+              ("slice18-fail-closed", slice18FailOk)]
   mapM_ (\(name, ok) -> putStrLn ("self-check " ++ name ++ ": " ++ if ok then "ok" else "FAIL")) legs
   if all snd legs
     then putStrLn "ghcd self-check: PASS" >> exitSuccess

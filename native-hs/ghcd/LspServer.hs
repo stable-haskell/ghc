@@ -114,12 +114,25 @@ module LspServer
   , singleDefinitionRanges
   , singleReferencesToggled
   , singleSymbolSearch
+    -- * Slice 18 cross-module rename WorkspaceEdit, highlights and lenses
+  , isValidModuleId
+  , workspacePrepareRenameGen
+  , workspaceRenameGen
+  , workspaceRenameEditJson
+  , workspaceHighlightsAt
+  , workspaceHighlightsGen
+  , workspaceCodeLens18
+  , workspaceCodeLensGen
+  , singleHighlightsAt
+  , singleCodeLens18
+  , singlePrepareGen
+  , singleRenameGen
   ) where
 
 import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
-import Data.Char (chr, isAlpha, isAlphaNum, isDigit, isSpace, ord)
+import Data.Char (chr, isAlpha, isAlphaNum, isDigit, isSpace, isUpper, ord)
 import Data.List (intercalate, isInfixOf, isPrefixOf, nub, sort, sortBy)
 import Data.Maybe (fromMaybe)
 import Data.Ord (comparing)
@@ -1014,6 +1027,7 @@ data RenameRefusal
   | RefBoot
   | RefReserved
   | RefCollision
+  | RefBadModule
   deriving (Eq, Show)
 
 -- | Stable machine code for a refusal, shared by the LSP @-32602@
@@ -1028,6 +1042,7 @@ renameRefusalCode r = case r of
   RefBoot -> "rename-boot-symbol"
   RefReserved -> "rename-reserved-name"
   RefCollision -> "rename-collision"
+  RefBadModule -> "rename-bad-module"
 
 -- | Haskell 2010 reserved words (including @_@): names the renamer
 -- must never introduce. See Note [Slice 10 cross-module rename and
@@ -1113,7 +1128,9 @@ workspaceRenameIn boots ws f l c newName =
   case resolveRenameCursor boots ws f l c of
     Left r -> Left r
     Right (_df, b, n)
-      | '.' `elem` newName -> Left RefForeign
+      | '.' `elem` newName -> case newNameModule newName of
+          Just m | not (isValidModuleId m) -> Left RefBadModule
+          _otherwise -> Left RefForeign
       | isReservedRename newName -> Left RefReserved
       | newName /= b && newName `Set.member` homeBinders -> Left RefCollision
       | otherwise -> Right sites
@@ -1850,6 +1867,7 @@ dispatch srv m msg = case m of
     where rid = reqId msg
   "textDocument/references" -> (srv, [respOk rid (locJson (refsAt srv msg))])
     where rid = reqId msg
+  "textDocument/documentHighlight" -> (srv, [highlightResp srv msg])
   "textDocument/prepareRename" -> (srv, [prepareRenameResp srv msg])
   "textDocument/rename" -> (srv, [renameResp srv msg])
   "textDocument/inlayHint" -> (srv, [inlayResp srv msg])
@@ -2164,7 +2182,9 @@ renameSingle :: ServerState -> FileId -> Int -> Int -> String
 renameSingle srv file l c newName = case prepareSingle srv file l c of
   Left r -> Left r
   Right (b, _pos)
-    | '.' `elem` newName -> Left RefForeign
+    | '.' `elem` newName -> case newNameModule newName of
+        Just m | not (isValidModuleId m) -> Left RefBadModule
+        _otherwise -> Left RefForeign
     | isReservedRename newName -> Left RefReserved
     | newName /= b && newName `elem` homeBinders b -> Left RefCollision
     | otherwise -> Right
@@ -2190,18 +2210,21 @@ refusalMsg r mName = renameRefusalCode r ++ ": " ++ detail r
     detail RefUnknownFile = "unknown file"
     detail RefBadPosition = "invalid position"
     detail RefNoSymbol = "no symbol at cursor"
-    detail RefForeign = "symbol outside home modules" ++ withName
+    detail RefForeign = "target outside home modules" ++ withName
     detail RefBoot = "symbol owned by a boot module" ++ withName
     detail RefReserved = "reserved rename target" ++ withName
     detail RefCollision = "rename target already bound" ++ withName
+    detail RefBadModule = "invalid module identifier" ++ withName
     withName :: String
     withName = case mName of
       Nothing -> ""
       Just s -> ": " ++ s
 
 -- | @textDocument/prepareRename@: the placeholder range, or a
--- structured @-32602@ refusal. See Note [Slice 10 cross-module
--- rename and semantic tokens].
+-- structured @-32602@ refusal. An explicit @generation@ pins the
+-- edit epoch: a stale value refuses fail-closed (See Note [Slice 18
+-- cross-module rename WorkspaceEdit, highlights and lenses]).
+-- See Note [Slice 10 cross-module rename and semantic tokens].
 prepareRenameResp :: ServerState -> JVal -> String
 prepareRenameResp srv msg =
   let rid = reqId msg
@@ -2209,19 +2232,31 @@ prepareRenameResp srv msg =
         (fromMaybe (fromIntegral (srvFile srv)) (optInt msg "file"))
       l = fromMaybe 0 (optInt msg "line")
       c = fromMaybe 0 (optInt msg "col")
-  in case prepareSingle srv file l c of
-       Left r -> respErr rid (-32602) (refusalMsg r Nothing)
-       Right (b, (dl, dc)) ->
-         respOk rid ("{\"range\":{\"startLine\":" ++ show dl
-                     ++ ",\"startCol\":" ++ show dc
-                     ++ ",\"endLine\":" ++ show dl
-                     ++ ",\"endCol\":" ++ show (dc + length b)
-                     ++ "},\"placeholder\":\"" ++ jsonEscape b ++ "\"}")
+      known = optInt msg "generation"
+  in case known of
+       Just g -> case singlePrepareGen srv g file l c of
+         Left err -> respErr rid (-32602) err
+         Right (b, (dl, dc)) -> respOk rid (prepareBody b dl dc)
+       Nothing -> case prepareSingle srv file l c of
+         Left r -> respErr rid (-32602) (refusalMsg r Nothing)
+         Right (b, (dl, dc)) -> respOk rid (prepareBody b dl dc)
+  where
+    prepareBody :: String -> Int -> Int -> String
+    prepareBody b dl dc =
+      "{\"range\":{\"startLine\":" ++ show dl
+      ++ ",\"startCol\":" ++ show dc
+      ++ ",\"endLine\":" ++ show dl
+      ++ ",\"endCol\":" ++ show (dc + length b)
+      ++ "},\"placeholder\":\"" ++ jsonEscape b ++ "\"}"
 
 -- | @textDocument/rename@: the edit list, or a structured @-32602@
 -- refusal with zero partial mutation. The success body keeps the
--- historical @{"edits":[...]}@ shape. See Note [Slice 10
--- cross-module rename and semantic tokens].
+-- historical @{"edits":[...]}@ shape; the opt-in @workspaceEdit@
+-- flag additionally serves the deterministic multi-module
+-- @documentChanges@ 'WorkspaceEdit' (See Note [Slice 18 cross-module
+-- rename WorkspaceEdit, highlights and lenses]), and an explicit
+-- @generation@ pins the edit epoch (stale refuses fail-closed).
+-- See Note [Slice 10 cross-module rename and semantic tokens].
 renameResp :: ServerState -> JVal -> String
 renameResp srv msg =
   let rid = reqId msg
@@ -2230,13 +2265,58 @@ renameResp srv msg =
       l = fromMaybe 0 (optInt msg "line")
       c = fromMaybe 0 (optInt msg "col")
       newName = fromMaybe "renamed" (optStr msg "newName")
-  in case renameSingle srv file l c newName of
-       Left r -> respErr rid (-32602) (refusalMsg r (Just newName))
-       Right targets ->
-         let edit (el, ec) = "{\"line\":" ++ show el ++ ",\"col\":" ++ show ec
-                             ++ ",\"newText\":\"" ++ jsonEscape newName ++ "\"}"
-         in respOk rid ("{\"edits\":["
-                        ++ intercalate "," (map edit targets) ++ "]}")
+      known = optInt msg "generation"
+  in case known of
+       Just g -> case singleRenameGen srv g file l c newName of
+         Left err -> respErr rid (-32602) err
+         Right targets -> respOk rid (renameBody file l c newName targets)
+       Nothing -> case renameSingle srv file l c newName of
+         Left r -> respErr rid (-32602) (refusalMsg r (Just newName))
+         Right targets -> respOk rid (renameBody file l c newName targets)
+  where
+    renameBody :: FileId -> Int -> Int -> String -> [(Int, Int)] -> String
+    renameBody file l c newName targets =
+      let edit (el, ec) = "{\"line\":" ++ show el ++ ",\"col\":" ++ show ec
+                          ++ ",\"newText\":\"" ++ jsonEscape newName ++ "\"}"
+          editsInner = intercalate "," (map edit targets)
+          binder = case prepareSingle srv file l c of
+            Right (b, _pos) -> b
+            Left _refusal -> ""
+          sitesF = [(file, el, ec) | (el, ec) <- targets]
+      in if optBool msg "workspaceEdit" == Just True
+         then "{\"edits\":[" ++ editsInner ++ "],\"documentChanges\":"
+              ++ renameChangesArray sitesF binder newName ++ "}"
+         else "{\"edits\":[" ++ editsInner ++ "]}"
+
+-- | @textDocument/documentHighlight@: the cursor's defining spans
+-- ('Write', @3@) plus every reference site ('Read', @2@), sorted, or
+-- a structured @-32602@ refusal for a stale @generation@. Unknown
+-- files, dead positions and invalid positions answer an empty
+-- highlight list (fail closed, mirroring @references@). See Note
+-- [Slice 18 cross-module rename WorkspaceEdit, highlights and
+-- lenses].
+highlightResp :: ServerState -> JVal -> String
+highlightResp srv msg =
+  let rid = reqId msg
+      file = fromIntegral
+        (fromMaybe (fromIntegral (srvFile srv)) (optInt msg "file"))
+      l = fromMaybe 0 (optInt msg "line")
+      c = fromMaybe 0 (optInt msg "col")
+      known = optInt msg "generation"
+  in case known of
+       Just g | g /= wEpoch (srvWorld srv) ->
+         respErr rid (-32602)
+           ("stale generation " ++ show g
+            ++ " (current " ++ show (wEpoch (srvWorld srv)) ++ ")")
+       _otherwise ->
+         let one (sl, sc, el, ec, k) =
+               "{\"startLine\":" ++ show sl ++ ",\"startCol\":" ++ show sc
+               ++ ",\"endLine\":" ++ show el ++ ",\"endCol\":" ++ show ec
+               ++ ",\"kind\":" ++ show k ++ "}"
+         in respOk rid ("{\"highlights\":["
+                        ++ intercalate ","
+                             (map one (singleHighlightsAt srv file l c))
+                        ++ "]}")
 
 -- | @workspace/symbol@: every binder containing the query substring,
 -- or a structured @-32602@ refusal for a missing or empty query. See
@@ -2490,8 +2570,16 @@ actionsJson srv msg =
 
 lensJson :: ServerState -> String
 lensJson srv =
-  "{\"lenses\":[" ++ intercalate "," (evalLenses ++ receipts ++ badges) ++ "]}"
+  "{\"lenses\":["
+  ++ intercalate "," (evalLenses ++ receipts ++ badges ++ refLenses)
+  ++ "]}"
   where
+    -- | Slice 18 reference-count and type-signature lenses, rendered
+    -- from the rebuilt index (See Note [Slice 18 cross-module rename
+    -- WorkspaceEdit, highlights and lenses]).
+    refLenses =
+      ["{\"line\":" ++ show l ++ ",\"title\":\"" ++ jsonEscape t ++ "\"}"
+      | (l, t) <- singleCodeLens18 srv]
     ls = docLines (srvDoc srv)
     evalLenses =
       ["{\"line\":" ++ show n ++ ",\"title\":\"eval: "
@@ -4145,4 +4233,310 @@ incrementalEditResp srv msg =
             else (srv, [respErr rid (-32602) "edit-bad-range: invalid range"])
        _otherwise -> (srv, [respErr rid (-32602)
                                      "edit-unknown-file: unknown file"])
+
+-- Note [Slice 18 cross-module rename WorkspaceEdit, highlights and lenses]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 18 closes the rename loop over the Slice 17 cross-module
+-- navigation index and adds the two remaining read-only views, all
+-- fail-closed and generation-gated:
+--
+-- * 'workspacePrepareRenameGen' and 'workspaceRenameGen' are the
+--   generation-gated twins of 'workspacePrepareRename' and
+--   'workspaceRename': a @known@ epoch that disagrees with
+--   'workspaceEpoch' refuses @stale generation K (current G)@ before
+--   any resolution, so a rename planned against an older incremental
+--   rebuild can never silently rewrite shifted spans. The rename plan
+--   itself unions 'SidecarShard.renameEditSites' over every file's
+--   index (defining spans plus every occurrence span, own and linked
+--   foreign), sorted as @(file, line, col)@ starts. 'RefBadModule'
+--   is the new structured refusal for dotted targets whose module
+--   part is not a valid Haskell module identifier (each dot-separated
+--   segment starts uppercase, the rest is alphanumerics, underscores
+--   or primes): @9bad.foo@ and @lib.foo@ refuse as
+--   @rename-bad-module@, while well-formed qualified targets
+--   (@Lib.foo@, a move across the module boundary) keep the Slice 10
+--   'RefForeign' refusal, empty/reserved/operator spellings keep
+--   'RefReserved', and a new name already bound by another home
+--   binder (shadow/capture) keeps 'RefCollision'. External package
+--   symbols (no home definition) and boot-owned binders refuse as
+--   'RefForeign'/'RefBoot' exactly as before. 'workspaceRenameEditJson'
+--   renders the sorted plan as a deterministic multi-module LSP
+--   'WorkspaceEdit' (@documentChanges@ grouped per file in 'FileId'
+--   order with proper replace ranges), so every client applies the
+--   same byte-identical edit.
+-- * 'workspaceHighlightsAt' answers @textDocument/documentHighlight@
+--   over the same index: defining spans carry 'Write' (@3@),
+--   reference sites carry 'Read' (@2@), sorted, so the cursor's
+--   declaration and every use light up deterministically.
+-- * 'workspaceCodeLens18' answers the Slice 18 code lenses over one
+--   file's declarations: a @refs: N name@ reference-count lens (the
+--   union of defining and reference sites across every linked file,
+--   measured from the rebuilt index) plus a @: signature@ type lens,
+--   sorted by @(line, title)@. The stdio 'lensJson' array is extended
+--   additively with exactly these lenses: the historical @eval:@,
+--   @receipt:@ and @alloc@ lenses are unchanged.
+-- * 'workspaceHighlightsGen' and 'workspaceCodeLensGen' are the
+--   generation-gated twins: highlights and lenses always read the
+--   incrementally rebuilt index ('workspaceApplyIncrementalEdit'
+--   returns the ABI-gated dirty set plus the refreshed diagnostics),
+--   and a stale @known@ epoch refuses instead of reporting
+--   pre-rebuild positions. Single-file twins ('singlePrepareGen',
+--   'singleRenameGen', 'singleHighlightsAt', 'singleCodeLens18')
+--   back the stdio loop; the @textDocument/rename@ opt-in
+--   @workspaceEdit@ flag additionally serves the 'WorkspaceEdit'
+--   rendering next to the historical @edits@ shape (which is kept
+--   byte-identical for existing clients).
+--
+-- Every function here is a pure query: a refused rename, highlight or
+-- lens mutates nothing by construction.
+--
+-- See Note [Slice 18 cross-module rename WorkspaceEdit, highlights
+-- and lenses] at 'isValidModuleId', 'newNameModule',
+-- 'workspacePrepareRenameGen', 'workspaceRenameGen',
+-- 'workspaceRenameEditJson', 'workspaceHighlightsAt',
+-- 'workspaceHighlightsGen', 'workspaceCodeLens18',
+-- 'workspaceCodeLensGen', 'singlePrepareGen', 'singleRenameGen',
+-- 'singleHighlightsAt', 'singleCodeLens18' and 'highlightResp'.
+
+-- | 'True' for dot-separated Haskell module identifiers: one or more
+-- segments, each starting with an uppercase letter followed by
+-- alphanumerics, underscores or primes. See Note [Slice 18
+-- cross-module rename WorkspaceEdit, highlights and lenses].
+isValidModuleId :: String -> Bool
+isValidModuleId s = case splitDots s of
+  [] -> False
+  (seg : rest) -> all validSeg (seg : rest)
+  where
+    validSeg :: String -> Bool
+    validSeg (c : cs) = isUpper c && all validChar cs
+    validSeg [] = False
+    validChar :: Char -> Bool
+    validChar c = isAlphaNum c || c == '_' || c == '\''
+
+-- | Split a dotted spelling into its dot-separated segments (never
+-- empty: the empty spelling splits to @[""]@, which no validator
+-- accepts). See Note [Slice 18 cross-module rename WorkspaceEdit,
+-- highlights and lenses].
+splitDots :: String -> [String]
+splitDots [] = [[]]
+splitDots ('.' : rest) = [] : splitDots rest
+splitDots (c : rest) = case splitDots rest of
+  (w : ws) -> (c : w) : ws
+  [] -> [[c]]
+
+-- | Module part of a dotted rename target: all but the last segment,
+-- or 'Nothing' for a bare name. See Note [Slice 18 cross-module
+-- rename WorkspaceEdit, highlights and lenses].
+newNameModule :: String -> Maybe String
+newNameModule s = case splitDots s of
+  (_first : _second : _rest) ->
+    Just (intercalate "." (init (splitDots s)))
+  _bare -> Nothing
+
+-- | Generation-gated 'workspacePrepareRename': a stale @known@ epoch
+-- refuses before any resolution. See Note [Slice 18 cross-module
+-- rename WorkspaceEdit, highlights and lenses].
+workspacePrepareRenameGen :: Workspace -> Int -> FileId -> Int -> Int
+                          -> Either String (FileId, String, (Int, Int))
+workspacePrepareRenameGen ws known f l c
+  | known /= workspaceEpoch ws =
+      Left ("stale generation " ++ show known
+            ++ " (current " ++ show (workspaceEpoch ws) ++ ")")
+  | otherwise = case workspacePrepareRename ws f l c of
+      Left r -> Left (refusalMsg r Nothing)
+      Right ok -> Right ok
+
+-- | Generation-gated 'workspaceRename': a stale @known@ epoch refuses
+-- before any resolution. See Note [Slice 18 cross-module rename
+-- WorkspaceEdit, highlights and lenses].
+workspaceRenameGen :: Workspace -> Int -> FileId -> Int -> Int -> String
+                   -> Either String [(FileId, Int, Int)]
+workspaceRenameGen ws known f l c newName
+  | known /= workspaceEpoch ws =
+      Left ("stale generation " ++ show known
+            ++ " (current " ++ show (workspaceEpoch ws) ++ ")")
+  | otherwise = case workspaceRename ws f l c newName of
+      Left r -> Left (refusalMsg r (Just newName))
+      Right sites -> Right sites
+
+-- | Render a sorted rename plan as a deterministic multi-module LSP
+-- 'WorkspaceEdit': @documentChanges@ grouped per file in 'FileId'
+-- order, each edit carrying a proper replace range (the end column
+-- advances past the renamed binder) and the new text. Lines stay in
+-- the codebase 1-based convention. See Note [Slice 18 cross-module
+-- rename WorkspaceEdit, highlights and lenses].
+workspaceRenameEditJson :: [(FileId, Int, Int)] -> String -> String
+                        -> String
+workspaceRenameEditJson sites binder newName =
+  "{\"documentChanges\":" ++ renameChangesArray sites binder newName ++ "}"
+
+-- | The @documentChanges@ array of 'workspaceRenameEditJson': per-file
+-- groups in 'FileId' order with proper replace ranges. Shared by the
+-- workspace renderer and the stdio @workspaceEdit@ opt-in. See Note
+-- [Slice 18 cross-module rename WorkspaceEdit, highlights and
+-- lenses].
+renameChangesArray :: [(FileId, Int, Int)] -> String -> String -> String
+renameChangesArray sites binder newName =
+  "[" ++ intercalate "," [fileEdit g ls | (g, ls) <- grouped] ++ "]"
+  where
+    files :: [FileId]
+    files = orderedNub (sort [g | (g, _l, _c) <- sites])
+    grouped :: [(FileId, [(Int, Int)])]
+    grouped = [(g, sort [(l, c) | (g2, l, c) <- sites, g2 == g])
+              | g <- files]
+    fileEdit :: FileId -> [(Int, Int)] -> String
+    fileEdit g ls =
+      "{\"textDocument\":{\"uri\":\"" ++ fileUri g ++ "\"},\"edits\":["
+      ++ intercalate "," [oneEdit l c | (l, c) <- ls] ++ "]}"
+    oneEdit :: Int -> Int -> String
+    oneEdit l c =
+      "{\"range\":{\"start\":{\"line\":" ++ show l
+      ++ ",\"character\":" ++ show c
+      ++ "},\"end\":{\"line\":" ++ show l
+      ++ ",\"character\":" ++ show (c + length binder)
+      ++ "}},\"newText\":\"" ++ jsonEscape newName ++ "\"}"
+    fileUri :: FileId -> String
+    fileUri g = "file://" ++ show g
+
+-- | Cross-module document highlights: @(file, startLine, startCol,
+-- endLine, endCol, kind)@ over every file's index, defining spans as
+-- 'Write' (@3@) and reference sites as 'Read' (@2@), sorted. Unknown
+-- files, dead positions, invalid positions and unimported binders
+-- answer @[]@ (fail closed). See Note [Slice 18 cross-module rename
+-- WorkspaceEdit, highlights and lenses].
+workspaceHighlightsAt :: Workspace -> FileId -> Int -> Int
+                      -> [(FileId, Int, Int, Int, Int, Int)]
+workspaceHighlightsAt ws f l c
+  | not (validPos l c) = []
+  | otherwise = case Map.lookup f (wsFiles ws) of
+      Nothing -> []
+      Just srv -> case stabCursor (srvIndex srv) f l c of
+        Nothing -> []
+        Just n -> case Map.lookup (symBinder srv n) (wsDefFile ws) of
+          Nothing -> []
+          Just _df ->
+            let sym = nodeSym n
+                hits g s =
+                  [(g, spanStartLine sp, spanStartCol sp
+                   , spanEndLine sp, spanEndCol sp, 3)
+                  | sp <- lookupDef (srvIndex s) sym]
+                  ++ [(g, refLine r, refCol r
+                      , refLine r, refCol r + 1, 2)
+                     | r <- lookupRefs (srvIndex s) sym]
+            in sort (orderedNub
+                      (concat [hits g s
+                              | (g, s) <- Map.toList (wsFiles ws)]))
+
+-- | Generation-gated 'workspaceHighlightsAt': a stale @known@ epoch
+-- refuses instead of reporting pre-rebuild positions. See Note [Slice
+-- 18 cross-module rename WorkspaceEdit, highlights and lenses].
+workspaceHighlightsGen :: Workspace -> Int -> FileId -> Int -> Int
+                       -> Either String [(FileId, Int, Int, Int, Int, Int)]
+workspaceHighlightsGen ws known f l c
+  | known /= workspaceEpoch ws =
+      Left ("stale generation " ++ show known
+            ++ " (current " ++ show (workspaceEpoch ws) ++ ")")
+  | otherwise = Right (workspaceHighlightsAt ws f l c)
+
+-- | Slice 18 code lenses for one file: @(line, title)@ pairs with one
+-- @refs: N name@ reference-count lens (defining plus reference sites
+-- across every linked file, measured from the rebuilt index) and one
+-- @: signature@ type lens per declaration, sorted by @(line,
+-- title)@. Unknown files answer @[]@. See Note [Slice 18
+-- cross-module rename WorkspaceEdit, highlights and lenses].
+workspaceCodeLens18 :: Workspace -> FileId -> [(Int, String)]
+workspaceCodeLens18 ws f = case Map.lookup f (wsFiles ws) of
+  Nothing -> []
+  Just srv ->
+    sort [(declStartOf srv n, t)
+         | d <- Map.elems (wDecls (srvWorld srv))
+         , let n = declName d
+         , t <- lensTitles srv n d]
+  where
+    lensTitles :: ServerState -> String -> Decl -> [String]
+    lensTitles srv n d =
+      let sym = mkSym (docName (srvDoc srv)) n
+          nRefs = sum [length (lookupRefs (srvIndex s) sym)
+                      | s <- Map.elems (wsFiles ws)]
+                + length (lookupDef (srvIndex srv) sym)
+          sig = fromMaybe "inferred" (declSig d)
+      in ["refs: " ++ show nRefs ++ " " ++ n, ": " ++ sig]
+
+-- | Generation-gated 'workspaceCodeLens18': a stale @known@ epoch
+-- refuses instead of reporting pre-rebuild counts. See Note [Slice 18
+-- cross-module rename WorkspaceEdit, highlights and lenses].
+workspaceCodeLensGen :: Workspace -> Int -> FileId
+                     -> Either String [(Int, String)]
+workspaceCodeLensGen ws known f
+  | known /= workspaceEpoch ws =
+      Left ("stale generation " ++ show known
+            ++ " (current " ++ show (workspaceEpoch ws) ++ ")")
+  | otherwise = Right (workspaceCodeLens18 ws f)
+
+-- | Single-file highlights for the stdio loop: @(startLine,
+-- startCol, endLine, endCol, kind)@ with defining spans as 'Write'
+-- (@3@) and reference sites as 'Read' (@2@), sorted. Fail closed
+-- with @[]@. See Note [Slice 18 cross-module rename WorkspaceEdit,
+-- highlights and lenses].
+singleHighlightsAt :: ServerState -> FileId -> Int -> Int
+                   -> [(Int, Int, Int, Int, Int)]
+singleHighlightsAt srv file l c
+  | file /= srvFile srv = []
+  | not (validPos l c) = []
+  | otherwise = case stabCursor (srvIndex srv) file l c of
+      Nothing -> []
+      Just n ->
+        let sym = nodeSym n
+            defs = [(spanStartLine s, spanStartCol s
+                    , spanEndLine s, spanEndCol s, 3)
+                   | s <- lookupDef (srvIndex srv) sym]
+            uses = [(refLine r, refCol r
+                    , refLine r, refCol r + 1, 2)
+                   | r <- lookupRefs (srvIndex srv) sym]
+        in sort (orderedNub (defs ++ uses))
+
+-- | Single-file Slice 18 lenses for the stdio loop: @(line, title)@
+-- pairs, one @refs: N name@ count plus one @: signature@ lens per
+-- binder, sorted by @(line, title)@. See Note [Slice 18 cross-module
+-- rename WorkspaceEdit, highlights and lenses].
+singleCodeLens18 :: ServerState -> [(Int, String)]
+singleCodeLens18 srv =
+  sort [(declStartOf srv n, t)
+       | d <- Map.elems (wDecls (srvWorld srv))
+       , let n = declName d
+       , t <- lensTitles n d]
+  where
+    lensTitles :: String -> Decl -> [String]
+    lensTitles n d =
+      let sym = mkSym (docName (srvDoc srv)) n
+          nRefs = length (lookupRefs (srvIndex srv) sym)
+                + length (lookupDef (srvIndex srv) sym)
+          sig = fromMaybe "inferred" (declSig d)
+      in ["refs: " ++ show nRefs ++ " " ++ n, ": " ++ sig]
+
+-- | Generation-gated 'prepareSingle': a stale @known@ epoch refuses
+-- before any resolution. See Note [Slice 18 cross-module rename
+-- WorkspaceEdit, highlights and lenses].
+singlePrepareGen :: ServerState -> Int -> FileId -> Int -> Int
+                 -> Either String (String, (Int, Int))
+singlePrepareGen srv known file l c
+  | known /= wEpoch (srvWorld srv) =
+      Left ("stale generation " ++ show known
+            ++ " (current " ++ show (wEpoch (srvWorld srv)) ++ ")")
+  | otherwise = case prepareSingle srv file l c of
+      Left r -> Left (refusalMsg r Nothing)
+      Right ok -> Right ok
+
+-- | Generation-gated 'renameSingle': a stale @known@ epoch refuses
+-- before any resolution. See Note [Slice 18 cross-module rename
+-- WorkspaceEdit, highlights and lenses].
+singleRenameGen :: ServerState -> Int -> FileId -> Int -> Int -> String
+                -> Either String [(Int, Int)]
+singleRenameGen srv known file l c newName
+  | known /= wEpoch (srvWorld srv) =
+      Left ("stale generation " ++ show known
+            ++ " (current " ++ show (wEpoch (srvWorld srv)) ++ ")")
+  | otherwise = case renameSingle srv file l c newName of
+      Left r -> Left (refusalMsg r (Just newName))
+      Right sites -> Right sites
 

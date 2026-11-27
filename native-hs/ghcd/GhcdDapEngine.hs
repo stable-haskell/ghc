@@ -50,6 +50,11 @@ module GhcdDapEngine
   , findUnknownFilter
   , validateLogpoint
   , evalLogpointAt
+    -- * Slice 18 rename preview and hot-swap epoch diff
+  , HotSwapDiff (..)
+  , hotSwapDiff
+  , renameSymbolCheck
+  , sessionBinders
     -- * Requests / responses
   , DapRequest (..)
   , DapResponse (..)
@@ -76,7 +81,8 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (find, intercalate, isSuffixOf)
+import Data.List (find, intercalate, isSuffixOf, nub, sort)
+import Data.Char (isAlpha, isAlphaNum, isUpper)
 import qualified Data.Map.Strict as Map
 import GhcdDapJson (Json (..))
 import qualified GhcdMcpTypes as McpTypes
@@ -438,6 +444,8 @@ data DapRequest
   | ReqDataBreakpointInfo Int
   | ReqSetDataBreakpoints [(Int, String)]
   | ReqSetLogpoint String Int String String String
+  | ReqRenameSymbol String String
+  | ReqHotSwapDiff Int [(String, String, Int, Int)] [(String, String, Int, Int)]
   deriving (Eq, Show)
 
 -- | One breakpoint condition: an optional watch expression plus an
@@ -1566,6 +1574,53 @@ dispatch s (ReqSetLogpoint file line msg cond hit)
         , RespOk (JObj [ ("verified", jbool True)
                        , ("line", jnum line) ]))
 
+-- | 'ReqRenameSymbol': preview a rename against the live session's
+-- binders without mutating anything. The old name must be bound by a
+-- live thread (label, frame or call target); the new name validates
+-- through 'renameSymbolCheck' (See Note [Slice 18 rename preview
+-- and hot-swap epoch diff]). Every refusal leaves the session
+-- untouched.
+dispatch s (ReqRenameSymbol old new)
+  | old `notElem` sessionBinders s =
+      (s, RespError ("rename-no-symbol: unknown symbol: " ++ old))
+  | otherwise = case renameSymbolCheck (sessionBinders s) old new of
+      Left err -> (s, RespError err)
+      Right () ->
+        ( s
+        , RespOk (JObj [ ("oldName", jstr old)
+                       , ("newName", jstr new)
+                       , ("generation", jnum (sessGeneration s))
+                       , ("affected", JArr
+                           [ JObj [ ("threadId", jnum tid)
+                                  , ("name", jstr n) ]
+                           | (tid, n) <- renameHits s old ]) ]))
+  where
+    renameHits :: Session -> String -> [(ThreadId, String)]
+    renameHits sess want =
+      sort (nub [(tid, n)
+                | (tid, f) <- sessThreads sess
+                , n <- fiberLabel f
+                      : map frameName (fiberFrames f)
+                      ++ concatMap callTgt (fiberFrames f)
+                , n == want])
+    callTgt :: DapFrame -> [String]
+    callTgt fr = case frameCallTarget fr of
+      Just t -> [t]
+      Nothing -> []
+
+-- | 'ReqHotSwapDiff': diff two posted function inventories at the
+-- session generation, reporting the exact changed, added and removed
+-- functions plus the retained breakpoints they invalidate (See Note
+-- [Slice 18 rename preview and hot-swap epoch diff]). A stale
+-- @known@ generation refuses with the session untouched.
+dispatch s (ReqHotSwapDiff known oldFns newFns)
+  | known /= sessGeneration s =
+      (s, RespError ("stale generation " ++ show known
+                     ++ " (current " ++ show (sessGeneration s) ++ ")"))
+  | otherwise =
+      let d = hotSwapDiff oldFns newFns (sessBreakpoints s)
+      in (s, RespOk (hotSwapJson (sessGeneration s) d))
+
 -- ------------------------------------------------- Slice 7 cross-module
 
 -- Note [Cross-module DAP binding]
@@ -1755,3 +1810,195 @@ toggleBreakpoint (GotTable ref) iid = do
 -- | Current slot state; 'Nothing' when the id is not registered.
 gotSlot :: GotTable -> InfoId -> IO (Maybe GotSlotState)
 gotSlot (GotTable ref) iid = Map.lookup iid <$> readIORef ref
+
+-- Note [Slice 18 rename preview and hot-swap epoch diff]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 18 shares one rename vocabulary and one epoch-diff core
+-- across the DAP engine, the runtime gate and the MCP parity tools:
+--
+-- * 'renameSymbolCheck' validates a new name against the home binder
+--   set: a dotted target whose module part is not a valid Haskell
+--   module identifier (each segment starts uppercase, the rest is
+--   alphanumerics, underscores or primes) refuses as
+--   @rename-bad-module@; a well-formed qualified target (a move
+--   across the module boundary) refuses as @rename-foreign-symbol@;
+--   empty, reserved-word and operator spellings refuse as
+--   @rename-reserved-name@; and a new name already bound by another
+--   home binder (shadow/capture) refuses as @rename-collision@. The
+--   codes and messages match the LSP 'RenameRefusal' wire codes in
+--   'LspServer' and the MCP rename-plan codes in 'GhcdMcpTools', so
+--   all three surfaces refuse identically. External package symbols
+--   never reach this check: DAP resolves the old name through
+--   'sessionBinders' (live threads only) and MCP through its epoch
+--   declaration map, so anything outside home refuses as
+--   @rename-no-symbol@/@unknown symbol@ before validation.
+-- * 'hotSwapDiff' diffs two posted function inventories
+--   (@(function, file, startLine, endLine)@ rows, the epoch's
+--   declaration spans on the MCP side): @changed@ names both
+--   inventories with different locations, @added@ only the new one,
+--   @removed@ only the old one, and @affectedBreakpoints@ the
+--   retained @(file, line)@ breakpoints covered by an invalidated
+--   (removed or changed) location. Every list is sorted, so repeated
+--   diffs agree byte-for-byte.
+-- * 'sessionBinders' is the DAP home set: every live fiber label,
+--   frame name and call target, sorted. 'hotSwapJson' renders a
+--   'HotSwapDiff' with its generation, and the 'ReqRenameSymbol' /
+--   'ReqHotSwapDiff' dispatch cases keep both requests read-only: a
+--   refusal or a preview never writes the session. The DAP half is
+--   completed by the 'GHotSwapDiff'/'GRenameSymbol' gate actions and
+--   the MCP half by 'GhcdMcpTools.mcpRenameSymbol' /
+--   'GhcdMcpTools.mcpHotSwapDiff' over immutable epoch snapshots.
+--
+-- See Note [Slice 18 rename preview and hot-swap epoch diff] at
+-- 'HotSwapDiff', 'hotSwapDiff', 'renameSymbolCheck',
+-- 'sessionBinders' and 'hotSwapJson'.
+
+-- | Hot-swap epoch diff: the exact changed, added and removed
+-- function names plus the retained breakpoints they invalidate.
+-- See Note [Slice 18 rename preview and hot-swap epoch diff].
+data HotSwapDiff = HotSwapDiff
+  { hsdChanged :: ![String]
+  , hsdAdded :: ![String]
+  , hsdRemoved :: ![String]
+  , hsdAffected :: ![(String, Int)]
+  } deriving (Eq, Show)
+
+-- | Diff two function inventories (@(function, file, startLine,
+-- endLine)@ rows) against retained breakpoints: changed names are
+-- present in both with different locations, added only in the new
+-- inventory, removed only in the old one, and affected breakpoints
+-- are retained @(file, line)@ breakpoints covered by an invalidated
+-- (removed or changed) location. Every list is sorted. Total.
+-- See Note [Slice 18 rename preview and hot-swap epoch diff].
+hotSwapDiff :: [(String, String, Int, Int)] -> [(String, String, Int, Int)]
+            -> [(String, [Int])] -> HotSwapDiff
+hotSwapDiff oldFns newFns bps = HotSwapDiff changed added removed affected
+  where
+    oldMap :: Map.Map String (String, Int, Int)
+    oldMap = Map.fromList [(n, (f, s, e)) | (n, f, s, e) <- oldFns]
+    newMap :: Map.Map String (String, Int, Int)
+    newMap = Map.fromList [(n, (f, s, e)) | (n, f, s, e) <- newFns]
+    changed :: [String]
+    changed = sort [n | (n, loc) <- Map.toList newMap
+                      , case Map.lookup n oldMap of
+                          Just loc0 -> loc /= loc0
+                          Nothing -> False]
+    added :: [String]
+    added = sort [n | n <- Map.keys newMap, not (Map.member n oldMap)]
+    removed :: [String]
+    removed = sort [n | n <- Map.keys oldMap, not (Map.member n newMap)]
+    invLocs :: [(String, Int, Int)]
+    invLocs = [(f, s, e) | n <- removed ++ changed
+                         , Just (f, s, e) <- [Map.lookup n oldMap]]
+    affected :: [(String, Int)]
+    affected = sort (nub [(f, l) | (f, ls) <- bps, l <- ls
+                                 , (ff, s, e) <- invLocs
+                                 , f == ff, s <= l, l <= e])
+
+-- | Validate a rename target against the home binder set: dotted
+-- targets split into module verification ('rename-bad-module' for an
+-- invalid module identifier, 'rename-foreign-symbol' for a
+-- well-formed move across the module boundary), reserved spellings
+-- refuse, and a new name already bound by another home binder
+-- (shadow/capture) collides. The old name is already resolved by the
+-- caller. See Note [Slice 18 rename preview and hot-swap epoch
+-- diff].
+renameSymbolCheck :: [String] -> String -> String -> Either String ()
+renameSymbolCheck home old new
+  | '.' `elem` new = case splitModuleNew new of
+      Just m | not (validModuleId m) ->
+        Left ("rename-bad-module: invalid module identifier: " ++ new)
+      _otherwise ->
+        Left ("rename-foreign-symbol: target outside home modules: " ++ new)
+  | reservedRename new =
+      Left ("rename-reserved-name: reserved rename target: " ++ new)
+  | new /= old && new `elem` home =
+      Left ("rename-collision: rename target already bound: " ++ new)
+  | otherwise = Right ()
+
+-- | Module part of a dotted rename target: all but the last segment,
+-- or 'Nothing' for a bare name. Local twin of the 'LspServer'
+-- helper (See Note [Slice 18 rename preview and hot-swap epoch
+-- diff]).
+splitModuleNew :: String -> Maybe String
+splitModuleNew s = case splitDots18 s of
+  (_first : _second : _rest) ->
+    Just (intercalate "." (init (splitDots18 s)))
+  _bare -> Nothing
+
+-- | Dotted-spelling splitter (never empty). Local twin of the
+-- 'LspServer' helper (See Note [Slice 18 rename preview and
+-- hot-swap epoch diff]).
+splitDots18 :: String -> [String]
+splitDots18 [] = [[]]
+splitDots18 ('.' : rest) = [] : splitDots18 rest
+splitDots18 (c : rest) = case splitDots18 rest of
+  (w : ws) -> (c : w) : ws
+  [] -> [[c]]
+
+-- | 'True' for dot-separated Haskell module identifiers: one or more
+-- segments, each starting with an uppercase letter followed by
+-- alphanumerics, underscores or primes. Mirrors
+-- 'LspServer.isValidModuleId' (See Note [Slice 18 rename preview
+-- and hot-swap epoch diff]).
+validModuleId :: String -> Bool
+validModuleId s = case splitDots18 s of
+  [] -> False
+  (seg : rest) -> all validSeg (seg : rest)
+  where
+    validSeg :: String -> Bool
+    validSeg (c : cs) = isUpper c && all validChar cs
+    validSeg [] = False
+    validChar :: Char -> Bool
+    validChar c = isAlphaNum c || c == '_' || c == '\''
+
+-- | 'True' for new names the renamer must never introduce: empty
+-- text, reserved words, and operator spellings. Mirrors
+-- 'LspServer' single-file validation (See Note [Slice 18 rename
+-- preview and hot-swap epoch diff]).
+reservedRename :: String -> Bool
+reservedRename s = case s of
+  "" -> True
+  _uR1 | s `elem` renameReserved -> True
+       | otherwise -> not (isPlainIdent s)
+  where
+    renameReserved :: [String]
+    renameReserved =
+      ["case", "class", "data", "default", "deriving", "do", "else"
+      , "foreign", "hiding", "if", "import", "in", "infix", "infixl"
+      , "infixr", "instance", "let", "module", "newtype", "of"
+      , "qualified", "then", "type", "where", "_"]
+    isPlainIdent :: String -> Bool
+    isPlainIdent (c : cs) =
+      (isAlpha c || c == '_') && all isIdentChar cs
+    isPlainIdent [] = False
+    isIdentChar :: Char -> Bool
+    isIdentChar c = isAlphaNum c || c == '_' || c == '\''
+
+-- | The DAP home binder set: every live fiber label, frame name and
+-- call target, sorted. See Note [Slice 18 rename preview and
+-- hot-swap epoch diff].
+sessionBinders :: Session -> [String]
+sessionBinders s = sort (nub
+  [n | (_tid, f) <- sessThreads s
+     , n <- fiberLabel f
+           : map frameName (fiberFrames f)
+           ++ concatMap callTgt (fiberFrames f)])
+  where
+    callTgt :: DapFrame -> [String]
+    callTgt fr = case frameCallTarget fr of
+      Just t -> [t]
+      Nothing -> []
+
+-- | Wire rendering of one 'HotSwapDiff' with its generation.
+-- See Note [Slice 18 rename preview and hot-swap epoch diff].
+hotSwapJson :: Int -> HotSwapDiff -> Json
+hotSwapJson gen d = JObj
+  [ ("generation", jnum gen)
+  , ("changed", JArr (map jstr (hsdChanged d)))
+  , ("added", JArr (map jstr (hsdAdded d)))
+  , ("removed", JArr (map jstr (hsdRemoved d)))
+  , ("affectedBreakpoints", JArr
+      [ JObj [ ("file", jstr f), ("line", jnum l) ]
+      | (f, l) <- hsdAffected d ])
+  ]
