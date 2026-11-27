@@ -60,13 +60,19 @@ module LspServer
   , workspaceTokensDelta
   , validPos
   , importsOf
+    -- * Slice 11 workspace symbol search, document symbols, call hierarchy
+  , workspaceSymbol
+  , workspaceDocumentSymbols
+  , workspaceCallPrepare
+  , workspaceCallIncoming
+  , workspaceCallOutgoing
   ) where
 
 import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
 import Data.Char (chr, isAlpha, isAlphaNum, isDigit, isSpace, ord)
-import Data.List (intercalate, isPrefixOf, sort, sortBy)
+import Data.List (intercalate, isInfixOf, isPrefixOf, nub, sort, sortBy)
 import Data.Maybe (fromMaybe)
 import Data.Ord (comparing)
 import Data.Word (Word64)
@@ -107,6 +113,7 @@ data ServerState = ServerState
   , srvSymNames :: !(Map.Map SymId String)
   , srvLineRanges :: !(Map.Map String (Int, Int))
   , srvLinked :: !(Set.Set SymId)
+  , srvXCalls :: !(Map.Map String [String])
   } deriving (Eq, Show)
 
 -- | 'SymId'-keyed binder directory for one module: hover resolves the
@@ -180,7 +187,7 @@ newServerAt f src cfg decls calls fixities =
       idx = buildIndex f doc world
   in ServerState doc world idx Map.empty 0 (diagsOf doc) f
                  (symNamesOf (docName doc) world) (lineRangesOf doc)
-                 Set.empty
+                 Set.empty Map.empty
 
 -- | Seed one Stage-B record, keyed by the declaration's current @H_sem@.
 seedStageB :: ServerState -> String -> LoweredPerfFacts -> ServerState
@@ -304,7 +311,9 @@ refreshWorld oldDoc srv =
       decls' = [d { declBody = Map.findWithDefault (declBody d)
                                  (declName d) bodies }
                | d <- Map.elems (wDecls old)]
-      calls = [(a, b) | (a, bs) <- Map.toList (wCalls old), b <- bs]
+      oldCalls = [(a, b) | (a, bs) <- Map.toList (wCalls old), b <- bs]
+      calls = nub (oldCalls
+                   ++ docEdges doc [declName d | d <- decls'])
       fixs = Map.toList (wFixities old)
       world' = (buildWorld decls' calls fixs) { wEpoch = wEpoch old + 1 }
       posOf d = Map.fromList
@@ -489,6 +498,10 @@ refreshDirs ws = ws { wsDefFile = rebuildDefDir (wsFiles ws)
 -- linked foreign shards, then add occurrence rows (plus directory
 -- entries) for use sites of imported binders. Own definitions are
 -- untouched. Idempotent: re-linking replaces the same per-symbol shards.
+-- Cross-module call edges ('srvXCalls') record every own-chunk binder
+-- using an imported binder, so the Slice 11 call hierarchy follows
+-- real cross-module references; re-linking recomputes the map, so
+-- edits never leave stale edges.
 -- See Note [Multi-file workspace].
 linkState :: Map.Map FileId ServerState -> Map.Map String FileId
           -> FileId -> ServerState -> ServerState
@@ -512,6 +525,10 @@ linkState files modDir f srv =
       vocab = Set.fromList [b | (_, b, _, _) <- foreignDecls]
       usesByBinder = Map.fromListWith (++)
         [(w, [t]) | (_, w, t) <- occsOfVocab vocab (srvDoc srv)]
+      xcalls = Map.map (nub . sort)
+        (Map.fromListWith (++)
+          [(b, [w]) | (b, w, _t) <- occsOfVocab vocab (srvDoc srv)
+                    , b /= w])
       addForeign (sb, b, dm, d) (ix, nm, ss) =
         let toks = Map.findWithDefault [] b usesByBinder
             rows = [(tokSpan f t, nodeFor dm (3000000 + k) d)
@@ -521,7 +538,8 @@ linkState files modDir f srv =
                                     foreignDecls
   in srv { srvIndex = idx2
          , srvSymNames = Map.union fNames (symNamesOf ownMod (srvWorld srv))
-         , srvLinked = fSyms }
+         , srvLinked = fSyms
+         , srvXCalls = xcalls }
 
 -- | Re-link every file importing the edited module's name.
 -- See Note [Multi-file workspace].
@@ -1082,6 +1100,255 @@ workspaceTokensDelta ws f prev = case Map.lookup f (wsFiles ws) of
   Nothing -> Nothing
   Just srv -> Just (tokensJson srv prev)
 
+-- Note [Slice 11 workspace symbol search, document symbols and call hierarchy]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'workspaceSymbol' answers @workspace/symbol@ across home modules:
+-- every home binder whose name contains the query substring, routed
+-- through the binder directory ('wsDefFile') to its defining file and
+-- resolved to its first deterministic definition start
+-- ('SidecarShard.sortedDefSpans'). The result is sorted by @(binder,
+-- file, line, col)@, so repeated queries agree byte-for-byte with no
+-- shard-order dependence. An empty query answers @[]@ (fail closed:
+-- a match-everything listing is never a search result).
+-- 'workspaceDocumentSymbols' answers @textDocument/documentSymbol@
+-- for one home file: every binder the file's own world declares,
+-- with the bounding box over its deterministic definition spans and
+-- a data-driven kind (function when the Stage-A manifest arity is
+-- positive, variable otherwise), sorted by @(startLine, startCol,
+-- binder)@; an unknown file answers 'Nothing'.
+-- 'workspaceCallPrepare', 'workspaceCallIncoming' and
+-- 'workspaceCallOutgoing' answer @callHierarchy/prepare@,
+-- @callHierarchy/incomingCalls@ and @callHierarchy/outgoingCalls@:
+-- prepare resolves the cursor exactly like 'workspaceDefinitionAt'
+-- (unknown files, invalid positions and dead positions yield
+-- 'Nothing') and routes through 'wsDefFile' to the defining file, so
+-- a use site prepares the binder's home item; incoming lists every
+-- home caller (binders whose intra-module call edges name the target
+-- plus binders whose linked cross-module use sites name it) and
+-- outgoing lists every home callee (the target's intra-module call
+-- edges plus its linked cross-module use sites), each routed to its
+-- defining file's definition start and sorted by @(file, binder)@.
+-- Cross-module edges come from workspace linking ('linkState'
+-- records every own-chunk use of an imported binder in 'srvXCalls',
+-- gated by the importing file's @import@ lines exactly like
+-- navigation), intra-module edges from the real checker worlds
+-- ('IncrementalChecker.buildWorld' over real extracted decls); no
+-- hand-written corpus stands in for the parser on this path (see
+-- 'GhcdSlice11Check'). Binders with no home definition (foreign use
+-- sites) contribute no item. All five are pure queries: the workspace
+-- is never mutated.
+--
+-- See Note [Slice 11 workspace symbol search, document symbols and
+-- call hierarchy] at 'workspaceSymbol', 'workspaceDocumentSymbols',
+-- 'workspaceCallPrepare', 'workspaceCallIncoming' and
+-- 'workspaceCallOutgoing'.
+
+-- | Home-workspace symbol search: @(defining file, binder, line,
+-- col)@ for every home binder containing the query substring,
+-- sorted by @(binder, file, line, col)@. An empty query answers @[]@
+-- (fail closed). See Note [Slice 11 workspace symbol search,
+-- document symbols and call hierarchy].
+workspaceSymbol :: Workspace -> String -> [(FileId, String, Int, Int)]
+workspaceSymbol ws q
+  | null q = []
+  | otherwise =
+      [(f, b, sl, sc)
+      | b <- sort [b2 | b2 <- Map.keys (wsDefFile ws), q `isInfixOf` b2]
+      , (f, sl, sc) <- firstStart ws b]
+  where
+    firstStart :: Workspace -> String -> [(FileId, Int, Int)]
+    firstStart ws2 b2 = case Map.lookup b2 (wsDefFile ws2) of
+      Nothing -> []
+      Just df -> case Map.lookup df (wsFiles ws2) of
+        Nothing -> []
+        Just dsrv -> case sortedDefSpans (srvIndex dsrv)
+                                        (mkSym (docName (srvDoc dsrv)) b2) of
+          ((f, s) : _rest) -> [(f, spanStartLine s, spanStartCol s)]
+          [] -> []
+
+-- | One home file's document symbols: @(binder, kind, startLine,
+-- startCol, endLine, endCol)@ over the file's own declared binders,
+-- sorted by @(startLine, startCol, binder)@. 'Nothing' for an unknown
+-- file. See Note [Slice 11 workspace symbol search, document symbols
+-- and call hierarchy].
+workspaceDocumentSymbols :: Workspace
+                         -> FileId
+                         -> Maybe [(String, Int, Int, Int, Int, Int)]
+workspaceDocumentSymbols ws f = case Map.lookup f (wsFiles ws) of
+  Nothing -> Nothing
+  Just srv ->
+    let modName = docName (srvDoc srv)
+        one b = case sortedDefSpans (srvIndex srv) (mkSym modName b) of
+          [] -> Nothing
+          spans@((_, s0) : _) ->
+            let ends = [(spanEndLine s, spanEndCol s)
+                       | (_, s) <- spans]
+                (el, ec) = maximum ends
+            in Just (b, symKindOf srv b
+                    , spanStartLine s0, spanStartCol s0, el, ec)
+        rows = [r | b <- Map.keys (wDecls (srvWorld srv))
+                  , Just r <- [one b]]
+    in Just (sortBy (\(b1, _k1, s1, c1, _, _) (b2, _k2, s2, c2, _, _) ->
+                      compare (s1, c1, b1) (s2, c2, b2)) rows)
+
+-- | Data-driven symbol kind: @12@ (function) when the binder's
+-- Stage-A manifest arity is positive, @13@ (variable) otherwise.
+-- See Note [Slice 11 workspace symbol search, document symbols and
+-- call hierarchy].
+symKindOf :: ServerState -> String -> Int
+symKindOf srv b = case lookupDecl (srvWorld srv) b of
+  Just d | factArity (stageA d) > 0 -> 12
+  _otherwise -> 13
+
+-- | Call-hierarchy prepare across home modules: @(defining file,
+-- binder, line, col)@ for the cursor's symbol, or 'Nothing' for
+-- unknown files, invalid positions, dead positions and foreign
+-- symbols. See Note [Slice 11 workspace symbol search, document
+-- symbols and call hierarchy].
+workspaceCallPrepare :: Workspace -> FileId -> Int -> Int
+                     -> Maybe (FileId, String, Int, Int)
+workspaceCallPrepare ws f l c
+  | not (validPos l c) = Nothing
+  | otherwise = case Map.lookup f (wsFiles ws) of
+      Nothing -> Nothing
+      Just srv -> case stabCursor (srvIndex srv) f l c of
+        Nothing -> Nothing
+        Just n -> case Map.lookup (symBinder srv n) (wsDefFile ws) of
+          Nothing -> Nothing
+          Just df -> case Map.lookup df (wsFiles ws) of
+            Nothing -> Nothing
+            Just dsrv -> case sortedDefStarts (srvIndex dsrv) (nodeSym n) of
+              ((gf, sl, sc) : _rest) -> Just (gf, symBinder srv n, sl, sc)
+              [] -> Nothing
+
+-- | Definition start of a home binder in its defining file, or
+-- 'Nothing' for binders with no home definition. See Note [Slice 11
+-- workspace symbol search, document symbols and call hierarchy].
+homeDefStart :: Workspace -> String -> Maybe (FileId, Int, Int)
+homeDefStart ws b = case Map.lookup b (wsDefFile ws) of
+  Nothing -> Nothing
+  Just df -> case Map.lookup df (wsFiles ws) of
+    Nothing -> Nothing
+    Just dsrv -> case sortedDefStarts (srvIndex dsrv)
+                                    (mkSym (docName (srvDoc dsrv)) b) of
+      ((gf, sl, sc) : _rest) -> Just (gf, sl, sc)
+      [] -> Nothing
+
+-- | Every binder in one server calling the target: intra-module
+-- call edges plus linked cross-module use sites. See Note [Slice 11
+-- workspace symbol search, document symbols and call hierarchy].
+callersIn :: ServerState -> String -> [String]
+callersIn srv b =
+  [c | (c, callees) <- Map.toList (wCalls (srvWorld srv)), b `elem` callees]
+  ++ [c | (c, callees) <- Map.toList (srvXCalls srv), b `elem` callees]
+
+-- | Every binder one target calls: intra-module call edges plus
+-- linked cross-module use sites. See Note [Slice 11 workspace symbol
+-- search, document symbols and call hierarchy].
+calleesOf :: ServerState -> String -> [String]
+calleesOf srv b =
+  Map.findWithDefault [] b (wCalls (srvWorld srv))
+  ++ Map.findWithDefault [] b (srvXCalls srv)
+
+-- | Incoming calls across home modules: @(defining file, caller,
+-- line, col)@ for every home binder calling the target, sorted by
+-- @(file, binder)@. See Note [Slice 11 workspace symbol search,
+-- document symbols and call hierarchy].
+workspaceCallIncoming :: Workspace -> String -> [(FileId, String, Int, Int)]
+workspaceCallIncoming ws b =
+  sort (nub [(gf, c, sl, sc)
+            | (_g, srv) <- Map.toList (wsFiles ws)
+            , c <- callersIn srv b
+            , Just (gf, sl, sc) <- [homeDefStart ws c]])
+
+-- | Outgoing calls across home modules: @(defining file, callee,
+-- line, col)@ for every home binder the target calls, sorted by
+-- @(file, binder)@. See Note [Slice 11 workspace symbol search,
+-- document symbols and call hierarchy].
+workspaceCallOutgoing :: Workspace -> String -> [(FileId, String, Int, Int)]
+workspaceCallOutgoing ws b = case Map.lookup b (wsDefFile ws) of
+  Nothing -> []
+  Just df -> case Map.lookup df (wsFiles ws) of
+    Nothing -> []
+    Just dsrv ->
+      sort (nub [(gf, c, sl, sc)
+                | c <- calleesOf dsrv b
+                , Just (gf, sl, sc) <- [homeDefStart ws c]])
+
+-- | First definition starts of one binder in one server's index.
+-- See Note [Slice 11 workspace symbol search, document symbols and
+-- call hierarchy].
+startsIn :: ServerState -> String -> [(Int, Int)]
+startsIn srv b =
+  [(sl, sc) | (_, sl, sc) <- sortedDefStarts (srvIndex srv)
+                                            (mkSym (docName (srvDoc srv)) b)]
+
+-- | Single-file symbol search over one server's binders: @(binder,
+-- line, col)@ for every binder containing the query substring,
+-- sorted by @(binder, line, col)@. An empty query answers @[]@.
+-- See Note [Slice 11 workspace symbol search, document symbols and
+-- call hierarchy].
+singleSymbol :: ServerState -> String -> [(String, Int, Int)]
+singleSymbol srv q
+  | null q = []
+  | otherwise =
+      [(b, sl, sc)
+      | b <- sort [b2 | b2 <- Map.keys (wDecls (srvWorld srv))
+                      , q `isInfixOf` b2]
+      , (sl, sc) <- take 1 (startsIn srv b)]
+
+-- | Single-file document symbols: @(binder, kind, startLine,
+-- startCol, endLine, endCol)@ sorted by @(startLine, startCol,
+-- binder)@. See Note [Slice 11 workspace symbol search, document
+-- symbols and call hierarchy].
+singleDocumentSymbols :: ServerState -> [(String, Int, Int, Int, Int, Int)]
+singleDocumentSymbols srv =
+  let modName = docName (srvDoc srv)
+      one b = case sortedDefSpans (srvIndex srv) (mkSym modName b) of
+        [] -> Nothing
+        spans@((_, s0) : _) ->
+          let ends = [(spanEndLine s, spanEndCol s) | (_, s) <- spans]
+              (el, ec) = maximum ends
+          in Just (b, symKindOf srv b
+                  , spanStartLine s0, spanStartCol s0, el, ec)
+      rows = [r | b <- Map.keys (wDecls (srvWorld srv))
+                , Just r <- [one b]]
+  in sortBy (\(b1, _k1, s1, c1, _, _) (b2, _k2, s2, c2, _, _) ->
+               compare (s1, c1, b1) (s2, c2, b2)) rows
+
+-- | Single-file call-hierarchy prepare: @(binder, line, col)@ for the
+-- cursor's symbol, or 'Nothing' for foreign files, invalid positions
+-- and dead positions. See Note [Slice 11 workspace symbol search,
+-- document symbols and call hierarchy].
+singleCallPrepare :: ServerState -> FileId -> Int -> Int
+                  -> Maybe (String, Int, Int)
+singleCallPrepare srv file l c
+  | file /= srvFile srv = Nothing
+  | not (validPos l c) = Nothing
+  | otherwise = case stabCursor (srvIndex srv) file l c of
+      Nothing -> Nothing
+      Just n -> case take 1 (startsIn srv (symBinder srv n)) of
+        ((sl, sc) : _) -> Just (symBinder srv n, sl, sc)
+        [] -> Nothing
+
+-- | Single-file incoming calls: @(caller, line, col)@ for every
+-- binder calling the target, sorted by binder. See Note [Slice 11
+-- workspace symbol search, document symbols and call hierarchy].
+singleCallIncoming :: ServerState -> String -> [(String, Int, Int)]
+singleCallIncoming srv b =
+  sort (nub [(c, sl, sc)
+            | c <- callersIn srv b
+            , (sl, sc) <- take 1 (startsIn srv c)])
+
+-- | Single-file outgoing calls: @(callee, line, col)@ for every
+-- binder the target calls, sorted by binder. See Note [Slice 11
+-- workspace symbol search, document symbols and call hierarchy].
+singleCallOutgoing :: ServerState -> String -> [(String, Int, Int)]
+singleCallOutgoing srv b =
+  sort (nub [(c, sl, sc)
+            | c <- calleesOf srv b
+            , (sl, sc) <- take 1 (startsIn srv c)])
+
 -- ------------------------------------------------------------ JSON
 
 -- Note [JSON-RPC parsing]
@@ -1430,6 +1697,8 @@ dispatch srv m msg = case m of
              ++ "\"implementation\":true,\"references\":true,"
              ++ "\"rename\":true,\"inlayHint\":true,\"codeAction\":true,"
              ++ "\"codeLens\":true,\"diagnostic\":true,"
+             ++ "\"workspaceSymbol\":true,\"documentSymbol\":true,"
+             ++ "\"callHierarchy\":true,"
              ++ "\"semanticTokens\":{\"legend\":{\"tokenTypes\":"
              ++ "[\"keyword\",\"variable\",\"operator\",\"string\","
              ++ "\"macro\",\"comment\"],\"tokenModifiers\":"
@@ -1465,6 +1734,12 @@ dispatch srv m msg = case m of
   "textDocument/semanticTokens/full/delta" ->
     (srv, [respOk (reqId msg) (tokensJson srv prev)])
     where prev = optStr msg "previousResultId"
+  "workspace/symbol" -> (srv, [symbolResp srv msg])
+  "textDocument/documentSymbol" ->
+    (srv, [respOk (reqId msg) (documentSymbolResp srv)])
+  "callHierarchy/prepare" -> (srv, [callPrepareResp srv msg])
+  "callHierarchy/incomingCalls" -> (srv, [callIncomingResp srv msg])
+  "callHierarchy/outgoingCalls" -> (srv, [callOutgoingResp srv msg])
   _uC17 -> (srv, [respErr (reqId msg) (-32601) ("unknown method " ++ m)])
 
 diagJson :: (Int, String) -> String
@@ -1497,10 +1772,10 @@ fullChangeText v = case jField (scopeOf v) "contentChanges" of
 
 -- | Minimal decl metadata synthesized from one opened document's
 -- chunks: one decl per binder (signature unknown, body sliced from the
--- chunk lines, no call edges or fixities), so an opened file is
--- navigable without a build driver. Hover reports @inferred@ types;
--- definition, references and diagnostics resolve file-wide from the
--- token index. Directive chunks never become decls.
+-- chunk lines, no fixities), so an opened file is navigable without a
+-- build driver. Hover reports @inferred@ types; definition,
+-- references and diagnostics resolve file-wide from the token index.
+-- Directive chunks never become decls.
 -- See Note [Stdio session methods].
 declsOfDoc :: ModuleDoc -> [Decl]
 declsOfDoc doc =
@@ -1516,6 +1791,26 @@ declsOfDoc doc =
         lo = max 1 s
         hi = min (length ls0) e
 
+-- | Call edges inferred from one document's identifier tokens: every
+-- own-chunk binder naming another declared binder. Feeds the
+-- single-file server's world so @callHierarchy/incomingCalls@ and
+-- @callHierarchy/outgoingCalls@ answer over opened files without a
+-- build driver; cross-module edges come from workspace linking
+-- ('linkState') instead. See Note [Slice 11 workspace symbol search,
+-- document symbols and call hierarchy].
+docEdges :: ModuleDoc -> [String] -> [(String, String)]
+docEdges doc binders =
+  nub [(b, w)
+      | c <- docChunks doc, take 1 (chunkKey c) /= "#"
+      , let b = baseKeyOf c, b `elem` binders
+      , t <- chunkToks c
+      , Just w <- [identOf t], w `elem` binders, w /= b]
+  where
+    identOf :: Tok -> Maybe String
+    identOf t = case tokKind t of
+      TkIdent w -> Just w
+      _other -> Nothing
+
 -- | @didOpen@: install the full document text and push
 -- @publishDiagnostics@, acking when the notification carries an id.
 -- See Note [Stdio session methods].
@@ -1525,10 +1820,11 @@ openDoc srv msg =
       f = srvFile srv
       doc0 = chunkModule [] txt
       decls0 = declsOfDoc doc0
-      world0 = buildWorld decls0 [] []
+      world0 = buildWorld decls0
+                 (docEdges doc0 [declName d | d <- decls0]) []
       srv' = ServerState doc0 world0 (buildIndex f doc0 world0) Map.empty 0
                          (diagsOf doc0) f (symNamesOf (docName doc0) world0)
-                         (lineRangesOf doc0) Set.empty
+                         (lineRangesOf doc0) Set.empty Map.empty
       body = "{\"uri\":\"file://1\",\"diagnostics\":["
              ++ intercalate "," (map diagJson (srvDiags srv')) ++ "]}"
       ack = case jField msg "id" of
@@ -1774,6 +2070,109 @@ renameResp srv msg =
                              ++ ",\"newText\":\"" ++ jsonEscape newName ++ "\"}"
          in respOk rid ("{\"edits\":["
                         ++ intercalate "," (map edit targets) ++ "]}")
+
+-- | @workspace/symbol@: every binder containing the query substring,
+-- or a structured @-32602@ refusal for a missing or empty query. See
+-- Note [Slice 11 workspace symbol search, document symbols and call
+-- hierarchy].
+symbolResp :: ServerState -> JVal -> String
+symbolResp srv msg =
+  let rid = reqId msg
+  in case optStr msg "query" of
+       Nothing -> respErr rid (-32602) "symbol-bad-query: workspace/symbol needs a query"
+       Just q | null q -> respErr rid (-32602) "symbol-bad-query: workspace/symbol needs a non-empty query"
+       Just q ->
+         let item (n, l, c) = "{\"name\":\"" ++ jsonEscape n
+                              ++ "\",\"line\":" ++ show l
+                              ++ ",\"col\":" ++ show c ++ "}"
+         in respOk rid ("{\"symbols\":["
+                       ++ intercalate "," (map item (singleSymbol srv q))
+                       ++ "]}")
+
+-- | @textDocument/documentSymbol@: every binder of the open file with
+-- its kind and range. See Note [Slice 11 workspace symbol search,
+-- document symbols and call hierarchy].
+documentSymbolResp :: ServerState -> String
+documentSymbolResp srv =
+  let item (n, k, sl, sc, el, ec) =
+        "{\"name\":\"" ++ jsonEscape n ++ "\",\"kind\":" ++ show k
+        ++ ",\"line\":" ++ show sl ++ ",\"col\":" ++ show sc
+        ++ ",\"endLine\":" ++ show el ++ ",\"endCol\":" ++ show ec ++ "}"
+  in "{\"symbols\":["
+     ++ intercalate "," (map item (singleDocumentSymbols srv)) ++ "]}"
+
+-- | Resolve a call-hierarchy cursor to its binder, or the structured
+-- refusal. See Note [Slice 11 workspace symbol search, document
+-- symbols and call hierarchy].
+resolveCallCursor :: ServerState -> FileId -> Int -> Int
+                  -> Either String String
+resolveCallCursor srv file l c
+  | file /= srvFile srv = Left "symbol-unknown-file: unknown file"
+  | not (validPos l c) = Left "symbol-bad-position: invalid position"
+  | otherwise = case stabCursor (srvIndex srv) file l c of
+      Nothing -> Left "symbol-no-symbol: no symbol at cursor"
+      Just n -> Right (symBinder srv n)
+
+-- | @callHierarchy/prepare@: the cursor's home item, or a structured
+-- @-32602@ refusal. See Note [Slice 11 workspace symbol search,
+-- document symbols and call hierarchy].
+callPrepareResp :: ServerState -> JVal -> String
+callPrepareResp srv msg =
+  let rid = reqId msg
+      file = fromIntegral
+        (fromMaybe (fromIntegral (srvFile srv)) (optInt msg "file"))
+      l = fromMaybe 0 (optInt msg "line")
+      c = fromMaybe 0 (optInt msg "col")
+  in case resolveCallCursor srv file l c of
+       Left err -> respErr rid (-32602) err
+       Right b -> case singleCallPrepare srv file l c of
+         Nothing -> respErr rid (-32602) "symbol-no-symbol: no symbol at cursor"
+         Just (_b2, sl, sc) ->
+           respOk rid ("{\"items\":[{\"name\":\"" ++ jsonEscape b
+                       ++ "\",\"line\":" ++ show sl
+                       ++ ",\"col\":" ++ show sc ++ "}]}")
+
+-- | @callHierarchy/incomingCalls@: every home caller of the cursor's
+-- symbol (possibly none), or a structured @-32602@ refusal. See Note
+-- [Slice 11 workspace symbol search, document symbols and call
+-- hierarchy].
+callIncomingResp :: ServerState -> JVal -> String
+callIncomingResp srv msg =
+  let rid = reqId msg
+      file = fromIntegral
+        (fromMaybe (fromIntegral (srvFile srv)) (optInt msg "file"))
+      l = fromMaybe 0 (optInt msg "line")
+      c = fromMaybe 0 (optInt msg "col")
+      item (n, sl, sc) = "{\"name\":\"" ++ jsonEscape n
+                         ++ "\",\"line\":" ++ show sl
+                         ++ ",\"col\":" ++ show sc ++ "}"
+  in case resolveCallCursor srv file l c of
+       Left err -> respErr rid (-32602) err
+       Right b -> respOk rid ("{\"calls\":["
+                              ++ intercalate ","
+                                   (map item (singleCallIncoming srv b))
+                              ++ "]}")
+
+-- | @callHierarchy/outgoingCalls@: every home callee of the cursor's
+-- symbol (possibly none), or a structured @-32602@ refusal. See Note
+-- [Slice 11 workspace symbol search, document symbols and call
+-- hierarchy].
+callOutgoingResp :: ServerState -> JVal -> String
+callOutgoingResp srv msg =
+  let rid = reqId msg
+      file = fromIntegral
+        (fromMaybe (fromIntegral (srvFile srv)) (optInt msg "file"))
+      l = fromMaybe 0 (optInt msg "line")
+      c = fromMaybe 0 (optInt msg "col")
+      item (n, sl, sc) = "{\"name\":\"" ++ jsonEscape n
+                         ++ "\",\"line\":" ++ show sl
+                         ++ ",\"col\":" ++ show sc ++ "}"
+  in case resolveCallCursor srv file l c of
+       Left err -> respErr rid (-32602) err
+       Right b -> respOk rid ("{\"calls\":["
+                              ++ intercalate ","
+                                   (map item (singleCallOutgoing srv b))
+                              ++ "]}")
 
 -- | Unannotated binders keep @: inferred@ hints; every binder gains an
 -- @arity N@ hint reporting its Stage-A manifest arity (including @0@:

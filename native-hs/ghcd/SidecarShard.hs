@@ -34,6 +34,9 @@ module SidecarShard
   , validateShard
     -- * Slice 10 rename edit sites
   , renameEditSites
+    -- * Slice 11 symbol search and document symbols
+  , sortedDefSpans
+  , sortedDefStarts
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -178,6 +181,40 @@ lookupSpans idx k =
 -- in 'LspServer'.
 renameEditSites :: EpochIndex -> DefKey -> [(FileId, SourceSpan)]
 renameEditSites idx k = nub (sort (lookupSpans idx k))
+
+-- Note [Slice 11 deterministic definition spans]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'sortedDefSpans' lists every indexed definition span carrying one
+-- symbol as @(file, span)@, sorted by the derived 'SourceSpan'
+-- ordering (effectively @(startLine, startCol, endLine, endCol)@ per
+-- file, since every entry in one file shares 'spanFile'), so the
+-- Slice 11 workspace symbol search, document symbols and call
+-- hierarchy resolve each binder to the same span on every run with no
+-- scan-order dependence. 'sortedDefStarts' is the start-coordinate
+-- projection with duplicates removed. Both are pure queries: the
+-- index is never mutated.
+--
+-- See Note [Slice 11 deterministic definition spans] at
+-- 'sortedDefSpans' and 'sortedDefStarts'.
+--
+-- See Note [Slice 11 workspace symbol search, document symbols and
+-- call hierarchy] in 'LspServer'.
+
+-- | Every indexed definition span carrying one symbol, sorted
+-- deterministically by @(file, span)@. See Note [Slice 11
+-- deterministic definition spans].
+sortedDefSpans :: EpochIndex -> DefKey -> [(FileId, SourceSpan)]
+sortedDefSpans idx k = sort
+  [(spanFile s, s)
+  | sh <- Map.elems (epochShards idx)
+  , s <- Map.findWithDefault [] k (shardDefs sh)]
+
+-- | Start coordinates of every indexed definition span carrying one
+-- symbol, sorted with duplicates removed. See Note [Slice 11
+-- deterministic definition spans].
+sortedDefStarts :: EpochIndex -> DefKey -> [(FileId, Int, Int)]
+sortedDefStarts idx k = nub
+  [(f, spanStartLine s, spanStartCol s) | (f, s) <- sortedDefSpans idx k]
 
 -- | Cursor stab: the innermost node covering @(file, line, col)@, or
 -- 'Nothing' outside every span. The per-file sequence is binary-searched

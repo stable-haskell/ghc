@@ -41,6 +41,11 @@ module GhcdMcpTools
   , mcpPrepareRename
   , mcpRenamePlan
   , mcpTokensFull
+  , mcpWorkspaceSymbol
+  , mcpDocumentSymbols
+  , mcpCallPrepare
+  , mcpCallIncoming
+  , mcpCallOutgoing
   , dapInspectSnapshot
   , toolNames
   , extraCallTools
@@ -846,6 +851,152 @@ mcpTokensFull ep f = case Map.lookup f (epFiles ep) of
                 Just (pl, pc) -> (l - pl, if l == pl then c - pc else c)
           in dl : ds : len : ty : mo : go (Just (l, c)) rs
 
+-- ---------------------------------------------------------------------------
+-- Slice 11 workspace symbol search, document symbols, call hierarchy
+-- ---------------------------------------------------------------------------
+--
+-- Note [Slice 11 MCP symbol search, document symbols and call hierarchy]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mcpWorkspaceSymbol' answers @ghcd.workspace_symbol@ over one
+-- epoch: every declaration whose name contains the query substring,
+-- with declaration spans, sorted by @(name, file)@ and cut to the
+-- caller-supplied limit. An empty query fails closed with a 'Left'
+-- message (wired as @-32602@): a match-everything listing is never a
+-- search result. 'mcpDocumentSymbols' answers
+-- @ghcd.document_symbols@ for one epoch file: every declaration the
+-- file owns with its declaration span, sorted by @(startLine,
+-- startCol, name)@; an unknown file answers 'Nothing' (wired as
+-- @-32602@ by the @tools/call@ file gate and the dispatcher).
+-- 'mcpCallPrepare' answers @ghcd.call_prepare@: the innermost
+-- declaration covering @(file, line, col)@ (smallest span area,
+-- name tie-break, the same order as 'mcpPrepareRename'), or the
+-- structured refusal for unknown files, invalid positions and span
+-- misses. 'mcpCallIncoming' and 'mcpCallOutgoing' answer
+-- @ghcd.call_incoming@ and @ghcd.call_outgoing@ over declaration
+-- names: every home caller (declarations whose bodies reference the
+-- target) and every home callee (declarations the target's body
+-- references) with declaration spans, sorted by name; an unknown
+-- name fails closed with a 'Left' message. All five are pure queries
+-- over immutable snapshots: refused plans mutate nothing. Bodies are
+-- re-parsed with the miniature-language parser like 'mcpReferences'
+-- (See Note [Slice 4 code intelligence]); the declaration inventory
+-- feeding the index is really parsed (See 'GhcdSlice11Check').
+--
+-- See Note [Slice 11 MCP symbol search, document symbols and call
+-- hierarchy] at 'mcpWorkspaceSymbol', 'mcpDocumentSymbols',
+-- 'mcpCallPrepare', 'mcpCallIncoming' and 'mcpCallOutgoing'.
+
+-- | Workspace symbol search over one epoch: @(name, span)@ for every
+-- declaration whose name contains the query substring, sorted by
+-- @(name, file)@ and cut to the limit. An empty query fails closed.
+-- See Note [Slice 11 MCP symbol search, document symbols and call
+-- hierarchy].
+mcpWorkspaceSymbol :: WorkspaceEpoch -> String -> Int
+                   -> Either String [(String, Span)]
+mcpWorkspaceSymbol ep q limit
+  | null q = Left ("symbol-bad-query: "
+                   ++ "workspace_symbol needs a non-empty query")
+  | otherwise =
+      Right (take (max 0 limit) (sortOn (\(n, sp) -> (n, spanFile sp))
+        [(declName d, declSpan d)
+        | d <- Map.elems (epDecls ep), q `isInfixOfN` declName d]))
+  where
+    isInfixOfN :: String -> String -> Bool
+    isInfixOfN needle hay = any (isPre needle) (tailsOf hay)
+      where
+        isPre [] _ = True
+        isPre _ [] = False
+        isPre (x : xs) (y : ys) = x == y && isPre xs ys
+    tailsOf :: [a] -> [[a]]
+    tailsOf [] = [[]]
+    tailsOf s@(_ : rest) = s : tailsOf rest
+
+-- | One epoch file's document symbols: @(name, span)@ for every
+-- declaration the file owns, sorted by @(startLine, startCol,
+-- name)@, or 'Nothing' for an unknown file. See Note [Slice 11 MCP
+-- symbol search, document symbols and call hierarchy].
+mcpDocumentSymbols :: WorkspaceEpoch -> String -> Maybe [(String, Span)]
+mcpDocumentSymbols ep f
+  | f `elem` Map.keys (epFiles ep) =
+      Just [(declName d, declSpan d) | d <- ordered]
+  | otherwise = Nothing
+  where
+    ordered = sortOn (\d -> (spanStartLine (declSpan d)
+                            , spanStartCol (declSpan d), declName d))
+                [d | d <- Map.elems (epDecls ep), declFile d == f]
+
+-- | Call-hierarchy prepare over one epoch: the innermost declaration
+-- covering @(file, line, col)@, or the structured refusal. See Note
+-- [Slice 11 MCP symbol search, document symbols and call hierarchy].
+mcpCallPrepare :: WorkspaceEpoch -> String -> Int -> Int
+               -> Either String (String, Span)
+mcpCallPrepare ep f l c
+  | l < 1 || c < 0 =
+      Left ("symbol-bad-position: "
+            ++ "call_prepare needs a positive line and non-negative col")
+  | otherwise = case Map.lookup f (epFiles ep) of
+      Nothing -> Left ("symbol-unknown-file: unknown file: " ++ f)
+      Just _wf -> case sortOn (\d -> (mcpSpanArea11 (declSpan d)
+                                     , declName d))
+                                [d | d <- Map.elems (epDecls ep)
+                                   , declFile d == f
+                                   , mcpCoversAt11 l c (declSpan d)] of
+        [] -> Left ("symbol-no-symbol: no symbol at "
+                    ++ f ++ ":" ++ show l ++ ":" ++ show c)
+        (d : _rest) -> Right (declName d, declSpan d)
+  where
+    mcpCoversAt11 :: Int -> Int -> Span -> Bool
+    mcpCoversAt11 pl pc sp =
+      (spanStartLine sp, spanStartCol sp) <= (pl, pc)
+      && (pl, pc) <= (spanEndLine sp, spanEndCol sp)
+    mcpSpanArea11 :: Span -> Int
+    mcpSpanArea11 sp = (spanEndLine sp - spanStartLine sp) * 1000
+                       + (spanEndCol sp - spanStartCol sp)
+
+-- | Incoming calls over one epoch: @(caller, span)@ for every home
+-- declaration whose body references the target, sorted by name, or
+-- the structured refusal for an unknown name. See Note [Slice 11
+-- MCP symbol search, document symbols and call hierarchy].
+mcpCallIncoming :: WorkspaceEpoch -> String -> Either String [(String, Span)]
+mcpCallIncoming ep name
+  | null name = Left ("symbol-bad-query: "
+                      ++ "call_incoming needs a non-empty symbol")
+  | otherwise = case lookupDeclByName ep name of
+      Nothing -> Left ("symbol-unknown-symbol: unknown symbol: " ++ name)
+      Just d ->
+        let allDecls = Map.elems (epDecls ep)
+            callers = nub
+              [declName c | c <- allDecls
+                         , name `elem` freeRefsOf (declBody c)
+                         , declName c /= name]
+        in Right [(c, spanOf (declFile d) c) | c <- sort callers]
+  where
+    freeRefsOf body = either (const []) freeFunRefs (parseExpr body)
+    spanOf f n2 = case lookupDeclByName ep n2 of
+      Just r -> declSpan r
+      Nothing -> nullSpan f
+
+-- | Outgoing calls over one epoch: @(callee, span)@ for every home
+-- declaration the target's body references, sorted by name, or the
+-- structured refusal for an unknown name. See Note [Slice 11 MCP
+-- symbol search, document symbols and call hierarchy].
+mcpCallOutgoing :: WorkspaceEpoch -> String -> Either String [(String, Span)]
+mcpCallOutgoing ep name
+  | null name = Left ("symbol-bad-query: "
+                      ++ "call_outgoing needs a non-empty symbol")
+  | otherwise = case lookupDeclByName ep name of
+      Nothing -> Left ("symbol-unknown-symbol: unknown symbol: " ++ name)
+      Just d ->
+        let callees = nub (either (const []) freeFunRefs
+                             (parseExpr (declBody d)))
+            known = [c | c <- callees
+                       , lookupDeclByName ep c /= Nothing]
+        in Right [(c, spanOf (declFile d) c) | c <- sort known]
+  where
+    spanOf f n2 = case lookupDeclByName ep n2 of
+      Just r -> declSpan r
+      Nothing -> nullSpan f
+
 -- | The ten normative MCP method names: the six speculation tools plus
 -- the Slice 4 code-intelligence tools (@ghcd.diagnostics@,
 -- @ghcd.definition@, @ghcd.references@) and the posted-snapshot paused
@@ -870,10 +1021,14 @@ toolNames =
 -- (@ghcd.rename_plan@, @ghcd.tokens_full@). They stay out of
 -- @tools/list@, which reports exactly the ten normative tools (see
 -- Note [Position and shadow evaluation methods] and Note [Slice 10
--- MCP rename and token methods] in 'GhcdMcpJsonRpc').
+-- MCP rename and token methods] in 'GhcdMcpJsonRpc', and Note
+-- [Slice 11 MCP symbol search, document symbols and call hierarchy]
+-- above).
 extraCallTools :: [String]
 extraCallTools =
-  ["ghcd.type_at", "ghcd.eval_shadow", "ghcd.rename_plan", "ghcd.tokens_full"]
+  ["ghcd.type_at", "ghcd.eval_shadow", "ghcd.rename_plan", "ghcd.tokens_full"
+  , "ghcd.workspace_symbol", "ghcd.document_symbols", "ghcd.call_prepare"
+  , "ghcd.call_incoming", "ghcd.call_outgoing"]
 
 -- ---------------------------------------------------------------------------
 -- Slice 4 code-intelligence tools

@@ -31,13 +31,15 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
 import GreenCst (chunkModule, renderGreenCst)
 import LspServer (RenameRefusal (..), emptyWorkspace, handleJson,
                       isExitRequest, newServer, workspaceAddFile,
-                      workspaceApplyDeclEdit, workspaceCompletionAt,
-                      workspaceDefinitionAt, workspaceDiagnostics,
-                      workspaceDiagnosticsFor, workspacePlanEdit,
+                      workspaceApplyDeclEdit, workspaceCallIncoming,
+                      workspaceCallOutgoing, workspaceCallPrepare,
+                      workspaceCompletionAt, workspaceDefinitionAt,
+                      workspaceDiagnostics, workspaceDiagnosticsFor,
+                      workspaceDocumentSymbols, workspacePlanEdit,
                       workspacePrepareRename, workspacePrepareRenameIn,
                       workspaceReferencesAt, workspaceRefreshDiagnostics,
-                      workspaceRename, workspaceTokensDelta,
-                      workspaceTokensFull)
+                      workspaceRename, workspaceSymbol,
+                      workspaceTokensDelta, workspaceTokensFull)
 import GhcdSlice9 (BootIface (..), detectCycle, resolveClosure)
 import SidecarShard (decodeShardSummary, emptyShard, encodeShardSummary,
                      validateShard)
@@ -59,8 +61,11 @@ import qualified GhcdMcpJson as McpJson
 import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
 import GhcdMcpTypes (NameSpaceTag (NsValue), Span (..), symIdOf)
 import GhcdMcpTools (McpRenamePlan (..), extraCallTools, mcpAbiDirty,
-                             mcpMultiDirty, mcpPrepareRename, mcpRenamePlan,
-                             mcpSymbolReferencesAt, mcpTokensFull,
+                             mcpCallIncoming, mcpCallOutgoing,
+                             mcpCallPrepare, mcpDocumentSymbols,
+                             mcpMultiDirty, mcpPrepareRename,
+                             mcpRenamePlan, mcpSymbolReferencesAt,
+                             mcpTokensFull, mcpWorkspaceSymbol,
                              parseWorkspaceFile, toolNames)
 
 -- Note [Unified CLI dispatch]
@@ -800,6 +805,11 @@ toolDesc name
   | name == "ghcd.dap_inspect" = "Validate and canonicalize a posted paused-thread snapshot"
   | name == "ghcd.type_at" = "Resolve a file line to its innermost declaration and signature"
   | name == "ghcd.eval_shadow" = "Describe an expression against the shadow epoch without forcing"
+  | name == "ghcd.workspace_symbol" = "Substring symbol search across home modules"
+  | name == "ghcd.document_symbols" = "Document symbols with ranges for one file"
+  | name == "ghcd.call_prepare" = "Call-hierarchy prepare for a file position"
+  | name == "ghcd.call_incoming" = "Incoming calls for a home symbol"
+  | name == "ghcd.call_outgoing" = "Outgoing calls for a home symbol"
   | otherwise = "ghcd tool"
 
 -- | Dispatch one @tools/call@: @{"name", "arguments"}@ against the real
@@ -1130,6 +1140,83 @@ selfCheck = do
                                        ++ show mcpEpId ++ "\"") t
                        Nothing -> False
             in (prepOk, planOk, failOk)
+      slice11Probes = [(l, c) | l <- [1 .. 5], c <- [0 .. 20]]
+      slice11Hit = case [(l, c) | (l, c) <- slice11Probes
+                                , (f, _dl, _dc) <- workspaceDefinitionAt slice9Ws 2 l c
+                                , f == 1] of
+        (h : _restHits) -> Just h
+        [] -> Nothing
+      slice11SymHits = workspaceSymbol slice9Ws "help"
+      slice11SymOk =
+        [(f, b) | (f, b, _sl, _sc) <- slice11SymHits] == [(1, "helper")]
+        && workspaceSymbol slice9Ws "" == []
+        && workspaceSymbol slice9Ws "zzz-no-such-binder" == []
+        && workspaceSymbol slice9Ws "hel"
+             == workspaceSymbol slice9Ws "hel"
+      slice11DocOk = case workspaceDocumentSymbols slice9Ws 1 of
+        Just rows ->
+          map (\(b, _k, _sl, _sc, _el, _ec) -> b) rows == ["helper"]
+          && workspaceDocumentSymbols slice9Ws 9 == Nothing
+        Nothing -> False
+      (slice11PrepOk, slice11CallOk) = case slice11Hit of
+        Nothing -> (False, False)
+        Just (l, c) ->
+          let prepOk = workspaceCallPrepare slice9Ws 2 l c
+                         == (case workspaceDefinitionAt slice9Ws 2 l c of
+                               ((f, dl, dc) : _) -> Just (f, "helper", dl, dc)
+                               [] -> Nothing)
+              incoming = workspaceCallIncoming slice9Ws "helper"
+              incomingOk = [(f, b) | (f, b, _sl, _sc) <- incoming]
+                             == [(2, "main")]
+              outgoing = workspaceCallOutgoing slice9Ws "main"
+              outgoingOk = [(f, b) | (f, b, _sl, _sc) <- outgoing]
+                             == [(1, "helper")]
+              outgoingUnknown = workspaceCallOutgoing slice9Ws "zzz" == []
+              incomingUnknown = workspaceCallIncoming slice9Ws "zzz" == []
+          in (prepOk, incomingOk && outgoingOk
+                      && outgoingUnknown && incomingUnknown)
+      slice11FailOk =
+        workspaceCallPrepare slice9Ws 9 1 1 == Nothing
+        && workspaceCallPrepare slice9Ws 2 0 0 == Nothing
+        && workspaceCallPrepare slice9Ws 2 (-1) 3 == Nothing
+        && workspaceCallPrepare slice9Ws 2 99 1 == Nothing
+        && workspaceDocumentSymbols slice9Ws 9 == Nothing
+      (slice11McpSymOk, slice11McpDocOk, slice11McpCallOk,
+       slice11McpFailOk) =
+        case mcpEpFound of
+          Nothing -> (False, False, False, False)
+          Just mcpEp ->
+            let symOk = case mcpWorkspaceSymbol mcpEp "M" 100 of
+                  Right hits ->
+                    sort [n | (n, _sp) <- hits] == ["incM", "useM"]
+                  Left _e -> False
+                emptyOk = case mcpWorkspaceSymbol mcpEp "" 100 of
+                  Left _e -> True
+                  Right _hits -> False
+                docOk = case mcpDocumentSymbols mcpEp "LibM.hs" of
+                  Just syms -> [n | (n, _sp) <- syms] == ["incM"]
+                  Nothing -> False
+                docUnknown = mcpDocumentSymbols mcpEp "Nope.hs" == Nothing
+                prepOk = case mcpCallPrepare mcpEp "AppM.hs" 3 7 of
+                  Right (name, _sp) -> name == "useM"
+                  Left _e -> False
+                incomingOk = case mcpCallIncoming mcpEp "incM" of
+                  Right callers -> [n | (n, _sp) <- callers] == ["useM"]
+                  Left _e -> False
+                outgoingOk = case mcpCallOutgoing mcpEp "useM" of
+                  Right callees -> [n | (n, _sp) <- callees] == ["incM"]
+                  Left _e -> False
+                failOk =
+                  mcpCallPrepare mcpEp "Nope.hs" 1 1
+                    == Left "symbol-unknown-file: unknown file: Nope.hs"
+                  && mcpCallPrepare mcpEp "LibM.hs" 0 1
+                       == Left ("symbol-bad-position: "
+                                ++ "call_prepare needs a positive line "
+                                ++ "and non-negative col")
+                  && mcpCallIncoming mcpEp "Nope" /= Right []
+                  && mcpCallOutgoing mcpEp "" /= Right []
+            in (symOk && emptyOk, docOk && docUnknown, prepOk && incomingOk
+                && outgoingOk, failOk)
       legs = [("green-cst-roundtrip", roundTrip), ("lsp-initialize", lspOk),
               ("dap-codec", dapOk), ("dap-engine-threads", engineOk),
               ("dap-engine-continue", bpOk && continueOk),
@@ -1150,7 +1237,12 @@ selfCheck = do
               ("slice10-fail-closed", slice10FailOk),
               ("slice10-tokens", slice10TokensOk),
               ("slice10-mcp", slice10McpPrepOk && slice10McpPlanOk
-                               && slice10McpFailOk)]
+                               && slice10McpFailOk),
+              ("slice11-symbol", slice11SymOk && slice11DocOk),
+              ("slice11-call", slice11PrepOk && slice11CallOk),
+              ("slice11-fail-closed", slice11FailOk),
+              ("slice11-mcp", slice11McpSymOk && slice11McpDocOk
+                               && slice11McpCallOk && slice11McpFailOk)]
   mapM_ (\(name, ok) -> putStrLn ("self-check " ++ name ++ ": " ++ if ok then "ok" else "FAIL")) legs
   if all snd legs
     then putStrLn "ghcd self-check: PASS" >> exitSuccess

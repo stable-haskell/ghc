@@ -210,6 +210,11 @@ callMethod env m params = case m of
   "ghcd.eval_shadow" -> doEvalShadow env params
   "ghcd.rename_plan" -> doRenamePlan env params
   "ghcd.tokens_full" -> doTokensFull env params
+  "ghcd.workspace_symbol" -> doWorkspaceSymbol env params
+  "ghcd.document_symbols" -> doDocumentSymbols env params
+  "ghcd.call_prepare" -> doCallPrepare env params
+  "ghcd.call_incoming" -> doCallIncoming env params
+  "ghcd.call_outgoing" -> doCallOutgoing env params
   "ghcd.commit_overlay" -> doCommit env params
   "ghcd.status" -> doStatus env
   _unknown -> pure (Left (-32601, "method not found: " ++ m, Nothing))
@@ -541,6 +546,138 @@ doTokensFull env params = case (getNum "epoch" params, getStr "file" params) of
           Left _badTokens -> pure (srvErr "tokens encode failed")
   _otherwise ->
     pure (Left (-32602, "tokens_full needs epoch/file", Nothing))
+
+-- Note [Slice 11 MCP symbol search, document symbols and call hierarchy methods]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @ghcd.workspace_symbol@, @ghcd.document_symbols@, @ghcd.call_prepare@,
+-- @ghcd.call_incoming@ and @ghcd.call_outgoing@ are dispatcher methods
+-- over the same resident epoch store as the ten listed tools,
+-- additionally reachable through @tools/call@ (see 'extraCallTools'
+-- in 'GhcdMcpTools'); @tools/list@ keeps reporting exactly the ten
+-- normative tools. All five are pure epoch queries: a refused lookup
+-- mutates nothing. @workspace_symbol@ takes @epoch\/query\/limit@:
+-- a missing or empty query is @-32602@, an unknown epoch keeps the
+-- dispatcher code (@-32000@). @document_symbols@ takes @epoch\/file@:
+-- an unknown file is @-32602@. @call_prepare@ takes
+-- @epoch\/file\/line\/col@: unknown files, invalid positions and span
+-- misses are @-32602@, unknown epochs keep @-32000@.
+-- @call_incoming@\/@call_outgoing@ take @epoch\/symbol@: a missing or
+-- empty symbol is @-32602@, an unknown epoch or unresolvable symbol
+-- keeps @-32000@. A missing parameter is @-32602@.
+--
+-- See Note [Slice 11 MCP symbol search, document symbols and call
+-- hierarchy] in 'GhcdMcpTools'.
+doWorkspaceSymbol :: RpcEnv -> JVal -> IO RpcResult
+doWorkspaceSymbol env params =
+  case (getNum "epoch" params, getStr "query" params) of
+    (Just e, Just q) -> do
+      mep <- lookupEpoch (rpcStore env) (ep e)
+      case mep of
+        Nothing -> pure (srvErr "unknown epoch")
+        Just wep ->
+          let limit = maybe 100 fromInteger (getNum "limit" params)
+          in case mcpWorkspaceSymbol wep q limit of
+            Left err -> pure (Left (-32602, err, Nothing))
+            Right hits -> pure (Right (jObj
+              [ ("symbols", jArr [jObj [("name", jStr n)
+                                      , ("file", jStr (spanFile sp))
+                                      , ("span", jStr (spanToString sp))]
+                                 | (n, sp) <- hits]) ]))
+    (Just _e, Nothing) ->
+      pure (Left (-32602, "workspace_symbol needs epoch/query", Nothing))
+    (Nothing, _q) ->
+      pure (Left (-32602, "workspace_symbol needs epoch/query", Nothing))
+
+doDocumentSymbols :: RpcEnv -> JVal -> IO RpcResult
+doDocumentSymbols env params =
+  case (getNum "epoch" params, getStr "file" params) of
+    (Just e, Just f) -> do
+      mep <- lookupEpoch (rpcStore env) (ep e)
+      case mep of
+        Nothing -> pure (srvErr "unknown epoch")
+        Just wep -> case mcpDocumentSymbols wep f of
+          Nothing -> pure (Left (-32602, "unknown file: " ++ f, Nothing))
+          Just syms -> pure (Right (jObj
+            [ ("symbols", jArr [jObj [("name", jStr n)
+                                    , ("file", jStr (spanFile sp))
+                                    , ("span", jStr (spanToString sp))]
+                               | (n, sp) <- syms]) ]))
+    _otherwise ->
+      pure (Left (-32602, "document_symbols needs epoch/file", Nothing))
+
+doCallPrepare :: RpcEnv -> JVal -> IO RpcResult
+doCallPrepare env params =
+  case (getNum "epoch" params, getStr "file" params,
+        getNum "line" params, getNum "col" params) of
+    (Just e, Just f, Just l, Just c) -> do
+      mep <- lookupEpoch (rpcStore env) (ep e)
+      case mep of
+        Nothing -> pure (srvErr "unknown epoch")
+        Just wep -> case mcpCallPrepare wep f (fromInteger l)
+                                           (fromInteger c) of
+          Left err
+            | "symbol-bad-position" `isPrefixOf` err
+              || "symbol-unknown-file" `isPrefixOf` err
+              || "symbol-no-symbol" `isPrefixOf` err ->
+                pure (Left (-32602, err, Nothing))
+            | otherwise -> pure (srvErr err)
+          Right (name, sp) -> pure (Right (jObj
+            [ ("name", jStr name)
+            , ("file", jStr (spanFile sp))
+            , ("span", jStr (spanToString sp)) ]))
+    _otherwise ->
+      pure (Left (-32602, "call_prepare needs epoch/file/line/col"
+                 , Nothing))
+
+doCallIncoming :: RpcEnv -> JVal -> IO RpcResult
+doCallIncoming env params =
+  case (getNum "epoch" params, getStr "symbol" params) of
+    (Just e, Just sym)
+      | not (null sym) -> do
+          mep <- lookupEpoch (rpcStore env) (ep e)
+          case mep of
+            Nothing -> pure (srvErr "unknown epoch")
+            Just wep -> case mcpCallIncoming wep sym of
+              Left err
+                | "symbol-bad-query" `isPrefixOf` err ->
+                    pure (Left (-32602, err, Nothing))
+                | otherwise -> pure (srvErr err)
+              Right callers -> pure (Right (jObj
+                [ ("symbol", jStr sym)
+                , ("callers", jArr [jObj [("name", jStr n)
+                                         , ("file", jStr (spanFile sp))
+                                         , ("span", jStr (spanToString sp))]
+                                    | (n, sp) <- callers]) ]))
+    (Just _e, Just _sym) ->
+      pure (Left (-32602, "call_incoming needs a non-empty symbol"
+                 , Nothing))
+    _otherwise ->
+      pure (Left (-32602, "call_incoming needs epoch/symbol", Nothing))
+
+doCallOutgoing :: RpcEnv -> JVal -> IO RpcResult
+doCallOutgoing env params =
+  case (getNum "epoch" params, getStr "symbol" params) of
+    (Just e, Just sym)
+      | not (null sym) -> do
+          mep <- lookupEpoch (rpcStore env) (ep e)
+          case mep of
+            Nothing -> pure (srvErr "unknown epoch")
+            Just wep -> case mcpCallOutgoing wep sym of
+              Left err
+                | "symbol-bad-query" `isPrefixOf` err ->
+                    pure (Left (-32602, err, Nothing))
+                | otherwise -> pure (srvErr err)
+              Right callees -> pure (Right (jObj
+                [ ("symbol", jStr sym)
+                , ("callees", jArr [jObj [("name", jStr n)
+                                         , ("file", jStr (spanFile sp))
+                                         , ("span", jStr (spanToString sp))]
+                                    | (n, sp) <- callees]) ]))
+    (Just _e, Just _sym) ->
+      pure (Left (-32602, "call_outgoing needs a non-empty symbol"
+                 , Nothing))
+    _otherwise ->
+      pure (Left (-32602, "call_outgoing needs epoch/symbol", Nothing))
 
 -- Note [Position and shadow evaluation methods]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
