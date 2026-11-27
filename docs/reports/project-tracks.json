@@ -569,7 +569,7 @@
       "status": "ACTIVE",
       "title": "End-to-End Flagship Applications (cabal-install, ghcup, pandoc, simplex-chat, cardano-node, alex, happy, hscolour, ShellCheck)",
       "depends_on": [
-        "stackage-conformance",
+        "testsuite-pixel",
         "mstg-multibackend"
       ],
       "short_title": "Flagship Apps (Cabal/Pandoc)",

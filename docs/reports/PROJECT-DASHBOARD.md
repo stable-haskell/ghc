@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `5df81804b` - master - Generated 2026-11-27 08:51 UTC.
+HEAD `fb917b7a3` - master - Generated 2026-11-27 09:05 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 18 dirs (97.2% retired)
 - TODO: 143 / 164 (87.2% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 212 commits / 24h; 22 worktrees tracked
+- Fleet: 218 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 212 commits; 7d: 640; 14d: 950; 28d: 1727; 56d: 4927; Since 2026-08-20: 7,423 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 218 commits; 7d: 646; 14d: 956; 28d: 1733; 56d: 4933; Since 2026-08-20: 7,429 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -93,6 +93,12 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `fb917b7a3` 2026-11-27 17:36 [GEN] feat(ghcd): Slice 11 workspace symbol search, document symbols and call hierarchy
+- `f6a200ecd` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 23B perf/safeHaskell/codeGen pixel bucket (Slot 2A)
+- `0fb305af8` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 22B perf/compiler pixel bucket via tarball-backed closure (Slot 2A)
+- `8771dcd12` 2026-11-27 17:31 [PERF] perf(compiler,w43): merge single-use chained-add constants into one ldc
+- `2679bde96` 2026-11-27 17:15 [PERF] perf(rts,w43): outline ByteArray double epoch+locked tail under FreqInlineSize
+- `f58a375cd` 2026-11-27 17:55 [GEN] dashboard: add L4 Release & Distribution tier to Dependency Graph
 - `5df81804b` 2026-11-27 17:42 [GEN] chore(dashboard): render inline Markdown (code/bold/italic) in Open & Distant TODOs Section and Item cells
 - `6d7364ac1` 2026-11-27 17:41 [GEN] docs(todo): check off 5 completed TODOs and classify remaining open items truthfully on dashboard
 - `bf3420233` 2026-11-27 17:31 [GEN] fix(dashboard): enforce >=6-day gap before final heatmap date label so 11-26/11-27 never overlap
@@ -123,12 +129,6 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 - `46c7f30a3` 2026-11-27 14:38 [GEN] Lane 38: unified GHC.* umbrella hierarchy check (INV-QUAL-001)
 - `bc41f0e22` 2026-11-27 14:38 [PIXEL] Lane 36: PureTH testsuite-matrix bridge unblocks th/qq pixels
 - `6f37a74f1` 2026-11-27 14:17 [GEN] fix(dashboard): remove DOM appendChild in Gantt mousemove so hover resets cleanly on mouseleave
-- `5931a7cb6` 2026-11-27 14:12 [GEN] Gantt interactive UX v2: titles, hover auto-expand, dep highlight, live progress
-- `1f6b7edac` 2026-11-27 13:44 [GEN] feat(ghcd): Slice 8 cross-module definition, references and completion
-- `eeb006fff` 2026-11-27 13:43 [CAS/IR] feat(pkg-cas): Slice 6 deterministic GC and corruption fuzzing
-- `1b163460b` 2026-11-27 13:37 [PERF] perf(rts,w43): delegate StmTxn.scrubForPool cold arms to shared reset helpers
-- `588d889e4` 2026-11-27 14:01 [GEN] Lane 34: PowerPC64 NCG Slice 2 (IEEE-754 FPR, tail calls, ELFv2 frames)
-- `d342542cc` 2026-11-27 14:01 [GEN] Lane 33: additive-first GHC upstream rebase patch-surface auditor
 
 ## Dependency Graph
 
@@ -177,7 +177,7 @@ flowchart LR
     cas-declscc --> mstg-multibackend
     testsuite-pixel --> stackage-conformance
     mstg-multibackend --> stackage-conformance
-    stackage-conformance --> flagship-apps
+    testsuite-pixel --> flagship-apps
     mstg-multibackend --> flagship-apps
     stackage-conformance --> release-distribution
     flagship-apps --> release-distribution
@@ -191,9 +191,9 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 21.1h (done ~2026-11-28 05:59 UTC); total work: 48.5h; effective parallelism: 2.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 19.8h (done ~2026-11-28 04:55 UTC); total work: 48.5h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calibrated ETA ~15.5h.
+Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calibrated ETA ~14.5h.
 
 - mstg-multibackend/mb-canon-exec: +0h00m -> +3h00m on BuildLock-1 [P1 H 180m]
 - zero-io-pkg-cas/pkgcas-p1-default: +0h00m -> +0h19m on Local-1 [P0 M 19m (raw 30m · M 0.65x)]
@@ -207,18 +207,24 @@ Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calib
 - jvm-performance/perf-w41-promo: +3h00m -> +4h30m on BuildLock-1 [P2 H 90m]
 - mstg-multibackend/mb-dotnet: +3h00m -> +3h19m on Local-1 [P1 M 19m (raw 30m · M 0.65x)]
 - jvm-performance/perf-tier5: +4h30m -> +6h30m on BuildLock-1 [P2 H 120m]
+- flagship-apps/flag-cardano: +8h19m -> +9h37m on Local-1 [P2 M 78m (raw 120m · M 0.65x)]
+- flagship-apps/flag-simplex: +8h19m -> +9h17m on Local-2 [P2 M 58m (raw 90m · M 0.65x)]
 - ccs-profiling/ccs-prof-ways: +8h19m -> +16h38m on Remote-2 [P2 X 499m (raw 240m · X 2.08x)]
 - flagship-apps/flag-ghcup: +10h23m -> +10h42m on Local-1 [P2 M 19m (raw 30m · M 0.65x)]
 - stackage-conformance/stackage-pixel: +10h23m -> +18h42m on Remote-1 [P2 X 499m (raw 240m · X 2.08x)] [critical]
-- flagship-apps/flag-cardano: +18h42m -> +20h00m on Local-1 [P2 M 78m (raw 120m · M 0.65x)] [critical]
-- flagship-apps/flag-simplex: +18h42m -> +19h40m on Local-2 [P2 M 58m (raw 90m · M 0.65x)]
-- release-distribution/dist-relocatable-archives: +20h00m -> +20h29m on Local-1 [P2 M 29m (raw 45m · M 0.65x)] [critical]
-- release-distribution/dist-deb-rpm-repos: +20h29m -> +21h08m on Local-1 [P2 M 39m (raw 60m · M 0.65x)] [critical]
-- release-distribution/dist-windows-macos-installers: +20h29m -> +21h08m on Local-2 [P2 M 39m (raw 60m · M 0.65x)] [critical]
-- release-distribution/dist-ghcup-channel: +20h29m -> +20h48m on Local-3 [P2 L 19m (raw 25m · L 0.75x)]
+- release-distribution/dist-relocatable-archives: +18h42m -> +19h11m on Local-1 [P2 M 29m (raw 45m · M 0.65x)] [critical]
+- release-distribution/dist-deb-rpm-repos: +19h11m -> +19h50m on Local-1 [P2 M 39m (raw 60m · M 0.65x)] [critical]
+- release-distribution/dist-windows-macos-installers: +19h11m -> +19h50m on Local-2 [P2 M 39m (raw 60m · M 0.65x)] [critical]
+- release-distribution/dist-ghcup-channel: +19h11m -> +19h30m on Local-3 [P2 L 19m (raw 25m · L 0.75x)]
 
 ## Recent master Landings
 
+- `fb917b7a3` 2026-11-27 17:36 [GEN] feat(ghcd): Slice 11 workspace symbol search, document symbols and call hierarchy
+- `f6a200ecd` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 23B perf/safeHaskell/codeGen pixel bucket (Slot 2A)
+- `0fb305af8` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 22B perf/compiler pixel bucket via tarball-backed closure (Slot 2A)
+- `8771dcd12` 2026-11-27 17:31 [PERF] perf(compiler,w43): merge single-use chained-add constants into one ldc
+- `2679bde96` 2026-11-27 17:15 [PERF] perf(rts,w43): outline ByteArray double epoch+locked tail under FreqInlineSize
+- `f58a375cd` 2026-11-27 17:55 [GEN] dashboard: add L4 Release & Distribution tier to Dependency Graph
 - `5df81804b` 2026-11-27 17:42 [GEN] chore(dashboard): render inline Markdown (code/bold/italic) in Open & Distant TODOs Section and Item cells
 - `6d7364ac1` 2026-11-27 17:41 [GEN] docs(todo): check off 5 completed TODOs and classify remaining open items truthfully on dashboard
 - `bf3420233` 2026-11-27 17:31 [GEN] fix(dashboard): enforce >=6-day gap before final heatmap date label so 11-26/11-27 never overlap
@@ -249,12 +255,6 @@ Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calib
 - `46c7f30a3` 2026-11-27 14:38 [GEN] Lane 38: unified GHC.* umbrella hierarchy check (INV-QUAL-001)
 - `bc41f0e22` 2026-11-27 14:38 [PIXEL] Lane 36: PureTH testsuite-matrix bridge unblocks th/qq pixels
 - `6f37a74f1` 2026-11-27 14:17 [GEN] fix(dashboard): remove DOM appendChild in Gantt mousemove so hover resets cleanly on mouseleave
-- `5931a7cb6` 2026-11-27 14:12 [GEN] Gantt interactive UX v2: titles, hover auto-expand, dep highlight, live progress
-- `1f6b7edac` 2026-11-27 13:44 [GEN] feat(ghcd): Slice 8 cross-module definition, references and completion
-- `eeb006fff` 2026-11-27 13:43 [CAS/IR] feat(pkg-cas): Slice 6 deterministic GC and corruption fuzzing
-- `1b163460b` 2026-11-27 13:37 [PERF] perf(rts,w43): delegate StmTxn.scrubForPool cold arms to shared reset helpers
-- `588d889e4` 2026-11-27 14:01 [GEN] Lane 34: PowerPC64 NCG Slice 2 (IEEE-754 FPR, tail calls, ELFv2 frames)
-- `d342542cc` 2026-11-27 14:01 [GEN] Lane 33: additive-first GHC upstream rebase patch-surface auditor
 
 ## Remote Hosts
 
