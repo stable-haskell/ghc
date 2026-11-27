@@ -1,0 +1,1340 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.io.ByteArrayOutputStream;
+import java.lang.foreign.Arena;
+import java.lang.foreign.SymbolLookup;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.zip.Adler32;
+import java.util.zip.CRC32;
+import java.util.zip.DataFormatException;
+import java.util.zip.Deflater;
+import java.util.zip.Inflater;
+
+/**
+ * Managed Stackage C-FFI shims: zlib, CBOR, and SQLite (lane 26).
+ *
+ * <p>Provides pure-JDK-25 replacements for the C FFI surface used by the
+ * {@code zlib}, {@code cborg}, and {@code sqlite-simple} Stackage packages,
+ * so guest Haskell code can run without JNI, {@code Unsafe}, or a native
+ * toolchain (INV-FFI-001). All compression uses {@link Deflater}/{@link
+ * Inflater} with the standard zlib wrapper (RFC 1950 framing around an RFC
+ * 1951 deflate stream), which is byte-level compatible with C zlib:
+ * streams produced here decompress with C {@code zlib}, and C {@code
+ * zlib} streams decompress here.
+ *
+ * <p>CBOR follows RFC 8949 with deterministic (shortest-form) encoding;
+ * the decoder rejects indefinite lengths, non-shortest length prefixes,
+ * over-bound allocations, and invalid UTF-8 fail-closed.
+ *
+ * <p>SQLite is a bounded in-memory prepared-statement bridge over a
+ * documented SQL subset ({@code CREATE TABLE}, {@code INSERT INTO ...
+ * VALUES (?, ...)}, {@code SELECT ... FROM ... [WHERE c = ?]}); {@link
+ * #sqliteNativeAvailable()} probes for a system {@code libsqlite3} via
+ * FFM for diagnostics, and the managed bridge is the fail-closed
+ * fallback used when the native library is absent.
+ *
+ * <p>Every entry point fails closed with {@link ShimException} (an
+ * unchecked exception) on corrupt, truncated, oversized, or misused
+ * input; no path throws raw JNI errors, crashes, or allocates
+ * unboundedly.
+ */
+public final class StackageFfiShims {
+  private StackageFfiShims() {}
+
+  /** Refusal for every corrupt/truncated/oversized/misused shim input. */
+  public static final class ShimException extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    /** Creates a refusal with the given reason. */
+    public ShimException(String reason) {
+      super(reason);
+    }
+  }
+
+  /** Hard cap on a single zlib input (fail closed above it). */
+  public static final int MAX_ZLIB_INPUT_BYTES = 64 << 20;
+  /** Hard cap on a single zlib output (stops decompression bombs). */
+  public static final int MAX_ZLIB_OUTPUT_BYTES = 256 << 20;
+  /** Hard cap on any single CBOR item payload. */
+  public static final int MAX_CBOR_ITEM_BYTES = 16 << 20;
+  /** Hard cap on CBOR nesting depth when decoding a value tree. */
+  public static final int MAX_CBOR_NESTING = 64;
+
+  // ------------------------------------------------------------------
+  // zlib (RFC 1950/1951) via java.util.zip (which is itself zlib).
+  // ------------------------------------------------------------------
+
+  private static void requireInput(byte[] src, String what) {
+    if (src == null) {
+      throw new ShimException(what + ": null input");
+    }
+    if (src.length > MAX_ZLIB_INPUT_BYTES) {
+      throw new ShimException(what + ": input " + src.length + " bytes exceeds cap");
+    }
+  }
+
+  /**
+   * Compresses {@code src} with the standard zlib wrapper at the given
+   * level (0-9, mirroring C {@code compress2}). Byte-compatible with C
+   * {@code zlib} at the same level and strategy.
+   */
+  public static byte[] compress(byte[] src, int level) {
+    requireInput(src, "compress");
+    if (level < 0 || level > 9) {
+      throw new ShimException("compress: level " + level + " out of range 0..9");
+    }
+    Deflater def = new Deflater(level, false);
+    try {
+      def.setInput(src);
+      def.finish();
+      ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(src.length + 32, 1 << 20));
+      byte[] buf = new byte[8192];
+      while (!def.finished()) {
+        int n = def.deflate(buf);
+        if (n <= 0) {
+          break;
+        }
+        out.write(buf, 0, n);
+        if (out.size() > MAX_ZLIB_OUTPUT_BYTES) {
+          throw new ShimException("compress: output exceeds cap");
+        }
+      }
+      return out.toByteArray();
+    } finally {
+      def.end();
+    }
+  }
+
+  /** Compresses {@code src} at the default level. */
+  public static byte[] compress(byte[] src) {
+    return compress(src, Deflater.DEFAULT_COMPRESSION == -1 ? 6 : Deflater.DEFAULT_COMPRESSION);
+  }
+
+  /**
+   * Decompresses one standard zlib stream, refusing truncated, corrupt,
+   * trailing-garbage, or over-cap outputs fail-closed.
+   */
+  public static byte[] decompress(byte[] src, int maxOut) {
+    requireInput(src, "decompress");
+    if (maxOut < 0 || maxOut > MAX_ZLIB_OUTPUT_BYTES) {
+      throw new ShimException("decompress: maxOut out of range");
+    }
+    Inflater inf = new Inflater(false);
+    try {
+      inf.setInput(src);
+      ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(src.length * 2, 1 << 20));
+      byte[] buf = new byte[8192];
+      while (!inf.finished()) {
+        int n;
+        try {
+          n = inf.inflate(buf);
+        } catch (DataFormatException e) {
+          throw new ShimException("decompress: corrupt stream (" + e.getMessage() + ")");
+        }
+        if (n > 0) {
+          out.write(buf, 0, n);
+          if (out.size() > maxOut) {
+            throw new ShimException("decompress: output exceeds maxOut " + maxOut);
+          }
+        } else if (inf.finished()) {
+          break;
+        } else if (inf.needsDictionary()) {
+          throw new ShimException("decompress: preset dictionary not supported");
+        } else if (inf.needsInput()) {
+          throw new ShimException("decompress: truncated stream");
+        } else {
+          throw new ShimException("decompress: stalled stream");
+        }
+      }
+      if (inf.getRemaining() != 0) {
+        throw new ShimException("decompress: " + inf.getRemaining() + " trailing bytes");
+      }
+      return out.toByteArray();
+    } finally {
+      inf.end();
+    }
+  }
+
+  /** Decompresses one zlib stream with the default output cap. */
+  public static byte[] decompress(byte[] src) {
+    return decompress(src, MAX_ZLIB_OUTPUT_BYTES);
+  }
+
+  /** CRC-32 of {@code src} as an unsigned 32-bit value (C {@code crc32}). */
+  public static long crc32(byte[] src) {
+    if (src == null) {
+      throw new ShimException("crc32: null input");
+    }
+    CRC32 c = new CRC32();
+    c.update(src);
+    return c.getValue();
+  }
+
+  /** Adler-32 of {@code src} as an unsigned 32-bit value (C {@code adler32}). */
+  public static long adler32(byte[] src) {
+    if (src == null) {
+      throw new ShimException("adler32: null input");
+    }
+    Adler32 a = new Adler32();
+    a.update(src);
+    return a.getValue();
+  }
+
+  /** Incremental zlib compressor (RFC 1950 wrapper) over chunked input. */
+  public static final class DeflateStream implements AutoCloseable {
+    private final Deflater def;
+    private final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    private long totalIn;
+    private boolean finished;
+
+    /** Creates a stream at the given level (0-9). */
+    public DeflateStream(int level) {
+      if (level < 0 || level > 9) {
+        throw new ShimException("DeflateStream: level " + level + " out of range 0..9");
+      }
+      this.def = new Deflater(level, false);
+    }
+
+    /** Feeds one chunk; refused after {@link #finish()}. */
+    public void addInput(byte[] chunk) {
+      if (chunk == null) {
+        throw new ShimException("DeflateStream: null chunk");
+      }
+      if (finished) {
+        throw new ShimException("DeflateStream: addInput after finish");
+      }
+      if (totalIn + chunk.length > MAX_ZLIB_INPUT_BYTES) {
+        throw new ShimException("DeflateStream: input exceeds cap");
+      }
+      totalIn += chunk.length;
+      def.setInput(chunk);
+      drain(false);
+    }
+
+    /** Finishes the stream and returns the compressed bytes. */
+    public byte[] finish() {
+      if (finished) {
+        throw new ShimException("DeflateStream: double finish");
+      }
+      finished = true;
+      def.finish();
+      drain(true);
+      return out.toByteArray();
+    }
+
+    private void drain(boolean atEnd) {
+      byte[] buf = new byte[8192];
+      while ((atEnd && !def.finished()) || (!atEnd && !def.needsInput())) {
+        int n = def.deflate(buf);
+        if (n <= 0) {
+          if (def.finished() || (!atEnd && def.needsInput())) {
+            break;
+          }
+          throw new ShimException("DeflateStream: stalled stream");
+        }
+        out.write(buf, 0, n);
+        if (out.size() > MAX_ZLIB_OUTPUT_BYTES) {
+          throw new ShimException("DeflateStream: output exceeds cap");
+        }
+      }
+    }
+
+    @Override
+    public void close() {
+      def.end();
+    }
+  }
+
+  /** Incremental zlib decompressor over chunked input. */
+  public static final class InflateStream implements AutoCloseable {
+    private final Inflater inf = new Inflater(false);
+    private final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    private boolean finished;
+
+    /** Creates an empty decompression stream. */
+    public InflateStream() {}
+
+    /** Feeds one chunk; refused after {@link #finish(int)}. */
+    public void addInput(byte[] chunk) {
+      if (chunk == null) {
+        throw new ShimException("InflateStream: null chunk");
+      }
+      if (finished) {
+        throw new ShimException("InflateStream: addInput after finish");
+      }
+      inf.setInput(chunk);
+      pump(Integer.MAX_VALUE, false);
+    }
+
+    /**
+     * Finishes the stream, refusing truncated/corrupt/over-cap output,
+     * and returns the decompressed bytes.
+     */
+    public byte[] finish(int maxOut) {
+      if (maxOut < 0 || maxOut > MAX_ZLIB_OUTPUT_BYTES) {
+        throw new ShimException("InflateStream: maxOut out of range");
+      }
+      if (finished) {
+        throw new ShimException("InflateStream: double finish");
+      }
+      finished = true;
+      pump(maxOut, true);
+      if (!inf.finished()) {
+        throw new ShimException("InflateStream: truncated stream");
+      }
+      return out.toByteArray();
+    }
+
+    private void pump(int maxOut, boolean atEnd) {
+      byte[] buf = new byte[8192];
+      while (!inf.finished()) {
+        int n;
+        try {
+          n = inf.inflate(buf);
+        } catch (DataFormatException e) {
+          throw new ShimException("InflateStream: corrupt stream (" + e.getMessage() + ")");
+        }
+        if (n > 0) {
+          out.write(buf, 0, n);
+          if (out.size() > maxOut || out.size() > MAX_ZLIB_OUTPUT_BYTES) {
+            throw new ShimException("InflateStream: output exceeds cap");
+          }
+        } else if (inf.finished()) {
+          return;
+        } else if (inf.needsDictionary()) {
+          throw new ShimException("InflateStream: preset dictionary not supported");
+        } else if (inf.needsInput()) {
+          if (atEnd) {
+            throw new ShimException("InflateStream: truncated stream");
+          }
+          return;
+        } else {
+          throw new ShimException("InflateStream: stalled stream");
+        }
+      }
+    }
+
+    @Override
+    public void close() {
+      inf.end();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // CBOR (RFC 8949) deterministic primitives.
+  // ------------------------------------------------------------------
+
+  private static final int MAJOR_UINT = 0;
+  private static final int MAJOR_NINT = 1;
+  private static final int MAJOR_BYTES = 2;
+  private static final int MAJOR_TEXT = 3;
+  private static final int MAJOR_ARRAY = 4;
+  private static final int MAJOR_MAP = 5;
+  private static final int MAJOR_TAG = 6;
+  private static final int MAJOR_SIMPLE = 7;
+
+  private static byte[] encodeHead(int major, long value) {
+    if (value < 0) {
+      throw new ShimException("cbor: negative head argument");
+    }
+    ByteArrayOutputStream out = new ByteArrayOutputStream(9);
+    int mt = major << 5;
+    if (value < 24) {
+      out.write(mt | (int) value);
+    } else if (value < 256) {
+      out.write(mt | 24);
+      out.write((int) value);
+    } else if (value < 65536) {
+      out.write(mt | 25);
+      out.write((int) (value >>> 8));
+      out.write((int) (value & 0xFF));
+    } else if (value < 4294967296L) {
+      out.write(mt | 26);
+      out.write((int) ((value >>> 24) & 0xFF));
+      out.write((int) ((value >>> 16) & 0xFF));
+      out.write((int) ((value >>> 8) & 0xFF));
+      out.write((int) (value & 0xFF));
+    } else {
+      out.write(mt | 27);
+      for (int shift = 56; shift >= 0; shift -= 8) {
+        out.write((int) ((value >>> shift) & 0xFF));
+      }
+    }
+    return out.toByteArray();
+  }
+
+  /**
+   * Encodes any 64-bit signed integer (major type 0 for {@code v >= 0},
+   * major type 1 with argument {@code -1 - v} for {@code v < 0}).
+   */
+  public static byte[] encodeInt(long v) {
+    if (v >= 0) {
+      return encodeHead(MAJOR_UINT, v);
+    }
+    // -1 - Long.MIN_VALUE == Long.MAX_VALUE: no overflow on this path.
+    return encodeHead(MAJOR_NINT, -1 - v);
+  }
+
+  /** Encodes a byte string (major type 2) with a definite length. */
+  public static byte[] encodeBytes(byte[] payload) {
+    if (payload == null) {
+      throw new ShimException("cbor: null byte string");
+    }
+    if (payload.length > MAX_CBOR_ITEM_BYTES) {
+      throw new ShimException("cbor: byte string exceeds cap");
+    }
+    return concat(encodeHead(MAJOR_BYTES, payload.length), payload);
+  }
+
+  /** Encodes a text string (major type 3) as strict UTF-8. */
+  public static byte[] encodeText(String text) {
+    if (text == null) {
+      throw new ShimException("cbor: null text");
+    }
+    byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+    if (utf8.length > MAX_CBOR_ITEM_BYTES) {
+      throw new ShimException("cbor: text exceeds cap");
+    }
+    return concat(encodeHead(MAJOR_TEXT, utf8.length), utf8);
+  }
+
+  /** Encodes a definite-length array header for {@code size} items. */
+  public static byte[] encodeArrayHeader(long size) {
+    if (size < 0 || size > MAX_CBOR_ITEM_BYTES) {
+      throw new ShimException("cbor: array size out of range");
+    }
+    return encodeHead(MAJOR_ARRAY, size);
+  }
+
+  /** Encodes a definite-length map header for {@code size} pairs. */
+  public static byte[] encodeMapHeader(long size) {
+    if (size < 0 || size > MAX_CBOR_ITEM_BYTES) {
+      throw new ShimException("cbor: map size out of range");
+    }
+    return encodeHead(MAJOR_MAP, size);
+  }
+
+  /** Encodes a tag header (major type 6). */
+  public static byte[] encodeTag(long tag) {
+    if (tag < 0) {
+      throw new ShimException("cbor: negative tag");
+    }
+    return encodeHead(MAJOR_TAG, tag);
+  }
+
+  /** Encodes CBOR null ({@code 0xF6}). */
+  public static byte[] encodeNull() {
+    return new byte[] {(byte) 0xF6};
+  }
+
+  /** Encodes a CBOR boolean ({@code 0xF4} / {@code 0xF5}). */
+  public static byte[] encodeBool(boolean v) {
+    return new byte[] {(byte) (v ? 0xF5 : 0xF4)};
+  }
+
+  /** Concatenates already-encoded CBOR items (array/map bodies). */
+  public static byte[] concat(byte[]... parts) {
+    int total = 0;
+    for (byte[] p : parts) {
+      if (p == null) {
+        throw new ShimException("cbor: null concat part");
+      }
+      total += p.length;
+      if (total > MAX_CBOR_ITEM_BYTES + 9) {
+        throw new ShimException("cbor: concatenation exceeds cap");
+      }
+    }
+    byte[] out = new byte[total];
+    int pos = 0;
+    for (byte[] p : parts) {
+      System.arraycopy(p, 0, out, pos, p.length);
+      pos += p.length;
+    }
+    return out;
+  }
+
+  /**
+   * Strict cursor decoder over one definite-length CBOR document.
+   * Rejects indefinite lengths (additional information 31),
+   * non-shortest-form arguments, over-bound lengths, major-type
+   * mismatches, invalid UTF-8, and trailing bytes, all fail-closed.
+   */
+  public static final class CborReader {
+    private final byte[] buf;
+    private int pos;
+
+    /** Creates a reader over {@code doc} (the reference is retained). */
+    public CborReader(byte[] doc) {
+      if (doc == null) {
+        throw new ShimException("cbor: null document");
+      }
+      this.buf = doc;
+    }
+
+    /** True when every byte has been consumed. */
+    public boolean atEnd() {
+      return pos == buf.length;
+    }
+
+    /** Major type (0-7) of the next item without consuming it. */
+    public int peekMajor() {
+      if (pos >= buf.length) {
+        throw new ShimException("cbor: truncated head");
+      }
+      return (buf[pos] & 0xFF) >>> 5;
+    }
+
+    private int peekByte() {
+      if (pos >= buf.length) {
+        throw new ShimException("cbor: truncated head");
+      }
+      return buf[pos] & 0xFF;
+    }
+
+    private long readArgument(int major) {
+      if (pos >= buf.length) {
+        throw new ShimException("cbor: truncated head");
+      }
+      int head = buf[pos++] & 0xFF;
+      if ((head >>> 5) != major) {
+        throw new ShimException("cbor: major-type mismatch");
+      }
+      int ai = head & 0x1F;
+      if (ai < 24) {
+        return ai;
+      }
+      if (ai == 31) {
+        throw new ShimException("cbor: indefinite length not supported");
+      }
+      if (ai > 27) {
+        throw new ShimException("cbor: reserved additional information");
+      }
+      int width = 1 << (ai - 24);
+      if (pos + width > buf.length) {
+        throw new ShimException("cbor: truncated argument");
+      }
+      long v = 0;
+      for (int i = 0; i < width; i++) {
+        v = (v << 8) | (buf[pos++] & 0xFF);
+      }
+      // Shortest-form enforcement (RFC 8949 §4.2.1 core determinism).
+      long min;
+      if (width == 1) {
+        min = 24;
+      } else if (width == 2) {
+        min = 256;
+      } else if (width == 4) {
+        min = 65536;
+      } else {
+        min = 4294967296L;
+      }
+      if (v < 0 || v < min) {
+        throw new ShimException("cbor: non-shortest-form argument");
+      }
+      return v;
+    }
+
+    private void requireLength(long n, String what) {
+      if (n > MAX_CBOR_ITEM_BYTES) {
+        throw new ShimException("cbor: " + what + " length " + n + " exceeds cap");
+      }
+    }
+
+    /** Reads an unsigned or negative integer as a signed long. */
+    public long readInt() {
+      if (pos >= buf.length) {
+        throw new ShimException("cbor: truncated head");
+      }
+      int major = (buf[pos] & 0xFF) >>> 5;
+      if (major == MAJOR_UINT) {
+        return readArgument(MAJOR_UINT);
+      }
+      if (major == MAJOR_NINT) {
+        long n = readArgument(MAJOR_NINT);
+        if (n == Long.MAX_VALUE) {
+          return Long.MIN_VALUE;
+        }
+        return -1 - n;
+      }
+      throw new ShimException("cbor: expected int, found major " + major);
+    }
+
+    /** Reads a byte string (major type 2). */
+    public byte[] readBytes() {
+      long n = readArgument(MAJOR_BYTES);
+      requireLength(n, "byte string");
+      int len = (int) n;
+      if (pos + len > buf.length) {
+        throw new ShimException("cbor: truncated byte string");
+      }
+      byte[] out = Arrays.copyOfRange(buf, pos, pos + len);
+      pos += len;
+      return out;
+    }
+
+    /** Reads a text string (major type 3) as strict UTF-8. */
+    public String readText() {
+      long n = readArgument(MAJOR_TEXT);
+      requireLength(n, "text");
+      int len = (int) n;
+      if (pos + len > buf.length) {
+        throw new ShimException("cbor: truncated text");
+      }
+      CharsetDecoder dec = StandardCharsets.UTF_8.newDecoder()
+          .onMalformedInput(CodingErrorAction.REPORT)
+          .onUnmappableCharacter(CodingErrorAction.REPORT);
+      try {
+        String s = dec.decode(ByteBuffer.wrap(buf, pos, len)).toString();
+        pos += len;
+        return s;
+      } catch (CharacterCodingException e) {
+        throw new ShimException("cbor: invalid UTF-8 text");
+      }
+    }
+
+    /** Reads an array header (major type 4), returning the item count. */
+    public long readArrayHeader() {
+      long n = readArgument(MAJOR_ARRAY);
+      requireLength(n, "array");
+      return n;
+    }
+
+    /** Reads a map header (major type 5), returning the pair count. */
+    public long readMapHeader() {
+      long n = readArgument(MAJOR_MAP);
+      requireLength(n, "map");
+      return n;
+    }
+
+    /** Reads a tag header (major type 6), returning the tag number. */
+    public long readTag() {
+      return readArgument(MAJOR_TAG);
+    }
+
+    /** Reads CBOR null ({@code 0xF6}). */
+    public void readNull() {
+      if (pos >= buf.length) {
+        throw new ShimException("cbor: truncated simple");
+      }
+      if ((buf[pos++] & 0xFF) != 0xF6) {
+        throw new ShimException("cbor: expected null");
+      }
+    }
+
+    /** Reads a CBOR boolean ({@code 0xF4} / {@code 0xF5}). */
+    public boolean readBool() {
+      if (pos >= buf.length) {
+        throw new ShimException("cbor: truncated simple");
+      }
+      int b = buf[pos++] & 0xFF;
+      if (b == 0xF5) {
+        return true;
+      }
+      if (b == 0xF4) {
+        return false;
+      }
+      throw new ShimException("cbor: expected bool");
+    }
+  }
+
+  /** Decoded CBOR value tree (definite lengths only). */
+  public static final class CborValue {
+    /** Value kinds. */
+    public enum Kind { UINT, NINT, BYTES, TEXT, ARRAY, MAP, TAG, NULL, BOOL }
+
+    /** Kind of this value. */
+    public final Kind kind;
+    /** Integer payload for UINT/NINT, tag number for TAG. */
+    public final long num;
+    /** Payload for BYTES. */
+    public final byte[] bytes;
+    /** Payload for TEXT. */
+    public final String text;
+    /** Items for ARRAY, pairs (key, value flattened) for MAP, content for TAG. */
+    public final List<CborValue> children;
+    /** Boolean payload for BOOL. */
+    public final boolean flag;
+
+    private CborValue(Kind kind, long num, byte[] bytes, String text,
+        List<CborValue> children, boolean flag) {
+      this.kind = kind;
+      this.num = num;
+      this.bytes = bytes;
+      this.text = text;
+      this.children = children;
+      this.flag = flag;
+    }
+
+    /** Decodes exactly one value; trailing bytes are refused. */
+    public static CborValue decode(byte[] doc) {
+      CborReader r = new CborReader(doc);
+      CborValue v = decodeInto(r, 0);
+      if (!r.atEnd()) {
+        throw new ShimException("cbor: trailing bytes after value");
+      }
+      return v;
+    }
+
+    private static CborValue decodeInto(CborReader r, int depth) {
+      if (depth > MAX_CBOR_NESTING) {
+        throw new ShimException("cbor: nesting exceeds cap");
+      }
+      int major = r.peekMajor();
+      if (major == MAJOR_UINT) {
+        return new CborValue(Kind.UINT, r.readInt(), null, null, null, false);
+      }
+      if (major == MAJOR_NINT) {
+        return new CborValue(Kind.NINT, r.readInt(), null, null, null, false);
+      }
+      if (major == MAJOR_BYTES) {
+        return new CborValue(Kind.BYTES, 0, r.readBytes(), null, null, false);
+      }
+      if (major == MAJOR_TEXT) {
+        return new CborValue(Kind.TEXT, 0, null, r.readText(), null, false);
+      }
+      if (major == MAJOR_ARRAY) {
+        long n = r.readArrayHeader();
+        List<CborValue> items = new ArrayList<>((int) Math.min(n, 1024));
+        for (long i = 0; i < n; i++) {
+          items.add(decodeInto(r, depth + 1));
+        }
+        return new CborValue(Kind.ARRAY, n, null, null, items, false);
+      }
+      if (major == MAJOR_MAP) {
+        long n = r.readMapHeader();
+        List<CborValue> pairs = new ArrayList<>((int) Math.min(n * 2, 2048));
+        for (long i = 0; i < n; i++) {
+          pairs.add(decodeInto(r, depth + 1));
+          pairs.add(decodeInto(r, depth + 1));
+        }
+        return new CborValue(Kind.MAP, n, null, null, pairs, false);
+      }
+      if (major == MAJOR_TAG) {
+        long tag = r.readTag();
+        CborValue content = decodeInto(r, depth + 1);
+        List<CborValue> inner = new ArrayList<>(1);
+        inner.add(content);
+        return new CborValue(Kind.TAG, tag, null, null, inner, false);
+      }
+      if (major == MAJOR_SIMPLE) {
+        // Only null and booleans are supported simple values.
+        int b = r.peekByte();
+        if (b == 0xF6) {
+          r.readNull();
+          return new CborValue(Kind.NULL, 0, null, null, null, false);
+        }
+        if (b == 0xF4 || b == 0xF5) {
+          boolean v = r.readBool();
+          return new CborValue(Kind.BOOL, 0, null, null, null, v);
+        }
+        throw new ShimException("cbor: unsupported simple value 0x"
+            + Integer.toHexString(b));
+      }
+      throw new ShimException("cbor: bad major type");
+    }
+
+    private static String hexOf(byte[] raw) {
+      StringBuilder sb = new StringBuilder(raw.length * 2);
+      for (byte b : raw) {
+        sb.append(Character.forDigit((b >>> 4) & 0xF, 16));
+        sb.append(Character.forDigit(b & 0xF, 16));
+      }
+      return sb.toString();
+    }
+
+    /**
+     * Canonical one-line description used by the differential CLI
+     * (for example {@code array[int(1), int(2)]}).
+     */
+    public String describe() {
+      switch (kind) {
+        case UINT:
+          return "int(" + num + ")";
+        case NINT:
+          return "int(" + num + ")";
+        case BYTES:
+          return "bytes(" + hexOf(bytes) + ")";
+        case TEXT:
+          return "text(" + text + ")";
+        case ARRAY: {
+          StringBuilder sb = new StringBuilder("array[");
+          for (int i = 0; i < children.size(); i++) {
+            if (i > 0) {
+              sb.append(", ");
+            }
+            sb.append(children.get(i).describe());
+          }
+          return sb.append(']').toString();
+        }
+        case MAP: {
+          StringBuilder sb = new StringBuilder("map{");
+          for (int i = 0; i < children.size(); i += 2) {
+            if (i > 0) {
+              sb.append(", ");
+            }
+            sb.append(children.get(i).describe()).append(": ")
+                .append(children.get(i + 1).describe());
+          }
+          return sb.append('}').toString();
+        }
+        case TAG:
+          return "tag(" + num + "):" + children.get(0).describe();
+        case NULL:
+          return "null";
+        default:
+          return "bool(" + flag + ")";
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // SQLite-compatible bounded in-memory bridge.
+  // ------------------------------------------------------------------
+
+  /** Hard cap on tables per database. */
+  public static final int MAX_SQLITE_TABLES = 64;
+  /** Hard cap on columns per table. */
+  public static final int MAX_SQLITE_COLUMNS = 64;
+  /** Hard cap on rows per table. */
+  public static final int MAX_SQLITE_ROWS = 65536;
+  /** Hard cap on bound parameters per statement. */
+  public static final int MAX_SQLITE_PARAMS = 127;
+  /** Hard cap on TEXT payload characters. */
+  public static final int MAX_SQLITE_TEXT = 1 << 20;
+  /** Hard cap on BLOB payload bytes. */
+  public static final int MAX_SQLITE_BLOB = 1 << 20;
+
+  /**
+   * FFM probe for a system {@code libsqlite3} (diagnostic only).
+   * Returns true when a native library exposing {@code sqlite3_open}
+   * can be resolved through {@link SymbolLookup}; the managed bridge
+   * below is always available as the fail-closed fallback, so guest
+   * code never depends on the probe outcome.
+   */
+  @SuppressWarnings("restricted")
+  public static boolean sqliteNativeAvailable() {
+    for (String name : new String[] {"sqlite3", "libsqlite3"}) {
+      try {
+        SymbolLookup lib = SymbolLookup.libraryLookup(name, Arena.ofAuto());
+        if (lib.find("sqlite3_open").isPresent()) {
+          return true;
+        }
+      } catch (Throwable ignored) {
+        // Absent library, missing symbol, or restricted lookup:
+        // fall through to the managed bridge.
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Bounded in-memory database modelling the {@code sqlite-simple}
+   * prepared-statement lifecycle (prepare, bind, step, column, reset,
+   * finalize) over a documented SQL subset:
+   *
+   * <ul>
+   *   <li>{@code CREATE TABLE t (a, b, ...)} (column type words ignored).</li>
+   *   <li>{@code INSERT INTO t VALUES (?, ?, ...)} (one {@code ?} per column).</li>
+   *   <li>{@code SELECT c1, c2 FROM t [WHERE c = ?]} (or {@code SELECT *}).</li>
+   * </ul>
+   *
+   * <p>Cell typing is strict: a column bound as TEXT reads back as TEXT
+   * only (no SQLite affinity conversions). {@code NULL = ?} never
+   * matches, mirroring SQLite comparison semantics.
+   */
+  public static final class MemDb implements AutoCloseable {
+    private final Map<String, Table> tables = new LinkedHashMap<>();
+    private boolean closed;
+
+    /** Creates an empty database. */
+    public MemDb() {}
+
+    private void requireOpen() {
+      if (closed) {
+        throw new ShimException("sqlite: database is closed");
+      }
+    }
+
+    /** Creates a table; duplicate names are refused. */
+    public void createTable(String name, String... cols) {
+      requireOpen();
+      if (name == null || cols == null) {
+        throw new ShimException("sqlite: null table definition");
+      }
+      checkIdent(name);
+      if (tables.size() >= MAX_SQLITE_TABLES) {
+        throw new ShimException("sqlite: too many tables");
+      }
+      if (cols.length == 0 || cols.length > MAX_SQLITE_COLUMNS) {
+        throw new ShimException("sqlite: bad column count " + cols.length);
+      }
+      if (tables.containsKey(name)) {
+        throw new ShimException("sqlite: duplicate table " + name);
+      }
+      List<String> columns = new ArrayList<>(cols.length);
+      for (String c : cols) {
+        checkIdent(c);
+        if (columns.contains(c)) {
+          throw new ShimException("sqlite: duplicate column " + c);
+        }
+        columns.add(c);
+      }
+      tables.put(name, new Table(columns));
+    }
+
+    /** Prepares a statement over the documented SQL subset. */
+    public Stmt prepare(String sql) {
+      requireOpen();
+      return new Stmt(this, sql);
+    }
+
+    Table table(String name) {
+      Table t = tables.get(name);
+      if (t == null) {
+        throw new ShimException("sqlite: no such table " + name);
+      }
+      return t;
+    }
+
+    private static void checkIdent(String id) {
+      if (id == null || !id.matches("[A-Za-z_][A-Za-z0-9_]*")) {
+        throw new ShimException("sqlite: bad identifier " + id);
+      }
+    }
+
+    @Override
+    public void close() {
+      closed = true;
+    }
+  }
+
+  private static class Table {
+    final List<String> columns;
+    final List<Object[]> rows = new ArrayList<>();
+
+    Table(List<String> columns) {
+      this.columns = columns;
+    }
+
+    int columnIndex(String name) {
+      for (int i = 0; i < columns.size(); i++) {
+        if (columns.get(i).equals(name)) {
+          return i;
+        }
+      }
+      throw new ShimException("sqlite: no such column " + name);
+    }
+  }
+
+  private static final class TableRef extends Table {
+    final String refName;
+    final int arity;
+
+    TableRef(String refName, int arity) {
+      super(List.of());
+      this.refName = refName;
+      this.arity = arity;
+    }
+  }
+
+  private static final class SelectPlan {
+    Table table;
+    int[] outCols;
+    int whereCol = -1;
+  }
+
+  /** Prepared statement over the documented SQL subset. */
+  public static final class Stmt implements AutoCloseable {
+    private final MemDb db;
+    private final boolean isSelect;
+    private final Table table;
+    private final int[] outCols;
+    private final int whereCol;
+    private final int paramCount;
+    private final Object[] params;
+    private final boolean[] bound;
+    private List<Object[]> cursor;
+    private int cursorPos;
+    private boolean done;
+    private boolean closed;
+
+    Stmt(MemDb db, String sql) {
+      this.db = db;
+      List<String> toks = tokenize(sql);
+      if (toks.isEmpty()) {
+        throw new ShimException("sqlite: empty statement");
+      }
+      String head = toks.get(0).toUpperCase(Locale.ROOT);
+      if (head.equals("INSERT")) {
+        this.isSelect = false;
+        this.table = parseInsert(toks);
+        this.outCols = null;
+        this.whereCol = -1;
+        this.paramCount = table instanceof TableRef
+            ? ((TableRef) table).arity : table.columns.size();
+      } else if (head.equals("SELECT")) {
+        this.isSelect = true;
+        SelectPlan plan = parseSelect(db, toks);
+        this.table = plan.table;
+        this.outCols = plan.outCols;
+        this.whereCol = plan.whereCol;
+        this.paramCount = plan.whereCol >= 0 ? 1 : 0;
+      } else {
+        throw new ShimException("sqlite: unsupported statement " + toks.get(0));
+      }
+      if (paramCount > MAX_SQLITE_PARAMS) {
+        throw new ShimException("sqlite: too many parameters");
+      }
+      this.params = new Object[paramCount];
+      this.bound = new boolean[paramCount];
+    }
+
+    private static List<String> tokenize(String sql) {
+      if (sql == null) {
+        throw new ShimException("sqlite: null SQL");
+      }
+      String spaced = sql.replace("(", " ( ").replace(")", " ) ")
+          .replace(",", " , ").replace("=", " = ").replace(";", " ; ")
+          .replace("*", " * ").replace("?", " ? ");
+      List<String> toks = new ArrayList<>();
+      for (String t : spaced.trim().split("\\s+")) {
+        if (!t.isEmpty()) {
+          toks.add(t);
+        }
+      }
+      // Tolerate one trailing semicolon.
+      if (!toks.isEmpty() && toks.get(toks.size() - 1).equals(";")) {
+        toks.remove(toks.size() - 1);
+      }
+      for (String t : toks) {
+        if (t.equals(";")) {
+          throw new ShimException("sqlite: multiple statements not supported");
+        }
+      }
+      return toks;
+    }
+
+    private static Table parseInsert(List<String> toks) {
+      // INSERT INTO t VALUES ( ? , ? , ... )
+      if (toks.size() < 5 || !toks.get(1).equalsIgnoreCase("INTO")
+          || !toks.get(3).equalsIgnoreCase("VALUES")) {
+        throw new ShimException("sqlite: bad INSERT shape");
+      }
+      MemDb.checkIdent(toks.get(2));
+      int i = 4;
+      if (i >= toks.size() || !toks.get(i).equals("(")) {
+        throw new ShimException("sqlite: INSERT needs VALUES (...)");
+      }
+      i++;
+      int placeholders = 0;
+      boolean expectValue = true;
+      while (true) {
+        if (i >= toks.size()) {
+          throw new ShimException("sqlite: unterminated VALUES");
+        }
+        String t = toks.get(i);
+        if (t.equals(")")) {
+          if (expectValue && placeholders > 0) {
+            throw new ShimException("sqlite: trailing comma in VALUES");
+          }
+          i++;
+          break;
+        }
+        if (expectValue) {
+          if (!t.equals("?")) {
+            throw new ShimException("sqlite: only ? placeholders allowed");
+          }
+          placeholders++;
+          expectValue = false;
+        } else {
+          if (!t.equals(",")) {
+            throw new ShimException("sqlite: expected comma in VALUES");
+          }
+          expectValue = true;
+        }
+        i++;
+      }
+      if (i != toks.size()) {
+        throw new ShimException("sqlite: trailing tokens after INSERT");
+      }
+      if (placeholders == 0) {
+        throw new ShimException("sqlite: INSERT needs placeholders");
+      }
+      return new TableRef(toks.get(2), placeholders);
+    }
+
+    private static SelectPlan parseSelect(MemDb db, List<String> toks) {
+      // SELECT c1 , c2 FROM t [ WHERE c = ? ]
+      SelectPlan plan = new SelectPlan();
+      int from = -1;
+      for (int i = 1; i < toks.size(); i++) {
+        if (toks.get(i).equalsIgnoreCase("FROM")) {
+          from = i;
+          break;
+        }
+      }
+      if (from < 0 || from == 1) {
+        throw new ShimException("sqlite: bad SELECT shape");
+      }
+      if (from + 1 >= toks.size()) {
+        throw new ShimException("sqlite: SELECT needs a table");
+      }
+      MemDb.checkIdent(toks.get(from + 1));
+      Table table = db.table(toks.get(from + 1));
+      List<String> cols = new ArrayList<>();
+      for (int i = 1; i < from; i++) {
+        String t = toks.get(i);
+        if (!t.equals(",")) {
+          cols.add(t);
+        }
+      }
+      if (cols.isEmpty()) {
+        throw new ShimException("sqlite: SELECT needs columns");
+      }
+      int[] out;
+      if (cols.size() == 1 && cols.get(0).equals("*")) {
+        out = new int[table.columns.size()];
+        for (int i = 0; i < out.length; i++) {
+          out[i] = i;
+        }
+      } else {
+        out = new int[cols.size()];
+        for (int i = 0; i < cols.size(); i++) {
+          MemDb.checkIdent(cols.get(i));
+          out[i] = table.columnIndex(cols.get(i));
+        }
+      }
+      plan.table = table;
+      plan.outCols = out;
+      int rest = from + 2;
+      if (rest < toks.size()) {
+        if (rest + 4 != toks.size() || !toks.get(rest).equalsIgnoreCase("WHERE")
+            || !toks.get(rest + 2).equals("=") || !toks.get(rest + 3).equals("?")) {
+          throw new ShimException("sqlite: only WHERE c = ? supported");
+        }
+        MemDb.checkIdent(toks.get(rest + 1));
+        plan.whereCol = table.columnIndex(toks.get(rest + 1));
+      }
+      return plan;
+    }
+
+    private void requireOpen() {
+      if (closed) {
+        throw new ShimException("sqlite: statement is closed");
+      }
+    }
+
+    private void requireParam(int i) {
+      requireOpen();
+      if (i < 1 || i > paramCount) {
+        throw new ShimException("sqlite: parameter " + i + " out of range 1.."
+            + paramCount);
+      }
+    }
+
+    private Table target() {
+      if (table instanceof TableRef) {
+        TableRef ref = (TableRef) table;
+        Table real = db.table(ref.refName);
+        if (real.columns.size() != ref.arity) {
+          throw new ShimException("sqlite: INSERT arity mismatch for "
+              + ref.refName);
+        }
+        return real;
+      }
+      return table;
+    }
+
+    /** Binds an integer parameter (1-based). */
+    public void bindLong(int i, long v) {
+      requireParam(i);
+      params[i - 1] = Long.valueOf(v);
+      bound[i - 1] = true;
+    }
+
+    /** Binds a text parameter (1-based). */
+    public void bindText(int i, String v) {
+      requireParam(i);
+      if (v == null) {
+        throw new ShimException("sqlite: null TEXT binding (use bindNull)");
+      }
+      if (v.length() > MAX_SQLITE_TEXT) {
+        throw new ShimException("sqlite: TEXT binding exceeds cap");
+      }
+      params[i - 1] = v;
+      bound[i - 1] = true;
+    }
+
+    /** Binds a blob parameter (1-based, defensively copied). */
+    public void bindBlob(int i, byte[] v) {
+      requireParam(i);
+      if (v == null) {
+        throw new ShimException("sqlite: null BLOB binding (use bindNull)");
+      }
+      if (v.length > MAX_SQLITE_BLOB) {
+        throw new ShimException("sqlite: BLOB binding exceeds cap");
+      }
+      params[i - 1] = Arrays.copyOf(v, v.length);
+      bound[i - 1] = true;
+    }
+
+    /** Binds a NULL parameter (1-based). */
+    public void bindNull(int i) {
+      requireParam(i);
+      params[i - 1] = null;
+      bound[i - 1] = true;
+    }
+
+    /** Clears all bindings so the statement can be rebound. */
+    public void clearBindings() {
+      requireOpen();
+      Arrays.fill(params, null);
+      Arrays.fill(bound, false);
+    }
+
+    /**
+     * Advances the statement: for INSERT, executes once and returns
+     * false; for SELECT, returns true per matching row. Stepping past
+     * completion is sticky-DONE (returns false without re-executing,
+     * mirroring {@code sqlite3_step} after {@code SQLITE_DONE});
+     * {@link #reset()} starts a fresh execution.
+     */
+    public boolean step() {
+      requireOpen();
+      if (done) {
+        return false;
+      }
+      for (int i = 0; i < paramCount; i++) {
+        if (!bound[i]) {
+          throw new ShimException("sqlite: unbound parameter " + (i + 1));
+        }
+      }
+      if (!isSelect) {
+        Table real = target();
+        if (real.rows.size() >= MAX_SQLITE_ROWS) {
+          throw new ShimException("sqlite: table is full");
+        }
+        Object[] row = new Object[real.columns.size()];
+        for (int i = 0; i < row.length; i++) {
+          Object v = params[i];
+          row[i] = v instanceof byte[]
+              ? Arrays.copyOf((byte[]) v, ((byte[]) v).length) : v;
+        }
+        real.rows.add(row);
+        done = true;
+        return false;
+      }
+      if (cursor == null) {
+        cursor = new ArrayList<>();
+        Object wanted = paramCount == 1 ? params[0] : null;
+        for (Object[] row : table.rows) {
+          if (whereCol >= 0 && !cellEquals(row[whereCol], wanted)) {
+            continue;
+          }
+          Object[] projected = new Object[outCols.length];
+          for (int i = 0; i < outCols.length; i++) {
+            Object v = row[outCols[i]];
+            projected[i] = v instanceof byte[]
+                ? Arrays.copyOf((byte[]) v, ((byte[]) v).length)
+                : v;
+          }
+          cursor.add(projected);
+        }
+        cursorPos = 0;
+      }
+      if (cursorPos < cursor.size()) {
+        cursorPos++;
+        if (cursorPos == cursor.size()) {
+          done = true;
+        }
+        return true;
+      }
+      done = true;
+      return false;
+    }
+
+    private static boolean cellEquals(Object cell, Object wanted) {
+      if (cell == null || wanted == null) {
+        return false;
+      }
+      if (cell instanceof byte[] && wanted instanceof byte[]) {
+        return Arrays.equals((byte[]) cell, (byte[]) wanted);
+      }
+      return cell.equals(wanted);
+    }
+
+    /** Number of projected columns (SELECT); 0 for INSERT. */
+    public int columnCount() {
+      requireOpen();
+      return isSelect ? outCols.length : 0;
+    }
+
+    private Object current(int i) {
+      requireOpen();
+      if (!isSelect || cursor == null || cursorPos == 0
+          || cursorPos > cursor.size()) {
+        throw new ShimException("sqlite: no current row");
+      }
+      if (i < 0 || i >= outCols.length) {
+        throw new ShimException("sqlite: column " + i + " out of range");
+      }
+      return cursor.get(cursorPos - 1)[i];
+    }
+
+    /** Reads the current row column as an integer. */
+    public long columnLong(int i) {
+      Object v = current(i);
+      if (!(v instanceof Long)) {
+        throw new ShimException("sqlite: column " + i + " is not INTEGER");
+      }
+      return ((Long) v).longValue();
+    }
+
+    /** Reads the current row column as text. */
+    public String columnText(int i) {
+      Object v = current(i);
+      if (!(v instanceof String)) {
+        throw new ShimException("sqlite: column " + i + " is not TEXT");
+      }
+      return (String) v;
+    }
+
+    /** Reads the current row column as a blob (defensive copy). */
+    public byte[] columnBlob(int i) {
+      Object v = current(i);
+      if (!(v instanceof byte[])) {
+        throw new ShimException("sqlite: column " + i + " is not BLOB");
+      }
+      return Arrays.copyOf((byte[]) v, ((byte[]) v).length);
+    }
+
+    /** True when the current row column is NULL. */
+    public boolean columnIsNull(int i) {
+      return current(i) == null;
+    }
+
+    /** Resets the statement so it can be rebound and re-stepped. */
+    public void reset() {
+      requireOpen();
+      cursor = null;
+      cursorPos = 0;
+      done = false;
+    }
+
+    @Override
+    public void close() {
+      closed = true;
+    }
+  }
+}
