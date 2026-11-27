@@ -1,10 +1,10 @@
 {
-  "branch": "master",
+  "branch": "feat/gantt-scheduler-fix",
   "breakdown": {
     "dep_gated": 11,
-    "in_flight": 10,
+    "in_flight": 8,
     "incomplete_tracks": 11,
-    "ready_parallel": 16
+    "ready_parallel": 15
   },
   "calibration": {
     "biggest_over": {
@@ -47,19 +47,19 @@
   },
   "capacity": {
     "class_counts": {
-      "H": 9,
-      "L": 6,
-      "M": 17,
+      "H": 3,
+      "L": 4,
+      "M": 22,
       "X": 5
     },
-    "est_min_total": 3275,
-    "p0_in_flight": 2,
-    "p0_ready": 6,
-    "p0_unblockers": 8
+    "est_min_total": 2600,
+    "p0_in_flight": 1,
+    "p0_ready": 4,
+    "p0_unblockers": 5
   },
-  "commits_14d": 878,
+  "commits_14d": 879,
   "commits_24h": 190,
-  "commits_72h": 335,
+  "commits_72h": 330,
   "dep_graph": {
     "layers": {
       "cas-declscc": 1,
@@ -84,8 +84,6 @@
       "zero-io-pkg-cas": 1
     },
     "working_ids": [
-      "ccs-profiling",
-      "ghcd-daemon",
       "jvm-performance",
       "mstg-multibackend",
       "qual-consolidation",
@@ -94,17 +92,11 @@
       "zero-io-pkg-cas"
     ],
     "working_now": {
-      "ghcd-daemon": [
-        "wt-w29c: b21_3b_ccs_prof_slice7"
-      ],
-      "jvm-performance": [
-        "aarch64-darwin-4.lan: angerman         50163   0.0  0.1 435582944  15504   ??  SN    3:50PM   0:32.60 /Library/Developer/CommandLineTools/Libr"
-      ],
       "mstg-multibackend": [
         "wt-cas-s1: WO_LANE20_S390X_S2"
       ],
       "testsuite-pixel": [
-        "aarch64-darwin-3.lan: jvm-graal-normal: 2,264/10,796 (21.0%)",
+        "aarch64-darwin-3.lan: jvm-temurin-O2: 7,648/10,796 (70.8%)",
         "wt-w30: b21_2b_pixel_numeric_and_codegen"
       ]
     }
@@ -115,563 +107,552 @@
     "total": 378
   },
   "gantt": {
-    "anchor_epoch": 1795744620,
-    "anchor_utc": "2026-11-27 01:57 UTC",
+    "anchor_epoch": 1795745340,
+    "anchor_utc": "2026-11-27 02:09 UTC",
     "items": [
       {
-        "end_min": 90,
-        "est_min": 90,
-        "id": "pkgcas-p1-cutover",
-        "is_critical": false,
-        "lane": "BuildLock-1",
-        "priority": "P0",
-        "resource_class": "H",
-        "start_min": 0,
-        "state": "IN_FLIGHT",
-        "title": "WO-P1 zero-/tmp PATH=\"\" unified driver cutover",
-        "track_id": "zero-io-pkg-cas",
-        "track_title": "Zero-IO .pkg-cas Driver",
-        "window": "+0h00m -> +1h30m"
-      },
-      {
-        "end_min": 45,
-        "est_min": 45,
-        "id": "cas-wire-driver",
-        "is_critical": false,
-        "lane": "Local-1",
-        "priority": "P0",
-        "resource_class": "M",
-        "start_min": 0,
-        "state": "READY_PARALLEL",
-        "title": "Wire CoreSemHasher/MstgSccHasher into default intra-unit ghc driver",
-        "track_id": "cas-declscc",
-        "track_title": "CAS + DeclSCC Frontend",
-        "window": "+0h00m -> +0h45m"
-      },
-      {
-        "end_min": 20,
-        "est_min": 20,
-        "id": "cas-ghc-lib",
-        "is_critical": false,
-        "lane": "Local-2",
-        "priority": "P0",
-        "resource_class": "L",
-        "start_min": 0,
-        "state": "READY_PARALLEL",
-        "title": "Fold native-hs/core-sem-cas + native-hs/declscc into unified GHC.* library",
-        "track_id": "cas-declscc",
-        "track_title": "CAS + DeclSCC Frontend",
-        "window": "+0h00m -> +0h20m"
-      },
-      {
-        "end_min": 25,
-        "est_min": 25,
-        "id": "pkgcas-cpp-oracle",
-        "is_critical": false,
-        "lane": "Local-3",
-        "priority": "P0",
-        "resource_class": "L",
-        "start_min": 0,
-        "state": "READY_PARALLEL",
-        "title": "207-boot-module NativeHsCpp vs clang -E -traditional differential oracle",
-        "track_id": "zero-io-pkg-cas",
-        "track_title": "Zero-IO .pkg-cas Driver",
-        "window": "+0h00m -> +0h25m"
-      },
-      {
-        "end_min": 45,
-        "est_min": 45,
-        "id": "ghcd-jcstress",
-        "is_critical": false,
-        "lane": "Local-4",
-        "priority": "P0",
-        "resource_class": "M",
-        "start_min": 0,
-        "state": "READY_PARALLEL",
-        "title": "JCStress weak-memory litmus on DapRuntimeGate/ShadowEvalContext",
-        "track_id": "ghcd-daemon",
-        "track_title": "ghcd Daemon (LSP/DAP/MCP)",
-        "window": "+0h00m -> +0h45m"
-      },
-      {
         "end_min": 180,
-        "est_min": 180,
-        "id": "pureth-burndown",
-        "is_critical": true,
-        "lane": "Remote-1",
-        "priority": "P0",
-        "resource_class": "X",
-        "start_min": 0,
-        "state": "READY_PARALLEL",
-        "title": "Run and burn down ~334 BLOCKED TH/QuasiQuote testsuite cases",
-        "track_id": "pure-th",
-        "track_title": "PureTH (Zero iserv)",
-        "window": "+0h00m -> +3h00m"
-      },
-      {
-        "end_min": 210,
-        "est_min": 120,
-        "id": "cas-boot207",
-        "is_critical": false,
-        "lane": "BuildLock-1",
-        "priority": "P0",
-        "resource_class": "H",
-        "start_min": 90,
-        "state": "DEP_GATED",
-        "title": "207-boot-module DeclSCC cutover with -dcore-lint clean",
-        "track_id": "cas-declscc",
-        "track_title": "CAS + DeclSCC Frontend",
-        "window": "+1h30m -> +3h30m"
-      },
-      {
-        "end_min": 240,
-        "est_min": 60,
-        "id": "pureth-corpus",
-        "is_critical": true,
-        "lane": "Local-1",
-        "priority": "P0",
-        "resource_class": "M",
-        "start_min": 180,
-        "state": "DEP_GATED",
-        "title": "Qualify aeson/lens deriveJSON/makeLenses corpus",
-        "track_id": "pure-th",
-        "track_title": "PureTH (Zero iserv)",
-        "window": "+3h00m -> +4h00m"
-      },
-      {
-        "end_min": 390,
         "est_min": 180,
         "id": "mb-canon-exec",
         "is_critical": false,
         "lane": "BuildLock-1",
         "priority": "P1",
+        "ready_min": 0,
         "resource_class": "H",
-        "start_min": 210,
+        "start_min": 0,
         "state": "IN_FLIGHT",
         "title": "Canonical .hs execution across all 35 suite + NoFib cells (INV-TEST-004)",
         "track_id": "mstg-multibackend",
         "track_title": "Multibackend (CLR/Wasm/LLVM)",
-        "window": "+3h30m -> +6h30m"
+        "window": "+0h00m -> +3h00m"
       },
       {
-        "end_min": 255,
-        "est_min": 45,
-        "id": "mb-s390x",
-        "is_critical": false,
-        "lane": "Local-2",
-        "priority": "P1",
-        "resource_class": "M",
-        "start_min": 210,
-        "state": "READY_PARALLEL",
-        "title": "s390x NCG completion",
-        "track_id": "mstg-multibackend",
-        "track_title": "Multibackend (CLR/Wasm/LLVM)",
-        "window": "+3h30m -> +4h15m"
-      },
-      {
-        "end_min": 240,
+        "end_min": 30,
         "est_min": 30,
-        "id": "perf-bignum",
+        "id": "pkgcas-p1-default",
         "is_critical": false,
-        "lane": "Local-3",
-        "priority": "P2",
-        "resource_class": "M",
-        "start_min": 210,
-        "state": "READY_PARALLEL",
-        "title": "bignum arith/show below 2.0x",
-        "track_id": "jvm-performance",
-        "track_title": "JVM Perf (Waves <2x/<1x)",
-        "window": "+3h30m -> +4h00m"
-      },
-      {
-        "end_min": 240,
-        "est_min": 30,
-        "id": "perf-conc",
-        "is_critical": false,
-        "lane": "Local-4",
-        "priority": "P2",
-        "resource_class": "M",
-        "start_min": 210,
-        "state": "READY_PARALLEL",
-        "title": "mvar/stm/unsafe-downcall below 2.0x",
-        "track_id": "jvm-performance",
-        "track_title": "JVM Perf (Waves <2x/<1x)",
-        "window": "+3h30m -> +4h00m"
-      },
-      {
-        "end_min": 240,
-        "est_min": 30,
-        "id": "perf-unwind",
-        "is_critical": false,
-        "lane": "Local-5",
-        "priority": "P2",
-        "resource_class": "M",
-        "start_min": 210,
-        "state": "READY_PARALLEL",
-        "title": "exception-catch-unwind below 2.0x with O(1) unwind",
-        "track_id": "jvm-performance",
-        "track_title": "JVM Perf (Waves <2x/<1x)",
-        "window": "+3h30m -> +4h00m"
-      },
-      {
-        "end_min": 480,
-        "est_min": 90,
-        "id": "perf-w41-promo",
-        "is_critical": false,
-        "lane": "BuildLock-1",
-        "priority": "P2",
-        "resource_class": "H",
-        "start_min": 390,
-        "state": "IN_FLIGHT",
-        "title": "Wave 41 Round-2 iso-w41-01/05 promotion",
-        "track_id": "jvm-performance",
-        "track_title": "JVM Perf (Waves <2x/<1x)",
-        "window": "+6h30m -> +8h00m"
-      },
-      {
-        "end_min": 570,
-        "est_min": 90,
-        "id": "pkgcas-dynamic-too",
-        "is_critical": false,
-        "lane": "BuildLock-1",
+        "lane": "Local-1",
         "priority": "P0",
-        "resource_class": "H",
-        "start_min": 480,
-        "state": "DEP_GATED",
-        "title": "Prebuilt .pkg-cas unit loader and -dynamic-too deletion",
+        "ready_min": 0,
+        "resource_class": "M",
+        "start_min": 0,
+        "state": "IN_FLIGHT",
+        "title": "Enable WO-P1 zero-/tmp cutover by default; delete legacy temp-file path",
         "track_id": "zero-io-pkg-cas",
         "track_title": "Zero-IO .pkg-cas Driver",
-        "window": "+8h00m -> +9h30m"
+        "window": "+0h00m -> +0h30m"
       },
       {
-        "end_min": 690,
-        "est_min": 120,
-        "id": "ghcd-fuzz207",
-        "is_critical": false,
-        "lane": "BuildLock-1",
-        "priority": "P0",
-        "resource_class": "H",
-        "start_min": 570,
-        "state": "READY_PARALLEL",
-        "title": "207-boot-module GreenCst random-edit commutation fuzzing",
-        "track_id": "ghcd-daemon",
-        "track_title": "ghcd Daemon (LSP/DAP/MCP)",
-        "window": "+9h30m -> +11h30m"
-      },
-      {
-        "end_min": 630,
+        "end_min": 60,
         "est_min": 60,
         "id": "pixel-triage",
         "is_critical": false,
-        "lane": "Local-1",
+        "lane": "Local-2",
         "priority": "P1",
+        "ready_min": 0,
         "resource_class": "M",
-        "start_min": 570,
+        "start_min": 0,
         "state": "IN_FLIGHT",
         "title": "Triage and fix remaining FAIL:COMPILE + timeout cells",
         "track_id": "testsuite-pixel",
         "track_title": "Pixel Matrix (10,796)",
-        "window": "+9h30m -> +10h30m"
+        "window": "+0h00m -> +1h00m"
       },
       {
-        "end_min": 870,
-        "est_min": 300,
-        "id": "pixel-graal-o2",
-        "is_critical": true,
-        "lane": "Remote-1",
-        "priority": "P1",
-        "resource_class": "X",
-        "start_min": 570,
-        "state": "READY_PARALLEL",
-        "title": "Run jvm-graal *_run facet (--warm-worker --reuse-compile-from) and O2 (-O2) facet",
-        "track_id": "testsuite-pixel",
-        "track_title": "Pixel Matrix (10,796)",
-        "window": "+9h30m -> +14h30m"
-      },
-      {
-        "end_min": 750,
-        "est_min": 60,
-        "id": "ghcd-single-binary",
-        "is_critical": false,
-        "lane": "BuildLock-1",
-        "priority": "P0",
-        "resource_class": "H",
-        "start_min": 690,
-        "state": "DEP_GATED",
-        "title": "Single installed ghcd binary with --lsp/--dap/--mcp subcommands",
-        "track_id": "ghcd-daemon",
-        "track_title": "ghcd Daemon (LSP/DAP/MCP)",
-        "window": "+11h30m -> +12h30m"
-      },
-      {
-        "end_min": 900,
-        "est_min": 150,
-        "id": "mb-dotnet",
-        "is_critical": false,
-        "lane": "BuildLock-1",
-        "priority": "P1",
-        "resource_class": "H",
-        "start_min": 750,
-        "state": "DEP_GATED",
-        "title": ".NET 10 full 35/35 + NoFib-114 qualification",
-        "track_id": "mstg-multibackend",
-        "track_title": "Multibackend (CLR/Wasm/LLVM)",
-        "window": "+12h30m -> +15h00m"
-      },
-      {
-        "end_min": 770,
-        "est_min": 20,
-        "id": "ghcd-hls-wrapper",
-        "is_critical": false,
-        "lane": "Local-1",
-        "priority": "P0",
-        "resource_class": "L",
-        "start_min": 750,
-        "state": "IN_FLIGHT",
-        "title": "Goal 0036: Zero-Python drop-in hls / haskell-language-server-wrapper (+ ghc/cabal UX) backed by ghcd --lsp",
-        "track_id": "ghcd-daemon",
-        "track_title": "ghcd Daemon (LSP/DAP/MCP)",
-        "window": "+12h30m -> +12h50m"
-      },
-      {
-        "end_min": 800,
-        "est_min": 30,
-        "id": "ccs-frontend-wire",
-        "is_critical": false,
-        "lane": "Local-1",
-        "priority": "P2",
-        "resource_class": "M",
-        "start_min": 770,
-        "state": "IN_FLIGHT",
-        "title": "Wire -prof/-xc/.prof CLI flags via DriverPhaseHooks",
-        "track_id": "ccs-profiling",
-        "track_title": "CCS & -prof Ways",
-        "window": "+12h50m -> +13h20m"
-      },
-      {
-        "end_min": 790,
+        "end_min": 20,
         "est_min": 20,
         "id": "qual-folds",
         "is_critical": false,
-        "lane": "Local-2",
+        "lane": "Local-3",
         "priority": "P2",
+        "ready_min": 0,
         "resource_class": "L",
-        "start_min": 770,
+        "start_min": 0,
         "state": "IN_FLIGHT",
         "title": "Finish remaining native-hs/* folds into GHC.* hierarchy",
         "track_id": "qual-consolidation",
         "track_title": "Island + Flag Consolidation",
-        "window": "+12h50m -> +13h10m"
+        "window": "+0h00m -> +0h20m"
       },
       {
-        "end_min": 785,
+        "end_min": 15,
         "est_min": 15,
         "id": "qual-flags",
         "is_critical": false,
-        "lane": "Local-3",
+        "lane": "Local-4",
         "priority": "P2",
+        "ready_min": 0,
         "resource_class": "L",
-        "start_min": 770,
+        "start_min": 0,
         "state": "IN_FLIGHT",
         "title": "Retire 279 retire-commit-default/retire-dead flags",
         "track_id": "qual-consolidation",
         "track_title": "Island + Flag Consolidation",
-        "window": "+12h50m -> +13h05m"
+        "window": "+0h00m -> +0h15m"
       },
       {
-        "end_min": 785,
+        "end_min": 15,
         "est_min": 15,
         "id": "qual-notes",
         "is_critical": false,
-        "lane": "Local-4",
+        "lane": "Local-5",
         "priority": "P2",
+        "ready_min": 0,
         "resource_class": "L",
-        "start_min": 770,
+        "start_min": 0,
         "state": "IN_FLIGHT",
         "title": "Enforce Note [Title] cross-reference linter",
         "track_id": "qual-consolidation",
         "track_title": "Island + Flag Consolidation",
-        "window": "+12h50m -> +13h05m"
+        "window": "+0h00m -> +0h15m"
       },
       {
-        "end_min": 835,
-        "est_min": 45,
-        "id": "qual-unified",
+        "end_min": 30,
+        "est_min": 30,
+        "id": "ghcd-fuzz207",
         "is_critical": false,
-        "lane": "Local-2",
-        "priority": "P2",
+        "lane": "Local-6",
+        "priority": "P0",
+        "ready_min": 0,
         "resource_class": "M",
-        "start_min": 790,
-        "state": "DEP_GATED",
-        "title": "Unify into single GHC.* cabal hierarchy",
-        "track_id": "qual-consolidation",
-        "track_title": "Island + Flag Consolidation",
-        "window": "+13h10m -> +13h55m"
-      },
-      {
-        "end_min": 1040,
-        "est_min": 240,
-        "id": "ccs-prof-ways",
-        "is_critical": false,
-        "lane": "Remote-2",
-        "priority": "P2",
-        "resource_class": "X",
-        "start_min": 800,
-        "state": "DEP_GATED",
-        "title": "Unblock prof* testsuite ways in pixel matrix",
-        "track_id": "ccs-profiling",
-        "track_title": "CCS & -prof Ways",
-        "window": "+13h20m -> +17h20m"
-      },
-      {
-        "end_min": 1020,
-        "est_min": 120,
-        "id": "perf-tier5",
-        "is_critical": false,
-        "lane": "BuildLock-1",
-        "priority": "P2",
-        "resource_class": "H",
-        "start_min": 900,
-        "state": "DEP_GATED",
-        "title": "Unlock Tier-5 macro-benchmarks",
-        "track_id": "jvm-performance",
-        "track_title": "JVM Perf (Waves <2x/<1x)",
-        "window": "+15h00m -> +17h00m"
-      },
-      {
-        "end_min": 940,
-        "est_min": 40,
-        "id": "stackage-ffi",
-        "is_critical": false,
-        "lane": "Local-1",
-        "priority": "P2",
-        "resource_class": "M",
-        "start_min": 900,
+        "start_min": 0,
         "state": "READY_PARALLEL",
-        "title": "C-FFI zlib/cborg/sqlite shims",
-        "track_id": "stackage-conformance",
-        "track_title": "Stackage 9.14 Campaign",
-        "window": "+15h00m -> +15h40m"
+        "title": "207-boot-module GreenCst random-edit commutation fuzzing",
+        "track_id": "ghcd-daemon",
+        "track_title": "ghcd Daemon (LSP/DAP/MCP)",
+        "window": "+0h00m -> +0h30m"
       },
       {
-        "end_min": 1200,
+        "end_min": 300,
         "est_min": 300,
         "id": "stackage-wave5",
         "is_critical": true,
         "lane": "Remote-1",
         "priority": "P2",
+        "ready_min": 0,
         "resource_class": "X",
-        "start_min": 900,
+        "start_min": 0,
         "state": "IN_FLIGHT",
         "title": "Wave 5+ pure/core/text/containers/aeson topological package build",
         "track_id": "stackage-conformance",
         "track_title": "Stackage 9.14 Campaign",
-        "window": "+15h00m -> +20h00m"
+        "window": "+0h00m -> +5h00m"
       },
       {
-        "end_min": 1440,
+        "end_min": 75,
+        "est_min": 75,
+        "id": "pureth-pixel-unblock",
+        "is_critical": false,
+        "lane": "Remote-2",
+        "priority": "P0",
+        "ready_min": 0,
+        "resource_class": "X",
+        "start_min": 0,
+        "state": "READY_PARALLEL",
+        "title": "Unblock remaining TH/QuasiQuote testsuite cells in pixel matrix",
+        "track_id": "pure-th",
+        "track_title": "PureTH (Zero iserv)",
+        "window": "+0h00m -> +1h15m"
+      },
+      {
+        "end_min": 35,
+        "est_min": 20,
+        "id": "cas-ghc-lib",
+        "is_critical": false,
+        "lane": "Local-4",
+        "priority": "P0",
+        "ready_min": 0,
+        "resource_class": "L",
+        "start_min": 15,
+        "state": "READY_PARALLEL",
+        "title": "Fold native-hs/core-sem-cas + native-hs/declscc into unified GHC.* library",
+        "track_id": "cas-declscc",
+        "track_title": "CAS + DeclSCC Frontend",
+        "window": "+0h15m -> +0h35m"
+      },
+      {
+        "end_min": 40,
+        "est_min": 25,
+        "id": "pkgcas-cpp-ci",
+        "is_critical": false,
+        "lane": "Local-5",
+        "priority": "P0",
+        "ready_min": 0,
+        "resource_class": "M",
+        "start_min": 15,
+        "state": "READY_PARALLEL",
+        "title": "Gate .pkg-cas projection on NativeHsCpp-vs-clang differential in CI",
+        "track_id": "zero-io-pkg-cas",
+        "track_title": "Zero-IO .pkg-cas Driver",
+        "window": "+0h15m -> +0h40m"
+      },
+      {
+        "end_min": 50,
+        "est_min": 30,
+        "id": "mb-s390x-slice2",
+        "is_critical": false,
+        "lane": "Local-3",
+        "priority": "P1",
+        "ready_min": 0,
+        "resource_class": "M",
+        "start_min": 20,
+        "state": "READY_PARALLEL",
+        "title": "s390x NCG Slice 2: remaining relocation/ABI coverage",
+        "track_id": "mstg-multibackend",
+        "track_title": "Multibackend (CLR/Wasm/LLVM)",
+        "window": "+0h20m -> +0h50m"
+      },
+      {
+        "end_min": 75,
+        "est_min": 45,
+        "id": "pkgcas-dynamic-too",
+        "is_critical": false,
+        "lane": "Local-1",
+        "priority": "P0",
+        "ready_min": 30,
+        "resource_class": "M",
+        "start_min": 30,
+        "state": "DEP_GATED",
+        "title": "Prebuilt .pkg-cas unit loader and -dynamic-too deletion",
+        "track_id": "zero-io-pkg-cas",
+        "track_title": "Zero-IO .pkg-cas Driver",
+        "window": "+0h30m -> +1h15m"
+      },
+      {
+        "end_min": 55,
+        "est_min": 25,
+        "id": "ghcd-install-cutover",
+        "is_critical": false,
+        "lane": "Local-6",
+        "priority": "P0",
+        "ready_min": 30,
+        "resource_class": "M",
+        "start_min": 30,
+        "state": "DEP_GATED",
+        "title": "Cut default install over to single ghcd binary; retire legacy binaries",
+        "track_id": "ghcd-daemon",
+        "track_title": "ghcd Daemon (LSP/DAP/MCP)",
+        "window": "+0h30m -> +0h55m"
+      },
+      {
+        "end_min": 65,
+        "est_min": 30,
+        "id": "cas-default-on",
+        "is_critical": false,
+        "lane": "Local-4",
+        "priority": "P0",
+        "ready_min": 35,
+        "resource_class": "M",
+        "start_min": 35,
+        "state": "DEP_GATED",
+        "title": "Enable wired CAS driver by default; retire legacy lookup path",
+        "track_id": "cas-declscc",
+        "track_title": "CAS + DeclSCC Frontend",
+        "window": "+0h35m -> +1h05m"
+      },
+      {
+        "end_min": 80,
+        "est_min": 40,
+        "id": "stackage-ffi",
+        "is_critical": false,
+        "lane": "Local-5",
+        "priority": "P2",
+        "ready_min": 0,
+        "resource_class": "M",
+        "start_min": 40,
+        "state": "READY_PARALLEL",
+        "title": "C-FFI zlib/cborg/sqlite shims",
+        "track_id": "stackage-conformance",
+        "track_title": "Stackage 9.14 Campaign",
+        "window": "+0h40m -> +1h20m"
+      },
+      {
+        "end_min": 75,
+        "est_min": 25,
+        "id": "ccs-qual-corpus",
+        "is_critical": false,
+        "lane": "Local-3",
+        "priority": "P2",
+        "ready_min": 0,
+        "resource_class": "M",
+        "start_min": 50,
+        "state": "READY_PARALLEL",
+        "title": "Qualify CCS/-xc/.prof on flagship corpus builds",
+        "track_id": "ccs-profiling",
+        "track_title": "CCS & -prof Ways",
+        "window": "+0h50m -> +1h15m"
+      },
+      {
+        "end_min": 100,
+        "est_min": 45,
+        "id": "qual-unified",
+        "is_critical": false,
+        "lane": "Local-6",
+        "priority": "P2",
+        "ready_min": 20,
+        "resource_class": "M",
+        "start_min": 55,
+        "state": "DEP_GATED",
+        "title": "Unify into single GHC.* cabal hierarchy",
+        "track_id": "qual-consolidation",
+        "track_title": "Island + Flag Consolidation",
+        "window": "+0h55m -> +1h40m"
+      },
+      {
+        "end_min": 90,
+        "est_min": 30,
+        "id": "flag-shellcheck",
+        "is_critical": false,
+        "lane": "Local-2",
+        "priority": "P2",
+        "ready_min": 0,
+        "resource_class": "M",
+        "start_min": 60,
+        "state": "READY_PARALLEL",
+        "title": "ShellCheck full qualification",
+        "track_id": "flagship-apps",
+        "track_title": "Flagship Apps (Cabal/Pandoc)",
+        "window": "+1h00m -> +1h30m"
+      },
+      {
+        "end_min": 95,
+        "est_min": 30,
+        "id": "perf-bignum",
+        "is_critical": false,
+        "lane": "Local-4",
+        "priority": "P2",
+        "ready_min": 0,
+        "resource_class": "M",
+        "start_min": 65,
+        "state": "READY_PARALLEL",
+        "title": "bignum arith/show below 2.0x",
+        "track_id": "jvm-performance",
+        "track_title": "JVM Perf (Waves <2x/<1x)",
+        "window": "+1h05m -> +1h35m"
+      },
+      {
+        "end_min": 105,
+        "est_min": 30,
+        "id": "pureth-default-on",
+        "is_critical": false,
+        "lane": "Local-1",
+        "priority": "P0",
+        "ready_min": 75,
+        "resource_class": "M",
+        "start_min": 75,
+        "state": "DEP_GATED",
+        "title": "Enable PureTH splicing by default in jvm-unknown-java25-ghc driver",
+        "track_id": "pure-th",
+        "track_title": "PureTH (Zero iserv)",
+        "window": "+1h15m -> +1h45m"
+      },
+      {
+        "end_min": 105,
+        "est_min": 30,
+        "id": "perf-conc",
+        "is_critical": false,
+        "lane": "Local-3",
+        "priority": "P2",
+        "ready_min": 0,
+        "resource_class": "M",
+        "start_min": 75,
+        "state": "READY_PARALLEL",
+        "title": "mvar/stm/unsafe-downcall below 2.0x",
+        "track_id": "jvm-performance",
+        "track_title": "JVM Perf (Waves <2x/<1x)",
+        "window": "+1h15m -> +1h45m"
+      },
+      {
+        "end_min": 375,
+        "est_min": 300,
+        "id": "pixel-graal-o2",
+        "is_critical": false,
+        "lane": "Remote-2",
+        "priority": "P1",
+        "ready_min": 0,
+        "resource_class": "X",
+        "start_min": 75,
+        "state": "READY_PARALLEL",
+        "title": "Run jvm-graal *_run facet (--warm-worker --reuse-compile-from) and O2 (-O2) facet",
+        "track_id": "testsuite-pixel",
+        "track_title": "Pixel Matrix (10,796)",
+        "window": "+1h15m -> +6h15m"
+      },
+      {
+        "end_min": 110,
+        "est_min": 30,
+        "id": "perf-unwind",
+        "is_critical": false,
+        "lane": "Local-5",
+        "priority": "P2",
+        "ready_min": 0,
+        "resource_class": "M",
+        "start_min": 80,
+        "state": "READY_PARALLEL",
+        "title": "exception-catch-unwind below 2.0x with O(1) unwind",
+        "track_id": "jvm-performance",
+        "track_title": "JVM Perf (Waves <2x/<1x)",
+        "window": "+1h20m -> +1h50m"
+      },
+      {
+        "end_min": 270,
+        "est_min": 90,
+        "id": "perf-w41-promo",
+        "is_critical": false,
+        "lane": "BuildLock-1",
+        "priority": "P2",
+        "ready_min": 0,
+        "resource_class": "H",
+        "start_min": 180,
+        "state": "IN_FLIGHT",
+        "title": "Wave 41 Round-2 iso-w41-01/05 promotion",
+        "track_id": "jvm-performance",
+        "track_title": "JVM Perf (Waves <2x/<1x)",
+        "window": "+3h00m -> +4h30m"
+      },
+      {
+        "end_min": 240,
+        "est_min": 60,
+        "id": "mb-dotnet",
+        "is_critical": false,
+        "lane": "Local-1",
+        "priority": "P1",
+        "ready_min": 180,
+        "resource_class": "M",
+        "start_min": 180,
+        "state": "DEP_GATED",
+        "title": ".NET 10 full 35/35 + NoFib-114 qualification",
+        "track_id": "mstg-multibackend",
+        "track_title": "Multibackend (CLR/Wasm/LLVM)",
+        "window": "+3h00m -> +4h00m"
+      },
+      {
+        "end_min": 390,
+        "est_min": 120,
+        "id": "perf-tier5",
+        "is_critical": false,
+        "lane": "BuildLock-1",
+        "priority": "P2",
+        "ready_min": 270,
+        "resource_class": "H",
+        "start_min": 270,
+        "state": "DEP_GATED",
+        "title": "Unlock Tier-5 macro-benchmarks",
+        "track_id": "jvm-performance",
+        "track_title": "JVM Perf (Waves <2x/<1x)",
+        "window": "+4h30m -> +6h30m"
+      },
+      {
+        "end_min": 360,
+        "est_min": 60,
+        "id": "flag-cabal",
+        "is_critical": false,
+        "lane": "Local-1",
+        "priority": "P2",
+        "ready_min": 300,
+        "resource_class": "M",
+        "start_min": 300,
+        "state": "READY_PARALLEL",
+        "title": "cabal-install end-to-end build",
+        "track_id": "flagship-apps",
+        "track_title": "Flagship Apps (Cabal/Pandoc)",
+        "window": "+5h00m -> +6h00m"
+      },
+      {
+        "end_min": 360,
+        "est_min": 60,
+        "id": "flag-ghcup",
+        "is_critical": false,
+        "lane": "Local-2",
+        "priority": "P2",
+        "ready_min": 300,
+        "resource_class": "M",
+        "start_min": 300,
+        "state": "READY_PARALLEL",
+        "title": "ghcup end-to-end build",
+        "track_id": "flagship-apps",
+        "track_title": "Flagship Apps (Cabal/Pandoc)",
+        "window": "+5h00m -> +6h00m"
+      },
+      {
+        "end_min": 360,
+        "est_min": 60,
+        "id": "flag-pandoc",
+        "is_critical": false,
+        "lane": "Local-3",
+        "priority": "P2",
+        "ready_min": 300,
+        "resource_class": "M",
+        "start_min": 300,
+        "state": "READY_PARALLEL",
+        "title": "pandoc end-to-end document conversion",
+        "track_id": "flagship-apps",
+        "track_title": "Flagship Apps (Cabal/Pandoc)",
+        "window": "+5h00m -> +6h00m"
+      },
+      {
+        "end_min": 540,
         "est_min": 240,
         "id": "stackage-pixel",
         "is_critical": true,
         "lane": "Remote-1",
         "priority": "P2",
+        "ready_min": 300,
         "resource_class": "X",
-        "start_min": 1200,
+        "start_min": 300,
         "state": "DEP_GATED",
         "title": "Full stackage-914-conformance.json + pixel facet",
         "track_id": "stackage-conformance",
         "track_title": "Stackage 9.14 Campaign",
-        "window": "+20h00m -> +24h00m"
+        "window": "+5h00m -> +9h00m"
       },
       {
-        "end_min": 1560,
+        "end_min": 615,
+        "est_min": 240,
+        "id": "ccs-prof-ways",
+        "is_critical": false,
+        "lane": "Remote-2",
+        "priority": "P2",
+        "ready_min": 75,
+        "resource_class": "X",
+        "start_min": 375,
+        "state": "DEP_GATED",
+        "title": "Unblock prof* testsuite ways in pixel matrix",
+        "track_id": "ccs-profiling",
+        "track_title": "CCS & -prof Ways",
+        "window": "+6h15m -> +10h15m"
+      },
+      {
+        "end_min": 660,
         "est_min": 120,
         "id": "flag-cardano",
         "is_critical": true,
         "lane": "Local-1",
         "priority": "P2",
+        "ready_min": 540,
         "resource_class": "M",
-        "start_min": 1440,
+        "start_min": 540,
         "state": "DEP_GATED",
         "title": "cardano-node: ouroboros-network/consensus, cardano-ledger-*, plutus-core, cborg/nothunks, libsodium/secp256k1/blst FFM crypto, deterministic block validation + loopback sync",
         "track_id": "flagship-apps",
         "track_title": "Flagship Apps (Cabal/Pandoc)",
-        "window": "+24h00m -> +26h00m"
+        "window": "+9h00m -> +11h00m"
       },
       {
-        "end_min": 1530,
+        "end_min": 630,
         "est_min": 90,
         "id": "flag-simplex",
         "is_critical": false,
         "lane": "Local-2",
         "priority": "P2",
+        "ready_min": 540,
         "resource_class": "M",
-        "start_min": 1440,
+        "start_min": 540,
         "state": "DEP_GATED",
         "title": "simplex-chat: SMP/XFTP state machines, STM/async, aeson/attoparsec, SQLite/libsodium/TLS FFM shims, local loopback chat",
         "track_id": "flagship-apps",
         "track_title": "Flagship Apps (Cabal/Pandoc)",
-        "window": "+24h00m -> +25h30m"
-      },
-      {
-        "end_min": 1500,
-        "est_min": 60,
-        "id": "flag-cabal",
-        "is_critical": false,
-        "lane": "Local-3",
-        "priority": "P2",
-        "resource_class": "M",
-        "start_min": 1440,
-        "state": "READY_PARALLEL",
-        "title": "cabal-install end-to-end build",
-        "track_id": "flagship-apps",
-        "track_title": "Flagship Apps (Cabal/Pandoc)",
-        "window": "+24h00m -> +25h00m"
-      },
-      {
-        "end_min": 1500,
-        "est_min": 60,
-        "id": "flag-ghcup",
-        "is_critical": false,
-        "lane": "Local-4",
-        "priority": "P2",
-        "resource_class": "M",
-        "start_min": 1440,
-        "state": "READY_PARALLEL",
-        "title": "ghcup end-to-end build",
-        "track_id": "flagship-apps",
-        "track_title": "Flagship Apps (Cabal/Pandoc)",
-        "window": "+24h00m -> +25h00m"
-      },
-      {
-        "end_min": 1500,
-        "est_min": 60,
-        "id": "flag-pandoc",
-        "is_critical": false,
-        "lane": "Local-5",
-        "priority": "P2",
-        "resource_class": "M",
-        "start_min": 1440,
-        "state": "READY_PARALLEL",
-        "title": "pandoc end-to-end document conversion",
-        "track_id": "flagship-apps",
-        "track_title": "Flagship Apps (Cabal/Pandoc)",
-        "window": "+24h00m -> +25h00m"
-      },
-      {
-        "end_min": 1470,
-        "est_min": 30,
-        "id": "flag-shellcheck",
-        "is_critical": false,
-        "lane": "Local-6",
-        "priority": "P2",
-        "resource_class": "M",
-        "start_min": 1440,
-        "state": "READY_PARALLEL",
-        "title": "ShellCheck full qualification",
-        "track_id": "flagship-apps",
-        "track_title": "Flagship Apps (Cabal/Pandoc)",
-        "window": "+24h00m -> +24h30m"
+        "window": "+9h00m -> +10h30m"
       }
     ],
     "lanes": [
@@ -685,18 +666,18 @@
       "Remote-1",
       "Remote-2"
     ],
-    "makespan_min": 1560,
-    "parallelism_factor": 2.1,
-    "projected_done_utc": "2026-11-28 03:57 UTC",
+    "makespan_min": 660,
+    "parallelism_factor": 3.94,
+    "projected_done_utc": "2026-11-27 13:09 UTC",
     "slots": {
       "local_h": 1,
       "local_lm": 6,
       "remote_x": 2
     },
-    "total_work_min": 3275
+    "total_work_min": 2600
   },
-  "generated_utc": "2026-11-27 01:57 UTC",
-  "head": "291b783d8",
+  "generated_utc": "2026-11-27 02:09 UTC",
+  "head": "bcfed07a1",
   "hourly_14d": {
     "2026-10-31T00": 16,
     "2026-10-31T01": 15,
@@ -1356,7 +1337,7 @@
     "2026-11-27T07": 5,
     "2026-11-27T08": 8,
     "2026-11-27T09": 15,
-    "2026-11-27T10": 15,
+    "2026-11-27T10": 16,
     "2026-11-27T11": 0,
     "2026-11-27T12": 0,
     "2026-11-27T13": 0,
@@ -1372,10 +1353,6 @@
     "2026-11-27T23": 0
   },
   "hours_72h": [
-    {
-      "count": 6,
-      "hour": "2026-11-24T11"
-    },
     {
       "count": 2,
       "hour": "2026-11-24T12"
@@ -1657,14 +1634,18 @@
       "hour": "2026-11-27T09"
     },
     {
-      "count": 15,
+      "count": 16,
       "hour": "2026-11-27T10"
+    },
+    {
+      "count": 0,
+      "hour": "2026-11-27T11"
     }
   ],
   "islands": {
-    "current": 23,
+    "current": 22,
     "peak": 228,
-    "retired_pct": 94.9074074074074
+    "retired_pct": 95.37037037037037
   },
   "peak_hour": {
     "count": 31,
@@ -1869,6 +1850,15 @@
     "total": 10796
   },
   "recent_commits": [
+    {
+      "author": "Moritz Angermann",
+      "body": "",
+      "domain": "PERF",
+      "full_sha": "bcfed07a111cd6edc22075e5f5922a4c95fa5cba",
+      "sha": "bcfed07a1",
+      "subject": "chore(dashboard): expand micro-heatmap to 28d x 24h and cap 72h sparkline at 56px Geomean height",
+      "when": "2026-11-27 10:58"
+    },
     {
       "author": "Moritz Angermann",
       "body": "",
@@ -2183,15 +2173,6 @@
       "sha": "2e34afc9f",
       "subject": "Lane 7E: s390x NCG Slice 1 (WO-S390X-NCG-SLICE1)",
       "when": "2026-11-27 08:38"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Add UnsafeFfiFastPath: static-final capture-free JDK 25 FFM\nLinker.Option.critical(false) downcalls (abs/labs/llabs/fabs) behind a\nfail-closed exact-match eligibility gate (unsafe-only, static-only,\nallowlisted (symbol,sig) rows; INV-FFI-002 masking/lifetime preserved,\nmissing/unallowlisted fail closed to the MallocOps plan path) plus\nhit/miss-counted ForeignPtr fast install. Ship the complete + / - /\nregression triad Wave42UnsafeFfiFastPathCheck (53 cases green with\ndirect javac/java).\n\nGoal-0005-Category: none",
-      "domain": "RTS",
-      "full_sha": "977ecd9f7db807dc786aa04ef54eb5b2336ca4b7",
-      "sha": "977ecd9f7",
-      "subject": "feat(lane5e): pre-bound critical(false) ccall unsafe fast path + triad (WO-RTS-FFI-UNSAFE-DIRECT)",
-      "when": "2026-11-27 08:38"
     }
   ],
   "remotes": {
@@ -2204,18 +2185,18 @@
         "state": "idle"
       },
       {
-        "detail": "jvm-graal-normal: 2,264/10,796 (21.0%)",
+        "detail": "jvm-temurin-O2: 7,648/10,796 (70.8%)",
         "eta": "",
         "host": "aarch64-darwin-3.lan",
-        "progress_pct": 21.0,
+        "progress_pct": 70.8,
         "state": "active"
       },
       {
-        "detail": "angerman         50163   0.0  0.1 435582944  15504   ??  SN    3:50PM   0:32.60 /Library/Developer/CommandLineTools/Libr",
+        "detail": "reachable, queue idle",
         "eta": "",
         "host": "aarch64-darwin-4.lan",
         "progress_pct": null,
-        "state": "active"
+        "state": "idle"
       },
       {
         "detail": "reachable, queue idle",
@@ -2243,14 +2224,16 @@
       "delivered": [
         "CAS Slices 1-4 landed (H_sem + H_mstg content addressing, 1857 + 41 + 199 + 8 checks)",
         "DeclSCC topological frontend: 998/998 checks green across 6 targets",
-        "Store layout + hash discipline documented in CAS ADRs"
+        "Store layout + hash discipline documented in CAS ADRs",
+        "Wire CoreSemHasher/MstgSccHasher into default intra-unit ghc driver (69b9c3ee7)",
+        "207-boot-module DeclSCC/CoreSemHasher qualification (f0a32e8eb)"
       ],
       "depends_on": [
         "done-core-jvm-rts",
         "done-resumable-irs"
       ],
       "engine_pct": 100,
-      "evidence": "Slices 1-4 (1857+41+199+8) + DeclSCC 998/998 6-target green",
+      "evidence": "Slices 1-4 (1857+41+199+8) + DeclSCC 998/998 6-target green + driver wire (69b9c3ee7) + boot207 qual (f0a32e8eb)",
       "id": "cas-declscc",
       "invariants": [
         "INV-COMP-001",
@@ -2260,32 +2243,24 @@
       ],
       "missing_to_100": [
         {
-          "dep": "in-tree ghc driver team review",
-          "est_min": 45,
-          "id": "cas-wire-driver",
-          "resource_class": "M",
-          "state": "READY_PARALLEL",
-          "title": "Wire CoreSemHasher/MstgSccHasher into default intra-unit ghc driver"
-        },
-        {
-          "dep": "cas-wire-driver",
-          "est_min": 120,
-          "id": "cas-boot207",
-          "resource_class": "H",
-          "state": "DEP_GATED",
-          "title": "207-boot-module DeclSCC cutover with -dcore-lint clean"
-        },
-        {
           "dep": "none",
           "est_min": 20,
           "id": "cas-ghc-lib",
           "resource_class": "L",
           "state": "READY_PARALLEL",
           "title": "Fold native-hs/core-sem-cas + native-hs/declscc into unified GHC.* library"
+        },
+        {
+          "dep": "cas-ghc-lib",
+          "est_min": 30,
+          "id": "cas-default-on",
+          "resource_class": "M",
+          "state": "DEP_GATED",
+          "title": "Enable wired CAS driver by default; retire legacy lookup path"
         }
       ],
       "priority": "P0",
-      "prod_pct": 65,
+      "prod_pct": 80,
       "short_title": "CAS + DeclSCC Frontend",
       "sources": [
         "native-hs/core-sem-cas",
@@ -2305,14 +2280,15 @@
         "Zero-byte Info.lexicalCostCenterId landed (no per-closure size growth)",
         "Fiber causal JFR telemetry: ThunkForceEvent/SpaceLeakDetectedEvent 199/199 green",
         "CCS design ADR accepted",
-        "WO-CCS-PROF-SLICE1: runtime CostCentreStack, -xc traces, and .prof emitter (8a00c36a7)"
+        "WO-CCS-PROF-SLICE1: runtime CostCentreStack, -xc traces, and .prof emitter (8a00c36a7)",
+        "Wire -prof/-fprof-auto/-xc CLI flags via DriverPhaseHooks (dd41d2429)"
       ],
       "depends_on": [
         "done-core-jvm-rts",
         "ghcd-daemon"
       ],
-      "engine_pct": 75,
-      "evidence": "Zero-byte CID + JFR 199/199 + CostCentreStack/-xc/.prof slice landed (8a00c36a7)",
+      "engine_pct": 85,
+      "evidence": "Zero-byte CID + JFR 199/199 + CostCentreStack/-xc/.prof (8a00c36a7) + frontend wire (dd41d2429)",
       "id": "ccs-profiling",
       "invariants": [
         "INV-RTS-001",
@@ -2322,14 +2298,14 @@
       "missing_to_100": [
         {
           "dep": "none",
-          "est_min": 30,
-          "id": "ccs-frontend-wire",
+          "est_min": 25,
+          "id": "ccs-qual-corpus",
           "resource_class": "M",
-          "state": "IN_FLIGHT",
-          "title": "Wire -prof/-xc/.prof CLI flags via DriverPhaseHooks"
+          "state": "READY_PARALLEL",
+          "title": "Qualify CCS/-xc/.prof on flagship corpus builds"
         },
         {
-          "dep": "ccs-frontend-wire",
+          "dep": "ccs-qual-corpus",
           "est_min": 240,
           "id": "ccs-prof-ways",
           "resource_class": "X",
@@ -2338,7 +2314,7 @@
         }
       ],
       "priority": "P2",
-      "prod_pct": 55,
+      "prod_pct": 68,
       "short_title": "CCS & -prof Ways",
       "sources": [
         "native-hs/probes",
@@ -2357,13 +2333,15 @@
         "PureThBcoV2Eval + PureThImpurityGate 1047/1047 green, 7-target parity",
         "65 fail-closed runIO/layout impurity plants (no silent IO escape)",
         "Zero-iserv architecture ADR accepted",
-        "Wired into DriverPhaseHooks + fphSplicePureTh and verified on upstream TH/QQ patterns (e04200dbe, d57a93f4f)"
+        "Wired into DriverPhaseHooks + fphSplicePureTh and verified on upstream TH/QQ patterns (e04200dbe, d57a93f4f)",
+        "Slice 6 burndown expansion -- lenses, JSON tags, typed splices, nested spans (5b1846c43)",
+        "Slice 7 multi-module real-corpus aeson/lens qualification (2270097e4)"
       ],
       "depends_on": [
         "done-core-jvm-rts"
       ],
       "engine_pct": 100,
-      "evidence": "PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired (e04200dbe, d57a93f4f)",
+      "evidence": "PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired + S6 burndown (5b1846c43) + S7 corpus (2270097e4)",
       "id": "pure-th",
       "invariants": [
         "INV-COMP-006",
@@ -2373,23 +2351,23 @@
       "missing_to_100": [
         {
           "dep": "none",
-          "est_min": 180,
-          "id": "pureth-burndown",
+          "est_min": 75,
+          "id": "pureth-pixel-unblock",
           "resource_class": "X",
           "state": "READY_PARALLEL",
-          "title": "Run and burn down ~334 BLOCKED TH/QuasiQuote testsuite cases"
+          "title": "Unblock remaining TH/QuasiQuote testsuite cells in pixel matrix"
         },
         {
-          "dep": "pureth-burndown",
-          "est_min": 60,
-          "id": "pureth-corpus",
+          "dep": "pureth-pixel-unblock",
+          "est_min": 30,
+          "id": "pureth-default-on",
           "resource_class": "M",
           "state": "DEP_GATED",
-          "title": "Qualify aeson/lens deriveJSON/makeLenses corpus"
+          "title": "Enable PureTH splicing by default in jvm-unknown-java25-ghc driver"
         }
       ],
       "priority": "P0",
-      "prod_pct": 65,
+      "prod_pct": 80,
       "short_title": "PureTH (Zero iserv)",
       "sources": [
         "native-hs/pure-th",
@@ -2408,14 +2386,16 @@
         "128B-stride .pkg-cas v1 format with mmap reader",
         "NativeHsCpp/NativeUnlit in-process preprocessing",
         "Legacy .hi projector for compatibility reads",
-        ".pkg-cas projection and H_sem hook verification wired (f0ed3b07f)"
+        ".pkg-cas projection and H_sem hook verification wired (f0ed3b07f)",
+        "WO-P1 zero-/tmp PATH=\"\" unified driver cutover Slice 6 (ed890ea26)",
+        "NativeHsCpp vs clang -E -traditional differential oracle (c3c94d951)"
       ],
       "depends_on": [
         "done-artifact-abi",
         "done-resumable-irs"
       ],
-      "engine_pct": 80,
-      "evidence": "128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector",
+      "engine_pct": 90,
+      "evidence": "128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951)",
       "id": "zero-io-pkg-cas",
       "invariants": [
         "INV-COMP-001",
@@ -2424,32 +2404,32 @@
       ],
       "missing_to_100": [
         {
-          "dep": "driver review",
-          "est_min": 90,
-          "id": "pkgcas-p1-cutover",
-          "resource_class": "H",
+          "dep": "none",
+          "est_min": 30,
+          "id": "pkgcas-p1-default",
+          "resource_class": "M",
           "state": "IN_FLIGHT",
-          "title": "WO-P1 zero-/tmp PATH=\"\" unified driver cutover"
+          "title": "Enable WO-P1 zero-/tmp cutover by default; delete legacy temp-file path"
         },
         {
           "dep": "none",
           "est_min": 25,
-          "id": "pkgcas-cpp-oracle",
-          "resource_class": "L",
+          "id": "pkgcas-cpp-ci",
+          "resource_class": "M",
           "state": "READY_PARALLEL",
-          "title": "207-boot-module NativeHsCpp vs clang -E -traditional differential oracle"
+          "title": "Gate .pkg-cas projection on NativeHsCpp-vs-clang differential in CI"
         },
         {
-          "dep": "pkgcas-p1-cutover",
-          "est_min": 90,
+          "dep": "pkgcas-p1-default",
+          "est_min": 45,
           "id": "pkgcas-dynamic-too",
-          "resource_class": "H",
+          "resource_class": "M",
           "state": "DEP_GATED",
           "title": "Prebuilt .pkg-cas unit loader and -dynamic-too deletion"
         }
       ],
       "priority": "P0",
-      "prod_pct": 62,
+      "prod_pct": 75,
       "short_title": "Zero-IO .pkg-cas Driver",
       "sources": [
         "native-hs/pkg-cas",
@@ -2469,13 +2449,16 @@
         "GreenCst incremental CST with edit-script commutation harness",
         "SidecarShard multi-target sharding",
         "Zero-deopt DapRuntimeGate + ThunkRevertJournal stepBack",
-        "--mcp surface folded into native-hs/ghcd"
+        "--mcp surface folded into native-hs/ghcd",
+        "Single installed ghcd binary with --lsp/--dap/--mcp subcommands (0be295bd9)",
+        "JCStress weak-memory litmus on DapRuntimeGate/ShadowEvalContext (c73ae13)",
+        "Goal 0036 drop-in hls/haskell-language-server-wrapper backed by ghcd --lsp (b4395f1f4)"
       ],
       "depends_on": [
         "done-resumable-irs"
       ],
-      "engine_pct": 85,
-      "evidence": "GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack",
+      "engine_pct": 95,
+      "evidence": "GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4)",
       "id": "ghcd-daemon",
       "invariants": [
         "INV-RTS-001",
@@ -2485,39 +2468,23 @@
       "missing_to_100": [
         {
           "dep": "none",
-          "est_min": 120,
+          "est_min": 30,
           "id": "ghcd-fuzz207",
-          "resource_class": "H",
+          "resource_class": "M",
           "state": "READY_PARALLEL",
           "title": "207-boot-module GreenCst random-edit commutation fuzzing"
         },
         {
-          "dep": "none",
-          "est_min": 45,
-          "id": "ghcd-jcstress",
-          "resource_class": "M",
-          "state": "READY_PARALLEL",
-          "title": "JCStress weak-memory litmus on DapRuntimeGate/ShadowEvalContext"
-        },
-        {
           "dep": "ghcd-fuzz207",
-          "est_min": 60,
-          "id": "ghcd-single-binary",
-          "resource_class": "H",
+          "est_min": 25,
+          "id": "ghcd-install-cutover",
+          "resource_class": "M",
           "state": "DEP_GATED",
-          "title": "Single installed ghcd binary with --lsp/--dap/--mcp subcommands"
-        },
-        {
-          "dep": "ghcd-single-binary",
-          "est_min": 20,
-          "id": "ghcd-hls-wrapper",
-          "resource_class": "L",
-          "state": "IN_FLIGHT",
-          "title": "Goal 0036: Zero-Python drop-in hls / haskell-language-server-wrapper (+ ghc/cabal UX) backed by ghcd --lsp"
+          "title": "Cut default install over to single ghcd binary; retire legacy binaries"
         }
       ],
       "priority": "P0",
-      "prod_pct": 50,
+      "prod_pct": 72,
       "short_title": "ghcd Daemon (LSP/DAP/MCP)",
       "sources": [
         "native-hs/ghcd",
@@ -2542,8 +2509,8 @@
         "done-artifact-abi",
         "ghcd-daemon"
       ],
-      "engine_pct": 94.9,
-      "evidence": "228 -> 23 dirs (94.9% retired toward GHC.* hierarchy)",
+      "engine_pct": 95.4,
+      "evidence": "228 -> 22 dirs (95.4% retired toward GHC.* hierarchy)",
       "id": "qual-consolidation",
       "invariants": [
         "INV-QUAL-001",
@@ -2587,7 +2554,7 @@
         }
       ],
       "priority": "P2",
-      "prod_pct": 94.9,
+      "prod_pct": 95.4,
       "short_title": "Island + Flag Consolidation",
       "sources": [
         "native-hs",
@@ -2738,7 +2705,8 @@
       "delivered": [
         "207/207 GhcClr.Boot.dll and GhcJvm.Boot.jar qualification",
         "Zero-table JavaScriptFFI 623/623 + HostVmFfi 518/518",
-        "6-ISA direct images incl. s390x fastcc"
+        "6-ISA direct images incl. s390x fastcc",
+        "s390x NCG Slice 1 (2e34afc9f)"
       ],
       "depends_on": [
         "done-llvm-bitcode-got",
@@ -2746,8 +2714,8 @@
         "done-host-vm-ffi",
         "cas-declscc"
       ],
-      "engine_pct": 90,
-      "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images",
+      "engine_pct": 92,
+      "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f)",
       "id": "mstg-multibackend",
       "invariants": [
         "INV-COMP-001",
@@ -2766,23 +2734,23 @@
         },
         {
           "dep": "none",
-          "est_min": 45,
-          "id": "mb-s390x",
+          "est_min": 30,
+          "id": "mb-s390x-slice2",
           "resource_class": "M",
           "state": "READY_PARALLEL",
-          "title": "s390x NCG completion"
+          "title": "s390x NCG Slice 2: remaining relocation/ABI coverage"
         },
         {
           "dep": "mb-canon-exec",
-          "est_min": 150,
+          "est_min": 60,
           "id": "mb-dotnet",
-          "resource_class": "H",
+          "resource_class": "M",
           "state": "DEP_GATED",
           "title": ".NET 10 full 35/35 + NoFib-114 qualification"
         }
       ],
       "priority": "P1",
-      "prod_pct": 58,
+      "prod_pct": 65,
       "short_title": "Multibackend (CLR/Wasm/LLVM)",
       "sources": [
         "native-hs/canonical-multibackend",
@@ -3199,11 +3167,11 @@
   ],
   "worktrees": [
     {
-      "ahead": 0,
-      "behind": 2,
+      "ahead": 1,
+      "behind": 9,
       "branch": "feat/lane20-s390x-ncg-s2",
-      "dirty": true,
-      "head": "5bcaed6c3",
+      "dirty": false,
+      "head": "85213eab7",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s1",
       "running": true,
@@ -3212,21 +3180,9 @@
     },
     {
       "ahead": 1,
-      "behind": 31,
-      "branch": "feat/b15-ghcd-and-ccs",
-      "dirty": true,
-      "head": "39bc40fe8",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
-      "running": true,
-      "stale": false,
-      "task": "b21_3b_ccs_prof_slice7"
-    },
-    {
-      "ahead": 1,
-      "behind": 15,
+      "behind": 22,
       "branch": "feat/b18-pixel-buckets",
-      "dirty": false,
+      "dirty": true,
       "head": "4badbde3c",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
@@ -3235,8 +3191,20 @@
       "task": "b21_2b_pixel_numeric_and_codegen"
     },
     {
+      "ahead": 0,
+      "behind": 6,
+      "branch": "feat/gantt-scheduler-fix",
+      "dirty": true,
+      "head": "bcfed07a1",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
+      "running": true,
+      "stale": false,
+      "task": "WO_GANTT_SCHEDULER_FIX_AND_TRACKS_SYNC"
+    },
+    {
       "ahead": 11,
-      "behind": 529,
+      "behind": 536,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -3248,7 +3216,7 @@
     },
     {
       "ahead": 1,
-      "behind": 2,
+      "behind": 9,
       "branch": "feat/lane21-goal0036-ghc-cabal-dropin",
       "dirty": false,
       "head": "fd303ade1",
@@ -3259,68 +3227,8 @@
       "task": ""
     },
     {
-      "ahead": 1,
-      "behind": 21,
-      "branch": "feat/lane16-pkgcas-cpp-oracle",
-      "dirty": false,
-      "head": "9374e2726",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 21,
-      "branch": "feat/lane17-ghcd-jcstress",
-      "dirty": false,
-      "head": "3f46632af",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-a",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 21,
-      "branch": "feat/lane19-hls-dropin-wrapper",
-      "dirty": false,
-      "head": "358a3621e",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 2,
-      "branch": "feat/dashboard-waterfall-and-4px-heatmap",
-      "dirty": false,
-      "head": "095d0c232",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 21,
-      "branch": "feat/lane18-ccs-frontend-wire",
-      "dirty": false,
-      "head": "9f31abda5",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w34b-jd",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
       "ahead": 2,
-      "behind": 15,
+      "behind": 22,
       "branch": "feat/b18-w43-and-islands",
       "dirty": false,
       "head": "137d92e0a",
@@ -3332,7 +3240,7 @@
     },
     {
       "ahead": 0,
-      "behind": 260,
+      "behind": 267,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -3344,7 +3252,7 @@
     },
     {
       "ahead": 0,
-      "behind": 730,
+      "behind": 737,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -3356,7 +3264,7 @@
     },
     {
       "ahead": 0,
-      "behind": 21,
+      "behind": 28,
       "branch": "feat/lane13-flag-sprawl-retire",
       "dirty": false,
       "head": "6239993ef",
@@ -3368,7 +3276,7 @@
     },
     {
       "ahead": 0,
-      "behind": 458,
+      "behind": 465,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -3380,7 +3288,7 @@
     },
     {
       "ahead": 1,
-      "behind": 226,
+      "behind": 233,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -3392,7 +3300,7 @@
     },
     {
       "ahead": 1,
-      "behind": 390,
+      "behind": 397,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -3404,7 +3312,31 @@
     },
     {
       "ahead": 1,
-      "behind": 216,
+      "behind": 28,
+      "branch": "feat/lane16-pkgcas-cpp-oracle",
+      "dirty": false,
+      "head": "9374e2726",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 28,
+      "branch": "feat/lane17-ghcd-jcstress",
+      "dirty": false,
+      "head": "3f46632af",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-a",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 223,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -3415,8 +3347,20 @@
       "task": ""
     },
     {
+      "ahead": 1,
+      "behind": 28,
+      "branch": "feat/lane19-hls-dropin-wrapper",
+      "dirty": false,
+      "head": "358a3621e",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
       "ahead": 5,
-      "behind": 741,
+      "behind": 748,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -3427,8 +3371,20 @@
       "task": ""
     },
     {
+      "ahead": 2,
+      "behind": 38,
+      "branch": "feat/b15-ghcd-and-ccs",
+      "dirty": false,
+      "head": "62f6b29c4",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
       "ahead": 1,
-      "behind": 226,
+      "behind": 233,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -3440,7 +3396,7 @@
     },
     {
       "ahead": 4,
-      "behind": 42,
+      "behind": 49,
       "branch": "feat/b17-canonical-and-th-cpp",
       "dirty": false,
       "head": "89e14135a",
@@ -3452,7 +3408,19 @@
     },
     {
       "ahead": 1,
-      "behind": 390,
+      "behind": 28,
+      "branch": "feat/lane18-ccs-frontend-wire",
+      "dirty": false,
+      "head": "9f31abda5",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w34b-jd",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 397,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

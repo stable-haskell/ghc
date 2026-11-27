@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import heapq
 import html
 import json
 import math
@@ -1986,13 +1985,20 @@ def capacity_summary(tracks: list[dict]) -> dict:
 # ---------------------------------------------------------------------------
 
 # Note [Gantt scheduler]: pure deterministic list scheduler over the
-# remaining-work DAG. A slice is ready when its intra-track `dep` (matched
-# against a real slice id, same track first, any track as fallback) is
-# complete AND every slice of its parent track's non-DONE `depends_on`
-# tracks is complete. Unknown resource classes land on the local pool and
-# invalid `est_min` values schedule as zero-duration ticks, so corrupt input
-# degrades the estimate instead of raising. Deadlocks (dependency cycles)
-# are broken deterministically by waiving the unmet prerequisites of the
+# remaining-work DAG. A slice is blocked ONLY by an explicit slice-level
+# `dep` naming a real slice id (same track first, any track as fallback).
+# READY_PARALLEL / IN_FLIGHT slices whose `dep` is "", "none" (or missing,
+# non-string, or naming no real slice) start unblocked -- they NEVER inherit
+# the parent track's `depends_on` barrier. Only a DEP_GATED slice with no
+# slice-level dep falls back to waiting on its parent track's non-DONE
+# `depends_on` tracks. Each step advances to the earliest time t at which
+# BOTH a ready slice exists (earliest-ready time <= t) AND its pool has a
+# free lane, then schedules the highest-priority such slice, so a P1/P2
+# slice never jumps ahead of an already-ready P0 slice on the same pool.
+# Unknown resource classes land on the local pool and invalid `est_min`
+# values schedule as zero-duration ticks, so corrupt input degrades the
+# estimate instead of raising. Deadlocks (dependency cycles) are broken
+# deterministically by waiving the unmet prerequisites of the
 # highest-priority blocked slice, so scheduling ALWAYS terminates.
 PRIORITY_RANK = {"P0": 0, "P1": 1, "P2": 2}
 GANTT_LANES_LM = tuple(f"Local-{i + 1}" for i in range(6))
@@ -2073,23 +2079,31 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
                 return t.get("status") == "DONE"
         return True
 
+    # Note [Gantt honest dependencies]: READY_PARALLEL / IN_FLIGHT slices
+    # with no slice-level `dep` run in parallel from t = 0; only DEP_GATED
+    # slices without a slice-level `dep` inherit the track-level barrier.
+    # See Note [Gantt scheduler].
     prereqs: dict[tuple[str, str], set[tuple[str, str]]] = {}
     for key, s in nodes.items():
         pre: set[tuple[str, str]] = set()
         dep = s["dep"]
+        matched = False
         if isinstance(dep, str) and dep not in ("", "none"):
             same = (s["track_id"], dep)
             if same in nodes:
                 pre.add(same)
+                matched = True
             elif dep in slice_ids:
                 pre.update(sorted(slice_ids[dep]))
-        for t in order_tracks:
-            if t.get("id") != s["track_id"]:
-                continue
-            for d in t.get("depends_on", []) or []:
-                if not isinstance(d, str) or _track_done_gate(d):
+                matched = True
+        if not matched and s["state"] == "DEP_GATED":
+            for t in order_tracks:
+                if t.get("id") != s["track_id"]:
                     continue
-                pre.update(by_track.get(d, []))
+                for d in t.get("depends_on", []) or []:
+                    if not isinstance(d, str) or _track_done_gate(d):
+                        continue
+                    pre.update(by_track.get(d, []))
         pre.discard(key)
         prereqs[key] = pre
     succ: dict[tuple[str, str], set[tuple[str, str]]] = {k: set() for k in nodes}
@@ -2148,42 +2162,53 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
                 latest[key] = cand
     critical = {k: (latest[k] - earliest[k] <= 0) for k in nodes}
 
-    # Event-driven list scheduling with deterministic deadlock waiver.
+    # Note [Gantt priority scheduling]: serial schedule-generation scheme.
+    # Every step advances to the earliest time t at which BOTH a ready
+    # slice exists (earliest-ready time <= t, i.e. all prereqs complete)
+    # AND its pool has a free lane, then schedules the highest-priority
+    # such slice. IN_FLIGHT outranks READY_PARALLEL outranks DEP_GATED via
+    # _rank (see Note [Gantt scheduler]).
     lane_free = {lane: 0 for pool in lanes.values() for lane in pool}
     completed: set[tuple[str, str]] = set()
     unscheduled = set(nodes)
-    in_progress: list[tuple[int, tuple[str, str]]] = []
     start_of: dict[tuple[str, str], int] = {}
     end_of: dict[tuple[str, str], int] = {}
+    ready_of: dict[tuple[str, str], int] = {}
     lane_of: dict[tuple[str, str], str] = {}
-    cur = 0
     guard = len(nodes) * (len(nodes) + 2) + 8
     steps = 0
     while unscheduled and steps < guard:
         steps += 1
-        ready = sorted([k for k in unscheduled if prereqs[k] <= completed],
-                       key=_rank)
-        for key in ready:
-            pool = GANTT_POOL_OF[nodes[key]["resource_class"]]
-            free = sorted(l for l in lanes[pool] if lane_free[l] <= cur)
-            if not free:
-                continue
-            lane = free[0]
-            dur = nodes[key]["dur"]
-            start_of[key] = cur
-            end_of[key] = cur + dur
-            lane_of[key] = lane
-            lane_free[lane] = cur + dur
-            heapq.heappush(in_progress, (cur + dur, key))
-            unscheduled.discard(key)
-        if in_progress:
-            cur = in_progress[0][0]
-            while in_progress and in_progress[0][0] <= cur:
-                _, done_key = heapq.heappop(in_progress)
-                completed.add(done_key)
-        elif unscheduled:
+        ready = [k for k in unscheduled if prereqs[k] <= completed]
+        if not ready:
+            # Deterministic deadlock waiver: release the highest-priority
+            # blocked slice's unmet prerequisites so scheduling ALWAYS
+            # terminates (cycle-safe).
             blocked = min(unscheduled, key=_rank)
             prereqs[blocked] &= completed
+            continue
+        for key in ready:
+            ready_of[key] = max([end_of[p] for p in prereqs[key]] or [0])
+        slots = {key: max(ready_of[key], min(
+            lane_free[lane] for lane in
+            lanes[GANTT_POOL_OF[nodes[key]["resource_class"]]]))
+            for key in ready}
+        cur = min(slots.values())
+        key = min((k for k in ready if ready_of[k] <= cur
+                   and min(lane_free[lane] for lane in
+                           lanes[GANTT_POOL_OF[nodes[k]["resource_class"]]])
+                   <= cur), key=_rank)
+        pool = GANTT_POOL_OF[nodes[key]["resource_class"]]
+        lane = sorted(lane for lane in lanes[pool]
+                      if lane_free[lane] <= cur)[0]
+        dur = nodes[key]["dur"]
+        start_of[key] = cur
+        end_of[key] = cur + dur
+        ready_of[key] = max([end_of[p] for p in prereqs[key]] or [0])
+        lane_of[key] = lane
+        lane_free[lane] = cur + dur
+        completed.add(key)
+        unscheduled.discard(key)
 
     items = []
     for key in sorted(nodes, key=lambda k: (start_of.get(k, 0),
@@ -2196,6 +2221,7 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
             "track_title": s["track_title"], "priority": s["priority"],
             "state": s["state"], "resource_class": s["resource_class"],
             "est_min": s["dur"], "start_min": st, "end_min": en,
+            "ready_min": ready_of.get(key, 0),
             "lane": lane_of.get(key, lanes["lm"][0]),
             "is_critical": bool(critical[key]),
             "window": f"{_fmt_offset(st)} -> {_fmt_offset(en)}",

@@ -712,10 +712,14 @@ class GanttAndCommitHoverTest(unittest.TestCase):
         self.assertEqual(by["a2"]["end_min"] - by["a2"]["start_min"], 20)
 
     def test_positive_inter_track_depends_on_ordering(self):
+        # Note [Gantt honest dependencies]: a DEP_GATED slice with no
+        # slice-level dep inherits the parent track's `depends_on` barrier,
+        # while READY_PARALLEL / IN_FLIGHT slices with dep "none" start in
+        # parallel (see GanttPriorityAndParallelismTest below).
         parent = self._track("pa", priority="P0", slices=[
             self._slice("p1", rc="L", est=60)])
         child = self._track("ch", deps=["pa"], priority="P1", slices=[
-            self._slice("c1", rc="L", est=30)])
+            self._slice("c1", rc="L", est=30, state="DEP_GATED")])
         by = self._by_id(render.compute_gantt_schedule([parent, child]))
         self.assertGreaterEqual(by["c1"]["start_min"], by["p1"]["end_min"])
 
@@ -824,6 +828,120 @@ class GanttAndCommitHoverTest(unittest.TestCase):
         self.assertEqual(len(gantt["lanes"]), 9)
         crit = [i for i in gantt["items"] if i["is_critical"]]
         self.assertTrue(crit)
+
+
+class GanttPriorityAndParallelismTest(unittest.TestCase):
+    """+ / - / regression triad for WO-GANTT-SCHEDULER-FIX (INV-QUAL-007).
+
+    The list scheduler must honor strict priority ordering (P0 > P1 > P2,
+    IN_FLIGHT first) with zero priority inversion, must not impose an
+    artificial track barrier on READY_PARALLEL slices, and must keep the
+    live schedule at >= 3.0x effective parallelism.
+    """
+
+    @staticmethod
+    def _slice(sid, state="READY_PARALLEL", rc="M", est=30, dep="none"):
+        return {"id": sid, "title": f"Slice {sid}", "state": state,
+                "resource_class": rc, "est_min": est, "dep": dep}
+
+    @staticmethod
+    def _track(tid, deps=(), status="ACTIVE", priority="P1", slices=()):
+        return {"id": tid, "title": f"Title {tid}",
+                "short_title": tid[:12], "status": status,
+                "engine_pct": 50, "prod_pct": 40,
+                "evidence": "e", "blocker": "b",
+                "depends_on": list(deps), "priority": priority,
+                "missing_to_100": [dict(s) for s in slices]}
+
+    @staticmethod
+    def _by_id(gantt):
+        return {i["id"]: i for i in gantt["items"]}
+
+    def test_positive_zero_priority_inversion_on_build_lock(self):
+        # P2 is listed first in input order; the ready P0 H slice must
+        # still schedule strictly before the P2 H slice on BuildLock-1.
+        tracks = [
+            self._track("t-p2", priority="P2", slices=[
+                self._slice("lo", rc="H", est=60)]),
+            self._track("t-p0", priority="P0", slices=[
+                self._slice("hi", rc="H", est=30)]),
+        ]
+        by = self._by_id(render.compute_gantt_schedule(tracks))
+        self.assertEqual(by["hi"]["lane"], "BuildLock-1")
+        self.assertEqual(by["lo"]["lane"], "BuildLock-1")
+        self.assertLessEqual(by["hi"]["end_min"], by["lo"]["start_min"])
+
+    def test_positive_no_artificial_track_barrier_on_ready_parallel(self):
+        # A READY_PARALLEL slice with dep "none" starts at t = 0 even
+        # though its track depends on an upstream track; only the
+        # DEP_GATED slice waits for the upstream dependency.
+        parent = self._track("up", slices=[
+            self._slice("u1", rc="L", est=120)])
+        child = self._track("ch", deps=["up"], priority="P1", slices=[
+            self._slice("r1", dep="none"),
+            self._slice("w1", state="DEP_GATED")])
+        by = self._by_id(render.compute_gantt_schedule([parent, child]))
+        self.assertEqual(by["r1"]["start_min"], 0)
+        self.assertEqual(by["r1"]["ready_min"], 0)
+        self.assertGreaterEqual(by["w1"]["start_min"], by["u1"]["end_min"])
+        self.assertGreater(by["w1"]["ready_min"], 0)
+
+    def test_positive_live_parallelism_and_no_p0_preemption(self):
+        ctx = _live_context()
+        gantt = ctx["gantt"]
+        self.assertGreaterEqual(gantt["parallelism_factor"], 3.0)
+        # No P2 slice may preempt an already-ready P0 slice: on each lane,
+        # a P2 item starting at/after a P0 item's ready time must not push
+        # that P0 item behind it. The scheduler's IN_FLIGHT head-start
+        # (in-flight work keeps its lane) is the only sanctioned excuse.
+        by_lane: dict[str, list[dict]] = {}
+        for it in gantt["items"]:
+            by_lane.setdefault(it["lane"], []).append(it)
+        for lane, items in by_lane.items():
+            items.sort(key=lambda i: (i["start_min"], i["end_min"]))
+            for idx, early in enumerate(items):
+                if early["priority"] != "P2":
+                    continue
+                for late in items[idx + 1:]:
+                    if late["priority"] != "P0":
+                        continue
+                    if late["ready_min"] > early["start_min"]:
+                        continue
+                    self.assertTrue(
+                        early["state"] == "IN_FLIGHT"
+                        and late["state"] != "IN_FLIGHT",
+                        f"P2 {early['id']} preempts ready P0 "
+                        f"{late['id']} on {lane}")
+
+    def test_negative_cyclic_unknown_and_malformed_fail_closed(self):
+        import math
+        cyc = self._track("c", slices=[
+            self._slice("k1", dep="k2"),
+            self._slice("k2", dep="k1")])
+        unknown = self._track("u", slices=[
+            self._slice("g1", dep="ghost-slice"),
+            self._slice("g2", state="DEP_GATED", dep="ghost-slice")])
+        malformed = self._track("m", slices=[
+            {"id": "b1", "title": "B1", "state": "SOON",
+             "resource_class": "M", "est_min": 30}])
+        gantt = render.compute_gantt_schedule([cyc, unknown, malformed])
+        self.assertEqual(len(gantt["items"]), 5)
+        self.assertGreaterEqual(gantt["makespan_min"], 0)
+        self.assertTrue(math.isfinite(gantt["parallelism_factor"]))
+        for it in gantt["items"]:
+            self.assertGreaterEqual(it["end_min"], it["start_min"])
+            self.assertGreaterEqual(it["ready_min"], 0)
+            self.assertLessEqual(it["ready_min"], it["start_min"])
+
+    def test_regression_ready_min_monotone_and_documented(self):
+        gantt = render.compute_gantt_schedule([
+            self._track("t1", priority="P0", slices=[
+                self._slice("a1", rc="H", est=30),
+                self._slice("a2", rc="H", est=20, dep="a1")])])
+        by = self._by_id(gantt)
+        self.assertEqual(by["a1"]["ready_min"], 0)
+        self.assertEqual(by["a2"]["ready_min"], by["a1"]["end_min"])
+        self.assertGreaterEqual(by["a2"]["start_min"], by["a1"]["end_min"])
 
 
 class HourlyCommitChartTest(unittest.TestCase):

@@ -10,10 +10,12 @@
       "delivered": [
         "CAS Slices 1-4 landed (H_sem + H_mstg content addressing, 1857 + 41 + 199 + 8 checks)",
         "DeclSCC topological frontend: 998/998 checks green across 6 targets",
-        "Store layout + hash discipline documented in CAS ADRs"
+        "Store layout + hash discipline documented in CAS ADRs",
+        "Wire CoreSemHasher/MstgSccHasher into default intra-unit ghc driver (69b9c3ee7)",
+        "207-boot-module DeclSCC/CoreSemHasher qualification (f0a32e8eb)"
       ],
       "engine_pct": 100,
-      "evidence": "Slices 1-4 (1857+41+199+8) + DeclSCC 998/998 6-target green",
+      "evidence": "Slices 1-4 (1857+41+199+8) + DeclSCC 998/998 6-target green + driver wire (69b9c3ee7) + boot207 qual (f0a32e8eb)",
       "id": "cas-declscc",
       "invariants": [
         "INV-COMP-001",
@@ -23,31 +25,23 @@
       ],
       "missing_to_100": [
         {
-          "dep": "in-tree ghc driver team review",
-          "id": "cas-wire-driver",
-          "state": "READY_PARALLEL",
-          "title": "Wire CoreSemHasher/MstgSccHasher into default intra-unit ghc driver",
-          "resource_class": "M",
-          "est_min": 45
-        },
-        {
-          "dep": "cas-wire-driver",
-          "id": "cas-boot207",
-          "state": "DEP_GATED",
-          "title": "207-boot-module DeclSCC cutover with -dcore-lint clean",
-          "resource_class": "H",
-          "est_min": 120
-        },
-        {
           "dep": "none",
           "id": "cas-ghc-lib",
           "state": "READY_PARALLEL",
           "title": "Fold native-hs/core-sem-cas + native-hs/declscc into unified GHC.* library",
           "resource_class": "L",
           "est_min": 20
+        },
+        {
+          "dep": "cas-ghc-lib",
+          "id": "cas-default-on",
+          "state": "DEP_GATED",
+          "title": "Enable wired CAS driver by default; retire legacy lookup path",
+          "resource_class": "M",
+          "est_min": 30
         }
       ],
-      "prod_pct": 65,
+      "prod_pct": 80,
       "sources": [
         "native-hs/core-sem-cas",
         "native-hs/declscc",
@@ -72,10 +66,11 @@
         "Zero-byte Info.lexicalCostCenterId landed (no per-closure size growth)",
         "Fiber causal JFR telemetry: ThunkForceEvent/SpaceLeakDetectedEvent 199/199 green",
         "CCS design ADR accepted",
-        "WO-CCS-PROF-SLICE1: runtime CostCentreStack, -xc traces, and .prof emitter (8a00c36a7)"
+        "WO-CCS-PROF-SLICE1: runtime CostCentreStack, -xc traces, and .prof emitter (8a00c36a7)",
+        "Wire -prof/-fprof-auto/-xc CLI flags via DriverPhaseHooks (dd41d2429)"
       ],
-      "engine_pct": 75,
-      "evidence": "Zero-byte CID + JFR 199/199 + CostCentreStack/-xc/.prof slice landed (8a00c36a7)",
+      "engine_pct": 85,
+      "evidence": "Zero-byte CID + JFR 199/199 + CostCentreStack/-xc/.prof (8a00c36a7) + frontend wire (dd41d2429)",
       "id": "ccs-profiling",
       "invariants": [
         "INV-RTS-001",
@@ -85,14 +80,14 @@
       "missing_to_100": [
         {
           "dep": "none",
-          "id": "ccs-frontend-wire",
-          "state": "IN_FLIGHT",
-          "title": "Wire -prof/-xc/.prof CLI flags via DriverPhaseHooks",
+          "id": "ccs-qual-corpus",
+          "state": "READY_PARALLEL",
+          "title": "Qualify CCS/-xc/.prof on flagship corpus builds",
           "resource_class": "M",
-          "est_min": 30
+          "est_min": 25
         },
         {
-          "dep": "ccs-frontend-wire",
+          "dep": "ccs-qual-corpus",
           "id": "ccs-prof-ways",
           "state": "DEP_GATED",
           "title": "Unblock prof* testsuite ways in pixel matrix",
@@ -100,7 +95,7 @@
           "est_min": 240
         }
       ],
-      "prod_pct": 55,
+      "prod_pct": 68,
       "sources": [
         "native-hs/probes",
         "jvm/rts"
@@ -124,10 +119,12 @@
         "PureThBcoV2Eval + PureThImpurityGate 1047/1047 green, 7-target parity",
         "65 fail-closed runIO/layout impurity plants (no silent IO escape)",
         "Zero-iserv architecture ADR accepted",
-        "Wired into DriverPhaseHooks + fphSplicePureTh and verified on upstream TH/QQ patterns (e04200dbe, d57a93f4f)"
+        "Wired into DriverPhaseHooks + fphSplicePureTh and verified on upstream TH/QQ patterns (e04200dbe, d57a93f4f)",
+        "Slice 6 burndown expansion -- lenses, JSON tags, typed splices, nested spans (5b1846c43)",
+        "Slice 7 multi-module real-corpus aeson/lens qualification (2270097e4)"
       ],
       "engine_pct": 100,
-      "evidence": "PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired (e04200dbe, d57a93f4f)",
+      "evidence": "PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired + S6 burndown (5b1846c43) + S7 corpus (2270097e4)",
       "id": "pure-th",
       "invariants": [
         "INV-COMP-006",
@@ -137,22 +134,22 @@
       "missing_to_100": [
         {
           "dep": "none",
-          "id": "pureth-burndown",
+          "id": "pureth-pixel-unblock",
           "state": "READY_PARALLEL",
-          "title": "Run and burn down ~334 BLOCKED TH/QuasiQuote testsuite cases",
+          "title": "Unblock remaining TH/QuasiQuote testsuite cells in pixel matrix",
           "resource_class": "X",
-          "est_min": 180
+          "est_min": 75
         },
         {
-          "dep": "pureth-burndown",
-          "id": "pureth-corpus",
+          "dep": "pureth-pixel-unblock",
+          "id": "pureth-default-on",
           "state": "DEP_GATED",
-          "title": "Qualify aeson/lens deriveJSON/makeLenses corpus",
+          "title": "Enable PureTH splicing by default in jvm-unknown-java25-ghc driver",
           "resource_class": "M",
-          "est_min": 60
+          "est_min": 30
         }
       ],
-      "prod_pct": 65,
+      "prod_pct": 80,
       "sources": [
         "native-hs/pure-th",
         "frontend/app/Main.hs"
@@ -175,10 +172,12 @@
         "128B-stride .pkg-cas v1 format with mmap reader",
         "NativeHsCpp/NativeUnlit in-process preprocessing",
         "Legacy .hi projector for compatibility reads",
-        ".pkg-cas projection and H_sem hook verification wired (f0ed3b07f)"
+        ".pkg-cas projection and H_sem hook verification wired (f0ed3b07f)",
+        "WO-P1 zero-/tmp PATH=\"\" unified driver cutover Slice 6 (ed890ea26)",
+        "NativeHsCpp vs clang -E -traditional differential oracle (c3c94d951)"
       ],
-      "engine_pct": 80,
-      "evidence": "128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector",
+      "engine_pct": 90,
+      "evidence": "128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951)",
       "id": "zero-io-pkg-cas",
       "invariants": [
         "INV-COMP-001",
@@ -187,31 +186,31 @@
       ],
       "missing_to_100": [
         {
-          "dep": "driver review",
-          "id": "pkgcas-p1-cutover",
+          "dep": "none",
+          "id": "pkgcas-p1-default",
           "state": "IN_FLIGHT",
-          "title": "WO-P1 zero-/tmp PATH=\"\" unified driver cutover",
-          "resource_class": "H",
-          "est_min": 90
+          "title": "Enable WO-P1 zero-/tmp cutover by default; delete legacy temp-file path",
+          "resource_class": "M",
+          "est_min": 30
         },
         {
           "dep": "none",
-          "id": "pkgcas-cpp-oracle",
+          "id": "pkgcas-cpp-ci",
           "state": "READY_PARALLEL",
-          "title": "207-boot-module NativeHsCpp vs clang -E -traditional differential oracle",
-          "resource_class": "L",
+          "title": "Gate .pkg-cas projection on NativeHsCpp-vs-clang differential in CI",
+          "resource_class": "M",
           "est_min": 25
         },
         {
-          "dep": "pkgcas-p1-cutover",
+          "dep": "pkgcas-p1-default",
           "id": "pkgcas-dynamic-too",
           "state": "DEP_GATED",
           "title": "Prebuilt .pkg-cas unit loader and -dynamic-too deletion",
-          "resource_class": "H",
-          "est_min": 90
+          "resource_class": "M",
+          "est_min": 45
         }
       ],
-      "prod_pct": 62,
+      "prod_pct": 75,
       "sources": [
         "native-hs/pkg-cas",
         "native-hs/hs-cpp",
@@ -236,10 +235,13 @@
         "GreenCst incremental CST with edit-script commutation harness",
         "SidecarShard multi-target sharding",
         "Zero-deopt DapRuntimeGate + ThunkRevertJournal stepBack",
-        "--mcp surface folded into native-hs/ghcd"
+        "--mcp surface folded into native-hs/ghcd",
+        "Single installed ghcd binary with --lsp/--dap/--mcp subcommands (0be295bd9)",
+        "JCStress weak-memory litmus on DapRuntimeGate/ShadowEvalContext (c73ae13)",
+        "Goal 0036 drop-in hls/haskell-language-server-wrapper backed by ghcd --lsp (b4395f1f4)"
       ],
-      "engine_pct": 85,
-      "evidence": "GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack",
+      "engine_pct": 95,
+      "evidence": "GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4)",
       "id": "ghcd-daemon",
       "invariants": [
         "INV-RTS-001",
@@ -252,35 +254,19 @@
           "id": "ghcd-fuzz207",
           "state": "READY_PARALLEL",
           "title": "207-boot-module GreenCst random-edit commutation fuzzing",
-          "resource_class": "H",
-          "est_min": 120
-        },
-        {
-          "dep": "none",
-          "id": "ghcd-jcstress",
-          "state": "READY_PARALLEL",
-          "title": "JCStress weak-memory litmus on DapRuntimeGate/ShadowEvalContext",
           "resource_class": "M",
-          "est_min": 45
+          "est_min": 30
         },
         {
           "dep": "ghcd-fuzz207",
-          "id": "ghcd-single-binary",
+          "id": "ghcd-install-cutover",
           "state": "DEP_GATED",
-          "title": "Single installed ghcd binary with --lsp/--dap/--mcp subcommands",
-          "resource_class": "H",
-          "est_min": 60
-        },
-        {
-          "dep": "ghcd-single-binary",
-          "id": "ghcd-hls-wrapper",
-          "state": "IN_FLIGHT",
-          "title": "Goal 0036: Zero-Python drop-in hls / haskell-language-server-wrapper (+ ghc/cabal UX) backed by ghcd --lsp",
-          "resource_class": "L",
-          "est_min": 20
+          "title": "Cut default install over to single ghcd binary; retire legacy binaries",
+          "resource_class": "M",
+          "est_min": 25
         }
       ],
-      "prod_pct": 50,
+      "prod_pct": 72,
       "sources": [
         "native-hs/ghcd",
         "native-hs/probes"
@@ -505,10 +491,11 @@
       "delivered": [
         "207/207 GhcClr.Boot.dll and GhcJvm.Boot.jar qualification",
         "Zero-table JavaScriptFFI 623/623 + HostVmFfi 518/518",
-        "6-ISA direct images incl. s390x fastcc"
+        "6-ISA direct images incl. s390x fastcc",
+        "s390x NCG Slice 1 (2e34afc9f)"
       ],
-      "engine_pct": 90,
-      "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images",
+      "engine_pct": 92,
+      "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f)",
       "id": "mstg-multibackend",
       "invariants": [
         "INV-COMP-001",
@@ -527,22 +514,22 @@
         },
         {
           "dep": "none",
-          "id": "mb-s390x",
+          "id": "mb-s390x-slice2",
           "state": "READY_PARALLEL",
-          "title": "s390x NCG completion",
+          "title": "s390x NCG Slice 2: remaining relocation/ABI coverage",
           "resource_class": "M",
-          "est_min": 45
+          "est_min": 30
         },
         {
           "dep": "mb-canon-exec",
           "id": "mb-dotnet",
           "state": "DEP_GATED",
           "title": ".NET 10 full 35/35 + NoFib-114 qualification",
-          "resource_class": "H",
-          "est_min": 150
+          "resource_class": "M",
+          "est_min": 60
         }
       ],
-      "prod_pct": 58,
+      "prod_pct": 65,
       "sources": [
         "native-hs/canonical-multibackend",
         "native-hs/cil-writer",
