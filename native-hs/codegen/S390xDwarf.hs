@@ -14,6 +14,12 @@
 --   the CFA is the caller's stack pointer, and callee-saved registers
 --   are described with @DW_CFA_offset_extended_sf@ in factored units.
 --
+-- Slice 4 adds 'prologueProgram': the exact pairing of the
+-- @STMG %r6,%r15,48(%r15)@ \/@STD %fN@ register-save prologue with
+-- its CFI rules (GPR columns @0@..@15@ at @48+8(N-6)@, FPR columns
+-- @16+N@ at @160+8(N-8)@; caller-saved, duplicate, or uncovered
+-- slots fail closed).
+--
 -- 'emitEhFrame' is total over well-formed inputs; 'verifyEhFrame' is
 -- the fail-closed gate (truncation, bad CIE constants, FDEs outside
 -- @.text@, unsorted or overlapping ranges, malformed CFI programs).
@@ -27,6 +33,7 @@ module S390xDwarf
   , decodeUleb
   , decodeSleb
   , frameProgram
+  , prologueProgram
   , cieRecord
   , fdeRecord
   , emitEhFrame
@@ -35,7 +42,10 @@ module S390xDwarf
 
 import Data.Bits (shiftL, shiftR, testBit, (.&.), (.|.))
 import Data.Int (Int64)
+import Data.List (nub)
 import Data.Word (Word8, Word32, Word64)
+
+import S390xBinaryEncode (FReg (..), Reg (..), slotSavedFPR, slotSavedGPR)
 
 -- | Code alignment factor: halfword instruction units.
 codeAlignFactor :: Word64
@@ -152,6 +162,54 @@ frameProgram frameSize saved = do
           -- @-8@ factor the factored value is @off div (-8)@.
           Right (0x11 : encodeUleb (fromIntegral r)
             ++ encodeSleb (fromIntegral (off `div` (-8))))
+
+-- | Exact register-save prologue program: @DW_CFA_def_cfa %r15,
+-- frameSize@ followed by one @DW_CFA_offset_extended_sf@ per saved
+-- register, each paired with its exact ABI slot — GPR @rN@ at
+-- @48+8(N-6)@ (callee-saved @%r6@..@%r15@ only) and FPR @fN@ at
+-- @160+8(N-8)@ (callee-saved @%f8@..@%f15@ only, DWARF column @16+N@).
+-- This is the CFI half of the @STMG %r6,%r15,48(%r15)@ \/
+-- @STD %fN@ prologue pair: every rule's factored offset is re-derived
+-- here from the slot the store actually wrote, so a prologue and its
+-- program agree exactly or the emission fails closed. Fails closed on
+-- a non-positive or unaligned frame size, a caller-saved or duplicate
+-- register (including odd caller-saved FPRs such as @%f1@, which the
+-- ABI never spills), or a slot the frame does not cover.
+prologueProgram :: Int -> [Reg] -> [FReg] -> Either String [Word8]
+prologueProgram frameSize gprs fprs = do
+  if frameSize <= 0 || frameSize `mod` 8 /= 0
+    then Left "s390x-dwarf: frame size must be a positive multiple of 8"
+    else Right ()
+  if length (nub gprNums) /= length gprNums
+    then Left "s390x-dwarf: duplicate saved GPR"
+    else Right ()
+  if length (nub fprNums) /= length fprNums
+    then Left "s390x-dwarf: duplicate saved FPR"
+    else Right ()
+  gRules <- mapM gprRule gprs
+  fRules <- mapM fprRule fprs
+  Right (cfa ++ concat gRules ++ concat fRules)
+  where
+    cfa = 0x0C : encodeUleb 15 ++ encodeUleb (fromIntegral frameSize)
+    gprNums = map regNum gprs
+    fprNums = map fRegNum fprs
+    checkSlot :: Int -> Either String ()
+    checkSlot slot
+      | slot < 0 || slot + 8 > frameSize =
+          Left "s390x-dwarf: CFA offset outside frame"
+      | otherwise = Right ()
+    gprRule r = case slotSavedGPR r of
+      Nothing -> Left "s390x-dwarf: GPR is not callee-saved"
+      Just slot -> do
+        checkSlot slot
+        Right (rule (fromIntegral (regNum r)) (slot - frameSize))
+    fprRule f = case slotSavedFPR f of
+      Nothing -> Left "s390x-dwarf: FPR is not callee-saved"
+      Just slot -> do
+        checkSlot slot
+        Right (rule (16 + fromIntegral (fRegNum f)) (slot - frameSize))
+    rule col off =
+      0x11 : encodeUleb col ++ encodeSleb (fromIntegral (off `div` (-8)))
 
 -- | The single CIE record (length prefix included). Content is the
 -- 4-byte zero id, version @1@, empty augmentation, the three

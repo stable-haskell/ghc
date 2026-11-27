@@ -26,6 +26,15 @@
 -- loads. @CDSG@ traps on odd register pairs and @VFA@ traps on
 -- unmodelled @M6@ values, matching specification-exception hardware
 -- behaviour.
+--
+-- Slice 4 adds register BFP execution: double arithmetic in Haskell
+-- 'Double' semantics, short arithmetic in Haskell 'Float' semantics
+-- (short datum in FPR bits 0-31, bits 32-63 preserved), @CDFBR@
+-- (signed-32 to double) and @CFDBR@ (double to signed-32 with the
+-- @M3@ rounding modes 0\/4, 5, 6, 7, trapping like @CGDBR@),
+-- @LDGR@\/@LGDR@ raw bit moves, and @STMG@\/@LMG@ register-save
+-- sequences (wrapping @r1..r3@ ranges). @CFDBR@ traps on unmodelled
+-- @M3@ values and on non-finite or out-of-range inputs.
 module S390xSimOracle
   ( Mem
   , Cpu (..)
@@ -59,7 +68,8 @@ import Data.Int (Int16, Int32, Int64)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word16, Word32, Word64)
-import GHC.Float (castDoubleToWord64, castWord64ToDouble)
+import GHC.Float
+  (castDoubleToWord64, castFloatToWord32, castWord32ToFloat, castWord64ToDouble)
 
 import S390xBinaryEncode
   ( S390xInstr
@@ -155,6 +165,29 @@ readFRegDbl cpu f = castWord64ToDouble (readFReg cpu f)
 -- | Write a Haskell 'Double' to an FPR (BFP long).
 writeFRegDbl :: Cpu -> Int -> Double -> Cpu
 writeFRegDbl cpu f d = writeFReg cpu f (castDoubleToWord64 d)
+
+-- | View an FPR's BFP-short datum as a Haskell 'Float': the short
+-- value lives in FPR bits 0-31 (the high 32 bits of the 64-bit
+-- image), matching hardware @AEBR@-family operand placement.
+readFRegFlt :: Cpu -> Int -> Float
+readFRegFlt cpu f =
+  castWord32ToFloat (fromIntegral (readFReg cpu f `shiftR` 32))
+
+-- | Write a Haskell 'Float' to an FPR's BFP-short position, preserving
+-- bits 32-63 (hardware leaves the low word untouched on short
+-- register writes).
+writeFRegFlt :: Cpu -> Int -> Float -> Cpu
+writeFRegFlt cpu f x = writeFReg cpu f
+  ((fromIntegral (castFloatToWord32 x) `shiftL` 32)
+    .|. (readFReg cpu f .&. 0xFFFFFFFF))
+
+-- | The @STMG@\/@LMG@ register range: @r1..r3@ wrapping through @%r0@
+-- when @r1 > r3@, exactly like hardware (so @r14..r1@ stores
+-- @r14,@r15,@r0,@r1@ in that order).
+wrapRange :: Int -> Int -> [Int]
+wrapRange r1 r3
+  | r1 <= r3 = [r1 .. r3]
+  | otherwise = [r1 .. 15] ++ [0 .. r3]
 
 -- | View 8 bytes of big-endian RAM as a Haskell 'Double' (BFP long).
 readMemDbl :: Cpu -> Word64 -> Double
@@ -269,6 +302,20 @@ data MicroOp
   | MCDBR !Int !Int
   | MCDGBR !Int !Int
   | MCGDBR !Int !Int !Int
+  | MADBR !Int !Int
+  | MSDBR !Int !Int
+  | MMDBR !Int !Int
+  | MDDBR !Int !Int
+  | MAEBR !Int !Int
+  | MSEBR !Int !Int
+  | MMEBR !Int !Int
+  | MDEBR !Int !Int
+  | MCDFBR !Int !Int
+  | MCFDBR !Int !Int !Int
+  | MLDGR !Int !Int
+  | MLGDR !Int !Int
+  | MSTMG !Int !Int !Int !Int
+  | MLMG !Int !Int !Int !Int
   | MBRCL !Int !Int
   deriving (Eq, Show)
 
@@ -374,6 +421,18 @@ decodeAt code pc = do
             (fromIntegral ((bs !! 1) .&. 0xF))
             (disp12 (bs !! 2) (bs !! 3))
             (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
+      | bs !! 5 == 0x24 -> Right
+          (MSTMG
+            (fromIntegral ((bs !! 1) `shiftR` 4))
+            (fromIntegral ((bs !! 1) .&. 0xF))
+            (disp12 (bs !! 2) (bs !! 3))
+            (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
+      | bs !! 5 == 0x04 -> Right
+          (MLMG
+            (fromIntegral ((bs !! 1) `shiftR` 4))
+            (fromIntegral ((bs !! 1) .&. 0xF))
+            (disp12 (bs !! 2) (bs !! 3))
+            (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
       | otherwise -> Left "s390x: unknown EB op"
     _ -> Left "s390x: unknown opcode shape"
   where
@@ -472,13 +531,26 @@ decodeAt code pc = do
       0x1D -> Right (MDDB f d b, 6)
       _ -> Left "s390x: unknown RXE op"
     -- @B3@ second byte selects the BFP register op. @M4@ (low nibble
-    -- of the third byte) is ignored; @CGDBR@ packs @(srcF, dstR)@ in
-    -- the last byte with @M3@ in the third byte's high nibble.
+    -- of the third byte) is ignored; @CGDBR@\/@CFDBR@ pack @(srcF,
+    -- dstR)@ in the last byte with @M3@ in the third byte's high
+    -- nibble.
     decodeB3 :: Word8 -> Word8 -> Int -> Int -> Either String (MicroOp, Int)
     decodeB3 op m3m4 r1 r2 = case op of
       0x19 -> Right (MCDBR r1 r2, 4)
       0xA5 -> Right (MCDGBR r1 r2, 4)
       0xA9 -> Right (MCGDBR r2 r1 (fromIntegral (m3m4 `shiftR` 4)), 4)
+      0x1A -> Right (MADBR r1 r2, 4)
+      0x1B -> Right (MSDBR r1 r2, 4)
+      0x1C -> Right (MMDBR r1 r2, 4)
+      0x1D -> Right (MDDBR r1 r2, 4)
+      0x0A -> Right (MAEBR r1 r2, 4)
+      0x0B -> Right (MSEBR r1 r2, 4)
+      0x0C -> Right (MMEBR r1 r2, 4)
+      0x0D -> Right (MDEBR r1 r2, 4)
+      0x95 -> Right (MCDFBR r1 r2, 4)
+      0x99 -> Right (MCFDBR r2 r1 (fromIntegral (m3m4 `shiftR` 4)), 4)
+      0xC1 -> Right (MLDGR r1 r2, 4)
+      0xCD -> Right (MLGDR r1 r2, 4)
       _ -> Left "s390x: unknown BFP (B3) op"
 
 -- | Assemble @is@ at @base@: resolve labels, patch PC-relative
@@ -799,6 +871,54 @@ execOp op len cpu = case op of
   MCGDBR r f m3 -> do
     w <- cgdbrConvert (readFRegDbl cpu f) m3
     Right (advance (writeReg cpu r w))
+  MADBR d s ->
+    Right (advance (writeFRegDbl cpu d
+      (readFRegDbl cpu d + readFRegDbl cpu s)))
+  MSDBR d s ->
+    Right (advance (writeFRegDbl cpu d
+      (readFRegDbl cpu d - readFRegDbl cpu s)))
+  MMDBR d s ->
+    Right (advance (writeFRegDbl cpu d
+      (readFRegDbl cpu d * readFRegDbl cpu s)))
+  MDDBR d s ->
+    Right (advance (writeFRegDbl cpu d
+      (readFRegDbl cpu d / readFRegDbl cpu s)))
+  MAEBR d s ->
+    Right (advance (writeFRegFlt cpu d
+      (readFRegFlt cpu d + readFRegFlt cpu s)))
+  MSEBR d s ->
+    Right (advance (writeFRegFlt cpu d
+      (readFRegFlt cpu d - readFRegFlt cpu s)))
+  MMEBR d s ->
+    Right (advance (writeFRegFlt cpu d
+      (readFRegFlt cpu d * readFRegFlt cpu s)))
+  MDEBR d s ->
+    Right (advance (writeFRegFlt cpu d
+      (readFRegFlt cpu d / readFRegFlt cpu s)))
+  MCDFBR f r ->
+    Right (advance (writeFRegDbl cpu f
+      (fromIntegral (fromIntegral (readReg cpu r .&. 0xFFFFFFFF) :: Int32))))
+  MCFDBR r f m3 -> do
+    w32 <- cfdbrConvert (readFRegDbl cpu f) m3
+    let old = readReg cpu r
+        v = (old .&. 0xFFFFFFFF00000000) .|. fromIntegral w32
+    Right (advance (writeReg cpu r v))
+  MLDGR f r -> Right (advance (writeFReg cpu f (readReg cpu r)))
+  MLGDR r f -> Right (advance (writeReg cpu r (readFReg cpu f)))
+  MSTMG r1 r3 disp b ->
+    let a = (if b == 0 then 0 else readReg cpu b) + fromIntegral disp
+        regs = wrapRange r1 r3
+        cpu' = foldl
+          (\c (k, r) -> writeMem64 c (a + 8 * fromIntegral k) (readReg c r))
+          cpu (zip [(0 :: Int) ..] regs)
+    in Right (advance cpu')
+  MLMG r1 r3 disp b ->
+    let a = (if b == 0 then 0 else readReg cpu b) + fromIntegral disp
+        regs = wrapRange r1 r3
+        cpu' = foldl
+          (\c (k, r) -> writeReg c r (readMem64 c (a + 8 * fromIntegral k)))
+          cpu (zip [(0 :: Int) ..] regs)
+    in Right (advance cpu')
   MBRCL m i2 ->
     if m < 0 || m > 15
       then Left "s390x: bad BRCL mask"
@@ -842,3 +962,29 @@ cgdbrConvert d m3 = do
     negTwo63 = -9223372036854775808.0
     two63 :: Double
     two63 = 9223372036854775808.0
+
+-- | BFP-long to signed-32 conversion for @CFDBR@: the same rounding
+-- modes and trapping FPC mask model as 'cgdbrConvert', narrowed to
+-- the 32-bit range. Fails closed on unmodelled @M3@ values and on
+-- non-finite or out-of-range inputs.
+cfdbrConvert :: Double -> Int -> Either String Word32
+cfdbrConvert d m3 = do
+  toInt <- case m3 of
+    0 -> Right (round :: Double -> Int32)
+    4 -> Right (round :: Double -> Int32)
+    5 -> Right (truncate :: Double -> Int32)
+    6 -> Right (ceiling :: Double -> Int32)
+    7 -> Right (floor :: Double -> Int32)
+    _ -> Left ("s390x: CFDBR unsupported M3 " ++ show m3)
+  if isNaN d || isInfinite d
+    then Left "s390x: CFDBR non-finite trap"
+    else Right ()
+  if d < negTwo31 || d >= two31
+    then Left "s390x: CFDBR out-of-range trap"
+    else Right ()
+  Right (fromIntegral (toInt d) :: Word32)
+  where
+    negTwo31 :: Double
+    negTwo31 = -2147483648.0
+    two31 :: Double
+    two31 = 2147483648.0

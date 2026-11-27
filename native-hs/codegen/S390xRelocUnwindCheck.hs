@@ -27,6 +27,24 @@
 --   halfword PC-relative choke point ('halfwordReloc'), GOT\/PLT
 --   dispatch bytes, an oracle-executed @JG@ skip, and fail-closed
 --   refusals (odd deltas, 32-bit range, invalid registers);
+-- * @gFPReg@: Slice 4 register BFP byte goldens (@ADBR@-@DDBR@,
+--   @AEBR@-@DEBR@, @CDFBR@, @CFDBR@, @LDGR@, @LGDR@), oracle-executed
+--   double\/short arithmetic and conversion paths (including the
+--   short low-word preservation rule), and fail-closed refusals
+--   (@CFDBR@ @M3 > 7@ at encode time, unmodelled @M3@, non-finite and
+--   out-of-range traps at simulate time, bad FPRs, unknown @B3@
+--   decodes);
+-- * @gFrame@: Slice 4 register-save frame goldens (@STMG@\/@LMG@,
+--   including the wrapping @r14..r1@ range), the @mkPrologue@ \/
+--   @mkEpilogue@ shape and slot pairing, the exact
+--   'prologueProgram' CFI golden with its FDE round trip, and
+--   fail-closed refusals (caller-saved GPRs, odd and even
+--   caller-saved FPRs, duplicate rules, uncovered slots, truncated
+--   FDE headers and programs);
+-- * @gDispatch@: Slice 4 dynamic dispatch (@BRASL@ via
+--   @R_390_PLT32DBL@, @LARL@ via @R_390_GOTENT@) byte goldens,
+--   oracle-executed PLT call and GOT-address paths, the PLT object
+--   round trip, and fail-closed refusals (odd deltas, bad registers);
 -- * @gDwarf@: LEB128 goldens, CIE\/FDE goldens, @frameProgram@
 --   goldens, round trips, and fail-closed unwind frames (see See Note
 --   [s390x CFI contract] in S390xDwarf);
@@ -35,17 +53,20 @@
 --   [s390x verifiable relocatable subset] in S390xElfReloc).
 --
 -- CLI: no arguments runs the suite; @--dump-good PATH@ writes the
--- canonical good object and @--dump-tls-good PATH@ the canonical TLS
--- object, both shared with the python triads; any other non-flag
+-- canonical good object, @--dump-tls-good PATH@ the canonical TLS
+-- object, and @--dump-plt-good PATH@ the canonical PLT\/GOT dispatch
+-- object, all shared with the python triads; any other non-flag
 -- argument is a file to classify (@VERIFY-OK@ or @VERIFY-REJECT@,
 -- never a crash).
 module Main (main) where
 
+import Data.Bits ((.|.), shiftL)
 import Data.List (isInfixOf, isPrefixOf)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word64)
 import qualified Data.ByteString as B
 import Control.Exception (IOException, catch)
+import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -84,6 +105,26 @@ runEntry is label regs = do
 -- | Run @label@ and return @%r2@.
 runR2 :: [S390xInstr] -> String -> [(Int, Word64)] -> Either String Word64
 runR2 is label regs = fmap (`readReg` 2) (runEntry is label regs)
+
+-- | Assemble @is@ at 'codeBase' and run @label@ with a GPR file and
+-- an FPR file (raw IEEE-754 double bits).
+runEntryF :: [S390xInstr] -> String -> [(Int, Word64)] -> [(Int, Word64)]
+  -> Either String Cpu
+runEntryF is label regs fregs = do
+  prog <- loadProc codeBase is
+  entry <- maybe (Left "s390x-check: no entry") Right (entryAddr prog label)
+  runProcF prog entry regs fregs 0x8000 2000000
+
+-- | Run @label@ and return FPR @f@ as raw IEEE-754 double bits.
+runF :: [S390xInstr] -> String -> [(Int, Word64)] -> [(Int, Word64)] -> Int
+  -> Either String Word64
+runF is label regs fregs f = fmap (`readFReg` f) (runEntryF is label regs fregs)
+
+-- | Run @label@ with GPR and FPR files and return GPR @r@ (for the
+-- conversion ops, whose destination is a general register).
+runRF :: [S390xInstr] -> String -> [(Int, Word64)] -> [(Int, Word64)] -> Int
+  -> Either String Word64
+runRF is label regs fregs r = fmap (`readReg` r) (runEntryF is label regs fregs)
 
 -- | Assemble @is@ at 'codeBase' and run @label@ with an
 -- access-register file.
@@ -433,6 +474,293 @@ gVector =
   ]
 
 -- ---------------------------------------------------------------------------
+-- Slice 4 register BFP: ADBR/AEBR arithmetic, CDFBR/CFDBR, LDGR/LGDR.
+-- ---------------------------------------------------------------------------
+
+-- | BFP-short golden: high 32 bits of the FPR image holding a 'Float'
+-- datum (the low word is preserved by short register writes).
+hiF :: Float -> Word64
+hiF x = fromIntegral (castFloatToWord32 x) `shiftL` 32
+
+gFPReg :: [Check]
+gFPReg =
+  [ ("adbr-len", instrLen (SADBR f0 f2) == 4)
+  , ("aebr-len", instrLen (SAEBR f0 f2) == 4)
+  , ("cdfbr-len", instrLen (SCDFBR f0 r2) == 4)
+  , ("cfdbR-len", instrLen (SCFDBR r2 f0 5) == 4)
+  , ("ldgr-len", instrLen (SLDGR f0 r2) == 4)
+  , ("lgdr-len", instrLen (SLGDR r2 f0) == 4)
+  , ("adbr-golden",
+      fmap progBytes (loadProc codeBase [SADBR f6 f2])
+        == Right [0xB3, 0x1A, 0x00, 0x62])
+  , ("sdbr-golden",
+      fmap progBytes (loadProc codeBase [SSDBR f6 f2])
+        == Right [0xB3, 0x1B, 0x00, 0x62])
+  , ("mdbr-golden",
+      fmap progBytes (loadProc codeBase [SMDBR f6 f2])
+        == Right [0xB3, 0x1C, 0x00, 0x62])
+  , ("ddbr-golden",
+      fmap progBytes (loadProc codeBase [SDDBR f6 f2])
+        == Right [0xB3, 0x1D, 0x00, 0x62])
+  , ("aebr-golden",
+      fmap progBytes (loadProc codeBase [SAEBR f6 f2])
+        == Right [0xB3, 0x0A, 0x00, 0x62])
+  , ("sebr-golden",
+      fmap progBytes (loadProc codeBase [SSEBR f6 f2])
+        == Right [0xB3, 0x0B, 0x00, 0x62])
+  , ("mebr-golden",
+      fmap progBytes (loadProc codeBase [SMEBR f6 f2])
+        == Right [0xB3, 0x0C, 0x00, 0x62])
+  , ("debr-golden",
+      fmap progBytes (loadProc codeBase [SDEBR f6 f2])
+        == Right [0xB3, 0x0D, 0x00, 0x62])
+  , ("cdfbr-golden",
+      fmap progBytes (loadProc codeBase [SCDFBR f6 r9])
+        == Right [0xB3, 0x95, 0x00, 0x69])
+  , ("cfdbR-golden",
+      fmap progBytes (loadProc codeBase [SCFDBR r9 f6 5])
+        == Right [0xB3, 0x99, 0x50, 0x69])
+  , ("ldgr-golden",
+      fmap progBytes (loadProc codeBase [SLDGR f6 r9])
+        == Right [0xB3, 0xC1, 0x00, 0x69])
+  , ("lgdr-golden",
+      -- @LGDR@ packs @(dstGPR, srcFPR)@: @9<<4|6 = 0x96@.
+      fmap progBytes (loadProc codeBase [SLGDR r9 f6])
+        == Right [0xB3, 0xCD, 0x00, 0x96])
+  , ("adbr-exec",
+      runF [SLabel "go", SADBR f6 f2, SBR r14] "go" []
+        [(6, castDoubleToWord64 1.5), (2, castDoubleToWord64 2.25)] 6
+        == Right (castDoubleToWord64 3.75))
+  , ("sdbr-exec",
+      runF [SLabel "go", SSDBR f6 f2, SBR r14] "go" []
+        [(6, castDoubleToWord64 5.5), (2, castDoubleToWord64 2.25)] 6
+        == Right (castDoubleToWord64 3.25))
+  , ("mdbr-exec",
+      runF [SLabel "go", SMDBR f6 f2, SBR r14] "go" []
+        [(6, castDoubleToWord64 1.5), (2, castDoubleToWord64 2.0)] 6
+        == Right (castDoubleToWord64 3.0))
+  , ("ddbr-exec",
+      runF [SLabel "go", SDDBR f6 f2, SBR r14] "go" []
+        [(6, castDoubleToWord64 7.0), (2, castDoubleToWord64 2.0)] 6
+        == Right (castDoubleToWord64 3.5))
+  , ("aebr-exec",
+      -- The short datum lands in the high word; the low word survives
+      -- (the failing-first regression: a naive whole-image overwrite
+      -- would clobber @0xDEADBEEF@).
+      runF [SLabel "go", SAEBR f6 f2, SBR r14] "go" []
+        [(6, hiF 1.5 .|. 0xDEADBEEF), (2, hiF 2.25)] 6
+        == Right (hiF 3.75 .|. 0xDEADBEEF))
+  , ("debr-exec",
+      runF [SLabel "go", SDEBR f6 f2, SBR r14] "go" []
+        [(6, hiF 7.0), (2, hiF 2.0)] 6
+        == Right (hiF 3.5))
+  , ("cdfbr-exec-pos",
+      runF [SLabel "go", SCDFBR f6 r2, SBR r14] "go" [(2, 42)] [] 6
+        == Right (castDoubleToWord64 42.0))
+  , ("cdfbr-exec-neg",
+      runF [SLabel "go", SCDFBR f6 r2, SBR r14] "go"
+        [(2, 0xFFFFFFFFFFFFFFFF)] [] 6
+        == Right (castDoubleToWord64 (-1.0)))
+  , ("cfdbR-exec-trunc",
+      -- @M3=5@ truncates; the GPR high word survives like the FPR
+      -- low word does on short writes.
+      runRF [SLabel "go", SCFDBR r2 f6 5, SBR r14] "go"
+        [(2, 0x1234567800000000)]
+        [(6, castDoubleToWord64 42.75)] 2
+        == Right (0x1234567800000000 .|. 42))
+  , ("cfdbR-exec-ceil",
+      runRF [SLabel "go", SCFDBR r2 f6 6, SBR r14] "go" [(2, 0)]
+        [(6, castDoubleToWord64 42.25)] 2
+        == Right 43)
+  , ("ldgr-lgdr-roundtrip",
+      runR2 [SLabel "go", SLDGR f6 r9, SLGDR r2 f6, SBR r14] "go"
+        [(9, 0x1122334455667788)]
+        == Right 0x1122334455667788)
+  , ("neg-cfdbR-m3hi",
+      -- The failing-first regression: @M3@ is 3 bits wide here, so
+      -- @M3 > 7@ is a specification violation the encoder refuses
+      -- (unlike @CGDBR@, which carries a 4-bit mask).
+      encodeInstr (SCFDBR r9 f6 8) == Nothing)
+  , ("neg-cfdbR-m3neg",
+      encodeInstr (SCFDBR r9 f6 (-1)) == Nothing)
+  , ("neg-cfdbR-m3sim",
+      runBytes [0xB3, 0x99, 0x10, 0x69] `failsWith` "unsupported M3")
+  , ("neg-cfdbR-nonfinite",
+      runF [SLabel "go", SCFDBR r2 f6 5, SBR r14] "go" [(2, 0)]
+        [(6, 0x7FF0000000000000)] 2
+        `failsWith` "non-finite trap")
+  , ("neg-cfdbR-range",
+      runF [SLabel "go", SCFDBR r2 f6 5, SBR r14] "go" [(2, 0)]
+        [(6, castDoubleToWord64 2147483648.0)] 2
+        `failsWith` "out-of-range trap")
+  , ("neg-bad-freg-enc",
+      encodeInstr (SADBR (FReg 16) f0) == Nothing)
+  , ("neg-bad-b3-decode",
+      runBytes [0xB3, 0x1E, 0x00, 0x00] `failsWith` "unknown BFP (B3) op")
+  , ("neg-cdfbr-badreg",
+      encodeInstr (SCDFBR f0 (Reg 16)) == Nothing)
+  , ("neg-ldgr-badreg",
+      encodeInstr (SLDGR (FReg 16) r2) == Nothing)
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 4 register-save frames: STMG/LMG and the prologue CFI pairing.
+-- ---------------------------------------------------------------------------
+
+-- | A canonical-prologue @STD@ stores @%fN@ at exactly its
+-- 'slotSavedFPR' extension slot against the unadjusted @%r15@.
+isFprSlot :: S390xInstr -> Bool
+isFprSlot (SSTD f d b) = b == r15 && slotSavedFPR f == Just d
+isFprSlot _ = False
+
+gFrame :: [Check]
+gFrame =
+  [ ("stmg-len", instrLen (SSTMG r6 r15 48 r15) == 6)
+  , ("lmg-len", instrLen (SLMG r6 r15 48 r15) == 6)
+  , ("stmg-golden",
+      fmap progBytes (loadProc codeBase [SSTMG r6 r15 48 r15])
+        == Right [0xEB, 0x6F, 0xF0, 0x30, 0x00, 0x24])
+  , ("lmg-golden",
+      fmap progBytes (loadProc codeBase [SLMG r6 r15 48 r15])
+        == Right [0xEB, 0x6F, 0xF0, 0x30, 0x00, 0x04])
+  , ("stmg-lmg-exec",
+      fmap (\c -> map (readReg c) [6 .. 15])
+        (runEntry
+          ([SLabel "go", SSTMG r6 r15 48 r15]
+            ++ [SLGHI (Reg k) 0 | k <- [6 .. 13]]
+            ++ [SLMG r6 r15 48 r15, SBR r14]) "go"
+          [(k, 0x1000 + fromIntegral k) | k <- [6 .. 13]])
+      == Right ([0x1006 .. 0x100D] ++ [0xFFFFFFFFFFFFFFFE, 0x8000]))
+  , ("stmg-wrap-exec",
+      -- The @r1..r3@ range wraps through @%r0@: @r14..r1@ stores
+      -- @r14,@r15,@r0,@r1@ in that order.
+      fmap (\c -> map (readReg c) [2, 4, 5, 6])
+        (runEntry
+          [ SLabel "go", SSTMG r14 r1 48 r15
+          , SLG r2 48 r15, SLG r4 56 r15
+          , SLG r5 64 r15, SLG r6 72 r15
+          , SBCR 15 r3] "go"
+          [(0, 0xA0), (1, 0xB1), (3, 0xFFFFFFFFFFFFFFFE)])
+      == Right [0xFFFFFFFFFFFFFFFE, 0x8000, 0xA0, 0xB1])
+  , ("slots-fpr-ok",
+      slotSavedFPR (FReg 8) == Just 160
+      && slotSavedFPR (FReg 15) == Just 216)
+  , ("slots-fpr-reject",
+      slotSavedFPR f0 == Nothing && slotSavedFPR (FReg 7) == Nothing)
+  , ("prologue-shape",
+      mkPrologue 224
+        == SSTMG r6 r15 48 r15
+          : [SSTD (FReg k) (160 + 8 * (k - 8)) r15 | k <- [8 .. 15]]
+          ++ [SAGHI r15 (-224)])
+  , ("epilogue-shape",
+      mkEpilogue 224
+        == SLMG r6 r15 48 r15
+          : [SLD (FReg k) (160 + 8 * (k - 8)) r15 | k <- [8 .. 15]]
+          ++ [SAGHI r15 224])
+  , ("prologue-golden",
+      prologueProgram 224
+        [r6, r7, r8, r9, r10, r11, r12, r13, r14, r15]
+        [FReg 8, FReg 9, FReg 10, FReg 11, FReg 12, FReg 13, FReg 14, FReg 15]
+        == Right
+          [ 0x0C, 0x0F, 0xE0, 0x01
+          , 0x11, 0x06, 0x16, 0x11, 0x07, 0x15, 0x11, 0x08, 0x14
+          , 0x11, 0x09, 0x13, 0x11, 0x0A, 0x12, 0x11, 0x0B, 0x11
+          , 0x11, 0x0C, 0x10, 0x11, 0x0D, 0x0F, 0x11, 0x0E, 0x0E
+          , 0x11, 0x0F, 0x0D
+          , 0x11, 0x18, 0x08, 0x11, 0x19, 0x07, 0x11, 0x1A, 0x06
+          , 0x11, 0x1B, 0x05, 0x11, 0x1C, 0x04, 0x11, 0x1D, 0x03
+          , 0x11, 0x1E, 0x02, 0x11, 0x1F, 0x01])
+  , ("prologue-roundtrip",
+      case prologueProgram 224 [r14] [FReg 8] of
+        Left _ -> False
+        Right prog ->
+          verifyEhFrame codeBase 64 (cieRecord ++ fdeRecord codeBase 8 prog)
+            == Right [(codeBase, 8)])
+  , ("prologue-pairs-slots",
+      case mkPrologue 224 of
+        (SSTMG a b d c : rest) ->
+          a == r6 && b == r15 && d == 48 && c == r15
+          && length rest == 9 && all isFprSlot (take 8 rest)
+        _ -> False)
+  , ("neg-prologue-caller-gpr",
+      prologueProgram 224 [r2] [] `failsWith` "callee-saved")
+  , ("neg-prologue-odd-fpr",
+      -- The odd caller-saved @%f1@ is never spilled by the prologue,
+      -- so its (register, slot) pair is rejected.
+      prologueProgram 224 [] [FReg 1] `failsWith` "callee-saved")
+  , ("neg-prologue-even-fpr",
+      prologueProgram 224 [] [f0] `failsWith` "callee-saved")
+  , ("neg-prologue-small-frame",
+      prologueProgram 160
+        [r6, r7, r8, r9, r10, r11, r12, r13, r14, r15]
+        [FReg 8, FReg 9, FReg 10, FReg 11, FReg 12, FReg 13, FReg 14, FReg 15]
+        `failsWith` "outside frame")
+  , ("neg-prologue-unaligned",
+      prologueProgram 100 [] [] `failsWith` "multiple of 8")
+  , ("neg-prologue-dup",
+      prologueProgram 224 [r6, r6] [] `failsWith` "duplicate")
+  , ("neg-stmg-disp",
+      encodeInstr (SSTMG r6 r15 4096 r15) == Nothing)
+  , ("neg-lmg-badreg",
+      encodeInstr (SLMG (Reg 16) r15 48 r15) == Nothing)
+  , ("neg-fde-trunc-uleb",
+      -- Eight program bytes, so @fdeRecord@ adds no padding, and the
+      -- final @0x81@ opens a ULEB the section does not finish.
+      verifyEhFrame codeBase 64
+        (cieRecord
+          ++ fdeRecord codeBase 8 [0x0C, 0x0F, 0xA0, 0x01, 0x11, 0x0E, 0x01, 0x81])
+        `failsWith` "truncated ULEB128")
+  , ("neg-fde-trunc-hdr",
+      verifyEhFrame codeBase 64
+        (cieRecord
+          ++ [0x00, 0x00, 0x00, 0x0C, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0])
+        `failsWith` "truncated FDE header")
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 4 dynamic dispatch: BRASL via PLT32DBL, LARL via GOTENT.
+-- ---------------------------------------------------------------------------
+
+gDispatch :: [Check]
+gDispatch =
+  [ ("pltcall-len", instrLen (SPLTCall r14 "x") == 6)
+  , ("gotaddr-len", instrLen (SGOTAddr r12 "x") == 6)
+  , ("pltcall-bytes",
+      -- @r14<<4|5 = 0xE5@: @BRASL %r14,plt@.
+      fmap progBytes (loadProc codeBase [SPLTCall r14 "t", SLabel "t"])
+        == Right [0xC0, 0xE5, 0x00, 0x00, 0x00, 0x03])
+  , ("gotaddr-bytes",
+      fmap progBytes (loadProc codeBase [SGOTAddr r12 "t", SLabel "t"])
+        == Right [0xC0, 0xC0, 0x00, 0x00, 0x00, 0x03])
+  , ("pltcall-exec",
+      -- After the call returns, halt through a sentinel register:
+      -- falling through would re-enter the callee forever.
+      runR2
+        [ SLabel "go", SPLTCall r14 "tgt", SBCR 15 r3
+        , SLabel "tgt", SLGHI r2 7, SBR r14] "go"
+        [(3, 0xFFFFFFFFFFFFFFFE)]
+        == Right 7)
+  , ("gotaddr-exec",
+      runR2
+        [SLabel "go", SGOTAddr r2 "t", SBR r14, SLabel "t"] "go" []
+        == Right (codeBase + 8))
+  , ("plt-good-verifies",
+      fmap verifyRelocObject pltGoodObject
+        == Right (Right (RelocSummary 14 64 3 2)))
+  , ("plt-got-domains",
+      -- Both dispatch kinds halve the same way; their domains differ
+      -- (@L@ = PLT slot vs @G@ = GOT entry), pinned by the Note.
+      resolveReloc RK_PLT32DBL 0x1000 0x1040
+        == resolveReloc RK_GOTENT 0x1000 0x1040)
+  , ("neg-plt-odd",
+      resolveReloc RK_PLT32DBL 0x1000 0x1001 `failsWith` "odd")
+  , ("neg-plt-badreg",
+      encodeInstr (SPLTCall (Reg 16) "x") == Nothing)
+  , ("neg-got-badreg",
+      encodeInstr (SGOTAddr (Reg 16) "x") == Nothing)
+  ]
+
+-- ---------------------------------------------------------------------------
 -- DWARF .eh_frame / CFI.
 -- ---------------------------------------------------------------------------
 
@@ -610,6 +938,31 @@ tlsGoodSpec = RelocSpec
 tlsGoodObject :: Either String B.ByteString
 tlsGoodObject = emitRelocObject tlsGoodSpec
 
+-- | Canonical PLT\/GOT dispatch object: an @LARL@ GOT-entry-address
+-- slot (patched by @R_390_GOTENT@), a @BRASL@ PLT-call slot (patched
+-- by @R_390_PLT32DBL@), then @BR %r14@. Shared with
+-- @--dump-plt-good@ and the python triad.
+pltGoodSpec :: RelocSpec
+pltGoodSpec = RelocSpec
+  { specText =
+      [0xC0, 0xC0, 0x00, 0x00, 0x00, 0x06
+      , 0xC0, 0xE5, 0x00, 0x00, 0x00, 0x06
+      , 0x07, 0xFE]
+  , specSyms =
+      [ SymSpec "main" 1 2 1 0 14
+      , SymSpec "ext_fn" 1 2 0 0 0
+      , SymSpec "ext_var" 1 1 0 0 8
+      ]
+  , specRelas =
+      [ RelaEntry 2 3 26 0
+      , RelaEntry 8 2 20 0
+      ]
+  }
+
+-- | The PLT\/GOT dispatch object, or the emission error.
+pltGoodObject :: Either String B.ByteString
+pltGoodObject = emitRelocObject pltGoodSpec
+
 -- | File offset of the @.rela.text@ entries in the good object,
 -- re-derived from the documented layout (@.text@ at 64, 8-aligned
 -- @.rela.text@ after it).
@@ -768,9 +1121,21 @@ dumpTlsGood path = case tlsGoodObject of
     putStrLn ("DUMP-OK " ++ path)
     return True
 
+-- | Write the canonical PLT\/GOT dispatch object for the python triad.
+dumpPltGood :: FilePath -> IO Bool
+dumpPltGood path = case pltGoodObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-plt-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
 allChecks :: [Check]
 allChecks = gRelocNumbers ++ gAtomic ++ gTLS ++ gVector
   ++ gBranch ++ gDwarf ++ gElfReloc
+  ++ gFPReg ++ gFrame ++ gDispatch
 
 runSuite :: IO Bool
 runSuite = do
@@ -793,9 +1158,12 @@ main = do
     ("--dump-tls-good" : path : _) -> do
       ok <- dumpTlsGood path
       if ok then return () else exitFailure
+    ("--dump-plt-good" : path : _) -> do
+      ok <- dumpPltGood path
+      if ok then return () else exitFailure
     _ -> if any ("--" `isPrefixOf`) args
       then do
-        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good are supported)"
+        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good/--dump-plt-good are supported)"
         exitFailure
       else case args of
         [] -> do

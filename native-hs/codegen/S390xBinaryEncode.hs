@@ -28,6 +28,19 @@
 -- @E7..E3@, with @VFADB@ pinning @M6=3@ for BFP-long lanes).
 -- See Note [s390x relocation numbers] for the TLS pair (@49@, @51@).
 --
+-- Slice 4 adds the register BFP subset: double arithmetic
+-- (@ADBR@\/@SDBR@\/@MDBR@\/@DDBR@, RRE @B3 1A@-@1D@), short arithmetic
+-- (@AEBR@\/@SEBR@\/@MEBR@\/@DEBR@, RRE @B3 0A@-@0D@, short datum in
+-- FPR bits 0-31 with bits 32-63 preserved), conversions (@CDFBR@
+-- fixed-32 to long @B3 95@, @CFDBR@ long to fixed-32 @B3 99@ with an
+-- RRF-e @M3@ rounding field fail-closed above 7), bit moves (@LDGR@
+-- @B3 C1@ GPR-to-FPR, @LGDR@ @B3 CD@ FPR-to-GPR), the register-save
+-- frame prologue pair (@STMG@\/@LMG@, RSY-a @EB 24@\/@EB 04@; the
+-- canonical prologue stores @%r6..%r15@ at @48(%r15)@ and the
+-- callee-saved @%f8..%f15@ in the frame extension), and dynamic
+-- shared-library dispatch (@BRASL@ via @R_390_PLT32DBL@,
+-- @LARL@ via @R_390_GOTENT@).
+--
 -- Opcode provenance: IBM z/Architecture Principles of Operation,
 -- RIL-a\/RIL-b (@C0@ group: @LARL=0@, @LGFI=1@, @BRCL=4@, @BRASL=5@,
 -- @IIHF=8@, @IILF=9@), RI-a (@A7@ group: @BRC=4@, @LGHI=9@,
@@ -45,7 +58,13 @@
 -- the V8 @constants-s390.h@ table (@CDBR = 0xB319@, @CDFBR = 0xB395@),
 -- the Linux @arch/s390/kernel/traps.c@ decoder (@STD=0x60@,
 -- @LD=0x68@), and the GAS @opcode64.d@ goldens
--- (@b3 a5 00 69 cdgbr@, @b3 a9 f0 69 cgdbr@).
+-- (@b3 a5 00 69 cdgbr@, @b3 a9 f0 69 cgdbr@). Slice 4 reuses the same
+-- sources: register BFP arithmetic (@ADBR=0xB31A@-@DDBR=0xB31D@ and
+-- @AEBR=0xB30A@-@DEBR=0xB30D@ per LLVM @SystemZInstrFP.td@),
+-- @CFDBR=0xB399@ (RRF-e sibling of @CGDBR@), @LDGR=0xB3C1@ and
+-- @LGDR=0xB3CD@ bit moves, @STMG=0xEB24@\/@LMG=0xEB04@ (RSY-a, same
+-- skeleton as @CSG@\/@CDSG@), and the RIL dispatch pair (@BRASL@ via
+-- @PLT32DBL@, @LARL@ via @GOTENT@).
 -- Relocation numbers are the System V values corroborated against
 -- @musl@ @elf.h@: @R_390_PC16DBL=17@, @R_390_PC32DBL=19@,
 -- @R_390_64=22@. The PIC pair added here (@R_390_PLT32DBL=20@,
@@ -88,11 +107,14 @@ module S390xBinaryEncode
   , slotArgGPR
   , slotArgFPR
   , slotSavedGPR
+  , slotSavedFPR
   , slotStackArg
   , argGPRs
   , argFPRs
   , mkFrame
   , dropFrame
+  , mkPrologue
+  , mkEpilogue
   , tailCall
   ) where
 
@@ -253,6 +275,22 @@ data S390xInstr
   | SVLEIG !VReg !Int !Int -- ^ @VLEIG v1,i2,m3@: insert doubleword, m3 0..15 (lanes 0..1)
   | SVFA !VReg !VReg !VReg !Int -- ^ @VFA v1,v2,v3,m6@: FP add, @M6@ size 0..15
   | SVFADB !VReg !VReg !VReg -- ^ @VFADB v1,v2,v3@: BFP-long add (@M6=3@)
+  | SADBR !FReg !FReg -- ^ BFP-double add: @ADBR a,b@, RRE @B3 1A@
+  | SSDBR !FReg !FReg -- ^ BFP-double subtract: @SDBR a,b@, RRE @B3 1B@
+  | SMDBR !FReg !FReg -- ^ BFP-double multiply: @MDBR a,b@, RRE @B3 1C@
+  | SDDBR !FReg !FReg -- ^ BFP-double divide: @DDBR a,b@, RRE @B3 1D@
+  | SAEBR !FReg !FReg -- ^ BFP-short add: @AEBR a,b@, RRE @B3 0A@
+  | SSEBR !FReg !FReg -- ^ BFP-short subtract: @SEBR a,b@, RRE @B3 0B@
+  | SMEBR !FReg !FReg -- ^ BFP-short multiply: @MEBR a,b@, RRE @B3 0C@
+  | SDEBR !FReg !FReg -- ^ BFP-short divide: @DEBR a,b@, RRE @B3 0D@
+  | SCDFBR !FReg !Reg -- ^ fixed-32 to BFP-long: @CDFBR f,r@, RRE @B3 95@
+  | SCFDBR !Reg !FReg !Int -- ^ BFP-long to fixed-32: @CFDBR r,f,m3@, RRF-e @B3 99@, @M3@ 0..7
+  | SLDGR !FReg !Reg -- ^ GPR-to-FPR bit move: @LDGR f,r@, RRE @B3 C1@
+  | SLGDR !Reg !FReg -- ^ FPR-to-GPR bit move: @LGDR r,f@, RRE @B3 CD@
+  | SSTMG !Reg !Reg !Int !Reg -- ^ @STMG r1,r3,disp(base)@, disp 0..4095 (range wraps through @%r0@)
+  | SLMG !Reg !Reg !Int !Reg -- ^ @LMG r1,r3,disp(base)@, disp 0..4095 (range wraps through @%r0@)
+  | SPLTCall !Reg !String -- ^ @BRASL r,plt@: dynamic call via @R_390_PLT32DBL@
+  | SGOTAddr !Reg !String -- ^ @LARL r,got@: GOT-entry address via @R_390_GOTENT@
   | SLabel !String
   | SComment !String
   deriving (Eq, Ord, Show)
@@ -520,6 +558,30 @@ encodeInstr i = case i of
   SCDBR a b -> encB3 0x19 (fRegNum a) (fRegNum b)
   SCDGBR f r -> encB3 0xA5 (fRegNum f) (regNum r)
   SCGDBR r f m3 -> encCGDBR r f m3
+  SADBR a b -> encB3 0x1A (fRegNum a) (fRegNum b)
+  SSDBR a b -> encB3 0x1B (fRegNum a) (fRegNum b)
+  SMDBR a b -> encB3 0x1C (fRegNum a) (fRegNum b)
+  SDDBR a b -> encB3 0x1D (fRegNum a) (fRegNum b)
+  SAEBR a b -> encB3 0x0A (fRegNum a) (fRegNum b)
+  SSEBR a b -> encB3 0x0B (fRegNum a) (fRegNum b)
+  SMEBR a b -> encB3 0x0C (fRegNum a) (fRegNum b)
+  SDEBR a b -> encB3 0x0D (fRegNum a) (fRegNum b)
+  SCDFBR f r -> encB3 0x95 (fRegNum f) (regNum r)
+  SCFDBR r f m3 -> encCFDBR r f m3
+  SLDGR f r -> encB3 0xC1 (fRegNum f) (regNum r)
+  SLGDR r f -> encB3 0xCD (regNum r) (fRegNum f)
+  SSTMG q1 q3 disp b -> fmap Just (encRSYa 0x24 q1 q3 disp b)
+  SLMG q1 q3 disp b -> fmap Just (encRSYa 0x04 q1 q3 disp b)
+  SPLTCall r l
+    | not (validReg r) -> Nothing
+    | otherwise ->
+        Just (Just (SReloc RK_PLT32DBL l
+          ([0xC0, fromIntegral (regNum r `shiftL` 4) + 5] ++ be32 0)))
+  SGOTAddr r l
+    | not (validReg r) -> Nothing
+    | otherwise ->
+        Just (Just (SReloc RK_GOTENT l
+          ([0xC0, fromIntegral (regNum r `shiftL` 4)] ++ be32 0)))
   SBRCL m l
     | m < 0 || m > 15 -> Nothing
     | otherwise ->
@@ -626,6 +688,22 @@ encCGDBR r f m3
         , fromIntegral (fRegNum f `shiftL` 4 + regNum r)
         ]))
 
+-- | RRF-e @CFDBR@ skeleton: @B3 99@ + @(m3, 0)@ + @(srcF, dstR)@,
+-- the 32-bit-destination sibling of 'encCGDBR'. Unlike @CGDBR@ the
+-- @M3@ rounding field is fail-closed above 7 at encode time: the
+-- fourth @M3@ bit is reserved by the architecture, so @M3 > 7@ is a
+-- specification violation, not a truncatable value.
+encCFDBR :: Reg -> FReg -> Int -> Maybe (Maybe SEnc)
+encCFDBR r f m3
+  | not (validReg r) || not (validFReg f) = Nothing
+  | m3 < 0 || m3 > 7 = Nothing
+  | otherwise =
+      Just (Just (SWord
+        [ 0xB3, 0x99
+        , fromIntegral (m3 `shiftL` 4)
+        , fromIntegral (fRegNum f `shiftL` 4 + regNum r)
+        ]))
+
 -- | RXY-a skeleton: @E3@ + @(r, x2=0)@ + @(b2, dl)@ + @dh=0@ + @op@.
 encRXY :: Word8 -> Reg -> Int -> Reg -> Maybe (Maybe SEnc)
 encRXY op r disp b
@@ -675,6 +753,22 @@ instrLen i = case i of
   SCDBR _ _ -> 4
   SCDGBR _ _ -> 4
   SCGDBR _ _ _ -> 4
+  SADBR _ _ -> 4
+  SSDBR _ _ -> 4
+  SMDBR _ _ -> 4
+  SDDBR _ _ -> 4
+  SAEBR _ _ -> 4
+  SSEBR _ _ -> 4
+  SMEBR _ _ -> 4
+  SDEBR _ _ -> 4
+  SCDFBR _ _ -> 4
+  SCFDBR _ _ _ -> 4
+  SLDGR _ _ -> 4
+  SLGDR _ _ -> 4
+  SSTMG _ _ _ _ -> 6
+  SLMG _ _ _ _ -> 6
+  SPLTCall _ _ -> 6
+  SGOTAddr _ _ -> 6
   SBRCL _ _ -> 6
   SJG _ -> 6
   SCS _ _ _ _ -> 4
@@ -781,6 +875,17 @@ slotSavedGPR r
     n :: Int
     n = regNum r
 
+-- | ABI save slot of a callee-saved @%f8@..@%f15@: @160+8(n-8)@ in the
+-- frame extension past the 160-byte save area. 'Nothing' for the
+-- caller-saved @%f0@..@%f7@, which the ABI never spills here.
+slotSavedFPR :: FReg -> Maybe Int
+slotSavedFPR f
+  | n >= 8 && n <= 15 = Just (160 + 8 * (n - 8))
+  | otherwise = Nothing
+  where
+    n :: Int
+    n = fRegNum f
+
 -- | Caller parameter-area slot of the @k@-th outgoing stack argument
 -- (@k@ = 0-based): @160+8k@, addressed against the callee @%r15@.
 slotStackArg :: Int -> Int
@@ -802,6 +907,25 @@ mkFrame n = [SAGHI regSP (negate n)]
 -- | Tear down a frame built by 'mkFrame': @AGHI %r15,n@.
 dropFrame :: Int -> [S390xInstr]
 dropFrame n = [SAGHI regSP n]
+
+-- | Canonical register-save prologue for a frame of @n@ bytes:
+-- @STMG %r6,%r15,48(%r15)@, one @STD %fN@ per callee-saved FPR into
+-- its 'slotSavedFPR' extension slot, then @AGHI %r15,-n@ to allocate.
+-- The frame must cover the extension (@n >= 224@); the matching
+-- 'S390xDwarf.prologueProgram' fails closed when it does not.
+mkPrologue :: Int -> [S390xInstr]
+mkPrologue n =
+  [SSTMG r6 r15 48 r15]
+  ++ [SSTD (FReg k) (160 + 8 * (k - 8)) r15 | k <- [8 .. 15]]
+  ++ [SAGHI regSP (negate n)]
+
+-- | Canonical epilogue mirroring 'mkPrologue': reload the saved GPRs
+-- and FPRs from the still-allocated frame, then @AGHI %r15,n@.
+mkEpilogue :: Int -> [S390xInstr]
+mkEpilogue n =
+  [SLMG r6 r15 48 r15]
+  ++ [SLD (FReg k) (160 + 8 * (k - 8)) r15 | k <- [8 .. 15]]
+  ++ [SAGHI regSP n]
 
 -- | Tail call with full frame tear-down: drop @n@ frame bytes, then a
 -- long unconditional branch (never a link-setting call, so the
