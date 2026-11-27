@@ -240,6 +240,142 @@ class OracleProfParity(unittest.TestCase):
                           combined)
 
 
+def _find_stock_ghc() -> str | None:
+    """Locate a profiling-capable stock GHC 9.14 (normal install path).
+
+    ``$STOCK_GHC914`` wins when it names an executable; otherwise the
+    pinned-nixpkgs out-link is honored. ``None`` when absent (callers
+    skip loudly instead of faking green).
+    """
+    import os
+
+    for cand in (os.environ.get("STOCK_GHC914") or "",
+                 "/tmp/ghc914-stock/bin/ghc"):
+        if cand and Path(cand).is_file() and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+STOCK_LIB = """{-# LANGUAGE BangPatterns #-}
+module ProfLib (fib, sccSum, cafValue, boomDepth) where
+
+cafValue :: Integer
+cafValue = sum [1 .. 10000]
+
+fib :: Int -> Integer
+fib 0 = 0
+fib 1 = 1
+fib n = fib (n - 1) + fib (n - 2)
+
+sccSum :: Int -> Int
+sccSum n = go 0 1
+  where
+    go :: Int -> Int -> Int
+    go !acc i
+      | i > n = acc
+      | otherwise = go (acc + i) (i + 1)
+
+boomDepth :: Int -> Int
+boomDepth 0 = error "xc-boom"
+boomDepth n = 1 + boomDepth (n - 1)
+"""
+
+STOCK_MAIN = """module Main (main) where
+
+import ProfLib (boomDepth, cafValue, fib, sccSum)
+import System.Environment (getArgs)
+
+main :: IO ()
+main = do
+  args <- getArgs
+  case args of
+    ["boom"] -> print (boomDepth 25)
+    _ -> do
+      print (fib 22)
+      print (sccSum 50000)
+      print cafValue
+"""
+
+
+class StockOracleProfEndToEnd(unittest.TestCase):
+    """Positive (+, oracle): real ``-prof`` build, ``.prof``, ``-xc``, ``-hc``."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        ghc = _find_stock_ghc()
+        if ghc is None:
+            raise unittest.SkipTest("no profiling-capable stock GHC 9.14")
+        info = subprocess.run(
+            [ghc, "--info"], capture_output=True, text=True, timeout=120)
+        if '"RTS ways"' not in info.stdout or " p" not in info.stdout:
+            raise unittest.SkipTest("stock GHC has no profiling RTS ways")
+        cls.ghc = ghc
+
+    def _build(self, tmp: Path, extra: list[str], out: str) -> None:
+        (tmp / "ProfLib.hs").write_text(STOCK_LIB, encoding="utf-8")
+        (tmp / "ProfMain.hs").write_text(STOCK_MAIN, encoding="utf-8")
+        proc = subprocess.run(
+            [self.ghc] + PROBE.prof_hc_flags("prof") + extra
+            + ["ProfMain.hs", "ProfLib.hs", "-o", out],
+            cwd=tmp, capture_output=True, text=True, timeout=600)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+
+    def test_prof_build_emits_headed_prof(self) -> None:
+        """``+RTS -p`` writes a headed ``.prof`` with MAIN and CAF rows."""
+        with tempfile.TemporaryDirectory(prefix="stock-prof-e2e-") as tmp:
+            workdir = Path(tmp)
+            self._build(workdir, [], "profdemo")
+            run = subprocess.run(
+                ["./profdemo", "+RTS", "-p", "-RTS"],
+                cwd=workdir, capture_output=True, text=True, timeout=300)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+            self.assertEqual(run.stdout.split(),
+                             ["17711", "1250025000", "50005000"])
+            text = (workdir / "profdemo.prof").read_text(encoding="utf-8")
+            self.assertTrue(PROBE.check_prof_report_headers(text))
+            self.assertTrue(PROBE.check_prof_report_centres(text))
+            self.assertIn("ProfLib", text)
+
+    def test_profthreaded_lane_emits_headed_prof(self) -> None:
+        """``-threaded`` + ``+RTS -p -N2`` keeps the headed ``.prof``."""
+        with tempfile.TemporaryDirectory(prefix="stock-profthr-e2e-") as tmp:
+            workdir = Path(tmp)
+            self._build(workdir, ["-threaded"], "profdemo_thr")
+            run = subprocess.run(
+                ["./profdemo_thr"] + PROBE.prof_rts_flags("profthreaded"),
+                cwd=workdir, capture_output=True, text=True, timeout=300)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+            text = (workdir / "profdemo_thr.prof").read_text(
+                encoding="utf-8")
+            self.assertTrue(PROBE.check_prof_report_headers(text))
+            self.assertIn("MAIN", text)
+
+    def test_xc_trace_names_ccs(self) -> None:
+        """``+RTS -xc`` renders the raising CCS path, no crash."""
+        with tempfile.TemporaryDirectory(prefix="stock-xc-e2e-") as tmp:
+            workdir = Path(tmp)
+            self._build(workdir, [], "profdemo")
+            run = subprocess.run(
+                ["./profdemo", "boom", "+RTS", "-xc", "-RTS"],
+                cwd=workdir, capture_output=True, text=True, timeout=300)
+            combined = run.stdout + run.stderr
+            self.assertIn("ProfLib.boomDepth", combined)
+            self.assertIn("Main.main", combined)
+            self.assertIn("xc-boom", combined)
+
+    def test_hc_writes_heap_profile(self) -> None:
+        """``+RTS -hc`` writes sampled ``.hp`` output."""
+        with tempfile.TemporaryDirectory(prefix="stock-hc-e2e-") as tmp:
+            workdir = Path(tmp)
+            self._build(workdir, [], "profdemo")
+            run = subprocess.run(
+                ["./profdemo", "+RTS", "-hc", "-RTS"],
+                cwd=workdir, capture_output=True, text=True, timeout=300)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+            text = (workdir / "profdemo.hp").read_text(encoding="utf-8")
+            self.assertIn("BEGIN_SAMPLE", text)
+
+
 class ProfNegativeRefusals(unittest.TestCase):
     """Negative (-): malformed prof inputs fail closed, never crash."""
 
