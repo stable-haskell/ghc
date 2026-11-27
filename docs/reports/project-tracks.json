@@ -270,6 +270,14 @@
           "title": "Single installed ghcd binary with --lsp/--dap/--mcp subcommands",
           "resource_class": "H",
           "est_min": 60
+        },
+        {
+          "dep": "ghcd-single-binary",
+          "id": "ghcd-hls-wrapper",
+          "state": "IN_FLIGHT",
+          "title": "Goal 0036: Zero-Python drop-in hls / haskell-language-server-wrapper (+ ghc/cabal UX) backed by ghcd --lsp",
+          "resource_class": "L",
+          "est_min": 20
         }
       ],
       "prod_pct": 50,

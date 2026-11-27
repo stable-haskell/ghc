@@ -38,6 +38,7 @@
 | [0033](./0033-self-hosted-jvm-ghc-bootstrap.md) | complete | 0029, 0030, 0032 | Full Haskell backend parity (`Admission` + `Codegen` + direct `.class`/`.jar` emission) and Stage-2 self-hosted JVM GHC (`ghc-on-jvm.jar`) |
 | [0034](./0034-ghcd-persistent-compiler-daemon.md) | complete | 0029, 0030 | Persistent compiler daemon (`ghcd`) and thin `ghc` client wrapper for warm boot caches and bounded system-wide scheduling |
 | [0035](./0035-stock-ghc-testsuite-failure-burndown.md) | complete | 0031, 0032, 0034 | Stock GHC testsuite failure burn-down campaign (Slices 1–3 complete: 448 passes, 72 failures) |
+| [0036](./0036-drop-in-stock-toolchain-ghc-cabal-hls.md) | active | 0034, 0035 | Drop-in stock toolchain UX (`ghc`, `cabal-install`, `haskell-language-server-wrapper`/`hls` backed by `ghcd`, zero Python) |
 
 ## Current execution and concurrent lanes
 

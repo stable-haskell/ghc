@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `1c0ca5d58` - master - Generated 2026-11-27 00:25 UTC.
+HEAD `6239993ef` - master - Generated 2026-11-27 00:32 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,7 +10,7 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
 - Island consolidation: 228 -> 22 dirs (95.4% retired)
 - TODO: 138 / 162 (85.2% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 172 commits / 24h; 22 worktrees tracked
+- Fleet: 173 commits / 24h; 22 worktrees tracked
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
@@ -37,15 +37,15 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 | Perf Dashboard Anomaly Auditor (A1-A7), CompilerEpoch Re-Eval, and INV-TEST-004 Provenance Gate | DONE | 100% | 100% | Cryptographic .hs SHA-256 + 2-seed execution canary + 0 stale CompilerEpoch entries | Complete. |
 | Sanitized Multi-Agent Transcript Archiver (Google Drive My Drive/jvm-ghc-agent-logs/, Zero Git Blobs) | DONE | 100% | 100% | 6,217+ jvm-ghc sessions (15.5 GB -> 2.4 GB .zst), secret-scrubbed, automated 2h sync | Complete. |
 
-Work-breakdown audit: 9 IN_FLIGHT, 16 READY_PARALLEL, 11 DEP_GATED across 11 incomplete tracks.
+Work-breakdown audit: 10 IN_FLIGHT, 16 READY_PARALLEL, 11 DEP_GATED across 11 incomplete tracks.
 
-Capacity and priority: P0 unblockers: 7 slices (1 IN_FLIGHT, 6 READY_PARALLEL); class L 5, M 17, H 9, X 5; ~3255 min total (H/X serialized on build lock).
+Capacity and priority: P0 unblockers: 8 slices (2 IN_FLIGHT, 6 READY_PARALLEL); class L 6, M 17, H 9, X 5; ~3275 min total (H/X serialized on build lock).
 
 - cas-declscc: P0 - 3 slices [M 45m, H 120m, L 20m]
 - ccs-profiling: P2 - 2 slices [M 30m, X 240m]
 - pure-th: P0 - 2 slices [X 180m, M 60m]
 - zero-io-pkg-cas: P0 - 3 slices [H 90m, L 25m, H 90m]
-- ghcd-daemon: P0 - 3 slices [H 120m, M 45m, H 60m]
+- ghcd-daemon: P0 - 4 slices [H 120m, M 45m, H 60m, L 20m]
 - qual-consolidation: P2 - 4 slices [L 20m, L 15m, L 15m, M 45m]
 - jvm-performance: P2 - 5 slices [H 90m, M 30m, M 30m, M 30m, H 120m]
 - testsuite-pixel: P1 - 2 slices [X 300m, M 60m]
@@ -56,6 +56,7 @@ Capacity and priority: P0 unblockers: 7 slices (1 IN_FLIGHT, 6 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `6239993ef` 2026-11-27 09:25 [GEN] chore(dashboard): 09:24 JST harvest refresh with P0/P1/P2 and L/M/H/X badges
 - `1c0ca5d58` 2026-11-27 09:24 [CONSOLIDATION] refactor(native-hs): fold 8 micro-islands into codegen/frontend-tools/driver (Lane 6F)
 - `0be295bd9` 2026-11-27 09:24 [GEN] feat(ghcd): Lane 12 single installed ghcd binary (--lsp/--dap/--mcp + --health)
 - `ed890ea26` 2026-11-27 09:24 [CAS/IR] feat(pkg-cas): Slice 6 zero-/tmp PATH="" in-memory pipeline & prebuilt unit loader
@@ -67,7 +68,6 @@ Capacity and priority: P0 unblockers: 7 slices (1 IN_FLIGHT, 6 READY_PARALLEL); 
 - `d6928493d` 2026-11-27 08:54 [GEN] docs(ops): codify tiered parallel fleet scheduling, resource classes, and escalation
 - `18550f0b5` 2026-11-27 08:28 [GEN] feat(pureth,cpp): QuasiQuotes, sandboxed dependent files, header-define threading Slice 6
 - `aff6dcf01` 2026-11-27 08:38 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin O2 10,796-test run (5,589 PASS)
-- `5b966fdba` 2026-11-27 08:38 [RTS] chore(reports): ingest darwin-3 O2 10,796-test run and refresh 08:35 JST dashboard
 
 ## Dependency Graph
 
@@ -120,11 +120,12 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ccs-profiling flagship-apps ghcd-daemon jvm-performance mstg-multibackend pure-th qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 ## Recent master Landings
 
+- `6239993ef` 2026-11-27 09:25 [GEN] chore(dashboard): 09:24 JST harvest refresh with P0/P1/P2 and L/M/H/X badges
 - `1c0ca5d58` 2026-11-27 09:24 [CONSOLIDATION] refactor(native-hs): fold 8 micro-islands into codegen/frontend-tools/driver (Lane 6F)
 - `0be295bd9` 2026-11-27 09:24 [GEN] feat(ghcd): Lane 12 single installed ghcd binary (--lsp/--dap/--mcp + --health)
 - `ed890ea26` 2026-11-27 09:24 [CAS/IR] feat(pkg-cas): Slice 6 zero-/tmp PATH="" in-memory pipeline & prebuilt unit loader
@@ -136,7 +137,6 @@ flowchart LR
 - `d6928493d` 2026-11-27 08:54 [GEN] docs(ops): codify tiered parallel fleet scheduling, resource classes, and escalation
 - `18550f0b5` 2026-11-27 08:28 [GEN] feat(pureth,cpp): QuasiQuotes, sandboxed dependent files, header-define threading Slice 6
 - `aff6dcf01` 2026-11-27 08:38 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin O2 10,796-test run (5,589 PASS)
-- `5b966fdba` 2026-11-27 08:38 [RTS] chore(reports): ingest darwin-3 O2 10,796-test run and refresh 08:35 JST dashboard
 
 ## Remote Hosts
 
