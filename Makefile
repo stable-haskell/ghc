@@ -7084,8 +7084,8 @@ check-ppc64-ncg: ## Build and run the PowerPC64le (ELFv2) Native Code Generator 
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers \
-	 -inative-hs/ppc64-ncg \
-	  -main-is Main native-hs/ppc64-ncg/Ppc64NcgCheck.hs \
+	 -inative-hs/codegen \
+	  -main-is Main native-hs/codegen/Ppc64NcgCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/ppc64-ncg-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ppc64-ncg-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/ppc64-ncg-check" +RTS -M384m -RTS
