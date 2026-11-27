@@ -39,6 +39,7 @@ executable ghcd
       GreenCst
     , IncrementalChecker
     , SidecarShard
+    , GhcdSlice9
     , LspServer
     , GhcdDapJson
     , GhcdDapEngine

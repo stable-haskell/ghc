@@ -36,6 +36,7 @@ module GhcdMcpTools
   , mcpReferences
   , mcpSymbolReferencesAt
   , mcpMultiDirty
+  , mcpAbiDirty
   , dapInspectSnapshot
   , toolNames
   , extraCallTools
@@ -641,6 +642,35 @@ checkEquiv mv oldE newE name numTests seed = do
 mcpMultiDirty :: [(String, [String])] -> String -> Bool -> [String]
 mcpMultiDirty pairs root sigChanged =
   multiDirtyModules (buildModGraph pairs) root sigChanged
+
+-- Note [Slice 9 MCP ABI invalidation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mcpAbiDirty' is the @--mcp@ projection of the Slice-9 ABI gate (See
+-- Note [Slice 9 transitive ABI invalidation] in IncrementalChecker):
+-- the caller passes the workspace's @(module, direct imports)@ pairs
+-- plus the edited module's pre- and post-edit interface fingerprints
+-- as @(module, hex)@ association lists (hex renders
+-- 'IncrementalChecker.abiFingerprint' off-wire). Equal fingerprints
+-- prune to the edited module (cutoff); differing or missing
+-- fingerprints cascade through 'mcpMultiDirty'; an unknown module
+-- plans nothing (fail closed).
+--
+-- See Note [Slice 9 MCP ABI invalidation] at 'mcpAbiDirty'.
+
+-- | ABI-gated multi-module re-check plan for @--mcp@: cutoff-pruned to
+-- the edited module when its interface fingerprints agree, cascaded
+-- through every transitive importer otherwise. See Note [Slice 9 MCP
+-- ABI invalidation].
+mcpAbiDirty :: [(String, [String])] -> [(String, String)]
+            -> [(String, String)] -> String -> [String]
+mcpAbiDirty pairs oldAbi newAbi root =
+  case mcpMultiDirty pairs root True of
+    [] -> []
+    cascade -> case (lookup root oldAbi, lookup root newAbi) of
+      (Just o, Just n)
+        | o == n -> [root]
+        | otherwise -> cascade
+      _missing -> cascade
 
 -- | The ten normative MCP method names: the six speculation tools plus
 -- the Slice 4 code-intelligence tools (@ghcd.diagnostics@,

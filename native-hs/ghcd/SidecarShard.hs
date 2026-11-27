@@ -27,10 +27,16 @@ module SidecarShard
   , stabCursor
   , epochSize
   , diskBytes
+    -- * Slice 9 summary codec and validation
+  , emptyShard
+  , encodeShardSummary
+  , decodeShardSummary
+  , validateShard
   ) where
 
 import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
+import Data.Char (digitToInt, isDigit, ord)
 import Data.Foldable (toList)
 import Data.Ord (comparing)
 import Data.Word (Word32, Word64)
@@ -196,7 +202,7 @@ upperBoundStart sq p = go 0 (Seq.length sq)
           let mid = (lo + hi) `div` 2
           in case Seq.lookup mid sq of
                Just e | entryStart (seSpan e) <= p -> go (mid + 1) hi
-               _ -> go lo mid
+               _miss -> go lo mid
 
 -- | Covering spans, innermost-first by construction order: binary-search
 -- the start prefix, then scan it backwards for coverage.
@@ -240,3 +246,96 @@ epochSize = Map.size . epochShards
 -- See Note [Zero HIE churn].
 diskBytes :: EpochIndex -> Word64
 diskBytes _ = 0
+
+-- ------------------------------------------------------------ Slice 9 shard summary codec
+
+-- Note [Slice 9 shard summary codec]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'encodeShardSummary' renders one shard's structural counts (files,
+-- definition spans, reference sites) as a @SHARD1@-magicked,
+-- checksummed line. 'decodeShardSummary' accepts only lines whose magic
+-- and checksum verify: truncated, bit-flipped, or foreign lines answer
+-- 'Nothing' (fail closed, never a partial count triple). The summary
+-- carries no spans itself, so it can cross the Slice-9 invalidation
+-- wire without moving Haskell closure references (INV-HEAP-005).
+-- 'validateShard' checks the in-memory invariant instead: every
+-- per-file span sequence is start-ordered and every entry's precomputed
+-- area matches its span, so a corrupted index is detected structurally.
+-- 'emptyShard' is the codec's identity element (all counts zero).
+--
+-- See Note [Slice 9 shard summary codec] at 'emptyShard',
+-- 'encodeShardSummary', 'decodeShardSummary' and 'validateShard'.
+
+-- | The empty shard: no files, no definitions, no references.
+-- See Note [Slice 9 shard summary codec].
+emptyShard :: SidecarShard
+emptyShard = SidecarShard Map.empty Map.empty Map.empty Map.empty
+
+-- | Structural counts of one shard: @(files, defSpans, refSites)@.
+summaryCounts :: SidecarShard -> (Int, Int, Int)
+summaryCounts sh =
+  ( Map.size (shardSpans sh)
+  , sum (map length (Map.elems (shardDefs sh)))
+  , sum (map length (Map.elems (shardRefs sh))) )
+
+-- | Checksum over the summary body: a @31@-fold modulo a prime, seeded
+-- so the empty body still checks.
+summaryChecksum :: String -> Int
+summaryChecksum s = foldl step 7 s
+  where
+    step acc c = (acc * 31 + ord c) `mod` 1000000007
+
+-- | Total decimal reader: digits only, 'Nothing' otherwise (the empty
+-- string reads as 'Nothing', never zero).
+readNat :: String -> Maybe Int
+readNat s = case s of
+  [] -> Nothing
+  _chars
+    | all isDigit s -> Just (foldl step 0 s)
+    | otherwise -> Nothing
+  where
+    step acc c = acc * 10 + digitToInt c
+
+-- | Split on one delimiter char; never returns @[]@.
+splitPipe :: String -> [String]
+splitPipe [] = [""]
+splitPipe (c : cs)
+  | c == '|' = "" : splitPipe cs
+  | otherwise = case splitPipe cs of
+      (h : t) -> (c : h) : t
+      [] -> [[c]]
+
+-- | Render one shard's summary line with magic and checksum.
+-- See Note [Slice 9 shard summary codec].
+encodeShardSummary :: SidecarShard -> String
+encodeShardSummary sh =
+  let (a, b, c) = summaryCounts sh
+      body = "SHARD1|" ++ show a ++ "|" ++ show b ++ "|" ++ show c
+  in body ++ "|" ++ show (summaryChecksum body)
+
+-- | Accept only magic- and checksum-valid summary lines; everything
+-- else is 'Nothing' (fail closed).
+-- See Note [Slice 9 shard summary codec].
+decodeShardSummary :: String -> Maybe (Int, Int, Int)
+decodeShardSummary s = case splitPipe s of
+  ["SHARD1", aS, bS, cS, kS] -> do
+    a <- readNat aS
+    b <- readNat bS
+    c <- readNat cS
+    k <- readNat kS
+    let body = "SHARD1|" ++ aS ++ "|" ++ bS ++ "|" ++ cS
+    if k == summaryChecksum body then Just (a, b, c) else Nothing
+  _notSummary -> Nothing
+
+-- | Structural validity of one in-memory shard: per-file spans are
+-- start-ordered and every entry's precomputed area matches its span.
+-- See Note [Slice 9 shard summary codec].
+validateShard :: SidecarShard -> Bool
+validateShard sh = all spansOk (Map.elems (shardSpans sh))
+  where
+    spansOk es =
+      let entries = toList es
+          starts = [entryStart (seSpan e) | e <- entries]
+          ordered = and (zipWith (<=) starts (drop 1 starts))
+          areas = all (\e -> seArea e == spanArea (seSpan e)) entries
+      in ordered && areas

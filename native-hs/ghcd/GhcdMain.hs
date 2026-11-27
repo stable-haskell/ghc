@@ -29,9 +29,14 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
 
 import GreenCst (chunkModule, renderGreenCst)
 import LspServer (emptyWorkspace, handleJson, isExitRequest, newServer,
-                      workspaceAddFile, workspaceCompletionAt,
-                      workspaceDefinitionAt, workspaceDiagnostics,
-                      workspaceDiagnosticsFor, workspaceReferencesAt)
+                      workspaceAddFile, workspaceApplyDeclEdit,
+                      workspaceCompletionAt, workspaceDefinitionAt,
+                      workspaceDiagnostics, workspaceDiagnosticsFor,
+                      workspacePlanEdit, workspaceReferencesAt,
+                      workspaceRefreshDiagnostics)
+import GhcdSlice9 (BootIface (..), detectCycle, resolveClosure)
+import SidecarShard (decodeShardSummary, emptyShard, encodeShardSummary,
+                     validateShard)
 import GhcdDapEngine (DapRequest (..), DapResponse (RespError, RespOk),
                       Session, ThreadId, bindModuleBreakpoints,
                       demoHomeModules, dispatch, emptySession, encodeFrame,
@@ -47,8 +52,9 @@ import GhcdMcpJson (JVal (JNumber, JObject, JString),
                     jArr, jBool, jNull, jNum, jObj, jStr)
 import qualified GhcdMcpJson as McpJson
 import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
-import GhcdMcpTools (extraCallTools, mcpMultiDirty, mcpSymbolReferencesAt,
-                             parseWorkspaceFile, toolNames)
+import GhcdMcpTools (extraCallTools, mcpAbiDirty, mcpMultiDirty,
+                             mcpSymbolReferencesAt, parseWorkspaceFile,
+                             toolNames)
 
 -- Note [Unified CLI dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -960,6 +966,46 @@ selfCheck = do
           && mcpSymbolReferencesAt ep0 "F" 0 0 4 == Nothing
           && mcpSymbolReferencesAt ep0 "F" (-1) 2 4 == Nothing
         Nothing -> False
+      slice9Ws =
+        workspaceAddFile
+          (workspaceAddFile emptyWorkspace 1 "module Lib\nhelper = 1\n" []
+            [Decl "helper" (Just "Int") SigComplete True "1" Nothing [] False False False]
+            [] [])
+          2 "module Main\nimport Lib\nmain = helper\n" []
+            [Decl "main" Nothing SigComplete False "helper" Nothing [] False False False]
+            [("main", "helper")] []
+      slice9BodyOnly =
+        [Decl "helper" (Just "Int") SigComplete True "1 -- comment" Nothing [] False False False]
+      slice9SigChanged =
+        [Decl "helper" (Just "Bool") SigComplete True "1" Nothing [] False False False]
+      (cutoffDirty, cutoffChanged) = workspacePlanEdit slice9Ws 1 slice9BodyOnly
+      slice9CutoffOk = not cutoffChanged && cutoffDirty == [1]
+      (cascadeDirty, cascadeChanged) = workspacePlanEdit slice9Ws 1 slice9SigChanged
+      slice9Pairs = [("Lib", []), ("Main", ["Lib"])]
+      slice9CascadeOk = cascadeChanged && cascadeDirty == [1, 2]
+        && mcpAbiDirty slice9Pairs [("Lib", "aa")] [("Lib", "bb")] "Lib"
+             == ["Lib", "Main"]
+        && mcpAbiDirty slice9Pairs [("Lib", "aa")] [("Lib", "aa")] "Lib"
+             == ["Lib"]
+      (appliedDirty, appliedWs) = workspaceApplyDeclEdit slice9Ws 1
+        "module Lib\nhelper = 1\n" slice9BodyOnly []
+      slice9ApplyOk = appliedDirty == [1]
+        && workspaceRefreshDiagnostics appliedWs appliedDirty
+             == workspaceDiagnosticsFor appliedWs (Just 1)
+        && workspaceDiagnostics appliedWs == workspaceDiagnostics slice9Ws
+      slice9FailOk = workspacePlanEdit slice9Ws 9 slice9BodyOnly == ([], False)
+        && workspaceRefreshDiagnostics slice9Ws [9] == []
+        && workspaceApplyDeclEdit slice9Ws 9 "x" slice9BodyOnly []
+             == ([], slice9Ws)
+        && detectCycle [("A", ["B"]), ("B", ["A"])] /= Nothing
+        && detectCycle [("A", ["B"]), ("B", [])] == Nothing
+        && decodeShardSummary (encodeShardSummary emptyShard)
+             == Just (0, 0, 0)
+        && validateShard emptyShard
+        && decodeShardSummary "SHARD1|0|0|0|0" == Nothing
+        && resolveClosure [("Main", ["Lib"]), ("Lib", [])]
+             [BootIface "Boot" (replicate 32 'a') []] "Nope"
+             == Left "unknown module Nope"
       legs = [("green-cst-roundtrip", roundTrip), ("lsp-initialize", lspOk),
               ("dap-codec", dapOk), ("dap-engine-threads", engineOk),
               ("dap-engine-continue", bpOk && continueOk),
@@ -970,7 +1016,10 @@ selfCheck = do
               ("slice8-xmod-query", slice8DefOk && slice8RefsOk
                                     && slice8CompletionOk),
               ("slice8-fail-closed", slice8NegOk && slice8McpOk),
-              ("slice8-diagnostics", slice8DiagOk)]
+              ("slice8-diagnostics", slice8DiagOk),
+              ("slice9-cutoff", slice9CutoffOk && slice9ApplyOk),
+              ("slice9-cascade", slice9CascadeOk),
+              ("slice9-fail-closed", slice9FailOk)]
   mapM_ (\(name, ok) -> putStrLn ("self-check " ++ name ++ ": " ++ if ok then "ok" else "FAIL")) legs
   if all snd legs
     then putStrLn "ghcd self-check: PASS" >> exitSuccess

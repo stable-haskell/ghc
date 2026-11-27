@@ -82,6 +82,9 @@ module IncrementalChecker
   , buildModGraph
   , modDependents
   , multiDirtyModules
+    -- * Slice 9 interface-ABI invalidation
+  , abiFingerprint
+  , planAbiInvalidation
     -- * Declarations and worlds
   , SigStatus (..)
   , Decl (..)
@@ -806,4 +809,49 @@ multiDirtyModules g root sigChanged
   | not (knownModule g root) = []
   | sigChanged = root : modDependents g root
   | otherwise = [root]
+
+-- ------------------------------------------------------------ Slice 9 ABI invalidation
+
+-- Note [Slice 9 transitive ABI invalidation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'abiFingerprint' is the module interface early-cutoff hash: the sorted
+-- exported @(name, signature, exported)@ triples sealed with the same OS
+-- SHA-256 as 'HSig'. Bodies, comments and whitespace never enter the
+-- payload, so a body-only or comment-only edit is 'abiFingerprint'-equal
+-- and stays cutoff-pruned. 'planAbiInvalidation' compares the edited
+-- module's pre- and post-edit fingerprints: equal fingerprints re-check
+-- only the edited module, differing fingerprints cascade through every
+-- transitive importer ('multiDirtyModules'). A missing fingerprint on
+-- either side re-checks the cone (conservative, never silent); an
+-- unknown module plans nothing (fail closed).
+--
+-- See Note [Slice 9 transitive ABI invalidation] at 'abiFingerprint'
+-- and 'planAbiInvalidation'.
+
+-- | Interface-ABI fingerprint of one module: sorted @(name, signature,
+-- exported)@ triples over the canonical @"ABI"@ payload. Total: a
+-- missing signature hashes as the empty string.
+-- See Note [Slice 9 transitive ABI invalidation].
+abiFingerprint :: [(String, Maybe String, Bool)] -> HSig
+abiFingerprint decls = HSig (sha256String payload)
+  where
+    rows = sort [(n, fromMaybe "" s, e) | (n, s, e) <- decls]
+    renderRow (n, s, e) = n ++ "\0" ++ s ++ "\0" ++ show e ++ "\0"
+    payload = "ABI\0" ++ concatMap renderRow rows
+
+-- | ABI-gated re-check plan for one edited module: the module itself
+-- when its pre- and post-edit fingerprints agree (cutoff-pruned), the
+-- full transitive importer cone when they differ, nothing for an
+-- unknown module. Missing fingerprints cascade conservatively.
+-- See Note [Slice 9 transitive ABI invalidation].
+planAbiInvalidation :: ModGraph -> Map.Map String HSig -> Map.Map String HSig
+                    -> String -> [String]
+planAbiInvalidation g oldAbi newAbi root
+  | not (knownModule g root) = []
+  | otherwise =
+      case (Map.lookup root oldAbi, Map.lookup root newAbi) of
+        (Just o, Just n)
+          | o == n -> [root]
+          | otherwise -> multiDirtyModules g root True
+        _missing -> multiDirtyModules g root True
 

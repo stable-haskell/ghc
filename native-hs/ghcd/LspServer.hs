@@ -45,6 +45,10 @@ module LspServer
   , workspaceDiagnostics
   , workspaceDiagnosticsFor
   , workspaceDirtyFiles
+  , workspaceAbi
+  , workspacePlanEdit
+  , workspaceApplyDeclEdit
+  , workspaceRefreshDiagnostics
   , validPos
   , importsOf
   ) where
@@ -803,6 +807,93 @@ workspaceDiagnosticsFor ws mFile = case mFile of
   Just f -> case Map.lookup f (wsFiles ws) of
     Nothing -> []
     Just srv -> [(f, l, m) | (l, m) <- srvDiags srv]
+
+-- Note [Slice 9 transitive ABI invalidation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'workspaceAbi' fingerprints one file's declarations through
+-- 'IncrementalChecker.abiFingerprint' (names plus signatures only, so
+-- body-only and comment-only edits are fingerprint-equal).
+-- 'workspacePlanEdit' compares the edited file's pre- and post-edit
+-- fingerprints: equal fingerprints stay cutoff-pruned (only the edited
+-- file), differing fingerprints cascade through every transitive
+-- importer ('workspaceDirtyFiles'). 'workspaceApplyDeclEdit' runs the
+-- plan and rebuilds exactly the edited file's shards in one step (the
+-- 'workspaceEditFile' incremental path: one 'newServerAt' rebuild plus
+-- importer re-link, every other file's shards shared by pointer);
+-- 'workspaceRefreshDiagnostics' then
+-- re-pulls diagnostics over exactly the dirty files, which is the live
+-- refresh the @publishDiagnostics@ push carries. Unknown files plan
+-- nothing and refresh to nothing (fail closed).
+--
+-- See Note [Slice 9 transitive ABI invalidation] at 'workspaceAbi',
+-- 'workspacePlanEdit', 'workspaceApplyDeclEdit' and
+-- 'workspaceRefreshDiagnostics'.
+
+-- | One file's interface-ABI fingerprint, or 'Nothing' for an unknown
+-- file (fail closed).
+-- See Note [Slice 9 transitive ABI invalidation].
+workspaceAbi :: Workspace -> FileId -> Maybe HSig
+workspaceAbi ws f = case Map.lookup f (wsFiles ws) of
+  Nothing -> Nothing
+  Just srv -> Just (abiFingerprint (map ifaceOf (Map.elems (wDecls (srvWorld srv)))))
+  where
+    ifaceOf d = (declName d, declSig d, True)
+
+-- | ABI-gated invalidation plan for replacing one file's declarations:
+-- @(dirtyFiles, abiChanged)@. A fingerprint-equal replacement
+-- (body-only or comment-only edit) prunes to the edited file; a
+-- fingerprint change cascades through every transitive importer. An
+-- unknown file plans @([], False)@ (fail closed).
+-- See Note [Slice 9 transitive ABI invalidation].
+workspacePlanEdit :: Workspace -> FileId -> [Decl] -> ([FileId], Bool)
+workspacePlanEdit ws f newDecls = case Map.lookup f (wsFiles ws) of
+  Nothing -> ([], False)
+  Just srv ->
+    let oldAbi = abiFingerprint (map ifaceOf (Map.elems (wDecls (srvWorld srv))))
+        newAbi = abiFingerprint (map ifaceOf newDecls)
+        changed = oldAbi /= newAbi
+    in (workspaceDirtyFiles ws f changed, changed)
+  where
+    ifaceOf d = (declName d, declSig d, True)
+
+-- | Apply a declaration replacement to one file and rebuild its shards:
+-- @(dirtyFiles, workspace)@. The dirty set is the ABI-gated plan
+-- ('workspacePlanEdit'); the rebuild follows the 'workspaceEditFile'
+-- incremental path, so the edited module's importers re-link and
+-- unrelated shards stay shared by pointer. An unknown file (or a file
+-- without a build spec) leaves the workspace unchanged and plans
+-- nothing (fail closed).
+-- See Note [Slice 9 transitive ABI invalidation].
+workspaceApplyDeclEdit :: Workspace -> FileId -> String -> [Decl]
+                       -> [(String, String)] -> ([FileId], Workspace)
+workspaceApplyDeclEdit ws f newSrc newDecls newCalls =
+  case (Map.lookup f (wsFiles ws), Map.lookup f (wsSpecs ws)) of
+    (Just srv, Just sp) ->
+      let (dirty, _changed) = workspacePlanEdit ws f newDecls
+          rebuilt0 = newServerAt f newSrc (specCfg sp) newDecls
+                       newCalls (specFix sp)
+          rebuilt = rebuilt0 { srvStageB = srvStageB srv }
+          files1 = Map.insert f rebuilt (wsFiles ws)
+          modDir1 = rebuildModDir files1
+          linkedF = linkState files1 modDir1 f rebuilt
+          files2 = Map.insert f linkedF files1
+          specs1 = Map.insert f (sp { specSrc = newSrc
+                                    , specDecls = newDecls
+                                    , specCalls = newCalls })
+                     (wsSpecs ws)
+          ws2 = relinkImporters
+                  (refreshDirs (ws { wsFiles = files2, wsSpecs = specs1 })) f
+      in (dirty, ws2)
+    (_noFile, _noSpec) -> ([], ws)
+
+-- | Live diagnostics refresh over exactly the dirty files, in 'FileId'
+-- order: the pull behind the Slice-9 @publishDiagnostics@ push after
+-- an incremental invalidation. Unknown (stale) files contribute
+-- nothing (fail closed).
+-- See Note [Slice 9 transitive ABI invalidation].
+workspaceRefreshDiagnostics :: Workspace -> [FileId] -> [(FileId, Int, String)]
+workspaceRefreshDiagnostics ws fs =
+  concatMap (\f -> workspaceDiagnosticsFor ws (Just f)) fs
 
 -- ------------------------------------------------------------ JSON
 
