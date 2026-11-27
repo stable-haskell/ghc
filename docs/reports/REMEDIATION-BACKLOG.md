@@ -7,10 +7,10 @@ idle-slot fillers for Tier 2 dispatcher consumption via
 
 ## Provenance
 
-- testsuite store: `/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/testsuite-pixel-normal.json`
+- testsuite store: `/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4/docs/reports/testsuite-pixel-normal.json`
 - stock baseline: `runtests:stock-ghc-9.14.1:normal`
 - facets: jvm-graal/normal, jvm-temurin/O2, jvm-temurin/normal, jvm-temurin/optasm
-- perf history: `/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/perf-history.json`
+- perf history: `/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4/docs/reports/perf-history.json`
 - prev wave: `2026-11-24-post-wave39-darwin4`
 - latest wave: `2026-11-25-post-wave40-darwin4`
 
@@ -19,6 +19,27 @@ idle-slot fillers for Tier 2 dispatcher consumption via
 - total items: 89
 - P2 regression alerts: 37
 - P3 idle-slot fillers: 52
+
+## Remediation delta (commit-over-commit)
+
+Exact FIXED (non-PASS -> PASS), REGRESSED (PASS -> non-PASS),
+UNBLOCKED (BLOCKED -> PASS/FAIL), and TIMEOUT_ELIMINATED
+(FAIL:COMPILE_TIMEOUT -> PASS/FAIL) counts between the latest
+two runs of every multi-run testsuite facet, with the top
+improved/regressed suites. A timeout flipping to
+SKIPPED/BLOCKED counts as neither fixed nor eliminated.
+
+| facet | prev -> latest | FIXED | REGRESSED | net | UNBLOCKED | TIMEOUT_ELIMINATED |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `jvm-temurin/O2` | `matrix:ca79117dd2:jvm-temurin:O2` -> `matrix:f57e700085:jvm-temurin:O2` | 158 | 2 | +156 | 0 | 1 |
+| `jvm-temurin/normal` | `matrix:eb61c3980:jvm-temurin:normal` -> `matrix:18550f0b55:jvm-temurin:normal` | 323 | 10 | +313 | 0 | 0 |
+| `jvm-temurin/optasm` | `matrix:64e2d170f:jvm-temurin:optasm` -> `matrix:5bcaed6c36:jvm-temurin:optasm` | 351 | 2 | +349 | 0 | 0 |
+
+- `jvm-temurin/O2` top improved suites: safeHaskell (62), haddock (46), perf (35), simplCore (7), lib (4); top regressed suites: libraries (2).
+
+- `jvm-temurin/normal` top improved suites: simplCore (97), haddock (59), perf (31), driver (17), hiefile (16); top regressed suites: libraries (7), perf (2), dmdanal (1).
+
+- `jvm-temurin/optasm` top improved suites: simplCore (113), haddock (59), perf (22), driver (17), hiefile (15); top regressed suites: dmdanal (2).
 
 ## Queue (ranked)
 

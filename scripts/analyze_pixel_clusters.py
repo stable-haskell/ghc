@@ -44,6 +44,12 @@ the latest run of two ``(target, way)`` facets written as
 pure ``-O2`` optimization/lowering regressions or
 ``jvm-temurin/normal=jvm-graal/normal`` for VM/JIT divergences.
 Unknown facets, malformed specs, and corrupt stores fail closed.
+
+Remediation-delta mode: ``--delta`` diffs the latest two runs of every
+non-stock ``(target, way)`` facet (see :func:`compute_facet_delta`) and
+reports exact ``FIXED`` / ``REGRESSED`` / ``UNBLOCKED`` /
+``TIMEOUT_ELIMINATED`` counts plus the top improved/regressed suites.
+Without ``--delta`` the ``facet_deltas`` report section stays ``[]``.
 """
 
 from __future__ import annotations
@@ -550,8 +556,115 @@ def compute_error_sig_clusters(runs, by_id, closed_globs=()):
     return clusters
 
 
+# Commit-over-commit remediation deltas (``--delta``).
+#
+# For every non-stock ``(target, way)`` facet with at least two runs, the
+# latest two runs are diffed test-by-test.  Each count is exact for its
+# own predicate:
+#   FIXED:              prev non-PASS  -> latest PASS
+#   REGRESSED:          prev PASS      -> latest non-PASS
+#   UNBLOCKED:          prev BLOCKED   -> latest PASS or FAIL
+#   TIMEOUT_ELIMINATED: prev FAIL:COMPILE_TIMEOUT -> latest PASS or FAIL
+# ``UNBLOCKED`` and ``TIMEOUT_ELIMINATED`` overlap ``FIXED`` by
+# construction when the landing verdict is ``PASS``.  A timeout that
+# merely flips to ``SKIPPED``/``BLOCKED`` (or anywhere outside
+# ``PASS``/``FAIL``) counts as neither fixed nor eliminated: no
+# fabricated fixes.
+DELTA_UNBLOCKED_LANDINGS = frozenset({"PASS", "FAIL"})
+DELTA_TIMEOUT_LANDINGS = frozenset({"PASS", "FAIL"})
+TOP_DELTA_SUITES = 5
+
+
+def compute_facet_delta(prev, latest):
+    """Diff one facet's previous run against its latest run (deterministic).
+
+    *prev* and *latest* must be run records for the same ``(target,
+    way)`` facet carrying ``run_id``, ``commit``, and ``outcomes`` maps.
+    Mismatched facets or malformed runs raise :class:`StoreError` so
+    callers fail closed instead of attributing another facet's fixes.
+    Tests absent from one side are ignored (no outcome is invented);
+    tests are compared only when recorded on both sides.
+    """
+    for label, run in (("prev", prev), ("latest", latest)):
+        if not isinstance(run, dict):
+            raise StoreError("facet delta %s run must be an object" % label)
+        for key in ("target", "way", "run_id", "commit", "outcomes"):
+            if key not in run:
+                raise StoreError("facet delta %s run missing key %r"
+                                 % (label, key))
+        outcomes = run["outcomes"]
+        if not isinstance(outcomes, dict):
+            raise StoreError("facet delta %s outcomes must be an object"
+                             % label)
+    if (prev.get("target"), prev.get("way")) != (latest.get("target"),
+                                                 latest.get("way")):
+        raise StoreError(
+            "facet delta mismatch: %s/%s vs %s/%s (refusing cross-facet "
+            "diff)" % (prev.get("target"), prev.get("way"),
+                       latest.get("target"), latest.get("way")))
+    prev_out, latest_out = prev["outcomes"], latest["outcomes"]
+    fixed, regressed, unblocked, timeout_eliminated = [], [], [], []
+    for tid in sorted(set(prev_out) & set(latest_out)):
+        before, after = prev_out[tid], latest_out[tid]
+        if before != "PASS" and after == "PASS":
+            fixed.append(tid)
+        if before == "PASS" and after != "PASS":
+            regressed.append(tid)
+        if before == "BLOCKED" and after in DELTA_UNBLOCKED_LANDINGS:
+            unblocked.append(tid)
+        if (before == "FAIL:COMPILE_TIMEOUT"
+                and after in DELTA_TIMEOUT_LANDINGS):
+            timeout_eliminated.append(tid)
+    return {
+        "target": latest["target"],
+        "way": latest["way"],
+        "prev_run_id": prev["run_id"],
+        "prev_commit": prev["commit"],
+        "latest_run_id": latest["run_id"],
+        "latest_commit": latest["commit"],
+        "counts": {
+            "fixed": len(fixed),
+            "regressed": len(regressed),
+            "unblocked": len(unblocked),
+            "timeout_eliminated": len(timeout_eliminated),
+            "net": len(fixed) - len(regressed),
+        },
+        "fixed": fixed,
+        "regressed": regressed,
+        "unblocked": unblocked,
+        "timeout_eliminated": timeout_eliminated,
+        "top_improved_suites": _top_delta_suites(fixed, "fixed"),
+        "top_regressed_suites": _top_delta_suites(regressed, "regressed"),
+    }
+
+
+def _top_delta_suites(tids, key):
+    """Rank suites by delta membership: ``(-count, suite)``, top 5."""
+    tallies: dict = {}
+    for tid in tids:
+        tallies[_suite_top(tid)] = tallies.get(_suite_top(tid), 0) + 1
+    ranked = sorted(tallies.items(), key=lambda kv: (-kv[1], kv[0]))
+    return [{"suite": suite, key: count}
+            for suite, count in ranked[:TOP_DELTA_SUITES]]
+
+
+def compute_facet_deltas(runs):
+    """Commit-over-commit remediation delta for every multi-run facet.
+
+    Facets with fewer than two runs contribute nothing.  Output sorts by
+    ``(target, way)``; every list inside is deterministic.
+    """
+    out = []
+    for (_target, _way), facet_runs in facet_series(
+            [r for r in runs if isinstance(r, dict)]).items():
+        if len(facet_runs) < 2:
+            continue
+        out.append(compute_facet_delta(facet_runs[-2], facet_runs[-1]))
+    return out
+
+
 def analyze(store_path, catalog_path=None, closed_globs=(),
-            compare_facets=(), by_error_sig=False):
+            compare_facets=(), by_error_sig=False, include_delta=False):
     """Full deterministic analysis; returns the JSON-able report dict.
 
     *compare_facets* is an iterable of ``BASE=OTHER`` facet-pair specs
@@ -559,7 +672,10 @@ def analyze(store_path, catalog_path=None, closed_globs=(),
     raise :class:`StoreError`.  *by_error_sig* enables commit-over-commit
     error-signature clustering (see :func:`compute_error_sig_clusters`);
     without it ``error_sig_clusters`` stays ``[]`` and every default
-    output is byte-identical to earlier releases.
+    output is byte-identical to earlier releases.  *include_delta*
+    (``--delta``) enables commit-over-commit remediation deltas (see
+    :func:`compute_facet_delta`); without it ``facet_deltas`` stays
+    ``[]``.
     """
     store = load_store(store_path)
     by_id = load_catalog(catalog_path) if catalog_path is not None else {}
@@ -592,11 +708,14 @@ def analyze(store_path, catalog_path=None, closed_globs=(),
             "facets": sorted(["%s:%s" % k for k in series]),
             "compare_facets": [c["spec"] for c in cross_facets],
             "by_error_sig": bool(by_error_sig),
+            "include_delta": bool(include_delta),
         },
         "parity": parity,
         "clusters": clusters,
         "cross_facets": cross_facets,
         "error_sig_clusters": error_sig_clusters,
+        "facet_deltas": (compute_facet_deltas(store["runs"])
+                         if include_delta else []),
     }
 
 
@@ -660,6 +779,19 @@ def summarize(report):
         "open_count": c["open_count"],
         "status": c["status"],
     } for c in report.get("error_sig_clusters", [])]
+    deltas = [{
+        "target": d["target"],
+        "way": d["way"],
+        "prev_run_id": d["prev_run_id"],
+        "latest_run_id": d["latest_run_id"],
+        "fixed": d["counts"]["fixed"],
+        "regressed": d["counts"]["regressed"],
+        "unblocked": d["counts"]["unblocked"],
+        "timeout_eliminated": d["counts"]["timeout_eliminated"],
+        "net": d["counts"]["net"],
+        "top_improved_suites": d["top_improved_suites"],
+        "top_regressed_suites": d["top_regressed_suites"],
+    } for d in report.get("facet_deltas", [])]
     return {
         "meta": report.get("meta", {}),
         "facets": facets,
@@ -668,6 +800,7 @@ def summarize(report):
         "clusters": clusters,
         "cross_facets": cross,
         "error_sig_clusters": errsig,
+        "facet_deltas": deltas,
     }
 
 
@@ -726,6 +859,33 @@ def render_markdown(report):
                        % (cl["target"], cl["way"], cl["errsig"],
                           cl["suite_top"], cl["runner"], cl["transition"],
                           cl["open_count"], cl["count"], cl["status"]))
+        out.append("")
+    if report.get("facet_deltas"):
+        out.append("## Remediation deltas (commit-over-commit, per facet)")
+        out.append("")
+        out.append("| facet | prev -> latest | FIXED | REGRESSED | net | "
+                   "UNBLOCKED | TIMEOUT_ELIMINATED |")
+        out.append("| --- | --- | ---: | ---: | ---: | ---: | ---: |")
+        for delta in report["facet_deltas"]:
+            counts = delta["counts"]
+            out.append("| %s/%s | %s -> %s | %d | %d | %+d | %d | %d |"
+                       % (delta["target"], delta["way"],
+                          delta["prev_run_id"], delta["latest_run_id"],
+                          counts["fixed"], counts["regressed"],
+                          counts["net"], counts["unblocked"],
+                          counts["timeout_eliminated"]))
+        out.append("")
+        for delta in report["facet_deltas"]:
+            improved = ", ".join(
+                "%s (%d)" % (row["suite"], row["fixed"])
+                for row in delta["top_improved_suites"]) or "(none)"
+            regressed = ", ".join(
+                "%s (%d)" % (row["suite"], row["regressed"])
+                for row in delta["top_regressed_suites"]) or "(none)"
+            out.append("Top improved suites %s/%s: %s."
+                       % (delta["target"], delta["way"], improved))
+            out.append("Top regressed suites %s/%s: %s."
+                       % (delta["target"], delta["way"], regressed))
         out.append("")
     for cross in report.get("cross_facets", []):
         out.append("## Cross-facet: %s" % cross["label"])
@@ -827,6 +987,11 @@ def build_parser():
                     "normalized diagnostic signature, suite, and runner; "
                     "covers SKIPPED/BLOCKED evaporation and non-stock "
                     "tests the parity clusters miss")
+    ap.add_argument("--delta", action="store_true",
+                    help="report commit-over-commit remediation deltas "
+                    "(FIXED / REGRESSED / UNBLOCKED / TIMEOUT_ELIMINATED "
+                    "counts plus top improved/regressed suites) for the "
+                    "latest two runs of every multi-run facet")
     ap.add_argument("--json", default=None,
                     help="write full report JSON to <path>")
     ap.add_argument("--markdown", default=None,
@@ -853,7 +1018,8 @@ def main(argv=None):
         report = analyze(args.store, _resolve_catalog(args),
                          tuple(args.closed_globs or ()),
                          requested,
-                         by_error_sig=args.by_error_sig)
+                         by_error_sig=args.by_error_sig,
+                         include_delta=args.delta)
     except StoreError as exc:
         print("pixel-clusters: error: %s" % exc, file=sys.stderr)
         return 2
@@ -875,7 +1041,8 @@ def main(argv=None):
                 summary_report = analyze(
                     args.store, _resolve_catalog(args),
                     tuple(args.closed_globs or ()),
-                    tuple(auto), by_error_sig=args.by_error_sig)
+                    tuple(auto), by_error_sig=args.by_error_sig,
+                    include_delta=args.delta)
             except StoreError as exc:
                 print("pixel-clusters: error: %s" % exc, file=sys.stderr)
                 return 2
@@ -904,6 +1071,15 @@ def main(argv=None):
                       cross["counts"]["diverged"],
                       cross["counts"]["pass_to_fail"],
                       cross["counts"]["fail_to_pass"]))
+        for delta in report.get("facet_deltas", []):
+            print("delta %s/%s fixed=%d regressed=%d net=%+d unblocked=%d "
+                  "timeout_eliminated=%d" % (
+                      delta["target"], delta["way"],
+                      delta["counts"]["fixed"],
+                      delta["counts"]["regressed"],
+                      delta["counts"]["net"],
+                      delta["counts"]["unblocked"],
+                      delta["counts"]["timeout_eliminated"]))
         return 0
     if args.json:
         Path(args.json).write_text(

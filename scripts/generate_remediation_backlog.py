@@ -475,6 +475,100 @@ def _build_perf_items(perf: object) -> tuple[list[dict], dict]:
     return items, meta
 
 
+DELTA_LANDINGS_PASS_FAIL = ("PASS", "FAIL")
+TOP_DELTA_SUITES = 5
+
+
+def compute_remediation_delta(
+    prev_outcomes: dict, latest_outcomes: dict
+) -> dict:
+    """Diff one facet's previous vs latest outcomes (deterministic).
+
+    Classification mirrors
+    ``analyze_pixel_clusters.compute_facet_delta`` exactly: ``FIXED``
+    is prev non-``PASS`` -> latest ``PASS``; ``REGRESSED`` is prev
+    ``PASS`` -> latest non-``PASS``; ``UNBLOCKED`` is prev ``BLOCKED``
+    -> latest ``PASS``/``FAIL``; ``TIMEOUT_ELIMINATED`` is prev
+    ``FAIL:COMPILE_TIMEOUT`` -> latest ``PASS``/``FAIL``.  A timeout
+    that merely flips to ``SKIPPED``/``BLOCKED`` counts as neither
+    fixed nor eliminated.  Tests recorded on only one side are ignored.
+    """
+    if not isinstance(prev_outcomes, dict) or not isinstance(
+        latest_outcomes, dict
+    ):
+        _fail("remediation delta outcomes must be objects")
+    fixed: list[str] = []
+    regressed: list[str] = []
+    unblocked: list[str] = []
+    timeout_eliminated: list[str] = []
+    for tid in sorted(set(prev_outcomes) & set(latest_outcomes)):
+        before = prev_outcomes[tid]
+        after = latest_outcomes[tid]
+        if before != "PASS" and after == "PASS":
+            fixed.append(tid)
+        if before == "PASS" and after != "PASS":
+            regressed.append(tid)
+        if before == "BLOCKED" and after in DELTA_LANDINGS_PASS_FAIL:
+            unblocked.append(tid)
+        if (
+            before == "FAIL:COMPILE_TIMEOUT"
+            and after in DELTA_LANDINGS_PASS_FAIL
+        ):
+            timeout_eliminated.append(tid)
+    return {
+        "counts": {
+            "fixed": len(fixed),
+            "regressed": len(regressed),
+            "unblocked": len(unblocked),
+            "timeout_eliminated": len(timeout_eliminated),
+            "net": len(fixed) - len(regressed),
+        },
+        "fixed": fixed,
+        "regressed": regressed,
+        "unblocked": unblocked,
+        "timeout_eliminated": timeout_eliminated,
+        "top_improved_suites": _top_delta_suites(fixed, "fixed"),
+        "top_regressed_suites": _top_delta_suites(regressed, "regressed"),
+    }
+
+
+def _top_delta_suites(tids: list[str], key: str) -> list[dict]:
+    """Rank suites by delta membership: ``(-count, suite)``, top 5."""
+    tallies: dict[str, int] = {}
+    for tid in tids:
+        tallies[_subdir_of(tid)] = tallies.get(_subdir_of(tid), 0) + 1
+    ranked = sorted(tallies.items(), key=lambda kv: (-kv[1], kv[0]))
+    return [{**{"suite": suite}, **{key: count}}
+            for suite, count in ranked[:TOP_DELTA_SUITES]]
+
+
+def build_remediation_deltas(runs: list[dict]) -> list[dict]:
+    """Commit-over-commit delta for every multi-run testsuite facet.
+
+    Facets with fewer than two runs contribute nothing.  Output sorts by
+    ``(target, way)``; every list inside is deterministic.
+    """
+    out: list[dict] = []
+    for (target, way), series in _facet_series(runs).items():
+        if len(series) < 2:
+            continue
+        prev, latest = series[-2], series[-1]
+        delta = compute_remediation_delta(
+            prev["outcomes"], latest["outcomes"]
+        )
+        out.append(
+            {
+                "facet": f"{target}/{way}",
+                "prev_run_id": prev["run_id"],
+                "prev_commit": prev.get("commit"),
+                "latest_run_id": latest["run_id"],
+                "latest_commit": latest.get("commit"),
+                **delta,
+            }
+        )
+    return out
+
+
 def _sort_items(items: list[dict]) -> list[dict]:
     return sorted(
         items,
@@ -495,6 +589,7 @@ def build_backlog(
     ts_items, ts_meta = _build_testsuite_items(ts_store)
     perf_items, perf_meta = _build_perf_items(perf)
     items = _sort_items(ts_items + perf_items)
+    deltas = build_remediation_deltas(_validate_store(ts_store))
     ids = [it["id"] for it in items]
     if len(set(ids)) != len(ids):
         _fail("duplicate item IDs generated")
@@ -528,6 +623,7 @@ def build_backlog(
             "latest_snapshot": perf_meta["latest_snapshot"],
         },
         "summary": summary,
+        "remediation_delta": deltas,
         "items": items,
     }
 
@@ -561,6 +657,43 @@ def render_markdown(backlog: dict) -> str:
         f"- total items: {summary['total']}",
         f"- P2 regression alerts: {summary['p2_regression_alerts']}",
         f"- P3 idle-slot fillers: {summary['p3_idle_slot_fillers']}",
+        "",
+        "## Remediation delta (commit-over-commit)",
+        "",
+        "Exact FIXED (non-PASS -> PASS), REGRESSED (PASS -> non-PASS),",
+        "UNBLOCKED (BLOCKED -> PASS/FAIL), and TIMEOUT_ELIMINATED",
+        "(FAIL:COMPILE_TIMEOUT -> PASS/FAIL) counts between the latest",
+        "two runs of every multi-run testsuite facet, with the top",
+        "improved/regressed suites. A timeout flipping to",
+        "SKIPPED/BLOCKED counts as neither fixed nor eliminated.",
+        "",
+        "| facet | prev -> latest | FIXED | REGRESSED | net | "
+        "UNBLOCKED | TIMEOUT_ELIMINATED |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for delta in backlog.get("remediation_delta", []):
+        counts = delta["counts"]
+        lines.append(
+            f"| `{delta['facet']}` | `{delta['prev_run_id']}` -> "
+            f"`{delta['latest_run_id']}` | {counts['fixed']} | "
+            f"{counts['regressed']} | {counts['net']:+d} | "
+            f"{counts['unblocked']} | {counts['timeout_eliminated']} |"
+        )
+    for delta in backlog.get("remediation_delta", []):
+        improved = ", ".join(
+            f"{row['suite']} ({row['fixed']})"
+            for row in delta["top_improved_suites"]
+        ) or "(none)"
+        regressed = ", ".join(
+            f"{row['suite']} ({row['regressed']})"
+            for row in delta["top_regressed_suites"]
+        ) or "(none)"
+        lines.append("")
+        lines.append(
+            f"- `{delta['facet']}` top improved suites: {improved}; "
+            f"top regressed suites: {regressed}."
+        )
+    lines += [
         "",
         "## Queue (ranked)",
         "",
