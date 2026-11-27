@@ -95,6 +95,22 @@
 -- the ordinary dynamic load, validating every resolver range with
 -- 'checkIfuncResolver'.
 --
+-- Slice 12 executes the POWER10 VSX @bf16@ pair
+-- (See Note [PowerPC64 Slice 12 VSX BF16 SIMD] in Ppc64BinaryEncode)
+-- lane-exact: @XVBF16GER2@ (@XO=107@) accumulates the low four @bf16@
+-- lanes of @XA@\/@XB@ into the four @f32@ lanes of @XT@, and
+-- @XVCVBF16SPN@ (@XO=109@) converts the two @bf16@ lanes of @XB@'s low
+-- doubleword into @f32@ lanes of @XT@ (high doubleword zeroed), both
+-- through 'Ppc64BinaryEncode.bf16BitsToFloat'. Prefixed quadword
+-- (@PLQ@\/@PSTQ@) and word (@PLWZ@) pairs share the Slice 4\/9
+-- prefix\/suffix split and execute the doubleword\/word traffic they
+-- denote; word-suffix pairs refuse a 64-byte boundary crossing at fetch
+-- time, and every Slice 12 pair refuses one through
+-- 'Ppc64BinaryEncode.decodePrefPair' and
+-- 'Ppc64BinaryEncode.checkPref64B'
+-- (See Note [PowerPC64 Slice 12 prefixed quadword pairs] in
+-- Ppc64BinaryEncode).
+--
 -- Note [PowerPC64 JMM release-acquire mapping]:
 -- The Slice 8 barriers map onto Java-memory-model ordering the way the
 -- ELFv2 ABI intends POWER synchronization for managed runtimes:
@@ -167,13 +183,14 @@ import Data.List (isPrefixOf, nub)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word16, Word32, Word64)
-import GHC.Float (castDoubleToWord64, castWord64ToDouble, double2Float, float2Double)
+import GHC.Float (castDoubleToWord64, castFloatToWord32, castWord32ToFloat, castWord64ToDouble, double2Float, float2Double)
 
 import Ppc64BinaryEncode
   ( PpcInstr (..)
   , PEnc (..)
   , PRelocKind (..)
   , DynRela (..)
+  , bf16BitsToFloat
   , bpermdRef
   , checkIfuncResolver
   , collectLabels
@@ -346,6 +363,8 @@ data MicroOp
   | MPstPc !Int !Int64 -- ^ RS, PC-relative byte displacement
   | MPldWaPc !Int !Int64 -- ^ RT, PC-relative byte displacement: word-algebraic load, sign-extended
   | MXxperm !Int !Int !Int -- ^ XT, XA, XB: byte permute of XA controlled by XB
+  | MXvbf16ger2 !Int !Int !Int -- ^ XT, XA, XB: @bf16@ outer-product rank update over @f32@ accumulators
+  | MXvcvbf16spn !Int !Int -- ^ XT, XB: convert two @bf16@ lanes of XB to @f32@ lanes of XT
   deriving (Eq, Show)
 
 -- | Read a little-endian 32-bit word.
@@ -481,9 +500,10 @@ decodeAt code pc = do
     -- 2-bit @DM@ mask at bits 1--2 and the 6-bit @XO@ remainder (@2@) at
     -- bits 3--8; every other form carries @Rc@ at bit 0 and a 7-bit @XO@
     -- at bits 2--8: @33 = XVADDDP@, @39 = XVMADDADP@, @49 = XVMULDP@,
-    -- @78 = XVCMPGEDP@, @97 = XXLXOR@. Register high bits ride at word
-    -- bits 1\/9\/10 and @Rc@ (bit 0) must read zero outside the permute
-    -- form (See Note [PowerPC64 VSX permute/compare/FMA] in
+    -- @78 = XVCMPGEDP@, @97 = XXLXOR@, @100 = PXXPERM@,
+    -- @107 = XVBF16GER2@, @109 = XVCVBF16SPN@. Register high bits ride
+    -- at word bits 1\/9\/10 and @Rc@ (bit 0) must read zero outside the
+    -- permute form (See Note [PowerPC64 VSX permute/compare/FMA] in
     -- Ppc64BinaryEncode).
     decodeVA :: Word32 -> Either String MicroOp
     decodeVA w
@@ -509,6 +529,8 @@ decodeAt code pc = do
             78 -> Right (MXvcmpgedp xt xa xb)
             97 -> Right (MXxlxor xt xa xb)
             100 -> Right (MXxperm xt xa xb)
+            107 -> Right (MXvbf16ger2 xt xa xb)
+            109 -> Right (MXvcvbf16spn xt xb)
             _ -> Left "ppc64: unknown VSX XO"
     -- | X-form dispatch on the 10-bit @XO@ field. Record-bit and
     -- reserved-field discipline is per-instruction: load-reserve and
@@ -628,7 +650,7 @@ decodeAt code pc = do
         32 -> Right ()
         _ -> Left "ppc64: prefixed suffix is not LD/STD/LWZ"
       if sop == 32 && at `mod` 64 == 60
-        then Left "ppc64: prefixed instruction crosses 64B boundary"
+        then Left "ppc64: prefixed instruction crosses 64B boundary (cannot cross 64B page)"
         else Right ()
       if field suff 16 /= 0
         then Left "ppc64: prefixed suffix with nonzero RA (want RA=0 for R=1 PC-relative)"
@@ -1280,6 +1302,25 @@ xperm slo shi clo chi = (lo, hi)
     lo = foldl (\acc i -> acc .|. (byte i `shiftL` (8 * i))) 0 [0 .. 7]
     hi = foldl (\acc i -> acc .|. (byte (i + 8) `shiftL` (8 * i))) 0 [0 .. 7]
 
+-- | Slice 12 @bf16@ lane @k@ (0..3) of a 64-bit VSR half: bits
+-- @[16k, 16k+16)@ (See Note [PowerPC64 Slice 12 VSX BF16 SIMD] in
+-- Ppc64BinaryEncode).
+bf16Lane :: Word64 -> Int -> Word16
+bf16Lane w k = fromIntegral ((w `shiftR` (16 * k)) .&. 0xFFFF)
+
+-- | Slice 12 @f32@ lane @k@ (0..1) of a 64-bit VSR half (See Note
+-- [PowerPC64 Slice 12 VSX BF16 SIMD] in Ppc64BinaryEncode).
+f32Lane :: Word64 -> Int -> Float
+f32Lane w k =
+  castWord32ToFloat (fromIntegral ((w `shiftR` (32 * k)) .&. 0xFFFFFFFF))
+
+-- | Slice 12 packing of two @f32@ lanes into one 64-bit VSR half (lane
+-- 0 low) (See Note [PowerPC64 Slice 12 VSX BF16 SIMD] in
+-- Ppc64BinaryEncode).
+packF32 :: Float -> Float -> Word64
+packF32 lo hi = (fromIntegral (castFloatToWord32 hi) `shiftL` 32)
+  .|. fromIntegral (castFloatToWord32 lo)
+
 fop :: Int -> Int -> (Double -> Double -> Double) -> Cpu -> Double
 fop a b f cpu =
   f (castWord64ToDouble (readFReg cpu a)) (castWord64ToDouble (readFReg cpu b))
@@ -1592,6 +1633,21 @@ execOp op cpu = case op of
     let (alo, ahi) = readVReg cpu a
         (blo, bhi) = readVReg cpu b
     in Right (advance (writeVReg cpu t (xperm alo ahi blo bhi)))
+  MXvbf16ger2 t a b ->
+    let (alo, _) = readVReg cpu a
+        (blo, _) = readVReg cpu b
+        (tlo, thi) = readVReg cpu t
+        upd k ew = f32Lane ew (k `mod` 2)
+          + bf16BitsToFloat (bf16Lane alo k) * bf16BitsToFloat (bf16Lane blo k)
+        nlo = packF32 (upd 0 tlo) (upd 1 tlo)
+        nhi = packF32 (upd 2 thi) (upd 3 thi)
+    in Right (advance (writeVReg cpu t (nlo, nhi)))
+  MXvcvbf16spn t b ->
+    let (blo, _) = readVReg cpu b
+        nlo = packF32
+          (bf16BitsToFloat (bf16Lane blo 0))
+          (bf16BitsToFloat (bf16Lane blo 1))
+    in Right (advance (writeVReg cpu t (nlo, 0)))
   MLwsync -> Right (advance cpu)
   MHwsync -> Right (advance cpu)
   MIsync -> Right (advance cpu)

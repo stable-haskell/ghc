@@ -118,6 +118,16 @@
 -- and GNU IFUNC resolvers applied through @R_PPC64_IRELATIVE@
 -- (See Note [PowerPC64 ELFv2 GNU IFUNC resolvers]).
 --
+-- Slice 12 adds POWER10 PC-relative prefixed quadword (@PLQ@\/@PSTQ@) and
+-- word (@PLWZ@) pairs alongside the Slice 4\/9 doubleword forms
+-- (See Note [PowerPC64 Slice 12 prefixed quadword pairs]), POWER10 VSX
+-- SIMD @bf16@ outer-product and convert instructions (@XVBF16GER2@,
+-- @XVCVBF16SPN@) over @VS0@..@VS63@
+-- (See Note [PowerPC64 Slice 12 VSX BF16 SIMD]), and ELFv2 multi-CIE
+-- @.eh_frame@ split-personality unwinding with @DW_CFA_restore@ and
+-- @DW_CFA_val_expression@ programs
+-- (See Note [PowerPC64 Slice 12 split-CIE unwinding]).
+--
 -- Note [PowerPC64 TOC access sequence]:
 -- An ELFv2 TOC slot at @tocBase + off@ is read with an @ADDIS@\/@LD@ pair
 -- through the TOC base pointer @%r2@ (which every kernel preserves):
@@ -468,11 +478,16 @@ module Ppc64BinaryEncode
   , resolvePrefReloc
   , resolveGotPrefReloc
   , resolveDynReloc
+  , checkPref64B
+  , decodePrefPair
+  , bf16BitsToFloat
+  , floatToBf16Bits
   ) where
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.Int (Int64)
 import Data.Word (Word8, Word16, Word32, Word64)
+import GHC.Float (castFloatToWord32, castWord32ToFloat)
 
 -- | A PowerPC64 general-purpose register @%r0@..@%r31@.
 newtype Reg = Reg { regNum :: Int } deriving (Eq, Ord, Show)
@@ -633,6 +648,11 @@ data PpcInstr
   | PLD_GOT_TPREL !Reg !String -- ^ @RT,0(RT) + RK_GOT_TPREL_LO_DS@: IE GOT low
   | PPLD_PC !Reg !String -- ^ @RT,sym + RK_PCREL34@: PC-relative prefixed doubleword load (8 bytes)
   | PPSTD_PC !Reg !String -- ^ @RS,sym + RK_PCREL34@: PC-relative prefixed doubleword store (8 bytes)
+  | PPLQ_PC !Reg !String -- ^ @RTp,sym + RK_PCREL34@: PC-relative prefixed quadword load, @RTp@ even (8 bytes)
+  | PPSTQ_PC !Reg !String -- ^ @RSp,sym + RK_PCREL34@: PC-relative prefixed quadword store, @RSp@ even (8 bytes)
+  | PPLWZ_PC !Reg !String -- ^ @RT,sym + RK_PCREL34@: PC-relative prefixed word load, sign-extended (8 bytes)
+  | PXVBF16GER2 !VReg !VReg !VReg -- ^ @XT,XA,XB@: @bf16@ outer-product rank update over @XT@ @f32@ accumulators
+  | PXVCVBF16SPN !VReg !VReg -- ^ @XT,XB@: convert two @bf16@ lanes of @XB@ to @f32@ lanes of @XT@
   | PPLWA_PC !Reg !String -- ^ @RT,sym + RK_PCREL34@: prefixed word-algebraic load, sign-extended (8 bytes)
   | PPLD_GOTPC !Reg !String -- ^ @RT,sym + RK_GOT_PCREL34@: PC-relative prefixed GOT-slot doubleword load (8 bytes)
   | PPSTD_GOTPC !Reg !String -- ^ @RS,sym + RK_GOT_PCREL34@: PC-relative prefixed GOT-slot doubleword store (8 bytes)
@@ -1083,6 +1103,15 @@ encodeInstr i = case i of
   PPLD_PC t sym
     | not (validReg t) -> Nothing
     | otherwise -> Just (Just (PRelocPref RK_PCREL34 sym prefPCWord (suffLDWord t)))
+  PPLQ_PC t sym
+    | not (validReg t) || regNum t `mod` 2 /= 0 -> Nothing
+    | otherwise -> Just (Just (PRelocPref RK_PCREL34 sym prefPCWord (suffLDWord t)))
+  PPSTQ_PC s sym
+    | not (validReg s) || regNum s `mod` 2 /= 0 -> Nothing
+    | otherwise -> Just (Just (PRelocPref RK_PCREL34 sym prefPCWord (suffSTDWord s)))
+  PPLWZ_PC t sym
+    | not (validReg t) -> Nothing
+    | otherwise -> Just (Just (PRelocPref RK_PCREL34 sym prefPCWord (suffLWZWord t)))
   PPSTD_PC s sym
     | not (validReg s) -> Nothing
     | otherwise -> Just (Just (PRelocPref RK_PCREL34 sym prefPCWord (suffSTDWord s)))
@@ -1114,6 +1143,8 @@ encodeInstr i = case i of
   PLXV t dq b -> fmap Just (encVQ False t dq b)
   PSTXV s dq b -> fmap Just (encVQ True s dq b)
   PXVADDDP t a b -> fmap Just (encVA 33 t a b)
+  PXVBF16GER2 t a b -> fmap Just (encVA 107 t a b)
+  PXVCVBF16SPN t b -> fmap Just (encVA 109 t b b)
   PXVMULDP t a b -> fmap Just (encVA 49 t a b)
   PXXLXOR t a b -> fmap Just (encVA 97 t a b)
   PXXPERMDI t a b dm -> fmap Just (encVAp t a b dm)
@@ -1157,6 +1188,9 @@ instrLen i = case i of
   PComment _ -> 0
   PPLD_PC _ _ -> 8
   PPSTD_PC _ _ -> 8
+  PPLQ_PC _ _ -> 8
+  PPSTQ_PC _ _ -> 8
+  PPLWZ_PC _ _ -> 8
   PPLWA_PC _ _ -> 8
   PPLD_GOTPC _ _ -> 8
   PPSTD_GOTPC _ _ -> 8
@@ -1475,6 +1509,55 @@ stOtherLocalEntry other = case (other `shiftR` 5) .&. 7 of
 -- Relocation numbers follow @binutils\/include\/elf\/ppc64.h@.
 -- (See Note [PowerPC64 ELFv2 dynamic PLT calls and TOC save].)
 --
+-- Note [PowerPC64 Slice 12 prefixed quadword pairs]:
+-- Slice 12 models the remaining POWER10 PC-relative prefixed load\/store
+-- shapes as 8-byte @PO=1@ pairs through the same split the Slice 4 and
+-- Slice 9 forms use: the word-aligned @target - site@ delta (@q@) must
+-- fit signed 34 bits and splits into a 20-bit high part ORed into the
+-- prefix and a 14-bit low part ORed into the suffix, resolved by
+-- 'resolvePrefReloc'. @PPLQ_PC@\/@PPSTQ_PC@ are the ML-type quadword
+-- forms (16-byte effective addresses, even register pairs: an odd @RT@
+-- or @RS@ fails closed at encode time), @PPLWZ_PC@ is the 8RR word form
+-- (sharing the @LWZ@ suffix split with @plwa@, hence the same
+-- sign-extending word traffic in the simulator), and @PPSTD_PC@
+-- (Slice 4) is the 8-byte
+-- store. Every pair carries the PC-relative @R@ bit with a zero @RA@
+-- suffix field, and no pair may cross a 64-byte boundary: a pair
+-- starting at @site mod 64 == 60@ fails closed with
+-- @cannot cross 64B page@, enforced at link time by 'checkPref64B',
+-- at parity-decode time by 'decodePrefPair', and at fetch time for
+-- word-suffix pairs (the Slice 9 @plwa@ rule, which @PPLWZ_PC@ inherits;
+-- established doubleword layouts keep their link-time-only contract)
+-- (See Note [PowerPC64 PC-relative prefixed loads and stores],
+-- See Note [PowerPC64 GOT PCREL34 large model]).
+--
+-- Note [PowerPC64 Slice 12 VSX BF16 SIMD]:
+-- Slice 12 models the POWER10 VSX @bf16@ pair over @VS0@..@VS63@ as
+-- @PO=60@ lane instructions decoded by the same 7-bit @XO@ split the
+-- Slice 6\/7 forms use: @PXVBF16GER2@ (@XO=107@) is the outer-product
+-- rank update (@XT@ holds four @f32@ accumulators across the full
+-- quadword; the low four @bf16@ lanes of @XA@\/@XB@ accumulate lane
+-- @k@ as @XT[k] <- XT[k]+a[k]*b[k]@), and @PXVCVBF16SPN@ (@XO=109@)
+-- converts the two @bf16@ lanes of @XB@'s low doubleword into the two
+-- @f32@ lanes of @XT@'s low doubleword (high doubleword zeroed,
+-- @NaN@ inputs staying @NaN@). The simulator executes both lane-exact
+-- through 'bf16BitsToFloat'\/'floatToBf16Bits'
+-- (See Note [PowerPC64 VSX quadword SIMD],
+-- See Note [PowerPC64 VSX permute/compare/FMA]).
+--
+-- Note [PowerPC64 Slice 12 split-CIE unwinding]:
+-- A Slice 12 @.eh_frame@ section carries two CIE personalities instead
+-- of one: CIE 0 (the plain Slice 3 personality, augmentation @zR@)
+-- covers even-index functions and CIE 1 (augmentation @zRP@ with a
+-- personality-pointer slot) covers odd-index functions, so consecutive
+-- functions alternate personalities. Every Slice 12 FDE program carries
+-- a @DW_CFA_restore@ for the callee-saved register it re-establishes
+-- and a @DW_CFA_val_expression@ describing a spilled value, which
+-- 'Ppc64Elf64Writer.ehFrameFor12' emits and
+-- 'Ppc64Elf64Writer.verifyEhFrame12' pins byte-exactly, including the
+-- FDE-to-CIE back pointers and the per-personality coverage
+-- (See Note [PowerPC64 eh_frame layout]).
+--
 -- | The executable @PBPERMD@ contract: output bit @k@ (0 = least
 -- significant) takes input bit @n@, where @n@ is the value of byte
 -- @(k `div` 8)@ of the selector (byte 0 = least significant byte), and
@@ -1730,10 +1813,76 @@ resolvePrefReloc pref suff site target = do
 -- time (See Note [PowerPC64 GOT PCREL34 large model]).
 resolveGotPrefReloc :: Word32 -> Word32 -> Word64 -> Word64 -> Either String [Word8]
 resolveGotPrefReloc pref suff site target = do
-  if site `mod` 64 == 60
-    then Left "ppc64: prefixed instruction crosses 64B boundary"
-    else Right ()
+  _ <- checkPref64B site
   resolvePrefReloc pref suff site target
+
+-- | Slice 12 64-byte containment check for 8-byte prefixed pairs: a
+-- pair starting at @site mod 64 == 60@ would fetch its suffix across
+-- the 64-byte boundary and fails closed (See Note [PowerPC64 Slice 12
+-- prefixed quadword pairs]).
+checkPref64B :: Word64 -> Either String ()
+checkPref64B site =
+  if site `mod` 64 == 60
+    then Left "ppc64: prefixed instruction crosses 64B boundary (cannot cross 64B page)"
+    else Right ()
+
+-- | Slice 12 prefix-suffix parity decode: recover the suffix class
+-- (@58 = LD@, @62 = STD@, @32 = LWZ@), the suffix register, and the
+-- signed 34-bit word offset @q@ from a prefix\/suffix word pair at
+-- @site@. Fails closed on a non-@PO=1@ prefix, a missing PC-relative
+-- @R@ bit, nonzero reserved prefix bits, a non-@LD@\/@STD@\/@LWZ@
+-- suffix, a nonzero suffix @RA@, nonzero suffix @XO@ bits, or a 64-byte
+-- boundary crossing (See Note [PowerPC64 Slice 12 prefixed quadword
+-- pairs]).
+decodePrefPair :: Word32 -> Word32 -> Word64 -> Either String (Word32, Int, Integer)
+decodePrefPair pref suff site = do
+  if pref `shiftR` 26 /= 1
+    then Left "ppc64: PCREL34 prefix is not a PO=1 prefix"
+    else Right ()
+  if (pref `shiftR` 25) .&. 1 /= 1
+    then Left "ppc64: PCREL34 prefix lacks the PC-relative R bit"
+    else Right ()
+  if (pref `shiftR` 20) .&. 0x1F /= 0
+    then Left "ppc64: prefix with nonzero reserved bits"
+    else Right ()
+  let sop = suff `shiftR` 26
+  if sop /= 58 && sop /= 62 && sop /= 32
+    then Left "ppc64: PCREL34 suffix is not LD/STD/LWZ"
+    else Right ()
+  if (suff `shiftR` 16) .&. 31 /= 0
+    then Left "ppc64: PCREL34 suffix with nonzero RA (want RA=0 for R=1 PC-relative)"
+    else Right ()
+  if sop /= 32 && suff .&. 3 /= 0
+    then Left "ppc64: PCREL34 suffix has nonzero XO bits"
+    else Right ()
+  _ <- checkPref64B site
+  let hi20 = toInteger (pref .&. 0xFFFFF)
+      lo14 = toInteger ((suff `shiftR` 2) .&. 0x3FFF)
+      qraw = (hi20 `shiftL` 14) .|. lo14
+      q = if qraw >= 2 ^ (33 :: Integer) then qraw - 2 ^ (34 :: Integer) else qraw
+      rt = fromIntegral ((suff `shiftR` 21) .&. 31) :: Int
+  Right (sop, rt, q)
+
+-- | Slice 12 @bf16@ lane value as an IEEE-754 single: sign and exponent
+-- reinterpreted, mantissa zero-filled (See Note [PowerPC64 Slice 12
+-- VSX BF16 SIMD]).
+bf16BitsToFloat :: Word16 -> Float
+bf16BitsToFloat b = castWord32ToFloat (fromIntegral b `shiftL` 16)
+
+-- | Slice 12 round-to-nearest-even @f32@-to-@bf16@ conversion: the low
+-- 16 bits round the kept high half up on @> 0x8000@ or on a tie with
+-- an odd kept bit; @NaN@ inputs stay @NaN@ (See Note [PowerPC64 Slice
+-- 12 VSX BF16 SIMD]).
+floatToBf16Bits :: Float -> Word16
+floatToBf16Bits f =
+  let w = castFloatToWord32 f
+  in if isNaN f
+    then 0x7FC0
+    else
+      let lo = w .&. 0xFFFF
+          hi = w `shiftR` 16
+          bump = if lo > 0x8000 || (lo == 0x8000 && hi .&. 1 == 1) then 1 else 0
+      in fromIntegral ((hi + bump) .&. 0xFFFF)
 
 -- | Resolve a relocation against a 32-bit instruction template,
 -- returning the full patched little-endian word. @site@ is the address

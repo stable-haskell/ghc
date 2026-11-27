@@ -220,6 +220,25 @@
 -- * @gRegression11@: Slice 11 regression pins (GD kernel bytes and
 --   execution, PLT call execution, IFUNC and @ET_EXEC@ image heads,
 --   TLS executable execution).
+-- * @gEncode12@: Slice 12 byte-exact encoder goldens (prefixed
+--   quadword\/word templates, BF16 XOs, even-pair refusal, 64-byte
+--   containment predicate, parity decode, @bf16@ bit helpers);
+-- * @gSim12@: Slice 12 differential checks (quadword\/word traffic and
+--   their agreement, GER2 accumulation, SPN conversion including
+--   @NaN@, word-suffix fetch refusal);
+-- * @gEhFrame12@: Slice 12 split-CIE checks (CIE personalities, FDE
+--   back pointers, restore\/value-expression programs, directives,
+--   structural acceptance);
+-- * @gFull12@: Slice 12 Full12 object round trip (two functions across
+--   both CIEs, exact symbols and relocations, split-CIE coverage),
+--   header pins, determinism and emission refusals;
+-- * @gNeg12@: Slice 12 negative fail-closed checks: odd register
+--   pairs, 64-byte crossings at link\/parity\/fetch time, bad suffix,
+--   missing @R@ bit, nonzero @RA@, corrupt CIE\/FDE records and corrupt
+--   Full12 objects;
+-- * @gRegression12@: Slice 12 regression pins (quadword kernel bytes
+--   and execution, GER2 and conversion execution, split-CIE head and
+--   Full12 image head).
 module Main (main) where
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.), xor, complement)
@@ -6421,6 +6440,381 @@ gRegression11 =
     fullRegExec11Bytes :: B.ByteString
     fullRegExec11Bytes = either (const B.empty) id fullObjExec11
 
+-- ---------------------------------------------------------------------------
+-- Slice 12: prefixed quadword/word pairs, VSX BF16 SIMD, split-CIE objects.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 12 scratch addresses: quadword cells, word cell and VSX buffer.
+qcell12, qcell12b, wcell12, buf12 :: Word64
+qcell12 = 0xC400
+qcell12b = 0xC408
+wcell12 = 0xC410
+buf12 = 0xC420
+
+-- | Slice 12 quadword load through an even pair: @r4 <- qcell@
+-- (See Note [PowerPC64 Slice 12 prefixed quadword pairs] in
+-- Ppc64BinaryEncode).
+quadLoadKernel12 :: [PpcInstr]
+quadLoadKernel12 = [PLabel "q12", PPLQ_PC r4 "qcell", PBLR]
+
+-- | Slice 12 quadword store through an even pair: @qcell2 <- r6@.
+quadStoreKernel12 :: [PpcInstr]
+quadStoreKernel12 = [PLabel "qs12", PPSTQ_PC r6 "qcell2", PBLR]
+
+-- | Slice 12 word load: @r7 <- (word) wcell@, sign-extended through
+-- the shared @LWZ@-suffix word traffic (as for @plwa@).
+wordKernel12 :: [PpcInstr]
+wordKernel12 = [PLabel "w12", PPLWZ_PC r7 "wcell", PBLR]
+
+-- | Run @quadLoadKernel12@ with @qcell12@ holding @val@.
+runQuadLoad12 :: Word64 -> Either String Cpu
+runQuadLoad12 val = do
+  prog <- loadProcFull codeBase 0 [("qcell", qcell12)] quadLoadKernel12
+  e <- maybe (Left "ppc64-check: no q12 entry") Right
+    (entryAddr prog "q12")
+  runProcFMem prog e [] [] [(qcell12, val)] stackPtr 2000000
+
+-- | Run @quadStoreKernel12@ with @%r6 = val@ over a zeroed cell.
+runQuadStore12 :: Word64 -> Either String Cpu
+runQuadStore12 val = do
+  prog <- loadProcFull codeBase 0 [("qcell2", qcell12b)] quadStoreKernel12
+  e <- maybe (Left "ppc64-check: no qs12 entry") Right
+    (entryAddr prog "qs12")
+  runProcFMem prog e [(6, val)] [] [(qcell12b, 0)] stackPtr 2000000
+
+-- | Run @wordKernel12@ with @wcell12@ holding @val@.
+runWord12 :: Word64 -> Either String Cpu
+runWord12 val = do
+  prog <- loadProcFull codeBase 0 [("wcell", wcell12)] wordKernel12
+  e <- maybe (Left "ppc64-check: no w12 entry") Right
+    (entryAddr prog "w12")
+  runProcFMem prog e [] [] [(wcell12, val)] stackPtr 2000000
+
+-- | Slice 12 GER2 kernel: accumulate the low four @bf16@ lanes of
+-- @VS10@\/@VS11@ into the four @f32@ lanes of @VS13@
+-- (See Note [PowerPC64 Slice 12 VSX BF16 SIMD] in Ppc64BinaryEncode).
+ger2Kernel12 :: [PpcInstr]
+ger2Kernel12 =
+  [ PLabel "ger2"
+  , PLXV (VReg 10) 0 r5
+  , PLXV (VReg 11) 16 r5
+  , PLXV (VReg 13) 32 r5
+  , PXVBF16GER2 (VReg 13) (VReg 10) (VReg 11)
+  , PSTXV (VReg 13) 48 r5
+  , PBLR
+  ]
+
+-- | GER2 fixtures: @A = (2, 3, 4, 0.5)@, @B = (0.5, 1.5, 2, 2.5)@,
+-- accumulators @(10, 20, 30, 40)@, all exactly representable in
+-- @bf16@ and @f32@ so the host-@Float@ oracle agrees bit-exactly.
+alo12, blo12, tlo12, thi12 :: Word64
+alo12 = 0x3F00408040404000
+blo12 = 0x402040003FC03F00
+tlo12 = 0x41A0000041200000
+thi12 = 0x4220000041F00000
+
+-- | Run @ger2Kernel12@ over the Slice 12 fixtures.
+runGer212 :: Either String Cpu
+runGer212 = do
+  prog <- loadProc codeBase ger2Kernel12
+  e <- maybe (Left "ppc64-check: no ger212 entry") Right
+    (entryAddr prog "ger2")
+  runProcFMem prog e [(5, buf12)] []
+    [(buf12, alo12), (buf12 + 8, 0)
+    , (buf12 + 16, blo12), (buf12 + 24, 0)
+    , (buf12 + 32, tlo12), (buf12 + 40, thi12)] stackPtr 2000000
+
+-- | Slice 12 SPN kernel: convert the two @bf16@ lanes of @VS10@'s low
+-- doubleword into @f32@ lanes of @VS11@ (high doubleword zeroed).
+cvtKernel12 :: [PpcInstr]
+cvtKernel12 =
+  [ PLabel "cvt12"
+  , PLXV (VReg 10) 0 r5
+  , PXVCVBF16SPN (VReg 11) (VReg 10)
+  , PSTXV (VReg 11) 16 r5
+  , PBLR
+  ]
+
+-- | Run @cvtKernel12@ with the low doubleword @alo@ at @buf12@.
+runCvt12 :: Word64 -> Either String Cpu
+runCvt12 alo = do
+  prog <- loadProc codeBase cvtKernel12
+  e <- maybe (Left "ppc64-check: no cvt12 entry") Right
+    (entryAddr prog "cvt12")
+  runProcFMem prog e [(5, buf12)] []
+    [(buf12, alo), (buf12 + 8, 0)] stackPtr 2000000
+
+-- | Slice 12 byte-exact encoder goldens: prefixed quadword\/word
+-- templates, BF16 XOs, even-pair refusal, the 64-byte containment
+-- predicate, parity decode and @bf16@ bit helpers
+-- (See Note [PowerPC64 Slice 12 prefixed quadword pairs] and
+-- See Note [PowerPC64 Slice 12 VSX BF16 SIMD] in Ppc64BinaryEncode).
+gEncode12 :: [Check]
+gEncode12 =
+  [ ("s12-plq-tmpl", encRP (PPLQ_PC r4 "g")
+      == Just (RK_PCREL34, "g", 0x06000000, 0xE8800000))
+  , ("s12-pstq-tmpl", encRP (PPSTQ_PC r6 "g")
+      == Just (RK_PCREL34, "g", 0x06000000, 0xF8C00000))
+  , ("s12-plwz-tmpl", encRP (PPLWZ_PC r3 "g")
+      == Just (RK_PCREL34, "g", 0x06000000, 0x80600000))
+  , ("s12-ger2", encB (PXVBF16GER2 (VReg 10) (VReg 11) (VReg 12))
+      == Just [0xAC, 0x61, 0x4B, 0xF1])
+  , ("s12-ger2-hi", encB (PXVBF16GER2 (VReg 33) (VReg 34) (VReg 35))
+      == Just [0xAE, 0x1F, 0x22, 0xF0])
+  , ("s12-cvt", encB (PXVCVBF16SPN (VReg 10) (VReg 12))
+      == Just [0xB4, 0x61, 0x4C, 0xF1])
+  , ("s12-len-prefixed", instrLen (PPLQ_PC r3 "g") == 8
+      && instrLen (PPSTQ_PC r3 "g") == 8
+      && instrLen (PPLWZ_PC r3 "g") == 8)
+  , ("s12-odd-refused", encodeInstr (PPLQ_PC r3 "g") == Nothing
+      && encodeInstr (PPSTQ_PC r5 "g") == Nothing
+      && encodeInstr (PPSTQ_PC r6 "g") /= Nothing)
+  , ("s12-decode-plq",
+      decodePrefPair 0x06000000 0xE8800100 codeBase == Right (58, 4, 0x40))
+  , ("s12-decode-pstq",
+      decodePrefPair 0x06000000 0xF8C00100 codeBase == Right (62, 6, 0x40))
+  , ("s12-decode-plwz",
+      decodePrefPair 0x06000000 0x80600100 codeBase == Right (32, 3, 0x40))
+  , ("s12-bf16-helpers", floatToBf16Bits 1.0 == 0x3F80
+      && bf16BitsToFloat 0x3F80 == 1.0
+      && bf16BitsToFloat 0xC000 == -2.0
+      && floatToBf16Bits (0 / 0) == 0x7FC0)
+  ]
+
+-- | Slice 12 differential checks: quadword\/word traffic and their
+-- doubleword agreement, GER2 accumulation, SPN conversion including
+-- @NaN@, and the word-suffix fetch refusal.
+gSim12 :: [Check]
+gSim12 =
+  [ ("s12-quad-load", fmap (`readReg` 4) (runQuadLoad12 quadVal12)
+      == Right quadVal12)
+  , ("s12-quad-store", fmap (`readMem64` qcell12b) (runQuadStore12 quadVal12)
+      == Right quadVal12)
+  , ("s12-quad-agrees", fmap (`readReg` 4) (runQuadLoad12 quadVal12)
+      == fmap (`readReg` 3) (runWord64Direct12 quadVal12))
+  , ("s12-word-sign", fmap (`readReg` 7) (runWord12 0xFFFFFFFFFFFFFFFF)
+      == Right 0xFFFFFFFFFFFFFFFF)
+  , ("s12-ger2-exec", fmap (`readMem64` (buf12 + 48)) runGer212
+      == Right 0x41C4000041300000
+      && fmap (`readMem64` (buf12 + 56)) runGer212
+        == Right 0x4225000042180000)
+  , ("s12-ger2-dec",
+      decodeAt (Map.fromList (w12 0xF14B61AC)) codeBase
+        == Right (MXvbf16ger2 10 11 12))
+  , ("s12-cvt-exec", fmap (`readMem64` (buf12 + 16)) (runCvt12 0xC0003FC0)
+      == Right 0xC00000003FC00000
+      && fmap (`readMem64` (buf12 + 24)) (runCvt12 0xC0003FC0)
+        == Right 0)
+  , ("s12-cvt-nan", fmap (`readMem64` (buf12 + 16)) (runCvt12 0x3F807FC0)
+      == Right 0x3F8000007FC00000)
+  , ("s12-cvt-dec",
+      decodeAt (Map.fromList (w12 0xF14C61B4)) codeBase
+        == Right (MXvcvbf16spn 10 12))
+  , ("s12-plwz-fetch-neg",
+      decodeAt (Map.fromList
+        [(codeBase + 60 + fromIntegral k, b)
+        | (k, b) <- zip [0 .. 7 :: Int]
+            [0x00, 0x00, 0x00, 0x06, 0x00, 0x01, 0x60, 0x80]])
+        (codeBase + 60) `failsWith` "cannot cross 64B page")
+  ]
+  where
+    -- | Little-endian bytes of a hand-crafted word at 'codeBase'.
+    w12 :: Word32 -> [(Word64, Word8)]
+    w12 w =
+      [ (codeBase + fromIntegral k,
+         fromIntegral ((w `shiftR` (8 * k)) .&. 0xFF))
+      | k <- [0 .. 3 :: Int] ]
+    quadVal12 :: Word64
+    quadVal12 = 0x1122334455667788
+
+-- | The doubleword PC-relative load of the same datum, for the
+-- quadword agreement check.
+quadDirectKernel12 :: [PpcInstr]
+quadDirectKernel12 = [PLabel "qd12", PPLD_PC r3 "qcell", PBLR]
+
+-- | Run the direct load of @qcell12@ holding @val@.
+runWord64Direct12 :: Word64 -> Either String Cpu
+runWord64Direct12 val = do
+  prog <- loadProcFull codeBase 0 [("qcell", qcell12)] quadDirectKernel12
+  e <- maybe (Left "ppc64-check: no qd12 entry") Right
+    (entryAddr prog "qd12")
+  runProcFMem prog e [] [] [(qcell12, val)] stackPtr 2000000
+
+-- | Slice 12 split-CIE extents and frame sizes: two functions so both
+-- CIE personalities are covered.
+exts12 :: [(String, Int, Int)]
+exts12 = [("q12a", 0, 64), ("q12b", 64, 48)]
+
+frames12 :: [(String, Int)]
+frames12 = [("q12a", 32), ("q12b", 32)]
+
+-- | Slice 12 split-CIE checks: CIE personalities, FDE back pointers,
+-- restore\/value-expression programs, directives and structural
+-- acceptance (See Note [PowerPC64 Slice 12 split-CIE unwinding] in
+-- Ppc64Elf64Writer).
+gEhFrame12 :: [Check]
+gEhFrame12 =
+  [ ("s12-eh12-accepts", verifyEhFrame12 (B.pack eh12Bytes) 112 exts12 frames12
+      == Right ())
+  , ("s12-eh12-cie", take 16 eh12Bytes
+      == [0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+         , 0x01, 0x00, 0x04, 0x78, 0x41, 0x00, 0x00, 0x00]
+      && take 16 (drop 16 eh12Bytes)
+        == [0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+           , 0x01, 0x00, 0x04, 0x78, 0x41, 0x01, 0x00, 0x00])
+  , ("s12-eh12-ptrs", take 4 (drop 36 eh12Bytes) == [0x04, 0x00, 0x00, 0x00]
+      && take 4 (drop 76 eh12Bytes) == [0x14, 0x00, 0x00, 0x00])
+  , ("s12-eh12-program", take 16 (drop 56 eh12Bytes)
+      == [0x0E, 0x20, 0xDF, 0x9F, 0x01, 0x05, 0x41, 0x02
+         , 0x16, 0x1E, 0x02, 0x23, 0x10, 0x00, 0x00, 0x00])
+  , ("s12-eh12-directives", ".cfi_restore 31" `elem` cfiDirectives12 frames12
+      && ".cfi_escape 0x16, 0x1e, 0x2, 0x23, 0x10" `elem` cfiDirectives12 frames12
+      && "# CIE1 personality (split-CIE)" `elem` cfiDirectives12 frames12)
+  ]
+  where
+    eh12Bytes :: [Word8]
+    eh12Bytes = either (const []) id (ehFrameFor12 exts12 frames12)
+
+-- | Slice 12 Full12 kernels: framed 32-byte kernels whose CFI rules
+-- match the split-CIE programs (@LR@ at @16(%r1)@, @%r31@ at @24(%r1)@).
+q12aKernel, q12bKernel :: [PpcInstr]
+q12aKernel =
+  [ PLabel "q12a", PMFLR r0, PADDI r1 r1 (-32), PSTD r0 16 r1
+  , PSTD r31 24 r1, PPLQ_PC r4 "qcell12", POR r3 r4 r4
+  , PLD r31 24 r1, PLD r0 16 r1, PADDI r1 r1 32, PMTLR r0, PBLR
+  ]
+q12bKernel =
+  [ PLabel "q12b", PMFLR r0, PADDI r1 r1 (-32), PSTD r0 16 r1
+  , PSTD r31 24 r1, PPLWZ_PC r3 "wcell12"
+  , PLD r31 24 r1, PLD r0 16 r1, PADDI r1 r1 32, PMTLR r0, PBLR
+  ]
+
+-- | Slice 12 Full12 local entries.
+localEntries12 :: [(String, Int)]
+localEntries12 = [("q12a", 8), ("q12b", 0)]
+
+-- | The Slice 12 Full12 object under test.
+fullObj12 :: Either String B.ByteString
+fullObj12 = emitPpc64ObjFull12
+  [("q12a", q12aKernel), ("q12b", q12bKernel)]
+  [("qcell12", qcell12), ("wcell12", wcell12)] []
+  localEntries12
+
+-- | Slice 12 Full12 object checks: functions with exact extents across
+-- both CIEs, absolute symbols, exact @PCREL34@ relocations and the
+-- split-CIE @.eh_frame@ coverage.
+gFull12 :: [Check]
+gFull12 =
+  [ ("s12-full12-accepts", isRight (verifyPpc64ObjFull12 full12Bytes frames12))
+  , ("s12-full12-syms", fmap (pfoSyms . fst)
+      (verifyPpc64ObjFull12 full12Bytes frames12)
+      == Right [("q12a", 0), ("q12b", 48)
+               , ("qcell12", qcell12), ("wcell12", wcell12)])
+  , ("s12-full12-relas", fmap (pfoRelas . fst)
+      (verifyPpc64ObjFull12 full12Bytes frames12)
+      == Right [PpcRela 16 RK_PCREL34 "qcell12" 0
+               , PpcRela 64 RK_PCREL34 "wcell12" 0])
+  , ("s12-full12-eh", fmap (pfoEh . fst)
+      (verifyPpc64ObjFull12 full12Bytes frames12)
+      == ehFrameFor12 [("q12a", 0, 48), ("q12b", 48, 44)] frames12)
+  , ("s12-full12-emit-twice", emitPpc64ObjFull12
+      [("q12a", q12aKernel), ("q12b", q12bKernel)]
+      [("qcell12", qcell12), ("wcell12", wcell12)] []
+      localEntries12 == fullObj12)
+  ]
+  where
+    full12Bytes :: B.ByteString
+    full12Bytes = either (const B.empty) id fullObj12
+
+-- | Slice 12 negative fail-closed checks: odd register pairs, 64-byte
+-- crossings at link\/parity\/fetch time, bad suffix, missing @R@ bit,
+-- nonzero @RA@, corrupt CIE\/FDE records and corrupt Full12 objects.
+gNeg12 :: [Check]
+gNeg12 =
+  [ ("s12-neg-odd-rt", encodeInstr (PPLQ_PC r3 "g") == Nothing)
+  , ("s12-neg-odd-rs", encodeInstr (PPSTQ_PC r5 "g") == Nothing)
+  , ("s12-neg-64b-link", checkPref64B (codeBase + 60)
+      `failsWith` "cannot cross 64B page")
+  , ("s12-neg-64b-parity", decodePrefPair 0x06000000 0xE8800100 (codeBase + 60)
+      `failsWith` "cannot cross 64B page")
+  , ("s12-neg-64b-fetch",
+      decodeAt (Map.fromList
+        [(codeBase + 60 + fromIntegral k, b)
+        | (k, b) <- zip [0 .. 7 :: Int]
+            [0x00, 0x00, 0x00, 0x06, 0x00, 0x01, 0x60, 0x80]])
+        (codeBase + 60) `failsWith` "cannot cross 64B page")
+  , ("s12-neg-bad-suffix", decodePrefPair 0x06000000 0x88000100 codeBase
+      `failsWith` "not LD/STD/LWZ")
+  , ("s12-neg-no-r-bit", decodePrefPair 0x04000000 0xE8800100 codeBase
+      `failsWith` "R bit")
+  , ("s12-neg-nonzero-ra", decodePrefPair 0x06000000 0xE8810100 codeBase
+      `failsWith` "nonzero RA")
+  , ("s12-neg-eh12-cie1", verifyEhFrame12
+      (B.pack (patchAt12 29 0)) 112 exts12 frames12
+      `failsWith` "CIE1 personality")
+  , ("s12-neg-eh12-ptr", verifyEhFrame12
+      (B.pack (patchAt12 76 4)) 112 exts12 frames12
+      `failsWith` "CIE pointer")
+  , ("s12-neg-eh12-restore", verifyEhFrame12
+      (B.pack (patchAt12 58 0x9F)) 112 exts12 frames12
+      `failsWith` "restore")
+  , ("s12-neg-eh12-valexpr", verifyEhFrame12
+      (B.pack (patchAt12 66 3)) 112 exts12 frames12
+      `failsWith` "val_expression")
+  , ("s12-neg-eh12-len", verifyEhFrame12
+      (B.pack (patchAt12 32 35)) 112 exts12 frames12
+      `failsWith` "FDE length")
+  , ("s12-neg-full12-magic", verifyPpc64ObjFull12
+      (patchByte fullNeg12Bytes 0 0) frames12
+      `failsWith` "magic")
+  , ("s12-neg-full12-short", verifyPpc64ObjFull12
+      (B.take 60 fullNeg12Bytes) frames12
+      `failsWith` "short")
+  ]
+  where
+    -- | Patch one byte of the pristine Slice 12 @.eh_frame@ at @off@.
+    patchAt12 :: Int -> Word8 -> [Word8]
+    patchAt12 off v =
+      take off eh12Bytes ++ [v] ++ drop (off + 1) eh12Bytes
+    eh12Bytes :: [Word8]
+    eh12Bytes = either (const []) id (ehFrameFor12 exts12 frames12)
+    fullNeg12Bytes :: B.ByteString
+    fullNeg12Bytes = either (const B.empty) id fullObj12
+
+-- | Slice 12 regression pins: quadword kernel bytes and execution,
+-- GER2 and conversion execution, split-CIE head and Full12 image head.
+gRegression12 :: [Check]
+gRegression12 =
+  [ ("regression12-quad-head", take 8 quadProgBytes
+      == [0xFF, 0xFF, 0x0F, 0x06, 0x00, 0xC4, 0x80, 0xE8])
+  , ("regression12-quad-exec", fmap (`readReg` 4)
+      (runQuadLoad12 0x1122334455667788) == Right 0x1122334455667788)
+  , ("regression12-ger2-exec", fmap (`readMem64` (buf12 + 48)) runGer212
+      == Right 0x41C4000041300000
+      && fmap (`readMem64` (buf12 + 56)) runGer212
+        == Right 0x4225000042180000)
+  , ("regression12-cvt-exec", fmap (`readMem64` (buf12 + 16))
+      (runCvt12 0xC0003FC0) == Right 0xC00000003FC00000)
+  , ("regression12-eh-head", take 32 full12Eh
+      == [0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+         , 0x01, 0x00, 0x04, 0x78, 0x41, 0x00, 0x00, 0x00]
+        ++ [0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+           , 0x01, 0x00, 0x04, 0x78, 0x41, 0x01, 0x00, 0x00])
+  , ("regression12-full-head", B.unpack (B.take 24 fullReg12Bytes)
+      == [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0]
+        ++ replicate 8 0
+        ++ [1, 0, 21, 0, 1, 0, 0, 0])
+  ]
+  where
+    quadProgBytes :: [Word8]
+    quadProgBytes = either (const []) progBytes
+      (loadProcFull codeBase 0 [("qcell", qcell12)] quadLoadKernel12)
+    full12Eh :: [Word8]
+    full12Eh = either (const []) id
+      (ehFrameFor12 [("q12a", 0, 48), ("q12b", 48, 44)] frames12)
+    fullReg12Bytes :: B.ByteString
+    fullReg12Bytes = either (const B.empty) id fullObj12
+
 allChecks :: [Check]
 allChecks = concat
   [ gEncode, gMatConst, gNeg, gKernels, gFp, gAbi, gElf
@@ -6432,7 +6826,8 @@ allChecks = concat
   , gEncode8, gAtomic8, gBitcount8, gJmm8, gDyn8, gNeg8, gRegression8
   , gEncode9, gGot9, gVsxPerm9, gVariadic9, gDyn9, gNeg9, gRegression9
   , gEncode10, gSibcall10, gProbe10, gNeg10, gRegression10
-  , gEncode11, gLink11, gDyn11, gNeg11, gRegression11 ]
+  , gEncode11, gLink11, gDyn11, gNeg11, gRegression11
+  , gEncode12, gSim12, gEhFrame12, gFull12, gNeg12, gRegression12 ]
 
 main :: IO ()
 main = do
@@ -6464,6 +6859,8 @@ main = do
     ["--verify-dyn11b", path] -> verifyDyn11B path
     ["--emit-exec11", path] -> emitExec11 path
     ["--verify-exec11", path] -> verifyExec11 path
+    ["--emit-full12", path] -> emitFull12 path
+    ["--verify-full12", path] -> verifyFull12 path
     _knownOrEmpty -> runChecks
 
 -- | Write the Slice 3 Full object to @path@ for external structural
@@ -6761,6 +7158,31 @@ verifyExec11 path = do
       ++ show (length (pxoText obj)) ++ " text bytes, "
       ++ show (length (pxoTls obj)) ++ " tls bytes, "
       ++ "tls flags " ++ show (pxoTlsFlags obj))
+    Left err -> do
+      hPutStrLn stderr ("ppc64-ncg: verify failed: " ++ err)
+      exitFailure
+
+-- | Write the Slice 12 Full12 object at @path@ for external structural
+-- verification (See Note [PowerPC64 Slice 12 split-CIE unwinding] in
+-- Ppc64Elf64Writer).
+emitFull12 :: FilePath -> IO ()
+emitFull12 path = case fullObj12 of
+  Right bs -> B.writeFile path bs
+  Left err -> do
+    hPutStrLn stderr ("ppc64-ncg: emit failed: " ++ err)
+    exitFailure
+
+-- | Verify the Slice 12 object at @path@ with 'verifyPpc64ObjFull12'.
+-- The per-function frame sizes are the Slice 12 kernel frames.
+-- Fails closed on any malformed input.
+verifyFull12 :: FilePath -> IO ()
+verifyFull12 path = do
+  bs <- B.readFile path
+  case verifyPpc64ObjFull12 bs frames12 of
+    Right (obj, _) -> putStrLn ("ppc64-ncg: verified "
+      ++ show (length (pfoSyms obj)) ++ " symbols, "
+      ++ show (length (pfoRelas obj)) ++ " relocations, "
+      ++ show (length (pfoEh obj)) ++ " eh_frame bytes")
     Left err -> do
       hPutStrLn stderr ("ppc64-ncg: verify failed: " ++ err)
       exitFailure

@@ -16,7 +16,7 @@ image with ``.rela.plt`` and a minimal ``ET_EXEC`` image whose
 ``PT_TLS`` program header pins the thread-local segment flags.
 
 Positive (+): ``make check-ppc64-ncg`` builds clean under the strict
-warning set and all 1038 checks pass, including the GD getter
+warning set and all 1091 checks pass, including the GD getter
 execution (16), the IE GOT-pair execution (12), the multi-object PLT
 call (42 with ``%r2``/``%r1`` preserved), the cross-DSO consumer (42),
 the IFUNC slot binding plus resolver execution (7), and the TLS
@@ -37,7 +37,7 @@ are pinned by the Haskell suite (``gNeg11``).
 Regression: the local-entry ``st_other`` offset table (``0..6`` plus
 the reserved ``1``/``7`` encodings), the ``r2`` caller-save slot
 ``SP+24``, the emitted nine-section and ``ET_EXEC`` images (24-byte
-heads, determinism across repeated emissions) and the full 1038
+heads, determinism across repeated emissions) and the full 1091
 differential and refusal checks replay through the ``make`` target.
 """
 from __future__ import annotations
@@ -284,7 +284,7 @@ class Slice11Regression(unittest.TestCase):
         cls.make_output = ensure_built()
 
     def test_make_check_ppc64_ncg_green(self) -> None:
-        self.assertIn("ppc64-ncg: 1038/1038 passed", self.make_output)
+        self.assertIn("ppc64-ncg: 1091/1091 passed", self.make_output)
         self.assertNotIn("FAIL", self.make_output)
         for label in (
             "PASS s11-gd-exec",

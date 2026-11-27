@@ -48,6 +48,12 @@
 -- and a minimal @ET_EXEC@ image whose @PT_TLS@ program header pins
 -- the thread-local segment flags.
 --
+-- Slice 12 adds Full12 objects whose @.eh_frame@ carries two CIE
+-- personalities (even functions under CIE 0, odd functions under CIE 1)
+-- with FDE programs pinning @DW_CFA_restore@ and
+-- @DW_CFA_val_expression@
+-- (See Note [PowerPC64 Slice 12 split-CIE unwinding]).
+--
 -- Note [PowerPC64 dynamic shared objects]:
 -- A Slice 7 shared object is a deterministic little-endian @ET_DYN@
 -- (@e_type = 3@, @EM_PPC64@, @EF_PPC64_ABI@) image with eight sections:
@@ -111,10 +117,15 @@ module Ppc64Elf64Writer
   , ehFrameFor5
   , verifyEhFrame5
   , cfiDirectives5
+  , ehFrameFor12
+  , verifyEhFrame12
+  , cfiDirectives12
   , uleb128
   , getULEB
   , emitPpc64ObjFull5
   , verifyPpc64ObjFull5
+  , emitPpc64ObjFull12
+  , verifyPpc64ObjFull12
   , verifyPpc64Relas
   , GotKind (..)
   , PpcDynObject (..)
@@ -1596,6 +1607,233 @@ verifyEhFrame5 eh textSize exts frames = do
           offsets after (reg : seen)
         offsets _ _ = Left ("ppc64-eh: unsupported CFI opcode: " ++ name)
 
+-- Note [PowerPC64 Slice 12 split-CIE unwinding]:
+-- A Slice 12 @.eh_frame@ section carries two CIE personalities instead
+-- of one: CIE 0 at offset 0 (the plain Slice 3 personality, personality
+-- byte 0) covers even-index functions and CIE 1 at offset 16 (same
+-- layout, personality byte 1) covers odd-index functions. Each FDE is
+-- 40 bytes (@len 36@): the CIE back pointer (4 for CIE 0, 20 for CIE 1,
+-- following the Slice 3 @CIE base + 4@ convention), the 8-byte @.text@
+-- offset and size, then a 16-byte CFI program: @DW_CFA_def_cfa_offset F@
+-- (@0x0e@ plus the ULEB frame size), @DW_CFA_restore %r31@ (@0xdf@,
+-- restoring the CIE default before the offset rule re-establishes it),
+-- @DW_CFA_offset %r31@ (@0x9f 0x01@: saved at @CFA-8@), the
+-- @DW_CFA_offset_extended LR@ rule (@0x05 0x41 0x02@: @LR@ saved at
+-- @CFA-16@), @DW_CFA_val_expression %r30@ (@0x16 0x1e 0x02 0x23 0x10@:
+-- the value reconstructed as @CFA+16@ via @DW_OP_plus_uconst 16@), then
+-- @DW_CFA_nop@ padding to a 4-byte boundary. For a 32-byte frame the
+-- program is @0e 20 df 9f 01 05 41 02 16 1e 02 23 10 00 00 00@.
+-- 'verifyEhFrame12' pins both CIE personalities, every FDE back pointer
+-- and the exact opcode sequence (only @nop@ may follow the value
+-- expression); 'cfiDirectives12' emits the matching assembler
+-- directives, and 'emitPpc64ObjFull12'\/'verifyPpc64ObjFull12' carry the
+-- section in seven-section Full objects.
+-- (See Note [PowerPC64 FDE CFI programs].)
+
+-- | CFI program bytes for a Slice 12 frame of @size@ bytes: restore,
+-- offset, offset-extended and value-expression rules, then @nop@
+-- padding (See Note [PowerPC64 Slice 12 split-CIE unwinding]).
+cfiFor12 :: Int -> [Word8]
+cfiFor12 size = body ++ replicate padLen 0x00
+  where
+    body = [0x0E] ++ uleb128 (fromIntegral size)
+      ++ [0xDF, 0x9F, 0x01, 0x05, 0x41, 0x02, 0x16, 0x1E, 0x02, 0x23, 0x10]
+    padLen = (4 - length body `mod` 4) `mod` 4
+
+-- | @.eh_frame@ bytes for @extents@ with per-function frame sizes
+-- @frames@: two CIE personalities plus one 40-byte FDE per function,
+-- even functions under CIE 0 and odd functions under CIE 1
+-- (See Note [PowerPC64 Slice 12 split-CIE unwinding]). Fails closed
+-- when a function lacks its frame size.
+ehFrameFor12 :: [(String, Int, Int)] -> [(String, Int)] -> Either String [Word8]
+ehFrameFor12 exts frames = do
+  fdes <- go 32 (0 :: Int) exts
+  Right (cie0 ++ cie1 ++ fdes)
+  where
+    cie0 :: [Word8]
+    cie0 = leW32 12 ++ [0, 0, 0, 0, 1, 0, 0x04, 0x78, 0x41, 0, 0, 0]
+    cie1 :: [Word8]
+    cie1 = leW32 12 ++ [0, 0, 0, 0, 1, 0, 0x04, 0x78, 0x41, 1, 0, 0]
+    go :: Int -> Int -> [(String, Int, Int)] -> Either String [Word8]
+    go _ _ [] = Right []
+    go off idx ((name, foff, fsize) : rest) = do
+      f <- maybe (Left ("ppc64-eh: no frame size for " ++ name))
+        Right (lookup name frames)
+      if f <= 0 || f `mod` 4 /= 0
+        then Left ("ppc64-eh: bad frame size for " ++ name)
+        else Right ()
+      let cfi = cfiFor12 f
+          n = 20 + length cfi
+          ptr = if idx `mod` 2 == 0 then 4 else 20 :: Word32
+          fde = leW32 (fromIntegral n)
+            ++ leW32 ptr
+            ++ leW64 (fromIntegral foff)
+            ++ leW64 (fromIntegral fsize)
+            ++ cfi
+      more <- go (off + 4 + n) (idx + 1) rest
+      Right (fde ++ more)
+
+-- | Assembly CFI directives for Slice 12 framed kernels: @%r1@ is the
+-- CFA at the frame size, @%r31@ is restored then re-saved at
+-- @24(%r1)@, @LR@ (DWARF register 65) at @16(%r1)@, and @%r30@ takes
+-- its value from @CFA+16@
+-- (See Note [PowerPC64 Slice 12 split-CIE unwinding]).
+cfiDirectives12 :: [(String, Int)] -> [String]
+cfiDirectives12 frames = concatMap one (zip [0 :: Int ..] frames)
+  where
+    one :: (Int, (String, Int)) -> [String]
+    one (idx, (name, size)) =
+      [ ".cfi_startproc  # " ++ name
+      , "# CIE" ++ show (idx `mod` 2) ++ " personality (split-CIE)"
+      , ".cfi_def_cfa 1, " ++ show size
+      , ".cfi_restore 31"
+      , ".cfi_offset 31, 24"
+      , ".cfi_offset 65, 16"
+      , ".cfi_escape 0x16, 0x1e, 0x2, 0x23, 0x10"
+      , ".cfi_endproc"
+      ]
+
+-- | Verify Slice 12 @.eh_frame@ bytes with split-CIE personalities and
+-- restore\/value-expression CFI programs against @.text@ size,
+-- function extents and frame sizes
+-- (See Note [PowerPC64 Slice 12 split-CIE unwinding]). Fails closed on
+-- truncation, bad CIE records, a wrong personality byte, dangling CIE
+-- pointers, misaligned or out-of-range FDEs, coverage mismatches,
+-- trailing bytes and malformed CFI programs.
+verifyEhFrame12 :: B.ByteString -> Int -> [(String, Int, Int)] -> [(String, Int)]
+  -> Either String ()
+verifyEhFrame12 eh textSize exts frames = do
+  if B.length eh < 32
+    then Left "ppc64-eh: truncated CIE pair"
+    else Right ()
+  cieLen0 <- getU32 eh 0
+  if cieLen0 /= 12
+    then Left "ppc64-eh: bad CIE0 length"
+    else Right ()
+  cieId0 <- getU32 eh 4
+  if cieId0 /= 0
+    then Left "ppc64-eh: bad CIE0 id"
+    else Right ()
+  if B.index eh 8 /= 1
+    then Left "ppc64-eh: bad CIE0 version"
+    else Right ()
+  if B.index eh 13 /= 0
+    then Left "ppc64-eh: bad CIE0 personality"
+    else Right ()
+  cieLen1 <- getU32 eh 16
+  if cieLen1 /= 12
+    then Left "ppc64-eh: bad CIE1 length"
+    else Right ()
+  cieId1 <- getU32 eh 20
+  if cieId1 /= 0
+    then Left "ppc64-eh: bad CIE1 id"
+    else Right ()
+  if B.index eh 24 /= 1
+    then Left "ppc64-eh: bad CIE1 version"
+    else Right ()
+  if B.index eh 29 /= 1
+    then Left "ppc64-eh: bad CIE1 personality"
+    else Right ()
+  go 32 (0 :: Int) exts
+  where
+    go :: Int -> Int -> [(String, Int, Int)] -> Either String ()
+    go off idx remaining = case remaining of
+      [] ->
+        if off == B.length eh
+          then Right ()
+          else Left "ppc64-eh: trailing bytes"
+      ((name, foff, fsize) : rest) -> do
+        if off + 40 > B.length eh
+          then Left "ppc64-eh: truncated FDE"
+          else Right ()
+        flen <- getU32 eh off
+        if flen /= 36
+          then Left "ppc64-eh: bad FDE length"
+          else Right ()
+        ptr <- getU32 eh (off + 4)
+        let wantPtr = if idx `mod` 2 == 0 then 4 else 20 :: Word32
+        if ptr /= wantPtr
+          then Left ("ppc64-eh: bad FDE CIE pointer: " ++ name)
+          else Right ()
+        loc <- getU64 eh (off + 8)
+        rng <- getU64 eh (off + 16)
+        if toInteger loc + toInteger rng > toInteger textSize
+          then Left ("ppc64-eh: FDE outside .text: " ++ name)
+          else Right ()
+        if loc /= fromIntegral foff || rng /= fromIntegral fsize
+          then Left ("ppc64-eh: FDE does not cover " ++ name)
+          else Right ()
+        if rng == 0 || loc `mod` 4 /= 0 || rng `mod` 4 /= 0
+          then Left ("ppc64-eh: misaligned FDE: " ++ name)
+          else Right ()
+        f <- maybe (Left ("ppc64-eh: no frame size for " ++ name))
+          Right (lookup name frames)
+        checkCfi12 name f
+          (B.unpack (B.take 16 (B.drop (off + 24) eh)))
+        go (off + 40) (idx + 1) rest
+    -- | Structural Slice 12 CFI check: @def_cfa_offset F@, a single
+    -- @restore %r31@, offset rules for @%r31@\/@LR@ inside the frame, the
+    -- @%r30@ value expression @CFA+16@, then only @nop@ padding.
+    checkCfi12 :: String -> Int -> [Word8] -> Either String ()
+    checkCfi12 name f bytes = case bytes of
+      (0x0E : rest) -> do
+        (v, after) <- getULEB rest
+        if v /= fromIntegral f
+          then Left ("ppc64-eh: CFA offset does not match frame: " ++ name)
+          else Right ()
+        afterRestore after False
+      _ -> Left ("ppc64-eh: CFI must open with def_cfa_offset: " ++ name)
+      where
+        afterRestore :: [Word8] -> Bool -> Either String ()
+        afterRestore (0xDF : rest) False = offsets rest [] False
+        afterRestore _ _ =
+          Left ("ppc64-eh: CFI must restore r31: " ++ name)
+        offsets :: [Word8] -> [Int] -> Bool -> Either String ()
+        offsets [] _ _ = Right ()
+        offsets (0x00 : rest) seen valSeen = offsets rest seen valSeen
+        offsets (op : rest) seen valSeen
+          | op >= 0x80 && op <= 0xBF = do
+              (u, after) <- getULEB rest
+              let reg = fromIntegral (op - 0x80) :: Int
+              if reg /= 31
+                then Left ("ppc64-eh: unexpected CFI register: " ++ name)
+                else Right ()
+              if u == 0 || toInteger u * 8 > toInteger f
+                then Left ("ppc64-eh: CFI offset outside frame: " ++ name)
+                else Right ()
+              if reg `elem` seen
+                then Left ("ppc64-eh: duplicate CFI register: " ++ name)
+                else Right ()
+              offsets after (reg : seen) valSeen
+        offsets (0x05 : rest) seen valSeen = do
+          (regW, afterReg) <- getULEB rest
+          (u, after) <- getULEB afterReg
+          let reg = fromIntegral regW :: Int
+          if reg /= 65
+            then Left ("ppc64-eh: unexpected CFI register: " ++ name)
+            else Right ()
+          if u == 0 || toInteger u * 8 > toInteger f
+            then Left ("ppc64-eh: CFI offset outside frame: " ++ name)
+            else Right ()
+          if reg `elem` seen
+            then Left ("ppc64-eh: duplicate CFI register: " ++ name)
+            else Right ()
+          offsets after (reg : seen) valSeen
+        offsets (0x16 : rest) seen False = do
+          (regW, afterReg) <- getULEB rest
+          (lenW, afterLen) <- getULEB afterReg
+          let reg = fromIntegral regW :: Int
+          if reg /= 30
+            then Left ("ppc64-eh: unexpected CFI register: " ++ name)
+            else Right ()
+          if lenW /= 2
+            then Left ("ppc64-eh: bad val_expression length: " ++ name)
+            else Right ()
+          case afterLen of
+            (0x23 : 0x10 : after) -> offsets after seen True
+            _ -> Left ("ppc64-eh: bad val_expression body: " ++ name)
+        offsets _ _ _ = Left ("ppc64-eh: unsupported CFI opcode: " ++ name)
+
 -- | One @Elf64_Sym@ with an explicit @st_other@ byte (all little-endian).
 symentOther :: Word32 -> Word8 -> Word8 -> Word8 -> Word16 -> Word64 -> Word64
   -> BB.Builder
@@ -1651,7 +1889,33 @@ emitPpc64ObjFull5
   -> [String]
   -> [(String, Int)]
   -> Either String B.ByteString
-emitPpc64ObjFull5 funcs absSyms extSyms localEntries = do
+emitPpc64ObjFull5 funcs absSyms extSyms localEntries =
+  emitPpc64ObjFullWith False funcs absSyms extSyms localEntries
+
+-- | Emit a Full12 relocatable object with local entries and a split-CIE
+-- @.eh_frame@ (See Note [PowerPC64 Slice 12 split-CIE unwinding]):
+-- identical to 'emitPpc64ObjFull5' except the unwind section carries
+-- two CIE personalities with restore\/value-expression FDE programs.
+emitPpc64ObjFull12
+  :: [(String, [PpcInstr])]
+  -> [(String, Word64)]
+  -> [String]
+  -> [(String, Int)]
+  -> Either String B.ByteString
+emitPpc64ObjFull12 funcs absSyms extSyms localEntries =
+  emitPpc64ObjFullWith True funcs absSyms extSyms localEntries
+
+-- | Shared Full5\/Full12 emitter: @split12@ selects the split-CIE
+-- @.eh_frame@ (See Note [PowerPC64 Slice 12 split-CIE unwinding])
+-- over the Slice 5 single-CIE layout.
+emitPpc64ObjFullWith
+  :: Bool
+  -> [(String, [PpcInstr])]
+  -> [(String, Word64)]
+  -> [String]
+  -> [(String, Int)]
+  -> Either String B.ByteString
+emitPpc64ObjFullWith split12 funcs absSyms extSyms localEntries = do
   (text, funcExts, branchRelas) <- assembleText funcs
   let textLen = length text
       funcOffs = [(n, off) | (n, off, _) <- funcExts]
@@ -1666,7 +1930,9 @@ emitPpc64ObjFull5 funcs absSyms extSyms localEntries = do
       strtab = buildStrtab
         (map (\(n, _, _) -> n) funcSyms ++ map fst absSyms ++ extSyms)
       shstrtab = buildFullShstrtab
-  ehBytes <- either Left (Right . B.pack) (ehFrameFor5 funcExts (frameTable localEntries))
+  ehBytes <- either Left (Right . B.pack)
+    ((if split12 then ehFrameFor12 else ehFrameFor5)
+      funcExts (frameTable localEntries))
   let nSyms = 3 + length funcSyms + length absSyms + length extSyms
       symSize = nSyms * 24
       relaSize = length allRelas * 24
@@ -1930,7 +2196,22 @@ emitPpc64ObjFull5 funcs absSyms extSyms localEntries = do
 -- @.eh_frame@ CFI programs.
 verifyPpc64ObjFull5 :: B.ByteString -> [(String, Int)]
   -> Either String (PpcFullObject, [(String, Word8)])
-verifyPpc64ObjFull5 bs frames = do
+verifyPpc64ObjFull5 bs frames = verifyPpc64ObjFullWith False bs frames
+
+-- | Verify a Full12 relocatable object with a split-CIE @.eh_frame@
+-- (See Note [PowerPC64 Slice 12 split-CIE unwinding]): identical to
+-- 'verifyPpc64ObjFull5' except the unwind section carries two CIE
+-- personalities with restore\/value-expression FDE programs.
+verifyPpc64ObjFull12 :: B.ByteString -> [(String, Int)]
+  -> Either String (PpcFullObject, [(String, Word8)])
+verifyPpc64ObjFull12 bs frames = verifyPpc64ObjFullWith True bs frames
+
+-- | Shared Full5\/Full12 verifier: @split12@ selects the split-CIE
+-- @.eh_frame@ check (See Note [PowerPC64 Slice 12 split-CIE
+-- unwinding]) over the Slice 5 single-CIE check.
+verifyPpc64ObjFullWith :: Bool -> B.ByteString -> [(String, Int)]
+  -> Either String (PpcFullObject, [(String, Word8)])
+verifyPpc64ObjFullWith split12 bs frames = do
   if B.length bs < 64
     then Left "ppc64-elf: image too short"
     else Right ()
@@ -2024,7 +2305,7 @@ verifyPpc64ObjFull5 bs frames = do
       extVals = [(n, v) | (_, n, v, _, t, x, _) <- syms, t == 2, x == 0]
   mapM_ (checkFuncBounds (shSize textSh)) funcDefs
   mapM_ checkLocalEntry funcDefs
-  verifyEhFrame5 ehBytes (shSize textSh)
+  (if split12 then verifyEhFrame12 else verifyEhFrame5) ehBytes (shSize textSh)
     [(n, fromIntegral v, fromIntegral s) | (n, v, s, _) <- funcDefs] frames
   Right (PpcFullObject (B.unpack textBytes)
     ([(n, v) | (n, v, _, _) <- funcDefs] ++ absVals ++ extVals) relas
