@@ -1688,6 +1688,20 @@ public final class ByteArray {
     }
   }
 
+  /**
+   * 64-bit float scalar load (any alignment; ADR 0022 D1/D2/D2a).
+   *
+   * <p>Note [W43 Double Inline Budget]: Wave 43 keeps the three hottest
+   * zero-volatile/zero-fence lanes inline and delegates the rest verbatim
+   * to {@link #readDoubleSlow} (the D2a epoch fallback lane plus the exact D2
+   * locked tail: same gate order, same {@code synchronized (ensurePin())}
+   * monitor, same epoch enter/re-check/drain discipline, same
+   * frozen/bounds/lifted precedence, same raw-bit NaN preservation, aligned
+   * {@code words[]} lane plus straddling {@code load64Heap} composition
+   * preserved), so this accessor sits under HotSpot C2
+   * {@code FreqInlineSize} (325 B; was 351 B). General lane dispatch only,
+   * no benchmark or symbol special-casing (INV-QUAL-006).
+   */
   public double readDouble(int i) {
     // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
     if (HEAP_WORDS_LE && unpinnedBirthFast()) {
@@ -1721,6 +1735,15 @@ public final class ByteArray {
         }
       }
     }
+    // See Note [W43 Double Inline Budget]: epoch fallback + locked tail.
+    return readDoubleSlow(i);
+  }
+
+  /**
+   * See Note [W43 Double Inline Budget]: the epoch fallback lane plus the exact
+   * D2 locked tail of {@link #readDouble}, verbatim out of line.
+   */
+  private double readDoubleSlow(int i) {
     // D2a: single double lane load inside the epoch (raw bits preserved).
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
@@ -1749,6 +1772,20 @@ public final class ByteArray {
     }
   }
 
+  /**
+   * 64-bit float scalar store (any alignment; ADR 0022 D1/D2/D2a).
+   *
+   * <p>Note [W43 Double Inline Budget]: Wave 43 keeps the three hottest
+   * zero-volatile/zero-fence lanes inline and delegates the rest verbatim
+   * to {@link #writeDoubleSlow} (the D2a epoch fallback lane plus the exact D2
+   * locked tail: same gate order, same {@code synchronized (ensurePin())}
+   * monitor, same epoch enter/re-check/drain discipline, same
+   * frozen/bounds/lifted precedence, same raw-bit NaN preservation, aligned
+   * {@code words[]} lane plus straddling {@code store64Heap} composition
+   * preserved), so this accessor sits under HotSpot C2
+   * {@code FreqInlineSize} (325 B; was 450 B). General lane dispatch only,
+   * no benchmark or symbol special-casing (INV-QUAL-006).
+   */
   public void writeDouble(int i, double v) {
     // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
     if (!frozen && HEAP_WORDS_LE && unpinnedBirthFast()) {
@@ -1787,6 +1824,15 @@ public final class ByteArray {
         }
       }
     }
+    // See Note [W43 Double Inline Budget]: epoch fallback + locked tail.
+    writeDoubleSlow(i, v);
+  }
+
+  /**
+   * See Note [W43 Double Inline Budget]: the epoch fallback lane plus the exact
+   * D2 locked tail of {@link #writeDouble}, verbatim out of line.
+   */
+  private void writeDoubleSlow(int i, double v) {
     // D2a: single double lane store inside the epoch (raw bits preserved).
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
