@@ -47,7 +47,7 @@ import GhcdMcpJson (JVal (JNumber, JObject, JString),
                     jArr, jBool, jNull, jNum, jObj, jStr)
 import qualified GhcdMcpJson as McpJson
 import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
-import GhcdMcpTools (mcpMultiDirty, mcpSymbolReferencesAt,
+import GhcdMcpTools (extraCallTools, mcpMultiDirty, mcpSymbolReferencesAt,
                              parseWorkspaceFile, toolNames)
 
 -- Note [Unified CLI dispatch]

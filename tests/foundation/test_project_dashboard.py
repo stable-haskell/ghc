@@ -1772,5 +1772,130 @@ class GanttZeroOverlapAndArrowsTest(unittest.TestCase):
         self.assertNotIn("position:absolute", flat)
 
 
+class GanttInteractiveUxV2Test(unittest.TestCase):
+    """+ / - / regression triad for WO-GANTT-INTERACTIVE-UX-V2 (INV-QUAL-007)."""
+
+    ANCHOR = 1800000000
+
+    @staticmethod
+    def _bar(sid, tid="t1", title=None, state="READY_PARALLEL",
+             st=0, en=60, deps=(), unblocks=()):
+        return {"id": sid, "title": title or f"Slice {sid}",
+                "track_id": tid, "priority": "P1", "state": state,
+                "resource_class": "M", "est_min": en - st,
+                "start_min": st, "end_min": en,
+                "window": "+0h00 -> +1h00", "lane": "Local-1",
+                "is_critical": False, "deps": list(deps),
+                "unblocks": list(unblocks)}
+
+    def _svg(self, items, prefix="tu"):
+        for it in items:
+            it["_row"] = "Local-1"
+        return render._gantt_bars_svg(items, [("Local-1", "Local-1")],
+                                      self.ANCHOR, prefix=prefix)
+
+    def _labels(self, svg):
+        return re.findall(
+            r'<text class="gantt-bar-label"[^>]*'
+            r'data-short-label="([^"]*)"[^>]*'
+            r'data-full-title="([^"]*)"[^>]*>([^<]*)</text>', svg)
+
+    def test_positive_labels_truncate_narrow_bars(self):
+        long_title = "Implement the flux capacitor interface adapter"
+        items = [self._bar("narrow", title=long_title, st=0, en=20),
+                 self._bar("wide", title="Docs", st=0, en=200)]
+        labels = dict((m[1], m) for m in self._labels(self._svg(items)))
+        self.assertEqual(set(labels), {long_title, "Docs"})
+        short, _full, inner = labels[long_title]
+        self.assertTrue(inner.endswith("\u2026"), inner)
+        self.assertLess(len(inner), len(long_title))
+        self.assertEqual(short, inner)
+        _s2, _f2, inner2 = labels["Docs"]
+        self.assertEqual(inner2, "Docs")
+        self.assertNotIn("\u2026", inner2)
+
+    def test_positive_dep_highlight_attributes_and_tooltip(self):
+        parent = self._bar("u1", tid="up", st=0, en=60)
+        child = self._bar("w1", tid="ch", st=60, en=90,
+                          state="DEP_GATED")
+        items = [parent, child]
+        deps, unblocks = render._gantt_dep_maps(
+            items, {}, {"ch": ["up"]})
+        self.assertEqual(deps, {"ch/w1": ["up/u1"]})
+        self.assertEqual(unblocks, {"up/u1": ["ch/w1"]})
+        parent["deps"] = deps.get("up/u1", [])
+        parent["unblocks"] = unblocks.get("up/u1", [])
+        child["deps"] = deps.get("ch/w1", [])
+        child["unblocks"] = unblocks.get("ch/w1", [])
+        svg = self._svg(items)
+        self.assertIn('data-key="up/u1"', svg)
+        self.assertIn('data-key="ch/w1"', svg)
+        self.assertIn('data-deps="up/u1"', svg)
+        self.assertIn('data-unblocks="ch/w1"', svg)
+        for it in items:
+            it["_row"] = it["track_id"]
+        layout = render._gantt_pack_layout(
+            items, [("up", "up"), ("ch", "ch")])
+        paths = render._gantt_track_edge_paths(
+            items, {}, {"ch": ["up"]}, layout["by_obj"])
+        self.assertIn('data-from="up/u1"', paths)
+        self.assertIn('data-to="ch/w1"', paths)
+        self.assertIn("Depends on", render.JS)
+        self.assertIn("Unblocks", render.JS)
+        self.assertIn("accent-active", render.JS)
+
+    def test_positive_in_flight_progress_bar_and_tick(self):
+        items = [self._bar("hot", state="IN_FLIGHT", st=0, en=60)]
+        svg = self._svg(items)
+        match = re.search(
+            r'<rect class="gantt-progress"[^>]*'
+            r'data-start-epoch="(\d+)"[^>]*'
+            r'data-end-epoch="(\d+)"[^>]*'
+            r'data-full-w="([\d.]+)"', svg)
+        self.assertIsNotNone(match)
+        self.assertEqual(int(match.group(1)), self.ANCHOR)
+        self.assertEqual(int(match.group(2)), self.ANCHOR + 3600)
+        self.assertAlmostEqual(float(match.group(3)), 90.0)
+        self.assertIn('height="2.5"', svg)
+        self.assertIn('fill-opacity="0.88"', svg)
+        self.assertIn("querySelectorAll('.gantt-progress')", render.JS)
+        self.assertIn("startEpoch", render.JS)
+        html = render.render_html(_live_context())
+        self.assertIn('id="live-refresh"', html)
+        self.assertIn("Auto-refresh", html)
+        self.assertIn("gantt-live", render.JS)
+        self.assertIn("location.reload()", render.JS)
+
+    def test_negative_empty_deps_and_ultra_narrow_omit_cleanly(self):
+        items = [self._bar("ok", title="Normal bar title", st=0, en=60),
+                 self._bar("tiny", title="TinySliceZZZ", st=0, en=5),
+                 self._bar("xss", title="XSS <img src=x onerror=alert(1)>",
+                            st=0, en=200)]
+        svg = self._svg(items)
+        self.assertIn('data-deps=""', svg)
+        self.assertIn('data-unblocks=""', svg)
+        self.assertEqual(svg.count('class="gantt-bar-label"'), 2)
+        self.assertNotIn("TinySliceZZZ</text>", svg)
+        self.assertIn("&lt;img", svg)
+        self.assertNotIn("<img", svg)
+        problems = render.check_outputs(
+            svg, render.render_md(_live_context()),
+            render.render_snapshot(_live_context()))
+        self.assertEqual(problems, [])
+
+    def test_regression_check_audit_and_determinism(self):
+        self.assertEqual(
+            render.main(["--repo-root", str(REPO), "--check",
+                         "--audit-breakdown"]), 0)
+        self.assertLessEqual(len(render.JS.splitlines()), 80)
+        ctx = _live_context()
+        html = render.render_html(ctx)
+        self.assertEqual(render.render_html(ctx), html)
+        self.assertIn('id="gantt-tip"', html)
+        self.assertIn('class="gantt-bar-label"', html)
+        self.assertIn('data-full-title=', html)
+        self.assertIn('class="gantt-progress"', html)
+
+
 if __name__ == "__main__":
     unittest.main()

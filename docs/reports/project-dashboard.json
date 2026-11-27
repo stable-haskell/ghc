@@ -1,5 +1,5 @@
 {
-  "branch": "master",
+  "branch": "feat/gantt-interactive-ux-v2",
   "breakdown": {
     "dep_gated": 11,
     "in_flight": 8,
@@ -57,14 +57,14 @@
     "p0_ready": 4,
     "p0_unblockers": 5
   },
-  "commits_14d": 909,
-  "commits_24h": 194,
-  "commits_28d": 1686,
-  "commits_56d": 4886,
-  "commits_72h": 355,
-  "commits_7d": 599,
-  "commits_90d": 6843,
-  "commits_since_start": 7382,
+  "commits_14d": 916,
+  "commits_24h": 200,
+  "commits_28d": 1693,
+  "commits_56d": 4893,
+  "commits_72h": 362,
+  "commits_7d": 606,
+  "commits_90d": 6850,
+  "commits_since_start": 7389,
   "daily_56d": [
     {
       "count": 15,
@@ -287,7 +287,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 128,
+      "count": 135,
       "day": "2026-11-27"
     }
   ],
@@ -649,7 +649,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 128,
+      "count": 135,
       "day": "2026-11-27"
     }
   ],
@@ -1051,7 +1051,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 128,
+      "count": 135,
       "day": "2026-11-27"
     }
   ],
@@ -1081,9 +1081,9 @@
     },
     "working_ids": [
       "flagship-apps",
-      "ghcd-daemon",
       "jvm-performance",
       "mstg-multibackend",
+      "pure-th",
       "qual-consolidation",
       "stackage-conformance",
       "testsuite-pixel",
@@ -1091,20 +1091,24 @@
     ],
     "working_now": {
       "flagship-apps": [
-        "wt-w31: b23_4b_commit_flagship_s8"
-      ],
-      "ghcd-daemon": [
-        "wt-w29c: b23_3a_commit_pkg_cas_gc"
-      ],
-      "jvm-performance": [
-        "aarch64-darwin-4.lan: angerman         50163   0.0  0.1 435582944  15504   ??  SN    3:50PM   0:32.60 /Library/Developer/CommandLineTools/Libr"
+        "wt-w28e: WO_LANE40_FLAGSHIP_CABAL_PANDOC"
       ],
       "mstg-multibackend": [
-        "wt-wasmgc-jsffi: b23_1a_finish_folds_wip"
+        "wt-llvm-phase-a: WO_LANE38_QUAL_UNIFIED"
+      ],
+      "pure-th": [
+        "wt-host-vm-ffi: WO_LANE36_PURETH_PIXEL"
+      ],
+      "qual-consolidation": [
+        "wt-w34b-jd: WO_LANE37_QUAL_FLAGS"
       ],
       "testsuite-pixel": [
-        "aarch64-darwin-3.lan: jvm-graal-normal: 2,264/10,796 (21.0%)",
-        "wt-w30: b23_2a_finish_pixel_22b"
+        "aarch64-darwin-3.lan: jvm-temurin-O2: 7,648/10,796 (70.8%)",
+        "wt-testsuite-pixel: WO_LANE39_PERF_UNWIND",
+        "wt-w30: b23_2b_pixel_next_cluster"
+      ],
+      "zero-io-pkg-cas": [
+        "wt-clr-phase-1: WO_LANE35_PKGCAS_CPP_CI"
       ]
     }
   },
@@ -1114,8 +1118,8 @@
     "total": 378
   },
   "gantt": {
-    "anchor_epoch": 1795753440,
-    "anchor_utc": "2026-11-27 04:24 UTC",
+    "anchor_epoch": 1795755960,
+    "anchor_utc": "2026-11-27 05:06 UTC",
     "items": [
       {
         "end_min": 180,
@@ -2038,7 +2042,7 @@
         "window": "-0h04m -> +0h00m"
       }
     ],
-    "projected_done_utc": "2026-11-27 15:24 UTC",
+    "projected_done_utc": "2026-11-27 16:06 UTC",
     "slots": {
       "local_h": 1,
       "local_lm": 6,
@@ -2046,8 +2050,8 @@
     },
     "total_work_min": 2600
   },
-  "generated_utc": "2026-11-27 04:24 UTC",
-  "head": "27dbe6aa2",
+  "generated_utc": "2026-11-27 05:06 UTC",
+  "head": "588d889e4",
   "hourly_14d": {
     "2026-08-20T00": 0,
     "2026-08-20T01": 0,
@@ -4438,8 +4442,8 @@
     "2026-11-27T10": 24,
     "2026-11-27T11": 12,
     "2026-11-27T12": 8,
-    "2026-11-27T13": 2,
-    "2026-11-27T14": 0,
+    "2026-11-27T13": 6,
+    "2026-11-27T14": 3,
     "2026-11-27T15": 0,
     "2026-11-27T16": 0,
     "2026-11-27T17": 0,
@@ -6840,8 +6844,8 @@
     "2026-11-27T10": 24,
     "2026-11-27T11": 12,
     "2026-11-27T12": 8,
-    "2026-11-27T13": 2,
-    "2026-11-27T14": 0,
+    "2026-11-27T13": 6,
+    "2026-11-27T14": 3,
     "2026-11-27T15": 0,
     "2026-11-27T16": 0,
     "2026-11-27T17": 0,
@@ -9242,8 +9246,8 @@
     "2026-11-27T10": 24,
     "2026-11-27T11": 12,
     "2026-11-27T12": 8,
-    "2026-11-27T13": 2,
-    "2026-11-27T14": 0,
+    "2026-11-27T13": 6,
+    "2026-11-27T14": 3,
     "2026-11-27T15": 0,
     "2026-11-27T16": 0,
     "2026-11-27T17": 0,
@@ -9255,10 +9259,6 @@
     "2026-11-27T23": 0
   },
   "hours_72h": [
-    {
-      "count": 0,
-      "hour": "2026-11-24T14"
-    },
     {
       "count": 5,
       "hour": "2026-11-24T15"
@@ -9540,14 +9540,18 @@
       "hour": "2026-11-27T12"
     },
     {
-      "count": 2,
+      "count": 6,
       "hour": "2026-11-27T13"
+    },
+    {
+      "count": 3,
+      "hour": "2026-11-27T14"
     }
   ],
   "islands": {
-    "current": 21,
+    "current": 17,
     "peak": 228,
-    "retired_pct": 95.83333333333333
+    "retired_pct": 97.68518518518519
   },
   "peak_hour": {
     "count": 203,
@@ -9752,6 +9756,69 @@
     "total": 10796
   },
   "recent_commits": [
+    {
+      "author": "Moritz Angermann",
+      "body": "Extend the ppc64le ELFv2 NCG with double-precision floating point,\ntail-call branches, and the multi-argument ELFv2 stack-spill calling\nconvention:\n\n* Ppc64BinaryEncode: 32 FPRs (%f0..%f31), D-form LFD/STFD, PO=63\n  FADD/FSUB/FMUL/FDIV, FCMPU, FCFID/FCTIDZ (Power ISA 3.0, Book I;\n  corroborated against FADD/FSUB/FMUL/FDIV %f0,%f0,%f0).\n* Ppc64SimOracle: FPR file plus host-IEEE-754 FP semantics, FCMPU\n  unordered reporting, fail-closed FCTIDZ domain errors, runProcF with\n  float register files (runProc delegates, Slice 1 API unchanged).\n* Ppc64NcgCheck: byte-exact FP goldens, FP differential kernels\n  (incl. Inf/NaN, FCMPU select, conversion round trips, LFD/STFD\n  traffic), fail-closed FP/FCTIDZ/decode refusals, tail-call B after\n  frame tear-down, r3..r10 + spill and f1..f13 + spilled-double\n  callers, ELF round trip for FP objects, whole-kernel pins.\n\n247/247 checks green under -Wall -Werror -Wcompat\n-Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities\n-Wredundant-constraints -Wmissing-export-lists.",
+      "domain": "GEN",
+      "full_sha": "588d889e449421223ca399c91955fb2fe64bb181",
+      "sha": "588d889e4",
+      "subject": "Lane 34: PowerPC64 NCG Slice 2 (IEEE-754 FPR, tail calls, ELFv2 frames)",
+      "when": "2026-11-27 14:01"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Implements the Additive-First GHC Customisations & Low-Friction Upstream\nRebase Discipline TODO item: scripts/audit_upstream_rebase_surface.py\nclassifies every GHC-touching customisation as ADDITIVE_NEW_MODULE (22,\nzero rebase conflict risk), THIN_HOOK_SEAM (13, incl. the MSTG Execute.hs\nhook cutover), or INVASIVE_PATCH (19 files / 42 hunks / 246 added / 29\nremoved, capped at 24/48/300/40), with per-subsystem breakdown (CAS,\nPureTH, PkgCas, Ghcd, Mstg, CCS, Frontend) in\ndocs/reports/upstream-rebase-surface.json. --check enforces the budgets\nand fails on rescan drift so the surface never grows silently.\n\nShips the INV-QUAL-007 triad in\ntests/foundation/test_upstream_rebase_surface_triad.py: pinned-count and\nlive --check regression legs, additive-only / thin-hook / at-cap positive\nlegs, and oversized-patch / corrupt-patch / tampered-report negative\nlegs (15 tests green).",
+      "domain": "GEN",
+      "full_sha": "d342542cceb6e8fcd5d33e70e6ee51be175aa713",
+      "sha": "d342542cc",
+      "subject": "Lane 33: additive-first GHC upstream rebase patch-surface auditor",
+      "when": "2026-11-27 14:01"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Deterministic JDK 25 differential + contention harness\n(PerfBignumConcStressCheck, javac/java direct, no build-tool lock):\nBigNat add/sub/mul/quotRem/gcd/powMod/show vs BigInteger across\n1/2/4..16-limb and Karatsuba-threshold (31/32/33) shapes; MVar\nping-pong, multi-producer conservation, throwTo cancellation;\nSTM retry/orElse and bank conservation; div-by-zero, negative\nshift, null/corrupt fail-closed refusals. 444/444 legs green,\nno RTS production change required.\n\nINV-QUAL-007 triad: tests/foundation/test_perf_bignum_conc_triad.py\n\nGoal-0005-Category: none",
+      "domain": "PERF",
+      "full_sha": "0ec88f94bc649aedcb7ec59cd97a182b63fee7e0",
+      "sha": "0ec88f94b",
+      "subject": "feat(lane32): perf-bignum & perf-conc RTS fast-path verification & contention stress triad",
+      "when": "2026-11-27 14:01"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Goal-0005-Category: none",
+      "domain": "CAS/IR",
+      "full_sha": "14108425f7b26f61c0d838e81ca86847b9793dde",
+      "sha": "14108425f",
+      "subject": "chore(integrate): reconcile cas-ghc-lib docstring, remove got-info-table, pin 21b baseline",
+      "when": "2026-11-27 13:36"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Batch 22 Slot 1A: retire the native-hs/boot/, native-hs/metadata/ and\nnative-hs/core-sem-cas/ islands. Link-metadata plus the prune\ntransport/envelope/timing/reachability family and the boot\nvalidation/receipt/gate/policy checks move flat into native-hs/driver/\n(where SourceToJar, NativeDriverMain and CanonicalMultibackendCompile\nalready live); the CasBoot207 qualification runner moves flat into\nnative-hs/mstg/ alongside CoreSemHasher/CoreSemDriver. Boot gate\nfixtures move with a per-source fixtures-boot/ prefix. Makefile -i\nclosures, entry points and module names stay unchanged; native-hs/\ngoes from 20 down to 17 directories.\n\nThe boot207 runner exclusion is now basename-based (CasBoot207.hs /\nCasBoot207Check.hs) instead of retired-directory-based, keeping the\nqualified 207-module slice byte-identical; the committed qualification\nreport regenerates with the same corpus digest.\n\nAlso drop a stale -inative-hs/bcov2 include from the pureth slice-7\nprobe (retired island; the probe only imports PureTh* modules) so the\nremaining-islands stale-reference guard is green.\n\nINV-QUAL-007 triad: tests/foundation/test_batch22_slot1b_folds_triad.py\n(regression + positive -Wall -Werror GHC compil",
+      "domain": "CONSOLIDATION",
+      "full_sha": "f99e3e86921dc0fd37341e42f892097b9a63aea3",
+      "sha": "f99e3e869",
+      "subject": "feat(fold,22-1B): fold boot/metadata into driver, core-sem-cas into mstg",
+      "when": "2026-11-27 13:24"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "",
+      "domain": "GEN",
+      "full_sha": "04f4fb3609ddd647049a9b0170951980bcc0ad36",
+      "sha": "04f4fb360",
+      "subject": "test(dashboard): verify 5-segment forward-entry S-bend connectors in GanttZeroOverlapAndArrowsTest",
+      "when": "2026-11-27 13:26"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "",
+      "domain": "GEN",
+      "full_sha": "46f0ccb0811f3c604a051ccc19080e496528befa",
+      "sha": "46f0ccb08",
+      "subject": "chore(dashboard): S-bend Gantt arrows when pred end == succ start + animated [////] stripes on IN_FLIGHT bars",
+      "when": "2026-11-27 13:26"
+    },
     {
       "author": "Moritz Angermann",
       "body": "Track F canonical multibackend (INV-TEST-004): close the bernoulli\nlink gap by materializing closed external manifest constants\n(e.g. GHC.Internal.Real.$fEnumRatio1, the IS 1# CAF threaded\nthrough integerMul) as synthesized non-recursive home bindings\ncarrying the external's own global identity (see Note [External\nManifest Constants] in native-hs/mstg/StgToMstg.hs, mirrored in\nfrontend/src/GhcJvm/Frontend/Export.hs). The predicate is\nfail-closed: lifted heap types, evaluated unfoldings, and\ndata-constructor heads applied to types/literals only. The link\nkeeps one copy of each exact-duplicate binding (see Note [Merge\nDrops Exact-Duplicate Bindings] in\nnative-hs/mstg/StgMultiTargetPipeline.hs); same identity with\ndiffering right-hand sides still refuses at checkUniqueTopNames.\n\nbernoulli llvm-pb now links past the old 'unknown identifier'\nrefusal and honestly refuses downstream at emit-target on the\nstill-unsupported integerMul bignum callee (exit 3,\nCANONICAL_COMPILE_UNSUPPORTED, no artifact, zero paired ratios);\nclr/wasmtime gaps unchanged. The pinned GHC 9.14 oracle runs the\nidentical canonical bytes live on both canary seeds with distinct\nstdout.\n\nTest triad (INV-QUAL-007) in\ntes",
@@ -10012,69 +10079,6 @@
       "sha": "2226842da",
       "subject": "test(pixels): lock closed simplCore/should_compile 99-row cluster (Slot 2A)",
       "when": "2026-11-27 10:29"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "The simultaneous Natural pair BigNatOps.naturalQuotRem paid two\nout-of-line Long.divideUnsigned/remainderUnsigned divisions on its\nhottest NS/NS small-word fast path. Every neighboring simultaneous\npair already uses one division plus a multiply-subtract (quotRemMagSmall\nW34AD, WordFamily.quotRemWord# and the quotRemWord2# single-limb path,\nEmitterSupport.emitQuotRemIntConst), and the wide Natural/Integer legs\nshare one division through their NEED_Q|NEED_R kernels, so this was the\nlast double-division site in the RTS.\n\nThe small-word path now runs one divideUnsigned (still first, so a zero\ndivisor declines before any division or store, exactly like before) plus\nr = x - q*y via wrapping multiply-subtract. Java longs wrap mod 2^64 and\nq*y + r == x holds over the integers with 0 <= r < y, so the recovered\nremainder is exact for every pair. General magnitude dispatch only, no\nbenchmark or symbol special-casing (INV-QUAL-006). Out of scope by\nconstruction (pinned boundary): the wide NEED_Q|NEED_R kernels, the\nsingle-need naturalQuot/naturalRem lone calls, and the signed\nintegerQuotRem small legs (single ldiv/lrem instructions, slice-2 pin).\n\nTriad: tests/foundation/test_w43_opt_slice4_tr",
-      "domain": "PERF",
-      "full_sha": "55bba68af4e9c7d08397eff049f0c096ce498f49",
-      "sha": "55bba68af",
-      "subject": "perf(rts,w43): single-division Natural small-word quotRem fast path",
-      "when": "2026-11-27 10:22"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "",
-      "domain": "PERF",
-      "full_sha": "bcfed07a111cd6edc22075e5f5922a4c95fa5cba",
-      "sha": "bcfed07a1",
-      "subject": "chore(dashboard): expand micro-heatmap to 28d x 24h and cap 72h sparkline at 56px Geomean height",
-      "when": "2026-11-27 10:58"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "",
-      "domain": "GEN",
-      "full_sha": "291b783d899ee67b4ade10790bc32d45f185626e",
-      "sha": "291b783d8",
-      "subject": "fix(dashboard): allow .split grid cards to shrink so Recent master Landings clips cleanly",
-      "when": "2026-11-27 10:54"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Gantt defaults to By Track (aria-pressed), rows sorted by\n(earliest start, earliest end, priority rank, track id) for a\ntop-left -> bottom-right waterfall, with subtle capped orthogonal\nserial-dependency connectors (intra-track dep + inter-track\ndepends_on handoffs).\n\nCommit heatmap transposed to 14 day columns x 24 hour rows with\n4x4px rx=1 cells beside the Last 72 Hours sparkline in a tight\nflex row; axis keeps clean local HH:MM clock labels.\n\nINV-QUAL-007 + / - / regression triad in WaterfallAndMicroHeatmapTest.",
-      "domain": "GEN",
-      "full_sha": "beea744872b30888c5f74323350f0ec6b55e6c1c",
-      "sha": "beea74487",
-      "subject": "Dashboard: By Track waterfall Gantt with dep connectors, 4px micro-heatmap",
-      "when": "2026-11-27 10:45"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Add exact count_layer_crossings plus deterministic barycenter (6\nalternating sweeps, orphans sink) and adjacent-transpose (4 passes)\nminimize_dag_crossings, wired into Track and Remaining Work DAGs.\nSpread parallel edge ports, rest edge opacity at 0.42 with 1.0 hover\nhighlight. Ship the INV-QUAL-007 +/-/regression triad.",
-      "domain": "GEN",
-      "full_sha": "5bcaed6c3625d83e23cb109a9fe4d4b1e778d970",
-      "sha": "5bcaed6c3",
-      "subject": "Dashboard: Sugiyama crossing-minimization for dependency DAGs",
-      "when": "2026-11-27 10:35"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "",
-      "domain": "GEN",
-      "full_sha": "399ef8acc4a9666ce921c8f04808f9cad2358162",
-      "sha": "399ef8acc",
-      "subject": "fix(dashboard): show clean local HH:MM clock times on Gantt axis instead of +Nh UTC",
-      "when": "2026-11-27 10:29"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "- Compact Commit Activity card into a Tufte 2-column strip: 14x24\n  micro-heatmap (8px cells, sparse MM-DD/00-23h labels, inline legend)\n  beside a JVM Warm Geomean-style 72h sparkline (polyline + translucent\n  area, day hairlines, Latest/Peak/24h tabular-nums callouts, fixed\n  hover tooltip). Inline JS unchanged at 67 lines.\n- Track estimate accuracy in docs/reports/estimate-calibration.json\n  (schema estimate-calibration.v1, 20 verified samples) with median\n  actual/est, MAE, per-class breakdown, calibrated makespan; surfaced\n  as a Gantt Calibration pill plus closed-by-default breakdown,\n  project-dashboard.json calibration key, and a PROJECT-DASHBOARD.md\n  line.\n- Tests: CompactHeatmapAndCalibrationTest (+/- /regression triad);\n  hourly chart test now asserts the sparkline contract.",
-      "domain": "PERF",
-      "full_sha": "65b661149b58e6a359c1f3a925e20e3e631c81b2",
-      "sha": "65b661149",
-      "subject": "Dashboard: compact 1/4-size hourly heatmap + Geomean-style 72h sparkline + estimate calibration",
-      "when": "2026-11-27 10:27"
     }
   ],
   "remotes": {
@@ -10087,18 +10091,18 @@
         "state": "idle"
       },
       {
-        "detail": "jvm-graal-normal: 2,264/10,796 (21.0%)",
+        "detail": "jvm-temurin-O2: 7,648/10,796 (70.8%)",
         "eta": "",
         "host": "aarch64-darwin-3.lan",
-        "progress_pct": 21.0,
+        "progress_pct": 70.8,
         "state": "active"
       },
       {
-        "detail": "angerman         50163   0.0  0.1 435582944  15504   ??  SN    3:50PM   0:32.60 /Library/Developer/CommandLineTools/Libr",
+        "detail": "reachable, queue idle",
         "eta": "",
         "host": "aarch64-darwin-4.lan",
         "progress_pct": null,
-        "state": "active"
+        "state": "idle"
       },
       {
         "detail": "reachable, queue idle",
@@ -10412,8 +10416,8 @@
         "done-artifact-abi",
         "ghcd-daemon"
       ],
-      "engine_pct": 95.8,
-      "evidence": "228 -> 21 dirs (95.8% retired toward GHC.* hierarchy)",
+      "engine_pct": 97.7,
+      "evidence": "228 -> 17 dirs (97.7% retired toward GHC.* hierarchy)",
       "id": "qual-consolidation",
       "invariants": [
         "INV-QUAL-001",
@@ -10457,7 +10461,7 @@
         }
       ],
       "priority": "P2",
-      "prod_pct": 95.8,
+      "prod_pct": 97.7,
       "short_title": "Island + Flag Consolidation",
       "sources": [
         "native-hs",
@@ -11070,20 +11074,68 @@
   ],
   "worktrees": [
     {
-      "ahead": 2,
-      "behind": 62,
-      "branch": "feat/b15-ghcd-and-ccs",
-      "dirty": true,
-      "head": "62f6b29c4",
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/lane35-pkgcas-cpp-ci",
+      "dirty": false,
+      "head": "588d889e4",
       "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-clr-phase-1",
       "running": true,
       "stale": false,
-      "task": "b23_3a_commit_pkg_cas_gc"
+      "task": "WO_LANE35_PKGCAS_CPP_CI"
+    },
+    {
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/lane36-pureth-pixel-unblock",
+      "dirty": false,
+      "head": "588d889e4",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
+      "running": true,
+      "stale": false,
+      "task": "WO_LANE36_PURETH_PIXEL"
+    },
+    {
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/lane38-qual-unified-ghc",
+      "dirty": false,
+      "head": "588d889e4",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-a",
+      "running": true,
+      "stale": false,
+      "task": "WO_LANE38_QUAL_UNIFIED"
+    },
+    {
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/lane39-perf-unwind-stress",
+      "dirty": false,
+      "head": "588d889e4",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
+      "running": true,
+      "stale": false,
+      "task": "WO_LANE39_PERF_UNWIND"
+    },
+    {
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/lane40-flagship-cabal-pandoc",
+      "dirty": false,
+      "head": "588d889e4",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w28e",
+      "running": true,
+      "stale": false,
+      "task": "WO_LANE40_FLAGSHIP_CABAL_PANDOC"
     },
     {
       "ahead": 2,
-      "behind": 46,
+      "behind": 53,
       "branch": "feat/b18-pixel-buckets",
       "dirty": true,
       "head": "51dbe4270",
@@ -11091,35 +11143,35 @@
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
       "running": true,
       "stale": false,
-      "task": "b23_2a_finish_pixel_22b"
+      "task": "b23_2b_pixel_next_cluster"
     },
     {
-      "ahead": 1,
-      "behind": 19,
-      "branch": "feat/b17-canonical-and-th-cpp",
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/gantt-interactive-ux-v2",
       "dirty": true,
-      "head": "fd70fe001",
+      "head": "588d889e4",
       "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
       "running": true,
       "stale": false,
-      "task": "b23_4b_commit_flagship_s8"
+      "task": "WO_GANTT_INTERACTIVE_UX_V2"
     },
     {
-      "ahead": 2,
-      "behind": 19,
-      "branch": "feat/b18-w43-and-islands",
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/lane37-qual-flags-retire",
       "dirty": false,
-      "head": "1a7027e4a",
+      "head": "588d889e4",
       "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w34b-jd",
       "running": true,
       "stale": false,
-      "task": "b23_1a_finish_folds_wip"
+      "task": "WO_LANE37_QUAL_FLAGS"
     },
     {
       "ahead": 11,
-      "behind": 560,
+      "behind": 567,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -11130,68 +11182,8 @@
       "task": ""
     },
     {
-      "ahead": 1,
-      "behind": 3,
-      "branch": "feat/lane32-perf-bignum-conc",
-      "dirty": false,
-      "head": "102a2b260",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-clr-phase-1",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 3,
-      "branch": "feat/lane33-upstream-rebase-auditor",
-      "dirty": false,
-      "head": "670742703",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 21,
-      "branch": "feat/lane25-qual-notes-linter",
-      "dirty": false,
-      "head": "3c08c02ed",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-llvm-phase-a",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 9,
-      "branch": "feat/dashboard-gantt-subrows",
-      "dirty": false,
-      "head": "744b4228b",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 3,
-      "branch": "feat/lane34-ppc64-ncg-s2",
-      "dirty": false,
-      "head": "b4bc0626f",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w34b-jd",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
       "ahead": 0,
-      "behind": 3,
+      "behind": 10,
       "branch": "feat/lane31-mb-dotnet-qual",
       "dirty": false,
       "head": "800be44a8",
@@ -11203,7 +11195,7 @@
     },
     {
       "ahead": 0,
-      "behind": 291,
+      "behind": 298,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -11215,7 +11207,7 @@
     },
     {
       "ahead": 0,
-      "behind": 761,
+      "behind": 768,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -11227,19 +11219,7 @@
     },
     {
       "ahead": 0,
-      "behind": 52,
-      "branch": "feat/lane13-flag-sprawl-retire",
-      "dirty": false,
-      "head": "6239993ef",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w28e",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 0,
-      "behind": 489,
+      "behind": 496,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -11251,7 +11231,7 @@
     },
     {
       "ahead": 1,
-      "behind": 257,
+      "behind": 264,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -11263,7 +11243,7 @@
     },
     {
       "ahead": 1,
-      "behind": 421,
+      "behind": 428,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -11275,7 +11255,7 @@
     },
     {
       "ahead": 1,
-      "behind": 247,
+      "behind": 254,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -11286,20 +11266,8 @@
       "task": ""
     },
     {
-      "ahead": 1,
-      "behind": 52,
-      "branch": "feat/lane19-hls-dropin-wrapper",
-      "dirty": false,
-      "head": "358a3621e",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel",
-      "running": false,
-      "stale": true,
-      "task": ""
-    },
-    {
       "ahead": 5,
-      "behind": 772,
+      "behind": 779,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -11310,8 +11278,20 @@
       "task": ""
     },
     {
+      "ahead": 4,
+      "behind": 69,
+      "branch": "feat/b15-ghcd-and-ccs",
+      "dirty": false,
+      "head": "f7130ba35",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
       "ahead": 1,
-      "behind": 257,
+      "behind": 264,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -11323,12 +11303,36 @@
     },
     {
       "ahead": 1,
-      "behind": 421,
+      "behind": 26,
+      "branch": "feat/b17-canonical-and-th-cpp",
+      "dirty": false,
+      "head": "fd70fe001",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 428,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w35-cold-prelink",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
+      "ahead": 3,
+      "behind": 26,
+      "branch": "feat/b18-w43-and-islands",
+      "dirty": false,
+      "head": "d62fdf5bc",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
       "running": false,
       "stale": true,
       "task": ""

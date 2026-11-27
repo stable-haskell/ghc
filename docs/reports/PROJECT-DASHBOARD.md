@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `27dbe6aa2` - master - Generated 2026-11-27 04:24 UTC.
+HEAD `588d889e4` - feat/gantt-interactive-ux-v2 - Generated 2026-11-27 05:06 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,13 +8,13 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
-- Island consolidation: 228 -> 21 dirs (95.8% retired)
+- Island consolidation: 228 -> 17 dirs (97.7% retired)
 - TODO: 138 / 163 (84.7% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 194 commits / 24h; 22 worktrees tracked
+- Fleet: 200 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 194 commits; 7d: 599; 14d: 909; 28d: 1686; 56d: 4886; Since 2026-08-20: 7,382 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 200 commits; 7d: 606; 14d: 916; 28d: 1693; 56d: 4893; Since 2026-08-20: 7,389 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -26,7 +26,7 @@ Last 24h: 194 commits; 7d: 599; 14d: 909; 28d: 1686; 56d: 4886; Since 2026-08-20
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | PROD CUTOVER | 100% | 80% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired + S6 burndown (5b1846c43) + S7 corpus (2270097e4) | Splice PureTH hook directly into the jvm-unknown-java25-ghc driver and burn down the ~334 BLOCKED TH/QuasiQuote testsuite cells. |
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | ACTIVE | 90% | 75% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) | Land the WO-P1 zero-/tmp PATH="" unified driver cutover, then delete -dynamic-too. |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | ACTIVE | 95% | 72% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) | Prove GreenCst edit-script commutation over all 207 boot modules and clear JCStress litmus on the DAP runtime gate. |
-| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 96% | 96% | 228 -> 21 dirs (95.8% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
+| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 98% | 98% | 228 -> 17 dirs (97.7% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | QUALIFYING | 88% | 70% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x. |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 96% | 84% | 5,729/7,776 stock (73.7%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 92% | 65% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) | Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns. |
@@ -61,6 +61,13 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `588d889e4` 2026-11-27 14:01 [GEN] Lane 34: PowerPC64 NCG Slice 2 (IEEE-754 FPR, tail calls, ELFv2 frames)
+- `d342542cc` 2026-11-27 14:01 [GEN] Lane 33: additive-first GHC upstream rebase patch-surface auditor
+- `0ec88f94b` 2026-11-27 14:01 [PERF] feat(lane32): perf-bignum & perf-conc RTS fast-path verification & contention stress triad
+- `14108425f` 2026-11-27 13:36 [CAS/IR] chore(integrate): reconcile cas-ghc-lib docstring, remove got-info-table, pin 21b baseline
+- `f99e3e869` 2026-11-27 13:24 [CONSOLIDATION] feat(fold,22-1B): fold boot/metadata into driver, core-sem-cas into mstg
+- `04f4fb360` 2026-11-27 13:26 [GEN] test(dashboard): verify 5-segment forward-entry S-bend connectors in GanttZeroOverlapAndArrowsTest
+- `46f0ccb08` 2026-11-27 13:26 [GEN] chore(dashboard): S-bend Gantt arrows when pred end == succ start + animated [////] stripes on IN_FLIGHT bars
 - `27dbe6aa2` 2026-11-27 13:01 [MULTIBACKEND] feat(multibackend): canonical live-exec slice 2, external manifest constants 22-4A
 - `f57e70008` 2026-11-27 13:03 [PIXEL] chore(testsuite): ingest darwin-4 jvm-temurin normal -j8 run (2nd longitudinal commit)
 - `0f9fa6817` 2026-11-27 12:43 [GEN] Dashboard: zero-overlap Gantt sub-row packing and clean forward connectors
@@ -90,13 +97,6 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 - `d5191dde1` 2026-11-27 10:05 [MULTIBACKEND] feat(multibackend): canonical LLVM/CLR/WasmGC live execution parity 20-4A
 - `cddc9f5b2` 2026-11-27 10:58 [RTS] feat(rts,prof): Slice 7 deep-recursion call-graph, -p/-xc budgets, corpus parity
 - `2226842da` 2026-11-27 10:29 [PIXEL] test(pixels): lock closed simplCore/should_compile 99-row cluster (Slot 2A)
-- `55bba68af` 2026-11-27 10:22 [PERF] perf(rts,w43): single-division Natural small-word quotRem fast path
-- `bcfed07a1` 2026-11-27 10:58 [PERF] chore(dashboard): expand micro-heatmap to 28d x 24h and cap 72h sparkline at 56px Geomean height
-- `291b783d8` 2026-11-27 10:54 [GEN] fix(dashboard): allow .split grid cards to shrink so Recent master Landings clips cleanly
-- `beea74487` 2026-11-27 10:45 [GEN] Dashboard: By Track waterfall Gantt with dep connectors, 4px micro-heatmap
-- `5bcaed6c3` 2026-11-27 10:35 [GEN] Dashboard: Sugiyama crossing-minimization for dependency DAGs
-- `399ef8acc` 2026-11-27 10:29 [GEN] fix(dashboard): show clean local HH:MM clock times on Gantt axis instead of +Nh UTC
-- `65b661149` 2026-11-27 10:27 [PERF] Dashboard: compact 1/4-size hourly heatmap + Geomean-style 72h sparkline + estimate calibration
 
 ## Dependency Graph
 
@@ -109,7 +109,7 @@ flowchart LR
     pure-th["PureTH (Zero iserv) (100/80 · P0)"]
     zero-io-pkg-cas["Zero-IO .pkg-cas Driver (90/75 · P0)"]
     ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (95/72 · P0)"]
-    qual-consolidation["Island + Flag Consolidation (96/96 · P2)"]
+    qual-consolidation["Island + Flag Consolidation (98/98 · P2)"]
     jvm-performance["JVM Perf (Waves <2x/<1x) (88/70 · P2)"]
     testsuite-pixel["Pixel Matrix (10,796) (96/84 · P1)"]
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (92/65 · P1)"]
@@ -149,13 +149,13 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class flagship-apps ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class flagship-apps jvm-performance mstg-multibackend pure-th qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 11.0h (done ~2026-11-27 15:24 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 11.0h (done ~2026-11-27 16:06 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calibrated ETA ~6.0h.
 
@@ -196,6 +196,13 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 
 ## Recent master Landings
 
+- `588d889e4` 2026-11-27 14:01 [GEN] Lane 34: PowerPC64 NCG Slice 2 (IEEE-754 FPR, tail calls, ELFv2 frames)
+- `d342542cc` 2026-11-27 14:01 [GEN] Lane 33: additive-first GHC upstream rebase patch-surface auditor
+- `0ec88f94b` 2026-11-27 14:01 [PERF] feat(lane32): perf-bignum & perf-conc RTS fast-path verification & contention stress triad
+- `14108425f` 2026-11-27 13:36 [CAS/IR] chore(integrate): reconcile cas-ghc-lib docstring, remove got-info-table, pin 21b baseline
+- `f99e3e869` 2026-11-27 13:24 [CONSOLIDATION] feat(fold,22-1B): fold boot/metadata into driver, core-sem-cas into mstg
+- `04f4fb360` 2026-11-27 13:26 [GEN] test(dashboard): verify 5-segment forward-entry S-bend connectors in GanttZeroOverlapAndArrowsTest
+- `46f0ccb08` 2026-11-27 13:26 [GEN] chore(dashboard): S-bend Gantt arrows when pred end == succ start + animated [////] stripes on IN_FLIGHT bars
 - `27dbe6aa2` 2026-11-27 13:01 [MULTIBACKEND] feat(multibackend): canonical live-exec slice 2, external manifest constants 22-4A
 - `f57e70008` 2026-11-27 13:03 [PIXEL] chore(testsuite): ingest darwin-4 jvm-temurin normal -j8 run (2nd longitudinal commit)
 - `0f9fa6817` 2026-11-27 12:43 [GEN] Dashboard: zero-overlap Gantt sub-row packing and clean forward connectors
@@ -225,17 +232,10 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 - `d5191dde1` 2026-11-27 10:05 [MULTIBACKEND] feat(multibackend): canonical LLVM/CLR/WasmGC live execution parity 20-4A
 - `cddc9f5b2` 2026-11-27 10:58 [RTS] feat(rts,prof): Slice 7 deep-recursion call-graph, -p/-xc budgets, corpus parity
 - `2226842da` 2026-11-27 10:29 [PIXEL] test(pixels): lock closed simplCore/should_compile 99-row cluster (Slot 2A)
-- `55bba68af` 2026-11-27 10:22 [PERF] perf(rts,w43): single-division Natural small-word quotRem fast path
-- `bcfed07a1` 2026-11-27 10:58 [PERF] chore(dashboard): expand micro-heatmap to 28d x 24h and cap 72h sparkline at 56px Geomean height
-- `291b783d8` 2026-11-27 10:54 [GEN] fix(dashboard): allow .split grid cards to shrink so Recent master Landings clips cleanly
-- `beea74487` 2026-11-27 10:45 [GEN] Dashboard: By Track waterfall Gantt with dep connectors, 4px micro-heatmap
-- `5bcaed6c3` 2026-11-27 10:35 [GEN] Dashboard: Sugiyama crossing-minimization for dependency DAGs
-- `399ef8acc` 2026-11-27 10:29 [GEN] fix(dashboard): show clean local HH:MM clock times on Gantt axis instead of +Nh UTC
-- `65b661149` 2026-11-27 10:27 [PERF] Dashboard: compact 1/4-size hourly heatmap + Geomean-style 72h sparkline + estimate calibration
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - jvm-graal-normal: 2,264/10,796 (21.0%)
-- aarch64-darwin-4.lan: active - angerman         50163   0.0  0.1 435582944  15504   ??  SN    3:50PM   0:32.60 /Library/Developer/CommandLineTools/Libr
+- aarch64-darwin-3.lan: active - jvm-temurin-O2: 7,648/10,796 (70.8%)
+- aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: idle - reachable, queue idle

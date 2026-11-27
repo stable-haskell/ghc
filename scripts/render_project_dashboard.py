@@ -1700,29 +1700,38 @@ def _gantt_pack_layout(items: list[dict], rows: list[tuple[str, str]],
             "top": top, "sub_h": sub_h, "group_pad": group_pad}
 
 
-def _gantt_track_edge_paths(items: list[dict],
-                            dep_of_slice: dict[str, str],
-                            depends_on: dict[str, list[str]],
-                            pos: dict[int, tuple[float, float, float, float]],
-                            cap: int = 16) -> str:
-    # Note [Gantt waterfall connectors]: subtle forward-only serial-dependency
-    # connectors in the By Track view (capped so the chart never turns into
-    # spaghetti). Intra-track `dep` edges link slice bars directly;
-    # inter-track `depends_on` handoffs link the parent track's latest bar to
-    # the child track's earliest bar, and only when no slice-level edge from
-    # that parent already covers the handoff. Each connector runs from the
-    # predecessor bar's packed right edge to the dependent bar's packed left
-    # edge at exact sub-row centers; backward arrows are never drawn.
+def _gantt_dep_edges(items: list[dict],
+                       dep_of_slice: dict[str, str],
+                       depends_on: dict[str, list[str]]
+                       ) -> list[tuple[dict, dict]]:
+    # Note [Gantt dependency edges]: single source of truth for the
+    # serial-dependency relation behind both the By Track waterfall
+    # connectors and the hover `data-deps` / `data-unblocks` highlighting.
+    # Intra-track `dep` edges link slice bars directly; inter-track
+    # `depends_on` handoffs link the parent track's latest bar to the child
+    # track's earliest bar, and only when no slice-level edge from that
+    # parent already covers the handoff. Uncapped and geometry-agnostic;
+    # callers apply caps / forward-only drawing filters.
     by_key: dict[tuple[str, str], dict] = {}
     for it in items:
-        by_key.setdefault((it["track_id"], it["id"]), it)
+        if not isinstance(it, dict):
+            continue
+        try:
+            by_key.setdefault((it["track_id"], it["id"]), it)
+        except KeyError:
+            continue
     by_slice: dict[str, list[dict]] = {}
     for (tid, sid), it in by_key.items():
         by_slice.setdefault(sid, []).append(it)
     earliest: dict[str, dict] = {}
     latest: dict[str, dict] = {}
     for it in items:
-        tid = it["track_id"]
+        if not isinstance(it, dict):
+            continue
+        try:
+            tid = it["track_id"]
+        except KeyError:
+            continue
         if tid not in earliest or (it["start_min"], it["end_min"]) < (
                 earliest[tid]["start_min"], earliest[tid]["end_min"]):
             earliest[tid] = it
@@ -1760,6 +1769,45 @@ def _gantt_track_edge_paths(items: list[dict],
     edges.sort(key=lambda e: (e[0]["end_min"], e[1]["start_min"],
                               e[0]["track_id"], e[0]["id"],
                               e[1]["track_id"], e[1]["id"]))
+    return edges
+
+
+def _gantt_dep_maps(items: list[dict],
+                    dep_of_slice: dict[str, str],
+                    depends_on: dict[str, list[str]]
+                    ) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    # Note [Gantt hover dependencies]: per-bar `Depends on` (predecessors)
+    # and `Unblocks` (successors) keyed by "track_id/id", derived from the
+    # same edge set as the waterfall connectors so hover highlighting and
+    # drawn arrows always agree.
+    deps: dict[str, set[str]] = {}
+    unblocks: dict[str, set[str]] = {}
+    for pred, dep_it in _gantt_dep_edges(items, dep_of_slice, depends_on):
+        try:
+            pk = f"{pred['track_id']}/{pred['id']}"
+            dk = f"{dep_it['track_id']}/{dep_it['id']}"
+        except KeyError:
+            continue
+        if pk == dk:
+            continue
+        deps.setdefault(dk, set()).add(pk)
+        unblocks.setdefault(pk, set()).add(dk)
+    return ({k: sorted(v) for k, v in deps.items()},
+            {k: sorted(v) for k, v in unblocks.items()})
+
+
+def _gantt_track_edge_paths(items: list[dict],
+                            dep_of_slice: dict[str, str],
+                            depends_on: dict[str, list[str]],
+                            pos: dict[int, tuple[float, float, float, float]],
+                            cap: int = 16) -> str:
+    # Note [Gantt waterfall connectors]: subtle forward-only serial-dependency
+    # connectors in the By Track view (capped so the chart never turns into
+    # spaghetti). Each connector runs from the predecessor bar's packed right
+    # edge to the dependent bar's packed left edge at exact sub-row centers;
+    # backward arrows are never drawn. `data-from` / `data-to` carry the
+    # "track_id/id" endpoint keys for hover dependency highlighting.
+    edges = _gantt_dep_edges(items, dep_of_slice, depends_on)
     parts = ['<defs><marker id="gdep-arrow" markerWidth="4" markerHeight="4"'
              ' refX="3" refY="2" orient="auto">'
              '<path d="M0,0 L4,2 L0,4 z" fill="var(--text-muted)"/>'
@@ -1794,7 +1842,9 @@ def _gantt_track_edge_paths(items: list[dict],
                  f"L{mid_x:.1f},{y_to:.1f} L{x_to:.1f},{y_to:.1f}")
         parts.append(
             f'<path class="gantt-dep" d="{d}" stroke-opacity="0.32" '
-            f'stroke-width="1.15"{dash} marker-end="url(#gdep-arrow)">'
+            f'stroke-width="1.15"{dash} marker-end="url(#gdep-arrow)" '
+            f'data-from="{_esc(pred["track_id"])}/{_esc(pred["id"])}" '
+            f'data-to="{_esc(dep_it["track_id"])}/{_esc(dep_it["id"])}">'
             f"<title>{_esc(pred['track_id'])}/{_esc(pred['id'])} -&gt; "
             f"{_esc(dep_it['track_id'])}/{_esc(dep_it['id'])}"
             "</title></path>")
@@ -1809,10 +1859,16 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
     # by-track views (see Note [Gantt sub-rows]). Bars carry schedule facts
     # in data-* attributes for the position:fixed #gantt-tip card; labels
     # are clipped to their bar via clipPath so long titles never overflow.
-    # extra_svg carries the By Track serial-dependency connectors (By Lane
-    # stays clean). lookback_min opens a past window [-lookback_min, 0]
-    # left of the soft-red Now line for completed DONE bars (class
-    # gb-done); min_min is -lookback_min when past items exist, else 0.
+    # Every bar with w >= 24px shows its human-readable title (cleanly
+    # truncated with …); hover temporarily expands the bar to fit the full
+    # title (see JS). `data-key` / `data-deps` / `data-unblocks` drive
+    # hover dependency highlighting (see Note [Gantt hover dependencies]).
+    # IN_FLIGHT bars carry a live bottom progress line (class
+    # gantt-progress) advanced by tickNow. extra_svg carries the By Track
+    # serial-dependency connectors (By Lane stays clean). lookback_min opens
+    # a past window [-lookback_min, 0] left of the soft-red Now line for
+    # completed DONE bars (class gb-done); min_min is -lookback_min when
+    # past items exist, else 0.
     top, hour_px = 30, 90
     try:
         lookback = int(lookback_min)
@@ -1945,9 +2001,15 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
         parts.append(
             f'<clipPath id="{prefix}gclip{b}"><rect x="{x:.1f}" y="{y:.1f}" '
             f'width="{w:.1f}" height="18" rx="4"/></clipPath>')
+        bar_key = f"{it['track_id']}/{it['id']}"
+        bar_deps = ",".join(it.get("deps") or [])
+        bar_unblocks = ",".join(it.get("unblocks") or [])
         parts.append(
             f'<rect class="gantt-bar {fill}" x="{x:.1f}" y="{y:.1f}" '
             f'width="{w:.1f}" height="18" rx="4" {stroke} '
+            f'data-key="{_esc(bar_key)}" '
+            f'data-deps="{_esc(bar_deps)}" '
+            f'data-unblocks="{_esc(bar_unblocks)}" '
             f'data-id="{_esc(it["id"])}" data-t="{_esc(it["title"])}" '
             f'data-tr="{_esc(it["track_id"])}" '
             f'data-p="{_esc(it["priority"] or "n/a")}" '
@@ -1961,10 +2023,30 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
                 f'width="{w:.1f}" height="18" rx="4" '
                 f'fill="url(#{prefix}gflight-stripes)" '
                 'style="pointer-events:none"/>')
-        if w >= 64:
+            dur = max(int(it["end_min"]) - int(it["start_min"]), 0)
+            try:
+                frac0 = ((0 - int(it["start_min"])) / dur) if dur > 0 else 1.0
+            except (TypeError, ValueError, ZeroDivisionError):
+                frac0 = 1.0
+            frac0 = min(1.0, max(0.06, frac0))
+            start_ep = int(anchor_epoch) + int(it["start_min"]) * 60
+            end_ep = int(anchor_epoch) + int(it["end_min"]) * 60
+            parts.append(
+                f'<rect class="gantt-progress" x="{x:.1f}" y="{y + 15.5:.1f}" '
+                f'width="{w * frac0:.1f}" height="2.5" rx="1" '
+                'fill="#ffffff" fill-opacity="0.88" '
+                f'data-start-epoch="{start_ep}" data-end-epoch="{end_ep}" '
+                f'data-full-w="{w:.1f}" style="pointer-events:none"/>')
+        if w >= 24:
+            title = str(it["title"])
+            max_ch = max(4, int((w - 10) / 5.6))
+            short = (title if len(title) <= max_ch
+                     else title[:max_ch].rstrip() + "\u2026")
             parts.append(
                 f'<text class="gantt-bar-label" x="{x + 6:.1f}" y="{y + 13:.1f}"'
-                f' clip-path="url(#{prefix}gclip{b})">{_esc(it["id"])}</text>')
+                f' clip-path="url(#{prefix}gclip{b})"'
+                f' data-short-label="{_esc(short)}"'
+                f' data-full-title="{_esc(title)}">{_esc(short)}</text>')
     if extra_svg:
         parts.append(extra_svg)
     # Soft red current-time ("Now") marker at t=0 (slides live via JS as time passes).
@@ -2050,6 +2132,13 @@ def render_gantt_section(ctx: dict) -> str:
                 if isinstance(dep, str) and dep not in ("", "none"):
                     dep_of_slice[f"{tid}\x00{m['id']}"] = dep
     min_min = -lookback if past_items else 0
+    dep_map, unblock_map = _gantt_dep_maps(items, dep_of_slice, depends_on)
+    for it in all_items:
+        if not isinstance(it, dict):
+            continue
+        key = f"{it.get('track_id')}/{it.get('id')}"
+        it["deps"] = dep_map.get(key, [])
+        it["unblocks"] = unblock_map.get(key, [])
     track_layout = _gantt_pack_layout(all_items, track_rows, label_w=176,
                                       min_min=min_min)
     track_extra = _gantt_track_edge_paths(items, dep_of_slice, depends_on,
@@ -2116,6 +2205,9 @@ def render_gantt_section(ctx: dict) -> str:
             f'({len(g.get("lanes", []))} capacity lanes)</button>'
             '<button data-g="track" class="on" aria-pressed="true">By Track '
             f'({len(track_order)} tracks)</button>'
+            '<button id="live-refresh" aria-pressed="false" '
+            'title="Reload the page every 60 seconds for live progress">'
+            'Auto-refresh</button>'
             '<span class="legend"><span><span class="sw" '
             'style="background:#10b981"></span>IN_FLIGHT</span><span>'
             '<span class="sw" style="background:#f59e0b"></span>P0</span><span>'
@@ -3133,8 +3225,16 @@ function hideTip(el){if(el)el.style.display='none'}
 document.querySelectorAll('.feed li.commit-row').forEach(function(li){function show(e){var d=li.dataset;cTip.innerHTML='<div class="ct-meta"><span class="mono">'+esc(d.fullSha)+'</span><span>'+esc(d.author)+'</span><span class="mono">'+esc(d.when)+'</span><span class="pill slate">'+esc(d.domain)+'</span></div><div class="ct-subj">'+esc(d.subject)+'</div>'+(d.body?'<pre>'+esc(d.body)+'</pre>':'');place(cTip,e.clientX,e.clientY)}li.addEventListener('mouseenter',show);li.addEventListener('mousemove',show);li.addEventListener('mouseleave',function(){hideTip(cTip)})});
 var gMode='track';function setG(m){gMode=m;document.getElementById('gantt-lane').style.display=m==='lane'?'':'none';document.getElementById('gantt-track').style.display=m==='track'?'':'none';document.querySelectorAll('.gantt-toggle button').forEach(function(b){var on=b.getAttribute('data-g')===m;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on?'true':'false')})}
 document.querySelectorAll('.gantt-toggle button').forEach(function(b){b.addEventListener('click',function(){setG(b.getAttribute('data-g'))})});
-document.querySelectorAll('.gantt-bar').forEach(function(b){function show(e){var d=b.dataset;gTip.innerHTML='<div class="ct-subj">'+esc(d.id)+'</div><div>'+esc(d.t)+'</div><div class="ct-meta"><span>'+esc(d.tr)+'</span><span>'+esc(d.p)+'</span><span>'+esc(d.rc)+' - '+esc(d.est)+'m</span></div><div class="mono">'+esc(d.win)+' on '+esc(d.lane)+'</div>';place(gTip,e.clientX,e.clientY)}b.addEventListener('mouseenter',show);b.addEventListener('mousemove',show);b.addEventListener('mouseleave',function(){hideTip(gTip)})});
-function tickNow(){var now=Date.now()/1000;document.querySelectorAll('.gantt-now').forEach(function(el){var a=+el.dataset.anchor,x0=+el.dataset.x0,hp=+el.dataset.hpx,xm=+el.dataset.xmax;if(!a||!hp)return;var x=Math.max(x0,Math.min(xm,x0+((now-a)/3600)*hp));el.setAttribute('x1',x.toFixed(1));el.setAttribute('x2',x.toFixed(1));var dot=el.nextElementSibling;if(dot&&dot.classList.contains('gantt-now-dot'))dot.setAttribute('cx',x.toFixed(1));})}tickNow();setInterval(tickNow,15000);"""
+document.querySelectorAll('.gantt-bar').forEach(function(b){var d=b.dataset;
+function sib(){var r={c:null,o:[],l:null},n=b.previousElementSibling;if(n&&String(n.tagName).toLowerCase()==='clippath')r.c=n.firstChild;n=b.nextElementSibling;for(var i=0;n&&i<4;n=n.nextElementSibling,i++){if(n.classList.contains('gantt-flight-stripes')||n.classList.contains('gantt-progress'))r.o.push(n);else if(n.classList.contains('gantt-bar-label')){r.l=n;break}else if(n.classList.contains('gantt-bar'))break}return r}
+function show(e){var s=sib(),svg=b.ownerSVGElement,vb=svg&&svg.viewBox?svg.viewBox.baseVal.width:0;if(b.dataset.ow===undefined){b.dataset.ow=b.getAttribute('width');if(s.c)s.c.dataset.ow=s.c.getAttribute('width');s.o.forEach(function(q){q.dataset.ow=q.getAttribute('width')})}var full=d.t||'',nw=Math.max(parseFloat(b.dataset.ow),full.length*6.0+16);if(vb)nw=Math.min(nw,vb-8-parseFloat(b.getAttribute('x')));[b,s.c].concat(s.o).forEach(function(q){if(q)q.setAttribute('width',nw.toFixed(1))});if(s.l)s.l.textContent=full;try{svg.appendChild(b);s.o.forEach(function(q){svg.appendChild(q)});if(s.l)svg.appendChild(s.l)}catch(err){}
+var dp=(d.deps||'').split(',').filter(Boolean),ub=(d.unblocks||'').split(',').filter(Boolean),k={};k[d.key]=1;dp.concat(ub).forEach(function(x){k[x]=1});svg.querySelectorAll('.gantt-bar').forEach(function(m){m.style.opacity=k[m.dataset.key]?'1':'0.25'});svg.querySelectorAll('.gantt-dep').forEach(function(p){var h=p.dataset.from===d.key||p.dataset.to===d.key;p.style.opacity=h?'1':'0.08';p.style.strokeWidth=h?'1.8':'';p.style.stroke=h?'var(--accent-active)':''});
+gTip.innerHTML='<div class="ct-subj">'+esc(d.id)+'</div><div>'+esc(full)+'</div><div class="ct-meta"><span>'+esc(d.tr)+'</span><span>'+esc(d.p)+'</span><span>'+esc(d.rc)+' - '+esc(d.est)+'m</span></div><div class="mono">'+esc(d.win)+' on '+esc(d.lane)+'</div><div>Depends on: '+esc(dp.join(', ')||'none')+'</div><div>Unblocks: '+esc(ub.join(', ')||'none')+'</div>';place(gTip,e.clientX,e.clientY)}
+b.addEventListener('mouseenter',show);b.addEventListener('mousemove',show);b.addEventListener('mouseleave',function(){hideTip(gTip);var s=sib();[b,s.c].concat(s.o).forEach(function(q){if(q&&q.dataset.ow!==undefined)q.setAttribute('width',(+q.dataset.ow).toFixed(1))});if(s.l&&s.l.dataset.shortLabel!==undefined)s.l.textContent=s.l.dataset.shortLabel;var svg=b.ownerSVGElement;svg.querySelectorAll('.gantt-bar').forEach(function(m){m.style.opacity=''});svg.querySelectorAll('.gantt-dep').forEach(function(p){p.style.opacity='';p.style.strokeWidth='';p.style.stroke=''})})});
+function tickNow(){var now=Date.now()/1000;document.querySelectorAll('.gantt-now').forEach(function(el){var a=+el.dataset.anchor,x0=+el.dataset.x0,hp=+el.dataset.hpx,xm=+el.dataset.xmax;if(!a||!hp)return;var x=Math.max(x0,Math.min(x0+(now-a)/3600*hp,xm));el.setAttribute('x1',x.toFixed(1));el.setAttribute('x2',x.toFixed(1));var dot=el.nextElementSibling;if(dot&&dot.classList.contains('gantt-now-dot'))dot.setAttribute('cx',x.toFixed(1))});document.querySelectorAll('.gantt-progress').forEach(function(r){var s=+r.dataset.startEpoch,e=+r.dataset.endEpoch,f=+r.dataset.fullW;if(!(e>s)||!f)return;var q=Math.min(1,Math.max(0.06,(now-s)/(e-s)));r.setAttribute('width',(f*q).toFixed(1))})}tickNow();setInterval(tickNow,15000);
+var lr=document.getElementById('live-refresh');
+function lrOn(){try{return sessionStorage.getItem('gantt-live')==='1'}catch(e){return false}}
+if(lr){if(lrOn()){lr.classList.add('on');lr.setAttribute('aria-pressed','true');setTimeout(function(){location.reload()},60000)}lr.addEventListener('click',function(){var n=!lrOn();try{sessionStorage.setItem('gantt-live',n?'1':'0')}catch(e){}if(n)location.reload();else{lr.classList.remove('on');lr.setAttribute('aria-pressed','false')}})}"""
 
 
 def _fmt_float(value: object, digits: int = 2) -> str:
