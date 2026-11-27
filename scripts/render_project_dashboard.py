@@ -423,7 +423,7 @@ def bucket_hourly_commits(lines: list[str] | None,
     """
     anchor = _hourly_anchor(now)
     today = anchor.date()
-    days = [today - datetime.timedelta(days=d) for d in range(55, -1, -1)]
+    days = [today - datetime.timedelta(days=d) for d in range(89, -1, -1)]
     hourly: dict[str, int] = {}
     for day in days:
         prefix = day.strftime("%Y-%m-%d")
@@ -445,7 +445,7 @@ def bucket_hourly_commits(lines: list[str] | None,
         hours_72h.append({"hour": key, "count": int(hourly.get(key, 0))})
     commits_72h = sum(h["count"] for h in hours_72h)
     day_strs = [d.strftime("%Y-%m-%d") for d in days]
-    daily_56d = [
+    daily_90d = [
         {"day": ds,
          "count": sum(hourly.get(f"{ds}T{hh:02d}", 0) for hh in range(24))}
         for ds in day_strs
@@ -453,10 +453,12 @@ def bucket_hourly_commits(lines: list[str] | None,
     last7 = set(day_strs[-7:])
     last14 = set(day_strs[-14:])
     last28 = set(day_strs[-28:])
+    last56 = set(day_strs[-56:])
     commits_7d = sum(v for k, v in hourly.items() if k[:10] in last7)
     commits_14d = sum(v for k, v in hourly.items() if k[:10] in last14)
     commits_28d = sum(v for k, v in hourly.items() if k[:10] in last28)
-    commits_56d = sum(hourly.values())
+    commits_56d = sum(v for k, v in hourly.items() if k[:10] in last56)
+    commits_90d = sum(hourly.values())
     peak_key, peak_count = "", 0
     for key in sorted(hourly):
         if hourly[key] > peak_count:
@@ -465,14 +467,17 @@ def bucket_hourly_commits(lines: list[str] | None,
         "hourly_14d": hourly,
         "hourly_28d": hourly,
         "hourly_56d": hourly,
+        "hourly_90d": hourly,
         "hours_72h": hours_72h,
-        "daily_56d": daily_56d,
+        "daily_56d": daily_90d[-56:],
+        "daily_90d": daily_90d,
         "peak_hour": {"hour": peak_key, "count": peak_count},
         "commits_72h": commits_72h,
         "commits_7d": commits_7d,
         "commits_14d": commits_14d,
         "commits_28d": commits_28d,
         "commits_56d": commits_56d,
+        "commits_90d": commits_90d,
     }
 
 
@@ -505,7 +510,7 @@ def collect_commits(repo: Path) -> dict:
     head = _run(["git", "rev-parse", "--short=9", "HEAD"], cwd=repo, timeout=10)
     branch = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=repo, timeout=10)
     hourly_raw = _run(
-        ["git", "log", '--since=63 days ago', "--format=%ad",
+        ["git", "log", '--since=97 days ago', "--format=%ad",
          "--date=format:%Y-%m-%dT%H"],
         cwd=repo, timeout=20,
     )
@@ -519,14 +524,17 @@ def collect_commits(repo: Path) -> dict:
         "hourly_14d": buckets["hourly_14d"],
         "hourly_buckets": buckets["hourly_14d"],
         "hourly_56d": buckets["hourly_56d"],
+        "hourly_90d": buckets["hourly_90d"],
         "hours_72h": buckets["hours_72h"],
         "daily_56d": buckets["daily_56d"],
+        "daily_90d": buckets["daily_90d"],
         "peak_hour": buckets["peak_hour"],
         "commits_72h": buckets["commits_72h"],
         "commits_7d": buckets["commits_7d"],
         "commits_14d": buckets["commits_14d"],
         "commits_28d": buckets["commits_28d"],
         "commits_56d": buckets["commits_56d"],
+        "commits_90d": buckets["commits_90d"],
     }
 
 
@@ -2949,23 +2957,23 @@ def render_hourly_commits(ctx: dict) -> str:
     every cell reuses the existing position:fixed #hm-tip handler.
     """
     c = ctx.get("commits", {})
-    hourly = c.get("hourly_56d") or c.get("hourly_14d") \
-        or c.get("hourly_buckets") or {}
-    daily = c.get("daily_56d") or []
+    hourly = c.get("hourly_90d") or c.get("hourly_56d") \
+        or c.get("hourly_14d") or c.get("hourly_buckets") or {}
+    daily = c.get("daily_90d") or c.get("daily_56d") or []
     peak = c.get("peak_hour") or {"hour": "", "count": 0}
     commits_24h = c.get("commits_24h", 0)
     commits_7d = c.get("commits_7d",
                        sum(int(v or 0) for v in hourly.values()))
-    commits_56d = c.get("commits_56d",
+    commits_90d = c.get("commits_90d",
                         sum(int(v or 0) for v in hourly.values()))
     dates = sorted({k[:10] for k in hourly
                     if len(k) == 13 and k[10] == "T"})
     if not dates:
         anchor = _hourly_anchor()
         dates = [(anchor.date() - datetime.timedelta(days=d)).strftime("%Y-%m-%d")
-                 for d in range(55, -1, -1)]
-    dates = sorted(dates)[-56:]
-    while len(dates) < 56 and dates:
+                 for d in range(89, -1, -1)]
+    dates = sorted(dates)[-90:]
+    while len(dates) < 90 and dates:
         first = datetime.datetime.strptime(dates[0], "%Y-%m-%d").date()
         dates.insert(0, (first - datetime.timedelta(days=1)).strftime("%Y-%m-%d"))
     if not daily or len(daily) != len(dates):
@@ -2978,13 +2986,36 @@ def render_hourly_commits(ctx: dict) -> str:
                     pass
         daily = [{"day": ds, "count": by_day.get(ds, 0)} for ds in dates]
     cw, chh, gap = 4, 4, 1
-    ox, top, bottom = 36, 10, 18
+    ox, y_top, y_bot, top, bottom = 36, 3, 19, 25, 18
     pitch = cw + gap
-    grid_w = 56 * pitch - gap
+    grid_w = 90 * pitch - gap
     grid_h = 24 * pitch - gap
     svg_w = ox + grid_w
     svg_h = top + grid_h + bottom
     cells = []
+    # One-line daily commit-pace sparkline cleanly above the 90x24 grid
+    # (never overlapping heatmap cells), aligned 1:1 with the 90 day cols.
+    trend_vals = _hm_daily_rolling(daily)
+    tmax = max(trend_vals + [0.0])
+    trend_pts = []
+    for i in range(len(dates)):
+        x = ox + i * pitch + cw / 2.0
+        v = trend_vals[i] if i < len(trend_vals) else 0.0
+        y = y_bot - (v / tmax * (y_bot - y_top)) if tmax > 0 else float(y_bot)
+        trend_pts.append(f"{x:.1f},{y:.1f}")
+    trend_line = " ".join(trend_pts)
+    x0 = ox + cw / 2.0
+    x1 = ox + (len(dates) - 1) * pitch + cw / 2.0
+    trend_area = f"{x0:.1f},{y_bot} " + trend_line + f" {x1:.1f},{y_bot}"
+    cells.append(f'<text class="hm-hour" x="0" y="{y_bot - 3}">pace</text>')
+    cells.append(
+        f'<polygon points="{trend_area}" fill="#16a34a" fill-opacity="0.14" '
+        'stroke="none" style="pointer-events:none"/>')
+    cells.append(
+        '<polyline class="hm-trend" points="' + trend_line + '" '
+        'fill="none" stroke="#16a34a" stroke-opacity="0.9" '
+        'stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" '
+        'style="pointer-events:none"/>')
     for col, day in enumerate(dates):
         for hh in range(24):
             key = f"{day}T{hh:02d}"
@@ -3002,7 +3033,7 @@ def render_hourly_commits(ctx: dict) -> str:
         ymid = top + hh * pitch + chh
         cells.append(
             f'<text class="hm-hour" x="0" y="{ymid}">{hh:02d}h</text>')
-    for col in (0, 7, 14, 21, 28, 35, 42, 49, 55):
+    for col in (0, 15, 30, 45, 60, 75, 89):
         day = dates[col]
         try:
             day_label = datetime.datetime.strptime(day, "%Y-%m-%d").strftime("%m-%d")
@@ -3012,29 +3043,6 @@ def render_hourly_commits(ctx: dict) -> str:
         cells.append(
             f'<text class="hm-day" x="{x:.1f}" y="{top + grid_h + 13}" '
             f'text-anchor="middle">{_esc(day_label)}</text>')
-    # Overlaid daily commit-pace trend: 3-day rolling average normalized
-    # into [top + 6, top + grid_h - 6] (higher pace = smaller SVG y).
-    trend_vals = _hm_daily_rolling(daily)
-    tmax = max(trend_vals + [0.0])
-    y_top = top + 6
-    y_bot = top + grid_h - 6
-    trend_pts = []
-    for i in range(len(dates)):
-        x = ox + i * pitch + cw / 2.0
-        v = trend_vals[i] if i < len(trend_vals) else 0.0
-        y = y_bot - (v / tmax * (y_bot - y_top)) if tmax > 0 else y_bot
-        trend_pts.append(f"{x:.1f},{y:.1f}")
-    trend_line = " ".join(trend_pts)
-    cells.append(
-        '<polyline class="hm-trend-halo" points="' + trend_line + '" '
-        'fill="none" stroke="var(--bg-surface)" stroke-opacity="0.65" '
-        'stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round" '
-        'style="pointer-events:none"/>')
-    cells.append(
-        '<polyline class="hm-trend" points="' + trend_line + '" '
-        'fill="none" stroke="var(--text-primary)" stroke-opacity="0.72" '
-        'stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" '
-        'style="pointer-events:none"/>')
     grid_svg = (
         f'<svg viewBox="0 0 {svg_w} {svg_h}" width="{svg_w}" height="{svg_h}" role="img" '
         'aria-label="hourly commit activity heatmap">'
@@ -3050,11 +3058,11 @@ def render_hourly_commits(ctx: dict) -> str:
         '<div class="hm-pills hm-stats">'
         f'<span class="pill slate">24h: {int(commits_24h)}</span>'
         f'<span class="pill slate">7d: {int(commits_7d)}</span>'
-        f'<span class="pill slate">56d: {int(commits_56d)}</span>'
+        f'<span class="pill slate">90d: {int(commits_90d)}</span>'
         f'<span class="pill green">{_esc(peak_label)}</span></div>'
         f'<div class="hm-legend"><span>Less</span>{legend_cells}<span>More</span></div>'
         "</div>"
-        '<div class="hm-sub">56 days x 24 hours</div>')
+        '<div class="hm-sub">90 days x 24 hours</div>')
     return (
         '<div class="card hm-full hm-compact-card">'
         f"{header}"

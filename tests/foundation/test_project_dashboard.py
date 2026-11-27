@@ -962,26 +962,27 @@ class HourlyCommitChartTest(unittest.TestCase):
             + ["2026-11-20T10"] * 5      # inside 72h window
         )
         buckets = render.bucket_hourly_commits(lines, now=anchor)
-        hourly = buckets["hourly_56d"]
-        self.assertEqual(len(hourly), 56 * 24)
-        self.assertEqual(len(buckets["hourly_14d"]), 56 * 24)
+        hourly = buckets["hourly_90d"]
+        self.assertEqual(len(hourly), 90 * 24)
+        self.assertEqual(len(buckets["hourly_14d"]), 90 * 24)
         self.assertEqual(hourly["2026-11-07T03"], 1)
         self.assertEqual(hourly["2026-11-08T14"], 4)
         self.assertEqual(hourly["2026-11-09T09"], 8)
         self.assertEqual(hourly["2026-11-10T22"], 12)
+        self.assertEqual(buckets["commits_90d"], 1 + 4 + 8 + 12 + 2 + 5)
         self.assertEqual(buckets["commits_56d"], 1 + 4 + 8 + 12 + 2 + 5)
         self.assertEqual(buckets["commits_28d"], 1 + 4 + 8 + 12 + 2 + 5)
         self.assertEqual(buckets["commits_14d"], 1 + 4 + 8 + 12 + 2 + 5)
         self.assertEqual(buckets["commits_7d"], 2 + 5)
         self.assertEqual(buckets["commits_72h"], 2 + 5)
+        self.assertEqual(len(buckets["daily_90d"]), 90)
         self.assertEqual(len(buckets["daily_56d"]), 56)
-        self.assertEqual(buckets["daily_56d"][0]["day"], "2026-09-26")
-        self.assertEqual(buckets["daily_56d"][-1],
+        self.assertEqual(buckets["daily_90d"][-1],
                          {"day": "2026-11-20", "count": 7})
         self.assertIn({"day": "2026-11-10", "count": 12},
-                      buckets["daily_56d"])
-        self.assertEqual(sum(d["count"] for d in buckets["daily_56d"]),
-                         buckets["commits_56d"])
+                      buckets["daily_90d"])
+        self.assertEqual(sum(d["count"] for d in buckets["daily_90d"]),
+                         buckets["commits_90d"])
         self.assertEqual(len(buckets["hours_72h"]), 72)
         self.assertEqual(buckets["hours_72h"][-1]["hour"], "2026-11-20T12")
         self.assertEqual(buckets["hours_72h"][-2], {"hour": "2026-11-20T11", "count": 2})
@@ -1000,16 +1001,13 @@ class HourlyCommitChartTest(unittest.TestCase):
                       html_text)
         self.assertIn('class="hm-cell hm-l4"', html_text)
         self.assertIn('class="hm-cell hm-l0"', html_text)
-        # Unified 56x24 grid: 1,344 crisp 4x4 cells, 56 columns, 24 rows.
+        # Unified 90x24 grid: 2,160 crisp 4x4 cells, 90 columns, 24 rows.
         cells = re.findall(
             r'<rect class="hm-cell hm-l\d" x="(\d+)" y="(\d+)" '
             r'width="4" height="4" rx="1"', html_text)
-        self.assertEqual(len(cells), 56 * 24)
-        self.assertEqual(len({x for x, _y in cells}), 56)
+        self.assertEqual(len(cells), 90 * 24)
+        self.assertEqual(len({x for x, _y in cells}), 90)
         self.assertEqual(len({y for _x, y in cells}), 24)
-        # The separate Last 72 Hours panel is gone from the heatmap card
-        # (the phrase may still appear in live commit-feed text); the
-        # daily-pace trend is overlaid on the 56x24 SVG, hover-safe.
         start = html_text.find("Commit Activity Over Time")
         end = html_text.find('id="hm-tip"', start)
         card = html_text[start:end]
@@ -1018,16 +1016,15 @@ class HourlyCommitChartTest(unittest.TestCase):
                          html_text)
         self.assertNotIn('<circle class="hm-cell"', html_text)
         self.assertIn('<polyline class="hm-trend"', html_text)
-        self.assertIn('<polyline class="hm-trend-halo"', html_text)
         self.assertIn("pointer-events:none", html_text.replace(" ", ""))
         self.assertIn("24h:", html_text)
         self.assertIn("7d: 7", html_text)
-        self.assertIn("56d: 32", html_text)
+        self.assertIn("90d: 32", html_text)
         self.assertIn("Peak:", html_text)
         md = render.render_md(ctx)
         self.assertIn("## Commit Velocity (Hourly)", md)
         snap = render.render_snapshot(ctx)
-        self.assertEqual(len(snap["hourly_56d"]), 56 * 24)
+        self.assertEqual(len(snap["hourly_56d"]), 90 * 24)
         self.assertEqual(len(snap["daily_56d"]), 56)
         self.assertEqual(snap["commits_56d"], 32)
 
@@ -1036,15 +1033,16 @@ class HourlyCommitChartTest(unittest.TestCase):
         for bad in (None, [], ["", "not-a-date", "2026-13-99T99",
                                "2026-11-20 12:00", "2026/11/20T12", 123]):
             buckets = render.bucket_hourly_commits(bad, now=anchor)
-            self.assertEqual(len(buckets["hourly_56d"]), 56 * 24)
-            self.assertEqual(len(buckets["hourly_14d"]), 56 * 24)
-            self.assertEqual(len(buckets["daily_56d"]), 56)
-            self.assertTrue(all(d["count"] == 0 for d in buckets["daily_56d"]))
+            self.assertEqual(len(buckets["hourly_90d"]), 90 * 24)
+            self.assertEqual(len(buckets["hourly_14d"]), 90 * 24)
+            self.assertEqual(len(buckets["daily_90d"]), 90)
+            self.assertTrue(all(d["count"] == 0 for d in buckets["daily_90d"]))
             self.assertEqual(buckets["commits_72h"], 0)
             self.assertEqual(buckets["commits_7d"], 0)
             self.assertEqual(buckets["commits_14d"], 0)
             self.assertEqual(buckets["commits_28d"], 0)
             self.assertEqual(buckets["commits_56d"], 0)
+            self.assertEqual(buckets["commits_90d"], 0)
             self.assertEqual(buckets["peak_hour"], {"hour": "", "count": 0})
             self.assertEqual(len(buckets["hours_72h"]), 72)
         ctx = _live_context()
@@ -1078,25 +1076,24 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
             r'aria-label="hourly commit activity heatmap"', html_text)
         self.assertIsNotNone(match)
         width, height = int(match.group(1)), int(match.group(2))
-        # Single unified 56x24 grid: 36 + (56*5-1) = 315 wide,
-        # 10 + (24*5-1) + 18 = 147 tall, with explicit width/height.
-        self.assertEqual((width, height), (315, 147))
-        self.assertIn('width="315" height="147"', html_text)
+        # Single unified 90x24 grid with one-line top sparkline:
+        # 36 + (90*5-1) = 485 wide, 25 + (24*5-1) + 18 = 162 tall.
+        self.assertEqual((width, height), (485, 162))
+        self.assertIn('width="485" height="162"', html_text)
         # Tight header pills + sparse row/day labels + inline legend.
-        for token in ("00h", "06h", "12h", "18h", "23h", "Less", "More",
+        for token in ("pace", "00h", "06h", "12h", "18h", "23h", "Less", "More",
                       'class="hm-head"', 'class="hm-sub"',
-                      "56 days x 24 hours", 'class="hm-grid-wrap"',
-                      "24h:", "7d:", "56d:", "Peak:"):
+                      "90 days x 24 hours", 'class="hm-grid-wrap"',
+                      "24h:", "7d:", "90d:", "Peak:"):
             self.assertIn(token, html_text)
-        self.assertEqual(html_text.count('class="hm-day"'), 9)
+        self.assertEqual(html_text.count('class="hm-day"'), 7)
         self.assertNotIn('class="hm-total"', html_text)
         self.assertNotIn('class="hm-strip"', html_text)
 
     def test_positive_no_separate_72h_panel_trend_overlaid(self):
         ctx = _live_context()
         html_text = render.render_html(ctx)
-        # The Last 72 Hours sparkline panel is gone from the heatmap card
-        # (the phrase may still appear in live commit-feed text).
+        # The Last 72 Hours sparkline panel is gone from the heatmap card.
         start = html_text.find("Commit Activity Over Time")
         end = html_text.find('id="hm-tip"', start)
         card = html_text[start:end]
@@ -1104,27 +1101,20 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
         self.assertNotIn(
             'aria-label="last 72 hours commits sparkline"', html_text)
         self.assertNotIn('<circle class="hm-cell"', html_text)
-        self.assertNotIn("<polygon", html_text)
-        self.assertNotIn('fill-opacity="0.14"', html_text)
-        # The daily-pace trend rides on the 56x24 SVG: halo + line,
-        # 56 points, Y inside the grid, hover-blocking disabled.
+        # One-line daily-pace sparkline sits cleanly ABOVE the 90x24 grid
+        # (y in [3, 19], never overlapping the y >= 25 heatmap cells).
         trend = re.search(
             r'<polyline class="hm-trend" points="([^"]+)"[^>]*'
             r'style="pointer-events:none"', html_text)
         self.assertIsNotNone(trend)
-        halo = re.search(
-            r'<polyline class="hm-trend-halo" points="([^"]+)"[^>]*'
-            r'style="pointer-events:none"', html_text)
-        self.assertIsNotNone(halo)
-        self.assertEqual(trend.group(1), halo.group(1))
         pts = [tuple(map(float, p.split(",")))
                for p in trend.group(1).split(" ")]
-        self.assertEqual(len(pts), 56)
+        self.assertEqual(len(pts), 90)
         for x, y in pts:
-            self.assertGreaterEqual(y, 16.0)
-            self.assertLessEqual(y, 123.0)
+            self.assertGreaterEqual(y, 3.0)
+            self.assertLessEqual(y, 19.0)
         # Pills stay tabular-nums callouts.
-        for token in ("24h:", "7d:", "56d:", "Peak:", 'hm-stats',
+        for token in ("24h:", "7d:", "90d:", "Peak:", 'hm-stats',
                       "font-variant-numeric: tabular-nums"):
             self.assertIn(token, html_text)
 
@@ -1288,17 +1278,17 @@ class WaterfallAndMicroHeatmapTest(unittest.TestCase):
         cells = re.findall(
             r'<rect class="hm-cell hm-l\d" x="(\d+)" y="(\d+)" '
             r'width="4" height="4" rx="1"', html_text)
-        self.assertEqual(len(cells), 56 * 24)
-        self.assertEqual(len({x for x, _y in cells}), 56)
+        self.assertEqual(len(cells), 90 * 24)
+        self.assertEqual(len({x for x, _y in cells}), 90)
         self.assertEqual(len({y for _x, y in cells}), 24)
         match = re.search(
             r'<svg viewBox="0 0 (\d+) (\d+)"[^>]*'
             r'aria-label="hourly commit activity heatmap"', html_text)
         self.assertIsNotNone(match)
         self.assertLessEqual(int(match.group(2)), 165)
-        for token in ("00h", "06h", "12h", "18h", "23h", "Less", "More",
+        for token in ("pace", "00h", "06h", "12h", "18h", "23h", "Less", "More",
                       'class="hm-hour"', 'id="hm-tip"',
-                      'class="hm-trend"', 'class="hm-trend-halo"'):
+                      'class="hm-trend"'):
             self.assertIn(token, html_text)
         start = html_text.find("Commit Activity Over Time")
         end = html_text.find('id="hm-tip"', start)
