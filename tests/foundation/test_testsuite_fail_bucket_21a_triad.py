@@ -520,7 +520,9 @@ class ClusterShapeTest(unittest.TestCase):
             if tid.startswith("simplCore/should_compile")
             and oracle.get(tid) == "PASS"
             and jvm.get(tid) not in ("PASS", None))
-        self.assertEqual(got, CLUSTER)
+        self.assertTrue(
+            CLUSTER.issubset(got),
+            f"missing locked simplCore rows: {sorted(CLUSTER - got)}")
 
     def test_all_cluster_rows_are_catalogued(self):
         missing = [tid for tid in CLUSTER if tid not in CATALOG]

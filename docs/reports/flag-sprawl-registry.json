@@ -53,7 +53,7 @@
       "default": "driver default linker (aot and cas-condy are the exercised modes)",
       "production_reads": 13,
       "production_mentions": 0,
-      "test_refs": 11,
+      "test_refs": 12,
       "override_refs": 0,
       "hot_reads": 13,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:428",
@@ -146,7 +146,7 @@
         },
         {
           "file": "Makefile",
-          "line": 1161,
+          "line": 1184,
           "role": "read",
           "detail": "value=cas-condy"
         },
@@ -185,6 +185,12 @@
           "line": 669,
           "role": "read",
           "detail": "value=cas-condy"
+        },
+        {
+          "file": "tests/foundation/test_ccs_frontend_wire_triad.py",
+          "line": 147,
+          "role": "read",
+          "detail": "flag"
         },
         {
           "file": "tests/foundation/test_flag_sprawl_audit.py",
@@ -1824,7 +1830,7 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 2,
-      "test_refs": 10,
+      "test_refs": 14,
       "override_refs": 2,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -1850,25 +1856,49 @@
         },
         {
           "file": "Makefile",
-          "line": 5395,
+          "line": 1068,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 5395,
-          "role": "set",
-          "detail": "set"
-        },
-        {
-          "file": "Makefile",
-          "line": 5396,
+          "line": 1069,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5397,
+          "line": 1070,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 1072,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 5419,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "Makefile",
+          "line": 5419,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "Makefile",
+          "line": 5420,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 5421,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -3672,19 +3702,19 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4714,
+          "line": 4738,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4715,
+          "line": 4739,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4716,
+          "line": 4740,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3706,19 +3736,19 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4714,
+          "line": 4738,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4715,
+          "line": 4739,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4716,
+          "line": 4740,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3740,25 +3770,25 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4702,
+          "line": 4726,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4703,
+          "line": 4727,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4705,
+          "line": 4729,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4707,
+          "line": 4731,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3856,19 +3886,19 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4703,
+          "line": 4727,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4704,
+          "line": 4728,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4705,
+          "line": 4729,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3890,43 +3920,43 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 4702,
+          "line": 4726,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4703,
+          "line": 4727,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4705,
+          "line": 4729,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4707,
+          "line": 4731,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4714,
+          "line": 4738,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4715,
+          "line": 4739,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4716,
+          "line": 4740,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -3948,7 +3978,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6399,
+          "line": 6423,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -3982,7 +4012,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6399,
+          "line": 6423,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -4010,7 +4040,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6399,
+          "line": 6423,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -5330,43 +5360,25 @@
         },
         {
           "file": "Makefile",
-          "line": 1257,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 1265,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 1273,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
           "line": 1281,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1292,
+          "line": 1289,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1300,
+          "line": 1297,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1308,
+          "line": 1305,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -5432,91 +5444,97 @@
         },
         {
           "file": "Makefile",
-          "line": 1398,
+          "line": 1396,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1408,
+          "line": 1404,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1417,
+          "line": 1412,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1426,
+          "line": 1422,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1434,
+          "line": 1432,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1451,
+          "line": 1441,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5909,
+          "line": 1450,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5918,
+          "line": 1458,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5946,
+          "line": 1475,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5965,
+          "line": 5933,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5980,
+          "line": 5942,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6367,
+          "line": 5970,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6375,
+          "line": 5989,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6383,
+          "line": 6004,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
           "line": 6391,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 6399,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -5529,12 +5547,6 @@
         {
           "file": "Makefile",
           "line": 6415,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6423,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -5559,6 +5571,24 @@
         {
           "file": "Makefile",
           "line": 6455,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 6463,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 6471,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 6479,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -6755,24 +6785,24 @@
       "test_refs": 4,
       "override_refs": 0,
       "hot_reads": 3,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:223",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:240",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 223,
+          "line": 240,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 857,
+          "line": 874,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 860,
+          "line": 877,
           "role": "mention",
           "detail": "mention"
         },
@@ -8688,7 +8718,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6778,
+          "line": 6802,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -8722,7 +8752,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6778,
+          "line": 6802,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -9184,25 +9214,25 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1385,
+          "line": 1409,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 1390,
+          "line": 1414,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1399,
+          "line": 1423,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1409,
+          "line": 1433,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -9272,43 +9302,25 @@
         },
         {
           "file": "Makefile",
-          "line": 1256,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 1264,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 1272,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
           "line": 1280,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1291,
+          "line": 1288,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1299,
+          "line": 1296,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1307,
+          "line": 1304,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -9374,121 +9386,139 @@
         },
         {
           "file": "Makefile",
-          "line": 1397,
+          "line": 1395,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1407,
+          "line": 1403,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1416,
+          "line": 1411,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1425,
+          "line": 1421,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1433,
+          "line": 1431,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1441,
+          "line": 1440,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1450,
+          "line": 1449,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1784,
+          "line": 1457,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1785,
+          "line": 1465,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 1474,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 1808,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 1809,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 1796,
+          "line": 1820,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1797,
+          "line": 1821,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 4701,
+          "line": 4725,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 4713,
+          "line": 4737,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5855,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 5859,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 5863,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 5869,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 5873,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 5877,
+          "line": 5879,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
           "line": 5883,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 5887,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 5893,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 5897,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 5901,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 5907,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -10954,13 +10984,13 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6036,
+          "line": 6060,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 6037,
+          "line": 6061,
           "role": "mention",
           "detail": "mention"
         },
@@ -11181,12 +11211,12 @@
       "test_refs": 4,
       "override_refs": 0,
       "hot_reads": 5,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:851",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:868",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 851,
+          "line": 868,
           "role": "mention",
           "detail": "mention"
         },
@@ -11440,25 +11470,25 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1385,
+          "line": 1409,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 1390,
+          "line": 1414,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1400,
+          "line": 1424,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1409,
+          "line": 1433,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -12652,7 +12682,7 @@
         },
         {
           "file": "Makefile",
-          "line": 1442,
+          "line": 1466,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -12776,43 +12806,25 @@
         },
         {
           "file": "Makefile",
-          "line": 1257,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 1265,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 1273,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
           "line": 1281,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1292,
+          "line": 1289,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1300,
+          "line": 1297,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1308,
+          "line": 1305,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -12872,85 +12884,91 @@
         },
         {
           "file": "Makefile",
-          "line": 1408,
+          "line": 1388,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1417,
+          "line": 1396,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1426,
+          "line": 1404,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1434,
+          "line": 1432,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1442,
+          "line": 1441,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5909,
+          "line": 1450,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5918,
+          "line": 1458,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5946,
+          "line": 1466,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5965,
+          "line": 5933,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5980,
+          "line": 5942,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6367,
+          "line": 5970,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6375,
+          "line": 5989,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6383,
+          "line": 6004,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
           "line": 6391,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 6399,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -12968,7 +12986,19 @@
         },
         {
           "file": "Makefile",
-          "line": 6423,
+          "line": 6431,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 6439,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 6447,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -13058,13 +13088,13 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1418,
+          "line": 1442,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 1419,
+          "line": 1443,
           "role": "mention",
           "detail": "mention"
         },
@@ -13190,7 +13220,7 @@
         },
         {
           "file": "Makefile",
-          "line": 1443,
+          "line": 1467,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -14018,7 +14048,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1452,
+          "line": 1476,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -14076,7 +14106,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1455,
+          "line": 1479,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -14128,7 +14158,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1453,
+          "line": 1477,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -14180,7 +14210,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1454,
+          "line": 1478,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -14887,7 +14917,7 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 4,
+      "production_mentions": 8,
       "test_refs": 0,
       "override_refs": 0,
       "hot_reads": 0,
@@ -14899,6 +14929,30 @@
           "line": 99,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "native-hs/ghcd/bin/ghc-pkg",
+          "line": 10,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "native-hs/ghcd/bin/ghc-pkg",
+          "line": 38,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "native-hs/ghcd/bin/ghc-pkg",
+          "line": 110,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "native-hs/ghcd/bin/ghc-pkg",
+          "line": 111,
+          "role": "mention",
+          "detail": "shell-ref"
         },
         {
           "file": "scripts/eco_ghcup.py",
@@ -18828,8 +18882,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 2,
-      "test_refs": 27,
-      "override_refs": 28,
+      "test_refs": 31,
+      "override_refs": 35,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:202",
       "values_seen": [],
@@ -18859,6 +18913,24 @@
           "detail": "const-ref"
         },
         {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 24,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 308,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 317,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
           "line": 273,
           "role": "override",
@@ -18872,7 +18944,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/CostCentreStack.java",
-          "line": 44,
+          "line": 46,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -19009,6 +19081,18 @@
           "detail": "-D=true"
         },
         {
+          "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
+          "line": 118,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
+          "line": 131,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "tests/foundation/test_ccs_codegen_slice2.py",
           "line": 6,
           "role": "override",
@@ -19027,14 +19111,20 @@
           "detail": "-D=true"
         },
         {
-          "file": "tests/foundation/test_ccs_prof_slice5.py",
-          "line": 152,
-          "role": "mention",
-          "detail": "literal"
+          "file": "tests/foundation/test_ccs_frontend_wire_triad.py",
+          "line": 11,
+          "role": "override",
+          "detail": "-D=true"
         },
         {
-          "file": "tests/foundation/test_ccs_prof_slice6.py",
-          "line": 272,
+          "file": "tests/foundation/test_ccs_frontend_wire_triad.py",
+          "line": 150,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_ccs_prof_slice5.py",
+          "line": 152,
           "role": "mention",
           "detail": "literal"
         }
@@ -19048,8 +19138,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 19,
-      "override_refs": 19,
+      "test_refs": 23,
+      "override_refs": 26,
       "hot_reads": 2,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:225",
       "values_seen": [],
@@ -19065,6 +19155,24 @@
           "line": 228,
           "role": "read",
           "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 25,
+          "role": "override",
+          "detail": "-D=...}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 346,
+          "role": "override",
+          "detail": "-D=...}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 361,
+          "role": "override",
+          "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
@@ -19179,6 +19287,30 @@
           "line": 1221,
           "role": "override",
           "detail": "clearProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
+          "line": 121,
+          "role": "override",
+          "detail": "-D=none"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
+          "line": 134,
+          "role": "override",
+          "detail": "-D=top"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
+          "line": 179,
+          "role": "override",
+          "detail": "-D=top"
+        },
+        {
+          "file": "tests/foundation/test_ccs_frontend_wire_triad.py",
+          "line": 11,
+          "role": "override",
+          "detail": "-Dflag"
         },
         {
           "file": "tests/foundation/test_ccs_prof_slice4.py",
@@ -21911,18 +22043,18 @@
       "test_refs": 5,
       "override_refs": 0,
       "hot_reads": 7,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:510",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:527",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 510,
+          "line": 527,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 521,
+          "line": 538,
           "role": "mention",
           "detail": "const-ref"
         },
@@ -23052,13 +23184,13 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 1167,
+          "line": 1190,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "Makefile",
-          "line": 1172,
+          "line": 1195,
           "role": "override",
           "detail": "-D=true"
         }
@@ -23242,17 +23374,41 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 8,
-      "override_refs": 14,
+      "test_refs": 15,
+      "override_refs": 23,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:342",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 848,
+          "line": 865,
           "role": "override",
           "detail": "-Dflag"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 19,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 34,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 280,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 290,
+          "role": "override",
+          "detail": "-D=true"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
@@ -23315,6 +23471,24 @@
           "detail": "-D=true"
         },
         {
+          "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
+          "line": 116,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
+          "line": 158,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
+          "line": 168,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "tests/foundation/test_ccs_cli_and_phase_hook_triad.py",
           "line": 9,
           "role": "override",
@@ -23351,6 +23525,30 @@
           "detail": "literal"
         },
         {
+          "file": "tests/foundation/test_ccs_frontend_wire_triad.py",
+          "line": 9,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_ccs_frontend_wire_triad.py",
+          "line": 108,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_ccs_frontend_wire_triad.py",
+          "line": 139,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_ccs_frontend_wire_triad.py",
+          "line": 148,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "tests/foundation/test_ccs_prof_slice4.py",
           "line": 156,
           "role": "mention",
@@ -23366,12 +23564,30 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 2,
-      "test_refs": 4,
-      "override_refs": 9,
+      "test_refs": 5,
+      "override_refs": 13,
       "hot_reads": 3,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/ProfReportEmitter.java:159",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/ProfReportEmitter.java:174",
       "values_seen": [],
       "defining": [
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 20,
+          "role": "override",
+          "detail": "-D=...}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 281,
+          "role": "override",
+          "detail": "-D=...}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 296,
+          "role": "override",
+          "detail": "-Dflag"
+        },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
           "line": 22,
@@ -23392,19 +23608,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ProfReportEmitter.java",
-          "line": 159,
+          "line": 174,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ProfReportEmitter.java",
-          "line": 369,
+          "line": 488,
           "role": "override",
           "detail": "-D=...}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ProfReportEmitter.java",
-          "line": 380,
+          "line": 499,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -23443,6 +23659,12 @@
           "line": 744,
           "role": "mention",
           "detail": "const-ref"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
+          "line": 168,
+          "role": "override",
+          "detail": "-D=custom.prof"
         },
         {
           "file": "tests/foundation/test_ccs_prof_slice3.py",
@@ -23768,23 +23990,47 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 8,
-      "override_refs": 16,
+      "test_refs": 13,
+      "override_refs": 24,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:346",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 567,
+          "line": 584,
           "role": "override",
           "detail": "-D=true."
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 848,
+          "line": 865,
           "role": "override",
           "detail": "-Dflag"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 20,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 37,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 281,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+          "line": 293,
+          "role": "override",
+          "detail": "-D=true"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
@@ -23847,6 +24093,18 @@
           "detail": "-D=true"
         },
         {
+          "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
+          "line": 154,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
+          "line": 158,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "tests/foundation/test_ccs_cli_and_phase_hook_triad.py",
           "line": 9,
           "role": "override",
@@ -23885,6 +24143,24 @@
         {
           "file": "tests/foundation/test_ccs_cli_and_phase_hook_triad.py",
           "line": 365,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_ccs_frontend_wire_triad.py",
+          "line": 10,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_ccs_frontend_wire_triad.py",
+          "line": 109,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_ccs_frontend_wire_triad.py",
+          "line": 149,
           "role": "override",
           "detail": "-D=true"
         },

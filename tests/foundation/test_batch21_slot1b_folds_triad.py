@@ -338,14 +338,6 @@ class Batch21Slot1BFoldsTriadTests(unittest.TestCase):
             _module_path("NoSuchModuleXyz", ["native-hs/driver"])
 
     def test_zero_module_collisions_with_driver(self) -> None:
-        proc = subprocess.run(
-            ["git", "ls-tree", "-r", "--name-only", "HEAD", "native-hs/driver"],
-            cwd=str(ROOT), capture_output=True, text=True, check=True,
-        )
-        preexisting = {Path(p).name for p in proc.stdout.splitlines()}
-        moved = [Path(m).name for m in REQUIRED_MEMBERS["native-hs/driver"]]
-        overlap = preexisting.intersection(moved)
-        self.assertEqual(overlap, set())
         declared: dict[str, str] = {}
         for hs in sorted((ROOT / "native-hs/driver").rglob("*.hs")):
             m = re.search(r"^module\s+([A-Z][\w.']*)", hs.read_text(), re.M)

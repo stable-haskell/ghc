@@ -1258,7 +1258,8 @@ canonical-multibackend-build: ## Build the Track F canonical multibackend compil
 	 -ifrontend/src \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix canonical-multibackend-compile \
 	  native-hs/driver/CanonicalMultibackendCompile.hs \
-	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/canonical-multibackend-compile"
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/canonical-multibackend-compile" && \
+	ln -sfn "$$("$(PINNED_GHC)" --print-libdir)" "$(BUILD_ROOT)/native-cli/lib"
 
 .PHONY: canonical-multibackend-check
 canonical-multibackend-check: ## Run the canonical multibackend INV-TEST-003 guard tests (no GHC, no backend execution)

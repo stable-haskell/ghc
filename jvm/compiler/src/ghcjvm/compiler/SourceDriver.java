@@ -102,6 +102,23 @@ public final class SourceDriver {
       boolean verbose,
       java.util.List<String> extraFrontendArgs,
       java.util.List<String> extraSourceSpellings) {
+    /** Compatibility 11-argument overload with empty {@code extraSourceSpellings}. */
+    public Request(
+        String sourceSpelling,
+        Path invocationCwd,
+        Path output,
+        String opt,
+        Duration timeout,
+        boolean timings,
+        boolean prune,
+        boolean frontendCotune,
+        boolean compileOnly,
+        boolean verbose,
+        java.util.List<String> extraFrontendArgs) {
+      this(sourceSpelling, invocationCwd, output, opt, timeout, timings, prune,
+          frontendCotune, compileOnly, verbose, extraFrontendArgs,
+          java.util.List.of());
+    }
     public Request {
       Objects.requireNonNull(sourceSpelling, "sourceSpelling");
       Objects.requireNonNull(invocationCwd, "invocationCwd");
