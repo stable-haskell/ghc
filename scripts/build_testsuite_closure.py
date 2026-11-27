@@ -10,7 +10,9 @@ When all documents are already present on disk, `ensure_testsuite_closure`
 is a zero-cost no-op. When any are missing (e.g., on a clean `.build/` tree),
 they are compiled deterministically from the pinned GHC 9.14 source tree
 (plus fixed-output out-of-tree package sources) using the pinned
-`ghc-jvm-frontend`.
+`ghc-jvm-frontend`. When an out-of-tree store source is absent, the pinned
+offline hackage tarball backs the unit instead; a spec with no source
+anywhere is reported on stderr, never silently skipped.
 """
 from __future__ import annotations
 
@@ -18,6 +20,8 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -56,6 +60,26 @@ OOT_SOURCES: dict[str, list[Path]] = {
     "transformers-0.6.1.2": [
         Path("/nix/store/7jpcn8xlg7m4hdh1isca7pnd4m8408jf-transformers-0.6.1.2-src"),
     ],
+}
+
+# Offline hackage tarballs backing the same out-of-tree units. When the
+# ambient `OOT_SOURCES` store paths are absent (fresh or partial nix
+# closures carry no `*-src` outputs), the builder extracts these pinned,
+# fixed-output tarballs instead of silently skipping the unit's specs --
+# a silent skip used to leave bytestring/binary/container references
+# refused as "not in the program" (pixel-matrix jvm-temurin FAIL where
+# stock-ghc-oracle passes). Tarballs are store bytes, never a download.
+HACKAGE_TARBALL_DIR = Path(
+    "/nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs")
+OOT_TARBALLS: dict[str, str] = {
+    "array-0.5.8.0": "array-0.5.8.0.tar.gz",
+    "binary-0.8.9.3": "binary-0.8.9.3.tar.gz",
+    "bytestring-0.12.2.0": "bytestring-0.12.2.0.tar.gz",
+    "containers-0.8": "containers-0.8.tar.gz",
+    "deepseq-1.5.1.0": "deepseq-1.5.1.0.tar.gz",
+    "mtl-2.3.1": "mtl-2.3.1.tar.gz",
+    "text-2.1.3": "text-2.1.3.tar.gz",
+    "transformers-0.6.1.2": "transformers-0.6.1.2.tar.gz",
 }
 
 # Units whose Haskell module tree lives under a `src/` subdirectory of the
@@ -168,14 +192,51 @@ def _stale_batch_units(closure_dir: Path) -> set[str]:
     return stale
 
 
+def _oot_tarball_root(unit_id: str, cache_dir: Path) -> Path | None:
+    """Extract (once) and return the tarball source root for `unit_id`.
+
+    Backs an out-of-tree unit from its pinned offline hackage tarball
+    when the ambient `OOT_SOURCES` store paths are absent. Returns
+    `None` when the unit has no pinned tarball or the tarball directory
+    itself is absent; callers skip loudly, never inventing sources.
+    Extraction reuses a marker-guarded cache directory, so repeated
+    runs are a no-cost no-op like the document check above.
+    """
+    name = OOT_TARBALLS.get(unit_id, "")
+    if not name:
+        return None
+    archive = HACKAGE_TARBALL_DIR / name
+    if not archive.is_file():
+        return None
+    dest = cache_dir / unit_id
+    marker = dest / ".jvm-ghc-tarball-ok"
+    if not marker.is_file() or not dest.is_dir():
+        shutil.rmtree(dest, ignore_errors=True)
+        dest.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(archive, "r:gz") as tf:
+            if sys.version_info >= (3, 12):
+                tf.extractall(dest, filter="data")
+            else:
+                tf.extractall(dest)
+        marker.write_text(name + "\n", encoding="utf-8")
+    top = dest / unit_id
+    if top.is_dir():
+        return top
+    if (dest / "Setup.hs").is_file() or (dest / "Setup.lhs").is_file():
+        return dest
+    return None
+
+
 def _oot_src_root(
-    unit_id: str, src_rel: str, mod_name: str
+    unit_id: str, src_rel: str, mod_name: str,
+    fallback_roots: dict[str, Path] | None = None,
 ) -> Path | None:
     """Resolve the source root holding `mod_name` for an out-of-tree spec.
 
     Prefers `PINNED_SOURCE/<src_rel>` (future-proof if the pinned tree
-    ever vendors the package), then the `OOT_SOURCES` roots. Returns
-    `None` when no root holds the module source.
+    ever vendors the package), then the `OOT_SOURCES` roots, then the
+    caller-supplied tarball `fallback_roots` (same layout probing).
+    Returns `None` when no root holds the module source.
     """
     rel = mod_name.replace(".", "/") + ".hs"
     pinned = PINNED_SOURCE / src_rel
@@ -187,6 +248,14 @@ def _oot_src_root(
         sub = OOT_SRC_SUBDIR.get(unit_id, "")
         if sub and (root / sub / rel).is_file():
             return root
+    if fallback_roots:
+        root = fallback_roots.get(unit_id)
+        if root is not None:
+            if (root / rel).is_file():
+                return root
+            sub = OOT_SRC_SUBDIR.get(unit_id, "")
+            if sub and (root / sub / rel).is_file():
+                return root
     return None
 
 
@@ -714,6 +783,21 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
         internal = [s for s in work if s[1] == "ghc-internal"]
         others = [s for s in work if s[1] != "ghc-internal"]
         oot_batches: dict[str, list[tuple[str, str, Path, str]]] = {}
+        # Tarball-backed source roots for the out-of-tree units this run
+        # needs: ambient `OOT_SOURCES` store paths win inside
+        # `_oot_src_root`; these fill the gap only when they are absent.
+        # Resolved once per unit (extraction is marker-guarded), keyed by
+        # unit so both dispatch loops below share one root per unit.
+        need_units = {spec[1] for spec in missing} | set(rebuild_units)
+        fallback_roots: dict[str, Path] = {}
+        tarball_cache = build_dir / "testsuite-closure-sources"
+        for unit_id in sorted(need_units):
+            if unit_id not in OOT_TARBALLS:
+                continue
+            root = _oot_tarball_root(unit_id, tarball_cache)
+            if root is not None:
+                fallback_roots[unit_id] = root
+        skipped: list[str] = []
         # Whole-unit rebuilds first: every spec of a rebuilt unit (old
         # and new alike) joins one batch, so the unit's recorded
         # same-unit hashes are the batch's own by construction.
@@ -724,8 +808,12 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
                     (out_name, unit_id, src_root, mod_name)
                 )
                 continue
-            oot_root = _oot_src_root(unit_id, src_rel, mod_name)
+            oot_root = _oot_src_root(unit_id, src_rel, mod_name,
+                                     fallback_roots)
             if oot_root is None:
+                skipped.append(
+                    "%s (%s): no source root for %s"
+                    % (out_name, unit_id, mod_name))
                 continue
             oot_batches.setdefault(unit_id, []).append(
                 (out_name, unit_id, oot_root, mod_name)
@@ -742,12 +830,23 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
                 _build_plain(out_name, unit_id, src_root, hs_path, mod_name)
                 continue
             # Out-of-tree package (array/deepseq): batch per unit below.
-            oot_root = _oot_src_root(unit_id, src_rel, mod_name)
+            oot_root = _oot_src_root(unit_id, src_rel, mod_name,
+                                     fallback_roots)
             if oot_root is None:
+                skipped.append(
+                    "%s (%s): no source root for %s"
+                    % (out_name, unit_id, mod_name))
                 continue
             oot_batches.setdefault(unit_id, []).append(
                 (out_name, unit_id, oot_root, mod_name)
             )
+        if skipped:
+            # Loud, deterministic, crash-free: a skipped spec leaves a
+            # real coverage hole downstream (references refused as "not
+            # in the program"), so it is reported, never silent.
+            for line in sorted(skipped):
+                print("build_testsuite_closure: skipped %s" % line,
+                      file=sys.stderr)
         for unit_id, batch in oot_batches.items():
             _build_oot_batch(unit_id, batch)
         for unit_id, batch in in_tree_batches.items():

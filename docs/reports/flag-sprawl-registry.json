@@ -14982,7 +14982,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 15,
+      "test_refs": 17,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15087,6 +15087,18 @@
         {
           "file": "tests/foundation/test_testsuite_fail_bucket_21b_triad.py",
           "line": 87,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_22b_triad.py",
+          "line": 87,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_23b_triad.py",
+          "line": 92,
           "role": "mention",
           "detail": "mention"
         },
