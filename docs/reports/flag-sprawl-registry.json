@@ -656,9 +656,9 @@
       "bucket": "keep-diagnostic",
       "rationale": "Load-bearing diagnostic/verification/profiling switch.",
       "default": "off (opt-in MSTG lint pass)",
-      "production_reads": 58,
+      "production_reads": 59,
       "production_mentions": 0,
-      "test_refs": 10,
+      "test_refs": 11,
       "override_refs": 0,
       "hot_reads": 2,
       "first_hot_read": "native-hs/mstg/StgMultiTargetPipeline.hs:137",
@@ -876,25 +876,25 @@
         },
         {
           "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
-          "line": 649,
+          "line": 667,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
-          "line": 656,
+          "line": 674,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
-          "line": 704,
+          "line": 722,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
-          "line": 767,
+          "line": 785,
           "role": "read",
           "detail": "flag"
         },

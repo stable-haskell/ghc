@@ -37,14 +37,15 @@ import System.IO (BufferMode (..), hPutStrLn, hSetBuffering, stderr, stdout)
 -- The metamorphic oracle ('checkProgram') lints the input once, snapshots
 -- the 'MstgEval' outcome, then runs each of the six 'MstgOptGeneral' pass
 -- bodies in isolation ('lambdaLift', 'contify', 'strictFusion' with R1
--- producer inline, R2 accumulator sinking, and R3 case-of-known-value
--- elimination, 'generalWorkerTier' at the @jvm25@ profile,
--- 'grinEvalDevirt' and 'demandProducerClone' at their default flags),
--- demanding lint cleanliness after every pass and exact outcome equality
--- ('eval before == eval after'). The evaluator's own bounded fuel
--- classifies divergence as a value ('Left'), so the oracle never hangs.
--- 'countCaseKnownSites' reports the R3 elimination sites present across
--- the seeded inputs, proving the tightening is exercised.
+-- producer inline, R2 accumulator sinking, R3 case-of-known-value
+-- elimination, and R4 case-of-case default floating, 'generalWorkerTier'
+-- at the @jvm25@ profile, 'grinEvalDevirt' and 'demandProducerClone' at
+-- their default flags), demanding lint cleanliness after every pass and
+-- exact outcome equality ('eval before == eval after'). The evaluator's
+-- own bounded fuel classifies divergence as a value ('Left'), so the
+-- oracle never hangs. 'countCaseKnownSites' reports the R3 elimination
+-- sites and 'countCaseDefaultFloatSites' the R4 floating sites present
+-- across the seeded inputs, proving both tightenings are exercised.
 --
 -- Negative mutations ('negatives') are corrupt (unknown constructor,
 -- noncanonical literal, out-of-range selector, illegal recursion depth,
@@ -538,9 +539,10 @@ genM8 = do
 -- (exercises strict-fusion R3 'caseKnownValue'). A manifest 'PairT'
 -- application is scrutinized with the unique matching data head plus an
 -- optional dead default; seed-selected variants thread the producer
--- through a single-use thunk (R1+R3 cascade) or nest a manifest
--- literal case in the branch (double R3). Every variant keeps at
--- least one firing R3 site with a dead case binder.
+-- through a single-use thunk (R1+R3 cascade) or wrap the constructor
+-- case in a default-only outer case (an R4 'caseDefaultFloat' site
+-- whose moved body carries its own manifest literal R3 site), so every
+-- variant keeps at least one firing R3 site with a dead case binder.
 -- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
 genM9 :: Gen MstgModule
 genM9 = do
@@ -556,18 +558,34 @@ genM9 = do
   outerAlts <- genPairAlts x y leaf (MLit (numLit "int" 0))
   let scrut = MCon pairC [numArg "int" (a + 1), numArg "int" (b + 2)]
       direct = MCase scrut s (MAlgAlt pairT) outerAlts
-      -- Seed-fixed inner manifest literal case for the nesting
-      -- variant: matching binderless head plus a dead default.
-      inner =
+      -- Closed manifest literal case riding as the moved body of the
+      -- R4 nesting variant: mentions no branch binders, so the float
+      -- capture gate passes and the body is itself an R3 site.
+      -- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
+      closedLeaf =
+        MOp (MPrimOp op) [numArg "int" (a + 1), numArg "int" (b + 2)] [intR] Nothing
+      outerFloatBody =
         MCase
           (MLit (numLit "int" (a + 1)))
           s2
           (MPrimAlt intR)
-          [ MstgAlt (MLitAlt (numLit "int" (a + 1))) [] leaf
+          [ MstgAlt (MLitAlt (numLit "int" (a + 1))) [] closedLeaf
           , MstgAlt MDefaultAlt [] (MLit (numLit "int" 0))
           ]
+      -- R4 nesting variant: a default-only outer case over the
+      -- single-branch manifest constructor case. The inner branch
+      -- rebuilds the scrutinized pair from its fields (an R3 site that
+      -- survives floating), so the variant contributes one R4 site and
+      -- two R3 sites.
+      -- See Note [Case-of-Case Default Floating].
+      floatNest =
+        MCase
+          (MCase scrut s (MAlgAlt pairT) [MstgAlt (MDataAlt pairC) [x, y] rebuilt])
+          t
+          (MAlgAlt pairT)
+          [MstgAlt MDefaultAlt [] outerFloatBody]
+      rebuilt = MCon pairC [MVarArg (binderIdent x), MVarArg (binderIdent y)]
   variant <- genBelow 3
-  nestedAlts <- genPairAlts x y inner (MLit (numLit "int" 0))
   let body
         | variant == 0 = direct
         | variant == 1 =
@@ -575,7 +593,7 @@ genM9 = do
               False
               [MstgBind t (MThunk scrut)]
               (MCase (MVar (binderIdent t)) s (MAlgAlt pairT) outerAlts)
-        | otherwise = MCase scrut s (MAlgAlt pairT) nestedAlts
+        | otherwise = floatNest
   return (mmcModule "M9" [MBindGroup False [topThunk mmcEntry [intR] body]])
 
 -- Template family M10: case over a manifest literal scrutinee
@@ -810,6 +828,18 @@ totalCaseKnownSites =
     , let (mm, _) = runGen (genProgram i) (Seed (seedBase + i))
     ]
 
+-- | Total R4 floating sites across the seeded inputs, proving the
+-- case-of-case reassociation is exercised (not merely present).
+-- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
+-- See Note [Case-of-Case Default Floating].
+totalCaseDefaultFloatSites :: Int
+totalCaseDefaultFloatSites =
+  sum
+    [ countCaseDefaultFloatSites mm
+    | i <- [0 .. numPrograms - 1]
+    , let (mm, _) = runGen (genProgram i) (Seed (seedBase + i))
+    ]
+
 -- | Run the full metamorphic suite: seeded positives plus negatives.
 -- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
 runSuite :: IO ()
@@ -819,6 +849,7 @@ runSuite = do
       failures = progFails ++ negFails
   putStrLn ("mmc: " ++ show numPrograms ++ " programs x " ++ show (length mmcPasses) ++ " passes, " ++ show (length negatives) ++ " negatives")
   putStrLn ("mmc: case-known sites: " ++ show totalCaseKnownSites)
+  putStrLn ("mmc: case-default-float sites: " ++ show totalCaseDefaultFloatSites)
   case failures of
     [] -> do
       putStrLn "mmc: PASS (lint before/after every pass, eval equivalence, negatives fail closed)"

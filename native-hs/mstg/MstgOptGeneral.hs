@@ -22,8 +22,11 @@
 --   single-use effect-free binding used in exactly one case branch is
 --   sunk into that branch; a @case@ over a manifest constructor or
 --   literal scrutinee selects its taken branch directly
---   ('caseKnownValue'). All three rules are keyed on occurrence
---   cardinality, arity agreement, and AST shape only.
+--   ('caseKnownValue'); a default-only @case@ over a single-branch
+--   @case@ scrutinee reassociates inward ('caseDefaultFloat'),
+--   exposing manifest scrutinees to 'caseKnownValue'. All four rules
+--   are keyed on occurrence cardinality, arity agreement, and AST
+--   shape only.
 -- * 'passGeneralWorkerTier': totality\/lane-signature worker analysis.
 --   Eligible strict, total, scalar SCCs (size 1-8, all calls saturated)
 --   — including multi-scalar unboxed-tuple returning workers — have
@@ -68,6 +71,9 @@ module MstgOptGeneral
   , grinEvalDevirt
   , demandProducerClone
   , countCaseKnownSites
+  , caseDefaultFloat
+  , isCaseDefaultFloatSite
+  , countCaseDefaultFloatSites
   ) where
 
 import Data.List (isSuffixOf)
@@ -720,6 +726,16 @@ tryContify rec binds body = case traverse closureBody binds of
 --   be dead in the branch; replacements must not capture, apply
 --   literals as callees, or strand nested closure free lists. See Note
 --   [Case-Known Constructor and Literal Elimination].
+--
+-- * R4 (case-of-case default floating): @case (case s of { p -> e })
+--   of { _ -> body }@ reassociates inward to @case s of
+--   { p -> case e of { _ -> body } }@. The outer case must hold exactly
+--   one default alternative and the inner case exactly one branch, so
+--   no alternative is duplicated; the moved body must not capture
+--   branch binders. Strict forcing order is unchanged (the inner case
+--   is evaluated first either way), so the rewrite is
+--   evaluator-identical and exposes manifest scrutinees to R3. See
+--   Note [Case-of-Case Default Floating].
 strictFusion :: MstgModule -> MstgModule
 strictFusion mm = goFix (0 :: Int) mm
   where
@@ -747,9 +763,12 @@ fuseExpr expr = case expr of
   MCase scrut binder altType alts ->
     let scrut2 = fuseExpr scrut
         alts2 = [MstgAlt con binders (fuseExpr rhs) | MstgAlt con binders rhs <- alts]
-     in case caseKnownValue scrut2 binder alts2 of
-          Just known -> fuseExpr known
-          Nothing -> MCase scrut2 binder altType alts2
+     in case caseDefaultFloat scrut2 binder altType alts2 of
+          -- See Note [Case-of-Case Default Floating].
+          Just floated -> fuseExpr floated
+          Nothing -> case caseKnownValue scrut2 binder alts2 of
+            Just known -> fuseExpr known
+            Nothing -> MCase scrut2 binder altType alts2
   MLet rec binds body ->
     let binds2 = [MstgBind binder (fuseBindRhs rhs) | MstgBind binder rhs <- binds]
         body2 = fuseExpr body
@@ -1223,6 +1242,176 @@ substFieldArgs pairs rhs
       MThunk body -> nestedFree body
       MSingleEntry body -> nestedFree body
       MSelector _ _ _ -> Set.empty
+
+-- Pass 3 (continued): case-of-case default floating.
+--------------------------------------------------------------------------------
+
+-- Note [Case-of-Case Default Floating]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A @case@ with exactly one default alternative scrutinizing a
+-- single-branch @case@ reassociates inward:
+--
+-- @
+--   case (case s of { p -> e }) of b { _ -> body }
+--     ==> case s of { p -> case e of b { _ -> body } }
+-- @
+--
+-- Every gate is keyed on AST shape and free-variable sets only; no
+-- gate inspects binder, constructor, primop, or literal identities or
+-- spellings. The rule fires only when all of the following hold:
+--
+-- * The outer scrutinee is a bare 'MCase' node (tick, charge, and
+--   allocation wrappers fail closed: they stay a runtime scrutiny, so
+--   profiling and accounting attribution cannot shift).
+-- * The outer alternative list holds exactly one 'MDefaultAlt' head;
+--   any data or literal head, or any second head, refuses. A
+--   discriminating outer case needs branch-sensitive distribution
+--   (full case-of-case), which duplicates dispatch logic and is out of
+--   scope here.
+-- * The inner case holds exactly one branch of any head shape, so the
+--   moved default wrapper is never duplicated: the rewrite preserves
+--   the 'MCase' node count and strictly descends the scrutinee spine,
+--   which keeps the surrounding fixpoint terminating.
+-- * No free variable of the moved body (other than the names the moved
+--   wrapper itself binds) is bound by the inner case binder or the
+--   inner branch binders. The body travels from outside the inner case
+--   to inside its single branch, so any such overlap would capture a
+--   previously outer meaning.
+--
+-- Soundness follows 'MstgEval' forcing semantics directly: the outer
+-- case forces the inner case value, which forces the inner scrutinee,
+-- selects the single branch, and evaluates the branch body to WHNF
+-- before the outer body runs. After reassociation the inner case
+-- forces the same scrutinee, selects the same branch, evaluates the
+-- same branch body to WHNF for the moved wrapper, and runs the same
+-- outer body. Evaluation order, strictness, sharing (no alternative
+-- is duplicated), and imprecise-exception behavior are identical; the
+-- moved wrapper binds the same value in each copy. Closure free lists
+-- stay exact: no binder is removed and capture is refused, so every
+-- declared free identity keeps its meaning and scope. 'MstgLint'
+-- cleanliness is preserved by construction: binder structure is
+-- otherwise untouched and no occurrence changes resolution.
+--
+-- The payoff is dispatch depth: nested strict-loop spines (such as the
+-- @SpecConstr@ strict-accumulator loops GHC emits for tree folds, where
+-- a WHNF-forcing default case scrutinizes another single-branch case)
+-- reassociate until a manifest constructor or literal scrutinee is
+-- exposed, which R3 ('caseKnownValue') then eliminates. Each
+-- float-then-fold cascade removes one 'MCase' dispatch node and lets
+-- every backend (JVM, CoreCLR, WasmGC, LLVM @.bc@) lower a shorter
+-- dispatch chain with fewer strict intermediate bindings.
+--
+-- See Note [Case-of-Case Default Floating] at 'caseDefaultFloat' for
+-- the rule entry point.
+
+-- | R4 (case-of-case default floating) entry point: reassociate a
+-- default-only @case@ over a single-branch @case@ scrutinee inward.
+-- Anything else (including a discriminating outer head, a
+-- multi-branch inner, a wrapped scrutinee, or a capture hazard)
+-- returns 'Nothing' and the scrutiny stays (fail closed).
+-- See Note [Case-of-Case Default Floating].
+caseDefaultFloat :: MstgExpr -> MstgBinder -> MstgAltType -> [MstgAlt] -> Maybe MstgExpr
+caseDefaultFloat scrut outerBinder outerAltType alts = case scrut of
+  MCase innerScrut innerBinder innerAltType [MstgAlt innerCon innerBinders innerRhs]
+    | [MstgAlt MDefaultAlt outerDBind outerRhs] <- alts
+    , let boundAbove = Set.fromList (binderIdent innerBinder : map binderIdent innerBinders)
+          -- Names bound by the moved wrapper itself resolve to the
+          -- copy; every other free name of the moved body must already
+          -- mean the same thing above the inner branch.
+          -- See Note [Case-of-Case Default Floating].
+          liveAbove =
+            freeVarsExprSet outerRhs
+              `Set.difference` Set.fromList (binderIdent outerBinder : map binderIdent outerDBind)
+    , Set.null (liveAbove `Set.intersection` boundAbove) ->
+        Just
+          ( MCase
+              innerScrut
+              innerBinder
+              innerAltType
+              [ MstgAlt
+                  innerCon
+                  innerBinders
+                  (MCase innerRhs outerBinder outerAltType [MstgAlt MDefaultAlt outerDBind outerRhs])
+              ]
+          )
+    | otherwise -> Nothing
+  _ -> Nothing
+
+-- | Whether a @case@ is a 'caseDefaultFloat' elimination site. A thin
+-- wrapper over the rule itself, so the reported count always agrees
+-- with actual firing behavior.
+-- See Note [Case-of-Case Default Floating].
+isCaseDefaultFloatSite :: MstgExpr -> MstgBinder -> MstgAltType -> [MstgAlt] -> Bool
+isCaseDefaultFloatSite scrut binder altType alts = case caseDefaultFloat scrut binder altType alts of
+  Just _ -> True
+  Nothing -> False
+
+-- | Count of 'caseDefaultFloat' sites in a module: default-only 'MCase'
+-- nodes over a bare single-branch 'MCase' scrutinee whose moved body
+-- avoids branch-binder capture. A structural testing query keyed on
+-- AST shape only; the metamorphic checker reports it to prove the R4
+-- floating is exercised across seeded programs.
+-- See Note [Case-of-Case Default Floating].
+countCaseDefaultFloatSites :: MstgModule -> Int
+countCaseDefaultFloatSites mm = sum (map countItem (mstgItems mm))
+  where
+    countItem (MBindGroup _ binds) = sum (map countBind binds)
+    countItem (MStringItem _ _) = 0
+    countBind (MstgBind _ rhs) = countRhs rhs
+    countRhs rhs = case rhs of
+      MClosure _ _ _ _ body _ _ -> countExpr body
+      MThunk body -> countExpr body
+      MSingleEntry body -> countExpr body
+      MSelector _ _ _ -> 0
+      MConRhs _ _ _ _ -> 0
+    countExpr e = here e + rest e
+      where
+        rest (MCase scrut _ _ alts) =
+          countExpr scrut + sum [countExpr altRhs | MstgAlt _ _ altRhs <- alts]
+        rest (MLet _ binds body) =
+          sum [countRhs rhs2 | MstgBind _ rhs2 <- binds] + countExpr body
+        rest (MLetNoEscape _ binds body) =
+          sum [countRhs rhs2 | MstgBind _ rhs2 <- binds] + countExpr body
+        rest (MTick _ body) = countExpr body
+        rest (MSpeculativeEval _ fast fallback) = countExpr fast + countExpr fallback
+        rest (MTmcLoop _ _ nil _ _ _) = countExpr nil
+        rest (MSimdCountedLoop _ _ _ body) = countExpr body
+        rest (MChargeBytes _ body) = countExpr body
+        rest (MApp _ _) = 0
+        rest (MVar _) = 0
+        rest (MLit _) = 0
+        rest (MCon _ _) = 0
+        rest (MOp _ _ _ _) = 0
+        rest (MDirectCall _ _ _) = 0
+        rest (MPureRecCall _ _ _ _) = 0
+        rest (MUnboxedReturn _ _) = 0
+        rest (MAllocCon _ _ _) = 0
+        rest (MAllocSelector _ _ _) = 0
+        rest (MRegionVirtualCon _ _) = 0
+        rest (MManagedSlice _ _ _) = 0
+        rest (MMakeHaskellWeak _ _ _) = 0
+    here e = case e of
+      MCase scrut binder altType alts -> if isCaseDefaultFloatSite scrut binder altType alts then 1 else 0
+      MLet _ _ _ -> 0
+      MLetNoEscape _ _ _ -> 0
+      MTick _ _ -> 0
+      MSpeculativeEval _ _ _ -> 0
+      MTmcLoop _ _ _ _ _ _ -> 0
+      MSimdCountedLoop _ _ _ _ -> 0
+      MChargeBytes _ _ -> 0
+      MApp _ _ -> 0
+      MVar _ -> 0
+      MLit _ -> 0
+      MCon _ _ -> 0
+      MOp _ _ _ _ -> 0
+      MDirectCall _ _ _ -> 0
+      MPureRecCall _ _ _ _ -> 0
+      MUnboxedReturn _ _ -> 0
+      MAllocCon _ _ _ -> 0
+      MAllocSelector _ _ _ -> 0
+      MRegionVirtualCon _ _ -> 0
+      MManagedSlice _ _ _ -> 0
+      MMakeHaskellWeak _ _ _ -> 0
 
 -- Pass 4: general worker tiering (totality/lane-signature direct workers).
 --------------------------------------------------------------------------------

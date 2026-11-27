@@ -11,8 +11,9 @@
 -- @lambda-lift@ (closed\/small-capture local closures hoisted to
 -- top-level workers with explicit parameters), @contify@ (tail-called
 -- local SCCs into 'MLetNoEscape' join points), @strict-fusion@
--- (single-use finite-producer\/strict-consumer deforestation and
--- accumulator sinking), @tmc@ (right-recursive constructor builders
+-- (single-use finite-producer\/strict-consumer deforestation,
+-- accumulator sinking, case-of-known-value elimination, and
+-- case-of-case default floating), @tmc@ (right-recursive constructor builders
 -- into destination-passing 'MTmcLoop'), @worker-tier@
 -- (self-recursive scalar calls into 'PureRecCall', unboxed
 -- constructors into 'UnboxedReturn', heap constructors tagged with
