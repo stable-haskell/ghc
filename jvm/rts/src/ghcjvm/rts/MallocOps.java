@@ -1200,6 +1200,43 @@ public final class MallocOps {
     if (s.isEmpty()) {
       return false;
     }
+    // Batch 34 Slot 6B: allocation-free fast lane for the common shape. A
+    // cleaned name with no leading '_' (Darwin prefix, incl. any
+    // '__hscore_' wrapper) and no "ZC" (CAPI/ZC markers) normalizes to
+    // exactly itself, so the candidate set below would be the singleton
+    // {s}: test it directly with zero HashSet/ArrayList/substring garbage.
+    // Anything that could gain a candidate through normalization takes the
+    // exact cold classifier (unchanged verdicts, see below).
+    if (!s.startsWith("_") && !s.contains("ZC")) {
+      return isFdBaseName(s);
+    }
+    return isFdOrderingSymbolCold(s);
+  }
+
+  /**
+   * Batch 34 Slot 6B: the final fd-ordering base-name test, shared by the
+   * fast lane above and the cold classifier below so the two can never
+   * drift. "_exit" only survives unstripped when the raw symbol is exactly
+   * that (leading-_ stripping turns it into "exit", which also matches);
+   * both spellings order here.
+   */
+  private static boolean isFdBaseName(String cand) {
+    return switch (cand) {
+      case "write", "read", "close", "lseek", "dup", "dup2", "ftruncate", "fsync", "_exit",
+          "exit" -> true;
+      default -> false;
+    };
+  }
+
+  /**
+   * Batch 34 Slot 6B: cold leg of {@link #isFdOrderingSymbol} for names that
+   * may normalize (leading '_'s, CAPI/ZC markers, '__hscore_' wrappers).
+   * Verbatim the pre-split algorithm over the already-cleaned name: expand
+   * the candidate set through each normalization, then test every candidate
+   * with {@link #isFdBaseName}. Outlined so the hot entry stays small enough
+   * to inline at its per-downcall call sites.
+   */
+  private static boolean isFdOrderingSymbolCold(String s) {
     java.util.HashSet<String> names = new java.util.HashSet<>();
     names.add(s);
     String noUnders = s;
@@ -1224,16 +1261,8 @@ public final class MallocOps {
       }
     }
     for (String cand : names) {
-      switch (cand) {
-        case "write", "read", "close", "lseek", "dup", "dup2", "ftruncate", "fsync", "_exit",
-            "exit" ->
-          // "_exit" only survives unstripped when the raw symbol is exactly
-          // that (leading-_ stripping turns it into "exit", which also
-          // matches); both spellings order here.
-          {
-            return true;
-          }
-        default -> {}
+      if (isFdBaseName(cand)) {
+        return true;
       }
     }
     return false;
