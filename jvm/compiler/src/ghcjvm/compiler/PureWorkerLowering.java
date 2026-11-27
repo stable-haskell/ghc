@@ -7747,6 +7747,27 @@ final class PureWorkerLowering {
         if (sl != null && (isFloatKind(sl.kind()) || isFloatKind(bl.kind())) && !bl.equals(sl)) {
           throw new Codegen.Failure("pure worker: case binder lane mismatch");
         }
+        // P2 self-recursion remediation (Batch 36 Slot 1A): when the binder lane agrees with
+        // the scrutinee lane, bind the case binder straight to the already
+        // materialized scrutinee slot instead of copying through a fresh
+        // temp. The scrutinee temp is dead during arm bodies (literal/tag
+        // dispatch reads all precede the arms; bodies address the value
+        // through the binder), binder slots are write-once (loop-back
+        // write-backs target entry formals only, which occupy distinct
+        // monotone-allocated slots), and sibling arms restore their own
+        // bindings via scoped, so aliasing changes no live state on any
+        // path. Saves one load plus one store plus one local slot per
+        // case level in every $pure/$pureRec worker (general: no
+        // benchmark, symbol, or constant special-casing). A lane surprise
+        // (including a null lane record) keeps the legacy copy.
+        if (sl != null && bl.equals(sl)) {
+          if (tail) {
+            scoped(c.binder().id().key(), scrut, () -> tail(a.rhs()));
+          } else {
+            scoped(c.binder().id().key(), scrut, () -> value(a.rhs()));
+          }
+          return;
+        }
         Codegen.Local t = tmp(c.binder().reps().get(0));
         loadLocal(scrut);
         storeLocal(t);
@@ -7901,11 +7922,24 @@ final class PureWorkerLowering {
       }
       if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
           && !c.binder().reps().get(0).isVoid()) {
-        Codegen.Local t = tmp(c.binder().reps().get(0));
-        loadLocal(scrut);
-        storeLocal(t);
-        added.add(c.binder().id().key());
-        prevs.add(env.put(c.binder().id().key(), t));
+        // P2 self-recursion remediation (Batch 36 Slot 1A): same binder-slot aliasing as
+        // altBody above. The whole-constructor binder names the already
+        // materialized scrutinee slot (dataCase dispatches on it before the
+        // arms run, and the slot is dead during arm bodies), so no copy is
+        // needed when the lanes agree. A lane surprise keeps the legacy
+        // copy.
+        Rep bl = c.binder().reps().get(0);
+        Rep sl = lanes.get(scrut);
+        if (sl != null && bl.equals(sl)) {
+          added.add(c.binder().id().key());
+          prevs.add(env.put(c.binder().id().key(), scrut));
+        } else {
+          Codegen.Local t = tmp(c.binder().reps().get(0));
+          loadLocal(scrut);
+          storeLocal(t);
+          added.add(c.binder().id().key());
+          prevs.add(env.put(c.binder().id().key(), t));
+        }
       }
       try {
         if (tail) {

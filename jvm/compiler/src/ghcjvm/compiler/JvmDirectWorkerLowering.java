@@ -12717,13 +12717,35 @@ final class JvmDirectWorkerLowering {
     void altBody(CaseE c, Alt a, Codegen.Local scrut, boolean tail) throws Codegen.Failure {
       if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
           && !c.binder().reps().get(0).isVoid()) {
-        Codegen.Local t = tmp(c.binder().reps().get(0));
-        loadLocal(scrut);
-        storeLocal(t);
         // W29V: the case binder's lane rides laneEnv so a later downcall
         // in the arm (e.g. bench_transform($sat)) resolves the lane Scan
         // admitted through its scope.
         Rep caseRep = c.binder().reps().get(0);
+        // P2 self-recursion remediation (Batch 36 Slot 1A): when the binder lane agrees with
+        // the scrutinee slot (same reference lane, hence identical
+        // load/store instructions), bind the case binder straight to the
+        // already materialized scrutinee slot instead of copying through a
+        // fresh temp. The scrutinee slot is dead during arm bodies
+        // (literal/tag dispatch reads all precede the arms; bodies address
+        // the value through the binder), binder slots are write-once
+        // (loop-back write-backs target entry formals only, which occupy
+        // distinct monotone-allocated slots), and sibling arms restore
+        // their own bindings via scopedLane, so aliasing changes no live
+        // state on any path. Saves one load plus one store plus one local
+        // slot per case level in every $jvmDirect worker (general: no
+        // benchmark, symbol, or constant special-casing). A lane surprise
+        // keeps the legacy copy.
+        if (caseRep.isRef() == scrut.ref()) {
+          if (tail) {
+            scopedLane(c.binder().id().key(), scrut, caseRep, () -> tail(a.rhs()));
+          } else {
+            scopedLane(c.binder().id().key(), scrut, caseRep, () -> value(a.rhs()));
+          }
+          return;
+        }
+        Codegen.Local t = tmp(c.binder().reps().get(0));
+        loadLocal(scrut);
+        storeLocal(t);
         if (tail) {
           scopedLane(c.binder().id().key(), t, caseRep, () -> tail(a.rhs()));
         } else {
@@ -13235,12 +13257,26 @@ final class JvmDirectWorkerLowering {
       // raw scrutinee, which may have been an evaluated-thunk wrapper).
       if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
           && !c.binder().reps().get(0).isVoid()) {
-        Codegen.Local t = tmp(c.binder().reps().get(0));
-        loadLocal(scrut);
-        storeLocal(t);
-        added.add(c.binder().id().key());
-        prevs.add(env.put(c.binder().id().key(), t));
-        putLane(c.binder().id().key(), c.binder().reps().get(0), laneAdded, lanePrevs);
+        // P2 self-recursion remediation (Batch 36 Slot 1A): same binder-slot aliasing as
+        // altBody above. The binder names the already materialized
+        // peeked-constructor slot (dataCase dispatches on it before the
+        // arms run, and the slot is dead during arm bodies), so no copy is
+        // needed when the lanes agree. A lane surprise keeps the legacy
+        // copy. The laneEnv entry is keyed by binder name either way, so
+        // later downcall lane resolution is unchanged.
+        Rep caseRep = c.binder().reps().get(0);
+        if (caseRep.isRef() == scrut.ref()) {
+          added.add(c.binder().id().key());
+          prevs.add(env.put(c.binder().id().key(), scrut));
+          putLane(c.binder().id().key(), caseRep, laneAdded, lanePrevs);
+        } else {
+          Codegen.Local t = tmp(c.binder().reps().get(0));
+          loadLocal(scrut);
+          storeLocal(t);
+          added.add(c.binder().id().key());
+          prevs.add(env.put(c.binder().id().key(), t));
+          putLane(c.binder().id().key(), c.binder().reps().get(0), laneAdded, lanePrevs);
+        }
       }
       try {
         if (tail) {
