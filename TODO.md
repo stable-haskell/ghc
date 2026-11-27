@@ -660,6 +660,14 @@ Keep dynamic/modular runtime linking intact (build-time pre-linking is intention
 
 - [ ] **File [`upstream/issues/1.md`](upstream/issues/1.md) on `gitlab.haskell.org/ghc/nofib` (`shootout/fannkuch-redux` 1-byte OOB read):** Submit the ready-to-file bug report & fix for `moveArray p (p + 1) 10` reading `[1, 11)` past `allocaArray 10` on permutation `3,628,800` (see full queue in [`upstream/issues/README.md`](upstream/issues/README.md)).
 
+## Post-Alpha.1 Hardening & Redeye Codebase Audit
+
+- [ ] **Port `~/Projects/input-output-hk/redeye` audit skills/logic/analysis after `alpha.1` release for stratified bug, defect & simplification hunting:**
+  - *Trigger:* Once the first `alpha.1` release is cut, port the skills, analysis passes, and hunting workflows developed in `~/Projects/input-output-hk/redeye` into `jvm-ghc`.
+  - *Scope & stratification:*
+    1. **Our new codebase (`jvm/`, `GHC.*` additive modules, `MSTG`/`CAS`/`PureTH`/`.pkg-cas`/`ghcd`, NCGs, driver & tooling):** Run systematic bug, defect, invariant, and simplification hunting; land every fix with a full `INV-QUAL-007` `+` / `-` / regression test triad.
+    2. **Pre-existing / upstream codebase (stock GHC, NoFib, upstream Hackage/Stackage packages):** Stratify and track all findings **separately** from our own defects — record genuine upstream issues in [`upstream/issues/README.md`](upstream/issues/README.md) (`upstream/issues/N.md`) for upstream submission rather than mixing them into our internal defect backlog.
+
 
 
 

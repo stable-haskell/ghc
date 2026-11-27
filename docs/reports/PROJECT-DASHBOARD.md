@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `9b3018bb8` - master - Generated 2026-11-27 10:43 UTC.
+HEAD `1cfe21ce8` - master - Generated 2026-11-27 10:54 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,12 +9,12 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 15 dirs (98.6% retired)
-- TODO: 144 / 165 (87.3% [x]); flags: 123 permanent, 256 slated for retirement
-- Fleet: 234 commits / 24h; 23 worktrees tracked
+- TODO: 144 / 166 (86.7% [x]); flags: 124 permanent, 256 slated for retirement
+- Fleet: 240 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 234 commits; 7d: 680; 14d: 990; 28d: 1767; 56d: 4967; Since 2026-08-20: 7,463 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 240 commits; 7d: 686; 14d: 996; 28d: 1773; 56d: 4973; Since 2026-08-20: 7,469 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -62,7 +62,7 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Open & Distant TODOs (UNSTARTED)
 
-16 unchecked items in TODO.md, tracked as UNSTARTED.
+17 unchecked items in TODO.md, tracked as UNSTARTED.
 
 - JVM backend performance experiments & ADR amendments:
   - [UNSTARTED] Wave 32 (Fault-Reverting `OptimisticEval` — Runtime Force-Rate Speculative Thunk Elision) (`OptimisticEval.java`, `Thunk.java`...
@@ -89,10 +89,18 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
   - [UNSTARTED] Production-Grade Multi-Platform Distribution & Package Repositories
 - Upstream Issues to File:
   - [UNSTARTED] File `upstream/issues/1.md` on `gitlab.haskell.org/ghc/nofib` (`shootout/fannkuch-redux` 1-byte OOB read)
+- Post-Alpha.1 Hardening & Redeye Codebase Audit:
+  - [UNSTARTED] Port `~/Projects/input-output-hk/redeye` audit skills/logic/analysis after `alpha.1` release for stratified bug, defect & simplification...
 
 
 ## Recent master Landings
 
+- `1cfe21ce8` 2026-11-27 19:45 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after Batch 28/29 4 commits
+- `69de88181` 2026-11-27 19:41 [GEN] Implement ARM32 ELF32 relocation encoding, unwind tables and standalone verifier
+- `0901b1a12` 2026-11-27 19:35 [GEN] feat(dist): windows/macos installers + SLSA/SBOM provenance slice
+- `b754f69d7` 2026-11-27 19:36 [GEN] Batch 29 Slot 6B (Class M): JDK 25 FFM native-boundary verification slice
+- `57927a8be` 2026-11-27 19:36 [MULTIBACKEND] feat(multibackend): canonical CLR slice 4, runnable entry and handles/text-IO lowering
+- `acf196699` 2026-11-27 19:43 [GEN] docs(upstream): track fannkuch-redux OOB read in upstream/issues/1.md and TODO queue
 - `9b3018bb8` 2026-11-27 19:38 [CONSOLIDATION] dashboard: harvest qual-consolidation fold batch (pkg-cas/ppc64/s390x) + calibration
 - `9dcd91f76` 2026-11-27 19:36 [CONSOLIDATION] qual-consolidation: fold pkg-cas into mstg, ppc64-ncg/s390x-ncg into codegen
 - `176a814a5` 2026-11-27 19:36 [GEN] docs(ops): add reusable Project Progress Cockpit & Estimation Dashboard template
@@ -123,12 +131,6 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 - `5dcf8833c` 2026-11-27 18:25 [PERF] perf(rts,w43): outline ByteArray int16 epoch+locked tail under FreqInlineSize
 - `ddf07b645` 2026-11-27 18:47 [GEN] dashboard: refresh with all 8 active local muse lanes in flight
 - `829648253` 2026-11-27 18:44 [GEN] docs(ops): codify permanent 8-12 slot dynamic concurrency floor (no 4-slot cap)
-- `956541573` 2026-11-27 18:10 [GEN] feat(pureth,cpp): Slice 9 function-like macros, elif chains and staged reification
-- `0f5ae2b52` 2026-11-27 18:17 [PERF] perf(compiler,w43): return worker root directly, drop terminal spill
-- `36b9f7bde` 2026-11-27 18:07 [PERF] perf(rts,w43): outline ByteArray float epoch+locked tail under FreqInlineSize
-- `2b5f30a9c` 2026-11-27 18:05 [STACKAGE] dashboard: keep Flagship Apps in L3 alongside Stackage 9.14
-- `fb917b7a3` 2026-11-27 17:36 [GEN] feat(ghcd): Slice 11 workspace symbol search, document symbols and call hierarchy
-- `f6a200ecd` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 23B perf/safeHaskell/codeGen pixel bucket (Slot 2A)
 
 ## Dependency Graph
 
@@ -185,13 +187,13 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class pure-th done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class cas-declscc ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 19.8h (done ~2026-11-28 06:32 UTC); total work: 47.6h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 19.8h (done ~2026-11-28 06:43 UTC); total work: 47.6h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calibrated ETA ~14.5h.
 
@@ -216,6 +218,12 @@ Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calib
 
 ## Recent master Landings
 
+- `1cfe21ce8` 2026-11-27 19:45 [CONSOLIDATION] chore(audit): refresh flag-sprawl registry after Batch 28/29 4 commits
+- `69de88181` 2026-11-27 19:41 [GEN] Implement ARM32 ELF32 relocation encoding, unwind tables and standalone verifier
+- `0901b1a12` 2026-11-27 19:35 [GEN] feat(dist): windows/macos installers + SLSA/SBOM provenance slice
+- `b754f69d7` 2026-11-27 19:36 [GEN] Batch 29 Slot 6B (Class M): JDK 25 FFM native-boundary verification slice
+- `57927a8be` 2026-11-27 19:36 [MULTIBACKEND] feat(multibackend): canonical CLR slice 4, runnable entry and handles/text-IO lowering
+- `acf196699` 2026-11-27 19:43 [GEN] docs(upstream): track fannkuch-redux OOB read in upstream/issues/1.md and TODO queue
 - `9b3018bb8` 2026-11-27 19:38 [CONSOLIDATION] dashboard: harvest qual-consolidation fold batch (pkg-cas/ppc64/s390x) + calibration
 - `9dcd91f76` 2026-11-27 19:36 [CONSOLIDATION] qual-consolidation: fold pkg-cas into mstg, ppc64-ncg/s390x-ncg into codegen
 - `176a814a5` 2026-11-27 19:36 [GEN] docs(ops): add reusable Project Progress Cockpit & Estimation Dashboard template
@@ -246,12 +254,6 @@ Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calib
 - `5dcf8833c` 2026-11-27 18:25 [PERF] perf(rts,w43): outline ByteArray int16 epoch+locked tail under FreqInlineSize
 - `ddf07b645` 2026-11-27 18:47 [GEN] dashboard: refresh with all 8 active local muse lanes in flight
 - `829648253` 2026-11-27 18:44 [GEN] docs(ops): codify permanent 8-12 slot dynamic concurrency floor (no 4-slot cap)
-- `956541573` 2026-11-27 18:10 [GEN] feat(pureth,cpp): Slice 9 function-like macros, elif chains and staged reification
-- `0f5ae2b52` 2026-11-27 18:17 [PERF] perf(compiler,w43): return worker root directly, drop terminal spill
-- `36b9f7bde` 2026-11-27 18:07 [PERF] perf(rts,w43): outline ByteArray float epoch+locked tail under FreqInlineSize
-- `2b5f30a9c` 2026-11-27 18:05 [STACKAGE] dashboard: keep Flagship Apps in L3 alongside Stackage 9.14
-- `fb917b7a3` 2026-11-27 17:36 [GEN] feat(ghcd): Slice 11 workspace symbol search, document symbols and call hierarchy
-- `f6a200ecd` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 23B perf/safeHaskell/codeGen pixel bucket (Slot 2A)
 
 ## Remote Hosts
 
