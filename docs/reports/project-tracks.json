@@ -26,19 +26,25 @@
           "dep": "in-tree ghc driver team review",
           "id": "cas-wire-driver",
           "state": "READY_PARALLEL",
-          "title": "Wire CoreSemHasher/MstgSccHasher into default intra-unit ghc driver"
+          "title": "Wire CoreSemHasher/MstgSccHasher into default intra-unit ghc driver",
+          "resource_class": "M",
+          "est_min": 45
         },
         {
           "dep": "cas-wire-driver",
           "id": "cas-boot207",
           "state": "DEP_GATED",
-          "title": "207-boot-module DeclSCC cutover with -dcore-lint clean"
+          "title": "207-boot-module DeclSCC cutover with -dcore-lint clean",
+          "resource_class": "H",
+          "est_min": 120
         },
         {
           "dep": "none",
           "id": "cas-ghc-lib",
           "state": "READY_PARALLEL",
-          "title": "Fold native-hs/core-sem-cas + native-hs/declscc into unified GHC.* library"
+          "title": "Fold native-hs/core-sem-cas + native-hs/declscc into unified GHC.* library",
+          "resource_class": "L",
+          "est_min": 20
         }
       ],
       "prod_pct": 65,
@@ -53,7 +59,8 @@
         "done-core-jvm-rts",
         "done-resumable-irs"
       ],
-      "short_title": "CAS + DeclSCC Frontend"
+      "short_title": "CAS + DeclSCC Frontend",
+      "priority": "P0"
     },
     {
       "blocker": "Push CostCentreStack through the IR/RTS frame path and restore ThunkUpdate so -xc traces and .prof reports are real.",
@@ -80,13 +87,17 @@
           "dep": "none",
           "id": "ccs-frontend-wire",
           "state": "IN_FLIGHT",
-          "title": "Wire -prof/-xc/.prof CLI flags via DriverPhaseHooks"
+          "title": "Wire -prof/-xc/.prof CLI flags via DriverPhaseHooks",
+          "resource_class": "M",
+          "est_min": 30
         },
         {
           "dep": "ccs-frontend-wire",
           "id": "ccs-prof-ways",
           "state": "DEP_GATED",
-          "title": "Unblock prof* testsuite ways in pixel matrix"
+          "title": "Unblock prof* testsuite ways in pixel matrix",
+          "resource_class": "X",
+          "est_min": 240
         }
       ],
       "prod_pct": 55,
@@ -100,7 +111,8 @@
         "done-core-jvm-rts",
         "ghcd-daemon"
       ],
-      "short_title": "CCS & -prof Ways"
+      "short_title": "CCS & -prof Ways",
+      "priority": "P2"
     },
     {
       "blocker": "Splice PureTH hook directly into the jvm-unknown-java25-ghc driver and burn down the ~334 BLOCKED TH/QuasiQuote testsuite cells.",
@@ -127,13 +139,17 @@
           "dep": "none",
           "id": "pureth-burndown",
           "state": "READY_PARALLEL",
-          "title": "Run and burn down ~334 BLOCKED TH/QuasiQuote testsuite cases"
+          "title": "Run and burn down ~334 BLOCKED TH/QuasiQuote testsuite cases",
+          "resource_class": "X",
+          "est_min": 180
         },
         {
           "dep": "pureth-burndown",
           "id": "pureth-corpus",
           "state": "DEP_GATED",
-          "title": "Qualify aeson/lens deriveJSON/makeLenses corpus"
+          "title": "Qualify aeson/lens deriveJSON/makeLenses corpus",
+          "resource_class": "M",
+          "est_min": 60
         }
       ],
       "prod_pct": 65,
@@ -146,7 +162,8 @@
       "depends_on": [
         "done-core-jvm-rts"
       ],
-      "short_title": "PureTH (Zero iserv)"
+      "short_title": "PureTH (Zero iserv)",
+      "priority": "P0"
     },
     {
       "blocker": "Land the WO-P1 zero-/tmp PATH=\"\" unified driver cutover, then delete -dynamic-too.",
@@ -173,19 +190,25 @@
           "dep": "driver review",
           "id": "pkgcas-p1-cutover",
           "state": "IN_FLIGHT",
-          "title": "WO-P1 zero-/tmp PATH=\"\" unified driver cutover"
+          "title": "WO-P1 zero-/tmp PATH=\"\" unified driver cutover",
+          "resource_class": "H",
+          "est_min": 90
         },
         {
           "dep": "none",
           "id": "pkgcas-cpp-oracle",
           "state": "READY_PARALLEL",
-          "title": "207-boot-module NativeHsCpp vs clang -E -traditional differential oracle"
+          "title": "207-boot-module NativeHsCpp vs clang -E -traditional differential oracle",
+          "resource_class": "L",
+          "est_min": 25
         },
         {
           "dep": "pkgcas-p1-cutover",
           "id": "pkgcas-dynamic-too",
           "state": "DEP_GATED",
-          "title": "Prebuilt .pkg-cas unit loader and -dynamic-too deletion"
+          "title": "Prebuilt .pkg-cas unit loader and -dynamic-too deletion",
+          "resource_class": "H",
+          "est_min": 90
         }
       ],
       "prod_pct": 62,
@@ -200,7 +223,8 @@
         "done-artifact-abi",
         "done-resumable-irs"
       ],
-      "short_title": "Zero-IO .pkg-cas Driver"
+      "short_title": "Zero-IO .pkg-cas Driver",
+      "priority": "P0"
     },
     {
       "blocker": "Prove GreenCst edit-script commutation over all 207 boot modules and clear JCStress litmus on the DAP runtime gate.",
@@ -227,19 +251,25 @@
           "dep": "none",
           "id": "ghcd-fuzz207",
           "state": "READY_PARALLEL",
-          "title": "207-boot-module GreenCst random-edit commutation fuzzing"
+          "title": "207-boot-module GreenCst random-edit commutation fuzzing",
+          "resource_class": "H",
+          "est_min": 120
         },
         {
           "dep": "none",
           "id": "ghcd-jcstress",
           "state": "READY_PARALLEL",
-          "title": "JCStress weak-memory litmus on DapRuntimeGate/ShadowEvalContext"
+          "title": "JCStress weak-memory litmus on DapRuntimeGate/ShadowEvalContext",
+          "resource_class": "M",
+          "est_min": 45
         },
         {
           "dep": "ghcd-fuzz207",
           "id": "ghcd-single-binary",
           "state": "DEP_GATED",
-          "title": "Single installed ghcd binary with --lsp/--dap/--mcp subcommands"
+          "title": "Single installed ghcd binary with --lsp/--dap/--mcp subcommands",
+          "resource_class": "H",
+          "est_min": 60
         }
       ],
       "prod_pct": 50,
@@ -252,7 +282,8 @@
       "depends_on": [
         "done-resumable-irs"
       ],
-      "short_title": "ghcd Daemon (LSP/DAP/MCP)"
+      "short_title": "ghcd Daemon (LSP/DAP/MCP)",
+      "priority": "P0"
     },
     {
       "blocker": "Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build.",
@@ -281,25 +312,33 @@
           "dep": "none",
           "id": "qual-folds",
           "state": "IN_FLIGHT",
-          "title": "Finish remaining native-hs/* folds into GHC.* hierarchy"
+          "title": "Finish remaining native-hs/* folds into GHC.* hierarchy",
+          "resource_class": "L",
+          "est_min": 20
         },
         {
           "dep": "none",
           "id": "qual-flags",
           "state": "IN_FLIGHT",
-          "title": "Retire 279 retire-commit-default/retire-dead flags"
+          "title": "Retire 279 retire-commit-default/retire-dead flags",
+          "resource_class": "L",
+          "est_min": 15
         },
         {
           "dep": "none",
           "id": "qual-notes",
           "state": "IN_FLIGHT",
-          "title": "Enforce Note [Title] cross-reference linter"
+          "title": "Enforce Note [Title] cross-reference linter",
+          "resource_class": "L",
+          "est_min": 15
         },
         {
           "dep": "qual-folds",
           "id": "qual-unified",
           "state": "DEP_GATED",
-          "title": "Unify into single GHC.* cabal hierarchy"
+          "title": "Unify into single GHC.* cabal hierarchy",
+          "resource_class": "M",
+          "est_min": 45
         }
       ],
       "prod_pct": 81,
@@ -314,7 +353,8 @@
         "done-artifact-abi",
         "ghcd-daemon"
       ],
-      "short_title": "Island + Flag Consolidation"
+      "short_title": "Island + Flag Consolidation",
+      "priority": "P2"
     },
     {
       "blocker": "Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x.",
@@ -341,31 +381,41 @@
           "dep": "perf review",
           "id": "perf-w41-promo",
           "state": "IN_FLIGHT",
-          "title": "Wave 41 Round-2 iso-w41-01/05 promotion"
+          "title": "Wave 41 Round-2 iso-w41-01/05 promotion",
+          "resource_class": "H",
+          "est_min": 90
         },
         {
           "dep": "none",
           "id": "perf-unwind",
           "state": "READY_PARALLEL",
-          "title": "exception-catch-unwind below 2.0x with O(1) unwind"
+          "title": "exception-catch-unwind below 2.0x with O(1) unwind",
+          "resource_class": "M",
+          "est_min": 30
         },
         {
           "dep": "none",
           "id": "perf-bignum",
           "state": "READY_PARALLEL",
-          "title": "bignum arith/show below 2.0x"
+          "title": "bignum arith/show below 2.0x",
+          "resource_class": "M",
+          "est_min": 30
         },
         {
           "dep": "none",
           "id": "perf-conc",
           "state": "READY_PARALLEL",
-          "title": "mvar/stm/unsafe-downcall below 2.0x"
+          "title": "mvar/stm/unsafe-downcall below 2.0x",
+          "resource_class": "M",
+          "est_min": 30
         },
         {
           "dep": "perf-w41-promo",
           "id": "perf-tier5",
           "state": "DEP_GATED",
-          "title": "Unlock Tier-5 macro-benchmarks"
+          "title": "Unlock Tier-5 macro-benchmarks",
+          "resource_class": "H",
+          "est_min": 120
         }
       ],
       "prod_pct": 70,
@@ -380,7 +430,8 @@
         "cas-declscc",
         "done-perf-provenance-auditor"
       ],
-      "short_title": "JVM Perf (Waves <2x/<1x)"
+      "short_title": "JVM Perf (Waves <2x/<1x)",
+      "priority": "P2"
     },
     {
       "blocker": "Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets.",
@@ -409,13 +460,17 @@
           "dep": "none",
           "id": "pixel-graal-o2",
           "state": "READY_PARALLEL",
-          "title": "Run jvm-graal *_run facet (--warm-worker --reuse-compile-from) and O2 (-O2) facet"
+          "title": "Run jvm-graal *_run facet (--warm-worker --reuse-compile-from) and O2 (-O2) facet",
+          "resource_class": "X",
+          "est_min": 300
         },
         {
           "dep": "none",
           "id": "pixel-triage",
           "state": "IN_FLIGHT",
-          "title": "Triage and fix remaining FAIL:COMPILE + timeout cells"
+          "title": "Triage and fix remaining FAIL:COMPILE + timeout cells",
+          "resource_class": "M",
+          "est_min": 60
         }
       ],
       "prod_pct": 84,
@@ -430,7 +485,8 @@
         "pure-th",
         "zero-io-pkg-cas"
       ],
-      "short_title": "Pixel Matrix (10,796)"
+      "short_title": "Pixel Matrix (10,796)",
+      "priority": "P1"
     },
     {
       "blocker": "Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns.",
@@ -457,19 +513,25 @@
           "dep": "perf harness",
           "id": "mb-canon-exec",
           "state": "IN_FLIGHT",
-          "title": "Canonical .hs execution across all 35 suite + NoFib cells (INV-TEST-004)"
+          "title": "Canonical .hs execution across all 35 suite + NoFib cells (INV-TEST-004)",
+          "resource_class": "H",
+          "est_min": 180
         },
         {
           "dep": "none",
           "id": "mb-s390x",
           "state": "READY_PARALLEL",
-          "title": "s390x NCG completion"
+          "title": "s390x NCG completion",
+          "resource_class": "M",
+          "est_min": 45
         },
         {
           "dep": "mb-canon-exec",
           "id": "mb-dotnet",
           "state": "DEP_GATED",
-          "title": ".NET 10 full 35/35 + NoFib-114 qualification"
+          "title": ".NET 10 full 35/35 + NoFib-114 qualification",
+          "resource_class": "H",
+          "est_min": 150
         }
       ],
       "prod_pct": 58,
@@ -488,7 +550,8 @@
         "done-host-vm-ffi",
         "cas-declscc"
       ],
-      "short_title": "Multibackend (CLR/Wasm/LLVM)"
+      "short_title": "Multibackend (CLR/Wasm/LLVM)",
+      "priority": "P1"
     },
     {
       "blocker": "Climb the Wave 5+ topological package build order and shim the C-FFI surface (zlib/cborg/sqlite).",
@@ -514,19 +577,25 @@
           "dep": "none",
           "id": "stackage-wave5",
           "state": "IN_FLIGHT",
-          "title": "Wave 5+ pure/core/text/containers/aeson topological package build"
+          "title": "Wave 5+ pure/core/text/containers/aeson topological package build",
+          "resource_class": "X",
+          "est_min": 300
         },
         {
           "dep": "none",
           "id": "stackage-ffi",
           "state": "READY_PARALLEL",
-          "title": "C-FFI zlib/cborg/sqlite shims"
+          "title": "C-FFI zlib/cborg/sqlite shims",
+          "resource_class": "M",
+          "est_min": 40
         },
         {
           "dep": "stackage-wave5",
           "id": "stackage-pixel",
           "state": "DEP_GATED",
-          "title": "Full stackage-914-conformance.json + pixel facet"
+          "title": "Full stackage-914-conformance.json + pixel facet",
+          "resource_class": "X",
+          "est_min": 240
         }
       ],
       "prod_pct": 28,
@@ -540,7 +609,8 @@
         "testsuite-pixel",
         "mstg-multibackend"
       ],
-      "short_title": "Stackage 9.14 Campaign"
+      "short_title": "Stackage 9.14 Campaign",
+      "priority": "P2"
     },
     {
       "blocker": "Bring cabal-install, ghcup and pandoc to green first; simplex-chat and cardano-node need the FFM crypto + networking shims.",
@@ -567,37 +637,49 @@
           "dep": "stackage-wave5",
           "id": "flag-cabal",
           "state": "READY_PARALLEL",
-          "title": "cabal-install end-to-end build"
+          "title": "cabal-install end-to-end build",
+          "resource_class": "M",
+          "est_min": 60
         },
         {
           "dep": "stackage-wave5",
           "id": "flag-ghcup",
           "state": "READY_PARALLEL",
-          "title": "ghcup end-to-end build"
+          "title": "ghcup end-to-end build",
+          "resource_class": "M",
+          "est_min": 60
         },
         {
           "dep": "stackage-wave5",
           "id": "flag-pandoc",
           "state": "READY_PARALLEL",
-          "title": "pandoc end-to-end document conversion"
+          "title": "pandoc end-to-end document conversion",
+          "resource_class": "M",
+          "est_min": 60
         },
         {
           "dep": "none",
           "id": "flag-simplex",
           "state": "DEP_GATED",
-          "title": "simplex-chat: SMP/XFTP state machines, STM/async, aeson/attoparsec, SQLite/libsodium/TLS FFM shims, local loopback chat"
+          "title": "simplex-chat: SMP/XFTP state machines, STM/async, aeson/attoparsec, SQLite/libsodium/TLS FFM shims, local loopback chat",
+          "resource_class": "M",
+          "est_min": 90
         },
         {
           "dep": "none",
           "id": "flag-cardano",
           "state": "DEP_GATED",
-          "title": "cardano-node: ouroboros-network/consensus, cardano-ledger-*, plutus-core, cborg/nothunks, libsodium/secp256k1/blst FFM crypto, deterministic block validation + loopback sync"
+          "title": "cardano-node: ouroboros-network/consensus, cardano-ledger-*, plutus-core, cborg/nothunks, libsodium/secp256k1/blst FFM crypto, deterministic block validation + loopback sync",
+          "resource_class": "M",
+          "est_min": 120
         },
         {
           "dep": "none",
           "id": "flag-shellcheck",
           "state": "READY_PARALLEL",
-          "title": "ShellCheck full qualification"
+          "title": "ShellCheck full qualification",
+          "resource_class": "M",
+          "est_min": 30
         }
       ],
       "prod_pct": 28,
@@ -612,7 +694,8 @@
         "stackage-conformance",
         "mstg-multibackend"
       ],
-      "short_title": "Flagship Apps (Cabal/Pandoc)"
+      "short_title": "Flagship Apps (Cabal/Pandoc)",
+      "priority": "P2"
     },
     {
       "blocker": "Kept strictly off master per repo policy; no cutover work scheduled.",
@@ -633,7 +716,8 @@
       "status": "ISOLATED",
       "title": "Dependent Haskell (Isolated Add-On Branch)",
       "depends_on": [],
-      "short_title": "Dependent Haskell (Iso)"
+      "short_title": "Dependent Haskell (Iso)",
+      "priority": "P2"
     },
     {
       "blocker": "Complete.",

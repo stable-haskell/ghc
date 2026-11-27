@@ -61,6 +61,23 @@ REMOTE_HOSTS = (
 STATUSES = ("ACTIVE", "PROD CUTOVER", "QUALIFYING", "DONE", "ISOLATED")
 STATES = ("IN_FLIGHT", "READY_PARALLEL", "DEP_GATED")
 
+# Lane 8 scheduling metadata: critical-path priority per track and
+# CPU/RAM burst profile per remaining-work slice.
+PRIORITIES = ("P0", "P1", "P2")
+RESOURCE_CLASSES = ("L", "M", "H", "X")
+RESOURCE_SPECS = {
+    "L": "0.5-1c / 0.3 GB",
+    "M": "1-2c / 1.0 GB",
+    "H": "4-6c / 3.0 GB",
+    "X": "8c / 3.0 GB",
+}
+PRIORITY_TIPS = {
+    "P0": "Priority P0 - critical-path unblocker",
+    "P1": "Priority P1 - high-value parallel track",
+    "P2": "Priority P2 - background qualification",
+}
+PRIORITY_PILL_CLS = {"P0": "amber", "P1": "blue", "P2": "slate"}
+
 # Emoji / pictograph guard: fail --check when any of these appear in output.
 # (Typographic glyphs the spec mandates - chevron ›, arrow ↗, middot · -
 # live outside these ranges and are allowed.)
@@ -823,9 +840,35 @@ def _trunc(text: object, limit: int = 28) -> str:
     return s if len(s) <= limit else s[: max(0, limit - 1)].rstrip() + "\u2026"
 
 
+def _track_pills(t: dict) -> tuple[tuple[str, str, str, str, str], ...]:
+    pri = t.get("priority")
+    if pri not in PRIORITIES:
+        return ()
+    cls = PRIORITY_PILL_CLS[pri]
+    return ((pri,
+             f"var(--pill-{cls}-bg)", f"var(--pill-{cls}-fg)",
+             f"var(--pill-{cls}-bd)", PRIORITY_TIPS[pri]),)
+
+
+def _slice_pills(m: dict) -> tuple[tuple[str, str, str, str, str], ...]:
+    rc = m.get("resource_class")
+    if rc not in RESOURCE_CLASSES:
+        return ()
+    est = m.get("est_min")
+    est_ok = (isinstance(est, int) and not isinstance(est, bool) and est > 0)
+    label = f"{rc} · {est}m" if est_ok else str(rc)
+    tip = f"Resource class {rc} · {RESOURCE_SPECS[rc]}"
+    if est_ok:
+        tip += f" · ~{est} min"
+    return ((label, "var(--pill-slate-bg)", "var(--pill-slate-fg)",
+             "var(--pill-slate-bd)", tip),)
+
+
 def _dep_node_svg(x: int, y: int, nid: str, title: str, meta: str,
                   badge: str, kind: str, tip: str,
-                  up: set[str], down: set[str]) -> str:
+                  up: set[str], down: set[str],
+                  pills: tuple[tuple[str, str, str, str, str], ...] = ()
+                  ) -> str:
     w, h = DEP_NODE_W, DEP_NODE_H
     accent = _DEP_KIND_ACCENT.get(kind, "var(--border-strong)")
     dashed = ' stroke-dasharray="4 3"' if kind in ("gated", "isolated") else ""
@@ -844,6 +887,8 @@ def _dep_node_svg(x: int, y: int, nid: str, title: str, meta: str,
             f'<text x="{x + w - 87}" y="{y + 15.5}" font-size="8.5"'
             ' font-weight="700" fill="var(--pill-amber-fg)"'
             ' letter-spacing="0.04em">WORKING NOW</text></g>')
+    pills_svg, pills_w = _node_pills_svg(x + 12, y + 27, pills)
+    meta_x = x + 12 + (pills_w + 6 if pills else 0)
     return (
         f'<g class="dnode kind-{kind}" data-id="{_esc(nid)}"'
         f' data-up="{_esc(" ".join(sorted(up)))}"'
@@ -856,7 +901,8 @@ def _dep_node_svg(x: int, y: int, nid: str, title: str, meta: str,
         f' ry="1.5" fill="{accent}" stroke="none"/>'
         f'<text x="{x + 12}" y="{y + 21}" font-size="12" font-weight="700"'
         f' fill="var(--text-primary)">{_esc(_trunc(title))}</text>'
-        f'<text x="{x + 12}" y="{y + 40}" font-size="10.5"'
+        f'{pills_svg}'
+        f'<text x="{meta_x}" y="{y + 40}" font-size="10.5"'
         ' font-family="ui-monospace,SFMono-Regular,Menlo,monospace"'
         f' fill="var(--text-secondary)" style="font-variant-numeric:tabular-nums">'
         f'{_esc(meta)}</text>'
@@ -938,15 +984,20 @@ def render_dep_tracks_svg(ctx: dict) -> str:
         else:
             meta = (f"Eng {float(t.get('engine_pct', 0)):.0f}% \u00b7 "
                     f"Prod {float(t.get('prod_pct', 0)):.0f}%")
+            if t.get("priority") in PRIORITIES:
+                meta += f" \u00b7 {t['priority']}"
             badge = (f"{n_in} IN_FLIGHT" if n_in else
                      (f"{n_ready} READY" if n_ready else "GATED"))
         labels = live.get(tid, [])
         tip = f"{t.get('title', tid)} - {meta} - {badge}"
+        if t.get("priority") in PRIORITIES:
+            tip += f" - {PRIORITY_TIPS[t['priority']]}"
         if labels:
             tip += " - live: " + "; ".join(labels)
         parts.append(_dep_node_svg(
             x, y, tid, t.get("short_title") or t.get("title", tid),
-            meta, badge, kind, tip, up.get(tid, set()), down.get(tid, set())))
+            meta, badge, kind, tip, up.get(tid, set()), down.get(tid, set()),
+            _track_pills(t)))
     if iso:
         bx, bw = DEP_TOTAL_W - DEP_MARGIN_X - 330, 330
         bh = DEP_NODE_H + 64
@@ -1051,13 +1102,27 @@ def render_dep_slices_svg(ctx: dict) -> str:
         state = s.get("state", "DEP_GATED")
         kind = {"IN_FLIGHT": "working", "READY_PARALLEL": "ready"}.get(
             state, "gated")
+        rc = s.get("resource_class")
+        est = s.get("est_min")
+        rc_suffix = ""
+        if rc in RESOURCE_CLASSES:
+            rc_suffix = f" \u00b7 {rc}"
+            if (isinstance(est, int) and not isinstance(est, bool)
+                    and est > 0):
+                rc_suffix += f" {est}m"
         tip = f"{s['track']}/{s['id']}: {s.get('title', '')} [{state}]"
+        if rc in RESOURCE_CLASSES:
+            tip += f" - Resource class {rc} \u00b7 {RESOURCE_SPECS[rc]}"
+            if (isinstance(est, int) and not isinstance(est, bool)
+                    and est > 0):
+                tip += f" \u00b7 ~{est} min"
         if s["track"] in working_tracks and state == "IN_FLIGHT":
             tip += " - WORKING NOW"
         parts.append(_dep_node_svg(
             x, y, s["id"], str(s.get("title", s["id"])),
-            f"{s['track']} \u00b7 {state}", state.replace("_", " "),
-            kind, tip, up.get(s["id"], set()), down.get(s["id"], set())))
+            f"{s['track']} \u00b7 {state}{rc_suffix}", state.replace("_", " "),
+            kind, tip, up.get(s["id"], set()), down.get(s["id"], set()),
+            _slice_pills(s)))
     parts.append("</svg>")
     return "".join(parts)
 
@@ -1067,10 +1132,21 @@ def render_dep_graph_section(ctx: dict) -> str:
     n_slices = sum(len(t.get("missing_to_100", []) or [])
                    for t in ctx["tracks"]
                    if t.get("status") != "ISOLATED")
+    cap = capacity_summary(ctx["tracks"])
+    cc = cap["class_counts"]
+    cap_strip = (
+        '<div class="audit-strip">Capacity &amp; Priority Summary: '
+        f'P0 Unblockers: {cap["p0_unblockers"]} slices '
+        f'({cap["p0_in_flight"]} IN_FLIGHT &middot; {cap["p0_ready"]} '
+        "READY_PARALLEL) &middot; "
+        f'Class L {cc["L"]} &middot; M {cc["M"]} &middot; H {cc["H"]} '
+        f'&middot; X {cc["X"]} &middot; ~{cap["est_min_total"]} min total '
+        "&middot; H/X serialized on build lock</div>")
     return (
         '<section class="dep-section"><h2>Dependency Graph '
         '<span class="side">layered DAG - hover highlights chains, '
         "click jumps to track</span></h2>"
+        f"{cap_strip}"
         '<div class="controls dag-toggle">'
         f'<button data-dag="tracks" class="on">Track DAG ({n})</button>'
         f'<button data-dag="slices">Remaining Work DAG ({n_slices} Slices)</button>'
@@ -1081,7 +1157,14 @@ def render_dep_graph_section(ctx: dict) -> str:
         '<span class="sw" style="background:var(--accent-prod)"></span>'
         "READY / CUTOVER</span><span>"
         '<span class="sw" style="background:var(--text-muted)"></span>'
-        "DEP_GATED</span></span></div>"
+        "DEP_GATED</span>"
+        '<span><span class="sw" '
+        'style="background:var(--pill-amber-fg)"></span>P0</span><span>'
+        '<span class="sw" '
+        'style="background:var(--pill-blue-fg)"></span>P1</span><span>'
+        '<span class="sw" '
+        'style="background:var(--pill-slate-fg)"></span>P2 / L-M-H-X</span>'
+        "</span></div>"
         f"{render_dep_tracks_svg(ctx)}{render_dep_slices_svg(ctx)}</section>")
 
 
@@ -1092,8 +1175,9 @@ def render_dep_mermaid(ctx: dict) -> str:
     for t in ctx["tracks"]:
         tid = t["id"]
         short = _trunc(t.get("short_title") or t.get("title", tid))
+        pri = f" · {t['priority']}" if t.get("priority") in PRIORITIES else ""
         label = (f"{short} ({float(t.get('engine_pct', 0)):.0f}/"
-                 f"{float(t.get('prod_pct', 0)):.0f})")
+                 f"{float(t.get('prod_pct', 0)):.0f}{pri})")
         safe = label.replace('"', "'").replace("[", "(").replace("]", ")")
         lines.append(f'    {tid}["{safe}"]')
     for t in ctx["tracks"]:
@@ -1113,17 +1197,116 @@ def render_dep_mermaid(ctx: dict) -> str:
 
 
 def breakdown_audit(tracks: list[dict]) -> list[str]:
+    """Work-breakdown audit: fail closed on empty slices, unknown priority,
+    and unknown/missing slice resource metadata (Lane 8)."""
     problems = []
     for t in tracks:
-        if t.get("status") == "ISOLATED":
+        if not isinstance(t, dict):
+            problems.append("track entry must be an object")
             continue
-        eng = t.get("engine_pct", 0)
-        prod = t.get("prod_pct", 0)
-        if (eng < 100 or prod < 100) and not t.get("missing_to_100"):
+        tid = t.get("id")
+        if t.get("status") != "ISOLATED":
+            eng = t.get("engine_pct", 0)
+            prod = t.get("prod_pct", 0)
+            if (eng < 100 or prod < 100) and not t.get("missing_to_100"):
+                problems.append(
+                    f"{tid}: incomplete (Engine {eng}% / Prod {prod}%) "
+                    "but missing_to_100[] is empty")
+        if t.get("status") == "DONE":
+            pri = t.get("priority")
+            if pri is not None and pri != "DONE":
+                problems.append(
+                    f"{tid}: DONE track must omit priority or use DONE, "
+                    f"got {pri!r}")
+            continue
+        if t.get("priority") not in PRIORITIES:
             problems.append(
-                f"{t.get('id')}: incomplete (Engine {eng}% / Prod {prod}%) "
-                "but missing_to_100[] is empty")
+                f"{tid}: unknown or missing priority "
+                f"{t.get('priority')!r} (expected one of P0/P1/P2)")
+        for m in t.get("missing_to_100", []) or []:
+            if not isinstance(m, dict):
+                problems.append(f"{tid}: missing_to_100 entry must be an object")
+                continue
+            sid = m.get("id")
+            if m.get("resource_class") not in RESOURCE_CLASSES:
+                problems.append(
+                    f"{tid}/{sid}: unknown or missing resource_class "
+                    f"{m.get('resource_class')!r} (expected one of L/M/H/X)")
+            est = m.get("est_min")
+            if not isinstance(est, int) or isinstance(est, bool) or est < 1:
+                problems.append(
+                    f"{tid}/{sid}: est_min {est!r} must be a positive "
+                    "integer (minutes)")
     return problems
+
+
+def capacity_summary(tracks: list[dict]) -> dict:
+    """Lane 8 scheduling roll-up: P0 unblocker slices plus per-class
+    slice counts and total estimated minutes (non-ISOLATED tracks)."""
+    counts = {c: 0 for c in RESOURCE_CLASSES}
+    out = {"p0_unblockers": 0, "p0_in_flight": 0, "p0_ready": 0,
+           "class_counts": counts, "est_min_total": 0}
+    for t in tracks:
+        if not isinstance(t, dict) or t.get("status") == "ISOLATED":
+            continue
+        p0_track = t.get("priority") == "P0"
+        for m in t.get("missing_to_100", []) or []:
+            if not isinstance(m, dict):
+                continue
+            if m.get("resource_class") in counts:
+                counts[m["resource_class"]] += 1
+            est = m.get("est_min")
+            if isinstance(est, int) and not isinstance(est, bool) and est > 0:
+                out["est_min_total"] += est
+            if p0_track and m.get("state") in ("IN_FLIGHT", "READY_PARALLEL"):
+                out["p0_unblockers"] += 1
+                if m.get("state") == "IN_FLIGHT":
+                    out["p0_in_flight"] += 1
+                else:
+                    out["p0_ready"] += 1
+    return out
+
+
+def priority_pill(priority: object) -> str:
+    cls = PRIORITY_PILL_CLS.get(priority) if isinstance(priority, str) else None
+    if cls is None:
+        return ""
+    tip = PRIORITY_TIPS.get(priority, f"Priority {priority}")
+    return (f'<span class="pill {cls}" title="{_esc(tip)}">'
+            f"{_esc(priority)}</span>")
+
+
+def resource_pill(rclass: object, est_min: object) -> str:
+    if rclass not in RESOURCE_CLASSES:
+        return ""
+    spec = RESOURCE_SPECS[rclass]
+    est = (est_min if isinstance(est_min, int)
+           and not isinstance(est_min, bool) and est_min > 0 else None)
+    label = f"{rclass} · {est}m" if est is not None else str(rclass)
+    tip = f"Resource class {rclass} · {spec}"
+    if est is not None:
+        tip += f" · ~{est} min"
+    return (f'<span class="pill slate" title="{_esc(tip)}">'
+            f"{_esc(label)}</span>")
+
+
+def _node_pills_svg(x: int, y: int,
+                    pills: tuple[tuple[str, str, str, str, str], ...]
+                    ) -> tuple[str, int]:
+    """Compact SVG pill badges; returns (fragment, total width)."""
+    parts = []
+    cx = x
+    for label, bg, fg, bd, tip in pills:
+        w = int(len(label) * 6.2 + 16)
+        parts.append(
+            f'<g><title>{_esc(tip)}</title>'
+            f'<rect x="{cx}" y="{y}" width="{w}" height="15" rx="7.5" ry="7.5"'
+            f' fill="{bg}" stroke="{bd}" stroke-width="1"/>'
+            f'<text x="{cx + w / 2:.1f}" y="{y + 11}" font-size="8.5"'
+            f' font-weight="700" fill="{fg}" text-anchor="middle"'
+            f' letter-spacing="0.03em">{_esc(label)}</text></g>')
+        cx += w + 5
+    return "".join(parts), (cx - x - 5) if pills else 0
 
 
 def build_context(repo: Path, probe: bool,
@@ -1149,6 +1332,7 @@ def build_context(repo: Path, probe: bool,
         "commits": commits, "worktrees": worktrees, "remotes": remotes,
     }
     ctx["tracks"] = enrich_tracks(tracks, ctx)
+    ctx["capacity"] = capacity_summary(ctx["tracks"])
     counts = Counter()
     for t in ctx["tracks"]:
         for m in t.get("missing_to_100", []):
@@ -1636,11 +1820,14 @@ def render_tracks(ctx: dict) -> str:
     for t in tracks:
         eng = float(t["engine_pct"])
         prod = float(t["prod_pct"])
+        pri_pill = priority_pill(t.get("priority"))
         prod_kind = "prod"
         tags = " ".join(_esc(x) for x in t.get("invariants", []))
         delivered = "".join(f"<li>{_esc(d)}</li>" for d in t.get("delivered", []))
         missing = "".join(
-            f"<li>{slice_pill(m['state'])} {_esc(m['title'])}"
+            f"<li>{slice_pill(m['state'])} "
+            f"{resource_pill(m.get('resource_class'), m.get('est_min'))} "
+            f"{_esc(m['title'])}"
             + (f' <span class="t-tags">dep: {_esc(m.get("dep", ""))}</span>'
                if m.get("dep") and m["dep"] != "none" else "")
             + "</li>"
@@ -1656,7 +1843,7 @@ def render_tracks(ctx: dict) -> str:
             "<summary>"
             f'<span><span class="t-title">{_esc(t["title"])}</span><br>'
             f'<span class="t-tags">{tags}</span></span>'
-            f"<span>{status_pill(t['status'])}</span>"
+            f"<span>{status_pill(t['status'])}{(' ' + pri_pill) if pri_pill else ''}</span>"
             f'<span class="t-num pct">{eng:.0f}%{_mini_bar(eng, "engine")}</span>'
             f'<span class="t-num pct">{prod:.0f}%{_mini_bar(prod, prod_kind)}</span>'
             f'<span class="t-ev">{_esc(t["evidence"])}</span>'
@@ -1762,11 +1949,33 @@ def render_md(ctx: dict) -> str:
             f"| {t['title']} | {t['status']} | {float(t['engine_pct']):.0f}% | "
             f"{float(t['prod_pct']):.0f}% | {t['evidence']} | {t['blocker']} |")
     b = ctx["breakdown"]
+    cap = ctx.get("capacity") or capacity_summary(ctx["tracks"])
+    cc = cap["class_counts"]
     lines += ["",
               f"Work-breakdown audit: {b['in_flight']} IN_FLIGHT, "
               f"{b['ready_parallel']} READY_PARALLEL, {b['dep_gated']} DEP_GATED "
               f"across {b['incomplete_tracks']} incomplete tracks.",
               "",
+              f"Capacity and priority: P0 unblockers: {cap['p0_unblockers']} "
+              f"slices ({cap['p0_in_flight']} IN_FLIGHT, {cap['p0_ready']} "
+              f"READY_PARALLEL); class L {cc['L']}, M {cc['M']}, H {cc['H']}, "
+              f"X {cc['X']}; ~{cap['est_min_total']} min total "
+              "(H/X serialized on build lock).",
+              ""]
+    for t in ctx["tracks"]:
+        if t.get("status") == "DONE":
+            continue
+        rc_bits = []
+        for m in t.get("missing_to_100", []) or []:
+            if isinstance(m, dict) and m.get("resource_class"):
+                est = m.get("est_min")
+                rc_bits.append(
+                    f"{m['resource_class']}"
+                    + (f" {est}m" if isinstance(est, int) else ""))
+        lines.append(
+            f"- {t['id']}: {t.get('priority', 'n/a')} - {len(rc_bits)} "
+            f"slices [{', '.join(rc_bits) if rc_bits else 'complete'}]")
+    lines += ["",
               "## Recent master Landings",
               ""]
     for cmt in ctx["commits"]["recent"][:12]:
@@ -1794,6 +2003,7 @@ def render_snapshot(ctx: dict) -> dict:
     return {
         "schema_version": SCHEMA_VERSION,
         "generated_utc": ctx["generated_utc"],
+        "capacity": ctx.get("capacity") or capacity_summary(ctx["tracks"]),
         "dep_graph": {
             "layers": dict(sorted(dep_layers(ctx["tracks"]).items())),
             "working_now": dict(sorted(

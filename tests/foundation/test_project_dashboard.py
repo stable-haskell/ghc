@@ -126,8 +126,10 @@ class NegativeValidationTest(unittest.TestCase):
     def _base_track(self):
         return {"id": "t1", "title": "T", "status": "ACTIVE", "engine_pct": 10,
                 "prod_pct": 20, "evidence": "e", "blocker": "b",
+                "priority": "P1",
                 "missing_to_100": [{"id": "s1", "title": "S",
-                                    "state": "IN_FLIGHT"}]}
+                                    "state": "IN_FLIGHT",
+                                    "resource_class": "M", "est_min": 30}]}
 
     def test_missing_prod_pct_fails_closed(self):
         track = self._base_track()
@@ -404,6 +406,138 @@ class DependencyGraphTriadTest(unittest.TestCase):
         self.assertNotIn("https://", html)
         self.assertEqual(render.render_html(ctx), html)
         self.assertEqual(render.render_md(ctx), md)
+
+
+class PriorityResourceTriadTest(unittest.TestCase):
+    """+ / - / regression triad for Lane 8 priority + resource-class
+    metadata (INV-QUAL-007)."""
+
+    def _live_tracks(self):
+        return _live_context()["tracks"]
+
+    def test_positive_live_priorities_resources_and_pills_render(self):
+        ctx = _live_context()
+        tracks = ctx["tracks"]
+        self.assertEqual(render.breakdown_audit(tracks), [])
+        for t in tracks:
+            if t.get("status") == "DONE":
+                self.assertIn(t.get("priority", "DONE"), (None, "DONE"))
+            else:
+                self.assertIn(t.get("priority"), ("P0", "P1", "P2"))
+            for m in t.get("missing_to_100", []) or []:
+                self.assertIn(m.get("resource_class"), ("L", "M", "H", "X"))
+                self.assertIsInstance(m.get("est_min"), int)
+                self.assertGreater(m["est_min"], 0)
+        html = render.render_html(ctx)
+        # Track-card priority pills (P0 amber, P1 sky-blue, P2 slate).
+        self.assertIn('>P0<', html)
+        self.assertIn('>P1<', html)
+        self.assertIn('>P2<', html)
+        self.assertIn("Priority P0 - critical-path unblocker", html)
+        # Slice resource pills with CPU/RAM/est tooltip.
+        self.assertIn("Resource class M \u00b7 1-2c / 1.0 GB \u00b7 ~", html)
+        self.assertIn("Resource class X \u00b7 8c / 3.0 GB \u00b7 ~", html)
+        # Dependency Graph header strip + legend.
+        self.assertIn("Capacity &amp; Priority Summary:", html)
+        self.assertIn("P0 Unblockers:", html)
+        self.assertIn("H/X serialized on build lock", html)
+        # DAG nodes carry priority (track DAG) and class (slice DAG) pills.
+        self.assertIn('id="dag-tracks"', html)
+        self.assertIn('id="dag-slices"', html)
+        tracks_svg = render.render_dep_tracks_svg(ctx)
+        slices_svg = render.render_dep_slices_svg(ctx)
+        self.assertIn(">P0<", tracks_svg)
+        self.assertIn("\u00b7 M", slices_svg)
+        md = render.render_md(ctx)
+        self.assertIn("Capacity and priority:", md)
+        self.assertIn("cas-declscc: P0", md)
+        snap = render.render_snapshot(ctx)
+        cap = snap["capacity"]
+        self.assertGreater(cap["p0_unblockers"], 0)
+        self.assertEqual(
+            sum(cap["class_counts"].values()),
+            sum(len(t.get("missing_to_100", []) or []) for t in tracks
+                if t.get("status") != "ISOLATED"))
+        self.assertGreater(cap["est_min_total"], 0)
+
+    def test_negative_unknown_priority_or_resource_fails_closed(self):
+        base = {"id": "t1", "title": "T", "status": "ACTIVE", "engine_pct": 10,
+                "prod_pct": 20, "evidence": "e", "blocker": "b",
+                "priority": "P1",
+                "missing_to_100": [{"id": "s1", "title": "S",
+                                    "state": "READY_PARALLEL",
+                                    "resource_class": "M", "est_min": 30}]}
+        cases = []
+        bad_pri = dict(base, priority="P3")
+        cases.append((bad_pri, "priority"))
+        bad_missing_pri = dict(base)
+        del bad_missing_pri["priority"]
+        cases.append((bad_missing_pri, "priority"))
+        bad_rc = copy.deepcopy(base)
+        bad_rc["missing_to_100"][0]["resource_class"] = "Z"
+        cases.append((bad_rc, "resource_class"))
+        for bad_est in (0, -5, "30", 30.0, True, None):
+            bad = copy.deepcopy(base)
+            bad["missing_to_100"][0]["est_min"] = bad_est
+            cases.append((bad, "est_min"))
+        bad_missing_rc = copy.deepcopy(base)
+        del bad_missing_rc["missing_to_100"][0]["resource_class"]
+        cases.append((bad_missing_rc, "resource_class"))
+        for track, needle in cases:
+            problems = render.breakdown_audit([track])
+            self.assertTrue(any(needle in p for p in problems),
+                            f"{needle} must fail closed, got {problems}")
+        # DONE tracks must omit priority (or carry DONE); P0 on DONE fails.
+        done = dict(base, status="DONE", engine_pct=100, prod_pct=100,
+                    missing_to_100=[], priority="P0")
+        self.assertTrue(any("DONE" in p
+                            for p in render.breakdown_audit([done])))
+        done_ok = dict(done, priority="DONE")
+        self.assertEqual(render.breakdown_audit([done_ok]), [])
+        done_omitted = dict(done)
+        del done_omitted["priority"]
+        self.assertEqual(render.breakdown_audit([done_omitted]), [])
+
+    def test_regression_legacy_tracks_without_metadata_fail_audit(self):
+        # Pre-Lane-8 track data (no priority/resource_class/est_min) must
+        # fail the audit gate instead of rendering silently unprioritized.
+        legacy = copy.deepcopy(self._live_tracks())
+        for t in legacy:
+            t.pop("priority", None)
+            for m in t.get("missing_to_100", []) or []:
+                if isinstance(m, dict):
+                    m.pop("resource_class", None)
+                    m.pop("est_min", None)
+        problems = render.breakdown_audit(legacy)
+        self.assertTrue(any("priority" in p for p in problems))
+        self.assertTrue(any("resource_class" in p for p in problems))
+        self.assertTrue(any("est_min" in p for p in problems))
+
+    def test_regression_synthetic_p0_renders_both_dag_and_card(self):
+        ctx = _live_context()
+        synth = {"id": "synth-prio", "title": "Synthetic P0",
+                 "short_title": "Synth P0", "status": "ACTIVE",
+                 "engine_pct": 10, "prod_pct": 5, "evidence": "e",
+                 "blocker": "b", "depends_on": [], "priority": "P0",
+                 "missing_to_100": [{"id": "synth-slice", "title": "Synth work",
+                                     "state": "READY_PARALLEL", "dep": "none",
+                                     "resource_class": "H", "est_min": 90}]}
+        ctx["tracks"] = [t for t in ctx["tracks"]
+                         if t.get("status") != "ISOLATED"] + [synth]
+        ctx["capacity"] = render.capacity_summary(ctx["tracks"])
+        self.assertEqual(render.breakdown_audit(ctx["tracks"]), [])
+        tracks_svg = render.render_dep_tracks_svg(ctx)
+        self.assertIn('data-id="synth-prio"', tracks_svg)
+        self.assertIn(">P0<", tracks_svg)
+        slices_svg = render.render_dep_slices_svg(ctx)
+        self.assertIn('data-id="synth-slice"', slices_svg)
+        self.assertIn("H \u00b7 90m", slices_svg)
+        html = render.render_html(ctx)
+        self.assertIn('id="track-synth-prio"', html)
+        self.assertIn("Priority P0 - critical-path unblocker", html)
+        self.assertIn("Resource class H \u00b7 4-6c / 3.0 GB \u00b7 ~90 min",
+                      html)
+        self.assertIn("P0 Unblockers:", html)
 
 
 if __name__ == "__main__":
