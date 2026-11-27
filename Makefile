@@ -7534,6 +7534,18 @@ check-declscc-wave-sched: ## Build and run the parallel Decl-SCC wave scheduler 
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-wave-sched-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/declscc-wave-sched-check" +RTS -N2 -M512m -RTS
 
+.PHONY: check-declscc-boot-wave
+check-declscc-boot-wave: ## Build and run the Boot-207 wave planner + parallel cut-over bridge suite (47 checks, 207-node corpus, permutation-identical lowering)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/declscc-bootwave-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers \
+	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
+	  -main-is Main native-hs/declscc/DeclSccBootWaveBridgeCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-bootwave-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-boot-wave-check"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-boot-wave-check" +RTS -N2 -M512m -RTS
+
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
 	@nix develop --offline --ignore-environment -c python3 scripts/run_native_vs_jvm_bench.py $(BENCH_ARGS)
