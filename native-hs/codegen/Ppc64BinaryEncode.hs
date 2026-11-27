@@ -79,6 +79,14 @@
 -- shared-object loader
 -- (See Note [PowerPC64 dynamic JMP_SLOT/RELATIVE relocations]).
 --
+-- Slice 8 adds POWER10 ELFv2 128-bit quadword atomics (@PLQARX@,
+-- @PSTQCX.@) with an even-register-pair contract and 16-byte effective
+-- addresses (See Note [PowerPC64 quadword atomics and barriers]), the
+-- remaining barrier forms (@PISYNC@, @PNOP@ alongside the Slice 4
+-- @PLWSYNC@\/@PHWSYNC@), and POWER bit-count\/permute instructions
+-- (@PPOPCNTD@, @PCNTTZD@, @PCNTTZW@, @PBPERMD@)
+-- (See Note [PowerPC64 bit-count and permute]).
+--
 -- Note [PowerPC64 TOC access sequence]:
 -- An ELFv2 TOC slot at @tocBase + off@ is read with an @ADDIS@\/@LD@ pair
 -- through the TOC base pointer @%r2@ (which every kernel preserves):
@@ -243,6 +251,46 @@
 -- refusal.
 -- (See Note [PowerPC64 VSX quadword SIMD].)
 --
+-- Note [PowerPC64 quadword atomics and barriers]:
+-- Slice 8 models the POWER10 ELFv2 128-bit quadword load-reserve and
+-- store-conditional pair plus the remaining barrier forms. @PLQARX@
+-- (@PO=31@, @XO=276@, @Rc=0@) loads the 16-byte quadword at its indexed
+-- effective address into the even register pair @RTp:RTp+1@ and takes a
+-- 16-byte reservation; @PSTQCX@ (@PO=31@, @XO=182@, @Rc=1@) stores the
+-- even pair @RSp:RSp+1@ only when the reservation still covers the same
+-- 16-byte address, reporting success in @CR0@ (@EQ=1@) exactly like the
+-- Slice 4 word\/doubleword pair. An odd @RTp@\/@RSp@ fails closed at
+-- encode time (the pair would overlap a neighbour), a @PSTQCX@ without
+-- @Rc=1@ or a @PLQARX@ with @Rc=1@ fails closed at decode time, and a
+-- non-16-aligned effective address fails closed at run time
+-- (See Note [PowerPC64 atomic LL/SC and barriers]). @PISYNC@ (@PO=19@,
+-- @XO=150@, @BO=0@, @BI=0@, @LK=0@) is the instruction-synchronisation
+-- barrier and @PNOP@ (@ORI 0,0,0 = 0x60000000@) the ELFv2 cross-DSO call
+-- nop slot: a cross-DSO @PBL sym\@plt@ must be followed by @PNOP@ (the
+-- linker rewrites the slot to the @LD %r2@ TOC restore on a local bind),
+-- enforced by 'Ppc64SimOracle.checkPltNopSlots'.
+-- Corroborated against binutils\/QEMU\/OpenJDK opcode tables (@LQARX@
+-- @XO=276@, @STQCX@ @XO=182@) and the fixed @ISYNC=0x4C00012C@ encoding.
+-- (See Note [PowerPC64 bit-count and permute].)
+--
+-- Note [PowerPC64 bit-count and permute]:
+-- Slice 8 models the POWER population-count, count-trailing-zeros and
+-- bit-permute instructions over GPRs. @PPOPCNTD@ (@PO=31@, @XO=506@)
+-- counts the set bits of @RA@ into @RT@; @PCNTTZD@ (@PO=31@, @XO=570@)
+-- and @PCNTTZW@ (@PO=31@, @XO=538@) count the trailing zero bits of the
+-- doubleword and of the low word respectively (64 and 32 on a zero
+-- input); @PBPERMD@ (@PO=31@, @XO=252@) permutes @RA@ by @RB@ into @RT@.
+-- All four carry @Rc=0@: record forms fail closed. The single-source
+-- forms (@POPCNTD@\/@CNTTZD@\/@CNTTZW@) have no @RB@ operand, so a
+-- nonzero @RB@ field fails closed as reserved at decode time.
+-- 'bpermdRef' is the executable bit-permute contract: output bit @k@
+-- (0 = least significant) takes input bit @n@, where @n@ is the value of
+-- byte @(k `div` 8)@ of the selector (0 = least significant byte), and
+-- is zero when @n >= 64@. Corroborated against binutils\/QEMU\/LLVM
+-- opcode tables (@POPCNTD@ @XO=506@, @CNTTZD@ @XO=570@, @CNTTZW@
+-- @XO=538@, @BPERMD@ @XO=252@).
+-- (See Note [PowerPC64 quadword atomics and barriers].)
+--
 -- Note [PowerPC64 dynamic JMP_SLOT/RELATIVE relocations]:
 -- Slice 7 models the two ELFv2 dynamic relocation classes applied by the
 -- shared-object loader
@@ -313,6 +361,7 @@ module Ppc64BinaryEncode
   , checkLocalEntry6
   , localEntryStOther
   , stOtherLocalEntry
+  , bpermdRef
   , emPPC64
   , elfDataLSB
   , elfClass64
@@ -515,6 +564,14 @@ data PpcInstr
   | PFCMPU !Int !FReg !FReg -- ^ @BF,FRA,FRB@: unordered compare into @CR[BF]@
   | PFCFID !FReg !FReg -- ^ @FRT,FRB@: @FRT <- (double)(int64)FRB@
   | PFCTIDZ !FReg !FReg -- ^ @FRT,FRB@: @FRT <- (int64)FRB@, round to zero
+  | PLQARX !Reg !Reg !Reg -- ^ @RTp,RA,RB@: load quadword and reserve, @RTp@ even
+  | PSTQCX !Reg !Reg !Reg -- ^ @RSp,RA,RB@: store quadword conditional, @RSp@ even (@Rc=1@)
+  | PISYNC -- ^ instruction-synchronisation barrier
+  | PNOP -- ^ no-op (@ORI 0,0,0@), the ELFv2 cross-DSO call nop slot
+  | PPOPCNTD !Reg !Reg -- ^ @RT,RA@: population count doubleword
+  | PCNTTZD !Reg !Reg -- ^ @RT,RA@: count trailing zeros doubleword
+  | PCNTTZW !Reg !Reg -- ^ @RT,RA@: count trailing zeros word (low 32 bits)
+  | PBPERMD !Reg !Reg !Reg -- ^ @RT,RA,RB@: bit permute doubleword
   | PLabel !String
   | PComment !String
   deriving (Eq, Ord, Show)
@@ -595,6 +652,26 @@ encXRc xo t a b rc
 -- | X-form skeleton: @PO=31@, @XO@ 10 bits, @Rc=0@.
 encX :: Word16 -> Reg -> Reg -> Reg -> Maybe PEnc
 encX xo t a b = encXRc xo t a b False
+
+-- | Quadword X-form skeleton: like 'encXRc' but the target must be an
+-- even register (@RTp@\/@RSp@ names the pair @T:T+1@); an odd target
+-- fails closed (See Note [PowerPC64 quadword atomics and barriers]).
+encXEven :: Word16 -> Reg -> Reg -> Reg -> Bool -> Maybe PEnc
+encXEven xo t a b rc
+  | regNum t `mod` 2 /= 0 = Nothing
+  | otherwise = encXRc xo t a b rc
+
+-- | Single-source X-form skeleton (@POPCNTD@\/@CNTTZD@\/@CNTTZW@): the
+-- @RB@ field reads zero and @Rc=0@
+-- (See Note [PowerPC64 bit-count and permute]).
+encX1 :: Word16 -> Reg -> Reg -> Maybe PEnc
+encX1 xo t s
+  | not (validReg t) || not (validReg s) = Nothing
+  | otherwise = Just (PWord (le32
+      (31 `shiftL` 26
+        .|. fromIntegral (regNum t) `shiftL` 21
+        .|. fromIntegral (regNum s) `shiftL` 16
+        .|. fromIntegral xo `shiftL` 1)))
 
 -- | DS-form skeleton: 14-bit signed offset, low two bits must be zero.
 encDS :: Word8 -> Reg -> Int -> Reg -> Maybe PEnc
@@ -849,6 +926,14 @@ encodeInstr i = case i of
   PLDARX t a b -> fmap Just (encX 84 t a b)
   PSTWCX s a b -> fmap Just (encXRc 150 s a b True)
   PSTDCX s a b -> fmap Just (encXRc 214 s a b True)
+  PLQARX t a b -> fmap Just (encXEven 276 t a b False)
+  PSTQCX s a b -> fmap Just (encXEven 182 s a b True)
+  PISYNC -> Just (Just (PWord (le32 0x4C00012C)))
+  PNOP -> Just (Just (PWord (le32 0x60000000)))
+  PPOPCNTD t s -> fmap Just (encX1 506 t s)
+  PCNTTZD t s -> fmap Just (encX1 570 t s)
+  PCNTTZW t s -> fmap Just (encX1 538 t s)
+  PBPERMD t a b -> fmap Just (encX 252 t a b)
   PLXV t dq b -> fmap Just (encVQ False t dq b)
   PSTXV s dq b -> fmap Just (encVQ True s dq b)
   PXVADDDP t a b -> fmap Just (encVA 33 t a b)
@@ -1025,6 +1110,21 @@ stOtherLocalEntry other = case (other `shiftR` 5) .&. 7 of
   5 -> Just 32
   6 -> Just 64
   _ -> Nothing
+
+-- | The executable @PBPERMD@ contract: output bit @k@ (0 = least
+-- significant) takes input bit @n@, where @n@ is the value of byte
+-- @(k `div` 8)@ of the selector (byte 0 = least significant byte), and
+-- reads zero when @n >= 64@
+-- (See Note [PowerPC64 bit-count and permute]).
+bpermdRef :: Word64 -> Word64 -> Word64
+bpermdRef rs rb = foldl setIf 0 [0 .. 63]
+  where
+    setIf :: Word64 -> Int -> Word64
+    setIf acc k =
+      let n = fromIntegral ((rb `shiftR` (8 * (k `div` 8))) .&. 0xFF) :: Int
+      in if n < 64 && ((rs `shiftR` n) .&. 1) == 1
+        then acc .|. (1 `shiftL` k)
+        else acc
 
 -- | @EM_PPC64@ machine number.
 emPPC64 :: Word32

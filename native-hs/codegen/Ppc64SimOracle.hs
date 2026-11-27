@@ -51,6 +51,33 @@
 -- 'Ppc64BinaryEncode.resolveDynReloc'
 -- (See Note [PowerPC64 dynamic shared objects] in Ppc64Elf64Writer).
 --
+-- Slice 8 executes the POWER10 128-bit quadword atomics
+-- (See Note [PowerPC64 quadword atomics and barriers] in
+-- Ppc64BinaryEncode) with a 16-byte reservation width, the full barrier
+-- set (@lwsync@\/@hwsync@\/@isync@ plus the cross-DSO @nop@ slot) under
+-- the Java-memory-model release-acquire mapping
+-- (See Note [PowerPC64 JMM release-acquire mapping]), the POWER
+-- bit-count\/permute instructions
+-- (See Note [PowerPC64 bit-count and permute] in Ppc64BinaryEncode),
+-- and links two shared objects at once: 'loadProcDyn2' binds a consumer
+-- DSO's imports against a provider DSO's exports, while
+-- 'checkPltNopSlots' enforces the cross-DSO @bl sym\@plt@ nop-slot rule.
+--
+-- Note [PowerPC64 JMM release-acquire mapping]:
+-- The Slice 8 barriers map onto Java-memory-model ordering the way the
+-- ELFv2 ABI intends POWER synchronization for managed runtimes:
+-- @lwsync@ is the cumulative lightweight barrier behind volatile-release
+-- stores and volatile-acquire loads, @hwsync@ (@sync@) the full barrier
+-- behind sequentially-consistent (@volatile@ read-write) fences, and an
+-- acquire load pairs the data load with a control dependency plus
+-- @isync@. The single-threaded oracle executes every barrier as an
+-- order-preserving no-op, which is exactly the sequential projection of
+-- that mapping: no reordering is observable, so the message-passing
+-- litmus (release store of @data@, @lwsync@, release store of @flag@
+-- versus acquire load of @flag@, @isync@, load of @data@) must report
+-- the flag if and only if the data is visible. The @gJmm8@ suite pins
+-- both litmus outcomes through this oracle.
+--
 -- Note [PowerPC64 TLS thread-pointer simulation]:
 -- The oracle models the ELFv2 thread pointer as an ordinary register
 -- value: 'loadProcFullTP' takes the @%r13@ value alongside the TOC
@@ -95,21 +122,24 @@ module Ppc64SimOracle
   , loadProcMulti
   , DynLayout (..)
   , loadProcDyn
+  , loadProcDyn2
+  , checkPltNopSlots
   ) where
 
-import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, xor)
+import Data.Bits ((.&.), (.|.), complement, countTrailingZeros, popCount, shiftL, shiftR, xor)
 import Data.Int (Int16, Int32, Int64)
-import Data.List (nub)
+import Data.List (isPrefixOf, nub)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word16, Word32, Word64)
 import GHC.Float (castDoubleToWord64, castWord64ToDouble, double2Float, float2Double)
 
 import Ppc64BinaryEncode
-  ( PpcInstr
+  ( PpcInstr (..)
   , PEnc (..)
   , PRelocKind (..)
   , DynRela (..)
+  , bpermdRef
   , collectLabels
   , encodeProc
   , resolveReloc
@@ -265,8 +295,15 @@ data MicroOp
   | MLdarx !Int !Int !Int -- ^ RT, RA, RB: load doubleword and reserve
   | MStwcx !Int !Int !Int -- ^ RS, RA, RB: store word conditional
   | MStdcx !Int !Int !Int -- ^ RS, RA, RB: store doubleword conditional
+  | MLqarx !Int !Int !Int -- ^ RTp, RA, RB: load quadword and reserve (RTp even)
+  | MStqcx !Int !Int !Int -- ^ RSp, RA, RB: store quadword conditional (RSp even)
   | MLwsync -- ^ lightweight barrier (ordering no-op)
   | MHwsync -- ^ heavyweight barrier (ordering no-op)
+  | MIsync -- ^ instruction-synchronisation barrier (ordering no-op)
+  | MPopcntd !Int !Int -- ^ RT, RA: population count doubleword
+  | MCnttzd !Int !Int -- ^ RT, RA: count trailing zeros doubleword
+  | MCnttzw !Int !Int -- ^ RT, RA: count trailing zeros word (low 32 bits)
+  | MBpermd !Int !Int !Int -- ^ RT, RA, RB: bit permute doubleword
   | MPldPc !Int !Int64 -- ^ RT, PC-relative byte displacement
   | MPstPc !Int !Int64 -- ^ RS, PC-relative byte displacement
   deriving (Eq, Show)
@@ -345,17 +382,23 @@ decodeAt code pc = do
           bi = field w 16
           xo = fromIntegral ((w `shiftR` 1) .&. 0x3FF) :: Int
           lk = w .&. 1
-      if bo /= 20 || bi /= 0
-        then Left "ppc64: unsupported XL form (want BLR/BCTR)"
-        else Right ()
-      if xo /= 16 && xo /= 528
-        then Left "ppc64: unsupported XL form (want BLR/BCTR)"
-        else Right ()
-      if xo == 16
-        then if lk /= 0
-          then Left "ppc64: unsupported XL form (want BLR/BCTR)"
-          else Right MBlr
-        else Right (MBctr (lk == 1))
+      if xo == 150
+        then do
+          if bo /= 0 || bi /= 0 || lk /= 0
+            then Left "ppc64: ISYNC with nonzero BO/BI/LK"
+            else Right MIsync
+        else do
+          if bo /= 20 || bi /= 0
+            then Left "ppc64: unsupported XL form (want BLR/BCTR)"
+            else Right ()
+          if xo /= 16 && xo /= 528
+            then Left "ppc64: unsupported XL form (want BLR/BCTR)"
+            else Right ()
+          if xo == 16
+            then if lk /= 0
+              then Left "ppc64: unsupported XL form (want BLR/BCTR)"
+              else Right MBlr
+            else Right (MBctr (lk == 1))
     1 -> do
       suffix <- mapM fetchByte [4 .. 7]
       decodePref w (get32 suffix)
@@ -441,6 +484,13 @@ decodeAt code pc = do
           if rc /= 1
             then Left "ppc64: store-conditional without Rc=1"
             else Right (MStdcx rt ra rb)
+        182 -> do
+          if rc /= 1
+            then Left "ppc64: store-conditional without Rc=1"
+            else Right ()
+          if rt `mod` 2 /= 0
+            then Left "ppc64: STQCX with odd RSp register pair"
+            else Right (MStqcx rt ra rb)
         598 -> do
           if rc /= 0
             then Left "ppc64: record (@Rc=1@) form unsupported"
@@ -466,6 +516,23 @@ decodeAt code pc = do
             794 -> Right (MSrad rt ra rb)
             20 -> Right (MLwarx rt ra rb)
             84 -> Right (MLdarx rt ra rb)
+            276 -> do
+              if rt `mod` 2 /= 0
+                then Left "ppc64: LQARX with odd RTp register pair"
+                else Right (MLqarx rt ra rb)
+            506 -> do
+              if rb /= 0
+                then Left "ppc64: POPCNTD with nonzero RB"
+                else Right (MPopcntd rt ra)
+            570 -> do
+              if rb /= 0
+                then Left "ppc64: CNTTZD with nonzero RB"
+                else Right (MCnttzd rt ra)
+            538 -> do
+              if rb /= 0
+                then Left "ppc64: CNTTZW with nonzero RB"
+                else Right (MCnttzw rt ra)
+            252 -> Right (MBpermd rt ra rb)
             179 -> do
               if ra /= 0
                 then Left "ppc64: MFVSRD with nonzero RA"
@@ -894,6 +961,51 @@ loadProcDyn base lay externs
     leBytes :: Word64 -> [Word8]
     leBytes v = [fromIntegral ((v `shiftR` (8 * k)) .&. 0xFF) | k <- [0 .. 7]]
 
+-- | Load two shared objects modelling one cross-DSO link: the
+-- provider at @baseA@ (which must need no imports) and the consumer at
+-- @baseB@ whose @bindNames@ imports resolve against the provider's
+-- exports. Fails closed when a bound name is missing from the provider,
+-- when a consumer import is left unbound, or when either image fails
+-- its own 'loadProcDyn' validation
+-- (See Note [PowerPC64 dynamic shared objects] in Ppc64Elf64Writer).
+loadProcDyn2 :: Word64 -> DynLayout -> Word64 -> DynLayout -> [String]
+  -> Either String Prog
+loadProcDyn2 baseA layA baseB layB bindNames = do
+  progA <- loadProcDyn baseA layA []
+  externs <- mapM (bindOne progA) bindNames
+  progB <- loadProcDyn baseB layB externs
+  Right (Prog (Map.union (progCode progB) (progCode progA))
+    (Map.union (progSyms progB) (progSyms progA)))
+  where
+    bindOne :: Prog -> String -> Either String (String, Word64)
+    bindOne prog n = case Map.lookup n (progSyms prog) of
+      Just addr -> Right (n, addr)
+      Nothing -> Left ("ppc64: cross-DSO unresolved import " ++ n)
+
+-- | Enforce the ELFv2 cross-DSO call nop-slot rule on one kernel: every
+-- @PBL@ targeting a @plt@-prefixed stub must be followed (past labels
+-- and comments) by @PNOP@, the slot the linker rewrites to the @LD %r2@
+-- TOC restore on a local bind. A cross-DSO @bl sym\@plt@ followed by
+-- anything else fails closed
+-- (See Note [PowerPC64 quadword atomics and barriers] in
+-- Ppc64BinaryEncode).
+checkPltNopSlots :: [PpcInstr] -> Either String ()
+checkPltNopSlots = go
+  where
+    go :: [PpcInstr] -> Either String ()
+    go [] = Right ()
+    go (PBL l : rest)
+      | "plt" `isPrefixOf` l = case skipMeta rest of
+          (PNOP : _) -> go rest
+          _ -> Left
+            ("ppc64: non-nop instruction after cross-DSO bl call " ++ l)
+      | otherwise = go rest
+    go (_ : rest) = go rest
+    skipMeta :: [PpcInstr] -> [PpcInstr]
+    skipMeta (PLabel _ : xs) = skipMeta xs
+    skipMeta (PComment _ : xs) = skipMeta xs
+    skipMeta xs = xs
+
 -- | Look up an entry label.
 entryAddr :: Prog -> String -> Maybe Word64
 entryAddr prog l = Map.lookup l (progSyms prog)
@@ -1140,6 +1252,24 @@ execOp op cpu = case op of
           then writeMem64 cpu ea (readReg cpu s)
           else cpu
     Right (advance ((setCr0 cpu1 (if ok then 2 else 0)){cpuRsv = Nothing}))
+  MLqarx t a b -> do
+    let ea = idxEA cpu a b
+    if ea `mod` 16 /= 0
+      then Left "ppc64: unaligned quadword-reserve address"
+      else Right ()
+    let (lo, hi) = readMem128 cpu ea
+        cpu1 = writeReg (writeReg cpu t lo) (t + 1) hi
+    Right (advance (cpu1{cpuRsv = Just (ea, 16)}))
+  MStqcx s a b -> do
+    let ea = idxEA cpu a b
+    if ea `mod` 16 /= 0
+      then Left "ppc64: unaligned quadword-conditional address"
+      else Right ()
+    let ok = cpuRsv cpu == Just (ea, 16)
+        cpu1 = if ok
+          then writeMem128 cpu ea (readReg cpu s, readReg cpu (s + 1))
+          else cpu
+    Right (advance ((setCr0 cpu1 (if ok then 2 else 0)){cpuRsv = Nothing}))
   MLxv t a d -> do
     let base = if a == 0 then 0 else readReg cpu a
         ea = base + fromIntegral d
@@ -1184,6 +1314,19 @@ execOp op cpu = case op of
     in Right (advance (writeVReg cpu t (vcmpge alo blo, vcmpge ahi bhi)))
   MLwsync -> Right (advance cpu)
   MHwsync -> Right (advance cpu)
+  MIsync -> Right (advance cpu)
+  MPopcntd t s ->
+    Right (advance (writeReg cpu t (fromIntegral (popCount (readReg cpu s)))))
+  MCnttzd t s ->
+    Right (advance (writeReg cpu t
+      (fromIntegral (countTrailingZeros (readReg cpu s)))))
+  MCnttzw t s ->
+    let w32 = fromIntegral (readReg cpu s .&. 0xFFFFFFFF) :: Word32
+    in Right (advance (writeReg cpu t
+      (fromIntegral (countTrailingZeros w32))))
+  MBpermd t a b ->
+    Right (advance (writeReg cpu t
+      (bpermdRef (readReg cpu a) (readReg cpu b))))
   MFrsp t b ->
     let d = castWord64ToDouble (readFReg cpu b)
     in Right (advance (writeFReg cpu t

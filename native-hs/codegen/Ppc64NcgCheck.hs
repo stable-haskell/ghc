@@ -129,6 +129,33 @@
 --   time;
 -- * @gRegression7@: Slice 7 regression pins (permute kernel bytes and
 --   execution, PLT tail-call execution, Dyn7 image head and layout).
+-- * @gEncode8@: Slice 8 byte-exact encoder goldens (quadword
+--   load-reserve\/store-conditional with the even-pair contract,
+--   @ISYNC@, @PNOP@, population-count, count-trailing-zeros and
+--   bit-permute, plus the decode round trip);
+-- * @gAtomic8@: Slice 8 differential quadword CAS checks (success and
+--   mismatch paths with memory pins, even-pair register pins, the
+--   @lwsync@ release framing);
+-- * @gBitcount8@: Slice 8 differential bit-count\/permute checks
+--   (@popcntd@\/@cnttzd@\/@cnttzw@\/@bpermd@ against hardcoded
+--   expectations, plus direct @bpermdRef@ contract pins);
+-- * @gJmm8@: Slice 8 Java-memory-model message-passing litmus through
+--   the oracle (release writer, acquire reader, both outcomes, stack
+--   preservation and barrier presence);
+-- * @gDyn8@: Slice 8 cross-DSO link checks (the provider\/consumer
+--   @ET_DYN@ pair, TOC save\/restore around the cross-DSO @bl sym\@plt@
+--   with its @nop@ slot, @RELATIVE@ rebasing and @JMP_SLOT@ binding
+--   across objects, exact symbols\/@st_other@\/relocations\/@.got@
+--   bytes and @.plt@ shapes);
+-- * @gNeg8@: Slice 8 negative fail-closed checks: odd quadword register
+--   pairs at encode and decode time, missing @Rc=1@ on @stqcx.@,
+--   reserved @SYNC L@ bits and nonzero @ISYNC@\/single-source @RB@
+--   fields at decode time, unaligned 16-byte effective addresses at run
+--   time, non-@nop@ instructions after cross-DSO @bl@ calls, unbound
+--   cross-DSO imports, and corrupt Dyn8 images at verify time;
+-- * @gRegression8@: Slice 8 regression pins (quadword CAS and bit-mix
+--   kernel bytes and execution, cross-DSO call execution, Dyn8A\/Dyn8B
+--   image heads and layout).
 module Main (main) where
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.), xor, complement)
@@ -3747,6 +3774,671 @@ gRegression7 =
     le64list7 v = [fromIntegral ((v `shiftR` (8 * k)) .&. 0xFF)
                   | k <- [0 :: Int .. 7]]
 
+-- ---------------------------------------------------------------------------
+-- Slice 8 kernels: quadword CAS, bit-count/permute, MP litmus, DSO pair.
+-- ---------------------------------------------------------------------------
+
+-- | 16-byte quadword CAS address and message-passing litmus addresses.
+qcasAddr, mpData, mpFlag :: Word64
+qcasAddr = 0xC100
+mpData = 0xC200
+mpFlag = 0xC208
+
+-- | 128-bit compare-and-swap leaf: @%r3@ is the 16-byte-aligned address,
+-- @%r4:%r5@ the expected (lo, hi) pair, @%r6:%r7@ the new (lo, hi)
+-- pair; returns 1 on success and 0 on a mismatch. The store side is
+-- release-framed with @lwsync@
+-- (See Note [PowerPC64 quadword atomics and barriers] in
+-- Ppc64BinaryEncode).
+qcasKernel :: [PpcInstr]
+qcasKernel =
+  [ PLabel "qcas"
+  , PLQARX r8 r3 r0
+  , PCMPD 0 r8 r4
+  , PBC 12 2 "qeq_lo"
+  , PLI r3 0
+  , PBLR
+  , PLabel "qeq_lo"
+  , PCMPD 0 r9 r5
+  , PBC 12 2 "qeq_hi"
+  , PLI r3 0
+  , PBLR
+  , PLabel "qeq_hi"
+  , PLWSYNC
+  , PSTQCX r6 r3 r0
+  , PBC 12 2 "qok"
+  , PLI r3 0
+  , PBLR
+  , PLabel "qok"
+  , PLI r3 1
+  , PBLR
+  ]
+
+-- | Run @qcasKernel@ at @addr@ with expected\/new pairs and a preset
+-- memory image.
+runQcas8 :: Word64 -> (Word64, Word64) -> (Word64, Word64)
+  -> (Word64, Word64) -> Either String Cpu
+runQcas8 addr (expLo, expHi) (newLo, newHi) (curLo, curHi) = do
+  prog <- loadProc codeBase qcasKernel
+  e <- maybe (Left "ppc64-check: no qcas entry") Right
+    (entryAddr prog "qcas")
+  runProcFMem prog e
+    [(3, addr), (4, expLo), (5, expHi), (6, newLo), (7, newHi)]
+    [] [(addr, curLo), (addr + 8, curHi)] stackPtr 2000000
+
+-- | Bit-count\/permute leaf: @%r4@ is the input, @%r8@ the permute
+-- selector; results land in @%r3@ (@popcntd@), @%r5@ (@cnttzd@),
+-- @%r6@ (@cnttzw@) and @%r7@ (@bpermd@).
+bitmixKernel :: [PpcInstr]
+bitmixKernel =
+  [ PLabel "bitmix"
+  , PPOPCNTD r3 r4
+  , PCNTTZD r5 r4
+  , PCNTTZW r6 r4
+  , PBPERMD r7 r4 r8
+  , PBLR
+  ]
+
+-- | Run @bitmixKernel@ with the input and selector.
+runBitmix8 :: Word64 -> Word64 -> Either String Cpu
+runBitmix8 x sel = do
+  prog <- loadProc codeBase bitmixKernel
+  e <- maybe (Left "ppc64-check: no bitmix entry") Right
+    (entryAddr prog "bitmix")
+  runProcFMem prog e [(4, x), (8, sel)] [] [] stackPtr 2000000
+
+-- | Message-passing release writer: store @data@, @lwsync@, store @flag@
+-- (See Note [PowerPC64 JMM release-acquire mapping] in Ppc64SimOracle).
+mpWriterKernel :: [PpcInstr]
+mpWriterKernel =
+  [ PLabel "mpw"
+  , PLI r3 1
+  , PSTD r3 0 r4
+  , PLWSYNC
+  , PSTD r3 0 r5
+  , PBLR
+  ]
+
+-- | Message-passing acquire reader: load @flag@ and, when it is set,
+-- cross an @isync@ acquire barrier before loading @data@.
+mpReaderKernel :: [PpcInstr]
+mpReaderKernel =
+  [ PLabel "mpr"
+  , PLD r3 0 r5
+  , PLI r6 0
+  , PCMPD 0 r3 r6
+  , PBC 12 1 "mpr_acq"
+  , PLI r3 0
+  , PBLR
+  , PLabel "mpr_acq"
+  , PISYNC
+  , PLD r3 0 r4
+  , PBLR
+  ]
+
+-- | Run the release writer against a zeroed litmus image.
+runMpWriter8 :: Either String Cpu
+runMpWriter8 = do
+  prog <- loadProc codeBase mpWriterKernel
+  e <- maybe (Left "ppc64-check: no mpw entry") Right
+    (entryAddr prog "mpw")
+  runProcFMem prog e [(4, mpData), (5, mpFlag)] []
+    [(mpData, 0), (mpFlag, 0)] stackPtr 2000000
+
+-- | Run the acquire reader against @mem@.
+runMpReader8 :: [(Word64, Word64)] -> Either String Cpu
+runMpReader8 mem = do
+  prog <- loadProc codeBase mpReaderKernel
+  e <- maybe (Left "ppc64-check: no mpr entry") Right
+    (entryAddr prog "mpr")
+  runProcFMem prog e [(4, mpData), (5, mpFlag)] [] mem stackPtr 2000000
+
+-- | The provider DSO's local service: @%r3 <- 42@.
+svcAKernel :: [PpcInstr]
+svcAKernel = [PLabel "svcA", PLI r3 42, PBLR]
+
+-- | Framed intra-DSO caller of @svcA@ through its @.plt@ stub.
+callSvcPKernel :: [PpcInstr]
+callSvcPKernel =
+  [ PLabel "callSvcP"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PBL "pltSvcA"
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Framed cross-DSO caller of @svcA@: saves the TOC @%r2@, calls
+-- through the @.plt@ stub with the @nop@ restore slot the linker
+-- rewrites on a local bind, then restores @%r2@
+-- (See Note [PowerPC64 quadword atomics and barriers] in
+-- Ppc64BinaryEncode).
+useSvcKernel :: [PpcInstr]
+useSvcKernel =
+  [ PLabel "useSvc"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PSTD r2 24 r1
+  , PBL "pltSvcA"
+  , PNOP
+  , PLD r2 24 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | The Slice 8 provider shared-object functions in emission order.
+dynFuncs8A :: [(String, [PpcInstr])]
+dynFuncs8A =
+  [("qcas", qcasKernel), ("bitmix", bitmixKernel)
+  ,("svcA", svcAKernel), ("callSvcP", callSvcPKernel)]
+
+-- | Slice 8 provider function extents, derived from the assembler
+-- (single source of truth for the @GotRelative@ slots).
+dynExts8A :: [(String, Int, Int)]
+dynExts8A = case assembleText dynFuncs8A of
+  Right (_, exts, _) -> exts
+  Left _ -> []
+
+-- | @.text@ offset of a Slice 8 provider function (@-1@ when absent).
+dynOff8A :: String -> Int
+dynOff8A n = case lookup n [(m, o) | (m, o, _) <- dynExts8A] of
+  Just o -> o
+  Nothing -> -1
+
+-- | Slice 8 provider @.got@ slots: one rebased link-base-0 @svcA@
+-- address plus one @JMP_SLOT@ for the intra-DSO PLT call.
+gotSpecs8A :: [(String, Int, GotKind)]
+gotSpecs8A =
+  [ ("relSvc", 0, GotRelative (dynOff8A "svcA"))
+  , ("pltSvcA", 8, GotJump "svcA")
+  ]
+
+-- | Slice 8 provider @.plt@ stubs.
+pltSyms8A :: [String]
+pltSyms8A = ["pltSvcA"]
+
+-- | Slice 8 provider exports: @svcA@ carries the dual-entry
+-- @.localentry 8@ prologue skip.
+exports8A :: [(String, Int)]
+exports8A = [("qcas", 0), ("bitmix", 0), ("svcA", 8), ("callSvcP", 0)]
+
+-- | Slice 8 provider imports: none (the provider is self-contained).
+imports8A :: [String]
+imports8A = []
+
+-- | The Slice 8 provider shared object.
+fullObj8A :: Either String B.ByteString
+fullObj8A = emitPpc64DynObj dynFuncs8A gotSpecs8A pltSyms8A exports8A imports8A
+
+-- | The verified Slice 8 provider layout for the dynamic loader.
+dynLayout8A :: Either String DynLayout
+dynLayout8A = do
+  bs <- fullObj8A
+  (obj, _) <- verifyPpc64DynObj bs
+  Right (DynLayout (pdoText obj) (pdoFuncs obj)
+    (fromIntegral (pdoGotLink obj)) (pdoGot obj)
+    (fromIntegral (pdoPltLink obj)) (pdoPlt obj) (pdoRelas obj))
+
+-- | The Slice 8 consumer shared-object functions in emission order.
+dynFuncs8B :: [(String, [PpcInstr])]
+dynFuncs8B = [("useSvc", useSvcKernel)]
+
+-- | Slice 8 consumer @.got@ slots: one @JMP_SLOT@ for the cross-DSO
+-- @svcA@ call.
+gotSpecs8B :: [(String, Int, GotKind)]
+gotSpecs8B = [("pltSvcA", 0, GotJump "svcA")]
+
+-- | Slice 8 consumer @.plt@ stubs.
+pltSyms8B :: [String]
+pltSyms8B = ["pltSvcA"]
+
+-- | Slice 8 consumer exports and imports.
+exports8B :: [(String, Int)]
+exports8B = [("useSvc", 0)]
+
+-- | Slice 8 consumer imports.
+imports8B :: [String]
+imports8B = ["svcA"]
+
+-- | The Slice 8 consumer shared object.
+fullObj8B :: Either String B.ByteString
+fullObj8B = emitPpc64DynObj dynFuncs8B gotSpecs8B pltSyms8B exports8B imports8B
+
+-- | The verified Slice 8 consumer layout for the dynamic loader.
+dynLayout8B :: Either String DynLayout
+dynLayout8B = do
+  bs <- fullObj8B
+  (obj, _) <- verifyPpc64DynObj bs
+  Right (DynLayout (pdoText obj) (pdoFuncs obj)
+    (fromIntegral (pdoGotLink obj)) (pdoGot obj)
+    (fromIntegral (pdoPltLink obj)) (pdoPlt obj) (pdoRelas obj))
+
+-- | Load addresses: the provider and consumer DSOs slide apart so their
+-- @.text@\/@.got@\/@.plt@ ranges never overlap.
+dynBase8A, dynBase8B :: Word64
+dynBase8A = 0x30000
+dynBase8B = 0x50000
+
+-- | Sentinel TOC value: the cross-DSO caller must preserve @%r2@.
+tocSentinel8 :: Word64
+tocSentinel8 = 0x12345678ABCDEF00
+
+-- | Run @label@ of the provider DSO loaded at @dynBase8A@.
+runSvcA8 :: String -> [(Int, Word64)] -> Either String Cpu
+runSvcA8 label regs = do
+  lay <- dynLayout8A
+  prog <- loadProcDyn dynBase8A lay []
+  let gotBase = dynBase8A + dynGotAddr lay
+      gotMem = gotImage7 prog gotBase (length (dynGotBytes lay) `div` 8)
+  e <- maybe (Left "ppc64-check: no svcA entry") Right
+    (entryAddr prog label)
+  runProcFMem prog e regs [] gotMem stackPtr 2000000
+
+-- | Run the consumer's cross-DSO @useSvc@ with the provider bound at
+-- @dynBase8A@, seeding both post-relocation @.got@ images.
+runUseSvc8 :: [(Int, Word64)] -> Either String Cpu
+runUseSvc8 regs = do
+  layA <- dynLayout8A
+  layB <- dynLayout8B
+  prog <- loadProcDyn2 dynBase8A layA dynBase8B layB ["svcA"]
+  e <- maybe (Left "ppc64-check: no useSvc entry") Right
+    (entryAddr prog "useSvc")
+  let gotA = dynBase8A + dynGotAddr layA
+      gotB = dynBase8B + dynGotAddr layB
+      gotMem = gotImage7 prog gotA (length (dynGotBytes layA) `div` 8)
+        ++ gotImage7 prog gotB (length (dynGotBytes layB) `div` 8)
+  runProcFMem prog e regs [] gotMem stackPtr 2000000
+
+-- ---------------------------------------------------------------------------
+-- Slice 8 encoder goldens.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 8 byte-exact encoder goldens (hand-derived from the field
+-- layout in Notes [PowerPC64 quadword atomics and barriers] and
+-- [PowerPC64 bit-count and permute] in Ppc64BinaryEncode).
+gEncode8 :: [Check]
+gEncode8 =
+  [ ("s8-lqarx", encB (PLQARX r4 r3 r2)
+      == Just [0x28, 0x12, 0x83, 0x7C])
+  , ("s8-stqcx", encB (PSTQCX r6 r3 r2)
+      == Just [0x6D, 0x11, 0xC3, 0x7C])
+  , ("s8-isync", encB PISYNC == Just [0x2C, 0x01, 0x00, 0x4C])
+  , ("s8-nop", encB PNOP == Just [0x00, 0x00, 0x00, 0x60])
+  , ("s8-popcntd", encB (PPOPCNTD r3 r4)
+      == Just [0xF4, 0x03, 0x64, 0x7C])
+  , ("s8-cnttzd", encB (PCNTTZD r3 r4)
+      == Just [0x74, 0x04, 0x64, 0x7C])
+  , ("s8-cnttzw", encB (PCNTTZW r3 r4)
+      == Just [0x34, 0x04, 0x64, 0x7C])
+  , ("s8-bpermd", encB (PBPERMD r3 r4 r5)
+      == Just [0xF8, 0x29, 0x64, 0x7C])
+  , ("s8-len-lqarx", instrLen (PLQARX r4 r3 r2) == 4)
+  , ("s8-len-stqcx", instrLen (PSTQCX r6 r3 r2) == 4)
+  , ("s8-len-isync", instrLen PISYNC == 4)
+  , ("s8-len-nop", instrLen PNOP == 4)
+  , ("s8-decode-lqarx",
+      decodeAt (Map.fromList (w8 0x7C831228)) codeBase
+        == Right (MLqarx 4 3 2))
+  , ("s8-decode-stqcx",
+      decodeAt (Map.fromList (w8 0x7CC3116D)) codeBase
+        == Right (MStqcx 6 3 2))
+  , ("s8-decode-isync",
+      decodeAt (Map.fromList (w8 0x4C00012C)) codeBase
+        == Right MIsync)
+  , ("s8-decode-nop",
+      decodeAt (Map.fromList (w8 0x60000000)) codeBase
+        == Right (MOri 0 0 0))
+  , ("s8-decode-popcntd",
+      decodeAt (Map.fromList (w8 0x7C6403F4)) codeBase
+        == Right (MPopcntd 3 4))
+  , ("s8-decode-cnttzd",
+      decodeAt (Map.fromList (w8 0x7C640474)) codeBase
+        == Right (MCnttzd 3 4))
+  , ("s8-decode-cnttzw",
+      decodeAt (Map.fromList (w8 0x7C640434)) codeBase
+        == Right (MCnttzw 3 4))
+  , ("s8-decode-bpermd",
+      decodeAt (Map.fromList (w8 0x7C6429F8)) codeBase
+        == Right (MBpermd 3 4 5))
+  ]
+  where
+    -- | Little-endian bytes of a hand-crafted word at 'codeBase'.
+    w8 :: Word32 -> [(Word64, Word8)]
+    w8 w =
+      [ (codeBase + fromIntegral k,
+         fromIntegral ((w `shiftR` (8 * k)) .&. 0xFF))
+      | k <- [0 .. 3 :: Int] ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 8 differential quadword CAS checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 8 differential quadword CAS checks: the success path stores
+-- the new pair and reports 1, the low- and high-mismatch paths report
+-- 0 without touching memory, the even pair loads visibly, and the
+-- store side carries its @lwsync@ release framing.
+gAtomic8 :: [Check]
+gAtomic8 =
+  [ ("s8-qcas-success", fmap (`readReg` 3) runOk8 == Right 1)
+  , ("s8-qcas-success-lo", fmap (`readMem64` qcasAddr) runOk8
+      == Right 9)
+  , ("s8-qcas-success-hi", fmap (`readMem64` (qcasAddr + 8)) runOk8
+      == Right 10)
+  , ("s8-qcas-pair-lo", fmap (`readReg` 8) runOk8 == Right 1)
+  , ("s8-qcas-pair-hi", fmap (`readReg` 9) runOk8 == Right 2)
+  , ("s8-qcas-mismatch-lo", fmap (`readReg` 3)
+      (runQcas8 qcasAddr (0, 2) (9, 10) (1, 2)) == Right 0)
+  , ("s8-qcas-mismatch-lo-mem", fmap (`readMem64` qcasAddr)
+      (runQcas8 qcasAddr (0, 2) (9, 10) (1, 2)) == Right 1)
+  , ("s8-qcas-mismatch-hi", fmap (`readReg` 3)
+      (runQcas8 qcasAddr (1, 0) (9, 10) (1, 2)) == Right 0)
+  , ("s8-qcas-mismatch-hi-mem", fmap (`readMem64` (qcasAddr + 8))
+      (runQcas8 qcasAddr (1, 0) (9, 10) (1, 2)) == Right 2)
+  , ("s8-qcas-release-sync", (PLWSYNC `elem` qcasKernel))
+  ]
+  where
+    runOk8 :: Either String Cpu
+    runOk8 = runQcas8 qcasAddr (1, 2) (9, 10) (1, 2)
+
+-- ---------------------------------------------------------------------------
+-- Slice 8 differential bit-count/permute checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 8 differential bit-count checks: @0x8000000000000100@ has two
+-- set bits and eight trailing zeros (eight in the low word too), and
+-- selecting bit 8 into every output bit yields all ones; zero yields
+-- the @64@\/@32@ counts and a zero permute.
+gBitcount8 :: [Check]
+gBitcount8 =
+  [ ("s8-pop-two", fmap (`readReg` 3) runMix8 == Right 2)
+  , ("s8-ctzd-eight", fmap (`readReg` 5) runMix8 == Right 8)
+  , ("s8-ctzw-eight", fmap (`readReg` 6) runMix8 == Right 8)
+  , ("s8-bperm-ones", fmap (`readReg` 7) runMix8
+      == Right 0xFFFFFFFFFFFFFFFF)
+  , ("s8-pop-zero", fmap (`readReg` 3) runZero8 == Right 0)
+  , ("s8-ctzd-zero", fmap (`readReg` 5) runZero8 == Right 64)
+  , ("s8-ctzw-zero", fmap (`readReg` 6) runZero8 == Right 32)
+  , ("s8-bperm-zero", fmap (`readReg` 7) runZero8 == Right 0)
+  , ("s8-bperm-ref-ones",
+      bpermdRef 0x8000000000000100 0x0808080808080808
+        == 0xFFFFFFFFFFFFFFFF)
+  , ("s8-bperm-ref-oob",
+      bpermdRef 0xFFFFFFFFFFFFFFFF 0xFFFFFFFFFFFFFFFF == 0)
+  ]
+  where
+    runMix8 :: Either String Cpu
+    runMix8 = runBitmix8 0x8000000000000100 0x0808080808080808
+    runZero8 :: Either String Cpu
+    runZero8 = runBitmix8 0 0x0808080808080808
+
+-- ---------------------------------------------------------------------------
+-- Slice 8 JMM message-passing litmus checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 8 JMM litmus checks: the release writer publishes @data@ and
+-- @flag@, the acquire reader observes @data@ exactly when it observes
+-- @flag@, both leaves preserve the stack, and both barriers are
+-- present in the kernels
+-- (See Note [PowerPC64 JMM release-acquire mapping] in Ppc64SimOracle).
+gJmm8 :: [Check]
+gJmm8 =
+  [ ("s8-mp-writer-data", fmap (`readMem64` mpData) runMpWriter8
+      == Right 1)
+  , ("s8-mp-writer-flag", fmap (`readMem64` mpFlag) runMpWriter8
+      == Right 1)
+  , ("s8-mp-reader-sees", fmap (`readReg` 3) runReaderAfter8
+      == Right 1)
+  , ("s8-mp-reader-misses", fmap (`readReg` 3)
+      (runMpReader8 [(mpData, 0), (mpFlag, 0)]) == Right 0)
+  , ("s8-mp-writer-sp", fmap (`readReg` 1) runMpWriter8
+      == Right stackPtr)
+  , ("s8-mp-reader-sp", fmap (`readReg` 1)
+      (runMpReader8 [(mpData, 0), (mpFlag, 0)]) == Right stackPtr)
+  , ("s8-mp-release-present", (PLWSYNC `elem` mpWriterKernel))
+  , ("s8-mp-acquire-present", (PISYNC `elem` mpReaderKernel))
+  ]
+  where
+    -- | The acquire reader over the release writer's published image.
+    runReaderAfter8 :: Either String Cpu
+    runReaderAfter8 = do
+      w <- runMpWriter8
+      runMpReader8 [(mpData, readMem64 w mpData)
+                   , (mpFlag, readMem64 w mpFlag)]
+
+-- ---------------------------------------------------------------------------
+-- Slice 8 cross-DSO link checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 8 cross-DSO checks: the consumer's TOC-saving caller reaches
+-- the provider's service through the cross-DSO @.plt@ stub (@%r3@,
+-- @%r2@ and @%r1@ pins), agrees with the intra-DSO PLT call, carries
+-- the @nop@ restore slot, and the provider image round-trips with
+-- exact symbols, @st_other@ bytes, relocations, @.got@ bytes and
+-- @.plt@ shape
+-- (See Note [PowerPC64 dynamic shared objects] in Ppc64Elf64Writer).
+gDyn8 :: [Check]
+gDyn8 =
+  [ ("s8-link-usesvc", fmap (`readReg` 3) (runUseSvc8 [(2, tocSentinel8)])
+      == Right 42)
+  , ("s8-link-toc-kept", fmap (`readReg` 2) (runUseSvc8 [(2, tocSentinel8)])
+      == Right tocSentinel8)
+  , ("s8-link-sp", fmap (`readReg` 1) (runUseSvc8 [(2, tocSentinel8)])
+      == Right stackPtr)
+  , ("s8-link-callsvcp", fmap (`readReg` 3) (runSvcA8 "callSvcP" [])
+      == Right 42)
+  , ("s8-link-agrees", fmap (`readReg` 3) (runUseSvc8 [(2, tocSentinel8)])
+      == fmap (`readReg` 3) (runSvcA8 "callSvcP" []))
+  , ("s8-link-qcas-plt", fmap (`readReg` 3)
+      (runSvcA8 "qcas" [(3, qcasAddr), (4, 5), (5, 6), (6, 7), (7, 8)])
+      == Right 0)
+  , ("s8-nopslot-ok", checkPltNopSlots useSvcKernel == Right ())
+  , ("s8-dyn-syms", fmap (pdoSyms . fst)
+      (verifyPpc64DynObj full8ABytes)
+      == Right [(n, fromIntegral o) | (n, o, _) <- dynExts8A])
+  , ("s8-dyn-others", fmap snd
+      (verifyPpc64DynObj full8ABytes)
+      == Right [(n, if n == "svcA" then 0x60 else 0x00)
+               | (n, _, _) <- dynExts8A])
+  , ("s8-dyn-relas", fmap (pdoRelas . fst)
+      (verifyPpc64DynObj full8ABytes)
+      == Right [ DynRela 0 RK_RELATIVE ""
+                   (fromIntegral (dynOff8A "svcA"))
+               , DynRela 8 RK_JMP_SLOT "svcA" 0 ])
+  , ("s8-dyn-got", fmap (pdoGot . fst)
+      (verifyPpc64DynObj full8ABytes)
+      == Right (le64list8 (dynOff8A "svcA") ++ replicate 8 0))
+  , ("s8-dyn-plt-len", fmap (length . pdoPlt . fst)
+      (verifyPpc64DynObj full8ABytes) == Right 16)
+  , ("s8-dyn-text-len", fmap (length . pdoText . fst)
+      (verifyPpc64DynObj full8ABytes) == Right 124)
+  , ("s8-dynb-syms", fmap (pdoSyms . fst)
+      (verifyPpc64DynObj full8BBytes)
+      == Right [(n, fromIntegral o)
+               | (n, o, _) <- dynExts8B])
+  , ("s8-dynb-imports", fmap (pdoImports . fst)
+      (verifyPpc64DynObj full8BBytes) == Right ["svcA"])
+  , ("s8-dynb-relas", fmap (pdoRelas . fst)
+      (verifyPpc64DynObj full8BBytes)
+      == Right [DynRela 0 RK_JMP_SLOT "svcA" 0])
+  , ("s8-dynb-text-len", fmap (length . pdoText . fst)
+      (verifyPpc64DynObj full8BBytes) == Right 44)
+  , ("s8-dyn-emit-twice", emitAgain8A == fullObj8A)
+  , ("s8-dynb-emit-twice", emitAgain8B == fullObj8B)
+  ]
+  where
+    full8ABytes :: B.ByteString
+    full8ABytes = either (const B.empty) id fullObj8A
+    full8BBytes :: B.ByteString
+    full8BBytes = either (const B.empty) id fullObj8B
+    -- | The emitter is a pure function: a second evaluation agrees.
+    emitAgain8A :: Either String B.ByteString
+    emitAgain8A =
+      emitPpc64DynObj dynFuncs8A gotSpecs8A pltSyms8A exports8A imports8A
+    emitAgain8B :: Either String B.ByteString
+    emitAgain8B =
+      emitPpc64DynObj dynFuncs8B gotSpecs8B pltSyms8B exports8B imports8B
+    -- | Little-endian bytes of a link-base-0 @.got@ value.
+    le64list8 :: Int -> [Word8]
+    le64list8 v = [fromIntegral ((v `shiftR` (8 * k)) .&. 0xFF)
+                 | k <- [0 :: Int .. 7]]
+    -- | Slice 8 consumer function extents, derived from the assembler.
+    dynExts8B :: [(String, Int, Int)]
+    dynExts8B = case assembleText dynFuncs8B of
+      Right (_, exts, _) -> exts
+      Left _ -> []
+
+-- ---------------------------------------------------------------------------
+-- Slice 8 refusal tests.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 8 refusal tests: every malformed Slice 8 input fails closed.
+gNeg8 :: [Check]
+gNeg8 =
+  [ ("s8-neg-lqarx-odd",
+      encodeInstr (PLQARX r3 r1 r2) == Nothing)
+  , ("s8-neg-stqcx-odd",
+      encodeInstr (PSTQCX r5 r1 r2) == Nothing)
+  , ("s8-neg-popcntd-reg",
+      encodeInstr (PPOPCNTD (Reg 32) r1) == Nothing)
+  , ("s8-neg-bpermd-reg",
+      encodeInstr (PBPERMD (Reg 0) (Reg 32) r1) == Nothing)
+  , ("s8-neg-lqarx-decode-odd",
+      decodeAt (Map.fromList (w8 (rtField 0x7C831228 3))) codeBase
+        `failsWith` "odd RTp")
+  , ("s8-neg-stqcx-decode-odd",
+      decodeAt (Map.fromList (w8 (rtField 0x7CC3116D 7))) codeBase
+        `failsWith` "odd RSp")
+  , ("s8-neg-stqcx-no-rc",
+      decodeAt (Map.fromList (w8 0x7CC3116C)) codeBase
+        `failsWith` "store-conditional without Rc=1")
+  , ("s8-neg-lqarx-rc",
+      decodeAt (Map.fromList (w8 0x7C831229)) codeBase
+        `failsWith` "record")
+  , ("s8-neg-sync-l2",
+      decodeAt (Map.fromList (w8 0x7C4004AC)) codeBase
+        `failsWith` "reserved L")
+  , ("s8-neg-isync-bo",
+      decodeAt (Map.fromList (w8 0x4C20012C)) codeBase
+        `failsWith` "nonzero BO/BI/LK")
+  , ("s8-neg-popcntd-rb",
+      decodeAt (Map.fromList (w8 0x7C640BF4)) codeBase
+        `failsWith` "nonzero RB")
+  , ("s8-neg-bpermd-rc",
+      decodeAt (Map.fromList (w8 0x7C6429F9)) codeBase
+        `failsWith` "record")
+  , ("s8-neg-qcas-unaligned",
+      runQcas8 (qcasAddr + 8) (1, 2) (9, 10) (1, 2)
+        `failsWith` "unaligned quadword-reserve")
+  , ("s8-neg-nopslot",
+      checkPltNopSlots [PLabel "x", PBL "pltGhost", PLI r3 0, PBLR]
+        `failsWith` "non-nop")
+  , ("s8-neg-toc16-range",
+      resolveReloc RK_TOC16_HA tocTmpl 0 0x80000000
+        `failsWith` "TOC16 offset out of range")
+  , ("s8-neg-plt-range",
+      resolveReloc RK_REL24 0x48000000 0 0x4000000
+        `failsWith` "out of range")
+  , ("s8-neg-xdso-unbound",
+      loadDyn28 [] `failsWith` "unresolved dynamic symbol")
+  , ("s8-neg-xdso-ghost",
+      loadDyn28 ["ghost"] `failsWith` "cross-DSO unresolved import")
+  , ("s8-neg-full8a-magic",
+      verifyPpc64DynObj (patchByte fullNeg8ABytes 0 0)
+        `failsWith` "magic")
+  , ("s8-neg-full8a-shnum",
+      verifyPpc64DynObj (patchByte fullNeg8ABytes 60 7)
+        `failsWith` "shnum")
+  ]
+  where
+    fullNeg8ABytes :: B.ByteString
+    fullNeg8ABytes = either (const B.empty) id fullObj8A
+    -- | Little-endian bytes of a hand-crafted word at 'codeBase'.
+    w8 :: Word32 -> [(Word64, Word8)]
+    w8 w =
+      [ (codeBase + fromIntegral k,
+         fromIntegral ((w `shiftR` (8 * k)) .&. 0xFF))
+      | k <- [0 .. 3 :: Int] ]
+    -- | A Slice 8 word with the @RT@ field replaced.
+    rtField :: Word32 -> Word32 -> Word32
+    rtField w rt =
+      (w .&. complement (31 `shiftL` 21)) .|. (rt `shiftL` 21)
+    -- | The @PADDIS_TOC@ template word for the TOC-range probe.
+    tocTmpl :: Word32
+    tocTmpl = case encR (PADDIS_TOC r3 "s") of
+      Just (_, _, t) -> t
+      Nothing -> 0
+    -- | Load the provider\/consumer pair with the given bindings.
+    loadDyn28 :: [String] -> Either String Prog
+    loadDyn28 binds = do
+      layA <- dynLayout8A
+      layB <- dynLayout8B
+      loadProcDyn2 dynBase8A layA dynBase8B layB binds
+
+-- ---------------------------------------------------------------------------
+-- Slice 8 regression pins.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 8 regression pins: quadword CAS and bit-mix kernel bytes and
+-- execution, cross-DSO call execution and Dyn8A\/Dyn8B image pins.
+-- These bytes must never change without a deliberate golden update.
+gRegression8 :: [Check]
+gRegression8 =
+  [ ("regression8-qcas-head", take 8 qcasProgBytes
+      == [0x28, 0x02, 0x03, 0x7D, 0x00, 0x20, 0x28, 0x7C])
+  , ("regression8-qcas-len", length qcasProgBytes == 64)
+  , ("regression8-bitmix-head", take 4 bitmixProgBytes
+      == [0xF4, 0x03, 0x64, 0x7C])
+  , ("regression8-qcas-exec", fmap (`readReg` 3)
+      (runQcas8 qcasAddr (1, 2) (9, 10) (1, 2)) == Right 1)
+  , ("regression8-bitmix-exec", fmap (`readReg` 3)
+      (runBitmix8 0x8000000000000100 0x0808080808080808) == Right 2)
+  , ("regression8-usesvc-exec", fmap (`readReg` 3)
+      (runUseSvc8 [(2, tocSentinel8)]) == Right 42)
+  , ("regression8-usesvc-toc", fmap (`readReg` 2)
+      (runUseSvc8 [(2, tocSentinel8)]) == Right tocSentinel8)
+  , ("regression8-full-head", B.unpack (B.take 24 fullReg8ABytes)
+      == [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0]
+        ++ replicate 8 0
+        ++ [3, 0, 21, 0, 1, 0, 0, 0])
+  , ("regression8-full-text-len", length full8AText == 124)
+  , ("regression8-full-got", full8AGot
+      == le64listR8 (dynOff8A "svcA") ++ replicate 8 0)
+  , ("regression8-full-plt-len", length full8APlt == 16)
+  , ("regression8-fullb-text-len", length full8BText == 44)
+  ]
+  where
+    qcasProgBytes :: [Word8]
+    qcasProgBytes = either (const []) progBytes
+      (loadProc codeBase qcasKernel)
+    bitmixProgBytes :: [Word8]
+    bitmixProgBytes = either (const []) progBytes
+      (loadProc codeBase bitmixKernel)
+    fullReg8ABytes :: B.ByteString
+    fullReg8ABytes = either (const B.empty) id fullObj8A
+    fullReg8BBytes :: B.ByteString
+    fullReg8BBytes = either (const B.empty) id fullObj8B
+    full8AText :: [Word8]
+    full8AText =
+      either (const []) (pdoText . fst) (verifyPpc64DynObj fullReg8ABytes)
+    full8AGot :: [Word8]
+    full8AGot =
+      either (const []) (pdoGot . fst) (verifyPpc64DynObj fullReg8ABytes)
+    full8APlt :: [Word8]
+    full8APlt =
+      either (const []) (pdoPlt . fst) (verifyPpc64DynObj fullReg8ABytes)
+    full8BText :: [Word8]
+    full8BText =
+      either (const []) (pdoText . fst) (verifyPpc64DynObj fullReg8BBytes)
+    le64listR8 :: Int -> [Word8]
+    le64listR8 v = [fromIntegral ((v `shiftR` (8 * k)) .&. 0xFF)
+                  | k <- [0 :: Int .. 7]]
+
 allChecks :: [Check]
 allChecks = concat
   [ gEncode, gMatConst, gNeg, gKernels, gFp, gAbi, gElf
@@ -3754,7 +4446,8 @@ allChecks = concat
   , gEncode4, gAtomic4, gPic4, gConv4, gNeg4, gElfFull4, gRegression4
   , gEncode5, gTls5, gEhFrame5, gElfFull5, gNeg5, gRegression5
   , gEncode6, gVsx6, gLink6, gNeg6, gRegression6
-  , gEncode7, gVsx7, gDyn7, gNeg7, gRegression7 ]
+  , gEncode7, gVsx7, gDyn7, gNeg7, gRegression7
+  , gEncode8, gAtomic8, gBitcount8, gJmm8, gDyn8, gNeg8, gRegression8 ]
 
 main :: IO ()
 main = do
@@ -3770,6 +4463,10 @@ main = do
     ["--verify-full6", path] -> verifyFull6 path
     ["--emit-full7", path] -> emitFull7 path
     ["--verify-full7", path] -> verifyFull7 path
+    ["--emit-full8", path] -> emitFull8A path
+    ["--verify-full8", path] -> verifyFull8A path
+    ["--emit-full8b", path] -> emitFull8B path
+    ["--verify-full8b", path] -> verifyFull8B path
     _knownOrEmpty -> runChecks
 
 -- | Write the Slice 3 Full object to @path@ for external structural
@@ -3882,6 +4579,57 @@ emitFull7 path = case fullObj7 of
 -- Fails closed on any malformed input.
 verifyFull7 :: FilePath -> IO ()
 verifyFull7 path = do
+  bs <- B.readFile path
+  case verifyPpc64DynObj bs of
+    Right (obj, _) -> putStrLn ("ppc64-ncg: verified "
+      ++ show (length (pdoSyms obj)) ++ " symbols, "
+      ++ show (length (pdoImports obj)) ++ " imports, "
+      ++ show (length (pdoRelas obj)) ++ " relocations, "
+      ++ show (length (pdoGot obj)) ++ " got bytes, "
+      ++ show (length (pdoPlt obj)) ++ " plt bytes")
+    Left err -> do
+      hPutStrLn stderr ("ppc64-ncg: verify failed: " ++ err)
+      exitFailure
+
+-- | Write the Slice 8 provider shared object at @path@ for external
+-- structural verification
+-- (See Note [PowerPC64 dynamic shared objects] in Ppc64Elf64Writer).
+emitFull8A :: FilePath -> IO ()
+emitFull8A path = case fullObj8A of
+  Right bs -> B.writeFile path bs
+  Left err -> do
+    hPutStrLn stderr ("ppc64-ncg: emit failed: " ++ err)
+    exitFailure
+
+-- | Verify the Slice 8 provider object at @path@ with
+-- 'verifyPpc64DynObj'. Fails closed on any malformed input.
+verifyFull8A :: FilePath -> IO ()
+verifyFull8A path = do
+  bs <- B.readFile path
+  case verifyPpc64DynObj bs of
+    Right (obj, _) -> putStrLn ("ppc64-ncg: verified "
+      ++ show (length (pdoSyms obj)) ++ " symbols, "
+      ++ show (length (pdoImports obj)) ++ " imports, "
+      ++ show (length (pdoRelas obj)) ++ " relocations, "
+      ++ show (length (pdoGot obj)) ++ " got bytes, "
+      ++ show (length (pdoPlt obj)) ++ " plt bytes")
+    Left err -> do
+      hPutStrLn stderr ("ppc64-ncg: verify failed: " ++ err)
+      exitFailure
+
+-- | Write the Slice 8 consumer shared object at @path@ for external
+-- structural verification (the cross-DSO TOC save\/restore caller).
+emitFull8B :: FilePath -> IO ()
+emitFull8B path = case fullObj8B of
+  Right bs -> B.writeFile path bs
+  Left err -> do
+    hPutStrLn stderr ("ppc64-ncg: emit failed: " ++ err)
+    exitFailure
+
+-- | Verify the Slice 8 consumer object at @path@ with
+-- 'verifyPpc64DynObj'. Fails closed on any malformed input.
+verifyFull8B :: FilePath -> IO ()
+verifyFull8B path = do
   bs <- B.readFile path
   case verifyPpc64DynObj bs of
     Right (obj, _) -> putStrLn ("ppc64-ncg: verified "
