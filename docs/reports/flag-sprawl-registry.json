@@ -7596,7 +7596,7 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 862,
+          "line": 878,
           "role": "mention",
           "detail": "mention"
         }
@@ -11470,31 +11470,31 @@
       "defining": [
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 883,
+          "line": 899,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1396,
+          "line": 1412,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1419,
+          "line": 1435,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1721,
+          "line": 1737,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2183,
+          "line": 2199,
           "role": "mention",
           "detail": "mention"
         },
@@ -15176,7 +15176,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 17,
+      "test_refs": 19,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15293,6 +15293,18 @@
         {
           "file": "tests/foundation/test_testsuite_fail_bucket_23b_triad.py",
           "line": 92,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_26b_triad.py",
+          "line": 85,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_27b_triad.py",
+          "line": 87,
           "role": "mention",
           "detail": "mention"
         },
