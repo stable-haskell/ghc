@@ -7852,6 +7852,18 @@ check-declscc-pkg-closure: ## Build and run the package export/re-export closure
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-pkg-closure-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-pkg-closure-check" +RTS -N2 -M512m -RTS
 
+.PHONY: check-declscc-hie-scale
+check-declscc-hie-scale: ## Build and run the 1000-module synthetic Stackage-scale SCC/backpack replay + .hie type-indexed symbol cache + CAS soundness triad (cold vs 1-module vs ABI-invariant edits, O(affected-cone) invalidation, 0 false hits)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/declscc-hiescale-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers \
+	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
+	  -main-is Main native-hs/declscc/DeclSccHieScaleCacheCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-hiescale-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-hie-scale-check"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-hie-scale-check" +RTS -N2 -M512m -RTS
+
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
 	@nix develop --offline --ignore-environment -c python3 scripts/run_native_vs_jvm_bench.py $(BENCH_ARGS)
