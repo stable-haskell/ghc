@@ -1,5 +1,5 @@
 {
-  "branch": "master",
+  "branch": "feat/dashboard-hourly-commits",
   "breakdown": {
     "dep_gated": 11,
     "in_flight": 10,
@@ -18,7 +18,9 @@
     "p0_ready": 6,
     "p0_unblockers": 8
   },
-  "commits_24h": 174,
+  "commits_14d": 862,
+  "commits_24h": 178,
+  "commits_72h": 319,
   "dep_graph": {
     "layers": {
       "cas-declscc": 1,
@@ -44,7 +46,6 @@
     },
     "working_ids": [
       "ccs-profiling",
-      "flagship-apps",
       "ghcd-daemon",
       "jvm-performance",
       "mstg-multibackend",
@@ -54,20 +55,18 @@
       "zero-io-pkg-cas"
     ],
     "working_now": {
-      "flagship-apps": [
-        "wt-w31: b20_4b_stackage_and_flagship_s7"
-      ],
       "ghcd-daemon": [
-        "wt-w29c: b20_3b_pkg_cas_slice6_cache_daemon"
+        "wt-w29c: b21_3a_finish_pkg_cas_gc_and_fuzz"
       ],
-      "jvm-performance": [
-        "aarch64-darwin-4.lan: angerman         50163   0.0  0.0 435581920   3424   ??  SN    3:50PM   0:17.96 /Library/Developer/CommandLineTools/Libr"
+      "mstg-multibackend": [
+        "wt-wasmgc-jsffi: b21_1a_w43_opt_sieve_and_bignat"
       ],
       "qual-consolidation": [
         "wt-w28e: WO_LANE13_FLAG_RETIRE"
       ],
-      "zero-io-pkg-cas": [
-        "wt-host-vm-ffi: WO_LANE16_PKGCAS_CPP_ORACLE"
+      "testsuite-pixel": [
+        "aarch64-darwin-3.lan: jvm-temurin-O2: 7,648/10,796 (70.8%)",
+        "wt-w30: b21_2a_pixel_simplcore_root_cause"
       ]
     }
   },
@@ -76,12 +75,644 @@
     "retire": 256,
     "total": 378
   },
-  "generated_utc": "2026-11-27 00:48 UTC",
-  "head": "c0609a0ae",
+  "generated_utc": "2026-11-27 01:04 UTC",
+  "head": "4d032d7e8",
+  "hourly_14d": {
+    "2026-11-14T00": 16,
+    "2026-11-14T01": 20,
+    "2026-11-14T02": 10,
+    "2026-11-14T03": 0,
+    "2026-11-14T04": 2,
+    "2026-11-14T05": 3,
+    "2026-11-14T06": 5,
+    "2026-11-14T07": 6,
+    "2026-11-14T08": 5,
+    "2026-11-14T09": 5,
+    "2026-11-14T10": 9,
+    "2026-11-14T11": 1,
+    "2026-11-14T12": 0,
+    "2026-11-14T13": 0,
+    "2026-11-14T14": 0,
+    "2026-11-14T15": 0,
+    "2026-11-14T16": 3,
+    "2026-11-14T17": 9,
+    "2026-11-14T18": 2,
+    "2026-11-14T19": 0,
+    "2026-11-14T20": 0,
+    "2026-11-14T21": 6,
+    "2026-11-14T22": 1,
+    "2026-11-14T23": 7,
+    "2026-11-15T00": 3,
+    "2026-11-15T01": 7,
+    "2026-11-15T02": 5,
+    "2026-11-15T03": 5,
+    "2026-11-15T04": 5,
+    "2026-11-15T05": 3,
+    "2026-11-15T06": 3,
+    "2026-11-15T07": 2,
+    "2026-11-15T08": 0,
+    "2026-11-15T09": 3,
+    "2026-11-15T10": 0,
+    "2026-11-15T11": 0,
+    "2026-11-15T12": 0,
+    "2026-11-15T13": 0,
+    "2026-11-15T14": 0,
+    "2026-11-15T15": 0,
+    "2026-11-15T16": 0,
+    "2026-11-15T17": 0,
+    "2026-11-15T18": 0,
+    "2026-11-15T19": 0,
+    "2026-11-15T20": 0,
+    "2026-11-15T21": 0,
+    "2026-11-15T22": 0,
+    "2026-11-15T23": 0,
+    "2026-11-16T00": 0,
+    "2026-11-16T01": 0,
+    "2026-11-16T02": 0,
+    "2026-11-16T03": 0,
+    "2026-11-16T04": 0,
+    "2026-11-16T05": 0,
+    "2026-11-16T06": 0,
+    "2026-11-16T07": 0,
+    "2026-11-16T08": 0,
+    "2026-11-16T09": 0,
+    "2026-11-16T10": 0,
+    "2026-11-16T11": 0,
+    "2026-11-16T12": 0,
+    "2026-11-16T13": 0,
+    "2026-11-16T14": 0,
+    "2026-11-16T15": 0,
+    "2026-11-16T16": 0,
+    "2026-11-16T17": 1,
+    "2026-11-16T18": 0,
+    "2026-11-16T19": 3,
+    "2026-11-16T20": 0,
+    "2026-11-16T21": 1,
+    "2026-11-16T22": 3,
+    "2026-11-16T23": 2,
+    "2026-11-17T00": 3,
+    "2026-11-17T01": 0,
+    "2026-11-17T02": 0,
+    "2026-11-17T03": 0,
+    "2026-11-17T04": 0,
+    "2026-11-17T05": 0,
+    "2026-11-17T06": 2,
+    "2026-11-17T07": 1,
+    "2026-11-17T08": 0,
+    "2026-11-17T09": 1,
+    "2026-11-17T10": 2,
+    "2026-11-17T11": 1,
+    "2026-11-17T12": 2,
+    "2026-11-17T13": 1,
+    "2026-11-17T14": 2,
+    "2026-11-17T15": 3,
+    "2026-11-17T16": 3,
+    "2026-11-17T17": 2,
+    "2026-11-17T18": 1,
+    "2026-11-17T19": 0,
+    "2026-11-17T20": 0,
+    "2026-11-17T21": 0,
+    "2026-11-17T22": 0,
+    "2026-11-17T23": 0,
+    "2026-11-18T00": 0,
+    "2026-11-18T01": 0,
+    "2026-11-18T02": 0,
+    "2026-11-18T03": 0,
+    "2026-11-18T04": 0,
+    "2026-11-18T05": 0,
+    "2026-11-18T06": 0,
+    "2026-11-18T07": 0,
+    "2026-11-18T08": 0,
+    "2026-11-18T09": 0,
+    "2026-11-18T10": 0,
+    "2026-11-18T11": 1,
+    "2026-11-18T12": 3,
+    "2026-11-18T13": 1,
+    "2026-11-18T14": 0,
+    "2026-11-18T15": 2,
+    "2026-11-18T16": 3,
+    "2026-11-18T17": 2,
+    "2026-11-18T18": 5,
+    "2026-11-18T19": 5,
+    "2026-11-18T20": 4,
+    "2026-11-18T21": 10,
+    "2026-11-18T22": 1,
+    "2026-11-18T23": 4,
+    "2026-11-19T00": 2,
+    "2026-11-19T01": 0,
+    "2026-11-19T02": 2,
+    "2026-11-19T03": 0,
+    "2026-11-19T04": 2,
+    "2026-11-19T05": 1,
+    "2026-11-19T06": 4,
+    "2026-11-19T07": 2,
+    "2026-11-19T08": 3,
+    "2026-11-19T09": 1,
+    "2026-11-19T10": 2,
+    "2026-11-19T11": 1,
+    "2026-11-19T12": 1,
+    "2026-11-19T13": 2,
+    "2026-11-19T14": 1,
+    "2026-11-19T15": 0,
+    "2026-11-19T16": 2,
+    "2026-11-19T17": 2,
+    "2026-11-19T18": 1,
+    "2026-11-19T19": 4,
+    "2026-11-19T20": 3,
+    "2026-11-19T21": 2,
+    "2026-11-19T22": 1,
+    "2026-11-19T23": 0,
+    "2026-11-20T00": 1,
+    "2026-11-20T01": 0,
+    "2026-11-20T02": 0,
+    "2026-11-20T03": 1,
+    "2026-11-20T04": 2,
+    "2026-11-20T05": 2,
+    "2026-11-20T06": 1,
+    "2026-11-20T07": 2,
+    "2026-11-20T08": 2,
+    "2026-11-20T09": 4,
+    "2026-11-20T10": 3,
+    "2026-11-20T11": 6,
+    "2026-11-20T12": 3,
+    "2026-11-20T13": 4,
+    "2026-11-20T14": 2,
+    "2026-11-20T15": 3,
+    "2026-11-20T16": 3,
+    "2026-11-20T17": 4,
+    "2026-11-20T18": 3,
+    "2026-11-20T19": 1,
+    "2026-11-20T20": 3,
+    "2026-11-20T21": 0,
+    "2026-11-20T22": 0,
+    "2026-11-20T23": 0,
+    "2026-11-21T00": 0,
+    "2026-11-21T01": 0,
+    "2026-11-21T02": 0,
+    "2026-11-21T03": 0,
+    "2026-11-21T04": 0,
+    "2026-11-21T05": 0,
+    "2026-11-21T06": 0,
+    "2026-11-21T07": 0,
+    "2026-11-21T08": 0,
+    "2026-11-21T09": 0,
+    "2026-11-21T10": 0,
+    "2026-11-21T11": 0,
+    "2026-11-21T12": 0,
+    "2026-11-21T13": 0,
+    "2026-11-21T14": 0,
+    "2026-11-21T15": 0,
+    "2026-11-21T16": 0,
+    "2026-11-21T17": 0,
+    "2026-11-21T18": 0,
+    "2026-11-21T19": 1,
+    "2026-11-21T20": 3,
+    "2026-11-21T21": 1,
+    "2026-11-21T22": 2,
+    "2026-11-21T23": 0,
+    "2026-11-22T00": 0,
+    "2026-11-22T01": 0,
+    "2026-11-22T02": 0,
+    "2026-11-22T03": 0,
+    "2026-11-22T04": 0,
+    "2026-11-22T05": 0,
+    "2026-11-22T06": 2,
+    "2026-11-22T07": 5,
+    "2026-11-22T08": 0,
+    "2026-11-22T09": 10,
+    "2026-11-22T10": 6,
+    "2026-11-22T11": 4,
+    "2026-11-22T12": 0,
+    "2026-11-22T13": 5,
+    "2026-11-22T14": 7,
+    "2026-11-22T15": 11,
+    "2026-11-22T16": 8,
+    "2026-11-22T17": 3,
+    "2026-11-22T18": 7,
+    "2026-11-22T19": 2,
+    "2026-11-22T20": 1,
+    "2026-11-22T21": 5,
+    "2026-11-22T22": 6,
+    "2026-11-22T23": 3,
+    "2026-11-23T00": 9,
+    "2026-11-23T01": 4,
+    "2026-11-23T02": 4,
+    "2026-11-23T03": 3,
+    "2026-11-23T04": 5,
+    "2026-11-23T05": 4,
+    "2026-11-23T06": 5,
+    "2026-11-23T07": 2,
+    "2026-11-23T08": 2,
+    "2026-11-23T09": 13,
+    "2026-11-23T10": 4,
+    "2026-11-23T11": 3,
+    "2026-11-23T12": 6,
+    "2026-11-23T13": 9,
+    "2026-11-23T14": 4,
+    "2026-11-23T15": 7,
+    "2026-11-23T16": 4,
+    "2026-11-23T17": 8,
+    "2026-11-23T18": 4,
+    "2026-11-23T19": 2,
+    "2026-11-23T20": 2,
+    "2026-11-23T21": 1,
+    "2026-11-23T22": 3,
+    "2026-11-23T23": 2,
+    "2026-11-24T00": 1,
+    "2026-11-24T01": 1,
+    "2026-11-24T02": 3,
+    "2026-11-24T03": 0,
+    "2026-11-24T04": 0,
+    "2026-11-24T05": 0,
+    "2026-11-24T06": 6,
+    "2026-11-24T07": 7,
+    "2026-11-24T08": 3,
+    "2026-11-24T09": 4,
+    "2026-11-24T10": 6,
+    "2026-11-24T11": 6,
+    "2026-11-24T12": 2,
+    "2026-11-24T13": 3,
+    "2026-11-24T14": 0,
+    "2026-11-24T15": 5,
+    "2026-11-24T16": 2,
+    "2026-11-24T17": 1,
+    "2026-11-24T18": 3,
+    "2026-11-24T19": 6,
+    "2026-11-24T20": 10,
+    "2026-11-24T21": 4,
+    "2026-11-24T22": 0,
+    "2026-11-24T23": 2,
+    "2026-11-25T00": 2,
+    "2026-11-25T01": 1,
+    "2026-11-25T02": 1,
+    "2026-11-25T03": 2,
+    "2026-11-25T04": 1,
+    "2026-11-25T05": 3,
+    "2026-11-25T06": 1,
+    "2026-11-25T07": 4,
+    "2026-11-25T08": 5,
+    "2026-11-25T09": 7,
+    "2026-11-25T10": 3,
+    "2026-11-25T11": 4,
+    "2026-11-25T12": 9,
+    "2026-11-25T13": 4,
+    "2026-11-25T14": 14,
+    "2026-11-25T15": 4,
+    "2026-11-25T16": 5,
+    "2026-11-25T17": 3,
+    "2026-11-25T18": 3,
+    "2026-11-25T19": 2,
+    "2026-11-25T20": 3,
+    "2026-11-25T21": 1,
+    "2026-11-25T22": 0,
+    "2026-11-25T23": 2,
+    "2026-11-26T00": 7,
+    "2026-11-26T01": 3,
+    "2026-11-26T02": 0,
+    "2026-11-26T03": 2,
+    "2026-11-26T04": 1,
+    "2026-11-26T05": 0,
+    "2026-11-26T06": 0,
+    "2026-11-26T07": 0,
+    "2026-11-26T08": 0,
+    "2026-11-26T09": 0,
+    "2026-11-26T10": 5,
+    "2026-11-26T11": 14,
+    "2026-11-26T12": 10,
+    "2026-11-26T13": 4,
+    "2026-11-26T14": 8,
+    "2026-11-26T15": 6,
+    "2026-11-26T16": 5,
+    "2026-11-26T17": 5,
+    "2026-11-26T18": 9,
+    "2026-11-26T19": 9,
+    "2026-11-26T20": 6,
+    "2026-11-26T21": 5,
+    "2026-11-26T22": 6,
+    "2026-11-26T23": 5,
+    "2026-11-27T00": 12,
+    "2026-11-27T01": 4,
+    "2026-11-27T02": 10,
+    "2026-11-27T03": 6,
+    "2026-11-27T04": 7,
+    "2026-11-27T05": 7,
+    "2026-11-27T06": 8,
+    "2026-11-27T07": 5,
+    "2026-11-27T08": 8,
+    "2026-11-27T09": 14,
+    "2026-11-27T10": 0,
+    "2026-11-27T11": 0,
+    "2026-11-27T12": 0,
+    "2026-11-27T13": 0,
+    "2026-11-27T14": 0,
+    "2026-11-27T15": 0,
+    "2026-11-27T16": 0,
+    "2026-11-27T17": 0,
+    "2026-11-27T18": 0,
+    "2026-11-27T19": 0,
+    "2026-11-27T20": 0,
+    "2026-11-27T21": 0,
+    "2026-11-27T22": 0,
+    "2026-11-27T23": 0
+  },
+  "hours_72h": [
+    {
+      "count": 6,
+      "hour": "2026-11-24T11"
+    },
+    {
+      "count": 2,
+      "hour": "2026-11-24T12"
+    },
+    {
+      "count": 3,
+      "hour": "2026-11-24T13"
+    },
+    {
+      "count": 0,
+      "hour": "2026-11-24T14"
+    },
+    {
+      "count": 5,
+      "hour": "2026-11-24T15"
+    },
+    {
+      "count": 2,
+      "hour": "2026-11-24T16"
+    },
+    {
+      "count": 1,
+      "hour": "2026-11-24T17"
+    },
+    {
+      "count": 3,
+      "hour": "2026-11-24T18"
+    },
+    {
+      "count": 6,
+      "hour": "2026-11-24T19"
+    },
+    {
+      "count": 10,
+      "hour": "2026-11-24T20"
+    },
+    {
+      "count": 4,
+      "hour": "2026-11-24T21"
+    },
+    {
+      "count": 0,
+      "hour": "2026-11-24T22"
+    },
+    {
+      "count": 2,
+      "hour": "2026-11-24T23"
+    },
+    {
+      "count": 2,
+      "hour": "2026-11-25T00"
+    },
+    {
+      "count": 1,
+      "hour": "2026-11-25T01"
+    },
+    {
+      "count": 1,
+      "hour": "2026-11-25T02"
+    },
+    {
+      "count": 2,
+      "hour": "2026-11-25T03"
+    },
+    {
+      "count": 1,
+      "hour": "2026-11-25T04"
+    },
+    {
+      "count": 3,
+      "hour": "2026-11-25T05"
+    },
+    {
+      "count": 1,
+      "hour": "2026-11-25T06"
+    },
+    {
+      "count": 4,
+      "hour": "2026-11-25T07"
+    },
+    {
+      "count": 5,
+      "hour": "2026-11-25T08"
+    },
+    {
+      "count": 7,
+      "hour": "2026-11-25T09"
+    },
+    {
+      "count": 3,
+      "hour": "2026-11-25T10"
+    },
+    {
+      "count": 4,
+      "hour": "2026-11-25T11"
+    },
+    {
+      "count": 9,
+      "hour": "2026-11-25T12"
+    },
+    {
+      "count": 4,
+      "hour": "2026-11-25T13"
+    },
+    {
+      "count": 14,
+      "hour": "2026-11-25T14"
+    },
+    {
+      "count": 4,
+      "hour": "2026-11-25T15"
+    },
+    {
+      "count": 5,
+      "hour": "2026-11-25T16"
+    },
+    {
+      "count": 3,
+      "hour": "2026-11-25T17"
+    },
+    {
+      "count": 3,
+      "hour": "2026-11-25T18"
+    },
+    {
+      "count": 2,
+      "hour": "2026-11-25T19"
+    },
+    {
+      "count": 3,
+      "hour": "2026-11-25T20"
+    },
+    {
+      "count": 1,
+      "hour": "2026-11-25T21"
+    },
+    {
+      "count": 0,
+      "hour": "2026-11-25T22"
+    },
+    {
+      "count": 2,
+      "hour": "2026-11-25T23"
+    },
+    {
+      "count": 7,
+      "hour": "2026-11-26T00"
+    },
+    {
+      "count": 3,
+      "hour": "2026-11-26T01"
+    },
+    {
+      "count": 0,
+      "hour": "2026-11-26T02"
+    },
+    {
+      "count": 2,
+      "hour": "2026-11-26T03"
+    },
+    {
+      "count": 1,
+      "hour": "2026-11-26T04"
+    },
+    {
+      "count": 0,
+      "hour": "2026-11-26T05"
+    },
+    {
+      "count": 0,
+      "hour": "2026-11-26T06"
+    },
+    {
+      "count": 0,
+      "hour": "2026-11-26T07"
+    },
+    {
+      "count": 0,
+      "hour": "2026-11-26T08"
+    },
+    {
+      "count": 0,
+      "hour": "2026-11-26T09"
+    },
+    {
+      "count": 5,
+      "hour": "2026-11-26T10"
+    },
+    {
+      "count": 14,
+      "hour": "2026-11-26T11"
+    },
+    {
+      "count": 10,
+      "hour": "2026-11-26T12"
+    },
+    {
+      "count": 4,
+      "hour": "2026-11-26T13"
+    },
+    {
+      "count": 8,
+      "hour": "2026-11-26T14"
+    },
+    {
+      "count": 6,
+      "hour": "2026-11-26T15"
+    },
+    {
+      "count": 5,
+      "hour": "2026-11-26T16"
+    },
+    {
+      "count": 5,
+      "hour": "2026-11-26T17"
+    },
+    {
+      "count": 9,
+      "hour": "2026-11-26T18"
+    },
+    {
+      "count": 9,
+      "hour": "2026-11-26T19"
+    },
+    {
+      "count": 6,
+      "hour": "2026-11-26T20"
+    },
+    {
+      "count": 5,
+      "hour": "2026-11-26T21"
+    },
+    {
+      "count": 6,
+      "hour": "2026-11-26T22"
+    },
+    {
+      "count": 5,
+      "hour": "2026-11-26T23"
+    },
+    {
+      "count": 12,
+      "hour": "2026-11-27T00"
+    },
+    {
+      "count": 4,
+      "hour": "2026-11-27T01"
+    },
+    {
+      "count": 10,
+      "hour": "2026-11-27T02"
+    },
+    {
+      "count": 6,
+      "hour": "2026-11-27T03"
+    },
+    {
+      "count": 7,
+      "hour": "2026-11-27T04"
+    },
+    {
+      "count": 7,
+      "hour": "2026-11-27T05"
+    },
+    {
+      "count": 8,
+      "hour": "2026-11-27T06"
+    },
+    {
+      "count": 5,
+      "hour": "2026-11-27T07"
+    },
+    {
+      "count": 8,
+      "hour": "2026-11-27T08"
+    },
+    {
+      "count": 14,
+      "hour": "2026-11-27T09"
+    },
+    {
+      "count": 0,
+      "hour": "2026-11-27T10"
+    }
+  ],
   "islands": {
-    "current": 22,
+    "current": 21,
     "peak": 228,
-    "retired_pct": 95.37037037037037
+    "retired_pct": 95.83333333333333
+  },
+  "peak_hour": {
+    "count": 20,
+    "hour": "2026-11-14T01"
   },
   "perf": {
     "cold_geomean": 5.965137772376424,
@@ -283,6 +914,30 @@
   },
   "recent_commits": [
     {
+      "domain": "GEN",
+      "sha": "4d032d7e8",
+      "subject": "feat(ghcd): Slice 7 multi-module check and cross-module DAP stepping",
+      "when": "2026-11-27 09:53"
+    },
+    {
+      "domain": "PIXEL",
+      "sha": "d16ac54e7",
+      "subject": "fix(driver): close driver pixel FAIL cluster without test-name special-casing",
+      "when": "2026-11-27 09:02"
+    },
+    {
+      "domain": "PERF",
+      "sha": "238aff36c",
+      "subject": "perf(rts,w43): enterFromStack reads shared sealed count tables, back under FreqInlineSize",
+      "when": "2026-11-27 09:01"
+    },
+    {
+      "domain": "GEN",
+      "sha": "fd8f12c69",
+      "subject": "chore(dashboard): extend Recent master Landings feed from 12 to 36 commits",
+      "when": "2026-11-27 09:48"
+    },
+    {
       "domain": "STACKAGE",
       "sha": "c0609a0ae",
       "subject": "docs(goals): add Goal 0036 drop-in stock toolchain UX (ghc, cabal-install, hls)",
@@ -473,30 +1128,6 @@
       "sha": "1af38e6cd",
       "subject": "chore(dashboard): 06:35 JST 2h refresh with 4-host live telemetry",
       "when": "2026-11-27 06:35"
-    },
-    {
-      "domain": "PERF",
-      "sha": "2af8cf601",
-      "subject": "feat(lane5d): BigNat fast show and medium-limb arith triad Wave42BigNatFastShowAndArithCheck (WO-RTS-BIGNAT-SUB2X)",
-      "when": "2026-11-27 04:44"
-    },
-    {
-      "domain": "GEN",
-      "sha": "2dd0f9a7e",
-      "subject": "feat(pureth,cpp): integrate CPP + PureTH multi-module compilation Slice 5",
-      "when": "2026-11-27 05:40"
-    },
-    {
-      "domain": "RTS",
-      "sha": "2aa288965",
-      "subject": "feat(rts,prof): Slice 5 allocation accounting and .prof summary parity",
-      "when": "2026-11-27 05:30"
-    },
-    {
-      "domain": "GEN",
-      "sha": "9eb45352a",
-      "subject": "feat(ghcd): Slice 5 live stdio JSON-RPC integration and sub-2ms repair latency",
-      "when": "2026-11-27 05:12"
     }
   ],
   "remotes": {
@@ -509,18 +1140,18 @@
         "state": "idle"
       },
       {
-        "detail": "reachable, queue idle",
+        "detail": "jvm-temurin-O2: 7,648/10,796 (70.8%)",
         "eta": "",
         "host": "aarch64-darwin-3.lan",
-        "progress_pct": null,
-        "state": "idle"
+        "progress_pct": 70.8,
+        "state": "active"
       },
       {
-        "detail": "angerman         50163   0.0  0.0 435581920   3424   ??  SN    3:50PM   0:17.96 /Library/Developer/CommandLineTools/Libr",
+        "detail": "reachable, queue idle",
         "eta": "",
         "host": "aarch64-darwin-4.lan",
         "progress_pct": null,
-        "state": "active"
+        "state": "idle"
       },
       {
         "detail": "reachable, queue idle",
@@ -847,8 +1478,8 @@
         "done-artifact-abi",
         "ghcd-daemon"
       ],
-      "engine_pct": 95.4,
-      "evidence": "228 -> 22 dirs (95.4% retired toward GHC.* hierarchy)",
+      "engine_pct": 95.8,
+      "evidence": "228 -> 21 dirs (95.8% retired toward GHC.* hierarchy)",
       "id": "qual-consolidation",
       "invariants": [
         "INV-QUAL-001",
@@ -892,7 +1523,7 @@
         }
       ],
       "priority": "P2",
-      "prod_pct": 95.4,
+      "prod_pct": 95.8,
       "short_title": "Island + Flag Consolidation",
       "sources": [
         "native-hs",
@@ -1505,33 +2136,9 @@
   "worktrees": [
     {
       "ahead": 0,
-      "behind": 1,
-      "branch": "feat/lane14-cas-boot207",
-      "dirty": false,
-      "head": "6239993ef",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s1",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE14_CAS_BOOT207"
-    },
-    {
-      "ahead": 0,
-      "behind": 1,
-      "branch": "feat/lane16-pkgcas-cpp-oracle",
-      "dirty": true,
-      "head": "6239993ef",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
-      "running": true,
-      "stale": false,
-      "task": "WO_LANE16_PKGCAS_CPP_ORACLE"
-    },
-    {
-      "ahead": 0,
-      "behind": 1,
+      "behind": 6,
       "branch": "feat/lane13-flag-sprawl-retire",
-      "dirty": true,
+      "dirty": false,
       "head": "6239993ef",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w28e",
@@ -1541,7 +2148,7 @@
     },
     {
       "ahead": 1,
-      "behind": 11,
+      "behind": 16,
       "branch": "feat/b15-ghcd-and-ccs",
       "dirty": true,
       "head": "39bc40fe8",
@@ -1549,23 +2156,71 @@
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
       "running": true,
       "stale": false,
-      "task": "b20_3b_pkg_cas_slice6_cache_daemon"
+      "task": "b21_3a_finish_pkg_cas_gc_and_fuzz"
     },
     {
-      "ahead": 1,
-      "behind": 22,
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/b18-pixel-buckets",
+      "dirty": false,
+      "head": "2ce50adda",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
+      "running": true,
+      "stale": false,
+      "task": "b21_2a_pixel_simplcore_root_cause"
+    },
+    {
+      "ahead": 2,
+      "behind": 27,
       "branch": "feat/b17-canonical-and-th-cpp",
       "dirty": true,
-      "head": "b3a3355d3",
+      "head": "01a88ce3c",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
       "running": true,
       "stale": false,
-      "task": "b20_4b_stackage_and_flagship_s7"
+      "task": "b21_4a_finish_canonical_live"
+    },
+    {
+      "ahead": 0,
+      "behind": 1,
+      "branch": "feat/dashboard-hourly-commits",
+      "dirty": true,
+      "head": "4d032d7e8",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
+      "running": true,
+      "stale": false,
+      "task": "WO_DASHBOARD_HOURLY_COMMITS"
+    },
+    {
+      "ahead": 0,
+      "behind": 0,
+      "branch": "feat/b18-w43-and-islands",
+      "dirty": false,
+      "head": "2ce50adda",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
+      "running": true,
+      "stale": false,
+      "task": "b21_1a_w43_opt_sieve_and_bignat"
+    },
+    {
+      "ahead": 1,
+      "behind": 6,
+      "branch": "feat/lane14-cas-boot207",
+      "dirty": false,
+      "head": "5b94e5bfe",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s1",
+      "running": false,
+      "stale": false,
+      "task": ""
     },
     {
       "ahead": 11,
-      "behind": 509,
+      "behind": 514,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -1577,7 +2232,7 @@
     },
     {
       "ahead": 1,
-      "behind": 1,
+      "behind": 6,
       "branch": "feat/lane15-pureth-corpus",
       "dirty": false,
       "head": "3eb75fa31",
@@ -1589,7 +2244,19 @@
     },
     {
       "ahead": 1,
-      "behind": 1,
+      "behind": 6,
+      "branch": "feat/lane16-pkgcas-cpp-oracle",
+      "dirty": false,
+      "head": "9374e2726",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-host-vm-ffi",
+      "running": false,
+      "stale": false,
+      "task": ""
+    },
+    {
+      "ahead": 1,
+      "behind": 6,
       "branch": "feat/lane17-ghcd-jcstress",
       "dirty": false,
       "head": "3f46632af",
@@ -1601,7 +2268,7 @@
     },
     {
       "ahead": 1,
-      "behind": 1,
+      "behind": 6,
       "branch": "feat/lane19-hls-dropin-wrapper",
       "dirty": false,
       "head": "358a3621e",
@@ -1613,31 +2280,7 @@
     },
     {
       "ahead": 1,
-      "behind": 22,
-      "branch": "feat/b18-pixel-buckets",
-      "dirty": false,
-      "head": "4f0957ae1",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 12,
-      "branch": "feat/lane6f-island-fold",
-      "dirty": false,
-      "head": "9b440d9b5",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 1,
+      "behind": 6,
       "branch": "feat/lane18-ccs-frontend-wire",
       "dirty": false,
       "head": "9f31abda5",
@@ -1648,20 +2291,8 @@
       "task": ""
     },
     {
-      "ahead": 2,
-      "behind": 11,
-      "branch": "feat/b18-w43-and-islands",
-      "dirty": false,
-      "head": "2111fba70",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
-      "running": false,
-      "stale": false,
-      "task": ""
-    },
-    {
       "ahead": 0,
-      "behind": 240,
+      "behind": 245,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -1673,7 +2304,7 @@
     },
     {
       "ahead": 0,
-      "behind": 710,
+      "behind": 715,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -1685,7 +2316,7 @@
     },
     {
       "ahead": 0,
-      "behind": 438,
+      "behind": 443,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -1697,7 +2328,7 @@
     },
     {
       "ahead": 1,
-      "behind": 206,
+      "behind": 211,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -1709,7 +2340,7 @@
     },
     {
       "ahead": 1,
-      "behind": 370,
+      "behind": 375,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -1721,7 +2352,7 @@
     },
     {
       "ahead": 1,
-      "behind": 196,
+      "behind": 201,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -1733,7 +2364,7 @@
     },
     {
       "ahead": 5,
-      "behind": 721,
+      "behind": 726,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -1745,7 +2376,7 @@
     },
     {
       "ahead": 1,
-      "behind": 206,
+      "behind": 211,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -1757,7 +2388,7 @@
     },
     {
       "ahead": 1,
-      "behind": 370,
+      "behind": 375,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

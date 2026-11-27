@@ -12,6 +12,7 @@ Triad discipline (INV-QUAL-007):
 """
 
 import copy
+import datetime
 import importlib.util
 import json
 import subprocess
@@ -538,6 +539,89 @@ class PriorityResourceTriadTest(unittest.TestCase):
         self.assertIn("Resource class H \u00b7 4-6c / 3.0 GB \u00b7 ~90 min",
                       html)
         self.assertIn("P0 Unblockers:", html)
+
+
+class HourlyCommitChartTest(unittest.TestCase):
+    """+ / - / regression triad for hourly commit heatmap (INV-QUAL-007)."""
+
+    def _anchor(self):
+        return datetime.datetime(2026, 11, 20, 12, 0)
+
+    def test_positive_buckets_levels_and_svg(self):
+        # Multi-day/multi-hour timestamps across all 5 intensity levels.
+        anchor = self._anchor()
+        lines = (
+            ["2026-11-07T03"] * 1        # level 1 (1-2)
+            + ["2026-11-08T14"] * 4      # level 2 (3-5)
+            + ["2026-11-09T09"] * 8      # level 3 (6-10)
+            + ["2026-11-10T22"] * 12     # level 4 (11+)
+            + ["2026-11-20T11"] * 2      # inside 72h window
+            + ["2026-11-20T10"] * 5      # inside 72h window
+        )
+        buckets = render.bucket_hourly_commits(lines, now=anchor)
+        hourly = buckets["hourly_14d"]
+        self.assertEqual(len(hourly), 14 * 24)
+        self.assertEqual(hourly["2026-11-07T03"], 1)
+        self.assertEqual(hourly["2026-11-08T14"], 4)
+        self.assertEqual(hourly["2026-11-09T09"], 8)
+        self.assertEqual(hourly["2026-11-10T22"], 12)
+        self.assertEqual(buckets["commits_14d"], 1 + 4 + 8 + 12 + 2 + 5)
+        self.assertEqual(buckets["commits_72h"], 2 + 5)
+        self.assertEqual(len(buckets["hours_72h"]), 72)
+        self.assertEqual(buckets["hours_72h"][-1]["hour"], "2026-11-20T12")
+        self.assertEqual(buckets["hours_72h"][-2], {"hour": "2026-11-20T11", "count": 2})
+        self.assertEqual(buckets["peak_hour"], {"hour": "2026-11-10T22", "count": 12})
+        for raw, want in ((0, 0), (1, 1), (2, 1), (3, 2), (5, 2),
+                          (6, 3), (10, 3), (11, 4), (99, 4)):
+            self.assertEqual(render.hourly_level(raw), want)
+        ctx = _live_context()
+        ctx["commits"] = dict(ctx["commits"], **buckets,
+                              commits_24h=ctx["commits"]["commits_24h"])
+        html_text = render.render_html(ctx)
+        self.assertIn("Commit Activity Over Time (Hourly Buckets)", html_text)
+        self.assertIn("<title>2026-11-10 22:00-22:59 \u00b7 12 commits</title>",
+                      html_text)
+        self.assertIn('data-tip="2026-11-10 22:00-22:59 \u00b7 12 commits"',
+                      html_text)
+        self.assertIn('class="hm-cell hm-l4"', html_text)
+        self.assertIn('class="hm-cell hm-l0"', html_text)
+        self.assertIn('class="hm-bar"', html_text)
+        self.assertEqual(html_text.count('class="hm-bar"'), 72)
+        self.assertIn("24h:", html_text)
+        self.assertIn("72h: 7", html_text)
+        self.assertIn("14d: 32", html_text)
+        self.assertIn("Peak:", html_text)
+        md = render.render_md(ctx)
+        self.assertIn("## Commit Velocity (Hourly)", md)
+
+    def test_negative_empty_and_malformed_fail_closed(self):
+        anchor = self._anchor()
+        for bad in (None, [], ["", "not-a-date", "2026-13-99T99",
+                               "2026-11-20 12:00", "2026/11/20T12", 123]):
+            buckets = render.bucket_hourly_commits(bad, now=anchor)
+            self.assertEqual(len(buckets["hourly_14d"]), 336)
+            self.assertEqual(buckets["commits_72h"], 0)
+            self.assertEqual(buckets["commits_14d"], 0)
+            self.assertEqual(buckets["peak_hour"], {"hour": "", "count": 0})
+            self.assertEqual(len(buckets["hours_72h"]), 72)
+        ctx = _live_context()
+        empty = render.bucket_hourly_commits([], now=anchor)
+        ctx["commits"] = dict(ctx["commits"], **empty, commits_24h=0)
+        html_text = render.render_html(ctx)
+        self.assertIn("Commit Activity Over Time (Hourly Buckets)", html_text)
+        self.assertIn('class="hm-cell hm-l0"', html_text)
+        self.assertNotIn("NaN", html_text)
+        self.assertNotIn("Infinity", html_text)
+        problems = render.check_outputs(
+            html_text, render.render_md(ctx), render.render_snapshot(ctx))
+        self.assertEqual(problems, [])
+
+    def test_regression_tooltip_uses_fixed_positioning(self):
+        ctx = _live_context()
+        html_text = render.render_html(ctx)
+        self.assertIn("position: fixed", html_text)
+        self.assertIn('id="hm-tip"', html_text)
+        self.assertNotIn("position:absolute", html_text.replace(" ", ""))
 
 
 if __name__ == "__main__":

@@ -275,6 +275,82 @@ def collect_flags(repo: Path) -> dict:
     return out
 
 
+_HOURLY_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2})$")
+
+# GitHub-style emerald intensity buckets for hourly commit counts.
+# Note [Hourly heatmap levels]: thresholds mirror the GitHub contribution
+# graph feel (0 / 1-2 / 3-5 / 6-10 / 11+) so sparse side-project days and
+# burst landing days stay visually distinct without extra legend tiers.
+def hourly_level(count: int) -> int:
+    try:
+        n = int(count)
+    except (TypeError, ValueError):
+        return 0
+    if n <= 0:
+        return 0
+    if n <= 2:
+        return 1
+    if n <= 5:
+        return 2
+    if n <= 10:
+        return 3
+    return 4
+
+
+def _hourly_anchor(now: datetime.datetime | None = None) -> datetime.datetime:
+    if now is None:
+        now = datetime.datetime.now()
+    elif isinstance(now, datetime.datetime) and now.tzinfo is not None:
+        now = now.astimezone().replace(tzinfo=None)
+    if not isinstance(now, datetime.datetime):
+        now = datetime.datetime.now()
+    return now.replace(minute=0, second=0, microsecond=0)
+
+
+def bucket_hourly_commits(lines: list[str] | None,
+                          now: datetime.datetime | None = None) -> dict:
+    """Bucket raw ``YYYY-MM-DDTHH`` lines into 14d hourly + 72h strip.
+
+    Malformed lines are ignored (fail closed). Never raises on empty
+    input: all 336 buckets exist with 0 and ``peak_hour`` is zeroed.
+    """
+    anchor = _hourly_anchor(now)
+    today = anchor.date()
+    days = [today - datetime.timedelta(days=d) for d in range(13, -1, -1)]
+    hourly: dict[str, int] = {}
+    for day in days:
+        prefix = day.strftime("%Y-%m-%d")
+        for hh in range(24):
+            hourly[f"{prefix}T{hh:02d}"] = 0
+    try:
+        items = list(lines) if lines else []
+    except TypeError:
+        items = []
+    for raw_line in items:
+        line = raw_line.strip() if isinstance(raw_line, str) else ""
+        if not _HOURLY_RE.match(line):
+            continue
+        if line in hourly:
+            hourly[line] += 1
+    hours_72h = []
+    for back in range(71, -1, -1):
+        key = (anchor - datetime.timedelta(hours=back)).strftime("%Y-%m-%dT%H")
+        hours_72h.append({"hour": key, "count": int(hourly.get(key, 0))})
+    commits_72h = sum(h["count"] for h in hours_72h)
+    commits_14d = sum(hourly.values())
+    peak_key, peak_count = "", 0
+    for key in sorted(hourly):
+        if hourly[key] > peak_count:
+            peak_key, peak_count = key, hourly[key]
+    return {
+        "hourly_14d": hourly,
+        "hours_72h": hours_72h,
+        "peak_hour": {"hour": peak_key, "count": peak_count},
+        "commits_72h": commits_72h,
+        "commits_14d": commits_14d,
+    }
+
+
 def collect_commits(repo: Path) -> dict:
     last12: list[dict] = []
     raw = _run(
@@ -295,11 +371,24 @@ def collect_commits(repo: Path) -> dict:
                cwd=repo, timeout=20)
     head = _run(["git", "rev-parse", "--short=9", "HEAD"], cwd=repo, timeout=10)
     branch = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=repo, timeout=10)
+    hourly_raw = _run(
+        ["git", "log", "--since=21 days ago", "--format=%ad",
+         "--date=format:%Y-%m-%dT%H"],
+        cwd=repo, timeout=20,
+    )
+    hourly_lines = hourly_raw.splitlines() if hourly_raw else []
+    buckets = bucket_hourly_commits(hourly_lines)
     return {
         "recent": last12,
         "commits_24h": len(day.splitlines()) if day and day.strip() else 0,
         "head": (head or "").strip(),
         "branch": (branch or "").strip() or "master",
+        "hourly_14d": buckets["hourly_14d"],
+        "hourly_buckets": buckets["hourly_14d"],
+        "hours_72h": buckets["hours_72h"],
+        "peak_hour": buckets["peak_hour"],
+        "commits_72h": buckets["commits_72h"],
+        "commits_14d": buckets["commits_14d"],
     }
 
 
@@ -1530,6 +1619,28 @@ details.track-row[open] > summary .chev { transform: rotate(90deg); color: var(-
 .dnode.up rect:nth-of-type(2) { stroke: var(--accent-engine); stroke-width: 2; }
 .dnode.down rect:nth-of-type(2) { stroke: var(--accent-prod); stroke-width: 2; }
 .dag-toggle button { font-variant-numeric: tabular-nums; }
+.hm-full { margin-bottom: 16px; }
+.hm-pills { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 10px; }
+.hm-grid-wrap, .hm-bars-wrap { overflow-x: auto; }
+.hm-axis { font-size: 9px; fill: var(--text-muted); font-variant-numeric: tabular-nums; }
+.hm-day { font-size: 9.5px; fill: var(--text-muted); font-variant-numeric: tabular-nums; }
+.hm-total { font-size: 9.5px; fill: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.hm-cell { stroke: var(--bg-surface); stroke-width: 1; }
+.hm-l0 { fill: #e2e8f0; } .hm-l1 { fill: #bbf7d0; } .hm-l2 { fill: #4ade80; }
+.hm-l3 { fill: #16a34a; } .hm-l4 { fill: #15803d; }
+[data-theme="dark"] .hm-l0 { fill: #1e293b; } [data-theme="dark"] .hm-l1 { fill: #0e4429; }
+[data-theme="dark"] .hm-l2 { fill: #006d32; } [data-theme="dark"] .hm-l3 { fill: #26a641; }
+[data-theme="dark"] .hm-l4 { fill: #39d353; }
+.hm-bar { fill: #10b981; }
+[data-theme="dark"] .hm-bar { fill: #34d399; }
+.hm-div { stroke: var(--border-strong); stroke-width: 1; }
+.hm-legend { display: flex; align-items: center; gap: 4px; font-size: 12px;
+  color: var(--text-muted); margin: 8px 0 4px; font-variant-numeric: tabular-nums; }
+.hm-legend .hm-cell { stroke: var(--border-hairline); }
+#hm-tip { position: fixed; display: none; z-index: 60; pointer-events: none;
+  background: var(--text-primary); color: var(--bg-surface); font-size: 12px;
+  border-radius: 6px; padding: 5px 9px; white-space: nowrap;
+  font-variant-numeric: tabular-nums; }
 footer { margin-top: 26px; color: var(--text-muted); font-size: 12px; }
 """
 
@@ -1583,7 +1694,15 @@ document.querySelectorAll('#dag-'+dagMode+' .dim').forEach(function(m){m.classLi
 document.querySelectorAll('#dag-'+dagMode+' .up').forEach(function(m){m.classList.remove('up')});
 document.querySelectorAll('#dag-'+dagMode+' .down').forEach(function(m){m.classList.remove('down')})});
 n.addEventListener('click',function(){var t=document.getElementById('track-'+n.getAttribute('data-id'));
-if(t){t.open=true;t.scrollIntoView({behavior:'smooth',block:'start'})}})});"""
+if(t){t.open=true;t.scrollIntoView({behavior:'smooth',block:'start'})}})});
+var hmTip=document.getElementById('hm-tip');
+function hmShow(t,x,y){if(!hmTip||!t)return;hmTip.textContent=t;hmTip.style.display='block';
+hmTip.style.left=(x+12)+'px';hmTip.style.top=(y+12)+'px'}
+function hmHide(){if(hmTip)hmTip.style.display='none'}
+document.querySelectorAll('.hm-cell,.hm-bar').forEach(function(el){
+el.addEventListener('mouseenter',function(e){hmShow(el.getAttribute('data-tip'),e.clientX,e.clientY)});
+el.addEventListener('mousemove',function(e){hmShow(el.getAttribute('data-tip'),e.clientX,e.clientY)});
+el.addEventListener('mouseleave',hmHide)});"""
 
 
 def _fmt_float(value: object, digits: int = 2) -> str:
@@ -1786,6 +1905,135 @@ def render_feed(ctx: dict) -> str:
         '<p class="k-sub">No commits found.</p>'
 
 
+def _hm_peak_label(peak: dict) -> str:
+    hour = (peak or {}).get("hour", "")
+    count = (peak or {}).get("count", 0)
+    if not hour:
+        return "Peak: n/a"
+    try:
+        label = datetime.datetime.strptime(hour, "%Y-%m-%dT%H").strftime("%m-%d %H:00")
+    except ValueError:
+        label = hour
+    return f"Peak: {int(count)}/hr at {label}"
+
+
+def render_hourly_commits(ctx: dict) -> str:
+    """Full-width hourly heatmap (14x24) plus 72h bar strip, inline SVG."""
+    c = ctx.get("commits", {})
+    hourly = c.get("hourly_14d") or c.get("hourly_buckets") or {}
+    hours_72h = c.get("hours_72h") or []
+    peak = c.get("peak_hour") or {"hour": "", "count": 0}
+    commits_24h = c.get("commits_24h", 0)
+    commits_72h = c.get("commits_72h", sum(h.get("count", 0) for h in hours_72h))
+    commits_14d = c.get("commits_14d", sum(hourly.values()) if hourly else 0)
+    dates = sorted({k[:10] for k in hourly
+                    if len(k) == 13 and k[10] == "T"})
+    if not dates:
+        anchor = _hourly_anchor()
+        dates = [(anchor.date() - datetime.timedelta(days=d)).strftime("%Y-%m-%d")
+                 for d in range(13, -1, -1)]
+    dates = sorted(dates)[-14:]
+    while len(dates) < 14 and dates:
+        first = datetime.datetime.strptime(dates[0], "%Y-%m-%d").date()
+        dates.insert(0, (first - datetime.timedelta(days=1)).strftime("%Y-%m-%d"))
+    cw, chh, gap = 20, 12, 3
+    ox, oy, top = 44, 20, 20
+    grid_w = 24 * (cw + gap) - gap
+    grid_h = len(dates) * (chh + gap) - gap
+    svg_w = ox + grid_w + 44
+    svg_h = top + grid_h + 8
+    cells = []
+    for r, day in enumerate(dates):
+        try:
+            day_label = datetime.datetime.strptime(day, "%Y-%m-%d").strftime("%m-%d")
+        except ValueError:
+            day_label = day
+        day_total = 0
+        for hh in range(24):
+            key = f"{day}T{hh:02d}"
+            n = int(hourly.get(key, 0) or 0)
+            day_total += n
+            x = ox + hh * (cw + gap)
+            y = top + r * (chh + gap)
+            lvl = hourly_level(n)
+            tip = f"{day} {hh:02d}:00-{hh:02d}:59 \u00b7 {n} commits"
+            cells.append(
+                f'<rect class="hm-cell hm-l{lvl}" x="{x}" y="{y}" '
+                f'width="{cw}" height="{chh}" data-tip="{_esc(tip)}">'
+                f"<title>{_esc(tip)}</title></rect>")
+        ymid = top + r * (chh + gap) + chh - 2
+        cells.append(f'<text class="hm-day" x="4" y="{ymid}">{_esc(day_label)}</text>')
+        cells.append(
+            f'<text class="hm-total" x="{ox + grid_w + 6}" y="{ymid}">{day_total}</text>')
+    for hh in (0, 3, 6, 9, 12, 15, 18, 21, 23):
+        x = ox + hh * (cw + gap)
+        cells.append(f'<text class="hm-axis" x="{x}" y="12">{hh:02d}h</text>')
+    grid_svg = (
+        f'<svg viewBox="0 0 {svg_w} {svg_h}" width="100%" role="img" '
+        'aria-label="hourly commit activity heatmap">'
+        + "".join(cells) + "</svg>")
+    legend_cells = "".join(
+        f'<svg width="12" height="12"><rect class="hm-cell hm-l{i}" '
+        f'width="11" height="11" data-tip="level {i}"/></svg>'
+        for i in range(5))
+    peak_label = _hm_peak_label(peak)
+    pills = (
+        '<div class="hm-pills">'
+        f'<span class="pill slate">24h: {int(commits_24h)}</span>'
+        f'<span class="pill slate">72h: {int(commits_72h)}</span>'
+        f'<span class="pill slate">14d: {int(commits_14d)}</span>'
+        f'<span class="pill green">{_esc(peak_label)}</span></div>')
+    # 72h bar strip.
+    strip = hours_72h[-72:] if len(hours_72h) > 72 else list(hours_72h)
+    while len(strip) < 72:
+        strip = [{"hour": "", "count": 0}] * (72 - len(strip)) + strip
+    bw, bgap, bh, base = 7, 2, 110, 96
+    sw = 72 * (bw + bgap) + 8
+    bmax = max([int(h.get("count", 0) or 0) for h in strip] + [0])
+    bars = []
+    prev_day = None
+    for i, hcell in enumerate(strip):
+        n = int(hcell.get("count", 0) or 0)
+        key = hcell.get("hour", "")
+        height = int(round((n / bmax) * 72)) if bmax > 0 else 0
+        x = 4 + i * (bw + bgap)
+        y = base - height
+        if key and len(key) == 13:
+            tip = f"{key[:10]} {key[11:]}:00 \u00b7 {n} commits"
+            day = key[:10]
+        else:
+            tip = f"no data \u00b7 {n} commits"
+            day = ""
+        if day != prev_day:
+            if i > 0 and day:
+                bars.append(
+                    f'<line class="hm-div" x1="{x - 1}" y1="8" x2="{x - 1}" y2="{base}"/>')
+                try:
+                    dl = datetime.datetime.strptime(day, "%Y-%m-%d").strftime("%m-%d")
+                except ValueError:
+                    dl = day
+                bars.append(
+                    f'<text class="hm-axis" x="{x}" y="{base + 12}">{_esc(dl)}</text>')
+            prev_day = day
+        bars.append(
+            f'<rect class="hm-bar" x="{x}" y="{y}" width="{bw}" height="{height}" '
+            f'data-tip="{_esc(tip)}"><title>{_esc(tip)}</title></rect>')
+    bars.append(f'<line class="hm-div" x1="4" y1="{base}" x2="{sw - 4}" y2="{base}"/>')
+    bars_svg = (
+        f'<svg viewBox="0 0 {sw} {base + 18}" width="100%" role="img" '
+        'aria-label="last 72 hours hourly bar chart">'
+        + "".join(bars) + "</svg>")
+    return (
+        '<div class="card hm-full">'
+        "<h3 class=\"block\">Commit Activity Over Time (Hourly Buckets)</h3>"
+        f"{pills}"
+        f'<div class="hm-grid-wrap">{grid_svg}</div>'
+        f'<div class="hm-legend"><span>Less</span>{legend_cells}<span>More</span></div>'
+        "<h3 class=\"block\">Last 72 Hours (Hourly Bars)</h3>"
+        f'<div class="hm-bars-wrap">{bars_svg}</div>'
+        '<div id="hm-tip" role="tooltip"></div></div>')
+
+
 def render_tracks(ctx: dict) -> str:
     tracks = ctx["tracks"]
     n = len(tracks)
@@ -1887,6 +2135,7 @@ def render_html(ctx: dict) -> str:
     live = (
         '<section><h2>Currently In Progress <span class="side">live worktrees, '
         "worker pool, remote qualification, latest master landings</span></h2>"
+        f"{render_hourly_commits(ctx)}"
         '<div class="split">'
         f'<div class="card">{render_worktrees(ctx)}</div>'
         f'<div class="card"><h3 class="block">Recent master Landings (Last 36 '
@@ -1941,6 +2190,14 @@ def render_md(ctx: dict) -> str:
                  f"{ctx['flags']['retire']} slated for retirement")
     lines.append(f"- Fleet: {ctx['commits']['commits_24h']} commits / 24h; "
                  f"{len(ctx['worktrees'])} worktrees tracked")
+    cm = ctx["commits"]
+    peak = cm.get("peak_hour", {}) or {}
+    lines += ["", "## Commit Velocity (Hourly)", "",
+              f"Last 24h: {cm.get('commits_24h', 0)} commits; "
+              f"72h: {cm.get('commits_72h', 0)}; "
+              f"14d: {cm.get('commits_14d', 0)}; "
+              f"peak {peak.get('count', 0)}/hr at {peak.get('hour', 'n/a')}.",
+              ""]
     lines += ["", "## Tracks (Engine % | Prod ghc and Corpus %)", "",
               "| Track | Status | Engine | Prod | Evidence | Blocker |",
               "| --- | --- | ---: | ---: | --- | --- |"]
@@ -2018,6 +2275,11 @@ def render_snapshot(ctx: dict) -> dict:
         "todo": ctx["todo"],
         "flags": ctx["flags"],
         "commits_24h": ctx["commits"]["commits_24h"],
+        "commits_72h": ctx["commits"].get("commits_72h", 0),
+        "commits_14d": ctx["commits"].get("commits_14d", 0),
+        "peak_hour": ctx["commits"].get("peak_hour", {"hour": "", "count": 0}),
+        "hourly_14d": ctx["commits"].get("hourly_14d", {}),
+        "hours_72h": ctx["commits"].get("hours_72h", []),
         "recent_commits": ctx["commits"]["recent"],
         "worktrees": ctx["worktrees"],
         "remotes": ctx["remotes"],

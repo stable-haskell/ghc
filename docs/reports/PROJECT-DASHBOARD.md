@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `c0609a0ae` - master - Generated 2026-11-27 00:48 UTC.
+HEAD `4d032d7e8` - feat/dashboard-hourly-commits - Generated 2026-11-27 01:04 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,9 +8,14 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
-- Island consolidation: 228 -> 22 dirs (95.4% retired)
+- Island consolidation: 228 -> 21 dirs (95.8% retired)
 - TODO: 138 / 162 (85.2% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 174 commits / 24h; 22 worktrees tracked
+- Fleet: 178 commits / 24h; 22 worktrees tracked
+
+## Commit Velocity (Hourly)
+
+Last 24h: 178 commits; 72h: 319; 14d: 862; peak 20/hr at 2026-11-14T01.
+
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
 
@@ -21,7 +26,7 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | PROD CUTOVER | 100% | 65% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired (e04200dbe, d57a93f4f) | Splice PureTH hook directly into the jvm-unknown-java25-ghc driver and burn down the ~334 BLOCKED TH/QuasiQuote testsuite cells. |
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | ACTIVE | 80% | 62% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector | Land the WO-P1 zero-/tmp PATH="" unified driver cutover, then delete -dynamic-too. |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | ACTIVE | 85% | 50% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack | Prove GreenCst edit-script commutation over all 207 boot modules and clear JCStress litmus on the DAP runtime gate. |
-| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 95% | 95% | 228 -> 22 dirs (95.4% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
+| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 96% | 96% | 228 -> 21 dirs (95.8% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | QUALIFYING | 88% | 70% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x. |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 96% | 84% | 5,729/6,069 stock (94.4%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 90% | 58% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images | Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns. |
@@ -56,6 +61,10 @@ Capacity and priority: P0 unblockers: 8 slices (2 IN_FLIGHT, 6 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `4d032d7e8` 2026-11-27 09:53 [GEN] feat(ghcd): Slice 7 multi-module check and cross-module DAP stepping
+- `d16ac54e7` 2026-11-27 09:02 [PIXEL] fix(driver): close driver pixel FAIL cluster without test-name special-casing
+- `238aff36c` 2026-11-27 09:01 [PERF] perf(rts,w43): enterFromStack reads shared sealed count tables, back under FreqInlineSize
+- `fd8f12c69` 2026-11-27 09:48 [GEN] chore(dashboard): extend Recent master Landings feed from 12 to 36 commits
 - `c0609a0ae` 2026-11-27 09:32 [STACKAGE] docs(goals): add Goal 0036 drop-in stock toolchain UX (ghc, cabal-install, hls)
 - `6239993ef` 2026-11-27 09:25 [GEN] chore(dashboard): 09:24 JST harvest refresh with P0/P1/P2 and L/M/H/X badges
 - `1c0ca5d58` 2026-11-27 09:24 [CONSOLIDATION] refactor(native-hs): fold 8 micro-islands into codegen/frontend-tools/driver (Lane 6F)
@@ -88,10 +97,6 @@ Capacity and priority: P0 unblockers: 8 slices (2 IN_FLIGHT, 6 READY_PARALLEL); 
 - `a3e216761` 2026-11-27 06:10 [PERF] perf(compiler,rts,w43): selector known-unevaluated shorten skips redundant slot acquire
 - `6362cbd7d` 2026-11-27 04:44 [STACKAGE] feat(lane7d): flagship live-exec slice 2 — cabal solver + pandoc renderer kernel probes (WO-FLAGSHIP-LIVE-EXEC-SLICE2)
 - `1af38e6cd` 2026-11-27 06:35 [GEN] chore(dashboard): 06:35 JST 2h refresh with 4-host live telemetry
-- `2af8cf601` 2026-11-27 04:44 [PERF] feat(lane5d): BigNat fast show and medium-limb arith triad Wave42BigNatFastShowAndArithCheck (WO-RTS-BIGNAT-SUB2X)
-- `2dd0f9a7e` 2026-11-27 05:40 [GEN] feat(pureth,cpp): integrate CPP + PureTH multi-module compilation Slice 5
-- `2aa288965` 2026-11-27 05:30 [RTS] feat(rts,prof): Slice 5 allocation accounting and .prof summary parity
-- `9eb45352a` 2026-11-27 05:12 [GEN] feat(ghcd): Slice 5 live stdio JSON-RPC integration and sub-2ms repair latency
 
 ## Dependency Graph
 
@@ -104,7 +109,7 @@ flowchart LR
     pure-th["PureTH (Zero iserv) (100/65 · P0)"]
     zero-io-pkg-cas["Zero-IO .pkg-cas Driver (80/62 · P0)"]
     ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (85/50 · P0)"]
-    qual-consolidation["Island + Flag Consolidation (95/95 · P2)"]
+    qual-consolidation["Island + Flag Consolidation (96/96 · P2)"]
     jvm-performance["JVM Perf (Waves <2x/<1x) (88/70 · P2)"]
     testsuite-pixel["Pixel Matrix (10,796) (96/84 · P1)"]
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (90/58 · P1)"]
@@ -144,11 +149,15 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling flagship-apps ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ccs-profiling ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 ## Recent master Landings
 
+- `4d032d7e8` 2026-11-27 09:53 [GEN] feat(ghcd): Slice 7 multi-module check and cross-module DAP stepping
+- `d16ac54e7` 2026-11-27 09:02 [PIXEL] fix(driver): close driver pixel FAIL cluster without test-name special-casing
+- `238aff36c` 2026-11-27 09:01 [PERF] perf(rts,w43): enterFromStack reads shared sealed count tables, back under FreqInlineSize
+- `fd8f12c69` 2026-11-27 09:48 [GEN] chore(dashboard): extend Recent master Landings feed from 12 to 36 commits
 - `c0609a0ae` 2026-11-27 09:32 [STACKAGE] docs(goals): add Goal 0036 drop-in stock toolchain UX (ghc, cabal-install, hls)
 - `6239993ef` 2026-11-27 09:25 [GEN] chore(dashboard): 09:24 JST harvest refresh with P0/P1/P2 and L/M/H/X badges
 - `1c0ca5d58` 2026-11-27 09:24 [CONSOLIDATION] refactor(native-hs): fold 8 micro-islands into codegen/frontend-tools/driver (Lane 6F)
@@ -181,14 +190,10 @@ flowchart LR
 - `a3e216761` 2026-11-27 06:10 [PERF] perf(compiler,rts,w43): selector known-unevaluated shorten skips redundant slot acquire
 - `6362cbd7d` 2026-11-27 04:44 [STACKAGE] feat(lane7d): flagship live-exec slice 2 — cabal solver + pandoc renderer kernel probes (WO-FLAGSHIP-LIVE-EXEC-SLICE2)
 - `1af38e6cd` 2026-11-27 06:35 [GEN] chore(dashboard): 06:35 JST 2h refresh with 4-host live telemetry
-- `2af8cf601` 2026-11-27 04:44 [PERF] feat(lane5d): BigNat fast show and medium-limb arith triad Wave42BigNatFastShowAndArithCheck (WO-RTS-BIGNAT-SUB2X)
-- `2dd0f9a7e` 2026-11-27 05:40 [GEN] feat(pureth,cpp): integrate CPP + PureTH multi-module compilation Slice 5
-- `2aa288965` 2026-11-27 05:30 [RTS] feat(rts,prof): Slice 5 allocation accounting and .prof summary parity
-- `9eb45352a` 2026-11-27 05:12 [GEN] feat(ghcd): Slice 5 live stdio JSON-RPC integration and sub-2ms repair latency
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: idle - reachable, queue idle
-- aarch64-darwin-4.lan: active - angerman         50163   0.0  0.0 435581920   3424   ??  SN    3:50PM   0:17.96 /Library/Developer/CommandLineTools/Libr
+- aarch64-darwin-3.lan: active - jvm-temurin-O2: 7,648/10,796 (70.8%)
+- aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: idle - reachable, queue idle
