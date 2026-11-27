@@ -298,7 +298,13 @@ main = do
 
 
 class StockOracleProfEndToEnd(unittest.TestCase):
-    """Positive (+, oracle): real ``-prof`` build, ``.prof``, ``-xc``, ``-hc``."""
+    """Positive (+, oracle): real ``-prof`` build, ``.prof``, ``-xc``, ``-hc``.
+
+    These legs are the passing counterparts of the ``OracleProfParity``
+    regression repro above: the same probe-built ``-prof`` argv the
+    unprofiled pinned oracle refuses (``GHC-88719``) links here and
+    emits headed artifacts.
+    """
 
     @classmethod
     def setUpClass(cls) -> None:
