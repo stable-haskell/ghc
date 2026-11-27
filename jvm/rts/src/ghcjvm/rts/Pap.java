@@ -1594,22 +1594,14 @@ public abstract sealed class Pap
     // W32B-2a: shapeTag-devitalized counts and install (no megamorphic
     // wordCount/refCount/copyWordsInto/copyRefsInto dispatch across the 10
     // sealed Pap subclasses); behavior identical to the virtual calls.
-    int wIdx =
-        switch (pap.shapeTag) {
-          case TAG_C0, TAG_R1, TAG_R2 -> 0;
-          case TAG_W1, TAG_W1R1, TAG_W1R2 -> 1;
-          case TAG_W2, TAG_W2R1, TAG_W2R2 -> 2;
-          case TAG_N -> ((N) pap).words.length;
-          default -> pap.wordCount();
-        };
-    int rIdx =
-        switch (pap.shapeTag) {
-          case TAG_C0, TAG_W1, TAG_W2 -> 0;
-          case TAG_R1, TAG_W1R1, TAG_W2R1 -> 1;
-          case TAG_R2, TAG_W1R2, TAG_W2R2 -> 2;
-          case TAG_N -> ((N) pap).refs.length;
-          default -> pap.refCount();
-        };
+    // W43: the two count switches now read the shared sealed tableswitches
+    // (Apply.wordCountOf/refCountOf, see Note [W42 Pap Saturation Fast Path])
+    // instead of carrying a second inline copy: one call site each keeps this
+    // saturating-drain entry under C2 FreqInlineSize so it inlines into
+    // Apply.drainApply on hot higher-order-Pap loops. Same values, same
+    // (absence of) exceptions, zero dispatch.
+    int wIdx = Apply.wordCountOf(pap);
+    int rIdx = Apply.refCountOf(pap);
     if (wIdx + pap.arityLeft > Abi.REGISTER_CAPACITY || rIdx + pap.arityLeft > Abi.REGISTER_CAPACITY) {
       return -1;
     }
