@@ -432,6 +432,28 @@ public final class Apply {
     if (k == 4) {
       return combineDrained4(f, pap, headKind, headW, headR);
     }
+    // W43-7: rare deep stacks (k >= 5) ride the out-of-line general loop so
+    // the hot 1..4 dispatch stays under C2 FreqInlineSize (325 B) and keeps
+    // its inline budget for drainApply. Same pop order, same lane/rep order,
+    // same adopt contract as the inline body it replaces.
+    return combineDrainedGeneral(f, pap, headKind, headW, headR, k);
+  }
+
+  /**
+   * W43-7 out-of-line general fold for {@link #combineDrained} deep stacks
+   * ({@code k >= 5}, rare). Byte-identical semantics to the former inline
+   * tail: pops {@code k} contiguous {@link ApplyFrame}s top-down, appends
+   * word/ref lanes in pop order with the head argument first, replays the
+   * rep suffix in application order (canonical table for short totals, grown
+   * array past it; the unbounded suffix is never packed into an int
+   * bitmask), and adopts the fresh lanes. Scratch {@code kinds}/{@code
+   * wVals}/{@code rVals} never escape (same adopt contract). Explicit-stack
+   * traffic only ({@code topInfo}/{@code popR}/{@code popW}); no VarHandle
+   * ordering, safepoint, or black-hole state involved (INV-STACK-001/002/003
+   * unchanged from the inline body).
+   */
+  private static Pap combineDrainedGeneral(
+      Fiber f, Pap pap, int headKind, long headW, Object headR, int k) {
     int[] kinds = new int[k];
     long[] wVals = new long[k];
     Object[] rVals = new Object[k];
