@@ -66,13 +66,24 @@ public final class ForeignPtrOps {
       return FALLBACK;
     }
     // Cold shape work lives out of line (Wave 29Y cold-outline precedent) so this entry
-    // stays under C2's FreqInlineSize at its single call site.
-    Object[] cell = resolveCell(contentsOrFp, fpInfo, plainInfo, mallocInfo);
-    if (cell == null) {
+    // stays under C2's FreqInlineSize at its single call site. The resolution
+    // answers the contents constructor with zero allocation (P2 remediation:
+    // the old two-slot scratch array is gone); the cell/key split below is
+    // branch-only over the existing shape helpers.
+    Con contents = resolveContents(contentsOrFp, fpInfo, plainInfo, mallocInfo);
+    if (contents == null) {
       return FALLBACK;
     }
-    MutVar mv = (MutVar) cell[0];
-    Object key = cell[1];
+    MutVar mv = singleMutVarCell(contents);
+    if (mv == null) {
+      return FALLBACK;
+    }
+    // PlainForeignPtr keys on its own cell; MallocPtr keys on its non-cell
+    // field — exactly the old resolveCell contract, minus the array.
+    Object key = contents.info == plainInfo ? (Object) mv : nonCellField(contents, mv);
+    if (key == null) {
+      return FALLBACK;
+    }
     Object cur = mv.read();
     Con oldList = resolveOldList(cur, noFinInfo, haskInfo, nilStatic);
     if (oldList == null) {
@@ -100,11 +111,13 @@ public final class ForeignPtrOps {
   }
 
   /**
-   * Cold cell resolution (Wave 34AX): wrapper/contents shape walk. Answers {@code {mv, key}}
-   * or null when the worker body must run instead. Out of line so {@link #addConcFinalizer}
-   * keeps its inline budget.
+   * Cold contents resolution (Wave 34AX, P2 remediation): wrapper/contents shape walk.
+   * Answers the contents constructor itself with zero allocation (the old two-slot
+   * scratch array is gone; the caller splits cell/key branch-only), or null when the
+   * worker body must run instead. Out of line so {@link #addConcFinalizer} keeps its
+   * inline budget; the wide-constructor scan rides its own outline below.
    */
-  private static Object[] resolveCell(
+  private static Con resolveContents(
       Object contentsOrFp, Info fpInfo, Info plainInfo, Info mallocInfo) {
     if (!(contentsOrFp instanceof Con fpCon)) {
       // Unevaluated value: the worker body forces it first. Stay out of the way.
@@ -124,41 +137,38 @@ public final class ForeignPtrOps {
           found = (Con) r2.r1;
         }
       } else if (cc instanceof Con.ConN cn) {
-        for (int i = 0, n = cn.refCount(); i < n; i++) {
-          if (isContents(cn.r(i), plainInfo, mallocInfo)) {
-            if (found != null) {
-              return null;
-            }
-            found = (Con) cn.r(i);
-          }
-        }
+        // Null covers both "no contents field" and "two contents fields"
+        // (ambiguous): the old inline walk declined both to the worker body.
+        found = findContentsInN(cn, plainInfo, mallocInfo);
       }
       if (found == null) {
         return null;
       }
       cc = found;
     }
-    MutVar mv;
-    Object key;
-    if (cc.info == plainInfo) {
-      mv = singleMutVarCell(cc);
-      if (mv == null) {
-        return null;
-      }
-      key = mv;
-    } else if (cc.info == mallocInfo) {
-      mv = singleMutVarCell(cc);
-      if (mv == null) {
-        return null;
-      }
-      key = nonCellField(cc, mv);
-      if (key == null) {
-        return null;
-      }
-    } else {
-      return null;
+    if (cc.info == plainInfo || cc.info == mallocInfo) {
+      return cc;
     }
-    return new Object[] {mv, key};
+    return null;
+  }
+
+  /**
+   * Wide-constructor scan outline for {@link #resolveContents}: the single contents
+   * field of a {@code ConN} wrapper, or null when there is none or two (ambiguous).
+   * The old inline walk declined both shapes to the worker body; this keeps the
+   * same contract while the hot entry stays under the inline budget.
+   */
+  private static Con findContentsInN(Con.ConN cn, Info plainInfo, Info mallocInfo) {
+    Con found = null;
+    for (int i = 0, n = cn.refCount(); i < n; i++) {
+      if (isContents(cn.r(i), plainInfo, mallocInfo)) {
+        if (found != null) {
+          return null;
+        }
+        found = (Con) cn.r(i);
+      }
+    }
+    return found;
   }
 
   /**
