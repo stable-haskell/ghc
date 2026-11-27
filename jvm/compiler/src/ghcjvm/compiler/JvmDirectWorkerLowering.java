@@ -11521,11 +11521,16 @@ final class JvmDirectWorkerLowering {
         case ">=#", "geInt64#", "geChar#", "geWord#", "geWord64#" -> m.cb.ifge(isTrue);
         default -> throw new Codegen.Failure("jvmDirect: bad comparison " + name);
       }
-      m.cb.ldc(0L);
+      // Canonical comparison-tail constants (Wave 43 slice 22): the
+      // single-byte lconst_0/lconst_1 push the identical 0L/1L with no
+      // constant-pool entry, matching the reference EmitterSupport.compare
+      // tail bit-for-bit on every comparison lane (no lane, name, or
+      // workload constant participates).
+      m.cb.lconst_0();
       m.cb.goto_(end);
       terminal();
       bind("cmp-true", isTrue, branchLive);
-      m.cb.ldc(1L);
+      m.cb.lconst_1();
       bind("cmp-end", end, branchLive);
     }
 

@@ -16094,8 +16094,8 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 2,
-      "test_refs": 9,
-      "override_refs": 2,
+      "test_refs": 12,
+      "override_refs": 3,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -16123,6 +16123,24 @@
           "line": 85,
           "role": "mention",
           "detail": "shell-ref"
+        },
+        {
+          "file": "tests/foundation/test_w43_opt_slice22_triad.py",
+          "line": 596,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_w43_opt_slice22_triad.py",
+          "line": 596,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "tests/foundation/test_w43_opt_slice22_triad.py",
+          "line": 901,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "tests/test_demo_bootlib_index.py",
@@ -18538,7 +18556,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 26,
+      "test_refs": 27,
       "override_refs": 19,
       "hot_reads": 4,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:127",
@@ -18735,6 +18753,12 @@
           "line": 1055,
           "role": "override",
           "detail": "setProperty"
+        },
+        {
+          "file": "tests/foundation/test_w43_opt_slice22_triad.py",
+          "line": 721,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },
