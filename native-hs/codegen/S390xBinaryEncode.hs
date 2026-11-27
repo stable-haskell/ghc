@@ -100,6 +100,22 @@
 -- extension] for the formats, the explicit RXB extension-bit
 -- computation, and the fail-closed bounds.
 --
+-- Slice 10 adds the 4KiB stack-clash probe subset and the TLS
+-- General\/Local-Dynamic call relaxation: @LAY@ (RXY-a @E3..71@, the
+-- 20-bit load-address form the probe loop uses to snapshot @%r15@),
+-- @BRCT@ (RI-b @A7..6@, the decrement-and-branch loop close), @XC@
+-- (SS-a @D7@, the byte-wise exclusive-or probe the guard store
+-- alternates with), the inline and loop probe generators
+-- ('stackClashProbes', 'stackProbeLoop') that touch one guard word per
+-- 4096-byte page of a large Haskell STG\/FFI frame, and the
+-- General-Dynamic\/Local-Dynamic call markers (@STLS_GDCall@,
+-- @STLS_LDCall@: @BRASL@ via @R_390_TLS_GDCALL@\/@R_390_TLS_LDCALL@)
+-- with the Local-Exec relaxation ('relaxTlsCallToLE': @BRASL@ to a
+-- @BCR 0,0@ nop sled, @LARL@ to @LGFI@ with the TP-relative offset).
+-- See Note [s390x Slice 10 stack clash probes] and Note [s390x Slice 10
+-- TLS GD/LD relaxation] for the stride invariants and the relaxation
+-- shape.
+--
 -- Opcode provenance: IBM z/Architecture Principles of Operation,
 -- RIL-a\/RIL-b (@C0@ group: @LARL=0@, @LGFI=1@, @BRCL=4@, @BRASL=5@,
 -- @IIHF=8@, @IILF=9@), RI-a (@A7@ group: @BRC=4@, @LGHI=9@,
@@ -188,6 +204,13 @@ module S390xBinaryEncode
   , checkStmgRange
   , variadicPrologue
   , checkExrlTarget
+  , probeStrideBytes
+  , stackProbePages
+  , stackClashProbes
+  , stackProbeLoop
+  , relaxTlsCallToLE
+  , relaxTlsGdToLE
+  , relaxTlsLdToLE
   ) where
 
 import Data.Bits (shiftL, shiftR, testBit, xor, (.&.))
@@ -389,6 +412,11 @@ data S390xInstr
   | SWFMSB !VReg !VReg !VReg !VReg !Int -- ^ @WFMSB d,a,b,c,m@: scalar BFP-double multiply-subtract, VRR-b @E7..E2@, @M@ 0..7
   | SCDFBRA !FReg !Reg !Int -- ^ fixed-32 to BFP-long with rounding: @CDFBRA f,r,m3@, RRF @B3 95@, @M3@ 0..7
   | SCGDBRA !Reg !FReg !Int -- ^ BFP-long to fixed-64 with rounding: @CGDBRA r,f,m3@, RRF @B3 A9@, @M3@ 0..7
+  | SLAY !Reg !Int !Reg -- ^ @LAY d,disp(base)@: load address, RXY-a @E3..71@, disp 0..4095
+  | SBRCT !Reg !String -- ^ @BRCT r,label@: decrement low 32 bits, branch unless zero (RI-b @A7..6@ via @R_390_PC16DBL@)
+  | SXC !Int !Int !Reg !Int !Reg -- ^ @XC len,disp1(base1),disp2(base2)@: 1..256-byte exclusive-or, SS-a @D7@, disps 0..4095
+  | STLS_GDCall !Reg !String -- ^ @BRASL r,__tls_get_offset@: General-Dynamic resolver call via @R_390_TLS_GDCALL@
+  | STLS_LDCall !Reg !String -- ^ @BRASL r,__tls_get_offset@: Local-Dynamic resolver call via @R_390_TLS_LDCALL@
   | SLabel !String
   | SComment !String
   deriving (Eq, Ord, Show)
@@ -421,6 +449,8 @@ data SRelocKind
   | RK_TLS_LE64 -- ^ @R_390_TLS_LE64@: signed-32 TP-relative addend
   | RK_TLS_IE64 -- ^ @R_390_TLS_IE64@: absolute-64 GOT-entry address for Initial-Exec
   | RK_JMPSLOT -- ^ @R_390_JMP_SLOT@: absolute 64-bit @.got.plt@ slot (@L@ = PLT slot)
+  | RK_TLS_GDCALL -- ^ @R_390_TLS_GDCALL@: @(L+A-P)>>1@, @L@ = resolver PLT slot
+  | RK_TLS_LDCALL -- ^ @R_390_TLS_LDCALL@: @(L+A-P)>>1@, @L@ = resolver PLT slot
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- Note [s390x relocation numbers]
@@ -490,6 +520,59 @@ data SRelocKind
 -- emit: its GOT-relative loads address the entry address, never a
 -- folded offset. This Note is referenced by the matching verifier
 -- Note in @S390xElfReloc@.
+--
+-- The Slice 10 General\/Local-Dynamic call tags sit earlier in the same
+-- table: @R_390_TLS_GDCALL=38@ ("Tag for function call in general
+-- dynamic TLS code") and @R_390_TLS_LDCALL=39@ ("Tag for function call
+-- in local dynamic TLS code"; both corroborated against @binutils@
+-- @include\/elf\/s390.h@ @RELOC_NUMBER@ lines, @elfcpp\/s390.h@, and
+-- Linux UAPI @arch\/s390\/include\/uapi\/asm\/elf.h@). Their HOWTO
+-- shapes follow @R_390_PLT32DBL@: the tagged @BRASL@ call resolves
+-- @(L+A-P)>>1@ against the resolver PLT slot (@L@), so both ride the
+-- shared 'halfwordReloc' choke point, and the static addend must be
+-- zero (the tag marks the call for GD-to-LE\/LD-to-LE relaxation, like
+-- the zero addend of @R_390_JMP_SLOT@; 'checkRelaAddend' and
+-- 'resolveReloc' fail both closed). See Note [s390x Slice 10 TLS GD\/LD
+-- relaxation] for the relaxation shape.
+--
+-- Note [s390x Slice 10 stack clash probes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A Haskell STG or FFI frame of 4KiB or more must touch every page it
+-- claims, otherwise a guard-page-less stack lets the frame leap over
+-- the red zone ('stack clash'). The Slice 10 generators allocate the
+-- frame one 4096-byte stride at a time and store a guard word after
+-- every step, so no 4KiB page between the old and the new @%r15@
+-- escapes a touch: 'stackClashProbes' unrolls the
+-- @AGHI %r15,-4096@\/@STG %r0,0(%r15)@ pair per full page plus one
+-- @AGHI@\/@STG@ pair for a short remainder, while 'stackProbeLoop'
+-- closes the same shape as a counted loop (@LGHI@ count, @CGHI@\/@BRC@
+-- zero-trip guard, @LAY@ entry-SP snapshot, @BRCT@ back edge, remainder
+-- after the done label). The stride is exactly 'probeStrideBytes'
+-- (4096): a shorter step would skip pages, a longer step is not a page
+-- probe, so both generators fail closed below 4096 bytes, on
+-- non-8-aligned frames, and on a counter that cannot hold the page
+-- count; the oracle executes the loop shape with 32-bit @BRCT@ wrap
+-- semantics. This Note is referenced by the matching oracle Note in
+-- S390xSimOracle and by the Slice 10 checks in S390xRelocUnwindCheck.
+--
+-- Note [s390x Slice 10 TLS GD/LD relaxation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A General-Dynamic (or Local-Dynamic) TLS access links as a GOT load
+-- plus a resolver call: @LARL r,got@ (via @R_390_GOTENT@) followed by
+-- @BRASL %r14,__tls_get_offset@ tagged with @R_390_TLS_GDCALL@ (or
+-- @R_390_TLS_LDCALL@). When the link is static — every TLS symbol
+-- defined locally — the linker relaxes the pair to Local-Exec:
+-- 'relaxTlsCallToLE' rewrites the 12-byte @LARL@+@BRASL@ window to
+-- @LGFI r,tpoff@ (the TP-relative offset, which must fit signed-32)
+-- followed by three @BCR 0,0@ nops (the call unwinds to a nop sled,
+-- keeping the 12-byte window size so later sites keep their offsets).
+-- The rewrite is only sound for a genuine call pair (a 6-byte @LARL@
+-- plus a 6-byte link-setting @BRASL %r14@); anything else, a
+-- destination that would clobber @%r14@\/@%r15@, or an out-of-range
+-- offset fails closed instead of emitting a crashing sequence. The
+-- relaxed bytes execute in the oracle to exactly the loaded offset
+-- (simulator execution parity). This Note is referenced by the matching
+-- linker checks in S390xRelocUnwindCheck.
 --
 -- Note [s390x access-register thread pointer]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -666,6 +749,26 @@ encRSYa op q1 q3 disp b
         , fromIntegral (regNum q1 `shiftL` 4 + regNum q3)
         , fromIntegral (regNum b `shiftL` 4 + ((disp `shiftR` 8) .&. 0xF))
         , fromIntegral (disp .&. 0xFF), 0x00, op
+        ])
+
+-- | SS-a skeleton (6 bytes): @op@ + @L@ + @(b1, dl1)@ + @dl1'@
+-- + @(b2, dl2)@ + @dl2'@. Covers @XC@ (@op=0xD7@) with two 12-bit
+-- displacements; the length byte holds @len - 1@ for a 1..256-byte
+-- exclusive-or (See Note [s390x Slice 10 stack clash probes]).
+encSS :: Word8 -> Int -> Int -> Reg -> Int -> Reg -> Maybe SEnc
+encSS op len d1 b1 d2 b2
+  | not (validReg b1) || not (validReg b2) = Nothing
+  | len < 1 || len > 256 = Nothing
+  | d1 < 0 || d1 > 4095 = Nothing
+  | d2 < 0 || d2 > 4095 = Nothing
+  | otherwise =
+      Just (SWord
+        [ op
+        , fromIntegral (len - 1)
+        , fromIntegral (regNum b1 `shiftL` 4 + ((d1 `shiftR` 8) .&. 0xF))
+        , fromIntegral (d1 .&. 0xFF)
+        , fromIntegral (regNum b2 `shiftL` 4 + ((d2 `shiftR` 8) .&. 0xF))
+        , fromIntegral (d2 .&. 0xFF)
         ])
 
 -- | RSY-b skeleton (6 bytes): @EB@ + @(r1, m3)@ + @(b2, dl)@ +
@@ -1141,6 +1244,23 @@ encodeInstr i = case i of
   SWFMSB d a b c m -> fmap Just (encVRRb 0xE2 d a b c m)
   SCDFBRA f r m3 -> encBRA 0x95 (fRegNum f) (regNum r) m3
   SCGDBRA r f m3 -> encBRA 0xA9 (fRegNum f) (regNum r) m3
+  SLAY d disp b -> encRXY 0x71 d disp b
+  SBRCT r l
+    | not (validReg r) -> Nothing
+    | otherwise ->
+        Just (Just (SReloc RK_PC16DBL l
+          [0xA7, fromIntegral (regNum r `shiftL` 4) + 6, 0, 0]))
+  SXC len d1 b1 d2 b2 -> fmap Just (encSS 0xD7 len d1 b1 d2 b2)
+  STLS_GDCall r l
+    | not (validReg r) -> Nothing
+    | otherwise ->
+        Just (Just (SReloc RK_TLS_GDCALL l
+          ([0xC0, fromIntegral (regNum r `shiftL` 4) + 5] ++ be32 0)))
+  STLS_LDCall r l
+    | not (validReg r) -> Nothing
+    | otherwise ->
+        Just (Just (SReloc RK_TLS_LDCALL l
+          ([0xC0, fromIntegral (regNum r `shiftL` 4) + 5] ++ be32 0)))
   SLabel _ -> Just Nothing
   SComment _ -> Just Nothing
 
@@ -1320,6 +1440,11 @@ instrLen i = case i of
   SWFMSB _ _ _ _ _ -> 6
   SCDFBRA _ _ _ -> 4
   SCGDBRA _ _ _ -> 4
+  SLAY _ _ _ -> 6
+  SBRCT _ _ -> 4
+  SXC _ _ _ _ _ -> 6
+  STLS_GDCall _ _ -> 6
+  STLS_LDCall _ _ -> 6
 -- | Encode a procedure: byte-offset stream with relocations.
 -- Meta instructions contribute no bytes.
 encodeProc :: [S390xInstr] -> Maybe [(Int, SEnc)]
@@ -1679,6 +1804,8 @@ relocNumber k = case k of
   RK_TLS_LE64 -> 51
   RK_TLS_IE64 -> 48
   RK_JMPSLOT -> 11
+  RK_TLS_GDCALL -> 38
+  RK_TLS_LDCALL -> 39
 
 -- | Shared halfword PC-relative check for the 32-bit @*DBL@ branch and
 -- load kinds (@LARL@, @BRASL@, @BRCL@, @JG@): the byte delta between
@@ -1766,6 +1893,145 @@ resolveReloc kind site target = case kind of
     if target `mod` 8 /= 0
       then Left "s390x: misaligned TLS_IE64 target"
       else Right (be64 target)
+  RK_TLS_GDCALL -> do
+    -- The tagged resolver call resolves like @R_390_PLT32DBL@
+    -- (against the resolver PLT slot @L@); See Note [s390x Slice 10
+    -- TLS GD\/LD relaxation].
+    h <- halfwordReloc "TLS_GDCALL" site target
+    Right (be32 h)
+  RK_TLS_LDCALL -> do
+    h <- halfwordReloc "TLS_LDCALL" site target
+    Right (be32 h)
   where
     be64 :: Word64 -> [Word8]
     be64 v = [ fromIntegral (v `shiftR` n) | n <- [56, 48, 40, 32, 24, 16, 8, 0] ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 10 stack-clash probes and TLS GD/LD relaxation.
+-- ---------------------------------------------------------------------------
+
+-- | Stack-clash probe stride in bytes: one guard probe per 4KiB page.
+-- See Note [s390x Slice 10 stack clash probes].
+probeStrideBytes :: Int
+probeStrideBytes = 4096
+
+-- | Number of guard-probe pages a frame of @frameSize@ bytes needs:
+-- one probe per 4096-byte page, rounding a short remainder up to a
+-- final probe. Fails closed below the probe threshold ('probeStrideBytes')
+-- and on frames the ABI cannot align (not a multiple of 8).
+stackProbePages :: Int -> Either String Int
+stackProbePages frameSize = do
+  if frameSize < probeStrideBytes
+    then Left "s390x: frame below stack-probe threshold"
+    else Right ()
+  if frameSize `mod` 8 /= 0
+    then Left "s390x: probe frame must be a multiple of 8"
+    else Right ()
+  Right ((frameSize + probeStrideBytes - 1) `div` probeStrideBytes)
+
+-- | Inline probe allocation for a frame of @frameSize@ bytes: one
+-- @AGHI %r15,-4096@\/@STG %r0,0(%r15)@ pair per full page plus one
+-- pair for a short remainder, so every claimed page takes a guard
+-- store. The emitted @AGHI@ steps sum to exactly @-frameSize@.
+-- See Note [s390x Slice 10 stack clash probes].
+stackClashProbes :: Int -> Either String [S390xInstr]
+stackClashProbes frameSize = do
+  _ <- stackProbePages frameSize
+  let full = frameSize `div` probeStrideBytes
+      rest = frameSize `mod` probeStrideBytes
+      page = [SAGHI regSP (negate probeStrideBytes), SSTG r0 0 r15]
+      tailStep =
+        if rest == 0
+          then []
+          else [SAGHI regSP (negate rest), SSTG r0 0 r15]
+  Right (concat (replicate full page) ++ tailStep)
+
+-- | Counted probe loop for a frame of @frameSize@ bytes: @LGHI@
+-- loads the full-page count, @CGHI@\/@BRC@ skips a zero trip, @LAY@
+-- snapshots the entry @%r15@, and each iteration steps @%r15@ down one
+-- stride with a guard store before the @BRCT@ back edge; a short
+-- remainder probes after the done label. The counter must be a
+-- writable register (never @%r15@, which the loop steps), the address
+-- temporary must differ from both, and the page count must fit the
+-- @LGHI@ signed-16 field. Labels derive from @prefix@, which must be
+-- nonempty. See Note [s390x Slice 10 stack clash probes].
+stackProbeLoop :: String -> Reg -> Reg -> Int -> Either String [S390xInstr]
+stackProbeLoop prefix cnt tmp frameSize = do
+  _ <- stackProbePages frameSize
+  if null prefix
+    then Left "s390x: probe loop needs a nonempty label prefix"
+    else Right ()
+  if not (validReg cnt) || cnt == regSP
+    then Left "s390x: probe loop counter must avoid %r15"
+    else Right ()
+  if not (validReg tmp) || tmp == regSP || tmp == cnt
+    then Left "s390x: probe loop temporary must avoid %r15 and the counter"
+    else Right ()
+  let full = frameSize `div` probeStrideBytes
+      rest = frameSize `mod` probeStrideBytes
+  if full > 32767
+    then Left "s390x: probe loop count outside LGHI range"
+    else Right ()
+  let loop = prefix ++ "_probe"
+      done = prefix ++ "_probed"
+      tailStep =
+        if rest == 0
+          then []
+          else [SAGHI regSP (negate rest), SSTG r0 0 r15]
+  Right
+    ( [ SLGHI cnt full
+      , SCGHI cnt 0
+      , SBRC 8 done
+      , SLAY tmp 0 r15
+      , SLabel loop
+      , SAGHI regSP (negate probeStrideBytes)
+      , SSTG r0 0 r15
+      , SBRCT cnt loop
+      , SLabel done
+      ]
+      ++ tailStep
+    )
+
+-- | Relax one 12-byte General\/Local-Dynamic call window to Local-Exec:
+-- @LARL r,@ + @BRASL %r14,@ becomes @LGFI r,tpoff@ plus three
+-- @BCR 0,0@ nops, keeping the 12-byte window so later sites keep
+-- their offsets. @kind@ must be the matching call tag
+-- (@RK_TLS_GDCALL@ or @RK_TLS_LDCALL@); @tpOff@ is the TP-relative
+-- offset and must fit signed-32. Fails closed on non-call windows, on
+-- destinations that would clobber @%r14@ (the call link) or @%r15@
+-- (the stack pointer), and on out-of-range offsets.
+-- See Note [s390x Slice 10 TLS GD\/LD relaxation].
+relaxTlsCallToLE :: SRelocKind -> [Word8] -> Word64 -> Either String [Word8]
+relaxTlsCallToLE kind bytes tpOff = do
+  case kind of
+    RK_TLS_GDCALL -> Right ()
+    RK_TLS_LDCALL -> Right ()
+    _ -> Left "s390x: TLS relaxation needs a GD or LD call tag"
+  case bytes of
+    [0xC0, larlOp2, _, _, _, _, 0xC0, 0xE5, _, _, _, _] -> do
+      if larlOp2 .&. 0x0F /= 0
+        then Left "s390x: TLS call window is not LARL+BRASL"
+        else Right ()
+      let dst = fromIntegral (larlOp2 `shiftR` 4) :: Int
+      if dst == regNum regLink || dst == regNum regSP
+        then Left "s390x: TLS relaxation clobbers call or stack state"
+        else Right ()
+      let s = toInteger (fromIntegral tpOff :: Int64)
+      if s < -2147483648 || s > 2147483647
+        then Left "s390x: TLS LE offset out of range"
+        else Right ()
+      let lo = be32 (fromIntegral s :: Word32)
+      Right
+        ([0xC0, fromIntegral (dst * 16 + 1)] ++ lo
+          ++ [0x07, 0x00, 0x07, 0x00, 0x07, 0x00])
+    _ -> Left "s390x: TLS call window is not LARL+BRASL"
+
+-- | Relax a General-Dynamic call window to Local-Exec.
+-- See Note [s390x Slice 10 TLS GD\/LD relaxation].
+relaxTlsGdToLE :: [Word8] -> Word64 -> Either String [Word8]
+relaxTlsGdToLE = relaxTlsCallToLE RK_TLS_GDCALL
+
+-- | Relax a Local-Dynamic call window to Local-Exec.
+-- See Note [s390x Slice 10 TLS GD\/LD relaxation].
+relaxTlsLdToLE :: [Word8] -> Word64 -> Either String [Word8]
+relaxTlsLdToLE = relaxTlsCallToLE RK_TLS_LDCALL

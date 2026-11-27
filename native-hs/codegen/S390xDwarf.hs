@@ -32,6 +32,15 @@
 -- the single leading CIE, and 'verifyLinkedEhFrame' verifies the merge
 -- with FDE CIE-pointer bounds checked against that shared CIE.
 -- See Note [s390x shared-CIE linked eh_frame].
+--
+-- Slice 10 adds the dynamic CFA expression subset: @DW_CFA_def_cfa_expression@
+-- ('defCfaExpressionOp') re-anchors the CFA with a location block for
+-- frames the factored @DW_CFA_def_cfa@ offset cannot name, the
+-- @DW_OP_breg15@\/@DW_OP_constu@\/@DW_OP_plus@\/@DW_OP_deref@ block
+-- builders ('dwarfExprBreg', 'dwarfExprConstu', 'dwarfExprPlus',
+-- 'dwarfExprDeref', 'cfaExprBlock'), and the fail-closed block parser
+-- ('decodeDwarfExpr' over 'DwarfExprOp', 'decodeDefCfaExpr').
+-- See Note [s390x dynamic CFA expressions].
 module S390xDwarf
   ( codeAlignFactor
   , dataAlignFactor
@@ -45,6 +54,15 @@ module S390xDwarf
   , variadicPrologueProgram
   , valOffsetOp
   , expressionOp
+  , defCfaExpressionOp
+  , cfaExprBlock
+  , dwarfExprBreg
+  , dwarfExprConstu
+  , dwarfExprPlus
+  , dwarfExprDeref
+  , DwarfExprOp (..)
+  , decodeDwarfExpr
+  , decodeDefCfaExpr
   , decodeExtraOps
   , cieRecord
   , fdeRecord
@@ -297,10 +315,172 @@ expressionOp col blk
   | otherwise =
       Right (0x10 : encodeUleb col ++ encodeUleb (fromIntegral (length blk)) ++ blk)
 
+-- Note [s390x dynamic CFA expressions]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A factored @DW_CFA_def_cfa %r15, frameSize@ names the CFA as a
+-- register plus a factored offset, which is exact for fixed frames but
+-- cannot name a CFA the unwinder must compute (a probed STG\/FFI frame
+-- whose size is only known at link time, or a frame the relaxation
+-- pass resized). @DW_CFA_def_cfa_expression@ (opcode @0x0F@, ULEB128
+-- block length, block bytes) re-anchors the CFA with a DWARF location
+-- block instead; the Slice 10 subset caps the block at 32 bytes like
+-- @DW_CFA_expression@, and both share the fail-closed expression
+-- parser ('decodeDwarfExpr'). The canonical block for a frame of
+-- @frameSize@ bytes ('cfaExprBlock') pushes @%r15@ (@DW_OP_breg15@ =
+-- @0x7F@, SLEB128 offset 0), pushes the size (@DW_OP_constu@ = @0x10@,
+-- ULEB128 value) and adds (@DW_OP_plus@ = @0x22@); @DW_OP_deref@
+-- (@0x06@) names an indirection the dynamic shape may need. Opcodes
+-- come from the DWARF location-expression table (the same table that
+-- pins @DW_OP_bregx = 0x92@ in the Slice 9 goldens); anything else
+-- fails closed in 'decodeDwarfExpr' instead of entering the unwind
+-- tables. This Note is the unwind half of the Slice 10 codegen Notes
+-- (See Note [s390x Slice 10 stack clash probes] and Note [s390x Slice
+-- 10 TLS GD\/LD relaxation] in S390xBinaryEncode) and is referenced by
+-- the Slice 10 checks in S390xRelocUnwindCheck.
+
+-- | @DW_CFA_def_cfa_expression@ rule: @DW_CFA_def_cfa_expression block@
+-- (opcode @0x0F@, ULEB128 block length, block bytes). The subset caps
+-- the block at 32 bytes like @DW_CFA_expression@. Fails closed on
+-- empty or oversized blocks.
+defCfaExpressionOp :: [Word8] -> Either String [Word8]
+defCfaExpressionOp blk
+  | null blk = Left "s390x-dwarf: empty DWARF expression block"
+  | length blk > 32 =
+      Left "s390x-dwarf: DWARF expression block too long"
+  | otherwise =
+      Right (0x0F : encodeUleb (fromIntegral (length blk)) ++ blk)
+
+-- | @DW_OP_breg15@ location: push @%r15 + off@ (@0x7F@, SLEB128
+-- offset). Fails closed on a register outside @%r0@..@%r31@.
+dwarfExprBreg :: Int -> Int64 -> Either String [Word8]
+dwarfExprBreg reg off
+  | reg < 0 || reg > 31 =
+      Left "s390x-dwarf: DWARF expression register out of range"
+  | otherwise = Right (fromIntegral (0x70 + reg) : encodeSleb off)
+
+-- | @DW_OP_constu@ location: push an unsigned constant (@0x10@, ULEB128
+-- value).
+dwarfExprConstu :: Word64 -> [Word8]
+dwarfExprConstu n = 0x10 : encodeUleb n
+
+-- | @DW_OP_plus@ location: pop two values, push their sum (@0x22@).
+dwarfExprPlus :: [Word8]
+dwarfExprPlus = [0x22]
+
+-- | @DW_OP_deref@ location: pop an address, push the loaded word
+-- (@0x06@).
+dwarfExprDeref :: [Word8]
+dwarfExprDeref = [0x06]
+
+-- | Canonical CFA block for a frame of @frameSize@ bytes: @breg15 0,
+-- constu frameSize, plus@. Fails closed on a non-positive or
+-- unaligned frame size.
+cfaExprBlock :: Int -> Either String [Word8]
+cfaExprBlock frameSize = do
+  if frameSize <= 0 || frameSize `mod` 8 /= 0
+    then Left "s390x-dwarf: frame size must be a positive multiple of 8"
+    else Right ()
+  breg <- dwarfExprBreg 15 0
+  Right (breg ++ dwarfExprConstu (fromIntegral frameSize) ++ dwarfExprPlus)
+
+-- | A decoded DWARF location-expression operation: the Slice 10
+-- auditable subset (@DW_OP_bregN@, @DW_OP_constu@, @DW_OP_plus@,
+-- @DW_OP_deref@). See Note [s390x dynamic CFA expressions].
+data DwarfExprOp
+  = DOpBreg !Int !Int64 -- ^ @DW_OP_bregN off@: push @%rN + off@
+  | DOpConstu !Word64 -- ^ @DW_OP_constu n@: push unsigned @n@
+  | DOpPlus -- ^ @DW_OP_plus@: pop two values, push their sum
+  | DOpDeref -- ^ @DW_OP_deref@: pop an address, push the loaded word
+  deriving (Eq, Ord, Show)
+
+-- | Decode one DWARF location-expression block into its operations.
+-- Fails closed on empty blocks, truncated operands, and opcodes
+-- outside the Slice 10 subset. See Note [s390x dynamic CFA
+-- expressions].
+decodeDwarfExpr :: [Word8] -> Either String [DwarfExprOp]
+decodeDwarfExpr [] = Left "s390x-dwarf: empty DWARF expression block"
+decodeDwarfExpr bs = go bs
+  where
+    go :: [Word8] -> Either String [DwarfExprOp]
+    go [] = Right []
+    go (b : rest)
+      | b >= 0x70 && b <= 0x8F = do
+          (off, n) <- decodeSleb rest
+          fmap (DOpBreg (fromIntegral b - 0x70) off :)
+            (go (drop n rest))
+      | b == 0x10 = do
+          (n, k) <- decodeUleb rest
+          fmap (DOpConstu n :) (go (drop k rest))
+      | b == 0x22 = fmap (DOpPlus :) (go rest)
+      | b == 0x06 = fmap (DOpDeref :) (go rest)
+      | otherwise = Left "s390x-dwarf: unknown DWARF expression opcode"
+
+-- | Decode every @DW_CFA_def_cfa_expression@ block of one FDE program,
+-- in order. Fails closed on anything 'checkProgram' refuses.
+decodeDefCfaExpr :: [Word8] -> Either String [[Word8]]
+decodeDefCfaExpr prog = do
+  checkProgram prog
+  case prog of
+    (0x0C : rest) -> do
+      (_, n1) <- decodeUleb rest
+      let r1 = drop n1 rest
+      (_, n2) <- decodeUleb r1
+      walk (drop n2 r1) []
+    (0x0F : rest) -> do
+      (len, n) <- decodeUleb rest
+      let blk = drop n rest
+      if len > 32
+        then Left "s390x-dwarf: DWARF expression block too long"
+        else Right ()
+      if toInteger (length blk) < toInteger len
+        then Left "s390x-dwarf: truncated DWARF expression"
+        else Right ()
+      let (taken, after) = splitAt (fromIntegral len) blk
+      fmap (taken :) (walk after [])
+    _ -> Left "s390x-dwarf: FDE program must open with DW_CFA_def_cfa"
+  where
+    walk :: [Word8] -> [[Word8]] -> Either String [[Word8]]
+    walk [] acc = Right (reverse acc)
+    walk (0x00 : bs) acc = walk bs acc
+    walk (0x0E : bs) acc = do
+      (_, n) <- decodeUleb bs
+      walk (drop n bs) acc
+    walk (0x11 : bs) acc = do
+      (_, n1) <- decodeUleb bs
+      (_, n2) <- decodeSleb (drop n1 bs)
+      walk (drop (n1 + n2) bs) acc
+    walk (0x14 : bs) acc = do
+      (_, n1) <- decodeUleb bs
+      (_, n2) <- decodeUleb (drop n1 bs)
+      walk (drop (n1 + n2) bs) acc
+    walk (0x10 : bs) acc = do
+      (_, n1) <- decodeUleb bs
+      (len, n2) <- decodeUleb (drop n1 bs)
+      walk (drop (fromIntegral len + n2 + n1) bs) acc
+    walk (0x0F : bs) acc = do
+      (len, n) <- decodeUleb bs
+      let blk = drop n bs
+      if len > 32
+        then Left "s390x-dwarf: DWARF expression block too long"
+        else Right ()
+      if toInteger (length blk) < toInteger len
+        then Left "s390x-dwarf: truncated DWARF expression"
+        else Right ()
+      let (taken, after) = splitAt (fromIntegral len) blk
+      walk after (taken : acc)
+    walk (b : bs) acc
+      | b .&. 0xC0 == 0x40 = walk bs acc
+      | b .&. 0xC0 == 0x80 = do
+          (_, n) <- decodeUleb bs
+          walk (drop n bs) acc
+      | otherwise = Left "s390x-dwarf: unknown CFI opcode"
+
 -- | Decode the @DW_CFA_val_offset@ and @DW_CFA_expression@ rules of one
 -- FDE program, returning the @(column, offset)@ pairs and the
--- @(column, block)@ pairs. Every other opcode the emitter produces is
--- skipped; anything 'checkProgram' refuses fails closed here too.
+-- @(column, block)@ pairs. @DW_CFA_def_cfa_expression@ anchors are
+-- skipped ('decodeDefCfaExpr' decodes them); every other opcode the
+-- emitter produces is skipped too, and anything 'checkProgram'
+-- refuses fails closed here as well.
 decodeExtraOps :: [Word8] -> Either String ([(Word64, Word64)], [(Word64, [Word8])])
 decodeExtraOps prog = do
   checkProgram prog
@@ -310,6 +490,9 @@ decodeExtraOps prog = do
       let r1 = drop n1 rest
       (_, n2) <- decodeUleb r1
       walk (drop n2 r1) [] []
+    (0x0F : rest) -> do
+      (len, n) <- decodeUleb rest
+      walk (drop (fromIntegral len + n) rest) [] []
     _ -> Left "s390x-dwarf: FDE program must open with DW_CFA_def_cfa"
   where
     walk :: [Word8] -> [(Word64, Word64)] -> [(Word64, [Word8])]
@@ -323,6 +506,9 @@ decodeExtraOps prog = do
       (_, n1) <- decodeUleb bs
       (_, n2) <- decodeSleb (drop n1 bs)
       walk (drop (n1 + n2) bs) vals exprs
+    walk (0x0F : bs) vals exprs = do
+      (len, n) <- decodeUleb bs
+      walk (drop (fromIntegral len + n) bs) vals exprs
     walk (0x14 : bs) vals exprs = do
       (col, n1) <- decodeUleb bs
       let r1 = drop n1 bs
@@ -523,7 +709,9 @@ checkCie (1 : 0 : rest) = do
 checkCie _ = Left "s390x-dwarf: bad CIE header"
 
 -- | Check one CFI program: it must open with @DW_CFA_def_cfa %r15,
--- _@ and every following byte must parse as a supported opcode.
+-- _@ or with a @DW_CFA_def_cfa_expression@ block (See Note [s390x
+-- dynamic CFA expressions]), and every following byte must parse as a
+-- supported opcode.
 checkProgram :: [Word8] -> Either String ()
 checkProgram [] = Left "s390x-dwarf: empty FDE program"
 checkProgram (0x0C : rest) = do
@@ -534,16 +722,31 @@ checkProgram (0x0C : rest) = do
     then Left "s390x-dwarf: CFA must be anchored at %r15"
     else Right ()
   checkRest (drop n2 rest1)
+checkProgram (0x0F : rest) = do
+  (len, n) <- decodeUleb rest
+  let blk = drop n rest
+  if len == 0
+    then Left "s390x-dwarf: empty DWARF expression block"
+    else Right ()
+  if len > 32
+    then Left "s390x-dwarf: DWARF expression block too long"
+    else Right ()
+  if toInteger (length blk) < toInteger len
+    then Left "s390x-dwarf: truncated DWARF expression"
+    else Right ()
+  _ <- decodeDwarfExpr (take (fromIntegral len) blk)
+  checkRest (drop (fromIntegral len) blk)
 checkProgram _ = Left "s390x-dwarf: FDE program must open with DW_CFA_def_cfa"
 
 -- | Check the opcodes after the opening @DW_CFA_def_cfa@: @nop@,
 -- factored @advance_loc@\/@offset@, @def_cfa_offset@,
--- @offset_extended_sf@, @val_offset@ (@0x14@) and @expression@
--- (@0x10@). Anything else — including the multi-byte
+-- @offset_extended_sf@, @val_offset@ (@0x14@), @expression@ (@0x10@)
+-- and @def_cfa_expression@ (@0x0F@, See Note [s390x dynamic CFA
+-- expressions]). Anything else — including the multi-byte
 -- @advance_loc1\/2\/4@ forms our emitter never produces — fails
 -- closed so an unverifiable program cannot pass. The @val_offset@
--- offset keeps the emission bound (8-aligned, within 1 MiB) and the
--- @expression@ block keeps the emission cap (1..32 bytes); anything
+-- offset keeps the emission bound (8-aligned, within 1 MiB) and both
+-- expression forms keep the emission cap (1..32 bytes); anything
 -- else fails closed here instead of entering the unwind tables.
 checkRest :: [Word8] -> Either String ()
 checkRest [] = Right ()
@@ -557,6 +760,20 @@ checkRest (b : bs)
       let r1 = drop n1 bs
       (_, n2) <- decodeSleb r1
       checkRest (drop n2 r1)
+  | b == 0x0F = do
+      (len, n) <- decodeUleb bs
+      let blk = drop n bs
+      if len == 0
+        then Left "s390x-dwarf: empty DWARF expression block"
+        else Right ()
+      if len > 32
+        then Left "s390x-dwarf: DWARF expression block too long"
+        else Right ()
+      if toInteger (length blk) < toInteger len
+        then Left "s390x-dwarf: truncated DWARF expression"
+        else Right ()
+      _ <- decodeDwarfExpr (take (fromIntegral len) blk)
+      checkRest (drop (fromIntegral len) blk)
   | b == 0x14 = do
       (_, n1) <- decodeUleb bs
       let r1 = drop n1 bs
@@ -696,8 +913,9 @@ verifyEhFrame textBase textLen bytes = do
 -- fails closed in 'checkProgram' before decoding starts.
 
 -- | Decode one CFI program into its CFA size and its
--- @(column, factored-offset)@ rules. Fails closed on anything
--- 'checkProgram' refuses.
+-- @(column, factored-offset)@ rules. A @DW_CFA_def_cfa_expression@
+-- opening names a computed CFA, so it decodes to size @0@ with the
+-- remaining rules. Fails closed on anything 'checkProgram' refuses.
 decodeProgram :: [Word8] -> Either String (Word64, [(Word64, Int64)])
 decodeProgram prog = do
   checkProgram prog
@@ -708,6 +926,10 @@ decodeProgram prog = do
       (cfa, n2) <- decodeUleb rest1
       (rules, _) <- decodeRules (drop n2 rest1)
       Right (cfa, rules)
+    (0x0F : rest) -> do
+      (len, n) <- decodeUleb rest
+      (rules, _) <- decodeRules (drop (fromIntegral len + n) rest)
+      Right (0, rules)
     _ -> Left "s390x-dwarf: FDE program must open with DW_CFA_def_cfa"
   where
     decodeRules :: [Word8] -> Either String ([(Word64, Int64)], [Word8])
@@ -721,9 +943,13 @@ decodeProgram prog = do
       let r1 = drop n1 bs
       (off, n2) <- decodeSleb r1
       fmap (\(rs, t) -> ((col, off) : rs, t)) (decodeRules (drop n2 r1))
-    -- @val_offset@ and @expression@ rules are not factored offsets, so
-    -- 'decodeProgram' skips them (their bounds are already pinned by
-    -- 'checkProgram'); 'decodeExtraOps' decodes them explicitly.
+    -- @val_offset@, @expression@ and @def_cfa_expression@ rules are
+    -- not factored offsets, so 'decodeProgram' skips them (their bounds
+    -- are already pinned by 'checkProgram'); 'decodeExtraOps' and
+    -- 'decodeDefCfaExpr' decode them explicitly.
+    decodeRules (0x0F : bs) = do
+      (len, n) <- decodeUleb bs
+      decodeRules (drop (fromIntegral len + n) bs)
     decodeRules (0x14 : bs) = do
       (_, n1) <- decodeUleb bs
       let r1 = drop n1 bs

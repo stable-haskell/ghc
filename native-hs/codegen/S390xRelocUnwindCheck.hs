@@ -125,6 +125,19 @@
 --   bits, illegal @ES >= 4@, bad rounding modes and masks, bad VLL
 --   lengths and line-straddling accesses, FDEs past the shared CIE,
 --   overlapping linked ranges, truncated vector and CFI bytes).
+-- * @gSlice10@: Slice 10 4KiB stack-clash probes (@LAY@\/@BRCT@\/@XC@
+--   byte goldens, the inline and loop probe generators with their
+--   fail-closed stride invariants, oracle-executed probe loops with an
+--   exhausted counter and exact frame teardown), the
+--   @DW_CFA_def_cfa_expression@ dynamic CFA subset (@DW_OP_breg15@\/
+--   @DW_OP_constu@\/@DW_OP_plus@\/@DW_OP_deref@ block builders with a
+--   DWARF parser round trip), and the @R_390_TLS_GDCALL@\/
+--   @R_390_TLS_LDCALL@ Local-Exec relaxation (relocation numbers and
+--   domains, the GD\/LD caller\/provider multi-object link, the
+--   @LARL@+@BRASL@ to @LGFI@+nop rewrite with simulator execution
+--   parity), plus fail-closed refusals (sub-threshold and misaligned
+--   frames, clobbering windows, corrupt expression blocks, nonzero
+--   call addends, duplicate globals, unreadable inputs).
 --
 -- CLI: no arguments runs the suite; @--dump-good PATH@ writes the
 -- canonical good object, @--dump-tls-good PATH@ the canonical TLS
@@ -137,8 +150,11 @@
 -- @--dump-pool-good PATH@ the canonical literal-pool object,
 -- @--dump-slice8caller-good@\/@--dump-slice8plt-good@\/
 -- @--dump-slice8tls-good PATH@ the multi-DSO caller, resolver-slot and
--- provider objects, and @--dump-slice9vec-good PATH@ the canonical
--- Slice 9 vector object, all shared with the python triads; @--link
+-- provider objects, @--dump-slice9vec-good PATH@ the canonical
+-- Slice 9 vector object, @--dump-slice10caller-good PATH@ the
+-- canonical Slice 10 GD\/LD caller object and
+-- @--dump-slice10provider-good PATH@ its provider, all shared with
+-- the python triads; @--link
 -- A B@
 -- links two
 -- objects (@LINK-OK@ or @LINK-REJECT@, never a crash); any other
@@ -2964,6 +2980,363 @@ gSlice9 =
   ]
 
 -- ---------------------------------------------------------------------------
+-- Slice 10 4KiB stack-clash probes, dynamic CFA expressions and TLS
+-- GD/LD relaxation.
+-- ---------------------------------------------------------------------------
+
+-- | Canonical Slice 10 CFA block for a 224-byte frame: @breg15 0,
+-- constu 224, plus@.
+slice10CfaBlock :: Either String [Word8]
+slice10CfaBlock = cfaExprBlock 224
+
+-- | Slice 10 dynamic-CFA FDE program: the @DW_CFA_def_cfa_expression@
+-- anchor plus one @DW_CFA_val_offset@ and one @DW_CFA_expression@
+-- rule. See Note [s390x dynamic CFA expressions] in S390xDwarf.
+slice10Prog :: Either String [Word8]
+slice10Prog = do
+  blk <- slice10CfaBlock
+  pre <- defCfaExpressionOp blk
+  vo <- valOffsetOp 6 16
+  ex <- expressionOp 14 [0x92, 0x02]
+  Right (pre ++ vo ++ ex)
+
+-- | The 12-byte General-Dynamic call window the relaxation consumes:
+-- @LARL %r1,@ plus @BRASL %r14,@ (offsets patched at link time).
+slice10GdWindow :: [Word8]
+slice10GdWindow =
+  [0xC0, 0x10, 0x00, 0x00, 0x00, 0x00
+  , 0xC0, 0xE5, 0x00, 0x00, 0x00, 0x00]
+
+-- | The relaxed Local-Exec window for TP offset @0x100@: @LGFI %r1,@
+-- plus three @BCR 0,0@ nops. Shared with the python triad.
+slice10Relaxed100 :: Either String [Word8]
+slice10Relaxed100 = relaxTlsGdToLE slice10GdWindow 0x100
+
+-- | Slice 10 GD\/LD caller: a @LARL@ via @R_390_GOTENT@ plus a
+-- @BRASL@ via @R_390_TLS_GDCALL@ referencing @tls_var@, then the same
+-- shape via @R_390_TLS_LDCALL@ referencing @tls_lvar@, then
+-- @BR %r14@. Shared with @--dump-slice10caller-good@ and the python
+-- triad.
+slice10CallerSpec :: RelocSpec
+slice10CallerSpec = RelocSpec
+  { specText =
+      [0xC0, 0x10, 0x00, 0x00, 0x00, 0x00
+      , 0xC0, 0xE5, 0x00, 0x00, 0x00, 0x00
+      , 0xC0, 0x20, 0x00, 0x00, 0x00, 0x00
+      , 0xC0, 0xE5, 0x00, 0x00, 0x00, 0x00
+      , 0x07, 0xFE]
+  , specSyms =
+      [ SymSpec "gd_kernel" 1 2 1 0 12
+      , SymSpec "tls_var" 1 1 0 0 0
+      , SymSpec "__tls_get_offset" 1 2 0 0 0
+      , SymSpec "tls_lvar" 1 1 0 0 0
+      , SymSpec "ld_kernel" 1 2 1 12 12
+      ]
+  , specRelas =
+      [ RelaEntry 2 2 26 0
+      , RelaEntry 8 3 38 0
+      , RelaEntry 14 2 26 0
+      , RelaEntry 20 4 39 0
+      ]
+  }
+
+-- | The Slice 10 GD\/LD caller object, or the emission error.
+slice10CallerObject :: Either String B.ByteString
+slice10CallerObject = emitRelocObject slice10CallerSpec
+
+-- | Slice 10 provider: defines @tls_var@, @tls_lvar@ and
+-- @__tls_get_offset@ as absolute symbols the static link resolves.
+-- Shared with @--dump-slice10provider-good@ and the python triad.
+slice10ProviderSpec :: RelocSpec
+slice10ProviderSpec = RelocSpec
+  { specText = [0xA7, 0x29, 0x00, 0x2A, 0x07, 0xFE]
+  , specSyms =
+      [ SymSpec "tls_var" 1 1 0xFFF1 0x1000 8
+      , SymSpec "tls_lvar" 1 1 0xFFF1 0x2000 8
+      , SymSpec "__tls_get_offset" 1 2 0xFFF1 0x3000 8
+      ]
+  , specRelas = []
+  }
+
+-- | The Slice 10 provider object, or the emission error.
+slice10ProviderObject :: Either String B.ByteString
+slice10ProviderObject = emitRelocObject slice10ProviderSpec
+
+gSlice10 :: [Check]
+gSlice10 =
+  [ ("gdcall-number", relocNumber RK_TLS_GDCALL == 38)
+  , ("ldcall-number", relocNumber RK_TLS_LDCALL == 39)
+  , ("gdld-distinct",
+      relocNumber RK_TLS_GDCALL /= relocNumber RK_TLS_LDCALL
+      && relocNumber RK_TLS_GDCALL /= relocNumber RK_PLT32DBL
+      && relocNumber RK_TLS_LDCALL /= relocNumber RK_GOTENT
+      && relocNumber RK_TLS_GDCALL /= relocNumber RK_TLS_IEENT
+      && relocNumber RK_TLS_LDCALL /= relocNumber RK_TLS_LE64
+      && relocNumber RK_TLS_GDCALL /= relocNumber RK_TLS_IE64
+      && relocNumber RK_TLS_LDCALL /= relocNumber RK_JMPSLOT)
+  , ("lay-len", instrLen (SLAY r2 32 r3) == 6)
+  , ("brct-len", instrLen (SBRCT r3 "top") == 4)
+  , ("xc-len", instrLen (SXC 8 0 r6 16 r7) == 6)
+  , ("gdcall-len", instrLen (STLS_GDCall r14 "dst") == 6)
+  , ("ldcall-len", instrLen (STLS_LDCall r14 "dst") == 6)
+  , ("lay-golden",
+      fmap progBytes (loadProc codeBase [SLAY r2 32 r3])
+        == Right [0xE3, 0x20, 0x30, 0x20, 0x00, 0x71])
+  , ("xc-golden",
+      fmap progBytes (loadProc codeBase [SXC 8 0 r6 16 r7])
+        == Right [0xD7, 0x07, 0x60, 0x00, 0x70, 0x10])
+  , ("brct-golden",
+      fmap progBytes
+        (loadProc codeBase [SLabel "go", SBRCT r3 "go", SBR r14])
+        == Right [0xA7, 0x36, 0x00, 0x00, 0x07, 0xFE])
+  , ("gdcall-golden",
+      fmap progBytes
+        (loadProc codeBase
+          [SLabel "go", STLS_GDCall r14 "dst", SBR r14, SLabel "dst"])
+        == Right [0xC0, 0xE5, 0x00, 0x00, 0x00, 0x04, 0x07, 0xFE])
+  , ("lay-exec",
+      runR2 [SLabel "go", SLAY r2 32 r3, SBR r14] "go" [(3, 0x9000)]
+        == Right 0x9020)
+  , ("lay-decode",
+      case loadProc codeBase [SLabel "go", SLAY r2 32 r3, SBR r14] of
+        Right prog -> case entryAddr prog "go" of
+          Nothing -> False
+          Just entry ->
+            decodeAt (progCode prog) entry == Right (MLAY 2 32 3, 6)
+        Left _ -> False)
+  , ("brct-decode",
+      case loadProc codeBase [SLabel "go", SBRCT r3 "go", SBR r14] of
+        Right prog -> case entryAddr prog "go" of
+          Nothing -> False
+          Just entry ->
+            decodeAt (progCode prog) entry == Right (MBRCT 3 0, 4)
+        Left _ -> False)
+  , ("xc-decode",
+      case loadProc codeBase [SLabel "go", SXC 8 0 r6 16 r7, SBR r14] of
+        Right prog -> case entryAddr prog "go" of
+          Nothing -> False
+          Just entry ->
+            decodeAt (progCode prog) entry == Right (MXC 7 0 6 16 7, 6)
+        Left _ -> False)
+  , ("xc-exec-zero",
+      fmap cpuCc
+        (runEntry [SLabel "go", SXC 8 0 r6 0 r7, SBR r14] "go"
+          [(6, 0x9000), (7, 0x9000)])
+        == Right 0)
+  , ("xc-exec-nonzero",
+      case runEntryARAbs [SLabel "go", SXC 8 0 r6 0 r7, SBR r14] "go"
+        [(6, 0x9000), (7, 0x9010)] []
+        (seed64 0x9000 0xFFFFFFFFFFFFFFFF) of
+        Right cpu ->
+          cpuCc cpu == 1 && readMem64 cpu 0x9000 == 0xFFFFFFFFFFFFFFFF
+        Left _ -> False)
+  , ("probe-pages",
+      stackProbePages 4096 == Right 1
+      && stackProbePages 8192 == Right 2
+      && stackProbePages 5000 == Right 2)
+  , ("probe-stride", probeStrideBytes == 4096)
+  , ("probe-inline-shape",
+      stackClashProbes 4096
+        == Right [SAGHI regSP (negate 4096), SSTG r0 0 r15])
+  , ("probe-inline-remainder",
+      stackClashProbes 5000
+        == Right
+          [ SAGHI regSP (negate 4096), SSTG r0 0 r15
+          , SAGHI regSP (negate 904), SSTG r0 0 r15])
+  , ("probe-inline-bytes",
+      case stackClashProbes 4096 of
+        Right is ->
+          fmap progBytes (loadProc codeBase is)
+            == Right [0xA7, 0xFB, 0xF0, 0x00, 0xE3, 0x00, 0xF0, 0x00, 0x00, 0x24]
+        Left _ -> False)
+  , ("probe-loop-labels",
+      case stackProbeLoop "p" r3 r4 4096 of
+        Right is -> collectLabels is == [("p_probe", 18), ("p_probed", 32)]
+        Left _ -> False)
+  , ("probe-loop-exec",
+      case stackProbeLoop "p" r3 r4 4096 of
+        Right is ->
+          case runEntry ([SLabel "go"] ++ is ++ [SBR r14]) "go" [] of
+            Right cpu ->
+              readReg cpu 15 == 0x7000
+              && readReg cpu 3 == 0
+              && readReg cpu 4 == 0x8000
+            Left _ -> False
+        Left _ -> False)
+  , ("probe-loop-remainder-exec",
+      case stackProbeLoop "q" r3 r4 5000 of
+        Right is ->
+          case runEntry ([SLabel "go"] ++ is ++ [SBR r14]) "go" [] of
+            Right cpu ->
+              readReg cpu 15 == 0x6C78
+              && readReg cpu 3 == 0
+              && readReg cpu 4 == 0x8000
+            Left _ -> False
+        Left _ -> False)
+  , ("cfa-block",
+      cfaExprBlock 224
+        == Right [0x7F, 0x00, 0x10, 0xE0, 0x01, 0x22])
+  , ("def-cfa-expr-op",
+      case slice10CfaBlock of
+        Right blk ->
+          defCfaExpressionOp blk
+            == Right [0x0F, 0x06, 0x7F, 0x00, 0x10, 0xE0, 0x01, 0x22]
+        Left _ -> False)
+  , ("expr-ops",
+      dwarfExprBreg 15 0 == Right [0x7F, 0x00]
+      && dwarfExprConstu 224 == [0x10, 0xE0, 0x01]
+      && dwarfExprPlus == [0x22]
+      && dwarfExprDeref == [0x06])
+  , ("expr-roundtrip",
+      case slice10CfaBlock of
+        Right blk ->
+          decodeDwarfExpr blk
+            == Right [DOpBreg 15 0, DOpConstu 224, DOpPlus]
+        Left _ -> False)
+  , ("expr-deref-roundtrip",
+      decodeDwarfExpr (dwarfExprPlus ++ dwarfExprDeref)
+        == Right [DOpPlus, DOpDeref])
+  , ("def-cfa-expr-decode",
+      case slice10Prog of
+        Right prog ->
+          decodeDefCfaExpr prog
+            == Right [[0x7F, 0x00, 0x10, 0xE0, 0x01, 0x22]]
+        Left _ -> False)
+  , ("def-cfa-expr-verify",
+      case slice10Prog of
+        Right prog ->
+          verifyEhFrame 0x10000 0x60 (emitEhFrame [(0x10000, 64, prog)])
+            == Right [(0x10000, 64)]
+        Left _ -> False)
+  , ("def-cfa-expr-program",
+      case slice10Prog of
+        Right prog -> decodeProgram prog == Right (0, [])
+        Left _ -> False)
+  , ("gdcall-resolve",
+      resolveReloc RK_TLS_GDCALL 0x10000 0x10008
+        == Right [0x00, 0x00, 0x00, 0x04])
+  , ("ldcall-resolve",
+      resolveReloc RK_TLS_LDCALL 0x10000 0x10008
+        == Right [0x00, 0x00, 0x00, 0x04])
+  , ("relax-gd-golden",
+      slice10Relaxed100
+        == Right
+          [0xC0, 0x11, 0x00, 0x00, 0x01, 0x00
+          , 0x07, 0x00, 0x07, 0x00, 0x07, 0x00])
+  , ("relax-ld-golden",
+      relaxTlsLdToLE slice10GdWindow 0x200
+        == Right
+          [0xC0, 0x11, 0x00, 0x00, 0x02, 0x00
+          , 0x07, 0x00, 0x07, 0x00, 0x07, 0x00])
+  , ("relax-exec-parity",
+      case slice10Relaxed100 of
+        Right win ->
+          fmap (`readReg` 1) (runBytes (win ++ [0x07, 0xFE]))
+            == Right 0x100
+        Left _ -> False)
+  , ("callerobj-verifies",
+      fmap verifyRelocObject slice10CallerObject
+        == Right (Right (RelocSummary 26 64 5 4)))
+  , ("providerobj-verifies",
+      fmap verifyRelocObject slice10ProviderObject
+        == Right (Right (RelocSummary 6 64 3 0)))
+  , ("gdld-link",
+      case (slice10CallerObject, slice10ProviderObject) of
+        (Right caller, Right provider) ->
+          linkRelocObjects [caller, provider]
+            == Right (LinkSummary 2 5 4 2 2)
+        _ -> False)
+  , ("neg-probe-threshold",
+      stackProbePages 0 `failsWith` "below stack-probe threshold"
+      && stackProbePages 4095 `failsWith` "below stack-probe threshold")
+  , ("neg-probe-align",
+      stackProbePages 4100 `failsWith` "multiple of 8"
+      && stackClashProbes 4100 `failsWith` "multiple of 8")
+  , ("neg-probe-loop-prefix",
+      stackProbeLoop "" r3 r4 4096 `failsWith` "nonempty label prefix")
+  , ("neg-probe-loop-counter",
+      stackProbeLoop "p" r15 r4 4096 `failsWith` "must avoid %r15")
+  , ("neg-probe-loop-temp",
+      stackProbeLoop "p" r3 r15 4096 `failsWith` "temporary"
+      && stackProbeLoop "p" r3 r3 4096 `failsWith` "temporary")
+  , ("neg-probe-loop-frame",
+      stackProbeLoop "p" r3 r4 0 `failsWith` "below stack-probe threshold"
+      && stackProbeLoop "p" r3 r4 4100 `failsWith` "multiple of 8")
+  , ("neg-lay-badreg",
+      encodeInstr (SLAY (Reg 16) 0 r3) == Nothing
+      && encodeInstr (SLAY r2 4096 r3) == Nothing
+      && encodeInstr (SLAY r2 0 (Reg 16)) == Nothing)
+  , ("neg-brct-badreg",
+      encodeInstr (SBRCT (Reg 16) "top") == Nothing)
+  , ("neg-xc-range",
+      encodeInstr (SXC 0 0 r6 0 r7) == Nothing
+      && encodeInstr (SXC 257 0 r6 0 r7) == Nothing
+      && encodeInstr (SXC 8 4096 r6 0 r7) == Nothing
+      && encodeInstr (SXC 8 0 r6 0 (Reg 16)) == Nothing)
+  , ("neg-exrl-brct",
+      runBytes [0xC6, 0x0D, 0x00, 0x00, 0x00, 0x03, 0xA7, 0x36, 0x00, 0x00]
+        `failsWith` "EXRL branch target")
+  , ("neg-cfa-block",
+      cfaExprBlock 0 `failsWith` "positive multiple of 8"
+      && cfaExprBlock 100 `failsWith` "positive multiple of 8")
+  , ("neg-def-cfa-empty",
+      defCfaExpressionOp [] `failsWith` "empty DWARF expression")
+  , ("neg-def-cfa-long",
+      defCfaExpressionOp (replicate 33 0) `failsWith` "too long")
+  , ("neg-expr-opcode",
+      decodeDwarfExpr [0xFF] `failsWith` "unknown DWARF expression opcode"
+      && decodeDwarfExpr [0x7F] `failsWith` "truncated")
+  , ("neg-expr-empty",
+      decodeDwarfExpr [] `failsWith` "empty DWARF expression")
+  , ("neg-expr-badreg",
+      dwarfExprBreg 32 0 `failsWith` "out of range")
+  , ("neg-def-cfa-trunc",
+      checkProgram [0x0F, 0x06, 0x7F] `failsWith` "truncated")
+  , ("neg-def-cfa-unknown",
+      checkProgram [0x0F, 0x01, 0xFF] `failsWith` "unknown DWARF expression")
+  , ("neg-gdcall-odd",
+      resolveReloc RK_TLS_GDCALL 0x10000 0x10001 `failsWith` "odd TLS_GDCALL")
+  , ("neg-ldcall-range",
+      resolveReloc RK_TLS_LDCALL 0x10000 0x8000000000000000
+        `failsWith` "out of range")
+  , ("neg-call-addend",
+      checkRelaAddend (relocNumber RK_TLS_GDCALL) 2
+        `failsWith` "invalid relocation addend"
+      && checkRelaAddend (relocNumber RK_TLS_LDCALL) 2
+        `failsWith` "invalid relocation addend")
+  , ("neg-relax-kind",
+      relaxTlsCallToLE RK_PC32DBL slice10GdWindow 0x100
+        `failsWith` "GD or LD call tag")
+  , ("neg-relax-shape",
+      relaxTlsGdToLE [0x00] 0x100 `failsWith` "not LARL+BRASL"
+      && relaxTlsGdToLE (replicate 12 0) 0x100 `failsWith` "not LARL+BRASL")
+  , ("neg-relax-clobber",
+      relaxTlsGdToLE
+        ([0xC0, 0xE0, 0x00, 0x00, 0x00, 0x00] ++ drop 6 slice10GdWindow)
+        0x100
+        `failsWith` "clobbers call or stack state"
+      && relaxTlsGdToLE
+        ([0xC0, 0xF0, 0x00, 0x00, 0x00, 0x00] ++ drop 6 slice10GdWindow)
+        0x100
+        `failsWith` "clobbers call or stack state")
+  , ("neg-relax-range",
+      relaxTlsGdToLE slice10GdWindow 0x80000000
+        `failsWith` "out of range")
+  , ("neg-gdld-dup-link",
+      case (slice10CallerObject, slice10ProviderObject) of
+        (Right caller, Right _) ->
+          linkRelocObjects [caller, caller]
+            `failsWith` "duplicate global symbol `gd_kernel`"
+        _ -> False)
+  , ("neg-gdld-unresolved-link",
+      case slice10CallerObject of
+        Right caller ->
+          linkRelocObjects [caller]
+            `failsWith` "unresolved UNDEF reference `tls_var`"
+        _ -> False)
+  ]
+
+-- ---------------------------------------------------------------------------
 -- File classification mode.
 -- ---------------------------------------------------------------------------
 
@@ -3060,6 +3433,29 @@ dumpSlice9VecGood path = case slice9VecObject of
     putStrLn ("DUMP-OK " ++ path)
     return True
 
+-- | Write the canonical Slice 10 GD\/LD caller object for the python
+-- triad.
+dumpSlice10CallerGood :: FilePath -> IO Bool
+dumpSlice10CallerGood path = case slice10CallerObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-slice10caller-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
+-- | Write the canonical Slice 10 provider object for the python triad.
+dumpSlice10ProviderGood :: FilePath -> IO Bool
+dumpSlice10ProviderGood path = case slice10ProviderObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-slice10provider-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
 -- | Link two object files on stdout: @LINK-OK@ with the summary, or
 -- @LINK-REJECT@ with the first linker complaint. Never crashes:
 -- unreadable files classify as rejects.
@@ -3089,6 +3485,7 @@ allChecks = gRelocNumbers ++ gAtomic ++ gTLS ++ gVector
   ++ gTlsAr ++ gCond ++ gPool
   ++ gSlice8
   ++ gSlice9
+  ++ gSlice10
 
 runSuite :: IO Bool
 runSuite = do
@@ -3147,10 +3544,16 @@ main = do
     ("--dump-slice9vec-good" : path : _) -> do
       ok <- dumpSlice9VecGood path
       if ok then return () else exitFailure
+    ("--dump-slice10caller-good" : path : _) -> do
+      ok <- dumpSlice10CallerGood path
+      if ok then return () else exitFailure
+    ("--dump-slice10provider-good" : path : _) -> do
+      ok <- dumpSlice10ProviderGood path
+      if ok then return () else exitFailure
     ("--link" : a : b : _) -> linkFiles a b
     _ -> if any ("--" `isPrefixOf`) args
       then do
-        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good/--dump-plt-good/--dump-caller-good/--dump-callee-good/--dump-gotplt-good/--dump-extfn-good/--dump-tlsie64-good/--dump-tlsext-good/--dump-pool-good/--dump-slice8caller-good/--dump-slice8plt-good/--dump-slice8tls-good/--dump-slice9vec-good/--link are supported)"
+        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good/--dump-plt-good/--dump-caller-good/--dump-callee-good/--dump-gotplt-good/--dump-extfn-good/--dump-tlsie64-good/--dump-tlsext-good/--dump-pool-good/--dump-slice8caller-good/--dump-slice8plt-good/--dump-slice8tls-good/--dump-slice9vec-good/--dump-slice10caller-good/--dump-slice10provider-good/--link are supported)"
         exitFailure
       else case args of
         [] -> do

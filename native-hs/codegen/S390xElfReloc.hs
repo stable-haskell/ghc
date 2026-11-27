@@ -102,11 +102,14 @@ data RelocSummary = RelocSummary
 knownRelocTypes :: [Word32]
 knownRelocTypes = map relocNumber
   [RK_PC16DBL, RK_PC32DBL, RK_PLT32DBL, RK_GOTENT, RK_ABS64
-  , RK_TLS_IEENT, RK_TLS_LE64, RK_JMPSLOT, RK_TLS_IE64]
+  , RK_TLS_IEENT, RK_TLS_LE64, RK_JMPSLOT, RK_TLS_IE64
+  , RK_TLS_GDCALL, RK_TLS_LDCALL]
 
 -- | @SHT_RELA@ entry point: an @RELA@ entry patches a 4-byte field,
 -- except @R_390_64@ (@RK_ABS64@), @R_390_JMP_SLOT@ (@RK_JMPSLOT@) and
--- @R_390_TLS_IE64@ (@RK_TLS_IE64@) which patch 8 bytes.
+-- @R_390_TLS_IE64@ (@RK_TLS_IE64@) which patch 8 bytes. The Slice 10
+-- call tags (@R_390_TLS_GDCALL@, @R_390_TLS_LDCALL@) patch the 4-byte
+-- @BRASL@ immediate like @R_390_PLT32DBL@.
 relaFieldSize :: Word32 -> Int
 relaFieldSize t
   | t == relocNumber RK_ABS64 = 8
@@ -272,7 +275,8 @@ checkRelaSpec textLen numSyms e = do
 -- no halving and admit any in-range addend. @R_390_JMP_SLOT@ is a
 -- lazy @.got.plt@ slot: the dynamic linker writes the bound address
 -- at bind time, so any nonzero static addend is a malformed entry and
--- fails closed.
+-- fails closed, and the Slice 10 GD\/LD call tags likewise carry a
+-- zero addend (the tag marks the call for relaxation).
 checkRelaAddend :: Word32 -> Int64 -> Either String ()
 checkRelaAddend t addend
   | t == relocNumber RK_PC16DBL
@@ -286,6 +290,10 @@ checkRelaAddend t addend
   | t == relocNumber RK_TLS_IEENT
   , odd addend = Left "s390x-reloc: invalid relocation addend"
   | t == relocNumber RK_JMPSLOT
+  , addend /= 0 = Left "s390x-reloc: invalid relocation addend"
+  | t == relocNumber RK_TLS_GDCALL
+  , addend /= 0 = Left "s390x-reloc: invalid relocation addend"
+  | t == relocNumber RK_TLS_LDCALL
   , addend /= 0 = Left "s390x-reloc: invalid relocation addend"
   | otherwise = Right ()
 
@@ -839,6 +847,8 @@ linkRelocObjects objs = do
   resolved <- fmap sum (mapM (resolveUnit defined) units)
   let isPlt e = relaType e == relocNumber RK_PLT32DBL
         || relaType e == relocNumber RK_JMPSLOT
+        || relaType e == relocNumber RK_TLS_GDCALL
+        || relaType e == relocNumber RK_TLS_LDCALL
       isGot e = relaType e == relocNumber RK_GOTENT
         || relaType e == relocNumber RK_TLS_IE64
       plt = length [e | u <- units, e <- unitRelas u, isPlt e]

@@ -73,6 +73,17 @@
 -- trap). The VRR-b decoders accept RXB bit 0 as @v4x@; every other
 -- family rejects it as reserved.
 -- See Note [s390x Slice 9 vector packed extension] in S390xBinaryEncode.
+--
+-- Slice 10 adds the stack-clash probe and TLS relaxation execution:
+-- @LAY@ (address snapshot with full 20-bit displacement),
+-- @BRCT@ (32-bit decrement-and-branch with wrap semantics, CC
+-- unchanged), and @XC@ (byte-at-a-time exclusive-or with CC 0 on an
+-- all-zero result, 1 otherwise). The probe loop shape
+-- ('S390xBinaryEncode.stackProbeLoop') executes to exactly the probed
+-- frame with an exhausted counter, and the relaxed Local-Exec window
+-- executes to the loaded TP-relative offset.
+-- See Note [s390x Slice 10 stack clash probes] and Note [s390x Slice 10
+-- TLS GD\/LD relaxation] in S390xBinaryEncode.
 module S390xSimOracle
   ( Mem
   , Cpu (..)
@@ -101,7 +112,7 @@ module S390xSimOracle
   , writeMem64
   ) where
 
-import Data.Bits ((.&.), (.|.), shiftL, shiftR, testBit)
+import Data.Bits ((.&.), (.|.), shiftL, shiftR, testBit, xor)
 import Data.Int (Int8, Int16, Int32, Int64)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -331,6 +342,7 @@ instrLength b
   | b == 0xE7 = Just 6
   | b == 0xEB = Just 6
   | b == 0xC6 = Just 6
+  | b == 0xD7 = Just 6
   | b == 0xEC = Just 6
   | b == 0xED = Just 6
   | otherwise = Nothing
@@ -416,6 +428,9 @@ data MicroOp
   | MEXRL !Int !Int32 -- ^ dst-OR register, PC-relative halfword offset
   | MAGSI !Int !Int !Int -- ^ disp, base, signed-8 immediate (SIY memory add)
   | MCGIJ !Int !Int !Int !Int -- ^ reg, signed-8 immediate, mask, halfword offset
+  | MLAY !Int !Int !Int -- ^ dst GPR, 20-bit disp, base (load address)
+  | MBRCT !Int !Int -- ^ counter GPR, halfword offset (32-bit decrement-and-branch)
+  | MXC !Int !Int !Int !Int !Int -- ^ length byte, disp1, base1, disp2, base2 (exclusive-or)
   deriving (Eq, Show)
 
 -- | Read a big-endian 16-bit field.
@@ -503,7 +518,16 @@ decodeAt code pc = do
     (0xE3, 6) -> decodeRXY (bs !! 5)
       (fromIntegral ((bs !! 1) `shiftR` 4))
       (fromIntegral ((bs !! 2) `shiftR` 4))
-      (disp12 (bs !! 2) (bs !! 3))
+      (rxyDisp (bs !! 5) (bs !! 2) (bs !! 3) (bs !! 4))
+    -- SS-a @D7@ group: only @XC@ (length byte plus two 12-bit
+    -- displacement\/base pairs) in the Slice 10 subset.
+    (0xD7, 6) -> Right
+      (MXC
+        (fromIntegral (bs !! 1))
+        (disp12 (bs !! 2) (bs !! 3))
+        (fromIntegral ((bs !! 2) `shiftR` 4))
+        (disp12 (bs !! 4) (bs !! 5))
+        (fromIntegral ((bs !! 4) `shiftR` 4)), 6)
     (0xED, 6) -> decodeRXE (bs !! 5)
       (fromIntegral ((bs !! 1) `shiftR` 4))
       (fromIntegral ((bs !! 2) `shiftR` 4))
@@ -577,6 +601,13 @@ decodeAt code pc = do
       (Left "s390x: fetch outside code")
       Right
       (Map.lookup (pc + k) code)
+    -- RXY-a displacement: the Slice 10 @LAY@ form carries the full
+    -- architectural 20-bit field; every other form uses the 12-bit
+    -- subset field.
+    rxyDisp :: Word8 -> Word8 -> Word8 -> Word8 -> Int
+    rxyDisp op hi lo dh
+      | op == 0x71 = disp20 hi lo dh
+      | otherwise = disp12 hi lo
     disp12 :: Word8 -> Word8 -> Int
     disp12 hi lo =
       (fromIntegral (hi .&. 0xF) `shiftL` 8) .|. fromIntegral lo
@@ -594,10 +625,12 @@ decodeAt code pc = do
       0x0C -> Right (MMSGR d s, 4)
       0x20 -> Right (MCGR d s, 4)
       _ -> Left "s390x: unknown RRE op"
-    -- RI-a low nibble selects the halfword-immediate op.
+    -- RI-a low nibble selects the halfword-immediate op; op 6 is
+    -- the Slice 10 @BRCT@ decrement-and-branch close.
     decodeRIA :: Int -> Int -> Int -> Either String (MicroOp, Int)
     decodeRIA m op i2 = case op of
       4 -> Right (MBRC m i2, 4)
+      6 -> Right (MBRCT m i2, 4)
       9 -> Right (MLGHI m i2, 4)
       11 -> Right (MAGHI m i2, 4)
       13 -> Right (MMGHI m i2, 4)
@@ -774,11 +807,13 @@ decodeAt code pc = do
             else if m3 /= 0
               then Left "s390x: bad VRS-b mask"
               else Right (mk (v1lo + v1x * 16) (i2 .&. 0x0FFF) v3lo, 6)
-    -- RXY-a last byte selects load vs store.
+    -- RXY-a last byte selects load vs store; 0x71 is the Slice 10
+    -- @LAY@ load-address form (decoded with the full 20-bit field).
     decodeRXY :: Word8 -> Int -> Int -> Int -> Either String (MicroOp, Int)
     decodeRXY op r b d = case op of
       0x04 -> Right (MLG r d b, 6)
       0x24 -> Right (MSTG r d b, 6)
+      0x71 -> Right (MLAY r d b, 6)
       0x86 -> Right (MMLG r d b, 6)
       0x87 -> Right (MDLG r d b, 6)
       _ -> Left "s390x: unknown RXY-a op"
@@ -1081,6 +1116,46 @@ execOp prog op len cpu = case op of
   MLG d disp b ->
     let a = readReg cpu b + fromIntegral disp
     in Right (advance (writeReg cpu d (readMem64 cpu a)))
+  MLAY d disp b ->
+    -- Load-address: the effective address itself lands in @d@ with
+    -- full 64-bit wrap semantics (See Note [s390x Slice 10 stack clash
+    -- probes] in S390xBinaryEncode).
+    let a = effAddr cpu b disp
+    in Right (advance (writeReg cpu d a))
+  MBRCT r i2 ->
+    -- 32-bit decrement-and-branch: the low word wraps, the branch is
+    -- taken unless the wrapped result is zero, and CC is unchanged
+    -- (See Note [s390x Slice 10 stack clash probes] in
+    -- S390xBinaryEncode).
+    if r < 0 || r > 15
+      then Left "s390x: bad BRCT register"
+      else
+        let v = readReg cpu r
+            lo = (fromIntegral v :: Word32) - 1
+            cpu' = writeReg cpu r
+              ((v .&. 0xFFFFFFFF00000000) .|. fromIntegral lo)
+        in if lo == 0
+          then Right (advance cpu')
+          else Right cpu'{cpuPc = cpuPc cpu + 2 * fromIntegral i2}
+  MXC l d1 b1 d2 b2 ->
+    -- Exclusive-or: @1 + l@ bytes at @a1@ are xored with the bytes at
+    -- @a2@ one byte at a time (so overlapping operands fold like
+    -- hardware), CC 0 on an all-zero result, 1 otherwise (See Note
+    -- [s390x Slice 10 stack clash probes] in S390xBinaryEncode).
+    let n = l + 1
+        a1 = effAddr cpu b1 d1
+        a2 = effAddr cpu b2 d2
+        go m zero k
+          | k >= n = (m, zero)
+          | otherwise =
+              let x = Map.findWithDefault 0 (a1 + fromIntegral k) m
+                  y = Map.findWithDefault 0 (a2 + fromIntegral k) m
+                  z = x `xor` y
+              in go (Map.insert (a1 + fromIntegral k) z m)
+                (zero && z == 0) (k + 1)
+        (mem', allZero) = go (cpuMem cpu) True (0 :: Int)
+        cc = if allZero then 0 else 1
+    in Right (advance cpu{cpuMem = mem', cpuCc = cc})
   MMLG r disp b -> do
     -- Even-odd pair only: an odd @R1@ is a specification exception,
     -- not a shifted pair (mirrors the encoder and the CDSG rule).
@@ -1410,6 +1485,7 @@ execOp prog op len cpu = case op of
     case top of
       MBRCL _ _ -> Left "s390x: EXRL branch target"
       MBRC _ _ -> Left "s390x: EXRL branch target"
+      MBRCT _ _ -> Left "s390x: EXRL branch target"
       MBCR _ _ -> Left "s390x: EXRL branch target"
       MBRASL _ _ -> Left "s390x: EXRL branch target"
       MCGIJ _ _ _ _ -> Left "s390x: EXRL branch target"
