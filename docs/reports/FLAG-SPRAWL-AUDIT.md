@@ -312,7 +312,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_ORACLE` | env | keep-diagnostic | `unset` | 3 | 2 | 0 | 0 |
 | `GHC_ORACLE_OUT` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_PACKAGE_PATH` | env | keep-diagnostic | `unset` | 4 | 0 | 0 | 0 |
-| `GHC_PINNED_SRC` | env | keep-diagnostic | `unset` | 4 | 12 | 1 | 0 |
+| `GHC_PINNED_SRC` | env | keep-diagnostic | `unset` | 4 | 13 | 1 | 0 |
 | `GHC_PKG` | env | keep-diagnostic | `unset` | 14 | 15 | 3 | 0 |
 | `GHC_REV` | env | keep-diagnostic | `unset` | 4 | 15 | 3 | 0 |
 | `GHC_REVISION` | env | retire-dead | `unset` | 0 | 15 | 4 | 0 |
