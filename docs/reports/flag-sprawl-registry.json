@@ -16624,7 +16624,7 @@
       "default": "false",
       "production_reads": 66,
       "production_mentions": 0,
-      "test_refs": 456,
+      "test_refs": 457,
       "override_refs": 289,
       "hot_reads": 66,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1630",
@@ -20284,7 +20284,7 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 268,
+      "test_refs": 269,
       "override_refs": 195,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
@@ -23200,8 +23200,8 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 2,
-      "override_refs": 2,
+      "test_refs": 4,
+      "override_refs": 4,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -23215,6 +23215,18 @@
         {
           "file": "Makefile",
           "line": 1195,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/CardanoKernelCheck.java",
+          "line": 40,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "tests/foundation/test_flagship_cardano_triad.py",
+          "line": 285,
           "role": "override",
           "detail": "-D=true"
         }
