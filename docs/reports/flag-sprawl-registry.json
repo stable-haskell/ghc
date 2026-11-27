@@ -16994,19 +16994,19 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 25669,
+          "line": 25694,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 27145,
+          "line": 27170,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30939,
+          "line": 30964,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -18690,7 +18690,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 21048,
+          "line": 21073,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -20716,8 +20716,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 329,
-      "override_refs": 245,
+      "test_refs": 334,
+      "override_refs": 250,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -23493,18 +23493,18 @@
       "test_refs": 14,
       "override_refs": 13,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:24223",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:24248",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24218,
+          "line": 24243,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24223,
+          "line": 24248,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -25365,18 +25365,18 @@
       "test_refs": 20,
       "override_refs": 24,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:30368",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:30393",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30364,
+          "line": 30389,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30368,
+          "line": 30393,
           "role": "read",
           "detail": "System.getProperty=false"
         },
