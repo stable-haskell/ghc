@@ -39,6 +39,18 @@
 -- is judged by what the oracle parses, including macros that arrive
 -- through @#include@.
 --
+-- Slice 7 closes the typed-TH and finalizer gaps and names the
+-- multi-unit cache key
+-- (See Note [PureTH Slice 7 typed chains, fixity, and unit keys]):
+-- cross-module typed quote\/splice chains (@[|| ... ||]@ exported as
+-- @Code Q@ and spliced with @$$(...)@, including macro-fed payloads
+-- under @-XCPP@) pass once their payload is pure, @qReifyFixity@
+-- passes as the pure fixity lookup it is, @qAddModFinalizer@ fails
+-- closed under @CatRunIO@ (a module finalizer schedules arbitrary
+-- @Q@ after typechecking, which the oracle runs but the hermetic
+-- evaluator cannot), and 'unitCacheKey' renders the deterministic
+-- per-unit cache key (owning module, sorted defines, gate text).
+--
 -- See Note [Frontend PhaseHooks Seam] in PhaseHooks.
 module GhcJvm.Frontend.PureThSplice
   ( ImpurityHit (..)
@@ -48,8 +60,11 @@ module GhcJvm.Frontend.PureThSplice
   , hasNestedTyped
   , pureDeclBuilders
   , pureEnvQueries
+  , pureFixityQueries
   , pureQuasiDirections
   , pureTopDecls
+  , unitCacheKey
+  , unitCacheKeyEnv
   , isSandboxedDepPath
   , stripSandboxedDeps
   , headerDefinesOf
@@ -235,6 +250,7 @@ bannedTokens =
   [ ("CatRunIO", "runIO", "runIO executes arbitrary IO at compile time; express the splice as a pure expression")
   , ("CatRunIO", "runQ", "runQ escapes the quotation context; keep splices inside a single quotation")
   , ("CatRunIO", "qRunIO", "qRunIO executes arbitrary IO at compile time; express the splice as a pure expression")
+  , ("CatRunIO", "qAddModFinalizer", "module finalizers schedule arbitrary Q after typechecking; inline the declarations instead")
   , ("CatFileIO", "qAddDependentFile", "file dependencies require filesystem access; inline the content instead")
   , ("CatFileIO", "qAddTempFile", "temporary files require filesystem access; compute the content purely")
   , ("CatFileIO", "qAddForeignFilePath", "foreign file paths require filesystem access; link the object outside the splice")
@@ -477,6 +493,52 @@ pureDeclBuilders = ["instanceD", "dataD", "newtypeD", "tySynD"]
 -- symbol lookups, so they pass; only a banned token refuses.
 pureEnvQueries :: [String]
 pureEnvQueries = ["qReifyInstances", "qLocation", "qLookupName", "qReify"]
+
+-- Note [PureTH Slice 7 typed chains, fixity, and unit keys]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 7 closes the three gaps Slice 6 left against the native
+-- oracle @ghc@ and the upstream @testsuite/tests/th/@ corpus
+-- (@TH_typed1-5@, @TH_lookupName@, @TH_finalizer@/@TH_finalizer2@,
+-- @QQInQuote@) when typed Template Haskell crosses module
+-- boundaries under @-XCPP@:
+--
+-- * Typed quote\/splice chains: a @[|| ... ||]@ quotation exported
+--   as @Code Q@ from one module and spliced with @$$(...)@ in
+--   another (including payloads fed by object-like @#define@ macros
+--   or @#include@d headers) is already splice-marked by the Slice 3
+--   token table, so it passes once its payload is pure. No new
+--   detector is needed: 'hasNestedTyped' already recognises the
+--   nested shapes, and the verdict still comes from 'findImpurity'
+--   alone, which judges the macro-expanded gate text exactly as the
+--   oracle parses it.
+-- * @qReifyFixity@ is the pure fixity lookup over the already-loaded
+--   interface environment (the @Quasi@ method behind @reifyFixity@),
+--   so it passes like the Slice 4 environment queries;
+--   'pureFixityQueries' names it. Only a banned token refuses. The
+--   Slice 4 'pureEnvQueries' list itself is untouched: older slices
+--   pin its exact contents.
+-- * @qAddModFinalizer@ (the @Quasi@ method upstream spells with the
+--   @q@ prefix since @addModFinalizer@ was retired) schedules
+--   arbitrary @Q@ to run after typechecking -- an effect the oracle
+--   runs but the hermetic evaluator cannot replay -- so it fails
+--   closed under @CatRunIO@, exactly like @qRunIO@. The refusal is
+--   intentionally conservative: the oracle compiles the shape
+--   natively, and only the gate refuses.
+-- * 'unitCacheKey' Family: the deterministic multi-unit splice cache
+--   key renders the owning module name, the sorted define
+--   environment (@-D@ flags plus threaded header defines), and the
+--   gate text, separated by NUL bytes. The same triple always
+--   renders the same key; different modules never share one; define
+--   order never matters. Trailing newlines are stripped so editor
+--   newline conventions never split the cache.
+--
+-- | Fixity-query vocabulary covered by Slice 7
+-- (See Note [PureTH Slice 7 typed chains, fixity, and unit keys]):
+-- the pure @Quasi@ fixity lookup over the loaded interface
+-- environment. Naming it alongside a splice marker stays pure;
+-- only a banned token refuses.
+pureFixityQueries :: [String]
+pureFixityQueries = ["qReifyFixity"]
 
 -- | Quasiquote-direction vocabulary covered by Slice 6:
 -- blessed quasiquotes expand in expression position
@@ -940,6 +1002,47 @@ threadHeaderDefines :: [(String, Maybe String)] -> [String] -> [(String, Maybe S
 threadHeaderDefines env [] = env
 threadHeaderDefines env (content : rest) =
   threadHeaderDefines (headerDefinesOf env content) rest
+
+-- | The deterministic multi-unit splice cache key over
+-- command-line defines (@-DNAME@, @-DNAME=body@): the owning module
+-- name, the sorted define environment, and the gate text, separated
+-- by NUL bytes with trailing newlines stripped.
+-- See Note [PureTH Slice 7 typed chains, fixity, and unit keys].
+unitCacheKey :: String -> [(String, String)] -> String -> String
+unitCacheKey modName predefined source =
+  unitCacheKeyEnv modName [(name, Just body) | (name, body) <- predefined] source
+
+-- | 'unitCacheKey' over a full define environment where 'Nothing'
+-- marks a function-like name: the vocabulary 'threadHeaderDefines'
+-- produces. Sorting by name keeps @-D@ order out of the key.
+-- See Note [PureTH Slice 7 typed chains, fixity, and unit keys].
+unitCacheKeyEnv :: String -> [(String, Maybe String)] -> String -> String
+unitCacheKeyEnv modName env source =
+  modName ++ "\NUL" ++ renderKeyDefines env ++ "\NUL" ++ stripKeyNewlines (expandCppForGateEnv env source)
+
+-- | Render a define environment for the cache key: @name=body;@
+-- pairs sorted by name (function-like names render @name=<fn>;@),
+-- so flag order never splits the cache.
+renderKeyDefines :: [(String, Maybe String)] -> String
+renderKeyDefines env = concatMap renderOne (sortKeyDefines env)
+  where
+    renderOne (name, Nothing) = name ++ "=<fn>;"
+    renderOne (name, Just body) = name ++ "=" ++ body ++ ";"
+
+-- | Sort a define environment by name (insertion sort: the
+-- environment is tiny and this file takes no extra dependencies).
+sortKeyDefines :: [(String, Maybe String)] -> [(String, Maybe String)]
+sortKeyDefines = foldr insertByName []
+  where
+    insertByName x [] = [x]
+    insertByName x (y : ys)
+      | fst x <= fst y = x : y : ys
+      | otherwise = y : insertByName x ys
+
+-- | Strip trailing newlines so editor newline conventions never
+-- split the cache.
+stripKeyNewlines :: String -> String
+stripKeyNewlines s = reverse (dropWhile (== '\n') (reverse s))
 
 -- | Active includes in source order (quote and angle alike; the
 -- driver resolves them against the source parent and @-I@ dirs).

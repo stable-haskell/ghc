@@ -72,6 +72,17 @@ import java.util.Set;
  * header defines] in {@code
  * GhcJvm.Frontend.PureThSplice}.
  *
+ * <p>Slice 7 closes the typed-TH and finalizer gaps and names the
+ * multi-unit cache key: cross-module typed quote/splice chains
+ * ({@code [|| ... ||]} exported as {@code Code Q} and spliced with
+ * {@code $$(...)} , including macro-fed payloads under {@code
+ * -XCPP}) pass once their payload is pure, {@code qReifyFixity}
+ * passes as the pure fixity lookup it is, {@code qAddModFinalizer}
+ * fails closed under {@code CatRunIO}, and {@link #unitCacheKey}
+ * renders the deterministic per-unit cache key. See Note [PureTH
+ * Slice 7 typed chains, fixity, and unit keys] in {@code
+ * GhcJvm.Frontend.PureThSplice}.
+ *
  * <p>See Note [Frontend PhaseHooks Seam] in PhaseHooks.
  *
  * <p>See Note [DriverPhaseHooks Composition Order] in
@@ -132,6 +143,8 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
           "runQ escapes the quotation context; keep splices inside a single quotation"),
       new BannedToken("CatRunIO", "qRunIO",
           "qRunIO executes arbitrary IO at compile time; express the splice as a pure expression"),
+      new BannedToken("CatRunIO", "qAddModFinalizer",
+          "module finalizers schedule arbitrary Q after typechecking; inline the declarations instead"),
       new BannedToken("CatFileIO", "qAddDependentFile",
           "file dependencies require filesystem access; inline the content instead"),
       new BannedToken("CatFileIO", "qAddTempFile",
@@ -292,6 +305,17 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   private static final List<String> PURE_ENV_QUERIES =
       List.of("qReifyInstances", "qLocation", "qLookupName", "qReify");
+
+  /**
+   * Fixity-query vocabulary covered by Slice 7 (See Note [PureTH
+   * Slice 7 typed chains, fixity, and unit keys] in {@code
+   * GhcJvm.Frontend.PureThSplice}): the pure {@code Quasi} fixity
+   * lookup over the loaded interface environment. Naming it
+   * alongside a splice marker stays pure; only a banned token
+   * refuses. The Slice 4 environment-query list is untouched: older
+   * slices pin its exact contents.
+   */
+  private static final List<String> PURE_FIXITY_QUERIES = List.of("qReifyFixity");
 
   /**
    * Quasiquote-direction vocabulary covered by Slice 6 (See Note
@@ -1649,6 +1673,45 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     return evaluateSourceWithEnv(label, text, threaded, via);
   }
 
+  /**
+   * The deterministic multi-unit splice cache key: the owning module
+   * name, the sorted define environment ({@code -D} flags plus
+   * threaded header defines), and the gate text, separated by NUL
+   * characters with trailing newlines stripped. The same triple
+   * always renders the same key; different modules never share one;
+   * define order never matters. See Note [PureTH Slice 7 typed
+   * chains, fixity, and unit keys] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  public static String unitCacheKey(
+      String moduleName, CppDefineEnv predefined, String source) {
+    Objects.requireNonNull(moduleName, "moduleName");
+    Objects.requireNonNull(predefined, "predefined");
+    Objects.requireNonNull(source, "source");
+    List<String> names = new ArrayList<>(predefined.objects.keySet());
+    names.addAll(predefined.functionLike);
+    names.sort(String::compareTo);
+    StringBuilder defines = new StringBuilder();
+    for (String name : new LinkedHashSet<>(names)) {
+      if (predefined.objects.containsKey(name)) {
+        defines.append(name).append('=').append(predefined.objects.get(name)).append(';');
+      } else {
+        defines.append(name).append("=<fn>;");
+      }
+    }
+    String gate = stripKeyNewlines(expandCppForGate(predefined, source));
+    return moduleName + '\0' + defines.toString() + '\0' + gate;
+  }
+
+  /** Strips trailing newlines so editor conventions never split the cache. */
+  static String stripKeyNewlines(String text) {
+    int end = text.length();
+    while (end > 0 && text.charAt(end - 1) == '\n') {
+      end--;
+    }
+    return text.substring(0, end);
+  }
+
   /** Derives a module name from the source spelling for attribution. */
   static String moduleNameOf(String spelling) {
     String base = Path.of(spelling).getFileName().toString();
@@ -1753,6 +1816,14 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   static List<String> pureEnvQueriesForCheck() {
     return List.copyOf(PURE_ENV_QUERIES);
+  }
+
+  /**
+   * Fixity queries covered by Slice 7, for the check harness. The
+   * returned list is a copy; mutating it never affects the gate.
+   */
+  static List<String> pureFixityQueriesForCheck() {
+    return List.copyOf(PURE_FIXITY_QUERIES);
   }
 
   /**

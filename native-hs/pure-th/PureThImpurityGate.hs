@@ -483,6 +483,7 @@ bannedNames =
   [ (CatRunIO, "runIO", "runIO executes arbitrary IO at compile time; express the splice as a pure expression")
   , (CatRunIO, "qRunIO", "qRunIO executes arbitrary IO at compile time; express the splice as a pure expression")
   , (CatRunIO, "runQ", "runQ escapes the quotation context; keep splices inside a single quotation")
+  , (CatRunIO, "qAddModFinalizer", "module finalizers schedule arbitrary Q after typechecking; inline the declarations instead")
   , (CatFileIO, "qAddDependentFile", "file dependencies require filesystem access; inline the content instead")
   , (CatFileIO, "qAddTempFile", "temporary files require filesystem access; compute the content purely")
   , (CatFileIO, "qAddForeignFilePath", "foreign file paths require filesystem access; link the object outside the splice")
@@ -559,6 +560,7 @@ bannedSubstrings :: [(ImpurityCategory, String, String)]
 bannedSubstrings =
   [ (CatRunIO, "runIO", "runIO executes arbitrary IO at compile time; express the splice as a pure expression")
   , (CatRunIO, "qRunIO", "qRunIO executes arbitrary IO at compile time; express the splice as a pure expression")
+  , (CatRunIO, "qAddModFinalizer", "module finalizers schedule arbitrary Q after typechecking; inline the declarations instead")
   , (CatFileIO, "qAddDependentFile", "file dependencies require filesystem access; inline the content instead")
   , (CatFileIO, "qAddTempFile", "temporary files require filesystem access; compute the content purely")
   , (CatFileIO, "qAddForeignFilePath", "foreign file paths require filesystem access; link the object outside the splice")
