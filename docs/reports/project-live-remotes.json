@@ -8,14 +8,14 @@
       "state": "idle"
     },
     {
-      "detail": "angerman         63100   0.0  0.0 435449008   2912   ??  SN    6:44AM   0:38.37 /Library/Developer/CommandLineTools/Libr",
+      "detail": "angerman         63100   0.0  0.0 435450032   2912   ??  SN    6:44AM   0:47.73 /Library/Developer/CommandLineTools/Libr",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
       "progress_pct": null,
       "state": "active"
     },
     {
-      "detail": "angerman         18214   0.0  0.5 435274928  85360   ??  SN   11:17AM   0:29.60 /Library/Developer/CommandLineTools/Libr",
+      "detail": "angerman         18214   0.0  0.7 435300608 125728   ??  SN   11:17AM   2:36.29 /Library/Developer/CommandLineTools/Libr",
       "eta": "",
       "host": "aarch64-darwin-4.lan",
       "progress_pct": null,

@@ -293,7 +293,8 @@
         "JstgOpt pay-as-you-go optimization passes",
         "ABBA paired-campaign harness on darwin-3/darwin-4",
         "perf-bignum-conc: bignum arith/show plus mvar/stm/unsafe-downcall below 2.0x (est 30m / actual 19m, 2026-11-27)",
-        "perf-unwind: exception-catch-unwind below 2.0x with O(1) unwind (est 30m / actual 22m, 2026-11-27)"
+        "perf-unwind: exception-catch-unwind below 2.0x with O(1) unwind (est 30m / actual 22m, 2026-11-27)",
+        "p2-case-var-alias-fold: PeepholeLicmPass case-var-alias-fold + P2 bytestring/carry/bytearray triad 13/13 (est 30m / actual 24m, 2026-11-28)"
       ],
       "engine_pct": 94,
       "evidence": "dynamic: enriched live from docs/reports/perf-history.json",
@@ -350,9 +351,11 @@
         "Full 10,796-test jvm-temurin opt (-O1) facet completed and ingested (a16f051aa)",
         "Warm resident ResidentSourceWorker + --reuse-compile-from landed (55e224864)",
         "jvm-temurin-normal-j8: full 10,796-test normal (-O0) facet -j8 on darwin-4, 6,042 PASS (est 120m / actual 252m, 2026-11-27)",
-        "jvm-temurin-optasm-j8: full 10,796-test optasm facet -j8 on darwin-3 (est 150m / actual 355m, 2026-11-27)"
+        "jvm-temurin-optasm-j8: full 10,796-test optasm facet -j8 on darwin-3 (est 150m / actual 355m, 2026-11-27)",
+        "pixel-o2-ingest: darwin-3 jvm-temurin --way O2 10,796-test run (7b48a7069a, 1,225 timeouts eliminated) reconciled onto 79bf0d49 catalog (est 30m / actual 22m, 2026-11-28)",
+        "pixel-constructor-spec-scope: ConstructorSpecializePass refcounted analyzer Scope (codeGen massive_array 104s->0.6s) (est 25m / actual 10m, 2026-11-28)"
       ],
-      "engine_pct": 98,
+      "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
       "id": "testsuite-pixel",
       "invariants": [
@@ -363,17 +366,9 @@
       ],
       "missing_to_100": [
         {
-          "id": "pixel-o2-ingest",
-          "title": "Ingest darwin-3 jvm-temurin --way O2 run (95%+ done) into pixel matrix",
-          "state": "IN_FLIGHT",
-          "resource_class": "M",
-          "est_min": 30,
-          "dep": "none"
-        },
-        {
           "id": "pixel-graal-opt-o2",
           "title": "Run jvm-graal opt/O2 (--warm-worker --reuse-compile-from) on remote -j8",
-          "state": "READY_PARALLEL",
+          "state": "IN_FLIGHT",
           "resource_class": "X",
           "est_min": 120,
           "dep": "none"
@@ -387,7 +382,7 @@
           "dep": "none"
         }
       ],
-      "prod_pct": 88,
+      "prod_pct": 92,
       "sources": [
         "docs/reports/testsuite-pixel-normal.json",
         "docs/reports/testsuite-pixel-normal.html",
@@ -414,9 +409,11 @@
         "6-ISA direct images incl. s390x fastcc",
         "s390x NCG Slice 1 (2e34afc9f)",
         "mb-s390x-slice2: s390x NCG Slice 2 remaining relocation/ABI coverage (est 30m / actual 20m, 2026-11-27)",
-        "ppc64-ncg-slice2: ppc64 NCG Slice 2 remaining relocation/ABI coverage (est 30m / actual 21m, 2026-11-27)"
+        "ppc64-ncg-slice2: ppc64 NCG Slice 2 remaining relocation/ABI coverage (est 30m / actual 21m, 2026-11-27)",
+        "wasmgc-s17-exn-table: WasmGC Slice 17 structured try_table unwinding + mask-restore (est 25m / actual 7m, 2026-11-28)",
+        "multiarch-s12-s11-s9-dwarf2: AArch64 S9 W^X, PPC64 S12 VSX BF16, s390x S11 GOT/4GB, ImageWriter DWARFv5 S2 (2026-11-28)"
       ],
-      "engine_pct": 95,
+      "engine_pct": 97,
       "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2",
       "id": "mstg-multibackend",
       "invariants": [
