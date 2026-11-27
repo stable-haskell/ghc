@@ -116,6 +116,19 @@ import java.util.Set;
  * macros, and quoted AST shapes] in {@code
  * GhcJvm.Frontend.PureThSplice}.
  *
+ * <p>Slice 11 carries comment-aware scanning, real token pasting,
+ * typed quotation names, and macro-bomb budgets: directives and
+ * impurity tokens inside Haskell nested block comments, line
+ * comments, string/character literals, and named quasi-quote bodies
+ * never count, {@code ##} pastes real tokens while the GNU comma
+ * extension stays verbatim and a dangling {@code ##} fails closed
+ * under {@code CatCppError}, {@code #param} stringifies, {@link
+ * #pureTypedQueriesForCheck} names the pure typed-quotation
+ * vocabulary, and a deterministic depth plus byte budget fails macro
+ * bombs closed instead of hanging the build. See Note [PureTH Slice
+ * 11 comment-aware CPP, token pasting, and expansion budgets] in
+ * {@code GhcJvm.Frontend.PureThSplice}.
+ *
  * <p>See Note [Frontend PhaseHooks Seam] in PhaseHooks.
  *
  * <p>See Note [DriverPhaseHooks Composition Order] in
@@ -182,6 +195,8 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
           "file dependencies require filesystem access; inline the content instead"),
       new BannedToken("CatFileIO", "qAddTempFile",
           "temporary files require filesystem access; compute the content purely"),
+      new BannedToken("CatFileIO", "qAddForeignFile",
+          "foreign file entries require filesystem access; link the object outside the splice"),
       new BannedToken("CatFileIO", "qAddForeignFilePath",
           "foreign file paths require filesystem access; link the object outside the splice"),
       new BannedToken("CatFileIO", "qAddCorePlugin",
@@ -389,6 +404,17 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       "FieldExp", "Lift", "DeriveLift", "lift");
 
   /**
+   * Typed-quotation vocabulary covered by Slice 11 (See Note [PureTH
+   * Slice 11 comment-aware CPP, token pasting, and expansion budgets]
+   * in {@code GhcJvm.Frontend.PureThSplice}): the pure names upstream
+   * typed quotes chain with. Naming one alongside a splice marker
+   * stays pure; only a banned token refuses. Older vocabulary lists
+   * are untouched: earlier slices pin their exact contents.
+   */
+  private static final List<String> PURE_TYPED_QUERIES = List.of(
+      "unsafeCodeCoerce", "examineCode", "Lift_ByteArray");
+
+  /**
    * Quasiquote-direction vocabulary covered by Slice 6 (See Note
    * [PureTH Slice 6 quasiquote directions and header defines] in
    * {@code GhcJvm.Frontend.PureThSplice}): blessed quasiquotes
@@ -415,6 +441,19 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       "define", "undef", "ifdef", "ifndef", "if", "elif", "else", "endif",
       "include", "import", "line", "error", "warning", "pragma",
       "ident", "sccs", "assert", "unassert");
+
+  /**
+   * Deterministic expansion bounds covered by Slice 11 (See Note
+   * [PureTH Slice 11 comment-aware CPP, token pasting, and expansion
+   * budgets] in {@code GhcJvm.Frontend.PureThSplice}): substitution
+   * sweeps per live content line and bytes per expanded line. A bomb
+   * that neither converges nor fits fails closed under {@code
+   * CatCppError} instead of hanging the build.
+   */
+  static final int MAX_CPP_EXPAND_DEPTH = 64;
+
+  /** Bytes per expanded live line (see {@link #MAX_CPP_EXPAND_DEPTH}). */
+  static final int MAX_CPP_EXPAND_BYTES = 65536;
 
   /** Bound on sibling sources classified per build: termination, never a pass. */
   private static final int MAX_SIBLING_FILES = 128;
@@ -526,12 +565,16 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   /**
    * Whether the source carries a column-zero CPP directive: a {@code #}
    * that is the very first character of a line, followed by a known
-   * directive word. Mirrors the Haskell {@code hasCppDirectives}.
+   * directive word. Directives hidden inside Haskell lexemes never
+   * count: the decision runs over the masked logical lines. Mirrors
+   * the Haskell {@code hasCppDirectives}. See Note [PureTH Slice 11
+   * comment-aware CPP, token pasting, and expansion budgets] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
    */
   public static boolean hasCppDirectives(String source) {
     Objects.requireNonNull(source, "source");
-    for (String line : joinLogicalLines(linesOf(source))) {
-      if (isDirectiveLine(line)) {
+    for (String[] pair : pairedLogicalLines(linesOf(source))) {
+      if (isDirectiveLine(pair[1])) {
         return true;
       }
     }
@@ -673,10 +716,70 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   /** Runs the single gate pass over every logical line. */
   static GatePass runGatePass(CppDefineEnv env, String source) {
     GatePass pass = new GatePass(env);
-    for (String line : joinLogicalLines(linesOf(source))) {
-      gateLine(pass, line);
+    for (String[] pair : pairedLogicalLines(linesOf(source))) {
+      gateLine(pass, pair[0], pair[1]);
     }
     return pass;
+  }
+
+  /**
+   * Original and masked logical lines zipped in lockstep: the join
+   * decision always follows the original line (the oracle joins
+   * backslash continuations before it recognises Haskell lexemes),
+   * while the masked line follows along so column-zero stays aligned.
+   * Mirrors the Haskell {@code pairedLogicalLines}. See Note [PureTH
+   * Slice 11 comment-aware CPP, token pasting, and expansion budgets]
+   * in {@code GhcJvm.Frontend.PureThSplice}.
+   */
+  static List<String[]> pairedLogicalLines(List<String> physical) {
+    List<String> masked = linesOf(maskHaskellLexemes(String.join("\n", physical)
+        + (physical.isEmpty() ? "" : "\n")));
+    List<String[]> pairs = new ArrayList<>(physical.size());
+    for (int i = 0; i < physical.size(); i++) {
+      pairs.add(new String[] {physical.get(i), i < masked.size() ? masked.get(i) : ""});
+    }
+    List<String[]> logical = new ArrayList<>(pairs.size());
+    StringBuilder origBuf = null;
+    StringBuilder maskedBuf = null;
+    for (String[] pair : pairs) {
+      if (origBuf == null) {
+        origBuf = new StringBuilder(pair[0]);
+        maskedBuf = new StringBuilder(pair[1]);
+      } else {
+        origBuf.append(pair[0]);
+        maskedBuf.append(pair[1]);
+      }
+      if (!endsWithJoin(origBuf)) {
+        logical.add(new String[] {origBuf.toString(), maskedBuf.toString()});
+        origBuf = null;
+        maskedBuf = null;
+      } else {
+        origBuf.setLength(origBuf.length() - 1);
+        stripJoinBackslash(maskedBuf);
+      }
+    }
+    if (origBuf != null) {
+      stripJoinBackslash(maskedBuf);
+      logical.add(new String[] {origBuf.toString(), maskedBuf.toString()});
+    }
+    return List.copyOf(logical);
+  }
+
+  /**
+   * Drops one joining backslash off a masked continuation buffer when
+   * it is visible there. The mask is length-preserving, so the last
+   * masked character corresponds to the joining backslash the caller
+   * just dropped from the original buffer; a lexeme-blanked
+   * backslash stays put, so masked columns never shift. Mirrors the
+   * Haskell {@code stripJoin}. See Note [PureTH Slice 11
+   * comment-aware CPP, token pasting, and expansion budgets] in
+   * {@code GhcJvm.Frontend.PureThSplice}.
+   */
+  private static void stripJoinBackslash(StringBuilder maskedBuf) {
+    int n = maskedBuf.length();
+    if (n > 0 && maskedBuf.charAt(n - 1) == '\\') {
+      maskedBuf.setLength(n - 1);
+    }
   }
 
   /**
@@ -717,47 +820,72 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     return backslashes % 2 == 1;
   }
 
-  /** Classifies one line: directives drive the stack, live lines expand. */
-  static void gateLine(GatePass pass, String line) {
-    if (!line.isEmpty() && line.charAt(0) == '#') {
-      String[] word = directiveWordAfter(line.substring(1));
+  /**
+   * Classifies one line: directives drive the stack, live lines
+   * expand. The directive decision runs over the masked line, while
+   * directive payloads that name files are parsed from the original
+   * line, whose quotes the mask blanks. See Note [PureTH Slice 11
+   * comment-aware CPP, token pasting, and expansion budgets].
+   */
+  static void gateLine(GatePass pass, String origLine, String maskedLine) {
+    if (!maskedLine.isEmpty() && maskedLine.charAt(0) == '#') {
+      String[] word = directiveWordAfter(maskedLine.substring(1));
       if (CPP_DIRECTIVE_WORDS.contains(word[0])) {
-        gateDirective(pass, line, word[0], word[1]);
+        gateDirective(pass, origLine, maskedLine, word[0], word[1]);
       } else {
-        gateContent(pass, line);
+        gateContent(pass, maskedLine);
       }
     } else {
-      gateContent(pass, line);
+      gateContent(pass, maskedLine);
     }
   }
 
-  /** Emits a content line when live, expanding macros. */
-  static void gateContent(GatePass pass, String line) {
+  /**
+   * Emits a content line when live, expanding macros and token pastes
+   * within the deterministic depth and byte budget. A bomb that
+   * neither converges nor fits records the first diagnostic under
+   * {@code CatCppError} instead of hanging the build.
+   */
+  static void gateContent(GatePass pass, String maskedLine) {
     if (pass.live()) {
-      pass.out.add(expandGateLine(pass.env.objects, pass.env.funcs, line));
+      GateExpansion expanded =
+          expandGateLine(pass.env.objects, pass.env.funcs, maskedLine);
+      pass.out.add(expanded.text());
+      if (expanded.error() != null && pass.cppError == null) {
+        pass.cppError = expanded.error();
+      }
     }
   }
 
   /** Handles one known directive (see the Haskell Note for the policy). */
-  static void gateDirective(GatePass pass, String line, String word, String expr) {
+  static void gateDirective(
+      GatePass pass, String origLine, String maskedLine, String word, String expr) {
     switch (word) {
       case "define" -> {
         if (pass.live()) {
           String[] parsed = parseGateDefine(expr);
           if (parsed == null) {
-            pass.out.add(line);
+            pass.out.add(maskedLine);
           } else if (parsed[1] == null) {
             pass.env.defineFunction(parsed[0]);
             String[] func = parseFuncDefine(expr);
+            String bodyText = "";
             if (func != null && func[0].equals(parsed[0])) {
               List<String> params =
                   func[1].isEmpty() ? List.of() : List.of(func[1].split(","));
               pass.env.defineFunc(func[0], params, func[2]);
+              bodyText = func[2];
             }
-            pass.out.add(line);
+            pass.out.add(maskedLine);
+            if (hasDanglingPaste(bodyText) && pass.cppError == null) {
+              pass.cppError = "dangling ## in macro " + parsed[0];
+            }
           } else {
             pass.env.defineObject(parsed[0], parsed[1]);
-            pass.out.add(line);
+            pass.out.add(maskedLine);
+            if (hasDanglingPaste(parsed[1]) && pass.cppError == null) {
+              pass.cppError = "dangling ## in macro " + parsed[0];
+            }
           }
         }
       }
@@ -786,7 +914,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
         }
       }
       case "include", "import" -> {
-        String name = parseGateInclude(expr);
+        String name = parseGateInclude(includeExprOf(origLine));
         if (name != null && pass.live()) {
           pass.includes.add(name);
         }
@@ -859,6 +987,18 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     }
     pass.stack.push(new CondFrame(
         frame.outer(), true, true, frame.outer() && !frame.taken()));
+  }
+
+  /**
+   * The directive payload of an original include line: the mask
+   * blanks the quotes this parses, so includes always read the
+   * original line. Total: a non-directive line yields {@code ""}.
+   */
+  static String includeExprOf(String origLine) {
+    if (!origLine.isEmpty() && origLine.charAt(0) == '#') {
+      return directiveWordAfter(origLine.substring(1))[1];
+    }
+    return "";
   }
 
   /** Parses an include payload: {@code "..."} or {@code <...>}. */
@@ -1025,14 +1165,17 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
 
   /**
    * Substitutes bound parameters into a function body: parameter
-   * names match on identifier boundaries (literals shielded).
-   * Substitution is verbatim: traditional mode pastes nothing. A
-   * variadic call (trailing {@code ...} marker) additionally
+   * names match on identifier boundaries (literals shielded). A lone
+   * {@code #param} stringifies its argument into a string literal;
+   * {@code ##} pastes after substitution (see {@link
+   * #applyTokenPaste}), so {@code CAT(run, IO)} becomes {@code runIO}
+   * exactly as the oracle pastes it. A variadic call additionally
    * substitutes the joined trailing arguments for {@code
    * __VA_ARGS__}; a fixed body mentioning {@code __VA_ARGS__} stays
    * verbatim, so it can only refuse, never pass. See Note [PureTH
    * Slice 10 error diagnostics, variadic macros, and quoted AST
-   * shapes].
+   * shapes] and See Note [PureTH Slice 11 comment-aware CPP, token
+   * pasting, and expansion budgets].
    */
   static String substFuncArgs(List<String> params, List<String> args, String body) {
     Map<String, String> bound = new LinkedHashMap<>();
@@ -1064,6 +1207,19 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
           out.append(lit);
           i += lit.length();
         }
+      } else if (c == '#' && i + 1 < body.length() && body.charAt(i + 1) != '#') {
+        String[] named = parseGateName(body.substring(i + 1));
+        String arg = named == null ? null : bound.get(named[0]);
+        if (named != null && arg == null && named[0].equals("__VA_ARGS__") && vaText != null) {
+          arg = vaText;
+        }
+        if (named != null && arg != null) {
+          out.append('"').append(arg).append('"');
+          i += 1 + named[0].length();
+        } else {
+          out.append('#');
+          i++;
+        }
       } else if (isGateIdentStart(c)) {
         int j = i + 1;
         while (j < body.length() && isGateIdentChar(body.charAt(j))) {
@@ -1081,7 +1237,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
         i++;
       }
     }
-    return out.toString();
+    return applyTokenPaste(out.toString());
   }
 
   /** Whether a name is a {@code MIN_VERSION_<pkg>} predicate. */
@@ -1144,7 +1300,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     if (expanded == null) {
       return null;
     }
-    List<GateTok> toks = lexGateExpr(expanded);
+    List<GateTok> toks = lexGateExpr(applyTokenPaste(expanded));
     if (toks == null) {
       return null;
     }
@@ -1765,22 +1921,42 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   }
 
   /**
-   * Expands object-like macros and well-formed function-like calls
-   * on one line to a bounded fixpoint, so recursive defines
-   * terminate. Anything malformed (an unterminated call or an arity
-   * mismatch) stays verbatim, so it can only refuse, never pass.
+   * One bounded line expansion: the expanded text (truncated to {@link
+   * #MAX_CPP_EXPAND_BYTES} on a budget breach) and the breach
+   * diagnostic, if any. A bomb that neither converges within {@link
+   * #MAX_CPP_EXPAND_DEPTH} sweeps nor fits the byte budget fails
+   * closed under {@code CatCppError} instead of hanging the build.
    */
-  static String expandGateLine(
+  record GateExpansion(String error, String text) {}
+
+  /**
+   * Expands object-like macros, well-formed function-like calls, and
+   * token pastes on one line to a bounded fixpoint within the
+   * deterministic depth and byte budget. Anything malformed (an
+   * unterminated call or an arity mismatch) stays verbatim, so it can
+   * only refuse, never pass.
+   */
+  static GateExpansion expandGateLine(
       Map<String, String> objects, Map<String, FuncMacro> funcs, String line) {
     String current = line;
-    for (int n = 0; n < 64; n++) {
-      String next = expandOnce(objects, funcs, current);
+    for (int n = 0; n < MAX_CPP_EXPAND_DEPTH; n++) {
+      if (current.length() > MAX_CPP_EXPAND_BYTES) {
+        return new GateExpansion(
+            "macro expansion exceeds " + MAX_CPP_EXPAND_BYTES + " bytes",
+            current.substring(0, MAX_CPP_EXPAND_BYTES));
+      }
+      String next = applyTokenPaste(expandOnce(objects, funcs, current));
       if (next.equals(current)) {
-        return current;
+        return new GateExpansion(null, current);
       }
       current = next;
     }
-    return current;
+    if (current.length() > MAX_CPP_EXPAND_BYTES) {
+      return new GateExpansion(
+          "macro expansion exceeds " + MAX_CPP_EXPAND_BYTES + " bytes",
+          current.substring(0, MAX_CPP_EXPAND_BYTES));
+    }
+    return new GateExpansion("macro expansion exceeds recursion depth", current);
   }
 
   /** One identifier-substitution sweep, literals shielded. */
@@ -1974,6 +2150,247 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       }
     }
     return out.toString();
+  }
+
+  /**
+   * Whether a macro body has a dangling token-paste at either edge: a
+   * {@code ##} with no live token on one side, which the oracle
+   * rejects. Comma-{@code ##} spellings never count here (the GNU
+   * extension stays verbatim by rule, never an error). Mirrors the
+   * Haskell {@code hasDanglingPaste}. See Note [PureTH Slice 11
+   * comment-aware CPP, token pasting, and expansion budgets].
+   */
+  static boolean hasDanglingPaste(String body) {
+    String trimmed = trimGate(body);
+    return trimmed.startsWith("##") || trimmed.endsWith("##");
+  }
+
+  /**
+   * Applies one left-to-right token-paste sweep: every {@code ##}
+   * with live identifier tokens on both sides pastes (surrounding
+   * blanks removed, so {@code run ## IO} becomes {@code runIO}). A
+   * {@code ##} beside a comma (the GNU {@code , ## __VA_ARGS__}
+   * extension), beside a non-token (unboxed {@code 3##} literals and
+   * operators never glue), at either edge, or doubled ({@code ###})
+   * stays verbatim, so a bad paste can only refuse, never pass. The
+   * scan runs over the banned-table input after expansion, so a
+   * pasted {@code runIO} still fails closed. Mirrors the Haskell
+   * {@code applyTokenPaste}.
+   */
+  static String applyTokenPaste(String text) {
+    StringBuilder out = new StringBuilder(text.length());
+    int i = 0;
+    while (i < text.length()) {
+      if (text.charAt(i) == '#'
+          && i + 1 < text.length()
+          && text.charAt(i + 1) == '#') {
+        if (i + 2 < text.length() && text.charAt(i + 2) == '#') {
+          out.append("##");
+          i += 2;
+          continue;
+        }
+        int left = out.length();
+        while (left > 0 && isBlank(out.charAt(left - 1))) {
+          left--;
+        }
+        int right = i + 2;
+        while (right < text.length() && isBlank(text.charAt(right))) {
+          right++;
+        }
+        boolean leftBlocked = left == 0
+            || out.charAt(left - 1) == ','
+            || !isGateIdentChar(out.charAt(left - 1));
+        boolean rightBlocked = right >= text.length()
+            || text.charAt(right) == ','
+            || text.charAt(right) == '#'
+            || !isGateIdentChar(text.charAt(right));
+        if (leftBlocked || rightBlocked) {
+          out.append("##");
+          i += 2;
+        } else {
+          out.setLength(left);
+          i = right;
+        }
+      } else {
+        out.append(text.charAt(i));
+        i++;
+      }
+    }
+    return out.toString();
+  }
+
+  /**
+   * Blanks Haskell lexemes the oracle's preprocessor never reads
+   * directives or macro names from: nested {@code {- ... -}} block
+   * comments, {@code --} line comments (a blank or end follows the
+   * dashes), string and character literals, and named quasi-quote
+   * bodies. Newlines are preserved so line structure never shifts;
+   * quasi-quote openers ({@code [name|}) and closers ({@code |]})
+   * stay visible so unknown quoters still fail closed. Anything
+   * unrecognised stays visible: under-masking only ever refuses,
+   * never passes. Mirrors the Haskell {@code maskHaskellLexemes}.
+   */
+  static String maskHaskellLexemes(String source) {
+    StringBuilder out = new StringBuilder(source.length());
+    int i = 0;
+    int n = source.length();
+    while (i < n) {
+      char c = source.charAt(i);
+      if (c == '{' && i + 2 < n
+          && source.charAt(i + 1) == '-'
+          && source.charAt(i + 2) == '#') {
+        out.append("{-#");
+        i += 3;
+      } else if (c == '{' && i + 1 < n && source.charAt(i + 1) == '-') {
+        out.append("  ");
+        i += 2;
+        int depth = 1;
+        while (i < n && depth > 0) {
+          char d = source.charAt(i);
+          if (d == '\n') {
+            out.append('\n');
+            i++;
+          } else if (d == '{' && i + 1 < n && source.charAt(i + 1) == '-') {
+            out.append("  ");
+            i += 2;
+            depth++;
+          } else if (d == '-' && i + 1 < n && source.charAt(i + 1) == '}') {
+            out.append("  ");
+            i += 2;
+            depth--;
+          } else {
+            out.append(' ');
+            i++;
+          }
+        }
+      } else if (c == '-'
+          && i + 1 < n
+          && source.charAt(i + 1) == '-'
+          && (i + 2 >= n || isBlank(source.charAt(i + 2)))) {
+        out.append("  ");
+        i += 2;
+        while (i < n && source.charAt(i) != '\n') {
+          out.append(' ');
+          i++;
+        }
+      } else if (c == '"') {
+        out.append(' ');
+        i++;
+        while (i < n && source.charAt(i) != '"') {
+          char d = source.charAt(i);
+          if (d == '\n') {
+            out.append('\n');
+            i++;
+          } else if (d == '\\' && i + 1 < n) {
+            if (source.charAt(i + 1) == '\n') {
+              out.append(' ').append('\n');
+            } else {
+              out.append("  ");
+            }
+            i += 2;
+          } else {
+            out.append(' ');
+            i++;
+          }
+        }
+        if (i < n) {
+          out.append(' ');
+          i++;
+        }
+      } else if (c == '\'') {
+        int end = matchCharLitEnd(source, i);
+        if (end >= 0) {
+          for (int k = i; k < end; k++) {
+            out.append(' ');
+          }
+          i = end;
+        } else {
+          out.append('\'');
+          i++;
+        }
+      } else if (c == '[') {
+        String[] quasi = matchQuasiOpen(source, i);
+        if (quasi != null) {
+          out.append(quasi[0]);
+          i += quasi[0].length();
+          while (i < n && !(source.charAt(i) == '|'
+              && i + 1 < n
+              && source.charAt(i + 1) == ']')) {
+            char d = source.charAt(i);
+            if (d == '\n') {
+              out.append('\n');
+              i++;
+            } else if (d == '\\' && i + 1 < n) {
+              if (source.charAt(i + 1) == '\n') {
+                out.append(' ').append('\n');
+              } else {
+                out.append("  ");
+              }
+              i += 2;
+            } else {
+              out.append(' ');
+              i++;
+            }
+          }
+          if (i < n) {
+            out.append("|]");
+            i += 2;
+          }
+        } else {
+          out.append('[');
+          i++;
+        }
+      } else {
+        out.append(c);
+        i++;
+      }
+    }
+    return out.toString();
+  }
+
+  /**
+   * End offset (exclusive) of a character literal opening at {@code
+   * at}: {@code 'c'} or an escaped {@code '\c'}. Returns {@code -1}
+   * when no literal opens here (a lone tick, as in {@code f'}, is not
+   * a literal).
+   */
+  private static int matchCharLitEnd(String source, int at) {
+    int n = source.length();
+    if (at + 3 < n && source.charAt(at + 1) == '\\' && source.charAt(at + 3) == '\'') {
+      return at + 4;
+    }
+    if (at + 2 < n
+        && source.charAt(at + 1) != '\n'
+        && source.charAt(at + 1) != '\\'
+        && source.charAt(at + 2) == '\'') {
+      return at + 3;
+    }
+    return -1;
+  }
+
+  /**
+   * The visible quasi-quote opener at {@code at}: {@code [name|} for
+   * a named quoter outside the quote kinds, or null when no named
+   * quasi-quote opens here.
+   */
+  private static String[] matchQuasiOpen(String source, int at) {
+    int n = source.length();
+    int j = at + 1;
+    if (j >= n || !isQuoterHead(source.charAt(j))) {
+      return null;
+    }
+    int k = j + 1;
+    while (k < n && isQuoterTail(source.charAt(k))) {
+      k++;
+    }
+    if (k >= n || source.charAt(k) != '|') {
+      return null;
+    }
+    String name = source.substring(j, k);
+    if (QUOTE_KINDS.contains(name)) {
+      return null;
+    }
+    return new String[] {"[" + name + "|"};
   }
 
   /** Whether a word is a Haskell module name (capitalised, dotted). */
@@ -2307,7 +2724,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     Optional<String> error = cppErrorForCheck(predefined, source);
     if (error.isPresent()) {
       return Optional.of(new ImpurityHit("CatCppError", "error",
-          "active #error stops the build (" + error.get() + ");"
+          "live CPP stops the build (" + error.get() + ");"
               + " select a supported configuration or remove the directive instead"));
     }
     String gate = stripSandboxedDeps(expandCppForGate(predefined, source));
@@ -2959,6 +3376,17 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   static List<String> pureQuoteReifyForCheck() {
     return List.copyOf(PURE_QUOTE_REIFY);
+  }
+
+  /**
+   * Typed-quotation queries covered by Slice 11, for the check
+   * harness. The returned list is a copy; mutating it never affects
+   * the gate. See Note [PureTH Slice 11 comment-aware CPP, token
+   * pasting, and expansion budgets] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  static List<String> pureTypedQueriesForCheck() {
+    return List.copyOf(PURE_TYPED_QUERIES);
   }
 
   /**

@@ -1442,6 +1442,7 @@ PURETH_BANNED_TOKENS: tuple[tuple[str, str], ...] = (
     ("CatRunIO", "qAddModFinalizer"),
     ("CatFileIO", "qAddDependentFile"),
     ("CatFileIO", "qAddTempFile"),
+    ("CatFileIO", "qAddForeignFile"),
     ("CatFileIO", "qAddForeignFilePath"),
     ("CatFileIO", "qAddCorePlugin"),
     ("CatFileIO", "readFile"),

@@ -85,6 +85,23 @@
 -- source order, so a @--pure-th-log@ consumer sees the same lines
 -- for the same sources.
 --
+-- Slice 11 carries comment-aware scanning, real token pasting, typed
+-- quotation names, and macro-bomb budgets
+-- (See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets]):
+-- directives and impurity tokens inside Haskell nested block comments,
+-- line comments, string\/character literals, and named quasi-quote
+-- bodies no longer count (the way the oracle's Haskell-aware
+-- preprocessor reads them); @##@ pastes real tokens in macro bodies,
+-- live content lines, and @#if@\/@#elif@ expressions while the GNU
+-- comma-@##@-@__VA_ARGS__@ extension stays verbatim and a dangling
+-- @##@ at either macro edge fails closed under @CatCppError@;
+-- @#param@ stringifies its argument into a string literal;
+-- 'pureTypedQueries' names the pure typed-quotation vocabulary
+-- (@unsafeCodeCoerce@, @examineCode@, @Lift_ByteArray@); and a
+-- deterministic per-line depth plus byte budget fails recursive or
+-- exponential macro bombs closed under @CatCppError@ instead of
+-- hanging the build.
+--
 -- See Note [Frontend PhaseHooks Seam] in PhaseHooks.
 module GhcJvm.Frontend.PureThSplice
   ( ImpurityHit (..)
@@ -98,6 +115,12 @@ module GhcJvm.Frontend.PureThSplice
   , pureNameQueries
   , pureChainQueries
   , pureQuoteReify
+  , pureTypedQueries
+  , hasDanglingPaste
+  , applyTokenPaste
+  , maskHaskellLexemes
+  , maxCppExpandDepth
+  , maxCppExpandBytes
   , isVariadicParams
   , cppErrorOf
   , cppWarningsOf
@@ -303,6 +326,7 @@ bannedTokens =
   , ("CatRunIO", "qAddModFinalizer", "module finalizers schedule arbitrary Q after typechecking; inline the declarations instead")
   , ("CatFileIO", "qAddDependentFile", "file dependencies require filesystem access; inline the content instead")
   , ("CatFileIO", "qAddTempFile", "temporary files require filesystem access; compute the content purely")
+  , ("CatFileIO", "qAddForeignFile", "foreign file entries require filesystem access; link the object outside the splice")
   , ("CatFileIO", "qAddForeignFilePath", "foreign file paths require filesystem access; link the object outside the splice")
   , ("CatFileIO", "qAddCorePlugin", "compiler plugins are host toolchain effects; disable plugin loading in splices")
   , ("CatFileIO", "readFile", "file reads are IO; inline the content instead")
@@ -773,6 +797,204 @@ pureQuoteReify =
   , "lift"
   ]
 
+-- Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 11 closes the four gaps Slice 10 left against real Stackage 9.14
+-- packages and the upstream @testsuite/tests/th/@ corpus
+-- (@Lift_ByteArray@, @T10620@, @T10697_decided_1@, @TH_overloaded_csp@,
+-- @TH_overloaded_extract@), which guard configuration with pasted
+-- tokens, hide decoy directives in comments, and stage typed quotes
+-- across modules:
+--
+-- * Haskell-lexeme awareness: the oracle's preprocessor is
+--   Haskell-aware (cpphs): a @#@ inside a nested @{- ... -}@ block
+--   comment, a @--@ line comment, a string or character literal, or a
+--   named quasi-quote body (@[quux| ... |]@) never starts a directive,
+--   and neither macro names nor banned tokens inside those lexemes are
+--   ever expanded or refused. 'maskHaskellLexemes' blanks those
+--   lexemes (newlines preserved, so line structure never shifts;
+--   quasi-quote openers @[name|@ stay visible so unknown quoters still
+--   fail closed) and the gate pass decides directives over the masked
+--   lines while the impurity scan runs over the masked gate text. A
+--   @--@ comment needs a blank or end after the dashes, so operators
+--   never hide code: under-masking only ever refuses, never passes.
+-- * Token pasting (@##@) and stringification (@#x@): after argument
+--   substitution an @##@ with live identifier tokens on both sides
+--   pastes (surrounding blanks removed, so @run ## IO@ becomes the
+--   banned @runIO@ in live lines and in @#if@\/@#elif@ expressions
+--   alike). Beside a comma, a non-token (unboxed @3##@ literals and
+--   operators never glue), at either content edge, or doubled, the
+--   paste stays verbatim. The GNU comma-@##@-@__VA_ARGS__@ extension stays verbatim
+--   (the Slice 10 probes pin that spelling), and a @##@ with no live
+--   token on one side stays verbatim in content. A @#define@ body with
+--   a dangling @##@ at either edge ('hasDanglingPaste') is malformed:
+--   the live definition fails closed under @CatCppError@, exactly as
+--   the oracle rejects it. A lone @#param@ (one @#@, directly before a
+--   fixed parameter name) stringifies its argument into a string
+--   literal; @##@ always wins over @#@, and a @#@ before anything else
+--   stays verbatim.
+-- * Typed quotations: @[|| ... ||]@, @$$(...)@, and the multi-stage
+--   names they cross modules with were already splice-marked; Slice 11
+--   additionally names the pure typed-quotation vocabulary
+--   'pureTypedQueries' (@unsafeCodeCoerce@, @examineCode@, and the
+--   @Lift_ByteArray@ instance head the upstream fixtures chain
+--   with). Only a banned token refuses, so a typed splice wrapping
+--   @runIO@ (even under @unsafeCodeCoerce@) still fails closed, as do
+--   @unsafePerformIO@, @qAddForeignFile*@, and @qRecover@-fed @IO@.
+-- * Expansion budgets: 'maxCppExpandDepth' (64 substitution sweeps)
+--   and 'maxCppExpandBytes' (65536 bytes per expanded line) bound
+--   every live content expansion deterministically. A recursive macro
+--   (@#define BOMB BOMB@) or an exponential fan-out that neither
+--   converges nor fits the budget fails closed under @CatCppError@
+--   (first diagnostic wins) instead of hanging or timing out the
+--   build. The bounds never move a converged small expansion, so every
+--   Slice 10 verdict is unchanged.
+--
+-- | Typed-quotation vocabulary covered by Slice 11
+-- (See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets]):
+-- the pure names upstream typed quotes chain with. Naming one
+-- alongside a splice marker stays pure; only a banned token refuses.
+pureTypedQueries :: [String]
+pureTypedQueries =
+  [ "unsafeCodeCoerce"
+  , "examineCode"
+  , "Lift_ByteArray"
+  ]
+
+-- | Deterministic expansion bounds: substitution sweeps per live line
+-- and bytes per expanded line. A bomb that neither converges nor fits
+-- fails closed under @CatCppError@ instead of hanging the build.
+-- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets].
+maxCppExpandDepth :: Int
+maxCppExpandDepth = 64
+
+-- | Bytes per expanded live line (see 'maxCppExpandDepth').
+maxCppExpandBytes :: Int
+maxCppExpandBytes = 65536
+
+-- | Whether a macro body has a dangling token-paste at either edge: a
+-- @##@ with no live token on one side, which the oracle rejects.
+-- Comma-@##@ spellings never count here (the GNU extension stays
+-- verbatim by rule, never an error).
+-- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets].
+hasDanglingPaste :: String -> Bool
+hasDanglingPaste body =
+  startsPaste (dropWhile isBlank body)
+    || startsPaste (dropWhile isBlank (reverse body))
+  where
+    startsPaste ('#' : '#' : _) = True
+    startsPaste _other = False
+
+-- | Apply one left-to-right token-paste sweep: every @##@ with live
+-- identifier tokens on both sides pastes (surrounding blanks
+-- removed, so @run ## IO@ becomes @runIO@). A @##@ beside a comma
+-- (the GNU @, ## __VA_ARGS__@ extension), beside a non-token
+-- (unboxed @3##@ literals and operators never glue), at either edge,
+-- or doubled (@###@) stays verbatim, so a bad paste can only refuse,
+-- never pass. The scan runs over the banned-table input after
+-- expansion, so a pasted @runIO@ still fails closed.
+-- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets].
+applyTokenPaste :: String -> String
+applyTokenPaste = pasteOut ""
+  where
+    pasteOut acc s = case s of
+      [] -> reverse acc
+      ('#' : '#' : rest)
+        | hasHash3 rest -> pasteOut ('#' : '#' : acc) rest
+        | pasteBlocked acc rest -> pasteOut ('#' : '#' : acc) rest
+        | otherwise ->
+            let accTrimmed = dropWhile isBlank acc
+                restTrimmed = dropWhile isBlank rest
+            in pasteOut accTrimmed restTrimmed
+      (c : rest) -> pasteOut (c : acc) rest
+    hasHash3 ('#' : _) = True
+    hasHash3 _other = False
+    pasteBlocked acc rest =
+      leftBlocked acc || rightBlocked rest
+    leftBlocked acc = case dropWhile isBlank acc of
+      [] -> True
+      (c : _) -> c == ',' || not (isGateIdentChar c)
+    rightBlocked rest = case dropWhile isBlank rest of
+      [] -> True
+      (c : _) -> c == ',' || c == '#' || not (isGateIdentChar c)
+
+-- | Blank Haskell lexemes the oracle's preprocessor never reads
+-- directives or macro names from: nested @{- ... -}@ block comments,
+-- @--@ line comments (a blank or end follows the dashes), string and
+-- character literals, and named quasi-quote bodies. Newlines are
+-- preserved so line structure never shifts; quasi-quote openers
+-- (@[name|@) stay visible so unknown quoters still fail closed.
+-- Anything unrecognised stays visible: under-masking only ever
+-- refuses, never passes.
+-- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets].
+maskHaskellLexemes :: String -> String
+maskHaskellLexemes = maskNormal
+  where
+    maskNormal s = case s of
+      [] -> []
+      ('{' : '-' : '#' : rest) -> '{' : '-' : '#' : maskNormal rest
+      ('{' : '-' : rest) -> ' ' : ' ' : maskBlock (1 :: Int) rest
+      ('-' : '-' : rest) -> case rest of
+        (d : _)
+          | d == ' ' || d == '\t' || d == '\n' || d == '\r' -> ' ' : ' ' : maskLine rest
+        [] -> "  "
+        _other -> '-' : maskNormal ('-' : rest)
+      ('"' : rest) -> ' ' : maskString rest
+      ('\'' : _) -> case maskCharLit s of
+        Just masked -> masked
+        Nothing -> '\'' : maskNormal (drop 1 s)
+      ('[' : rest) -> case maskQuasiOpen rest of
+        Just (opener, after) -> '[' : opener ++ maskNormal after
+        Nothing -> '[' : maskNormal rest
+      (c : rest) -> c : maskNormal rest
+    maskLine s = case s of
+      [] -> []
+      ('\n' : rest) -> '\n' : maskNormal rest
+      (_ : rest) -> ' ' : maskLine rest
+    maskBlock _ [] = []
+    maskBlock depth s = case s of
+      ('\n' : rest) -> '\n' : maskBlock depth rest
+      ('{' : '-' : rest) -> ' ' : ' ' : maskBlock (depth + 1) rest
+      ('-' : '}' : rest)
+        | depth <= 1 -> ' ' : ' ' : maskNormal rest
+        | otherwise -> ' ' : ' ' : maskBlock (depth - 1) rest
+      (_ : rest) -> ' ' : maskBlock depth rest
+    maskString s = case s of
+      [] -> []
+      ('\n' : rest) -> '\n' : maskString rest
+      ('\\' : '\n' : ds) -> ' ' : '\n' : maskString ds
+      ('\\' : _d : ds) -> ' ' : ' ' : maskString ds
+      ('\\' : []) -> " "
+      ('"' : ds) -> ' ' : maskNormal ds
+      (_ : ds) -> ' ' : maskString ds
+    maskCharLit s = case s of
+      ('\'' : rest) -> case rest of
+        ('\\' : _d : ds) -> case ds of
+          ('\'' : after) -> Just (' ' : ' ' : ' ' : ' ' : maskNormal after)
+          _other -> Nothing
+        (d : '\'' : after)
+          | d /= '\n' -> Just (' ' : ' ' : ' ' : maskNormal after)
+        _other -> Nothing
+      _other -> Nothing
+    maskQuasiOpen rest = case splitQuoter rest of
+      Just (name, '|' : after)
+        | not (name `elem` quoteKinds) ->
+            Just (name ++ "|", maskQuasiBody after)
+      _other -> Nothing
+    splitQuoter t =
+      let (name, after) = spanWhile isQuoterTail t
+      in case name of
+        (h : _)
+          | isQuoterHead h -> Just (name, after)
+        _other -> Nothing
+    maskQuasiBody s = case s of
+      [] -> []
+      ('|' : ']' : rest) -> '|' : ']' : maskNormal rest
+      ('\n' : rest) -> '\n' : maskQuasiBody rest
+      ('\\' : '\n' : ds) -> ' ' : '\n' : maskQuasiBody ds
+      ('\\' : _d : ds) -> ' ' : ' ' : maskQuasiBody ds
+      (_ : ds) -> ' ' : maskQuasiBody ds
+
 -- | Whether a function-like parameter list is variadic: the fixed
 -- parameters plus a trailing @"..."@ marker, exactly as
 -- 'parseFuncDefine' records @#define F(fmt, ...)@.
@@ -965,42 +1187,53 @@ cppDirectiveWords =
 
 -- | Whether the source carries a column-zero CPP directive: a @#@
 -- that is the very first character of a logical line (see
--- 'joinGateLines'), followed by a known directive word. A column-zero
+-- 'pairedLogicalLines'), followed by a known directive word. A column-zero
 -- @(#@ tuple or a GNU @# 1@ linemarker is not a directive word, and
--- an indented @#@ never counts.
+-- an indented @#@ never counts. Directives hidden inside Haskell
+-- lexemes (see 'maskHaskellLexemes') never count either: the decision
+-- runs over the masked logical lines.
+-- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets].
 hasCppDirectives :: String -> Bool
-hasCppDirectives source = any isDirectiveLine (joinGateLines (lines source))
+hasCppDirectives source =
+  any isDirectiveLine (map snd (pairedLogicalLines (lines source)))
 
--- | Join backslash-continued physical lines into logical lines, the
--- way the oracle parses them before it looks for directives
--- (See Note [PureTH Slice 8 name hygiene and versioned CPP]): a
--- trailing @\\@ run of odd length deletes one backslash and joins the
--- next line; an even run (an escaped backslash) never joins. Total: a
+-- | Original and masked logical lines zipped in lockstep: the join
+-- decision always follows the original line (the oracle joins
+-- backslash continuations before it recognises Haskell lexemes;
+-- See Note [PureTH Slice 8 name hygiene and versioned CPP]), while
+-- the masked line follows along so column-zero stays aligned. The
+-- join rule mirrors the oracle (see Note [Column-zero directives] in
+-- @NativeHsCpp@): a trailing @\\@ run of odd length deletes one
+-- backslash and joins the next line; an even run never joins; a
 -- trailing continuation with no next line keeps the line minus the
--- joining backslash.
-joinGateLines :: [String] -> [String]
-joinGateLines [] = []
-joinGateLines (l : ls) = case splitBackslash l of
-  (pre, True) -> case ls of
-    [] -> [pre]
-    (nxt : rest) -> joinGateLines ((pre ++ nxt) : rest)
-  (_, False) -> l : joinGateLines ls
-
--- | Split a trailing backslash continuation off one line: an odd run
--- of trailing backslashes deletes one backslash and reports a join;
--- anything else reports no join. Mirrors the oracle rule
--- (see Note [Column-zero directives] in @NativeHsCpp@).
-splitBackslash :: String -> (String, Bool)
-splitBackslash l =
-  let revCount = countTrail (reverse l) 0
-  in if odd revCount
-       then (reverse (drop 1 (reverse l)), True)
-       else (l, False)
+-- joining backslash. Masking preserves newlines, so the physical
+-- lines pair one-to-one; the join consumes the same pairs on both
+-- sides, dropping the joining backslash from the masked line exactly
+-- when it is visible there (a lexeme-blanked backslash stays put, so
+-- masked columns never shift).
+-- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets].
+pairedLogicalLines :: [String] -> [(String, String)]
+pairedLogicalLines physical = joinPaired (zipPad physical (lines (maskHaskellLexemes (unlines physical))))
   where
-    countTrail :: String -> Int -> Int
+    zipPad [] [] = []
+    zipPad (o : os) [] = (o, "") : zipPad os []
+    zipPad [] (m : ms) = ("", m) : zipPad [] ms
+    zipPad (o : os) (m : ms) = (o, m) : zipPad os ms
+    joinPaired [] = []
+    joinPaired ((o, m) : rest) = joinOne o m rest
+    joinOne ob mb rest
+      | endsJoin ob = case rest of
+          [] -> [(stripLast ob, stripJoin mb)]
+          ((o2, m2) : rest2) -> joinOne (stripLast ob ++ o2) (stripJoin mb ++ m2) rest2
+      | otherwise = (ob, mb) : joinPaired rest
+    endsJoin s = odd (countTrail (reverse s) (0 :: Int))
     countTrail t c = case t of
       ('\\' : ds) -> countTrail ds (c + 1)
       _other -> c
+    stripLast s = if null s then s else reverse (drop 1 (reverse s))
+    stripJoin s = case reverse s of
+      ('\\' : _) -> stripLast s
+      _other -> s
 
 -- | Whether one line is a column-zero CPP directive line.
 isDirectiveLine :: String -> Bool
@@ -1375,7 +1608,7 @@ isMinVersionName name = "MIN_VERSION_" `isPrefixOf` name
 evalGateCompound :: [(String, Maybe String)] -> FuncEnv -> String -> Maybe Bool
 evalGateCompound defs funcs s = do
   expanded <- expandGateExprText defs (objectDefines defs) funcs [] s
-  toks <- lexGateExpr expanded
+  toks <- lexGateExpr (applyTokenPaste expanded)
   val <- evalGateToks toks
   return (val /= 0)
 
@@ -1504,34 +1737,49 @@ joinVaArgs (x : xs) = x ++ "," ++ joinVaArgs xs
 
 -- | Substitute bound parameters into a function body: parameter
 -- names match on identifier boundaries (literals shielded, so a
--- tick keeps @f'@ distinct from @f@). Substitution is verbatim:
--- traditional mode pastes nothing, exactly as the oracle behaves.
--- A variadic call additionally substitutes the joined trailing
--- arguments for @__VA_ARGS__@ (token pasting @##@ stays verbatim,
--- the Slice 8 traditional-mode rule); a fixed body mentioning
--- @__VA_ARGS__@ stays verbatim, so it can only refuse, never pass.
+-- tick keeps @f'@ distinct from @f@). A lone @#param@ stringifies
+-- its argument into a string literal; @##@ pastes after substitution
+-- ('applyTokenPaste'), so @CAT(run, IO)@ becomes @runIO@ exactly as
+-- the oracle pastes it. A variadic call additionally substitutes the
+-- joined trailing arguments for @__VA_ARGS__@; a fixed body
+-- mentioning @__VA_ARGS__@ stays verbatim, so it can only refuse,
+-- never pass.
 -- See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes].
+-- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets].
 substFuncArgs :: [(String, String)] -> Maybe String -> String -> String
-substFuncArgs bound mva t = case t of
-  [] -> []
-  ('"' : _) ->
-    let (lit, rest) = takeGateString t
-    in lit ++ substFuncArgs bound mva rest
-  ('\'' : _) -> case takeGateCharLit t of
-    Just (lit, rest) -> lit ++ substFuncArgs bound mva rest
-    Nothing -> '\'' : substFuncArgs bound mva (drop 1 t)
-  (c : rest)
-    | isGateIdentStart c ->
-        let (nm, after) = spanWhile isGateIdentChar rest
-            full = c : nm
-        in case lookupGateAssoc full bound of
-          Just arg -> arg ++ substFuncArgs bound mva after
-          Nothing
-            | full == "__VA_ARGS__" -> case mva of
-                Just va -> va ++ substFuncArgs bound mva after
-                Nothing -> full ++ substFuncArgs bound mva after
-            | otherwise -> full ++ substFuncArgs bound mva after
-    | otherwise -> c : substFuncArgs bound mva rest
+substFuncArgs bound mva t = applyTokenPaste (substRaw t)
+  where
+    substRaw s = case s of
+      [] -> []
+      ('"' : _) ->
+        let (lit, rest) = takeGateString s
+        in lit ++ substRaw rest
+      ('\'' : _) -> case takeGateCharLit s of
+        Just (lit, rest) -> lit ++ substRaw rest
+        Nothing -> '\'' : substRaw (drop 1 s)
+      ('#' : rest) -> case rest of
+        ('#' : _) -> '#' : substRaw rest
+        _other -> case parseGateName rest of
+          Just (nm, after) -> case lookupGateAssoc nm bound of
+            Just arg -> "\"" ++ arg ++ "\"" ++ substRaw after
+            Nothing
+              | nm == "__VA_ARGS__" -> case mva of
+                  Just va -> "\"" ++ va ++ "\"" ++ substRaw after
+                  Nothing -> '#' : substRaw rest
+              | otherwise -> '#' : substRaw rest
+          Nothing -> '#' : substRaw rest
+      (c : rest)
+        | isGateIdentStart c ->
+            let (nm, after) = spanWhile isGateIdentChar rest
+                full = c : nm
+            in case lookupGateAssoc full bound of
+              Just arg -> arg ++ substRaw after
+              Nothing
+                | full == "__VA_ARGS__" -> case mva of
+                    Just va -> va ++ substRaw after
+                    Nothing -> full ++ substRaw after
+                | otherwise -> full ++ substRaw after
+        | otherwise -> c : substRaw rest
 
 -- | Tokens of a compound @#if@ expression: numbers, C operators,
 -- and parentheses. Identifiers never reach the lexer (unknown
@@ -1758,37 +2006,59 @@ runGatePassEnv predefined source = runGatePassFull predefined [] source
 -- bodies: headers and command-line threading feed both tables.
 -- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
 runGatePassFull :: [(String, Maybe String)] -> FuncEnv -> String -> GateAccum
-runGatePassFull predefined funcs source = foldLines initial (joinGateLines (lines source))
+runGatePassFull predefined funcs source = foldLines initial (pairedLogicalLines (lines source))
   where
     initial = GateAccum [] [] [] predefined funcs [] Nothing []
     foldLines st [] = st
-    foldLines st (ln : rest) = foldLines (gateLine st ln) rest
+    foldLines st (pair : rest) = foldLines (gateLine st pair) rest
 
 -- | Classify one line: directives drive the conditional stack and
--- the define environment; live content lines expand and emit.
-gateLine :: GateAccum -> String -> GateAccum
-gateLine st ln = case ln of
+-- the define environment; live content lines expand and emit. The
+-- directive decision runs over the masked line (see
+-- 'maskHaskellLexemes'), while directive payloads that name files
+-- are parsed from the original line, whose quotes the mask blanks.
+-- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets].
+gateLine :: GateAccum -> (String, String) -> GateAccum
+gateLine st (_origLn, maskedLn) = case maskedLn of
   ('#' : after) -> case directiveWordAfter after of
     (word, expr)
-      | word `elem` cppDirectiveWords -> gateDirective st ln word expr
-      | otherwise -> gateContent st ln
-  _other -> gateContent st ln
+      | word `elem` cppDirectiveWords -> gateDirective st _origLn maskedLn word expr
+      | otherwise -> gateContent st maskedLn
+  _other -> gateContent st maskedLn
 
--- | Emit a content line when live, expanding object-like macros
--- and well-formed function-like calls
--- (See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification]).
+-- | Emit a content line when live, expanding object-like macros,
+-- well-formed function-like calls, and token pastes, within the
+-- deterministic depth and byte budget. A bomb that neither converges
+-- nor fits the budget records the first diagnostic under
+-- @CatCppError@ instead of hanging the build.
+-- (See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
+-- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets]).
 gateContent :: GateAccum -> String -> GateAccum
-gateContent st ln
+gateContent st maskedLn
   | gateLive st =
-      GateAccum
-        (expandGateLine (objectDefines (accDefines st)) (accFuncs st) ln : accOut st)
-        (accIncludes st)
-        (accDefineOrder st)
-        (accDefines st)
-        (accFuncs st)
-        (accCond st)
-        (accCppError st)
-        (accWarnings st)
+      case expandGateLine (objectDefines (accDefines st)) (accFuncs st) maskedLn of
+        (Nothing, expanded) ->
+          GateAccum
+            (expanded : accOut st)
+            (accIncludes st)
+            (accDefineOrder st)
+            (accDefines st)
+            (accFuncs st)
+            (accCond st)
+            (accCppError st)
+            (accWarnings st)
+        (Just msg, expanded) ->
+          recordCppError
+            (GateAccum
+              (expanded : accOut st)
+              (accIncludes st)
+              (accDefineOrder st)
+              (accDefines st)
+              (accFuncs st)
+              (accCond st)
+              (accCppError st)
+              (accWarnings st))
+            msg
   | otherwise = st
 
 -- | Handle one known directive (the line is dropped from the scan,
@@ -1798,19 +2068,28 @@ gateContent st ln
 -- parameter list parses; anything else stays defined-only, exactly
 -- as the Slice 8 gate classified it.
 -- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
-gateDirective :: GateAccum -> String -> String -> String -> GateAccum
-gateDirective st ln word expr = case word of
+gateDirective :: GateAccum -> String -> String -> String -> String -> GateAccum
+gateDirective st origLn maskedLn word expr = case word of
   "define" ->
     if gateLive st
       then case parseGateDefine expr of
-        Nothing -> GateAccum (ln : accOut st) (accIncludes st) (accDefineOrder st) (accDefines st) (accFuncs st) (accCond st) (accCppError st) (accWarnings st)
+        Nothing -> GateAccum (maskedLn : accOut st) (accIncludes st) (accDefineOrder st) (accDefines st) (accFuncs st) (accCond st) (accCppError st) (accWarnings st)
         Just (name, body) ->
           let st2 = insertGateDefine st name body
               st3 = case parseFuncDefine expr of
                 Just (fname, params, fbody)
                   | fname == name -> insertGateFunc st2 fname (params, fbody)
                 _other -> st2
-          in GateAccum (ln : accOut st3) (accIncludes st3) (accDefineOrder st3) (accDefines st3) (accFuncs st3) (accCond st3) (accCppError st3) (accWarnings st3)
+              bodyText = case parseFuncDefine expr of
+                Just (fname, _params, fbody)
+                  | fname == name -> fbody
+                _other -> case body of
+                  Just objectBody -> objectBody
+                  Nothing -> ""
+              st4 = GateAccum (maskedLn : accOut st3) (accIncludes st3) (accDefineOrder st3) (accDefines st3) (accFuncs st3) (accCond st3) (accCppError st3) (accWarnings st3)
+          in if hasDanglingPaste bodyText
+            then recordCppError st4 ("dangling ## in macro " ++ name)
+            else st4
       else st
   "undef" ->
     if gateLive st
@@ -1828,11 +2107,16 @@ gateDirective st ln word expr = case word of
   "elif" -> elifGate st expr
   "else" -> elseGate st
   "endif" -> withCond st (drop 1 (accCond st))
-  "include" -> includeGate st expr
-  "import" -> includeGate st expr
+  "include" -> includeGate st (includeExprOf origLn)
+  "import" -> includeGate st (includeExprOf origLn)
   "error" -> recordCppError st (trimGate expr)
   "warning" -> recordCppWarning st (trimGate expr)
   _other -> st
+  where
+    includeExprOf orig = case orig of
+      ('#' : after) -> case directiveWordAfter after of
+        (_word, origExpr) -> origExpr
+      _other -> expr
 
 -- | Record a live @#error@ message: only live lines record (an
 -- @#error@ inside a skipped branch stays inert, exactly as the
@@ -1983,14 +2267,16 @@ findImpurityWithFullEnv predefined funcs source = case cppErrorOf predefined fun
   where
     gate = stripSandboxedDeps (expandCppForGateFull predefined funcs source)
 
--- | The refusal for a live @#error@ diagnostic: the oracle rejects
--- the build, so the gate fails closed under @CatCppError@ before the
--- banned table runs. A skipped @#error@ never reaches here (only
--- live lines record).
+-- | The refusal for a live CPP diagnostic: a live @#error@, a
+-- malformed dangling @##@ paste, or a macro-expansion budget breach.
+-- The oracle rejects the build in each case, so the gate fails closed
+-- under @CatCppError@ before the banned table runs. A skipped
+-- @#error@ never reaches here (only live lines record).
 -- See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes].
+-- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets].
 cppErrorHit :: String -> ImpurityHit
 cppErrorHit msg = ImpurityHit "CatCppError" "error"
-  ("active #error stops the build (" ++ msg ++ "); select a supported configuration or remove the directive instead")
+  ("live CPP stops the build (" ++ msg ++ "); select a supported configuration or remove the directive instead")
 
 -- | The first live @#error@ message under a full environment with
 -- function-like bodies, if any. Skipped branches contribute
@@ -2138,22 +2424,31 @@ takeGateCharLit s = case s of
       (d : ds) -> lexGateChar (acc ++ [d]) ds
 
 -- | Expand object-like macros and well-formed function-like calls
--- on one line (literals shielded) to a bounded fixpoint, so
--- recursive defines terminate. A @MIN_VERSION_*@ call expands like
--- any other call in content lines (the Slice 8 decision owns only
--- @#if@\/@#elif@ predicates); anything malformed (an unterminated
--- call or an arity mismatch) stays verbatim, so it can only refuse,
--- never pass.
+-- on one line (literals shielded) to a bounded fixpoint within
+-- the deterministic depth and byte budget, so a recursive or
+-- exponential macro bomb fails closed under @CatCppError@ (see
+-- 'gateContent') instead of hanging the build. A @MIN_VERSION_*@
+-- call expands like any other call in content lines (the Slice 8
+-- decision owns only @#if@\/@#elif@ predicates); anything malformed
+-- (an unterminated call or an arity mismatch) stays verbatim, so it
+-- can only refuse, never pass. The second component is the expanded
+-- line (truncated to 'maxCppExpandBytes' on a budget breach); the
+-- first component names the breach, if any.
 -- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
-expandGateLine :: [(String, String)] -> FuncEnv -> String -> String
-expandGateLine defs funcs ln = expandFix 64 ln
+-- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets].
+expandGateLine :: [(String, String)] -> FuncEnv -> String -> (Maybe String, String)
+expandGateLine defs funcs ln = expandFix maxCppExpandDepth ln
   where
-    expandFix :: Int -> String -> String
+    expandFix :: Int -> String -> (Maybe String, String)
     expandFix n cur
-      | n <= 0 = cur
+      | length cur > maxCppExpandBytes =
+          ( Just ("macro expansion exceeds " ++ show maxCppExpandBytes ++ " bytes")
+          , take maxCppExpandBytes cur
+          )
+      | n <= 0 = (Just "macro expansion exceeds recursion depth", cur)
       | otherwise =
-          let nxt = expandOnce cur
-          in if nxt == cur then cur else expandFix (n - 1) nxt
+          let nxt = applyTokenPaste (expandOnce cur)
+          in if nxt == cur then (Nothing, cur) else expandFix (n - 1) nxt
     expandOnce s = case s of
       [] -> []
       ('"' : _) ->
