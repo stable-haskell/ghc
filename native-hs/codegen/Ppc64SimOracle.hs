@@ -43,6 +43,14 @@
 -- simulation]). A linked Initial-Exec GOT slot holds the TP offset and
 -- the kernel adds @%r13@, exactly like the ABI sequence.
 --
+-- Slice 7 executes the VSX permute\/compare\/FMA extension
+-- (See Note [PowerPC64 VSX permute/compare/FMA] in Ppc64BinaryEncode)
+-- and loads shared objects: 'loadProcDyn' lays @.text@\/@.got@\/@.plt@
+-- at @base@ plus their link-base-0 addresses and applies the dynamic
+-- @.got@ relocations (@R_PPC64_JMP_SLOT@, @R_PPC64_RELATIVE@) through
+-- 'Ppc64BinaryEncode.resolveDynReloc'
+-- (See Note [PowerPC64 dynamic shared objects] in Ppc64Elf64Writer).
+--
 -- Note [PowerPC64 TLS thread-pointer simulation]:
 -- The oracle models the ELFv2 thread pointer as an ordinary register
 -- value: 'loadProcFullTP' takes the @%r13@ value alongside the TOC
@@ -85,10 +93,13 @@ module Ppc64SimOracle
   , readMem128
   , writeMem128
   , loadProcMulti
+  , DynLayout (..)
+  , loadProcDyn
   ) where
 
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, xor)
 import Data.Int (Int16, Int32, Int64)
+import Data.List (nub)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word16, Word32, Word64)
@@ -98,10 +109,12 @@ import Ppc64BinaryEncode
   ( PpcInstr
   , PEnc (..)
   , PRelocKind (..)
+  , DynRela (..)
   , collectLabels
   , encodeProc
   , resolveReloc
   , resolvePrefReloc
+  , resolveDynReloc
   )
 
 -- | Byte-addressed RAM.
@@ -244,6 +257,10 @@ data MicroOp
   | MXvadddp !Int !Int !Int -- ^ XT, XA, XB: lane-wise double add
   | MXvmuldp !Int !Int !Int -- ^ XT, XA, XB: lane-wise double multiply
   | MXxlxor !Int !Int !Int -- ^ XT, XA, XB: 128-bit xor
+  | MXxpermdi !Int !Int !Int !Int -- ^ XT, XA, XB, DM: lane permute by 2-bit mask
+  | MXvmaddadp !Int !Int !Int -- ^ XT, XA, XB: lane-wise @XT <- XA*XB+XT@
+  | MXvcmpgedp !Int !Int !Int -- ^ XT, XA, XB: lane-wise ordered @XA>=XB@ mask
+  | MMtvsrws !Int !Int -- ^ VSX dest, GPR source: splat low word to 4 words
   | MLwarx !Int !Int !Int -- ^ RT, RA, RB: load word and reserve
   | MLdarx !Int !Int !Int -- ^ RT, RA, RB: load doubleword and reserve
   | MStwcx !Int !Int !Int -- ^ RS, RA, RB: store word conditional
@@ -371,25 +388,39 @@ decodeAt code pc = do
       if st == 0
         then Right (MLxv xt ra (fromInteger dq))
         else Right (MStxv xt ra (fromInteger dq))
-    -- | @PO=60@ VSX arithmetic dispatch on the 7-bit @XO@ field at bits
-    -- 2--8: @33 = XVADDDP@, @49 = XVMULDP@, @97 = XXLXOR@. Register high
-    -- bits ride at words bits 1\/9\/10 and @Rc@ (bit 0) must read zero
-    -- (See Note [PowerPC64 VSX quadword SIMD]).
+    -- | @PO=60@ VSX arithmetic\/permute dispatch. The permute form
+    -- carries its @XT@ high bit at word bit 0 (no record form) with the
+    -- 2-bit @DM@ mask at bits 1--2 and the 6-bit @XO@ remainder (@2@) at
+    -- bits 3--8; every other form carries @Rc@ at bit 0 and a 7-bit @XO@
+    -- at bits 2--8: @33 = XVADDDP@, @39 = XVMADDADP@, @49 = XVMULDP@,
+    -- @78 = XVCMPGEDP@, @97 = XXLXOR@. Register high bits ride at word
+    -- bits 1\/9\/10 and @Rc@ (bit 0) must read zero outside the permute
+    -- form (See Note [PowerPC64 VSX permute/compare/FMA] in
+    -- Ppc64BinaryEncode).
     decodeVA :: Word32 -> Either String MicroOp
-    decodeVA w = do
-      let rc = w .&. 1
-      if rc /= 0
-        then Left "ppc64: VSX record (@Rc=1@) form unsupported"
-        else Right ()
-      let xt = field w 21 + fromIntegral ((w `shiftR` 1) .&. 1) * 32
-          xa = field w 16 + fromIntegral ((w `shiftR` 9) .&. 1) * 32
-          xb = field w 11 + fromIntegral ((w `shiftR` 10) .&. 1) * 32
-          xo = (w `shiftR` 2) .&. 0x7F
-      case xo of
-        33 -> Right (MXvadddp xt xa xb)
-        49 -> Right (MXvmuldp xt xa xb)
-        97 -> Right (MXxlxor xt xa xb)
-        _ -> Left "ppc64: unknown VSX XO"
+    decodeVA w
+      | (w `shiftR` 3) .&. 0x3F == 2 =
+          let xt = field w 21 + fromIntegral (w .&. 1) * 32
+              xa = field w 16 + fromIntegral ((w `shiftR` 9) .&. 1) * 32
+              xb = field w 11 + fromIntegral ((w `shiftR` 10) .&. 1) * 32
+              dm = fromIntegral ((w `shiftR` 1) .&. 3)
+          in Right (MXxpermdi xt xa xb dm)
+      | otherwise = do
+          let rc = w .&. 1
+          if rc /= 0
+            then Left "ppc64: VSX record (@Rc=1@) form unsupported"
+            else Right ()
+          let xt = field w 21 + fromIntegral ((w `shiftR` 1) .&. 1) * 32
+              xa = field w 16 + fromIntegral ((w `shiftR` 9) .&. 1) * 32
+              xb = field w 11 + fromIntegral ((w `shiftR` 10) .&. 1) * 32
+              xo = (w `shiftR` 2) .&. 0x7F
+          case xo of
+            33 -> Right (MXvadddp xt xa xb)
+            39 -> Right (MXvmaddadp xt xa xb)
+            49 -> Right (MXvmuldp xt xa xb)
+            78 -> Right (MXvcmpgedp xt xa xb)
+            97 -> Right (MXxlxor xt xa xb)
+            _ -> Left "ppc64: unknown VSX XO"
     -- | X-form dispatch on the 10-bit @XO@ field. Record-bit and
     -- reserved-field discipline is per-instruction: load-reserve and
     -- VSX moves require @Rc=0@, store-conditionals require @Rc=1@,
@@ -439,10 +470,10 @@ decodeAt code pc = do
               if ra /= 0
                 then Left "ppc64: MFVSRD with nonzero RA"
                 else Right (MMfvsrd rt rb)
-            178 -> do
-              if rb /= 0
-                then Left "ppc64: MTVSRD with nonzero RB"
-                else Right (MMtvsrd rt ra)
+            178 -> case rb of
+              0 -> Right (MMtvsrd rt ra)
+              2 -> Right (MMtvsrws rt ra)
+              _ -> Left "ppc64: MTVSRD with nonzero RB"
             0 -> do
               let bf = fromIntegral ((w `shiftR` 23) .&. 7) :: Int
                   l = fromIntegral ((w `shiftR` 21) .&. 1) :: Int
@@ -632,6 +663,10 @@ loadProcFull base tocBase extras is
           Left ("ppc64: TLS relocation needs a thread pointer: " ++ sym)
         PReloc RK_GOT_TPREL16_DS sym _ ->
           Left ("ppc64: TLS relocation needs a thread pointer: " ++ sym)
+        PReloc RK_JMP_SLOT sym _ ->
+          Left ("ppc64: JMP_SLOT needs a dynamic loader: " ++ sym)
+        PReloc RK_RELATIVE sym _ ->
+          Left ("ppc64: RELATIVE needs a dynamic loader: " ++ sym)
         PRelocPref RK_PCREL34 sym pref suff -> case Map.lookup sym syms of
           Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
           Just target -> resolvePrefReloc pref suff site target
@@ -689,6 +724,10 @@ loadProcFullTP base tocBase tpBase extras is
         PReloc RK_GOT_TPREL16_DS sym tmpl -> case Map.lookup sym syms of
           Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
           Just target -> resolveReloc RK_GOT_TPREL16_DS tmpl tpBase target
+        PReloc RK_JMP_SLOT sym _ ->
+          Left ("ppc64: JMP_SLOT needs a dynamic loader: " ++ sym)
+        PReloc RK_RELATIVE sym _ ->
+          Left ("ppc64: RELATIVE needs a dynamic loader: " ++ sym)
         PRelocPref RK_PCREL34 sym pref suff -> case Map.lookup sym syms of
           Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
           Just target -> resolvePrefReloc pref suff site target
@@ -766,6 +805,95 @@ loadProcMulti base objs extras
       let addrs = [site .. site + fromIntegral (length bytes - 1)]
       Right (foldl (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
 
+-- | Link-base-0 layout of a verified shared object for the dynamic
+-- loader: raw @.text@ bytes, defined functions @(name, offset, size)@,
+-- the @.got@\/@.plt@ link addresses with their bytes, and the dynamic
+-- @.got@ relocations
+-- (See Note [PowerPC64 dynamic shared objects] in Ppc64Elf64Writer).
+data DynLayout = DynLayout
+  { dynText :: ![Word8]
+  , dynFuncs :: ![(String, Int, Int)]
+  , dynGotAddr :: !Word64
+  , dynGotBytes :: ![Word8]
+  , dynPltAddr :: !Word64
+  , dynPltBytes :: ![Word8]
+  , dynRelas :: ![DynRela]
+  } deriving (Eq, Show)
+
+-- | Load a shared object at @base@: lay @.text@\/@.got@\/@.plt@ at @base@
+-- plus their link-base-0 addresses and apply every dynamic relocation
+-- through 'resolveDynReloc' (@RELATIVE@ rebases by @base@, @JMP_SLOT@
+-- resolves against the defined functions and @externs@). Fails closed on
+-- a misaligned base, an empty function table, duplicate symbols,
+-- unaligned or out-of-@.got@ slots, @RELATIVE@ entries naming a symbol,
+-- and unresolvable @JMP_SLOT@ symbols
+-- (See Note [PowerPC64 dynamic shared objects] in Ppc64Elf64Writer).
+loadProcDyn :: Word64 -> DynLayout -> [(String, Word64)] -> Either String Prog
+loadProcDyn base lay externs
+  | base `mod` 16 /= 0 = Left "ppc64: misaligned dynamic load base"
+  | null (dynFuncs lay) = Left "ppc64: no dynamic functions to load"
+  | otherwise = do
+      let names = [n | (n, _, _) <- dynFuncs lay] ++ [n | (n, _) <- externs]
+      if length names /= length (nub names)
+        then Left "ppc64: duplicate dynamic symbol"
+        else Right ()
+      let textBase = base
+          gotBase = base + dynGotAddr lay
+          pltBase = base + dynPltAddr lay
+          textSyms = [(n, textBase + fromIntegral off) | (n, off, _) <- dynFuncs lay]
+          syms = Map.fromList (textSyms ++ externs)
+      mem0 <- layBytes textBase (dynText lay)
+      mem1 <- layBytes gotBase (dynGotBytes lay)
+      mem2 <- layBytes pltBase (dynPltBytes lay)
+      let mem = Map.unions [mem0, mem1, mem2]
+      mem' <- foldl (applyDyn gotBase syms) (Right mem) (dynRelas lay)
+      Right (Prog mem' syms)
+  where
+    -- | Lay a byte image at an absolute address.
+    layBytes :: Word64 -> [Word8] -> Either String (Map Word64 Word8)
+    layBytes at bytes = Right (Map.fromList
+      (zip [at ..] bytes))
+    -- | Apply one dynamic relocation to the loaded image.
+    applyDyn :: Word64 -> Map String Word64 -> Either String (Map Word64 Word8)
+      -> DynRela -> Either String (Map Word64 Word8)
+    applyDyn gotBase syms acc (DynRela off kind sym addend) = do
+      m <- acc
+      let gotLen = length (dynGotBytes lay)
+      if off `mod` 8 /= 0
+        then Left "ppc64: dynamic slot unaligned"
+        else Right ()
+      if off < 0 || off + 8 > gotLen
+        then Left "ppc64: dynamic slot outside .got"
+        else Right ()
+      val <- case kind of
+        RK_RELATIVE ->
+          if null sym
+            then resolveDynReloc kind base addend
+            else Left "ppc64: RELATIVE rela with nonzero symbol"
+        RK_JMP_SLOT ->
+          case Map.lookup sym syms of
+            Just addr -> resolveDynReloc kind base addr
+            Nothing -> Left ("ppc64: unresolved dynamic symbol " ++ sym)
+        RK_REL24 ->
+          Left "ppc64: static REL24 in dynamic section"
+        RK_TOC16_HA ->
+          Left "ppc64: static TOC16_HA in dynamic section"
+        RK_TOC16_LO_DS ->
+          Left "ppc64: static TOC16_LO_DS in dynamic section"
+        RK_PCREL34 ->
+          Left "ppc64: static PCREL34 in dynamic section"
+        RK_TPREL16_HA ->
+          Left "ppc64: static TPREL16_HA in dynamic section"
+        RK_TPREL16_LO ->
+          Left "ppc64: static TPREL16_LO in dynamic section"
+        RK_GOT_TPREL16_DS ->
+          Left "ppc64: static GOT_TPREL16_DS in dynamic section"
+      Right (foldl (\m' (a, b) -> Map.insert a b m')
+        m (zip [gotBase + fromIntegral off ..] (leBytes val)))
+    -- | Little-endian bytes of a 64-bit word.
+    leBytes :: Word64 -> [Word8]
+    leBytes v = [fromIntegral ((v `shiftR` (8 * k)) .&. 0xFF) | k <- [0 .. 7]]
+
 -- | Look up an entry label.
 entryAddr :: Prog -> String -> Maybe Word64
 entryAddr prog l = Map.lookup l (progSyms prog)
@@ -786,6 +914,25 @@ vadd x y = castDoubleToWord64
 vmul :: Word64 -> Word64 -> Word64
 vmul x y = castDoubleToWord64
   (castWord64ToDouble x * castWord64ToDouble y)
+
+-- | Lane-wise VSX double-precision fused multiply-add over raw 64-bit
+-- lane patterns: two host roundings (multiply, then add), pinned
+-- differentially (See Note [PowerPC64 VSX permute/compare/FMA] in
+-- Ppc64BinaryEncode).
+vfma :: Word64 -> Word64 -> Word64 -> Word64
+vfma x y z = castDoubleToWord64
+  (castWord64ToDouble x * castWord64ToDouble y + castWord64ToDouble z)
+
+-- | Lane-wise VSX ordered greater-or-equal compare over raw 64-bit lane
+-- patterns: all-ones when the lane comparison holds on non-@NaN@
+-- doubles, zero otherwise.
+vcmpge :: Word64 -> Word64 -> Word64
+vcmpge x y =
+  let a = castWord64ToDouble x
+      b = castWord64ToDouble y
+  in if not (isNaN a) && not (isNaN b) && a >= b
+    then 0xFFFFFFFFFFFFFFFF
+    else 0
 
 fop :: Int -> Int -> (Double -> Double -> Double) -> Cpu -> Double
 fop a b f cpu =
@@ -1019,6 +1166,22 @@ execOp op cpu = case op of
     let (alo, ahi) = readVReg cpu a
         (blo, bhi) = readVReg cpu b
     in Right (advance (writeVReg cpu t (alo `xor` blo, ahi `xor` bhi)))
+  MXxpermdi t a b dm ->
+    let (alo, ahi) = readVReg cpu a
+        (blo, bhi) = readVReg cpu b
+        lo = if dm .&. 1 == 0 then alo else blo
+        hi = if dm .&. 2 == 0 then ahi else bhi
+    in Right (advance (writeVReg cpu t (lo, hi)))
+  MXvmaddadp t a b ->
+    let (alo, ahi) = readVReg cpu a
+        (blo, bhi) = readVReg cpu b
+        (tlo, thi) = readVReg cpu t
+    in Right (advance (writeVReg cpu t
+      (vfma alo blo tlo, vfma ahi bhi thi)))
+  MXvcmpgedp t a b ->
+    let (alo, ahi) = readVReg cpu a
+        (blo, bhi) = readVReg cpu b
+    in Right (advance (writeVReg cpu t (vcmpge alo blo, vcmpge ahi bhi)))
   MLwsync -> Right (advance cpu)
   MHwsync -> Right (advance cpu)
   MFrsp t b ->
@@ -1037,6 +1200,10 @@ execOp op cpu = case op of
     Right (advance (writeFReg cpu t v))
   MMfvsrd t f -> Right (advance (writeReg cpu t (readFReg cpu f)))
   MMtvsrd f s -> Right (advance (writeFReg cpu f (readReg cpu s)))
+  MMtvsrws t s ->
+    let w = readReg cpu s .&. 0xFFFFFFFF
+        v = w .|. (w `shiftL` 32)
+    in Right (advance (writeVReg cpu t (v, v)))
   MMtctr s -> Right (advance cpu{cpuCtr = readReg cpu s})
   MBctr link ->
     let target = cpuCtr cpu

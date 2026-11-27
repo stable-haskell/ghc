@@ -106,9 +106,32 @@
 --   sections;
 -- * @gRegression6@: Slice 6 regression pins (VSX kernel bytes and
 --   execution, multi-object tail-call execution, Full6 image head).
+-- * @gEncode7@: Slice 7 byte-exact encoder goldens (VSX lane permute
+--   with the 2-bit @DM@ mask, fused multiply-add, ordered compare,
+--   word-and-splat, the dynamic @R_PPC64_JMP_SLOT=21@\/@RELATIVE=22@
+--   classes and their static-link refusals);
+-- * @gVsx7@: Slice 7 differential VSX checks (permute selection, FMA
+--   accumulation, ordered compare with a @NaN@ lane, word splat through
+--   16-byte memory traffic, oracle register pins, decode round trip,
+--   callee-save preservation);
+-- * @gDyn7@: Slice 7 shared-object checks (ET_DYN round trip with exact
+--   symbols, @st_other@ bytes, relocations, @.got@ bytes and @.plt@
+--   shape; @RELATIVE@ rebasing and @JMP_SLOT@ binding through
+--   'loadProcDyn'; static, PLT-bound, GOT-indirect and external calls;
+--   static and PLT tail calls; TOC-pair versus relaxed-PCREL agreement
+--   on a dynamic slot);
+-- * @gNeg7@: Slice 7 negative fail-closed checks: invalid VSX registers
+--   and permute masks at encode time, record and reserved fields at
+--   decode time, unaligned VSX addresses at run time, misaligned load
+--   bases and unresolvable dynamic symbols at load time, unaligned or
+--   overlapping @.got@ slots, duplicate dynamic exports and missing
+--   @.plt@ stubs at emit time, and corrupt shared objects at verify
+--   time;
+-- * @gRegression7@: Slice 7 regression pins (permute kernel bytes and
+--   execution, PLT tail-call execution, Dyn7 image head and layout).
 module Main (main) where
 
-import Data.Bits (shiftL, shiftR, (.&.), (.|.), xor)
+import Data.Bits (shiftL, shiftR, (.&.), (.|.), xor, complement)
 import Data.Int (Int64)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word16, Word32, Word64)
@@ -3019,13 +3042,719 @@ gRegression6 =
     full6Eh =
       either (const []) (pfoEh . fst) (verifyPpc64ObjFull5 fullReg6Bytes frames6)
 
+-- ---------------------------------------------------------------------------
+-- Slice 7 kernels: VSX permute/FMA/compare/splat, dynamic PLT callers.
+-- ---------------------------------------------------------------------------
+
+-- | 16-byte vector data addresses for the Slice 7 VSX runs.
+vecC, vecD, vecOut7 :: Word64
+vecC = 0xB000
+vecD = 0xB020
+vecOut7 = 0xB040
+
+-- | Sentinel @%r31@ value: the Slice 7 kernels must preserve it.
+vsxSentinel7 :: Word64
+vsxSentinel7 = 0xDEADBEEFCAFE1236
+
+-- | Word source for the Slice 7 splat: only the low word survives.
+splatSrc7 :: Word64
+splatSrc7 = 0xDEADBEEF
+
+-- | Slice 7 VSX data image: @vecC = (1.5, 5.0)@, @vecD = (3.0, 4.0)@.
+vecImage7 :: [(Word64, Word64)]
+vecImage7 =
+  [(vecC, d2w 1.5), (vecC + 8, d2w 5.0)
+  , (vecD, d2w 3.0), (vecD + 8, d2w 4.0)]
+
+-- | Framed VSX permute\/FMA\/compare kernel: loads two 16-byte vectors
+-- (@%r4@, @%r5@), permutes lanes with @DM=2@, seeds a lane-wise sum,
+-- accumulates a fused multiply-add over it, compares ordered
+-- greater-or-equal, splats @%r7@[32:63] and stores the four result
+-- quadwords at @%r6@, @%r6+16@, @%r6+32@, @%r6+48@
+-- (See Note [PowerPC64 VSX permute/compare/FMA] in Ppc64BinaryEncode).
+dynArithKernel :: [PpcInstr]
+dynArithKernel =
+  [ PLabel "dynArith"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PSTD r31 24 r1
+  , PLXV (VReg 10) 0 r4
+  , PLXV (VReg 11) 0 r5
+  , PXXPERMDI (VReg 12) (VReg 10) (VReg 11) 2
+  , PXVADDDP (VReg 13) (VReg 10) (VReg 11)
+  , PXVMADDADP (VReg 13) (VReg 10) (VReg 11)
+  , PXVCMPGEDP (VReg 14) (VReg 10) (VReg 11)
+  , PMTVSRWS (VReg 15) r7
+  , PSTXV (VReg 12) 0 r6
+  , PSTXV (VReg 13) 16 r6
+  , PSTXV (VReg 14) 32 r6
+  , PSTXV (VReg 15) 48 r6
+  , PLD r31 24 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Run @dynArithKernel@ with the vector addresses in @%r4@..@%r6@, the
+-- splat source in @%r7@ and @regs@ presets (@%r31@ preservation
+-- included).
+runDynArith7 :: [(Int, Word64)] -> Either String Cpu
+runDynArith7 regs = do
+  prog <- loadProc codeBase dynArithKernel
+  e <- maybe (Left "ppc64-check: no dyn entry") Right
+    (entryAddr prog "dynArith")
+  runProcFMem prog e ([(4, vecC), (5, vecD), (6, vecOut7)
+                      , (7, splatSrc7), (31, vsxSentinel7)] ++ regs)
+    [] vecImage7 stackPtr 2000000
+
+-- | Frameless ordered-compare leaf over caller-supplied vectors, for the
+-- @NaN@ lane check.
+cmpNaNKernel :: [PpcInstr]
+cmpNaNKernel =
+  [ PLabel "cmpNaN"
+  , PLXV (VReg 10) 0 r4
+  , PLXV (VReg 11) 0 r5
+  , PXVCMPGEDP (VReg 12) (VReg 10) (VReg 11)
+  , PSTXV (VReg 12) 0 r6
+  , PBLR
+  ]
+
+-- | Run the @NaN@-lane compare: @vecC = (NaN, 1.0)@ against
+-- @vecD = (2.0, 0.5)@: the @NaN@ lane compares false, the ordered lane
+-- compares true.
+runCmpNaN7 :: Either String Cpu
+runCmpNaN7 = do
+  prog <- loadProc codeBase cmpNaNKernel
+  e <- maybe (Left "ppc64-check: no nan entry") Right
+    (entryAddr prog "cmpNaN")
+  runProcFMem prog e [(4, vecC), (5, vecD), (6, vecOut7)] []
+    [(vecC, 0x7FF8000000000000), (vecC + 8, d2w 1.0)
+    , (vecD, d2w 2.0), (vecD + 8, d2w 0.5)] stackPtr 2000000
+
+-- | The cross-module shared callee: @%r3 <- 77@.
+dynSharedKernel :: [PpcInstr]
+dynSharedKernel = [PLabel "dynShared", PLI r3 77, PBLR]
+
+-- | Framed caller of @dynShared@ through a static intra-object branch.
+dynCallKernel :: [PpcInstr]
+dynCallKernel =
+  [ PLabel "dynCall"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PBL "dynShared"
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Framed caller of @dynShared@ through its @.plt@ stub (the
+-- @JMP_SLOT@ path).
+dynCallPKernel :: [PpcInstr]
+dynCallPKernel =
+  [ PLabel "dynCallP"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PBL "pltDynShared"
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Framed caller of the external @helper7@ through its @.plt@ stub.
+dynExtKernel :: [PpcInstr]
+dynExtKernel =
+  [ PLabel "dynExt"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PBL "pltHelper"
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Framed GOT-indirect caller of the external @helper7@: a PC-relative
+-- GOT-slot load plus a count-register call
+-- (See Note [PowerPC64 PIC GOT calls are PCREL34 plus BCTRL] in
+-- Ppc64BinaryEncode).
+dynGotKernel :: [PpcInstr]
+dynGotKernel =
+  [ PLabel "dynGot"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PPLD_PC r12 "pltHelper"
+  , PMTCTR r12
+  , PBCTRL
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Cross-module tail call to @dynShared@: tears the frame down, then
+-- jumps without linking.
+dynTailKernel :: [PpcInstr]
+dynTailKernel =
+  [ PLabel "dynTail"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PB "dynShared"
+  ]
+
+-- | Cross-module tail call to the external @helper7@ through its @.plt@
+-- stub: the stub ends in @BCTR@, so the caller's return address in @LR@
+-- survives the torn-down frame.
+dynTailExtKernel :: [PpcInstr]
+dynTailExtKernel =
+  [ PLabel "dynTailExt"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PB "pltHelper"
+  ]
+
+-- | The Slice 7 shared-object functions in emission order.
+dynFuncs7 :: [(String, [PpcInstr])]
+dynFuncs7 =
+  [("dynArith", dynArithKernel), ("dynShared", dynSharedKernel)
+  ,("dynCall", dynCallKernel), ("dynCallP", dynCallPKernel)
+  ,("dynExt", dynExtKernel), ("dynTail", dynTailKernel)
+  ,("dynTailExt", dynTailExtKernel), ("dynGot", dynGotKernel)]
+
+-- | Slice 7 function extents, derived from the assembler (single source
+-- of truth for the @GotRelative@ slots and the triad oracle).
+dynExts7 :: [(String, Int, Int)]
+dynExts7 = case assembleText dynFuncs7 of
+  Right (_, exts, _) -> exts
+  Left _ -> []
+
+-- | @.text@ offset of a Slice 7 function (@-1@ when absent, which the
+-- emitter rejects as a non-function slot target).
+dynOff7 :: String -> Int
+dynOff7 n = case lookup n [(m, o) | (m, o, _) <- dynExts7] of
+  Just o -> o
+  Nothing -> -1
+
+-- | Slice 7 @.got@ slots: one rebased link-base-0 @dynShared@ address
+-- plus one @JMP_SLOT@ per PLT-bound symbol.
+gotSpecs7 :: [(String, Int, GotKind)]
+gotSpecs7 =
+  [ ("relShared", 0, GotRelative (dynOff7 "dynShared"))
+  , ("pltDynShared", 8, GotJump "dynShared")
+  , ("pltHelper", 16, GotJump "helper7")
+  ]
+
+-- | Slice 7 @.plt@ stubs, in stub order; the stub label doubles as the
+-- @.got@ slot name.
+pltSyms7 :: [String]
+pltSyms7 = ["pltDynShared", "pltHelper"]
+
+-- | Slice 7 exports: every defined function exactly once; @dynShared@
+-- carries the dual-entry @.localentry 8@ prologue skip.
+exports7 :: [(String, Int)]
+exports7 =
+  [("dynArith", 0), ("dynShared", 8), ("dynCall", 0), ("dynCallP", 0)
+  ,("dynExt", 0), ("dynTail", 0), ("dynTailExt", 0), ("dynGot", 0)]
+
+-- | Slice 7 imports.
+imports7 :: [String]
+imports7 = ["helper7"]
+
+-- | The Slice 7 shared object.
+fullObj7 :: Either String B.ByteString
+fullObj7 = emitPpc64DynObj dynFuncs7 gotSpecs7 pltSyms7 exports7 imports7
+
+-- | The verified Slice 7 layout for the dynamic loader.
+dynLayout7 :: Either String DynLayout
+dynLayout7 = do
+  bs <- fullObj7
+  (obj, _) <- verifyPpc64DynObj bs
+  Right (DynLayout (pdoText obj) (pdoFuncs obj)
+    (fromIntegral (pdoGotLink obj)) (pdoGot obj)
+    (fromIntegral (pdoPltLink obj)) (pdoPlt obj) (pdoRelas obj))
+
+-- | Load addresses: the shared object slides by @dynBase7@, the
+-- external helper lives at @helperBase7@, and the relaxation probes use
+-- a second slide that keeps the TOC pair in range.
+dynBase7, helperBase7, probeBase7 :: Word64
+dynBase7 = 0x30000
+helperBase7 = 0x40000
+probeBase7 = 0x20200
+
+-- | The external helper: @%r3 <- 99@.
+helperKernel7 :: [PpcInstr]
+helperKernel7 = [PLabel "helper7", PLI r3 99, PBLR]
+
+-- | Load the shared object at @base@ with @externs@.
+loadDyn7 :: Word64 -> [(String, Word64)] -> Either String Prog
+loadDyn7 base externs = do
+  lay <- dynLayout7
+  loadProcDyn base lay externs
+
+-- | Post-relocation @.got@ words of a loaded shared object as a
+-- 'runProcFMem' data image. The loader lays @.got@ into the code map
+-- and applies the dynamic relocations there, but data loads (the
+-- @.plt@ PC-relative slot loads, GOT-indirect calls) execute against
+-- the memory image, so the runners seed it explicitly -- exactly as
+-- the Slice 6 probes seed their slot images (see 'runTocProbe6').
+gotImage7 :: Prog -> Word64 -> Int -> [(Word64, Word64)]
+gotImage7 prog gotBase n =
+  [(gotBase + fromIntegral (8 * i)
+   , gotWord (gotBase + fromIntegral (8 * i)))
+  | i <- [0 .. n - 1]]
+  where
+    gotWord a = foldl
+      (\acc k -> acc .|.
+        (fromIntegral (Map.findWithDefault 0 (a + fromIntegral k)
+          (progCode prog)) `shiftL` (8 * k)))
+      0 [0 .. 7 :: Int]
+
+-- | Load the shared object at @base@ with @externs@, together with its
+-- post-relocation @.got@ data image for 'runProcFMem'.
+loadDyn7Mem :: Word64 -> [(String, Word64)]
+  -> Either String (Prog, [(Word64, Word64)])
+loadDyn7Mem base externs = do
+  lay <- dynLayout7
+  prog <- loadProcDyn base lay externs
+  let gotBase = base + dynGotAddr lay
+      n = length (dynGotBytes lay) `div` 8
+  Right (prog, gotImage7 prog gotBase n)
+
+-- | Run @label@ of the loaded shared object with @regs@; the external
+-- helper is linked at @helperBase7@.
+runDyn7 :: String -> [(Int, Word64)] -> Either String Cpu
+runDyn7 label regs = do
+  helper <- loadProc helperBase7 helperKernel7
+  (dyn, gotMem) <- loadDyn7Mem dynBase7 [("helper7", helperBase7)]
+  let merged = Prog (Map.union (progCode dyn) (progCode helper))
+        (progSyms dyn)
+  e <- maybe (Left "ppc64-check: no dyn entry") Right
+    (entryAddr merged label)
+  runProcFMem merged e regs [] gotMem stackPtr 2000000
+
+-- | TOC-pair access to a dynamic @.got@ slot, for the relaxation
+-- agreement check.
+tocProbeKernel7 :: [PpcInstr]
+tocProbeKernel7 =
+  [PLabel "t7", PADDIS_TOC r5 "gslot", PLD_TOC r5 "gslot"
+  , POR r3 r5 r5, PBLR]
+
+-- | Relaxed PC-relative access to the same dynamic @.got@ slot.
+pcrelProbeKernel7 :: [PpcInstr]
+pcrelProbeKernel7 = [PLabel "p7", PPLD_PC r3 "gslot", PBLR]
+
+-- | Run a probe kernel against the loaded shared object: the probe code
+-- assembles at @codeBase@ while the @gslot@ extra points at the
+-- @pltHelper@ slot of the @probeBase7@ slide.
+runProbe7 :: [PpcInstr] -> String -> Either String Cpu
+runProbe7 kernel label = do
+  lay <- dynLayout7
+  helper <- loadProc helperBase7 helperKernel7
+  dyn <- loadProcDyn probeBase7 lay [("helper7", helperBase7)]
+  probe <- loadProcFull codeBase tocBase
+    [("gslot", probeBase7 + dynGotAddr lay + 16)] kernel
+  let merged = Prog
+        (Map.unions [progCode dyn, progCode probe, progCode helper])
+        (progSyms probe)
+      gotBase = probeBase7 + dynGotAddr lay
+      gotMem = gotImage7 dyn gotBase (length (dynGotBytes lay) `div` 8)
+  e <- maybe (Left "ppc64-check: no probe entry") Right
+    (entryAddr merged label)
+  runProcFMem merged e [(2, tocBase)] [] gotMem stackPtr 2000000
+
+-- ---------------------------------------------------------------------------
+-- Slice 7 encoder goldens.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 7 byte-exact encoder goldens (hand-derived from the field
+-- layout in Note [PowerPC64 VSX permute/compare/FMA] in
+-- Ppc64BinaryEncode).
+gEncode7 :: [Check]
+gEncode7 =
+  [ ("s7-permdi", encB (PXXPERMDI (VReg 10) (VReg 11) (VReg 12) 2)
+      == Just [0x14, 0x60, 0x4B, 0xF1])
+  , ("s7-permdi-hi", encB (PXXPERMDI (VReg 33) (VReg 34) (VReg 35) 2)
+      == Just [0x15, 0x1E, 0x22, 0xF0])
+  , ("s7-madd", encB (PXVMADDADP (VReg 12) (VReg 10) (VReg 11))
+      == Just [0x9C, 0x58, 0x8A, 0xF1])
+  , ("s7-cmpge", encB (PXVCMPGEDP (VReg 14) (VReg 10) (VReg 11))
+      == Just [0x38, 0x59, 0xCA, 0xF1])
+  , ("s7-mtvsrws", encB (PMTVSRWS (VReg 14) r5)
+      == Just [0x64, 0x11, 0xC5, 0x7D])
+  , ("s7-len-permdi",
+      instrLen (PXXPERMDI (VReg 0) (VReg 1) (VReg 2) 0) == 4)
+  , ("s7-len-splat", instrLen (PMTVSRWS (VReg 0) r1) == 4)
+  , ("s7-rel-dyn",
+      resolveDynReloc RK_RELATIVE 0x30000 80 == Right 0x30050)
+  , ("s7-jmp-dyn",
+      resolveDynReloc RK_JMP_SLOT 0x30000 0x40000 == Right 0x40000)
+  , ("s7-jmp-static", resolveReloc RK_JMP_SLOT 0 0 0
+      `failsWith` "dynamic loader")
+  , ("s7-rel-static", resolveReloc RK_RELATIVE 0 0 0
+      `failsWith` "dynamic loader")
+  , ("s7-dyn-static", resolveDynReloc RK_REL24 0 0
+      `failsWith` "not a dynamic relocation")
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 7 differential VSX checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 7 differential VSX checks: @(1.5, 5.0)@ permuted with @DM=2@
+-- against @(3.0, 4.0)@, the fused multiply-add over the lane-wise sum,
+-- the ordered compare, and the word splat, all through 16-byte memory
+-- traffic (See Note [PowerPC64 VSX permute/compare/FMA] in
+-- Ppc64BinaryEncode).
+gVsx7 :: [Check]
+gVsx7 =
+  [ ("s7-perm-lo", fmap (`readMem64` vecOut7) runArith7
+      == Right (d2w 1.5))
+  , ("s7-perm-hi", fmap (`readMem64` (vecOut7 + 8)) runArith7
+      == Right (d2w 4.0))
+  , ("s7-madd-lo", fmap (`readMem64` (vecOut7 + 16)) runArith7
+      == Right (d2w 9.0))
+  , ("s7-madd-hi", fmap (`readMem64` (vecOut7 + 24)) runArith7
+      == Right (d2w 29.0))
+  , ("s7-cmpge-lo", fmap (`readMem64` (vecOut7 + 32)) runArith7
+      == Right 0)
+  , ("s7-cmpge-hi", fmap (`readMem64` (vecOut7 + 40)) runArith7
+      == Right 0xFFFFFFFFFFFFFFFF)
+  , ("s7-splat-lo", fmap (`readMem64` (vecOut7 + 48)) runArith7
+      == Right 0xDEADBEEFDEADBEEF)
+  , ("s7-splat-hi", fmap (`readMem64` (vecOut7 + 56)) runArith7
+      == Right 0xDEADBEEFDEADBEEF)
+  , ("s7-perm-reg", fmap (`readVReg` 12) runArith7
+      == Right (d2w 1.5, d2w 4.0))
+  , ("s7-madd-reg", fmap (`readVReg` 13) runArith7
+      == Right (d2w 9.0, d2w 29.0))
+  , ("s7-decode-permdi",
+      decodeAt (Map.fromList (w7 0xF0221E15)) codeBase
+        == Right (MXxpermdi 33 34 35 2))
+  , ("s7-decode-madd",
+      decodeAt (Map.fromList (w7 0xF18A589C)) codeBase
+        == Right (MXvmaddadp 12 10 11))
+  , ("s7-decode-cmpge",
+      decodeAt (Map.fromList (w7 0xF1CA5938)) codeBase
+        == Right (MXvcmpgedp 14 10 11))
+  , ("s7-decode-splat",
+      decodeAt (Map.fromList (w7 0x7DC51164)) codeBase
+        == Right (MMtvsrws 14 5))
+  , ("s7-nan-lo", fmap (`readMem64` vecOut7) runCmpNaN7 == Right 0)
+  , ("s7-nan-hi", fmap (`readMem64` (vecOut7 + 8)) runCmpNaN7
+      == Right 0xFFFFFFFFFFFFFFFF)
+  , ("s7-r31-kept", fmap (`readReg` 31) runArith7
+      == Right vsxSentinel7)
+  ]
+  where
+    runArith7 :: Either String Cpu
+    runArith7 = runDynArith7 []
+    -- | Little-endian bytes of a hand-crafted word at 'codeBase'.
+    w7 :: Word32 -> [(Word64, Word8)]
+    w7 w =
+      [ (codeBase + fromIntegral k,
+         fromIntegral ((w `shiftR` (8 * k)) .&. 0xFF))
+      | k <- [0 .. 3 :: Int] ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 7 shared-object link checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 7 shared-object checks: the Dyn7 round trip with exact
+-- symbols, @st_other@ bytes, relocations and @.got@ bytes; @RELATIVE@
+-- rebasing and @JMP_SLOT@ binding through 'loadProcDyn'; static,
+-- PLT-bound, GOT-indirect and external calls; static and PLT tail
+-- calls; and TOC-pair versus relaxed-PCREL agreement on the
+-- @pltHelper@ slot
+-- (See Note [PowerPC64 dynamic shared objects] in Ppc64Elf64Writer).
+gDyn7 :: [Check]
+gDyn7 =
+  [ ("s7-link-call", fmap (`readReg` 3) (runDyn7 "dynCall" [])
+      == Right 77)
+  , ("s7-link-call-sp", fmap (`readReg` 1) (runDyn7 "dynCall" [])
+      == Right stackPtr)
+  , ("s7-link-plt", fmap (`readReg` 3) (runDyn7 "dynCallP" [])
+      == Right 77)
+  , ("s7-link-plt-agrees", fmap (`readReg` 3) (runDyn7 "dynCallP" [])
+      == fmap (`readReg` 3) (runDyn7 "dynCall" []))
+  , ("s7-link-ext", fmap (`readReg` 3) (runDyn7 "dynExt" [])
+      == Right 99)
+  , ("s7-link-ext-sp", fmap (`readReg` 1) (runDyn7 "dynExt" [])
+      == Right stackPtr)
+  , ("s7-link-got", fmap (`readReg` 3) (runDyn7 "dynGot" [])
+      == Right 99)
+  , ("s7-link-tail", fmap (`readReg` 3) (runDyn7 "dynTail" [])
+      == Right 77)
+  , ("s7-link-tail-sp", fmap (`readReg` 1) (runDyn7 "dynTail" [])
+      == Right stackPtr)
+  , ("s7-link-tailext", fmap (`readReg` 3) (runDyn7 "dynTailExt" [])
+      == Right 99)
+  , ("s7-link-tailext-sp", fmap (`readReg` 1) (runDyn7 "dynTailExt" [])
+      == Right stackPtr)
+  , ("s7-relax-agrees",
+      fmap (`readReg` 3) (runProbe7 tocProbeKernel7 "t7")
+        == fmap (`readReg` 3) (runProbe7 pcrelProbeKernel7 "p7")
+        && fmap (`readReg` 3) (runProbe7 pcrelProbeKernel7 "p7")
+          == Right helperBase7)
+  , ("s7-dyn-syms", fmap (pdoSyms . fst)
+      (verifyPpc64DynObj full7Bytes)
+      == Right [(n, fromIntegral o) | (n, o, _) <- dynExts7])
+  , ("s7-dyn-imports", fmap (pdoImports . fst)
+      (verifyPpc64DynObj full7Bytes) == Right ["helper7"])
+  , ("s7-dyn-others", fmap snd
+      (verifyPpc64DynObj full7Bytes)
+      == Right [(n, if n == "dynShared" then 0x60 else 0x00)
+               | (n, _, _) <- dynExts7])
+  , ("s7-dyn-relas", fmap (pdoRelas . fst)
+      (verifyPpc64DynObj full7Bytes)
+      == Right [ DynRela 0 RK_RELATIVE ""
+                   (fromIntegral (dynOff7 "dynShared"))
+               , DynRela 8 RK_JMP_SLOT "dynShared" 0
+               , DynRela 16 RK_JMP_SLOT "helper7" 0 ])
+  , ("s7-dyn-got", fmap (pdoGot . fst)
+      (verifyPpc64DynObj full7Bytes)
+      == Right (le64list (dynOff7 "dynShared") ++ replicate 16 0))
+  , ("s7-dyn-plt-len", fmap (length . pdoPlt . fst)
+      (verifyPpc64DynObj full7Bytes) == Right 32)
+  , ("s7-dyn-text-len", fmap (length . pdoText . fst)
+      (verifyPpc64DynObj full7Bytes) == Right 284)
+  , ("s7-dyn-emit-twice", emitAgainFull7 == fullObj7)
+  ]
+  where
+    full7Bytes :: B.ByteString
+    full7Bytes = either (const B.empty) id fullObj7
+    -- | The emitter is a pure function: a second evaluation agrees.
+    emitAgainFull7 :: Either String B.ByteString
+    emitAgainFull7 =
+      emitPpc64DynObj dynFuncs7 gotSpecs7 pltSyms7 exports7 imports7
+    -- | Little-endian bytes of a link-base-0 @.got@ value.
+    le64list :: Int -> [Word8]
+    le64list v = [fromIntegral ((v `shiftR` (8 * k)) .&. 0xFF)
+                 | k <- [0 :: Int .. 7]]
+
+-- ---------------------------------------------------------------------------
+-- Slice 7 refusal tests.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 7 refusal tests: every malformed Slice 7 input fails closed.
+gNeg7 :: [Check]
+gNeg7 =
+  [ ("s7-neg-permdi-vreg",
+      encodeInstr (PXXPERMDI (VReg 64) (VReg 0) (VReg 0) 0) == Nothing)
+  , ("s7-neg-permdi-dm4",
+      encodeInstr (PXXPERMDI (VReg 0) (VReg 1) (VReg 2) 4) == Nothing)
+  , ("s7-neg-permdi-dmneg",
+      encodeInstr (PXXPERMDI (VReg 0) (VReg 1) (VReg 2) (-1)) == Nothing)
+  , ("s7-neg-madd-vreg",
+      encodeInstr (PXVMADDADP (VReg 0) (VReg 99) (VReg 1)) == Nothing)
+  , ("s7-neg-cmpge-vreg",
+      encodeInstr (PXVCMPGEDP (VReg 64) (VReg 0) (VReg 0)) == Nothing)
+  , ("s7-neg-splat-vreg",
+      encodeInstr (PMTVSRWS (VReg 64) r1) == Nothing)
+  , ("s7-neg-splat-gpr",
+      encodeInstr (PMTVSRWS (VReg 0) (Reg 32)) == Nothing)
+  , ("s7-neg-va-rc",
+      decodeAt (Map.fromList (w7 0xF18A589D)) codeBase
+        `failsWith` "record")
+  , ("s7-neg-va-xo",
+      decodeAt (Map.fromList (w7 0xF18A58A0)) codeBase
+        `failsWith` "unknown VSX")
+  , ("s7-neg-splat-rb1",
+      decodeAt (Map.fromList (w7 (splatRb 1))) codeBase
+        `failsWith` "nonzero RB")
+  , ("s7-neg-splat-rb3",
+      decodeAt (Map.fromList (w7 (splatRb 3))) codeBase
+        `failsWith` "nonzero RB")
+  , ("s7-neg-perm-unaligned",
+      runDynArith7 [(4, vecC + 8)] `failsWith` "unaligned VSX")
+  , ("s7-neg-dyn-base",
+      loadDyn7 (dynBase7 + 1) [] `failsWith` "misaligned")
+  , ("s7-neg-dyn-unresolved",
+      loadDyn7 dynBase7 [] `failsWith` "unresolved dynamic symbol")
+  , ("s7-neg-dyn-dup",
+      loadDyn7 dynBase7 [("dynShared", 0)]
+        `failsWith` "duplicate dynamic symbol")
+  , ("s7-neg-dyn-relsym",
+      loadDyn7With (\lay -> lay { dynRelas = [DynRela 0 RK_RELATIVE "x" 0] })
+        `failsWith` "nonzero symbol")
+  , ("s7-neg-dyn-static",
+      loadDyn7With
+        (\lay -> lay { dynRelas = [DynRela 0 RK_REL24 "dynShared" 0] })
+        `failsWith` "static REL24")
+  , ("s7-neg-emit-unaligned",
+      emitPpc64DynObj dynFuncs7 [("s", 4, GotJump "helper7")] ["s"]
+        exports7 imports7 `failsWith` "unaligned .got")
+  , ("s7-neg-emit-overlap",
+      emitPpc64DynObj dynFuncs7
+        [("a", 0, GotJump "helper7"), ("b", 0, GotJump "helper7")]
+        ["a", "b"] exports7 imports7 `failsWith` "overlapping")
+  , ("s7-neg-emit-dup-export",
+      emitPpc64DynObj dynFuncs7 gotSpecs7 pltSyms7
+        (("dynCall", 0) : exports7) imports7
+        `failsWith` "duplicate dynamic export")
+  , ("s7-neg-emit-cover",
+      emitPpc64DynObj dynFuncs7 gotSpecs7 pltSyms7
+        (drop 1 exports7) imports7
+        `failsWith` "must cover every function exactly once")
+  , ("s7-neg-emit-plt-rel",
+      emitPpc64DynObj dynFuncs7 gotSpecs7 ["relShared"]
+        exports7 imports7 `failsWith` "needs a JMP_SLOT")
+  , ("s7-neg-emit-undef",
+      emitPpc64DynObj [("only", [PLabel "only", PBL "ghost", PBLR])]
+        [("s", 0, GotJump "helper7")] ["s"] [("only", 0)] ["helper7"]
+        `failsWith` "undefined symbol")
+  , ("s7-neg-emit-jump-unknown",
+      emitPpc64DynObj dynFuncs7 [("s", 0, GotJump "ghost")] ["s"]
+        exports7 imports7 `failsWith` "unknown dynamic symbol")
+  , ("s7-neg-emit-toc",
+      emitPpc64DynObj tocOnly7
+        [("s", 0, GotRelative 0), ("j", 8, GotJump "t")] ["j"]
+        [("t", 0)] [] `failsWith` "no slot in a shared object")
+  , ("s7-neg-full7-etype",
+      verifyPpc64DynObj (patchByte fullNeg7Bytes 16 1)
+        `failsWith` "not ET_DYN")
+  , ("s7-neg-full7-shnum",
+      verifyPpc64DynObj (patchByte fullNeg7Bytes 60 7)
+        `failsWith` "shnum")
+  , ("s7-neg-full7-rela-type",
+      verifyPpc64DynObj
+        (patchByte fullNeg7Bytes (shSecOff fullNeg7Bytes 4 + 8) 99)
+        `failsWith` "unknown dynamic rela type")
+  , ("s7-neg-full7-got-unaligned",
+      verifyPpc64DynObj
+        (patchBytes fullNeg7Bytes (shSecOff fullNeg7Bytes 4)
+          (B.pack [0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]))
+        `failsWith` "dynamic slot unaligned")
+  , ("s7-neg-full7-rela-trunc",
+      verifyPpc64DynObj (patchByte fullNeg7Bytes (shoff7 + 4 * 64 + 32) 0x47)
+        `failsWith` "bad .rela.dyn size")
+  , ("s7-neg-full7-stother",
+      verifyPpc64DynObj
+        (patchByte fullNeg7Bytes (shSecOff fullNeg7Bytes 5 + 2 * 24 + 5) 0x20)
+        `failsWith` "reserved local-entry")
+  , ("s7-neg-full7-rel-sym",
+      verifyPpc64DynObj
+        (patchByte fullNeg7Bytes (shSecOff fullNeg7Bytes 4 + 8 + 4) 1)
+        `failsWith` "RELATIVE rela with nonzero symbol")
+  , ("s7-neg-full7-dup-slot",
+      verifyPpc64DynObj
+        (patchBytes fullNeg7Bytes (shSecOff fullNeg7Bytes 4 + 24)
+          (B.pack [0x20, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]))
+        `failsWith` "duplicate dynamic slot")
+  , ("s7-neg-full7-dup-sym",
+      verifyPpc64DynObj
+        (patchBytes fullNeg7Bytes (shSecOff fullNeg7Bytes 5 + 2 * 24)
+          (B.pack [0x01, 0x00, 0x00, 0x00]))
+        `failsWith` "duplicate dynamic symbol")
+  , ("s7-neg-relas-jmp",
+      verifyPpc64Relas 284 [(0, RK_JMP_SLOT, "f", 0)]
+        `failsWith` "dynamic relocation in static section")
+  , ("s7-neg-relas-rel",
+      verifyPpc64Relas 284 [(0, RK_RELATIVE, "f", 0)]
+        `failsWith` "dynamic relocation in static section")
+  , ("s7-neg-dynrel-toc",
+      resolveDynReloc RK_TOC16_HA 0 0
+        `failsWith` "not a dynamic relocation")
+  ]
+  where
+    fullNeg7Bytes :: B.ByteString
+    fullNeg7Bytes = either (const B.empty) id fullObj7
+    -- | File offset of the ELF header table (@e_shoff@).
+    shoff7 :: Int
+    shoff7 = fromIntegral (getU64LE fullNeg7Bytes 40) :: Int
+    -- | Little-endian bytes of a hand-crafted word at 'codeBase'.
+    w7 :: Word32 -> [(Word64, Word8)]
+    w7 w =
+      [ (codeBase + fromIntegral k,
+         fromIntegral ((w `shiftR` (8 * k)) .&. 0xFF))
+      | k <- [0 .. 3 :: Int] ]
+    -- | A Slice 7 splat word with the @RB@ selector replaced.
+    splatRb :: Word32 -> Word32
+    splatRb rb =
+      (0x7DC51164 .&. complement (31 `shiftL` 11)) .|. (rb `shiftL` 11)
+    -- | A single TOC-pair function for the shared-object refusal check.
+    tocOnly7 :: [(String, [PpcInstr])]
+    tocOnly7 = [("t", tocPair r3 "abs" ++ [PBLR])]
+    -- | Load the shared object with a modified layout.
+    loadDyn7With :: (DynLayout -> DynLayout) -> Either String Prog
+    loadDyn7With f = do
+      lay <- dynLayout7
+      loadProcDyn dynBase7 (f lay) [("helper7", helperBase7)]
+
+-- ---------------------------------------------------------------------------
+-- Slice 7 regression pins.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 7 regression pins: permute kernel bytes and execution,
+-- PLT tail-call execution and Dyn7 image pins. These bytes must never
+-- change without a deliberate golden update.
+gRegression7 :: [Check]
+gRegression7 =
+  [ ("regression7-arith-head", take 8 arithProgBytes
+      == [0xA6, 0x02, 0x08, 0x7C, 0xE0, 0xFF, 0x21, 0x38])
+  , ("regression7-arith-len", length arithProgBytes == 80)
+  , ("regression7-permdi-bytes", take 4 (drop 24 arithProgBytes)
+      == [0x14, 0x58, 0x8A, 0xF1])
+  , ("regression7-splat-bytes", take 4 (drop 40 arithProgBytes)
+      == [0x64, 0x11, 0xE7, 0x7D])
+  , ("regression7-arith-exec", fmap (`readMem64` vecOut7) runArithReg7
+      == Right (d2w 1.5))
+  , ("regression7-tailext-exec", fmap (`readReg` 3) (runDyn7 "dynTailExt" [])
+      == Right 99)
+  , ("regression7-tailext-sp", fmap (`readReg` 1) (runDyn7 "dynTailExt" [])
+      == Right stackPtr)
+  , ("regression7-full-head", B.unpack (B.take 24 fullReg7Bytes)
+      == [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0]
+        ++ replicate 8 0
+        ++ [3, 0, 21, 0, 1, 0, 0, 0])
+  , ("regression7-full-text-len", length full7Text == 284)
+  , ("regression7-full-got", full7Got
+      == le64list7 (dynOff7 "dynShared") ++ replicate 16 0)
+  , ("regression7-full-plt-len", length full7Plt == 32)
+  ]
+  where
+    arithProgBytes :: [Word8]
+    arithProgBytes = either (const []) progBytes
+      (loadProc codeBase dynArithKernel)
+    runArithReg7 :: Either String Cpu
+    runArithReg7 = runDynArith7 []
+    fullReg7Bytes :: B.ByteString
+    fullReg7Bytes = either (const B.empty) id fullObj7
+    full7Text :: [Word8]
+    full7Text =
+      either (const []) (pdoText . fst) (verifyPpc64DynObj fullReg7Bytes)
+    full7Got :: [Word8]
+    full7Got =
+      either (const []) (pdoGot . fst) (verifyPpc64DynObj fullReg7Bytes)
+    full7Plt :: [Word8]
+    full7Plt =
+      either (const []) (pdoPlt . fst) (verifyPpc64DynObj fullReg7Bytes)
+    le64list7 :: Int -> [Word8]
+    le64list7 v = [fromIntegral ((v `shiftR` (8 * k)) .&. 0xFF)
+                  | k <- [0 :: Int .. 7]]
+
 allChecks :: [Check]
 allChecks = concat
   [ gEncode, gMatConst, gNeg, gKernels, gFp, gAbi, gElf
   , gReloc3, gEhFrame, gElfFull, gNeg3, gRegression, gRegression3
   , gEncode4, gAtomic4, gPic4, gConv4, gNeg4, gElfFull4, gRegression4
   , gEncode5, gTls5, gEhFrame5, gElfFull5, gNeg5, gRegression5
-  , gEncode6, gVsx6, gLink6, gNeg6, gRegression6 ]
+  , gEncode6, gVsx6, gLink6, gNeg6, gRegression6
+  , gEncode7, gVsx7, gDyn7, gNeg7, gRegression7 ]
 
 main :: IO ()
 main = do
@@ -3039,6 +3768,8 @@ main = do
     ["--verify-full5", path] -> verifyFull5 path
     ["--emit-full6", path] -> emitFull6 path
     ["--verify-full6", path] -> verifyFull6 path
+    ["--emit-full7", path] -> emitFull7 path
+    ["--verify-full7", path] -> verifyFull7 path
     _knownOrEmpty -> runChecks
 
 -- | Write the Slice 3 Full object to @path@ for external structural
@@ -3133,6 +3864,32 @@ verifyFull6 path = do
       ++ show (length (pfoSyms obj)) ++ " symbols, "
       ++ show (length (pfoRelas obj)) ++ " relocations, "
       ++ show (length (pfoEh obj)) ++ " eh_frame bytes")
+    Left err -> do
+      hPutStrLn stderr ("ppc64-ncg: verify failed: " ++ err)
+      exitFailure
+
+-- | Write the Slice 7 shared object at @path@ for external structural
+-- verification (See Note [PowerPC64 dynamic shared objects] in
+-- Ppc64Elf64Writer).
+emitFull7 :: FilePath -> IO ()
+emitFull7 path = case fullObj7 of
+  Right bs -> B.writeFile path bs
+  Left err -> do
+    hPutStrLn stderr ("ppc64-ncg: emit failed: " ++ err)
+    exitFailure
+
+-- | Verify the Slice 7 object at @path@ with 'verifyPpc64DynObj'.
+-- Fails closed on any malformed input.
+verifyFull7 :: FilePath -> IO ()
+verifyFull7 path = do
+  bs <- B.readFile path
+  case verifyPpc64DynObj bs of
+    Right (obj, _) -> putStrLn ("ppc64-ncg: verified "
+      ++ show (length (pdoSyms obj)) ++ " symbols, "
+      ++ show (length (pdoImports obj)) ++ " imports, "
+      ++ show (length (pdoRelas obj)) ++ " relocations, "
+      ++ show (length (pdoGot obj)) ++ " got bytes, "
+      ++ show (length (pdoPlt obj)) ++ " plt bytes")
     Left err -> do
       hPutStrLn stderr ("ppc64-ncg: verify failed: " ++ err)
       exitFailure

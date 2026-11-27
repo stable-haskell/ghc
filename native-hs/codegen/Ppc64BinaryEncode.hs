@@ -72,6 +72,13 @@
 -- contract used by the link step
 -- (See Note [PowerPC64 TOC-to-PCREL relaxation]).
 --
+-- Slice 7 adds POWER9\/10 VSX lane permute\/compare, word-and-splat and
+-- fused multiply-add over @VS0@..@VS63@
+-- (See Note [PowerPC64 VSX permute/compare/FMA]), plus the ELFv2 dynamic
+-- relocation kinds (@R_PPC64_JMP_SLOT@, @R_PPC64_RELATIVE@) applied by the
+-- shared-object loader
+-- (See Note [PowerPC64 dynamic JMP_SLOT/RELATIVE relocations]).
+--
 -- Note [PowerPC64 TOC access sequence]:
 -- An ELFv2 TOC slot at @tocBase + off@ is read with an @ADDIS@\/@LD@ pair
 -- through the TOC base pointer @%r2@ (which every kernel preserves):
@@ -210,6 +217,45 @@
 -- step ('Ppc64SimOracle.loadProcMulti').
 -- (See Note [PowerPC64 VSX quadword SIMD].)
 --
+-- Note [PowerPC64 VSX permute/compare/FMA]:
+-- Slice 7 extends the @PO=60@ VSX arithmetic block
+-- (See Note [PowerPC64 VSX quadword SIMD]) with lane permute, ordered
+-- double-precision compare and fused multiply-add over the same
+-- @(lo, hi)@ lane model, plus an X-form word-and-splat move. @PXXPERMDI@
+-- (@XT,XA,XB,DM@) carries the 2-bit doubleword-permute mask @DM@ at word
+-- bits 1--2 with the 6-bit @XO@ remainder (@2@) at bits 3--8: @DM@ bit 0
+-- selects the low-lane source (@0 = XA@, @1 = XB@) and bit 1 the high-lane
+-- source, so @DM=0@ copies @XA@ and @DM=3@ copies @XB@. The @XT@ high bit
+-- rides at word bit 0 (there is no record form: a set bit 0 is the high
+-- register bit, never @Rc@), the @XA@\/@XB@ high bits stay at bits 9\/10,
+-- and every @DM@ in @0..3@ is valid while anything else fails closed at
+-- encode time. @PXVMADDADP@ (@XO=39@) is the type-A fused multiply-add
+-- @XT <- XA*XB+XT@ lane-wise in double precision; the oracle models it
+-- with two host roundings (multiply, then add) and pins that deviation
+-- from single-rounding hardware in the differential suite. @PXVCMPGEDP@
+-- (@XO=78@) is the ordered greater-or-equal compare: each lane is
+-- all-ones when @XA >= XB@ on finite-or-infinite doubles and zero
+-- otherwise (@NaN@ lanes compare false). @PMTVSRWS@ (@PO=31@, @XO=178@,
+-- @RB=2@) moves the low 32 bits of a GPR into every word element of a
+-- @VS0@..@VS63@ register; the @RB=2@ selector shares the @MTVSRD@
+-- extended opcode while @RB=0@ stays @MTVSRD@ and every other @RB@ value
+-- (including @RB=1@) fails closed, preserving the Slice 4 reserved-field
+-- refusal.
+-- (See Note [PowerPC64 VSX quadword SIMD].)
+--
+-- Note [PowerPC64 dynamic JMP_SLOT/RELATIVE relocations]:
+-- Slice 7 models the two ELFv2 dynamic relocation classes applied by the
+-- shared-object loader
+-- (See Note [PowerPC64 dynamic shared objects]): @RK_JMP_SLOT@
+-- (@R_PPC64_JMP_SLOT=21@) binds a @.got@ slot to a dynamic symbol address,
+-- and @RK_RELATIVE@ (@R_PPC64_RELATIVE=22@) rebases a @.got@ slot holding
+-- a link-base-0 address by adding the load base. Both fail closed in
+-- 'resolveReloc' (a static link never carries dynamic relocations) and
+-- are applied by 'resolveDynReloc' (@RELATIVE@: @base + addend@;
+-- @JMP_SLOT@: the resolved symbol address); the static relocation-section
+-- validator refuses both.
+-- (See Note [PowerPC64 dynamic shared objects].)
+--
 -- Note [PowerPC64 ELFv2 multi-argument spills]:
 -- A Slice 2 call passes the first eight doublewords in @%r3@..@%r10@ and
 -- the first thirteen doubles in @%f1@..@%f13@. The caller reserves the
@@ -255,6 +301,7 @@ module Ppc64BinaryEncode
   , PpcInstr (..)
   , PEnc (..)
   , PRelocKind (..)
+  , DynRela (..)
   , encodeInstr
   , encodeProc
   , collectLabels
@@ -273,6 +320,7 @@ module Ppc64BinaryEncode
   , relocNumber
   , resolveReloc
   , resolvePrefReloc
+  , resolveDynReloc
   ) where
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
@@ -444,6 +492,10 @@ data PpcInstr
   | PXVADDDP !VReg !VReg !VReg -- ^ @XT,XA,XB@: lane-wise @XT <- XA+XB@ (double-precision pairs)
   | PXVMULDP !VReg !VReg !VReg -- ^ @XT,XA,XB@: lane-wise @XT <- XA*XB@ (double-precision pairs)
   | PXXLXOR !VReg !VReg !VReg -- ^ @XT,XA,XB@: @XT <- XA^XB@ (128-bit patterns)
+  | PXXPERMDI !VReg !VReg !VReg !Int -- ^ @XT,XA,XB,DM@: lane permute, @DM@ 2-bit source mask
+  | PXVMADDADP !VReg !VReg !VReg -- ^ @XT,XA,XB@: lane-wise @XT <- XA*XB+XT@ (double-precision pairs)
+  | PXVCMPGEDP !VReg !VReg !VReg -- ^ @XT,XA,XB@: lane-wise @XT <- (XA>=XB) ? -1 : 0@ (ordered double compare)
+  | PMTVSRWS !VReg !Reg -- ^ @XT,RA@: splat @RA[32:63]@ into every word of @XT@
   | PFRSP !FReg !FReg -- ^ @FRT,FRB@: round double to single precision
   | PFCTIWZ !FReg !FReg -- ^ @FRT,FRB@: convert double to 32-bit int, round to zero
   | PMFVSRD !Reg !FReg -- ^ @RT,XS@: move VSX scalar double bits to GPR
@@ -485,6 +537,8 @@ data PRelocKind
   | RK_TPREL16_HA -- ^ @R_PPC64_TPREL16_HA@: TP-relative high adjusted
   | RK_TPREL16_LO -- ^ @R_PPC64_TPREL16_LO@: TP-relative low, D-form
   | RK_GOT_TPREL16_DS -- ^ @R_PPC64_GOT_TPREL16_DS@: TP GOT slot, DS-form
+  | RK_JMP_SLOT -- ^ @R_PPC64_JMP_SLOT@: dynamic @.got@ binding to a symbol
+  | RK_RELATIVE -- ^ @R_PPC64_RELATIVE@: dynamic @.got@ rebase by the load base
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | 'True' for hardware-valid register numbers.
@@ -649,6 +703,29 @@ encVA xo (VReg t) (VReg a) (VReg b)
       .|. (fromIntegral ((a `shiftR` 5) .&. 1) `shiftL` 9)
       .|. (fromIntegral ((b `shiftR` 5) .&. 1) `shiftL` 10)
 
+-- | @PO=60@ VSX permute skeleton: the 2-bit @DM@ mask at bits 1--2, the
+-- 6-bit @XO@ remainder (@2@) at bits 3--8, the @XA@\/@XB@ high bits at
+-- word bits 9\/10, and the @XT@ high bit at word bit 0 (there is no
+-- record form: a set bit 0 selects @VS32@..@VS63@, never @Rc@)
+-- (See Note [PowerPC64 VSX permute/compare/FMA]).
+encVAp :: VReg -> VReg -> VReg -> Int -> Maybe PEnc
+encVAp (VReg t) (VReg a) (VReg b) dm
+  | not (validVReg (VReg t)) = Nothing
+  | not (validVReg (VReg a)) = Nothing
+  | not (validVReg (VReg b)) = Nothing
+  | dm < 0 || dm > 3 = Nothing
+  | otherwise = Just (PWord (le32 word))
+  where
+    word = ((60 :: Word32) `shiftL` 26)
+      .|. (fromIntegral (t .&. 31) `shiftL` 21)
+      .|. (fromIntegral (a .&. 31) `shiftL` 16)
+      .|. (fromIntegral (b .&. 31) `shiftL` 11)
+      .|. ((2 :: Word32) `shiftL` 3)
+      .|. (fromIntegral dm `shiftL` 1)
+      .|. (fromIntegral ((t `shiftR` 5) .&. 1))
+      .|. (fromIntegral ((a `shiftR` 5) .&. 1) `shiftL` 9)
+      .|. (fromIntegral ((b `shiftR` 5) .&. 1) `shiftL` 10)
+
 -- | @PO=63@ conversion skeleton (@FCFID@\/@FCTIDZ@): the middle @FRA@
 -- field reads zero.
 encFCVT :: Word16 -> FReg -> FReg -> Maybe PEnc
@@ -777,6 +854,17 @@ encodeInstr i = case i of
   PXVADDDP t a b -> fmap Just (encVA 33 t a b)
   PXVMULDP t a b -> fmap Just (encVA 49 t a b)
   PXXLXOR t a b -> fmap Just (encVA 97 t a b)
+  PXXPERMDI t a b dm -> fmap Just (encVAp t a b dm)
+  PXVMADDADP t a b -> fmap Just (encVA 39 t a b)
+  PXVCMPGEDP t a b -> fmap Just (encVA 78 t a b)
+  PMTVSRWS (VReg t) s
+    | t < 0 || t > 63 || not (validReg s) -> Nothing
+    | otherwise -> Just (Just (PWord (le32
+        ((31 :: Word32) `shiftL` 26
+          .|. fromIntegral t `shiftL` 21
+          .|. fromIntegral (regNum s) `shiftL` 16
+          .|. (2 :: Word32) `shiftL` 11
+          .|. (178 :: Word32) `shiftL` 1))))
   PFRSP t b -> fmap Just (encFCVT 12 t b)
   PFCTIWZ t b -> fmap Just (encFCVT 15 t b)
   PMFVSRD t f
@@ -964,6 +1052,8 @@ relocNumber k = case k of
   RK_TPREL16_HA -> 72
   RK_TPREL16_LO -> 70
   RK_GOT_TPREL16_DS -> 87
+  RK_JMP_SLOT -> 21
+  RK_RELATIVE -> 22
 
 -- | Resolve a PC-relative prefixed relocation against its prefix and
 -- suffix templates, returning the full patched 8-byte little-endian
@@ -1018,10 +1108,50 @@ resolvePrefReloc pref suff site target = do
 -- (See Note [PowerPC64 TLS thread-pointer sequences]). Fails closed on
 -- misaligned or out-of-range targets. 'RK_PCREL34' needs a prefix\/suffix
 -- pair and is resolved by 'resolvePrefReloc' instead.
+-- | One dynamic @.got@ relocation of a shared object: the slot byte offset
+-- within @.got@, the dynamic class, the symbol (empty for @RK_RELATIVE@)
+-- and the addend (@RK_RELATIVE@: the link-base-0 slot value;
+-- @RK_JMP_SLOT@: unused zero)
+-- (See Note [PowerPC64 dynamic JMP_SLOT/RELATIVE relocations]).
+data DynRela = DynRela
+  { dynRelaOff :: !Int
+  , dynRelaKind :: !PRelocKind
+  , dynRelaSym :: !String
+  , dynRelaAddend :: !Word64
+  } deriving (Eq, Show)
+
+-- | Apply a dynamic relocation at load time: @RK_RELATIVE@ rebases the
+-- link-base-0 slot value by adding the load @base@, @RK_JMP_SLOT@
+-- resolves to the @target@ symbol address. Every static class fails
+-- closed: static links never carry dynamic relocations and vice versa
+-- (See Note [PowerPC64 dynamic JMP_SLOT/RELATIVE relocations]).
+resolveDynReloc :: PRelocKind -> Word64 -> Word64 -> Either String Word64
+resolveDynReloc kind base val = case kind of
+  RK_RELATIVE -> Right (base + val)
+  RK_JMP_SLOT -> Right val
+  RK_REL24 ->
+    Left "ppc64: REL24 is not a dynamic relocation (see resolveReloc)"
+  RK_TOC16_HA ->
+    Left "ppc64: TOC16_HA is not a dynamic relocation (see resolveReloc)"
+  RK_TOC16_LO_DS ->
+    Left "ppc64: TOC16_LO_DS is not a dynamic relocation (see resolveReloc)"
+  RK_PCREL34 ->
+    Left "ppc64: PCREL34 is not a dynamic relocation (see resolvePrefReloc)"
+  RK_TPREL16_HA ->
+    Left "ppc64: TPREL16_HA is not a dynamic relocation (see resolveReloc)"
+  RK_TPREL16_LO ->
+    Left "ppc64: TPREL16_LO is not a dynamic relocation (see resolveReloc)"
+  RK_GOT_TPREL16_DS ->
+    Left "ppc64: GOT_TPREL16_DS is not a dynamic relocation (see resolveReloc)"
+
 resolveReloc :: PRelocKind -> Word32 -> Word64 -> Word64 -> Either String [Word8]
 resolveReloc kind tmpl site target = case kind of
   RK_PCREL34 ->
     Left "ppc64: PCREL34 needs a prefixed template pair (see resolvePrefReloc)"
+  RK_JMP_SLOT ->
+    Left "ppc64: JMP_SLOT needs a dynamic loader (see resolveDynReloc)"
+  RK_RELATIVE ->
+    Left "ppc64: RELATIVE needs a dynamic loader (see resolveDynReloc)"
   RK_REL24 -> do
     let d = toInteger target - toInteger site
     if d `mod` 4 /= 0

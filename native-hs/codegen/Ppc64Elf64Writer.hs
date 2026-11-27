@@ -21,6 +21,37 @@
 -- @.eh_frame@ FDEs carrying DWARF CFA\/callee-save restore programs
 -- (See Note [PowerPC64 Full5 objects carry localentry and CFI]).
 --
+-- Slice 7 adds shared objects: deterministic little-endian @ET_DYN@
+-- images with @.got@\/@.plt@\/@.rela.dyn@ plus a dynamic symbol table
+-- (See Note [PowerPC64 dynamic shared objects]).
+--
+-- Note [PowerPC64 dynamic shared objects]:
+-- A Slice 7 shared object is a deterministic little-endian @ET_DYN@
+-- (@e_type = 3@, @EM_PPC64@, @EF_PPC64_ABI@) image with eight sections:
+-- @"", @.text@, @.got@, @.plt@, @.rela.dyn@, @.dynsym@, @.dynstr@ and
+-- @.shstrtab@. Every section file offset is 8-aligned and the
+-- link-base-0 virtual address of a section is its file offset minus the
+-- 64-byte ELF header; 'Ppc64SimOracle.loadProcDyn' adds the load base
+-- (the slide) to those addresses. @.text@ holds framed kernels plus
+-- PC-relative GOT loads; intra-object branches resolve statically at
+-- emit time while calls to imports bind to @.plt@ stubs, exactly as a
+-- static link of a @-fPIC@ object binds calls to PLT entries. Each
+-- @.plt@ stub is 16 bytes (@PPLD_PC %r12,slot@, @MTCTR %r12@, @BCTR@)
+-- loading its slot address from @.got@ through an emit-resolved
+-- PC-relative pair. @.got@ slots are 8 bytes: @GotRelative@ slots hold
+-- a link-base-0 @.text@ offset (rebased by @R_PPC64_RELATIVE@) and
+-- @GotJump@ slots hold zero (bound by @R_PPC64_JMP_SLOT@ to a defined
+-- export or an import). @.rela.dyn@ carries exactly one entry per slot
+-- (an 8-aligned offset inside @.got@, @RELATIVE@ with symbol zero and
+-- the link-base-0 value as addend, @JMP_SLOT@ with a defined or imported
+-- @FUNC@ symbol and zero addend) and @.dynsym@ carries the null symbol,
+-- one @GLOBAL FUNC@ entry per export (with the ELFv2 local-entry
+-- @st_other@) and one @UNDEF FUNC@ entry per import. Unaligned @.got@
+-- entries, duplicate dynamic symbols, overlapping slots and truncated
+-- @.rela.dyn@ blobs fail closed at emit or verify time.
+-- (See Note [PowerPC64 dynamic JMP_SLOT/RELATIVE relocations] in
+-- Ppc64BinaryEncode).
+--
 -- A Slice 1 object carries @.text@ (100% Slice 1 instructions, 4-byte
 -- aligned), @.rela.text@ (one entry per branch relocation plus any
 -- caller-supplied synthetic entries, e.g. @TOC16@ probes), @.symtab@
@@ -62,18 +93,27 @@ module Ppc64Elf64Writer
   , emitPpc64ObjFull5
   , verifyPpc64ObjFull5
   , verifyPpc64Relas
+  , GotKind (..)
+  , PpcDynObject (..)
+  , emitPpc64DynObj
+  , verifyPpc64DynObj
+  , assembleText
   ) where
 
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
+import Data.List (sortBy)
+import Data.Ord (comparing)
 import Data.Word (Word8, Word16, Word32, Word64)
 
 import Ppc64BinaryEncode
   ( PpcInstr (..)
   , PEnc (..)
   , PRelocKind (..)
+  , DynRela (..)
+  , r12
   , encodeProc
   , collectLabels
   , localEntryStOther
@@ -956,6 +996,10 @@ emitPpc64ObjFull funcs absSyms extSyms = do
             (RK_TPREL16_LO, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
             (RK_GOT_TPREL16_DS, Nothing) ->
               Right (bytes, kept ++ [(off, kind, sym)])
+            (RK_JMP_SLOT, Nothing) ->
+              Left "emitPpc64Obj: dynamic relocation in static object"
+            (RK_RELATIVE, Nothing) ->
+              Left "emitPpc64Obj: dynamic relocation in static object"
             (_, Just _) -> Left "emitPpc64Obj: TOC symbol must be absolute"
         wordAt :: [Word8] -> Int -> Word32
         wordAt bs off =
@@ -993,6 +1037,10 @@ emitPpc64ObjFull funcs absSyms extSyms = do
       RK_TPREL16_HA -> requireAbs sym
       RK_TPREL16_LO -> requireAbs sym
       RK_GOT_TPREL16_DS -> requireAbs sym
+      RK_JMP_SLOT ->
+        Left "emitPpc64Obj: dynamic relocation in static object"
+      RK_RELATIVE ->
+        Left "emitPpc64Obj: dynamic relocation in static object"
       where
         requireAbs s = case (lookup s funcOffs, lookup s absSyms) of
           (Just _, _) ->
@@ -1675,6 +1723,10 @@ emitPpc64ObjFull5 funcs absSyms extSyms localEntries = do
               Left "emitPpc64Obj: TLS symbol must be absolute"
             (RK_GOT_TPREL16_DS, Just _) ->
               Left "emitPpc64Obj: TLS symbol must be absolute"
+            (RK_JMP_SLOT, Nothing) ->
+              Left "emitPpc64Obj: dynamic relocation in static object"
+            (RK_RELATIVE, Nothing) ->
+              Left "emitPpc64Obj: dynamic relocation in static object"
             (_, Just _) -> Left "emitPpc64Obj: TOC symbol must be absolute"
         wordAt :: [Word8] -> Int -> Word32
         wordAt bs off =
@@ -1712,6 +1764,10 @@ emitPpc64ObjFull5 funcs absSyms extSyms localEntries = do
       RK_TPREL16_HA -> requireTlsAbs sym
       RK_TPREL16_LO -> requireTlsAbs sym
       RK_GOT_TPREL16_DS -> requireTlsAbs sym
+      RK_JMP_SLOT ->
+        Left "emitPpc64Obj: dynamic relocation in static object"
+      RK_RELATIVE ->
+        Left "emitPpc64Obj: dynamic relocation in static object"
       where
         requireAbs s = case (lookup s funcOffs, lookup s absSyms) of
           (Just _, _) ->
@@ -1972,8 +2028,10 @@ verifyPpc64ObjFull5 bs frames = do
 -- multi-object link step does before resolving entries: every offset
 -- must be 4-aligned and its patched width (4 bytes, or 8 for a
 -- @RK_PCREL34@ prefixed pair) must lie inside @.text@; every symbol must
--- be non-empty. Corrupt relocation sections fail closed here instead of
--- silently linking (See Note [PowerPC64 TOC-to-PCREL relaxation]).
+-- be non-empty. Dynamic relocations (@RK_JMP_SLOT@, @RK_RELATIVE@) never
+-- belong to a static section and fail closed here. Corrupt relocation
+-- sections fail closed here instead of silently linking
+-- (See Note [PowerPC64 TOC-to-PCREL relaxation]).
 verifyPpc64Relas :: Int -> [(Int, PRelocKind, String, Word64)]
   -> Either String ()
 verifyPpc64Relas textLen relas = mapM_ check relas
@@ -1987,13 +2045,767 @@ verifyPpc64Relas textLen relas = mapM_ check relas
         then Left "ppc64-elf: rela offset misaligned"
         else Right ()
       let width = case kind of
-            RK_REL24 -> 4
-            RK_TOC16_HA -> 4
-            RK_TOC16_LO_DS -> 4
-            RK_PCREL34 -> 8
-            RK_TPREL16_HA -> 4
-            RK_TPREL16_LO -> 4
-            RK_GOT_TPREL16_DS -> 4
-      if off < 0 || off + width > textLen
-        then Left "ppc64-elf: rela offset out of .text"
+            RK_REL24 -> Just 4
+            RK_TOC16_HA -> Just 4
+            RK_TOC16_LO_DS -> Just 4
+            RK_PCREL34 -> Just 8
+            RK_TPREL16_HA -> Just 4
+            RK_TPREL16_LO -> Just 4
+            RK_GOT_TPREL16_DS -> Just 4
+            RK_JMP_SLOT -> Nothing
+            RK_RELATIVE -> Nothing
+      case width of
+        Nothing ->
+          Left "ppc64-elf: dynamic relocation in static section"
+        Just w ->
+          if off < 0 || off + w > textLen
+            then Left "ppc64-elf: rela offset out of .text"
+            else Right ()
+
+-- ---------------------------------------------------------------------------
+-- Slice 7: ELF64 ET_DYN shared objects with .got/.plt/.rela.dyn.
+-- ---------------------------------------------------------------------------
+
+-- | A @.got@ slot specification: the slot name, its byte offset within
+-- @.got@, and its dynamic class. @GotRelative@ slots hold a link-base-0
+-- @.text@ offset (rebased by the loader through @R_PPC64_RELATIVE@);
+-- @GotJump@ slots name the dynamic symbol bound at load through
+-- @R_PPC64_JMP_SLOT@ (a defined export or an import)
+-- (See Note [PowerPC64 dynamic shared objects]).
+data GotKind
+  = GotRelative !Int
+  | GotJump !String
+  deriving (Eq, Show)
+
+-- | A verified shared object: raw @.text@, defined functions
+-- @(name, offset, size)@, the link-base-0 @.got@\/@.plt@ addresses with
+-- their bytes, the dynamic relocations, the defined symbol values and
+-- the imports
+-- (See Note [PowerPC64 dynamic shared objects]).
+data PpcDynObject = PpcDynObject
+  { pdoText :: ![Word8]
+  , pdoFuncs :: ![(String, Int, Int)]
+  , pdoGotLink :: !Int
+  , pdoGot :: ![Word8]
+  , pdoPltLink :: !Int
+  , pdoPlt :: ![Word8]
+  , pdoRelas :: ![DynRela]
+  , pdoSyms :: ![(String, Word64)]
+  , pdoImports :: ![String]
+  } deriving (Eq, Show)
+
+-- | @.dynstr@\/@.shstrtab@ name tables for shared objects.
+buildDynShstrtab :: B.ByteString
+buildDynShstrtab = B.pack (0 : concatMap sectionName
+  [".text", ".got", ".plt", ".rela.dyn", ".dynsym", ".dynstr", ".shstrtab"])
+  where
+    sectionName s = map (fromIntegral . fromEnum) s ++ [0]
+
+-- | @.dynsym@ bytes: the null symbol, one @GLOBAL FUNC@ entry per
+-- defined symbol (with the ELFv2 local-entry @st_other@), then one
+-- @UNDEF FUNC@ entry per import.
+buildDynSymtab
+  :: [(String, Word64, Word64, Word8)] -> [String] -> B.ByteString
+  -> Either String B.ByteString
+buildDynSymtab defSyms impSyms strtab = do
+  defEnts <- mapM defEnt defSyms
+  impEnts <- mapM impEnt impSyms
+  Right (BL.toStrict (BB.toLazyByteString (mconcat
+    ([ symentOther 0 0 0 0 0 0 0 ] ++ defEnts ++ impEnts))))
+  where
+    defEnt (name, value, size, other) = do
+      off <- strOff strtab name
+      Right (symentOther off 1 2 other 1 value size)
+    impEnt name = do
+      off <- strOff strtab name
+      Right (symentOther off 1 2 0 0 0 0)
+
+-- | Emit a shared (@ET_DYN@) object
+-- (See Note [PowerPC64 dynamic shared objects]). @gotSpecs@ maps slot
+-- names to byte offsets and dynamic classes (offsets must be 8-aligned
+-- and disjoint); @pltSyms@ names the @GotJump@ slots receiving a 16-byte
+-- @.plt@ stub, in stub order; @exports@ maps every defined function to
+-- its local-entry value (@0@ or @8@) exactly once; @imports@ are @UNDEF@
+-- externals, disjoint from the defined functions. Intra-object branches
+-- resolve statically, calls to imports bind to their @.plt@ stubs, and
+-- @PPLD_PC@ references must name @.got@ slots. No timestamps: output is
+-- a pure function of the inputs.
+emitPpc64DynObj
+  :: [(String, [PpcInstr])]
+  -> [(String, Int, GotKind)]
+  -> [String]
+  -> [(String, Int)]
+  -> [String]
+  -> Either String B.ByteString
+emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
+  (text, funcExts, branchRelas) <- assembleText funcs
+  let textLen = length text
+      funcOffs = [(n, off) | (n, off, _) <- funcExts]
+  defSyms <- checkDynExports funcExts exports
+  checkDynImports funcOffs imports
+  checkGotSpecs funcOffs exports imports gotSpecs
+  mapM_ (checkPltSlot gotSpecs) pltSyms
+  if null gotSpecs
+    then Left "emitPpc64Obj: shared object needs a .got slot"
+    else Right ()
+  if length pltSyms /= length (nubPlt pltSyms)
+    then Left "emitPpc64Obj: duplicate .plt stub"
+    else Right ()
+  if null pltSyms
+    then Left "emitPpc64Obj: shared object needs a .plt stub"
+    else Right ()
+  let gotLink = alignUp textLen 8
+      gotSize = maximum [off + 8 | (_, off, _) <- gotSpecs]
+      pltLink = alignUp (gotLink + gotSize) 8
+      pltAddrs = [(s, pltLink + i * 16) | (s, i) <- zip pltSyms [0 :: Int ..]]
+      gotOffs = [(n, off) | (n, off, _) <- gotSpecs]
+  textBytes <- linkLocalDyn funcOffs gotOffs gotLink pltAddrs text branchRelas
+  stubBytes <- mapM (stubFor gotOffs gotLink pltAddrs) pltSyms
+  let gotBytes = buildGot gotSize gotSpecs
+      pltBytes = concat stubBytes
+      pltSize = length pltBytes
+      dynRelas = [(gotLink + off, kind, sym, addend)
+                 | (_, off, gk) <- gotSpecs
+                 , let (kind, sym, addend) = dynRelaOf gk]
+      strtab = buildStrtab
+        ([n | (n, _, _, _) <- defSyms] ++ imports)
+      shstrtab = buildDynShstrtab
+      nSyms = 1 + length defSyms + length imports
+      symSize = nSyms * 24
+      relaSize = length dynRelas * 24
+      offText = 64
+      offGot = alignUp (offText + textLen) 8
+      offPlt = alignUp (offGot + gotSize) 8
+      offRela = alignUp (offPlt + pltSize) 8
+      offSym = alignUp (offRela + relaSize) 8
+      offStr = offSym + symSize
+      offShstr = offStr + B.length strtab
+      offShdr = alignUp (offShstr + B.length shstrtab) 8
+      symIdx name
+        | null name = Just 0
+        | otherwise = case (defPos name defSyms, impPos name imports) of
+            (Just i, _) -> Just (1 + i)
+            (Nothing, Just j) -> Just (1 + length defSyms + j)
+            (Nothing, Nothing) -> Nothing
+  symTab <- buildDynSymtab
+    [(n, v, s, o) | (n, v, s, o) <- defSyms] imports strtab
+  relaBytes <- buildRela dynRelas symIdx
+  let hdr = mconcat
+        [ BB.byteString (B.pack
+            [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0])
+        , BB.byteString (B.replicate 8 0)
+        , w16 3 -- e_type ET_DYN
+        , w16 21 -- e_machine EM_PPC64
+        , w32 1 -- e_version
+        , w64 0 -- e_entry (loader resolves symbols)
+        , w64 0 -- e_phoff (none)
+        , w64 (fromIntegral offShdr) -- e_shoff
+        , w32 2 -- e_flags EF_PPC64_ABI
+        , w16 64 -- e_ehsize
+        , w16 0 -- e_phentsize
+        , w16 0 -- e_phnum
+        , w16 64 -- e_shentsize
+        , w16 8 -- e_shnum
+        , w16 7 -- e_shstrndx
+        ]
+      padTo n bs = bs `B.append` B.replicate (n - B.length bs) 0
+      body0 = BL.toStrict (BB.toLazyByteString hdr)
+      body1 = padTo offText body0 `B.append` B.pack textBytes
+      body2 = padTo offGot body1 `B.append` B.pack gotBytes
+      body3 = padTo offPlt body2 `B.append` B.pack pltBytes
+      body4 = padTo offRela body3 `B.append` relaBytes
+      body5 = padTo offSym body4 `B.append` symTab
+      body6 = padTo offStr body5 `B.append` strtab
+      body7 = padTo offShstr body6 `B.append` shstrtab
+      body8 = padTo offShdr body7
+      shdr = mconcat
+        [ shent 0 0 0 0 0 0 0 0 0 0
+        , shent (shNameOff shstrtab ".text") 1 6
+            0 (fromIntegral offText)
+            (fromIntegral textLen) 0 0 16 0
+        , shent (shNameOff shstrtab ".got") 1 3
+            (fromIntegral gotLink) (fromIntegral offGot)
+            (fromIntegral gotSize) 0 0 8 0
+        , shent (shNameOff shstrtab ".plt") 1 6
+            (fromIntegral pltLink) (fromIntegral offPlt)
+            (fromIntegral pltSize) 0 0 8 0
+        , shent (shNameOff shstrtab ".rela.dyn") 9 2
+            (fromIntegral (offRela - 64)) (fromIntegral offRela)
+            (fromIntegral relaSize) 5 0 8 24
+        , shent (shNameOff shstrtab ".dynsym") 11 2
+            (fromIntegral (offSym - 64)) (fromIntegral offSym)
+            (fromIntegral symSize) 6 1 8 24
+        , shent (shNameOff shstrtab ".dynstr") 3 2
+            (fromIntegral (offStr - 64)) (fromIntegral offStr)
+            (fromIntegral (B.length strtab)) 0 0 1 0
+        , shent (shNameOff shstrtab ".shstrtab") 3 0
+            0 (fromIntegral offShstr)
+            (fromIntegral (B.length shstrtab)) 0 0 1 0
+        ]
+  if B.length body8 /= offShdr
+    then Left "emitPpc64Obj: layout size mismatch"
+    else Right ()
+  Right (body8 `B.append` BL.toStrict (BB.toLazyByteString shdr))
+  where
+    -- | Exact-coverage export table: every defined function exactly
+    -- once, each entry @0@ or @8@. Returns the defined symbols as
+    -- @(name, value, size, st_other)@ in export order
+    -- (See Note [PowerPC64 ELFv2 local entry points] in
+    -- Ppc64BinaryEncode).
+    checkDynExports :: [(String, Int, Int)] -> [(String, Int)]
+      -> Either String [(String, Word64, Word64, Word8)]
+    checkDynExports funcExts exps = do
+      let names = [n | (n, _, _) <- funcExts]
+          given = [n | (n, _) <- exps]
+      if any (\n -> length (filter (== n) given) > 1) given
+        then Left "emitPpc64Obj: duplicate dynamic export"
         else Right ()
+      if any (\n -> length (filter (== n) given) /= 1) names
+        then Left "emitPpc64Obj: exports must cover every function exactly once"
+        else Right ()
+      mapM_ checkEntry exps
+      mapM toSym exps
+      where
+        checkEntry (n, v) = do
+          if any (\(m, _, _) -> m == n) funcExts
+            then Right ()
+            else Left ("emitPpc64Obj: export of unknown function " ++ n)
+          if v == 0 || v == 8
+            then Right ()
+            else Left ("emitPpc64Obj: bad export localentry for " ++ n)
+        toSym (n, e) = do
+          (off, size) <- maybe
+            (Left ("emitPpc64Obj: export of unknown function " ++ n)) Right
+            (lookup n [(m, (o, s)) | (m, o, s) <- funcExts])
+          other <- maybe
+            (Left ("emitPpc64Obj: bad export localentry for " ++ n)) Right
+            (localEntryStOther e)
+          Right (n, fromIntegral off, fromIntegral size, other)
+    -- | Imports are @UNDEF@ externals: unique and disjoint from the
+    -- defined functions.
+    checkDynImports :: [(String, Int)] -> [String] -> Either String ()
+    checkDynImports funcOffs imps = mapM_ checkOne imps
+      where
+        checkOne s = do
+          if any ((== s) . fst) funcOffs
+            then Left ("emitPpc64Obj: import collides with function " ++ s)
+            else Right ()
+          if length (filter (== s) imps) /= 1
+            then Left ("emitPpc64Obj: duplicate dynamic import " ++ s)
+            else Right ()
+    -- | Slot offsets must be 8-aligned and disjoint, names unique;
+    -- @GotRelative@ targets must be defined functions and @GotJump@
+    -- targets must be dynamic symbols (an export or an import).
+    checkGotSpecs :: [(String, Int)] -> [(String, Int)] -> [String]
+      -> [(String, Int, GotKind)] -> Either String ()
+    checkGotSpecs funcOffs exps imps specs = do
+      mapM_ checkOne specs
+      if any (\n -> length [m | (m, _, _) <- specs, m == n] /= 1)
+        [n | (n, _, _) <- specs]
+        then Left "emitPpc64Obj: duplicate .got slot"
+        else Right ()
+      checkOverlap (sortBy (comparing (\(_, off, _) -> off)) specs)
+      where
+        checkOne (name, off, kind) = do
+          if off < 0 || off `mod` 8 /= 0
+            then Left ("emitPpc64Obj: unaligned .got entry " ++ name)
+            else Right ()
+          case kind of
+            GotRelative v ->
+              if any ((== v) . snd) funcOffs
+                then Right ()
+                else Left
+                  ("emitPpc64Obj: .got relative target is not a function: "
+                    ++ name)
+            GotJump sym ->
+              if any ((== sym) . fst) exps || sym `elem` imps
+                then Right ()
+                else Left ("emitPpc64Obj: unknown dynamic symbol " ++ sym)
+        checkOverlap [] = Right ()
+        checkOverlap [_] = Right ()
+        checkOverlap ((n1, o1, _) : rest@((_, o2, _) : _)) =
+          if o1 + 8 > o2
+            then Left ("emitPpc64Obj: overlapping .got entries at " ++ n1)
+            else checkOverlap rest
+    -- | Every @.plt@ stub serves a @GotJump@ slot.
+    checkPltSlot :: [(String, Int, GotKind)] -> String -> Either String ()
+    checkPltSlot specs sym =
+      case lookup sym [(n, k) | (n, _, k) <- specs] of
+        Just (GotJump _) -> Right ()
+        Just (GotRelative _) ->
+          Left ("emitPpc64Obj: .plt stub needs a JMP_SLOT: " ++ sym)
+        Nothing -> Left ("emitPpc64Obj: .plt stub without .got slot: " ++ sym)
+    -- | Deduplicated stub names for the duplicate-stub check.
+    nubPlt :: [String] -> [String]
+    nubPlt = foldr (\s acc -> if s `elem` acc then acc else s : acc) []
+    -- | The @.rela.dyn@ entry for a @.got@ slot: the dynamic class, the
+    -- symbol (empty for @RELATIVE@) and the addend.
+    dynRelaOf :: GotKind -> (PRelocKind, String, Word64)
+    dynRelaOf (GotRelative v) = (RK_RELATIVE, "", fromIntegral v)
+    dynRelaOf (GotJump s) = (RK_JMP_SLOT, s, 0)
+    -- | Patch intra-object @REL24@ branches (defined functions resolve
+    -- statically, imports bind to their @.plt@ stubs) and @PCREL34@
+    -- references (which must name @.got@ slots). Static TOC\/TLS
+    -- relocations and dynamic classes never arise from the encoder and
+    -- fail closed.
+    linkLocalDyn :: [(String, Int)] -> [(String, Int)] -> Int
+      -> [(String, Int)] -> [Word8]
+      -> [(String, Int, PRelocKind, String)] -> Either String [Word8]
+    linkLocalDyn funcOffs gotOffs gotLink pltAddrs textBytes relas =
+      foldl step (Right textBytes) relas
+      where
+        labelsOf fname =
+          case (lookup fname funcs, lookup fname funcOffs) of
+            (Just is, Just base) ->
+              [(l, base + off) | (l, off) <- collectLabels is]
+            (Just _, Nothing) -> []
+            (Nothing, _) -> []
+        step acc (fname, off, kind, sym) = do
+          bytes <- acc
+          case kind of
+            RK_REL24 -> case lookup sym (labelsOf fname) of
+              Just target -> do
+                patch <- resolveReloc RK_REL24 (wordAt bytes off)
+                  (fromIntegral off) (fromIntegral target)
+                Right (patchAt bytes off patch)
+              Nothing -> case lookup sym funcOffs of
+                Just target -> do
+                  patch <- resolveReloc RK_REL24 (wordAt bytes off)
+                    (fromIntegral off) (fromIntegral target)
+                  Right (patchAt bytes off patch)
+                Nothing -> case lookup sym pltAddrs of
+                  Just stub -> do
+                    patch <- resolveReloc RK_REL24 (wordAt bytes off)
+                      (fromIntegral off) (fromIntegral stub)
+                    Right (patchAt bytes off patch)
+                  Nothing ->
+                    Left ("emitPpc64Obj: undefined symbol " ++ sym)
+            RK_PCREL34 -> case lookup sym gotOffs of
+              Just slotOff -> do
+                let (pref, suff) = wordsAt8 bytes off
+                patch <- resolvePrefReloc pref suff
+                  (fromIntegral off) (fromIntegral (gotLink + slotOff))
+                Right (patchAt8 bytes off patch)
+              Nothing ->
+                Left ("emitPpc64Obj: PC-relative must name a .got slot: "
+                  ++ sym)
+            RK_TOC16_HA ->
+              Left "emitPpc64Obj: TOC16 has no slot in a shared object"
+            RK_TOC16_LO_DS ->
+              Left "emitPpc64Obj: TOC16 has no slot in a shared object"
+            RK_TPREL16_HA ->
+              Left "emitPpc64Obj: TPREL16 has no slot in a shared object"
+            RK_TPREL16_LO ->
+              Left "emitPpc64Obj: TPREL16 has no slot in a shared object"
+            RK_GOT_TPREL16_DS ->
+              Left "emitPpc64Obj: TPREL16 has no slot in a shared object"
+            RK_JMP_SLOT ->
+              Left "emitPpc64Obj: encoder cannot produce JMP_SLOT"
+            RK_RELATIVE ->
+              Left "emitPpc64Obj: encoder cannot produce RELATIVE"
+        wordAt :: [Word8] -> Int -> Word32
+        wordAt bs off =
+          fromIntegral (bytesAt bs off 0)
+            .|. (fromIntegral (bytesAt bs off 1) `shiftL` 8)
+            .|. (fromIntegral (bytesAt bs off 2) `shiftL` 16)
+            .|. (fromIntegral (bytesAt bs off 3) `shiftL` 24)
+        wordsAt8 :: [Word8] -> Int -> (Word32, Word32)
+        wordsAt8 bs off = (wordAt bs off, wordAt bs (off + 4))
+        bytesAt :: [Word8] -> Int -> Int -> Word8
+        bytesAt bs off k = case drop (off + k) bs of
+          (b : _) -> b
+          [] -> 0
+        patchAt :: [Word8] -> Int -> [Word8] -> [Word8]
+        patchAt bs off patch =
+          take off bs ++ patch ++ drop (off + 4) bs
+        patchAt8 :: [Word8] -> Int -> [Word8] -> [Word8]
+        patchAt8 bs off patch =
+          take off bs ++ patch ++ drop (off + 8) bs
+    -- | One 16-byte @.plt@ stub: an emit-resolved PC-relative load of
+    -- the slot address into @%r12@, then an indirect branch.
+    stubFor :: [(String, Int)] -> Int -> [(String, Int)] -> String
+      -> Either String [Word8]
+    stubFor gotOffs gotLink pltAddrs sym = do
+      slotOff <- maybe
+        (Left ("emitPpc64Obj: missing .got slot " ++ sym)) Right
+        (lookup sym gotOffs)
+      stubOff <- maybe
+        (Left ("emitPpc64Obj: missing .plt stub " ++ sym)) Right
+        (lookup sym pltAddrs)
+      enc <- maybe
+        (Left ("emitPpc64Obj: unencodable plt stub " ++ sym)) Right
+        (encodeProc [PPLD_PC r12 sym, PMTCTR r12, PBCTR])
+      case enc of
+        [(0, PRelocPref RK_PCREL34 _ pref suff)
+         , (8, PWord mtctr), (12, PWord bctr)] -> do
+          patch <- resolvePrefReloc pref suff
+            (fromIntegral stubOff) (fromIntegral (gotLink + slotOff))
+          if length patch /= 8
+            then Left "emitPpc64Obj: bad plt stub patch"
+            else Right ()
+          Right (patch ++ mtctr ++ bctr)
+        _ -> Left ("emitPpc64Obj: bad plt stub encoding " ++ sym)
+    -- | @.got@ image: @GotRelative@ slots hold the link-base-0 @.text@
+    -- offset, @GotJump@ slots hold zero; gaps stay zero-filled.
+    buildGot :: Int -> [(String, Int, GotKind)] -> [Word8]
+    buildGot size specs = foldl patch (replicate size 0) specs
+      where
+        patch acc (_, off, GotRelative v) =
+          take off acc ++ le64 v ++ drop (off + 8) acc
+        patch acc (_, _, GotJump _) = acc
+        le64 :: Int -> [Word8]
+        le64 v = [fromIntegral ((v `shiftR` (8 * k)) .&. 0xFF)
+                 | k <- [0 :: Int .. 7]]
+    defPos name syms = case [i | ((n, _, _, _), i) <- zip syms [0 :: Int ..]
+                             , n == name] of
+      (i : _) -> Just i
+      [] -> Nothing
+    impPos name syms = case [i | (n, i) <- zip syms [0 :: Int ..]
+                               , n == name] of
+      (i : _) -> Just i
+      [] -> Nothing
+
+-- | Verify a shared (@ET_DYN@) object: the eight-section layout, the
+-- dynamic symbol table, the @.rela.dyn@ coverage of @.got@, the @.got@
+-- contents and the @.plt@ stub shapes
+-- (See Note [PowerPC64 dynamic shared objects]). Returns the verified
+-- object plus the @(name, st_other)@ pairs for every defined function.
+-- Fails closed on short files, bad magic\/class\/data\/type\/machine\/
+-- flags, missing sections, bad section linkage, dangling names,
+-- out-of-range relocations, unknown dynamic relocation types,
+-- misaligned @.got@ entries, duplicate dynamic symbols, @.got@
+-- mismatches and malformed @.plt@ stubs.
+verifyPpc64DynObj :: B.ByteString -> Either String (PpcDynObject, [(String, Word8)])
+verifyPpc64DynObj bs = do
+  if B.length bs < 64
+    then Left "ppc64-elf: image too short"
+    else Right ()
+  if B.take 4 bs /= B.pack [0x7F, 0x45, 0x4C, 0x46]
+    then Left "ppc64-elf: bad ELF magic"
+    else Right ()
+  if B.index bs 4 /= 2
+    then Left "ppc64-elf: not ELFCLASS64"
+    else Right ()
+  if B.index bs 5 /= 1
+    then Left "ppc64-elf: not little-endian (ELFDATA2LSB)"
+    else Right ()
+  if B.index bs 6 /= 1
+    then Left "ppc64-elf: bad EI_VERSION"
+    else Right ()
+  eType <- getU16 bs 16
+  if eType /= 3
+    then Left "ppc64-elf: not ET_DYN"
+    else Right ()
+  machine <- getU16 bs 18
+  if machine /= 21
+    then Left "ppc64-elf: not EM_PPC64"
+    else Right ()
+  eFlags <- getU32 bs 48
+  if eFlags /= 2
+    then Left "ppc64-elf: bad e_flags (want EF_PPC64_ABI)"
+    else Right ()
+  shoff64 <- getU64 bs 40
+  shentsize <- getU16 bs 58
+  shnum <- getU16 bs 60
+  shstrndx <- getU16 bs 62
+  if shentsize /= 64
+    then Left "ppc64-elf: bad shentsize"
+    else Right ()
+  if shnum /= 8
+    then Left "ppc64-elf: bad shnum (want 8)"
+    else Right ()
+  if shstrndx /= 7
+    then Left "ppc64-elf: bad shstrndx (want 7)"
+    else Right ()
+  if toInteger shoff64 > toInteger (maxBound :: Int)
+    then Left "ppc64-elf: shoff overflow"
+    else Right ()
+  let shoff = fromIntegral shoff64 :: Int
+  if shoff < 0 || shoff + 8 * 64 > B.length bs
+    then Left "ppc64-elf: section headers outside file"
+    else Right ()
+  shdrs <- mapM (getShdr bs shoff) [0 .. 7]
+  let shAt i = case drop i shdrs of
+        (h : _) -> h
+        [] -> Shdr 0 0 0 0 0 0 0
+      textSh = shAt 1
+      gotSh = shAt 2
+      pltSh = shAt 3
+      relaSh = shAt 4
+      symSh = shAt 5
+      strSh = shAt 6
+  if shType textSh /= 1 || shType gotSh /= 1 || shType pltSh /= 1
+    || shType relaSh /= 9 || shType symSh /= 11 || shType strSh /= 3
+    then Left "ppc64-elf: bad section types"
+    else Right ()
+  if shLink relaSh /= 5 || shInfo relaSh /= 0
+    then Left "ppc64-elf: bad .rela.dyn linkage"
+    else Right ()
+  if shLink symSh /= 6 || shInfo symSh /= 1
+    then Left "ppc64-elf: bad .dynsym linkage"
+    else Right ()
+  textName <- getName bs (shOff (shAt 7)) (fromIntegral (shName textSh))
+  gotName <- getName bs (shOff (shAt 7)) (fromIntegral (shName gotSh))
+  pltName <- getName bs (shOff (shAt 7)) (fromIntegral (shName pltSh))
+  relaName <- getName bs (shOff (shAt 7)) (fromIntegral (shName relaSh))
+  symName <- getName bs (shOff (shAt 7)) (fromIntegral (shName symSh))
+  strName <- getName bs (shOff (shAt 7)) (fromIntegral (shName strSh))
+  if textName /= ".text" || gotName /= ".got" || pltName /= ".plt"
+    || relaName /= ".rela.dyn" || symName /= ".dynsym" || strName /= ".dynstr"
+    then Left "ppc64-elf: bad section names"
+    else Right ()
+  textAddr <- getU64 bs (shoff + 1 * 64 + 16)
+  gotAddr <- getU64 bs (shoff + 2 * 64 + 16)
+  pltAddr <- getU64 bs (shoff + 3 * 64 + 16)
+  relaAddr <- getU64 bs (shoff + 4 * 64 + 16)
+  symAddr <- getU64 bs (shoff + 5 * 64 + 16)
+  strAddr <- getU64 bs (shoff + 6 * 64 + 16)
+  shstrAddr <- getU64 bs (shoff + 7 * 64 + 16)
+  if textAddr /= 0
+    then Left "ppc64-elf: bad .text address"
+    else Right ()
+  if gotAddr /= fromIntegral (shOff gotSh - 64)
+    || pltAddr /= fromIntegral (shOff pltSh - 64)
+    || relaAddr /= fromIntegral (shOff relaSh - 64)
+    || symAddr /= fromIntegral (shOff symSh - 64)
+    || strAddr /= fromIntegral (shOff strSh - 64)
+    then Left "ppc64-elf: bad link-base-0 address"
+    else Right ()
+  if shstrAddr /= 0
+    then Left "ppc64-elf: bad .shstrtab address"
+    else Right ()
+  if shSize textSh == 0 || shSize textSh `mod` 4 /= 0
+    then Left "ppc64-elf: bad .text size"
+    else Right ()
+  if shSize gotSh == 0 || shSize gotSh `mod` 8 /= 0
+    then Left "ppc64-elf: bad .got size"
+    else Right ()
+  if shOff gotSh `mod` 8 /= 0
+    then Left "ppc64-elf: unaligned .got"
+    else Right ()
+  if shSize pltSh == 0 || shSize pltSh `mod` 16 /= 0
+    then Left "ppc64-elf: bad .plt size"
+    else Right ()
+  if shSize relaSh `mod` 24 /= 0
+    then Left "ppc64-elf: bad .rela.dyn size"
+    else Right ()
+  if shSize symSh `mod` 24 /= 0 || shSize symSh < 48
+    then Left "ppc64-elf: bad .dynsym size"
+    else Right ()
+  textBytes <- sliceBs (shOff textSh) (shSize textSh)
+  gotBytes <- sliceBs (shOff gotSh) (shSize gotSh)
+  pltBytes <- sliceBs (shOff pltSh) (shSize pltSh)
+  let gotLink = shOff gotSh - 64
+      pltLink = shOff pltSh - 64
+  (funcDefs, impNames, symNames) <- parseDynSyms
+    (shOff symSh) (shSize symSh) (shOff strSh) (shSize strSh)
+    (shSize textSh)
+  relas <- parseDynRelas
+    (shOff relaSh) (shSize relaSh) symNames gotLink (shSize gotSh)
+    [v | (_, v, _, _) <- funcDefs]
+  let expectedGot = foldl applyGot
+        (replicate (shSize gotSh) 0) relas
+  if B.pack expectedGot /= gotBytes
+    then Left "ppc64-elf: bad .got contents"
+    else Right ()
+  let jmpOffs = [off | DynRela off RK_JMP_SLOT _ _ <- relas]
+      nStubs = shSize pltSh `div` 16
+  mapM_ (checkPltStub (shOff pltSh) pltLink gotLink jmpOffs) [0 .. nStubs - 1]
+  Right (PpcDynObject (B.unpack textBytes)
+    [(n, fromIntegral v, fromIntegral s) | (n, v, s, _) <- funcDefs]
+    gotLink (B.unpack gotBytes) pltLink (B.unpack pltBytes) relas
+    [(n, v) | (n, v, _, _) <- funcDefs] impNames
+    , [(n, o) | (n, _, _, o) <- funcDefs])
+  where
+    sliceBs off size = do
+      if off < 0 || size < 0 || off + size > B.length bs
+        then Left "ppc64-elf: section outside file"
+        else Right (B.take size (B.drop off bs))
+    -- | Parsed dynamic symbols: defined @(name, value, size, other)@,
+    -- import names and the @(index, name)@ table for relocation
+    -- resolution. Index 0 (null) is skipped like the Full verifiers
+    -- skip their null entries.
+    parseDynSyms symOff symSize strTabOff strTabSize textSize = do
+      syms <- go 0 []
+      let funcDefs = [(n, v, s, o)
+                     | (_, n, v, s, t, x, o) <- syms, t == 2, x == 1]
+          impNames = [n | (_, n, _, _, t, x, _) <- syms, t == 2, x == 0]
+          symNames = [(i, n) | (i, n, _, _, _, _, _) <- syms]
+      Right (funcDefs, impNames, symNames)
+      where
+        nSyms = symSize `div` 24
+        go i acc
+          | i >= nSyms = Right (reverse acc)
+          | otherwise = do
+              let base = symOff + i * 24
+              nameOff <- getU32 bs base
+              info <- byteAt (base + 4)
+              other <- byteAt (base + 5)
+              shndx <- getU16 bs (base + 6)
+              value <- getU64 bs (base + 8)
+              size <- getU64 bs (base + 16)
+              name <- if i == 0
+                then Right ""
+                else getName bs strTabOff (fromIntegral nameOff)
+              let bind = info `shiftR` 4
+                  typ = info .&. 0xF
+              if i == 0
+                then go (i + 1) acc
+                else do
+                  if toInteger nameOff >= toInteger strTabSize
+                    then Left "ppc64-elf: symbol name outside dynstr"
+                    else Right ()
+                  if bind /= 1
+                    then Left "ppc64-elf: dynamic symbol not GLOBAL"
+                    else Right ()
+                  if typ /= 2
+                    then Left "ppc64-elf: bad dynamic symbol type"
+                    else Right ()
+                  if shndx == 1
+                    then do
+                      if toInteger value + toInteger size
+                        > toInteger textSize
+                        then Left
+                          ("ppc64-elf: symbol outside .text: " ++ name)
+                        else Right ()
+                      case stOtherLocalEntry other of
+                        Just _ -> Right ()
+                        Nothing -> Left
+                          ("ppc64-elf: reserved local-entry value: " ++ name)
+                    else if shndx == 0
+                      then do
+                        if value /= 0 || size /= 0
+                          then Left "ppc64-elf: UNDEF symbol must be empty"
+                          else Right ()
+                        if other /= 0
+                          then Left "ppc64-elf: UNDEF symbol with local entry"
+                          else Right ()
+                      else Left "ppc64-elf: bad dynamic symbol section"
+                  if any (\(j, n, _, _, _, _, _) -> j /= i && n == name) acc
+                    then Left "ppc64-elf: duplicate dynamic symbol"
+                    else Right ()
+                  go (i + 1) ((i, name, value, size, typ, shndx, other) : acc)
+        byteAt p
+          | p < 0 || p >= B.length bs = Left "ppc64-elf: out of bounds (u8)"
+          | otherwise = Right (B.index bs p)
+    -- | Parsed dynamic relocations. The file offset is a link-base-0
+    -- address: relativize by @gotLink@ to the slot offset, which must
+    -- be 8-aligned inside @.got@ and name a slot exactly once;
+    -- @RELATIVE@ entries carry symbol zero and a defined-function
+    -- addend, @JMP_SLOT@ entries a dynamic symbol and zero addend.
+    parseDynRelas relaOff relaSize symNames gotLink gotSize defVals = go 0 []
+      where
+        nRelas = relaSize `div` 24
+        go i acc
+          | i >= nRelas = Right (reverse acc)
+          | otherwise = do
+              let base = relaOff + i * 24
+              off64 <- getU64 bs base
+              info <- getU64 bs (base + 8)
+              addend <- getU64 bs (base + 16)
+              let symIdx = fromIntegral (info `shiftR` 32) :: Int
+                  typ = fromIntegral (info .&. 0xFFFFFFFF) :: Word32
+              if toInteger off64 > toInteger (maxBound :: Int)
+                then Left "ppc64-elf: rela offset overflow"
+                else Right ()
+              let off = fromIntegral off64 :: Int
+                  slot = off - gotLink
+              if slot `mod` 8 /= 0
+                then Left "ppc64-elf: dynamic slot unaligned"
+                else Right ()
+              if slot < 0 || slot + 8 > gotSize
+                then Left "ppc64-elf: dynamic slot outside .got"
+                else Right ()
+              kind <- classifyDyn typ
+              name <- case kind of
+                RK_RELATIVE ->
+                  if symIdx == 0
+                    then Right ""
+                    else Left "ppc64-elf: RELATIVE rela with nonzero symbol"
+                RK_JMP_SLOT -> case lookup symIdx symNames of
+                  Just n -> Right n
+                  Nothing -> Left "ppc64-elf: JMP_SLOT symbol out of range"
+                _ -> Left "ppc64-elf: unknown dynamic rela type"
+              case kind of
+                RK_RELATIVE ->
+                  if addend `elem` defVals
+                    then Right ()
+                    else Left
+                      "ppc64-elf: RELATIVE addend is not a defined function"
+                RK_JMP_SLOT ->
+                  if addend == 0
+                    then Right ()
+                    else Left "ppc64-elf: JMP_SLOT rela with nonzero addend"
+                _ -> Left "ppc64-elf: unknown dynamic rela type"
+              if any (\(DynRela o _ _ _) -> o == slot) acc
+                then Left "ppc64-elf: duplicate dynamic slot"
+                else Right ()
+              go (i + 1) (DynRela slot kind name addend : acc)
+    -- | The two dynamic relocation classes; static classes never appear
+    -- in @.rela.dyn@ (See Note [PowerPC64 dynamic JMP_SLOT/RELATIVE
+    -- relocations] in Ppc64BinaryEncode).
+    classifyDyn :: Word32 -> Either String PRelocKind
+    classifyDyn typ
+      | typ == 21 = Right RK_JMP_SLOT
+      | typ == 22 = Right RK_RELATIVE
+      | otherwise = Left "ppc64-elf: unknown dynamic rela type"
+    -- | Rebuild the expected @.got@ image from the relocations:
+    -- @RELATIVE@ slots hold their link-base-0 addend, @JMP_SLOT@ slots
+    -- and gaps stay zero.
+    applyGot :: [Word8] -> DynRela -> [Word8]
+    applyGot acc (DynRela off RK_RELATIVE _ addend) =
+      take off acc ++ le64w addend ++ drop (off + 8) acc
+    applyGot acc (DynRela _ RK_JMP_SLOT _ _) = acc
+    applyGot acc (DynRela _ _ _ _) = acc
+    -- | Little-endian bytes of a 64-bit word.
+    le64w :: Word64 -> [Word8]
+    le64w v = [fromIntegral ((v `shiftR` (8 * k)) .&. 0xFF)
+              | k <- [0 :: Int .. 7]]
+    -- | Verify one 16-byte @.plt@ stub: an emit-resolved PC-relative
+    -- load into @%r12@ whose target is a @JMP_SLOT@ slot, then @MTCTR
+    -- %r12@ and @BCTR@.
+    checkPltStub pltOff pltLink gotLink jmpOffs i = do
+      let base = pltOff + i * 16
+          site = pltLink + i * 16
+      w0 <- getU32 bs base
+      w1 <- getU32 bs (base + 4)
+      w2 <- getU32 bs (base + 8)
+      w3 <- getU32 bs (base + 12)
+      if w0 `shiftR` 26 /= 1
+        then Left "ppc64-elf: PLT stub without PC-relative prefix"
+        else Right ()
+      if (w0 `shiftR` 25) .&. 1 /= 1
+        then Left "ppc64-elf: PLT stub without R bit"
+        else Right ()
+      if (w0 `shiftR` 20) .&. 0x1F /= 0
+        then Left "ppc64-elf: PLT stub with reserved prefix bits"
+        else Right ()
+      if w1 `shiftR` 26 /= 58
+        then Left "ppc64-elf: PLT stub without LD suffix"
+        else Right ()
+      if (w1 `shiftR` 21) .&. 31 /= 12
+        then Left "ppc64-elf: PLT stub loads wrong register"
+        else Right ()
+      if w1 .&. 3 /= 0
+        then Left "ppc64-elf: PLT stub with nonzero suffix XO"
+        else Right ()
+      if w2 /= 0x7D804BA6
+        then Left "ppc64-elf: PLT stub without MTCTR"
+        else Right ()
+      if w3 /= 0x4E800420
+        then Left "ppc64-elf: PLT stub without BCTR"
+        else Right ()
+      let hi20 = toInteger (w0 .&. 0xFFFFF)
+          lo14 = toInteger ((w1 `shiftR` 2) .&. 0x3FFF)
+          q = (hi20 `shiftL` 14) .|. lo14
+          disp = if q >= 2 ^ (33 :: Integer)
+            then (q - 2 ^ (34 :: Integer)) * 4
+            else q * 4
+          target = toInteger site + disp
+      if target < 0 || target > toInteger (maxBound :: Int)
+        then Left "ppc64-elf: PLT stub outside .got"
+        else Right ()
+      let t = fromInteger (target - toInteger gotLink) :: Int
+      if t `elem` jmpOffs
+        then Right ()
+        else Left "ppc64-elf: PLT stub outside .got"

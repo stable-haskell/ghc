@@ -16,7 +16,7 @@ all covered by the seven-section Full object, its ``.eh_frame`` record,
 and the structural verifier.
 
 Positive (+): the ``make check-ppc64-ncg`` suite builds clean under the
-strict Slice 4 warning set and all 543 checks pass; the emitted Full
+strict Slice 4 warning set and all 714 checks pass; the emitted Full
 object is valid ELF64 (magic, class, data, type, machine, flags), its
 section headers name the expected sections with boundary-correct sizes
 (148-byte ``.text``, 112-byte ``.eh_frame``), its two relocations carry
@@ -43,7 +43,7 @@ the Haskell suite (``gNeg4``).
 Regression: the pristine emitted object verifies byte-identically
 across repeated emissions (deterministic output), pins the 24-byte ELF
 header and the ``cas``/GOT-call/conversion execution behavior, and the
-``make`` target replays the full 543 differential/behavioral suite
+``make`` target replays the full 714 differential/behavioral suite
 (word/doubleword CAS, reservation loss, width mismatch, PIC GOT call).
 A six-section image is still rejected by the seven-section Full
 verifier (section-count boundary).
@@ -253,7 +253,7 @@ class Slice4Regression(unittest.TestCase):
         cls.make_output = ensure_built()
 
     def test_make_check_ppc64_ncg_green(self) -> None:
-        self.assertIn("ppc64-ncg: 543/543 passed", self.make_output)
+        self.assertIn("ppc64-ncg: 714/714 passed", self.make_output)
 
     def test_pristine_object_verifies(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

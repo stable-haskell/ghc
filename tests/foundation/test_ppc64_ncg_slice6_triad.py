@@ -14,7 +14,7 @@ relocation-section validator -- all covered by the seven-section Full6
 object, its ``st_other`` bytes, and the structural CFI verifier.
 
 Positive (+): the ``make check-ppc64-ncg`` suite builds clean under the
-strict Slice 6 warning set and all 617 checks pass; the emitted Full6
+strict Slice 6 warning set and all 714 checks pass; the emitted Full6
 object is valid ELF64 (magic, class, data, type, machine, flags), its
 section headers name the expected sections with boundary-correct sizes
 (168-byte ``.text``, 112-byte ``.eh_frame``), its three relocations
@@ -46,7 +46,7 @@ suite (``gNeg6``).
 Regression: the pristine emitted object verifies byte-identically
 across repeated emissions (deterministic output), pins the 24-byte
 ELF header and the VSX/multi-object execution behavior, and the
-``make`` target replays the full 617 differential/behavioral suite
+``make`` target replays the full 714 differential/behavioral suite
 (VSX arithmetic, multi-object call/tail-call, TOC/PCREL agreement,
 CFI acceptance). A six-section image is still rejected by the
 seven-section Full6 verifier (section-count boundary).
@@ -306,7 +306,7 @@ class Slice6Regression(unittest.TestCase):
         cls.make_output = ensure_built()
 
     def test_make_check_ppc64_ncg_green(self) -> None:
-        self.assertIn("ppc64-ncg: 617/617 passed", self.make_output)
+        self.assertIn("ppc64-ncg: 714/714 passed", self.make_output)
 
     def test_pristine_object_verifies(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
