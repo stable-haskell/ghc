@@ -6971,8 +6971,8 @@ check-artifact-abi: ## Build and run the layered ArtifactABI stamp & cross-compi
 	  -o "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check" +RTS -M512m -RTS
 
-.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge check-mstg-phase0-cutover check-mstg-canonical-rts
-.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge check-mstg-phase0-cutover check-mstg-canonical-rts
+.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-ppc64-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge check-mstg-phase0-cutover check-mstg-canonical-rts
+.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-ppc64-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge check-mstg-phase0-cutover check-mstg-canonical-rts
 check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-O/ELF/PE-COFF Image Writer + Post-TNTC GOT check suite (569 checks + 9 live empty-env Mach-O/dlopen programs)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -7078,6 +7078,17 @@ check-arm32-ncg: ## Build and run the ARMv7-A (A32) Native Code Generator suite 
 	  -outputdir "$(BUILD_ROOT)/native-cli/arm32-ncg-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/arm32-ncg-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/arm32-ncg-check" +RTS -M384m -RTS
+
+check-ppc64-ncg: ## Build and run the PowerPC64le (ELFv2) Native Code Generator suite: binary encoding, TOC/PLT relocations, ELF64+.eh_frame writer, differential simulator (320 assertions)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/ppc64-ncg-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers \
+	 -inative-hs/ppc64-ncg \
+	  -main-is Main native-hs/ppc64-ncg/Ppc64NcgCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/ppc64-ncg-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/ppc64-ncg-check"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/ppc64-ncg-check" +RTS -M384m -RTS
 
 check-got-info-table: ## Build and run the Post-TNTC Split Info-Table & GOT-Indexed Closure Dispatch suite (218 assertions + LLVM 21/16 + live Mach-O GOT hot-swap)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/got-info-table-obj" "$(BUILD_ROOT)/native-cli/bin"

@@ -33,6 +33,26 @@
 -- @R_PPC64_REL24=10@ (shared with @R_PPC_REL24@, used for 26-bit branch
 -- displacements), @R_PPC64_TOC16_HA=50@, @R_PPC64_TOC16_LO_DS=52@.
 --
+-- Slice 3 adds real TOC access instructions
+-- (See Note [PowerPC64 TOC access sequence]) and documents external PLT
+-- calls (See Note [PowerPC64 PLT calls are REL24 to UNDEF]).
+--
+-- Note [PowerPC64 TOC access sequence]:
+-- An ELFv2 TOC slot at @tocBase + off@ is read with an @ADDIS@\/@LD@ pair
+-- through the TOC base pointer @%r2@ (which every kernel preserves):
+-- @PADDIS_TOC rt sym@ (@ADDIS rt,%r2,0@ template, @RK_TOC16_HA@) followed
+-- by @PLD_TOC rt sym@ (@LD rt,0(%r2)@ template, @RK_TOC16_LO_DS@). The
+-- 'Ppc64SimOracle.loadProcFull' linker resolves both against the TOC base
+-- plus the absolute slot address, exactly as a static linker would.
+-- (See Note [PowerPC64 PLT calls are REL24 to UNDEF].)
+--
+-- Note [PowerPC64 PLT calls are REL24 to UNDEF]:
+-- A @PBL@ whose target is listed in the Full emitter's external set (see
+-- 'Ppc64Elf64Writer.emitPpc64ObjFull') is kept as an @R_PPC64_REL24@
+-- relocation against an @UNDEF FUNC@ symbol: the ELFv2 PLT call
+-- convention. Intra-object @PBL@ targets keep resolving statically.
+-- (See Note [PowerPC64 TOC access sequence].)
+--
 -- Note [PowerPC64 ELFv2 multi-argument spills]:
 -- A Slice 2 call passes the first eight doublewords in @%r3@..@%r10@ and
 -- the first thirteen doubles in @%f1@..@%f13@. The caller reserves the
@@ -80,6 +100,7 @@ module Ppc64BinaryEncode
   , collectLabels
   , instrLen
   , matConst
+  , tocPair
   , emPPC64
   , elfDataLSB
   , elfClass64
@@ -224,6 +245,8 @@ data PpcInstr
   | PBC !Int !Int !String -- ^ @BO,BI,label@: conditional branch
   | PB !String -- ^ branch to a label
   | PBL !String -- ^ branch-and-link (call) a label
+  | PADDIS_TOC !Reg !String -- ^ @RT,%r2,0 + RK_TOC16_HA@: TOC slot high
+  | PLD_TOC !Reg !String -- ^ @RT,0(%r2) + RK_TOC16_LO_DS@: TOC slot load
   | PBLR -- ^ branch to link register (return)
   | PMFLR !Reg -- ^ move from link register
   | PMTLR !Reg -- ^ move to link register
@@ -394,6 +417,18 @@ encodeInstr i = case i of
           .|. fromIntegral bi `shiftL` 16)))
   PB l -> Just (Just (PReloc RK_REL24 l (18 `shiftL` 26)))
   PBL l -> Just (Just (PReloc RK_REL24 l ((18 `shiftL` 26) .|. 1)))
+  PADDIS_TOC t sym
+    | not (validReg t) -> Nothing
+    | otherwise -> Just (Just (PReloc RK_TOC16_HA sym
+        (15 `shiftL` 26
+          .|. fromIntegral (regNum t) `shiftL` 21
+          .|. (2 :: Word32) `shiftL` 16)))
+  PLD_TOC t sym
+    | not (validReg t) -> Nothing
+    | otherwise -> Just (Just (PReloc RK_TOC16_LO_DS sym
+        (58 `shiftL` 26
+          .|. fromIntegral (regNum t) `shiftL` 21
+          .|. (2 :: Word32) `shiftL` 16)))
   PBLR -> Just (Just (PWord (le32 0x4E800020)))
   PMFLR t
     | not (validReg t) -> Nothing
@@ -508,6 +543,11 @@ matFull r w = pre ++ concatMap emit [top, top - 1 .. 1] ++ final
       ++ [PSLD r r amt]
     final :: [PpcInstr]
     final = if chunk 0 == 0 then [] else [PORI r r (chunk 0)]
+
+-- | TOC slot read through @%r2@: @ADDIS@ high adjust plus @LD@ low
+-- (See Note [PowerPC64 TOC access sequence]).
+tocPair :: Reg -> String -> [PpcInstr]
+tocPair r sym = [PADDIS_TOC r sym, PLD_TOC r sym]
 
 -- | @EM_PPC64@ machine number.
 emPPC64 :: Word32

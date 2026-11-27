@@ -33,9 +33,11 @@ module Ppc64SimOracle
   , initCpu
   , decodeAt
   , loadProc
+  , loadProcFull
   , entryAddr
   , runProc
   , runProcF
+  , runProcFMem
   , readReg
   , writeReg
   , readFReg
@@ -356,6 +358,45 @@ loadProc base is
       let addrs = [site .. site + fromIntegral (length bytes - 1)]
       Right (foldl (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
 
+-- | Assemble @is@ at @base@ with a TOC base and extra absolute symbols.
+-- @R_PPC64_REL24@ resolves against labels first, then @extras@ (external
+-- PLT targets; See Note [PowerPC64 PLT calls are REL24 to UNDEF]). The
+-- @RK_TOC16_*@ pair (See Note [PowerPC64 TOC access sequence]) resolves
+-- against labels or @extras@ with @tocBase@ as the relocation site. Fails
+-- closed on unencodable instructions, dangling symbols, misaligned or
+-- out-of-range relocations and misaligned bases.
+loadProcFull :: Word64 -> Word64 -> [(String, Word64)] -> [PpcInstr]
+  -> Either String Prog
+loadProcFull base tocBase extras is
+  | base `mod` 4 /= 0 = Left "ppc64: misaligned code base"
+  | otherwise = do
+      enc <- maybe (Left "ppc64: unencodable instruction") Right (encodeProc is)
+      let labelOffs = collectLabels is
+          syms = Map.fromList
+            (extras
+              ++ [(l, base + fromIntegral off) | (l, off) <- labelOffs])
+      code <- foldl (step syms) (Right Map.empty) enc
+      Right (Prog code syms)
+  where
+    step :: Map String Word64 -> Either String (Map Word64 Word8)
+      -> (Int, PEnc) -> Either String (Map Word64 Word8)
+    step syms acc (off, ew) = do
+      m <- acc
+      let site = base + fromIntegral off
+      bytes <- case ew of
+        PWord bs -> Right bs
+        PReloc RK_REL24 sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_REL24 tmpl site target
+        PReloc RK_TOC16_HA sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_TOC16_HA tmpl tocBase target
+        PReloc RK_TOC16_LO_DS sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_TOC16_LO_DS tmpl tocBase target
+      let addrs = [site .. site + fromIntegral (length bytes - 1)]
+      Right (foldl (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
+
 -- | Look up an entry label.
 entryAddr :: Prog -> String -> Maybe Word64
 entryAddr prog l = Map.lookup l (progSyms prog)
@@ -410,13 +451,27 @@ runProc prog entry regs sp fuel = runProcF prog entry regs [] sp fuel
 -- | Run from @entry@ with general and floating-point register files.
 runProcF :: Prog -> Word64 -> [(Int, Word64)] -> [(Int, Word64)] -> Word64
   -> Int -> Either String Cpu
-runProcF prog entry regs fregs sp fuel = go cpu0 fuel
+runProcF prog entry regs fregs sp fuel =
+  runProcFMem prog entry regs fregs [] sp fuel
+
+-- | Run with a preloaded 64-bit little-endian data image (@mem@ maps
+-- addresses to doublewords, e.g. TOC slots and their targets).
+runProcFMem :: Prog -> Word64 -> [(Int, Word64)] -> [(Int, Word64)]
+  -> [(Word64, Word64)] -> Word64 -> Int -> Either String Cpu
+runProcFMem prog entry regs fregs mem sp fuel = go cpu0 fuel
   where
     cpu0 = (initCpu{cpuPc = entry})
       { cpuR = Map.fromList ((1, sp) : regs)
       , cpuF = Map.fromList fregs
       , cpuLr = sentinelLr
+      , cpuMem = foldl storeWord Map.empty mem
       }
+    storeWord :: Mem -> (Word64, Word64) -> Mem
+    storeWord m (a, v) = foldl
+      (\m' k -> Map.insert (a + k)
+        (fromIntegral ((v `shiftR` (8 * fromIntegral k)) .&. 0xFF)) m')
+      m
+      [0 .. 7]
     go :: Cpu -> Int -> Either String Cpu
     go cpu n
       | n <= 0 = Left "ppc64: fuel exhausted"

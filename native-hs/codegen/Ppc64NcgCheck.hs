@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Slices 1--2 check suite: @ppc64le@ NCG encoder, little-endian ELF64
--- relocatable writer, differential simulator oracle, canonical kernels.
+-- | Slices 1--3 check suite: @ppc64le@ NCG encoder, little-endian ELF64
+-- relocatable writer (Slice 1 six-section plus Slice 3 Full seven-section
+-- with @.eh_frame@), differential simulator oracle, canonical kernels.
 --
 -- Groups:
 --
@@ -26,8 +27,25 @@
 --   the 32-byte save area, @%f1@..@%f13@ plus a spilled double) and the
 --   tail-call @B@ after a frame tear-down (result, restored @%r1@);
 -- * @gElf@: writer\/verifier round trip plus header pins;
+-- * @gReloc3@: Slice 3 positive relocation checks: real @TOC16@
+--   @ADDIS@\/@LD@ template goldens, the @tocPair@ shape, TOC slot
+--   end-to-end execution against a preloaded data image (result, @%r2@
+--   preservation, slot value), and an external PLT call linked across two
+--   separately assembled objects (result, restored @%r1@);
+-- * @gEhFrame@: Slice 3 @.eh_frame@\/CFI checks: CIE\/FDE byte pins,
+--   directive pins, verifier acceptance and fail-closed refusal of
+--   truncated, corrupt, misaligned, out-of-range and trailing-garbage
+--   unwind records;
+-- * @gElfFull@: Slice 3 Full object round trip (functions, absolute TOC
+--   slot, @UNDEF@ PLT external, exact relocations, @.eh_frame@ coverage),
+--   header pins, determinism, and emission refusals;
+-- * @gNeg3@: Slice 3 negative fail-closed checks: out-of-range branch
+--   offsets, unaligned relocation targets, unknown register classes and
+--   corrupt Full objects;
 -- * @gRegression@: pinned whole-kernel bytes and image bytes that must
---   never change without a deliberate golden update.
+--   never change without a deliberate golden update;
+-- * @gRegression3@: Slice 3 regression pins (TOC bytes and execution,
+--   PLT execution, @.eh_frame@ head, Full image head).
 module Main (main) where
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
@@ -36,6 +54,7 @@ import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word16, Word32, Word64)
 import qualified Data.ByteString as B
 import GHC.Float (castDoubleToWord64, castWord64ToDouble)
+import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
@@ -463,6 +482,80 @@ fpManyKernel =
   ]
 
 -- ---------------------------------------------------------------------------
+-- Slice 3 kernels: TOC slot reads and external PLT calls.
+-- ---------------------------------------------------------------------------
+
+-- | TOC base, slot address and datum address for the Slice 3 link runs.
+-- The slot (@slotAddr@) holds @datumAddr@; the datum holds @42@. The
+-- delta @slotAddr - tocBase = 0x100@ keeps @HA = 0@ and @LO = 0x100@.
+tocBase, slotAddr, datumAddr :: Word64
+tocBase = 0x20000
+slotAddr = 0x20100
+datumAddr = 0x30000
+
+-- | Second code base for the separately assembled PLT helper object.
+baseH, baseM :: Word64
+baseH = 0x30000
+baseM = 0x10000
+
+-- | @tget@: read the TOC slot through @%r2@
+-- (See Note [PowerPC64 TOC access sequence]) and load the datum into @%r3@.
+tocKernel :: [PpcInstr]
+tocKernel =
+  [PLabel "tget"] ++ tocPair r5 "mydata" ++
+  [ PLD r3 0 r5
+  , PBLR
+  ]
+
+-- | Framed caller of the external @helper@
+-- (a PLT call; See Note [PowerPC64 PLT calls are REL24 to UNDEF]).
+extCallerKernel :: [PpcInstr]
+extCallerKernel =
+  [ PLabel "caller"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PLI r3 40
+  , PLI r4 2
+  , PBL "helper"
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Separately assembled PLT target: @%r3 <- %r3+%r4@.
+helperKernel :: [PpcInstr]
+helperKernel =
+  [ PLabel "helper"
+  , PADD r3 r3 r4
+  , PBLR
+  ]
+
+-- | Run @tget@ with @%r2 = tocBase@ and a preloaded TOC data image.
+runTocCpu :: Either String Cpu
+runTocCpu = do
+  prog <- loadProcFull codeBase tocBase [("mydata", slotAddr)] tocKernel
+  entry <- maybe (Left "ppc64-check: no tget entry") Right
+    (entryAddr prog "tget")
+  runProcFMem prog entry [(2, tocBase)] []
+    [(slotAddr, datumAddr), (datumAddr, 42)] stackPtr 2000000
+
+-- | Link @extCallerKernel@ against a separately assembled @helper@
+-- object and run the cross-object PLT call.
+runExtCpu :: Either String Cpu
+runExtCpu = do
+  progH <- loadProc baseH helperKernel
+  addrH <- maybe (Left "ppc64-check: no helper entry") Right
+    (entryAddr progH "helper")
+  progM <- loadProcFull baseM tocBase [("helper", addrH)] extCallerKernel
+  entry <- maybe (Left "ppc64-check: no caller entry") Right
+    (entryAddr progM "caller")
+  let merged = Prog (Map.union (progCode progM) (progCode progH))
+        (Map.union (progSyms progM) (progSyms progH))
+  runProc merged entry [(3, 40), (4, 2)] stackPtr 2000000
+
+-- ---------------------------------------------------------------------------
 -- Encoder goldens.
 -- ---------------------------------------------------------------------------
 
@@ -471,6 +564,15 @@ encB :: PpcInstr -> Maybe [Word8]
 encB i = case encodeInstr i of
   Just (Just (PWord bs)) -> Just bs
   _ -> Nothing
+
+-- | Encode a relocation-carrying instruction to its kind, symbol and
+-- 32-bit template word (explicit cases: no silent catch-all).
+encR :: PpcInstr -> Maybe (PRelocKind, String, Word32)
+encR i = case encodeInstr i of
+  Just (Just (PReloc kind sym tmpl)) -> Just (kind, sym, tmpl)
+  Just (Just (PWord _)) -> Nothing
+  Just Nothing -> Nothing
+  Nothing -> Nothing
 
 gEncode :: [Check]
 gEncode =
@@ -884,6 +986,10 @@ shSecSize bs i = fromIntegral (getU64LE bs (shoff + i * 64 + 32))
   where
     shoff = fromIntegral (getU64LE bs 40) :: Int
 
+-- | File offset of the @sh_link@ field of section @i@.
+shdrLinkOff :: B.ByteString -> Int -> Int
+shdrLinkOff bs i = fromIntegral (getU64LE bs 40) + i * 64 + 40
+
 -- | Replace @B.length new@ bytes at @off@.
 patchBytes :: B.ByteString -> Int -> B.ByteString -> B.ByteString
 patchBytes bs off new =
@@ -991,6 +1097,231 @@ gElf =
       Nothing -> []
 
 -- ---------------------------------------------------------------------------
+-- Slice 3: real TOC/PLT relocation emission and behavioral simulation.
+-- ---------------------------------------------------------------------------
+
+-- | Positive Slice 3 relocation checks: real @TOC16@ template goldens
+-- (See Note [PowerPC64 TOC access sequence]), the @tocPair@ shape, TOC
+-- slot end-to-end execution against a preloaded data image, and an
+-- external PLT call linked across two separately assembled objects
+-- (See Note [PowerPC64 PLT calls are REL24 to UNDEF]).
+gReloc3 :: [Check]
+gReloc3 =
+  [ ("toc-addis-tmpl", encR (PADDIS_TOC r3 "d")
+      == Just (RK_TOC16_HA, "d", 0x3C620000))
+  , ("toc-ld-tmpl", encR (PLD_TOC r4 "d")
+      == Just (RK_TOC16_LO_DS, "d", 0xE8820000))
+  , ("toc-pair-shape", tocPair r5 "s"
+      == [PADDIS_TOC r5 "s", PLD_TOC r5 "s"])
+  , ("toc-pair-len", all instrIsFour (tocPair r5 "s"))
+  , ("toc-neg-addis-reg", encodeInstr (PADDIS_TOC (Reg 32) "s") == Nothing)
+  , ("toc-neg-ld-reg", encodeInstr (PLD_TOC (Reg 99) "s") == Nothing)
+  , ("plt-is-rel24", encR (PBL "helper")
+      == Just (RK_REL24, "helper", 0x48000001))
+  , ("toc-exec", fmap (`readReg` 3) runTocCpu == Right 42)
+  , ("toc-r2-preserved", fmap (`readReg` 2) runTocCpu == Right tocBase)
+  , ("toc-slot-value", fmap (`readReg` 5) runTocCpu == Right datumAddr)
+  , ("plt-exec", fmap (`readReg` 3) runExtCpu == Right 42)
+  , ("plt-sp-restored", fmap (`readReg` 1) runExtCpu == Right stackPtr)
+  ]
+  where
+    instrIsFour :: PpcInstr -> Bool
+    instrIsFour i = instrLen i == 4
+
+-- ---------------------------------------------------------------------------
+-- Slice 3: DWARF @.eh_frame@ and CFI unwind directives.
+-- ---------------------------------------------------------------------------
+
+-- | Positive and negative Slice 3 unwind checks over 'ehFrameFor',
+-- 'cfiDirectives' and 'verifyEhFrame'
+-- (See Note [PowerPC64 eh_frame layout]). Negative probes are corrupt,
+-- truncated, misaligned or out-of-range unwind records that must fail
+-- closed; the misaligned-FDE probe carries matching extents so only the
+-- alignment gate can refuse it.
+gEhFrame :: [Check]
+gEhFrame =
+  [ ("eh-single-bytes", ehFrameFor [("f", 0, 8)] == singleEh)
+  , ("eh-single-len", length (ehFrameFor [("f", 0, 8)]) == 40)
+  , ("eh-second-fde-ptr",
+      take 8 (drop 40 (ehFrameFor [("a", 0, 8), ("b", 8, 12)]))
+        == [0x14, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00])
+  , ("eh-two-len", length (ehFrameFor [("a", 0, 8), ("b", 8, 12)]) == 64)
+  , ("cfi-single", cfiDirectives [("f", 32)]
+      == [ ".cfi_startproc  # f"
+         , ".cfi_def_cfa 1, 32"
+         , ".cfi_offset 65, 16"
+         , ".cfi_endproc"
+         ])
+  , ("cfi-two", length (cfiDirectives [("a", 32), ("b", 64)]) == 8)
+  , ("eh-verify-ok", verifyEhFrame (B.pack singleEh) 8 [("f", 0, 8)]
+      == Right ())
+  , ("eh-neg-truncated-cie",
+      verifyEhFrame (B.pack (take 10 singleEh)) 8 [("f", 0, 8)]
+        `failsWith` "truncated CIE")
+  , ("eh-neg-cie-len",
+      verifyEhFrame (B.pack (0x0D : drop 1 singleEh)) 8 [("f", 0, 8)]
+        `failsWith` "bad CIE length")
+  , ("eh-neg-cie-id",
+      verifyEhFrame (B.pack (take 4 singleEh ++ [1] ++ drop 5 singleEh))
+        8 [("f", 0, 8)] `failsWith` "bad CIE id")
+  , ("eh-neg-cie-version",
+      verifyEhFrame (B.pack (take 8 singleEh ++ [2] ++ drop 9 singleEh))
+        8 [("f", 0, 8)] `failsWith` "bad CIE version")
+  , ("eh-neg-truncated-fde",
+      verifyEhFrame (B.pack (take 20 singleEh)) 8 [("f", 0, 8)]
+        `failsWith` "truncated FDE")
+  , ("eh-neg-fde-len",
+      verifyEhFrame (B.pack (take 16 singleEh ++ [0x15] ++ drop 17 singleEh))
+        8 [("f", 0, 8)] `failsWith` "bad FDE length")
+  , ("eh-neg-cie-pointer",
+      verifyEhFrame (B.pack (take 20 singleEh ++ [0] ++ drop 21 singleEh))
+        8 [("f", 0, 8)] `failsWith` "bad FDE CIE pointer")
+  , ("eh-neg-coverage",
+      verifyEhFrame
+        (B.pack (take 32 singleEh ++ [4] ++ drop 33 singleEh))
+        8 [("f", 0, 8)] `failsWith` "does not cover")
+  , ("eh-neg-misaligned",
+      verifyEhFrame (B.pack (ehFrameFor [("f", 0, 6)])) 8 [("f", 0, 6)]
+        `failsWith` "misaligned FDE")
+  , ("eh-neg-trailing",
+      verifyEhFrame (B.pack (singleEh ++ [0])) 8 [("f", 0, 8)]
+        `failsWith` "trailing bytes")
+  ]
+  where
+    singleEh :: [Word8]
+    singleEh =
+      [0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+      , 0x01, 0x00, 0x04, 0x78, 0x41, 0x00, 0x00, 0x00
+      , 0x14, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00
+      , 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+      , 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+
+-- ---------------------------------------------------------------------------
+-- Slice 3: Full seven-section ELF objects with PLT externals.
+-- ---------------------------------------------------------------------------
+
+-- | The two-function Full object under test: a TOC reader plus a framed
+-- caller of the @UNDEF@ PLT external @helper@.
+fullObj :: Either String B.ByteString
+fullObj = emitPpc64ObjFull [("tget", tocKernel), ("caller", extCallerKernel)]
+  [("mydata", slotAddr)] ["helper"]
+
+-- | Slice 3 Full object checks: function, absolute TOC slot and @UNDEF@
+-- PLT external symbols, exact @TOC16@\/@REL24@ relocations, @.eh_frame@
+-- coverage, header pins, byte determinism and emission refusals
+-- (See Note [PowerPC64 Full objects carry eh_frame]).
+gElfFull :: [Check]
+gElfFull =
+  [ ("full-syms", fmap pfoSyms (verifyPpc64ObjFull fullBytes)
+      == Right [("tget", 0), ("caller", 16)
+               , ("mydata", slotAddr), ("helper", 0)])
+  , ("full-relas", fmap pfoRelas (verifyPpc64ObjFull fullBytes)
+      == Right [ PpcRela 0 RK_TOC16_HA "mydata" 0
+               , PpcRela 4 RK_TOC16_LO_DS "mydata" 0
+               , PpcRela 36 RK_REL24 "helper" 0 ])
+  , ("full-eh-len", fmap (length . pfoEh) (verifyPpc64ObjFull fullBytes)
+      == Right 64)
+  , ("full-eh-cover", fmap pfoEh (verifyPpc64ObjFull fullBytes)
+      == Right (ehFrameFor [("tget", 0, 16), ("caller", 16, 40)]))
+  , ("full-text-len", fmap (length . pfoText) (verifyPpc64ObjFull fullBytes)
+      == Right 56)
+  , ("full-text-head", take 8 (drop 64 (B.unpack fullBytes))
+      == [0x00, 0x00, 0xA2, 0x3C, 0x00, 0x00, 0xA2, 0xE8])
+  , ("full-magic", B.unpack (B.take 4 fullBytes) == [0x7F, 0x45, 0x4C, 0x46])
+  , ("full-class-data", B.index fullBytes 4 == 2 && B.index fullBytes 5 == 1)
+  , ("full-type", getU16LE fullBytes 16 == 1)
+  , ("full-machine", getU16LE fullBytes 18 == 21)
+  , ("full-flags", B.index fullBytes 48 == 2)
+  , ("full-shnum", B.index fullBytes 60 == 7)
+  , ("full-shstrndx", B.index fullBytes 62 == 6)
+  , ("full-eh-size", shSecSize fullBytes 3 == 64)
+  , ("full-emit-twice", emitAgainFull == fullObj)
+  , ("full-neg-empty", (emitPpc64ObjFull [] [] []
+      :: Either String B.ByteString) `failsWith` "no functions")
+  , ("full-neg-dup-ext", (emitPpc64ObjFull [("tget", tocKernel)]
+      [("mydata", slotAddr)] ["helper", "helper"]
+      :: Either String B.ByteString) `failsWith` "duplicate external")
+  , ("full-neg-ext-func", (emitPpc64ObjFull [("tget", tocKernel)]
+      [("mydata", slotAddr)] ["tget"]
+      :: Either String B.ByteString) `failsWith` "collides with function")
+  , ("full-neg-ext-abs", (emitPpc64ObjFull [("tget", tocKernel)]
+      [("mydata", slotAddr)] ["mydata"]
+      :: Either String B.ByteString) `failsWith` "collides with absolute")
+  , ("full-neg-undef", (emitPpc64ObjFull [("c", [PBL "ghost", PBLR])] [] []
+      :: Either String B.ByteString) `failsWith` "undefined symbol")
+  , ("full-neg-toc-label",
+      (emitPpc64ObjFull [("t", [PLabel "t", PBLR] ++ tocPair r5 "t")] [] []
+        :: Either String B.ByteString)
+        `failsWith` "TOC symbol must be absolute")
+  , ("full-neg-fde-outside",
+      verifyPpc64ObjFull (patchBytes fullBytes (shSecOff fullBytes 3 + 32)
+        (B.pack [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]))
+        `failsWith` "outside .text")
+  , ("full-neg-rela-type",
+      verifyPpc64ObjFull (patchByte fullBytes (shSecOff fullBytes 2 + 8) 99)
+        `failsWith` "unknown rela type")
+  , ("full-neg-rela-link",
+      verifyPpc64ObjFull (patchByte fullBytes (shdrLinkOff fullBytes 2) 3)
+        `failsWith` "linkage")
+  , ("full-neg-sym-link",
+      verifyPpc64ObjFull (patchByte fullBytes (shdrLinkOff fullBytes 4) 4)
+        `failsWith` "linkage")
+  , ("full-neg-rela-oob",
+      verifyPpc64ObjFull (patchBytes fullBytes (shSecOff fullBytes 2)
+        (B.pack [0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00]))
+        `failsWith` "out of .text")
+  ]
+  where
+    fullBytes :: B.ByteString
+    fullBytes = either (const B.empty) id fullObj
+    -- | The emitter is a pure function: a second evaluation agrees.
+    emitAgainFull :: Either String B.ByteString
+    emitAgainFull = emitPpc64ObjFull
+      [("tget", tocKernel), ("caller", extCallerKernel)]
+      [("mydata", slotAddr)] ["helper"]
+
+-- ---------------------------------------------------------------------------
+-- Slice 3 negative (fail-closed) checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 3 refusal tests: an out-of-range branch offset and an unaligned
+-- relocation target refused at link time, unknown register classes
+-- refused at encode time, and corrupt Full objects refused by the
+-- structural verifier. Every probe names its expected refusal.
+gNeg3 :: [Check]
+gNeg3 =
+  [ ("neg3-branch-range",
+      loadProcFull codeBase tocBase [("far", codeBase + 0x2000000)]
+        [PLabel "m", PBL "far", PBLR] `failsWith` "out of range")
+  , ("neg3-unaligned-target",
+      loadProcFull codeBase tocBase [("odd", codeBase + 2)]
+        [PLabel "m", PBL "odd", PBLR] `failsWith` "word-aligned")
+  , ("neg3-toc-reg-ha",
+      encodeInstr (PADDIS_TOC (Reg 32) "s") == Nothing)
+  , ("neg3-toc-reg-lo",
+      encodeInstr (PLD_TOC (Reg 99) "s") == Nothing)
+  , ("neg3-misaligned-base",
+      loadProcFull (codeBase + 1) tocBase [("mydata", slotAddr)] tocKernel
+        `failsWith` "misaligned")
+  , ("neg3-toc-undef",
+      loadProcFull codeBase tocBase [] tocKernel `failsWith` "unresolved")
+  , ("neg3-plt-undef",
+      loadProcFull codeBase tocBase [] [PLabel "m", PBL "nope", PBLR]
+        `failsWith` "unresolved")
+  , ("neg3-full-truncated",
+      verifyPpc64ObjFull (B.take 60 fullNegBytes) `failsWith` "too short")
+  , ("neg3-full-magic",
+      verifyPpc64ObjFull (patchByte fullNegBytes 0 0) `failsWith` "magic")
+  , ("neg3-full-shnum",
+      verifyPpc64ObjFull (patchByte fullNegBytes 60 6) `failsWith` "shnum")
+  , ("neg3-full-machine",
+      verifyPpc64ObjFull (patchByte fullNegBytes 18 22) `failsWith` "EM_PPC64")
+  ]
+  where
+    fullNegBytes :: B.ByteString
+    fullNegBytes = either (const B.empty) id fullObj
+
+-- ---------------------------------------------------------------------------
 -- Regression pins: whole-artifact bytes that must never silently change.
 -- ---------------------------------------------------------------------------
 
@@ -1038,12 +1369,73 @@ gRegression =
 -- Runner.
 -- ---------------------------------------------------------------------------
 
+-- | Slice 3 regression pins: TOC bytes and execution, PLT execution,
+-- @.eh_frame@ head and Full image head. These bytes must never change
+-- without a deliberate golden update.
+gRegression3 :: [Check]
+gRegression3 =
+  [ ("regression3-toc-head", take 8 tocProgBytes
+      == [0x00, 0x00, 0xA2, 0x3C, 0x00, 0x01, 0xA2, 0xE8])
+  , ("regression3-toc-exec", fmap (`readReg` 3) runTocCpu == Right 42)
+  , ("regression3-plt-exec", fmap (`readReg` 3) runExtCpu == Right 42)
+  , ("regression3-plt-sp", fmap (`readReg` 1) runExtCpu == Right stackPtr)
+  , ("regression3-eh-head", take 16 (ehFrameFor [("tget", 0, 16)])
+      == [0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+         , 0x01, 0x00, 0x04, 0x78, 0x41, 0x00, 0x00, 0x00])
+  , ("regression3-full-head", B.unpack (B.take 24 fullRegBytes)
+      == [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0]
+        ++ replicate 8 0
+        ++ [1, 0, 21, 0, 1, 0, 0, 0])
+  , ("regression3-full-text-len", length tocFullText == 56)
+  ]
+  where
+    tocProgBytes :: [Word8]
+    tocProgBytes = either (const []) progBytes
+      (loadProcFull codeBase tocBase [("mydata", slotAddr)] tocKernel)
+    fullRegBytes :: B.ByteString
+    fullRegBytes = either (const B.empty) id fullObj
+    tocFullText :: [Word8]
+    tocFullText =
+      either (const []) pfoText (verifyPpc64ObjFull fullRegBytes)
+
 allChecks :: [Check]
 allChecks = concat
-  [ gEncode, gMatConst, gNeg, gKernels, gFp, gAbi, gElf, gRegression ]
+  [ gEncode, gMatConst, gNeg, gKernels, gFp, gAbi, gElf
+  , gReloc3, gEhFrame, gElfFull, gNeg3, gRegression, gRegression3 ]
 
 main :: IO ()
 main = do
+  args <- getArgs
+  case args of
+    ["--emit-full", path] -> emitFull path
+    ["--verify-full", path] -> verifyFull path
+    _knownOrEmpty -> runChecks
+
+-- | Write the Slice 3 Full object to @path@ for external structural
+-- verification (See Note [PowerPC64 Full objects carry eh_frame]).
+emitFull :: FilePath -> IO ()
+emitFull path = case fullObj of
+  Right bs -> B.writeFile path bs
+  Left err -> do
+    hPutStrLn stderr ("ppc64-ncg: emit failed: " ++ err)
+    exitFailure
+
+-- | Verify the object at @path@ with 'verifyPpc64ObjFull', reporting the
+-- symbol and relocation counts. Fails closed on any malformed input.
+verifyFull :: FilePath -> IO ()
+verifyFull path = do
+  bs <- B.readFile path
+  case verifyPpc64ObjFull bs of
+    Right obj -> putStrLn ("ppc64-ncg: verified "
+      ++ show (length (pfoSyms obj)) ++ " symbols, "
+      ++ show (length (pfoRelas obj)) ++ " relocations, "
+      ++ show (length (pfoEh obj)) ++ " eh_frame bytes")
+    Left err -> do
+      hPutStrLn stderr ("ppc64-ncg: verify failed: " ++ err)
+      exitFailure
+
+runChecks :: IO ()
+runChecks = do
   results <- mapM runOne allChecks
   let total = length results
       failed = length (filter not results)

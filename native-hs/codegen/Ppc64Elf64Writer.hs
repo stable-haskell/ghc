@@ -1,6 +1,13 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Deterministic little-endian 64-bit (@ppc64le@, ELFv2 ABI) @ET_REL@
--- writer and verifier for the Slice 1 NCG.
+-- writer and verifier for the Slices 1--3 NCG.
+--
+-- Slice 3 adds Full objects
+-- (See Note [PowerPC64 Full objects carry eh_frame]): the 6-section Slice
+-- 1 layout plus @.eh_frame@ (a CIE plus one FDE per function) and @UNDEF
+-- FUNC@ externals for PLT calls
+-- (See Note [PowerPC64 PLT calls are REL24 to UNDEF]).
+-- Unwind record layout: See Note [PowerPC64 eh_frame layout].
 --
 -- A Slice 1 object carries @.text@ (100% Slice 1 instructions, 4-byte
 -- aligned), @.rela.text@ (one entry per branch relocation plus any
@@ -27,8 +34,14 @@
 module Ppc64Elf64Writer
   ( PpcRela (..)
   , PpcObject (..)
+  , PpcFullObject (..)
   , emitPpc64Obj
   , verifyPpc64Obj
+  , emitPpc64ObjFull
+  , verifyPpc64ObjFull
+  , verifyEhFrame
+  , ehFrameFor
+  , cfiDirectives
   ) where
 
 import qualified Data.ByteString as B
@@ -398,6 +411,8 @@ data Shdr = Shdr
   { shName :: !Word32
   , shType :: !Word32
   , shFlags :: !Word64
+  , shLink :: !Word32
+  , shInfo :: !Word32
   , shOff :: !Int
   , shSize :: !Int
   } deriving (Eq, Show)
@@ -409,12 +424,15 @@ getShdr bs shoff i = do
   name <- getU32 bs base
   stype <- getU32 bs (base + 4)
   flags <- getU64 bs (base + 8)
+  link <- getU32 bs (base + 40)
+  info <- getU32 bs (base + 44)
   off <- getU64 bs (base + 24)
   size <- getU64 bs (base + 32)
   if toInteger off > toInteger (maxBound :: Int)
     || toInteger size > toInteger (maxBound :: Int)
     then Left "ppc64-elf: section header address overflow"
-    else Right (Shdr name stype flags (fromIntegral off) (fromIntegral size))
+    else Right (Shdr name stype flags link info
+      (fromIntegral off) (fromIntegral size))
 
 -- | Read a NUL-terminated name at an offset inside a string table.
 getName :: B.ByteString -> Int -> Int -> Either String String
@@ -430,6 +448,15 @@ getName bs tabOff off = go (tabOff + off) []
         else if length acc > 255
           then Left "ppc64-elf: symbol name too long"
           else go (p + 1) (toEnum (fromIntegral b) : acc)
+
+-- | Classify an ELFv2 relocation number shared by both verifiers (the
+-- Slice 1 and Full readers must agree on the relocation class table).
+classifyRela :: Word32 -> Either String PRelocKind
+classifyRela typ
+  | typ == 10 = Right RK_REL24
+  | typ == 50 = Right RK_TOC16_HA
+  | typ == 52 = Right RK_TOC16_LO_DS
+  | otherwise = Left "ppc64-elf: unknown rela type"
 
 -- | Verify a Slice 1 relocatable object. Fails closed on: short files,
 -- bad magic, non-64-bit class, non-little-endian data, wrong machine or
@@ -487,7 +514,7 @@ verifyPpc64Obj bs = do
   shdrs <- mapM (getShdr bs shoff) [0 .. 5]
   let shAt i = case drop i shdrs of
         (h : _) -> h
-        [] -> Shdr 0 0 0 0 0
+        [] -> Shdr 0 0 0 0 0 0 0
       textSh = shAt 1
       relaSh = shAt 2
       symSh = shAt 3
@@ -596,11 +623,552 @@ verifyPpc64Obj bs = do
               if off < 0 || off + 4 > textSize || off `mod` 4 /= 0
                 then Left "ppc64-elf: rela offset out of .text"
                 else Right ()
-              kind <- case typ of
-                10 -> Right RK_REL24
-                50 -> Right RK_TOC16_HA
-                52 -> Right RK_TOC16_LO_DS
-                _ -> Left "ppc64-elf: unknown rela type"
+              kind <- classifyRela typ
+              name <- case lookup symIdx symNames of
+                Just n -> Right n
+                Nothing -> Left "ppc64-elf: rela symbol out of range"
+              go (i + 1) (PpcRela off kind name addend : acc)
+    checkFuncBounds textSize (name, value, size) =
+      if toInteger value + toInteger size > toInteger textSize
+        then Left ("ppc64-elf: symbol outside .text: " ++ name)
+        else Right ()
+
+-- ---------------------------------------------------------------------------
+-- Slice 3: Full objects with .eh_frame, CFI directives and PLT externals.
+-- ---------------------------------------------------------------------------
+
+-- Note [PowerPC64 Full objects carry eh_frame]:
+-- A Full object has seven sections: null, @.text@, @.rela.text@,
+-- @.eh_frame@, @.symtab@, @.strtab@, @.shstrtab@. The symbol table holds
+-- null, the @.text@ section symbol, the @.eh_frame@ section symbol, one
+-- @GLOBAL FUNC@ entry per function, @GLOBAL NOTYPE ABS@ entries, then one
+-- @GLOBAL FUNC UNDEF@ entry per external PLT target
+-- (See Note [PowerPC64 PLT calls are REL24 to UNDEF]), so @sh_info@ is 3.
+-- The @.eh_frame@ section carries 'ehFrameFor' output
+-- (See Note [PowerPC64 eh_frame layout]) and 'verifyEhFrame' checks every
+-- FDE against the function extents. The Slice 1 six-section layout is
+-- untouched; 'emitPpc64Obj' delegates nothing here.
+--
+-- Note [PowerPC64 eh_frame layout]:
+-- The CIE is 16 bytes: a 4-byte length of 12, a 4-byte id of 0, version
+-- 1, empty augmentation, code-alignment 4, data-alignment -8, return
+-- column 65 (@LR@), and three @DW_CFA_nop@ pad bytes. Each FDE is 24
+-- bytes: a 4-byte length of 20, the CIE-pointer back to the CIE start, the
+-- 8-byte @.text@ offset of the function, and its 8-byte size. FDE
+-- @initial_location@ values are @.text@ offsets here; a static linker
+-- rewrites them into @R_PPC64_REL32@\/@R_PPC64_ADDR64@ relocations at
+-- link time. 'verifyEhFrame' parses every record and checks lengths, the
+-- CIE id\/version, the CIE-pointer arithmetic, 4-byte alignment and exact
+-- coverage of the function extents.
+-- (See Note [PowerPC64 Full objects carry eh_frame].)
+
+-- | A verified Full object: raw @.text@, resolved symbols (function and
+-- absolute values plus externals at 0), relocations and @.eh_frame@ bytes.
+data PpcFullObject = PpcFullObject
+  { pfoText :: ![Word8]
+  , pfoSyms :: ![(String, Word64)]
+  , pfoRelas :: ![PpcRela]
+  , pfoEh :: ![Word8]
+  } deriving (Eq, Show)
+
+-- | Little-endian 32-bit field as bytes.
+leW32 :: Word32 -> [Word8]
+leW32 w =
+  [ fromIntegral (w .&. 0xFF)
+  , fromIntegral ((w `shiftR` 8) .&. 0xFF)
+  , fromIntegral ((w `shiftR` 16) .&. 0xFF)
+  , fromIntegral (w `shiftR` 24)
+  ]
+
+-- | Little-endian 64-bit field as bytes.
+leW64 :: Word64 -> [Word8]
+leW64 w = concatMap byteAt [0 .. 7]
+  where
+    byteAt :: Int -> [Word8]
+    byteAt k = [fromIntegral ((w `shiftR` (8 * k)) .&. 0xFF)]
+
+-- | @.eh_frame@ bytes for @ extents: one CIE plus one FDE per function
+-- (See Note [PowerPC64 eh_frame layout]).
+ehFrameFor :: [(String, Int, Int)] -> [Word8]
+ehFrameFor exts = cie ++ concatMap fde (zip [0 :: Int ..] exts)
+  where
+    cie :: [Word8]
+    cie = leW32 12 ++ [0, 0, 0, 0, 1, 0, 0x04, 0x78, 0x41, 0, 0, 0]
+    fde :: (Int, (String, Int, Int)) -> [Word8]
+    fde (k, (_, foff, fsize)) =
+      let off = 16 + 24 * k
+      in leW32 20
+        ++ leW32 (fromIntegral (off + 4))
+        ++ leW64 (fromIntegral foff)
+        ++ leW64 (fromIntegral fsize)
+
+-- | Assembly CFI directives for framed kernels: @%r1@ is the CFA at the
+-- frame size and @LR@ (DWARF register 65) is saved at @16(%r1)@.
+cfiDirectives :: [(String, Int)] -> [String]
+cfiDirectives frames = concatMap one frames
+  where
+    one :: (String, Int) -> [String]
+    one (name, size) =
+      [ ".cfi_startproc  # " ++ name
+      , ".cfi_def_cfa 1, " ++ show size
+      , ".cfi_offset 65, 16"
+      , ".cfi_endproc"
+      ]
+
+-- | Verify @.eh_frame@ bytes against @.text@ size and function extents
+-- (See Note [PowerPC64 eh_frame layout]). Fails closed on truncation,
+-- bad CIE records, dangling CIE pointers, misaligned or out-of-range
+-- FDEs, coverage mismatches and trailing bytes.
+verifyEhFrame :: B.ByteString -> Int -> [(String, Int, Int)]
+  -> Either String ()
+verifyEhFrame eh textSize exts = do
+  if B.length eh < 16
+    then Left "ppc64-eh: truncated CIE"
+    else Right ()
+  cieLen <- getU32 eh 0
+  if cieLen /= 12
+    then Left "ppc64-eh: bad CIE length"
+    else Right ()
+  cieId <- getU32 eh 4
+  if cieId /= 0
+    then Left "ppc64-eh: bad CIE id"
+    else Right ()
+  if B.index eh 8 /= 1
+    then Left "ppc64-eh: bad CIE version"
+    else Right ()
+  go 16 exts
+  where
+    go :: Int -> [(String, Int, Int)] -> Either String ()
+    go off remaining = case remaining of
+      [] ->
+        if off == B.length eh
+          then Right ()
+          else Left "ppc64-eh: trailing bytes"
+      ((name, foff, fsize) : rest) -> do
+        if off + 24 > B.length eh
+          then Left "ppc64-eh: truncated FDE"
+          else Right ()
+        flen <- getU32 eh off
+        if flen /= 20
+          then Left "ppc64-eh: bad FDE length"
+          else Right ()
+        ptr <- getU32 eh (off + 4)
+        if ptr /= fromIntegral (off + 4)
+          then Left "ppc64-eh: bad FDE CIE pointer"
+          else Right ()
+        loc <- getU64 eh (off + 8)
+        rng <- getU64 eh (off + 16)
+        if toInteger loc + toInteger rng > toInteger textSize
+          then Left ("ppc64-eh: FDE outside .text: " ++ name)
+          else Right ()
+        if loc /= fromIntegral foff || rng /= fromIntegral fsize
+          then Left ("ppc64-eh: FDE does not cover " ++ name)
+          else Right ()
+        if rng == 0 || loc `mod` 4 /= 0 || rng `mod` 4 /= 0
+          then Left ("ppc64-eh: misaligned FDE: " ++ name)
+          else Right ()
+        go (off + 24) rest
+
+-- | @.shstrtab@ for Full objects (adds @.eh_frame@).
+buildFullShstrtab :: B.ByteString
+buildFullShstrtab = B.pack (0 : concatMap sectionName
+  [".text", ".rela.text", ".eh_frame", ".symtab", ".strtab", ".shstrtab"])
+  where
+    sectionName s = map (fromIntegral . fromEnum) s ++ [0]
+
+-- | Emit a Full relocatable object
+-- (See Note [PowerPC64 Full objects carry eh_frame]). @extSyms@ are
+-- external PLT targets kept as @R_PPC64_REL24@ relocations against @UNDEF
+-- FUNC@ symbols (See Note [PowerPC64 PLT calls are REL24 to UNDEF]);
+-- @TOC16@
+-- relocations must reference @absSyms@ slot addresses. Intra-function
+-- branches resolve statically; cross-function @REL24@ references become
+-- relocations. No timestamps: output is a pure function of the inputs.
+emitPpc64ObjFull
+  :: [(String, [PpcInstr])]
+  -> [(String, Word64)]
+  -> [String]
+  -> Either String B.ByteString
+emitPpc64ObjFull funcs absSyms extSyms = do
+  (text, funcExts, branchRelas) <- assembleText funcs
+  let textLen = length text
+      funcOffs = [(n, off) | (n, off, _) <- funcExts]
+  (textBytes, keptRelas) <- linkLocalFull funcExts text branchRelas
+  mapM_ (checkFullSym funcOffs) [s | (_, _, s) <- keptRelas]
+  mapM_ (checkTocAbs funcOffs) keptRelas
+  mapM_ checkExt extSyms
+  let allRelas = [(off, kind, sym, 0) | (off, kind, sym) <- keptRelas]
+      funcSyms = [(n, fromIntegral off :: Word64, fromIntegral size :: Word64)
+                 | (n, off, size) <- funcExts]
+      strtab = buildStrtab
+        (map (\(n, _, _) -> n) funcSyms ++ map fst absSyms ++ extSyms)
+      shstrtab = buildFullShstrtab
+      ehBytes = B.pack (ehFrameFor funcExts)
+      nSyms = 3 + length funcSyms + length absSyms + length extSyms
+      symSize = nSyms * 24
+      relaSize = length allRelas * 24
+      offText = 64
+      offRela = alignUp (offText + textLen) 8
+      offEh = alignUp (offRela + relaSize) 8
+      offSym = alignUp (offEh + B.length ehBytes) 8
+      offStr = offSym + symSize
+      offShstr = offStr + B.length strtab
+      offShdr = alignUp (offShstr + B.length shstrtab) 8
+      symIdx name =
+        case (lookup name funcOffs, lookup name absSyms) of
+          (Just _, _) -> Just (3 + funcPos name funcExts)
+          (Nothing, Just _) ->
+            Just (3 + length funcSyms + absPos name absSyms)
+          (Nothing, Nothing) ->
+            case extPos name extSyms of
+              Just k -> Just (3 + length funcSyms + length absSyms + k)
+              Nothing -> Nothing
+  symTab <- buildFullSymtab funcSyms absSyms extSyms strtab
+  relaBytes <- buildRela allRelas symIdx
+  let hdr = mconcat
+        [ BB.byteString (B.pack
+            [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0])
+        , BB.byteString (B.replicate 8 0)
+        , w16 1 -- e_type ET_REL
+        , w16 21 -- e_machine EM_PPC64
+        , w32 1 -- e_version
+        , w64 0 -- e_entry (relocatable)
+        , w64 0 -- e_phoff (none)
+        , w64 (fromIntegral offShdr) -- e_shoff
+        , w32 2 -- e_flags EF_PPC64_ABI
+        , w16 64 -- e_ehsize
+        , w16 0 -- e_phentsize
+        , w16 0 -- e_phnum
+        , w16 64 -- e_shentsize
+        , w16 7 -- e_shnum
+        , w16 6 -- e_shstrndx
+        ]
+      padTo n bs = bs `B.append` B.replicate (n - B.length bs) 0
+      body0 = BL.toStrict (BB.toLazyByteString hdr)
+      body1 = padTo offText body0 `B.append` B.pack textBytes
+      body2 = padTo offRela body1 `B.append` relaBytes
+      body3 = padTo offEh body2 `B.append` ehBytes
+      body4 = padTo offSym body3 `B.append` symTab
+      body5 = padTo offStr body4 `B.append` strtab
+      body6 = padTo offShstr body5 `B.append` shstrtab
+      body7 = padTo offShdr body6
+      shdr = mconcat
+        [ shent 0 0 0 0 0 0 0 0 0 0
+        , shent (shNameText shstrtab) 1 6 0 (fromIntegral offText)
+            (fromIntegral textLen) 0 0 4 0
+        , shent (shNameRela shstrtab) 4 0x40 0 (fromIntegral offRela)
+            (fromIntegral relaSize) 4 1 8 24
+        , shent (shNameEh shstrtab) 1 0 0 (fromIntegral offEh)
+            (fromIntegral (B.length ehBytes)) 0 0 8 0
+        , shent (shNameSym shstrtab) 2 0 0 (fromIntegral offSym)
+            (fromIntegral symSize) 5 3 8 24
+        , shent (shNameStr shstrtab) 3 0 0 (fromIntegral offStr)
+            (fromIntegral (B.length strtab)) 0 0 1 0
+        , shent (shNameShstr shstrtab) 3 0 0 (fromIntegral offShstr)
+            (fromIntegral (B.length shstrtab)) 0 0 1 0
+        ]
+  if B.length body7 /= offShdr
+    then Left "emitPpc64Obj: layout size mismatch"
+    else Right ()
+  Right (body7 `B.append` BL.toStrict (BB.toLazyByteString shdr))
+  where
+    -- | Patch intra-function @REL24@ branches; keep cross-function
+    -- branches and every @TOC16@ relocation (slot addresses live in
+    -- @absSyms@, never in labels).
+    linkLocalFull :: [(String, Int, Int)] -> [Word8]
+      -> [(String, Int, PRelocKind, String)]
+      -> Either String ([Word8], [(Int, PRelocKind, String)])
+    linkLocalFull exts textBytes relas = foldl step (Right (textBytes, [])) relas
+      where
+        offs = [(n, off) | (n, off, _) <- exts]
+        labelsOf fname =
+          case (lookup fname funcs, lookup fname offs) of
+            (Just is, Just base) -> [(l, base + off) | (l, off) <- collectLabels is]
+            (Just _, Nothing) -> []
+            (Nothing, _) -> []
+        step acc (fname, off, kind, sym) = do
+          (bytes, kept) <- acc
+          case (kind, lookup sym (labelsOf fname)) of
+            (RK_REL24, Just target) -> do
+              let tmpl = wordAt bytes off
+              patch <- resolveReloc kind tmpl
+                (fromIntegral off) (fromIntegral target)
+              Right (patchAt bytes off patch, kept)
+            (RK_REL24, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
+            (RK_TOC16_HA, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
+            (RK_TOC16_LO_DS, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
+            (_, Just _) -> Left "emitPpc64Obj: TOC symbol must be absolute"
+        wordAt :: [Word8] -> Int -> Word32
+        wordAt bs off =
+          fromIntegral (bytesAt bs off 0)
+            .|. (fromIntegral (bytesAt bs off 1) `shiftL` 8)
+            .|. (fromIntegral (bytesAt bs off 2) `shiftL` 16)
+            .|. (fromIntegral (bytesAt bs off 3) `shiftL` 24)
+        bytesAt :: [Word8] -> Int -> Int -> Word8
+        bytesAt bs off k = case drop (off + k) bs of
+          (b : _) -> b
+          [] -> 0
+        patchAt :: [Word8] -> Int -> [Word8] -> [Word8]
+        patchAt bs off patch =
+          take off bs ++ patch ++ drop (off + 4) bs
+    checkFullSym funcOffs sym =
+      case (lookup sym funcOffs, lookup sym absSyms) of
+        (Just _, _) -> Right ()
+        (Nothing, Just _) -> Right ()
+        (Nothing, Nothing) ->
+          if any (== sym) extSyms
+            then Right ()
+            else Left ("emitPpc64Obj: undefined symbol " ++ sym)
+    checkTocAbs funcOffs (_, kind, sym) = case kind of
+      RK_REL24 -> Right ()
+      RK_TOC16_HA -> requireAbs sym
+      RK_TOC16_LO_DS -> requireAbs sym
+      where
+        requireAbs s = case (lookup s funcOffs, lookup s absSyms) of
+          (Just _, _) ->
+            Left ("emitPpc64Obj: TOC symbol must be absolute: " ++ s)
+          (Nothing, Just _) -> Right ()
+          (Nothing, Nothing) ->
+            Left ("emitPpc64Obj: undefined symbol " ++ s)
+    checkExt e = do
+      if any ((== e) . fst) funcs
+        then Left ("emitPpc64Obj: external collides with function " ++ e)
+        else Right ()
+      if any ((== e) . fst) absSyms
+        then Left ("emitPpc64Obj: external collides with absolute " ++ e)
+        else Right ()
+      if length (filter (== e) extSyms) /= 1
+        then Left ("emitPpc64Obj: duplicate external " ++ e)
+        else Right ()
+    funcPos name exts = case [i | ((n, _, _), i) <- zip exts [0 :: Int ..], n == name] of
+      (i : _) -> i
+      [] -> 0
+    absPos name syms = case [i | ((n, _), i) <- zip syms [0 :: Int ..], n == name] of
+      (i : _) -> i
+      [] -> 0
+    extPos name syms = case [i | (n, i) <- zip syms [0 :: Int ..], n == name] of
+      (i : _) -> Just i
+      [] -> Nothing
+
+-- | Byte offset of @.eh_frame@ inside a Full @.shstrtab@.
+shNameEh :: B.ByteString -> Word32
+shNameEh shstr = shNameOff shstr ".eh_frame"
+
+-- | Full symbol table bytes: null, @.text@\/@.eh_frame@ section symbols,
+-- @GLOBAL FUNC@ entries, @GLOBAL NOTYPE ABS@ entries, then @GLOBAL FUNC
+-- UNDEF@ externals (See Note [PowerPC64 Full objects carry eh_frame]).
+buildFullSymtab
+  :: [(String, Word64, Word64)] -> [(String, Word64)] -> [String]
+  -> B.ByteString -> Either String B.ByteString
+buildFullSymtab funcSyms absSyms extSyms strtab = do
+  funcEnts <- mapM funcEnt funcSyms
+  absEnts <- mapM absEnt absSyms
+  extEnts <- mapM extEnt extSyms
+  Right (BL.toStrict (BB.toLazyByteString (mconcat
+    ([ syment 0 0 0 0 0 0
+     , syment 0 0 3 1 0 0
+     , syment 0 0 3 3 0 0
+     ] ++ funcEnts ++ absEnts ++ extEnts))))
+  where
+    funcEnt (name, value, size) = do
+      off <- strOff strtab name
+      Right (syment off 1 2 1 value size)
+    absEnt (name, value) = do
+      off <- strOff strtab name
+      Right (syment off 1 0 0xFFF1 value 0)
+    extEnt name = do
+      off <- strOff strtab name
+      Right (syment off 1 2 0 0 0)
+
+-- | Verify a Full relocatable object
+-- (See Note [PowerPC64 Full objects carry eh_frame]). Fails closed on
+-- short files, bad magic\/class\/data\/type\/machine\/flags, missing
+-- sections, bad section linkage, dangling names, out-of-range
+-- relocations, unknown relocation types, dangling symbols, out-of-bounds
+-- functions and malformed @.eh_frame@.
+verifyPpc64ObjFull :: B.ByteString -> Either String PpcFullObject
+verifyPpc64ObjFull bs = do
+  if B.length bs < 64
+    then Left "ppc64-elf: image too short"
+    else Right ()
+  if B.take 4 bs /= B.pack [0x7F, 0x45, 0x4C, 0x46]
+    then Left "ppc64-elf: bad ELF magic"
+    else Right ()
+  if B.index bs 4 /= 2
+    then Left "ppc64-elf: not ELFCLASS64"
+    else Right ()
+  if B.index bs 5 /= 1
+    then Left "ppc64-elf: not little-endian (ELFDATA2LSB)"
+    else Right ()
+  if B.index bs 6 /= 1
+    then Left "ppc64-elf: bad EI_VERSION"
+    else Right ()
+  eType <- getU16 bs 16
+  if eType /= 1
+    then Left "ppc64-elf: not ET_REL"
+    else Right ()
+  machine <- getU16 bs 18
+  if machine /= 21
+    then Left "ppc64-elf: not EM_PPC64"
+    else Right ()
+  eFlags <- getU32 bs 48
+  if eFlags /= 2
+    then Left "ppc64-elf: bad e_flags (want EF_PPC64_ABI)"
+    else Right ()
+  shoff64 <- getU64 bs 40
+  shentsize <- getU16 bs 58
+  shnum <- getU16 bs 60
+  shstrndx <- getU16 bs 62
+  if shentsize /= 64
+    then Left "ppc64-elf: bad shentsize"
+    else Right ()
+  if shnum /= 7
+    then Left "ppc64-elf: bad shnum (want 7)"
+    else Right ()
+  if shstrndx /= 6
+    then Left "ppc64-elf: bad shstrndx (want 6)"
+    else Right ()
+  if toInteger shoff64 > toInteger (maxBound :: Int)
+    then Left "ppc64-elf: shoff overflow"
+    else Right ()
+  let shoff = fromIntegral shoff64 :: Int
+  if shoff < 0 || shoff + 7 * 64 > B.length bs
+    then Left "ppc64-elf: section headers outside file"
+    else Right ()
+  shdrs <- mapM (getShdr bs shoff) [0 .. 6]
+  let shAt i = case drop i shdrs of
+        (h : _) -> h
+        [] -> Shdr 0 0 0 0 0 0 0
+      textSh = shAt 1
+      relaSh = shAt 2
+      ehSh = shAt 3
+      symSh = shAt 4
+      strSh = shAt 5
+  if shType textSh /= 1 || shType relaSh /= 4 || shType ehSh /= 1
+    || shType symSh /= 2 || shType strSh /= 3
+    then Left "ppc64-elf: bad section types"
+    else Right ()
+  if shLink relaSh /= 4 || shInfo relaSh /= 1
+    then Left "ppc64-elf: bad .rela.text linkage"
+    else Right ()
+  if shLink symSh /= 5 || shInfo symSh /= 3
+    then Left "ppc64-elf: bad .symtab linkage"
+    else Right ()
+  textName <- getName bs (shOff (shAt 6)) (fromIntegral (shName textSh))
+  relaName <- getName bs (shOff (shAt 6)) (fromIntegral (shName relaSh))
+  ehName <- getName bs (shOff (shAt 6)) (fromIntegral (shName ehSh))
+  symName <- getName bs (shOff (shAt 6)) (fromIntegral (shName symSh))
+  strName <- getName bs (shOff (shAt 6)) (fromIntegral (shName strSh))
+  if textName /= ".text" || relaName /= ".rela.text" || ehName /= ".eh_frame"
+    || symName /= ".symtab" || strName /= ".strtab"
+    then Left "ppc64-elf: bad section names"
+    else Right ()
+  if shSize textSh == 0 || shSize textSh `mod` 4 /= 0
+    then Left "ppc64-elf: bad .text size"
+    else Right ()
+  textBytes <- sliceBs (shOff textSh) (shSize textSh)
+  ehBytes <- sliceBs (shOff ehSh) (shSize ehSh)
+  if shSize relaSh `mod` 24 /= 0
+    then Left "ppc64-elf: bad .rela.text size"
+    else Right ()
+  if shSize symSh `mod` 24 /= 0 || shSize symSh < 72
+    then Left "ppc64-elf: bad .symtab size"
+    else Right ()
+  syms <- parseSyms (shOff symSh) (shSize symSh) (shOff strSh) (shSize strSh)
+  relas <- parseRelas (shOff relaSh) (shSize relaSh) syms (shSize textSh)
+  let funcDefs = [(n, v, s) | (_, n, v, s, t, x) <- syms, t == 2, x == 1]
+      absVals = [(n, v) | (_, n, v, _, t, x) <- syms, t == 0, x == 0xFFF1]
+      extVals = [(n, v) | (_, n, v, _, t, x) <- syms, t == 2, x == 0]
+  mapM_ (checkFuncBounds (shSize textSh)) funcDefs
+  verifyEhFrame ehBytes (shSize textSh)
+    [(n, fromIntegral v, fromIntegral s) | (n, v, s) <- funcDefs]
+  Right (PpcFullObject (B.unpack textBytes)
+    ([(n, v) | (n, v, _) <- funcDefs] ++ absVals ++ extVals) relas
+    (B.unpack ehBytes))
+  where
+    sliceBs off size = do
+      if off < 0 || size < 0 || off + size > B.length bs
+        then Left "ppc64-elf: section outside file"
+        else Right (B.take size (B.drop off bs))
+    -- | Parsed symbol: @(index, name, value, size, type, section)@.
+    parseSyms symOff symSize strTabOff strTabSize = go 0 []
+      where
+        nSyms = symSize `div` 24
+        go i acc
+          | i >= nSyms = Right (reverse acc)
+          | otherwise = do
+              let base = symOff + i * 24
+              nameOff <- getU32 bs base
+              info <- byteAt (base + 4)
+              shndx <- getU16 bs (base + 6)
+              value <- getU64 bs (base + 8)
+              size <- getU64 bs (base + 16)
+              name <- if i == 0
+                then Right ""
+                else getName bs strTabOff (fromIntegral nameOff)
+              let bind = info `shiftR` 4
+                  typ = info .&. 0xF
+              if i == 0
+                then go (i + 1) acc
+                else if i == 1
+                  then do
+                    if bind /= 0 || typ /= 3 || shndx /= 1
+                      then Left "ppc64-elf: bad section symbol"
+                      else Right ()
+                    go (i + 1) acc
+                  else if i == 2
+                    then do
+                      if bind /= 0 || typ /= 3 || shndx /= 3
+                        then Left "ppc64-elf: bad section symbol"
+                        else Right ()
+                      go (i + 1) acc
+                    else do
+                      if toInteger nameOff >= toInteger strTabSize
+                        then Left "ppc64-elf: symbol name outside strtab"
+                        else Right ()
+                      if bind /= 1
+                        then Left "ppc64-elf: symbol not GLOBAL"
+                        else Right ()
+                      if typ /= 2 && typ /= 0
+                        then Left "ppc64-elf: bad symbol type"
+                        else Right ()
+                      if typ == 2 && shndx /= 1 && shndx /= 0
+                        then Left "ppc64-elf: FUNC symbol outside .text"
+                        else Right ()
+                      if typ == 0 && shndx /= 0xFFF1
+                        then Left "ppc64-elf: NOTYPE symbol not ABS"
+                        else Right ()
+                      if typ == 2 && shndx == 0 && (value /= 0 || size /= 0)
+                        then Left "ppc64-elf: UNDEF symbol must be empty"
+                        else Right ()
+                      if any (\(j, n, _, _, _, _) -> j /= i && n == name) acc
+                        then Left "ppc64-elf: duplicate symbol"
+                        else Right ()
+                      go (i + 1) ((i, name, value, size, typ, shndx) : acc)
+        byteAt p
+          | p < 0 || p >= B.length bs = Left "ppc64-elf: out of bounds (u8)"
+          | otherwise = Right (B.index bs p)
+    parseRelas relaOff relaSize syms textSize = go 0 []
+      where
+        nRelas = relaSize `div` 24
+        symNames = [(j, n) | (j, n, _, _, _, _) <- syms]
+        go i acc
+          | i >= nRelas = Right (reverse acc)
+          | otherwise = do
+              let base = relaOff + i * 24
+              off64 <- getU64 bs base
+              info <- getU64 bs (base + 8)
+              addend <- getU64 bs (base + 16)
+              let symIdx = fromIntegral (info `shiftR` 32) :: Int
+                  typ = fromIntegral (info .&. 0xFFFFFFFF) :: Word32
+              if toInteger off64 > toInteger (maxBound :: Int)
+                then Left "ppc64-elf: rela offset overflow"
+                else Right ()
+              let off = fromIntegral off64 :: Int
+              if off < 0 || off + 4 > textSize || off `mod` 4 /= 0
+                then Left "ppc64-elf: rela offset out of .text"
+                else Right ()
+              kind <- classifyRela typ
               name <- case lookup symIdx symNames of
                 Just n -> Right n
                 Nothing -> Left "ppc64-elf: rela symbol out of range"
