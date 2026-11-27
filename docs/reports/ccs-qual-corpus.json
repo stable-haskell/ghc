@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "lane": "lane29-ccs-qual-corpus",
+  "generated_by": "ghcjvm.rts.CcsQualCorpusCheck",
+  "git_rev": "17839c768",
+  "corpus": {
+    "modules": [
+      "QLibA",
+      "QLibB",
+      "QMain"
+    ],
+    "flat_total": "flat-total 3 88 3",
+    "tree_total": "tree-total 3 88 3",
+    "tree_paths": "tree-paths 3",
+    "caf": "caf-ticks 2 caf-alloc 0",
+    "pap_path": "pap-path QLibA.leaf:QMain.main 1 48 1"
+  },
+  "recursion": {
+    "cycle_core": "cycle-core QLibB.odd:QLibA.even (recursive)",
+    "self_ticks": "self-ticks 4 self-alloc 64",
+    "rotations_distinct": "rotations-distinct 2"
+  },
+  "xc": {
+    "async": "async-xc QAsync.down:QAsync.main",
+    "capture": "capture-xc QCap.down:QCap.main",
+    "masked": "masked-ccs QMask.main",
+    "stm_async": "stm-async-xc QStmA.down:QStmA.main",
+    "stm": "stm-xc QStm.down:QStm.main",
+    "retry": "retry-xc QRetry.main",
+    "budget": "xc-budget 128 xc-tail 22"
+  },
+  "budgets": {
+    "centre_map": "centre-budget 4096",
+    "path_map": "path-budget 4096",
+    "tiny_limit_pushes": "tiny-limit-pushes 4",
+    "corrupt_legs": "corrupt-legs 6"
+  },
+  "legs": {
+    "passed": 165,
+    "failed": 0,
+    "total": 165
+  },
+  "determinism": {
+    "repeat_stdout_identical": true
+  },
+  "live": true
+}
