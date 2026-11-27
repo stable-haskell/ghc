@@ -1134,7 +1134,7 @@ class MultiwayUx4Test(unittest.TestCase):
             (REPO / "docs" / "reports" / "testsuite-pixel-normal.json")
             .read_text(encoding="utf-8"))
         self.assertEqual(tpm._default_facet_target_way(runs_data),
-                         ("jvm-temurin", "normal"))
+                         ("jvm-temurin", "O2"))
         doc = tpm.render_html(catalog, runs_data)
         for token in ("_all_", "Reset", "Escape", "Color Legend",
                       "stockpill", "rowlabels", "trendHtml",

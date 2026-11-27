@@ -80,11 +80,12 @@ class RealStoreRegressionTest(unittest.TestCase):
 
     def test_regressions_monotonic_nonincreasing_per_facet(self):
         # Genuine trend in the committed store: each facet's second commit
-        # regresses fewer stock-PASS rows than its first.  Single-commit
-        # baselines (jvm-graal:normal) pin a null previous-delta instead.
+        # regresses fewer stock-PASS rows than its first; a 3rd run
+        # (jvm-temurin:O2 true -O2 cutover 7b48a7069a) eliminates 1,225
+        # compile-timeouts while un-skipping 256 previously skipped tests.
         for facet in self.report["parity"]:
             regs = [r["vs_stock"]["regressed_fail"] for r in facet["runs"]]
-            self.assertIn(len(regs), (1, 2), facet)
+            self.assertIn(len(regs), (1, 2, 3), facet)
             if len(regs) == 1:
                 self.assertIsNone(facet["runs"][0]["delta_vs_prev"], facet)
                 continue

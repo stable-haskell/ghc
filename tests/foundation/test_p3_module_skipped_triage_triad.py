@@ -47,7 +47,7 @@ CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
 # Exact pair triaged by this slot: the stamped (ingested-from) revision
 # and the live catalog revision.
 STORED_SHA = "fe702fc544e9b64d6f72e1c431281509b74bcd660135a73a7cf6fa94ac4b8c70"
-LIVE_SHA = "ff4afa5b8e8f6bec233c4a0917d5307599ab0651300c920319a09e3bd5be2623"
+LIVE_SHA = "79bf0d49ad826aa7ab5c7e93f922be2de7767c4078342f0501914d94531c9fc2"
 
 
 def _load(name):

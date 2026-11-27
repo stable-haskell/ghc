@@ -41,8 +41,9 @@ CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
 # Exact pair reconciled by this slot: the stamped (ingested-from)
 # revision and the live catalog revision.
 OLD_SHA = "fe702fc544e9b64d6f72e1c431281509b74bcd660135a73a7cf6fa94ac4b8c70"
-LIVE_SHA = "ff4afa5b8e8f6bec233c4a0917d5307599ab0651300c920319a09e3bd5be2623"
+LIVE_SHA = "79bf0d49ad826aa7ab5c7e93f922be2de7767c4078342f0501914d94531c9fc2"
 GRAAL_RUN_ID = "matrix:2ce50adda4:jvm-graal:normal"
+TEMURIN_O2_D3_RUN_ID = "matrix:7b48a7069a:jvm-temurin:O2"
 
 # Exact per-run outcome totals of the reconciled + ingested store: any
 # verdict tampering changes these counts and fails the suite.
@@ -55,6 +56,7 @@ EXPECTED_RUN_IDS = [
     "matrix:f57e700085:jvm-temurin:O2",
     "matrix:5bcaed6c36:jvm-temurin:optasm",
     GRAAL_RUN_ID,
+    TEMURIN_O2_D3_RUN_ID,
 ]
 EXPECTED_SIZES = {
     "runtests:stock-ghc-9.14.1:normal": 8508,
@@ -65,6 +67,7 @@ EXPECTED_SIZES = {
     "matrix:f57e700085:jvm-temurin:O2": 10796,
     "matrix:5bcaed6c36:jvm-temurin:optasm": 10796,
     GRAAL_RUN_ID: 10796,
+    TEMURIN_O2_D3_RUN_ID: 10796,
 }
 EXPECTED_GRAAL_DIST = {
     "FAIL": 2783,
@@ -73,6 +76,16 @@ EXPECTED_GRAAL_DIST = {
     "SKIPPED": 431,
     "BLOCKED": 2004,
     "EXPECTED_BROKEN": 94,
+}
+EXPECTED_TEMURIN_O2_D3_DIST = {
+    "BLOCKED": 2004,
+    "EXPECTED_BROKEN": 45,
+    "FAIL": 284,
+    "FAIL:COMPILE": 607,
+    "FAIL:COMPILE_TIMEOUT": 1429,
+    "PASS": 5535,
+    "SKIPPED": 881,
+    "UNEXPECTED_PASS": 11,
 }
 
 
@@ -264,6 +277,15 @@ class ReconcileGraalRegressionTest(unittest.TestCase):
         self.assertEqual(graal["way"], "normal")
         self.assertEqual(dict(Counter(graal["outcomes"].values())),
                          EXPECTED_GRAAL_DIST)
+
+    def test_temurin_o2_d3_distribution_exact(self):
+        by_id = {r["run_id"]: r for r in self.store["runs"]}
+        o2 = by_id[TEMURIN_O2_D3_RUN_ID]
+        self.assertEqual(o2["target"], "jvm-temurin")
+        self.assertEqual(o2["way"], "O2")
+        self.assertEqual(o2["commit"], "7b48a7069a")
+        self.assertEqual(dict(Counter(o2["outcomes"].values())),
+                         EXPECTED_TEMURIN_O2_D3_DIST)
 
     def test_graal_run_is_newest_matrix_commit(self):
         commits = [(r.get("commit", ""), r["run_id"]) for r in self.store["runs"]]
