@@ -66,16 +66,33 @@
 --   checks (caller plus callee FDEs with decoded @%r14@ restore
 --   rules), and fail-closed refusals (single-FDE sections, missing
 --   restore rules, duplicate columns, malformed CIE pointers,
---   unsorted or overlapping ranges).
+--   unsorted or overlapping ranges);
+-- * @gVec6@: Slice 6 z15 SIMD vector goldens (@VLM@\/@VSTM@ VRS-b,
+--   @VAB@\/@VAF@\/@VAG@ integer lane adds, @VFMDB@ BFP-double lane
+--   multiply), oracle-executed spills and lane arithmetic, and
+--   fail-closed refusals (misaligned and out-of-range spill
+--   displacements, bad vector registers, reserved RXB bit 0, nonzero
+--   VRR-c M5, nonzero integer M6, bad VRS-b field\/mask nibbles,
+--   misaligned spill addresses and truncated VRR-c bytes at simulate
+--   time, unmodelled @VFMDB@ @M6@);
+-- * @gCasPlt@: Slice 6 @CDSG@ CAS-loop shape (@casLoop128@: even-pair
+--   @CDSG@, retry-on-@CC1@ @BRC@, @BCR 14,0@ fence) with an
+--   oracle-executed taken path, the @R_390_JMP_SLOT@ lazy-binding
+--   relocation (number, eager absolute resolution against the PLT
+--   slot, @.got.plt@ object round trip and link accounting), and
+--   fail-closed refusals (misaligned slot targets, nonzero lazy
+--   addends, misaligned slot offsets, odd CAS pairs).
 --
 -- CLI: no arguments runs the suite; @--dump-good PATH@ writes the
 -- canonical good object, @--dump-tls-good PATH@ the canonical TLS
 -- object, @--dump-plt-good PATH@ the canonical PLT\/GOT dispatch
--- object, @--dump-caller-good PATH@ the canonical caller object and
--- @--dump-callee-good PATH@ the canonical callee object, all shared
--- with the python triads; @--link A B@ links two objects (@LINK-OK@
--- or @LINK-REJECT@, never a crash); any other non-flag argument is a
--- file to classify (@VERIFY-OK@ or @VERIFY-REJECT@, never a crash).
+-- object, @--dump-caller-good PATH@ the canonical caller object,
+-- @--dump-callee-good PATH@ the canonical callee object, and
+-- @--dump-gotplt-good PATH@ the canonical @.got.plt@ lazy-binding
+-- object, all shared with the python triads; @--link A B@ links two
+-- objects (@LINK-OK@ or @LINK-REJECT@, never a crash); any other
+-- non-flag argument is a file to classify (@VERIFY-OK@ or
+-- @VERIFY-REJECT@, never a crash).
 module Main (main) where
 
 import Data.Bits ((.|.), shiftL, shiftR)
@@ -1427,6 +1444,230 @@ gMultiFde =
   ]
 
 -- ---------------------------------------------------------------------------
+-- Slice 6 z15 SIMD vector: VLM/VSTM spills, VAB/VAF/VAG lane adds,
+-- VFMDB lane multiply.
+-- ---------------------------------------------------------------------------
+
+gVec6 :: [Check]
+gVec6 =
+  [ ("vlm-len", instrLen (SVLM v1 0 r15) == 6)
+  , ("vstm-len", instrLen (SVSTM v1 0 r15) == 6)
+  , ("vab-len", instrLen (SVAB v0 v1 v2) == 6)
+  , ("vaf-len", instrLen (SVAF v0 v1 v2) == 6)
+  , ("vag-len", instrLen (SVAG v0 v1 v2) == 6)
+  , ("vfmdB-len", instrLen (SVFMDB v0 v1 v2) == 6)
+  , ("vlm-golden",
+      fmap progBytes (loadProc codeBase [SVLM v20 256 r15])
+        == Right [0xE7, 0x40, 0xF1, 0x00, 0x08, 0x96])
+  , ("vstm-golden",
+      fmap progBytes (loadProc codeBase [SVSTM v4 48 r15])
+        == Right [0xE7, 0x40, 0xF0, 0x30, 0x00, 0x9E])
+  , ("vab-golden",
+      fmap progBytes (loadProc codeBase [SVAB v1 v2 v3])
+        == Right [0xE7, 0x12, 0x30, 0x00, 0x00, 0xF8])
+  , ("vaf-golden",
+      fmap progBytes (loadProc codeBase [SVAF v5 v6 v7])
+        == Right [0xE7, 0x56, 0x70, 0x00, 0x00, 0xFA])
+  , ("vag-golden",
+      fmap progBytes (loadProc codeBase [SVAG v17 v18 v19])
+        == Right [0xE7, 0x12, 0x30, 0x00, 0x0E, 0xFB])
+  , ("vfmdB-golden",
+      fmap progBytes (loadProc codeBase [SVFMDB v1 v2 v3])
+        == Right [0xE7, 0x12, 0x30, 0x00, 0x30, 0xE7])
+  , ("vlm-vstm-roundtrip",
+      runV [SLabel "go", SVSTM v1 16 r0, SVLM v2 16 r0, SBR r14] "go"
+        [(1, (0x1122334455667788, 0x99AABBCCDDEEFF00))] 2
+        == Right (0x1122334455667788, 0x99AABBCCDDEEFF00))
+  , ("vab-exec-wrap",
+      -- Every byte lane wraps: @0xFF+0x01 = 0x00@ in all eight
+      -- lanes of each half.
+      runV [SLabel "go", SVAB v1 v2 v3, SBR r14] "go"
+        [ (2, (0xFFFFFFFFFFFFFFFF, 0))
+        , (3, (0x0101010101010101, 0))] 1
+        == Right (0, 0))
+  , ("vaf-exec",
+      runV [SLabel "go", SVAF v1 v2 v3, SBR r14] "go"
+        [ (2, (0x0000000100000001, 0xFFFFFFFF00000000))
+        , (3, (0x0000000200000003, 0x0000000100000000))] 1
+        == Right (0x0000000300000004, 0))
+  , ("vag-exec",
+      runV [SLabel "go", SVAG v1 v2 v3, SBR r14] "go"
+        [(2, (5, 7)), (3, (3, 4))] 1
+        == Right (8, 11))
+  , ("vfmdB-exec",
+      runV [SLabel "go", SVFMDB v1 v2 v3, SBR r14] "go"
+        [ (2, (castDoubleToWord64 1.5, castDoubleToWord64 2.0))
+        , (3, (castDoubleToWord64 2.0, castDoubleToWord64 3.0))] 1
+        == Right (castDoubleToWord64 3.0, castDoubleToWord64 6.0))
+  , ("neg-vlm-misaligned",
+      encodeInstr (SVLM v0 8 r15) == Nothing)
+  , ("neg-vlm-disp-range",
+      encodeInstr (SVLM v0 4096 r15) == Nothing)
+  , ("neg-vstm-misaligned",
+      encodeInstr (SVSTM v1 1 r2) == Nothing)
+  , ("neg-vlm-badreg",
+      encodeInstr (SVLM (VReg 32) 0 r15) == Nothing)
+  , ("neg-vstm-badbase",
+      encodeInstr (SVSTM v1 0 (Reg 16)) == Nothing)
+  , ("neg-vab-badreg",
+      encodeInstr (SVAB v0 v1 (VReg 32)) == Nothing)
+  , ("neg-vrxb-bit0",
+      runBytes [0xE7, 0x12, 0x30, 0x00, 0x01, 0xF8]
+        `failsWith` "bad RXB")
+  , ("neg-vrrc-m5",
+      runBytes [0xE7, 0x12, 0x31, 0x00, 0x00, 0xF8]
+        `failsWith` "bad VRR-c M5")
+  , ("neg-vrrc-m6int",
+      runBytes [0xE7, 0x12, 0x30, 0x00, 0x10, 0xF8]
+        `failsWith` "bad VRR-c M6")
+  , ("neg-vrsb-field",
+      runBytes [0xE7, 0x41, 0xF0, 0x30, 0x00, 0x96]
+        `failsWith` "bad VRS-b field")
+  , ("neg-vrsb-mask",
+      runBytes [0xE7, 0x40, 0xF0, 0x30, 0x10, 0x96]
+        `failsWith` "bad VRS-b mask")
+  , ("neg-spill-misaligned",
+      runBytes [0xE7, 0x40, 0xF0, 0x08, 0x00, 0x96]
+        `failsWith` "misaligned vector spill")
+  , ("neg-vfmdB-m6sim",
+      runBytes [0xE7, 0x12, 0x30, 0x00, 0x00, 0xE7]
+        `failsWith` "unmodelled VFMDB M6")
+  , ("neg-vrrc-trunc",
+      runBytes [0xE7, 0x12, 0x30]
+        `failsWith` "fetch outside code")
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 6 CDSG CAS loop and .got.plt lazy binding (R_390_JMP_SLOT).
+-- ---------------------------------------------------------------------------
+
+-- | Canonical @.got.plt@ lazy-binding object: one 8-byte zero slot
+-- (patched by @R_390_JMP_SLOT@ naming @ext_fn@) followed by
+-- @BR %r14@. Shared with @--dump-gotplt-good@ and the python triad.
+gotpltGoodSpec :: RelocSpec
+gotpltGoodSpec = RelocSpec
+  { specText =
+      [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+      , 0x07, 0xFE]
+  , specSyms =
+      [ SymSpec "main" 1 2 1 0 10
+      , SymSpec "ext_fn" 1 2 0 0 0
+      ]
+  , specRelas =
+      [ RelaEntry 0 2 11 0
+      ]
+  }
+
+-- | The @.got.plt@ good object, or the emission error.
+gotpltGoodObject :: Either String B.ByteString
+gotpltGoodObject = emitRelocObject gotpltGoodSpec
+
+-- | @.rela.text@ file offset of the @.got.plt@ object, re-derived
+-- from the documented layout (@.text@ at 64, 8-aligned after it).
+gotpltRelaOff :: Int
+gotpltRelaOff = alignUp8 (64 + length (specText gotpltGoodSpec))
+
+-- | Minimal provider of @ext_fn@ for the link-accounting check:
+-- @LGHI %r2,42@, then @BR %r14@.
+extFnSpec :: RelocSpec
+extFnSpec = RelocSpec
+  { specText = [0xA7, 0x29, 0x00, 0x2A, 0x07, 0xFE]
+  , specSyms =
+      [ SymSpec "ext_fn" 1 2 1 0 6
+      ]
+  , specRelas = []
+  }
+
+-- | The @ext_fn@ provider object, or the emission error.
+extFnObject :: Either String B.ByteString
+extFnObject = emitRelocObject extFnSpec
+
+-- | Write the @ext_fn@ provider object for the python triad.
+dumpExtFnGood :: FilePath -> IO Bool
+dumpExtFnGood path = case extFnObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-extfn-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
+gCasPlt :: [Check]
+gCasPlt =
+  [ ("casloop-shape",
+      casLoop128 "retry" r2 r4 0 r6
+        == [SLabel "retry", SCDSG r2 r4 0 r6, SBRC 4 "retry", SBCR 14 r0])
+  , ("casloop-exec-taken",
+      runR2
+        ([ SLabel "go"
+        , SLGFI r6 (fromIntegral s3Word)
+        , SLGHI r7 1
+        , SSTG r7 0 r6
+        , SLGHI r7 2
+        , SSTG r7 8 r6
+        , SLGHI r2 1
+        , SLGHI r3 2
+        , SLGHI r4 3
+        , SLGHI r5 4
+        ] ++ casLoop128 "retry" r2 r4 0 r6
+        ++ [SLG r2 0 r6, SBR r14]) "go" []
+        == Right 3)
+  , ("jmpslot-number", relocNumber RK_JMPSLOT == 11)
+  , ("jmpslot-distinct",
+      relocNumber RK_JMPSLOT /= relocNumber RK_ABS64
+      && relocNumber RK_JMPSLOT /= relocNumber RK_PLT32DBL
+      && relocNumber RK_JMPSLOT /= relocNumber RK_GOTENT)
+  , ("jmpslot-bytes",
+      resolveReloc RK_JMPSLOT 0x1000 0x2000
+        == Right [0, 0, 0, 0, 0, 0, 0x20, 0])
+  , ("jmpslot-eager-abs",
+      -- Eager binding resolves the PLT slot address absolutely,
+      -- exactly like @R_390_64@ for the same target.
+      resolveReloc RK_JMPSLOT 0x1000 0x2030
+        == resolveReloc RK_ABS64 0x1000 0x2030)
+  , ("gotplt-verifies",
+      fmap verifyRelocObject gotpltGoodObject
+        == Right (Right (RelocSummary 10 64 2 1)))
+  , ("gotplt-extract",
+      fmap extractLinkUnit gotpltGoodObject
+        == Right (Right (LinkUnit 10
+          [ LinkSym "main" 1 1 0
+          , LinkSym "ext_fn" 1 0 0
+          ]
+          [RelaEntry 0 2 11 0])))
+  , ("gotplt-link-plt",
+      case (gotpltGoodObject, extFnObject) of
+        (Right gotplt, Right extfn) ->
+          linkRelocObjects [gotplt, extfn]
+            == Right (LinkSummary 2 2 1 1 0)
+        _ -> False)
+  , ("gotplt-link-unresolved",
+      case gotpltGoodObject of
+        Right gotplt -> linkRelocObjects [gotplt]
+          `failsWith` "unresolved UNDEF reference `ext_fn`"
+        _ -> False)
+  , ("neg-jmpslot-misaligned",
+      resolveReloc RK_JMPSLOT 0x1000 0x1001 `failsWith` "misaligned")
+  , ("neg-jmpslot-addend-emit",
+      emitRelocObject
+        (gotpltGoodSpec { specRelas = [RelaEntry 0 2 11 1] })
+        `failsWith` "invalid relocation addend")
+  , ("neg-jmpslot-addend-file",
+      case gotpltGoodObject of
+        Right gotplt -> fmap verifyRelocObject
+          (patchBytes gotplt [(gotpltRelaOff + 23, 0x01)])
+          `failsWith2` "invalid relocation addend"
+        _ -> False)
+  , ("neg-jmpslot-offset-misaligned",
+      emitRelocObject
+        (gotpltGoodSpec { specRelas = [RelaEntry 2 2 11 0] })
+        `failsWith` "misaligned relocation offset")
+  , ("neg-casloop-odd-enc",
+      encodeProc (casLoop128 "retry" r3 r4 0 r6) == Nothing)
+  ]
+
+-- ---------------------------------------------------------------------------
 -- File classification mode.
 -- ---------------------------------------------------------------------------
 
@@ -1500,6 +1741,18 @@ dumpCalleeGood path = case calleeGoodObject of
     putStrLn ("DUMP-OK " ++ path)
     return True
 
+-- | Write the canonical @.got.plt@ lazy-binding object for the
+-- python triad.
+dumpGotpltGood :: FilePath -> IO Bool
+dumpGotpltGood path = case gotpltGoodObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-gotplt-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
 -- | Link two object files on stdout: @LINK-OK@ with the summary, or
 -- @LINK-REJECT@ with the first linker complaint. Never crashes:
 -- unreadable files classify as rejects.
@@ -1525,6 +1778,7 @@ allChecks = gRelocNumbers ++ gAtomic ++ gTLS ++ gVector
   ++ gBranch ++ gDwarf ++ gElfReloc
   ++ gFPReg ++ gFrame ++ gDispatch
   ++ gExtInt ++ gLink ++ gMultiFde
+  ++ gVec6 ++ gCasPlt
 
 runSuite :: IO Bool
 runSuite = do
@@ -1556,10 +1810,16 @@ main = do
     ("--dump-callee-good" : path : _) -> do
       ok <- dumpCalleeGood path
       if ok then return () else exitFailure
+    ("--dump-gotplt-good" : path : _) -> do
+      ok <- dumpGotpltGood path
+      if ok then return () else exitFailure
+    ("--dump-extfn-good" : path : _) -> do
+      ok <- dumpExtFnGood path
+      if ok then return () else exitFailure
     ("--link" : a : b : _) -> linkFiles a b
     _ -> if any ("--" `isPrefixOf`) args
       then do
-        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good/--dump-plt-good/--dump-caller-good/--dump-callee-good/--link are supported)"
+        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good/--dump-plt-good/--dump-caller-good/--dump-callee-good/--dump-gotplt-good/--dump-extfn-good/--link are supported)"
         exitFailure
       else case args of
         [] -> do

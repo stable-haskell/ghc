@@ -35,6 +35,13 @@
 -- @LDGR@\/@LGDR@ raw bit moves, and @STMG@\/@LMG@ register-save
 -- sequences (wrapping @r1..r3@ ranges). @CFDBR@ traps on unmodelled
 -- @M3@ values and on non-finite or out-of-range inputs.
+--
+-- Slice 6 adds @VLM@\/@VSTM@ 16-byte vector spills (trapping on
+-- misaligned effective addresses), @VAB@\/@VAF@\/@VAG@ wrapping lane
+-- adds (byte\/word\/doubleword) and @VFMDB@ BFP-double lane multiply
+-- in Haskell arithmetic semantics. The VRR-c M5 nibble and reserved
+-- RXB bit 0 trap like unmodelled @M6@ values, matching
+-- specification-exception hardware behaviour.
 module S390xSimOracle
   ( Mem
   , Cpu (..)
@@ -218,6 +225,38 @@ readMem32 cpu a = foldl step 0 [0 .. 3]
     step acc k = (acc `shiftL` 8)
       .|. fromIntegral (Map.findWithDefault 0 (a + k) (cpuMem cpu))
 
+-- | Big-endian 128-bit RAM load (for @VLM@): two big-endian
+-- doublewords, high half first.
+readMem128 :: Cpu -> Word64 -> (Word64, Word64)
+readMem128 cpu a = (readMem64 cpu a, readMem64 cpu (a + 8))
+
+-- | Big-endian 64-bit RAM store at an absolute address (for @VSTM@
+-- halves and the generic spill path).
+writeMem128 :: Cpu -> Word64 -> Word64 -> Cpu
+writeMem128 cpu a v = writeMem64 cpu a v
+
+-- | Effective spill address for @VLM@\/@VSTM@: base plus unsigned
+-- displacement, trapping on a misaligned (non-16-byte) address.
+-- Register 0 means "no base", matching hardware @B2=0@.
+spillAddr :: Cpu -> Int -> Int -> Either String Word64
+spillAddr c b disp = do
+  let a = (if b == 0 then 0 else readReg c b) + fromIntegral disp
+  if a `mod` 16 /= 0
+    then Left "s390x: misaligned vector spill"
+    else Right a
+
+-- | Wrapping per-lane add of width @w@ bits (8 = byte lanes, 32 =
+-- word lanes) across a 64-bit doubleword half.
+laneAddW :: Int -> Word64 -> Word64 -> Word64
+laneAddW w x y = foldl step 0 [0 .. 64 `div` w - 1]
+  where
+    mask :: Word64
+    mask = (1 `shiftL` w) - 1
+    step :: Word64 -> Int -> Word64
+    step acc k =
+      let s = ((x `shiftR` (k * w)) .&. mask) + ((y `shiftR` (k * w)) .&. mask)
+      in acc .|. ((s .&. mask) `shiftL` (k * w))
+
 -- | Big-endian 32-bit RAM store (for @CS@).
 writeMem32 :: Cpu -> Word64 -> Word32 -> Cpu
 writeMem32 cpu a v = cpu{cpuMem = mem'}
@@ -295,6 +334,12 @@ data MicroOp
   | MVLEIB !Int !Int !Int -- ^ dst VR, signed-16 immediate, byte index
   | MVLEIG !Int !Int !Int -- ^ dst VR, signed-16 immediate, doubleword index
   | MVFA !Int !Int !Int !Int -- ^ dst VR, src VRs, M6 size selector
+  | MVLM !Int !Int !Int -- ^ dst VR, disp, base (VRS-b vector load)
+  | MVSTM !Int !Int !Int -- ^ src VR, disp, base (VRS-b vector store)
+  | MVAB !Int !Int !Int -- ^ dst VR, src VRs (byte-lane add)
+  | MVAF !Int !Int !Int -- ^ dst VR, src VRs (word-lane add)
+  | MVAG !Int !Int !Int -- ^ dst VR, src VRs (doubleword-lane add)
+  | MVFMDB !Int !Int !Int !Int -- ^ dst VR, src VRs, M6 (must be 3)
   | MLD !Int !Int !Int
   | MSTD !Int !Int !Int
   | MADB !Int !Int !Int
@@ -496,23 +541,60 @@ decodeAt code pc = do
       0x4F -> Right (MEAR r a, 4)
       _ -> Left "s390x: unknown B2 op"
     -- Vector decode: VRI-a (@VLEIB@ 0x40, @VLEIG@ 0x42) reads
-    -- @(v1, i2, m3)@; VRR-c (@VFA@ 0xE3) reads @(v1, v2, v3, m6)@.
-    -- RXB extension bits: bit 3 = v1x, bit 2 = v2x, bit 1 = v3x.
+    -- @(v1, i2, m3)@; VRR-c (@VFA@ 0xE3, @VFMDB@ 0xE7, @VAB@ 0xF8,
+    -- @VAF@ 0xFA, @VAG@ 0xFB) reads @(v1, v2, v3, m6)@ with the M5
+    -- nibble pinned to zero; VRS-b (@VLM@ 0x96, @VSTM@ 0x9E) reads
+    -- @(v1, disp, base)@ with the @R3@ nibble pinned to zero.
+    -- RXB extension bits: bit 3 = v1x, bit 2 = v2x, bit 1 = v3x;
+    -- bit 0 is reserved and fails closed ('bad RXB').
     decodeVX :: Word8 -> Int -> Int -> Int -> Int -> Int -> Int
       -> Either String (MicroOp, Int)
-    decodeVX op2 v1lo v2lo v3lo i2 m3 rxb = case op2 of
-      0x40 -> Right (MVLEIB (v1lo + v1x * 16) i2 m3, 6)
-      0x42 ->
-        if m3 > 1
-          then Left "s390x: bad VLEIG element"
-          else Right (MVLEIG (v1lo + v1x * 16) i2 m3, 6)
-      0xE3 -> Right
-        (MVFA (v1lo + v1x * 16) (v2lo + v2x * 16) (v3lo + v3x * 16) m3, 6)
-      _ -> Left "s390x: unknown vector op"
+    decodeVX op2 v1lo v2lo v3lo i2 m3 rxb
+      | rxb `testBit` 0 = Left "s390x: bad RXB"
+      | otherwise = case op2 of
+          0x40 -> Right (MVLEIB (v1lo + v1x * 16) i2 m3, 6)
+          0x42 ->
+            if m3 > 1
+              then Left "s390x: bad VLEIG element"
+              else Right (MVLEIG (v1lo + v1x * 16) i2 m3, 6)
+          0xE3 -> vrrc (\d a b m -> MVFA d a b m)
+          0xE7 -> vrrc (\d a b m -> MVFMDB d a b m)
+          0xF8 -> vint (\d a b -> MVAB d a b)
+          0xFA -> vint (\d a b -> MVAF d a b)
+          0xFB -> vint (\d a b -> MVAG d a b)
+          0x96 -> vrsb (\v d b -> MVLM v d b)
+          0x9E -> vrsb (\v d b -> MVSTM v d b)
+          _ -> Left "s390x: unknown vector op"
       where
         v1x = if rxb `testBit` 3 then 1 else 0
         v2x = if rxb `testBit` 2 then 1 else 0
         v3x = if rxb `testBit` 1 then 1 else 0
+        -- VRR-c shares the VRI-a byte positions: byte 3 must be zero
+        -- and the M5 nibble (low half of byte 2) with it, so the
+        -- 12 low bits of the reused @i2@ view must vanish.
+        vrrc mk =
+          if i2 .&. 0x0FFF /= 0
+            then Left "s390x: bad VRR-c M5"
+            else Right
+              (mk (v1lo + v1x * 16) (v2lo + v2x * 16) (v3lo + v3x * 16) m3, 6)
+        -- Integer lane adds carry @M6=0@ (no FP size selector).
+        vint mk =
+          if i2 .&. 0x0FFF /= 0
+            then Left "s390x: bad VRR-c M5"
+            else if m3 /= 0
+              then Left "s390x: bad VRR-c M6"
+              else Right
+                (mk (v1lo + v1x * 16) (v2lo + v2x * 16) (v3lo + v3x * 16), 6)
+        -- VRS-b single-register form: @v2lo@ is the unused @R3@
+        -- nibble (must be zero), @m3@ is the unused high nibble of
+        -- the RXB byte (must be zero), and the 12-bit displacement
+        -- is the low 12 bits of the reused @i2@ view.
+        vrsb mk =
+          if v2lo /= 0
+            then Left "s390x: bad VRS-b field"
+            else if m3 /= 0
+              then Left "s390x: bad VRS-b mask"
+              else Right (mk (v1lo + v1x * 16) (i2 .&. 0x0FFF) v3lo, 6)
     -- RXY-a last byte selects load vs store.
     decodeRXY :: Word8 -> Int -> Int -> Int -> Either String (MicroOp, Int)
     decodeRXY op r b d = case op of
@@ -868,6 +950,37 @@ execOp op len cpu = case op of
       (bHi, bLo) = readVReg cpu b
       laneAdd :: Word64 -> Word64 -> Word64
       laneAdd x y = castDoubleToWord64 (castWord64ToDouble x + castWord64ToDouble y)
+  MVLM v disp b -> do
+    a <- spillAddr cpu b disp
+    Right (advance (writeVReg cpu v (readMem128 cpu a)))
+  MVSTM v disp b -> do
+    a <- spillAddr cpu b disp
+    let (hi, lo) = readVReg cpu v
+    Right (advance (writeMem128 (writeMem128 cpu a hi) (a + 8) lo))
+  MVAB d a b ->
+    Right (advance (writeVReg cpu d (laneAddW 8 aHi bHi, laneAddW 8 aLo bLo)))
+    where
+      (aHi, aLo) = readVReg cpu a
+      (bHi, bLo) = readVReg cpu b
+  MVAF d a b ->
+    Right (advance (writeVReg cpu d (laneAddW 32 aHi bHi, laneAddW 32 aLo bLo)))
+    where
+      (aHi, aLo) = readVReg cpu a
+      (bHi, bLo) = readVReg cpu b
+  MVAG d a b ->
+    Right (advance (writeVReg cpu d (aHi + bHi, aLo + bLo)))
+    where
+      (aHi, aLo) = readVReg cpu a
+      (bHi, bLo) = readVReg cpu b
+  MVFMDB d a b m6 ->
+    if m6 /= 3
+      then Left ("s390x: unmodelled VFMDB M6 " ++ show m6)
+      else Right (advance (writeVReg cpu d (laneMul aHi bHi, laneMul aLo bLo)))
+    where
+      (aHi, aLo) = readVReg cpu a
+      (bHi, bLo) = readVReg cpu b
+      laneMul :: Word64 -> Word64 -> Word64
+      laneMul x y = castDoubleToWord64 (castWord64ToDouble x * castWord64ToDouble y)
   MLD f disp b ->
     let a = effAddr cpu b disp
     in Right (advance (writeFReg cpu f (readMem64 cpu a)))

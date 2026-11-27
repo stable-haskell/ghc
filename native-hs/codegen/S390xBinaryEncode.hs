@@ -50,6 +50,18 @@
 -- by an unconditional @BRCL@, so the callee reuses the caller's frame
 -- with the stack alignment and register invariants intact.
 --
+-- Slice 6 adds the z15 128-bit SIMD vector save\/restore and integer
+-- and FP arithmetic subset: @VLM@\/@VSTM@ (VRS-b @E7..96@\/@E7..9E@,
+-- 16-byte-aligned vector spill), @VAB@\/@VAF@\/@VAG@ byte\/word\/
+-- doubleword lane adds (VRR-c @E7..F8@\/@FA@\/@FB@, @M6=0@) and
+-- @VFMDB@ BFP-double lane multiply (VRR-c @E7..E7@, @M6=3@ like
+-- @VFADB@), all 6-byte forms with the RXB extension byte in the fifth
+-- byte (bits 3, 2, 1 carry @v1x@, @v2x@, @v3x@; bit 0 is reserved and
+-- fails closed), plus the @CDSG@ CAS-loop primitive ('casLoop128':
+-- even-pair @CDSG@, retry-on-@CC1@ @BRC@, @BCR 14,0@ serialization
+-- fence) and the @.got.plt@ lazy-binding relocation
+-- @R_390_JMP_SLOT@ (See Note [s390x relocation numbers]).
+--
 -- Opcode provenance: IBM z/Architecture Principles of Operation,
 -- RIL-a\/RIL-b (@C0@ group: @LARL=0@, @LGFI=1@, @BRCL=4@, @BRASL=5@,
 -- @IIHF=8@, @IILF=9@), RI-a (@A7@ group: @BRC=4@, @LGHI=9@,
@@ -126,6 +138,7 @@ module S390xBinaryEncode
   , mkEpilogue
   , tailCall
   , checkSiblingTailCall
+  , casLoop128
   ) where
 
 import Data.Bits (shiftL, shiftR, (.&.))
@@ -303,6 +316,12 @@ data S390xInstr
   | SGOTAddr !Reg !String -- ^ @LARL r,got@: GOT-entry address via @R_390_GOTENT@
   | SMLG !Reg !Int !Reg -- ^ @MLG r,disp(base)@: 64x64-to-128 multiply, even pair only
   | SDLG !Reg !Int !Reg -- ^ @DLG r,disp(base)@: 128-by-64 divide, even pair only
+  | SVLM !VReg !Int !Reg -- ^ @VLM v1,disp(base)@: load one vector, 16-aligned disp
+  | SVSTM !VReg !Int !Reg -- ^ @VSTM v1,disp(base)@: store one vector, 16-aligned disp
+  | SVAB !VReg !VReg !VReg -- ^ @VAB v1,v2,v3@: byte-lane add, VRR-c @E7..F8@
+  | SVAF !VReg !VReg !VReg -- ^ @VAF v1,v2,v3@: word-lane add, VRR-c @E7..FA@
+  | SVAG !VReg !VReg !VReg -- ^ @VAG v1,v2,v3@: doubleword-lane add, VRR-c @E7..FB@
+  | SVFMDB !VReg !VReg !VReg -- ^ @VFMDB v1,v2,v3@: BFP-double multiply (@M6=3@)
   | SLabel !String
   | SComment !String
   deriving (Eq, Ord, Show)
@@ -325,6 +344,7 @@ data SRelocKind
   | RK_ABS64 -- ^ @R_390_64@: absolute 64-bit (info-table slots)
   | RK_TLS_IEENT -- ^ @R_390_TLS_IEENT@: @(G+A-P)>>1@, @G@ = IE GOT entry
   | RK_TLS_LE64 -- ^ @R_390_TLS_LE64@: signed-32 TP-relative addend
+  | RK_JMPSLOT -- ^ @R_390_JMP_SLOT@: absolute 64-bit @.got.plt@ slot (@L@ = PLT slot)
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- Note [s390x relocation numbers]
@@ -350,6 +370,18 @@ data SRelocKind
 -- the GOT entry address (@G@): passing a direct symbol address to
 -- either is a caller bug the verifier cannot see, so the check suite
 -- pins each kind's number and domain separately.
+--
+-- The Slice 6 @.got.plt@ lazy-binding kind @R_390_JMP_SLOT=11@
+-- ("Create PLT entry") lives in the older ESA half of the same table,
+-- corroborated against @binutils@ @include\/elf\/s390.h@
+-- (@RELOC_NUMBER (R_390_JMP_SLOT, 11)@), Linux UAPI
+-- @arch\/s390\/include\/uapi\/asm\/elf.h@ (@#define R_390_JMP_SLOT 11@),
+-- and elfcpp @s390.h@. Its HOWTO patches an absolute 64-bit @.got.plt@
+-- slot against the PLT slot address (@L@): unlike the halved @*DBL@
+-- kinds it carries no shift and no PC-relativity (like @R_390_64@),
+-- but the slot address must be 8-aligned and the @RELA@ addend must be
+-- zero (lazy entries resolve at bind time, never by static addend), so
+-- 'checkRelaAddend' and 'resolveReloc' fail both closed.
 --
 -- The Slice 3 TLS pair lives further along the same System V table:
 -- @R_390_TLS_IEENT=49@ and @R_390_TLS_LE64=51@ (numbers corroborated
@@ -503,6 +535,33 @@ encVRRc op2 d a b m6
     ext :: VReg -> Int
     ext v = if vRegNum v >= 16 then 1 else 0
 
+-- | VRS-b skeleton (6 bytes): @E7@ + @(v1, 0)@ + @(b2, dl)@ + @dh@ +
+-- @rxb@ + @op2@. Covers @VLM@ (@op2=0x96@) and @VSTM@ (@op2=0x9E@);
+-- the second-operand nibble (@R3@) is unused by the single-register
+-- form and must be zero (the oracle rejects it the same way). The
+-- spill displacement must be 16-aligned: a vector register holds 16
+-- bytes, so an unaligned spill address is a specification violation,
+-- not a truncatable value. The fifth byte carries only the RXB nibble
+-- (high nibble zero); RXB bit 0 is reserved and fails closed in both
+-- the encoder (never emitted) and the oracle.
+encVRSb :: Word8 -> VReg -> Int -> Reg -> Maybe SEnc
+encVRSb op2 v disp b
+  | not (validVReg v) || not (validReg b) = Nothing
+  | disp < 0 || disp > 4095 = Nothing
+  | disp `mod` 16 /= 0 = Nothing
+  | otherwise =
+      Just (SWord
+        [ 0xE7
+        , fromIntegral ((vRegNum v .&. 0xF) `shiftL` 4)
+        , fromIntegral (regNum b `shiftL` 4 + ((disp `shiftR` 8) .&. 0xF))
+        , fromIntegral (disp .&. 0xFF)
+        , fromIntegral rxb
+        , op2
+        ])
+  where
+    rxb :: Int
+    rxb = if vRegNum v >= 16 then 8 else 0
+
 -- | RRE skeleton: @B9@ + @op@ + @00@ + @(r1, r2)@ (4 bytes;
 -- corroborated with @llvm-mc@: @agr %r1,%r2@ = @b9 08 00 12@).
 encRRE :: Word8 -> Reg -> Reg -> Maybe SEnc
@@ -646,6 +705,12 @@ encodeInstr i = case i of
     | otherwise -> fmap Just (encVRIa 0x42 v (fromIntegral i2) m3)
   SVFA d a b m6 -> fmap Just (encVRRc 0xE3 d a b m6)
   SVFADB d a b -> fmap Just (encVRRc 0xE3 d a b 3)
+  SVLM v disp b -> fmap Just (encVRSb 0x96 v disp b)
+  SVSTM v disp b -> fmap Just (encVRSb 0x9E v disp b)
+  SVAB d a b -> fmap Just (encVRRc 0xF8 d a b 0)
+  SVAF d a b -> fmap Just (encVRRc 0xFA d a b 0)
+  SVAG d a b -> fmap Just (encVRRc 0xFB d a b 0)
+  SVFMDB d a b -> fmap Just (encVRRc 0xE7 d a b 3)
   SLabel _ -> Just Nothing
   SComment _ -> Just Nothing
 
@@ -801,6 +866,12 @@ instrLen i = case i of
   SVLEIG _ _ _ -> 6
   SVFA _ _ _ _ -> 6
   SVFADB _ _ _ -> 6
+  SVLM _ _ _ -> 6
+  SVSTM _ _ _ -> 6
+  SVAB _ _ _ -> 6
+  SVAF _ _ _ -> 6
+  SVAG _ _ _ -> 6
+  SVFMDB _ _ _ -> 6
 
 -- | Encode a procedure: byte-offset stream with relocations.
 -- Meta instructions contribute no bytes.
@@ -981,6 +1052,30 @@ checkSiblingTailCall n is = do
     [SAGHI sp m, SBRCL 15 _] | sp == regSP && m == n -> Right ()
     _ -> Left "s390x: tail-call site is not a relaxed sibling"
 
+-- Note [s390x CDSG CAS loop]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A 128-bit compare-and-swap is an even-pair @CDSG@, a retry on
+-- mismatch, and a serialization fence. @CDSG@ sets CC 0 when the swap
+-- is taken and CC 1 (reloading the comparands into the first pair)
+-- when it is not, so the retry is a @BRC@ on mask 4 (bit @(3-1)@ =
+-- mismatch only) back to the @CDSG@. The fence is @BCR 14,0@: the
+-- serialization idiom that orders the swap against later accesses
+-- (the same idiom Slice 3 pins for @CS@\/@CDSG@ single shots; @BCR@
+-- with @R2=0@ is a no-op in the oracle and a fence on hardware).
+-- 'casLoop128' pins that exact three-instruction shape: anything else
+-- — a missing fence, a wrong mask, a link-setting call — is not the
+-- loop and fails closed at the use site instead of emitting a racy
+-- primitive.
+
+-- | 128-bit @CDSG@ CAS-loop primitive: an even-pair @CDSG@ at
+-- @retry@, a retry-on-mismatch @BRC@ (mask 4 = CC 1 only), and the
+-- @BCR 14,0@ serialization fence. Fails closed on odd register pairs
+-- at encode time (via 'SCDSG'); the oracle fails the same shape
+-- closed on a hand-assembled odd pair.
+casLoop128 :: String -> Reg -> Reg -> Int -> Reg -> [S390xInstr]
+casLoop128 retry q1 q3 disp b =
+  [ SLabel retry, SCDSG q1 q3 disp b, SBRC 4 retry, SBCR 14 r0 ]
+
 -- | @EM_S390@ machine number.
 emS390 :: Word32
 emS390 = 22
@@ -1004,6 +1099,7 @@ relocNumber k = case k of
   RK_ABS64 -> 22
   RK_TLS_IEENT -> 49
   RK_TLS_LE64 -> 51
+  RK_JMPSLOT -> 11
 
 -- | Shared halfword PC-relative check for the 32-bit @*DBL@ branch and
 -- load kinds (@LARL@, @BRASL@, @BRCL@, @JG@): the byte delta between
@@ -1028,9 +1124,9 @@ halfwordReloc name site target = do
 -- the address of the referencing instruction; @target@ is the
 -- addend-folded resolution address whose domain depends on the kind:
 -- the symbol address (@S@) for @PC16DBL@\/@PC32DBL@\/@ABS64@, the PLT
--- slot address (@L@) for @PLT32DBL@, the GOT entry address (@G@) for
--- @GOTENT@. Fails closed on odd (halfword-misaligned) deltas and
--- out-of-range targets.
+-- slot address (@L@) for @PLT32DBL@\/@JMPSLOT@, the GOT entry address
+-- (@G@) for @GOTENT@. Fails closed on odd (halfword-misaligned)
+-- deltas, misaligned @.got.plt@ slots, and out-of-range targets.
 resolveReloc :: SRelocKind -> Word64 -> Word64 -> Either String [Word8]
 resolveReloc kind site target = case kind of
   RK_PC16DBL -> do
@@ -1064,6 +1160,15 @@ resolveReloc kind site target = case kind of
       then Left "s390x: TLS_LE64 target out of range"
       else Right (be32 (fromIntegral s :: Word32))
   RK_ABS64 -> Right (be64 target)
+  RK_JMPSLOT -> do
+    -- A @.got.plt@ slot is an 8-byte aligned absolute address: an
+    -- unaligned slot is a malformed dynamic table, not a truncatable
+    -- value. Eager binding resolves @L@ absolutely here; lazy binding
+    -- leaves the zero addend for the dynamic linker (see
+    -- 'S390xElfReloc.checkRelaAddend').
+    if target `mod` 8 /= 0
+      then Left "s390x: misaligned JMP_SLOT target"
+      else Right (be64 target)
   where
     be64 :: Word64 -> [Word8]
     be64 v = [ fromIntegral (v `shiftR` n) | n <- [56, 48, 40, 32, 24, 16, 8, 0] ]

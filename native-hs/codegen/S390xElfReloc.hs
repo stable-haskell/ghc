@@ -88,21 +88,26 @@ data RelocSummary = RelocSummary
   } deriving (Eq, Show)
 
 -- | Relocation type numbers in the verifiable subset: the two static
--- kinds, the GOT\/PLT pair, absolute 64-bit, and the Slice 3 TLS
+-- kinds, the GOT\/PLT pair, absolute 64-bit, the Slice 3 TLS
 -- pair (@R_390_TLS_IEENT@ patches a 4-byte halved PC-relative field
 -- like @GOTENT@; @R_390_TLS_LE64@ patches a 4-byte absolute
 -- signed-32 field, so the existing field-size and addend-range rules
--- cover both with no new cases).
+-- cover both with no new cases), and the Slice 6 @.got.plt@
+-- lazy-binding kind (@R_390_JMP_SLOT@ patches an 8-byte absolute
+-- slot like @R_390_64@, but against the PLT slot address with a
+-- pinned zero addend).
 knownRelocTypes :: [Word32]
 knownRelocTypes = map relocNumber
   [RK_PC16DBL, RK_PC32DBL, RK_PLT32DBL, RK_GOTENT, RK_ABS64
-  , RK_TLS_IEENT, RK_TLS_LE64]
+  , RK_TLS_IEENT, RK_TLS_LE64, RK_JMPSLOT]
 
 -- | @SHT_RELA@ entry point: an @RELA@ entry patches a 4-byte field,
--- except @R_390_64@ (@RK_ABS64@) which patches 8 bytes.
+-- except @R_390_64@ (@RK_ABS64@) and @R_390_JMP_SLOT@ (@RK_JMPSLOT@)
+-- which patch 8 bytes.
 relaFieldSize :: Word32 -> Int
 relaFieldSize t
   | t == relocNumber RK_ABS64 = 8
+  | t == relocNumber RK_JMPSLOT = 8
   | otherwise = 4
 
 -- | Encode one @Elf64_Rela@: big-endian offset, info, addend.
@@ -239,14 +244,20 @@ checkRelaSpec textLen numSyms e = do
   if toInteger (relaOffset e) + toInteger size > toInteger textLen
     then Left "s390x-reloc: relocation outside target"
     else Right ()
-  if relaOffset e `mod` 2 /= 0
-    then Left "s390x-reloc: misaligned relocation offset"
-    else Right ()
+  -- 8-byte absolute slots (@R_390_64@, @R_390_JMP_SLOT@) need
+  -- 8-alignment; the 4-byte @*DBL@ fields need halfword alignment.
+  if toInteger size == 8
+    then if relaOffset e `mod` 8 /= 0
+         then Left "s390x-reloc: misaligned relocation offset"
+         else Right ()
+    else if relaOffset e `mod` 2 /= 0
+         then Left "s390x-reloc: misaligned relocation offset"
+         else Right ()
   if size == 4
     then if relaAddend e < -2147483648 || relaAddend e > 2147483647
          then Left "s390x-reloc: addend out of range"
          else checkRelaAddend (relaType e) (relaAddend e)
-    else Right ()
+    else checkRelaAddend (relaType e) (relaAddend e)
 
 -- | Check one @RELA@ addend against its relocation kind. Every
 -- @*DBL@ kind halves @(S+A-P)@: the symbol value and the patch site
@@ -254,7 +265,9 @@ checkRelaSpec textLen numSyms e = do
 -- addend can never resolve to an aligned target and fails closed
 -- here instead of at link time. Absolute (@R_390_64@) and
 -- TP-relative (@R_390_TLS_LE64@) fields carry no halving and admit
--- any in-range addend.
+-- any in-range addend. @R_390_JMP_SLOT@ is a lazy @.got.plt@ slot:
+-- the dynamic linker writes the bound address at bind time, so any
+-- nonzero static addend is a malformed entry and fails closed.
 checkRelaAddend :: Word32 -> Int64 -> Either String ()
 checkRelaAddend t addend
   | t == relocNumber RK_PC16DBL
@@ -267,6 +280,8 @@ checkRelaAddend t addend
   , odd addend = Left "s390x-reloc: invalid relocation addend"
   | t == relocNumber RK_TLS_IEENT
   , odd addend = Left "s390x-reloc: invalid relocation addend"
+  | t == relocNumber RK_JMPSLOT
+  , addend /= 0 = Left "s390x-reloc: invalid relocation addend"
   | otherwise = Right ()
 
 -- | Emit a deterministic @ET_REL@ object. The file is a pure function
@@ -638,14 +653,18 @@ verifyRelocObject bs = do
       if toInteger (relaOffset e) + toInteger size > toInteger (B.length targetBytes)
         then Left "s390x-reloc: relocation outside target"
         else Right ()
-      if relaOffset e `mod` 2 /= 0
-        then Left "s390x-reloc: misaligned relocation offset"
-        else Right ()
+      if toInteger size == 8
+        then if relaOffset e `mod` 8 /= 0
+             then Left "s390x-reloc: misaligned relocation offset"
+             else Right ()
+        else if relaOffset e `mod` 2 /= 0
+             then Left "s390x-reloc: misaligned relocation offset"
+             else Right ()
       if size == 4
         then if relaAddend e < -2147483648 || relaAddend e > 2147483647
              then Left "s390x-reloc: addend out of range"
              else checkRelaAddend (relaType e) (relaAddend e)
-        else Right ()
+        else checkRelaAddend (relaType e) (relaAddend e)
 
 -- Note [s390x verifiable relocatable subset]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -704,8 +723,9 @@ data LinkUnit = LinkUnit
 
 -- | Linked-image summary: input object count, global definitions,
 -- resolved @UNDEF@ references, and the cross-object dispatch
--- relocations (@R_390_PLT32DBL@ call slots and @R_390_GOTENT@ GOT
--- slots) carried across @.rela.text@.
+-- relocations (@R_390_PLT32DBL@ call slots and @R_390_JMP_SLOT@
+-- @.got.plt@ lazy slots counted together as PLT refs, plus
+-- @R_390_GOTENT@ GOT slots) carried across @.rela.text@.
 data LinkSummary = LinkSummary
   { linkUnits :: !Int
   , linkDefined :: !Int
@@ -812,6 +832,7 @@ linkRelocObjects objs = do
     [] -> Right ()
   resolved <- fmap sum (mapM (resolveUnit defined) units)
   let isPlt e = relaType e == relocNumber RK_PLT32DBL
+        || relaType e == relocNumber RK_JMPSLOT
       isGot e = relaType e == relocNumber RK_GOTENT
       plt = length [e | u <- units, e <- unitRelas u, isPlt e]
       got = length [e | u <- units, e <- unitRelas u, isGot e]
