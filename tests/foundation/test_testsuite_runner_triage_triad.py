@@ -34,6 +34,13 @@ A companion hardening in the same argv builder drops catalog ``hc`` tokens
 that re-name an already-passed source (``hc "T13615"`` beside
 ``T13615.hs``), another oracle-proven duplicate-input refusal, while real
 flags (``-fcheck-prim-bounds``) and distinct files (``T.cmm``) ride along.
+The drop is lane-split on the JVM branch: link lanes strip the entry
+dup (a linked dup would manufacture a false duplicate-main refusal),
+while compile lanes keep it -- the driver forwards redundant same-file
+spellings and GHC itself reports the duplicate (``GHC-29235``,
+``testsuite driver:MultiRootsErr``), exactly like upstream ``testlib``
+which never dedupes (Batch 19a ``RedundantDuplicateTest`` pins both
+halves of the split).
 
 Regression leg: the exact failing-first repros -- a two-main staging dir
 fails the emulated-oracle compile when the link argv carries both sources
@@ -44,9 +51,12 @@ reporting ``BLOCKED:UNSUPPORTED_RUNNER`` (way-gated entries report
 
 Positive (+) leg: valid boundary inputs behave exactly -- one-``.hs``
 link argv with ``-o <prog>``, C inputs still appended, ``--make`` tops
-untouched for multimod entries, helpers still staged on disk for import
-resolution, flags and distinct ``.cmm`` files preserved, wrapper entries
-discoverable through ``--runner-types`` filtering.
+pass verbatim for multimod entries (upstream ``ghc --make <Top>``;
+Batch 27b pins the object-path/progress fidelity), helpers still staged
+on disk for import resolution, flags and distinct ``.cmm`` files
+preserved, wrapper entries discoverable through ``--runner-types``
+filtering, and the JVM entry-dup lane split holds (compile lanes keep,
+link lanes strip).
 
 Negative (-) leg: corrupt/adversarial inputs fail closed deterministically --
 unknown runners (``makefile_test``, ``frobnicate``), empty runners, and
@@ -251,12 +261,24 @@ class SingleModuleLinkArgvTest(unittest.TestCase):
         self.assertEqual(rec["status"], "PASS")
         make_argv = [c for c in self.stub.calls if "--make" in c]
         self.assertTrue(make_argv)
-        self.assertIn("T1.hs", make_argv[-1])
+        # Upstream ``multimod_compile`` passes ``top_mod`` verbatim
+        # (``ghc --make T1``, never ``T1.hs``) so object paths and
+        # progress render like the goldens; Batch 27b pins this.
+        self.assertIn("T1", make_argv[-1])
+        self.assertNotIn("T1.hs", make_argv[-1])
         self.assertIn("-rtsopts", make_argv[-1])
 
 
 class HcDedupTest(unittest.TestCase):
-    """Positive (+) boundary contract: no double source, no eaten flags."""
+    """Positive (+) boundary contract: no double source, no eaten flags.
+
+    The entry-dup rule is lane-split on the JVM branch (Batch 19a
+    ``RedundantDuplicateTest`` pins the same split at the unit level):
+    compile lanes keep the self-naming ``hc`` token so the driver and
+    GHC judge the duplicate (upstream ``testlib`` never dedupes),
+    while link lanes strip it so the link cannot manufacture a false
+    duplicate-main refusal. The native branch always drops it.
+    """
 
     def setUp(self):
         self.tmp = Path(self._tmpdir())
@@ -301,12 +323,32 @@ class HcDedupTest(unittest.TestCase):
         self.assertEqual(argv.count("T.cmm"), 1)
         self.assertEqual(argv.count("T.hs"), 1)
 
-    def test_jvm_branch_dedups_entry_source(self):
+    def test_jvm_compile_lane_keeps_entry_spelling(self):
+        # Compile lanes never link, so the self-naming ``hc`` token
+        # rides through for the driver/GHC to judge (stock ``GHC-29235``
+        # / ``driver:MultiRootsErr``), exactly like upstream ``testlib``
+        # which never dedupes.
         argv = self._compile_argv(
             _test("s", "T13615", "compile", hc="T13615"),
             {"T13615.hs": GADT2}, target="jvm-temurin")
         self.assertEqual(argv.count("T13615.hs"), 1)
-        self.assertNotIn("T13615", argv)
+        self.assertIn("T13615", argv)
+
+    def test_jvm_link_lane_dedups_entry_source(self):
+        # Link lanes strip the bare stem: a linked dup would turn the
+        # link into a false duplicate-main refusal. The entry file
+        # itself still rides exactly once.
+        ghc = self.tmp / "ghc"
+        _suite_tree(ghc, "s", {"T1.hs": GADT2})
+        rec = m.run_one(_test("s", "T1", "compile_and_run", hc="T1"),
+                        _args(ghc, "normal", "jvm-temurin"), self.tmp)
+        self.assertEqual(rec["status"], "PASS")
+        link_argv = [c for c in self.stub.calls if "-o" in c]
+        self.assertEqual(len(link_argv), 1)
+        self.assertEqual(link_argv[0].count("T1.hs"), 1)
+        # The bare stem rides exactly once: the ``-o`` program name.
+        # A leaked entry dup would make it twice.
+        self.assertEqual(link_argv[0].count("T1"), 1)
 
 
 class RunnerGatingTest(unittest.TestCase):
