@@ -8785,25 +8785,25 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/metadata/MetadataPruneMemDiag.hs",
+          "file": "native-hs/driver/MetadataPruneMemDiag.hs",
           "line": 11,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/metadata/MetadataPruneMemDiag.hs",
+          "file": "native-hs/driver/MetadataPruneMemDiag.hs",
           "line": 40,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/metadata/MetadataPruneMemDiagCheck.hs",
+          "file": "native-hs/driver/MetadataPruneMemDiagCheck.hs",
           "line": 125,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/metadata/MetadataPruneMemDiagPhaseAlloc.hs",
+          "file": "native-hs/driver/MetadataPruneMemDiagPhaseAlloc.hs",
           "line": 49,
           "role": "mention",
           "detail": "mention"
@@ -8881,7 +8881,7 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/metadata/MetadataPruneMain.hs",
+          "file": "native-hs/driver/MetadataPruneMain.hs",
           "line": 64,
           "role": "read",
           "detail": "get"
@@ -9971,19 +9971,19 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/metadata/MetadataPruneTransportCheck.hs",
+          "file": "native-hs/driver/MetadataPruneTransportCheck.hs",
           "line": 1484,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/metadata/MetadataPruneTransportCheck.hs",
+          "file": "native-hs/driver/MetadataPruneTransportCheck.hs",
           "line": 1493,
           "role": "read",
           "detail": "get"
         },
         {
-          "file": "native-hs/metadata/MetadataPruneTransportCheck.hs",
+          "file": "native-hs/driver/MetadataPruneTransportCheck.hs",
           "line": 1495,
           "role": "mention",
           "detail": "mention"
@@ -14925,7 +14925,7 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/boot/CompilerPolicyCheck.hs",
+          "file": "native-hs/driver/CompilerPolicyCheck.hs",
           "line": 99,
           "role": "mention",
           "detail": "mention"
@@ -20266,8 +20266,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 251,
-      "override_refs": 178,
+      "test_refs": 252,
+      "override_refs": 179,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -24747,13 +24747,13 @@
           "detail": "literal"
         },
         {
-          "file": "native-hs/boot/BootValidatorCli.hs",
+          "file": "native-hs/driver/BootValidatorCli.hs",
           "line": 52,
           "role": "mention",
           "detail": "literal"
         },
         {
-          "file": "native-hs/boot/BootValidatorCliCheck.hs",
+          "file": "native-hs/driver/BootValidatorCliCheck.hs",
           "line": 33,
           "role": "mention",
           "detail": "literal"

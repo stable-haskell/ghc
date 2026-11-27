@@ -473,6 +473,16 @@ public final class StmTxn {
    * W21-3: immediate prefix scrub of the live log (production path of
    * {@link #finish} when retention is disabled). Clears exactly the slots
    * in use so the pooled transaction retains zero TVar references.
+   *
+   * <p>W43 slice 6: the 353 B pre-outline shape carried the full
+   * {@code 0..7} cascade plus the scratch loop inline (over C2 {@code
+   * FreqInlineSize}, so {@link #finish} could never inline this
+   * per-commit call). The body now mirrors {@link #reset}: the common
+   * 1-2 TVar prefix stays inline while slots {@code 2..7} ride {@link
+   * #resetUpperSlots} and the scratch loop rides {@link
+   * #clearFlatScratch} (one canonical cold body per arm; same field
+   * order, same write-mask gating, same post-state). Fiber-private, no
+   * locks.
    */
   private void scrubForPool() {
     // Wave 29W: arming pooledClean here is exact — every live slot is nulled
@@ -480,54 +490,8 @@ public final class StmTxn {
     this.pooledClean = true;
     int n = inlineSize;
     int wm = writeMask;
-    if (n > 7) {
-      t7 = null;
-      s7 = null;
-      sr7 = null;
-      if ((wm & 128) != 0) {
-        w7 = null;
-      }
-    }
-    if (n > 6) {
-      t6 = null;
-      s6 = null;
-      sr6 = null;
-      if ((wm & 64) != 0) {
-        w6 = null;
-      }
-    }
-    if (n > 5) {
-      t5 = null;
-      s5 = null;
-      sr5 = null;
-      if ((wm & 32) != 0) {
-        w5 = null;
-      }
-    }
-    if (n > 4) {
-      t4 = null;
-      s4 = null;
-      sr4 = null;
-      if ((wm & 16) != 0) {
-        w4 = null;
-      }
-    }
-    if (n > 3) {
-      t3 = null;
-      s3 = null;
-      sr3 = null;
-      if ((wm & 8) != 0) {
-        w3 = null;
-      }
-    }
-    if (n > 2) {
-      t2 = null;
-      s2 = null;
-      sr2 = null;
-      if ((wm & 4) != 0) {
-        w2 = null;
-      }
-    }
+    // See Note [W42 Capability Inline Budget]: slots 2..7 are cold.
+    resetUpperSlots(n, wm);
     if (n > 1) {
       t1 = null;
       s1 = null;
@@ -551,11 +515,7 @@ public final class StmTxn {
     overflowOrder = null;
     // Wave 29BD: overflows nulled; stashed roots are parentless (see finish).
     flatFast = (parent == null);
-    if (flatScratch != null) {
-      for (int i = 0; i < flatScratch.length; i++) {
-        flatScratch[i] = null;
-      }
-    }
+    clearFlatScratch();
     retryRequested = false;
     condemned = false;
   }
