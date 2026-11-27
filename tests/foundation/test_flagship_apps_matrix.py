@@ -82,8 +82,8 @@ class TestLiveMatrixPositive(unittest.TestCase):
             self.assertIn(app["status"], ("probed-pass", "driver-evidence"))
 
     def test_live_probes_pass_byte_identical(self) -> None:
-        self.assertEqual(self.doc["totals"]["probes_pass"], 9)
-        self.assertEqual(self.doc["totals"]["probes_total"], 9)
+        self.assertEqual(self.doc["totals"]["probes_pass"], 10)
+        self.assertEqual(self.doc["totals"]["probes_total"], 10)
         for rec in self.doc["probes"]:
             self.assertEqual(rec["verdict"], "pass", rec["probe"])
             self.assertEqual(rec["compile_rc"], 0, rec["probe"])
@@ -120,18 +120,25 @@ class TestLiveMatrixPositive(unittest.TestCase):
             pinned["cardano-ledger"],
             b"cardano-ledger ok applied=1 utxos=1 lovelace=140 "
             b"cbor=9 refused=3\n")
+        self.assertEqual(
+            pinned["shellcheck-lint"].split(b"\n")[0],
+            b"shellcheck-lint ok scripts=6 diagnostics=10 sc2086=2 "
+            b"sc2006=1 sc2034=2 sc2164=1 syntax=4")
+        self.assertEqual(len(json.loads(
+            pinned["shellcheck-lint"].split(b"\n")[1].decode("utf-8"))), 10)
 
     def test_live_probe_apps_probed_pass_with_honest_blockers(self) -> None:
         by_name = {a["name"]: a for a in self.doc["apps"]}
-        for name in ("cabal-install", "pandoc", "ghcup"):
+        for name in ("cabal-install", "pandoc", "ghcup", "ShellCheck"):
             self.assertEqual(by_name[name]["kind"], "live-probe", name)
             self.assertEqual(by_name[name]["status"], "probed-pass", name)
             self.assertTrue(by_name[name]["blocker"], name)
         self.assertEqual(by_name["cabal-install"]["probes"], ["cabal-solver"])
         self.assertEqual(by_name["pandoc"]["probes"], ["pandoc-render"])
         self.assertEqual(by_name["ghcup"]["probes"], ["ghcup-plan"])
-        self.assertEqual(self.doc["totals"]["apps_probed_pass"], 5)
-        self.assertEqual(self.doc["totals"]["apps_driver_evidence"], 4)
+        self.assertEqual(by_name["ShellCheck"]["probes"], ["shellcheck-lint"])
+        self.assertEqual(self.doc["totals"]["apps_probed_pass"], 6)
+        self.assertEqual(self.doc["totals"]["apps_driver_evidence"], 3)
 
     def test_probe_source_provenance_pinned(self) -> None:
         live_sha = {pid: M.probe_source_sha(src)
@@ -338,7 +345,7 @@ class TestMatrixCliSchemaRegression(unittest.TestCase):
             self.assertIn(key, doc)
         self.assertEqual(doc["schema"], 1)
         self.assertEqual(doc["tool"], "run_flagship_apps_matrix.py")
-        self.assertEqual(doc["tool_version"], "1.2")
+        self.assertEqual(doc["tool_version"], "1.3")
         for key in ("ghc_source", "ghc_source_profile", "jstg_abi",
                     "rts_abi", "jvm", "jvm_version", "machine",
                     "machine_model", "profiles"):
@@ -352,7 +359,7 @@ class TestMatrixCliSchemaRegression(unittest.TestCase):
                           "simplex-stm-queue", "simplex-smp-frame",
                           "simplex-ratchet",
                           "cardano-cbor-frame", "cardano-whnf",
-                          "cardano-ledger", "ghcup-plan"))
+                          "cardano-ledger", "ghcup-plan", "shellcheck-lint"))
         self.assertEqual(tuple(a["name"] for a in M.APPS),
                          M.EXPECTED_APP_NAMES)
 

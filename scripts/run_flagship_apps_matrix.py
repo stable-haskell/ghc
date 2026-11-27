@@ -58,12 +58,20 @@ non-canonical, indefinite-length, truncated, and trailing-byte frames,
 and a ledger validator enforcing no double-spend, input existence, and
 exact value conservation (``sum(inputs) == sum(outputs) + fee``).
 
+For ``ShellCheck`` it compiles and executes a shell lexer/AST/linter
+kernel: single/double-quote, backtick, ``$(...)`` and ``${...}``
+lexing with rescan of substitution bodies, ``SC2086`` unquoted
+expansion, ``SC2006`` legacy-backtick, ``SC2034`` unused-variable and
+``SC2164`` unchecked-``cd`` rules, deterministic compact-JSON
+diagnostic emission, and fail-closed ``SC1073`` diagnostics for
+unterminated quotes and substitutions.
+
 Every live probe carries SHA-256 source provenance (``source_sha256``
 over the exact compiled ``Main.hs`` text; the embedded sources are
 byte-identical mirrors of ``tests/flagship/*Probe.hs``) and must match
 its pinned stdout byte-for-byte; empty stdout never matches.
 
-The remaining four apps are recorded as upstream-library-backed
+The remaining three apps are recorded as upstream-library-backed
 drivers with their pinned versions, on-disk evidence, and the one
 full-executable blocker each (mirroring
 ``native-hs/driver/DemoHighlightsCli.hs``); the matrix
@@ -99,7 +107,7 @@ import time
 from pathlib import Path
 
 TOOL = "run_flagship_apps_matrix.py"
-TOOL_VERSION = "1.2"
+TOOL_VERSION = "1.3"
 SCHEMA = 1
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1083,6 +1091,483 @@ main = do
     else putStrLn "cardano-ledger FAIL self-check"
 """
 
+PROBE_SHELLCHECK_LINT = r"""module Main where
+
+import Data.Bits ((.&.), shiftR)
+import Data.Char (isAlpha, isAlphaNum)
+import Data.List (intercalate, sortBy)
+import Data.Ord (comparing)
+
+-- ---------------------------------------------------------------------------
+-- ShellCheck kernel probe (base only): shell lexer + lint rules + JSON.
+--
+-- A real (if small) shell-script lexer and linter kernel in the style of
+-- ShellCheck, restricted to a documented subset:
+--
+-- * SC2086: unquoted $NAME / ${NAME} expansion in an argument word.
+--   Expansions inside double quotes, on assignment right-hand sides,
+--   and the non-name forms ($1, $?, $@, ...) are out of scope.
+-- * SC2006: legacy `...` command substitution (with inner text rescanned).
+-- * SC2034: plain NAME=value assignment never referenced as $NAME /
+--   ${NAME} anywhere in the same script. `export NAME=...` and bare
+--   `export NAME` count as external use.
+-- * SC2164: `cd <dir>` with no `||` / `&&` guard later on the same line.
+--   Bare `cd` (no arguments) is clean.
+-- * SC1073: fail-closed syntax diagnostic for unterminated single /
+--   double quotes, backticks, $(...), ${...}, or empty/invalid ${}.
+--   The offending line is dropped after the first syntax error; a
+--   pending `cd` on that line is dropped with it.
+--
+-- Other documented limits: no backslash escapes (a backslash is an
+-- ordinary character), no recursion into $(...) beyond one rescan of
+-- the raw inner text, no ${...} operator inspection past the name,
+-- one physical line at a time (no backslash-newline joining), and no
+-- SC2154-style undefined-variable checks. Diagnostics are sorted by
+-- (file, line, column, code) and rendered as compact deterministic
+-- JSON with fixed key order.
+-- ---------------------------------------------------------------------------
+
+data Diag = Diag
+  { dFile :: String
+  , dLine :: Int
+  , dCol :: Int
+  , dCode :: String
+  , dLevel :: String
+  , dMsg :: String
+  } deriving (Eq, Show)
+
+-- | Lexer events produced by the line/fragment scanner.
+data Event
+  = EvExpand String Int Bool -- name, column of '$', quoted?
+  | EvBacktick Int -- column of opening backtick
+  | EvAssign String Int Bool -- name, column, exported?
+  | EvUse String -- bare `export NAME` counts as external use
+  | EvCdBad Int -- column of unguarded `cd`
+  | EvSyntax Int -- column of the failed construct
+  deriving (Eq, Show)
+
+data Q = QN | QS | QD deriving (Eq)
+
+data St = St
+  { stQ :: Q
+  , stQOpen :: Int -- column where the current quote opened
+  , stExpect :: Bool -- next word is in command position
+  , stExport :: Bool -- saw export/local/readonly/declare/typeset
+  , stWord :: Maybe (Int, String) -- start column, reversed chars
+  , stPrev :: Char -- last consumed char (word-start test only)
+  , stCd :: Maybe Int -- column of pending `cd`
+  , stCdArgs :: Int
+  , stCdGuard :: Bool
+  }
+
+initSt :: St
+initSt = St QN 0 True False Nothing '\n' Nothing 0 False
+
+isNameStart :: Char -> Bool
+isNameStart c = isAlpha c || c == '_'
+
+isNameChar :: Char -> Bool
+isNameChar c = isAlphaNum c || c == '_'
+
+validName :: String -> Bool
+validName [] = False
+validName (c:cs) = isNameStart c && all isNameChar cs
+
+assignName :: String -> Maybe String
+assignName w = case break (== '=') w of
+  (nm, '=':_) | validName nm -> Just nm
+  _ -> Nothing
+
+keywords :: [String]
+keywords =
+  ["if","then","else","elif","fi","while","until","do","done"
+  ,"for","in","case","esac"]
+
+exporters :: [String]
+exporters = ["export","local","readonly","declare","typeset"]
+
+-- | Record one finished word.
+endWordEv :: St -> String -> Int -> (St, [Event])
+endWordEv st w wcol
+  | stExpect st =
+      if w `elem` keywords
+        then (st, [])
+        else if w `elem` exporters
+          then (st { stExport = True }, [])
+          else case assignName w of
+            Just nm ->
+              (st, [EvAssign nm wcol (stExport st)])
+            Nothing
+              | w == "cd" ->
+                  (st { stExpect = False, stExport = False
+                      , stCd = Just wcol, stCdArgs = 0
+                      , stCdGuard = False }, [])
+              | stExport st && validName w ->
+                  (st { stExpect = False }, [EvUse w])
+              | otherwise ->
+                  (st { stExpect = False, stExport = False }, [])
+  | otherwise =
+      case stCd st of
+        Just _ -> (st { stCdArgs = stCdArgs st + 1 }, [])
+        Nothing -> (st, [])
+
+-- | Emit SC2164 for a pending unguarded `cd` with arguments.
+finalizeCd :: St -> (St, [Event])
+finalizeCd st = case stCd st of
+  Just c | stCdArgs st > 0 && not (stCdGuard st) ->
+    (st { stCd = Nothing, stCdArgs = 0, stCdGuard = False }, [EvCdBad c])
+  _ -> (st { stCd = Nothing, stCdArgs = 0, stCdGuard = False }, [])
+
+-- | Split raw text at the first '`': inner body and the rest after it.
+splitBacktick :: String -> Maybe (String, String)
+splitBacktick s = case break (== '`') s of
+  (_, []) -> Nothing
+  (inner, _:rest) -> Just (inner, rest)
+
+-- | Split raw text after '$(...' at the matching ')': body and rest.
+-- Depth counting is raw (quotes inside are not special): deterministic
+-- and mirrored exactly by the Python reference oracle.
+splitParen :: String -> Int -> String -> Maybe (String, String)
+splitParen _ _ [] = Nothing
+splitParen acc depth (x:xs)
+  | x == '(' = splitParen (x:acc) (depth + 1) xs
+  | x == ')' =
+      if depth == 1
+        then Just (reverse acc, xs)
+        else splitParen (x:acc) (depth - 1) xs
+  | otherwise = splitParen (x:acc) depth xs
+
+-- | Scan one line (or one inner fragment) for lexer events.
+-- Stops at the first unterminated quote/substitution (fail-closed).
+scanTop :: String -> Int -> String -> Int -> [Event]
+scanTop file lineNo text baseCol = finish (go initSt text baseCol)
+  where
+    finish (st, evs) =
+      let (_, cdEvs) = finalizeCd st
+          termEvs = case stQ st of
+            QN -> []
+            _ -> [EvSyntax (stQOpen st)]
+      in evs ++ cdEvs ++ termEvs
+    startW :: St -> Int -> Char -> St
+    startW st col c = case stWord st of
+      Nothing -> st { stWord = Just (col, [c]), stPrev = 'a' }
+      Just (sc, rev) -> st { stWord = Just (sc, c:rev), stPrev = 'a' }
+    endW :: St -> (St, [Event])
+    endW st = case stWord st of
+      Nothing -> (st { stPrev = ' ' }, [])
+      Just (sc, rev) ->
+        let (st1, evs) = endWordEv (st { stWord = Nothing }) (reverse rev) sc
+        in (st1 { stPrev = ' ' }, evs)
+    endWOp :: St -> Char -> Bool -> (St, [Event])
+    endWOp st c isGuard =
+      let (st1, e1) = case stWord st of
+            Nothing -> (st, [])
+            Just (sc, rev) ->
+              endWordEv (st { stWord = Nothing }) (reverse rev) sc
+          (st2, e2) = case (isGuard, stCd st1) of
+            (True, Just _) -> finalizeCd (st1 { stCdGuard = True })
+            _ -> finalizeCd st1
+      in ((st2 { stExpect = True, stExport = False, stPrev = c }) , e1 ++ e2)
+    -- redirection target follows: not command position
+    endWRedir :: St -> Char -> (St, [Event])
+    endWRedir st c =
+      let (st1, e1) = case stWord st of
+            Nothing -> (st, [])
+            Just (sc, rev) ->
+              endWordEv (st { stWord = Nothing }) (reverse rev) sc
+          (st2, e2) = finalizeCd st1
+      in ((st2 { stExpect = False, stExport = False, stPrev = c }), e1 ++ e2)
+    doBt :: St -> String -> Int -> (St, [Event])
+    doBt st after col = case splitBacktick after of
+      Nothing -> (st, [EvSyntax col])
+      Just (inner, rest) ->
+        let innerEvs = scanTop file lineNo inner (col + 1)
+            st1 = startW st col '`'
+            newCol = col + 1 + length inner + 1
+            (st2, evs) = go (st1 { stPrev = '`' }) rest newCol
+        in (st2, EvBacktick col : innerEvs ++ evs)
+    doDol :: St -> String -> Int -> (St, [Event])
+    doDol st (_:rest) col = case rest of
+      ('(':rs) -> case splitParen [] 1 rs of
+        Nothing -> (st, [EvSyntax col])
+        Just (inner, rest2) ->
+          let innerEvs = scanTop file lineNo inner (col + 2)
+              newCol = col + 2 + length inner + 1
+              st1 = startW st col '$'
+              (st2, evs) = go (st1 { stPrev = ')' }) rest2 newCol
+          in (st2, innerEvs ++ evs)
+      ('{':rs) -> case rs of
+        (d:_) | isNameStart d ->
+          let (nm, afterNm) = span isNameChar rs
+          in case break (== '}') afterNm of
+            (_, []) -> (st, [EvSyntax col])
+            (_, _:rest2) ->
+              let skipped = length afterNm - 1 - length rest2
+                  newCol = col + 2 + length nm + skipped + 1
+                  ev = EvExpand nm col (stQ st == QD)
+                  st1 = startW st col '$'
+                  (st2, evs) = go (st1 { stPrev = '}' }) rest2 newCol
+              in (st2, ev:evs)
+        _ ->
+          case break (== '}') rs of
+            (_, []) -> (st, [EvSyntax col])
+            (_, _:rest2) ->
+              let skipped = length rs - 1 - length rest2
+                  newCol = col + 2 + skipped + 1
+                  st1 = startW st col '$'
+                  (st2, evs) = go (st1 { stPrev = '}' }) rest2 newCol
+              in (st2, EvSyntax col : evs)
+      (d:_) | isNameStart d ->
+        let (nm, rest2) = span isNameChar rest
+            ev = EvExpand nm col (stQ st == QD)
+            st1 = startW st col '$'
+            (st2, evs) = go (st1 { stPrev = 'a' }) rest2 (col + 1 + length nm)
+        in (st2, ev:evs)
+      _ ->
+        go (startW st col '$') rest (col + 1)
+    doDol st [] _ = (st, [])
+    go :: St -> String -> Int -> (St, [Event])
+    go st [] _ = case stWord st of
+      Nothing -> (st, [])
+      Just (sc, rev) ->
+        endWordEv (st { stWord = Nothing }) (reverse rev) sc
+    go st (c:cs) col = case stQ st of
+      QS ->
+        if c == '\''
+          then go (st { stQ = QN, stPrev = '\'' }) cs (col + 1)
+          else go (startW st col c) cs (col + 1)
+      QD -> case c of
+        '"' -> go (st { stQ = QN, stPrev = '"' }) cs (col + 1)
+        '`' -> doBt st cs col
+        '$' -> doDol st (c:cs) col
+        _ -> go (startW st col c) cs (col + 1)
+      QN -> case c of
+        '\'' ->
+          go (startW (st { stQ = QS, stQOpen = col }) col c) cs (col + 1)
+        '"' ->
+          go (startW (st { stQ = QD, stQOpen = col }) col c) cs (col + 1)
+        ' ' -> let (st1, evs) = endW st
+               in prepend evs (go st1 cs (col + 1))
+        '\t' -> let (st1, evs) = endW st
+                in prepend evs (go st1 cs (col + 1))
+        '#' ->
+          if stWord st == Nothing && stPrev st `elem` " \t\n;()|&"
+            then (st, [])
+            else go (startW st col c) cs (col + 1)
+        ';' -> let (st1, evs) = endWOp st c False
+               in prepend evs (go st1 cs (col + 1))
+        '&' -> case cs of
+          ('&':cs2) ->
+            let (st1, evs) = endWOp st c True
+            in prepend evs (go st1 cs2 (col + 2))
+          _ ->
+            let (st1, evs) = endWOp st c False
+            in prepend evs (go st1 cs (col + 1))
+        '|' -> case cs of
+          ('|':cs2) ->
+            let (st1, evs) = endWOp st c True
+            in prepend evs (go st1 cs2 (col + 2))
+          _ ->
+            let (st1, evs) = endWOp st c False
+            in prepend evs (go st1 cs (col + 1))
+        '(' ->
+          let (st1, evs) = endWOp st c False
+          in prepend evs (go st1 cs (col + 1))
+        ')' ->
+          let (st1, evs) = endWOp st c False
+          in prepend evs (go st1 cs (col + 1))
+        '<' ->
+          let (st1, evs) = endWRedir st c
+          in prepend evs (go st1 cs (col + 1))
+        '>' ->
+          let (st1, evs) = endWRedir st c
+          in prepend evs (go st1 cs (col + 1))
+        '`' -> doBt st cs col
+        '$' -> doDol st (c:cs) col
+        _ -> go (startW st col c) cs (col + 1)
+    prepend :: [Event] -> (St, [Event]) -> (St, [Event])
+    prepend evs (st, rest) = (st, evs ++ rest)
+
+msg2086 :: String
+msg2086 = "Double quote to prevent globbing and word splitting."
+
+msg2006 :: String
+msg2006 = "Use $(...) notation instead of legacy backticks."
+
+msg2034 :: String -> String
+msg2034 nm = nm ++ " appears unused. Verify use (or export if used externally)."
+
+msg2164 :: String
+msg2164 = "Use 'cd ... || exit' or 'cd ... || return' in case cd fails."
+
+msg1073 :: String
+msg1073 = "Couldn't parse this script (unterminated quote or substitution)."
+
+-- | Lint one script: events to diagnostics, then per-script SC2034.
+lintScript :: String -> String -> [Diag]
+lintScript file content = diags ++ unusedDiags
+  where
+    numbered = zip [1..] (lines content)
+    tagged = concatMap
+      (\(ln, txt) -> map (\e -> (ln, e)) (scanTop file ln txt 1)) numbered
+    diags = concatMap toDiag tagged
+    toDiag (ln, EvExpand _ col quoted) =
+      [Diag file ln col "SC2086" "warning" msg2086 | not quoted]
+    toDiag (ln, EvBacktick col) =
+      [Diag file ln col "SC2006" "style" msg2006]
+    toDiag (ln, EvCdBad col) =
+      [Diag file ln col "SC2164" "warning" msg2164]
+    toDiag (ln, EvSyntax col) =
+      [Diag file ln col "SC1073" "error" msg1073]
+    toDiag (_, EvAssign _ _ _) = []
+    toDiag (_, EvUse _) = []
+    assigns = [(nm, ln, col, ex) | (ln, EvAssign nm col ex) <- tagged]
+    used = [nm | (_, EvExpand nm _ _) <- tagged]
+      ++ [nm | (_, EvUse nm) <- tagged]
+    unusedDiags =
+      [Diag file ln col "SC2034" "warning" (msg2034 nm)
+      | (nm, ln, col, ex) <- assigns, not ex, not (nm `elem` used)]
+
+-- | Seeded fixture scripts (filenames are part of the JSON identity).
+scripts :: [(String, String)]
+scripts =
+  [ ("args.sh", unlines
+      [ "#!/bin/sh"
+      , "file=\"$1\""
+      , "echo $file"
+      ])
+  , ("cd.sh", unlines
+      [ "#!/bin/sh"
+      , "dir=\"/tmp/work\""
+      , "cd \"$dir\" || exit 1"
+      , "cd /tmp/stage"
+      , "make"
+      ])
+  , ("clean.sh", unlines
+      [ "#!/bin/sh"
+      , "name=\"world\""
+      , "echo \"hello $name\""
+      , "cd \"$HOME\" || exit 1"
+      , "out=$(echo \"$name\")"
+      , "echo \"$out\""
+      , "mode=\"fast\""
+      , "export mode"
+      ])
+  , ("legacy.sh", unlines
+      [ "#!/bin/sh"
+      , "who=\"$1\""
+      , "rev=`echo $who`"
+      , "echo \"$rev\""
+      ])
+  , ("syntax.sh", unlines
+      [ "#!/bin/sh"
+      , "echo \"unterminated"
+      , "echo `unterminated"
+      , "echo ${unterminated"
+      , "echo ${}"
+      ])
+  , ("unused.sh", unlines
+      [ "#!/bin/sh"
+      , "used=\"yes\""
+      , "unused=\"no\""
+      , "exported=\"maybe\""
+      , "export seen=\"also yes\""
+      , "echo \"$used\""
+      , "echo \"$seen\""
+      ])
+  ]
+
+-- | All seeded diagnostics, sorted by (file, line, column, code).
+lintAll :: [Diag]
+lintAll = sortBy
+  (comparing (\d -> (dFile d, dLine d, dCol d, dCode d)))
+  (concatMap (uncurry lintScript) scripts)
+
+hexDigit :: Int -> Char
+hexDigit n = case n of
+  0 -> '0'
+  1 -> '1'
+  2 -> '2'
+  3 -> '3'
+  4 -> '4'
+  5 -> '5'
+  6 -> '6'
+  7 -> '7'
+  8 -> '8'
+  9 -> '9'
+  10 -> 'a'
+  11 -> 'b'
+  12 -> 'c'
+  13 -> 'd'
+  14 -> 'e'
+  15 -> 'f'
+  _ -> '?'
+
+hex4 :: Int -> String
+hex4 n =
+  [ hexDigit ((n `shiftR` 12) .&. 15)
+  , hexDigit ((n `shiftR` 8) .&. 15)
+  , hexDigit ((n `shiftR` 4) .&. 15)
+  , hexDigit (n .&. 15)
+  ]
+
+escJson :: String -> String
+escJson = concatMap esc
+  where
+    esc '"' = "\\\""
+    esc '\\' = "\\\\"
+    esc c
+      | c < ' ' = "\\u" ++ hex4 (fromEnum c)
+      | otherwise = [c]
+
+diagJson :: Diag -> String
+diagJson d =
+  "{\"code\":" ++ js (dCode d)
+  ++ ",\"file\":" ++ js (dFile d)
+  ++ ",\"line\":" ++ show (dLine d)
+  ++ ",\"col\":" ++ show (dCol d)
+  ++ ",\"level\":" ++ js (dLevel d)
+  ++ ",\"message\":" ++ js (dMsg d) ++ "}"
+  where
+    js s = "\"" ++ escJson s ++ "\""
+
+jsonOf :: [Diag] -> String
+jsonOf ds = "[" ++ intercalate "," (map diagJson ds) ++ "]"
+
+-- | Pinned (file, line, column, code) identity of every seeded diagnostic.
+expectedTuples :: [(String, Int, Int, String)]
+expectedTuples =
+  [ ("args.sh", 3, 6, "SC2086")
+  , ("cd.sh", 4, 1, "SC2164")
+  , ("legacy.sh", 3, 5, "SC2006")
+  , ("legacy.sh", 3, 11, "SC2086")
+  , ("syntax.sh", 2, 6, "SC1073")
+  , ("syntax.sh", 3, 6, "SC1073")
+  , ("syntax.sh", 4, 6, "SC1073")
+  , ("syntax.sh", 5, 6, "SC1073")
+  , ("unused.sh", 3, 1, "SC2034")
+  , ("unused.sh", 4, 1, "SC2034")
+  ]
+
+countCode :: String -> [Diag] -> Int
+countCode c = length . filter ((== c) . dCode)
+
+main :: IO ()
+main = do
+  let diags = lintAll
+      actual = map (\d -> (dFile d, dLine d, dCol d, dCode d)) diags
+      okCounts = countCode "SC2086" diags == 2
+        && countCode "SC2006" diags == 1
+        && countCode "SC2034" diags == 2
+        && countCode "SC2164" diags == 1
+        && countCode "SC1073" diags == 4
+  if actual == expectedTuples && okCounts
+    then do
+      putStrLn "shellcheck-lint ok scripts=6 diagnostics=10 sc2086=2 sc2006=1 sc2034=2 sc2164=1 syntax=4"
+      putStrLn (jsonOf diags)
+    else putStrLn ("shellcheck-lint FAIL got=" ++ show actual)
+"""
+
 #: Live probes: (probe id, owning app, Haskell source, pinned stdout).
 PROBES: list[tuple[str, str, str, bytes]] = [
     ("cabal-solver", "cabal-install", PROBE_CABAL_SOLVER,
@@ -1103,13 +1588,47 @@ PROBES: list[tuple[str, str, str, bytes]] = [
      b"cardano-ledger ok applied=1 utxos=1 lovelace=140 cbor=9 refused=3\n"),
     ("ghcup-plan", "ghcup", PROBE_GHCUP_PLAN,
      b"ghcup-plan ok tools=3 selected=ghc-9.14.1,cabal-install-3.17.0.0,hls-2.9.0.1 shavectors=2 semver=5 yaml=4 refused=2\n"),
+    ("shellcheck-lint", "ShellCheck", PROBE_SHELLCHECK_LINT,
+     b"shellcheck-lint ok scripts=6 diagnostics=10 sc2086=2 sc2006=1 "
+     b"sc2034=2 sc2164=1 syntax=4\n"
+     b'[{"code":"SC2086","file":"args.sh","line":3,"col":6,'
+     b'"level":"warning","message":"Double quote to prevent globbing '
+     b'and word splitting."}'
+     b',{"code":"SC2164","file":"cd.sh","line":4,"col":1,'
+     b'"level":"warning","message":"Use \'cd ... || exit\' or '
+     b'\'cd ... || return\' in case cd fails."}'
+     b',{"code":"SC2006","file":"legacy.sh","line":3,"col":5,'
+     b'"level":"style","message":"Use $(...) notation instead of '
+     b'legacy backticks."}'
+     b',{"code":"SC2086","file":"legacy.sh","line":3,"col":11,'
+     b'"level":"warning","message":"Double quote to prevent globbing '
+     b'and word splitting."}'
+     b',{"code":"SC1073","file":"syntax.sh","line":2,"col":6,'
+     b'"level":"error","message":"Couldn\'t parse this script '
+     b'(unterminated quote or substitution)."}'
+     b',{"code":"SC1073","file":"syntax.sh","line":3,"col":6,'
+     b'"level":"error","message":"Couldn\'t parse this script '
+     b'(unterminated quote or substitution)."}'
+     b',{"code":"SC1073","file":"syntax.sh","line":4,"col":6,'
+     b'"level":"error","message":"Couldn\'t parse this script '
+     b'(unterminated quote or substitution)."}'
+     b',{"code":"SC1073","file":"syntax.sh","line":5,"col":6,'
+     b'"level":"error","message":"Couldn\'t parse this script '
+     b'(unterminated quote or substitution)."}'
+     b',{"code":"SC2034","file":"unused.sh","line":3,"col":1,'
+     b'"level":"warning","message":"unused appears unused. Verify use '
+     b'(or export if used externally)."}'
+     b',{"code":"SC2034","file":"unused.sh","line":4,"col":1,'
+     b'"level":"warning","message":"exported appears unused. Verify '
+     b'use (or export if used externally)."}'
+     b']\n'),
 ]
 
 EXPECTED_PROBE_IDS = ("cabal-solver", "pandoc-render",
                       "simplex-stm-queue", "simplex-smp-frame",
                       "simplex-ratchet",
                       "cardano-cbor-frame", "cardano-whnf",
-                      "cardano-ledger", "ghcup-plan")
+                      "cardano-ledger", "ghcup-plan", "shellcheck-lint")
 
 
 class FrameError(ValueError):
@@ -1622,6 +2141,461 @@ def ledger_validate(utxo: dict[tuple[str, int], tuple[str, int]],
     return new
 
 
+#: Seeded shell-script fixtures mirrored by the ShellCheck kernel probe:
+#: (filename, script text). The trailing newline matches Haskell `unlines`.
+SHELLCHECK_SCRIPTS: list[tuple[str, str]] = [
+    ("args.sh", "\n".join([
+        "#!/bin/sh",
+        "file=\"$1\"",
+        "echo $file",
+    ]) + "\n"),
+    ("cd.sh", "\n".join([
+        "#!/bin/sh",
+        "dir=\"/tmp/work\"",
+        "cd \"$dir\" || exit 1",
+        "cd /tmp/stage",
+        "make",
+    ]) + "\n"),
+    ("clean.sh", "\n".join([
+        "#!/bin/sh",
+        "name=\"world\"",
+        "echo \"hello $name\"",
+        "cd \"$HOME\" || exit 1",
+        "out=$(echo \"$name\")",
+        "echo \"$out\"",
+        "mode=\"fast\"",
+        "export mode",
+    ]) + "\n"),
+    ("legacy.sh", "\n".join([
+        "#!/bin/sh",
+        "who=\"$1\"",
+        "rev=`echo $who`",
+        "echo \"$rev\"",
+    ]) + "\n"),
+    ("syntax.sh", "\n".join([
+        "#!/bin/sh",
+        "echo \"unterminated",
+        "echo `unterminated",
+        "echo ${unterminated",
+        "echo ${}",
+    ]) + "\n"),
+    ("unused.sh", "\n".join([
+        "#!/bin/sh",
+        "used=\"yes\"",
+        "unused=\"no\"",
+        "exported=\"maybe\"",
+        "export seen=\"also yes\"",
+        "echo \"$used\"",
+        "echo \"$seen\"",
+    ]) + "\n"),
+]
+
+_SC2086_MSG = "Double quote to prevent globbing and word splitting."
+_SC2006_MSG = "Use $(...) notation instead of legacy backticks."
+_SC2034_MSG = "{name} appears unused. Verify use (or export if used externally)."
+_SC2164_MSG = "Use 'cd ... || exit' or 'cd ... || return' in case cd fails."
+_SC1073_MSG = "Couldn't parse this script (unterminated quote or substitution)."
+
+_SC_KEYWORDS = frozenset(("if", "then", "else", "elif", "fi", "while",
+                          "until", "do", "done", "for", "in", "case", "esac"))
+_SC_EXPORTERS = frozenset(("export", "local", "readonly", "declare",
+                           "typeset"))
+_SC_BOUNDARY_PREV = frozenset(" \t\n;()|&")
+
+
+def _sc_is_name_start(c: str) -> bool:
+    """First character of a shell variable name (ASCII kernel subset)."""
+    return c.isalpha() or c == "_"
+
+
+def _sc_is_name_char(c: str) -> bool:
+    """Subsequent character of a shell variable name."""
+    return c.isalnum() or c == "_"
+
+
+def _sc_valid_name(w: str) -> bool:
+    return bool(w) and _sc_is_name_start(w[0]) and all(
+        _sc_is_name_char(c) for c in w[1:])
+
+
+def _sc_assign_name(w: str) -> str | None:
+    """Variable name for a ``NAME=...`` word, else ``None``."""
+    head, sep, _rest = w.partition("=")
+    if sep and _sc_valid_name(head):
+        return head
+    return None
+
+
+def _sc_split_paren(s: str) -> tuple[str, str] | None:
+    """Split text after ``$(`` at the matching ``)``: (body, rest).
+
+    Depth counting is raw (quotes inside are not special): deterministic
+    and mirrored exactly by the Haskell kernel probe.
+    """
+    depth = 1
+    acc: list[str] = []
+    for i, ch in enumerate(s):
+        if ch == "(":
+            depth += 1
+            acc.append(ch)
+        elif ch == ")":
+            if depth == 1:
+                return ("".join(acc), s[i + 1:])
+            depth -= 1
+            acc.append(ch)
+        else:
+            acc.append(ch)
+    return None
+
+
+def _sc_scan_top(fname: str, line_no: int, text: str,
+                 base_col: int) -> list[tuple]:
+    """Line/fragment lexer; stops at the first unterminated construct.
+
+    Events mirror the Haskell kernel exactly: ``("expand", name, col,
+    quoted)``, ``("backtick", col)``, ``("assign", name, col, exported)``,
+    ``("use", name)``, ``("cdbad", col)``, ``("syntax", col)``.
+    """
+    events: list[tuple] = []
+    quote: str | None = None
+    quote_open = 0
+    expect_cmd = True
+    export_next = False
+    word: list | None = None
+    prev = "\n"
+    cd_col: int | None = None
+    cd_args = 0
+    cd_guarded = False
+
+    def start_word(col: int, c: str) -> None:
+        nonlocal word, prev
+        if word is None:
+            word = [col, [c]]
+        else:
+            word[1].append(c)
+        prev = "a"
+
+    def end_word() -> None:
+        nonlocal expect_cmd, export_next, cd_args, word, prev
+        if word is None:
+            prev = " "
+            return
+        wcol, chars = word
+        word = None
+        prev = " "
+        text_w = "".join(chars)
+        if expect_cmd:
+            if text_w in _SC_KEYWORDS:
+                return
+            if text_w in _SC_EXPORTERS:
+                export_next = True
+                return
+            name = _sc_assign_name(text_w)
+            if name is not None:
+                events.append(("assign", name, wcol, export_next))
+                return
+            if text_w == "cd":
+                expect_cmd = False
+                export_next = False
+                cd_start(col=wcol)
+                return
+            if export_next and _sc_valid_name(text_w):
+                expect_cmd = False
+                events.append(("use", text_w))
+                return
+            expect_cmd = False
+            export_next = False
+            return
+        if cd_col is not None:
+            cd_args += 1
+
+    def cd_start(col: int) -> None:
+        nonlocal cd_col, cd_args, cd_guarded
+        cd_col = col
+        cd_args = 0
+        cd_guarded = False
+
+    def finalize_cd() -> None:
+        nonlocal cd_col, cd_args, cd_guarded
+        if cd_col is not None and cd_args > 0 and not cd_guarded:
+            events.append(("cdbad", cd_col))
+        cd_col = None
+        cd_args = 0
+        cd_guarded = False
+
+    def end_op(c: str, is_guard: bool) -> None:
+        nonlocal expect_cmd, export_next, prev, cd_guarded
+        end_word()
+        if is_guard and cd_col is not None:
+            cd_guarded = True
+        finalize_cd()
+        expect_cmd = True
+        export_next = False
+        prev = c
+
+    def end_redir(c: str) -> None:
+        nonlocal expect_cmd, export_next, prev
+        end_word()
+        finalize_cd()
+        expect_cmd = False
+        export_next = False
+        prev = c
+
+    def do_backtick(i: int, col: int) -> tuple[int, int] | None:
+        """Handle a backtick at ``(i, col)``; ``None`` stops the line."""
+        nonlocal prev
+        end = text.find("`", i + 1)
+        if end < 0:
+            events.append(("syntax", col))
+            return None
+        inner = text[i + 1:end]
+        events.append(("backtick", col))
+        events.extend(_sc_scan_top(fname, line_no, inner, col + 1))
+        start_word(col, "`")
+        prev = "`"
+        new_col = col + 1 + len(inner) + 1
+        return (end + 1, new_col)
+
+    def do_dollar(i: int, col: int) -> tuple[int, int] | None:
+        """Handle ``text[i] == '$'``; ``None`` stops the line."""
+        nonlocal prev, quote
+        rest = text[i + 1:]
+        if rest.startswith("("):
+            split = _sc_split_paren(rest[1:])
+            if split is None:
+                events.append(("syntax", col))
+                return None
+            inner, _after = split
+            events.extend(_sc_scan_top(fname, line_no, inner, col + 2))
+            start_word(col, "$")
+            prev = ")"
+            delta = 2 + len(inner) + 1
+            return (i + delta, col + delta)
+        if rest.startswith("{"):
+            body = rest[1:]
+            if body and _sc_is_name_start(body[0]):
+                end_name = 1
+                while end_name < len(body) and _sc_is_name_char(
+                        body[end_name]):
+                    end_name += 1
+                name = body[:end_name]
+                close = body.find("}", end_name)
+                if close < 0:
+                    events.append(("syntax", col))
+                    return None
+                events.append(("expand", name, col, quote == "double"))
+                start_word(col, "$")
+                prev = "}"
+                skipped = close - end_name
+                delta = 2 + len(name) + skipped + 1
+                return (i + delta, col + delta)
+            close = body.find("}")
+            if close < 0:
+                events.append(("syntax", col))
+                return None
+            events.append(("syntax", col))
+            start_word(col, "$")
+            prev = "}"
+            delta = 2 + close + 1
+            return (i + delta, col + delta)
+        if rest and _sc_is_name_start(rest[0]):
+            end_name = 1
+            while end_name < len(rest) and _sc_is_name_char(rest[end_name]):
+                end_name += 1
+            name = rest[:end_name]
+            events.append(("expand", name, col, quote == "double"))
+            start_word(col, "$")
+            prev = "a"
+            return (i + 1 + end_name, col + 1 + end_name)
+        start_word(col, "$")
+        return (i + 1, col + 1)
+
+    i = 0
+    col = base_col
+    n = len(text)
+    closed = True
+    while i < n:
+        c = text[i]
+        if quote == "single":
+            if c == "'":
+                quote = None
+                prev = "'"
+            else:
+                start_word(col, c)
+            i += 1
+            col += 1
+            continue
+        if quote == "double":
+            if c == '"':
+                quote = None
+                prev = '"'
+                i += 1
+                col += 1
+            elif c == "`":
+                res = do_backtick(i, col)
+                if res is None:
+                    closed = False
+                    break
+                i, col = res
+            elif c == "$":
+                res = do_dollar(i, col)
+                if res is None:
+                    closed = False
+                    break
+                i, col = res
+            else:
+                start_word(col, c)
+                i += 1
+                col += 1
+            continue
+        if c == "'":
+            quote = "single"
+            quote_open = col
+            start_word(col, c)
+            i += 1
+            col += 1
+        elif c == '"':
+            quote = "double"
+            quote_open = col
+            start_word(col, c)
+            i += 1
+            col += 1
+        elif c in " \t":
+            end_word()
+            i += 1
+            col += 1
+        elif c == "#":
+            if word is None and prev in _SC_BOUNDARY_PREV:
+                break
+            start_word(col, c)
+            i += 1
+            col += 1
+        elif c == ";":
+            end_op(c, False)
+            i += 1
+            col += 1
+        elif c == "&":
+            if text[i + 1:i + 2] == "&":
+                end_op(c, True)
+                i += 2
+                col += 2
+            else:
+                end_op(c, False)
+                i += 1
+                col += 1
+        elif c == "|":
+            if text[i + 1:i + 2] == "|":
+                end_op(c, True)
+                i += 2
+                col += 2
+            else:
+                end_op(c, False)
+                i += 1
+                col += 1
+        elif c in "()":
+            end_op(c, False)
+            i += 1
+            col += 1
+        elif c in "<>":
+            end_redir(c)
+            i += 1
+            col += 1
+        elif c == "`":
+            res = do_backtick(i, col)
+            if res is None:
+                closed = False
+                break
+            i, col = res
+        elif c == "$":
+            res = do_dollar(i, col)
+            if res is None:
+                closed = False
+                break
+            i, col = res
+        else:
+            start_word(col, c)
+            i += 1
+            col += 1
+    if closed:
+        end_word()
+        finalize_cd()
+        if quote is not None:
+            events.append(("syntax", quote_open))
+    return events
+
+
+def _sc_diag(fname: str, line: int, col: int, code: str, level: str,
+             message: str) -> dict:
+    """One ShellCheck-kernel diagnostic with fixed key order."""
+    return {"code": code, "file": fname, "line": line, "col": col,
+            "level": level, "message": message}
+
+
+def _sc_lines(content: str) -> list[str]:
+    """Haskell-`lines` split: a trailing newline adds no extra line."""
+    parts = content.split("\n")
+    if parts and parts[-1] == "":
+        parts.pop()
+    return parts
+
+
+def shellcheck_lint_script(fname: str, content: str) -> list[dict]:
+    """Lint one shell script; deterministic ``(file, line, col, code)`` order.
+
+    Mirrors the Haskell kernel probe: per-line events plus per-script
+    SC2034 for plain assignments never referenced as ``$NAME``.
+    """
+    diags: list[dict] = []
+    assigns: list[tuple] = []
+    used: list[str] = []
+    for line_no, txt in enumerate(_sc_lines(content), 1):
+        for ev in _sc_scan_top(fname, line_no, txt, 1):
+            kind = ev[0]
+            if kind == "expand":
+                _k, name, col, quoted = ev
+                used.append(name)
+                if not quoted:
+                    diags.append(_sc_diag(fname, line_no, col, "SC2086",
+                                          "warning", _SC2086_MSG))
+            elif kind == "backtick":
+                diags.append(_sc_diag(fname, line_no, ev[1], "SC2006",
+                                      "style", _SC2006_MSG))
+            elif kind == "cdbad":
+                diags.append(_sc_diag(fname, line_no, ev[1], "SC2164",
+                                      "warning", _SC2164_MSG))
+            elif kind == "syntax":
+                diags.append(_sc_diag(fname, line_no, ev[1], "SC1073",
+                                      "error", _SC1073_MSG))
+            elif kind == "assign":
+                assigns.append((ev[1], line_no, ev[2], ev[3]))
+            elif kind == "use":
+                used.append(ev[1])
+    for name, line_no, col, exported in assigns:
+        if not exported and name not in used:
+            diags.append(_sc_diag(fname, line_no, col, "SC2034", "warning",
+                                  _SC2034_MSG.format(name=name)))
+    diags.sort(key=lambda d: (d["file"], d["line"], d["col"], d["code"]))
+    return diags
+
+
+def shellcheck_lint_all(
+        scripts: list[tuple[str, str]] | None = None) -> list[dict]:
+    """Lint every seeded fixture; deterministic global order."""
+    scripts = SHELLCHECK_SCRIPTS if scripts is None else scripts
+    out: list[dict] = []
+    for fname, content in scripts:
+        out.extend(shellcheck_lint_script(fname, content))
+    out.sort(key=lambda d: (d["file"], d["line"], d["col"], d["code"]))
+    return out
+
+
+def shellcheck_json(diags: list[dict]) -> str:
+    """Compact deterministic JSON rendering (fixed key order, no spaces)."""
+    return ("[" + ",".join(json.dumps(d, separators=(",", ":"),
+                                      ensure_ascii=True)
+                            for d in diags) + "]")
+
+
 def resolve_oracle() -> tuple[Path | None, str]:
     """Locate the pinned oracle compiler; ``(path, version)``.
 
@@ -1795,11 +2769,11 @@ APPS: list[dict] = [
      "blocker": "top-level dispatcher pulls backends the loader "
                 "refuses; library driver only"},
     {"name": "ShellCheck", "package": "ShellCheck",
-     "version": "0.11.0", "kind": "library-driver",
+     "version": "0.11.0", "kind": "live-probe",
      "evidence": [["native-hs/driver/DemoHighlightsPins.hs",
                    "ShellCheck-0.11.0.tar.gz"]],
-     "blocker": "JSON/formatter units stay pending linkage; AST "
-                "driver only"},
+     "blocker": "shellcheck-lint kernel probe passes; full ShellCheck "
+                "executable link stays pending"},
 ]
 
 EXPECTED_APP_NAMES = ("cabal-install", "ghcup", "pandoc", "simplex-chat",

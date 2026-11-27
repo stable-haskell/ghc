@@ -27,7 +27,7 @@ replayed/gapped ratchet frames, non-canonical/truncated/trailing/
 indefinite CBOR, and double-spend/conservation/unknown-input ledger
 transitions are all refused deterministically.
 
-Regression legs pin the CLI/schema contract for tool 1.2 (document
+Regression legs pin the CLI/schema contract for tool 1.3 (document
 keys, probe/app identities and owners, deterministic report bytes)
 and record the JVM-backend differential status honestly: the
 ``jvm-unknown-java25-ghc`` leg runs only when that toolchain is
@@ -83,9 +83,9 @@ class TestSlice3LivePositive(unittest.TestCase):
             doc = json.loads(target.read_text(encoding="utf-8"))
             self.assertEqual(M.validate_status(doc), [])
 
-    def test_nine_probes_pass_byte_identical(self) -> None:
-        self.assertEqual(self.doc["totals"]["probes_total"], 9)
-        self.assertEqual(self.doc["totals"]["probes_pass"], 9)
+    def test_ten_probes_pass_byte_identical(self) -> None:
+        self.assertEqual(self.doc["totals"]["probes_total"], 10)
+        self.assertEqual(self.doc["totals"]["probes_pass"], 10)
         for probe in ("ghcup-plan", "simplex-ratchet", "cardano-ledger"):
             rec = _rec_by_probe(self.doc)[probe]
             self.assertEqual(rec["verdict"], "pass", probe)
@@ -116,8 +116,8 @@ class TestSlice3LivePositive(unittest.TestCase):
         self.assertEqual(ghcup["status"], "probed-pass")
         self.assertEqual(ghcup["probes"], ["ghcup-plan"])
         self.assertTrue(ghcup["blocker"])
-        self.assertEqual(self.doc["totals"]["apps_probed_pass"], 5)
-        self.assertEqual(self.doc["totals"]["apps_driver_evidence"], 4)
+        self.assertEqual(self.doc["totals"]["apps_probed_pass"], 6)
+        self.assertEqual(self.doc["totals"]["apps_driver_evidence"], 3)
         self.assertEqual(self.doc["totals"]["apps_failed"], 0)
 
     def test_simplex_cardano_own_all_new_probes(self) -> None:
@@ -375,7 +375,7 @@ class TestSlice3Regression(unittest.TestCase):
             self.assertIn(key, doc)
         self.assertEqual(doc["schema"], 1)
         self.assertEqual(doc["tool"], "run_flagship_apps_matrix.py")
-        self.assertEqual(doc["tool_version"], "1.2")
+        self.assertEqual(doc["tool_version"], "1.3")
 
     def test_slice3_probe_identities_and_owners_pinned(self) -> None:
         self.assertEqual(tuple(pid for pid, _o, _s, _e in M.PROBES),
@@ -385,7 +385,7 @@ class TestSlice3Regression(unittest.TestCase):
                           "simplex-stm-queue", "simplex-smp-frame",
                           "simplex-ratchet",
                           "cardano-cbor-frame", "cardano-whnf",
-                          "cardano-ledger", "ghcup-plan"))
+                          "cardano-ledger", "ghcup-plan", "shellcheck-lint"))
         owners = {pid: owner for pid, owner, _s, _e in M.PROBES}
         self.assertEqual(owners["ghcup-plan"], "ghcup")
         self.assertEqual(owners["simplex-ratchet"], "simplex-chat")
