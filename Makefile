@@ -5536,6 +5536,11 @@ rts-ffm-allowlist-policy-check: rts-test-build-fast ## Check FFM SHA-256 allowli
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.FfmAllowlistPolicyCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -Dghcjvm.fastRuntime=true -Dghcjvm.rts.fastRuntime=true -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.FfmAllowlistPolicyCheck </dev/null
 
+.PHONY: rts-ffi-upcall-safepoint-check
+rts-ffi-upcall-safepoint-check: rts-test-build-fast ## Check re-entrant FFI downcall/upcall safepoint, GC pinning and async throwTo (default + fastRuntime)
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsFfiUpcallSafepointCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Dghcjvm.fastRuntime=true -Dghcjvm.rts.fastRuntime=true -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsFfiUpcallSafepointCheck </dev/null
+
 .PHONY: rts-s0-managed-snapshot-check
 rts-s0-managed-snapshot-check: rts-build-fast rts-test-build-fast ## Check Goal 0031 S0 managed byte-span snapshot table and bounded lease protocol
 	@ulimit -t 60 && timeout -k 5 120 java -Xmx512m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.S0ManagedSnapshotCheck </dev/null
