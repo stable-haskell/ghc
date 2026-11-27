@@ -43,7 +43,16 @@ import java.util.function.IntSupplier;
  * {@code x + 0 == 0 + x == x} for every {@code long} including
  * wraparound boundaries, and the {@code ldc 0}/{@code ladd} pair is
  * dead density on both the forwarded materialization path and the
- * resident definition site (which becomes a plain copy).
+ * resident definition site (which becomes a plain copy). A
+ * {@code PrimAddInt} nested over a single-use non-root forwarded
+ * {@code PrimAddInt} that carries exactly one {@code ConstI64}
+ * operand merges the two constants into one {@code ldc} of the
+ * wrapped sum (Wave 43 slice 16): 64-bit {@code long} {@code +} is
+ * associative mod 2^64 exactly like the reference {@code ladd}, so
+ * {@code (v + c1) + c2 == v + (c1 + c2)} on either operand side for
+ * every {@code long} including wraparound boundaries, and one
+ * {@code ldc}/{@code ladd} pair is dead density on both the
+ * forwarded materialization path and the resident definition site.
  *
  * <p>Fail-closed: the function is first replayed through a fresh
  * {@link IrV0.Builder} in index order, so every builder refusal
@@ -105,6 +114,15 @@ public final class IrBodyEmitter {
    * a resident or root identity definition becomes a plain copy; the
    * dispatch tests the operand opcode plus the additive identity
    * {@code 0} only, never benchmark, symbol, or workload constants.
+   * An add of a {@code ConstI64} over a single-use non-root forwarded
+   * intermediate carrying exactly one {@code ConstI64} merges the two
+   * constants into one {@code ldc} of the wrapped sum at either site
+   * (Wave 43 slice 16): a forwarded chained add materializes the
+   * surviving operand plus one merged constant and a single
+   * {@code ladd}, and a resident or root chained definition does the
+   * same before its terminal store. The merge dispatches on operand
+   * opcodes and the forwarded bit only and sums whatever constants
+   * are there, never benchmark, symbol, or workload constants.
    * Nodes on this path
    * are side-effect-free by construction (no eval, enter, or update),
    * so materializing a forwarded node at its consumer in operand order
@@ -180,6 +198,15 @@ public final class IrBodyEmitter {
             cb.lstore(slot[i]);
             continue;
           }
+          long[] merged = {0L};
+          int mergedFrom = mergeOther(func, forwarded, ops, merged);
+          if (mergedFrom >= 0) {
+            emitValue(cb, func, slot, forwarded, argumentWordSlot, mergedFrom);
+            cb.ldc(merged[0]);
+            cb.ladd();
+            cb.lstore(slot[i]);
+            continue;
+          }
           if (!forwarded[ops[0]] && !forwarded[ops[1]]) {
             add.emit(cb, new int[] {slot[ops[0]], slot[ops[1]]},
                 new int[] {slot[i]});
@@ -210,7 +237,14 @@ public final class IrBodyEmitter {
    * {@code ConstI64} {@code 0} operand materializes just its other
    * operand instead (Wave 43 slice 14): {@code 0} is the additive
    * identity, so the {@code ldc 0}/{@code ladd} pair is dead for every
-   * {@code long} including wraparound boundaries. Only side-effect-free
+   * {@code long} including wraparound boundaries. An intermediate of a
+   * {@code ConstI64} over a single-use non-root forwarded intermediate
+   * carrying exactly one {@code ConstI64} merges the two constants into
+   * one {@code ldc} of the wrapped sum instead (Wave 43 slice 16):
+   * 64-bit {@code +} is associative mod 2^64 exactly like
+   * {@code ladd}, so {@code (v + c1) + c2 == v + (c1 + c2)} on either
+   * operand side for every {@code long} including wraparound
+   * boundaries. Only side-effect-free
    * nodes reach this path, so operand-order materialization preserves
    * semantics; recursion depth is bounded by the validated function
    * size.
@@ -237,6 +271,14 @@ public final class IrBodyEmitter {
         int surviving = identityOther(func, ops);
         if (surviving >= 0) {
           emitValue(cb, func, slot, forwarded, argumentWordSlot, surviving);
+          return;
+        }
+        long[] merged = {0L};
+        int mergedFrom = mergeOther(func, forwarded, ops, merged);
+        if (mergedFrom >= 0) {
+          emitValue(cb, func, slot, forwarded, argumentWordSlot, mergedFrom);
+          cb.ldc(merged[0]);
+          cb.ladd();
           return;
         }
         emitValue(cb, func, slot, forwarded, argumentWordSlot, ops[0]);
@@ -269,6 +311,58 @@ public final class IrBodyEmitter {
     }
     if (rhs.opcode() == IrV0.OP_CONST_I64 && rhs.imm() == 0L) {
       return ops[0];
+    }
+    return -1;
+  }
+
+  /**
+   * Returns the surviving operand of a chained-constant add (Wave 43
+   * slice 16): when exactly the shape {@code m + c2} or {@code c2 + m}
+   * holds -- one operand a {@code ConstI64} {@code c2} and the other a
+   * single-use non-root forwarded {@code PrimAddInt} {@code m} carrying
+   * exactly one {@code ConstI64} operand {@code c1} (the other operand
+   * the survivor {@code v}) -- the result is the survivor {@code v}'s
+   * node id and {@code merged[0]} is the wrapped sum {@code c1 + c2};
+   * otherwise {@code -1} and {@code merged[0]} is untouched. The
+   * dispatch tests operand opcodes and the forwarded bit only and sums
+   * whatever constants are there: no workload names or constants
+   * participate, and no specific immediate is compared. The caller
+   * checks the const+const fold first (a both-constant inner still
+   * folds to one {@code ldc} there and never reaches this helper as
+   * the inner add) and the identity fold second (where both apply
+   * they agree on the same minimal bytes). The survivor id is always
+   * a strict transitive operand of the outer add, so the caller's
+   * {@code emitValue} recursion strictly descends and stays bounded by
+   * the validated function size; the survivor may itself be a
+   * forwarded chained add, so a longer left-nested chain collapses
+   * pairwise one level per nesting.
+   */
+  private static int mergeOther(IrV0.IrFunc func, boolean[] forwarded,
+      int[] ops, long[] merged) {
+    for (int side = 0; side < 2; side++) {
+      int inner = ops[side];
+      int outer = ops[1 - side];
+      if (func.nodes().get(outer).opcode() != IrV0.OP_CONST_I64) {
+        continue;
+      }
+      if (!forwarded[inner]) {
+        continue;
+      }
+      IrV0.Node m = func.nodes().get(inner);
+      if (m.opcode() != IrV0.OP_PRIM_ADD_INT) {
+        continue;
+      }
+      int[] inOps = m.operands();
+      IrV0.Node lhs = func.nodes().get(inOps[0]);
+      IrV0.Node rhs = func.nodes().get(inOps[1]);
+      boolean lhsConst = lhs.opcode() == IrV0.OP_CONST_I64;
+      boolean rhsConst = rhs.opcode() == IrV0.OP_CONST_I64;
+      if (lhsConst == rhsConst) {
+        continue;
+      }
+      merged[0] = (lhsConst ? lhs.imm() : rhs.imm())
+          + func.nodes().get(outer).imm();
+      return lhsConst ? inOps[1] : inOps[0];
     }
     return -1;
   }
