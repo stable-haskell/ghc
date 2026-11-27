@@ -12,7 +12,9 @@
 module MstgToCilDll
   ( mstgToCilAssembly
   , mstgToCilAssemblyLenient
+  , mstgToCilAssemblyEntry
   , mstgToDll
+  , mstgToDllEntry
   , mstgToDllWith
   , verifyBridgeDll
   , verifyBridgeDllSummary
@@ -24,9 +26,9 @@ module MstgToCilDll
 import Data.Word (Word32)
 import qualified Data.ByteString as BS
 import CilAst (CilAssembly (..))
-import CilDllWriter (writeDll)
+import CilDllWriter (writeDll, writeDllAnyCpu)
 import CilSimOracle (OracleValue, evalMethod)
-import JstgToCil (lowerDocLenient, lowerDocWithName)
+import JstgToCil (lowerDocLenient, lowerDocWithEntry, lowerDocWithName)
 import MstgAst
 import MstgBridge (toJstgDoc)
 import MstgLint (LintError (..))
@@ -66,6 +68,31 @@ mstgToDll mm = do
   dll <- writeDll asm
   case verifyBridgeDll dll of
     Left why -> Left ("mstgToDll: emitted dll failed verification: " ++ why)
+    Right _ -> Right dll
+
+-- | Lower an 'MstgModule' to a CIL assembly with a runnable entry
+-- point (see 'JstgToCil.lowerDocWithEntry'): the named entry closure
+-- becomes invokable through a public static @Main(string[])@. Used
+-- for canonical programs; every other caller keeps the entry-less
+-- assembly.
+mstgToCilAssemblyEntry :: String -> MstgModule -> Either String CilAssembly
+mstgToCilAssemblyEntry entry mm = do
+  doc <- toJstgDoc mm
+  lowerDocWithEntry entry (bridgeAssemblyName mm) doc
+
+-- | Lower an 'MstgModule' directly to verified AnyCPU PE32\/CIL
+-- @.dll@ bytes with a runnable entry point (see
+-- 'mstgToCilAssemblyEntry'). Unlike 'mstgToDll' (PE32+, kept for its
+-- existing golden-pinned consumers), the canonical live-exec image
+-- uses 'writeDllAnyCpu': CoreCLR's native binder rejects PE64
+-- images on ARM64 hosts, so only the AnyCPU envelope executes live
+-- (see 'CilDllWriter.writeDllAnyCpu').
+mstgToDllEntry :: String -> MstgModule -> Either String BS.ByteString
+mstgToDllEntry entry mm = do
+  asm <- mstgToCilAssemblyEntry entry mm
+  dll <- writeDllAnyCpu asm
+  case verifyBridgeDll dll of
+    Left why -> Left ("mstgToDllEntry: emitted dll failed verification: " ++ why)
     Right _ -> Right dll
 
 -- | Optimized variant: run the given pass pipeline under the CLR

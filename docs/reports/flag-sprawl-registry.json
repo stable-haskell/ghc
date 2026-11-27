@@ -774,7 +774,7 @@
         },
         {
           "file": "native-hs/driver/CanonicalMultibackendCompile.hs",
-          "line": 199,
+          "line": 203,
           "role": "read",
           "detail": "flag"
         },

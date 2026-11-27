@@ -41,6 +41,7 @@ module InTreeMstgPipeline
   , mergeForLink
   , emitJarBytes
   , emitDllBytes
+  , emitDllEntry
   , emitWasmBytes
   , emitBcBytes
   , verifyCommuteModule
@@ -130,7 +131,7 @@ import MstgCodec (freezeBinary, freezeText)
 import MstgDriverPipeline (decodeDriverInput, resolveInputFormat, resolvePasses)
 import MstgLint (LintError (..), lintModule)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, runMstgPipeline)
-import MstgToCilDll (mstgToDll)
+import MstgToCilDll (mstgToDll, mstgToDllEntry)
 import MstgToJvmClass (jvmAssembleJar, mstgToJvmProgram)
 import MstgToLlvmBitcode (lowerDocWith)
 import MstgToWasmGc (compileModule)
@@ -826,6 +827,16 @@ emitDllBytes mm = do
   entry <- defaultLinkEntry [mm]
   linked <- mergeForLink False entry [mm]
   mstgToDll linked
+
+-- | Verified @PE32+@ CIL @.dll@ image with a runnable entry point:
+-- the named entry closure becomes invokable through a public static
+-- @Main(string[])@ (see 'MstgToCilDll.mstgToDllEntry'). Used for
+-- canonical programs; the entry-less 'emitDllBytes' stays the
+-- default for every other caller.
+emitDllEntry :: MstgModule -> String -> Either String BS.ByteString
+emitDllEntry mm entry = do
+  linked <- mergeForLink False entry [mm]
+  mstgToDllEntry entry linked
 
 -- | Deterministic @WasmGC@ @.wasm@ image bytes whose entry closure is
 -- exported as @main@. The image is verified before it is returned.

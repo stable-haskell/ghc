@@ -63,6 +63,10 @@ module CilAst
   , rtException
   , rtStopwatch
   , rtConsole
+  , rtTextWriter
+  , rtStreamWriter
+  , rtEnvironment
+  , rtStringBuilder
   , rtDllImportAttr
   , rtSuppressGCTransitionAttr
   , rtUnmanagedCallersOnlyAttr
@@ -206,6 +210,27 @@ rtStopwatch = net10Ref "System.Runtime" "System.Diagnostics" "Stopwatch"
 -- | @[System.Console]System.Console@.
 rtConsole :: CilTypeRef
 rtConsole = net10Ref "System.Console" "System" "Console"
+
+-- | @[System.Runtime]System.IO.TextWriter@: the common handle carrier
+-- for the canonical standard handles and file handles (see Note
+-- [Canonical Handles and Text IO] in 'JstgToCil').
+rtTextWriter :: CilTypeRef
+rtTextWriter = net10Ref "System.Runtime" "System.IO" "TextWriter"
+
+-- | @[System.Runtime]System.IO.StreamWriter@: file-handle creation
+-- for the canonical @withFile1@ builtin.
+rtStreamWriter :: CilTypeRef
+rtStreamWriter = net10Ref "System.Runtime" "System.IO" "StreamWriter"
+
+-- | @[System.Runtime]System.Environment@: argument-vector and exit
+-- builtins for canonical drivers.
+rtEnvironment :: CilTypeRef
+rtEnvironment = net10Ref "System.Runtime" "System" "Environment"
+
+-- | @[System.Runtime]System.Text.StringBuilder@: the @[Char]@ spine
+-- accumulator for canonical text output.
+rtStringBuilder :: CilTypeRef
+rtStringBuilder = net10Ref "System.Runtime" "System.Text" "StringBuilder"
 
 -- | @[System.Runtime]System.Runtime.InteropServices.DllImportAttribute@.
 rtDllImportAttr :: CilTypeRef

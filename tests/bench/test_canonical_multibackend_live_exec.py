@@ -346,10 +346,28 @@ class HonestGapTests(unittest.TestCase):
             self.assertTrue(artifact.is_file())
             self.assertEqual(artifact.read_bytes()[:4], BC_MAGIC)
 
-    def test_fib_clr_gap_names_higher_order_global(self) -> None:
-        self.assert_gap("clr",
-                        SUITE_DIR / "tier1" / "fib" / "Main.hs",
-                        "unsupported higher-order global")
+    def test_fib_clr_gap_closed_by_slice4(self) -> None:
+        # Slice 4 lowered the canonical handles/text-IO surface (see
+        # Note [Canonical Handles and Text IO]) and added the
+        # runnable ``Main(string[])`` entry, so ``fib`` emits a
+        # ``clr`` image instead of refusing. Full emission and PE
+        # evidence lives in
+        # ``test_canonical_multibackend_live_exec_s4.py``.
+        self.assertTrue(COMPILER.is_file(),
+                        msg=f"missing compiler binary: {COMPILER}")
+        with tempfile.TemporaryDirectory(prefix="canon-live-gap-") as tmp:
+            work = Path(tmp)
+            artifact = work / "fib.dll"
+            proc = compile_target(str(COMPILER), "clr",
+                                  SUITE_DIR / "tier1" / "fib" / "Main.hs",
+                                  work, artifact)
+            stdout = (proc.stdout or b"").decode("utf-8", "replace")
+            self.assertEqual(proc.returncode, 0,
+                             msg="fib clr must emit: " + stdout[:1000])
+            self.assertIn("CANONICAL_COMPILE_OK", stdout)
+            self.assertNotIn("CANONICAL_COMPILE_UNSUPPORTED", stdout)
+            self.assertTrue(artifact.is_file())
+            self.assertEqual(artifact.read_bytes()[:2], b"MZ")
 
     def test_fib_wasmgc_gap_names_representation(self) -> None:
         self.assert_gap("wasmgc",

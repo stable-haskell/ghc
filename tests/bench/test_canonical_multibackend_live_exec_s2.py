@@ -252,7 +252,11 @@ class BernoulliGapProgressionTests(unittest.TestCase):
             self.assertTrue((work / "bern.bc").is_file(),
                             msg="Slice 3 must emit the bernoulli artifact")
 
-    def test_bernoulli_clr_gap_names_higher_order_global(self) -> None:
+    def test_bernoulli_clr_gap_names_bignum_callee(self) -> None:
+        # Slice 4 closed the higher-order-global refusal for the
+        # programs it lowers, but ``bernoulli`` still needs the
+        # unlisted ``integerAbs`` bignum callee: the honest gap
+        # moved downstream and still fails closed with no artifact.
         with tempfile.TemporaryDirectory(prefix="canon-s2-bern-clr-") as tmp:
             work = Path(tmp)
             proc = self.compile_bernoulli("clr", work, "bern.out")
@@ -261,7 +265,7 @@ class BernoulliGapProgressionTests(unittest.TestCase):
                              f"rc={proc.returncode}")
             stdout = self.gap_stdout(proc)
             self.assertIn("CANONICAL_COMPILE_UNSUPPORTED", stdout)
-            self.assertIn("unsupported higher-order global", stdout)
+            self.assertIn("integerAbs", stdout)
             self.assertFalse((work / "bern.out").exists())
 
     def test_bernoulli_wasmgc_gap_names_representation(self) -> None:

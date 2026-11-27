@@ -60,6 +60,7 @@ module JstgToCil
   ( maxClrDirectDepth
   , lowerDoc
   , lowerDocWithName
+  , lowerDocWithEntry
   , lowerDocLenient
   , lowerBootAssembly
   , refusalClass
@@ -68,6 +69,7 @@ module JstgToCil
 import CilAst
   ( CallSite (..)
   , CilAssembly (..)
+  , CilEntryPoint (..)
   , CilInstr (..)
   , CilLocal (..)
   , CilMethod (..)
@@ -79,7 +81,14 @@ import CilAst
   , FieldRefSite (..)
   , Label (..)
   , mscorlibRef
+  , rtConsole
+  , rtEnvironment
+  , rtException
   , rtStopwatch
+  , rtStreamWriter
+  , rtString
+  , rtStringBuilder
+  , rtTextWriter
   , sysConsole
   , sysObject
   , version0000
@@ -107,7 +116,22 @@ lowerDoc doc = lowerDocWithName (Ast.astUnit doc) doc
 
 -- | Lower a JSTG 2.2 document into an explicitly named assembly.
 lowerDocWithName :: String -> Ast.AstDoc -> Either String CilAssembly
-lowerDocWithName asmName doc = do
+lowerDocWithName = lowerDocWithNameEntry Nothing
+
+-- | Lower a JSTG 2.2 document into an explicitly named assembly with
+-- a runnable entry point: a public static @Main(string[])@ method
+-- that invokes the linked entry closure (see 'canonEntryMethod').
+-- Used for canonical programs ('MstgToCilDll.mstgToDllEntry'); the
+-- entry-less assembly stays the default for every other caller.
+lowerDocWithEntry :: String -> String -> Ast.AstDoc
+  -> Either String CilAssembly
+lowerDocWithEntry entry = lowerDocWithNameEntry (Just entry)
+
+-- | Entry-optional worker behind 'lowerDocWithName' and
+-- 'lowerDocWithEntry'.
+lowerDocWithNameEntry :: Maybe String -> String -> Ast.AstDoc
+  -> Either String CilAssembly
+lowerDocWithNameEntry ment asmName doc = do
   when (null asmName) (Left "lowerDoc: empty assembly name")
   binds <- collectBinds doc
   ordered <- planBindings binds
@@ -123,9 +147,26 @@ lowerDocWithName asmName doc = do
       fst <$> lowerBinding codeRef codeRef table conMap tyconMap False ctx paps exts
         extVals plan)
     ordered
-  papApplies <- lowerPapApplyMethods (papTargets paps)
-  let methods = sortOn metName (concat methodGroups ++ papApplies)
+  -- Strict assemblies never build 'PapExt' values, so their
+  -- dispatch arms (which would call the undeclared 'ext_' stubs)
+  -- are filtered out; the remaining codes are unchanged, and any
+  -- future 'PapExt' value still refuses at lowering, never
+  -- silently. Lenient mode keeps every arm (see
+  -- 'lowerDocLenient').
+  papApplies <- lowerPapApplyMethods
+    [t | t <- papTargets paps, not (isPapExtTarget t)]
+  entryMains <- case ment of
+    Nothing -> return []
+    Just entry -> fmap (: []) (canonEntryMethod entry ordered codeRef)
+  let methods = sortOn metName (concat methodGroups ++ papApplies ++ entryMains)
   when (null methods) (Left "lowerDoc: no methods generated")
+  case ment of
+    Nothing -> return ()
+    Just _ -> case filter ((== "Main") . metName) methods of
+      [_, _] ->
+        Left "canonical entry collides with an emitted Main method"
+      [_] -> return ()
+      _ -> Left "internal: canonical entry method missing"
   let codeDef = CilTypeDef
         { tdNamespace = Ast.astUnit doc
         , tdName = codeTypeName doc
@@ -136,7 +177,39 @@ lowerDocWithName asmName doc = do
         , tdFields = []
         , tdMethods = methods
         }
-  Right (CilAssembly asmName version0000 (Rts.rtsTypeDefs ++ [codeDef]) Nothing)
+      entryPoint = case ment of
+        Nothing -> Nothing
+        Just _ -> Just (CilEntryPoint (Ast.astUnit doc)
+          (codeTypeName doc) "Main")
+  Right (CilAssembly asmName version0000 (Rts.rtsTypeDefs ++ [codeDef]) entryPoint)
+
+-- | Synthesize the runnable entry method for a canonical program
+-- (see Note [Canonical Handles and Text IO]): @Main@ stashes nothing
+-- (the argument vector is read live by the 'getArgs2' builtin),
+-- pushes a null for every erased entry parameter, and invokes the
+-- linked entry closure. The @:Main@ wrapper wins over a same-named
+-- user binding, mirroring link pruning; anything else ambiguous or
+-- missing refuses closed.
+canonEntryMethod :: String -> [BindingPlan] -> CilTypeRef
+  -> Either String CilMethod
+canonEntryMethod entry ordered codeRef = do
+  plan <- case [p | p <- ordered, bpName p == entry] of
+    [] -> Left ("canonical entry not found: " ++ entry)
+    [p] -> Right p
+    cands -> case [p | p <- cands, binderModule p == Just ":Main"] of
+      [p] -> Right p
+      _ -> Left ("canonical entry ambiguous: " ++ entry)
+  let params = bpParams plan
+      ret = bpRet plan
+      site = CallSite codeRef (bpEmit plan) False [] ret (map snd params)
+      callBody = concatMap defaultFor (map snd params) ++ [ICall site]
+      tailPop = if ret == TVoid then [] else [IPop]
+  Right (CilMethod "Main" TVoid [("args", TSzArray TString)] True True
+    False True [] Nothing (callBody ++ tailPop ++ [IRet]) Nothing False)
+  where
+    binderModule :: BindingPlan -> Maybe String
+    binderModule plan = case bpBind plan of
+      Ast.AstBind binder _ -> Ast.identModule (Ast.binderIdent binder)
 
 -- | Lower a document leniently for the boot-archive probe: every
 -- binding is attempted; refused bindings (and every cross-module
@@ -2340,6 +2413,15 @@ papTargetHome (PapTop _ _ _ _ _ h) = h
 papTargetHome (PapExt _ _ _ _ h) = h
 papTargetHome (PapLocal _ _ _ _ _ h) = h
 
+-- | Whether a Pap target names a declared external. Strict
+-- single-document assemblies never build 'PapExt' values
+-- (value-position and under-applied externals refuse at lowering),
+-- so their dispatch arms would call undeclared 'ext_' stubs; the
+-- strict path filters them out (see 'lowerDocWithNameEntry').
+isPapExtTarget :: PapTarget -> Bool
+isPapExtTarget (PapExt _ _ _ _ _) = True
+isPapExtTarget _ = False
+
 -- | Lowering state: allocated locals, local variable slots, and a
 -- deterministic label supply.
 data LSt = LSt
@@ -2482,11 +2564,11 @@ localRef key = do
 -- | Resolve a variable: parameters (argument slots) first, then
 -- let-bound locals, then lambda-lifted locals (an inline 'Pap'
 -- capturing the lifted free variables), then value-position globals
--- (a defunctionalized 'Pap' in lenient mode, refused strictly) and
--- externals (a 'PapExt' token), else unbound names are refused, never
--- silent nulls. Nullary applications take the same path through
--- 'lowerExpr' (the producer encodes a variable use in expression
--- position as a zero-argument 'App').
+-- (a defunctionalized top-level 'Pap' in both modes) and externals
+-- (a 'PapExt' token in lenient mode, refused strictly), else unbound
+-- names are refused, never silent nulls. Nullary applications take
+-- the same path through 'lowerExpr' (the producer encodes a variable
+-- use in expression position as a zero-argument 'App').
 varRef :: Ast.AstIdent -> Lower (CilType, [CilInstr])
 varRef ident = do
   env <- askEnv
@@ -2520,22 +2602,33 @@ varRef ident = do
               || Ast.identName ident == "realWorld#"
               || Ast.identName ident == "(##)" ->
                 return (TObject, [ILdNull])
+            -- See Note [Canonical Handles and Text IO]: the standard
+            -- handles lower to framework 'TextWriter' objects.
+            | isStdoutIdent ident ->
+                return (TObject, [ICall consoleOutSite])
+            | isStderrIdent ident ->
+                return (TObject, [ICall consoleErrSite])
             | otherwise -> case Map.lookup key (leCallees env) of
             Just cal
               | null (calParams cal) ->
                   let site = CallSite (calHome cal) (calWrapper cal) False [] (calRet cal) []
                    in return (calRet cal, [ICall site])
-              | leLenient env -> case Map.lookup ("top:" ++ key) (lePaps env) of
+              -- A home closure in value position lowers to its
+              -- top-level 'Pap' in both modes (see 'frameAction'):
+              -- the wrapper genuinely exists, so this is not a
+              -- lenient-only stub. Declared externals (CAF-like
+              -- handles such as @stdout@, constructors such as
+              -- @True@) without a top-level 'Pap' resolve through
+              -- their external 'PapExt' target only under leniency;
+              -- strict mode refuses them as before.
+              | otherwise -> case Map.lookup ("top:" ++ key) (lePaps env) of
                   Just tgt -> emitPap tgt []
-                  -- Declared externals (CAF-like handles such as
-                  -- @stdout@, constructors such as @True@) are also
-                  -- registered as callees; without a top-level 'Pap'
-                  -- they resolve through their external 'PapExt'
-                  -- target instead of refusing.
-                  Nothing -> case Map.lookup key (leExtVals env) of
-                    Just tgt -> emitPap tgt []
-                    Nothing -> throwL ("unknown Pap target: " ++ key)
-              | otherwise -> throwL ("unsupported higher-order global: " ++ key)
+                  Nothing
+                    | leLenient env -> case Map.lookup key (leExtVals env) of
+                        Just tgt -> emitPap tgt []
+                        Nothing -> throwL ("unknown Pap target: " ++ key)
+                    | otherwise ->
+                        throwL ("unsupported higher-order global: " ++ key)
             -- See Note [List ADT Value Constructors]: a declared
             -- constructor resolves through the constructor table even
             -- when an external row names the same identity
@@ -2600,6 +2693,12 @@ lowerExpr expr = case expr of
   Ast.AstLit lit -> case lowerLiteral lit of
     Left err -> throwL err
     Right val -> return val
+  -- See Note [Canonical Handles and Text IO]: canonical base-library
+  -- builtins lower before the general call machinery. The guard can
+  -- fail, so the general arm below stays reachable.
+  Ast.AstApp fun args
+    | Just builtin <- matchCanonBuiltin fun args ->
+        lowerCanonBuiltin builtin args
   Ast.AstApp fun args -> do
     env <- askEnv
     let key = identKey fun
@@ -2819,7 +2918,12 @@ laneCoerce rep lane arg = case lane of
     (TInt64, code) -> Right (code ++ [IConv ConvR8])
     _ -> Left ("case binder type mismatch: double lane needs a number, found "
       ++ show (fst arg))
-  LaneR _ -> boxToObject arg
+  LaneR _ -> case arg of
+      -- See Note [Canonical Object-Lane Boxing]: the erased state
+      -- token still rides null; every other object-lane value uses
+      -- the canonical carrier so 'unboxTo' consumers round-trip.
+      (TVoid, code) -> Right (code ++ [ILdNull])
+      _ -> boxCanon arg
   LaneS _ -> boxCanon arg
 
 -- | Canonical boxing for captured values (Pap payloads, spill
@@ -4716,6 +4820,849 @@ lowerHigherOrder _ fun args = do
       ++ Ast.identName fun)
   lowered <- mapM lowerArg args
   emitApply (length lowered) funVal lowered
+
+-- Note [Canonical Handles and Text IO]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Canonical benchmark drivers ('fib', 'tak', 'rfib', and every future
+-- program sharing the 'BenchmarkHarness' IO surface) reach this
+-- backend as ordinary base-library external references: the standard
+-- handles in value position, 'hPutStr2', 'withFile1',
+-- 'hSetBuffering1', 'getArgs2' (through '$wallocaBytesAligned'),
+-- 'exitFailure', 'error', 'unpackCString#', 'eqString', 'map', 'zip',
+-- and 'runMainIO1'. Matching is exact on (unit, module, name), so
+-- user bindings that happen to share an occurrence name never
+-- collide; anything outside the table keeps the previous refusal.
+--
+-- The table is general-purpose, never benchmark-specific: each entry
+-- names base-library semantics, mirroring the 'isBaseFn' family of
+-- the LLVM backend ('MstgToLlvmBitcode'), and applies to any program
+-- using those functions. Representation conventions follow the
+-- backend's own object model, so builtins interoperate with home
+-- code: 'lifted' binders ride 'TObject'; '(:)' cells are
+-- 'ConData' tag 2 with 'Int64'-boxed heads (see Note [Canonical
+-- Object-Lane Boxing]); tuples are 'ConData' tag 1 with object
+-- lanes; multi-case IO results ride the two-object
+-- 'ValueTuple2' carrier (state first, payload second), and every
+-- multi-case projection in this file already expects exactly that.
+--
+-- Handles are uniform 'TextWriter' objects: 'stdout'/'stderr' lower
+-- to 'Console.Out'/'Console.Error', file handles to 'StreamWriter'.
+-- 'let'-bound spines arrive evaluated (nullary right-hand sides run
+-- strictly at their 'let', see 'lowerLetRhs'), so spine walks read
+-- 'ConData' directly with no thunk forcing. Malformed runtime shapes
+-- (a non-list where a spine is required, a read-mode open) throw a
+-- framework exception instead of trapping or fabricating output.
+-- Modes the program never names are absent from the linked
+-- constructor table; 'lowerWithFile' reads those tags with the
+-- uninhabited fallback (see 'conTagOr'), so their dispatch arms are
+-- dead without refusing the modes the program does open.
+-- Anything the table cannot express -- 'bernoulli' bignum
+-- 'integerMul', unlisted base functions -- refuses loudly as before.
+--
+-- | The unit every canonical base-library identity carries.
+canonBaseUnit :: String
+canonBaseUnit = "ghc-internal"
+
+-- | Exact base-library identity match on (unit, module, name).
+isGhcIdent :: String -> String -> Ast.AstIdent -> Bool
+isGhcIdent modName name ident =
+  Ast.identUnit ident == Just canonBaseUnit
+    && Ast.identModule ident == Just modName
+    && Ast.identName ident == name
+
+-- | The standard-output handle identity.
+isStdoutIdent :: Ast.AstIdent -> Bool
+isStdoutIdent = isGhcIdent "GHC.Internal.IO.Handle.FD" "stdout"
+
+-- | The standard-error handle identity.
+isStderrIdent :: Ast.AstIdent -> Bool
+isStderrIdent = isGhcIdent "GHC.Internal.IO.Handle.FD" "stderr"
+
+-- | The tuple-selector identities applied by 'map' in canonical code.
+isFstIdent :: Ast.AstIdent -> Bool
+isFstIdent = isGhcIdent "GHC.Internal.Data.Tuple" "fst"
+
+-- | The tuple-selector identities applied by 'map' in canonical code.
+isSndIdent :: Ast.AstIdent -> Bool
+isSndIdent = isGhcIdent "GHC.Internal.Data.Tuple" "snd"
+
+-- | The argument-vector worker applied through '$wallocaBytesAligned'.
+isGetArgsIdent :: Ast.AstIdent -> Bool
+isGetArgsIdent = isGhcIdent "GHC.Internal.System.Environment" "getArgs2"
+
+-- | 'Console.Out' as a handle object.
+consoleOutSite :: CallSite
+consoleOutSite = CallSite rtConsole "get_Out" False [] TObject []
+
+-- | 'Console.Error' as a handle object.
+consoleErrSite :: CallSite
+consoleErrSite = CallSite rtConsole "get_Error" False [] TObject []
+
+-- | 'TextWriter.Write(string)'.
+textWriterWriteSite :: CallSite
+textWriterWriteSite = CallSite rtTextWriter "Write" True [] TVoid [TString]
+
+-- | 'TextWriter.WriteLine(string)'.
+textWriterWriteLineSite :: CallSite
+textWriterWriteLineSite =
+  CallSite rtTextWriter "WriteLine" True [] TVoid [TString]
+
+-- | 'Environment.GetCommandLineArgs()'.
+getCommandLineArgsSite :: CallSite
+getCommandLineArgsSite =
+  CallSite rtEnvironment "GetCommandLineArgs" False [] (TSzArray TString) []
+
+-- | 'Environment.Exit(int)'.
+environmentExitSite :: CallSite
+environmentExitSite =
+  CallSite rtEnvironment "Exit" False [] TVoid [TInt32]
+
+-- | 'String.ToCharArray()'.
+stringToCharArraySite :: CallSite
+stringToCharArraySite =
+  CallSite rtString "ToCharArray" True [] (TSzArray TChar) []
+
+-- | 'StringBuilder' construction.
+stringBuilderNewSite :: CallSite
+stringBuilderNewSite = CallSite rtStringBuilder ".ctor" True [] TVoid []
+
+-- | 'StringBuilder.Append(char)'.
+stringBuilderAppendSite :: CallSite
+stringBuilderAppendSite =
+  CallSite rtStringBuilder "Append" True [] TObject [TChar]
+
+-- | 'StringBuilder.ToString()'.
+stringBuilderToStringSite :: CallSite
+stringBuilderToStringSite =
+  CallSite rtStringBuilder "ToString" True [] TString []
+
+-- | 'StreamWriter(string, append)'.
+streamWriterNewSite :: CallSite
+streamWriterNewSite =
+  CallSite rtStreamWriter ".ctor" True [] TVoid [TString, TBool]
+
+-- | 'StreamWriter.Close()'.
+streamWriterCloseSite :: CallSite
+streamWriterCloseSite = CallSite rtStreamWriter "Close" True [] TVoid []
+
+-- | 'Exception(string)'.
+exceptionNewSite :: CallSite
+exceptionNewSite = CallSite rtException ".ctor" True [] TVoid [TString]
+
+-- | Qualified constructor keys for the spine and boolean carriers.
+-- Tags always come from the linked constructor table ('conTagOf'),
+-- never from hardcoded integers.
+listNilKey :: String
+listNilKey = "ghc-internal.GHC.Internal.Types.[]"
+
+-- | Qualified constructor keys for the spine and boolean carriers.
+listConsKey :: String
+listConsKey = "ghc-internal.GHC.Internal.Types.:"
+
+-- | Qualified constructor keys for the spine and boolean carriers.
+boolTrueKey :: String
+boolTrueKey = "ghc-internal.GHC.Internal.Types.True"
+
+-- | Qualified constructor keys for the spine and boolean carriers.
+boolFalseKey :: String
+boolFalseKey = "ghc-internal.GHC.Internal.Types.False"
+
+-- | Qualified 'IOMode' keys for the 'withFile1' open discipline.
+iomodeWriteKey :: String
+iomodeWriteKey = "ghc-internal.GHC.Internal.IO.IOMode.WriteMode"
+
+-- | Qualified 'IOMode' keys for the 'withFile1' open discipline.
+iomodeAppendKey :: String
+iomodeAppendKey = "ghc-internal.GHC.Internal.IO.IOMode.AppendMode"
+
+-- | Constructor tag from the linked table (see Note [Canonical
+-- Handles and Text IO]): 'ConFields' and 'ConSum' both carry the GHC
+-- tag; tuples never serve as tag carriers.
+conTagOf :: String -> Lower Integer
+conTagOf key = do
+  tag <- conTagOr (-1) key
+  when (tag == -1) (throwL ("unknown constructor: " ++ key))
+  return tag
+
+-- | Constructor tag with an uninhabited fallback (see Note [Canonical
+-- Handles and Text IO]): when the constructor is absent from the
+-- linked table, no home value can carry its shape (construction and
+-- matching both name the constructor), so the fallback tag only
+-- needs to match nothing. GHC per-tycon tags are positive
+-- (1-based), hence @-1@ never matches a real 'ConData' tag and the
+-- corresponding dispatch arm is dead code. Used for open-discipline
+-- enumerations such as 'IOMode' where a program may name only the
+-- modes it opens.
+conTagOr :: Integer -> String -> Lower Integer
+conTagOr def key = do
+  env <- askEnv
+  case Map.lookup key (leCons env) of
+    Just (ConFields tag _) -> return tag
+    Just (ConSum tag _) -> return tag
+    Just (ConTuple _ _) ->
+      throwL ("tuple constructor cannot serve as a tag carrier: " ++ key)
+    Nothing -> return def
+
+-- | Canonical builtins over the shared driver surface (see Note
+-- [Canonical Handles and Text IO]).
+data CanonBuiltin
+  = CanonPutStr
+  | CanonSetBuffering
+  | CanonWithFile
+  | CanonGetArgs
+  | CanonExitFailure
+  | CanonError
+  | CanonUnpack
+  | CanonUnpackAppend
+  | CanonEqString
+  | CanonMap
+  | CanonZip
+  | CanonRunMainIO
+  deriving (Eq, Show)
+
+-- | Match a call against the canonical builtin table (see Note
+-- [Canonical Handles and Text IO]). Matching is exact on identity
+-- and arity; anything else is 'Nothing' and falls through to the
+-- general call machinery.
+matchCanonBuiltin :: Ast.AstIdent -> [Ast.AstArg] -> Maybe CanonBuiltin
+matchCanonBuiltin fun args =
+  case (Ast.identUnit fun, Ast.identModule fun, Ast.identName fun, args) of
+    (Just "ghc-internal", Just "GHC.Internal.IO.Handle.Text", "hPutStr2",
+      [_, _, _, _]) -> Just CanonPutStr
+    (Just "ghc-internal", Just "GHC.Internal.IO.Handle", "hSetBuffering1",
+      [_, _, _]) -> Just CanonSetBuffering
+    (Just "ghc-internal", Just "GHC.Internal.IO.Handle.FD", "withFile1",
+      [_, _, _, _]) -> Just CanonWithFile
+    (Just "ghc-internal", Just "GHC.Internal.Foreign.Marshal.Alloc",
+      "$wallocaBytesAligned", [_, _, Ast.AstVar g, _])
+      | isGetArgsIdent g -> Just CanonGetArgs
+    (Just "ghc-internal", Just "GHC.Internal.System.Exit", "exitFailure",
+      [_]) -> Just CanonExitFailure
+    (Just "ghc-internal", Just "GHC.Internal.Err", "error", _) ->
+      Just CanonError
+    (Just "ghc-internal", Just "GHC.Internal.Err", "errorWithoutStackTrace",
+      [_]) -> Just CanonError
+    (Just "ghc-internal", Just "GHC.Internal.CString", "unpackCString#",
+      [_]) -> Just CanonUnpack
+    (Just "ghc-internal", Just "GHC.Internal.CString", "unpackCStringUtf8#",
+      [_]) -> Just CanonUnpack
+    (Just "ghc-internal", Just "GHC.Internal.CString", "unpackAppendCString#",
+      [_, _]) -> Just CanonUnpackAppend
+    (Just "ghc-internal", Just "GHC.Internal.CString",
+      "unpackAppendCStringUtf8#", [_, _]) -> Just CanonUnpackAppend
+    (Just "ghc-internal", Just "GHC.Internal.Base", "eqString", [_, _]) ->
+      Just CanonEqString
+    (Just "ghc-internal", Just "GHC.Internal.Base", "map", [_, _]) ->
+      Just CanonMap
+    (Just "ghc-internal", Just "GHC.Internal.List", "zip", [_, _]) ->
+      Just CanonZip
+    (Just "ghc-internal", Just "GHC.Internal.TopHandler", "runMainIO1",
+      [_, _]) -> Just CanonRunMainIO
+    _ -> Nothing
+
+-- | Lower one canonical builtin call (see Note [Canonical Handles
+-- and Text IO]).
+lowerCanonBuiltin :: CanonBuiltin -> [Ast.AstArg]
+  -> Lower (CilType, [CilInstr])
+lowerCanonBuiltin builtin args = case builtin of
+  CanonPutStr -> lowerPutStr args
+  CanonSetBuffering -> lowerSetBuffering args
+  CanonWithFile -> lowerWithFile args
+  CanonGetArgs -> lowerGetArgs args
+  CanonExitFailure -> lowerExitFailure args
+  CanonError -> lowerError args
+  CanonUnpack -> lowerUnpack args
+  CanonUnpackAppend -> lowerUnpackAppend args
+  CanonEqString -> lowerEqString args
+  CanonMap -> lowerMap args
+  CanonZip -> lowerZip args
+  CanonRunMainIO -> lowerRunMainIO args
+
+-- Note [Canonical Object-Lane Boxing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Object lanes ('LaneR', constructor reference fields such as the
+-- '(:)' head and tuple payloads) must carry canonically boxed
+-- scalars ('boxCanon': 'TInt32' widens to the 'Int64' carrier), so
+-- every 'unboxTo' consumer round-trips. Boxing a narrow scalar
+-- directly ('IBox' of 'TInt32') produces a box the canonical unbox
+-- sites ('IUnboxAny TInt64') reject at runtime. The erased state
+-- token carries no content and still rides null.
+canonBoxHead :: (CilType, [CilInstr]) -> Lower [CilInstr]
+canonBoxHead (TVoid, code) = return (code ++ [ILdNull])
+canonBoxHead val =
+  case boxCanon val of
+    Left err -> throwL err
+    Right code -> return code
+
+-- | A nullary 'ConData' cell (see Note [Canonical Handles and Text
+-- IO]): tag plus zero lanes, matching 'lowerConShape' exactly.
+nullaryCon :: Integer -> [CilInstr]
+nullaryCon tag =
+  [ILdcI4 (fromInteger tag :: Int32)]
+    ++ [ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0]
+    ++ replicate 8 ILdNull
+    ++ [ILdcI4 0, INewArr TObject]
+    ++ [INewObj conDataCtor]
+
+-- | A two-object 'ConData' cell: tag, zero int\/double lanes, the
+-- head and tail objects, six null pads, and the empty spill array,
+-- matching 'lowerConShape' exactly.
+consCell :: Integer -> [CilInstr] -> [CilInstr] -> [CilInstr]
+consCell tag headCode tailCode =
+  [ILdcI4 (fromInteger tag :: Int32)]
+    ++ [ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0]
+    ++ headCode ++ tailCode
+    ++ replicate 6 ILdNull
+    ++ [ILdcI4 0, INewArr TObject]
+    ++ [INewObj conDataCtor]
+
+-- | The two-object unboxed-pair carrier for IO results (state first,
+-- payload second): 'ValueTuple2(null, payload)'.
+wrapUnit2 :: [CilInstr] -> [CilInstr]
+wrapUnit2 payload = [ILdNull] ++ payload ++ [INewObj valueTuple2Ctor]
+
+-- | The unit carrier for result-less IO actions (see Note [Canonical
+-- Handles and Text IO]): 'ValueTuple2(null, null)'. The '()' payload
+-- rides null by the backend's erased-object convention (see
+-- 'canonBoxHead' and the 'LaneR' void arm of 'laneCoerce'); no
+-- canonical consumer scrutinizes the payload, it is only re-paired
+-- by the multi-case projection.
+unitCarrier :: [CilInstr]
+unitCarrier = wrapUnit2 [ILdNull]
+
+-- | Throw a framework exception with a constant message (the
+-- fail-closed path for malformed runtime shapes, see Note
+-- [Canonical Handles and Text IO]).
+throwExn :: String -> [CilInstr]
+throwExn msg = [ILdStr msg, INewObj exceptionNewSite, IThrow]
+
+-- | Render a '[Char]' spine object to a framework string (see Note
+-- [Canonical Handles and Text IO]). The argument code leaves the
+-- spine object; the result leaves a 'TString'.
+spineToString :: [CilInstr] -> Lower (CilType, [CilInstr])
+spineToString pushSpine = do
+  nilTag <- conTagOf listNilKey
+  consTag <- conTagOf listConsKey
+  let nil32 = fromInteger nilTag :: Int32
+      cons32 = fromInteger consTag :: Int32
+  sbSlot <- freshSlot TObject
+  nodeSlot <- freshSlot TObject
+  loopL <- freshLabel "canon$str"
+  doneL <- freshLabel "canon$strDone"
+  badL <- freshLabel "canon$strBad"
+  return (TString,
+    pushSpine ++ [IStLoc nodeSlot]
+      ++ [INewObj stringBuilderNewSite, IStLoc sbSlot]
+      ++ [ILabel loopL
+         , ILdLoc nodeSlot, ILdFld conDataTagSite
+         , ILdcI4 nil32, IBeq doneL
+         , ILdLoc nodeSlot, ILdFld conDataTagSite
+         , ILdcI4 cons32, IBneUn badL
+         , ILdLoc sbSlot
+         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)
+         , IUnboxAny TInt64, IConv ConvU2
+         , ICallVirt stringBuilderAppendSite, IPop
+         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc nodeSlot
+         , IBr loopL
+         , ILabel badL]
+      ++ throwExn "canonical text output: malformed [Char] spine"
+      ++ [ILabel doneL
+         , ILdLoc sbSlot, ICallVirt stringBuilderToStringSite])
+
+-- | Build a '[Char]' spine from a framework string (see Note
+-- [Canonical Handles and Text IO]). The first code fragment leaves
+-- the 'TString'; the second leaves the tail object.
+dotnetStringToSpine :: [CilInstr] -> [CilInstr]
+  -> Lower (CilType, [CilInstr])
+dotnetStringToSpine pushStr pushTail = do
+  consTag <- conTagOf listConsKey
+  let cons32 = fromInteger consTag :: Int32
+  arrSlot <- freshSlot (TSzArray TChar)
+  lenSlot <- freshSlot TInt32
+  idxSlot <- freshSlot TInt32
+  accSlot <- freshSlot TObject
+  loopL <- freshLabel "canon$chars"
+  doneL <- freshLabel "canon$charsDone"
+  return (TObject,
+    pushStr ++ [ICallVirt stringToCharArraySite, IStLoc arrSlot]
+      ++ [ILdLoc arrSlot, ILdLen, IConv ConvI4, IStLoc lenSlot]
+      ++ pushTail ++ [IStLoc accSlot]
+      ++ [ILdLoc lenSlot, ILdcI4 1, ISub, IStLoc idxSlot
+         , ILabel loopL
+         , ILdLoc idxSlot, ILdcI4 0, IBlt doneL
+         , ILdcI4 cons32
+         , ILdLoc arrSlot, ILdLoc idxSlot, ILdElem ElemU2
+         , IConv ConvI8, IBox TInt64
+         , ILdLoc accSlot
+         , ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0
+         , ILdNull, ILdNull, ILdNull, ILdNull, ILdNull, ILdNull
+         , ILdcI4 0, INewArr TObject, INewObj conDataCtor
+         , IStLoc accSlot
+         , ILdLoc idxSlot, ILdcI4 1, ISub, IStLoc idxSlot
+         , IBr loopL
+         , ILabel doneL
+         , ILdLoc accSlot])
+
+-- | Lower 'hPutStr2' (handle, string, newline flag, state): write
+-- the rendered spine through the handle 'TextWriter', honouring the
+-- newline flag, and return the unit carrier.
+lowerPutStr :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerPutStr [hdlA, strA, nlA, _] = do
+  (hdlTy, hdlCode) <- lowerArg hdlA
+  hdlObj <- case coerceTo TObject (hdlTy, hdlCode) of
+    Left err -> throwL err
+    Right code -> return code
+  (strTy, strCode) <- lowerArg strA
+  strObj <- case coerceTo TObject (strTy, strCode) of
+    Left err -> throwL err
+    Right code -> return code
+  (nlTy, nlCode) <- lowerArg nlA
+  nlObj <- case coerceTo TObject (nlTy, nlCode) of
+    Left err -> throwL err
+    Right code -> return code
+  trueTag <- conTagOf boolTrueKey
+  let true32 = fromInteger trueTag :: Int32
+  hSlot <- freshSlot TObject
+  sSlot <- freshSlot TString
+  nlL <- freshLabel "canon$nl"
+  doneL <- freshLabel "canon$nlDone"
+  (strTy2, strRender) <- spineToString strObj
+  strSave <- case coerceTo TString (strTy2, strRender) of
+    Left err -> throwL err
+    Right code -> return code
+  return (TObject,
+    hdlObj ++ [IStLoc hSlot]
+      ++ strSave ++ [IStLoc sSlot]
+      ++ nlObj ++ [ILdFld conDataTagSite
+                  , ILdcI4 true32, IBeq nlL
+                  , ILdLoc hSlot, ILdLoc sSlot
+                  , ICallVirt textWriterWriteSite
+                  , IBr doneL
+                  , ILabel nlL
+                  , ILdLoc hSlot, ILdLoc sSlot
+                  , ICallVirt textWriterWriteLineSite
+                  , ILabel doneL]
+      ++ unitCarrier)
+lowerPutStr _ =
+  throwL "hPutStr2 needs exactly (handle, string, newline, state)"
+
+-- | Lower 'hSetBuffering1' to a no-op returning the unit carrier:
+-- the framework writers buffer correctly without mode switches.
+lowerSetBuffering :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerSetBuffering [_, _, _] = return (TObject, unitCarrier)
+lowerSetBuffering _ =
+  throwL "hSetBuffering1 needs exactly (handle, mode, state)"
+
+-- | Lower 'exitFailure' (state): terminate the process with exit
+-- code 1. The unit carrier after the call keeps the verifier whole;
+-- it never executes.
+lowerExitFailure :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerExitFailure [_] =
+  return (TObject, [ILdcI4 1, ICall environmentExitSite] ++ unitCarrier)
+lowerExitFailure _ = throwL "exitFailure needs exactly (state)"
+
+-- | Lower 'error' to a framework exception carrying the rendered
+-- message. The message is the last argument (GHC passes the implicit
+-- 'CallStack' first); the 'TVoid' result unifies out of every case
+-- arm, and the throwing path never falls through.
+lowerError :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerError args = case reverse args of
+  [] -> throwL "error needs a message argument"
+  (msgA : _) -> do
+    (msgTy, msgCode) <- lowerArg msgA
+    msgObj <- case coerceTo TObject (msgTy, msgCode) of
+      Left err -> throwL err
+      Right code -> return code
+    (_, strRender) <- spineToString msgObj
+    return (TVoid, strRender ++ [INewObj exceptionNewSite, IThrow])
+
+-- | Lower 'unpackCString#' of a string literal to its '[Char]'
+-- spine. Only literal addresses lower (the adaptor materializes
+-- every static string as a literal); anything else refuses closed.
+lowerUnpack :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerUnpack [addrA] = do
+  (addrTy, addrCode) <- lowerArg addrA
+  strCode <- case addrTy of
+    TString -> return addrCode
+    TObject -> return (addrCode ++ [ICastClass TString])
+    _ -> throwL "unpackCString# needs a string literal address"
+  nilTag <- conTagOf listNilKey
+  dotnetStringToSpine strCode (nullaryCon nilTag)
+lowerUnpack _ = throwL "unpackCString# needs exactly (address)"
+
+-- | Lower 'unpackAppendCString#' (literal address plus existing tail)
+-- to the address characters consed onto the tail spine.
+lowerUnpackAppend :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerUnpackAppend [addrA, tailA] = do
+  (addrTy, addrCode) <- lowerArg addrA
+  strCode <- case addrTy of
+    TString -> return addrCode
+    TObject -> return (addrCode ++ [ICastClass TString])
+    _ -> throwL "unpackAppendCString# needs a string literal address"
+  (tailTy, tailCode) <- lowerArg tailA
+  tailObj <- case coerceTo TObject (tailTy, tailCode) of
+    Left err -> throwL err
+    Right code -> return code
+  dotnetStringToSpine strCode tailObj
+lowerUnpackAppend _ =
+  throwL "unpackAppendCString# needs exactly (address, tail)"
+
+-- | The qualified pair-constructor key for 'zip' results. The tag
+-- comes from the linked table, never from a literal.
+pairConsKey :: String
+pairConsKey = "ghc-internal.GHC.Internal.Tuple.(,)"
+
+-- | Reverse a spine object (see Note [Canonical Handles and Text
+-- IO]). 'map' and 'zip' build results back-to-front, then restore
+-- order through this loop.
+reverseSpine :: [CilInstr] -> Lower (CilType, [CilInstr])
+reverseSpine pushSpine = do
+  nilTag <- conTagOf listNilKey
+  consTag <- conTagOf listConsKey
+  let nil32 = fromInteger nilTag :: Int32
+      cons32 = fromInteger consTag :: Int32
+  nodeSlot <- freshSlot TObject
+  accSlot <- freshSlot TObject
+  loopL <- freshLabel "canon$rev"
+  doneL <- freshLabel "canon$revDone"
+  badL <- freshLabel "canon$revBad"
+  return (TObject,
+    pushSpine ++ [IStLoc nodeSlot]
+      ++ nullaryCon nilTag ++ [IStLoc accSlot]
+      ++ [ILabel loopL
+         , ILdLoc nodeSlot, ILdFld conDataTagSite
+         , ILdcI4 nil32, IBeq doneL
+         , ILdLoc nodeSlot, ILdFld conDataTagSite
+         , ILdcI4 cons32, IBneUn badL]
+      ++ consCell consTag
+        [ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)]
+        [ILdLoc accSlot]
+      ++ [IStLoc accSlot
+         , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc nodeSlot
+         , IBr loopL
+         , ILabel badL]
+      ++ throwExn "canonical reverse: malformed spine"
+      ++ [ILabel doneL, ILdLoc accSlot])
+
+-- | Lower 'eqString' (two spines): walk both together, comparing
+-- 'Int64'-boxed characters, and return the linked 'True'/'False'
+-- constructor cell.
+lowerEqString :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerEqString [xsA, ysA] = do
+  (xsTy, xsCode) <- lowerArg xsA
+  xsObj <- case coerceTo TObject (xsTy, xsCode) of
+    Left err -> throwL err
+    Right code -> return code
+  (ysTy, ysCode) <- lowerArg ysA
+  ysObj <- case coerceTo TObject (ysTy, ysCode) of
+    Left err -> throwL err
+    Right code -> return code
+  nilTag <- conTagOf listNilKey
+  consTag <- conTagOf listConsKey
+  trueTag <- conTagOf boolTrueKey
+  falseTag <- conTagOf boolFalseKey
+  let nil32 = fromInteger nilTag :: Int32
+      cons32 = fromInteger consTag :: Int32
+  xSlot <- freshSlot TObject
+  ySlot <- freshSlot TObject
+  loopL <- freshLabel "canon$eq"
+  xNilL <- freshLabel "canon$eqXNil"
+  falseL <- freshLabel "canon$eqFalse"
+  doneL <- freshLabel "canon$eqDone"
+  badL <- freshLabel "canon$eqBad"
+  return (TClass conDataRef,
+    xsObj ++ [IStLoc xSlot]
+      ++ ysObj ++ [IStLoc ySlot]
+      ++ [ILabel loopL
+         , ILdLoc xSlot, ILdFld conDataTagSite
+         , ILdcI4 nil32, IBeq xNilL
+         , ILdLoc xSlot, ILdFld conDataTagSite
+         , ILdcI4 cons32, IBneUn badL
+         , ILdLoc ySlot, ILdFld conDataTagSite
+         , ILdcI4 cons32, IBneUn falseL
+         , ILdLoc xSlot, ILdFld (conDataRLanes !! 0)
+         , IUnboxAny TInt64
+         , ILdLoc ySlot, ILdFld (conDataRLanes !! 0)
+         , IUnboxAny TInt64
+         , ICeq, IBrFalse falseL
+         , ILdLoc xSlot, ILdFld (conDataRLanes !! 1), IStLoc xSlot
+         , ILdLoc ySlot, ILdFld (conDataRLanes !! 1), IStLoc ySlot
+         , IBr loopL
+         , ILabel xNilL
+         , ILdLoc ySlot, ILdFld conDataTagSite
+         , ILdcI4 nil32, IBneUn falseL]
+      ++ nullaryCon trueTag ++ [IBr doneL]
+      ++ [ILabel falseL] ++ nullaryCon falseTag
+      ++ [IBr doneL
+         , ILabel badL]
+      ++ throwExn "canonical eqString: malformed spine"
+      ++ [ILabel doneL])
+lowerEqString _ = throwL "eqString needs exactly (left, right)"
+
+-- | Apply a 'map' function argument to one element (see Note
+-- [Canonical Handles and Text IO]): tuple selectors project
+-- directly, home closures call directly, and any other function
+-- value (lambda, lifted local) applies through the Pap machinery.
+-- External function values outside the selector pair refuse closed
+-- instead of calling a default-valued stub.
+lowerMapFun :: Ast.AstArg -> [CilInstr]
+  -> Lower (CilType, [CilInstr])
+lowerMapFun (Ast.AstVar v) pushElem
+  | isFstIdent v =
+      return (TObject, pushElem ++ [ILdFld (conDataRLanes !! 0)])
+  | isSndIdent v =
+      return (TObject, pushElem ++ [ILdFld (conDataRLanes !! 1)])
+  | otherwise = do
+      env <- askEnv
+      case Map.lookup (identKey v) (leCallees env) of
+        Just cal -> case calParams cal of
+          [paramTy] -> do
+            argCode <- case coerceTo paramTy (TObject, pushElem) of
+              Left err -> throwL err
+              Right code -> return code
+            let site = CallSite (calHome cal) (calWrapper cal) False []
+                  (calRet cal) [paramTy]
+            case coerceTo TObject (calRet cal, argCode ++ [ICall site]) of
+              Left err -> throwL err
+              Right code -> return (TObject, code)
+          _ -> throwL ("map of non-unary home function: "
+            ++ Ast.identName v)
+        Nothing
+          | Map.member (identKey v) (leExtVals env) ->
+              throwL ("map of external function needs a builtin: "
+                ++ Ast.identName v)
+          | otherwise -> do
+              funVal <- lowerArg (Ast.AstVar v)
+              (_, appCode) <- emitApply 1 funVal [(TObject, pushElem)]
+              return (TObject, appCode)
+lowerMapFun _ _ = throwL "map needs a variable function"
+
+-- | Lower 'map' (function, spine): apply the function to every
+-- element and return the order-preserving result spine.
+lowerMap :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerMap [funA, xsA] = do
+  (xsTy, xsCode) <- lowerArg xsA
+  xsObj <- case coerceTo TObject (xsTy, xsCode) of
+    Left err -> throwL err
+    Right code -> return code
+  nilTag <- conTagOf listNilKey
+  consTag <- conTagOf listConsKey
+  let nil32 = fromInteger nilTag :: Int32
+      cons32 = fromInteger consTag :: Int32
+  nodeSlot <- freshSlot TObject
+  accSlot <- freshSlot TObject
+  loopL <- freshLabel "canon$map"
+  doneL <- freshLabel "canon$mapDone"
+  badL <- freshLabel "canon$mapBad"
+  (resTy, resCode) <- lowerMapFun funA
+    [ILdLoc nodeSlot, ILdFld (conDataRLanes !! 0)]
+  headCode <- canonBoxHead (resTy, resCode)
+  let loopCode =
+        xsObj ++ [IStLoc nodeSlot]
+          ++ nullaryCon nilTag ++ [IStLoc accSlot]
+          ++ [ILabel loopL
+             , ILdLoc nodeSlot, ILdFld conDataTagSite
+             , ILdcI4 nil32, IBeq doneL
+             , ILdLoc nodeSlot, ILdFld conDataTagSite
+             , ILdcI4 cons32, IBneUn badL]
+          ++ consCell consTag headCode [ILdLoc accSlot]
+          ++ [IStLoc accSlot
+             , ILdLoc nodeSlot, ILdFld (conDataRLanes !! 1), IStLoc nodeSlot
+             , IBr loopL
+             , ILabel badL]
+          ++ throwExn "canonical map: malformed spine"
+          ++ [ILabel doneL, ILdLoc accSlot]
+  (_, revSpine) <- reverseSpine loopCode
+  return (TObject, revSpine)
+lowerMap _ = throwL "map needs exactly (function, list)"
+
+-- | Lower 'zip' (left spine, right spine): pair elements positionally
+-- into tuple cells, stopping at the shorter spine, and return the
+-- order-preserving result spine.
+lowerZip :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerZip [xsA, ysA] = do
+  (xsTy, xsCode) <- lowerArg xsA
+  xsObj <- case coerceTo TObject (xsTy, xsCode) of
+    Left err -> throwL err
+    Right code -> return code
+  (ysTy, ysCode) <- lowerArg ysA
+  ysObj <- case coerceTo TObject (ysTy, ysCode) of
+    Left err -> throwL err
+    Right code -> return code
+  nilTag <- conTagOf listNilKey
+  consTag <- conTagOf listConsKey
+  pairTag <- conTagOf pairConsKey
+  let nil32 = fromInteger nilTag :: Int32
+      cons32 = fromInteger consTag :: Int32
+  xSlot <- freshSlot TObject
+  ySlot <- freshSlot TObject
+  accSlot <- freshSlot TObject
+  pairSlot <- freshSlot TObject
+  loopL <- freshLabel "canon$zip"
+  doneL <- freshLabel "canon$zipDone"
+  badL <- freshLabel "canon$zipBad"
+  let loopCode =
+        xsObj ++ [IStLoc xSlot]
+          ++ ysObj ++ [IStLoc ySlot]
+          ++ nullaryCon nilTag ++ [IStLoc accSlot]
+          ++ [ILabel loopL
+             , ILdLoc xSlot, ILdFld conDataTagSite
+             , ILdcI4 nil32, IBeq doneL
+             , ILdLoc ySlot, ILdFld conDataTagSite
+             , ILdcI4 nil32, IBeq doneL
+             , ILdLoc xSlot, ILdFld conDataTagSite
+             , ILdcI4 cons32, IBneUn badL
+             , ILdLoc ySlot, ILdFld conDataTagSite
+             , ILdcI4 cons32, IBneUn badL]
+          ++ consCell pairTag
+            [ILdLoc xSlot, ILdFld (conDataRLanes !! 0)]
+            [ILdLoc ySlot, ILdFld (conDataRLanes !! 0)]
+          ++ [IStLoc pairSlot]
+          ++ consCell consTag [ILdLoc pairSlot] [ILdLoc accSlot]
+          ++ [IStLoc accSlot
+             , ILdLoc xSlot, ILdFld (conDataRLanes !! 1), IStLoc xSlot
+             , ILdLoc ySlot, ILdFld (conDataRLanes !! 1), IStLoc ySlot
+             , IBr loopL
+             , ILabel badL]
+          ++ throwExn "canonical zip: malformed spine"
+          ++ [ILabel doneL, ILdLoc accSlot]
+  (_, revSpine) <- reverseSpine loopCode
+  return (TObject, revSpine)
+lowerZip _ = throwL "zip needs exactly (left, right)"
+
+-- | Lower 'withFile1' (path spine, mode, action, state): open a
+-- framework writer, apply the action Pap to the handle, close the
+-- writer, and return the action result in the unit carrier. Only
+-- 'WriteMode' and 'AppendMode' open; every other mode throws
+-- instead of fabricating a handle.
+lowerWithFile :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerWithFile [pathA, modeA, actA, _] = do
+  (pathTy, pathCode) <- lowerArg pathA
+  pathObj <- case coerceTo TObject (pathTy, pathCode) of
+    Left err -> throwL err
+    Right code -> return code
+  (_, pathRender) <- spineToString pathObj
+  (modeTy, modeCode) <- lowerArg modeA
+  modeObj <- case coerceTo TObject (modeTy, modeCode) of
+    Left err -> throwL err
+    Right code -> return code
+  -- Modes the program never names are absent from the linked
+  -- constructor table; their dispatch arms are dead (see 'conTagOr').
+  writeTag <- conTagOr (-1) iomodeWriteKey
+  appendTag <- conTagOr (-1) iomodeAppendKey
+  let write32 = fromInteger writeTag :: Int32
+      append32 = fromInteger appendTag :: Int32
+  (actTy, actCode) <- lowerArg actA
+  actPap <- case coerceTo TObject (actTy, actCode) of
+    Left err -> throwL err
+    Right code -> return (TObject, code)
+  pSlot <- freshSlot TString
+  hSlot <- freshSlot TObject
+  resSlot <- freshSlot TObject
+  mSlot <- freshSlot TObject
+  writeL <- freshLabel "canon$wfWrite"
+  appendL <- freshLabel "canon$wfAppend"
+  openL <- freshLabel "canon$wfOpen"
+  (_, applyCode) <- emitApply 2 actPap
+    [(TObject, [ILdLoc hSlot]), (TObject, [ILdNull])]
+  -- Both mode comparisons reload the tag from the spilled mode
+  -- object, so every arm joins at the entry depth.
+  return (TObject,
+    pathRender ++ [IStLoc pSlot]
+      ++ modeObj ++ [IStLoc mSlot
+                    , ILdLoc mSlot, ILdFld conDataTagSite
+                    , ILdcI4 write32, IBeq writeL
+                    , ILdLoc mSlot, ILdFld conDataTagSite
+                    , ILdcI4 append32, IBeq appendL]
+      ++ throwExn "canonical withFile: unsupported IOMode"
+      ++ [ILabel writeL
+         , ILdLoc pSlot, ILdcI4 0
+         , INewObj streamWriterNewSite, IStLoc hSlot
+         , IBr openL
+         , ILabel appendL
+         , ILdLoc pSlot, ILdcI4 1
+         , INewObj streamWriterNewSite, IStLoc hSlot
+         , ILabel openL]
+      ++ applyCode ++ [IStLoc resSlot]
+      ++ [ILdLoc hSlot, ICallVirt streamWriterCloseSite]
+      ++ wrapUnit2 [ILdLoc resSlot])
+lowerWithFile _ = throwL "withFile1 needs exactly (path, mode, action, state)"
+
+-- | Lower '$wallocaBytesAligned' applied to 'getArgs2' (see Note
+-- [Canonical Handles and Text IO]): the allocation is erased and the
+-- live argument vector materializes as a '[String]' spine in the
+-- unit carrier. The program name ('argv[0]') is dropped, matching
+-- GHC's 'getArgs'.
+lowerGetArgs :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerGetArgs [_, _, _, _] = do
+  consTag <- conTagOf listConsKey
+  nilTag <- conTagOf listNilKey
+  let cons32 = fromInteger consTag :: Int32
+  arrSlot <- freshSlot (TSzArray TString)
+  lenSlot <- freshSlot TInt32
+  idxSlot <- freshSlot TInt32
+  accSlot <- freshSlot TObject
+  loopL <- freshLabel "canon$args"
+  doneL <- freshLabel "canon$argsDone"
+  -- Each argument vector entry is a standalone nil-terminated
+  -- '[Char]' spine; the entry cell then conses it onto the outer
+  -- argument spine (see Note [Canonical Handles and Text IO]). The
+  -- two accumulators stay distinct: seeding the chars spine with the
+  -- outer accumulator would splice characters into the argument
+  -- spine, and dropping the tail load starves the constructor.
+  (_, elemSpine) <- dotnetStringToSpine
+    [ILdLoc arrSlot, ILdLoc idxSlot, ILdElem ElemRef
+    , ICastClass TString]
+    (nullaryCon nilTag)
+  let loopCode =
+        [ICall getCommandLineArgsSite, IStLoc arrSlot]
+          ++ [ILdLoc arrSlot, ILdLen, IConv ConvI4, IStLoc lenSlot]
+          ++ nullaryCon nilTag ++ [IStLoc accSlot]
+          ++ [ILdcI4 1, IStLoc idxSlot
+             , ILabel loopL
+             , ILdLoc idxSlot, ILdLoc lenSlot, IBge doneL
+             , ILdcI4 cons32]
+          ++ elemSpine
+          ++ [ILdLoc accSlot]
+          ++ [ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0
+             , ILdNull, ILdNull, ILdNull, ILdNull, ILdNull, ILdNull
+             , ILdcI4 0, INewArr TObject, INewObj conDataCtor
+             , IStLoc accSlot
+             , ILdLoc idxSlot, ILdcI4 1, IAdd, IStLoc idxSlot
+             , IBr loopL
+             , ILabel doneL]
+  -- The loop leaves the accumulator in its slot (net zero); the
+  -- carrier load below is the single spine push (see 'wrapUnit2').
+  return (TObject, loopCode ++ wrapUnit2 [ILdLoc accSlot])
+lowerGetArgs _ =
+  throwL "getArgs composition needs (size, align, getArgs, state)"
+
+-- | Lower 'runMainIO1' (action closure, state): invoke the linked
+-- entry closure. Home closures call directly with a null state
+-- token; any other function value applies through the Pap
+-- machinery. Every declared parameter must be the erased object
+-- token; anything else refuses closed.
+lowerRunMainIO :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerRunMainIO [funA, _] = case funA of
+  Ast.AstVar v -> do
+    env <- askEnv
+    case Map.lookup (identKey v) (leCallees env) of
+      Just cal -> do
+        mapM_ checkParam (calParams cal)
+        let site = CallSite (calHome cal) (calWrapper cal) False []
+              (calRet cal) (calParams cal)
+        return (calRet cal,
+          replicate (length (calParams cal)) ILdNull ++ [ICall site])
+      Nothing -> do
+        funVal <- lowerArg funA
+        emitApply 1 funVal [(TObject, [ILdNull])]
+  _ -> throwL "runMainIO needs a closure argument"
+  where
+    checkParam :: CilType -> Lower ()
+    checkParam TObject = return ()
+    checkParam ty =
+      throwL ("runMainIO of non-action closure with parameter: " ++ show ty)
+lowerRunMainIO _ = throwL "runMainIO needs exactly (action, state)"
 
 -- | Lower a case split by its alternative type: 'PrimAlt' compares
 -- integer tags down a 'Beq' chain, 'AlgAlt' switches on the 'ConData'

@@ -10,7 +10,7 @@
 -- per-module 'MstgLint', and the default 6-pass 'MstgOpt' pipeline) and
 -- then merges every home module into one closed link unit
 -- ('mergeForLink') and emits runnable @.dll@ \/ @.wasm@ \/ @.bc@ bytes
--- ('emitDllBytes' \/ 'emitWasmBytes' \/ 'emitBcBytes').
+-- ('emitDllEntry' \/ 'emitWasmBytes' \/ 'emitBcBytes').
 --
 -- This module owns no lowering: it only wires the shared pipeline. It
 -- stays disjoint from @native-hs\/mstg@ and
@@ -26,7 +26,7 @@ import Control.Monad (when)
 import Data.List (isPrefixOf)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath (takeDirectory)
+import System.FilePath (dropExtension, takeDirectory)
 import System.IO (hPutStrLn, stderr)
 
 import qualified Data.ByteString as BS
@@ -40,7 +40,7 @@ import InTreeMstgPipeline
   , compileHsToMstg
   , defaultInTreeConfig
   , emitBcBytes
-  , emitDllBytes
+  , emitDllEntry
   , emitWasmBytes
   , mergeForLink
   )
@@ -168,7 +168,7 @@ runCompile opts = do
         Left err -> reportUnsupported "link" err
         Right linked -> do
           ebytes <- case coTarget opts of
-            TargetClr10 -> pure (emitDllBytes linked)
+            TargetClr10 -> pure (emitDllEntry linked (coEntry opts))
             TargetWasmGc -> pure (emitWasmBytes linked (coEntry opts))
             TargetLlvmPhaseB -> pure (emitBcBytes linked (coEntry opts))
             TargetJvm25 -> pure (Left "canonical-multibackend-compile: jvm25 is not a Track F target (want clr|wasmgc|llvm-pb)")
@@ -177,8 +177,12 @@ runCompile opts = do
             Right bytes -> do
               createDirectoryIfMissing True (takeDirectory (coOut opts))
               BS.writeFile (coOut opts) bytes
+              -- The host resolves the framework sidecar from the
+              -- assembly stem (@foo.dll@ pairs with
+              -- @foo.runtimeconfig.json@), so the extension is
+              -- dropped before appending the sidecar suffix.
               when (coTarget opts == TargetClr10) $
-                writeFile (coOut opts ++ ".runtimeconfig.json")
+                writeFile (dropExtension (coOut opts) ++ ".runtimeconfig.json")
                   (writeRuntimeConfig "CanonicalMultibackend")
               when (BS.length bytes == 0) $ do
                 hPutStrLn stderr "canonical-multibackend-compile: emitted empty artifact"
