@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `9dcd91f76` - master - Generated 2026-11-27 10:38 UTC.
+HEAD `9b3018bb8` - master - Generated 2026-11-27 10:43 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,12 +9,12 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 15 dirs (98.6% retired)
-- TODO: 143 / 164 (87.2% [x]); flags: 123 permanent, 256 slated for retirement
-- Fleet: 233 commits / 24h; 23 worktrees tracked
+- TODO: 144 / 165 (87.3% [x]); flags: 123 permanent, 256 slated for retirement
+- Fleet: 234 commits / 24h; 23 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 233 commits; 7d: 679; 14d: 989; 28d: 1766; 56d: 4966; Since 2026-08-20: 7,462 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 234 commits; 7d: 680; 14d: 990; 28d: 1767; 56d: 4967; Since 2026-08-20: 7,463 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -65,7 +65,6 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 16 unchecked items in TODO.md, tracked as UNSTARTED.
 
 - JVM backend performance experiments & ADR amendments:
-  - [UNSTARTED] Fix `copyAddrToAddr#` span bounds bug in NoFib `fannkuch-redux` (`MallocOps.java`)
   - [UNSTARTED] Wave 32 (Fault-Reverting `OptimisticEval` — Runtime Force-Rate Speculative Thunk Elision) (`OptimisticEval.java`, `Thunk.java`...
   - [UNSTARTED] Wave 33 (Graal Partial Escape Analysis, Project Valhalla `value class` Flattened `Con`/`Pap` `ValhallaValueCarriers.java`, & Leyden Tier-4...
   - [UNSTARTED] Wave 41 (Creative General Lazy-Haskell Breakthroughs — Breaking the Thunk, `Fiber`-Escape, & Megamorphic `eval` Walls Without Overfitting —...
@@ -88,10 +87,13 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
   - [UNSTARTED] Additive-First GHC Customisations & Low-Friction Upstream Rebase Discipline
 - High-Fidelity Packaging & Multi-Platform Distribution:
   - [UNSTARTED] Production-Grade Multi-Platform Distribution & Package Repositories
+- Upstream Issues to File:
+  - [UNSTARTED] File `upstream/issues/1.md` on `gitlab.haskell.org/ghc/nofib` (`shootout/fannkuch-redux` 1-byte OOB read)
 
 
 ## Recent master Landings
 
+- `9b3018bb8` 2026-11-27 19:38 [CONSOLIDATION] dashboard: harvest qual-consolidation fold batch (pkg-cas/ppc64/s390x) + calibration
 - `9dcd91f76` 2026-11-27 19:36 [CONSOLIDATION] qual-consolidation: fold pkg-cas into mstg, ppc64-ncg/s390x-ncg into codegen
 - `176a814a5` 2026-11-27 19:36 [GEN] docs(ops): add reusable Project Progress Cockpit & Estimation Dashboard template
 - `f652672bf` 2026-11-27 19:34 [GEN] docs(ops): hardcode single-runner dispatch in AGENTS.md and add reusable Three-Tier Playbook
@@ -127,7 +129,6 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 - `2b5f30a9c` 2026-11-27 18:05 [STACKAGE] dashboard: keep Flagship Apps in L3 alongside Stackage 9.14
 - `fb917b7a3` 2026-11-27 17:36 [GEN] feat(ghcd): Slice 11 workspace symbol search, document symbols and call hierarchy
 - `f6a200ecd` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 23B perf/safeHaskell/codeGen pixel bucket (Slot 2A)
-- `0fb305af8` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 22B perf/compiler pixel bucket via tarball-backed closure (Slot 2A)
 
 ## Dependency Graph
 
@@ -190,7 +191,7 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 19.8h (done ~2026-11-28 06:27 UTC); total work: 47.6h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 19.8h (done ~2026-11-28 06:32 UTC); total work: 47.6h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calibrated ETA ~14.5h.
 
@@ -215,6 +216,7 @@ Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calib
 
 ## Recent master Landings
 
+- `9b3018bb8` 2026-11-27 19:38 [CONSOLIDATION] dashboard: harvest qual-consolidation fold batch (pkg-cas/ppc64/s390x) + calibration
 - `9dcd91f76` 2026-11-27 19:36 [CONSOLIDATION] qual-consolidation: fold pkg-cas into mstg, ppc64-ncg/s390x-ncg into codegen
 - `176a814a5` 2026-11-27 19:36 [GEN] docs(ops): add reusable Project Progress Cockpit & Estimation Dashboard template
 - `f652672bf` 2026-11-27 19:34 [GEN] docs(ops): hardcode single-runner dispatch in AGENTS.md and add reusable Three-Tier Playbook
@@ -250,7 +252,6 @@ Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calib
 - `2b5f30a9c` 2026-11-27 18:05 [STACKAGE] dashboard: keep Flagship Apps in L3 alongside Stackage 9.14
 - `fb917b7a3` 2026-11-27 17:36 [GEN] feat(ghcd): Slice 11 workspace symbol search, document symbols and call hierarchy
 - `f6a200ecd` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 23B perf/safeHaskell/codeGen pixel bucket (Slot 2A)
-- `0fb305af8` 2026-11-27 17:58 [PERF] test(testsuite): close Batch 22B perf/compiler pixel bucket via tarball-backed closure (Slot 2A)
 
 ## Remote Hosts
 
