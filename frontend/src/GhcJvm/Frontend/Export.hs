@@ -27,7 +27,15 @@ import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import Numeric (showHex)
 
 import GHC.Builtin.PrimOps (PrimCall (..), PrimOp, primOpOcc)
-import GHC.Core (AltCon (..))
+import GHC.Core
+  ( AltCon (..)
+  , CoreArg
+  , Expr (..)
+  , Unfolding (..)
+  , collectArgs
+  , isEvaldUnfolding
+  , uf_tmpl
+  )
 import GHC.Core.DataCon
   ( DataCon
   , dataConInstArgTys
@@ -68,7 +76,7 @@ import GHC.Types.ForeignCall
   , ForeignCall (..)
   , Safety (..)
   )
-import GHC.Types.Id (Id, idArity, idCprSig, idDetails, idDmdSig, idFunRepArity, idLFInfo_maybe, idName, idOneShotInfo, idType, isExportedId)
+import GHC.Types.Id (Id, idArity, idCprSig, idDetails, idDmdSig, idFunRepArity, idLFInfo_maybe, idName, idOneShotInfo, idType, idUnfolding, isDataConId_maybe, isExportedId)
 import GHC.Types.Id.Info (IdDetails (..))
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Name (Name, isExternalName, nameModule_maybe, nameOccName)
@@ -128,6 +136,7 @@ data St = St
   , stFeat :: !(S.Set String)
   , stErr :: ![String]
   , stCallee :: !(M.Map Word64 CalleeInfo)
+  , stManifest :: !(M.Map String ManifestConst)
   }
 
 newtype Ex a = Ex {runEx :: St -> (a, St)}
@@ -175,7 +184,7 @@ exportModule ei = case reverse (stErr final) of
   [] -> Right doc
   errs -> Left errs
   where
-    (doc, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [] M.empty)
+    (doc, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [] M.empty M.empty)
     unit = unitString (moduleUnit (eiModule ei))
     modName = moduleNameString (moduleName (eiModule ei))
 
@@ -184,7 +193,14 @@ exportModule ei = case reverse (stErr final) of
       mapM_ recordCallee (eiBinds ei)
       mapM_ localTyCon (eiTyCons ei)
       items <- mapM topItem (eiBinds ei)
+      manis <- getsSt (M.elems . stManifest)
+      synths <- mapM synthManifest manis
       s <- getsSt id
+      -- See Note [External Manifest Constants] in StgToMstg: a
+      -- synthesized home binding is a definition, so its stale
+      -- external entry is dropped.
+      let synthKeys = S.fromList (map manifestKey manis)
+          exts = M.elems (M.filterWithKey (\k _ -> k `S.notMember` synthKeys) (stExt s))
       pure $
         obj
           [ ("format", JStr "jstg")
@@ -195,10 +211,10 @@ exportModule ei = case reverse (stErr final) of
           , ("opt_flags", JArr (map JStr (eiOptFlags ei)))
           , ("profile", profileJ)
           , ("requires", JArr (map JStr (S.toAscList (stFeat s))))
-          , ("bindings", JArr items)
+          , ("bindings", JArr (items ++ synths))
           , ("constructors", JArr (M.elems (stCons s)))
           , ("tycons", JArr (M.elems (stTyCons s)))
-          , ("externals", JArr (M.elems (stExt s)))
+          , ("externals", JArr exts)
           ]
 
     -- Top-level identities are fixed before any body is read, so a use that
@@ -411,6 +427,8 @@ external i j = do
               ++ repsField
               ++ dj
     modifySt $ \s -> s {stExt = M.insert k entry (stExt s)}
+  -- See Note [External Manifest Constants] in StgToMstg.
+  noteManifest i j
   where
     details = \case
       DataConWorkId dc -> conRef dc >> pure "con-worker"
@@ -428,6 +446,76 @@ external i j = do
       Just LFUnknown {} -> "unknown"
       Just LFUnlifted {} -> "unlifted"
       Just LFLetNoEscape {} -> "let-no-escape"
+
+-- | One external manifest constant awaiting a synthesized home
+-- binding (see Note [External Manifest Constants] in StgToMstg).
+data ManifestConst = ManifestConst
+  { manifestKey :: !String
+  , manifestId :: !Id
+  , manifestIdent :: !J
+  , manifestCon :: !DataCon
+  , manifestLits :: ![Literal]
+  }
+
+-- | Record an external manifest constant for end-of-module synthesis
+-- (see Note [External Manifest Constants] in StgToMstg). Anything
+-- outside the manifest subset keeps only its plain external entry.
+noteManifest :: Id -> J -> Ex ()
+noteManifest i j = case manifestConst i of
+  Nothing -> pure ()
+  Just (dc, lits) ->
+    modifySt $ \s -> s {stManifest = M.insert k (ManifestConst k i j dc lits) (stManifest s)}
+  where
+    k = render j
+
+-- | The manifest-constant subset of interface unfoldings: a lifted
+-- heap constant whose evaluated unfolding template is a
+-- data-constructor worker applied to types and literals only (see
+-- Note [External Manifest Constants] in StgToMstg).
+manifestConst :: Id -> Maybe (DataCon, [Literal])
+manifestConst i = case typePrimRep_maybe (idType i) of
+  -- Only lifted heap values materialize as home bindings: unlifted
+  -- and erased tokens ('void#', 'realWorld#', '(##)') keep their
+  -- backend token treatment and must never gain a heap binding.
+  Just [BoxedRep (Just Lifted)] -> case idUnfolding i of
+    u@(CoreUnfolding {})
+      | isEvaldUnfolding u -> case collectArgs (uf_tmpl u) of
+          (Var f, args)
+            | Just dc <- isDataConId_maybe f -> case mapM argLit args of
+                Just mparts -> Just (dc, [l | Just l <- mparts])
+                Nothing -> Nothing
+          _ -> Nothing
+    _ -> Nothing
+  _ -> Nothing
+  where
+    -- Type arguments instantiate the constructor; every other
+    -- non-literal argument (coercions, ticks, casts, nested values)
+    -- refuses, keeping materialization to closed literals.
+    argLit :: CoreArg -> Maybe (Maybe Literal)
+    argLit (Type _) = Just Nothing
+    argLit (Lit l) = Just (Just l)
+    argLit _ = Nothing
+
+-- | Emit the synthesized home binding for one external manifest
+-- constant (see Note [External Manifest Constants] in StgToMstg): a
+-- non-recursive constructor binding over translated literal
+-- arguments, shaped exactly like a home 'StgRhsCon' item. The binder
+-- carries the external's own global identity, so uses recorded before
+-- synthesis resolve without rewriting.
+synthManifest :: ManifestConst -> Ex J
+synthManifest mc = do
+  resetLocals
+  reps <- idReps (manifestId mc)
+  cid <- conRef (manifestCon mc)
+  as <- mapM (fmap (\lj -> obj [("lit", lj)]) . lit) (manifestLits mc)
+  let j = manifestIdent mc
+      rj = obj [("kind", JStr "con"), ("ccs", JStr "caf"), ("con", cid), ("args", JArr as)]
+      bindJ =
+        obj
+          [ ("binder", obj [("id", j), ("reps", reps), ("exported", JBool (isExportedId (manifestId mc)))])
+          , ("rhs", rj)
+          ]
+  pure (obj [("kind", JStr "bind"), ("rec", JBool False), ("binds", JArr [bindJ])])
 
 conRef :: DataCon -> Ex J
 conRef dc = do

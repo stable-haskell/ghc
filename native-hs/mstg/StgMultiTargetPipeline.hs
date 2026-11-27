@@ -163,7 +163,8 @@ data TargetArtifact = TargetArtifact
 -- Items, data constructors, tycons and externals concatenate; externals
 -- that resolve to a home top-level binder in the merged scope are dropped
 -- (uses address the home binder first), as are duplicate constructor,
--- tycon and external rows. Name collisions are deliberately tolerated
+-- tycon and external rows and exact-duplicate top-level bindings (see
+-- Note [Merge Drops Exact-Duplicate Bindings]). Name collisions are deliberately tolerated
 -- here: GHC emits synthetic same-named binders (e.g. the @:Main@ program
 -- @main@ next to the user's @Main.main@) that dead-code pruning removes
 -- before any backend sees the module. The merged module keeps the first
@@ -183,7 +184,7 @@ mergeMstgModules mms@(first : _) = do
       tycons = dedupeOn tyconIdent (concatMap mstgTyCons mms)
   Right
     ( first
-        { mstgItems = concatMap mstgItems mms
+        { mstgItems = dedupeTopItems (concatMap mstgItems mms)
         , mstgDataCons = cons
         , mstgTyCons = tycons
         , mstgExternals = dedupeOn extIdent externals
@@ -195,6 +196,42 @@ mergeMstgModules mms@(first : _) = do
     conIdent (MstgDataCon ident _ _ _ _) = ident
     tyconIdent (MstgTyCon ident _) = ident
     extIdent (MstgExternal ident _ _ _ _ _) = ident
+
+-- Note [Merge Drops Exact-Duplicate Bindings]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Two modules may define the same global identity with an equal
+-- right-hand side: every module that mentions an external manifest
+-- constant materializes its own home copy (see Note [External
+-- Manifest Constants] in 'StgToMstg'), so the merged unit binds the
+-- constant once per mentioning module. Keeping one copy is
+-- semantics-preserving (same identity, same definition) and later
+-- stages -- pruning reachability, top-name uniqueness, lint -- all
+-- assume at most one home binding per identity. Only exact
+-- duplicates drop: the same identity with differing right-hand
+-- sides is kept for 'checkUniqueTopNames' and lint to refuse, and
+-- order is preserved (first module wins).
+
+-- | Drop exact-duplicate top-level bindings, keeping order (see Note
+-- [Merge Drops Exact-Duplicate Bindings]). A binding drops when an
+-- equal binding for the same identity was already kept; emptied
+-- groups drop with it.
+dedupeTopItems :: [MstgItem] -> [MstgItem]
+dedupeTopItems items = reverse (fst (foldl step ([], ([], [])) items))
+  where
+    step (kept, seen) item = case item of
+      MBindGroup rec binds ->
+        let (binds', seen') = foldl dropBind ([], seen) binds
+         in case reverse binds' of
+              [] -> (kept, seen')
+              keptBinds -> (MBindGroup rec keptBinds : kept, seen')
+      MStringItem binder bytes
+        | (binderIdent binder, bytes) `elem` snd seen ->
+            (kept, seen)
+        | otherwise ->
+            (item : kept, (fst seen, (binderIdent binder, bytes) : snd seen))
+    dropBind (kb, (seenBinds, seenStrs)) b@(MstgBind binder rhs)
+      | (binderIdent binder, rhs) `elem` seenBinds = (kb, (seenBinds, seenStrs))
+      | otherwise = (b : kb, ((binderIdent binder, rhs) : seenBinds, seenStrs))
 
 -- | Fail closed when two distinct top-level identities share one
 -- binder name in the module the backends will see: every backend keys

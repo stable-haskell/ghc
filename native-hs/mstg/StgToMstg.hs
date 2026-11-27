@@ -31,7 +31,15 @@ import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import Numeric (showHex)
 
 import GHC.Builtin.PrimOps (PrimCall (..), PrimOp, primOpOcc)
-import GHC.Core (AltCon (..))
+import GHC.Core
+  ( AltCon (..)
+  , CoreArg
+  , Expr (..)
+  , Unfolding (..)
+  , collectArgs
+  , isEvaldUnfolding
+  , uf_tmpl
+  )
 import GHC.Core.DataCon
   ( DataCon
   , dataConInstArgTys
@@ -71,7 +79,7 @@ import GHC.Types.ForeignCall
   , ForeignCall (..)
   , Safety (..)
   )
-import GHC.Types.Id (Id, idArity, idDetails, idDmdSig, idFunRepArity, idLFInfo_maybe, idName, idType, isExportedId)
+import GHC.Types.Id (Id, idArity, idDetails, idDmdSig, idFunRepArity, idLFInfo_maybe, idName, idType, idUnfolding, isDataConId_maybe, isExportedId)
 import GHC.Types.Id.Info (IdDetails (..))
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Name (Name, isExternalName, nameModule_maybe, nameOccName)
@@ -169,6 +177,7 @@ data St = St
   , stFeat :: !(S.Set String)
   , stErr :: ![String]
   , stCallee :: !(M.Map Word64 CalleeInfo)
+  , stManifest :: !(M.Map String ManifestConst)
   }
 
 newtype Ex a = Ex {runEx :: St -> (a, St)}
@@ -262,7 +271,7 @@ exportMstgModule profile si = case reverse (stErr final) of
   [] -> Right mm
   errs -> Left errs
   where
-    (mm, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [] M.empty)
+    (mm, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [] M.empty M.empty)
     unit = unitString (moduleUnit (siModule si))
     modName = moduleNameString (moduleName (siModule si))
 
@@ -271,7 +280,17 @@ exportMstgModule profile si = case reverse (stErr final) of
       mapM_ recordCallee (siBinds si)
       mapM_ localTyCon (siTyCons si)
       items <- mapM topItem (siBinds si)
+      manis <- getsSt (M.elems . stManifest)
+      synths <- mapM synthManifest manis
       s <- getsSt id
+      -- See Note [External Manifest Constants]: a synthesized home
+      -- binding is a definition, so its stale external entry is dropped.
+      let synthKeys = S.fromList (map manifestKey manis)
+          exts =
+            [ e
+            | e@(MstgExternal eIdent _ _ _ _ _) <- M.elems (stExt s)
+            , identKey "binding" eIdent `S.notMember` synthKeys
+            ]
       pure $
         MstgModule
           unit
@@ -282,8 +301,8 @@ exportMstgModule profile si = case reverse (stErr final) of
           []
           (M.elems (stCons s))
           (M.elems (stTyCons s))
-          (M.elems (stExt s))
-          items
+          exts
+          (items ++ synths)
 
     -- See Note [Direct MSTG emission normalizations]: @version@ and
     -- @profile.jstg_abi@ are the normalized 2.2 spellings. Keys are in
@@ -486,6 +505,8 @@ external i j = do
     dj <- deadEndFieldExt i
     let entry = MstgExternal j (fromIntegral (idArity i)) (lfName (idLFInfo_maybe i)) det repsField dj
     modifySt $ \s -> s {stExt = M.insert k entry (stExt s)}
+  -- See Note [External Manifest Constants].
+  noteManifest i j
   where
     details = \case
       DataConWorkId dc -> conRef dc >> pure "con-worker"
@@ -503,6 +524,99 @@ external i j = do
       Just LFUnknown {} -> "unknown"
       Just LFUnlifted {} -> "unlifted"
       Just LFLetNoEscape {} -> "let-no-escape"
+
+-- Note [External Manifest Constants]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A closed link unit cannot observe a library-private static constant
+-- (for example @GHC.Internal.Real.$fEnumRatio1@, the @IS 1#@ CAF the
+-- @Rational@ recurrence of @benchmarks\/suite\/tier2\/bernoulli@
+-- threads through @integerMul@): the defining module is never linked,
+-- so the bare external reference would refuse downstream as an
+-- unknown identifier. When the external 'Id' carries a manifest
+-- interface unfolding -- a value unfolding whose template is a
+-- data-constructor worker applied to types and literals only -- the
+-- adapter materializes it as a synthesized non-recursive home binding
+-- carrying the external's own global identity, so every existing use
+-- resolves unchanged and the stale external entry is dropped at
+-- assembly.
+--
+-- The predicate is deliberately narrow and fail-closed: lifted heap
+-- types only (unlifted and erased tokens keep their backend token
+-- treatment), evaluated value unfoldings only ('isEvaldUnfolding'),
+-- the head must be a data constructor ('isDataConId_maybe'), every
+-- argument is a dropped 'Type' or a translated 'Lit', and any
+-- coercion, tick, cast, or nested value keeps the plain external
+-- entry. Recursive manifest constants (for example @:%@ over two
+-- manifest arguments) are not unfolded; they stay external until a
+-- dedicated slice teaches recursive materialization. When two
+-- modules materialize the same constant, the link keeps one copy
+-- (see Note [Merge Drops Exact-Duplicate Bindings]). Both adapters
+-- implement the same rule, here and 'GhcJvm.Frontend.Export', so the
+-- commute check in 'InTreeMstgPipeline.verifyCommuteModule' still
+-- holds.
+
+-- | One external manifest constant awaiting a synthesized home
+-- binding (see Note [External Manifest Constants]).
+data ManifestConst = ManifestConst
+  { manifestKey :: !String
+  , manifestId :: !Id
+  , manifestIdent :: !MstgIdent
+  , manifestCon :: !DataCon
+  , manifestLits :: ![Literal]
+  }
+
+-- | Record an external manifest constant for end-of-module synthesis
+-- (see Note [External Manifest Constants]). Anything outside the
+-- manifest subset keeps only its plain external entry.
+noteManifest :: Id -> MstgIdent -> Ex ()
+noteManifest i j = case manifestConst i of
+  Nothing -> pure ()
+  Just (dc, lits) ->
+    modifySt $ \s -> s {stManifest = M.insert k (ManifestConst k i j dc lits) (stManifest s)}
+  where
+    k = identKey "binding" j
+
+-- | The manifest-constant subset of interface unfoldings: a lifted
+-- heap constant whose evaluated unfolding template is a
+-- data-constructor worker applied to types and literals only (see
+-- Note [External Manifest Constants]).
+manifestConst :: Id -> Maybe (DataCon, [Literal])
+manifestConst i = case typePrimRep_maybe (idType i) of
+  -- Only lifted heap values materialize as home bindings: unlifted
+  -- and erased tokens ('void#', 'realWorld#', '(##)') keep their
+  -- backend token treatment and must never gain a heap binding.
+  Just [BoxedRep (Just Lifted)] -> case idUnfolding i of
+    u@(CoreUnfolding {})
+      | isEvaldUnfolding u -> case collectArgs (uf_tmpl u) of
+          (Var f, args)
+            | Just dc <- isDataConId_maybe f -> case mapM argLit args of
+                Just mparts -> Just (dc, [l | Just l <- mparts])
+                Nothing -> Nothing
+          _ -> Nothing
+    _ -> Nothing
+  _ -> Nothing
+  where
+    -- Type arguments instantiate the constructor; every other
+    -- non-literal argument (coercions, ticks, casts, nested values)
+    -- refuses, keeping materialization to closed literals.
+    argLit :: CoreArg -> Maybe (Maybe Literal)
+    argLit (Type _) = Just Nothing
+    argLit (Lit l) = Just (Just l)
+    argLit _ = Nothing
+
+-- | Emit the synthesized home binding for one external manifest
+-- constant (see Note [External Manifest Constants]): a non-recursive
+-- constructor binding over translated literal arguments. The binder
+-- carries the external's own global identity, so uses recorded before
+-- synthesis resolve without rewriting.
+synthManifest :: ManifestConst -> Ex MstgItem
+synthManifest mc = do
+  resetLocals
+  reps <- idReps (manifestId mc)
+  cid <- conRef (manifestCon mc)
+  as <- mapM (fmap MLitArg . lit) (manifestLits mc)
+  let j = manifestIdent mc
+  pure (MBindGroup False [MstgBind (MstgBinder j reps (Just (isExportedId (manifestId mc)))) (MConRhs "caf" cid as Nothing)])
 
 conRef :: DataCon -> Ex MstgIdent
 conRef dc = do

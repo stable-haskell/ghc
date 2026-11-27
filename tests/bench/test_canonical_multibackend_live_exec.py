@@ -23,10 +23,11 @@ Test triad (INV-QUAL-007) for the 19-4A defects:
   passes, and a 64-hex source-hash proof per cell.
 * Negative (-): malformed sources, unknown targets, missing flags,
   tampered source hashes, prebaked (constant) stdout, and the honest
-  fragment gaps (``bernoulli`` needs external Enum-Ratio
-  dictionaries; ``clr`` refuses the stderr higher-order global;
-  ``wasmgc`` refuses lifted representations) all fail closed --
-  nonzero exit, never a paired ratio, never a fabricated output.
+  fragment gaps (``bernoulli`` links its manifest constants since
+  22-4A and refuses the ``integerMul`` bignum callee; ``clr``
+  refuses the stderr higher-order global; ``wasmgc`` refuses
+  lifted representations) all fail closed -- nonzero exit, never
+  a paired ratio, never a fabricated output.
 
 Targets whose host runtimes are absent (``wasmtime``, ``dotnet``,
 ``opt``/``llvm-bcanalyzer``) are skipped dynamically after
@@ -296,8 +297,10 @@ class HonestGapTests(unittest.TestCase):
 
     Each names the refusing stage on stdout via
     ``CANONICAL_COMPILE_UNSUPPORTED`` and never emits a runnable
-    or pairable artifact: ``bernoulli`` needs external Enum-Ratio
-    typeclass dictionaries; ``clr`` refuses the stderr
+    or pairable artifact: ``bernoulli`` links its external
+    Enum-Ratio manifest constants since 22-4A and refuses the
+    still-unsupported ``integerMul`` bignum callee at emit-target;
+    ``clr`` refuses the stderr
     higher-order global; ``wasmgc`` refuses lifted representations.
     """
 
@@ -320,9 +323,11 @@ class HonestGapTests(unittest.TestCase):
             self.assertIn(needle, stdout)
 
     def test_bernoulli_llvm_gap_names_dictionary(self) -> None:
+        # Since 22-4A the manifest constants link, so the honest
+        # gap moved downstream to the ``integerMul`` bignum callee.
         self.assert_gap("llvm-pb",
                         SUITE_DIR / "tier2" / "bernoulli" / "Main.hs",
-                        "unknown identifier")
+                        "integerMul")
 
     def test_fib_clr_gap_names_higher_order_global(self) -> None:
         self.assert_gap("clr",
