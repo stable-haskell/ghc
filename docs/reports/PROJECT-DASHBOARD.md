@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `5931a7cb6` - master - Generated 2026-11-27 05:17 UTC.
+HEAD `99072fe0a` - master - Generated 2026-11-27 05:38 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,13 +8,13 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
-- Island consolidation: 228 -> 17 dirs (97.7% retired)
+- Island consolidation: 228 -> 18 dirs (97.2% retired)
 - TODO: 138 / 163 (84.7% [x]); flags: 122 permanent, 256 slated for retirement
 - Fleet: 204 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 204 commits; 7d: 610; 14d: 920; 28d: 1697; 56d: 4897; Since 2026-08-20: 7,393 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 204 commits; 7d: 615; 14d: 925; 28d: 1702; 56d: 4902; Since 2026-08-20: 7,398 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -26,7 +26,7 @@ Last 24h: 204 commits; 7d: 610; 14d: 920; 28d: 1697; 56d: 4897; Since 2026-08-20
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | PROD CUTOVER | 100% | 80% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired + S6 burndown (5b1846c43) + S7 corpus (2270097e4) | Splice PureTH hook directly into the jvm-unknown-java25-ghc driver and burn down the ~334 BLOCKED TH/QuasiQuote testsuite cells. |
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | ACTIVE | 90% | 75% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) | Land the WO-P1 zero-/tmp PATH="" unified driver cutover, then delete -dynamic-too. |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | ACTIVE | 95% | 72% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) | Prove GreenCst edit-script commutation over all 207 boot modules and clear JCStress litmus on the DAP runtime gate. |
-| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 98% | 98% | 228 -> 17 dirs (97.7% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
+| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 97% | 97% | 228 -> 18 dirs (97.2% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | QUALIFYING | 88% | 70% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x. |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 96% | 84% | 5,729/7,776 stock (73.7%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 92% | 65% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) | Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns. |
@@ -61,6 +61,11 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `99072fe0a` 2026-11-27 14:38 [STACKAGE] feat(lane40): flagship cabal freeze-plan and pandoc richdoc probes with differential triad
+- `7021da78a` 2026-11-27 14:38 [PERF] feat(lane39): perf-unwind O(1) catch-unwind stress and differential triad
+- `46c7f30a3` 2026-11-27 14:38 [GEN] Lane 38: unified GHC.* umbrella hierarchy check (INV-QUAL-001)
+- `bc41f0e22` 2026-11-27 14:38 [PIXEL] Lane 36: PureTH testsuite-matrix bridge unblocks th/qq pixels
+- `6f37a74f1` 2026-11-27 14:17 [GEN] fix(dashboard): remove DOM appendChild in Gantt mousemove so hover resets cleanly on mouseleave
 - `5931a7cb6` 2026-11-27 14:12 [GEN] Gantt interactive UX v2: titles, hover auto-expand, dep highlight, live progress
 - `1f6b7edac` 2026-11-27 13:44 [GEN] feat(ghcd): Slice 8 cross-module definition, references and completion
 - `eeb006fff` 2026-11-27 13:43 [CAS/IR] feat(pkg-cas): Slice 6 deterministic GC and corruption fuzzing
@@ -92,11 +97,6 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 - `dd31af926` 2026-11-27 11:39 [GEN] chore(dashboard): rotate heatmap X-axis labels -45deg and add live soft-red Gantt Now line
 - `99c7595ae` 2026-11-27 11:37 [GEN] chore(dashboard): extend micro-heatmap to 90d x 24h with one-line top pace sparkline
 - `94513bdce` 2026-11-27 11:28 [STACKAGE] chore(integrate): reconcile Batch-21 SourceDriver.Request overload, native-cli libdir, and triad checks
-- `4aa9d29c7` 2026-11-27 11:24 [GEN] Dashboard: unified 56d x 24h micro-heatmap with overlaid daily-pace sparkline
-- `506eb4841` 2026-11-27 10:44 [CAS/IR] feat(lane21): drop-in ghc/ghc-pkg/cabal shims backed by java backend and pkg-cas
-- `63117f35d` 2026-11-27 10:58 [GEN] Lane 20: s390x NCG Slice 2 (FP, tail calls, stack frames)
-- `cfce5fd7b` 2026-11-27 11:09 [GEN] Fix Gantt priority inversion, relax artificial track barriers, sync landed slices
-- `2286540e6` 2026-11-27 10:46 [CONSOLIDATION] refactor(native-hs): fold probes + self-hosted islands into driver (Batch 21 Slot 1B)
 
 ## Dependency Graph
 
@@ -109,7 +109,7 @@ flowchart LR
     pure-th["PureTH (Zero iserv) (100/80 · P0)"]
     zero-io-pkg-cas["Zero-IO .pkg-cas Driver (90/75 · P0)"]
     ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (95/72 · P0)"]
-    qual-consolidation["Island + Flag Consolidation (98/98 · P2)"]
+    qual-consolidation["Island + Flag Consolidation (97/97 · P2)"]
     jvm-performance["JVM Perf (Waves <2x/<1x) (88/70 · P2)"]
     testsuite-pixel["Pixel Matrix (10,796) (96/84 · P1)"]
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (92/65 · P1)"]
@@ -149,13 +149,13 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class flagship-apps jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class flagship-apps ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 11.0h (done ~2026-11-27 16:17 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 11.0h (done ~2026-11-27 16:38 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calibrated ETA ~6.0h.
 
@@ -196,6 +196,11 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 
 ## Recent master Landings
 
+- `99072fe0a` 2026-11-27 14:38 [STACKAGE] feat(lane40): flagship cabal freeze-plan and pandoc richdoc probes with differential triad
+- `7021da78a` 2026-11-27 14:38 [PERF] feat(lane39): perf-unwind O(1) catch-unwind stress and differential triad
+- `46c7f30a3` 2026-11-27 14:38 [GEN] Lane 38: unified GHC.* umbrella hierarchy check (INV-QUAL-001)
+- `bc41f0e22` 2026-11-27 14:38 [PIXEL] Lane 36: PureTH testsuite-matrix bridge unblocks th/qq pixels
+- `6f37a74f1` 2026-11-27 14:17 [GEN] fix(dashboard): remove DOM appendChild in Gantt mousemove so hover resets cleanly on mouseleave
 - `5931a7cb6` 2026-11-27 14:12 [GEN] Gantt interactive UX v2: titles, hover auto-expand, dep highlight, live progress
 - `1f6b7edac` 2026-11-27 13:44 [GEN] feat(ghcd): Slice 8 cross-module definition, references and completion
 - `eeb006fff` 2026-11-27 13:43 [CAS/IR] feat(pkg-cas): Slice 6 deterministic GC and corruption fuzzing
@@ -227,15 +232,10 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 - `dd31af926` 2026-11-27 11:39 [GEN] chore(dashboard): rotate heatmap X-axis labels -45deg and add live soft-red Gantt Now line
 - `99c7595ae` 2026-11-27 11:37 [GEN] chore(dashboard): extend micro-heatmap to 90d x 24h with one-line top pace sparkline
 - `94513bdce` 2026-11-27 11:28 [STACKAGE] chore(integrate): reconcile Batch-21 SourceDriver.Request overload, native-cli libdir, and triad checks
-- `4aa9d29c7` 2026-11-27 11:24 [GEN] Dashboard: unified 56d x 24h micro-heatmap with overlaid daily-pace sparkline
-- `506eb4841` 2026-11-27 10:44 [CAS/IR] feat(lane21): drop-in ghc/ghc-pkg/cabal shims backed by java backend and pkg-cas
-- `63117f35d` 2026-11-27 10:58 [GEN] Lane 20: s390x NCG Slice 2 (FP, tail calls, stack frames)
-- `cfce5fd7b` 2026-11-27 11:09 [GEN] Fix Gantt priority inversion, relax artificial track barriers, sync landed slices
-- `2286540e6` 2026-11-27 10:46 [CONSOLIDATION] refactor(native-hs): fold probes + self-hosted islands into driver (Batch 21 Slot 1B)
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - jvm-graal-normal: 2,264/10,796 (21.0%)
-- aarch64-darwin-4.lan: active - angerman         50163   0.0  0.1 435582944  15504   ??  SN    3:50PM   0:32.60 /Library/Developer/CommandLineTools/Libr
+- aarch64-darwin-3.lan: active - jvm-temurin-optasm-j8: 10,043/10,796 (93.0%)
+- aarch64-darwin-4.lan: active - angerman         57247   0.0  0.1 435578672  19968   ??  SN    8:03PM   0:30.96 /Library/Developer/CommandLineTools/Libr
 - aarch64-darwin-5.lan: idle - reachable, queue idle

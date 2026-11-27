@@ -57,14 +57,14 @@
     "p0_ready": 4,
     "p0_unblockers": 5
   },
-  "commits_14d": 920,
+  "commits_14d": 925,
   "commits_24h": 204,
-  "commits_28d": 1697,
-  "commits_56d": 4897,
-  "commits_72h": 366,
-  "commits_7d": 610,
-  "commits_90d": 6854,
-  "commits_since_start": 7393,
+  "commits_28d": 1702,
+  "commits_56d": 4902,
+  "commits_72h": 371,
+  "commits_7d": 615,
+  "commits_90d": 6859,
+  "commits_since_start": 7398,
   "daily_56d": [
     {
       "count": 15,
@@ -287,7 +287,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 139,
+      "count": 144,
       "day": "2026-11-27"
     }
   ],
@@ -649,7 +649,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 139,
+      "count": 144,
       "day": "2026-11-27"
     }
   ],
@@ -1051,7 +1051,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 139,
+      "count": 144,
       "day": "2026-11-27"
     }
   ],
@@ -1081,6 +1081,7 @@
     },
     "working_ids": [
       "flagship-apps",
+      "ghcd-daemon",
       "jvm-performance",
       "mstg-multibackend",
       "qual-consolidation",
@@ -1090,16 +1091,24 @@
     ],
     "working_now": {
       "flagship-apps": [
-        "wt-w28e: WO_LANE40_FLAGSHIP_CABAL_PANDOC"
+        "wt-w28e: WO_LANE40_FLAGSHIP_CABAL_PANDOC",
+        "wt-w31: b24_4a_finish_flagship_s8"
+      ],
+      "ghcd-daemon": [
+        "wt-w29c: b24_3a_ghcd_slice9"
       ],
       "jvm-performance": [
-        "aarch64-darwin-4.lan: angerman         50163   0.0  0.1 435582944  15504   ??  SN    3:50PM   0:32.60 /Library/Developer/CommandLineTools/Libr"
+        "aarch64-darwin-4.lan: angerman         57247   0.0  0.1 435578672  19968   ??  SN    8:03PM   0:30.96 /Library/Developer/CommandLineTools/Libr"
+      ],
+      "mstg-multibackend": [
+        "wt-wasmgc-jsffi: b24_1a_w43_opt_slice7"
       ],
       "qual-consolidation": [
         "wt-w34b-jd: WO_LANE37_QUAL_FLAGS"
       ],
       "testsuite-pixel": [
-        "aarch64-darwin-3.lan: jvm-graal-normal: 2,264/10,796 (21.0%)"
+        "aarch64-darwin-3.lan: jvm-temurin-optasm-j8: 10,043/10,796 (93.0%)",
+        "wt-w30: b24_2a_finish_pixel_wip"
       ],
       "zero-io-pkg-cas": [
         "wt-clr-phase-1: WO_LANE35_PKGCAS_CPP_CI"
@@ -1112,8 +1121,8 @@
     "total": 378
   },
   "gantt": {
-    "anchor_epoch": 1795756620,
-    "anchor_utc": "2026-11-27 05:17 UTC",
+    "anchor_epoch": 1795757880,
+    "anchor_utc": "2026-11-27 05:38 UTC",
     "items": [
       {
         "end_min": 180,
@@ -2036,7 +2045,7 @@
         "window": "-0h04m -> +0h00m"
       }
     ],
-    "projected_done_utc": "2026-11-27 16:17 UTC",
+    "projected_done_utc": "2026-11-27 16:38 UTC",
     "slots": {
       "local_h": 1,
       "local_lm": 6,
@@ -2044,8 +2053,8 @@
     },
     "total_work_min": 2600
   },
-  "generated_utc": "2026-11-27 05:17 UTC",
-  "head": "5931a7cb6",
+  "generated_utc": "2026-11-27 05:38 UTC",
+  "head": "99072fe0a",
   "hourly_14d": {
     "2026-08-20T00": 0,
     "2026-08-20T01": 0,
@@ -4437,7 +4446,7 @@
     "2026-11-27T11": 12,
     "2026-11-27T12": 8,
     "2026-11-27T13": 9,
-    "2026-11-27T14": 4,
+    "2026-11-27T14": 9,
     "2026-11-27T15": 0,
     "2026-11-27T16": 0,
     "2026-11-27T17": 0,
@@ -6839,7 +6848,7 @@
     "2026-11-27T11": 12,
     "2026-11-27T12": 8,
     "2026-11-27T13": 9,
-    "2026-11-27T14": 4,
+    "2026-11-27T14": 9,
     "2026-11-27T15": 0,
     "2026-11-27T16": 0,
     "2026-11-27T17": 0,
@@ -9241,7 +9250,7 @@
     "2026-11-27T11": 12,
     "2026-11-27T12": 8,
     "2026-11-27T13": 9,
-    "2026-11-27T14": 4,
+    "2026-11-27T14": 9,
     "2026-11-27T15": 0,
     "2026-11-27T16": 0,
     "2026-11-27T17": 0,
@@ -9538,14 +9547,14 @@
       "hour": "2026-11-27T13"
     },
     {
-      "count": 4,
+      "count": 9,
       "hour": "2026-11-27T14"
     }
   ],
   "islands": {
-    "current": 17,
+    "current": 18,
     "peak": 228,
-    "retired_pct": 97.68518518518519
+    "retired_pct": 97.22222222222223
   },
   "peak_hour": {
     "count": 203,
@@ -9750,6 +9759,51 @@
     "total": 10796
   },
   "recent_commits": [
+    {
+      "author": "Moritz Angermann",
+      "body": "Advance flag-cabal and flag-pandoc with the INV-TEST-004 same-source .hs\ndifferential pattern, leaving scripts/run_flagship_apps_matrix.py untouched:\n\n* tests/flagship/CabalFreezePlanProbe.hs: dependency-solver kernel with\n  version-range intersection across dependents, max-version selection,\n  deterministic topological order and fail-closed conflict/cycle/unknown\n  diagnostics, emitting a freeze-style pin list\n  (cabal-freeze-plan ok units=5 ... refused=3).\n* tests/flagship/PandocRichDocProbe.hs: CommonMark/GFM-subset parser with\n  HTML5 and LaTeX writers (headings, nested lists, fenced code, pipe\n  tables, footnotes, math spans) with byte-pinned sectioned stdout\n  (pandoc-richdoc ok blocks=7 ... htmlbytes=840 latexbytes=580).\n* tests/foundation/test_flagship_cabal_pandoc_triad.py: INV-QUAL-007\n  + / - / regression triad reusing the 255a23687 run_probe/compare_stdout\n  harness against native ghc (20 tests green; the jvm-unknown-java25-ghc\n  leg skips honestly while that toolchain is absent).",
+      "domain": "STACKAGE",
+      "full_sha": "99072fe0ad74789d4eba82ff98ab04333d5535cc",
+      "sha": "99072fe0a",
+      "subject": "feat(lane40): flagship cabal freeze-plan and pandoc richdoc probes with differential triad",
+      "when": "2026-11-27 14:38"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Deep nested catch + mask + bracket + onException unwinding at depths\n10/100/1000/5000 with the O(1) catch-frame jump: zero Java\nStackOverflowError, exact mask-state restoration, exact update-frame\nblack-hole cleanup, plus async throwTo delivery during deep catch\nunwinding. Single-segment stacks prove the one-jump verdict\n(unwindZeroUpdateFast == 1); natural stacks past INITIAL_STACK spill\ninto a new segment by design and take the exact slow path (pinned by\n-slow-bail legs). Kill-switch differential pins fast == slow bit for\nbit. Negative legs: uncaught raise faults closed (exit 1 + stderr in\nuncaught mode), corrupt catch-frame pushes refuse fail-closed, malformed\nCLI exits 2 with usage.\n\nGoal-0005-Category: none",
+      "domain": "PERF",
+      "full_sha": "7021da78aea8539efb256a9f30922bda79b64efb",
+      "sha": "7021da78a",
+      "subject": "feat(lane39): perf-unwind O(1) catch-unwind stress and differential triad",
+      "when": "2026-11-27 14:38"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "New cohesive ghc-jvm-umbrella package re-exporting GHC.Core.Cas.SemHash\nand GHC.Driver.DeclScc together with PureTH, PkgCas, and Ghcd probes,\nplus the default-on GhcJvmUmbrellaCheck gate (18/18 legs green under\n-Wall -Werror -Wcompat -Wincomplete-uni-patterns\n-Wincomplete-record-updates -Widentities -Wredundant-constraints\n-Wmissing-export-lists) and its INV-QUAL-007 triad test. No island\nmoves.",
+      "domain": "GEN",
+      "full_sha": "46c7f30a33370dc05ce355c187c82c6f9c0f310a",
+      "sha": "46c7f30a3",
+      "subject": "Lane 38: unified GHC.* umbrella hierarchy check (INV-QUAL-001)",
+      "when": "2026-11-27 14:38"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Wire the 511 eligible upstream th/ + quasiquotation/ testsuite cases\nthrough PureTH with zero iserv and zero splice IO:\n\n* scripts/pureth_testsuite_bridge.py: deterministic bridge mapping\n  burndown buckets to PURETH_PASS (479) / PURETH_REFUSED_IMPURE (10) /\n  PURETH_DEFERRED_NEEDS_REIFY (22); live legs drive representative\n  probes through ghc-pure-th under a poisoned PATH with failing iserv\n  shims (30 probes, 0 shim hits, pure-th-check 1225/0/0).\n* tests/foundation/test_pureth_pixel_unblock_triad.py: INV-QUAL-007\n  triad -- regression (universe exactness, burndown agreement, effect\n  corpus), positive (real TH/QQ expansion, deterministic, shim\n  untouched), negative (runIO/unknown-quoter/FFI fail closed with\n  category, empty input parse error).\n* docs/reports/pureth-burndown.json: additive lane-36 bridge section\n  (run_pureth_burndown.py --check stays green).\n\n11/11 triad tests green; sibling burndown suite 13/13 green.",
+      "domain": "PIXEL",
+      "full_sha": "bc41f0e22ce28494e3a69721c0ddd0108a307ad5",
+      "sha": "bc41f0e22",
+      "subject": "Lane 36: PureTH testsuite-matrix bridge unblocks th/qq pixels",
+      "when": "2026-11-27 14:38"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "",
+      "domain": "GEN",
+      "full_sha": "6f37a74f1ce502b6724908d216851aa635e9940e",
+      "sha": "6f37a74f1",
+      "subject": "fix(dashboard): remove DOM appendChild in Gantt mousemove so hover resets cleanly on mouseleave",
+      "when": "2026-11-27 14:17"
+    },
     {
       "author": "Moritz Angermann",
       "body": "Bars with w>=24px show truncated titles (data-short-label/full-title);\nhover expands bar+overlays to fit the full title. data-key/deps/unblocks\non bars and data-from/to on connectors drive dim/highlight with Depends\non/Unblocks in #gantt-tip. IN_FLIGHT bars carry a live bottom progress\nline advanced by tickNow; header Auto-refresh pill reloads every 60s via\nsessionStorage. JS stays at 78/80 lines. Adds GanttInteractiveUxV2Test\ntriad; regenerates dashboard artifacts.",
@@ -10028,51 +10082,6 @@
       "sha": "94513bdce",
       "subject": "chore(integrate): reconcile Batch-21 SourceDriver.Request overload, native-cli libdir, and triad checks",
       "when": "2026-11-27 11:28"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Replace the 2-panel Commit Activity card with one compact card: 56 day\ncolumns x 24 hour rows (1,344 crisp 4x4px cells, rx=1, 1px gap,\n315x147 SVG), header pills (24h, 7d, 56d, Peak) plus Less/More legend,\nand a 3-day rolling-average daily-pace trend (halo + line,\npointer-events:none) overlaid across the grid. Drop the separate\nLast 72 Hours sparkline panel.\n\nbucket_hourly_commits/collect_commits cover 56 days (63-day git log\nwindow) with daily_56d totals and commits_7d/56d windows; hourly_14d\nkeeps the full 56d dict for snapshot backward compatibility.\n\nINV-QUAL-007 triad updated to 56x24 geometry, panel removal, trend\noverlay, and empty/malformed fail-closed.",
-      "domain": "GEN",
-      "full_sha": "4aa9d29c7f879e2097da53e1096d1fe68e2b359b",
-      "sha": "4aa9d29c7",
-      "subject": "Dashboard: unified 56d x 24h micro-heatmap with overlaid daily-pace sparkline",
-      "when": "2026-11-27 11:24"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Add zero-Python POSIX sh drop-ins alongside\nhaskell-language-server-wrapper: ghc answers stock version probes\nlocally and forwards compilation to sibling\njvm-unknown-java25-ghc-java; ghc-pkg serves list/field/describe/dump\nfrom package.conf.d unit metadata; cabal answers version probes and\nforwards build-like commands to system cabal with\n--with-compiler/--with-hc-pkg injected. Ship the INV-QUAL-007\n+/regression triad covering all four tools with failing\npython/python3 shims on PATH.",
-      "domain": "CAS/IR",
-      "full_sha": "506eb4841caec1317af1cffe22b7d5edf0132f71",
-      "sha": "506eb4841",
-      "subject": "feat(lane21): drop-in ghc/ghc-pkg/cabal shims backed by java backend and pkg-cas",
-      "when": "2026-11-27 10:44"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Extend mb-s390x with IEEE-754 double-precision BFP (LD/STD, ADB/SDB/\nMDB/DDB, CDBR, CDGBR, CGDBR), tail-call BRCL/BCR with frame tear-down,\nand the multi-argument stack-spill convention (r2..r6 + f0,f2,f4,f6 +\n160-byte save area).\n\nOpcodes corroborated against binutils s390-opc.txt, LLVM\nSystemZInstrFP.td, QEMU target-s390x, V8 constants-s390.h, Linux\ntraps.c, and the GAS opcode64.d goldens (cgdbr bytes identical).\n\nFixes oracle disp12 truncation of displacement bits 8-11 (found via\nthe multi-arg kernel; Slice 1 displacements all fit in 8 bits).\nShips the INV-QUAL-007 +/-/regression triad: hi-displacement\nbatteries, refusal tests, differential kernels. 284/284 checks pass\nwith -Wall -Werror -Wcompat -Wincomplete-uni-patterns\n-Wincomplete-record-updates -Widentities -Wredundant-constraints\n-Wmissing-export-lists.",
-      "domain": "GEN",
-      "full_sha": "63117f35d7082d9004b2b9c98bfcc4e8fd4a9be8",
-      "sha": "63117f35d",
-      "subject": "Lane 20: s390x NCG Slice 2 (FP, tail calls, stack frames)",
-      "when": "2026-11-27 10:58"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "compute_gantt_schedule now uses honest dependency semantics: READY_PARALLEL\nand IN_FLIGHT slices without an explicit slice-level dep start unblocked at\nt = 0 instead of waiting on every slice of upstream depends_on tracks; an\nexplicit dep matching a slice id gates strictly on that predecessor; only a\nDEP_GATED slice with no slice-level dep falls back to the track barrier.\nThe event-driven list scheduler advances to the earliest time at which a\nready slice and a free pool lane coincide and picks the highest-priority\nready slice (IN_FLIGHT, P0 > P1 > P2, fanout, duration), eliminating the\n5-12h idle gaps and same-pool priority inversions (parallelism 2.1x ->\n3.9x). Schedule items gain ready_min for the zero-preemption audit.\n\nproject-tracks.json reflects verified landings (cas-wire-driver, cas-boot207,\npureth S6/S7, pkgcas P1-S6 + cpp-oracle, ghcd single-binary + jcstress +\nhls-wrapper, ccs-frontend-wire, mb-s390x S1) as delivered/remaining cutover\nwork, and reclassifies isolated native-hs checks (cas-boot207, ghcd-fuzz207,\nghcd-single-binary, pkgcas-p1-cutover, pkgcas-dynamic-too, mb-dotnet) from\nH to M; only true full-jar/perf-harness work stays H.\n\nTests ship the INV-QUAL-007 tria",
-      "domain": "GEN",
-      "full_sha": "cfce5fd7b6f8cc4d86087b10f27a7e72a2f29d70",
-      "sha": "cfce5fd7b",
-      "subject": "Fix Gantt priority inversion, relax artificial track barriers, sync landed slices",
-      "when": "2026-11-27 11:09"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Fold native-hs/probes/ (probe checks consumed by the driver/seam closures)\nand native-hs/self-hosted/ (Stage-2 SelfHostedCompilerMain plus its base-only\nData/ container/ByteString shims) into native-hs/driver/. The shim tree nests\nunder driver/stage2-shims/ so the -i driver root keeps resolving Data.* to the\npackages every driver-closure recipe needs. native-hs/ goes from 21 down to 19\nsubdirectories. Keep all target and binary names unchanged.\n\nUpdate every Makefile -i closure and entry point, the in-file Haddock recipes,\nand the probes/q5-domain/remaining island-fold guards. Repair the stale\nSelfHostedBootstrapDriver -i closure (self-hosted-shims, classfile-writer,\nplan-model, link-metadata, metadata-reachability all retired long ago) to the\ncurrent stage2-shims/codegen/plan/jstg/metadata heirs, and the stale\npure-th slice6 bcov2 flag to its Lane 6F heir codegen.\n\nTriad: tests/foundation/test_batch21_slot1b_folds_triad.py (closure\nresolution regression failing-first pre-fix, real GHC -Wall -Werror\ncompilation of the moved entries, fail-closed negative checks, zero\nmodule/symbol collision checks).\n\nGoal-0005-Category: none",
-      "domain": "CONSOLIDATION",
-      "full_sha": "2286540e658bb43c938fd4daa0baa0fd390cd0fd",
-      "sha": "2286540e6",
-      "subject": "refactor(native-hs): fold probes + self-hosted islands into driver (Batch 21 Slot 1B)",
-      "when": "2026-11-27 10:46"
     }
   ],
   "remotes": {
@@ -10085,14 +10094,14 @@
         "state": "idle"
       },
       {
-        "detail": "jvm-graal-normal: 2,264/10,796 (21.0%)",
+        "detail": "jvm-temurin-optasm-j8: 10,043/10,796 (93.0%)",
         "eta": "",
         "host": "aarch64-darwin-3.lan",
-        "progress_pct": 21.0,
+        "progress_pct": 93.0,
         "state": "active"
       },
       {
-        "detail": "angerman         50163   0.0  0.1 435582944  15504   ??  SN    3:50PM   0:32.60 /Library/Developer/CommandLineTools/Libr",
+        "detail": "angerman         57247   0.0  0.1 435578672  19968   ??  SN    8:03PM   0:30.96 /Library/Developer/CommandLineTools/Libr",
         "eta": "",
         "host": "aarch64-darwin-4.lan",
         "progress_pct": null,
@@ -10106,7 +10115,7 @@
         "state": "idle"
       }
     ],
-    "probed": false
+    "probed": true
   },
   "schema_version": 1,
   "start_date": "2026-08-20",
@@ -10410,8 +10419,8 @@
         "done-artifact-abi",
         "ghcd-daemon"
       ],
-      "engine_pct": 97.7,
-      "evidence": "228 -> 17 dirs (97.7% retired toward GHC.* hierarchy)",
+      "engine_pct": 97.2,
+      "evidence": "228 -> 18 dirs (97.2% retired toward GHC.* hierarchy)",
       "id": "qual-consolidation",
       "invariants": [
         "INV-QUAL-001",
@@ -10455,7 +10464,7 @@
         }
       ],
       "priority": "P2",
-      "prod_pct": 97.7,
+      "prod_pct": 97.2,
       "short_title": "Island + Flag Consolidation",
       "sources": [
         "native-hs",
@@ -11069,7 +11078,7 @@
   "worktrees": [
     {
       "ahead": 0,
-      "behind": 4,
+      "behind": 9,
       "branch": "feat/lane35-pkgcas-cpp-ci",
       "dirty": true,
       "head": "588d889e4",
@@ -11081,7 +11090,7 @@
     },
     {
       "ahead": 1,
-      "behind": 4,
+      "behind": 9,
       "branch": "feat/lane40-flagship-cabal-pandoc",
       "dirty": false,
       "head": "b3223f2ea",
@@ -11094,9 +11103,45 @@
     {
       "ahead": 0,
       "behind": 4,
-      "branch": "feat/lane37-qual-flags-retire",
+      "branch": "feat/b24-ghcd-pureth",
       "dirty": true,
-      "head": "588d889e4",
+      "head": "6f37a74f1",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
+      "running": true,
+      "stale": false,
+      "task": "b24_3a_ghcd_slice9"
+    },
+    {
+      "ahead": 2,
+      "behind": 62,
+      "branch": "feat/b18-pixel-buckets",
+      "dirty": true,
+      "head": "51dbe4270",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
+      "running": true,
+      "stale": false,
+      "task": "b24_2a_finish_pixel_wip"
+    },
+    {
+      "ahead": 1,
+      "behind": 35,
+      "branch": "feat/b17-canonical-and-th-cpp",
+      "dirty": true,
+      "head": "fd70fe001",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
+      "running": true,
+      "stale": false,
+      "task": "b24_4a_finish_flagship_s8"
+    },
+    {
+      "ahead": 1,
+      "behind": 9,
+      "branch": "feat/lane37-qual-flags-retire",
+      "dirty": false,
+      "head": "0315f5c30",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w34b-jd",
       "running": true,
@@ -11104,8 +11149,20 @@
       "task": "WO_LANE37_QUAL_FLAGS"
     },
     {
+      "ahead": 0,
+      "behind": 4,
+      "branch": "feat/b24-w43-opt",
+      "dirty": true,
+      "head": "6f37a74f1",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
+      "running": true,
+      "stale": false,
+      "task": "b24_1a_w43_opt_slice7"
+    },
+    {
       "ahead": 11,
-      "behind": 571,
+      "behind": 576,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -11117,7 +11174,7 @@
     },
     {
       "ahead": 1,
-      "behind": 4,
+      "behind": 9,
       "branch": "feat/lane36-pureth-pixel-unblock",
       "dirty": false,
       "head": "1e27b725d",
@@ -11129,7 +11186,7 @@
     },
     {
       "ahead": 1,
-      "behind": 4,
+      "behind": 9,
       "branch": "feat/lane38-qual-unified-ghc",
       "dirty": false,
       "head": "54e118352",
@@ -11141,7 +11198,7 @@
     },
     {
       "ahead": 1,
-      "behind": 4,
+      "behind": 9,
       "branch": "feat/lane39-perf-unwind-stress",
       "dirty": false,
       "head": "dae791eb6",
@@ -11153,7 +11210,7 @@
     },
     {
       "ahead": 1,
-      "behind": 4,
+      "behind": 9,
       "branch": "feat/gantt-interactive-ux-v2",
       "dirty": false,
       "head": "08eec9dc0",
@@ -11165,7 +11222,7 @@
     },
     {
       "ahead": 0,
-      "behind": 14,
+      "behind": 19,
       "branch": "feat/lane31-mb-dotnet-qual",
       "dirty": false,
       "head": "800be44a8",
@@ -11177,7 +11234,7 @@
     },
     {
       "ahead": 0,
-      "behind": 302,
+      "behind": 307,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -11189,7 +11246,7 @@
     },
     {
       "ahead": 0,
-      "behind": 772,
+      "behind": 777,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -11201,7 +11258,7 @@
     },
     {
       "ahead": 0,
-      "behind": 500,
+      "behind": 505,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -11213,7 +11270,7 @@
     },
     {
       "ahead": 1,
-      "behind": 268,
+      "behind": 273,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -11225,7 +11282,7 @@
     },
     {
       "ahead": 1,
-      "behind": 432,
+      "behind": 437,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -11237,7 +11294,7 @@
     },
     {
       "ahead": 1,
-      "behind": 258,
+      "behind": 263,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -11249,7 +11306,7 @@
     },
     {
       "ahead": 5,
-      "behind": 783,
+      "behind": 788,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -11260,20 +11317,8 @@
       "task": ""
     },
     {
-      "ahead": 4,
-      "behind": 73,
-      "branch": "feat/b15-ghcd-and-ccs",
-      "dirty": false,
-      "head": "f7130ba35",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w29c",
-      "running": false,
-      "stale": true,
-      "task": ""
-    },
-    {
       "ahead": 1,
-      "behind": 268,
+      "behind": 273,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -11284,49 +11329,13 @@
       "task": ""
     },
     {
-      "ahead": 2,
-      "behind": 57,
-      "branch": "feat/b18-pixel-buckets",
-      "dirty": false,
-      "head": "51dbe4270",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
-      "running": false,
-      "stale": true,
-      "task": ""
-    },
-    {
       "ahead": 1,
-      "behind": 30,
-      "branch": "feat/b17-canonical-and-th-cpp",
-      "dirty": false,
-      "head": "fd70fe001",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
-      "running": false,
-      "stale": true,
-      "task": ""
-    },
-    {
-      "ahead": 1,
-      "behind": 432,
+      "behind": 437,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w35-cold-prelink",
-      "running": false,
-      "stale": true,
-      "task": ""
-    },
-    {
-      "ahead": 3,
-      "behind": 30,
-      "branch": "feat/b18-w43-and-islands",
-      "dirty": false,
-      "head": "d62fdf5bc",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
       "running": false,
       "stale": true,
       "task": ""
