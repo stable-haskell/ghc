@@ -35,11 +35,35 @@ blocks plus ``*emph*``/``**strong**``/`` `code` ``/``[text](url)``
 inlines with ``&<>"`` escaping, verified against an embedded
 expected-HTML document.
 
-Every live probe carries SHA-256 source provenance (``source_sha256``
-over the exact compiled ``Main.hs`` text) and must match its pinned
-stdout byte-for-byte; empty stdout never matches.
+For ``ghcup`` it compiles and executes a real download-plan kernel:
+PVP/SemVer version parsing and ordering (numeric core with optional
+prerelease, release beats prerelease), strict ``key: value`` metadata
+snapshot parsing, a base-only SHA-256 implementation checked against
+the ``abc``/empty FIPS vectors, max-version selection with per-payload
+SHA-256 verification, and hard refusal of same-version SHA conflicts
+and tampered payloads.
 
-The remaining five apps are recorded as upstream-library-backed
+For ``simplex-chat`` it additionally compiles and executes a
+double-ratchet message-framing state-machine kernel: per-message chain
+and message keys (FNV-1a mix over ``Word64``), xorshift64* keystream
+masking, a 64-bit authentication tag per length-prefixed wire frame,
+in-order acceptance plus fail-closed refusal of tampered, replayed, or
+gapped frames. (This is a framing/state-machine kernel, not audited
+cryptography.)
+
+For ``cardano-node`` it additionally compiles and executes a canonical
+CBOR codec plus UTxO ledger-transition validator: shortest-form
+``uint``/``nint``/array/map encode/decode with refusal of
+non-canonical, indefinite-length, truncated, and trailing-byte frames,
+and a ledger validator enforcing no double-spend, input existence, and
+exact value conservation (``sum(inputs) == sum(outputs) + fee``).
+
+Every live probe carries SHA-256 source provenance (``source_sha256``
+over the exact compiled ``Main.hs`` text; the embedded sources are
+byte-identical mirrors of ``tests/flagship/*Probe.hs``) and must match
+its pinned stdout byte-for-byte; empty stdout never matches.
+
+The remaining four apps are recorded as upstream-library-backed
 drivers with their pinned versions, on-disk evidence, and the one
 full-executable blocker each (mirroring
 ``native-hs/demo-highlights/DemoHighlightsCli.hs``); the matrix
@@ -75,7 +99,7 @@ import time
 from pathlib import Path
 
 TOOL = "run_flagship_apps_matrix.py"
-TOOL_VERSION = "1.1"
+TOOL_VERSION = "1.2"
 SCHEMA = 1
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -443,6 +467,622 @@ main = do
     else putStrLn ("pandoc-render FAIL got=" ++ show html)
 """
 
+PROBE_GHCUP_PLAN = """module Main where
+
+import Data.Bits (complement, rotateR, shiftL, shiftR, xor, (.&.), (.|.))
+import Data.Char (isDigit, isSpace, ord)
+import Data.List (foldl', intercalate, maximumBy)
+import Data.Ord (comparing)
+import Data.Word (Word8, Word32, Word64)
+
+-- ---------------------------------------------------------------------------
+-- Minimal SHA-256 (FIPS 180-4) over base only. ASCII inputs only.
+-- ---------------------------------------------------------------------------
+
+k256 :: [Word32]
+k256 =
+  [ 0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5
+  , 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5
+  , 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3
+  , 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174
+  , 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc
+  , 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da
+  , 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7
+  , 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967
+  , 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13
+  , 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85
+  , 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3
+  , 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070
+  , 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5
+  , 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3
+  , 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208
+  , 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ]
+
+h256init :: [Word32]
+h256init =
+  [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a
+  , 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+  ]
+
+padMsg :: [Word8] -> [Word8]
+padMsg msg = msg ++ [0x80] ++ replicate padZeros 0x00 ++ lenBytes
+  where
+    bitLen :: Word64
+    bitLen = fromIntegral (length msg) * 8
+    padZeros = (56 - ((length msg + 1) `mod` 64)) `mod` 64
+    lenBytes = [fromIntegral (bitLen `shiftR` s) | s <- [56,48,40,32,24,16,8,0]]
+
+chunksOf :: Int -> [a] -> [[a]]
+chunksOf _ [] = []
+chunksOf n xs = take n xs : chunksOf n (drop n xs)
+
+bytesToWords :: [Word8] -> [Word32]
+bytesToWords [] = []
+bytesToWords (a:b:c:d:rest) =
+  (fromIntegral a `shiftL` 24 .|. fromIntegral b `shiftL` 16 .|.
+   fromIntegral c `shiftL` 8 .|. fromIntegral d) : bytesToWords rest
+bytesToWords _ = [0] -- unreachable: chunks are always 64 bytes
+
+smallSig0 :: Word32 -> Word32
+smallSig0 x = rotateR x 7 `xor` rotateR x 18 `xor` (x `shiftR` 3)
+
+smallSig1 :: Word32 -> Word32
+smallSig1 x = rotateR x 17 `xor` rotateR x 19 `xor` (x `shiftR` 10)
+
+compress :: [Word32] -> [Word8] -> [Word32]
+compress h chunk = zipWith (+) h [a',b',c',d',e',f',g',h']
+  where
+    w0 = bytesToWords chunk
+    w = w0 ++ [ smallSig1 (w !! (t-2)) + (w !! (t-7))
+              + smallSig0 (w !! (t-15)) + (w !! (t-16))
+              | t <- [16..63] ]
+    (a',b',c',d',e',f',g',h') =
+      foldl' step (h !! 0, h !! 1, h !! 2, h !! 3,
+                   h !! 4, h !! 5, h !! 6, h !! 7)
+                 (zip [0..63] w)
+    step (a,b,c,d,e,f,g,hh) (t, wt) = (t1 + t2, a, b, c, d + t1, e, f, g)
+      where
+        bigS1 = rotateR e 6 `xor` rotateR e 11 `xor` rotateR e 25
+        ch = (e .&. f) `xor` (complement e .&. g)
+        t1 = hh + bigS1 + ch + (k256 !! t) + wt
+        bigS0 = rotateR a 2 `xor` rotateR a 13 `xor` rotateR a 22
+        maj = (a .&. b) `xor` (a .&. c) `xor` (b .&. c)
+        t2 = bigS0 + maj
+
+sha256 :: [Word8] -> [Word8]
+sha256 msg = concatMap wordToBE final
+  where
+    final = foldl' compress h256init (chunksOf 64 (padMsg msg))
+    wordToBE w = [fromIntegral (w `shiftR` s) | s <- [24,16,8,0]]
+
+hexOf :: [Word8] -> String
+hexOf = concatMap (\\b -> [hexChar (b `shiftR` 4), hexChar (b .&. 0x0f)])
+  where
+    hexChar w = "0123456789abcdef" !! fromIntegral w
+
+sha256hex :: String -> String
+sha256hex = hexOf . sha256 . map (fromIntegral . ord)
+
+-- ---------------------------------------------------------------------------
+-- SemVer core ordering (major.minor.patch[-prerelease]).
+-- ---------------------------------------------------------------------------
+
+-- | PVP/SemVer-style version: two or more numeric parts plus an
+-- optional prerelease suffix (prerelease sorts below the release).
+data SemVer = SemVer [Int] (Maybe String) deriving (Eq, Show)
+
+instance Ord SemVer where
+  compare = cmpSemVer
+
+splitOn :: Char -> String -> [String]
+splitOn _ [] = [""]
+splitOn d (c:cs)
+  | c == d = "" : splitOn d cs
+  | otherwise = let (h:t) = splitOn d cs in (c:h) : t
+
+parseSemVer :: String -> Maybe SemVer
+parseSemVer s = case (splitOn '.' core, pre) of
+  (parts, rest)
+    | length parts >= 2 && all isNum parts && validPre rest ->
+        Just (SemVer (map read parts) (toPre rest))
+  _ -> Nothing
+  where
+    (core, pre) = break (== '-') s
+    isNum x = not (null x) && all isDigit x
+    validPre "" = True
+    validPre ('-':p) = not (null p) && all (not . isSpace) p
+    validPre _ = False
+    toPre "" = Nothing
+    toPre ('-':p) = Just p
+    toPre _ = Nothing
+
+padTo :: Int -> [Int] -> [Int]
+padTo n xs = xs ++ replicate (n - length xs) 0
+
+cmpSemVer :: SemVer -> SemVer -> Ordering
+cmpSemVer (SemVer a p) (SemVer b q) =
+  compare (padTo m a) (padTo m b) `mappend` comparePre p q
+  where
+    m = max (length a) (length b)
+    comparePre Nothing Nothing = EQ
+    comparePre Nothing (Just _) = GT -- release beats prerelease
+    comparePre (Just _) Nothing = LT
+    comparePre (Just u) (Just v) = compare u v
+
+-- ---------------------------------------------------------------------------
+-- Strict "key: value" metadata subset (ghcup YAML snapshot shape).
+-- ---------------------------------------------------------------------------
+
+trim :: String -> String
+trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
+
+parseYamlKv :: String -> Either String [(String, String)]
+parseYamlKv = mapM go . filter keep . lines
+  where
+    keep l = let t = trim l in not (null t) && head t /= '#'
+    go l = case break (== ':') (trim l) of
+      (k, ':':v)
+        | not (null (trim k)) -> Right (trim k, trim v)
+      _ -> Left ("malformed-yaml-line: " ++ l)
+
+-- ---------------------------------------------------------------------------
+-- Download plan: max-version selection + SHA-256 verification.
+-- Same (tool, version) with differing pins is a hard conflict (refused).
+-- ---------------------------------------------------------------------------
+
+data ToolEntry = ToolEntry
+  { teName :: String, teVer :: SemVer, tePayload :: String, teSha :: String }
+
+resolvePlan :: [ToolEntry] -> Either String [(String, SemVer)]
+resolvePlan entries = mapM pick (groupByName entries)
+  where
+    groupByName = foldl' ins []
+    ins acc e = case lookup (teName e) acc of
+      Nothing -> (teName e, [e]) : acc
+      Just _ -> map (\\(n, es) -> if n == teName e then (n, e:es) else (n, es)) acc
+    pick (name, es) =
+      let best = maximumBy (comparing teVer) es
+          sameVer = filter ((== teVer best) . teVer) es
+      in if any ((/= teSha best) . teSha) sameVer
+           then Left ("sha-conflict: " ++ name)
+           else if sha256hex (tePayload best) /= teSha best
+                  then Left ("sha-mismatch: " ++ name)
+                  else Right (name, teVer best)
+
+showVer :: SemVer -> String
+showVer (SemVer parts Nothing) = intercalate "." (map show parts)
+showVer (SemVer parts (Just p)) = intercalate "." (map show parts) ++ "-" ++ p
+
+mustVer :: String -> SemVer
+mustVer s = case parseSemVer s of
+  Just v -> v
+  Nothing -> error ("bad seeded version: " ++ s)
+
+index :: [ToolEntry]
+index =
+  [ ToolEntry "ghc" (mustVer "9.12.2") "ghc-9.12.2-tarball-seed-v0-unused" ""
+  , ToolEntry "ghc" (mustVer "9.14.1")
+      "ghc-9.14.1-linux-aarch64-tarball-seed-v1"
+      "bc454e0c97058a9d66a762a99dd4a88b6ac693cdb6043843d84ea415f3391117"
+  , ToolEntry "cabal-install" (mustVer "3.17.0.0")
+      "cabal-install-3.17.0.0-plan-seed-v1"
+      "798f0a969d52487da1fe41a61f79a5f6ca94af06a607e0ba902175e6d5e6dcc8"
+  , ToolEntry "hls" (mustVer "2.9.0.1")
+      "hls-2.9.0.1-exe-seed-v1"
+      "02b4cdbcc58f8d26ffc341b80122010fd28c5ac3d5ae51349318437c6862ebb3"
+  , ToolEntry "hls" (mustVer "2.8.0.0") "hls-2.8.0.0-exe-seed-v0-unused" ""
+  ]
+
+-- Seeded metadata snapshot (mirrors scripts/eco_ghcup.py shape).
+sampleMeta :: String
+sampleMeta = unlines
+  [ "# ghcup metadata snapshot (seeded)"
+  , "tool: ghc"
+  , "version: 9.14.1"
+  , "url: https://downloads.haskell.org/ghc-9.14.1.tar.xz"
+  , "sha256: bc454e0c97058a9d66a762a99dd4a88b6ac693cdb6043843d84ea415f3391117"
+  ]
+
+main :: IO ()
+main = do
+  let shaChecks =
+        [ sha256hex "abc" ==
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        , sha256hex "" ==
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        ]
+      semChecks =
+        [ cmpSemVer (mustVer "9.14.1") (mustVer "9.12.2") == GT
+        , cmpSemVer (mustVer "1.0.0-alpha") (mustVer "1.0.0") == LT
+        , cmpSemVer (mustVer "3.17.0.0") (mustVer "3.17.0.0") == EQ
+        , parseSemVer "9.x" == Nothing
+        , parseSemVer "3" == Nothing
+        ]
+      yamlChecks = case parseYamlKv sampleMeta of
+        Right kvs -> length kvs == 4 && lookup "version" kvs == Just "9.14.1"
+        Left _ -> False
+      plan = resolvePlan index
+      planOk = plan == Right [ ("hls", mustVer "2.9.0.1")
+                             , ("cabal-install", mustVer "3.17.0.0")
+                             , ("ghc", mustVer "9.14.1")
+                             ]
+      conflict = resolvePlan
+        [ ToolEntry "ghc" (mustVer "9.14.1") "payload-a" "0"
+        , ToolEntry "ghc" (mustVer "9.14.1") "payload-b" "1"
+        ]
+      tampered = resolvePlan
+        [ ToolEntry "ghc" (mustVer "9.14.1")
+            "ghc-9.14.1-linux-aarch64-tarball-seed-v1" ("0" ++ drop 1 pin) ]
+        where pin = "bc454e0c97058a9d66a762a99dd4a88b6ac693cdb6043843d84ea415f3391117"
+      refused = length (filter isLeft [conflict, tampered])
+        where isLeft (Left _) = True
+              isLeft _ = False
+  if and shaChecks && and semChecks && yamlChecks && planOk && refused == 2
+    then case plan of
+      Right picks ->
+        putStrLn ("ghcup-plan ok tools=" ++ show (length picks)
+          ++ " selected=" ++ intercalate ","
+               (map (\\(n, v) -> n ++ "-" ++ showVer v) (reverse picks))
+          ++ " shavectors=" ++ show (length (filter id shaChecks))
+          ++ " semver=" ++ show (length (filter id semChecks))
+          ++ " yaml=4 refused=2")
+      Left err -> putStrLn ("ghcup-plan FAIL " ++ err)
+    else putStrLn "ghcup-plan FAIL self-check"
+"""
+
+PROBE_SIMPLEX_RATCHET = """module Main where
+
+import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
+import Data.Char (ord)
+import Data.List (foldl')
+import Data.Word (Word8, Word32, Word64)
+
+-- ---------------------------------------------------------------------------
+-- Toy double-ratchet / message-framing queue state machine (base only).
+--
+-- NOTE: this is a state-machine + framing kernel, not real cryptography.
+-- Chain/message keys evolve per message (FNV-1a mix over Word64, wrapping
+-- arithmetic), payloads are masked with an xorshift64* keystream, and each
+-- wire frame carries a 64-bit authentication tag. Tampered, replayed, or
+-- out-of-order frames are refused fail-closed.
+-- ---------------------------------------------------------------------------
+
+mix :: Word64 -> Word64 -> Word64
+mix a b = (a `xor` (b + 0x9e3779b97f4a7c15)) * 0x100000001b3
+
+xorshift :: Word64 -> Word64
+xorshift x =
+  let x1 = x `xor` (x `shiftL` 13)
+      x2 = x1 `xor` (x1 `shiftR` 7)
+      x3 = x2 `xor` (x2 `shiftL` 17)
+  in x3 * 0x2545F4914F6CDD1D
+
+word64LE :: Word64 -> [Word8]
+word64LE w = [fromIntegral (w `shiftR` s) | s <- [0,8,16,24,32,40,48,56]]
+
+ksBytes :: Word64 -> [Word8]
+ksBytes seed = concatMap word64LE (iterate xorshift seed)
+
+macTag :: Word64 -> [Word8] -> Word64
+macTag mk ct =
+  foldl' (\\t (i, b) -> mix t (fromIntegral b * 0x100000001b3 + fromIntegral (i :: Int)))
+         mk (zip [1..] ct)
+
+be32 :: Int -> [Word8]
+be32 n = [ fromIntegral ((n `shiftR` 24) .&. 0xff)
+         , fromIntegral ((n `shiftR` 16) .&. 0xff)
+         , fromIntegral ((n `shiftR` 8) .&. 0xff)
+         , fromIntegral (n .&. 0xff)
+         ]
+
+unbe32 :: [Word8] -> Int
+unbe32 [a,b,c,d] =
+  (fromIntegral a `shiftL` 24) + (fromIntegral b `shiftL` 16) +
+  (fromIntegral c `shiftL` 8) + fromIntegral d
+unbe32 _ = -1
+
+hexOf :: [Word8] -> String
+hexOf = concatMap (\\b -> [hexChar (b `shiftR` 4), hexChar (b .&. 0x0f)])
+  where
+    hexChar w = "0123456789abcdef" !! fromIntegral w
+
+-- | Send one message: evolve the chain, frame (len || seq || ct || tag).
+sendMsg :: Word64 -> Int -> [Word8] -> (Word64, [Word8])
+sendMsg ck seqNo pt = (ck', frame)
+  where
+    mk = mix ck (fromIntegral seqNo + 0x6d79616c6c000001)
+    ct = zipWith xor pt (ksBytes mk)
+    tag = macTag mk ct
+    frame = be32 (4 + length ct + 8) ++ be32 seqNo ++ ct
+            ++ word32BE (fromIntegral (tag `shiftR` 32))
+            ++ word32BE (fromIntegral tag)
+    ck' = mix ck 0x9e3779b97f4a7c15
+    word32BE w = [ fromIntegral ((w `shiftR` 24) .&. (0xff :: Word32))
+                 , fromIntegral ((w `shiftR` 16) .&. (0xff :: Word32))
+                 , fromIntegral ((w `shiftR` 8) .&. (0xff :: Word32))
+                 , fromIntegral (w .&. (0xff :: Word32))
+                 ]
+
+-- | Receive one message at the expected sequence number.
+recvMsg :: Word64 -> Int -> [Word8] -> Either String (Word64, [Word8])
+recvMsg ck expect frame
+  | length frame < 12 = Left "truncated-header"
+  | unbe32 (take 4 frame) /= length frame - 4 = Left "length-mismatch"
+  | seqNo < expect = Left "replay-refused"
+  | seqNo > expect = Left "gap-refused"
+  | macTag mk ct /= tag = Left "tamper-refused"
+  | otherwise = Right (mix ck 0x9e3779b97f4a7c15, zipWith xor ct (ksBytes mk))
+  where
+    seqNo = unbe32 (take 4 (drop 4 frame))
+    ct = take (length frame - 16) (drop 8 frame)
+    tagHi = unbe32 (take 4 (drop (length frame - 8) frame))
+    tagLo = unbe32 (drop (length frame - 4) frame)
+    tag = (fromIntegral tagHi `shiftL` 32) .|. fromIntegral tagLo
+    mk = mix ck (fromIntegral seqNo + 0x6d79616c6c000001)
+
+messages :: [[Word8]]
+messages = map (map (fromIntegral . ord))
+  [ "hello simplex 1", "hello simplex 2", "hello simplex 3"
+  , "hello simplex 4", "hello simplex 5", "hello simplex 6"
+  , "hello simplex 7", "hello simplex 8"
+  ]
+
+sendAll :: Word64 -> [(Int, Word64, [Word8], Word64)]
+sendAll ck0 = go ck0 1 messages
+  where
+    go _ _ [] = []
+    go ck s (p:ps) =
+      let (ck', f) = sendMsg ck s p
+      in (s, ck, f, ck') : go ck' (s + 1) ps
+
+recvAll :: Word64 -> [Int] -> [[Word8]] -> Either String (Word64, [[Word8]])
+recvAll ck _ [] = Right (ck, [])
+recvAll ck (s:ss) (f:fs) = case recvMsg ck s f of
+  Left err -> Left err
+  Right (ck', pt) -> case recvAll ck' ss fs of
+    Left err -> Left err
+    Right (ck'', pts) -> Right (ck'', pt : pts)
+recvAll _ _ _ = Left "length-mismatch"
+
+flipByte :: [Word8] -> Int -> [Word8]
+flipByte xs i =
+  take i xs ++ [head (drop i xs) `xor` 0x01] ++ drop (i + 1) xs
+
+main :: IO ()
+main = do
+  let ck0 = 0x73696d706c657800
+      sent = sendAll ck0
+      frames = map (\\(s, _, f, _) -> (s, f)) sent
+      got = recvAll ck0 (map fst frames) (map snd frames)
+      orderedOk = got == Right (fourth sent, messages)
+        where fourth xs = case last xs of (_, _, _, ck') -> ck'
+      tag0 = hexOf (drop (length (snd (head frames)) - 8) (snd (head frames)))
+      -- tamper: flip one ciphertext byte of message 3 (index 2)
+      (_, ckBefore3, f3, _) = sent !! 2
+      tampered = recvMsg ckBefore3 3 (flipByte f3 9)
+      tamperOk = tampered == Left "tamper-refused"
+      -- replay: deliver message 2 again after the full run advanced past it
+      (_, _, f2, _) = sent !! 1
+      ckFinal = case got of Right (ck', _) -> ck'; Left _ -> 0
+      replayed = recvMsg ckFinal 9 f2
+      replayOk = replayed == Left "replay-refused"
+  if orderedOk && tamperOk && replayOk && length frames == 8
+    then putStrLn ("simplex-ratchet ok msgs=8 tag0=" ++ tag0
+                   ++ " tamper-refused=1 replay-refused=1")
+    else putStrLn "simplex-ratchet FAIL self-check"
+"""
+
+PROBE_CARDANO_LEDGER = """module Main where
+
+import Data.Bits (shiftL, shiftR, (.&.), (.|.))
+import Data.List (nub)
+import Data.Word (Word8)
+
+-- ---------------------------------------------------------------------------
+-- Canonical CBOR integer/array/map codec (RFC 8949 deterministic encoding
+-- subset: unsigned/n-negative ints, definite arrays/maps of small size) plus
+-- a UTxO ledger transition validator (double-spend + value conservation).
+-- Non-shortest-form integers, indefinite lengths, truncated frames, and
+-- trailing bytes are refused fail-closed.
+-- ---------------------------------------------------------------------------
+
+data Cbor = CU Integer | CN Integer | CArr [Cbor] | CMap [(Cbor, Cbor)]
+  deriving (Eq, Show)
+
+encUintBody :: Integer -> Either String [Word8]
+encUintBody n
+  | 0 <= n && n < 24 = Right [fromIntegral n]
+  | n < 256 = Right [0x18, fromIntegral n]
+  | n < 65536 = Right [0x19, fromIntegral (n `div` 256), fromIntegral (n `mod` 256)]
+  | n < 4294967296 = Right (0x1a : word32BE n)
+  | n < 18446744073709551616 = Right (0x1b : word64BE n)
+  | otherwise = Left "uint-out-of-range"
+  where
+    word32BE x = [fromIntegral ((x `shiftR` s) .&. 0xff) | s <- [24,16,8,0]]
+    word64BE x = [fromIntegral ((x `shiftR` s) .&. 0xff)
+                 | s <- [56,48,40,32,24,16,8,0]]
+
+encCbor :: Cbor -> Either String [Word8]
+encCbor (CU n) = encUintBody n
+encCbor (CN n)
+  | n < 0 = fmap shiftMajor (encUintBody (-1 - n))
+  | otherwise = Left "non-negative-nint"
+  where
+    -- single-byte heads 0x00..0x17 become 0x20..0x37, and multi-byte
+    -- heads 0x18..0x1b become 0x38..0x3b: in both cases +0x20.
+    shiftMajor (h:t) = (h + 0x20) : t
+    shiftMajor [] = []
+encCbor (CArr xs)
+  | length xs < 24 = fmap ((0x80 .|. fromIntegral (length xs) :) . concat)
+                          (mapM encCbor xs)
+  | otherwise = Left "array-too-large"
+encCbor (CMap kvs)
+  | length kvs < 24 = fmap ((0xa0 .|. fromIntegral (length kvs) :) . concat)
+                            (mapM encPair kvs)
+  | otherwise = Left "map-too-large"
+  where
+    encPair (k, v) = do
+      ek <- encCbor k
+      ev <- encCbor v
+      return (ek ++ ev)
+
+takeN :: Int -> [Word8] -> Either String ([Word8], [Word8])
+takeN n xs
+  | length xs < n = Left "truncated"
+  | otherwise = Right (take n xs, drop n xs)
+
+beVal :: [Word8] -> Integer
+beVal = foldl (\\a b -> a * 256 + fromIntegral b) 0
+
+-- | Decode one head with canonical shortest-form enforcement.
+decUint :: Word8 -> [Word8] -> Either String (Integer, [Word8])
+decUint b rest
+  | b < 0x18 = Right (fromIntegral b, rest)
+  | b == 0x18 = do
+      (hs, t) <- takeN 1 rest
+      let v = beVal hs
+      if v < 24 then Left "non-canonical" else Right (v, t)
+  | b == 0x19 = do
+      (hs, t) <- takeN 2 rest
+      let v = beVal hs
+      if v < 256 then Left "non-canonical" else Right (v, t)
+  | b == 0x1a = do
+      (hs, t) <- takeN 4 rest
+      let v = beVal hs
+      if v < 65536 then Left "non-canonical" else Right (v, t)
+  | b == 0x1b = do
+      (hs, t) <- takeN 8 rest
+      let v = beVal hs
+      if v < 4294967296 then Left "non-canonical" else Right (v, t)
+  | otherwise = Left "bad-additional"
+
+decItem :: [Word8] -> Either String (Cbor, [Word8])
+decItem [] = Left "truncated"
+decItem (b:rest)
+  | b < 0x18 = Right (CU (fromIntegral b), rest)
+  | b < 0x1c = decUint b rest >>= \\(v, t) -> Right (CU v, t)
+  | b < 0x20 = Left "unsupported-major"
+  | b < 0x38 = Right (CN (-1 - fromIntegral (b - 0x20)), rest)
+  | b < 0x3c = decUint (b .&. 0x1f) rest >>= \\(v, t) -> Right (CN (-1 - v), t)
+  | b < 0x40 = Left "unsupported-major"
+  | b == 0x9f = Left "indefinite-refused"
+  | b >= 0x80 && b < 0x98 = decSized (fromIntegral (b .&. 0x1f)) CArr rest
+  | b == 0xbf = Left "indefinite-refused"
+  | b >= 0xa0 && b < 0xb8 = decMap (fromIntegral (b .&. 0x1f)) rest
+  | otherwise = Left "unsupported-major"
+  where
+    decSized n con xs = go n xs []
+      where
+        go 0 ys acc = Right (con (reverse acc), ys)
+        go k ys acc = case decItem ys of
+          Left err -> Left err
+          Right (it, ys') -> go (k - 1) ys' (it : acc)
+    decMap n xs = go n xs []
+      where
+        go 0 ys acc = Right (CMap (reverse acc), ys)
+        go k ys acc = case decItem ys of
+          Left err -> Left err
+          Right (kk, ys') -> case decItem ys' of
+            Left err -> Left err
+            Right (vv, ys'') -> go (k - 1) ys'' ((kk, vv) : acc)
+
+decCbor :: [Word8] -> Either String Cbor
+decCbor bs = case decItem bs of
+  Left err -> Left err
+  Right (v, []) -> Right v
+  Right _ -> Left "trailing-bytes"
+
+-- ---------------------------------------------------------------------------
+-- UTxO ledger transition validator.
+-- ---------------------------------------------------------------------------
+
+type TxRef = (String, Int)
+
+data TxOut = TxOut String Integer deriving (Eq, Show)
+
+data Tx = Tx
+  { txId :: String, txIns :: [TxRef], txOuts :: [TxOut], txFee :: Integer }
+
+outValue :: TxOut -> Integer
+outValue (TxOut _ v) = v
+
+validateTx :: [(TxRef, TxOut)] -> Tx -> Either String [(TxRef, TxOut)]
+validateTx utxo tx
+  | null (txIns tx) = Left "empty-inputs"
+  | length (txIns tx) /= length (nub (txIns tx)) = Left "double-spend"
+  | any (`notElem` map fst utxo) (txIns tx) = Left "unknown-input"
+  | any (< 0) (map outValue (txOuts tx)) = Left "negative-value"
+  | txFee tx < 0 = Left "negative-fee"
+  | sumIn /= sumOut + txFee tx = Left "conservation-violated"
+  | otherwise = Right (newUtxo ++ remaining)
+  where
+    spent = map (\\r -> case lookup r utxo of Just o -> o; Nothing -> TxOut "" 0)
+                (txIns tx)
+    sumIn = sum (map outValue spent)
+    sumOut = sum (map outValue (txOuts tx))
+    remaining = filter (\\(r, _) -> r `notElem` txIns tx) utxo
+    newUtxo = zip [(txId tx, i) | i <- [0..]] (txOuts tx)
+
+genesis :: [(TxRef, TxOut)]
+genesis = [(("genesis", 0), TxOut "alice" 100)
+          , (("genesis", 1), TxOut "bob" 50)
+          ]
+
+tx1 :: Tx
+tx1 = Tx "tx1" [("genesis", 0), ("genesis", 1)] [TxOut "carol" 140] 10
+
+-- double-spends tx1's output twice inside one transaction
+txDouble :: Tx
+txDouble = Tx "tx2bad" [("tx1", 0), ("tx1", 0)] [TxOut "dave" 280] 0
+
+-- spends a valid input but mints value out of thin air
+txMint :: Tx
+txMint = Tx "tx3bad" [("tx1", 0)] [TxOut "erin" 100] 10
+
+-- references an output that never existed
+txUnknown :: Tx
+txUnknown = Tx "tx4bad" [("void", 9)] [TxOut "erin" 100] 10
+
+cborVectors :: [(Cbor, [Word8])]
+cborVectors =
+  [ (CU 0, [0x00])
+  , (CU 23, [0x17])
+  , (CU 24, [0x18, 0x18])
+  , (CU 256, [0x19, 0x01, 0x00])
+  , (CN (-1), [0x20])
+  , (CN (-24), [0x37])
+  , (CN (-25), [0x38, 0x18])
+  , (CArr [CU 1, CU 2, CU 3], [0x83, 0x01, 0x02, 0x03])
+  , (CMap [(CU 1, CU 2), (CU 3, CU 4)], [0xa2, 0x01, 0x02, 0x03, 0x04])
+  ]
+
+main :: IO ()
+main = do
+  let cborOk = all (\\(v, bytes) -> encCbor v == Right bytes
+                                     && decCbor bytes == Right v) cborVectors
+      cborRefusals = length (filter isLeft
+        [ decCbor [0x18, 0x00]          -- non-shortest 0
+        , decCbor [0x19, 0x00, 0x17]    -- non-shortest 23
+        , decCbor [0x19, 0x01]          -- truncated
+        , decCbor [0x00, 0x00]          -- trailing byte
+        , decCbor [0x9f, 0x01, 0xff]    -- indefinite array
+        ])
+      isLeft (Left _) = True
+      isLeft _ = False
+      applied = validateTx genesis tx1
+      ledgerOk = case applied of
+        Right utxo1 ->
+          utxo1 == [(("tx1", 0), TxOut "carol" 140)]
+          && validateTx utxo1 txDouble == Left "double-spend"
+          && validateTx utxo1 txMint == Left "conservation-violated"
+          && validateTx utxo1 txUnknown == Left "unknown-input"
+        Left _ -> False
+  if cborOk && cborRefusals == 5 && ledgerOk
+    then putStrLn "cardano-ledger ok applied=1 utxos=1 lovelace=140 cbor=9 refused=3"
+    else putStrLn "cardano-ledger FAIL self-check"
+"""
+
 #: Live probes: (probe id, owning app, Haskell source, pinned stdout).
 PROBES: list[tuple[str, str, str, bytes]] = [
     ("cabal-solver", "cabal-install", PROBE_CABAL_SOLVER,
@@ -453,15 +1093,23 @@ PROBES: list[tuple[str, str, str, bytes]] = [
      b"stm-queue ok count=200 sum=20100\n"),
     ("simplex-smp-frame", "simplex-chat", PROBE_SMP_FRAME,
      b"smp-frame ok vectors=4 payload=287\n"),
+    ("simplex-ratchet", "simplex-chat", PROBE_SIMPLEX_RATCHET,
+     b"simplex-ratchet ok msgs=8 tag0=c86dffa87ffe40bb tamper-refused=1 replay-refused=1\n"),
     ("cardano-cbor-frame", "cardano-node", PROBE_CBOR_FRAME,
      b"cbor-frame ok vectors=5 payload=286\n"),
     ("cardano-whnf", "cardano-node", PROBE_WHNF,
      b"whnf ok spine=50005000 caught=1\n"),
+    ("cardano-ledger", "cardano-node", PROBE_CARDANO_LEDGER,
+     b"cardano-ledger ok applied=1 utxos=1 lovelace=140 cbor=9 refused=3\n"),
+    ("ghcup-plan", "ghcup", PROBE_GHCUP_PLAN,
+     b"ghcup-plan ok tools=3 selected=ghc-9.14.1,cabal-install-3.17.0.0,hls-2.9.0.1 shavectors=2 semver=5 yaml=4 refused=2\n"),
 ]
 
 EXPECTED_PROBE_IDS = ("cabal-solver", "pandoc-render",
                       "simplex-stm-queue", "simplex-smp-frame",
-                      "cardano-cbor-frame", "cardano-whnf")
+                      "simplex-ratchet",
+                      "cardano-cbor-frame", "cardano-whnf",
+                      "cardano-ledger", "ghcup-plan")
 
 
 class FrameError(ValueError):
@@ -645,6 +1293,335 @@ def pandoc_render_reference() -> str:
     return PANDOC_EXPECTED_HTML
 
 
+#: Seeded download entries mirrored by the ghcup plan kernel probe:
+#: (tool, version, payload bytes, expected SHA-256 pin or "" for decoys).
+GHCUP_INDEX: list[tuple[str, str, str, str]] = [
+    ("ghc", "9.12.2", "ghc-9.12.2-tarball-seed-v0-unused", ""),
+    ("ghc", "9.14.1", "ghc-9.14.1-linux-aarch64-tarball-seed-v1",
+     "bc454e0c97058a9d66a762a99dd4a88b6ac693cdb6043843d84ea415f3391117"),
+    ("cabal-install", "3.17.0.0", "cabal-install-3.17.0.0-plan-seed-v1",
+     "798f0a969d52487da1fe41a61f79a5f6ca94af06a607e0ba902175e6d5e6dcc8"),
+    ("hls", "2.9.0.1", "hls-2.9.0.1-exe-seed-v1",
+     "02b4cdbcc58f8d26ffc341b80122010fd28c5ac3d5ae51349318437c6862ebb3"),
+    ("hls", "2.8.0.0", "hls-2.8.0.0-exe-seed-v0-unused", ""),
+]
+
+#: Seeded metadata snapshot mirrored by the ghcup probe's YAML subset.
+GHCUP_SAMPLE_META = (
+    "# ghcup metadata snapshot (seeded)\n"
+    "tool: ghc\n"
+    "version: 9.14.1\n"
+    "url: https://downloads.haskell.org/ghc-9.14.1.tar.xz\n"
+    "sha256: bc454e0c97058a9d66a762a99dd4a88b6ac693cdb6043843d84ea415f3391117\n"
+)
+
+
+def ghcup_sha256hex(payload: str) -> str:
+    """SHA-256 pin over a seeded download payload (ASCII)."""
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def ghcup_parse_version(ver: str) -> tuple[list[int], str | None]:
+    """Parse ``N.N[.N...][-prerelease]``; fail-closed on malformed input."""
+    core, dash, pre = ver.partition("-")
+    parts = core.split(".")
+    if len(parts) < 2 or any(not p or not p.isdigit() for p in parts):
+        raise FrameError(f"bad-version {ver!r}")
+    if dash and (not pre or any(c.isspace() for c in pre)):
+        raise FrameError(f"bad-prerelease {ver!r}")
+    return ([int(p) for p in parts], pre or None)
+
+
+def ghcup_cmp_versions(a: tuple[list[int], str | None],
+                       b: tuple[list[int], str | None]) -> int:
+    """Three-way version comparison (numeric core, release beats prerelease)."""
+    (an, ap), (bn, bp) = a, b
+    n = max(len(an), len(bn))
+    pa, pb = an + [0] * (n - len(an)), bn + [0] * (n - len(bn))
+    if pa != pb:
+        return 1 if pa > pb else -1
+    if ap == bp:
+        return 0
+    if ap is None:
+        return 1
+    if bp is None:
+        return -1
+    return (ap > bp) - (ap < bp)
+
+
+def ghcup_parse_yaml(doc: str) -> dict[str, str]:
+    """Strict ``key: value`` snapshot parser; fail-closed on bad lines."""
+    out: dict[str, str] = {}
+    for line in doc.splitlines():
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        key, sep, value = text.partition(":")
+        if not sep or not key.strip():
+            raise FrameError(f"malformed-yaml-line: {line!r}")
+        out[key.strip()] = value.strip()
+    return out
+
+
+def ghcup_resolve_plan(
+        index: list[tuple[str, str, str, str]] | None = None
+        ) -> list[tuple[str, str]]:
+    """Python reference: max-version selection with SHA-256 verification.
+
+    Raises ``FrameError`` fail-closed on same-version SHA conflicts,
+    tampered payloads, or malformed versions (mirrors the probe).
+    """
+    index = GHCUP_INDEX if index is None else index
+    groups: dict[str, list[tuple[str, str, str, str]]] = {}
+    for entry in index:
+        groups.setdefault(entry[0], []).append(entry)
+    plan: list[tuple[str, str]] = []
+    for name, entries in groups.items():
+        best = entries[0]
+        for cand in entries[1:]:
+            c = ghcup_cmp_versions(ghcup_parse_version(cand[1]),
+                                   ghcup_parse_version(best[1]))
+            if c > 0:
+                best = cand
+        for cand in entries:
+            if (ghcup_cmp_versions(ghcup_parse_version(cand[1]),
+                                   ghcup_parse_version(best[1])) == 0
+                    and cand[3] != best[3]):
+                raise FrameError(f"sha-conflict: {name}")
+        if ghcup_sha256hex(best[2]) != best[3]:
+            raise FrameError(f"sha-mismatch: {name}")
+        plan.append((name, best[1]))
+    return plan
+
+
+_RATCHET_MASK = (1 << 64) - 1
+
+
+def ratchet_mix(a: int, b: int) -> int:
+    """FNV-1a chain/message key mix over ``Word64`` (wrapping)."""
+    return ((a ^ ((b + 0x9E3779B97F4A7C15) & _RATCHET_MASK))
+            * 0x100000001B3) & _RATCHET_MASK
+
+
+def ratchet_xorshift(state: int) -> int:
+    """xorshift64* keystream step over ``Word64`` (wrapping)."""
+    x1 = (state ^ ((state << 13) & _RATCHET_MASK)) & _RATCHET_MASK
+    x2 = x1 ^ (x1 >> 7)
+    x3 = (x2 ^ ((x2 << 17) & _RATCHET_MASK)) & _RATCHET_MASK
+    return (x3 * 0x2545F4914F6CDD1D) & _RATCHET_MASK
+
+
+def _ratchet_word64le(word: int) -> bytes:
+    return bytes((word >> s) & 0xFF for s in (0, 8, 16, 24, 32, 40, 48, 56))
+
+
+def ratchet_keystream(seed: int, count: int) -> bytes:
+    """First ``count`` keystream bytes from ``seed``."""
+    out = bytearray()
+    state = seed
+    while len(out) < count:
+        out.extend(_ratchet_word64le(state))
+        state = ratchet_xorshift(state)
+    return bytes(out[:count])
+
+
+def ratchet_mac_tag(key: int, body: bytes) -> int:
+    """64-bit authentication tag over a frame body."""
+    tag = key
+    for pos, byte in enumerate(body, 1):
+        tag = ratchet_mix(tag, (byte * 0x100000001B3 + pos) & _RATCHET_MASK)
+    return tag
+
+
+def ratchet_send(ck: int, seq_no: int, pt: bytes) -> tuple[int, bytes]:
+    """One ratchet step: evolve the chain, emit ``len||seq||ct||tag``."""
+    mk = ratchet_mix(ck, (seq_no + 0x6D79616C6C000001) & _RATCHET_MASK)
+    body = bytes(p ^ k for p, k in zip(pt, ratchet_keystream(mk, len(pt))))
+    tag = ratchet_mac_tag(mk, body)
+    frame = ((len(body) + 12).to_bytes(4, "big")
+             + seq_no.to_bytes(4, "big") + body + tag.to_bytes(8, "big"))
+    return (ratchet_mix(ck, 0x9E3779B97F4A7C15), frame)
+
+
+def ratchet_recv(ck: int, expect: int, frame: bytes) -> tuple[int, bytes]:
+    """Accept the frame at ``expect``; fail-closed on tamper/replay/gaps."""
+    if len(frame) < 12:
+        raise FrameError("truncated-header")
+    if int.from_bytes(frame[:4], "big") != len(frame) - 4:
+        raise FrameError("length-mismatch")
+    seq_no = int.from_bytes(frame[4:8], "big")
+    if seq_no < expect:
+        raise FrameError("replay-refused")
+    if seq_no > expect:
+        raise FrameError("gap-refused")
+    body, tag_raw = frame[8:-8], frame[-8:]
+    mk = ratchet_mix(ck, (seq_no + 0x6D79616C6C000001) & _RATCHET_MASK)
+    if ratchet_mac_tag(mk, body) != int.from_bytes(tag_raw, "big"):
+        raise FrameError("tamper-refused")
+    pt = bytes(c ^ k for c, k in zip(body, ratchet_keystream(mk, len(body))))
+    return (ratchet_mix(ck, 0x9E3779B97F4A7C15), pt)
+
+
+#: Seeded ratchet session mirrored by the simplex kernel probe.
+RATCHET_CK0 = 0x73696D706C657800
+RATCHET_MESSAGES = [b"hello simplex 1", b"hello simplex 2",
+                    b"hello simplex 3", b"hello simplex 4",
+                    b"hello simplex 5", b"hello simplex 6",
+                    b"hello simplex 7", b"hello simplex 8"]
+RATCHET_TAG0_HEX = "c86dffa87ffe40bb"
+
+
+def ledger_cbor_encode(item: object) -> bytes:
+    """Canonical-definite CBOR encode of ``int``/``list``/``dict``.
+
+    Shortest-form integers only; arrays/maps are definite-length and
+    capped at 23 entries like the kernel probe.
+    """
+    if isinstance(item, bool):
+        raise FrameError("bool-is-not-cbor-int")
+    if isinstance(item, int):
+        head, mag = (0x00, item) if item >= 0 else (0x20, -1 - item)
+        if mag < 24:
+            return bytes((head + mag,))
+        if mag < 256:
+            return bytes((head + 0x18, mag))
+        if mag < 65536:
+            return bytes((head + 0x19,)) + mag.to_bytes(2, "big")
+        if mag < 2**32:
+            return bytes((head + 0x1A,)) + mag.to_bytes(4, "big")
+        if mag < 2**64:
+            return bytes((head + 0x1B,)) + mag.to_bytes(8, "big")
+        raise FrameError("uint-out-of-range")
+    if isinstance(item, list):
+        if len(item) >= 24:
+            raise FrameError("array-too-large")
+        return (bytes((0x80 + len(item),))
+                + b"".join(ledger_cbor_encode(x) for x in item))
+    if isinstance(item, dict):
+        if len(item) >= 24:
+            raise FrameError("map-too-large")
+        if any(not isinstance(k, int) or isinstance(k, bool)
+               for k in item):
+            raise FrameError("non-int-map-key")
+        out = bytearray((0xA0 + len(item),))
+        for key, val in item.items():
+            out.extend(ledger_cbor_encode(key))
+            out.extend(ledger_cbor_encode(val))
+        return bytes(out)
+    raise FrameError(f"unsupported-cbor {type(item).__name__}")
+
+
+def _cbor_take(buf: bytes, pos: int, count: int) -> tuple[bytes, int]:
+    if pos + count > len(buf):
+        raise FrameError("truncated")
+    return buf[pos:pos + count], pos + count
+
+
+def _cbor_dec_uint(buf: bytes, pos: int, add: int) -> tuple[int, int]:
+    if add < 24:
+        return add, pos
+    size = {24: 1, 25: 2, 26: 4, 27: 8}.get(add)
+    if size is None:
+        raise FrameError("bad-additional")
+    raw, pos = _cbor_take(buf, pos, size)
+    value = int.from_bytes(raw, "big")
+    floor = {1: 24, 2: 256, 4: 65536, 8: 2**32}[size]
+    if value < floor:
+        raise FrameError("non-canonical")
+    return value, pos
+
+
+def _cbor_dec_item(buf: bytes, pos: int) -> tuple[object, int]:
+    if pos >= len(buf):
+        raise FrameError("truncated")
+    byte = buf[pos]
+    pos += 1
+    major, add = byte >> 5, byte & 0x1F
+    if major == 0:
+        return _cbor_dec_uint(buf, pos, add)
+    if major == 1:
+        value, pos = _cbor_dec_uint(buf, pos, add)
+        return -1 - value, pos
+    if major in (4, 5):
+        if add == 31:
+            raise FrameError("indefinite-refused")
+        count, pos = _cbor_dec_uint(buf, pos, add)
+        if major == 4:
+            items = []
+            for _ in range(count):
+                item, pos = _cbor_dec_item(buf, pos)
+                items.append(item)
+            return items, pos
+        pairs = {}
+        for _ in range(count):
+            key, pos = _cbor_dec_item(buf, pos)
+            val, pos = _cbor_dec_item(buf, pos)
+            pairs[key] = val
+        return pairs, pos
+    raise FrameError("unsupported-major")
+
+
+def ledger_cbor_decode(buf: bytes) -> object:
+    """Strict canonical CBOR decode; fail-closed on any deviation."""
+    value, pos = _cbor_dec_item(bytes(buf), 0)
+    if pos != len(buf):
+        raise FrameError("trailing-bytes")
+    return value
+
+
+#: Canonical CBOR vectors mirrored by the cardano kernel probe.
+LEDGER_CBOR_VECTORS: list[tuple[object, str]] = [
+    (0, "00"),
+    (23, "17"),
+    (24, "1818"),
+    (256, "190100"),
+    (-1, "20"),
+    (-24, "37"),
+    (-25, "3818"),
+    ([1, 2, 3], "83010203"),
+    ({1: 2, 3: 4}, "a201020304"),
+]
+
+#: Seeded ledger mirrored by the cardano kernel probe.
+LEDGER_GENESIS: dict[tuple[str, int], tuple[str, int]] = {
+    ("genesis", 0): ("alice", 100),
+    ("genesis", 1): ("bob", 50),
+}
+LEDGER_TX1 = {"id": "tx1",
+              "ins": [("genesis", 0), ("genesis", 1)],
+              "outs": [("carol", 140)],
+              "fee": 10}
+
+
+def ledger_validate(utxo: dict[tuple[str, int], tuple[str, int]],
+                    tx: dict) -> dict[tuple[str, int], tuple[str, int]]:
+    """UTxO transition validator: no double-spend, exact conservation.
+
+    Raises ``FrameError`` fail-closed on empty/duplicate/unknown inputs,
+    negative values, or broken value conservation (mirrors the probe).
+    """
+    ins = list(tx["ins"])
+    if not ins:
+        raise FrameError("empty-inputs")
+    if len(set(ins)) != len(ins):
+        raise FrameError("double-spend")
+    if any(i not in utxo for i in ins):
+        raise FrameError("unknown-input")
+    if any(v < 0 for _, v in tx["outs"]):
+        raise FrameError("negative-value")
+    if tx["fee"] < 0:
+        raise FrameError("negative-fee")
+    sum_in = sum(utxo[i][1] for i in ins)
+    sum_out = sum(v for _, v in tx["outs"])
+    if sum_in != sum_out + tx["fee"]:
+        raise FrameError("conservation-violated")
+    spent = set(ins)
+    new = {k: v for k, v in utxo.items() if k not in spent}
+    for ix, (owner, value) in enumerate(tx["outs"]):
+        new[(tx["id"], ix)] = (owner, value)
+    return new
+
+
 def resolve_oracle() -> tuple[Path | None, str]:
     """Locate the pinned oracle compiler; ``(path, version)``.
 
@@ -777,11 +1754,12 @@ APPS: list[dict] = [
                 "libs still need allowlisted native handles before "
                 "the full executable links"},
     {"name": "ghcup", "package": "ghcup",
-     "version": "0.2.6.2", "kind": "library-driver",
+     "version": "0.2.6.2", "kind": "live-probe",
      "evidence": [["docs/reports/ECO-GHCUP.md", "ghcup"],
                   ["scripts/eco_ghcup.py", "ghcup"]],
-     "blocker": "cbits/dirutils.c companion needs allowlisted native "
-                "handles before the full executable links"},
+     "blocker": "download-plan kernel probe passes; cbits/dirutils.c "
+                "companion still needs allowlisted native handles "
+                "before the full executable links"},
     {"name": "pandoc", "package": "pandoc",
      "version": "3.7.0.2", "kind": "live-probe",
      "evidence": [["docs/reports/ECO-PANDOC.md", "pandoc"],

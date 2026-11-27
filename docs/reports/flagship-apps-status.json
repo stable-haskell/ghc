@@ -12,12 +12,14 @@
       "version": "3.17.0.0"
     },
     {
-      "blocker": "cbits/dirutils.c companion needs allowlisted native handles before the full executable links",
-      "kind": "library-driver",
+      "blocker": "download-plan kernel probe passes; cbits/dirutils.c companion still needs allowlisted native handles before the full executable links",
+      "kind": "live-probe",
       "name": "ghcup",
       "package": "ghcup",
-      "probes": [],
-      "status": "driver-evidence",
+      "probes": [
+        "ghcup-plan"
+      ],
+      "status": "probed-pass",
       "version": "0.2.6.2"
     },
     {
@@ -38,7 +40,8 @@
       "package": "simplex-chat",
       "probes": [
         "simplex-stm-queue",
-        "simplex-smp-frame"
+        "simplex-smp-frame",
+        "simplex-ratchet"
       ],
       "status": "probed-pass",
       "version": "6.2.0"
@@ -50,7 +53,8 @@
       "package": "cardano-node",
       "probes": [
         "cardano-cbor-frame",
-        "cardano-whnf"
+        "cardano-whnf",
+        "cardano-ledger"
       ],
       "status": "probed-pass",
       "version": "10.5.2"
@@ -242,6 +246,15 @@
     {
       "compile_rc": 0,
       "detail": "byte-identical stdout",
+      "probe": "cardano-ledger",
+      "run_rc": 0,
+      "source_sha256": "b005665b05a38aadab201003627494076d09b7c89e7887627a7ae7fdf59327e3",
+      "stdout": "cardano-ledger ok applied=1 utxos=1 lovelace=140 cbor=9 refused=3\n",
+      "verdict": "pass"
+    },
+    {
+      "compile_rc": 0,
+      "detail": "byte-identical stdout",
       "probe": "cardano-whnf",
       "run_rc": 0,
       "source_sha256": "e4af3ec69dc3149be7a2f438455c3d1aa8bcfc5b3abe115237266ba3b2969620",
@@ -251,10 +264,28 @@
     {
       "compile_rc": 0,
       "detail": "byte-identical stdout",
+      "probe": "ghcup-plan",
+      "run_rc": 0,
+      "source_sha256": "19bb4f7584f9a05976d3bf39d25c78499906e4b51f7b5abdacdb724988d27514",
+      "stdout": "ghcup-plan ok tools=3 selected=ghc-9.14.1,cabal-install-3.17.0.0,hls-2.9.0.1 shavectors=2 semver=5 yaml=4 refused=2\n",
+      "verdict": "pass"
+    },
+    {
+      "compile_rc": 0,
+      "detail": "byte-identical stdout",
       "probe": "pandoc-render",
       "run_rc": 0,
       "source_sha256": "867f0cda65697c0d2297646da6d4d1d93c43e9a55ec1090e3ec5fadbc4c5ad13",
       "stdout": "pandoc-render ok blocks=4 htmlbytes=204\n",
+      "verdict": "pass"
+    },
+    {
+      "compile_rc": 0,
+      "detail": "byte-identical stdout",
+      "probe": "simplex-ratchet",
+      "run_rc": 0,
+      "source_sha256": "2c914983b8268acc1b5ec3d6c651e978423261b089f2aafaf4f8503130851275",
+      "stdout": "simplex-ratchet ok msgs=8 tag0=c86dffa87ffe40bb tamper-refused=1 replay-refused=1\n",
       "verdict": "pass"
     },
     {
@@ -278,14 +309,14 @@
   ],
   "schema": 1,
   "tool": "run_flagship_apps_matrix.py",
-  "tool_version": "1.1",
+  "tool_version": "1.2",
   "totals": {
-    "apps_driver_evidence": 5,
+    "apps_driver_evidence": 4,
     "apps_failed": 0,
-    "apps_probed_pass": 4,
+    "apps_probed_pass": 5,
     "apps_total": 9,
     "ffm_entries": 10,
-    "probes_pass": 6,
-    "probes_total": 6
+    "probes_pass": 9,
+    "probes_total": 9
   }
 }

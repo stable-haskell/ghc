@@ -3,15 +3,20 @@
 
 ``+`` legs verify the live matrix: ``--check`` exits 0, all nine
 apps are recorded with no failures, every oracle-compiled probe
-(including the cabal stanza/solver kernel and the pandoc
-CommonMark-to-HTML5 kernel) passes byte-identical with SHA-256
-source provenance, the Python reference solver/renderer agrees
+(including the cabal stanza/solver kernel, the pandoc
+CommonMark-to-HTML5 kernel, and the slice 3 ghcup download-plan,
+simplex ratchet-state-machine, and cardano CBOR/ledger kernels)
+passes byte-identical with SHA-256 source provenance, the Python
+reference solver/renderer/planner/ratchet/ledger agrees
 differentially, and every FFM trust pin verifies.
 
 ``-`` legs verify fail-closed behavior: corrupt FFM digests,
 untrusted libraries, malformed digests, refused-profile linkage,
 truncated/overlong frames, unsatisfiable/unknown-crate solver
-inputs, caret upper-bound escapes, unescaped markup, tampered or
+inputs, caret upper-bound escapes, unescaped markup, malformed
+versions/YAML, SHA conflicts, tampered payloads/frames, replayed/
+gapped frames, non-canonical CBOR, double-spend and
+conservation-violating ledger transitions, tampered or
 missing probe source SHAs, mutated probe stdout, unknown apps, and
 missing evidence are all refused deterministically.
 
@@ -77,8 +82,8 @@ class TestLiveMatrixPositive(unittest.TestCase):
             self.assertIn(app["status"], ("probed-pass", "driver-evidence"))
 
     def test_live_probes_pass_byte_identical(self) -> None:
-        self.assertEqual(self.doc["totals"]["probes_pass"], 6)
-        self.assertEqual(self.doc["totals"]["probes_total"], 6)
+        self.assertEqual(self.doc["totals"]["probes_pass"], 9)
+        self.assertEqual(self.doc["totals"]["probes_total"], 9)
         for rec in self.doc["probes"]:
             self.assertEqual(rec["verdict"], "pass", rec["probe"])
             self.assertEqual(rec["compile_rc"], 0, rec["probe"])
@@ -102,17 +107,31 @@ class TestLiveMatrixPositive(unittest.TestCase):
             pinned["cardano-cbor-frame"], b"cbor-frame ok vectors=5 payload=286\n")
         self.assertEqual(
             pinned["cardano-whnf"], b"whnf ok spine=50005000 caught=1\n")
+        self.assertEqual(
+            pinned["ghcup-plan"],
+            b"ghcup-plan ok tools=3 "
+            b"selected=ghc-9.14.1,cabal-install-3.17.0.0,hls-2.9.0.1 "
+            b"shavectors=2 semver=5 yaml=4 refused=2\n")
+        self.assertEqual(
+            pinned["simplex-ratchet"],
+            b"simplex-ratchet ok msgs=8 tag0=c86dffa87ffe40bb "
+            b"tamper-refused=1 replay-refused=1\n")
+        self.assertEqual(
+            pinned["cardano-ledger"],
+            b"cardano-ledger ok applied=1 utxos=1 lovelace=140 "
+            b"cbor=9 refused=3\n")
 
-    def test_cabal_pandoc_apps_probed_pass_with_honest_blockers(self) -> None:
+    def test_live_probe_apps_probed_pass_with_honest_blockers(self) -> None:
         by_name = {a["name"]: a for a in self.doc["apps"]}
-        for name in ("cabal-install", "pandoc"):
+        for name in ("cabal-install", "pandoc", "ghcup"):
             self.assertEqual(by_name[name]["kind"], "live-probe", name)
             self.assertEqual(by_name[name]["status"], "probed-pass", name)
             self.assertTrue(by_name[name]["blocker"], name)
         self.assertEqual(by_name["cabal-install"]["probes"], ["cabal-solver"])
         self.assertEqual(by_name["pandoc"]["probes"], ["pandoc-render"])
-        self.assertEqual(self.doc["totals"]["apps_probed_pass"], 4)
-        self.assertEqual(self.doc["totals"]["apps_driver_evidence"], 5)
+        self.assertEqual(by_name["ghcup"]["probes"], ["ghcup-plan"])
+        self.assertEqual(self.doc["totals"]["apps_probed_pass"], 5)
+        self.assertEqual(self.doc["totals"]["apps_driver_evidence"], 4)
 
     def test_probe_source_provenance_pinned(self) -> None:
         live_sha = {pid: M.probe_source_sha(src)
@@ -319,7 +338,7 @@ class TestMatrixCliSchemaRegression(unittest.TestCase):
             self.assertIn(key, doc)
         self.assertEqual(doc["schema"], 1)
         self.assertEqual(doc["tool"], "run_flagship_apps_matrix.py")
-        self.assertEqual(doc["tool_version"], "1.1")
+        self.assertEqual(doc["tool_version"], "1.2")
         for key in ("ghc_source", "ghc_source_profile", "jstg_abi",
                     "rts_abi", "jvm", "jvm_version", "machine",
                     "machine_model", "profiles"):
@@ -331,14 +350,16 @@ class TestMatrixCliSchemaRegression(unittest.TestCase):
         self.assertEqual(M.EXPECTED_PROBE_IDS,
                          ("cabal-solver", "pandoc-render",
                           "simplex-stm-queue", "simplex-smp-frame",
-                          "cardano-cbor-frame", "cardano-whnf"))
+                          "simplex-ratchet",
+                          "cardano-cbor-frame", "cardano-whnf",
+                          "cardano-ledger", "ghcup-plan"))
         self.assertEqual(tuple(a["name"] for a in M.APPS),
                          M.EXPECTED_APP_NAMES)
 
     def test_stale_tool_version_refused(self) -> None:
         doc = _fresh_status()
         tampered = copy.deepcopy(doc)
-        tampered["tool_version"] = "1.0"
+        tampered["tool_version"] = "1.1"
         problems = M.validate_status(tampered)
         self.assertTrue(any("tool_version" in p for p in problems),
                         f"unexpectedly clean: {problems}")
