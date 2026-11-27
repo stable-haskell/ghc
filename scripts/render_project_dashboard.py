@@ -1567,13 +1567,108 @@ def _gantt_clock(epoch: int, offset_h: int) -> str:
     return dt.strftime("%H:%M")
 
 
+def _gantt_bar_geom(start_min: int, end_min: int, row_idx: int,
+                     label_w: int = 176) -> tuple[float, float, float]:
+    # Note [Gantt geometry]: single source of truth for bar rectangles and
+    # serial-dependency connector endpoints. top/row_h/hour_px mirror
+    # _gantt_bars_svg so connectors always land on bar edges.
+    top, row_h, hour_px = 30, 28, 90
+    x = label_w + start_min / 60.0 * hour_px
+    w = max(max(end_min - start_min, 0) / 60.0 * hour_px, 4.0)
+    cy = top + row_idx * row_h + 14.0
+    return x, x + w, cy
+
+
+def _gantt_track_edge_paths(items: list[dict], rows: list[tuple[str, str]],
+                            dep_of_slice: dict[str, str],
+                            depends_on: dict[str, list[str]],
+                            label_w: int = 176,
+                            cap: int = 24) -> str:
+    # Note [Gantt waterfall connectors]: subtle orthogonal serial-dependency
+    # elbows in the By Track view only (capped so the chart never turns into
+    # spaghetti). Intra-track `dep` edges link slice bars directly;
+    # inter-track `depends_on` handoffs link the parent track's latest bar to
+    # the child track's earliest bar, and only when no slice-level edge from
+    # that parent already covers the handoff.
+    row_of = {rid: idx for idx, (rid, _label) in enumerate(rows)}
+    by_key: dict[tuple[str, str], dict] = {}
+    for it in items:
+        by_key.setdefault((it["track_id"], it["id"]), it)
+    by_slice: dict[str, list[dict]] = {}
+    for (tid, sid), it in by_key.items():
+        by_slice.setdefault(sid, []).append(it)
+    earliest: dict[str, dict] = {}
+    latest: dict[str, dict] = {}
+    for it in items:
+        tid = it["track_id"]
+        if tid not in earliest or (it["start_min"], it["end_min"]) < (
+                earliest[tid]["start_min"], earliest[tid]["end_min"]):
+            earliest[tid] = it
+        if tid not in latest or (it["end_min"], it["start_min"]) > (
+                latest[tid]["end_min"], latest[tid]["start_min"]):
+            latest[tid] = it
+    edges: list[tuple[dict, dict]] = []
+    covered: set[tuple[str, str]] = set()
+    for (tid, sid), it in sorted(by_key.items()):
+        dep = dep_of_slice.get(f"{tid}\x00{sid}", "")
+        if not dep:
+            continue
+        preds = [by_key[(tid, dep)]] if (tid, dep) in by_key else [
+            c for c in by_slice.get(dep, []) if c["track_id"] != tid][:1]
+        for pred in preds:
+            if pred is it:
+                continue
+            if pred["track_id"] == tid:
+                edges.append((pred, it))
+            elif (pred["track_id"], tid) not in covered:
+                edges.append((pred, it))
+                covered.add((pred["track_id"], tid))
+    for tid, parents in sorted(depends_on.items()):
+        child = earliest.get(tid)
+        if child is None:
+            continue
+        for parent in sorted(set(parents)):
+            if parent == tid or parent not in latest:
+                continue
+            if (parent, tid) in covered:
+                continue
+            if latest[parent] is not child:
+                edges.append((latest[parent], child))
+                covered.add((parent, tid))
+    edges.sort(key=lambda e: (e[0]["end_min"], e[1]["start_min"],
+                              e[0]["track_id"], e[0]["id"],
+                              e[1]["track_id"], e[1]["id"]))
+    parts = ['<defs><marker id="gdep-arrow" markerWidth="7" markerHeight="7"'
+             ' refX="5.5" refY="3" orient="auto">'
+             '<path d="M0,0 L6,3 L0,6 z" fill="var(--text-muted)"/>'
+             "</marker></defs>"]
+    for pred, dep_it in edges[:max(0, cap)]:
+        prow = row_of.get(pred.get("_row", ""))
+        drow = row_of.get(dep_it.get("_row", ""))
+        if prow is None or drow is None:
+            continue
+        _, x1, y1 = _gantt_bar_geom(pred["start_min"], pred["end_min"],
+                                    prow, label_w)
+        x2, _, y2 = _gantt_bar_geom(dep_it["start_min"], dep_it["end_min"],
+                                    drow, label_w)
+        stub = min(6.0, max(2.0, (x2 - x1) / 2.0)) if x2 > x1 else 6.0
+        parts.append(
+            f'<path class="gantt-dep" d="M{x1:.1f},{y1:.1f} h{stub:.1f} '
+            f'V{y2:.1f} H{x2 - 2:.1f}" marker-end="url(#gdep-arrow)">'
+            f"<title>{_esc(pred['track_id'])}/{_esc(pred['id'])} -&gt; "
+            f"{_esc(dep_it['track_id'])}/{_esc(dep_it['id'])}"
+            "</title></path>")
+    return "".join(parts)
+
+
 def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
                     anchor_epoch: int, label_w: int = 176,
-                    prefix: str = "g") -> str:
+                    prefix: str = "g", extra_svg: str = "") -> str:
     # Note [Gantt SVG]: one shared geometry helper serves the by-lane and
     # by-track views. Bars carry schedule facts in data-* attributes for the
     # position:fixed #gantt-tip card; labels are clipped to their bar via
-    # clipPath so long titles never overflow.
+    # clipPath so long titles never overflow. extra_svg carries the By Track
+    # serial-dependency connectors (By Lane stays clean).
     top, row_h, hour_px = 30, 28, 90
     plot_w = 180
     if items:
@@ -1630,6 +1725,8 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
             parts.append(
                 f'<text class="gantt-bar-label" x="{x + 6:.1f}" y="{y + 13:.1f}"'
                 f' clip-path="url(#{prefix}gclip{b})">{_esc(it["id"])}</text>')
+    if extra_svg:
+        parts.append(extra_svg)
     parts.append("</svg>")
     return "".join(parts)
 
@@ -1646,11 +1743,23 @@ def render_gantt_section(ctx: dict) -> str:
     lane_rows = [(lane, lane) for lane in g.get("lanes", [])]
     lane_svg = _gantt_bars_svg(items, lane_rows, int(g.get("anchor_epoch", 0)),
                                prefix="gl")
-    # By-track view: greedy sub-row packing per track so concurrent bars in
-    # one track never paint over each other.
-    track_order = [t["id"] for t in ctx["tracks"]
-                   if isinstance(t, dict) and t.get("status") != "DONE"
-                   and any(i["track_id"] == t.get("id") for i in items)]
+    # By-track view: rows sorted top-to-bottom by (earliest start,
+    # earliest end, priority rank, track id) so the timeline reads as a
+    # top-left -> bottom-right serial-dependency waterfall. Greedy sub-row
+    # packing per track keeps concurrent bars from painting over each other.
+    pri_of = {t["id"]: PRIORITY_RANK.get(t.get("priority"), 3)
+              for t in ctx["tracks"] if isinstance(t, dict)}
+    span_of: dict[str, tuple[int, int]] = {}
+    for it in items:
+        tid = it["track_id"]
+        span = (it["start_min"], it["end_min"])
+        if tid not in span_of or span < span_of[tid]:
+            span_of[tid] = span
+    track_order = sorted(
+        {i["track_id"] for i in items},
+        key=lambda tid: (span_of.get(tid, (0, 0))[0],
+                         span_of.get(tid, (0, 0))[1],
+                         pri_of.get(tid, 3), tid))
     depth = 1
     per_track: dict[str, list[dict]] = {tid: [] for tid in track_order}
     for it in sorted(items, key=lambda i: (i["start_min"], i["end_min"],
@@ -1669,8 +1778,26 @@ def render_gantt_section(ctx: dict) -> str:
         depth = max(depth, len(ends))
     track_rows = [(f"{tid}#{s}", f"{tid} · {s + 1}" if depth > 1 else tid)
                   for tid in track_order for s in range(depth)]
+    dep_of_slice: dict[str, str] = {}
+    depends_on: dict[str, list[str]] = {}
+    for t in ctx["tracks"]:
+        if not isinstance(t, dict) or not isinstance(t.get("id"), str):
+            continue
+        tid = t["id"]
+        parents = [d for d in t.get("depends_on", []) or []
+                   if isinstance(d, str) and d]
+        if parents:
+            depends_on[tid] = parents
+        for m in t.get("missing_to_100", []) or []:
+            if isinstance(m, dict) and isinstance(m.get("id"), str):
+                dep = m.get("dep")
+                if isinstance(dep, str) and dep not in ("", "none"):
+                    dep_of_slice[f"{tid}\x00{m['id']}"] = dep
+    track_extra = _gantt_track_edge_paths(items, track_rows, dep_of_slice,
+                                          depends_on)
     track_svg = _gantt_bars_svg(items, track_rows,
-                                int(g.get("anchor_epoch", 0)), prefix="gt")
+                                int(g.get("anchor_epoch", 0)), prefix="gt",
+                                extra_svg=track_extra)
     makespan_h = g["makespan_min"] / 60.0
     total_h = g["total_work_min"] / 60.0
     calib = ctx.get("calibration") or {}
@@ -1725,9 +1852,9 @@ def render_gantt_section(ctx: dict) -> str:
     body = (f"{pills}"
             f"{calib_details}"
             '<div class="controls gantt-toggle">'
-            '<button data-g="lane" class="on">By Lane '
+            '<button data-g="lane" aria-pressed="false">By Lane '
             f'({len(g.get("lanes", []))} capacity lanes)</button>'
-            '<button data-g="track">By Track '
+            '<button data-g="track" class="on" aria-pressed="true">By Track '
             f'({len(track_order)} tracks)</button>'
             '<span class="legend"><span><span class="sw" '
             'style="background:#10b981"></span>IN_FLIGHT</span><span>'
@@ -1736,8 +1863,9 @@ def render_gantt_section(ctx: dict) -> str:
             '<span class="sw" style="background:#64748b"></span>P2</span><span>'
             '<span class="sw" style="background:none;border:1px solid '
             'var(--text-primary)"></span>critical</span></span></div>'
-            f'<div id="gantt-lane" class="hm-grid-wrap">{lane_svg}</div>'
-            f'<div id="gantt-track" class="hm-grid-wrap" style="display:none">'
+            f'<div id="gantt-lane" class="hm-grid-wrap" style="display:none">'
+            f"{lane_svg}</div>"
+            f'<div id="gantt-track" class="hm-grid-wrap">'
             f"{track_svg}</div>"
             '<div id="gantt-tip" role="tooltip"></div>')
     if not items:
@@ -2307,6 +2435,8 @@ tr:last-child td { border-bottom: 0; }
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 .gantt-card { margin-top: 0; }
 .gantt-bar { cursor: pointer; }
+.gantt-dep { fill: none; stroke: var(--text-muted); stroke-width: 1; opacity: 0.35; }
+.gantt-dep:hover { opacity: 0.9; stroke: var(--text-primary); }
 .gb-flight { fill: #10b981; } .gb-p0 { fill: #f59e0b; }
 .gb-p1 { fill: #0ea5e9; } .gb-p2 { fill: #64748b; }
 [data-theme="dark"] .gb-flight { fill: #34d399; }
@@ -2392,6 +2522,9 @@ details.track-row[open] > summary .chev { transform: rotate(90deg); color: var(-
 .hm-grid-wrap, .hm-bars-wrap { overflow-x: auto; }
 .hm-axis { font-size: 9px; fill: var(--text-muted); font-variant-numeric: tabular-nums; }
 .hm-day { font-size: 9.5px; fill: var(--text-muted); font-variant-numeric: tabular-nums; }
+.hm-hour { font-size: 8.5px; fill: var(--text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums; }
 .hm-total { font-size: 9.5px; fill: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .hm-cell { stroke: var(--bg-surface); stroke-width: 1; }
 .hm-l0 { fill: #e2e8f0; } .hm-l1 { fill: #bbf7d0; } .hm-l2 { fill: #4ade80; }
@@ -2409,9 +2542,11 @@ details.track-row[open] > summary .chev { transform: rotate(90deg); color: var(-
   background: var(--text-primary); color: var(--bg-surface); font-size: 12px;
   border-radius: 6px; padding: 5px 9px; white-space: nowrap;
   font-variant-numeric: tabular-nums; }
-.hm-strip { display: grid; grid-template-columns: 1.22fr 1fr; gap: 14px;
-  align-items: start; }
-@media (max-width: 960px) { .hm-strip { grid-template-columns: 1fr; } }
+.hm-strip { display: flex; gap: 10px; align-items: start; }
+.hm-left { flex: 0 0 140px; min-width: 0; }
+.hm-right { flex: 1; min-width: 0; }
+@media (max-width: 960px) { .hm-strip { flex-direction: column; }
+  .hm-left { flex: none; } }
 .hm-sub { font-size: 11px; font-weight: 600; text-transform: uppercase;
   letter-spacing: 0.04em; color: var(--text-muted); margin: 2px 0 6px; }
 .hm-stats .pill { font-variant-numeric: tabular-nums; }
@@ -2494,7 +2629,7 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return
 function place(el,x,y){if(!el)return;el.style.display='block';var r=el.getBoundingClientRect(),W=document.documentElement.clientWidth,H=document.documentElement.clientHeight;el.style.left=Math.max(8,Math.min(x+12,W-r.width-8))+'px';el.style.top=Math.max(8,Math.min(y+12,H-r.height-8))+'px'}
 function hideTip(el){if(el)el.style.display='none'}
 document.querySelectorAll('.feed li.commit-row').forEach(function(li){function show(e){var d=li.dataset;cTip.innerHTML='<div class="ct-meta"><span class="mono">'+esc(d.fullSha)+'</span><span>'+esc(d.author)+'</span><span class="mono">'+esc(d.when)+'</span><span class="pill slate">'+esc(d.domain)+'</span></div><div class="ct-subj">'+esc(d.subject)+'</div>'+(d.body?'<pre>'+esc(d.body)+'</pre>':'');place(cTip,e.clientX,e.clientY)}li.addEventListener('mouseenter',show);li.addEventListener('mousemove',show);li.addEventListener('mouseleave',function(){hideTip(cTip)})});
-var gMode='lane';function setG(m){gMode=m;document.getElementById('gantt-lane').style.display=m==='lane'?'':'none';document.getElementById('gantt-track').style.display=m==='track'?'':'none';document.querySelectorAll('.gantt-toggle button').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-g')===m)})}
+var gMode='track';function setG(m){gMode=m;document.getElementById('gantt-lane').style.display=m==='lane'?'':'none';document.getElementById('gantt-track').style.display=m==='track'?'':'none';document.querySelectorAll('.gantt-toggle button').forEach(function(b){var on=b.getAttribute('data-g')===m;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on?'true':'false')})}
 document.querySelectorAll('.gantt-toggle button').forEach(function(b){b.addEventListener('click',function(){setG(b.getAttribute('data-g'))})});
 document.querySelectorAll('.gantt-bar').forEach(function(b){function show(e){var d=b.dataset;gTip.innerHTML='<div class="ct-subj">'+esc(d.id)+'</div><div>'+esc(d.t)+'</div><div class="ct-meta"><span>'+esc(d.tr)+'</span><span>'+esc(d.p)+'</span><span>'+esc(d.rc)+' - '+esc(d.est)+'m</span></div><div class="mono">'+esc(d.win)+' on '+esc(d.lane)+'</div>';place(gTip,e.clientX,e.clientY)}b.addEventListener('mouseenter',show);b.addEventListener('mousemove',show);b.addEventListener('mouseleave',function(){hideTip(gTip)})});"""
 
@@ -2722,12 +2857,15 @@ def _hm_peak_label(peak: dict) -> str:
 
 
 def render_hourly_commits(ctx: dict) -> str:
-    """Compact Tufte 2-column strip: 14x24 micro-heatmap + 72h sparkline.
+    """Compact flex strip: transposed 14x24 micro-heatmap + 72h sparkline.
 
-    Left (~55%): crisp 8px micro-heatmap cells with day/hour hairlines.
-    Right (~45%): Geomean-style 72h sparkline (polyline + translucent area,
-    day-boundary hairlines, tabular-nums callouts). Both columns reuse the
-    existing position:fixed #hm-tip hover handler via .hm-cell dots.
+    Left (~140px): transposed heatmap with 14 day columns (oldest left ->
+    today right) x 24 hour rows, crisp 4x4px cells (rx=1, 1px gap),
+    sparse 00h/06h/12h/18h/23h row labels plus start/mid/today MM-DD ticks.
+    Right (flex): Geomean-style 72h sparkline (polyline + translucent area,
+    day-boundary hairlines, tabular-nums callouts) at matching ~120px
+    height. Both columns reuse the existing position:fixed #hm-tip hover
+    handler via .hm-cell dots.
     """
     c = ctx.get("commits", {})
     hourly = c.get("hourly_14d") or c.get("hourly_buckets") or {}
@@ -2746,44 +2884,48 @@ def render_hourly_commits(ctx: dict) -> str:
     while len(dates) < 14 and dates:
         first = datetime.datetime.strptime(dates[0], "%Y-%m-%d").date()
         dates.insert(0, (first - datetime.timedelta(days=1)).strftime("%Y-%m-%d"))
-    cw, chh, gap = 8, 8, 2
-    ox, top = 30, 14
-    grid_w = 24 * (cw + gap) - gap
-    grid_h = len(dates) * (chh + gap) - gap
+    cw, chh, gap = 4, 4, 1
+    ox, top, bottom = 34, 10, 18
+    pitch = cw + gap
+    grid_w = 14 * pitch - gap
+    grid_h = 24 * pitch - gap
     svg_w = ox + grid_w
-    svg_h = top + grid_h
+    svg_h = top + grid_h + bottom
     cells = []
-    for r, day in enumerate(dates):
-        try:
-            day_label = datetime.datetime.strptime(day, "%Y-%m-%d").strftime("%m-%d")
-        except ValueError:
-            day_label = day
+    for c, day in enumerate(dates):
         for hh in range(24):
             key = f"{day}T{hh:02d}"
             n = int(hourly.get(key, 0) or 0)
-            x = ox + hh * (cw + gap)
-            y = top + r * (chh + gap)
+            x = ox + c * pitch
+            y = top + hh * pitch
             lvl = hourly_level(n)
             tip = f"{day} {hh:02d}:00-{hh:02d}:59 \u00b7 {n} commits"
             cells.append(
                 f'<rect class="hm-cell hm-l{lvl}" x="{x}" y="{y}" '
-                f'width="{cw}" height="{chh}" data-tip="{_esc(tip)}">'
+                f'width="{cw}" height="{chh}" rx="1" '
+                f'data-tip="{_esc(tip)}">'
                 f"<title>{_esc(tip)}</title></rect>")
-        if r % 3 == 0:
-            ymid = top + r * (chh + gap) + chh - 2
-            cells.append(
-                f'<text class="hm-day" x="0" y="{ymid}">'
-                f"{_esc(day_label)}</text>")
     for hh in (0, 6, 12, 18, 23):
-        x = ox + hh * (cw + gap)
-        cells.append(f'<text class="hm-axis" x="{x}" y="10">{hh:02d}h</text>')
+        ymid = top + hh * pitch + chh
+        cells.append(
+            f'<text class="hm-hour" x="0" y="{ymid}">{hh:02d}h</text>')
+    for c in (0, len(dates) // 2, len(dates) - 1):
+        day = dates[c]
+        try:
+            day_label = datetime.datetime.strptime(day, "%Y-%m-%d").strftime("%m-%d")
+        except ValueError:
+            day_label = day
+        x = ox + c * pitch + cw / 2.0
+        cells.append(
+            f'<text class="hm-day" x="{x:.1f}" y="{top + grid_h + 13}" '
+            f'text-anchor="middle">{_esc(day_label)}</text>')
     grid_svg = (
         f'<svg viewBox="0 0 {svg_w} {svg_h}" width="100%" role="img" '
         'aria-label="hourly commit activity heatmap">'
         + "".join(cells) + "</svg>")
     legend_cells = "".join(
-        f'<svg width="12" height="12"><rect class="hm-cell hm-l{i}" '
-        f'width="11" height="11" data-tip="level {i}"/></svg>'
+        f'<svg width="9" height="9"><rect class="hm-cell hm-l{i}" '
+        f'width="8" height="8" rx="1" data-tip="level {i}"/></svg>'
         for i in range(5))
     peak_label = _hm_peak_label(peak)
     stats = (
@@ -2802,7 +2944,7 @@ def render_hourly_commits(ctx: dict) -> str:
         strip = [{"hour": "", "count": 0}] * (72 - len(strip)) + strip
     counts = [int(h.get("count", 0) or 0) for h in strip]
     smax = max(counts + [0])
-    sw, sheight, base, pad = 360, 110, 92, 6
+    sw, sheight, base, pad = 360, 120, 100, 6
     scolor = "#16a34a" if counts[-1] <= counts[0] else "#d97706"
     pts = []
     for i, n in enumerate(counts):

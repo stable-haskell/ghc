@@ -1040,5 +1040,136 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
         self.assertNotIn("position:absolute", flat)
 
 
+class WaterfallAndMicroHeatmapTest(unittest.TestCase):
+    """+ / - / regression triad for WO-DASHBOARD-WATERFALL-4PX (INV-QUAL-007)."""
+
+    @staticmethod
+    def _slice(sid, state="READY_PARALLEL", rc="H", est=30, dep="none"):
+        return {"id": sid, "title": f"Slice {sid}", "state": state,
+                "resource_class": rc, "est_min": est, "dep": dep}
+
+    @staticmethod
+    def _track(tid, deps=(), status="ACTIVE", priority="P1", slices=()):
+        return {"id": tid, "title": f"Title {tid}",
+                "short_title": tid[:12], "status": status,
+                "engine_pct": 50, "prod_pct": 40,
+                "evidence": "e", "blocker": "b",
+                "depends_on": list(deps), "priority": priority,
+                "missing_to_100": [dict(s) for s in slices]}
+
+    @staticmethod
+    def _track_labels(gantt_html):
+        track = gantt_html.split('id="gantt-track"')[1].split("</svg>")[0]
+        return re.findall(
+            r'class="gantt-lane-label"[^>]*>([^<]+)</text>', track)
+
+    def test_positive_by_track_default_waterfall_order_and_deps(self):
+        parent = self._track("t-p0", priority="P0", slices=[
+            self._slice("s1", rc="H", est=60),
+            self._slice("s2", rc="H", est=30, dep="s1")])
+        child = self._track("t-p1", deps=["t-p0"], priority="P1", slices=[
+            self._slice("c1", rc="H", est=30)])
+        ctx = _live_context()
+        ctx["tracks"] = [parent, child]
+        ctx["gantt"] = render.compute_gantt_schedule(ctx["tracks"])
+        html_text = render.render_gantt_section(ctx)
+        # By Track is the default view; By Lane stays one click away.
+        self.assertIn('data-g="track" class="on" aria-pressed="true"',
+                      html_text)
+        self.assertIn('data-g="lane" aria-pressed="false"', html_text)
+        self.assertIn('id="gantt-lane" class="hm-grid-wrap" '
+                      'style="display:none"', html_text)
+        self.assertNotIn('id="gantt-track" class="hm-grid-wrap" '
+                         'style="display:none"', html_text)
+        # Rows flow top-left -> bottom-right: P0 unblocker above P1 child.
+        self.assertEqual(self._track_labels(html_text), ["t-p0", "t-p1"])
+        # One intra-track dep elbow plus one inter-track handoff.
+        self.assertEqual(html_text.count('class="gantt-dep"'), 2)
+        self.assertIn("t-p0/s1 -&gt; t-p0/s2", html_text)
+        self.assertIn("t-p0/s2 -&gt; t-p1/c1", html_text)
+        # Live repo keeps the same default and stays a legible waterfall.
+        live_html = render.render_html(_live_context())
+        self.assertIn('data-g="track" class="on" aria-pressed="true"',
+                      live_html)
+        self.assertGreater(live_html.count('class="gantt-dep"'), 0)
+        self.assertLessEqual(live_html.count('class="gantt-dep"'), 24)
+        starts = {}
+        for it in _live_context()["gantt"]["items"]:
+            key = (it["start_min"], it["end_min"])
+            if it["track_id"] not in starts or key < starts[it["track_id"]]:
+                starts[it["track_id"]] = key
+        keys = [label.split(" \u00b7 ")[0]
+                for label in self._track_labels(live_html)]
+        self.assertTrue(all(starts[keys[i]] <= starts[keys[i + 1]]
+                            for i in range(len(keys) - 1)))
+
+    def test_positive_transposed_4px_micro_heatmap(self):
+        html_text = render.render_html(_live_context())
+        cells = re.findall(
+            r'<rect class="hm-cell hm-l\d" x="(\d+)" y="(\d+)" '
+            r'width="4" height="4" rx="1"', html_text)
+        self.assertEqual(len(cells), 14 * 24)
+        self.assertEqual(len({x for x, _y in cells}), 14)
+        self.assertEqual(len({y for _x, y in cells}), 24)
+        match = re.search(
+            r'<svg viewBox="0 0 (\d+) (\d+)"[^>]*'
+            r'aria-label="hourly commit activity heatmap"', html_text)
+        self.assertIsNotNone(match)
+        self.assertLessEqual(int(match.group(2)), 165)
+        for token in ("00h", "06h", "12h", "18h", "23h", "Less", "More",
+                      'class="hm-hour"', 'id="hm-tip"', 'class="hm-left"',
+                      'class="hm-right"', "Last 72 Hours"):
+            self.assertIn(token, html_text)
+        spark = re.search(
+            r'<svg viewBox="0 0 (\d+) (\d+)"[^>]*'
+            r'aria-label="last 72 hours commits sparkline"', html_text)
+        self.assertIsNotNone(spark)
+        self.assertLessEqual(int(spark.group(2)), 120)
+
+    def test_negative_empty_and_single_track_emit_no_dangling_deps(self):
+        lone = self._track("solo", slices=[self._slice("only")])
+        ctx = _live_context()
+        ctx["tracks"] = [lone]
+        ctx["gantt"] = render.compute_gantt_schedule(ctx["tracks"])
+        solo_html = render.render_gantt_section(ctx)
+        self.assertNotIn('class="gantt-dep"', solo_html)
+        self.assertIn('id="gantt-track"', solo_html)
+        done = self._track("old", status="DONE",
+                           slices=[self._slice("d1")])
+        ctx["tracks"] = [done]
+        ctx["gantt"] = render.compute_gantt_schedule(ctx["tracks"])
+        empty_html = render.render_gantt_section(ctx)
+        self.assertNotIn('class="gantt-dep"', empty_html)
+        self.assertIn("No remaining slices", empty_html)
+        problems = render.check_outputs(
+            empty_html, render.render_md(ctx), render.render_snapshot(ctx))
+        self.assertEqual(problems, [])
+        # A 30-slice serial chain stays capped and never crashes.
+        chain = [self._slice(f"k{i}", rc="H", est=5,
+                             dep=(f"k{i - 1}" if i else "none"))
+                 for i in range(30)]
+        ctx["tracks"] = [self._track("chain", slices=chain)]
+        ctx["gantt"] = render.compute_gantt_schedule(ctx["tracks"])
+        chain_html = render.render_gantt_section(ctx)
+        self.assertLessEqual(chain_html.count('class="gantt-dep"'), 24)
+
+    def test_regression_js_budget_clean_axis_and_fixed_tooltips(self):
+        self.assertLessEqual(len(render.JS.splitlines()), 80)
+        html_text = render.render_html(_live_context())
+        axes = re.findall(r'class="gantt-axis"[^>]*>([^<]+)</text>',
+                          html_text)
+        self.assertTrue(axes)
+        for axis in axes:
+            self.assertRegex(axis, r"^\d{2}:\d{2}$")
+            self.assertFalse(axis.startswith("+"))
+        flat = html_text.replace(" ", "")
+        for tip in ('id="hm-tip"', 'id="gantt-tip"', 'id="commit-tip"'):
+            self.assertIn(tip, html_text)
+        self.assertGreaterEqual(html_text.count("position: fixed"), 3)
+        self.assertNotIn("position:absolute", flat)
+        # By Lane remains exactly one click away from the default view.
+        self.assertIn('data-g="lane"', html_text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `399ef8acc` - feat/dashboard-sugiyama-dag - Generated 2026-11-27 01:35 UTC.
+HEAD `5bcaed6c3` - feat/dashboard-waterfall-and-4px-heatmap - Generated 2026-11-27 01:44 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 22 dirs (95.4% retired)
 - TODO: 138 / 162 (85.2% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 190 commits / 24h; 22 worktrees tracked
+- Fleet: 191 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 190 commits; 72h: 332; 14d: 875; peak 20/hr at 2026-11-14T01.
+Last 24h: 191 commits; 72h: 333; 14d: 876; peak 20/hr at 2026-11-14T01.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -61,6 +61,7 @@ Capacity and priority: P0 unblockers: 8 slices (2 IN_FLIGHT, 6 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `5bcaed6c3` 2026-11-27 10:35 [GEN] Dashboard: Sugiyama crossing-minimization for dependency DAGs
 - `399ef8acc` 2026-11-27 10:29 [GEN] fix(dashboard): show clean local HH:MM clock times on Gantt axis instead of +Nh UTC
 - `65b661149` 2026-11-27 10:27 [PERF] Dashboard: compact 1/4-size hourly heatmap + Geomean-style 72h sparkline + estimate calibration
 - `eb859df88` 2026-11-27 10:15 [GEN] Dashboard: commit-feed overflow clip + full hover card, estimated DAG Gantt timeline
@@ -96,7 +97,6 @@ Capacity and priority: P0 unblockers: 8 slices (2 IN_FLIGHT, 6 READY_PARALLEL); 
 - `977ecd9f7` 2026-11-27 08:38 [RTS] feat(lane5e): pre-bound critical(false) ccall unsafe fast path + triad (WO-RTS-FFI-UNSAFE-DIRECT)
 - `fceef3b0b` 2026-11-27 08:13 [RTS] feat(rts,prof): Slice 6 multi-module call-graph, async/STM unwind, fail-closed CCS
 - `ca73a6739` 2026-11-27 07:47 [CAS/IR] feat(pkg-cas): Slice 5 multi-module closure invalidation
-- `51e3b3087` 2026-11-27 08:10 [CONSOLIDATION] refactor(native-hs): fold artifact-abi, proc-adapter, prune islands; repair canonical-rts closure and scanner root
 
 ## Dependency Graph
 
@@ -155,7 +155,7 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 26.0h (done ~2026-11-28 03:35 UTC); total work: 54.6h; effective parallelism: 2.1x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 26.0h (done ~2026-11-28 03:44 UTC); total work: 54.6h; effective parallelism: 2.1x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calibrated ETA ~14.2h.
 
@@ -199,6 +199,7 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 
 ## Recent master Landings
 
+- `5bcaed6c3` 2026-11-27 10:35 [GEN] Dashboard: Sugiyama crossing-minimization for dependency DAGs
 - `399ef8acc` 2026-11-27 10:29 [GEN] fix(dashboard): show clean local HH:MM clock times on Gantt axis instead of +Nh UTC
 - `65b661149` 2026-11-27 10:27 [PERF] Dashboard: compact 1/4-size hourly heatmap + Geomean-style 72h sparkline + estimate calibration
 - `eb859df88` 2026-11-27 10:15 [GEN] Dashboard: commit-feed overflow clip + full hover card, estimated DAG Gantt timeline
@@ -234,7 +235,6 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 - `977ecd9f7` 2026-11-27 08:38 [RTS] feat(lane5e): pre-bound critical(false) ccall unsafe fast path + triad (WO-RTS-FFI-UNSAFE-DIRECT)
 - `fceef3b0b` 2026-11-27 08:13 [RTS] feat(rts,prof): Slice 6 multi-module call-graph, async/STM unwind, fail-closed CCS
 - `ca73a6739` 2026-11-27 07:47 [CAS/IR] feat(pkg-cas): Slice 5 multi-module closure invalidation
-- `51e3b3087` 2026-11-27 08:10 [CONSOLIDATION] refactor(native-hs): fold artifact-abi, proc-adapter, prune islands; repair canonical-rts closure and scanner root
 
 ## Remote Hosts
 
