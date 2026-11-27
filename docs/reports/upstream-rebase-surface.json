@@ -1,0 +1,601 @@
+{
+  "version": 1,
+  "spec": "Additive-First GHC Customisations & Low-Friction Upstream Rebase Discipline",
+  "scope": {
+    "scan_dirs": [
+      "frontend",
+      "native-hs",
+      "jvm",
+      "patches"
+    ],
+    "patch_glob": "patches/**/*.patch",
+    "additive_namespaces": [
+      "GhcJvm.*",
+      "GHC.*"
+    ],
+    "hook_name_shape": "(Hook|Hooks|HookAdapter|Plugin).(hs|java), production sources only",
+    "thin_hook_shape": {
+      "removed_must_be_zero": true,
+      "max_hunks": 2,
+      "max_added": 15,
+      "requires_hook_mention": true
+    },
+    "excluded_dir_names": [
+      ".build",
+      ".git",
+      ".gradle",
+      ".worktrees",
+      "__pycache__",
+      "agent-scratch",
+      "corpus",
+      "fakes",
+      "fixtures",
+      "node_modules",
+      "observed",
+      "oracle",
+      "target"
+    ]
+  },
+  "budgets": {
+    "max_invasive_files": 24,
+    "max_invasive_hunks": 48,
+    "max_invasive_added": 300,
+    "max_invasive_removed": 40
+  },
+  "summary": {
+    "additive_new_module": 22,
+    "thin_hook_seam": 13,
+    "invasive_patch_files": 19,
+    "invasive_hunks": 42,
+    "invasive_added": 246,
+    "invasive_removed": 29,
+    "total_items": 54
+  },
+  "subsystems": {
+    "CAS": {
+      "additive_new_module": 2,
+      "thin_hook_seam": 2,
+      "invasive_files": 0,
+      "invasive_hunks": 0,
+      "invasive_added": 0,
+      "invasive_removed": 0
+    },
+    "PureTH": {
+      "additive_new_module": 1,
+      "thin_hook_seam": 1,
+      "invasive_files": 0,
+      "invasive_hunks": 0,
+      "invasive_added": 0,
+      "invasive_removed": 0
+    },
+    "PkgCas": {
+      "additive_new_module": 0,
+      "thin_hook_seam": 2,
+      "invasive_files": 0,
+      "invasive_hunks": 0,
+      "invasive_added": 0,
+      "invasive_removed": 0
+    },
+    "Ghcd": {
+      "additive_new_module": 0,
+      "thin_hook_seam": 0,
+      "invasive_files": 0,
+      "invasive_hunks": 0,
+      "invasive_added": 0,
+      "invasive_removed": 0
+    },
+    "Mstg": {
+      "additive_new_module": 0,
+      "thin_hook_seam": 3,
+      "invasive_files": 3,
+      "invasive_hunks": 7,
+      "invasive_added": 40,
+      "invasive_removed": 0
+    },
+    "CCS": {
+      "additive_new_module": 0,
+      "thin_hook_seam": 2,
+      "invasive_files": 0,
+      "invasive_hunks": 0,
+      "invasive_added": 0,
+      "invasive_removed": 0
+    },
+    "Frontend": {
+      "additive_new_module": 19,
+      "thin_hook_seam": 3,
+      "invasive_files": 16,
+      "invasive_hunks": 35,
+      "invasive_added": 206,
+      "invasive_removed": 29
+    }
+  },
+  "unparsed_patch_files": [],
+  "items": [
+    {
+      "path": "compiler/GHC/CmmToAsm.hs",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0003-compiler-cmmtoasm-arm32-wiring.patch",
+      "hunks": 1,
+      "added": 3,
+      "removed": 1
+    },
+    {
+      "path": "compiler/GHC/CmmToAsm/Dwarf/Constants.hs",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0003-compiler-cmmtoasm-arm32-wiring.patch",
+      "hunks": 3,
+      "added": 6,
+      "removed": 0
+    },
+    {
+      "path": "compiler/GHC/CmmToAsm/Dwarf/Types.hs",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0003-compiler-cmmtoasm-arm32-wiring.patch",
+      "hunks": 1,
+      "added": 1,
+      "removed": 0
+    },
+    {
+      "path": "compiler/GHC/CmmToAsm/PIC.hs",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0003-compiler-cmmtoasm-arm32-wiring.patch",
+      "hunks": 2,
+      "added": 15,
+      "removed": 0
+    },
+    {
+      "path": "compiler/GHC/CmmToAsm/Reg/Graph/TrivColorable.hs",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0003-compiler-cmmtoasm-arm32-wiring.patch",
+      "hunks": 1,
+      "added": 5,
+      "removed": 1
+    },
+    {
+      "path": "compiler/GHC/CmmToAsm/Reg/Linear.hs",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0003-compiler-cmmtoasm-arm32-wiring.patch",
+      "hunks": 1,
+      "added": 1,
+      "removed": 1
+    },
+    {
+      "path": "compiler/GHC/CmmToAsm/Reg/Linear/FreeRegs.hs",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0003-compiler-cmmtoasm-arm32-wiring.patch",
+      "hunks": 1,
+      "added": 1,
+      "removed": 1
+    },
+    {
+      "path": "compiler/GHC/CmmToAsm/Reg/Target.hs",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0003-compiler-cmmtoasm-arm32-wiring.patch",
+      "hunks": 5,
+      "added": 7,
+      "removed": 5
+    },
+    {
+      "path": "compiler/GHC/Driver/Backend.hs",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0003-compiler-cmmtoasm-arm32-wiring.patch",
+      "hunks": 2,
+      "added": 4,
+      "removed": 0
+    },
+    {
+      "path": "compiler/GHC/Driver/Backend.hs",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Mstg",
+      "source": "patches/ghc-9.14-mstg-driver/0001-driver-pipeline-mstg-cutover.patch",
+      "hunks": 2,
+      "added": 25,
+      "removed": 0
+    },
+    {
+      "path": "compiler/GHC/Driver/Flags.hs",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Mstg",
+      "source": "patches/ghc-9.14-mstg-driver/0001-driver-pipeline-mstg-cutover.patch",
+      "hunks": 3,
+      "added": 5,
+      "removed": 0
+    },
+    {
+      "path": "compiler/GHC/Driver/Pipeline/Execute.hs",
+      "class": "THIN_HOOK_SEAM",
+      "subsystem": "Mstg",
+      "source": "patches/ghc-9.14-mstg-driver/0001-driver-pipeline-mstg-cutover.patch",
+      "hunks": 1,
+      "added": 12,
+      "removed": 0
+    },
+    {
+      "path": "compiler/GHC/Driver/Session.hs",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Mstg",
+      "source": "patches/ghc-9.14-mstg-driver/0001-driver-pipeline-mstg-cutover.patch",
+      "hunks": 2,
+      "added": 10,
+      "removed": 0
+    },
+    {
+      "path": "compiler/ghc.cabal.in",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0003-compiler-cmmtoasm-arm32-wiring.patch",
+      "hunks": 2,
+      "added": 20,
+      "removed": 12
+    },
+    {
+      "path": "frontend/src/GhcJvm/Frontend/CoreSemCasHook.hs",
+      "class": "THIN_HOOK_SEAM",
+      "subsystem": "CAS",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "frontend/src/GhcJvm/Frontend/Export.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "frontend/src/GhcJvm/Frontend/Json.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
+      "class": "THIN_HOOK_SEAM",
+      "subsystem": "Mstg",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "frontend/src/GhcJvm/Frontend/Paths.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "frontend/src/GhcJvm/Frontend/PhaseHooks.hs",
+      "class": "THIN_HOOK_SEAM",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "frontend/src/GhcJvm/Frontend/PureThSplice.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "PureTH",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "frontend/src/GhcJvm/Frontend/S0Profile.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/driver/CasPhaseHookAdapter.java",
+      "class": "THIN_HOOK_SEAM",
+      "subsystem": "CAS",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/driver/CcsPhaseHookAdapter.java",
+      "class": "THIN_HOOK_SEAM",
+      "subsystem": "CCS",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/driver/CcsProfPhaseHook.java",
+      "class": "THIN_HOOK_SEAM",
+      "subsystem": "CCS",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPhaseHooks.java",
+      "class": "THIN_HOOK_SEAM",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasPhaseHook.java",
+      "class": "THIN_HOOK_SEAM",
+      "subsystem": "PkgCas",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java",
+      "class": "THIN_HOOK_SEAM",
+      "subsystem": "PureTH",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "libraries/ghc-platform/src/GHC/Platform/ArchOS.hs",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0001-ghc-toolchain-arm32-abi-fpu-idiv.patch",
+      "hunks": 1,
+      "added": 1,
+      "removed": 0
+    },
+    {
+      "path": "native-hs/core-sem-cas/GHC/Core/Cas/SemHash.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "CAS",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "native-hs/core-sem-cas/GHC/Driver/DeclScc.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "CAS",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "native-hs/mstg/StgToMstgThHook.hs",
+      "class": "THIN_HOOK_SEAM",
+      "subsystem": "Mstg",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "native-hs/pkg-cas/PkgCasPhaseHook.hs",
+      "class": "THIN_HOOK_SEAM",
+      "subsystem": "PkgCas",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/adapter/ac4_rerun.py",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/adapter/bundle.py",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/adapter/refuse.py",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/identity/boundary.py",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/identity/identity.py",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/plugin/Ac8Frontend.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/plugin/Ac8FrontendLoad.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/plugin/Ac8FrontendRw.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/plugin/Ac8FrontendTarget.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/plugin/Ac8Marker.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/plugin/Ac8Target.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/plugin/Ac8TcDefs.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/plugin/Ac8TcPlugin.hs",
+      "class": "THIN_HOOK_SEAM",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/plugin/Ac8TcTarget.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/sentinel/Sentinel.hs",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "patches/ghc/sentinel/observe.py",
+      "class": "ADDITIVE_NEW_MODULE",
+      "subsystem": "Frontend",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "rts-headers/include/stg/MachRegs/arm32.h",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0002-rts-soft-float-and-elf-prel-relocs.patch",
+      "hunks": 2,
+      "added": 4,
+      "removed": 2
+    },
+    {
+      "path": "rts/StgCRun.c",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0002-rts-soft-float-and-elf-prel-relocs.patch",
+      "hunks": 2,
+      "added": 3,
+      "removed": 2
+    },
+    {
+      "path": "rts/linker/Elf.c",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0002-rts-soft-float-and-elf-prel-relocs.patch",
+      "hunks": 2,
+      "added": 32,
+      "removed": 1
+    },
+    {
+      "path": "utils/ghc-toolchain/exe/Main.hs",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0001-ghc-toolchain-arm32-abi-fpu-idiv.patch",
+      "hunks": 7,
+      "added": 91,
+      "removed": 0
+    },
+    {
+      "path": "utils/ghc-toolchain/src/GHC/Toolchain/CheckArm.hs",
+      "class": "INVASIVE_PATCH",
+      "subsystem": "Frontend",
+      "source": "patches/ghc-9.14-arm32-ncg/0001-ghc-toolchain-arm32-abi-fpu-idiv.patch",
+      "hunks": 2,
+      "added": 12,
+      "removed": 3
+    }
+  ]
+}
