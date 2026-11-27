@@ -323,9 +323,32 @@ def _infer_open_todo_status(section: str, raw_line: str) -> str:
         return "BLOCKED"
     if "strictly isolated" in low_line:
         return "ISOLATED"
-    if "packaging & multi-platform distribution" in low_sec or "unstarted" in low_line:
+    unstarted_secs = (
+        "packaging & multi-platform distribution",
+        "upstream issues to file",
+        "post-alpha.1 hardening",
+        "stable-haskell & toolchain ergonomics",
+    )
+    if (any(s in low_sec for s in unstarted_secs)
+            or "unstarted" in low_line
+            or "wave 33 (" in low_line
+            or "benchmarks/suite/tier5" in low_line):
         return "UNSTARTED"
     return "IN PROGRESS"
+
+
+def _track_display_key(track: dict) -> tuple[int, int]:
+    st = str(track.get("status", ""))
+    if st == "DONE":
+        group = 3
+    elif st == "ISOLATED":
+        group = 2
+    elif st == "UNSTARTED":
+        group = 1
+    else:
+        group = 0
+    pri = {"P0": 0, "P1": 1, "P2": 2}.get(str(track.get("priority", "")), 3)
+    return (group, pri)
 
 
 def collect_todo(repo: Path) -> dict:
@@ -4137,7 +4160,7 @@ def render_tracks(ctx: dict) -> str:
         f'&middot; {b["dep_gated"]} DEP_GATED across {b["incomplete_tracks"]} '
         "incomplete tracks.</div>")
     rows = []
-    for t in tracks:
+    for t in sorted(tracks, key=_track_display_key):
         eng = float(t["engine_pct"])
         prod = float(t["prod_pct"])
         pri_pill = priority_pill(t.get("priority"))
@@ -4322,7 +4345,7 @@ def render_md(ctx: dict) -> str:
     lines += ["", "## Tracks (Engine % | Prod ghc and Corpus %)", "",
               "| Track | Status | Engine | Prod | Evidence | Blocker |",
               "| --- | --- | ---: | ---: | --- | --- |"]
-    for t in ctx["tracks"]:
+    for t in sorted(ctx["tracks"], key=_track_display_key):
         lines.append(
             f"| {t['title']} | {t['status']} | {float(t['engine_pct']):.0f}% | "
             f"{float(t['prod_pct']):.0f}% | {t['evidence']} | {t['blocker']} |")
