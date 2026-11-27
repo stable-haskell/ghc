@@ -14956,13 +14956,13 @@
         },
         {
           "file": "scripts/eco_ghcup.py",
-          "line": 1277,
+          "line": 1290,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/eco_ghcup.py",
-          "line": 1848,
+          "line": 2547,
           "role": "mention",
           "detail": "mention"
         },
