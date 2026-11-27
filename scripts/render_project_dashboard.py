@@ -1997,7 +1997,7 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
         else:
             tip = (f'{it["id"]}: {it["title"]} [{it["track_id"]} '
                    f'{it["priority"] or "n/a"} {it["resource_class"]} '
-                   f'{it["est_min"]}m] {it["window"]} on {it["lane"]}')
+                   f'{_gantt_dur_label(it)}] {it["window"]} on {it["lane"]}')
         parts.append(
             f'<clipPath id="{prefix}gclip{b}"><rect x="{x:.1f}" y="{y:.1f}" '
             f'width="{w:.1f}" height="18" rx="4"/></clipPath>')
@@ -2015,6 +2015,8 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
             f'data-p="{_esc(it["priority"] or "n/a")}" '
             f'data-rc="{_esc(it["resource_class"])}" '
             f'data-est="{int(it["est_min"])}" '
+            f'data-raw="{int(it.get("raw_est_min", it["est_min"]))}" '
+            f'data-cf="{float(it.get("cal_factor", 1.0)):.2f}" '
             f'data-win="{_esc(it["window"])}" '
             f'data-lane="{_esc(it["lane"])}"><title>{_esc(tip)}</title></rect>')
         if fill == "gb-flight":
@@ -2187,9 +2189,15 @@ def render_gantt_section(ctx: dict) -> str:
             f"&middot; {_esc(str(calib.get('under_estimated', 0)))} "
             "under-estimated)</summary>"
             f"<ul>{''.join(rows)}</ul><p>{miss_line}</p></details>")
+    calibrated = any(isinstance(i, dict)
+                     and i.get("cal_factor", 1.0) != 1.0 for i in items)
+    self_pill = (
+        f'<span class="pill violet">Self-Calibrated Makespan: '
+        f'{makespan_h:.1f}h</span>' if calibrated else "")
     pills = (
         '<div class="hm-pills">'
         f'<span class="pill amber">Est. Makespan: {makespan_h:.1f}h</span>'
+        f"{self_pill}"
         f"{calib_pill}"
         f'<span class="pill blue">Total Work: {total_h:.1f}h</span>'
         f'<span class="pill green">Effective Parallelism: '
@@ -2364,6 +2372,47 @@ def _gantt_est(value: object) -> int:
     return 0
 
 
+# Note [Self-calibrating Gantt durations]: when estimate-calibration data
+# is passed to compute_gantt_schedule, each future slice's raw estimate is
+# scaled by its resource class's median actual/est ratio (clamped to
+# 0.40x..2.50x, minimum 5 minutes). Classes with fewer than 3 samples or
+# a non-positive/non-finite median stay at 1.0x, and zero/invalid raw
+# estimates keep their legacy zero-duration ticks, so corrupt calibration
+# input can only shrink the adjustment, never crash the schedule.
+def _calibration_factor(calibration: dict | None, rclass: str) -> float:
+    """Per-class duration scale factor; 1.0 when unknown or untrusted."""
+    try:
+        per = (calibration or {}).get("per_class") or {}
+        entry = per.get(rclass) or {}
+        samples = int(entry.get("samples") or 0)
+        median = float(entry.get("median_ratio"))
+    except (TypeError, ValueError):
+        return 1.0
+    if samples < 3 or not math.isfinite(median) or median <= 0:
+        return 1.0
+    return max(0.40, min(2.50, median))
+
+
+def _gantt_dur_label(item: dict) -> str:
+    """Human duration label, e.g. ``24m (raw 45m · M 0.53x)`` when scaled."""
+    try:
+        est = int(item.get("est_min", 0))
+    except (TypeError, ValueError):
+        est = 0
+    try:
+        raw = int(item.get("raw_est_min", est))
+    except (TypeError, ValueError):
+        raw = est
+    try:
+        factor = float(item.get("cal_factor", 1.0))
+    except (TypeError, ValueError):
+        factor = 1.0
+    if factor != 1.0 and raw != est:
+        return (f"{est}m (raw {raw}m · "
+                f"{item.get('resource_class')} {factor:.2f}x)")
+    return f"{est}m"
+
+
 def _fmt_offset(mins: int) -> str:
     mins = max(0, int(mins))
     return f"+{mins // 60}h{mins % 60:02d}m"
@@ -2373,7 +2422,8 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
                            local_h_slots: int = 1, remote_x_slots: int = 2,
                            now: datetime.datetime | None = None,
                            past_records: list[dict] | None = None,
-                           lookback_min: int = 360) -> dict:
+                           lookback_min: int = 360,
+                           calibration: dict | None = None) -> dict:
     """Schedule non-DONE tracks' remaining slices onto capacity lanes.
 
     Returns items with ``start_min``/``end_min``/``lane``/``is_critical``
@@ -2386,6 +2436,13 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
     ``[start_min, end_min]`` offsets (clamped to ``[-lookback_min, 0]``)
     as ``past_items`` with ``state DONE`` / ``is_past True``; otherwise
     ``past_items`` is empty and ``lookback_min`` is 0.
+
+    When ``calibration`` (``collect_estimate_calibration`` output) is
+    given, each future slice's estimate is scaled by its resource-class
+    median ratio (See Note [Self-calibrating Gantt durations]); every
+    item then carries ``raw_est_min`` alongside ``est_min`` and
+    ``cal_factor``. Without calibration every factor is 1.0 and ``est_min``
+    keeps its legacy raw value.
     """
     lm_n = max(1, int(local_lm_slots)) if isinstance(local_lm_slots, int) \
         and not isinstance(local_lm_slots, bool) else 6
@@ -2415,6 +2472,12 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
                 continue
             rc = m.get("resource_class")
             rc = rc if rc in RESOURCE_CLASSES else "L"
+            raw = _gantt_est(m.get("est_min"))
+            factor = _calibration_factor(calibration, rc)
+            if raw > 0 and factor != 1.0:
+                dur = max(5, int(round(raw * factor)))
+            else:
+                dur = raw
             nodes[(tid, m["id"])] = {
                 "track_id": tid,
                 "track_title": str(t.get("short_title") or t.get("title", tid)),
@@ -2422,7 +2485,9 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
                 "state": m.get("state") if m.get("state") in STATES
                 else "DEP_GATED",
                 "dep": m.get("dep"), "priority": pri,
-                "resource_class": rc, "dur": _gantt_est(m.get("est_min")),
+                "resource_class": rc, "raw_est_min": raw,
+                "est_min": dur, "dur": dur,
+                "cal_factor": round(factor, 2),
             }
     by_track: dict[str, list[tuple[str, str]]] = {}
     for key in nodes:
@@ -2578,7 +2643,9 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
             "id": s["id"], "title": s["title"], "track_id": s["track_id"],
             "track_title": s["track_title"], "priority": s["priority"],
             "state": s["state"], "resource_class": s["resource_class"],
-            "est_min": s["dur"], "start_min": st, "end_min": en,
+            "est_min": s["dur"], "raw_est_min": s["raw_est_min"],
+            "cal_factor": s["cal_factor"],
+            "start_min": st, "end_min": en,
             "ready_min": ready_of.get(key, 0),
             "lane": lane_of.get(key, lanes["lm"][0]),
             "is_critical": bool(critical[key]),
@@ -2866,7 +2933,8 @@ def build_context(repo: Path, probe: bool,
     except (OSError, ValueError):
         past_records = None
     ctx["gantt"] = compute_gantt_schedule(
-        ctx["tracks"], now=generated_dt, past_records=past_records)
+        ctx["tracks"], now=generated_dt, past_records=past_records,
+        calibration=ctx["calibration"])
     counts = Counter()
     for t in ctx["tracks"]:
         for m in t.get("missing_to_100", []):
@@ -3229,7 +3297,7 @@ var gAct=null;function gReset(){if(gAct){var a=gAct;gAct=null;[a.b,a.s.c].concat
 document.querySelectorAll('.gantt-bar').forEach(function(b){var d=b.dataset,s={c:null,o:[],l:null},n=b.previousElementSibling;if(n&&String(n.tagName).toLowerCase()==='clippath')s.c=n.firstChild;n=b.nextElementSibling;for(var i=0;n&&i<4;n=n.nextElementSibling,i++){if(n.classList.contains('gantt-flight-stripes')||n.classList.contains('gantt-progress'))s.o.push(n);else if(n.classList.contains('gantt-bar-label')){s.l=n;break}else if(n.classList.contains('gantt-bar'))break}
 function enter(e){if(gAct&&gAct.b===b){place(gTip,e.clientX,e.clientY);return}gReset();gAct={b:b,s:s};var svg=b.ownerSVGElement,vb=svg&&svg.viewBox?svg.viewBox.baseVal.width:0;if(b.dataset.ow===undefined){b.dataset.ow=b.getAttribute('width');if(s.c)s.c.dataset.ow=s.c.getAttribute('width');s.o.forEach(function(q){q.dataset.ow=q.getAttribute('width')})}var full=d.t||'',nw=Math.max(parseFloat(b.dataset.ow),full.length*6.0+16);if(vb)nw=Math.min(nw,vb-8-parseFloat(b.getAttribute('x')));[b,s.c].concat(s.o).forEach(function(q){if(q)q.setAttribute('width',nw.toFixed(1))});if(s.l)s.l.textContent=full;
 var dp=(d.deps||'').split(',').filter(Boolean),ub=(d.unblocks||'').split(',').filter(Boolean),k={};k[d.key]=1;dp.concat(ub).forEach(function(x){k[x]=1});svg.querySelectorAll('.gantt-bar').forEach(function(m){m.style.opacity=k[m.dataset.key]?'1':'0.25'});svg.querySelectorAll('.gantt-dep').forEach(function(p){var h=p.dataset.from===d.key||p.dataset.to===d.key;p.style.opacity=h?'1':'0.08';p.style.strokeWidth=h?'1.8':'';p.style.stroke=h?'var(--accent-active)':''});
-gTip.innerHTML='<div class="ct-subj">'+esc(d.id)+'</div><div>'+esc(full)+'</div><div class="ct-meta"><span>'+esc(d.tr)+'</span><span>'+esc(d.p)+'</span><span>'+esc(d.rc)+' - '+esc(d.est)+'m</span></div><div class="mono">'+esc(d.win)+' on '+esc(d.lane)+'</div><div>Depends on: '+esc(dp.join(', ')||'none')+'</div><div>Unblocks: '+esc(ub.join(', ')||'none')+'</div>';place(gTip,e.clientX,e.clientY)}
+gTip.innerHTML='<div class="ct-subj">'+esc(d.id)+'</div><div>'+esc(full)+'</div><div class="ct-meta"><span>'+esc(d.tr)+'</span><span>'+esc(d.p)+'</span><span>'+esc(d.rc)+' - '+esc(d.est)+'m'+(((parseFloat(d.cf)||1)!==1)?' (raw '+esc(d.raw)+'m \u00b7 '+esc(d.rc)+' '+esc(d.cf)+'x)':'')+'</span></div><div class="mono">'+esc(d.win)+' on '+esc(d.lane)+'</div><div>Depends on: '+esc(dp.join(', ')||'none')+'</div><div>Unblocks: '+esc(ub.join(', ')||'none')+'</div>';place(gTip,e.clientX,e.clientY)}
 b.addEventListener('mouseenter',enter);b.addEventListener('mousemove',function(e){if(!gAct||gAct.b!==b)enter(e);else place(gTip,e.clientX,e.clientY)});b.addEventListener('mouseleave',gReset)});document.querySelectorAll('#gantt-lane svg,#gantt-track svg').forEach(function(sv){sv.addEventListener('mouseleave',gReset)});
 function tickNow(){var now=Date.now()/1000;document.querySelectorAll('.gantt-now').forEach(function(el){var a=+el.dataset.anchor,x0=+el.dataset.x0,hp=+el.dataset.hpx,xm=+el.dataset.xmax;if(!a||!hp)return;var x=Math.max(x0,Math.min(x0+(now-a)/3600*hp,xm));el.setAttribute('x1',x.toFixed(1));el.setAttribute('x2',x.toFixed(1));var dot=el.nextElementSibling;if(dot&&dot.classList.contains('gantt-now-dot'))dot.setAttribute('cx',x.toFixed(1))});document.querySelectorAll('.gantt-progress').forEach(function(r){var s=+r.dataset.startEpoch,e=+r.dataset.endEpoch,f=+r.dataset.fullW;if(!(e>s)||!f)return;var q=Math.min(1,Math.max(0.06,(now-s)/(e-s)));r.setAttribute('width',(f*q).toFixed(1))})}tickNow();setInterval(tickNow,15000);
 var lr=document.getElementById('live-refresh');
@@ -3866,7 +3934,7 @@ def render_md(ctx: dict) -> str:
         lines.append(
             f"- {it['track_id']}/{it['id']}: {it['window']} on {it['lane']} "
             f"[{it['priority'] or 'n/a'} {it['resource_class']} "
-            f"{it['est_min']}m]{crit}")
+            f"{_gantt_dur_label(it)}]{crit}")
     lines.append("")
     lines += ["## Recent master Landings", ""]
     for cmt in ctx["commits"]["recent"][:36]:

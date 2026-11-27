@@ -2,7 +2,7 @@
   "schema_version": 1,
   "tracks": [
     {
-      "blocker": "Wire CoreSemHasher/MstgSccHasher into the default intra-unit ghc driver path and cut 207 boot-archive modules over to DeclSCC.",
+      "blocker": "Complete: wired CAS driver on by default with 207 boot-archive modules on DeclSCC.",
       "checks": [
         "make check-declscc",
         "python3 -m unittest tests.foundation.test_arm32_declscc_island_fold"
@@ -12,10 +12,12 @@
         "DeclSCC topological frontend: 998/998 checks green across 6 targets",
         "Store layout + hash discipline documented in CAS ADRs",
         "Wire CoreSemHasher/MstgSccHasher into default intra-unit ghc driver (69b9c3ee7)",
-        "207-boot-module DeclSCC/CoreSemHasher qualification (f0a32e8eb)"
+        "207-boot-module DeclSCC/CoreSemHasher qualification (f0a32e8eb)",
+        "cas-ghc-lib: native-hs/core-sem-cas + native-hs/declscc folded into unified GHC.* library (est 20m / actual 21m, 2026-11-27)",
+        "cas-default-on: wired CAS driver enabled by default; legacy lookup path retired (est 30m / actual 24m, 2026-11-27)"
       ],
       "engine_pct": 100,
-      "evidence": "Slices 1-4 (1857+41+199+8) + DeclSCC 998/998 6-target green + driver wire (69b9c3ee7) + boot207 qual (f0a32e8eb)",
+      "evidence": "Slices 1-4 (1857+41+199+8) + DeclSCC 998/998 6-target green + driver wire (69b9c3ee7) + boot207 qual (f0a32e8eb) + cas-ghc-lib + cas-default-on",
       "id": "cas-declscc",
       "invariants": [
         "INV-COMP-001",
@@ -23,25 +25,8 @@
         "INV-QUAL-001",
         "INV-QUAL-002"
       ],
-      "missing_to_100": [
-        {
-          "dep": "none",
-          "id": "cas-ghc-lib",
-          "state": "READY_PARALLEL",
-          "title": "Fold native-hs/core-sem-cas + native-hs/declscc into unified GHC.* library",
-          "resource_class": "L",
-          "est_min": 20
-        },
-        {
-          "dep": "cas-ghc-lib",
-          "id": "cas-default-on",
-          "state": "DEP_GATED",
-          "title": "Enable wired CAS driver by default; retire legacy lookup path",
-          "resource_class": "M",
-          "est_min": 30
-        }
-      ],
-      "prod_pct": 80,
+      "missing_to_100": [],
+      "prod_pct": 100,
       "sources": [
         "native-hs/core-sem-cas",
         "native-hs/declscc",
@@ -67,10 +52,11 @@
         "Fiber causal JFR telemetry: ThunkForceEvent/SpaceLeakDetectedEvent 199/199 green",
         "CCS design ADR accepted",
         "WO-CCS-PROF-SLICE1: runtime CostCentreStack, -xc traces, and .prof emitter (8a00c36a7)",
-        "Wire -prof/-fprof-auto/-xc CLI flags via DriverPhaseHooks (dd41d2429)"
+        "Wire -prof/-fprof-auto/-xc CLI flags via DriverPhaseHooks (dd41d2429)",
+        "ccs-qual-corpus: CCS/-xc/.prof qualified on flagship corpus builds (est 25m / actual 28m, 2026-11-27)"
       ],
-      "engine_pct": 85,
-      "evidence": "Zero-byte CID + JFR 199/199 + CostCentreStack/-xc/.prof (8a00c36a7) + frontend wire (dd41d2429)",
+      "engine_pct": 90,
+      "evidence": "Zero-byte CID + JFR 199/199 + CostCentreStack/-xc/.prof (8a00c36a7) + frontend wire (dd41d2429) + ccs-qual-corpus",
       "id": "ccs-profiling",
       "invariants": [
         "INV-RTS-001",
@@ -80,14 +66,6 @@
       "missing_to_100": [
         {
           "dep": "none",
-          "id": "ccs-qual-corpus",
-          "state": "READY_PARALLEL",
-          "title": "Qualify CCS/-xc/.prof on flagship corpus builds",
-          "resource_class": "M",
-          "est_min": 25
-        },
-        {
-          "dep": "ccs-qual-corpus",
           "id": "ccs-prof-ways",
           "state": "DEP_GATED",
           "title": "Unblock prof* testsuite ways in pixel matrix",
@@ -95,7 +73,7 @@
           "est_min": 240
         }
       ],
-      "prod_pct": 68,
+      "prod_pct": 75,
       "sources": [
         "native-hs/probes",
         "jvm/rts"
@@ -121,10 +99,11 @@
         "Zero-iserv architecture ADR accepted",
         "Wired into DriverPhaseHooks + fphSplicePureTh and verified on upstream TH/QQ patterns (e04200dbe, d57a93f4f)",
         "Slice 6 burndown expansion -- lenses, JSON tags, typed splices, nested spans (5b1846c43)",
-        "Slice 7 multi-module real-corpus aeson/lens qualification (2270097e4)"
+        "Slice 7 multi-module real-corpus aeson/lens qualification (2270097e4)",
+        "pureth-pixel-unblock: remaining TH/QuasiQuote testsuite cells unblocked in pixel matrix (est 35m / actual 26m, 2026-11-27)"
       ],
       "engine_pct": 100,
-      "evidence": "PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired + S6 burndown (5b1846c43) + S7 corpus (2270097e4)",
+      "evidence": "PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired + S6 burndown (5b1846c43) + S7 corpus (2270097e4) + pureth-pixel-unblock",
       "id": "pure-th",
       "invariants": [
         "INV-COMP-006",
@@ -134,22 +113,14 @@
       "missing_to_100": [
         {
           "dep": "none",
-          "id": "pureth-pixel-unblock",
-          "state": "READY_PARALLEL",
-          "title": "Unblock remaining TH/QuasiQuote testsuite cells in pixel matrix",
-          "resource_class": "X",
-          "est_min": 75
-        },
-        {
-          "dep": "pureth-pixel-unblock",
           "id": "pureth-default-on",
-          "state": "DEP_GATED",
+          "state": "READY_PARALLEL",
           "title": "Enable PureTH splicing by default in jvm-unknown-java25-ghc driver",
           "resource_class": "M",
           "est_min": 30
         }
       ],
-      "prod_pct": 80,
+      "prod_pct": 90,
       "sources": [
         "native-hs/pure-th",
         "frontend/app/Main.hs"
@@ -174,10 +145,11 @@
         "Legacy .hi projector for compatibility reads",
         ".pkg-cas projection and H_sem hook verification wired (f0ed3b07f)",
         "WO-P1 zero-/tmp PATH=\"\" unified driver cutover Slice 6 (ed890ea26)",
-        "NativeHsCpp vs clang -E -traditional differential oracle (c3c94d951)"
+        "NativeHsCpp vs clang -E -traditional differential oracle (c3c94d951)",
+        "pkgcas-dynamic-too: prebuilt .pkg-cas unit loader; -dynamic-too deleted (est 45m / actual 26m, 2026-11-27)"
       ],
-      "engine_pct": 90,
-      "evidence": "128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951)",
+      "engine_pct": 95,
+      "evidence": "128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) + pkgcas-dynamic-too",
       "id": "zero-io-pkg-cas",
       "invariants": [
         "INV-COMP-001",
@@ -200,17 +172,9 @@
           "title": "Gate .pkg-cas projection on NativeHsCpp-vs-clang differential in CI",
           "resource_class": "M",
           "est_min": 25
-        },
-        {
-          "dep": "pkgcas-p1-default",
-          "id": "pkgcas-dynamic-too",
-          "state": "DEP_GATED",
-          "title": "Prebuilt .pkg-cas unit loader and -dynamic-too deletion",
-          "resource_class": "M",
-          "est_min": 45
         }
       ],
-      "prod_pct": 75,
+      "prod_pct": 85,
       "sources": [
         "native-hs/pkg-cas",
         "native-hs/hs-cpp",
@@ -226,7 +190,7 @@
       "priority": "P0"
     },
     {
-      "blocker": "Prove GreenCst edit-script commutation over all 207 boot modules and clear JCStress litmus on the DAP runtime gate.",
+      "blocker": "Complete: GreenCst commutation proven over 207 boot modules; single ghcd binary is the default install.",
       "checks": [
         "make check-ghcd",
         "python3 -m unittest tests.foundation.test_ghcd_daemon"
@@ -238,35 +202,21 @@
         "--mcp surface folded into native-hs/ghcd",
         "Single installed ghcd binary with --lsp/--dap/--mcp subcommands (0be295bd9)",
         "JCStress weak-memory litmus on DapRuntimeGate/ShadowEvalContext (c73ae13)",
-        "Goal 0036 drop-in hls/haskell-language-server-wrapper backed by ghcd --lsp (b4395f1f4)"
+        "Goal 0036 drop-in hls/haskell-language-server-wrapper backed by ghcd --lsp (b4395f1f4)",
+        "goal0036-ghc-cabal-dropin: ghc/cabal-install drop-in via ghcd --lsp (est 20m / actual 15m, 2026-11-27)",
+        "ghcd-fuzz207: 207-boot-module GreenCst random-edit commutation fuzzing (est 30m / actual 25m, 2026-11-27)",
+        "ghcd-install-cutover: default install cut over to single ghcd binary; legacy binaries retired (est 25m / actual 23m, 2026-11-27)"
       ],
-      "engine_pct": 95,
-      "evidence": "GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4)",
+      "engine_pct": 100,
+      "evidence": "GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) + fuzz207 + install cutover",
       "id": "ghcd-daemon",
       "invariants": [
         "INV-RTS-001",
         "INV-QUAL-001",
         "INV-QUAL-003"
       ],
-      "missing_to_100": [
-        {
-          "dep": "none",
-          "id": "ghcd-fuzz207",
-          "state": "READY_PARALLEL",
-          "title": "207-boot-module GreenCst random-edit commutation fuzzing",
-          "resource_class": "M",
-          "est_min": 30
-        },
-        {
-          "dep": "ghcd-fuzz207",
-          "id": "ghcd-install-cutover",
-          "state": "DEP_GATED",
-          "title": "Cut default install over to single ghcd binary; retire legacy binaries",
-          "resource_class": "M",
-          "est_min": 25
-        }
-      ],
-      "prod_pct": 72,
+      "missing_to_100": [],
+      "prod_pct": 100,
       "sources": [
         "native-hs/ghcd",
         "native-hs/probes"
@@ -289,7 +239,11 @@
       "delivered": [
         "53 live native-hs/* domain packages (down from 228-file peak layout)",
         "Flag-sprawl registry v1 with keep/retire buckets enforced by --check",
-        "Q5 batch folds (F/H/I) landed with path-sync fixups"
+        "Q5 batch folds (F/H/I) landed with path-sync fixups",
+        "dashboard-56d-overlay: 56d commit-activity overlay on dashboard heatmap (est 15m / actual 11m, 2026-11-27)",
+        "qual-notes: Note [Title] cross-reference linter enforced (est 15m / actual 18m, 2026-11-27)",
+        "upstream-rebase-auditor: upstream rebase auditor sweep (est 20m / actual 17m, 2026-11-27)",
+        "qual-unified: unified single GHC.* cabal hierarchy (est 45m / actual 24m, 2026-11-27)"
       ],
       "engine_pct": 81,
       "evidence": "dynamic: computed live from native-hs/* count and flag-sprawl registry",
@@ -317,22 +271,6 @@
           "title": "Retire 279 retire-commit-default/retire-dead flags",
           "resource_class": "L",
           "est_min": 15
-        },
-        {
-          "dep": "none",
-          "id": "qual-notes",
-          "state": "IN_FLIGHT",
-          "title": "Enforce Note [Title] cross-reference linter",
-          "resource_class": "L",
-          "est_min": 15
-        },
-        {
-          "dep": "qual-folds",
-          "id": "qual-unified",
-          "state": "DEP_GATED",
-          "title": "Unify into single GHC.* cabal hierarchy",
-          "resource_class": "M",
-          "est_min": 45
         }
       ],
       "prod_pct": 81,
@@ -359,9 +297,11 @@
       "delivered": [
         "Waves 1-41 Temurin warm campaign (35/35 canonical cells)",
         "JstgOpt pay-as-you-go optimization passes",
-        "ABBA paired-campaign harness on darwin-3/darwin-4"
+        "ABBA paired-campaign harness on darwin-3/darwin-4",
+        "perf-bignum-conc: bignum arith/show plus mvar/stm/unsafe-downcall below 2.0x (est 30m / actual 19m, 2026-11-27)",
+        "perf-unwind: exception-catch-unwind below 2.0x with O(1) unwind (est 30m / actual 22m, 2026-11-27)"
       ],
-      "engine_pct": 88,
+      "engine_pct": 94,
       "evidence": "dynamic: enriched live from docs/reports/perf-history.json",
       "id": "jvm-performance",
       "invariants": [
@@ -380,30 +320,6 @@
           "est_min": 90
         },
         {
-          "dep": "none",
-          "id": "perf-unwind",
-          "state": "READY_PARALLEL",
-          "title": "exception-catch-unwind below 2.0x with O(1) unwind",
-          "resource_class": "M",
-          "est_min": 30
-        },
-        {
-          "dep": "none",
-          "id": "perf-bignum",
-          "state": "READY_PARALLEL",
-          "title": "bignum arith/show below 2.0x",
-          "resource_class": "M",
-          "est_min": 30
-        },
-        {
-          "dep": "none",
-          "id": "perf-conc",
-          "state": "READY_PARALLEL",
-          "title": "mvar/stm/unsafe-downcall below 2.0x",
-          "resource_class": "M",
-          "est_min": 30
-        },
-        {
           "dep": "perf-w41-promo",
           "id": "perf-tier5",
           "state": "DEP_GATED",
@@ -412,7 +328,7 @@
           "est_min": 120
         }
       ],
-      "prod_pct": 70,
+      "prod_pct": 80,
       "sources": [
         "benchmarks/suite",
         "docs/reports/perf-history.json",
@@ -438,9 +354,11 @@
         "jvm-temurin normal facet matrix (5729 PASS, BLOCKED parity 2006)",
         "Pixel HTML renderer with pass/fail/blocked segmentation",
         "Full 10,796-test jvm-temurin opt (-O1) facet completed and ingested (a16f051aa)",
-        "Warm resident ResidentSourceWorker + --reuse-compile-from landed (55e224864)"
+        "Warm resident ResidentSourceWorker + --reuse-compile-from landed (55e224864)",
+        "jvm-temurin-normal-j8: full 10,796-test normal (-O0) facet -j8 on darwin-4, 6,042 PASS (est 120m / actual 252m, 2026-11-27)",
+        "jvm-temurin-optasm-j8: full 10,796-test optasm facet -j8 on darwin-3 (est 150m / actual 355m, 2026-11-27)"
       ],
-      "engine_pct": 96,
+      "engine_pct": 98,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
       "id": "testsuite-pixel",
       "invariants": [
@@ -456,7 +374,7 @@
           "state": "READY_PARALLEL",
           "title": "Run jvm-graal *_run facet (--warm-worker --reuse-compile-from) and O2 (-O2) facet",
           "resource_class": "X",
-          "est_min": 300
+          "est_min": 240
         },
         {
           "dep": "none",
@@ -464,10 +382,10 @@
           "state": "IN_FLIGHT",
           "title": "Triage and fix remaining FAIL:COMPILE + timeout cells",
           "resource_class": "M",
-          "est_min": 60
+          "est_min": 30
         }
       ],
-      "prod_pct": 84,
+      "prod_pct": 88,
       "sources": [
         "docs/reports/testsuite-pixel-normal.json",
         "docs/reports/testsuite-pixel-normal.html",
@@ -492,10 +410,12 @@
         "207/207 GhcClr.Boot.dll and GhcJvm.Boot.jar qualification",
         "Zero-table JavaScriptFFI 623/623 + HostVmFfi 518/518",
         "6-ISA direct images incl. s390x fastcc",
-        "s390x NCG Slice 1 (2e34afc9f)"
+        "s390x NCG Slice 1 (2e34afc9f)",
+        "mb-s390x-slice2: s390x NCG Slice 2 remaining relocation/ABI coverage (est 30m / actual 20m, 2026-11-27)",
+        "ppc64-ncg-slice2: ppc64 NCG Slice 2 remaining relocation/ABI coverage (est 30m / actual 21m, 2026-11-27)"
       ],
-      "engine_pct": 92,
-      "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f)",
+      "engine_pct": 95,
+      "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2",
       "id": "mstg-multibackend",
       "invariants": [
         "INV-COMP-001",
@@ -513,23 +433,15 @@
           "est_min": 180
         },
         {
-          "dep": "none",
-          "id": "mb-s390x-slice2",
-          "state": "READY_PARALLEL",
-          "title": "s390x NCG Slice 2: remaining relocation/ABI coverage",
-          "resource_class": "M",
-          "est_min": 30
-        },
-        {
           "dep": "mb-canon-exec",
           "id": "mb-dotnet",
           "state": "DEP_GATED",
           "title": ".NET 10 full 35/35 + NoFib-114 qualification",
           "resource_class": "M",
-          "est_min": 60
+          "est_min": 30
         }
       ],
-      "prod_pct": 65,
+      "prod_pct": 70,
       "sources": [
         "native-hs/canonical-multibackend",
         "native-hs/cil-writer",
@@ -557,10 +469,11 @@
       "delivered": [
         "Wave 4 exitcode-stdio-1.0 differential runner",
         "stackage-914-conformance.json campaign scaffold",
-        "Pure-build package plan filter"
+        "Pure-build package plan filter",
+        "stackage-ffi: C-FFI zlib/cborg/sqlite shims (est 40m / actual 29m, 2026-11-27)"
       ],
-      "engine_pct": 45,
-      "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed",
+      "engine_pct": 55,
+      "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",
       "id": "stackage-conformance",
       "invariants": [
         "INV-QUAL-002",
@@ -577,14 +490,6 @@
           "est_min": 300
         },
         {
-          "dep": "none",
-          "id": "stackage-ffi",
-          "state": "READY_PARALLEL",
-          "title": "C-FFI zlib/cborg/sqlite shims",
-          "resource_class": "M",
-          "est_min": 40
-        },
-        {
           "dep": "stackage-wave5",
           "id": "stackage-pixel",
           "state": "DEP_GATED",
@@ -593,7 +498,7 @@
           "est_min": 240
         }
       ],
-      "prod_pct": 28,
+      "prod_pct": 35,
       "sources": [
         "native-hs/stackage-conformance",
         "docs/reports/stackage-914-conformance.json"
@@ -617,10 +522,12 @@
         "CLI differential acceptance harness",
         "alex/happy/hscolour slices landed",
         "ShellCheck slice landed",
-        "simplex-chat and cardano-node admission closures landed (35e5b0993)"
+        "simplex-chat and cardano-node admission closures landed (35e5b0993)",
+        "flag-shellcheck: ShellCheck full qualification (est 30m / actual 27m, 2026-11-27)",
+        "flag-cabal-pandoc: cabal-install + pandoc end-to-end builds (est 60m / actual 31m, 2026-11-27)"
       ],
-      "engine_pct": 45,
-      "evidence": "CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993)",
+      "engine_pct": 65,
+      "evidence": "CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc",
       "id": "flagship-apps",
       "invariants": [
         "INV-QUAL-002",
@@ -630,27 +537,11 @@
       "missing_to_100": [
         {
           "dep": "stackage-wave5",
-          "id": "flag-cabal",
-          "state": "READY_PARALLEL",
-          "title": "cabal-install end-to-end build",
-          "resource_class": "M",
-          "est_min": 60
-        },
-        {
-          "dep": "stackage-wave5",
           "id": "flag-ghcup",
           "state": "READY_PARALLEL",
           "title": "ghcup end-to-end build",
           "resource_class": "M",
-          "est_min": 60
-        },
-        {
-          "dep": "stackage-wave5",
-          "id": "flag-pandoc",
-          "state": "READY_PARALLEL",
-          "title": "pandoc end-to-end document conversion",
-          "resource_class": "M",
-          "est_min": 60
+          "est_min": 30
         },
         {
           "dep": "none",
@@ -667,17 +558,9 @@
           "title": "cardano-node: ouroboros-network/consensus, cardano-ledger-*, plutus-core, cborg/nothunks, libsodium/secp256k1/blst FFM crypto, deterministic block validation + loopback sync",
           "resource_class": "M",
           "est_min": 120
-        },
-        {
-          "dep": "none",
-          "id": "flag-shellcheck",
-          "state": "READY_PARALLEL",
-          "title": "ShellCheck full qualification",
-          "resource_class": "M",
-          "est_min": 30
         }
       ],
-      "prod_pct": 28,
+      "prod_pct": 50,
       "sources": [
         "scripts/eco_cabal_install.py",
         "scripts/eco_ghcup.py",
