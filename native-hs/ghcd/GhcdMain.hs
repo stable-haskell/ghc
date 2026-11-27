@@ -29,14 +29,18 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
                   isEOF, stdin, stdout, stderr, hPutStr)
 
 import GreenCst (chunkModule, renderGreenCst)
-import LspServer (RenameRefusal (..), emptyWorkspace, handleJson,
+import LspServer (CodeAction (..), RenameRefusal (..),
+                      WatchedDelta (..),
+                      emptyWorkspace, handleJson,
                       isExitRequest, newServer, workspaceAddFile,
-                      workspaceApplyDeclEdit, workspaceCallIncoming,
+                      workspaceApplyCodeAction, workspaceApplyDeclEdit,
+                      workspaceApplyWatchedDelta, workspaceCallIncoming,
                       workspaceCallOutgoing, workspaceCallPrepare,
-                      workspaceCompletionAt, workspaceDefinitionAt,
+                      workspaceCodeActions, workspaceCompletionAt,
+                      workspaceDefinitionAt,
                       workspaceDiagnostics, workspaceDiagnosticsFor,
                       workspaceDocumentSymbols, workspaceHoverAt,
-                      workspacePlanEdit,
+                      workspacePlanEdit, workspacePlanWatchedDelta,
                       workspacePrepareRename, workspacePrepareRenameIn,
                       workspaceReferencesAt, workspaceRefreshDiagnostics,
                       workspaceRename, workspaceSignatureHelpAt,
@@ -1273,6 +1277,100 @@ selfCheck = do
                        == Left ("shadow-too-deep: "
                                 ++ "eval_shadow refuses nesting past the depth limit")
             in (typeOk, shadowOk, failOk)
+      slice13Ws =
+        workspaceAddFile
+          (workspaceAddFile
+            (workspaceAddFile emptyWorkspace 1 "module Lib\nhelper = 1\nunused = 2\n" []
+              [Decl "helper" (Just "Int") SigComplete True "1" Nothing [] False False False
+              ,Decl "unused" (Just "Int") SigComplete True "2" Nothing [] False False False]
+              [] [])
+            2 "module Main\nimport Lib\nmain = helper\n" []
+              [Decl "main" Nothing SigComplete False "helper" Nothing [] False False False]
+              [("main", "helper")] [])
+          3 "module Other\nother = helper\n" []
+            [Decl "other" Nothing SigComplete False "helper" Nothing [] False False False]
+            [("other", "helper")] []
+      slice13LibDs =
+        [Decl "helper" (Just "Int") SigComplete True "1" Nothing [] False False False
+        ,Decl "unused" (Just "Int") SigComplete True "2" Nothing [] False False False]
+      slice13MainDs =
+        [Decl "main" Nothing SigComplete False "helper" Nothing [] False False False]
+      slice13OtherDs =
+        [Decl "other" Nothing SigComplete False "helper" Nothing [] False False False]
+      slice13ActOk =
+        case workspaceCodeActions slice13Ws 3 1 0 2 20 of
+          Right as -> any ((== "add-import:Lib:helper") . caId) as
+                      && map caId as == sort (map caId as)
+                      && all ((== "quickfix") . caKind) as
+          Left _e -> False
+        && case workspaceCodeActions slice13Ws 1 1 0 3 20 of
+             Right as -> any ((== "remove-binding:unused") . caId) as
+             Left _e -> False
+      slice13ApplyOk =
+        case workspaceApplyCodeAction slice13Ws 3 "add-import:Lib:helper" of
+          Right (dirty, wsAfter) ->
+            dirty == [3]
+            && case workspaceCodeActions wsAfter 3 1 0 3 20 of
+                 Right as -> all ((/= "add-import:Lib:helper") . caId) as
+                 Left _e -> False
+            && workspaceDiagnosticsFor wsAfter (Just 1)
+                 == workspaceDiagnosticsFor slice13Ws (Just 1)
+          Left _e -> False
+        && case workspaceApplyCodeAction slice13Ws 1 "remove-binding:unused" of
+             Right (dirty, wsAfter) ->
+               dirty == [1, 2]
+               && workspaceCodeActions wsAfter 1 1 0 3 20
+                    /= workspaceCodeActions slice13Ws 1 1 0 3 20
+             Left _e -> False
+      slice13WatchOk =
+        workspacePlanWatchedDelta slice13Ws
+          [WatchedUpsert 1 "module Lib\nhelper = 1\nunused = 2\n" slice13LibDs []]
+          == Right [1]
+        && workspacePlanWatchedDelta slice13Ws
+             [WatchedUpsert 1 "module Lib\nhelper = 1\nunused = 2\n" slice13LibDs []
+             ,WatchedUpsert 1 "module Lib\nhelper = 1\nunused = 2\n" slice13LibDs []]
+             == workspacePlanWatchedDelta slice13Ws
+                  [WatchedUpsert 1 "module Lib\nhelper = 1\nunused = 2\n" slice13LibDs []]
+        && case workspaceApplyWatchedDelta slice13Ws [WatchedDelete 1] of
+             Right (dirty, wsAfter) ->
+               dirty == [2]
+               && workspaceDiagnosticsFor wsAfter (Just 1) == []
+               && workspaceDiagnosticsFor wsAfter (Just 2)
+                    == workspaceDiagnosticsFor slice13Ws (Just 2)
+             Left _e -> False
+      slice13StaleTwice =
+        case workspaceApplyCodeAction slice13Ws 1 "remove-binding:unused" of
+          Right (_dirty, wsAfter) ->
+            case workspaceApplyCodeAction wsAfter 1 "remove-binding:unused" of
+              Left e -> "codeaction-stale-action:" `isPrefixOf` e
+              Right _p -> False
+          Left _e -> False
+      slice13Cyc = [WatchedUpsert 2 "module Main\nimport Lib\nimport Other\nmain = helper\n"
+                      slice13MainDs [("main", "helper")]
+                   ,WatchedUpsert 3 "module Other\nimport Main\nother = helper\n"
+                      slice13OtherDs [("other", "helper")]]
+      slice13FailOk =
+        workspaceCodeActions slice13Ws 9 1 0 2 20
+          == Left "codeaction-unknown-file: unknown file"
+        && workspaceCodeActions slice13Ws 1 2 0 1 0
+             == Left "codeaction-bad-range: invalid range"
+        && workspaceCodeActions slice13Ws 1 0 0 2 0
+             == Left "codeaction-bad-range: invalid range"
+        && workspaceCodeActions slice13Ws 1 1 5 1 2
+             == Left "codeaction-bad-range: invalid range"
+        && workspaceApplyCodeAction slice13Ws 3 "bogus-action"
+             == Left "codeaction-unknown-action: unknown action: bogus-action"
+        && workspaceApplyCodeAction slice13Ws 9 "remove-binding:x"
+             == Left "codeaction-unknown-file: unknown file"
+        && slice13StaleTwice
+        && workspacePlanWatchedDelta slice13Ws [WatchedDelete 9]
+             == Left "watcheddelta-unknown-file: unknown file"
+        && case workspacePlanWatchedDelta slice13Ws slice13Cyc of
+             Left e -> "watcheddelta-cycle:" `isPrefixOf` e
+             Right _p -> False
+        && case workspaceApplyWatchedDelta slice13Ws slice13Cyc of
+             Left e -> "watcheddelta-cycle:" `isPrefixOf` e
+             Right _p -> False
       legs = [("green-cst-roundtrip", roundTrip), ("lsp-initialize", lspOk),
               ("dap-codec", dapOk), ("dap-engine-threads", engineOk),
               ("dap-engine-continue", bpOk && continueOk),
@@ -1302,7 +1400,10 @@ selfCheck = do
               ("slice12-hover", slice12HoverOk && slice12SigOk),
               ("slice12-fail-closed", slice12FailOk),
               ("slice12-typeat", slice12TypeOk && slice12ShadowOk),
-              ("slice12-mcp-fail-closed", slice12McpFailOk)]
+              ("slice12-mcp-fail-closed", slice12McpFailOk),
+              ("slice13-codeaction", slice13ActOk && slice13ApplyOk),
+              ("slice13-watched", slice13WatchOk),
+              ("slice13-fail-closed", slice13FailOk)]
   mapM_ (\(name, ok) -> putStrLn ("self-check " ++ name ++ ": " ++ if ok then "ok" else "FAIL")) legs
   if all snd legs
     then putStrLn "ghcd self-check: PASS" >> exitSuccess

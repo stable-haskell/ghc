@@ -69,6 +69,15 @@ module LspServer
     -- * Slice 12 cross-module hover and signature help
   , workspaceHoverAt
   , workspaceSignatureHelpAt
+    -- * Slice 13 quick-fix code actions and watched delta reload
+  , CodeAction (..)
+  , WatchedDelta (..)
+  , workspaceCodeActions
+  , workspaceCodeActionsIn
+  , workspaceApplyCodeAction
+  , workspaceApplyCodeActionIn
+  , workspacePlanWatchedDelta
+  , workspaceApplyWatchedDelta
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -82,6 +91,7 @@ import Data.Word (Word64)
 
 import GreenCst
 import IncrementalChecker
+import GhcdSlice9 (detectCycle)
 import SidecarShard
 
 -- ------------------------------------------------------------ state
@@ -2472,3 +2482,525 @@ isTriviaTok :: Tok -> Bool
 isTriviaTok t = case tokKind t of
   TkTrivia _uC27 -> True
   _uC28 -> False
+
+-- Note [Slice 13 quick-fix code actions and watched delta reload]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'workspaceCodeActionsIn' answers @textDocument/codeAction@ across
+-- home modules plus a pinned 207-boot binder index: identifier tokens
+-- in the requested range that name a binder declared in exactly one
+-- home module (via 'wsDefFile') or boot index entry the file never
+-- imports propose @add-import:<Mod>:<binder>@; directly imported home
+-- modules none of whose binders the file uses propose
+-- @remove-import:<Mod>@; own binders referenced nowhere in the
+-- workspace propose @remove-binding:<binder>@. Every proposal is a
+-- pure query: the workspace is never mutated, proposals are sorted by
+-- stable action id, and repeated queries agree byte-for-byte.
+-- 'workspaceApplyCodeActionIn' executes one action id atomically: the
+-- import add\/remove reuses the 'workspaceApplyDeclEdit' incremental
+-- path with unchanged declarations, the binding removal drops the
+-- binder's declarations, call edges and source lines in one rebuild,
+-- and every step re-validates its precondition first, so an unknown
+-- action id or a stale (already-applied or edited-away) action fails
+-- closed with the workspace unchanged. 'workspacePlanWatchedDelta'
+-- validates a batch of watched-file\/package-graph deltas without
+-- mutating: unknown deleted files, unparseable module heads and
+-- import cycles (via 'GhcdSlice9.detectCycle') fail closed; otherwise
+-- it reports the minimal dirty set (changed files plus transitive
+-- reverse dependents via 'IncrementalChecker.modDependents'), never a
+-- full-workspace rebuild. 'workspaceApplyWatchedDelta' runs the same
+-- plan and then rebuilds exactly the dirty files (edits via
+-- 'workspaceApplyDeclEdit', fresh files via 'workspaceAddFile',
+-- deletes by removal plus importer re-link), so unrelated shards stay
+-- shared by pointer.
+--
+-- See Note [Slice 13 quick-fix code actions and watched delta reload]
+-- at 'CodeAction', 'WatchedDelta', 'workspaceCodeActionsIn',
+-- 'workspaceApplyCodeActionIn', 'workspacePlanWatchedDelta' and
+-- 'workspaceApplyWatchedDelta'.
+
+-- | One executable quick fix: a stable machine id, a human title, and
+-- the @quickfix@ kind. See Note [Slice 13 quick-fix code actions and
+-- watched delta reload].
+data CodeAction = CodeAction
+  { caId :: !String
+  , caTitle :: !String
+  , caKind :: !String
+  } deriving (Eq, Show)
+
+-- | One watched-filesystem or package-graph delta: a created or
+-- changed file with its fresh declarations and call edges, or a
+-- deleted file. See Note [Slice 13 quick-fix code actions and
+-- watched delta reload].
+data WatchedDelta
+  = WatchedUpsert !FileId !String ![Decl] ![(String, String)]
+  | WatchedDelete !FileId
+  deriving (Eq, Show)
+
+-- | Cursor range validity: 1-based lines, 0-based columns, and a
+-- non-decreasing @((startLine, startCol), (endLine, endCol))@ pair.
+-- See Note [Slice 13 quick-fix code actions and watched delta reload].
+validRange :: Int -> Int -> Int -> Int -> Bool
+validRange sl sc el ec =
+  sl >= 1 && sc >= 0 && el >= 1 && ec >= 0 && (sl, sc) <= (el, ec)
+
+-- | Identifier spellings on lines @[sl..el@] of one server (directive
+-- chunks excluded, exactly like 'occsOf'). See Note [Slice 13
+-- quick-fix code actions and watched delta reload].
+rangeIdents :: ServerState -> Int -> Int -> [String]
+rangeIdents srv sl el =
+  [w | c <- docChunks (srvDoc srv), take 1 (chunkKey c) /= "#"
+     , t <- chunkToks c, tokLine t >= sl, tokLine t <= el
+     , TkIdent w <- [tokKind t]]
+
+-- | Every identifier spelling in one server. See Note [Slice 13
+-- quick-fix code actions and watched delta reload].
+allIdents :: ServerState -> [String]
+allIdents srv = rangeIdents srv 1 (length (docLines (srvDoc srv)) + 1)
+
+-- | The module head of a source: @module M ...@ on one line, with the
+-- same qualifier-tolerant spelling as 'importsOf'. 'Nothing' when no
+-- line carries a head. See Note [Slice 13 quick-fix code actions and
+-- watched delta reload].
+moduleHeadOf :: String -> Maybe String
+moduleHeadOf src = case [m | l <- lines src, Just m <- [headOf l]] of
+  (m : _rest) -> Just m
+  [] -> Nothing
+  where
+    headOf :: String -> Maybe String
+    headOf l = case words (dropWhile isSpace l) of
+      ("module" : m : _rest) -> Just (takeWhile isModChar m)
+      _noHead -> Nothing
+    isModChar :: Char -> Bool
+    isModChar c = isAlphaNum c || c == '.' || c == '_' || c == '\''
+
+-- | Whether one source line is an @import@ of the named module.
+-- See Note [Slice 13 quick-fix code actions and watched delta reload].
+isImportLineOf :: String -> String -> Bool
+isImportLineOf l m = case words (dropWhile isSpace l) of
+  ("import" : "qualified" : m2 : _rest) -> takeMod m2 == m
+  ("import" : m2 : _rest) -> takeMod m2 == m
+  _noImport -> False
+  where
+    takeMod :: String -> String
+    takeMod s = takeWhile isModChar s
+    isModChar :: Char -> Bool
+    isModChar c = isAlphaNum c || c == '.' || c == '_' || c == '\''
+
+-- | 'workspaceCodeActionsIn' with an empty boot index. See Note
+-- [Slice 13 quick-fix code actions and watched delta reload].
+workspaceCodeActions :: Workspace -> FileId -> Int -> Int -> Int -> Int
+                     -> Either String [CodeAction]
+workspaceCodeActions = workspaceCodeActionsIn Map.empty
+
+-- | Quick-fix proposals for one file's range: missing-import adds for
+-- binders the range names but the file never imports (home binder
+-- directory first, then the pinned boot binder index), redundant
+-- home-import removals, and workspace-unreferenced binding removals.
+-- Unknown files and malformed ranges fail closed; a range naming
+-- nothing actionable answers @Right []@. Pure query: the workspace is
+-- never mutated. See Note [Slice 13 quick-fix code actions and
+-- watched delta reload].
+workspaceCodeActionsIn :: Map.Map String String -> Workspace -> FileId
+                       -> Int -> Int -> Int -> Int
+                       -> Either String [CodeAction]
+workspaceCodeActionsIn boots ws f sl sc el ec =
+  case Map.lookup f (wsFiles ws) of
+    Nothing -> Left "codeaction-unknown-file: unknown file"
+    Just srv
+      | not (validRange sl sc el ec) ->
+          Left "codeaction-bad-range: invalid range"
+      | otherwise -> Right (sortBy (comparing caId) acts)
+      where
+        ownMod = docName (srvDoc srv)
+        ownBinders = Set.fromList (Map.keys (wDecls (srvWorld srv)))
+        imported = importsOf (unlines (docLines (srvDoc srv)))
+        names = orderedNub (rangeIdents srv sl el)
+        uses = Set.fromList (allIdents srv)
+        missing =
+          [ CodeAction ("add-import:" ++ dm ++ ":" ++ w)
+                       ("add import " ++ dm ++ " for " ++ w) "quickfix"
+          | w <- names
+          , not (w `Set.member` ownBinders)
+          , dm <- case Map.lookup w (wsDefFile ws) of
+              Just df
+                | df /= f -> case Map.lookup df (wsFiles ws) of
+                    Just dsrv
+                      | docName (srvDoc dsrv) /= ownMod
+                      , not (docName (srvDoc dsrv) `elem` imported) ->
+                        [docName (srvDoc dsrv)]
+                    _alreadyImported -> []
+                | otherwise -> []
+              Nothing -> case Map.lookup w boots of
+                Just bm | bm /= ownMod, not (bm `elem` imported) -> [bm]
+                _noBoot -> []
+          ]
+        redundant =
+          [ CodeAction ("remove-import:" ++ m)
+                       ("remove redundant import " ++ m) "quickfix"
+          | m <- orderedNub imported
+          , m /= ownMod
+          , Just df <- [Map.lookup m (wsModFile ws)]
+          , df /= f
+          , Just dsrv <- [Map.lookup df (wsFiles ws)]
+          , all (`Set.notMember` uses) (Map.keys (wDecls (srvWorld dsrv)))
+          ]
+        dead =
+          [ CodeAction ("remove-binding:" ++ b)
+                       ("remove redundant binding " ++ b) "quickfix"
+          | b <- Map.keys (wDecls (srvWorld srv))
+          , isDeadBinder ws f srv b
+          ]
+        acts = missing ++ redundant ++ dead
+
+-- | Whether a binder is referenced nowhere in the workspace: no
+-- incoming reference sites in any file, no use of its name in any
+-- other own chunk, and no occurrence rows in any other file's index
+-- (linked foreign use sites carry the defining symbol, so a
+-- homonymous binder elsewhere conservatively counts as a use and
+-- suppresses the proposal rather than risking a corrupt removal).
+-- See Note [Slice 13 quick-fix code actions and watched delta reload].
+isDeadBinder :: Workspace -> FileId -> ServerState -> String -> Bool
+isDeadBinder ws f srv b =
+  let sym = mkSym (docName (srvDoc srv)) b
+      spots = Set.fromList (bindSpots srv b)
+      ownRefs = [r | r <- lookupRefs (srvIndex srv) sym
+                   , (refLine r, refCol r) `Set.notMember` spots]
+  in not (null (lookupDef (srvIndex srv) sym))
+     && null ownRefs
+     && all (otherClean sym)
+            [s | (g, s) <- Map.toList (wsFiles ws), g /= f]
+  where
+    -- | Binding-occurrence positions of one binder: the first token of
+    -- each of its chunks when that token names the binder. Body uses
+    -- (including self-recursion) live at other positions and still
+    -- count. See Note [Slice 13 quick-fix code actions and watched
+    -- delta reload].
+    bindSpots :: ServerState -> String -> [(Int, Int)]
+    bindSpots s b2 =
+      [(tokLine t, tokCol t)
+      | c <- docChunks (srvDoc s), baseKeyOf c == b2
+      , t <- take 1 (chunkToks c)
+      , TkIdent w <- [tokKind t], w == b2]
+    otherClean :: SymId -> ServerState -> Bool
+    otherClean sym s = null (lookupSpans (srvIndex s) sym)
+
+-- | Split an action id on @:@; never returns @[]@. See Note [Slice 13
+-- quick-fix code actions and watched delta reload].
+splitAction :: String -> [String]
+splitAction [] = [""]
+splitAction (c : cs)
+  | c == ':' = "" : splitAction cs
+  | otherwise = case splitAction cs of
+      (h : t) -> (c : h) : t
+      [] -> [[c]]
+
+-- | 'workspaceApplyCodeActionIn' with an empty boot index. See Note
+-- [Slice 13 quick-fix code actions and watched delta reload].
+workspaceApplyCodeAction :: Workspace -> FileId -> String
+                         -> Either String ([FileId], Workspace)
+workspaceApplyCodeAction = workspaceApplyCodeActionIn Map.empty
+
+-- | Execute one quick-fix action id atomically: import additions and
+-- removals rewrite the source through the 'workspaceApplyDeclEdit'
+-- incremental path with unchanged declarations; binding removals drop
+-- the binder's declarations, call edges and source lines in one
+-- rebuild. Unknown files, unknown action ids and stale actions
+-- (whose precondition no longer holds) fail closed with the workspace
+-- unchanged. See Note [Slice 13 quick-fix code actions and watched
+-- delta reload].
+workspaceApplyCodeActionIn :: Map.Map String String -> Workspace -> FileId
+                           -> String -> Either String ([FileId], Workspace)
+workspaceApplyCodeActionIn boots ws f actId =
+  case Map.lookup f (wsFiles ws) of
+    Nothing -> Left "codeaction-unknown-file: unknown file"
+    Just srv -> case splitAction actId of
+      ["add-import", m, b] -> applyAddImport boots ws f srv m b
+      ["remove-import", m] -> applyRemoveImport ws f srv m
+      ["remove-binding", b] -> applyRemoveBinding ws f srv b
+      _noAction -> Left ("codeaction-unknown-action: unknown action: " ++ actId)
+
+-- | Insert @import M@ after the module head (or at line 1) for a
+-- binder the file names but never imports. Stale when the binder is
+-- now own, already imported, or resolves elsewhere. See Note [Slice
+-- 13 quick-fix code actions and watched delta reload].
+applyAddImport :: Map.Map String String -> Workspace -> FileId -> ServerState
+               -> String -> String -> Either String ([FileId], Workspace)
+applyAddImport boots ws f srv m b =
+  let ownMod = docName (srvDoc srv)
+      ownBinders = Set.fromList (Map.keys (wDecls (srvWorld srv)))
+      imported = importsOf (unlines (docLines (srvDoc srv)))
+      resolved = case Map.lookup b (wsDefFile ws) of
+        Just df | df /= f -> case Map.lookup df (wsFiles ws) of
+          Just dsrv -> Just (docName (srvDoc dsrv))
+          Nothing -> Nothing
+        _noHome -> Map.lookup b boots
+  in if b `Set.member` ownBinders || m == ownMod
+          || m `elem` imported || resolved /= Just m
+     then Left ("codeaction-stale-action: action no longer applies: "
+                ++ "add-import:" ++ m ++ ":" ++ b)
+     else
+       let ls = docLines (srvDoc srv)
+           at = case [n | (l, n) <- zip ls [(1 :: Int) ..]
+                        , moduleHeadLine l] of
+             (n : _rest) -> n
+             [] -> 0
+           newSrc = unlines (take at ls ++ ["import " ++ m] ++ drop at ls)
+           cur = case Map.lookup f (wsSpecs ws) of
+             Just sp -> (specDecls sp, specCalls sp)
+             Nothing -> (Map.elems (wDecls (srvWorld srv))
+                        , [(a, c2) | (a, cs) <- Map.toList (wCalls (srvWorld srv))
+                                   , c2 <- cs])
+           (newDecls, newCalls) = cur
+       in Right (workspaceApplyDeclEdit ws f newSrc newDecls newCalls)
+
+-- | Whether one source line carries the module head. See Note [Slice
+-- 13 quick-fix code actions and watched delta reload].
+moduleHeadLine :: String -> Bool
+moduleHeadLine l = case words (dropWhile isSpace l) of
+  ("module" : _rest) -> True
+  _noHead -> False
+
+-- | Delete every @import M@ line for a provably unused home import.
+-- Stale when the import is gone, no longer home, or used again. See
+-- Note [Slice 13 quick-fix code actions and watched delta reload].
+applyRemoveImport :: Workspace -> FileId -> ServerState -> String
+                  -> Either String ([FileId], Workspace)
+applyRemoveImport ws f srv m =
+  let ownMod = docName (srvDoc srv)
+      ls = docLines (srvDoc srv)
+      imported = importsOf (unlines ls)
+      uses = Set.fromList (allIdents srv)
+      homeUnused = case Map.lookup m (wsModFile ws) of
+        Just df | df /= f, m /= ownMod ->
+          case Map.lookup df (wsFiles ws) of
+            Just dsrv ->
+              all (`Set.notMember` uses) (Map.keys (wDecls (srvWorld dsrv)))
+            Nothing -> False
+        _noHome -> False
+  in if not (m `elem` imported) || not homeUnused
+     then Left ("codeaction-stale-action: action no longer applies: "
+                ++ "remove-import:" ++ m)
+     else
+       let newSrc = unlines [l | l <- ls, not (isImportLineOf l m)]
+           cur = case Map.lookup f (wsSpecs ws) of
+             Just sp -> (specDecls sp, specCalls sp)
+             Nothing -> (Map.elems (wDecls (srvWorld srv))
+                        , [(a, c2) | (a, cs) <- Map.toList (wCalls (srvWorld srv))
+                                   , c2 <- cs])
+           (newDecls, newCalls) = cur
+       in Right (workspaceApplyDeclEdit ws f newSrc newDecls newCalls)
+
+-- | Delete a workspace-unreferenced binder: its declarations, its
+-- call edges and its source lines go in one rebuild. Stale when the
+-- binder is gone or referenced again. See Note [Slice 13 quick-fix
+-- code actions and watched delta reload].
+applyRemoveBinding :: Workspace -> FileId -> ServerState -> String
+                   -> Either String ([FileId], Workspace)
+applyRemoveBinding ws f srv b =
+  case Map.lookup b (wDecls (srvWorld srv)) of
+    Nothing -> Left ("codeaction-stale-action: action no longer applies: "
+                     ++ "remove-binding:" ++ b)
+    Just _d
+      | not (isDeadBinder ws f srv b) ->
+          Left ("codeaction-stale-action: action no longer applies: "
+                ++ "remove-binding:" ++ b)
+      | otherwise ->
+          let newDecls = [d | d <- Map.elems (wDecls (srvWorld srv))
+                            , declName d /= b]
+              newCalls = [(a, c2)
+                         | (a, cs) <- Map.toList (wCalls (srvWorld srv))
+                         , a /= b, c2 <- cs, c2 /= b]
+              cut = case declRangeOf srv b of
+                Just (s, e) -> (s, e)
+                Nothing -> (1, 0)
+              ls = docLines (srvDoc srv)
+              newSrc = unlines
+                [l | (l, n) <- zip ls [(1 :: Int) ..]
+                   , n < fst cut || n > snd cut]
+          in Right (workspaceApplyDeclEdit ws f newSrc newDecls newCalls)
+
+-- | Module names and import edges after a delta batch: existing files
+-- keep their current module unless the delta carries new source with a
+-- head, deleted files vanish, fresh files must carry a head.
+-- 'Nothing' names no consistent graph (a fresh file without a module
+-- head fails closed). See Note [Slice 13 quick-fix code actions and
+-- watched delta reload].
+postDeltaPairs :: Workspace -> [WatchedDelta] -> Maybe [(String, [String])]
+postDeltaPairs ws deltas = do
+  here <- mapM modSrcBase base
+  there <- mapM modSrcFresh fresh
+  return [(m, importsOf s) | (m, s) <- here ++ there]
+  where
+    delSrc :: Map.Map FileId String
+    delSrc = Map.fromList [(f, s) | WatchedUpsert f s _ds _cs <- deltas]
+    delSet :: Set.Set FileId
+    delSet = Set.fromList [f | WatchedDelete f <- deltas]
+    base :: [(FileId, ServerState)]
+    base = [(f, srv) | (f, srv) <- Map.toList (wsFiles ws)
+                     , not (f `Set.member` delSet)]
+    fresh :: [FileId]
+    fresh = [f | WatchedUpsert f _s _ds _cs <- deltas
+               , not (Map.member f (wsFiles ws))]
+    modSrcBase :: (FileId, ServerState) -> Maybe (String, String)
+    modSrcBase (f, srv) = case Map.lookup f delSrc of
+      Just s -> case moduleHeadOf s of
+        Just m -> Just (m, s)
+        Nothing -> Just (docName (srvDoc srv), s)
+      Nothing -> Just (docName (srvDoc srv), unlines (docLines (srvDoc srv)))
+    modSrcFresh :: FileId -> Maybe (String, String)
+    modSrcFresh f = case Map.lookup f delSrc of
+      Just s -> case moduleHeadOf s of
+        Just m -> Just (m, s)
+        Nothing -> Nothing
+      Nothing -> Nothing
+
+-- | FileIds of the changed files in a delta batch: upserted files and
+-- deleted files that exist. Unknown deleted files fail closed.
+-- See Note [Slice 13 quick-fix code actions and watched delta reload].
+deltaChangedFiles :: Workspace -> [WatchedDelta] -> Either String [FileId]
+deltaChangedFiles ws deltas = go deltas []
+  where
+    go [] acc = Right (sort (orderedNub acc))
+    go (WatchedDelete f : rest) acc
+      | Map.member f (wsFiles ws) = go rest (f : acc)
+      | otherwise = Left "watcheddelta-unknown-file: unknown file"
+    go (WatchedUpsert f _s _ds _cs : rest) acc = go rest (f : acc)
+
+-- | One module's dirty set after a delta: the owning file plus, on
+-- an interface change, every transitive importer. Unknown modules
+-- plan nothing. See Note [Slice 7 workspace dirty files] and Note
+-- [Slice 13 quick-fix code actions and watched delta reload].
+watchedDirtyFiles :: Map.Map String [String] -> Map.Map String FileId
+                  -> String -> Bool -> [FileId]
+watchedDirtyFiles pairs modDir m abiChanged =
+  let graph = buildModGraph (Map.toList pairs)
+      dirtyMods = m : [d | abiChanged, d <- modDependents graph m]
+  in sort [g | d <- dirtyMods, Just g <- [Map.lookup d modDir]]
+
+-- | Validate a watched-file\/package-graph delta batch without
+-- mutating: the minimal dirty set (changed files plus transitive
+-- reverse dependents on interface changes; deleted files are gone, so
+-- only their importers report). Unknown deleted files, fresh files
+-- without a module head and import cycles fail closed. See Note
+-- [Slice 13 quick-fix code actions and watched delta reload].
+workspacePlanWatchedDelta :: Workspace -> [WatchedDelta]
+                          -> Either String [FileId]
+workspacePlanWatchedDelta ws deltas = do
+  changed <- deltaChangedFiles ws deltas
+  pairs <- case postDeltaPairs ws deltas of
+    Just ps -> Right (Map.fromListWith (++) ps)
+    Nothing -> Left "watcheddelta-bad-module: fresh file without a module head"
+  case detectCycle (Map.toList pairs) of
+    Just cyc -> Left ("watcheddelta-cycle: cyclic import: " ++ unwords cyc)
+    Nothing ->
+      let modDir = modDirOf ws deltas
+      in Right (sort (orderedNub (concatMap (dirtyFor pairs modDir) changed)))
+  where
+    dirtyFor :: Map.Map String [String] -> Map.Map String FileId
+             -> FileId -> [FileId]
+    dirtyFor pairs modDir f =
+      let oldM = oldModuleOf ws f
+          newM = moduleOf ws deltas f
+          renamed = not (null oldM) && not (null newM) && oldM /= newM
+          abiChanged = abiOf ws deltas f || renamed
+      in concat [watchedDirtyFiles pairs modDir m abiChanged
+                | m <- orderedNub [newM, oldM], not (null m)]
+
+-- | Pre-delta module of one file ("" when the file is fresh). See
+-- Note [Slice 13 quick-fix code actions and watched delta reload].
+oldModuleOf :: Workspace -> FileId -> String
+oldModuleOf ws f = case Map.lookup f (wsFiles ws) of
+  Just srv -> docName (srvDoc srv)
+  Nothing -> ""
+
+-- | Post-delta module of one file: the delta source head when the
+-- delta carries one, else the pre-delta module. See Note [Slice 13
+-- quick-fix code actions and watched delta reload].
+moduleOf :: Workspace -> [WatchedDelta] -> FileId -> String
+moduleOf ws deltas f =
+  case [s | WatchedUpsert f2 s _ds _cs <- deltas, f2 == f] of
+    (s : _rest) -> case moduleHeadOf s of
+      Just m -> m
+      Nothing -> oldModuleOf ws f
+    [] -> oldModuleOf ws f
+
+-- | Whether one changed file's delta carries an interface change: a
+-- delete always does, as does a fresh file; an upsert does unless its
+-- declarations keep the old interface fingerprint and module head.
+-- See Note [Slice 13 quick-fix code actions and watched delta reload].
+abiOf :: Workspace -> [WatchedDelta] -> FileId -> Bool
+abiOf ws deltas f = case Map.lookup f (wsFiles ws) of
+  Nothing -> True
+  Just srv ->
+    case [(s, ds) | WatchedUpsert f2 s ds _cs <- deltas, f2 == f] of
+      [] -> True
+      ((s, ds) : _rest) ->
+        let oldAbi = abiFingerprint
+              [(declName d, declSig d, True)
+              | d <- Map.elems (wDecls (srvWorld srv))]
+            newAbi = abiFingerprint
+              [(declName d, declSig d, True) | d <- ds]
+        in oldAbi /= newAbi || moduleHeadOf s /= Just (docName (srvDoc srv))
+
+-- | Post-delta module directory: every surviving file's post-delta
+-- module. Deleted files are gone, so only their importers resolve.
+-- See Note [Slice 13 quick-fix code actions and watched delta reload].
+modDirOf :: Workspace -> [WatchedDelta] -> Map.Map String FileId
+modDirOf ws deltas =
+  let delSet = Set.fromList [g | WatchedDelete g <- deltas]
+  in Map.fromList
+       [(m, f) | (f, _srv) <- Map.toList (wsFiles ws)
+               , not (f `Set.member` delSet)
+               , let m = moduleOf ws deltas f
+               , not (null m)]
+     `Map.union`
+     Map.fromList
+       [(m, f) | WatchedUpsert f s _ds _cs <- deltas
+               , not (Map.member f (wsFiles ws))
+               , Just m <- [moduleHeadOf s]]
+
+-- | Apply a watched-file\/package-graph delta batch: the plan runs
+-- first, so a refusal leaves the workspace unchanged; then exactly
+-- the dirty files rebuild (edits via 'workspaceApplyDeclEdit', fresh
+-- files via 'workspaceAddFile', deletes by removal plus importer
+-- re-link) and unrelated shards stay shared by pointer. See Note
+-- [Slice 13 quick-fix code actions and watched delta reload].
+workspaceApplyWatchedDelta :: Workspace -> [WatchedDelta]
+                           -> Either String ([FileId], Workspace)
+workspaceApplyWatchedDelta ws deltas =
+  case workspacePlanWatchedDelta ws deltas of
+    Left err -> Left err
+    Right dirty -> Right (dirty, foldl applyOne ws deltas)
+  where
+    applyOne :: Workspace -> WatchedDelta -> Workspace
+    applyOne acc (WatchedDelete f) = deleteWatchedFile acc f
+    applyOne acc (WatchedUpsert f s ds cs)
+      | Map.member f (wsFiles acc) =
+          snd (workspaceApplyDeclEdit acc f s ds cs)
+      | otherwise = workspaceAddFile acc f s [] ds cs []
+
+-- | Drop one watched file and re-link its importers, so no stale
+-- foreign rows survive the delete. Total: a missing file leaves the
+-- workspace unchanged. See Note [Slice 13 quick-fix code actions and
+-- watched delta reload].
+deleteWatchedFile :: Workspace -> FileId -> Workspace
+deleteWatchedFile ws f = case Map.lookup f (wsFiles ws) of
+  Nothing -> ws
+  Just srv ->
+    let m = docName (srvDoc srv)
+        ws1 = refreshDirs (ws { wsFiles = Map.delete f (wsFiles ws)
+                              , wsSpecs = Map.delete f (wsSpecs ws) })
+    in relinkImportersOf ws1 m
+
+-- | Re-link every file importing the named module. See Note [Slice 13
+-- quick-fix code actions and watched delta reload].
+relinkImportersOf :: Workspace -> String -> Workspace
+relinkImportersOf ws m =
+  let files = wsFiles ws
+      modDir = rebuildModDir files
+      importer srv = m `elem` importsOf (unlines (docLines (srvDoc srv)))
+      files1 = Map.mapWithKey
+        (\g srv -> if importer srv then linkState files modDir g srv else srv)
+        files
+  in refreshDirs (ws { wsFiles = files1 })
+
