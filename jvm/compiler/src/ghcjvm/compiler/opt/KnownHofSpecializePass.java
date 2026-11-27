@@ -83,6 +83,17 @@ import java.util.TreeMap;
  * is purely structural over binding shape, saturation, and node budgets,
  * and every constructed binder reuses the HOF's own binder objects with
  * a fresh top-level identity under the enclosing unit/module.
+ *
+ * <p>See Note [Local function specialization]: besides top-level function
+ * arguments, a saturated call also specializes at a function-typed
+ * argument naming a locally-defined function value (a {@code reentrant}
+ * closure with formals bound in a dominating {@code let}, e.g. a partial
+ * application floated to a single-argument worker). The clone drops the
+ * formal, gains the lambda's local free variables as extra formals, and
+ * beta-reduces every free call of the formal with the lambda body. Value
+ * uses of the formal, arity mismatches, recursive lambdas, shadowed
+ * formals, and {@code no-escape} region-local closure captures all fail
+ * closed (evaluated data flows freely).
  */
 public final class KnownHofSpecializePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -106,14 +117,81 @@ public final class KnownHofSpecializePass implements JstgPass {
   /** Fixpoint rounds over the document (termination guard). */
   static final int MAX_ROUNDS = 3;
 
+  /**
+   * Maximum free call sites of one specialized formal beta-reduced per
+   * clone (code-size guard; further sites keep the generic call).
+   */
+  static final int MAX_LAM_CALL_SITES = 8;
+
+  /**
+   * Maximum body nodes of a local lambda eligible for specialization
+   * (same budget as HOF bodies).
+   */
+  static final int MAX_LAM_BODY_NODES = 500;
+
   /** One eligible top-level function binding. */
   private record TopFun(Bind bind, Closure closure, boolean singleNonRec) {}
+
+  /*
+   * Note [Local function specialization]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A higher-order call {@code App(hof, args)} is specializable not only
+   * when a function-typed argument names a top-level function, but also
+   * when it names a locally-defined function value: a {@code reentrant}
+   * non-dead-end closure with a non-empty formal list, bound by a
+   * {@code let} dominating the call site, whose body does not reference
+   * its own binder (non-recursive). The clone drops the specialized
+   * formal, gains one formal per local free variable of the lambda (top
+   * level and external free variables need no formals), and every free
+   * call {@code App(g, rest)} of the formal becomes the beta-reduced
+   * lambda body with formals bound to {@code rest}. Call sites pass the
+   * lambda's free variables alongside the kept arguments, so no dynamic
+   * closure allocation or generic apply remains on the specialized path.
+   * The lambda binding itself usually dies and is pruned by the same
+   * dead-bind rule below. Soundness guards (all fail closed, generic call
+   * kept): the lambda must be non-recursive; every free occurrence of the
+   * formal must be a saturated call (value uses veto); lambda bodies must
+   * not reference dropped formals; added formal keys must be distinct from
+   * kept formal keys and unbound anywhere in the HOF body (no capture);
+   * added formals must have enclosing binders (for representations) and
+   * must never be {@code no-escape} captures (they move to top level);
+   * beta substitution itself is capture-avoiding and refuses on capture.
+   */
+
+  /**
+   * One eligible local function value visible at a call site, with the
+   * definition-site binders of its local free variables snapshotted (for
+   * the representations of synthesized clone formals). The snapshot also
+   * detects shadowing at use sites: a use under a different binder for the
+   * same key fails closed.
+   */
+  private record LamDef(Bind bind, Closure closure, Map<String, Binder> freeBinders) {}
+
+  /**
+   * Lexical scope threaded through the traversal: locally-defined
+   * function values usable as specialization arguments, plus the
+   * innermost enclosing binder for every visible local key (for the
+   * representations of synthesized clone formals).
+   */
+  private static final class Scope {
+    final Map<String, LamDef> lams = new LinkedHashMap<>();
+    final Map<String, Binder> binders = new LinkedHashMap<>();
+
+    Scope() {}
+
+    Scope(Scope parent) {
+      lams.putAll(parent.lams);
+      binders.putAll(parent.binders);
+    }
+  }
 
   private int cloneSeq;
   private int inlSeq;
   private String unit;
   private String module;
   private Set<String> taken;
+  private Set<String> noEscapeKeys;
+  private Set<String> extKeys;
   private final Map<String, TopFun> tops = new LinkedHashMap<>();
   private final Map<String, Integer> clonesPerHof = new HashMap<>();
   private final Map<String, String> cloneForMapping = new LinkedHashMap<>();
@@ -135,11 +213,13 @@ public final class KnownHofSpecializePass implements JstgPass {
     unit = doc.unit();
     module = doc.module();
     indexTops(doc);
+    noEscapeKeys = collectNoEscapeKeys(doc);
+    extKeys = doc.externals() == null ? Set.of() : Set.copyOf(doc.externals().keySet());
     List<Item> items = new ArrayList<>(doc.bindings());
     boolean changed = false;
     for (int round = 0; round < MAX_ROUNDS; round++) {
       List<BindGroup> pending = new ArrayList<>();
-      List<Item> next = rewriteItems(ctx, items, pending);
+      List<Item> next = rewriteItems(ctx, items, pending, new Scope());
       List<Item> fixed = fixSelfRecursion(next);
       if (fixed != next) {
         next = fixed;
@@ -167,6 +247,8 @@ public final class KnownHofSpecializePass implements JstgPass {
     unit = null;
     module = null;
     taken = null;
+    noEscapeKeys = null;
+    extKeys = null;
     tops.clear();
     if (!changed) {
       return doc;
@@ -201,7 +283,87 @@ public final class KnownHofSpecializePass implements JstgPass {
     return "reentrant".equals(c.update()) && !c.args().isEmpty();
   }
 
-  private List<Item> rewriteItems(OptCtx ctx, List<Item> items, List<BindGroup> pending) {
+  /**
+   * Collect every closure binder key bound under a {@code noEscape}
+   * {@code LetE} anywhere in the document. Clone formals move to top
+   * level, so carrying such a region-local closure value outward could
+   * break the join-point region contract (stack-allocated or jumped-to
+   * entry); callers veto those keys (See Note [Local function
+   * specialization]). Constructor and case-bound data flow freely: passing
+   * an evaluated value to a call that executes inside the region is
+   * unobservable.
+   */
+  private static Set<String> collectNoEscapeKeys(Doc doc) {
+    Set<String> out = new HashSet<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          collectNoEscapeRhs(b, out);
+        }
+      }
+    }
+    return out;
+  }
+
+  private static void collectNoEscapeRhs(Bind b, Set<String> out) {
+    if (b.rhs() instanceof Closure c) {
+      collectNoEscapeExpr(c.body(), out);
+    }
+  }
+
+  private static void collectNoEscapeExpr(Expr e, Set<String> out) {
+    if (e instanceof CaseE c) {
+      collectNoEscapeExpr(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        collectNoEscapeExpr(a.rhs(), out);
+      }
+    } else if (e instanceof LetE l) {
+      if (l.noEscape()) {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure) {
+            out.add(b.binder().id().key());
+          }
+        }
+      }
+      for (Bind b : l.binds()) {
+        collectNoEscapeRhs(b, out);
+      }
+      collectNoEscapeExpr(l.body(), out);
+    } else if (e instanceof TickE t) {
+      collectNoEscapeExpr(t.body(), out);
+    }
+  }
+
+  /**
+   * Eligible local function value for {@code bind} in {@code scope}, or
+   * null: a {@code reentrant} non-dead-end closure with formals whose body
+   * does not reference its own binder (non-recursive, so beta-reduction
+   * terminates without unrolling), with every local free variable resolved
+   * to a definition-site binder carrying representations.
+   */
+  private static LamDef lamDefOf(Bind bind, Scope scope) {
+    if (!(bind.rhs() instanceof Closure c) || !isFunction(c) || c.deadEnd()) {
+      return null;
+    }
+    if (PeepholeLicmPass.occursFree(c.body(), bind.binder().id().key(), new HashSet<>())) {
+      return null;
+    }
+    Map<String, Binder> freeBinders = new LinkedHashMap<>();
+    for (Ident f : c.free()) {
+      if (!f.isLocal() || f.key().equals(bind.binder().id().key())) {
+        continue;
+      }
+      Binder fb = scope.binders.get(f.key());
+      if (fb == null || fb.reps() == null || fb.reps().isEmpty()) {
+        return null;
+      }
+      freeBinders.put(f.key(), fb);
+    }
+    return new LamDef(bind, c, Map.copyOf(freeBinders));
+  }
+
+  private List<Item> rewriteItems(OptCtx ctx, List<Item> items, List<BindGroup> pending,
+      Scope scope) {
     boolean any = false;
     List<Item> out = new ArrayList<>(items.size());
     for (Item item : items) {
@@ -209,7 +371,7 @@ public final class KnownHofSpecializePass implements JstgPass {
         boolean groupChanged = false;
         List<Bind> binds = new ArrayList<>(g.binds().size());
         for (Bind b : g.binds()) {
-          Bind nb = rewriteBind(ctx, b, pending);
+          Bind nb = rewriteBind(ctx, b, pending, scope);
           if (nb != b) {
             groupChanged = true;
           }
@@ -255,11 +417,16 @@ public final class KnownHofSpecializePass implements JstgPass {
     return any ? out : items;
   }
 
-  private Bind rewriteBind(OptCtx ctx, Bind b, List<BindGroup> pending) {
+  private Bind rewriteBind(OptCtx ctx, Bind b, List<BindGroup> pending, Scope scope) {
     if (!(b.rhs() instanceof Closure c)) {
       return b;
     }
-    Expr body = rewriteExpr(ctx, c.body(), pending);
+    Scope inner = new Scope(scope);
+    for (Binder a : c.args()) {
+      inner.lams.remove(a.id().key());
+      inner.binders.put(a.id().key(), a);
+    }
+    Expr body = rewriteExpr(ctx, c.body(), pending, inner);
     if (body != c.body()) {
       return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
           c.args(), body, c.typeReps(), c.deadEnd()));
@@ -267,20 +434,26 @@ public final class KnownHofSpecializePass implements JstgPass {
     return b;
   }
 
-  private Expr rewriteExpr(OptCtx ctx, Expr e, List<BindGroup> pending) {
+  private Expr rewriteExpr(OptCtx ctx, Expr e, List<BindGroup> pending, Scope scope) {
     if (e instanceof App a) {
-      Expr specialized = trySpecializeCall(ctx, a, pending);
+      Expr specialized = trySpecializeCall(ctx, a, pending, scope);
       if (specialized != null) {
         return specialized;
       }
       return e;
     }
     if (e instanceof CaseE c) {
-      Expr scrut = rewriteExpr(ctx, c.scrut(), pending);
+      Expr scrut = rewriteExpr(ctx, c.scrut(), pending, scope);
       List<Alt> alts = new ArrayList<>(c.alts().size());
       boolean changed = scrut != c.scrut();
       for (Alt a : c.alts()) {
-        Expr rhs = rewriteExpr(ctx, a.rhs(), pending);
+        Scope altScope = new Scope(scope);
+        altScope.binders.put(c.binder().id().key(), c.binder());
+        for (Binder bd : a.binders()) {
+          altScope.lams.remove(bd.id().key());
+          altScope.binders.put(bd.id().key(), bd);
+        }
+        Expr rhs = rewriteExpr(ctx, a.rhs(), pending, altScope);
         if (rhs != a.rhs()) {
           changed = true;
         }
@@ -294,53 +467,261 @@ public final class KnownHofSpecializePass implements JstgPass {
     if (e instanceof LetE l) {
       List<Bind> binds = new ArrayList<>(l.binds().size());
       boolean changed = false;
+      Scope bodyScope = new Scope(scope);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          bodyScope.binders.put(b.binder().id().key(), b.binder());
+        }
+        for (Bind b : l.binds()) {
+          LamDef lam = lamDefOf(b, bodyScope);
+          if (lam != null) {
+            bodyScope.lams.put(b.binder().id().key(), lam);
+          }
+        }
+      }
       for (Bind b : l.binds()) {
-        Bind nb = rewriteBind(ctx, b, pending);
+        Scope rhsScope = l.rec() ? bodyScope : new Scope(bodyScope);
+        Bind nb = rewriteBind(ctx, b, pending, rhsScope);
         if (nb != b) {
           changed = true;
         }
         binds.add(nb);
+        if (!l.rec()) {
+          LamDef lam = lamDefOf(nb, bodyScope);
+          if (lam != null) {
+            bodyScope.lams.put(nb.binder().id().key(), lam);
+          } else {
+            bodyScope.lams.remove(nb.binder().id().key());
+          }
+          bodyScope.binders.put(nb.binder().id().key(), nb.binder());
+        }
       }
-      Expr body = rewriteExpr(ctx, l.body(), pending);
+      Expr body = rewriteExpr(ctx, l.body(), pending, bodyScope);
       if (body != l.body()) {
         changed = true;
       }
       if (!changed) {
         return l;
       }
-      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+      LetE rebuilt = new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+      if (!l.rec()) {
+        LetE pruned = dropDeadBinds(rebuilt);
+        if (pruned != rebuilt) {
+          ctx.recordRewrite(name(), "dead-bind-drop");
+          return pruned;
+        }
+      }
+      return rebuilt;
     }
     if (e instanceof TickE t) {
-      Expr body = rewriteExpr(ctx, t.body(), pending);
+      Expr body = rewriteExpr(ctx, t.body(), pending, scope);
       return body == t.body() ? t : new TickE(t.tick(), body);
     }
     return e;
   }
 
   /**
-   * Rewrite one saturated HOF call with a known-function argument to its
+   * Drop unreferenced non-recursive {@code Closure}/{@code ConRhs} binds
+   * from one rebuilt {@code let} (e.g. a lambda binding consumed by
+   * specialization at every use site). Lazily unobservable: an unused
+   * binding is never forced, so only its allocation disappears. Stale
+   * {@code free} entries naming dropped binders are scrubbed so
+   * {@link JstgVerify} stays exact. Ticked bindings are kept: dropping
+   * them would lose profiling samples.
+   */
+  private static LetE dropDeadBinds(LetE let) {
+    List<Bind> binds = new ArrayList<>(let.binds());
+    Expr body = let.body();
+    boolean dropped = true;
+    while (dropped) {
+      dropped = false;
+      for (int i = 0; i < binds.size(); i++) {
+        Bind b = binds.get(i);
+        String key = b.binder().id().key();
+        if (!(b.rhs() instanceof Closure c) || containsTick(c.body())) {
+          continue;
+        }
+        if (PeepholeLicmPass.occursFree(body, key, new HashSet<>())) {
+          continue;
+        }
+        boolean used = false;
+        for (int j = 0; j < binds.size() && !used; j++) {
+          if (j == i) {
+            continue;
+          }
+          if (bindMentions(binds.get(j), key)) {
+            used = true;
+          }
+        }
+        if (used) {
+          continue;
+        }
+        binds.remove(i);
+        body = scrubFree(body, key);
+        for (int j = 0; j < binds.size(); j++) {
+          binds.set(j, scrubBindFree(binds.get(j), key));
+        }
+        dropped = true;
+        break;
+      }
+    }
+    if (binds.size() == let.binds().size()) {
+      return let;
+    }
+    return new LetE(let.noEscape(), let.rec(), List.copyOf(binds), body);
+  }
+
+  /** True when a bind's right-hand side mentions {@code key}. */
+  private static boolean bindMentions(Bind b, String key) {
+    if (b.rhs() instanceof Closure c) {
+      if (PeepholeLicmPass.occursFree(c.body(), key, new HashSet<>())) {
+        return true;
+      }
+      for (Ident f : c.free()) {
+        if (key.equals(f.key())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (b.rhs() instanceof ConRhs cr) {
+      for (Arg arg : cr.args()) {
+        if (arg instanceof VarArg v && key.equals(v.id().key())) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** True when {@code e} contains a profiling tick (kept, never pruned). */
+  private static boolean containsTick(Expr e) {
+    if (e instanceof TickE) {
+      return true;
+    }
+    if (e instanceof CaseE c) {
+      if (containsTick(c.scrut())) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (containsTick(a.rhs())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c && containsTick(c.body())) {
+          return true;
+        }
+      }
+      return containsTick(l.body());
+    }
+    return false;
+  }
+
+  /** Remove {@code key} from every nested {@code free} list under {@code e}. */
+  private static Expr scrubFree(Expr e, String key) {
+    if (e instanceof CaseE c) {
+      Expr scrut = scrubFree(c.scrut(), key);
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Expr rhs = scrubFree(a.rhs(), key);
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : e;
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = scrubBindFree(b, key);
+        changed |= nb != b;
+        binds.add(nb);
+      }
+      Expr body = scrubFree(l.body(), key);
+      changed |= body != l.body();
+      return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : e;
+    }
+    if (e instanceof TickE t) {
+      Expr body = scrubFree(t.body(), key);
+      return body == t.body() ? e : new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  /** Remove {@code key} from {@code b}'s own and nested {@code free} lists. */
+  private static Bind scrubBindFree(Bind b, String key) {
+    if (!(b.rhs() instanceof Closure c)) {
+      return b;
+    }
+    List<Ident> free = new ArrayList<>();
+    boolean dropped = false;
+    for (Ident f : c.free()) {
+      if (key.equals(f.key())) {
+        dropped = true;
+      } else {
+        free.add(f);
+      }
+    }
+    Expr body = scrubFree(c.body(), key);
+    if (!dropped && body == c.body()) {
+      return b;
+    }
+    return new Bind(b.binder(), new Closure(c.update(), c.ccs(), List.copyOf(free),
+        c.args(), body, c.typeReps(), c.deadEnd()));
+  }
+
+  /** One function-valued argument: a top-level function or a local lambda. */
+  private sealed interface FunSpec permits FunSpec.Known, FunSpec.Lam {
+    /** Argument naming a top-level function binding. */
+    record Known(String topKey) implements FunSpec {}
+    /** Argument naming a locally-defined function value. */
+    record Lam(LamDef lam) implements FunSpec {}
+  }
+
+  /**
+   * Rewrite one saturated HOF call with function-valued arguments to its
    * clone, creating the clone (bounded) on first sight. Returns null when
    * the site is not specializable or no clone budget remains.
    */
-  private Expr trySpecializeCall(OptCtx ctx, App a, List<BindGroup> pending) {
+  private Expr trySpecializeCall(OptCtx ctx, App a, List<BindGroup> pending, Scope scope) {
     TopFun hof = tops.get(a.fun().key());
     if (hof == null || a.args().size() != hof.closure().args().size()) {
       return null;
     }
-    Map<Integer, String> mapping = new TreeMap<>();
+    Map<Integer, FunSpec> mapping = new TreeMap<>();
     for (int i = 0; i < a.args().size(); i++) {
       Arg arg = a.args().get(i);
       if (arg instanceof VarArg v) {
         TopFun fun = tops.get(v.id().key());
         if (fun != null) {
-          mapping.put(i, v.id().key());
+          mapping.put(i, new FunSpec.Known(v.id().key()));
+        } else {
+          LamDef lam = scope.lams.get(v.id().key());
+          if (lam != null) {
+            mapping.put(i, new FunSpec.Lam(lam));
+          }
         }
       }
     }
     if (mapping.isEmpty() || mapping.size() >= hof.closure().args().size()) {
       return null;
     }
-    ctx.recordMatch(NAME, "hof-call");
+    boolean hasLam = mapping.values().stream().anyMatch(s -> s instanceof FunSpec.Lam);
+    if (hasLam) {
+      for (Map.Entry<Integer, FunSpec> en : mapping.entrySet()) {
+        if (en.getValue() instanceof FunSpec.Lam lam
+            && !lamShadowIntact(lam.lam(), scope)) {
+          return null;
+        }
+      }
+    }
+    ctx.recordMatch(NAME, hasLam ? "lam-fun-arg" : "hof-call");
     String mapKey = hof.bind().binder().id().key() + "|" + mapping;
     String cloneKey = cloneForMapping.get(mapKey);
     if (cloneKey == null) {
@@ -353,56 +734,181 @@ public final class KnownHofSpecializePass implements JstgPass {
         return null;
       }
     }
-    List<Arg> kept = new ArrayList<>();
-    for (int i = 0; i < a.args().size(); i++) {
-      if (!mapping.containsKey(i)) {
-        kept.add(a.args().get(i));
-      }
-    }
-    TopFun clone = tops.get(cloneKey);
-    if (clone == null) {
+    CloneShape shape = cloneShape(hof, mapping);
+    if (shape == null) {
       return null;
     }
-    ctx.recordRewrite(NAME, "apply-clone");
-    return new App(clone.bind().binder().id(), List.copyOf(kept));
+    List<Arg> callArgs = new ArrayList<>();
+    for (int i = 0; i < a.args().size(); i++) {
+      FunSpec spec = mapping.get(i);
+      if (spec instanceof FunSpec.Known) {
+        continue;
+      }
+      if (spec instanceof FunSpec.Lam) {
+        for (CloneShape.Carried c : shape.lamFormals.get(i)) {
+          if (c.owned()) {
+            callArgs.add(new VarArg(c.binder().id()));
+          }
+        }
+        continue;
+      }
+      callArgs.add(a.args().get(i));
+    }
+    TopFun clone = tops.get(cloneKey);
+    if (clone == null || callArgs.size() != clone.closure().args().size()) {
+      return null;
+    }
+    ctx.recordRewrite(NAME, hasLam ? "apply-lam-clone" : "apply-clone");
+    return new App(clone.bind().binder().id(), List.copyOf(callArgs));
+  }
+
+  /**
+   * The formal/call-argument layout of a clone. Carried lambda variables
+   * become formals in mapping order; a variable shared by several lambda
+   * positions is carried once (the owning position passes it, the others
+   * share it). Any key collision between distinct variables (local keys
+   * are reused across functions) fails closed.
+   */
+  private record CloneShape(List<Binder> formals, Map<Integer, List<Carried>> lamFormals) {
+    /** One carried variable: only the owning position passes an argument. */
+    record Carried(Binder binder, boolean owned) {}
+  }
+
+  /**
+   * Compute the clone formal layout for {@code (hof, mapping)}. Returns
+   * null when a carried key collides with a distinct variable or the
+   * top-level namespace, or captures a {@code no-escape} join point
+   * (See Note [Local function specialization]). Binder snapshots come
+   * from the lambda definition sites, so the layout is identical for
+   * every call site sharing one mapping.
+   */
+  private CloneShape cloneShape(TopFun hof, Map<Integer, FunSpec> mapping) {
+    Closure hc = hof.closure();
+    List<Binder> formals = new ArrayList<>();
+    Map<Integer, List<CloneShape.Carried>> lamFormals = new HashMap<>();
+    Map<String, Binder> added = new HashMap<>();
+    for (int i = 0; i < hc.args().size(); i++) {
+      FunSpec spec = mapping.get(i);
+      if (spec instanceof FunSpec.Known) {
+        continue;
+      }
+      if (spec instanceof FunSpec.Lam lam) {
+        List<CloneShape.Carried> extra = new ArrayList<>();
+        for (Map.Entry<String, Binder> en : lam.lam().freeBinders().entrySet()) {
+          Binder fb = en.getValue();
+          if (taken.contains(fb.id().key()) || noEscapeKeys.contains(fb.id().key())) {
+            return null;
+          }
+          Binder prev = added.get(fb.id().key());
+          if (prev == null) {
+            added.put(fb.id().key(), fb);
+            formals.add(fb);
+            extra.add(new CloneShape.Carried(fb, true));
+          } else if (prev == fb) {
+            extra.add(new CloneShape.Carried(fb, false));
+          } else {
+            return null;
+          }
+        }
+        lamFormals.put(i, List.copyOf(extra));
+        continue;
+      }
+      Binder kept = hc.args().get(i);
+      Binder prev = added.get(kept.id().key());
+      if (prev == null) {
+        added.put(kept.id().key(), kept);
+        formals.add(kept);
+      } else if (prev != kept) {
+        return null;
+      }
+    }
+    if (formals.isEmpty()) {
+      return null;
+    }
+    return new CloneShape(List.copyOf(formals), Map.copyOf(lamFormals));
+  }
+
+  /**
+   * True when every definition-site binder of the lambda's free variables
+   * is still the innermost binder for its key at the use site (no
+   * shadowing between the lambda definition and the call, which would pass
+   * the wrong values).
+   */
+  private static boolean lamShadowIntact(LamDef lam, Scope scope) {
+    for (Map.Entry<String, Binder> en : lam.freeBinders().entrySet()) {
+      if (scope.binders.get(en.getKey()) != en.getValue()) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
    * Synthesize one clone for {@code (hof, mapping)} and queue it in
    * {@code pending}. Returns the clone's top-level key, or null when the
    * rewrite cannot be performed soundly (substitution refused, oversized
-   * body, or no fresh identity).
+   * body, uncaptured free variables, or no fresh identity).
    */
   private String makeClone(
-      OptCtx ctx, TopFun hof, Map<Integer, String> mapping, List<BindGroup> pending) {
+      OptCtx ctx, TopFun hof, Map<Integer, FunSpec> mapping, List<BindGroup> pending) {
     Closure hc = hof.closure();
     if (countNodes(hc.body()) > MAX_HOF_BODY_NODES) {
       return null;
     }
+    CloneShape shape = cloneShape(hof, mapping);
+    if (shape == null) {
+      return null;
+    }
     Map<String, Arg> sub = new LinkedHashMap<>();
-    List<Binder> keptArgs = new ArrayList<>();
+    Set<String> droppedFormals = new HashSet<>();
     for (int i = 0; i < hc.args().size(); i++) {
-      String pos = mapping.get(i);
-      if (pos != null) {
-        TopFun fun = tops.get(pos);
+      FunSpec spec = mapping.get(i);
+      if (spec instanceof FunSpec.Known k) {
+        TopFun fun = tops.get(k.topKey());
         if (fun == null) {
           return null;
         }
         sub.put(hc.args().get(i).id().key(), new VarArg(fun.bind().binder().id()));
-      } else {
-        keptArgs.add(hc.args().get(i));
+        droppedFormals.add(hc.args().get(i).id().key());
+      } else if (spec instanceof FunSpec.Lam) {
+        droppedFormals.add(hc.args().get(i).id().key());
       }
     }
-    if (keptArgs.isEmpty() || sub.isEmpty()) {
+    if (droppedFormals.size() != mapping.size() || droppedFormals.isEmpty()) {
       return null;
     }
-    Expr body = Substitution.apply(sub, hc.body());
+    Expr body = sub.isEmpty() ? hc.body() : Substitution.apply(sub, hc.body());
     if (body == null) {
+      return null;
+    }
+    Set<String> carriedKeys = new HashSet<>();
+    for (List<CloneShape.Carried> extras : shape.lamFormals().values()) {
+      for (CloneShape.Carried c : extras) {
+        carriedKeys.add(c.binder().id().key());
+      }
+    }
+    Set<String> keptKeys = new HashSet<>();
+    for (Binder fb : shape.formals()) {
+      if (!carriedKeys.contains(fb.id().key())) {
+        keptKeys.add(fb.id().key());
+      }
+    }
+    for (int i = 0; i < hc.args().size(); i++) {
+      FunSpec spec = mapping.get(i);
+      if (spec instanceof FunSpec.Lam lam) {
+        body = betaReplaceLam(body, hc.args().get(i).id().key(), lam.lam(), droppedFormals,
+            carriedKeys, keptKeys, shape.formals());
+        if (body == null) {
+          return null;
+        }
+      }
+    }
+    if (countNodes(body) > 2 * MAX_HOF_BODY_NODES) {
       return null;
     }
     Set<String> avoid = new HashSet<>(taken);
     collectLocalKeys(body, avoid);
-    for (Binder k : keptArgs) {
+    for (Binder k : shape.formals()) {
       avoid.add(k.id().key());
     }
     body = betaReduceWrappers(body, avoid);
@@ -414,7 +920,7 @@ public final class KnownHofSpecializePass implements JstgPass {
       return null;
     }
     Closure clone = new Closure(hc.update(), hc.ccs(), List.copyOf(hc.free()),
-        List.copyOf(keptArgs), body, hc.typeReps(), hc.deadEnd());
+        shape.formals(), body, hc.typeReps(), hc.deadEnd());
     Bind cloneBind = new Bind(
         new Binder(cloneId, hof.bind().binder().reps(), false), clone);
     pending.add(new BindGroup(false, List.of(cloneBind)));
@@ -426,6 +932,487 @@ public final class KnownHofSpecializePass implements JstgPass {
     cloneForMapping.put(mapKey, cloneId.key());
     ctx.recordRewrite(NAME, "specialize-clone");
     return cloneId.key();
+  }
+
+  /** Collect every binder key bound anywhere under {@code e}. */
+  private static void collectBoundKeys(Expr e, Set<String> out) {
+    if (e instanceof CaseE c) {
+      out.add(c.binder().id().key());
+      collectBoundKeys(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          out.add(b.id().key());
+        }
+        collectBoundKeys(a.rhs(), out);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        out.add(b.binder().id().key());
+        if (b.rhs() instanceof Closure c) {
+          for (Binder fa : c.args()) {
+            out.add(fa.id().key());
+          }
+          collectBoundKeys(c.body(), out);
+        }
+      }
+      collectBoundKeys(l.body(), out);
+    } else if (e instanceof TickE t) {
+      collectBoundKeys(t.body(), out);
+    }
+  }
+
+  /** True when {@code args} carry a free value use of {@code key}. */
+  private static boolean argsUseKey(List<Arg> args, String key, Set<String> bound) {
+    if (args == null) {
+      return false;
+    }
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v && !bound.contains(v.id().key())
+          && v.id().key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Collect the argument lists of every free {@code App(formalKey, args)}
+   * site. Returns false when any free occurrence is not a saturated call:
+   * value uses in any argument position (calls, constructors, primops,
+   * constructor right-hand sides) or arity mismatches veto the rewrite.
+   */
+  private static boolean collectCallSites(Expr e, String key, int arity,
+      List<List<Arg>> sites, Set<String> bound) {
+    if (e instanceof App a) {
+      if (!bound.contains(a.fun().key()) && a.fun().key().equals(key)) {
+        if (a.args().size() != arity) {
+          return false;
+        }
+        sites.add(a.args());
+        return true;
+      }
+      return !argsUseKey(a.args(), key, bound);
+    }
+    if (e instanceof ConE c) {
+      return !argsUseKey(c.args(), key, bound);
+    }
+    if (e instanceof OpE o) {
+      return !argsUseKey(o.args(), key, bound);
+    }
+    if (e instanceof LitE) {
+      return true;
+    }
+    if (e instanceof CaseE c) {
+      if (!collectCallSites(c.scrut(), key, arity, sites, bound)) {
+        return false;
+      }
+      Set<String> inner = new HashSet<>(bound);
+      inner.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        if (!collectCallSites(a.rhs(), key, arity, sites, alt)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof LetE l) {
+      Set<String> rhsScope = new HashSet<>(bound);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          Set<String> inner = new HashSet<>(rhsScope);
+          for (Binder fa : cl.args()) {
+            inner.add(fa.id().key());
+          }
+          if (!collectCallSites(cl.body(), key, arity, sites, inner)) {
+            return false;
+          }
+        } else if (b.rhs() instanceof ConRhs cr) {
+          if (argsUseKey(cr.args(), key, rhsScope)) {
+            return false;
+          }
+        }
+      }
+      Set<String> bodyScope = new HashSet<>(bound);
+      for (Bind b : l.binds()) {
+        bodyScope.add(b.binder().id().key());
+      }
+      return collectCallSites(l.body(), key, arity, sites, bodyScope);
+    }
+    if (e instanceof TickE t) {
+      return collectCallSites(t.body(), key, arity, sites, bound);
+    }
+    return true;
+  }
+
+  /**
+   * Beta-reduce every free call of the specialized formal {@code formalKey}
+   * with the lambda body: {@code App(g, rest)} becomes the lambda body
+   * with formals bound to {@code rest}. Returns null (fail closed, generic
+   * call kept) on any value use of the formal, any arity mismatch, any
+   * reference from the lambda body to a dropped or kept formal (which would
+   * resolve to the wrong variable after insertion), too many call sites,
+   * capture of a carried variable by an HOF binder, or any substitution
+   * refusal. Nested {@code free} lists gain the carried variables and lose
+   * stale dropped-formal entries (See Note [Local function
+   * specialization]).
+   */
+  private Expr betaReplaceLam(Expr body, String formalKey, LamDef lam,
+      Set<String> droppedFormals, Set<String> carriedKeys, Set<String> keptKeys,
+      List<Binder> newFormals) {
+    Closure lc = lam.closure();
+    if (countNodes(lc.body()) > MAX_LAM_BODY_NODES) {
+      return null;
+    }
+    Set<String> hofBound = new HashSet<>();
+    collectBoundKeys(body, hofBound);
+    for (String ck : carriedKeys) {
+      if (hofBound.contains(ck)) {
+        return null;
+      }
+    }
+    for (String dropped : droppedFormals) {
+      if (PeepholeLicmPass.occursFree(lc.body(), dropped, new HashSet<>())) {
+        return null;
+      }
+    }
+    for (String kept : keptKeys) {
+      if (PeepholeLicmPass.occursFree(lc.body(), kept, new HashSet<>())) {
+        return null;
+      }
+    }
+    List<List<Arg>> siteArgs = new ArrayList<>();
+    if (!collectCallSites(body, formalKey, lc.args().size(), siteArgs, new HashSet<>())) {
+      return null;
+    }
+    if (siteArgs.size() > MAX_LAM_CALL_SITES) {
+      return null;
+    }
+    Map<String, Ident> newIdents = new LinkedHashMap<>();
+    for (Binder fb : newFormals) {
+      newIdents.put(fb.id().key(), fb.id());
+    }
+    Expr out = betaAll(body, formalKey, lc, droppedFormals, new HashSet<>());
+    if (out == null) {
+      return null;
+    }
+    Set<String> skip = new HashSet<>(taken);
+    skip.addAll(extKeys);
+    return repairFree(out, newIdents, droppedFormals, skip, new HashSet<>());
+  }
+
+  /**
+   * Replace every free {@code App(formalKey, args)} site with the lambda
+   * body specialized to its arguments, in one traversal. Value uses of
+   * the formal veto the rewrite (null), as do substitution refusals; bound
+   * occurrences are left for their shadower.
+   */
+  private static Expr betaAll(Expr e, String key, Closure lam, Set<String> dropped,
+      Set<String> bound) {
+    if (e instanceof App a) {
+      if (!bound.contains(a.fun().key()) && a.fun().key().equals(key)) {
+        Map<String, Arg> sub = new LinkedHashMap<>();
+        for (int i = 0; i < lam.args().size(); i++) {
+          Arg r = a.args().get(i);
+          if (r instanceof VarArg v && dropped.contains(v.id().key())) {
+            return null;
+          }
+          sub.put(lam.args().get(i).id().key(), r);
+        }
+        return Substitution.apply(sub, lam.body());
+      }
+      return argsUseKey(a.args(), key, bound) ? null : e;
+    }
+    if (e instanceof ConE c) {
+      return argsUseKey(c.args(), key, bound) ? null : e;
+    }
+    if (e instanceof OpE o) {
+      return argsUseKey(o.args(), key, bound) ? null : e;
+    }
+    if (e instanceof LitE) {
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = betaAll(c.scrut(), key, lam, dropped, bound);
+      if (scrut == null) {
+        return null;
+      }
+      Set<String> inner = new HashSet<>(bound);
+      inner.add(c.binder().id().key());
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        Expr rhs = betaAll(a.rhs(), key, lam, dropped, alt);
+        if (rhs == null) {
+          return null;
+        }
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : e;
+    }
+    if (e instanceof LetE l) {
+      Set<String> group = new HashSet<>();
+      for (Bind b : l.binds()) {
+        group.add(b.binder().id().key());
+      }
+      // Binder keys are unique within one function, so a nested binder can
+      // never shadow the HOF formal; the guard below is defense-in-depth
+      // (fail closed on unexpected input).
+      if (group.contains(key) && !bound.contains(key)) {
+        return e;
+      }
+      Set<String> rhsScope = new HashSet<>(bound);
+      if (l.rec()) {
+        rhsScope.addAll(group);
+      }
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          Set<String> inner = new HashSet<>(rhsScope);
+          for (Binder fa : c.args()) {
+            inner.add(fa.id().key());
+          }
+          Expr rhs = betaAll(c.body(), key, lam, dropped, inner);
+          if (rhs == null) {
+            return null;
+          }
+          changed |= rhs != c.body();
+          binds.add(rhs == c.body() ? b : new Bind(b.binder(), new Closure(c.update(),
+              c.ccs(), c.free(), c.args(), rhs, c.typeReps(), c.deadEnd())));
+        } else if (b.rhs() instanceof ConRhs cr) {
+          if (argsUseKey(cr.args(), key, rhsScope)) {
+            return null;
+          }
+          binds.add(b);
+        } else {
+          binds.add(b);
+        }
+      }
+      Expr be = betaAll(l.body(), key, lam, dropped, union(bound, group));
+      if (be == null) {
+        return null;
+      }
+      changed |= be != l.body();
+      return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), be) : e;
+    }
+    if (e instanceof TickE t) {
+      Expr be = betaAll(t.body(), key, lam, dropped, bound);
+      return be == null ? null : (be == t.body() ? e : new TickE(t.tick(), be));
+    }
+    return e;
+  }
+
+  /** Union of a scope set with additional keys (fresh set). */
+  private static Set<String> union(Set<String> base, Set<String> extra) {
+    Set<String> out = new HashSet<>(base);
+    out.addAll(extra);
+    return out;
+  }
+
+  /**
+   * Replace the first free {@code App(formalKey, rest)} site (matching
+   * {@code rest} by identity) with {@code beta}. Value uses of the formal
+   * in argument position veto the rewrite (null).
+   */
+  private static Expr replaceCallSite(Expr e, String key, List<Arg> rest, Expr beta) {
+    if (e instanceof App a) {
+      if (a.fun().key().equals(key)) {
+        return beta;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(key)) {
+          return null;
+        }
+      }
+      return e;
+    }
+    if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(key)) {
+          return null;
+        }
+      }
+      return e;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(key)) {
+          return null;
+        }
+      }
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      if (c.binder().id().key().equals(key)) {
+        return e;
+      }
+      Expr scrut = replaceCallSite(c.scrut(), key, rest, beta);
+      if (scrut == null) {
+        return null;
+      }
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        boolean shadowed = false;
+        for (Binder b : a.binders()) {
+          if (b.id().key().equals(key)) {
+            shadowed = true;
+          }
+        }
+        Expr rhs = shadowed ? a.rhs() : replaceCallSite(a.rhs(), key, rest, beta);
+        if (rhs == null) {
+          return null;
+        }
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : e;
+    }
+    if (e instanceof LetE l) {
+      boolean shadowed = false;
+      for (Bind b : l.binds()) {
+        if (b.binder().id().key().equals(key)) {
+          shadowed = true;
+        }
+      }
+      if (shadowed) {
+        return e;
+      }
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        if (!(b.rhs() instanceof Closure c)) {
+          binds.add(b);
+          continue;
+        }
+        boolean argShadow = false;
+        for (Binder fa : c.args()) {
+          if (fa.id().key().equals(key)) {
+            argShadow = true;
+          }
+        }
+        Expr rhs = argShadow ? c.body() : replaceCallSite(c.body(), key, rest, beta);
+        if (rhs == null) {
+          return null;
+        }
+        changed |= rhs != c.body();
+        binds.add(rhs == c.body() ? b : new Bind(b.binder(), new Closure(c.update(), c.ccs(),
+            c.free(), c.args(), rhs, c.typeReps(), c.deadEnd())));
+      }
+      Expr be = replaceCallSite(l.body(), key, rest, beta);
+      if (be == null) {
+        return null;
+      }
+      changed |= be != l.body();
+      return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), be) : e;
+    }
+    if (e instanceof TickE t) {
+      Expr be = replaceCallSite(t.body(), key, rest, beta);
+      return be == null ? null : (be == t.body() ? e : new TickE(t.tick(), be));
+    }
+    return e;
+  }
+
+  /**
+   * Repair nested {@code free} lists after beta insertion: any closure
+   * referencing an added formal key that is neither bound inside it nor
+   * top-level/external must list it, per {@link JstgVerify} rule 3, and
+   * stale dropped-formal entries are removed. The shadow set resets at
+   * every closure to its own formals: enclosing lets and cases are outer
+   * scope for the closure, never inner (See Note [Local function
+   * specialization]).
+   */
+  private static Expr repairFree(Expr e, Map<String, Ident> newIdents,
+      Set<String> dropped, Set<String> skip, Set<String> bound) {
+    if (e instanceof App || e instanceof ConE || e instanceof OpE || e instanceof LitE) {
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = repairFree(c.scrut(), newIdents, dropped, skip, bound);
+      Set<String> inner = new HashSet<>(bound);
+      inner.add(c.binder().id().key());
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        Expr rhs = repairFree(a.rhs(), newIdents, dropped, skip, alt);
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : e;
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure c) {
+          Set<String> formals = new HashSet<>();
+          for (Binder fa : c.args()) {
+            formals.add(fa.id().key());
+          }
+          Expr body = repairFree(c.body(), newIdents, dropped, skip, formals);
+          List<Ident> free = repairedFree(c, body, newIdents, dropped, skip, formals);
+          if (body != c.body() || free != c.free()) {
+            nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(), List.copyOf(free),
+                c.args(), body, c.typeReps(), c.deadEnd()));
+            changed = true;
+          }
+        }
+        binds.add(nb);
+      }
+      Expr be = repairFree(l.body(), newIdents, dropped, skip, bound);
+      changed |= be != l.body();
+      return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), be) : e;
+    }
+    if (e instanceof TickE t) {
+      Expr be = repairFree(t.body(), newIdents, dropped, skip, bound);
+      return be == t.body() ? e : new TickE(t.tick(), be);
+    }
+    return e;
+  }
+
+  /** The repaired {@code free} list for a closure after beta insertion. */
+  private static List<Ident> repairedFree(Closure c, Expr body, Map<String, Ident> newIdents,
+      Set<String> dropped, Set<String> skip, Set<String> formals) {
+    List<Ident> free = new ArrayList<>();
+    for (Ident f : c.free()) {
+      if (!dropped.contains(f.key())) {
+        free.add(f);
+      }
+    }
+    Set<String> have = new HashSet<>();
+    for (Ident f : free) {
+      have.add(f.key());
+    }
+    for (Map.Entry<String, Ident> en : newIdents.entrySet()) {
+      String key = en.getKey();
+      if (have.contains(key) || skip.contains(key) || formals.contains(key)) {
+        continue;
+      }
+      if (PeepholeLicmPass.occursFree(body, key, new HashSet<>(formals))) {
+        free.add(en.getValue());
+        have.add(key);
+      }
+    }
+    return free.equals(c.free()) ? c.free() : List.copyOf(free);
   }
 
   /**
