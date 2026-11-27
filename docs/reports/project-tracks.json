@@ -875,6 +875,152 @@
       "title": "Sanitized Multi-Agent Transcript Archiver (Google Drive My Drive/jvm-ghc-agent-logs/, Zero Git Blobs)",
       "depends_on": [],
       "short_title": "Transcript Archiver (DONE)"
+    },
+    {
+      "id": "ncg-image-writer-depth",
+      "title": "Native Codegen & Image Writer Hardening (AArch64 PAC/BTI, s390x VX/TLS, PowerPC64 ELFv2, DWARFv5)",
+      "short_title": "NCG & Image Writer Depth",
+      "status": "ACTIVE",
+      "priority": "P2",
+      "engine_pct": 85,
+      "prod_pct": 75,
+      "depends_on": [
+        "done-direct-native-images",
+        "cas-declscc"
+      ],
+      "invariants": [
+        "INV-QUAL-002",
+        "INV-QUAL-004",
+        "INV-QUAL-007"
+      ],
+      "evidence": "AArch64 S6-8 (PAC/BTI, SVE, chained-fixup GOT) + s390x S8-10 (VX SIMD, FMA, stack-clash, dynamic CFA) + PowerPC64 S11 (ELFv2 PLT/IFUNC/TLS) + image-writer DWARFv5/Universal Mach-O",
+      "blocker": "Complete cross-arch DWARFv5 live-link qualification and add 32-bit ARMv6 NCG (stable-haskell/ghc#198).",
+      "delivered": [
+        "AArch64 NCG S6-8: eh_frame CFA, crypto/SVE, Darwin/ELF TLS, PAC/BTI signing, chained-fixup GOT stubs (d01cf3ee7)",
+        "s390x NCG S8-10: variadic prologue, packed SIMD/FMA, stack-clash probes, dynamic CFA, TLS GD/LD relaxation (dfdb1c324)",
+        "PowerPC64 NCG S11: ELFv2 dynamic PLT calls, GD/IE TLS, GNU IFUNC resolvers (bb8a87647)",
+        "image-writer: Universal/Fat Mach-O + DWARFv5 .debug_line/.debug_aranges, LC_SYMTAB, ELF .gnu.hash, PE CODEVIEW (aa03e8ad4)"
+      ],
+      "missing_to_100": [
+        {
+          "id": "ncg-cross-e2e-link",
+          "title": "Cross-arch DWARFv5/ELF/Mach-O/PE live link and unwind verification",
+          "state": "IN_FLIGHT",
+          "resource_class": "M",
+          "est_min": 35,
+          "dep": "none"
+        },
+        {
+          "id": "ncg-armv6-32bit",
+          "title": "ARMv6 (32-bit ARM) Native Code Generator (stable-haskell/ghc#198)",
+          "state": "READY_PARALLEL",
+          "resource_class": "M",
+          "est_min": 45,
+          "dep": "none"
+        }
+      ],
+      "sources": [
+        "native-hs/codegen/",
+        "native-hs/image-writer/"
+      ],
+      "checks": [
+        "python3 -m unittest tests/foundation/test_lane07_qual_folds_flags_triad.py"
+      ]
+    },
+    {
+      "id": "closed-loop-remediation",
+      "title": "Closed-Loop P2/P3 Perf & Testsuite Remediation + Deep RTS Stress Suite",
+      "short_title": "Closed-Loop Remediations",
+      "status": "ACTIVE",
+      "priority": "P2",
+      "engine_pct": 70,
+      "prod_pct": 60,
+      "depends_on": [
+        "done-core-jvm-rts",
+        "done-perf-provenance-auditor"
+      ],
+      "invariants": [
+        "INV-QUAL-003",
+        "INV-QUAL-007",
+        "INV-TEST-004"
+      ],
+      "evidence": "generate_remediation_backlog.py (89 P2/P3 items) + backpack 135 unblocked + MVar/STM/bignum/PAP/ForeignPtr perf fixes + 5 RTS concurrency/FFI stress suites",
+      "blocker": "Drain remaining P2/P3 clusters from docs/reports/remediation-backlog.json whenever spare local slots open.",
+      "delivered": [
+        "Closed-loop feeder scripts/generate_remediation_backlog.py (89 ranked P2/P3 items, bb2ac2d4d)",
+        "Testsuite cluster drainers: backpack 135 cells unblocked (21b953edf), numeric/concurrent/th COMPILE_TIMEOUT drainers",
+        "P2 perf remediations: MVar/Fiber handoff (e52b89272), STM cold-arm outlining (be547b38f), bignum FreqInlineSize splits (8d533302d), staged-PAP HOF spec (9b7f5dce6), ForeignPtr zero-alloc (b8ae06ca5)",
+        "Deep RTS stress litmus: PinnedCaf, SparkParGC, StableNameWeakChain, FfiFunPtrCallback, ConcTimerFairness (e57503079)"
+      ],
+      "missing_to_100": [
+        {
+          "id": "rem-p2-perf-sub2x",
+          "title": "Drain remaining >=2.0x suite cells & P2 perf regressions via remediation-backlog.json",
+          "state": "IN_FLIGHT",
+          "resource_class": "M",
+          "est_min": 40,
+          "dep": "none"
+        },
+        {
+          "id": "rem-p3-pixel-clusters",
+          "title": "Drain top stock=PASS vs jvm!=PASS testsuite clusters (--next-filler)",
+          "state": "IN_FLIGHT",
+          "resource_class": "M",
+          "est_min": 35,
+          "dep": "none"
+        }
+      ],
+      "sources": [
+        "scripts/generate_remediation_backlog.py",
+        "docs/reports/remediation-backlog.json"
+      ],
+      "checks": [
+        "python3 scripts/generate_remediation_backlog.py --check"
+      ]
+    },
+    {
+      "id": "pkgcas-v2-distributed",
+      "title": ".pkg-cas v2 \u2014 Distributed CAS, Merkle Sync, SLSA Provenance & Trained Compression",
+      "short_title": ".pkg-cas v2 (SLSA/Merkle)",
+      "status": "ACTIVE",
+      "priority": "P2",
+      "engine_pct": 90,
+      "prod_pct": 80,
+      "depends_on": [
+        "zero-io-pkg-cas",
+        "cas-declscc"
+      ],
+      "invariants": [
+        "INV-QUAL-002",
+        "INV-QUAL-003",
+        "INV-COMP-006"
+      ],
+      "evidence": ".pkg-cas Slices 14-17 (Merkle proofs, signed tombstone GC, self-healing mirror, SLSA/in-toto provenance, trained-dict compression) + DeclSCC 1,000-module .hie cache",
+      "blocker": "Wire end-to-end signed replica pull + SLSA attestation verification in default driver/ghcd path.",
+      "delivered": [
+        "Slice 14: Merkle closure proofs & offline replica sync (445054a82)",
+        "Slice 15: Remote batch index, signed tombstone GC & invariant audit (926d2d595)",
+        "Slice 16: Self-healing mirror fallback, streaming repair & canonical SLSA/in-toto provenance (0806ededa)",
+        "Slice 17: Canonical trained-dictionary compression, bomb ceiling & corrupt-stream fuzz (93fa7be10)",
+        "DeclSCC Slice 13: 1,000-module Stackage-scale SCC/backpack replay + .hie symbol cache (51384b393)"
+      ],
+      "missing_to_100": [
+        {
+          "id": "pkgcas-v2-remote-e2e",
+          "title": "End-to-end signed replica pull & SLSA attestation check in driver/ghcd",
+          "state": "READY_PARALLEL",
+          "resource_class": "M",
+          "est_min": 30,
+          "dep": "none"
+        }
+      ],
+      "sources": [
+        "native-hs/mstg/",
+        "native-hs/declscc/"
+      ],
+      "checks": [
+        "python3 scripts/check_pkgcas_cpp_gate.py"
+      ]
     }
   ]
 }

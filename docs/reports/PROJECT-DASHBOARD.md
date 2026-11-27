@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `93fa7be10` - master - Generated 2026-11-27 21:53 UTC.
+HEAD `31eac24f1` - master - Generated 2026-11-27 22:02 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 16 dirs (98.1% retired)
 - TODO: 144 / 173 (83.2% [x]); flags: 124 permanent, 257 slated for retirement
-- Fleet: 369 commits / 24h; 25 worktrees tracked
+- Fleet: 363 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 369 commits; 7d: 880; 14d: 1087; 28d: 1761; 56d: 5159; Since 2026-08-20: 7,670 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 363 commits; 7d: 881; 14d: 1088; 28d: 1762; 56d: 5160; Since 2026-08-20: 7,671 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -29,6 +29,9 @@ Last 24h: 369 commits; 7d: 880; 14d: 1087; 28d: 1761; 56d: 5159; Since 2026-08-2
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | QUALIFYING | 94% | 80% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x. |
 | Stackage 9.14 Snapshot Build and Differential test-suite Campaign | ACTIVE | 55% | 35% | Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims | Climb the Wave 5+ topological package build order and shim the C-FFI surface (zlib/cborg/sqlite). |
 | End-to-End Flagship Applications (cabal-install, ghcup, pandoc, simplex-chat, cardano-node, alex, happy, hscolour, ShellCheck) | ACTIVE | 75% | 60% | CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc | Bring cabal-install, ghcup and pandoc to green first; simplex-chat and cardano-node need the FFM crypto + networking shims. |
+| Native Codegen & Image Writer Hardening (AArch64 PAC/BTI, s390x VX/TLS, PowerPC64 ELFv2, DWARFv5) | ACTIVE | 85% | 75% | AArch64 S6-8 (PAC/BTI, SVE, chained-fixup GOT) + s390x S8-10 (VX SIMD, FMA, stack-clash, dynamic CFA) + PowerPC64 S11 (ELFv2 PLT/IFUNC/TLS) + image-writer DWARFv5/Universal Mach-O | Complete cross-arch DWARFv5 live-link qualification and add 32-bit ARMv6 NCG (stable-haskell/ghc#198). |
+| Closed-Loop P2/P3 Perf & Testsuite Remediation + Deep RTS Stress Suite | ACTIVE | 70% | 60% | generate_remediation_backlog.py (89 P2/P3 items) + backpack 135 unblocked + MVar/STM/bignum/PAP/ForeignPtr perf fixes + 5 RTS concurrency/FFI stress suites | Drain remaining P2/P3 clusters from docs/reports/remediation-backlog.json whenever spare local slots open. |
+| .pkg-cas v2 — Distributed CAS, Merkle Sync, SLSA Provenance & Trained Compression | ACTIVE | 90% | 80% | .pkg-cas Slices 14-17 (Merkle proofs, signed tombstone GC, self-healing mirror, SLSA/in-toto provenance, trained-dict compression) + DeclSCC 1,000-module .hie cache | Wire end-to-end signed replica pull + SLSA attestation verification in default driver/ghcd path. |
 | Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, Windows/macOS, Nix/OCI) | UNSTARTED | 0% | 0% | TODO.md High-Fidelity Packaging & Multi-Platform Distribution + Goal 0036 drop-in prefix installer | Unstarted: gated on Stackage 9.14, Flagship Apps, and Consolidation stabilization before cutting public distribution channels. |
 | Dependent Haskell (Isolated Add-On Branch) | ISOLATED | 90% | 90% | 3650/3650 checks green (Java 25, CoreCLR 10, WasmGC, ARM64 Mach-O) | Kept strictly off master per repo policy; no cutover work scheduled. |
 | Content-Addressed Core/MSTG (H_sem + H_mstg) and .hs-Boot-Free DeclSCC Frontend | DONE | 100% | 100% | Slices 1-4 (1857+41+199+8) + DeclSCC 998/998 6-target green + driver wire (69b9c3ee7) + boot207 qual (f0a32e8eb) + cas-ghc-lib + cas-default-on | Complete: wired CAS driver on by default with 207 boot-archive modules on DeclSCC. |
@@ -43,9 +46,9 @@ Last 24h: 369 commits; 7d: 880; 14d: 1087; 28d: 1761; 56d: 5159; Since 2026-08-2
 | Perf Dashboard Anomaly Auditor (A1-A7), CompilerEpoch Re-Eval, and INV-TEST-004 Provenance Gate | DONE | 100% | 100% | Cryptographic .hs SHA-256 + 2-seed execution canary + 0 stale CompilerEpoch entries | Complete. |
 | Sanitized Multi-Agent Transcript Archiver (Google Drive My Drive/jvm-ghc-agent-logs/, Zero Git Blobs) | DONE | 100% | 100% | 6,217+ jvm-ghc sessions (15.5 GB -> 2.4 GB .zst), secret-scrubbed, automated 2h sync | Complete. |
 
-Work-breakdown audit: 7 IN_FLIGHT, 1 READY_PARALLEL, 10 DEP_GATED across 9 incomplete tracks.
+Work-breakdown audit: 10 IN_FLIGHT, 3 READY_PARALLEL, 10 DEP_GATED across 12 incomplete tracks.
 
-Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); class L 3, M 8, H 3, X 4; ~1935 min total (H/X serialized on build lock).
+Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); class L 3, M 13, H 3, X 4; ~2120 min total (H/X serialized on build lock).
 
 - ccs-profiling: P2 - 1 slices [X 240m]
 - zero-io-pkg-cas: P0 - 1 slices [M 30m]
@@ -57,6 +60,9 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 - flagship-apps: P2 - 2 slices [M 90m, M 120m]
 - release-distribution: P2 - 4 slices [M 45m, L 25m, M 60m, M 60m]
 - dependent-haskell: P2 - 0 slices [complete]
+- ncg-image-writer-depth: P2 - 2 slices [M 35m, M 45m]
+- closed-loop-remediation: P2 - 2 slices [M 40m, M 35m]
+- pkgcas-v2-distributed: P2 - 1 slices [M 30m]
 
 ## Open & Distant TODOs (UNSTARTED)
 
@@ -101,6 +107,7 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `31eac24f1` 2026-11-28 06:54 [GEN] dashboard: move DONE tracks to bottom and classify unstarted TODOs truthfully
 - `93fa7be10` 2026-11-28 06:25 [CAS/IR] Batch 43 Slot 10B (Class M): .pkg-cas Slice 17 - canonical trained-dictionary compression, bomb ceiling, corrupt-stream fuzz
 - `51384b393` 2026-11-28 06:24 [PERF] Implement Batch 43 Slot 9B (Class M): native-hs/declscc/ Slice 13 - 1,000-module synthetic Stackage-scale SCC/backpack replay benchmark, .hie type-indexed AST symbol cache + CAS soundness verifier
 - `e57503079` 2026-11-28 06:36 [RTS] Implement Batch 44 Slot 6B (Class M): RtsConcTimerFairnessCheck
@@ -136,7 +143,6 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 - `97810786f` 2026-11-28 05:13 [CONSOLIDATION] Batch 41 Slot 9B (Class M): native-hs/declscc Slice 11 - incremental .hi interface delta-hash cutoff + .dyn_hi/worker-wrapper stability oracle across Boot-207
 - `fad7e46b9` 2026-11-28 05:00 [GEN] Batch 41 Slot 10A (Class M): AArch64 NCG Slice 6 - eh_frame CFA, crypto/SVE, compact-unwind cross-check
 - `5ab42ab1e` 2026-11-28 05:02 [GEN] Batch 39 Slot 9A (Class M): s390x NCG Slice 8 - variadic prologue, EXRL/AGSI/CGIJ, multi-DSO linking
-- `9a90a2d93` 2026-11-28 04:56 [RTS] Batch 41 Slot 6B (Class M): RTS pinned CAF/JMM stress litmus suite
 
 ## Dependency Graph
 
@@ -165,6 +171,9 @@ flowchart LR
     done-host-vm-ffi["Host-VM FFI (DONE) (100/100)"]
     done-perf-provenance-auditor["Perf Auditor (DONE) (100/100)"]
     done-transcript-archiver["Transcript Archiver (DONE) (100/100)"]
+    ncg-image-writer-depth["NCG & Image Writer Depth (85/75 · P2)"]
+    closed-loop-remediation["Closed-Loop Remediations (70/60 · P2)"]
+    pkgcas-v2-distributed[".pkg-cas v2 (SLSA/Merkle) (90/80 · P2)"]
     done-core-jvm-rts --> cas-declscc
     done-resumable-irs --> cas-declscc
     done-core-jvm-rts --> ccs-profiling
@@ -190,27 +199,38 @@ flowchart LR
     stackage-conformance --> release-distribution
     flagship-apps --> release-distribution
     qual-consolidation --> release-distribution
+    done-direct-native-images --> ncg-image-writer-depth
+    cas-declscc --> ncg-image-writer-depth
+    done-core-jvm-rts --> closed-loop-remediation
+    done-perf-provenance-auditor --> closed-loop-remediation
+    zero-io-pkg-cas --> pkgcas-v2-distributed
+    cas-declscc --> pkgcas-v2-distributed
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc pure-th ghcd-daemon done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ccs-profiling closed-loop-remediation ghcd-daemon jvm-performance mstg-multibackend ncg-image-writer-depth qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 19.8h (done ~2026-11-28 17:42 UTC); total work: 47.6h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 19.8h (done ~2026-11-28 17:51 UTC); total work: 49.5h; effective parallelism: 2.5x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calibrated ETA ~14.5h.
 
-- mstg-multibackend/mb-canon-exec: -0h10m -> +2h50m on BuildLock-1 [P1 H 180m]
+- mstg-multibackend/mb-canon-exec: -0h18m -> +2h42m on BuildLock-1 [P1 H 180m]
 - zero-io-pkg-cas/pkgcas-p1-default: +0h00m -> +0h19m on Local-1 [P0 M 19m (raw 30m · M 0.64x)]
 - testsuite-pixel/pixel-triage: +0h00m -> +0h19m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - qual-consolidation/qual-folds: +0h00m -> +0h16m on Local-3 [P2 L 16m (raw 20m · L 0.80x)]
 - qual-consolidation/qual-flags: +0h00m -> +0h12m on Local-4 [P2 L 12m (raw 15m · L 0.80x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-5 [P2 M 26m (raw 40m · M 0.64x)]
+- ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h22m on Local-6 [P2 M 22m (raw 35m · M 0.64x)]
 - stackage-conformance/stackage-wave5: +0h00m -> +10h23m on Remote-1 [P2 X 623m (raw 300m · X 2.08x)] [critical]
 - testsuite-pixel/pixel-graal-o2: +0h00m -> +8h19m on Remote-2 [P1 X 499m (raw 240m · X 2.08x)]
-- jvm-performance/perf-w41-promo: -1h11m -> +0h19m on BuildLock-1 [P2 H 90m]
+- closed-loop-remediation/rem-p3-pixel-clusters: +0h12m -> +0h34m on Local-4 [P2 M 22m (raw 35m · M 0.64x)]
+- ncg-image-writer-depth/ncg-armv6-32bit: +0h16m -> +0h45m on Local-3 [P2 M 29m (raw 45m · M 0.64x)]
+- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h19m -> +0h38m on Local-1 [P2 M 19m (raw 30m · M 0.64x)]
+- jvm-performance/perf-w41-promo: -1h19m -> +0h11m on BuildLock-1 [P2 H 90m]
 - mstg-multibackend/mb-dotnet: +3h00m -> +3h19m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
 - jvm-performance/perf-tier5: +4h30m -> +6h30m on BuildLock-1 [P2 H 120m]
 - flagship-apps/flag-cardano: +8h19m -> +9h36m on Local-1 [P2 M 77m (raw 120m · M 0.64x)]
@@ -224,6 +244,7 @@ Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calib
 
 ## Recent master Landings
 
+- `31eac24f1` 2026-11-28 06:54 [GEN] dashboard: move DONE tracks to bottom and classify unstarted TODOs truthfully
 - `93fa7be10` 2026-11-28 06:25 [CAS/IR] Batch 43 Slot 10B (Class M): .pkg-cas Slice 17 - canonical trained-dictionary compression, bomb ceiling, corrupt-stream fuzz
 - `51384b393` 2026-11-28 06:24 [PERF] Implement Batch 43 Slot 9B (Class M): native-hs/declscc/ Slice 13 - 1,000-module synthetic Stackage-scale SCC/backpack replay benchmark, .hie type-indexed AST symbol cache + CAS soundness verifier
 - `e57503079` 2026-11-28 06:36 [RTS] Implement Batch 44 Slot 6B (Class M): RtsConcTimerFairnessCheck
@@ -259,7 +280,6 @@ Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calib
 - `97810786f` 2026-11-28 05:13 [CONSOLIDATION] Batch 41 Slot 9B (Class M): native-hs/declscc Slice 11 - incremental .hi interface delta-hash cutoff + .dyn_hi/worker-wrapper stability oracle across Boot-207
 - `fad7e46b9` 2026-11-28 05:00 [GEN] Batch 41 Slot 10A (Class M): AArch64 NCG Slice 6 - eh_frame CFA, crypto/SVE, compact-unwind cross-check
 - `5ab42ab1e` 2026-11-28 05:02 [GEN] Batch 39 Slot 9A (Class M): s390x NCG Slice 8 - variadic prologue, EXRL/AGSI/CGIJ, multi-DSO linking
-- `9a90a2d93` 2026-11-28 04:56 [RTS] Batch 41 Slot 6B (Class M): RTS pinned CAF/JMM stress litmus suite
 
 ## Remote Hosts
 
