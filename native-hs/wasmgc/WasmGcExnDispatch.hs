@@ -1,0 +1,843 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Batch 31 Slot 5A (Class M): WasmGC exception-tag and cast-dispatch
+-- encoding slice.
+--
+-- Covers the Wasm exception-handling / GC-dispatch immediates the core
+-- 'WasmModule' (see 'WasmGcAst') does not carry:
+--
+-- * the @exnref@ heap shape (@exn@ @0x69@, @noexn@ @0x74@) alongside the
+--   abstract heap bytes the core writer already uses, as 'ExnHeap' \/
+--   'ExnRef' codecs;
+-- * the @tag@ section (id 13, attribute @0x00@ = exception tag) as an
+--   index table of 'ExnTag' entries pointing at function type indices;
+-- * the @throw@ (@0x08@) \/ @throw_ref@ (@0x0A@) \/ @try_table@ (@0x1F@)
+--   opcodes with 'CatchClause' vectors, paired with the explicit RTS
+--   mask state ('MaskState' \rightarrow  'Delivery') so asynchronous
+--   delivery honours masking (INV-STACK-002 \/ INV-RTS-002: mask state
+--   lives on the explicit Haskell stack, never in Java locals);
+-- * the @ref.test@ \/ @ref.cast@ \/ @br_on_cast@ \/ @br_on_cast_fail@
+--   sub-type closure tag dispatch encoding (@0xFB@ sub-opcodes @0x14@
+--   through @0x19@, mirroring 'WasmGcAst'), plus 'CastDispatch' arm
+--   immediates for ordered closure-subtype dispatch.
+--
+-- Every decoder is fail-closed with an @exn-dispatch:@ refusal on
+-- truncated input, trailing bytes, unknown catch kinds, out-of-range
+-- tag\/type\/label indices, or invalid mask\/attribute bytes.  The
+-- binary layouts mirror 'WasmGcBinaryWriter' (GC @0xFB@ prefix with a
+-- flags byte on @br_on_cast@, heap immediates as abstract bytes or
+-- @s33@ indices) and 'WasmGcAbiImport' (nullable concrete references
+-- as @0x63@\/@0x64@ prefixes, sections as @id + u32 length + vec
+-- payload@) byte-for-byte on the shared shapes.
+module WasmGcExnDispatch
+  ( ExnHeap (..)
+  , ExnRef (..)
+  , ExnVal (..)
+  , ExnTag (..)
+  , MaskState (..)
+  , ExnClass (..)
+  , Delivery (..)
+  , CatchClause (..)
+  , TryResult (..)
+  , TryTable (..)
+  , CastArm (..)
+  , CastDispatch (..)
+  , heapToExn
+  , encodeExnHeap
+  , decodeExnHeapAt
+  , encodeExnRef
+  , decodeExnRefAt
+  , encodeExnVal
+  , decodeExnValAt
+  , tagSectionId
+  , tagAttrException
+  , encodeTagSection
+  , decodeTagSection
+  , encodeMaskState
+  , decodeMaskStateAt
+  , deliveryDecision
+  , throwOp
+  , throwRefOp
+  , tryTableOp
+  , encodeThrow
+  , decodeThrowAt
+  , encodeThrowRef
+  , decodeThrowRefAt
+  , encodeCatchClause
+  , decodeCatchClauseAt
+  , encodeTryResult
+  , decodeTryResultAt
+  , encodeTryTable
+  , decodeTryTableAt
+  , checkTryTable
+  , encodeRefTest
+  , decodeRefTestAt
+  , encodeRefCast
+  , decodeRefCastAt
+  , encodeBrOnCast
+  , encodeBrOnCastFail
+  , decodeBrOnCastAt
+  , encodeCastArm
+  , decodeCastArmAt
+  , encodeCastDispatch
+  , checkCastDispatch
+  , assembleExnProbe
+  ) where
+
+import Data.Word (Word8, Word32)
+
+import qualified Data.ByteString as BS
+import Data.ByteString (ByteString)
+
+import WasmGcAbiImport (encodeFuncType)
+import WasmGcAst (FuncType, HeapType (..))
+import qualified WasmGcLeb128 as L
+
+-- ---------------------------------------------------------------------------
+-- Error prefix
+-- ---------------------------------------------------------------------------
+
+-- | Attach the @exn-dispatch:@ prefix to any dispatch refusal.
+exnErr :: String -> Either String a
+exnErr msg = Left ("exn-dispatch: " ++ msg)
+
+-- ---------------------------------------------------------------------------
+-- Cursor readers
+-- ---------------------------------------------------------------------------
+
+-- | Read one byte at an offset, failing closed on truncation.
+atOff :: ByteString -> Int -> Either String Word8
+atOff bs off
+  | off < 0 = exnErr "truncated immediate"
+  | off >= BS.length bs = exnErr "truncated immediate"
+  | otherwise = Right (BS.index bs off)
+
+-- | Read an unsigned LEB128, relabelling codec failures as dispatch
+-- refusals.
+readU32At :: ByteString -> Int -> Either String (Word32, Int)
+readU32At bs off = case L.decodeU32 bs off of
+  Right pair -> Right pair
+  Left err -> exnErr ("bad u32 (" ++ err ++ ")")
+
+-- | Read a signed type index, refusing negative or out-of-range
+-- values.
+readS33At :: ByteString -> Int -> Either String (Word32, Int)
+readS33At bs off = case L.decodeS33 bs off of
+  Right (v, next)
+    | v >= 0 && v < toInteger (maxBound :: Word32) ->
+        Right (fromIntegral v, next)
+    | otherwise -> exnErr "type index out of range"
+  Left err -> exnErr ("bad s33 (" ++ err ++ ")")
+
+-- ---------------------------------------------------------------------------
+-- Exception heap \/ reference codecs
+-- ---------------------------------------------------------------------------
+
+-- | Heap types extended with the exception-handling shapes: @exn@
+-- (@0x69@) and @noexn@ (@0x74@) alongside the core abstract heap
+-- types and concrete defined-type indices.
+data ExnHeap
+  = EH_Exn
+  | EH_NoExn
+  | EH_Abs HeapType
+  | EH_Var Word32
+  deriving (Eq, Show)
+
+-- | A nullable exception-heap reference (e.g. @ref null exn@ for the
+-- Haskell synchronous\/asynchronous exception wrapper payload).
+data ExnRef = ExnRef
+  { erNullable :: Bool
+  , erHeap :: ExnHeap
+  } deriving (Eq, Show)
+
+-- | Value immediates the @try_table@ result annotation admits in this
+-- slice: numerics plus exception-heap references.
+data ExnVal
+  = EV_I32
+  | EV_I64
+  | EV_F64
+  | EV_Ref ExnRef
+  deriving (Eq, Show)
+
+-- | Lift a core heap type into the exception-heap domain: concrete
+-- indices become 'EH_Var', every abstract shape becomes 'EH_Abs'.
+heapToExn :: HeapType -> ExnHeap
+heapToExn (HT_Var t) = EH_Var t
+heapToExn heap = EH_Abs heap
+
+-- | The single abstract-heap byte for one core heap type.  Total over
+-- all ten constructors, so encoding never fails silently.
+absHeapByte :: HeapType -> Word8
+absHeapByte HT_Any = 0x6E
+absHeapByte HT_Eq = 0x6D
+absHeapByte HT_I31 = 0x6C
+absHeapByte HT_Struct = 0x6B
+absHeapByte HT_Array = 0x6A
+absHeapByte HT_Func = 0x70
+absHeapByte HT_NoFunc = 0x73
+absHeapByte HT_Extern = 0x6F
+absHeapByte HT_NoExtern = 0x72
+absHeapByte (HT_Var _) = 0x6E
+
+-- | Decode one abstract-heap byte, including the exception shapes.
+heapOfByte :: Word8 -> Either String ExnHeap
+heapOfByte 0x69 = Right EH_Exn
+heapOfByte 0x74 = Right EH_NoExn
+heapOfByte 0x6A = Right (EH_Abs HT_Array)
+heapOfByte 0x6B = Right (EH_Abs HT_Struct)
+heapOfByte 0x6C = Right (EH_Abs HT_I31)
+heapOfByte 0x6D = Right (EH_Abs HT_Eq)
+heapOfByte 0x6E = Right (EH_Abs HT_Any)
+heapOfByte 0x6F = Right (EH_Abs HT_Extern)
+heapOfByte 0x70 = Right (EH_Abs HT_Func)
+heapOfByte 0x72 = Right (EH_Abs HT_NoExtern)
+heapOfByte 0x73 = Right (EH_Abs HT_NoFunc)
+heapOfByte byte = exnErr ("bad heap type byte " ++ show byte)
+
+-- | True for the eleven abstract heap bytes above.
+isAbsHeapByte :: Word8 -> Bool
+isAbsHeapByte byte = case heapOfByte byte of
+  Right _ -> True
+  Left _ -> False
+
+-- | Encode a bare heap-type immediate: an abstract byte, or a
+-- concrete index as @s33@.
+encodeExnHeap :: ExnHeap -> [Word8]
+encodeExnHeap EH_Exn = [0x69]
+encodeExnHeap EH_NoExn = [0x74]
+encodeExnHeap (EH_Var t) = L.encodeS33 (toInteger t)
+encodeExnHeap (EH_Abs (HT_Var t)) = L.encodeS33 (toInteger t)
+encodeExnHeap (EH_Abs heap) = [absHeapByte heap]
+
+-- | Decode a bare heap-type immediate, refusing out-of-range
+-- concrete indices.
+decodeExnHeapAt :: Word32 -> ByteString -> Int -> Either String (ExnHeap, Int)
+decodeExnHeapAt typeCount bs off = do
+  byte <- atOff bs off
+  if isAbsHeapByte byte
+    then do
+      heap <- heapOfByte byte
+      Right (heap, off + 1)
+    else do
+      (idx, next) <- readS33At bs off
+      if idx < typeCount
+        then Right (EH_Var idx, next)
+        else exnErr "heap type index out of range"
+
+-- | Encode a full reference type: nullable abstract as a single
+-- byte, non-null abstract as @(0x64, byte)@, nullable concrete as
+-- @(0x63, s33)@, non-null concrete as @(0x64, s33)@.  Mirrors the
+-- core writer byte-for-byte on the shared shapes.
+encodeExnRef :: ExnRef -> [Word8]
+encodeExnRef (ExnRef True EH_Exn) = [0x69]
+encodeExnRef (ExnRef True EH_NoExn) = [0x74]
+encodeExnRef (ExnRef True (EH_Var t)) =
+  [0x63] ++ L.encodeS33 (toInteger t)
+encodeExnRef (ExnRef True (EH_Abs (HT_Var t))) =
+  [0x63] ++ L.encodeS33 (toInteger t)
+encodeExnRef (ExnRef True (EH_Abs heap)) = [absHeapByte heap]
+encodeExnRef (ExnRef False heap) = [0x64] ++ encodeExnHeap heap
+
+-- | Decode a full reference type at an offset.
+decodeExnRefAt :: Word32 -> ByteString -> Int -> Either String (ExnRef, Int)
+decodeExnRefAt typeCount bs off = do
+  byte <- atOff bs off
+  case byte of
+    0x63 -> do
+      (idx, next) <- readS33At bs (off + 1)
+      if idx < typeCount
+        then Right (ExnRef True (EH_Var idx), next)
+        else exnErr "reftype index out of range"
+    0x64 -> do
+      heapByte <- atOff bs (off + 1)
+      if isAbsHeapByte heapByte
+        then do
+          heap <- heapOfByte heapByte
+          Right (ExnRef False heap, off + 2)
+        else do
+          (idx, next) <- readS33At bs (off + 1)
+          if idx < typeCount
+            then Right (ExnRef False (EH_Var idx), next)
+            else exnErr "reftype index out of range"
+    _
+      | isAbsHeapByte byte -> do
+          heap <- heapOfByte byte
+          Right (ExnRef True heap, off + 1)
+      | otherwise -> exnErr ("bad reftype byte " ++ show byte)
+
+-- | Encode one value immediate: numerics as single bytes,
+-- references as above.
+encodeExnVal :: ExnVal -> [Word8]
+encodeExnVal EV_I32 = [0x7F]
+encodeExnVal EV_I64 = [0x7E]
+encodeExnVal EV_F64 = [0x7C]
+encodeExnVal (EV_Ref ref) = encodeExnRef ref
+
+-- | Decode one value immediate at an offset.
+decodeExnValAt :: Word32 -> ByteString -> Int -> Either String (ExnVal, Int)
+decodeExnValAt typeCount bs off = do
+  byte <- atOff bs off
+  case byte of
+    0x7F -> Right (EV_I32, off + 1)
+    0x7E -> Right (EV_I64, off + 1)
+    0x7C -> Right (EV_F64, off + 1)
+    _
+      | byte == 0x63 || byte == 0x64 || isAbsHeapByte byte -> do
+          (ref, next) <- decodeExnRefAt typeCount bs off
+          Right (EV_Ref ref, next)
+      | otherwise -> exnErr ("bad valtype byte " ++ show byte)
+
+-- ---------------------------------------------------------------------------
+-- Tag section
+-- ---------------------------------------------------------------------------
+
+-- | The @tag@ section id.
+tagSectionId :: Word8
+tagSectionId = 13
+
+-- | The tag attribute byte for exception tags (function tags are the
+-- only tag kind the exception-handling proposal defines).
+tagAttrException :: Word8
+tagAttrException = 0x00
+
+-- | An exception tag: the attribute is pinned to 'tagAttrException'
+-- and the entry points at a function type index giving the payload
+-- shape.  By RTS convention tag 0 wraps synchronous Haskell
+-- exceptions and tag 1 wraps asynchronous ones; the encoding itself
+-- treats both uniformly.
+data ExnTag = ExnTag
+  { tagTypeIdx :: Word32
+  } deriving (Eq, Show)
+
+-- | Encode one tag entry: attribute byte plus type index.
+encodeExnTag :: ExnTag -> [Word8]
+encodeExnTag tag = [tagAttrException] ++ L.encodeU32 (tagTypeIdx tag)
+
+-- | Decode one tag entry, refusing non-exception attributes and
+-- type indices past the type count.
+decodeExnTagAt :: Word32 -> ByteString -> Int -> Either String (ExnTag, Int)
+decodeExnTagAt typeCount bs off = do
+  attr <- atOff bs off
+  if attr /= tagAttrException
+    then exnErr ("bad tag attribute " ++ show attr)
+    else do
+      (tidx, next) <- readU32At bs (off + 1)
+      if tidx < typeCount
+        then Right (ExnTag tidx, next)
+        else exnErr "tag type index out of range"
+
+-- | Encode the tag section for a declaration-ordered tag list.
+encodeTagSection :: [ExnTag] -> ByteString
+encodeTagSection tags = BS.pack section
+  where
+    payload = L.encodeU32 (fromIntegral (length tags))
+      ++ concatMap encodeExnTag tags
+    section = [tagSectionId]
+      ++ L.encodeU32 (fromIntegral (length payload))
+      ++ payload
+
+-- | Decode a tag section, refusing truncation, trailing bytes, a
+-- wrong section id, and out-of-range type indices.
+decodeTagSection :: Word32 -> ByteString -> Either String [ExnTag]
+decodeTagSection typeCount bs = do
+  gotId <- atOff bs 0
+  if gotId /= tagSectionId
+    then exnErr ("want tag section id 13, got " ++ show gotId)
+    else do
+      (payloadLen, afterLen) <- readU32At bs 1
+      let end = afterLen + fromIntegral payloadLen
+      if end > BS.length bs
+        then exnErr "truncated tag section"
+        else if end < BS.length bs
+          then exnErr "trailing bytes after tag section"
+          else do
+            let payload = BS.take (fromIntegral payloadLen) (BS.drop afterLen bs)
+            (count, afterCount) <- readU32At payload 0
+            (tags, final) <- decodeTagsAt typeCount payload afterCount count
+            if final == BS.length payload
+              then Right tags
+              else exnErr "trailing bytes in tag section"
+
+-- | Decode @count@ tag entries threading the offset through the
+-- payload slice.
+decodeTagsAt
+  :: Word32 -> ByteString -> Int -> Word32 -> Either String ([ExnTag], Int)
+decodeTagsAt _ _ off 0 = Right ([], off)
+decodeTagsAt typeCount bs off count = do
+  (tag, mid) <- decodeExnTagAt typeCount bs off
+  (tags, final) <- decodeTagsAt typeCount bs mid (count - 1)
+  Right (tag : tags, final)
+
+-- ---------------------------------------------------------------------------
+-- RTS mask state and delivery
+-- ---------------------------------------------------------------------------
+
+-- | The explicit Haskell mask state (INV-STACK-002): mask state lives
+-- on the Haskell stack and gates asynchronous delivery.  Synchronous
+-- exceptions are always delivered; asynchronous ones are deferred
+-- while masked (INV-RTS-002).
+data MaskState
+  = Unmasked
+  | MaskedInterruptible
+  | MaskedUninterruptible
+  deriving (Eq, Show)
+
+-- | The exception class carried by the wrapper payload: synchronous
+-- Haskell exceptions versus asynchronous ones (@throwTo@, black-hole
+-- update, stack overflow).
+data ExnClass
+  = ExnSync
+  | ExnAsync
+  deriving (Eq, Show)
+
+-- | The RTS delivery decision for one raised exception.
+data Delivery
+  = DeliverNow
+  | DeferUntilUnmask
+  deriving (Eq, Show)
+
+-- | Pair mask state with the exception class: synchronous delivery
+-- always proceeds; asynchronous delivery proceeds only when
+-- unmasked and is deferred otherwise.
+deliveryDecision :: MaskState -> ExnClass -> Delivery
+deliveryDecision _ ExnSync = DeliverNow
+deliveryDecision Unmasked ExnAsync = DeliverNow
+deliveryDecision MaskedInterruptible ExnAsync = DeferUntilUnmask
+deliveryDecision MaskedUninterruptible ExnAsync = DeferUntilUnmask
+
+-- | Encode one mask state: @0x00@ unmasked, @0x01@
+-- masked-interruptible, @0x02@ masked-uninterruptible.
+encodeMaskState :: MaskState -> [Word8]
+encodeMaskState Unmasked = [0x00]
+encodeMaskState MaskedInterruptible = [0x01]
+encodeMaskState MaskedUninterruptible = [0x02]
+
+-- | Decode one mask byte, refusing anything outside @0x00@-@0x02@.
+decodeMaskStateAt :: ByteString -> Int -> Either String (MaskState, Int)
+decodeMaskStateAt bs off = do
+  byte <- atOff bs off
+  case byte of
+    0x00 -> Right (Unmasked, off + 1)
+    0x01 -> Right (MaskedInterruptible, off + 1)
+    0x02 -> Right (MaskedUninterruptible, off + 1)
+    _ -> exnErr ("bad mask state byte " ++ show byte)
+
+-- ---------------------------------------------------------------------------
+-- throw / try_table
+-- ---------------------------------------------------------------------------
+
+-- | The @throw@ opcode.
+throwOp :: Word8
+throwOp = 0x08
+
+-- | The @throw_ref@ opcode.
+throwRefOp :: Word8
+throwRefOp = 0x0A
+
+-- | The @try_table@ opcode.
+tryTableOp :: Word8
+tryTableOp = 0x1F
+
+-- | One @try_table@ catch clause: @catch@\/@catch_ref@ name a tag
+-- and a target label, @catch_all@\/@catch_all_ref@ name only the
+-- label.  The kind bytes are @0x00@ through @0x03@.
+data CatchClause
+  = CatchTag Word32 Word32
+  | CatchRef Word32 Word32
+  | CatchAll Word32
+  | CatchAllRef Word32
+  deriving (Eq, Show)
+
+-- | The @try_table@ result annotation: empty (@0x40@), one value
+-- immediate, or a signature type index.
+data TryResult
+  = TryNoResult
+  | TryOne ExnVal
+  | TrySig Word32
+  deriving (Eq, Show)
+
+-- | One @try_table@ header: the opcode plus blocktype plus catch
+-- vector.  The protected body framing belongs to the owning
+-- function-body writer; this slice pins the header immediates.
+data TryTable = TryTable
+  { ttResult :: TryResult
+  , ttCatches :: [CatchClause]
+  } deriving (Eq, Show)
+
+-- | Encode a @throw tagidx@ instruction.
+encodeThrow :: Word32 -> [Word8]
+encodeThrow tagIdx = [throwOp] ++ L.encodeU32 tagIdx
+
+-- | Decode a @throw@ instruction, refusing tag indices past the tag
+-- count.
+decodeThrowAt :: Word32 -> ByteString -> Int -> Either String (Word32, Int)
+decodeThrowAt tagCount bs off = do
+  byte <- atOff bs off
+  if byte /= throwOp
+    then exnErr ("want throw opcode 0x08, got " ++ show byte)
+    else do
+      (tagIdx, next) <- readU32At bs (off + 1)
+      if tagIdx < tagCount
+        then Right (tagIdx, next)
+        else exnErr "throw tag index out of range"
+
+-- | Encode a @throw_ref@ instruction (the @exnref@ operand stays on
+-- the stack, so there is no immediate).
+encodeThrowRef :: [Word8]
+encodeThrowRef = [throwRefOp]
+
+-- | Decode a @throw_ref@ instruction, refusing any other opcode.
+decodeThrowRefAt :: ByteString -> Int -> Either String Int
+decodeThrowRefAt bs off = do
+  byte <- atOff bs off
+  if byte /= throwRefOp
+    then exnErr ("want throw_ref opcode 0x0A, got " ++ show byte)
+    else Right (off + 1)
+
+-- | Encode one catch clause.
+encodeCatchClause :: CatchClause -> [Word8]
+encodeCatchClause (CatchTag tag label) =
+  [0x00] ++ L.encodeU32 tag ++ L.encodeU32 label
+encodeCatchClause (CatchRef tag label) =
+  [0x01] ++ L.encodeU32 tag ++ L.encodeU32 label
+encodeCatchClause (CatchAll label) = [0x02] ++ L.encodeU32 label
+encodeCatchClause (CatchAllRef label) = [0x03] ++ L.encodeU32 label
+
+-- | Decode one catch clause, refusing unknown kind bytes, tag
+-- indices past the tag count, and labels past the label bound.
+decodeCatchClauseAt
+  :: Word32 -> Word32 -> ByteString -> Int
+  -> Either String (CatchClause, Int)
+decodeCatchClauseAt tagCount labelBound bs off = do
+  kind <- atOff bs off
+  case kind of
+    0x00 -> decodeTagged CatchTag
+    0x01 -> decodeTagged CatchRef
+    0x02 -> decodeBare CatchAll
+    0x03 -> decodeBare CatchAllRef
+    _ -> exnErr ("bad catch kind byte " ++ show kind)
+  where
+    decodeTagged mk = do
+      (tag, afterTag) <- readU32At bs (off + 1)
+      (label, next) <- readU32At bs afterTag
+      if tag >= tagCount
+        then exnErr "catch tag index out of range"
+        else if label >= labelBound
+          then exnErr "catch label out of range"
+          else Right (mk tag label, next)
+    decodeBare mk = do
+      (label, next) <- readU32At bs (off + 1)
+      if label >= labelBound
+        then exnErr "catch label out of range"
+        else Right (mk label, next)
+
+-- | Encode a @try_table@ result annotation: @0x40@ empty, one value
+-- immediate, or a signature index as @s33@.
+encodeTryResult :: TryResult -> [Word8]
+encodeTryResult TryNoResult = [0x40]
+encodeTryResult (TryOne val) = encodeExnVal val
+encodeTryResult (TrySig tidx) = L.encodeS33 (toInteger tidx)
+
+-- | Decode a @try_table@ result annotation, refusing signature
+-- indices past the type count.
+decodeTryResultAt
+  :: Word32 -> ByteString -> Int -> Either String (TryResult, Int)
+decodeTryResultAt typeCount bs off = do
+  byte <- atOff bs off
+  if byte == 0x40
+    then Right (TryNoResult, off + 1)
+    else if byte == 0x7F || byte == 0x7E || byte == 0x7C
+            || byte == 0x63 || byte == 0x64 || isAbsHeapByte byte
+      then do
+        (val, next) <- decodeExnValAt typeCount bs off
+        Right (TryOne val, next)
+      else do
+        (tidx, next) <- readS33At bs off
+        if tidx < typeCount
+          then Right (TrySig tidx, next)
+          else exnErr "try_table signature index out of range"
+
+-- | Encode a @try_table@ header: opcode, result annotation, then the
+-- catch vector.
+encodeTryTable :: TryTable -> [Word8]
+encodeTryTable tt =
+  [tryTableOp]
+    ++ encodeTryResult (ttResult tt)
+    ++ L.encodeU32 (fromIntegral (length (ttCatches tt)))
+    ++ concatMap encodeCatchClause (ttCatches tt)
+
+-- | Decode a @try_table@ header, refusing a wrong opcode,
+-- out-of-range signature, tag, or label indices.
+decodeTryTableAt
+  :: Word32 -> Word32 -> Word32 -> ByteString -> Int
+  -> Either String (TryTable, Int)
+decodeTryTableAt typeCount tagCount labelBound bs off = do
+  byte <- atOff bs off
+  if byte /= tryTableOp
+    then exnErr ("want try_table opcode 0x1F, got " ++ show byte)
+    else do
+      (res, afterRes) <- decodeTryResultAt typeCount bs (off + 1)
+      (count, afterCount) <- readU32At bs afterRes
+      (catches, next) <- decodeCatchesAt afterCount count
+      Right (TryTable res catches, next)
+  where
+    decodeCatchesAt pos 0 = Right ([], pos)
+    decodeCatchesAt pos n = do
+      (clause, mid) <- decodeCatchClauseAt tagCount labelBound bs pos
+      (rest, final) <- decodeCatchesAt mid (n - 1)
+      Right (clause : rest, final)
+
+-- | Validate a 'TryTable' against ambient bounds without decoding:
+-- every signature index lands in the type table, every catch tag
+-- lands in the tag table, and every label lands in the label bound.
+checkTryTable :: Word32 -> Word32 -> Word32 -> TryTable -> Either String ()
+checkTryTable typeCount tagCount labelBound tt = do
+  case ttResult tt of
+    TryNoResult -> Right ()
+    TryOne _ -> Right ()
+    TrySig tidx
+      | tidx < typeCount -> Right ()
+      | otherwise -> exnErr "try_table signature index out of range"
+  mapM_ checkCatch (ttCatches tt)
+  where
+    checkCatch clause = case clause of
+      CatchTag tag label -> checkPair tag label
+      CatchRef tag label -> checkPair tag label
+      CatchAll label -> checkLabel label
+      CatchAllRef label -> checkLabel label
+    checkPair tag label = do
+      if tag >= tagCount
+        then exnErr "catch tag index out of range"
+        else checkLabel label
+    checkLabel label
+      | label < labelBound = Right ()
+      | otherwise = exnErr "catch label out of range"
+
+-- ---------------------------------------------------------------------------
+-- ref.test / ref.cast / br_on_cast / br_on_cast_fail
+-- ---------------------------------------------------------------------------
+
+-- | Encode @ref.test@ (nullable heap) or @ref.test_null@
+-- (non-nullable heap): sub-opcodes @0x15@ and @0x14@ under the
+-- @0xFB@ GC prefix.
+encodeRefTest :: ExnRef -> [Word8]
+encodeRefTest (ExnRef nullable heap) =
+  [0xFB, if nullable then 0x15 else 0x14] ++ encodeExnHeap heap
+
+-- | Decode @ref.test@\/@ref.test_null@, returning the tested
+-- reference.  Concrete indices must land in the type table.
+decodeRefTestAt
+  :: Word32 -> ByteString -> Int -> Either String (ExnRef, Int)
+decodeRefTestAt typeCount bs off = do
+  prefix <- atOff bs off
+  sub <- atOff bs (off + 1)
+  if prefix /= 0xFB
+    then exnErr ("want GC prefix 0xFB, got " ++ show prefix)
+    else case sub of
+      0x14 -> decodeNonNull
+      0x15 -> decodeNullable
+      _ -> exnErr ("want ref.test sub-opcode, got " ++ show sub)
+  where
+    decodeNonNull = do
+      (heap, next) <- decodeExnHeapAt typeCount bs (off + 2)
+      Right (ExnRef False heap, next)
+    decodeNullable = do
+      (heap, next) <- decodeExnHeapAt typeCount bs (off + 2)
+      Right (ExnRef True heap, next)
+
+-- | Encode @ref.cast@ (nullable heap) or @ref.cast_null@
+-- (non-nullable heap): sub-opcodes @0x17@ and @0x16@ under @0xFB@.
+encodeRefCast :: ExnRef -> [Word8]
+encodeRefCast (ExnRef nullable heap) =
+  [0xFB, if nullable then 0x17 else 0x16] ++ encodeExnHeap heap
+
+-- | Decode @ref.cast@\/@ref.cast_null@, returning the target
+-- reference.  Concrete indices must land in the type table.
+decodeRefCastAt
+  :: Word32 -> ByteString -> Int -> Either String (ExnRef, Int)
+decodeRefCastAt typeCount bs off = do
+  prefix <- atOff bs off
+  sub <- atOff bs (off + 1)
+  if prefix /= 0xFB
+    then exnErr ("want GC prefix 0xFB, got " ++ show prefix)
+    else case sub of
+      0x16 -> decodeNonNull
+      0x17 -> decodeNullable
+      _ -> exnErr ("want ref.cast sub-opcode, got " ++ show sub)
+  where
+    decodeNonNull = do
+      (heap, next) <- decodeExnHeapAt typeCount bs (off + 2)
+      Right (ExnRef False heap, next)
+    decodeNullable = do
+      (heap, next) <- decodeExnHeapAt typeCount bs (off + 2)
+      Right (ExnRef True heap, next)
+
+-- | Encode @br_on_cast@: @0xFB 0x18@, a flags byte (bit 0 =
+-- nullability of the source heap, bit 1 = nullability of the target
+-- heap), the target label, then both heap immediates.  Mirrors the
+-- core writer byte-for-byte.
+encodeBrOnCast :: Word32 -> ExnRef -> ExnRef -> [Word8]
+encodeBrOnCast label from to =
+  [0xFB, 0x18, castFlags from to]
+    ++ L.encodeU32 label
+    ++ encodeExnHeap (erHeap from)
+    ++ encodeExnHeap (erHeap to)
+
+-- | Encode @br_on_cast_fail@: the same shape under sub-opcode
+-- @0x19@.
+encodeBrOnCastFail :: Word32 -> ExnRef -> ExnRef -> [Word8]
+encodeBrOnCastFail label from to =
+  [0xFB, 0x19, castFlags from to]
+    ++ L.encodeU32 label
+    ++ encodeExnHeap (erHeap from)
+    ++ encodeExnHeap (erHeap to)
+
+-- | The @br_on_cast@ flags byte from the nullability of both ends.
+castFlags :: ExnRef -> ExnRef -> Word8
+castFlags from to = fromBit164 + toBit2
+  where
+    fromBit164 = if erNullable from then 0x01 else 0x00
+    toBit2 = if erNullable to then 0x02 else 0x00
+
+-- | Decode @br_on_cast@\/@br_on_cast_fail@, returning the target
+-- label, both ends, and whether the fail variant was used.  Refuses
+-- flags past @0x03@, labels past the label bound, and concrete
+-- indices past the type count.
+decodeBrOnCastAt
+  :: Word32
+  -> Word32
+  -> ByteString
+  -> Int
+  -> Either String (Word32, ExnRef, ExnRef, Bool, Int)
+decodeBrOnCastAt typeCount labelBound bs off = do
+  prefix <- atOff bs off
+  sub <- atOff bs (off + 1)
+  if prefix /= 0xFB
+    then exnErr ("want GC prefix 0xFB, got " ++ show prefix)
+    else case sub of
+      0x18 -> decodeAfter False
+      0x19 -> decodeAfter True
+      _ -> exnErr ("want br_on_cast sub-opcode, got " ++ show sub)
+  where
+    decodeAfter isFail = do
+      flags <- atOff bs (off + 2)
+      (label, afterLabel) <- readU32At bs (off + 3)
+      (heap1, afterHeap1) <- decodeExnHeapAt typeCount bs afterLabel
+      (heap2, next) <- decodeExnHeapAt typeCount bs afterHeap1
+      if flags > 0x03
+        then exnErr "invalid br_on_cast flags"
+        else if label >= labelBound
+          then exnErr "br_on_cast label out of range"
+          else Right
+            ( label
+            , ExnRef (flags `mod` 2 == 1) heap1
+            , ExnRef (flags >= 0x02) heap2
+            , isFail
+            , next
+            )
+
+-- ---------------------------------------------------------------------------
+-- Closure-subtype cast dispatch
+-- ---------------------------------------------------------------------------
+
+-- | One dispatch arm: branch to the label when the scrutinee casts
+-- cleanly to the concrete closure subtype.
+data CastArm = CastArm
+  { armType :: Word32
+  , armLabel :: Word32
+  } deriving (Eq, Show)
+
+-- | An ordered closure-subtype dispatch: the scrutinee concrete
+-- type, one 'CastArm' per subtype tag, and the fallthrough label.
+-- Each arm assumes the scrutinee is re-pushed by the owning body
+-- writer (e.g. via @local.tee@); this slice pins the
+-- test\/branch immediates only.
+data CastDispatch = CastDispatch
+  { cdScrutinee :: Word32
+  , cdArms :: [CastArm]
+  , cdFallthrough :: Word32
+  } deriving (Eq, Show)
+
+-- | Encode one dispatch arm as canonical non-null @br_on_cast@ over
+-- concrete indices: @0xFB 0x18 0x00 label s33(scrut) s33(arm)@.
+encodeCastArm :: Word32 -> CastArm -> [Word8]
+encodeCastArm scrut arm =
+  encodeBrOnCast
+    (armLabel arm)
+    (ExnRef False (EH_Var scrut))
+    (ExnRef False (EH_Var (armType arm)))
+
+-- | Decode one dispatch arm, requiring the canonical non-null
+-- concrete @br_on_cast@ shape and in-range indices and labels.
+decodeCastArmAt
+  :: Word32
+  -> Word32
+  -> ByteString
+  -> Int
+  -> Either String (Word32, CastArm, Int)
+decodeCastArmAt typeCount labelBound bs off = do
+  (label, from, to, isFail, next) <-
+    decodeBrOnCastAt typeCount labelBound bs off
+  if isFail
+    then exnErr "dispatch arm must use br_on_cast, not fail"
+    else case (erNullable from, erHeap from, erNullable to, erHeap to) of
+      (False, EH_Var scrut, False, EH_Var arm) ->
+        Right (scrut, CastArm arm label, next)
+      _ -> exnErr "dispatch arm must cast concrete to concrete"
+
+-- | Encode a full dispatch: one @br_on_cast@ per arm in order, then
+-- a plain @br fallthrough@ (@0x0C@).
+encodeCastDispatch :: CastDispatch -> [Word8]
+encodeCastDispatch disp =
+  concatMap (encodeCastArm (cdScrutinee disp)) (cdArms disp)
+    ++ [0x0C]
+    ++ L.encodeU32 (cdFallthrough disp)
+
+-- | Validate a 'CastDispatch' against ambient bounds: the scrutinee
+-- and every arm type land in the type table, every arm label and the
+-- fallthrough land in the label bound, and every arm agrees on the
+-- scrutinee shape the encoding assumes.
+checkCastDispatch :: Word32 -> Word32 -> CastDispatch -> Either String ()
+checkCastDispatch typeCount labelBound disp = do
+  if cdScrutinee disp >= typeCount
+    then exnErr "dispatch scrutinee out of range"
+    else if cdFallthrough disp >= labelBound
+      then exnErr "dispatch fallthrough out of range"
+      else mapM_ checkArm (cdArms disp)
+  where
+    checkArm arm = do
+      if armType arm >= typeCount
+        then exnErr "dispatch arm type out of range"
+        else if armLabel arm >= labelBound
+          then exnErr "dispatch arm label out of range"
+          else Right ()
+
+-- ---------------------------------------------------------------------------
+-- External-validation probe module
+-- ---------------------------------------------------------------------------
+
+-- | Assemble a minimal module for external validators
+-- (@wasm-tools validate@, @wasmtime compile@): magic, version, the
+-- type section for the ambient signatures, then the tag section.
+-- The tags must point into the signature list; anything else is
+-- refused before any byte is emitted.
+assembleExnProbe :: [FuncType] -> [ExnTag] -> Either String ByteString
+assembleExnProbe sigs tags = do
+  mapM_ checkTag tags
+  Right (BS.pack bytes)
+  where
+    typeCount = fromIntegral (length sigs) :: Word32
+    checkTag tag
+      | tagTypeIdx tag < typeCount = Right ()
+      | otherwise = exnErr "probe tag type index out of range"
+    typePayload =
+      L.encodeU32 typeCount ++ concatMap encodeFuncType sigs
+    tagPayload = BS.unpack (encodeTagSection tags)
+    tagBody = drop 2 tagPayload
+    bytes =
+      [0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00]
+        ++ [0x01]
+        ++ L.encodeU32 (fromIntegral (length typePayload))
+        ++ typePayload
+        ++ [tagSectionId]
+        ++ L.encodeU32 (fromIntegral (length tagBody))
+        ++ tagBody
