@@ -28,6 +28,16 @@ strict schema/parity gate (refuses corrupt stores, empty-outcome runs,
 a missing ``stock-ghc-oracle`` baseline, or duplicate/non-deterministic
 run IDs) printing a one-line-per-facet summary and writing zero files.
 
+``--by-error-sig`` adds commit-over-commit error-signature clustering:
+for every ``(target, way)`` facet with at least two runs, tests that
+were ``PASS`` in the previous run yet land non-``PASS`` in the latest
+run are grouped by normalized diagnostic signature
+(see :func:`normalize_error_sig`), suite directory, and runner.  Unlike
+stock-gated parity clusters, this surface covers ``SKIPPED``/``BLOCKED``
+evaporation and tests the stock oracle never ran (e.g. a swapped GHC
+checkout rendering a whole suite ``SKIPPED``), ranked deterministically
+by ``(-count, signature, suite, runner)``.
+
 Cross-facet mode: ``--compare-facets BASE=OTHER`` (repeatable) compares
 the latest run of two ``(target, way)`` facets written as
 ``target/way`` pairs, e.g. ``jvm-temurin/normal=jvm-temurin/O2`` for
@@ -435,13 +445,121 @@ def compute_clusters(stock_outcomes, latest, by_id, closed_globs=()):
     return clusters
 
 
+def normalize_error_sig(status):
+    """Normalize one run-store verdict to a stable error-signature family.
+
+    Total over every status the run store can carry (see
+    ``ALLOWED_STATUSES`` plus the fine-grained ``FAIL:*`` codes the
+    matrix runner emits): ``FAIL:COMPILE_TIMEOUT``/``FAIL:RUN_TIMEOUT``/
+    bare ``TIMEOUT`` collapse to ``TIMEOUT``; exact ``FAIL:COMPILE`` to
+    ``COMPILE``; the golden-mismatch codes keep their names
+    (``STDERR_MISMATCH``, ``OUTPUT_MISMATCH``, ``EXIT_CODE_MISMATCH``);
+    ``FAIL:RUNTIME`` stays ``RUNTIME``; any other ``FAIL:*`` spellings
+    collapse to ``FAIL_OTHER`` (never silently ``FAIL`` -- the family
+    keeps them distinguishable); ``BLOCKED:*``/``SKIPPED:*`` collapse to
+    their heads; ``PASS``, ``EXPECTED_BROKEN``, and ``UNEXPECTED_PASS``
+    pass through.  Non-string or empty inputs map to ``OTHER`` so
+    clustering never crashes on a verdict the loader already refused.
+    """
+    if not isinstance(status, str) or not status:
+        return "OTHER"
+    if status in ("PASS", "EXPECTED_BROKEN", "UNEXPECTED_PASS"):
+        return status
+    head, sep, _tail = status.partition(":")
+    if head == "SKIPPED":
+        return "SKIPPED"
+    if head == "BLOCKED":
+        return "BLOCKED"
+    if status == "FAIL:COMPILE":
+        return "COMPILE"
+    if "TIMEOUT" in status and (head == "FAIL" or status == "TIMEOUT"):
+        return "TIMEOUT"
+    if status == "FAIL:STDERR_MISMATCH":
+        return "STDERR_MISMATCH"
+    if status == "FAIL:OUTPUT_MISMATCH":
+        return "OUTPUT_MISMATCH"
+    if status == "FAIL:EXIT_CODE_MISMATCH":
+        return "EXIT_CODE_MISMATCH"
+    if status == "FAIL:RUNTIME":
+        return "RUNTIME"
+    if head == "FAIL":
+        return "FAIL" if not sep else "FAIL_OTHER"
+    return "OTHER"
+
+
+def compute_error_sig_clusters(runs, by_id, closed_globs=()):
+    """Cluster commit-over-commit regressions by normalized error signature.
+
+    For every non-stock ``(target, way)`` facet with at least two runs,
+    tests that were ``PASS`` in the previous run yet land non-``PASS``
+    in the latest run are grouped by ``(error signature, suite, runner,
+    transition)`` where the transition keeps the exact latest verdict
+    (``PASS->SKIPPED``, ``PASS->FAIL``, ``PASS->FAIL:COMPILE_TIMEOUT``,
+    ...).  Single-run facets contribute nothing.  Members sort
+    alphabetically; clusters sort by ``(-count, errsig, suite, runner,
+    transition, target, way)``; closed-glob handling mirrors
+    :func:`compute_clusters`.
+    """
+    series = facet_series([r for r in runs
+                           if r.get("target") != "stock-ghc-oracle"])
+    clusters = []
+    for (target, way), facet_runs in series.items():
+        if len(facet_runs) < 2:
+            continue
+        prev, latest = facet_runs[-2], facet_runs[-1]
+        prev_out, latest_out = prev["outcomes"], latest["outcomes"]
+        groups: dict = {}
+        for tid in sorted(latest_out):
+            if prev_out.get(tid) != "PASS":
+                continue
+            status = latest_out[tid]
+            if status == "PASS":
+                continue
+            sig = normalize_error_sig(status)
+            rec = (by_id or {}).get(tid, {})
+            runner = rec.get("r", "unknown") or "unknown"
+            key = (sig, _suite_top(tid), str(runner),
+                   "PASS->" + str(status))
+            groups.setdefault(key, []).append(tid)
+        for (sig, suite_top, runner, transition), members in groups.items():
+            members = sorted(members)
+            closed = [t for t in members
+                      if any(fnmatch.fnmatchcase(t, pat)
+                             for pat in closed_globs)]
+            open_members = [t for t in members if t not in set(closed)]
+            clusters.append({
+                "target": target,
+                "way": way,
+                "run_id": latest["run_id"],
+                "prev_run_id": prev["run_id"],
+                "latest_run_id": latest["run_id"],
+                "errsig": sig,
+                "suite_top": suite_top,
+                "runner": runner,
+                "transition": transition,
+                "count": len(members),
+                "open_count": len(open_members),
+                "closed_count": len(closed),
+                "status": "closed" if open_members == [] else "open",
+                "members": members,
+                "open_members": open_members,
+            })
+    clusters.sort(key=lambda c: (-c["count"], c["errsig"], c["suite_top"],
+                                 c["runner"], c["transition"],
+                                 c["target"], c["way"]))
+    return clusters
+
+
 def analyze(store_path, catalog_path=None, closed_globs=(),
-            compare_facets=()):
+            compare_facets=(), by_error_sig=False):
     """Full deterministic analysis; returns the JSON-able report dict.
 
     *compare_facets* is an iterable of ``BASE=OTHER`` facet-pair specs
     (see :func:`parse_compare_spec`); unknown facets or malformed specs
-    raise :class:`StoreError`.
+    raise :class:`StoreError`.  *by_error_sig* enables commit-over-commit
+    error-signature clustering (see :func:`compute_error_sig_clusters`);
+    without it ``error_sig_clusters`` stays ``[]`` and every default
+    output is byte-identical to earlier releases.
     """
     store = load_store(store_path)
     by_id = load_catalog(catalog_path) if catalog_path is not None else {}
@@ -459,6 +577,11 @@ def analyze(store_path, catalog_path=None, closed_globs=(),
     clusters.sort(key=lambda c: (c["target"], c["way"], -c["open_count"],
                                  -c["count"], c["suite_top"], c["runner"],
                                  c["transition"]))
+    if by_error_sig:
+        error_sig_clusters = compute_error_sig_clusters(
+            store["runs"], by_id, closed_globs)
+    else:
+        error_sig_clusters = []
     return {
         "meta": {
             "store": str(store_path),
@@ -468,10 +591,12 @@ def analyze(store_path, catalog_path=None, closed_globs=(),
             "stock_timestamp": stock["timestamp"],
             "facets": sorted(["%s:%s" % k for k in series]),
             "compare_facets": [c["spec"] for c in cross_facets],
+            "by_error_sig": bool(by_error_sig),
         },
         "parity": parity,
         "clusters": clusters,
         "cross_facets": cross_facets,
+        "error_sig_clusters": error_sig_clusters,
     }
 
 
@@ -522,6 +647,19 @@ def summarize(report):
         "pass_to_fail": c["counts"]["pass_to_fail"],
         "fail_to_pass": c["counts"]["fail_to_pass"],
     } for c in report.get("cross_facets", [])]
+    errsig = [{
+        "target": c["target"],
+        "way": c["way"],
+        "prev_run_id": c["prev_run_id"],
+        "latest_run_id": c["latest_run_id"],
+        "errsig": c["errsig"],
+        "suite_top": c["suite_top"],
+        "runner": c["runner"],
+        "transition": c["transition"],
+        "count": c["count"],
+        "open_count": c["open_count"],
+        "status": c["status"],
+    } for c in report.get("error_sig_clusters", [])]
     return {
         "meta": report.get("meta", {}),
         "facets": facets,
@@ -529,6 +667,7 @@ def summarize(report):
                                   if c["status"] == "open"),
         "clusters": clusters,
         "cross_facets": cross,
+        "error_sig_clusters": errsig,
     }
 
 
@@ -575,6 +714,19 @@ def render_markdown(report):
                           cl["runner"], cl["transition"], cl["open_count"],
                           cl["count"], cl["status"]))
     out.append("")
+    if report.get("error_sig_clusters"):
+        out.append("## Error-signature clusters "
+                   "(prev PASS -> latest, per facet)")
+        out.append("")
+        out.append("| facet | signature | suite | runner | transition | "
+                   "open/total | status |")
+        out.append("| --- | --- | --- | --- | --- | ---: | --- |")
+        for cl in report["error_sig_clusters"]:
+            out.append("| %s/%s | %s | %s | %s | %s | %d/%d | %s |"
+                       % (cl["target"], cl["way"], cl["errsig"],
+                          cl["suite_top"], cl["runner"], cl["transition"],
+                          cl["open_count"], cl["count"], cl["status"]))
+        out.append("")
     for cross in report.get("cross_facets", []):
         out.append("## Cross-facet: %s" % cross["label"])
         out.append("")
@@ -637,6 +789,12 @@ def build_parser():
                     "target/way=target/way pair (repeatable), e.g. "
                     "jvm-temurin/normal=jvm-temurin/O2; unknown facets or "
                     "malformed specs fail closed")
+    ap.add_argument("--by-error-sig", action="store_true",
+                    help="cluster commit-over-commit regressions "
+                    "(prev PASS -> latest non-PASS per facet) by "
+                    "normalized diagnostic signature, suite, and runner; "
+                    "covers SKIPPED/BLOCKED evaporation and non-stock "
+                    "tests the parity clusters miss")
     ap.add_argument("--json", default=None,
                     help="write full report JSON to <path>")
     ap.add_argument("--markdown", default=None,
@@ -658,7 +816,8 @@ def main(argv=None):
     try:
         report = analyze(args.store, _resolve_catalog(args),
                          tuple(args.closed_globs or ()),
-                         tuple(args.compare_facets or ()))
+                         tuple(args.compare_facets or ()),
+                         by_error_sig=args.by_error_sig)
     except StoreError as exc:
         print("pixel-clusters: error: %s" % exc, file=sys.stderr)
         return 2
@@ -673,6 +832,13 @@ def main(argv=None):
                             if c["status"] == "open")
         print("clusters: %d (%d open)" % (len(report["clusters"]),
                                           open_clusters))
+        if report.get("error_sig_clusters"):
+            print("error-sig clusters: %d" % (
+                len(report["error_sig_clusters"],)))
+            for cl in report["error_sig_clusters"][:5]:
+                print("error-sig %s/%s %s %s %s %d" % (
+                    cl["target"], cl["way"], cl["errsig"],
+                    cl["suite_top"], cl["transition"], cl["count"]))
         for cross in report.get("cross_facets", []):
             print("compare %s: compared=%d diverged=%d pass_to_fail=%d "
                   "fail_to_pass=%d" % (

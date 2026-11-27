@@ -903,8 +903,11 @@ def ingest_matrix_runs(shard_paths, by_id):
     content tiebreak, outcomes resolve deterministically (conflicting
     duplicates collapse FAIL-wins via :func:`_cell_status`, mirroring ledger
     retry accounting), and every distinct raw verdict survives in the run's
-    ``conflicts`` map.  No matched verdict is dropped; unmatched ids are
-    reported in ``unmatched``, never merged.
+    ``conflicts`` map.  Non-PASS diagnostic notes (shard ``details`` maps
+    written by the matrix runner) merge first-wins in the same order with
+    divergent notes preserved per test in ``detail_conflicts``.  No matched
+    verdict is dropped; unmatched ids are reported in ``unmatched``, never
+    merged.
     """
     shards = []
     for path in sorted(shard_paths, key=str):
@@ -927,6 +930,7 @@ def ingest_matrix_runs(shard_paths, by_id):
             group = groups[key] = {"labels": [], "raws": {},
                                    "timestamps": [], "ghc_revs": [],
                                    "extra_opts": {}, "extra_conflicts": {},
+                                   "details": {}, "detail_notes": {},
                                    "unmatched": set(), "summaries": []}
             order.append(key)
         label = shard.get("shard", path)
@@ -950,6 +954,15 @@ def ingest_matrix_runs(shard_paths, by_id):
             if tid in by_id:
                 group["raws"].setdefault(tid, []).append(raw)
             else:
+                group["unmatched"].add(tid)
+        for tid, note in (shard.get("details") or {}).items():
+            if tid in by_id and isinstance(note, str) and note:
+                seen = group["detail_notes"].setdefault(tid, [])
+                if note not in seen:
+                    seen.append(note)
+                if tid not in group["details"]:
+                    group["details"][tid] = note
+            elif tid not in by_id:
                 group["unmatched"].add(tid)
     runs = []
     for key in sorted(order):
@@ -980,6 +993,10 @@ def ingest_matrix_runs(shard_paths, by_id):
             "shards": sorted(set(group["labels"])),
             "conflicts": conflicts,
             "unmatched": sorted(group["unmatched"]),
+            "details": dict(sorted(group["details"].items())),
+            "detail_conflicts": {
+                tid: notes for tid, notes in sorted(
+                    group["detail_notes"].items()) if len(notes) > 1},
             "extra_opts": {k: (v[0] if len(v) == 1 else v)
                            for k, v in sorted(group["extra_opts"].items())},
             "extra_opts_conflicts": {k: group["extra_conflicts"][k]

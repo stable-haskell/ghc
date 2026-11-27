@@ -1493,6 +1493,29 @@ def format_run_summary_text(target: str, way: str, commit: str,
     return "\n".join(lines)
 
 
+def nonpass_details(records: list[dict]) -> dict:
+    """Map test id to the runner's diagnostic note for non-PASS records.
+
+    ``SKIPPED``/``BLOCKED`` verdicts store coarse in ``outcomes`` while
+    the fine-grained reason (``SKIPPED:MISSING_SUITE_DIR`` vs
+    ``SKIPPED:WAY_NA``, ``BLOCKED:UNSUPPORTED_RUNNER``, helper-compile
+    tails, timeout notes) lives only in the record ``detail``.  Without
+    this map a swapped GHC checkout rendering a whole suite
+    ``SKIPPED`` is indistinguishable in the store from genuine way
+    gating, producing unactionable regression alerts.  PASS details
+    (``compile ok`` chatter) stay out to keep the store lean; the map is
+    additive and ignored by older readers.
+    """
+    details = {}
+    for rec in records:
+        if rec.get("status") == "PASS":
+            continue
+        note = rec.get("detail", "")
+        if note:
+            details[rec["id"]] = note
+    return details
+
+
 def matrix_run_doc(catalog_path: Path, args, records: list[dict],
                    summary_text: str | None = None) -> dict:
     """Shard-shaped doc for ``ingest --matrix-run`` (commit/target/way)."""
@@ -1507,6 +1530,7 @@ def matrix_run_doc(catalog_path: Path, args, records: list[dict],
         "ghc_rev": str(Path(args.ghcsource).name),
         "shard": getattr(args, "shard", None) or "full",
         "outcomes": outcomes,
+        "details": nonpass_details(records),
     }
     if summary_text:
         doc["summary_text"] = summary_text
@@ -1534,6 +1558,7 @@ def merge_run_store(store_path: Path, catalog_path: Path, args,
         "way": args.way,
         "ghc_rev": str(Path(args.ghcsource).name),
         "outcomes": outcomes,
+        "details": nonpass_details(records),
     }
     if summary_text:
         run["summary_text"] = summary_text
