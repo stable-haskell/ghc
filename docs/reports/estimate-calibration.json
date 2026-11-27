@@ -715,6 +715,32 @@
       "started_at": "2026-11-28T07:09:05+09:00",
       "status": "completed",
       "track_id": "done-core-jvm-rts"
+    },
+    {
+      "actual_min": 17,
+      "completed_at": "2026-11-28T07:34:00+09:00",
+      "delta_min": -73,
+      "est_min": 90,
+      "notes": "Flagship simplex loopback chat + FFM shims",
+      "ratio": 0.19,
+      "resource_class": "M",
+      "slice_id": "flag-simplex",
+      "started_at": "2026-11-28T07:16:40+09:00",
+      "status": "completed",
+      "track_id": "flagship-apps"
+    },
+    {
+      "actual_min": 30,
+      "completed_at": "2026-11-28T07:38:00+09:00",
+      "delta_min": 0,
+      "est_min": 30,
+      "notes": ".pkg-cas Slice 18 multi-sig quorum + CRL",
+      "ratio": 1.0,
+      "resource_class": "M",
+      "slice_id": "pkgcas-slice18",
+      "started_at": "2026-11-28T07:07:46+09:00",
+      "status": "completed",
+      "track_id": "zero-io-pkg-cas"
     }
   ],
   "schema": "estimate-calibration.v1"
