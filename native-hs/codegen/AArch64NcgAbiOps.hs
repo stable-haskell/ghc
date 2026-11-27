@@ -1,0 +1,603 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Apple-ARM64 versus AAPCS64 variadic\/sub-64-bit stack ABI rules, NEON
+-- byte-permute and shuffle encoders, and Mach-O\/ELF64 object-header
+-- classification for the direct native code generator.
+--
+-- Covers the explicit dual ABI split (Darwin Apple-ARM64 tight packing of
+-- sub-64-bit variadic\/anonymous arguments with @x18@ reserved and never
+-- touched, versus generic ELF64 AAPCS64 8-byte stack slots with the 32-byte
+-- @va_list@ save area), the 128-bit @TBL@\/@ZIP1@\/@UZP1@\/@EXT@ shuffle
+-- encoders and the widening multiplies (@UMULL@\/@SMULL@), an independent
+-- Haskell simulation oracle for every shuffle\/multiply, and the corrupt
+-- object-header classifier. Every entry point is total-and-checked: Darwin
+-- @x18@ use, unaligned ELF64 slots, invalid @EXT@ indices, out-of-range
+-- @TBL@ lengths, non-@16B@ arrangements, and corrupt Mach-O\/ELF64 headers
+-- all fail closed with a @Left@ reason, so a bad layout can never silently
+-- emit a corrupt call sequence. Field layouts are re-derived from the ARM
+-- ARM and pinned against the Apple toolchain (@clang -arch arm64@ +
+-- @otool@\/@llvm-objdump@) rather than copied from any existing emitter,
+-- so this module stays an independent differential oracle for the linker.
+--
+-- See Note [AArch64 NCG Slice 5 ABI split].
+-- See Note [AArch64 NCG Slice 5 NEON permutes].
+-- See Note [AArch64 NCG Slice 5 object headers].
+module AArch64NcgAbiOps
+  ( -- * ABI profiles
+    NcgAbiProfile (..)
+  , profileName
+    -- * Platform register
+  , platReg
+  , checkX18Use
+    -- * Stack slots and variadic areas
+  , checkArgSize
+  , darwinSlotBytes
+  , elfSlotBytes
+  , stackSlotBytes
+  , checkStackOffset
+  , layoutVariadicArea
+  , variadicAreaBytes
+    -- * AAPCS64 va_list save area
+  , vaListBytes
+  , VaField (..)
+  , vaFieldOff
+  , vaFieldSize
+  , checkVaListSize
+    -- * NEON widths and checks
+  , NeonWidth (..)
+  , checkQ128
+  , checkVecReg
+  , checkTblLen
+  , checkExtIndex
+    -- * NEON shuffle encoders (16B vectors)
+  , encTbl
+  , encZip1
+  , encUzp1
+  , encExt
+    -- * NEON widening multiplies
+  , WidenSize (..)
+  , widenSrcEsz
+  , encUmull
+  , encSmull
+    -- * Simulation oracle (INV-QUAL-002)
+  , simTbl
+  , simZip1
+  , simUzp1
+  , simExt
+  , simWidenMul
+    -- * Object headers
+  , ObjFmt (..)
+  , machoMagic64
+  , elfMagic
+  , classifyHeader
+    -- * Blob container verifier
+  , abiMagic
+  , encodeAbiBlob
+  , verifyAbiBlob
+  ) where
+
+import qualified Data.ByteString as B
+import Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import Data.Word (Word8, Word32)
+
+-- Note [AArch64 NCG Slice 5 ABI split]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The NCG speaks two stack ABIs that agree on registers but disagree on
+-- the stack. Both pass the first eight 64-bit arguments in @x0@--@x7@
+-- (see 'AArch64NcgReloc.regClass'); only variadic\/anonymous stack
+-- arguments and the platform register differ:
+--
+-- * Darwin Apple-ARM64 packs sub-64-bit variadic arguments tightly: an
+--   argument of natural size @n@ in @{1,2,4}@ consumes exactly @n@ stack
+--   bytes at an @n@-aligned offset, while 8-byte arguments consume one
+--   8-aligned 8-byte slot. The platform register @x18@ is reserved by
+--   the OS and is NEVER touched: any NCG use of @x18@ under the Darwin
+--   profile fails closed here, since the kernel and dyld own it.
+-- * Generic ELF64 AAPCS64 gives every stack argument -- however narrow --
+--   its own 8-byte, 8-aligned slot, and addresses variadics through the
+--   32-byte @va_list@ save area (@__stack@@0, @__gr_top@@8, @__vr_top@@16,
+--   @__gr_offs@@24, @__vr_offs@@28@).
+--
+-- 'stackSlotBytes' and 'checkStackOffset' pin the per-profile rule, so a
+-- Darwin-packed offset (say 4) presented under ELF64 rules is refused
+-- rather than silently miscompiled, and 'layoutVariadicArea' derives the
+-- whole anonymous-argument area deterministically from the size list.
+
+-- Note [AArch64 NCG Slice 5 NEON permutes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The NCG emits only 128-bit (@Q = 1@) byte permutes for vectorised
+-- shuffles; 64-bit (@Q = 0@) forms are refused -- the slice never emits
+-- them, and the current Apple assembler rejects @TBL@ 8-byte tables
+-- outright, so there is no toolchain oracle for the narrow form. The
+-- layouts, re-derived from the ARM ARM and pinned against
+-- @clang -arch arm64@ disassembly:
+--
+-- * @TBL Vd.16B, {Vn.16B x (len+1)}, Vm.16B@: @0x0E000000@ with @Q = 1@,
+--   @len = regs - 1@ at bits @14:13@ (observed @0x4E020020@ for one
+--   register through @0x4E056020@ for four). @len > 3@ is refused.
+-- * @ZIP1@\/@UZP1 Vd.16B, Vn.16B, Vm.16B@: @0x0E000000@ with @Q = 1@,
+--   @size = 00@, opcode @0x0E@ (@ZIP1@, observed @0x4E023820@) or @0x06@
+--   (@UZP1@, observed @0x4E021820@).
+-- * @EXT Vd.16B, Vn.16B, Vm.16B, #idx@: @(Q<<30) | 0x2E000000@ with the
+--   4-bit index at bits @14:11@ (observed @0x6E021820@ for @#3@,
+--   @0x6E027820@ for @#15@). @idx >= 16@ is refused.
+-- * @UMULL@\/@SMULL Vd.<W>, Vn.<N>, Vm.<N>@ (widening): @U = 1\/0@
+--   at bit 29 over the @0x0E000000@ base with bit 30 clear for the whole
+--   group, source size at bits @23:22@, bit 21 set, and opcode @0x30@ at
+--   bits @15:10@ (observed @0x2E22C020@ for @umull v0.8h@, @0x2EAEC1AC@
+--   for @umull v12.2d@). The size field alone selects the lane widths;
+--   there is no per-destination @Q@ bit to set.
+--
+-- 'simTbl', 'simZip1', 'simUzp1', 'simExt', and 'simWidenMul' re-execute
+-- the same semantics on byte\/lane lists (INV-QUAL-002): the Apple
+-- toolchain disassembly pins the bits while the simulator pins the
+-- meaning, and the triad checks them against each other plus a live
+-- @clang@-linked executable.
+
+-- Note [AArch64 NCG Slice 5 object headers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The NCG classifies an object file before trusting it. A 64-bit
+-- little-endian Mach-O header starts with @0xFEEDFACF@ (bytes
+-- @CF FA ED FE@); an ELF64 little-endian header starts with
+-- @7F E L F@ followed by class @2@ (64-bit) and data @1@ (little-endian).
+-- Anything shorter than the probed prefix, any other magic, an ELF32
+-- class, or a big-endian ELF data encoding fails closed: a corrupt
+-- header can never silently select the wrong ABI profile.
+
+-- ------------------------------------------------------------ ABI profiles
+
+-- | Target ABI profile selecting the stack-argument packing rule.
+data NcgAbiProfile
+  = AbiDarwin
+  | AbiElf64
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Human-readable profile name used in diagnostics.
+profileName :: NcgAbiProfile -> String
+profileName prof =
+  case prof of
+    AbiDarwin -> "darwin"
+    AbiElf64 -> "elf64"
+
+-- ------------------------------------------------------------ platform register
+
+-- | The AAPCS64 platform register, reserved by the OS on Darwin.
+platReg :: Word8
+platReg = 18
+
+-- | Fail when @r@ is the platform register under the Darwin profile: the
+-- NCG never touches @x18@ on Apple platforms. Under the generic ELF64
+-- profile @x18@ remains usable scratch (Linux toolchains do not reserve
+-- it at runtime), so only the Darwin use fails closed here.
+checkX18Use :: NcgAbiProfile -> Word8 -> Either String Word8
+checkX18Use prof r =
+  case prof of
+    AbiDarwin ->
+      if r == platReg
+        then Left "abi: x18 is the Darwin platform register (reserved, never touched)"
+        else Right r
+    AbiElf64 -> Right r
+
+-- ------------------------------------------------------------ stack slots
+
+-- | Fail unless @n@ is a stack-passed natural argument size (1, 2, 4 or
+-- 8 bytes). Wider homogeneous aggregates lower through registers or
+-- by-reference lowering outside this slice.
+checkArgSize :: String -> Int -> Either String Int
+checkArgSize what n =
+  if n `elem` [1, 2, 4, 8]
+    then Right n
+    else Left (what ++ ": argument size is not 1, 2, 4 or 8 bytes")
+
+-- | Darwin stack bytes consumed by one argument of natural size @n@:
+-- tight packing (the size itself) for sub-64-bit arguments.
+darwinSlotBytes :: Int -> Either String Int
+darwinSlotBytes n = do
+  _ <- checkArgSize "abi-darwin" n
+  Right n
+
+-- | ELF64 AAPCS64 stack bytes consumed by one argument of natural size
+-- @n@: every argument, however narrow, occupies a full 8-byte slot.
+elfSlotBytes :: Int -> Either String Int
+elfSlotBytes n = do
+  _ <- checkArgSize "abi-elf64" n
+  Right 8
+
+-- | Per-profile stack bytes for one argument of natural size @n@.
+stackSlotBytes :: NcgAbiProfile -> Int -> Either String Int
+stackSlotBytes prof n =
+  case prof of
+    AbiDarwin -> darwinSlotBytes n
+    AbiElf64 -> elfSlotBytes n
+
+-- | Fail unless @off@ is a valid stack offset for an argument of natural
+-- size @n@ under the profile: Darwin requires @n@-alignment (8-alignment
+-- for 8-byte arguments), ELF64 requires 8-alignment for every argument.
+-- A Darwin-packed offset such as 4 for a 4-byte argument therefore
+-- verifies under Darwin but is refused under ELF64 rules.
+checkStackOffset :: NcgAbiProfile -> Int -> Int -> Either String Int
+checkStackOffset prof off n = do
+  _ <- checkArgSize "abi-offset" n
+  if off < 0
+    then Left "abi-offset: stack offset is negative"
+    else Right ()
+  let align =
+        case prof of
+          AbiDarwin -> min n 8
+          AbiElf64 -> 8
+  if off `mod` align /= 0
+    then Left "abi-offset: stack offset violates the profile alignment rule"
+    else Right off
+
+-- | Lay out the anonymous-argument area: @(offset, size)@ pairs packed
+-- start-to-finish from offset 0 under the profile rule. Darwin packs
+-- tightly, ELF64 pads every argument to its 8-byte slot.
+layoutVariadicArea :: NcgAbiProfile -> [Int] -> Either String [(Int, Int)]
+layoutVariadicArea prof sizes = go 0 sizes
+  where
+    go off pending =
+      case pending of
+        [] -> Right []
+        (n : rest) -> do
+          slot <- stackSlotBytes prof n
+          _ <- checkStackOffset prof off n
+          laid <- go (off + slot) rest
+          Right ((off, n) : laid)
+
+-- | Total bytes of the anonymous-argument area for @sizes@.
+variadicAreaBytes :: NcgAbiProfile -> [Int] -> Either String Int
+variadicAreaBytes prof sizes = do
+  laid <- layoutVariadicArea prof sizes
+  slots <- mapM (stackSlotBytes prof . argSize) laid
+  Right (sumSlots slots)
+  where
+    argSize (_, n) = n
+    sumSlots [] = 0
+    sumSlots (s : more) = s + sumSlots more
+
+-- ------------------------------------------------------------ va_list
+
+-- | Total size of the AAPCS64 @va_list@ save area in bytes.
+vaListBytes :: Int
+vaListBytes = 32
+
+-- | One named @va_list@ field.
+data VaField
+  = VaStack
+  | VaGrTop
+  | VaVrTop
+  | VaGrOffs
+  | VaVrOffs
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Byte offset of a @va_list@ field (@__stack@@0, @__gr_top@@8,
+-- @__vr_top@@16, @__gr_offs@@24, @__vr_offs@@28@).
+vaFieldOff :: VaField -> Int
+vaFieldOff field =
+  case field of
+    VaStack -> 0
+    VaGrTop -> 8
+    VaVrTop -> 16
+    VaGrOffs -> 24
+    VaVrOffs -> 28
+
+-- | Byte size of a @va_list@ field (pointers are 8 bytes, offsets 4).
+vaFieldSize :: VaField -> Int
+vaFieldSize field =
+  case field of
+    VaStack -> 8
+    VaGrTop -> 8
+    VaVrTop -> 8
+    VaGrOffs -> 4
+    VaVrOffs -> 4
+
+-- | Fail unless @n@ is exactly the 32-byte @va_list@ save-area size.
+checkVaListSize :: Int -> Either String Int
+checkVaListSize n =
+  if n == vaListBytes
+    then Right n
+    else Left "abi: va_list save area is not 32 bytes"
+
+-- ------------------------------------------------------------ NEON widths and checks
+
+-- | Vector width selected by the NCG: only 128-bit (@Q = 1@, @16B@)
+-- shuffles are emitted; 64-bit (@Q = 0@) forms are refused.
+data NeonWidth
+  = W64
+  | W128
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Fail unless the width is the emitted 128-bit form; returns the @Q@
+-- bit (1). The 64-bit form has no toolchain oracle in this slice (the
+-- Apple assembler rejects 8-byte @TBL@ tables) and is never emitted.
+checkQ128 :: String -> NeonWidth -> Either String Word32
+checkQ128 what w =
+  case w of
+    W128 -> Right 1
+    W64 -> Left (what ++ ": 64-bit D form is not emitted by the NCG (16B vectors only)")
+
+-- | A 5-bit vector register field; @v31@ is a valid SIMD register (unlike
+-- the @X@\/@W@ views, vectors have no zero\/stack alias).
+checkVecReg :: String -> Word8 -> Either String Word32
+checkVecReg what r =
+  if r > 31
+    then Left (what ++ ": vector register out of range")
+    else Right (fromIntegral r)
+
+-- | Fail unless @extra@ is a valid @TBL@ length (@regs - 1@ for 1..4
+-- table registers); anything above 3 needs a second lookup.
+checkTblLen :: Int -> Either String Word32
+checkTblLen extra =
+  if extra >= 0 && extra <= 3
+    then Right (fromIntegral extra)
+    else Left "TBL: length out of range (want 0..3 for 1..4 table registers)"
+
+-- | Fail unless @idx@ is a valid 128-bit @EXT@ index (@0..15@); @16@
+-- and above would read past the concatenated pair.
+checkExtIndex :: Int -> Either String Word32
+checkExtIndex idx =
+  if idx < 0 || idx > 15
+    then Left "EXT: index out of range (want 0..15 in 128-bit Q mode)"
+    else Right (fromIntegral idx)
+
+-- ------------------------------------------------------------ NEON shuffle encoders
+
+-- | @TBL Vd.16B, {Vn.16B x (extra+1)}, Vm.16B@: single-lookup table with
+-- 1..4 consecutive table registers starting at @vn@.
+encTbl :: NeonWidth -> Word8 -> Word8 -> Word8 -> Int -> Either String Word32
+encTbl w vd vn vm extra = do
+  q <- checkQ128 "TBL" w
+  d <- checkVecReg "TBL" vd
+  n <- checkVecReg "TBL" vn
+  m <- checkVecReg "TBL" vm
+  len <- checkTblLen extra
+  Right ((q `shiftL` 30) .|. (0x0E `shiftL` 24) .|. (m `shiftL` 16) .|. (len `shiftL` 13) .|. (n `shiftL` 5) .|. d)
+
+-- | @ZIP1 Vd.16B, Vn.16B, Vm.16B@: interleave the low halves.
+encZip1 :: NeonWidth -> Word8 -> Word8 -> Word8 -> Either String Word32
+encZip1 w vd vn vm = do
+  q <- checkQ128 "ZIP1" w
+  d <- checkVecReg "ZIP1" vd
+  n <- checkVecReg "ZIP1" vn
+  m <- checkVecReg "ZIP1" vm
+  Right ((q `shiftL` 30) .|. (0x0E `shiftL` 24) .|. (m `shiftL` 16) .|. (0x0E `shiftL` 10) .|. (n `shiftL` 5) .|. d)
+
+-- | @UZP1 Vd.16B, Vn.16B, Vm.16B@: de-interleave (even elements).
+encUzp1 :: NeonWidth -> Word8 -> Word8 -> Word8 -> Either String Word32
+encUzp1 w vd vn vm = do
+  q <- checkQ128 "UZP1" w
+  d <- checkVecReg "UZP1" vd
+  n <- checkVecReg "UZP1" vn
+  m <- checkVecReg "UZP1" vm
+  Right ((q `shiftL` 30) .|. (0x0E `shiftL` 24) .|. (m `shiftL` 16) .|. (0x06 `shiftL` 10) .|. (n `shiftL` 5) .|. d)
+
+-- | @EXT Vd.16B, Vn.16B, Vm.16B, #idx@: extract 16 bytes at @idx@ from
+-- the concatenated pair (@vn:vm@).
+encExt :: NeonWidth -> Word8 -> Word8 -> Word8 -> Int -> Either String Word32
+encExt w vd vn vm idx = do
+  q <- checkQ128 "EXT" w
+  d <- checkVecReg "EXT" vd
+  n <- checkVecReg "EXT" vn
+  m <- checkVecReg "EXT" vm
+  i <- checkExtIndex idx
+  Right ((q `shiftL` 30) .|. (0x2E `shiftL` 24) .|. (m `shiftL` 16) .|. (i `shiftL` 11) .|. (n `shiftL` 5) .|. d)
+
+-- ------------------------------------------------------------ widening multiplies
+
+-- | Widening-multiply source element size: @B@ (8-bit to @8H@),
+-- @H@ (16-bit to @4S@), @S@ (32-bit to @2D@).
+data WidenSize
+  = WidenB
+  | WidenH
+  | WidenS
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Source element-size code: B=0, H=1, S=2.
+widenSrcEsz :: WidenSize -> Word32
+widenSrcEsz sz =
+  case sz of
+    WidenB -> 0
+    WidenH -> 1
+    WidenS -> 2
+
+-- | Shared widening-multiply shape: @U@ selects unsigned\/signed, bit 30
+-- stays clear for the whole group, the source size rides at bits
+-- @23:22@, bit 21 is set, opcode @0x30@.
+widenMul :: Word32 -> WidenSize -> Word8 -> Word8 -> Word8 -> Either String Word32
+widenMul u sz vd vn vm = do
+  d <- checkVecReg "MULL" vd
+  n <- checkVecReg "MULL" vn
+  m <- checkVecReg "MULL" vm
+  Right ((u `shiftL` 29) .|. (0x0E `shiftL` 24) .|. (widenSrcEsz sz `shiftL` 22) .|. (1 `shiftL` 21) .|. (m `shiftL` 16) .|. (0x30 `shiftL` 10) .|. (n `shiftL` 5) .|. d)
+
+-- | @UMULL Vd.<W>, Vn.<N>, Vm.<N>@: unsigned widening multiply.
+encUmull :: WidenSize -> Word8 -> Word8 -> Word8 -> Either String Word32
+encUmull = widenMul 1
+
+-- | @SMULL Vd.<W>, Vn.<N>, Vm.<N>@: signed widening multiply.
+encSmull :: WidenSize -> Word8 -> Word8 -> Word8 -> Either String Word32
+encSmull = widenMul 0
+
+-- ------------------------------------------------------------ simulation oracle
+
+-- | Exactly 16 bytes; anything else is a malformed vector and fails
+-- closed rather than simulating a truncated lane set.
+checkVec16 :: String -> [Word8] -> Either String [Word8]
+checkVec16 what xs =
+  if length xs == 16
+    then Right xs
+    else Left (what ++ ": vector is not 16 bytes")
+
+-- | Byte at index @i@ of a lane list; @TBL@ semantics map an
+-- out-of-range index to zero.
+tblLane :: [Word8] -> Int -> Word8
+tblLane table i =
+  case drop i table of
+    (b : _) -> b
+    [] -> 0
+
+-- | Simulate @TBL@: each index byte selects from the concatenated table
+-- registers (@1..4@ vectors); out-of-range indices yield zero.
+simTbl :: [[Word8]] -> [Word8] -> Either String [Word8]
+simTbl tables index = do
+  _ <- checkTblLen (length tables - 1)
+  tab <- mapM (checkVec16 "sim-TBL") tables
+  idx <- checkVec16 "sim-TBL" index
+  let flat = concat tab
+      bound = 16 * length tables
+  Right (map (\i -> if fromIntegral i < bound then tblLane flat (fromIntegral i) else 0) idx)
+
+-- | Simulate @ZIP1@: interleave the low halves (@a[0..7]@, @b[0..7]@).
+simZip1 :: [Word8] -> [Word8] -> Either String [Word8]
+simZip1 a b = do
+  x <- checkVec16 "sim-ZIP1" a
+  y <- checkVec16 "sim-ZIP1" b
+  Right (concat (zipWith pair (take 8 x) (take 8 y)))
+  where
+    pair p q = [p, q]
+
+-- | Simulate @UZP1@: even elements of @a@ followed by even elements of
+-- @b@.
+simUzp1 :: [Word8] -> [Word8] -> Either String [Word8]
+simUzp1 a b = do
+  x <- checkVec16 "sim-UZP1" a
+  y <- checkVec16 "sim-UZP1" b
+  Right (evens x ++ evens y)
+  where
+    evens [] = []
+    evens [p] = [p]
+    evens (p : _q : rest) = p : evens rest
+
+-- | Simulate @EXT@: 16 bytes at @idx@ from the concatenated pair.
+simExt :: [Word8] -> [Word8] -> Int -> Either String [Word8]
+simExt a b idx = do
+  x <- checkVec16 "sim-EXT" a
+  y <- checkVec16 "sim-EXT" b
+  _ <- checkExtIndex idx
+  Right (take 16 (drop idx (x ++ y)))
+
+-- | Simulate a widening multiply lane: unsigned lanes are @Word8@\/@Word16@
+-- values, signed lanes are two's-complement integers carried as
+-- @Integer@ (@-128..127@ in, @-32768..32767@-style out per width).
+simWidenMul :: Bool -> [Integer] -> [Integer] -> Either String [Integer]
+simWidenMul isSigned xs ys = do
+  if length xs /= length ys
+    then Left "sim-MULL: lane count mismatch"
+    else Right ()
+  if null xs
+    then Left "sim-MULL: empty lane list"
+    else Right ()
+  let (lo, hi) =
+        if isSigned
+          then (-128, 127)
+          else (0, 255)
+  mapM_ (checkLane lo hi) xs
+  mapM_ (checkLane lo hi) ys
+  Right (zipWith (*) xs ys)
+  where
+    checkLane lo hi v =
+      if v < lo || v > hi
+        then Left "sim-MULL: lane out of 8-bit range"
+        else Right v
+
+-- ------------------------------------------------------------ object headers
+
+-- | Classified object-file format.
+data ObjFmt
+  = ObjMachO
+  | ObjElf64
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | 64-bit little-endian Mach-O magic (@MH_MAGIC_64@).
+machoMagic64 :: Word32
+machoMagic64 = 0xFEEDFACF
+
+-- | ELF magic prefix (@7F E L F@).
+elfMagic :: B.ByteString
+elfMagic = B.pack [0x7F, 0x45, 0x4C, 0x46]
+
+-- | Read one little-endian 32-bit word; bounds-checked.
+readHdrWord32LE :: B.ByteString -> Int -> Either String Word32
+readHdrWord32LE bs off
+  | off < 0 || off + 4 > B.length bs = Left "header: out of bounds (u32)"
+  | otherwise =
+      Right
+        ( fromIntegral (B.index bs off)
+            .|. (fromIntegral (B.index bs (off + 1)) `shiftL` 8)
+            .|. (fromIntegral (B.index bs (off + 2)) `shiftL` 16)
+            .|. (fromIntegral (B.index bs (off + 3)) `shiftL` 24)
+        )
+
+-- | Classify an object header: Mach-O 64-bit (@CF FA ED FE@) or ELF64
+-- (@7F E L F@, class 2, data 1). Truncated prefixes, unknown magics,
+-- 32-bit ELF, and big-endian ELF all fail closed.
+classifyHeader :: B.ByteString -> Either String ObjFmt
+classifyHeader bs = do
+  if B.length bs < 6
+    then Left "header: truncated object header"
+    else Right ()
+  magic <- readHdrWord32LE bs 0
+  if magic == machoMagic64
+    then Right ObjMachO
+    else
+      if B.take 4 bs == elfMagic
+        then do
+          if B.index bs 4 /= 2
+            then Left "header: ELF is not 64-bit (class /= 2)"
+            else Right ()
+          if B.index bs 5 /= 1
+            then Left "header: ELF is not little-endian (data /= 1)"
+            else Right ()
+          Right ObjElf64
+        else Left "header: unknown object magic"
+
+-- ------------------------------------------------------------ blob verifier
+
+-- | Magic prefix of a canonical Slice 5 ABI\/NEON word blob.
+abiMagic :: B.ByteString
+abiMagic = B.pack [0x41, 0x41, 0x52, 0x43, 0x48, 0x36, 0x34, 0x35]
+-- ASCII "AARCH645".
+
+-- | Encode words as @magic <> countLE32 <> wordsLE32@.
+encodeAbiBlob :: [Word32] -> B.ByteString
+encodeAbiBlob ws =
+  B.concat [abiMagic, word32LE (fromIntegral (length ws)), B.concat (map word32LE ws)]
+  where
+    word32LE :: Word32 -> B.ByteString
+    word32LE w =
+      B.pack
+        [ fromIntegral (w .&. 0xFF)
+        , fromIntegral ((w `shiftR` 8) .&. 0xFF)
+        , fromIntegral ((w `shiftR` 16) .&. 0xFF)
+        , fromIntegral ((w `shiftR` 24) .&. 0xFF)
+        ]
+
+-- | Bounds-checked little-endian 32-bit blob read.
+readAbiWord32LE :: B.ByteString -> Int -> Either String Word32
+readAbiWord32LE bs off
+  | off < 0 || off + 4 > B.length bs = Left "blob: out of bounds (u32)"
+  | otherwise =
+      Right
+        ( fromIntegral (B.index bs off)
+            .|. (fromIntegral (B.index bs (off + 1)) `shiftL` 8)
+            .|. (fromIntegral (B.index bs (off + 2)) `shiftL` 16)
+            .|. (fromIntegral (B.index bs (off + 3)) `shiftL` 24)
+        )
+
+-- | Verify a blob header and decode its words.
+verifyAbiBlob :: B.ByteString -> Either String [Word32]
+verifyAbiBlob bs = do
+  if B.length bs < 12
+    then Left "blob: truncated header"
+    else Right ()
+  if B.take 8 bs /= abiMagic
+    then Left "blob: bad magic"
+    else Right ()
+  n <- readAbiWord32LE bs 8
+  if n > 1024
+    then Left "blob: word count out of range"
+    else Right ()
+  let want = 12 + 4 * fromIntegral n
+  if B.length bs /= want
+    then Left "blob: trailing bytes or truncation"
+    else Right ()
+  mapM (readAbiWord32LE bs) [12 + 4 * i | i <- [0 .. fromIntegral n - 1]]
