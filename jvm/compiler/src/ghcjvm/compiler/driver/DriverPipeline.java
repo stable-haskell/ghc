@@ -371,6 +371,31 @@ public final class DriverPipeline {
       }
 
       Path programJar = tmp.resolve("program.jar");
+      // See Note [Bound boot archive reuse] in {@code BootArchive}:
+      // when the install tree ships a bound prebuilt boot archive,
+      // the link lane compiles only the fresh user documents (the
+      // boot snapshot travels as reference-only documents, exactly
+      // like the compile-only lane) and the assembly merges the
+      // prebuilt boot classes. Otherwise the ordinary compile owns
+      // the boot documents itself (all positional), preserving the
+      // exact legacy behavior and artifact.
+      Optional<Path> bootArchive = BootArchive.discover(resources);
+      List<Path> userDocs;
+      List<Path> linkRefDocs;
+      List<Path> bootPrograms;
+      if (bootArchive.isPresent()) {
+        userDocs = freshDocs;
+        linkRefDocs = bootDocs;
+        bootPrograms = List.of(bootArchive.get());
+        diagnostics.note("boot-archive",
+            "reusing bound boot archive " + bootArchive.get());
+      } else {
+        userDocs = allDocs;
+        linkRefDocs = List.of();
+        bootPrograms = List.of();
+        diagnostics.note("boot-archive",
+            "absent or unbound; ordinary compile owns boot docs");
+      }
       // Slice 4 program cache on the link lane too: a verified hit
       // restores the exact compiler output; assembly still runs over
       // the restored bytes, so the final artifact is unchanged.
@@ -386,10 +411,10 @@ public final class DriverPipeline {
         Subprocess.Outcome compiled = withJstgOptSpec(request.opt(),
             () -> inProcessBuildJvm()
             ? runCompilerInProcess(
-                compileToolArgv(programJar, allDocs, List.of(), true),
+                compileToolArgv(programJar, userDocs, linkRefDocs, true),
                 resources)
             : Subprocess.run(
-                compileArgv(resources, programJar, allDocs, List.of(), true,
+                compileArgv(resources, programJar, userDocs, linkRefDocs, true,
                     compileJvmArgs(request, active)),
                 resources.installHome(),
                 request.timeout(),
@@ -408,9 +433,9 @@ public final class DriverPipeline {
       diagnostics.mark("assembly");
       Subprocess.Outcome assembly = inProcessBuildJvm()
           ? runAssemblyInProcess(
-              assembleToolArgv(resources, programJar, building), resources)
+              assembleToolArgv(resources, programJar, building, bootPrograms), resources)
           : Subprocess.run(
-              assembleArgv(resources, programJar, building),
+              assembleArgv(resources, programJar, building, bootPrograms),
               resources.installHome(),
               request.timeout(),
               Map.of());
@@ -1036,12 +1061,34 @@ public final class DriverPipeline {
    * The assembly tool argv the child {@code java} would receive after
    * its launcher prefix. The in-process lane runs exactly these args
    * through {@code AssembleExecutable.run}.
+   *
+   * <p>See Note [Bound boot archive reuse] in {@code BootArchive}:
+   * the link lane appends the bound boot archive as a second {@code
+   * --program} so prebuilt boot classes merge with the thin user
+   * program; the single-program shape stays byte-identical.
    */
   static List<String> assembleToolArgv(
       Resources resources, Path programJar, Path building) {
+    return assembleToolArgv(resources, programJar, building, List.of());
+  }
+
+  /**
+   * Assembly tool argv with additional prebuilt program jars (the
+   * bound boot archive): the first {@code --program} carries the
+   * entry record, every further one merges classes plus link
+   * metadata. An empty list keeps the argv byte-identical to the
+   * single-program form above.
+   */
+  static List<String> assembleToolArgv(
+      Resources resources, Path programJar, Path building, List<Path> bootPrograms) {
     List<String> argv = new ArrayList<>();
     argv.add("--program");
     argv.add(programJar.toAbsolutePath().toString());
+    for (Path bootProgram : bootPrograms) {
+      argv.add("--program");
+      argv.add(Objects.requireNonNull(bootProgram, "bootPrograms element")
+          .toAbsolutePath().toString());
+    }
     argv.add("--rts");
     argv.add(resources.rtsClasses().toString());
     argv.add("--dep");
@@ -1061,6 +1108,15 @@ public final class DriverPipeline {
    */
   static List<String> assembleArgv(
       Resources resources, Path programJar, Path building) {
+    return assembleArgv(resources, programJar, building, List.of());
+  }
+
+  /**
+   * Assembly launcher argv with additional prebuilt program jars
+   * (see {@link #assembleToolArgv}).
+   */
+  static List<String> assembleArgv(
+      Resources resources, Path programJar, Path building, List<Path> bootPrograms) {
     List<String> argv = new ArrayList<>();
     argv.add(resources.javaExe().toString());
     argv.add(NATIVE_ACCESS_FLAG);
@@ -1068,7 +1124,7 @@ public final class DriverPipeline {
     argv.add("-cp");
     argv.add(PruneSeam.buildClasspath(resources));
     argv.add("ghcjvm.compiler.AssembleExecutable");
-    argv.addAll(assembleToolArgv(resources, programJar, building));
+    argv.addAll(assembleToolArgv(resources, programJar, building, bootPrograms));
     return List.copyOf(argv);
   }
 

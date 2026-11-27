@@ -25,12 +25,18 @@ import java.util.jar.JarFile;
  * {@link JarAsm#assemble}. The entry record is READ from the program
  * jar (compiler-recorded, never inferred or supplied by hand).
  *
- * <p>Usage: {@code AssembleExecutable --program PROGRAM.jar --rts
- * RTS_CLASSES_DIR [--dep DEP.jar ...] [--native NATIVE_DIR] [--licenses
- * LICENSES_DIR] --out OUT.jar}. Exits 0 on success with {@code OUT
- * <path> SHA256 <hex>} on
+ * <p>Usage: {@code AssembleExecutable --program PROGRAM.jar
+ * [--program BOOT.jar ...] --rts RTS_CLASSES_DIR [--dep DEP.jar ...]
+ * [--native NATIVE_DIR] [--licenses LICENSES_DIR] --out OUT.jar}.
+ * Exits 0 on success with {@code OUT <path> SHA256 <hex>} on
  * stdout; 2 on usage errors; 1 on assembly failures (loud reason on
  * stderr).
+ *
+ * <p>See Note [Bound boot archive reuse] in {@code
+ * driver.BootArchive}: the first {@code --program} carries the
+ * entry record; every further one merges prebuilt boot classes
+ * plus link metadata. A second entry record refuses (ambiguous
+ * entry sources fail closed instead of silently picking one).
  */
 public final class AssembleExecutable {
   private AssembleExecutable() {}
@@ -47,7 +53,7 @@ public final class AssembleExecutable {
    * the CLI would have produced.
    */
   public static int run(String[] argv) {
-    Path program = null;
+    List<Path> programs = new ArrayList<>();
     Path rts = null;
     List<Path> deps = new ArrayList<>();
     Path nativeDir = null;
@@ -56,7 +62,7 @@ public final class AssembleExecutable {
     try {
       for (int i = 0; i < argv.length; i++) {
         switch (argv[i]) {
-          case "--program" -> program = Path.of(argv[++i]);
+          case "--program" -> programs.add(Path.of(argv[++i]));
           case "--rts" -> rts = Path.of(argv[++i]);
           case "--dep" -> deps.add(Path.of(argv[++i]));
           case "--native" -> nativeDir = Path.of(argv[++i]);
@@ -70,9 +76,10 @@ public final class AssembleExecutable {
     } catch (ArrayIndexOutOfBoundsException e) {
       return usage("missing option value");
     }
-    if (program == null || rts == null || out == null) {
+    if (programs.isEmpty() || rts == null || out == null) {
       return usage("--program, --rts and --out are required");
     }
+    Path program = programs.get(0);
     Path stage;
     try {
       stage = Files.createTempDirectory(stageParent(out), "ghcjvm-assemble");
@@ -89,7 +96,11 @@ public final class AssembleExecutable {
         return 1;
       }
       try {
-        extractProgram(program, stage);
+        Set<String> seen = new HashSet<>();
+        extractProgram(program, stage, seen, true);
+        for (int i = 1; i < programs.size(); i++) {
+          extractProgram(programs.get(i), stage, seen, false);
+        }
       } catch (IOException e) {
         System.err.println("ghcjvm-assemble: program extract failed: " + e.getMessage());
         return 1;
@@ -135,8 +146,9 @@ public final class AssembleExecutable {
 
   private static int usage(String message) {
     System.err.println("ghcjvm-assemble: " + message);
-    System.err.println("usage: AssembleExecutable --program PROGRAM.jar --rts RTS_CLASSES_DIR"
-        + " [--dep DEP.jar ...] [--native NATIVE_DIR] [--licenses LICENSES_DIR] --out OUT.jar");
+    System.err.println("usage: AssembleExecutable --program PROGRAM.jar [--program BOOT.jar ...]"
+        + " --rts RTS_CLASSES_DIR [--dep DEP.jar ...] [--native NATIVE_DIR]"
+        + " [--licenses LICENSES_DIR] --out OUT.jar");
     return 2;
   }
 
@@ -157,9 +169,17 @@ public final class AssembleExecutable {
    * the same unsafe-entry and stage-escape checks as every other
    * entry. Repeated non-directory names are refused before filtering,
    * including metadata that would not otherwise be copied.
+   *
+   * <p>See Note [Bound boot archive reuse] in {@code
+   * driver.BootArchive}: several program jars merge into one stage
+   * through the shared {@code seen} set, so a class or link record
+   * present in two jars refuses as a duplicate instead of silently
+   * shadowing. Only the first jar carries the entry record: a
+   * second {@code META-INF/ghcjvm/entry.json} refuses as an
+   * ambiguous entry record even though metadata never copies.
    */
-  private static void extractProgram(Path program, Path stage) throws IOException {
-    Set<String> seen = new HashSet<>();
+  private static void extractProgram(Path program, Path stage, Set<String> seen, boolean first)
+      throws IOException {
     try (JarFile jar = new JarFile(program.toFile())) {
       var entries = jar.entries();
       while (entries.hasMoreElements()) {
@@ -183,6 +203,11 @@ public final class AssembleExecutable {
           name = JarAsm.normalizeEntryName(raw, "program jar");
         } catch (IllegalStateException ex) {
           throw new IOException("program jar has unsafe entry " + raw, ex);
+        }
+        // A second entry record is ambiguous even though metadata
+        // never copies: the first program jar alone owns the entry.
+        if (!first && name.equals(EntryRecord.ENTRY_PATH)) {
+          throw new IOException("program jar has ambiguous entry record " + name);
         }
         // Refuse ambiguous input even when this entry would be filtered out.
         if (!seen.add(name)) {
@@ -323,7 +348,7 @@ public final class AssembleExecutable {
   public static void checkProgramJar(Path programJar) throws IOException {
     Path stage = Files.createTempDirectory(stageParent(programJar), "ghcjvm-loadercheck");
     try {
-      extractProgram(programJar, stage);
+      extractProgram(programJar, stage, new HashSet<>(), true);
       validateGeneratedClasses(stage);
     } finally {
       deleteTree(stage);

@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.driver;
+
+import ghcjvm.rts.Json;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * Bound prebuilt boot archive discovery for the link lane.
+ *
+ * <p>Note [Bound boot archive reuse]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The install tree may ship a bound prebuilt boot archive
+ * ({@code share/ghc-jvm/boot-archive.jar} alongside {@code
+ * boot-archive.jar.sha256} and {@code boot-archive-manifest.json};
+ * see {@code make prepare-boot-archive-data}): the exact classes a
+ * fresh full compile of the snapshotted boot documents emits, bound
+ * by the manifest to the snapshot index ({@code index.sha256}) and
+ * to the producing toolchain ({@code producer_inputs} for
+ * {@code compiler.jar}, {@code rts.jar}, {@code bcprov.jar}). The
+ * archive carries only {@code hs/**} classes plus their {@code
+ * .link.json} records (no entry record, no manifest), so merging it
+ * with a thin user-only program jar reproduces the full-compile
+ * fat jar byte for byte at the default JSTG spec (same inputs,
+ * same deterministic writer, sorted entries, pinned times); at
+ * {@code -O0} the merged artifact pairs optimized boot classes
+ * with unoptimized user classes, exactly GHC's own model of
+ * linking {@code -O0} code against the prebuilt optimized
+ * libraries. Reuse is never assumed: any missing, unreadable,
+ * or mismatching artifact (hash, manifest version, snapshot
+ * index, or toolchain binding) resolves to absent and the link
+ * lane falls back to the ordinary full compile that owns the
+ * boot documents itself. A stale or tampered artifact therefore
+ * costs wall time, never correctness, and every mismatch is
+ * fail-open to compiling from source. See Note [Bound boot
+ * archive reuse] in {@code DriverPipeline}, {@code
+ * AssembleExecutable}, and {@code scripts/ghc_jvm.py}.
+ */
+public final class BootArchive {
+  private BootArchive() {}
+
+  /** Manifest version this discovery understands; anything else is not bound. */
+  static final String MANIFEST_VERSION = "boot-archive-manifest/2";
+
+  /**
+   * Discovers a usable bound boot archive for one driver run, or
+   * empty when the install tree ships none or the binding does not
+   * hold. Never throws for a missing or mismatching artifact: the
+   * caller falls back to the ordinary full compile. Only a
+   * genuinely unreadable install layout surfaces as an error via
+   * the caller's own resource discovery, never here.
+   */
+  public static Optional<Path> discover(Resources resources) {
+    Objects.requireNonNull(resources, "resources");
+    Path share = resources.installHome().resolve("share").resolve("ghc-jvm");
+    Path jar = share.resolve("boot-archive.jar");
+    Path shaFile = share.resolve("boot-archive.jar.sha256");
+    Path manifestFile = share.resolve("boot-archive-manifest.json");
+    if (!Files.isRegularFile(jar) || !Files.isRegularFile(shaFile)
+        || !Files.isRegularFile(manifestFile)) {
+      return Optional.empty();
+    }
+    byte[] jarBytes;
+    try {
+      jarBytes = Files.readAllBytes(jar);
+    } catch (IOException e) {
+      return Optional.empty();
+    }
+    String jarSha = sha256Hex(jarBytes);
+    String recordedSha;
+    try {
+      recordedSha = Files.readString(shaFile).strip().toLowerCase();
+    } catch (IOException e) {
+      return Optional.empty();
+    }
+    if (!jarSha.equals(recordedSha)) {
+      return Optional.empty();
+    }
+    Map<String, Object> manifest;
+    try {
+      manifest = Json.obj(
+          Json.parse(Files.readAllBytes(manifestFile), Json.MAX_MANIFEST_DEPTH),
+          "boot-archive-manifest");
+    } catch (Json.Refused | IOException e) {
+      return Optional.empty();
+    }
+    try {
+      if (!MANIFEST_VERSION.equals(Json.str(
+          Json.get(manifest, "manifest", "boot-archive-manifest.manifest"),
+          "boot-archive-manifest.manifest"))) {
+        return Optional.empty();
+      }
+      Map<String, Object> archive = Json.obj(
+          Json.get(manifest, "archive", "boot-archive-manifest.archive"),
+          "boot-archive-manifest.archive");
+      if (!jarSha.equals(Json.str(
+          Json.get(archive, "sha256", "boot-archive-manifest.archive.sha256"),
+          "boot-archive-manifest.archive.sha256"))) {
+        return Optional.empty();
+      }
+      Map<String, Object> index = Json.obj(
+          Json.get(manifest, "index", "boot-archive-manifest.index"),
+          "boot-archive-manifest.index");
+      String indexSha = Json.str(
+          Json.get(index, "sha256", "boot-archive-manifest.index.sha256"),
+          "boot-archive-manifest.index.sha256");
+      byte[] indexBytes;
+      try {
+        indexBytes = Files.readAllBytes(resources.bootlibIndex());
+      } catch (IOException e) {
+        return Optional.empty();
+      }
+      if (!sha256Hex(indexBytes).equals(indexSha)) {
+        return Optional.empty();
+      }
+      Map<String, String> toolHashes = resources.toolHashes();
+      for (Object row : Json.arr(
+          Json.get(manifest, "producer_inputs", "boot-archive-manifest.producer_inputs"),
+          "boot-archive-manifest.producer_inputs")) {
+        Map<String, Object> entry = Json.obj(row, "boot-archive-manifest.producer_inputs[]");
+        String name = Json.str(
+            Json.get(entry, "name", "boot-archive-manifest.producer_inputs[].name"),
+            "boot-archive-manifest.producer_inputs[].name");
+        String want = Json.str(
+            Json.get(entry, "sha256", "boot-archive-manifest.producer_inputs[].sha256"),
+            "boot-archive-manifest.producer_inputs[].sha256");
+        String have = toolHashes.get(name);
+        if (have == null || !have.equalsIgnoreCase(want)) {
+          return Optional.empty();
+        }
+      }
+    } catch (Json.Refused e) {
+      return Optional.empty();
+    }
+    return Optional.of(jar.toAbsolutePath());
+  }
+
+  /** Lowercase hex SHA-256 of bytes (matches the manifest's spelling). */
+  static String sha256Hex(byte[] bytes) {
+    try {
+      return HexFormat.of().formatHex(
+          MessageDigest.getInstance("SHA-256").digest(bytes));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 unavailable", e);
+    }
+  }
+
+}

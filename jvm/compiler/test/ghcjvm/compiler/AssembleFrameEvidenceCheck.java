@@ -234,17 +234,19 @@ final class AssembleFrameEvidenceCheck {
   }
 
   /**
-   * Invokes the real {@code AssembleExecutable.extractProgram(Path, Path)}
-   * via reflection (it is private). Unwraps {@link InvocationTargetException}
-   * so the {@link IOException} guards (unsafe entry, stage escape) surface
-   * directly to the checks above.
+   * Invokes the real {@code AssembleExecutable.extractProgram(Path, Path,
+   * Set, boolean)} via reflection (it is private). Unwraps {@link
+   * InvocationTargetException} so the {@link IOException} guards (unsafe
+   * entry, stage escape) surface directly to the checks above. The
+   * single-jar shape passes a fresh set as the first (entry-owning)
+   * program, preserving the exact legacy extraction contract.
    */
   private static void extract(Path program, Path stage) throws Exception {
-    Method m =
-        AssembleExecutable.class.getDeclaredMethod("extractProgram", Path.class, Path.class);
+    Method m = AssembleExecutable.class.getDeclaredMethod("extractProgram", Path.class,
+        Path.class, java.util.Set.class, boolean.class);
     m.setAccessible(true);
     try {
-      m.invoke(null, program, stage);
+      m.invoke(null, program, stage, new java.util.HashSet<String>(), true);
     } catch (InvocationTargetException e) {
       Throwable cause = e.getCause();
       if (cause instanceof Exception) {

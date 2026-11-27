@@ -1072,19 +1072,93 @@ def jvm_build_argv(exe: str, cp: str, extra: list[str] | None = None) -> list[st
 
 
 def compiler_argv(exe: str, cp: str, jar: str, user_docs: list[str],
-                  ref_docs: list[str] | None = None) -> list[str]:
+                  ref_docs: list[str] | None = None,
+                  require_entry: bool = False) -> list[str]:
     """``ghcjvm.compiler.Main`` argv with user-only emission.
 
     Reference documents ride repeatable ``--ref-doc`` flags (loaded
     for symbol resolution, Admission, and agree, but never compiled);
     user documents stay positional so the output JAR holds exactly
-    the freshly compiled modules. The link lane passes no reference
-    documents (``ref_docs`` empty), preserving its exact legacy argv.
+    the freshly compiled modules. The default (``require_entry``
+    false, ``ref_docs`` empty) preserves the exact legacy argv; the
+    link lane passes ``require_entry`` with boot reference documents
+    only when a bound boot archive is reused (see Note [Bound boot
+    archive reuse] in
+    ``jvm/compiler/src/ghcjvm/compiler/driver/BootArchive.java``).
     """
     argv = [*jvm_build_argv(exe, cp), "ghcjvm.compiler.Main"]
+    if require_entry:
+        argv += ["--require-entry"]
     for ref in ref_docs or []:
         argv += ["--ref-doc", str(ref)]
     return [*argv, "--jar", str(jar), *[str(d) for d in user_docs]]
+
+
+# See Note [Bound boot archive reuse] in
+# ``jvm/compiler/src/ghcjvm/compiler/driver/BootArchive.java``:
+# the install tree may ship a bound prebuilt boot archive
+# (``share/ghc-jvm/boot-archive.jar`` plus ``.sha256`` and
+# ``-manifest.json``) carrying the exact classes a fresh full
+# compile of the snapshotted boot documents emits. Reuse is never
+# assumed: any missing, unreadable, or mismatching artifact (hash,
+# manifest version, snapshot index, or toolchain binding) resolves
+# to None and the link lane falls back to the ordinary full
+# compile. A stale or tampered artifact costs wall time, never
+# correctness.
+BOOT_ARCHIVE_MANIFEST_VERSION = "boot-archive-manifest/2"
+
+
+def boot_archive_for_link(tools: dict[str, Path]) -> Path | None:
+    """Usable bound prebuilt boot archive, or None (see Note [Bound
+    boot archive reuse] above). Mirrors
+    ``ghcjvm.compiler.driver.BootArchive.discover`` exactly: the
+    archive hash, the manifest version and archive hash, the
+    snapshot index hash, and every producer toolchain hash must
+    bind, or nothing is reused."""
+    try:
+        share = Path(tools["bootlib_index"]).parent
+        jar = share / "boot-archive.jar"
+        sha_file = share / "boot-archive.jar.sha256"
+        manifest_file = share / "boot-archive-manifest.json"
+        if not (jar.is_file() and sha_file.is_file()
+                and manifest_file.is_file()):
+            return None
+        jar_sha = hashlib.sha256(jar.read_bytes()).hexdigest()
+        if jar_sha != sha_file.read_text(encoding="utf-8").strip().lower():
+            return None
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict):
+            return None
+        if manifest.get("manifest") != BOOT_ARCHIVE_MANIFEST_VERSION:
+            return None
+        archive = manifest.get("archive")
+        if not isinstance(archive, dict) or archive.get("sha256") != jar_sha:
+            return None
+        index = manifest.get("index")
+        if not isinstance(index, dict):
+            return None
+        bootlib_index = Path(tools["bootlib_index"])
+        if (hashlib.sha256(bootlib_index.read_bytes()).hexdigest()
+                != index.get("sha256")):
+            return None
+        tool_files = {"compiler.jar": tools.get("compiler_jar"),
+                      "rts.jar": tools.get("rts_jar"),
+                      "bcprov.jar": tools.get("bcprov_jar")}
+        producer_inputs = manifest.get("producer_inputs")
+        if not isinstance(producer_inputs, list):
+            return None
+        for row in producer_inputs:
+            if not isinstance(row, dict):
+                return None
+            tool_file = tool_files.get(row.get("name"))
+            if tool_file is None or not Path(tool_file).is_file():
+                return None
+            if (hashlib.sha256(Path(tool_file).read_bytes()).hexdigest()
+                    != row.get("sha256")):
+                return None
+        return jar
+    except (OSError, ValueError):
+        return None
 
 
 def docs_fingerprint(paths: list[str]) -> list[str] | None:
@@ -2108,16 +2182,34 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
             os.replace(building, out)
             return 0
         prog = tmp / "program.jar"
+        # See Note [Bound boot archive reuse] above: when the
+        # install tree ships a bound prebuilt boot archive, the
+        # link lane compiles only the fresh user documents (the
+        # boot snapshot travels as reference-only documents,
+        # exactly like the compile-only lane) and the assembly
+        # merges the prebuilt boot classes. Otherwise the
+        # ordinary compile owns the boot documents itself (all
+        # positional), preserving the exact legacy behavior.
+        boot_archive = boot_archive_for_link(tools)
+        if boot_archive is not None:
+            link_docs, link_refs = user_docs, [str(p) for p in boot_docs]
+        else:
+            link_docs, link_refs = all_docs, []
         mark("compiler")
-        c = executable_step("compiler", [*jvm_build_argv(exe, cp), "ghcjvm.compiler.Main", "--require-entry",
-                                         "--jar", str(prog), *all_docs], tools["validator_home"], args.timeout,
+        c = executable_step("compiler", compiler_argv(
+            exe, cp, str(prog), link_docs, link_refs, require_entry=True),
+            tools["validator_home"], args.timeout,
                             quiet_ok=not verbose)
         done("compiler")
         if c.returncode != 0:
             return 4
+        asm_programs = ["--program", str(prog)]
+        if boot_archive is not None:
+            asm_programs += ["--program", str(boot_archive)]
         mark("assembly")
         a = executable_step("assembly", [*jvm_build_argv(exe, cp, ["--enable-native-access=ALL-UNNAMED"]),
-                                         "ghcjvm.compiler.AssembleExecutable", "--program", str(prog), "--rts",
+                                         "ghcjvm.compiler.AssembleExecutable",
+                                         *asm_programs, "--rts",
                                          str(tools["rts_classes"]), "--dep", str(tools["bcprov_jar"]), "--native",
                                          str(tools["nativedir"]), "--licenses", str(tools["licenses"]), "--out",
                                          str(building)], tools["validator_home"], args.timeout,
