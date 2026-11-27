@@ -3480,7 +3480,7 @@ function tickNow(){var now=Date.now()/1000;document.querySelectorAll('.gantt-now
 var lr=document.getElementById('live-refresh');
 function lrOn(){try{return sessionStorage.getItem('gantt-live')==='1'}catch(e){return false}}
 if(lr){if(lrOn()){lr.classList.add('on');lr.setAttribute('aria-pressed','true');setTimeout(function(){location.reload()},60000)}lr.addEventListener('click',function(){var n=!lrOn();try{sessionStorage.setItem('gantt-live',n?'1':'0')}catch(e){}if(n)location.reload();else{lr.classList.remove('on');lr.setAttribute('aria-pressed','false')}})}
-document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('.gantt-scroll').forEach(function(s){try{var n=s.querySelector('.gantt-now');if(n&&!s.dataset.sc){s.dataset.sc='1';s.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))-s.clientWidth*0.25)}}catch(e){}})})}"""
+function centerNow(){document.querySelectorAll('.gantt-scroll').forEach(function(s){try{var n=s.querySelector('.gantt-now');if(n&&!s.dataset.sc){s.dataset.sc='1';s.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))-s.clientWidth*0.5)}}catch(e){}})}centerNow();document.addEventListener('DOMContentLoaded',centerNow);"""
 
 
 def _fmt_float(value: object, digits: int = 2) -> str:

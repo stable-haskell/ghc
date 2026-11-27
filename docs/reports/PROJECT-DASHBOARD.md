@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `829fbc0e3` - master - Generated 2026-11-27 13:45 UTC.
+HEAD `2f8a28b94` - master - Generated 2026-11-27 14:00 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 15 dirs (98.6% retired)
 - TODO: 144 / 166 (86.7% [x]); flags: 124 permanent, 256 slated for retirement
-- Fleet: 271 commits / 24h; 25 worktrees tracked
+- Fleet: 272 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 271 commits; 7d: 734; 14d: 1044; 28d: 1821; 56d: 5021; Since 2026-08-20: 7,517 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 272 commits; 7d: 735; 14d: 1045; 28d: 1822; 56d: 5022; Since 2026-08-20: 7,518 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -93,6 +93,7 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `2f8a28b94` 2026-11-27 22:46 [CAS/IR] dashboard: promote 100/100 cas-declscc and ghcd-daemon tracks to DONE
 - `829fbc0e3` 2026-11-27 21:32 [PERF] perf(rts,w43): outline ByteArray tryCompareFast enrolled lane under FreqInlineSize
 - `8596710a0` 2026-11-27 21:44 [MULTIBACKEND] feat(multibackend): canonical llvm-pb read/lookup lowering slice 6, primes live parity
 - `93da66d47` 2026-11-27 21:39 [GEN] Batch 31 Slot 8C (Class M): PowerPC64 NCG Slice 5 — TLS, local entry, CFI programs
@@ -128,7 +129,6 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 - `368e9dffb` 2026-11-27 20:33 [GEN] feat(pureth,cpp): Slice 10 #error/#warning, variadic macros and quoted AST
 - `b7db887e3` 2026-11-27 20:15 [GEN] Batch 30 Slot 6B (Class M): JMM VarHandle, safe-point scheduling & throwTo schedule permutation triad
 - `a81a5c9ea` 2026-11-27 20:01 [GEN] Batch 30 Slot 6A (Class M): JDK 25 FFM crypto pinned-arena parity probe
-- `2bd99ddc7` 2026-11-27 20:15 [GEN] chore(audit): refresh upstream-rebase-surface report on master
 
 ## Dependency Graph
 
@@ -191,7 +191,7 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 19.8h (done ~2026-11-28 09:34 UTC); total work: 47.6h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 19.8h (done ~2026-11-28 09:49 UTC); total work: 47.6h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calibrated ETA ~14.5h.
 
@@ -216,6 +216,7 @@ Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calib
 
 ## Recent master Landings
 
+- `2f8a28b94` 2026-11-27 22:46 [CAS/IR] dashboard: promote 100/100 cas-declscc and ghcd-daemon tracks to DONE
 - `829fbc0e3` 2026-11-27 21:32 [PERF] perf(rts,w43): outline ByteArray tryCompareFast enrolled lane under FreqInlineSize
 - `8596710a0` 2026-11-27 21:44 [MULTIBACKEND] feat(multibackend): canonical llvm-pb read/lookup lowering slice 6, primes live parity
 - `93da66d47` 2026-11-27 21:39 [GEN] Batch 31 Slot 8C (Class M): PowerPC64 NCG Slice 5 — TLS, local entry, CFI programs
@@ -251,7 +252,6 @@ Estimate calibration: 0.73x median actual/est over 45 samples (MAE 20.2m); calib
 - `368e9dffb` 2026-11-27 20:33 [GEN] feat(pureth,cpp): Slice 10 #error/#warning, variadic macros and quoted AST
 - `b7db887e3` 2026-11-27 20:15 [GEN] Batch 30 Slot 6B (Class M): JMM VarHandle, safe-point scheduling & throwTo schedule permutation triad
 - `a81a5c9ea` 2026-11-27 20:01 [GEN] Batch 30 Slot 6A (Class M): JDK 25 FFM crypto pinned-arena parity probe
-- `2bd99ddc7` 2026-11-27 20:15 [GEN] chore(audit): refresh upstream-rebase-surface report on master
 
 ## Remote Hosts
 
