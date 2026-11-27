@@ -230,10 +230,46 @@ class TargetTests(unittest.TestCase):
 
 class ArgumentsAndEnvironmentTests(unittest.TestCase):
     def test_effective_rts_markers_refused_at_every_position(self):
+        # Bare markers never execute: the translation layer (which owns
+        # every +RTS/-RTS shape since profiling controls were honored)
+        # fails them closed exactly like the old argument check did.
         for marker in ("+RTS", "-RTS", "--RTS"):
             for args in ([marker], ["ordinary", marker], [marker, "--", "literal"]):
                 with self.subTest(args=args), self.assertRaises(wrapper.Refused):
-                    wrapper.check_arguments(args, {})
+                    wrapper.translate_rts_args(args)
+
+    def test_profiling_bracket_maps_to_launch_properties(self):
+        # CCS Slice 7+1: the prof/profthreaded run lanes translate onto
+        # the launch properties the RTS honors, and the consumed bracket
+        # never reaches the program (getArgs parity with the oracle).
+        jvm_opts, prog_args = wrapper.translate_rts_args(
+            ["+RTS", "-p", "-RTS"])
+        self.assertEqual(jvm_opts, ["-Dghcjvm.rts.prof=true"])
+        self.assertEqual(prog_args, [])
+        jvm_opts, prog_args = wrapper.translate_rts_args(
+            ["boom", "+RTS", "-p", "-N2", "-RTS"])
+        self.assertEqual(jvm_opts, ["-Dghcjvm.rts.prof=true"])
+        self.assertEqual(prog_args, ["boom"])
+        jvm_opts, prog_args = wrapper.translate_rts_args(
+            ["+RTS", "-xc", "-RTS"])
+        self.assertEqual(jvm_opts, ["-Dghcjvm.rts.xc=true"])
+        self.assertEqual(prog_args, [])
+        jvm_opts, prog_args = wrapper.translate_rts_args(
+            ["+RTS", "-p", "-po", "mine.prof", "-RTS"])
+        self.assertIn("-Dghcjvm.rts.profOutput=mine.prof", jvm_opts)
+        self.assertEqual(prog_args, [])
+
+    def test_heap_census_and_unknown_rts_refused(self):
+        # Heap-census flags have no JVM execution; unknown -p... tokens,
+        # foreign -N shapes, stray controls, and empty -po paths fail
+        # closed deterministically (never silent, never a crash).
+        for args in (["+RTS", "-hb", "-RTS"], ["+RTS", "-hr", "-RTS"],
+                     ["+RTS", "-hy", "-RTS"], ["+RTS", "-hc", "-RTS"],
+                     ["+RTS", "-pzzt", "-RTS"], ["+RTS", "-N4", "-RTS"],
+                     ["+RTS", "-T", "-RTS"], ["+RTS", "-p"],
+                     ["+RTS", "-po", "-RTS"], ["+RTS", "-po", "", "-RTS"]):
+            with self.subTest(args=args), self.assertRaises(wrapper.Refused):
+                wrapper.translate_rts_args(args)
 
     def test_double_dash_keeps_literal_markers_and_all_arguments(self):
         # Pinned RtsFlags.c783–808 preserves '--' and disables later scanning.
@@ -318,7 +354,11 @@ class BoundaryTests(unittest.TestCase):
     def test_refusal_never_execs_or_changes_signals_and_is_nonzero(self):
         with Files() as files, mock.patch.object(wrapper.os, "execve") as execute, \
                 mock.patch.object(wrapper, "restore_python_signals") as restore:
-            for argv in ([], [TARGET, "+RTS", "-N2", "-RTS"], ["not-produced"]):
+            # +RTS -N2 -RTS now translates (acknowledged SMP); the refusal
+            # legs carry shapes the packaged runtime cannot honor (-N4,
+            # heap census) plus the legacy malformed targets.
+            for argv in ([], [TARGET, "+RTS", "-N4", "-RTS"],
+                         [TARGET, "+RTS", "-hb", "-RTS"], ["not-produced"]):
                 stderr, stdout = io.StringIO(), io.StringIO()
                 with redirect_stderr(stderr), redirect_stdout(stdout):
                     status = wrapper.main(argv, files.env)

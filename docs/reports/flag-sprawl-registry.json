@@ -6796,13 +6796,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 878,
+          "line": 880,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 881,
+          "line": 883,
           "role": "mention",
           "detail": "mention"
         },
@@ -7596,7 +7596,7 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 879,
+          "line": 884,
           "role": "mention",
           "detail": "mention"
         }
@@ -11211,18 +11211,18 @@
       "test_refs": 6,
       "override_refs": 0,
       "hot_reads": 9,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:868",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:870",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 868,
+          "line": 870,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 870,
+          "line": 872,
           "role": "mention",
           "detail": "mention"
         },
@@ -11530,31 +11530,31 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 900,
+          "line": 905,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1487,
+          "line": 1492,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1510,
+          "line": 1515,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1962,
+          "line": 1967,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2447,
+          "line": 2453,
           "role": "mention",
           "detail": "mention"
         },
@@ -12914,7 +12914,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 45,
+          "line": 53,
           "role": "mention",
           "detail": "mention"
         },
@@ -13452,7 +13452,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 47,
+          "line": 55,
           "role": "mention",
           "detail": "mention"
         },
@@ -17924,7 +17924,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Main.java",
-          "line": 1497,
+          "line": 1513,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -19407,7 +19407,7 @@
       "production_reads": 1,
       "production_mentions": 2,
       "test_refs": 34,
-      "override_refs": 36,
+      "override_refs": 37,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:202",
       "values_seen": [],
@@ -19469,6 +19469,12 @@
         {
           "file": "jvm/rts/src/ghcjvm/rts/CostCentreStack.java",
           "line": 46,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_full_testsuite_matrix.py",
+          "line": 180,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -19645,12 +19651,6 @@
           "line": 150,
           "role": "override",
           "detail": "-D=true"
-        },
-        {
-          "file": "tests/foundation/test_ccs_prof_frame_wire_triad.py",
-          "line": 41,
-          "role": "override",
-          "detail": "-Dflag"
         }
       ]
     },
@@ -21036,7 +21036,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Main.java",
-          "line": 1246,
+          "line": 1262,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -24304,15 +24304,15 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 16,
-      "override_refs": 23,
+      "test_refs": 22,
+      "override_refs": 33,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:342",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 865,
+          "line": 867,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -24395,6 +24395,30 @@
           "detail": "parseBoolean(getProperty)=false"
         },
         {
+          "file": "scripts/ghc_testsuite_target_wrapper.py",
+          "line": 189,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/ghc_testsuite_target_wrapper.py",
+          "line": 228,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/run_full_testsuite_matrix.py",
+          "line": 516,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_full_testsuite_matrix.py",
+          "line": 556,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "jvm/compiler/test/ghcjvm/compiler/CcsProfSlice3Check.java",
           "line": 726,
           "role": "override",
@@ -24415,6 +24439,18 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
           "line": 167,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/e2e/test_ghc_testsuite_target_wrapper.py",
+          "line": 247,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/e2e/test_ghc_testsuite_target_wrapper.py",
+          "line": 251,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24489,6 +24525,30 @@
           "line": 156,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_ccs_prof_ways_triad.py",
+          "line": 559,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_ccs_prof_ways_triad.py",
+          "line": 565,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_ccs_prof_ways_triad.py",
+          "line": 609,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_ccs_prof_ways_triad.py",
+          "line": 613,
+          "role": "override",
+          "detail": "-D=true"
         }
       ]
     },
@@ -24500,8 +24560,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 2,
-      "test_refs": 5,
-      "override_refs": 13,
+      "test_refs": 11,
+      "override_refs": 25,
       "hot_reads": 3,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/ProfReportEmitter.java:174",
       "values_seen": [],
@@ -24585,6 +24645,42 @@
           "detail": "-Dflag"
         },
         {
+          "file": "scripts/ghc_testsuite_target_wrapper.py",
+          "line": 190,
+          "role": "override",
+          "detail": "-D=PATH"
+        },
+        {
+          "file": "scripts/ghc_testsuite_target_wrapper.py",
+          "line": 234,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/ghc_testsuite_target_wrapper.py",
+          "line": 237,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_full_testsuite_matrix.py",
+          "line": 518,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_full_testsuite_matrix.py",
+          "line": 566,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_full_testsuite_matrix.py",
+          "line": 569,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
           "file": "jvm/compiler/test/ghcjvm/compiler/CcsProfSlice3Check.java",
           "line": 727,
           "role": "override",
@@ -24603,6 +24699,12 @@
           "detail": "-D=custom.prof"
         },
         {
+          "file": "tests/e2e/test_ghc_testsuite_target_wrapper.py",
+          "line": 259,
+          "role": "override",
+          "detail": "-D=mine.prof"
+        },
+        {
           "file": "tests/foundation/test_ccs_prof_slice3.py",
           "line": 153,
           "role": "override",
@@ -24613,6 +24715,36 @@
           "line": 158,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_ccs_prof_ways_triad.py",
+          "line": 570,
+          "role": "override",
+          "detail": "-D=mine.prof"
+        },
+        {
+          "file": "tests/foundation/test_ccs_prof_ways_triad.py",
+          "line": 574,
+          "role": "override",
+          "detail": "-D=mine.prof"
+        },
+        {
+          "file": "tests/foundation/test_ccs_prof_ways_triad.py",
+          "line": 695,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "tests/foundation/test_ccs_prof_ways_triad.py",
+          "line": 813,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "tests/foundation/test_ccs_prof_ways_triad.py",
+          "line": 817,
+          "role": "override",
+          "detail": "-Dflag"
         }
       ]
     },
@@ -24926,8 +25058,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 13,
-      "override_refs": 24,
+      "test_refs": 16,
+      "override_refs": 31,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:346",
       "values_seen": [],
@@ -24940,7 +25072,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 865,
+          "line": 867,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25024,7 +25156,31 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 445,
+          "line": 446,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/ghc_testsuite_target_wrapper.py",
+          "line": 189,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/ghc_testsuite_target_wrapper.py",
+          "line": 230,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/run_full_testsuite_matrix.py",
+          "line": 517,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_full_testsuite_matrix.py",
+          "line": 558,
           "role": "override",
           "detail": "-D=true"
         },
@@ -25037,6 +25193,12 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
           "line": 157,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/e2e/test_ghc_testsuite_target_wrapper.py",
+          "line": 255,
           "role": "override",
           "detail": "-D=true"
         },
@@ -25105,6 +25267,18 @@
           "line": 157,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_ccs_prof_ways_triad.py",
+          "line": 565,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_ccs_prof_ways_triad.py",
+          "line": 609,
+          "role": "override",
+          "detail": "-D=true"
         }
       ]
     },

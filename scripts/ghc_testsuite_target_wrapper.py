@@ -20,10 +20,18 @@ execve preserves cwd, PID, process group and the eventual Java status/signal.
 The packaged JarMain records/validates entry and runMainIO and uses the normal
 explicit-stack/Loader/shutdown path. Reexec performs its existing genuine exec
 for -Xrs. The adapter supplies the fixed 1GiB heap and four-processor test caps;
-no user JVM options are accepted here. The current packaged path has no GHC RTS parser:
-effective RTS controls and nonempty GHCRTS are refused, never silently removed
-or presented to getArgs as if they had taken effect. Markers after '--' are
-ordinary arguments in pinned rts/RtsFlags.c and pass through unchanged.
+no user JVM options are accepted here. Profiling RTS controls are honored, not refused: ``+RTS -p`` arms the
+headed ``.prof`` cost-centre report, ``+RTS -xc`` arms exception
+backtraces, and ``-po PATH`` routes the report (all mapped onto
+``-Dghcjvm.rts.*`` launch properties); ``-N2`` is acknowledged (SMP is
+inherent to the scheduler) and dropped. The consumed bracket never
+reaches the program, so ``getArgs`` parity with the oracle holds. Every
+other effective RTS control -- heap-census flags (no ``.hp`` writer on
+this target), unknown ``-p...`` tokens, other ``-N`` shapes, stray
+tokens, unterminated brackets -- and nonempty GHCRTS are refused, never
+silently removed or presented to getArgs as if they had taken effect.
+Markers after '--' are ordinary arguments in pinned rts/RtsFlags.c and
+pass through unchanged.
 
 This is a development-harness adapter, not a supervisor or resource admission.
 An outer owned lease/sandbox and upstream timeout must bound CPU/RSS, wall time,
@@ -163,11 +171,85 @@ def check_arguments(args: Sequence[str], env: Mapping[str, str]) -> None:
             arg.encode("utf-8", errors="strict")
         except UnicodeError as exc:
             raise Refused("program arguments require the supported UTF-8 profile") from exc
-    for arg in args:
-        if arg == "--":
+
+
+# Heap-census RTS controls have no JVM execution: the RTS writes headed
+# ``.prof`` cost-centre reports (``-p``) and ``-xc`` backtraces for real,
+# but performs no heap census (no ``.hp`` writer), so these shapes fail
+# closed instead of running decoratively.
+HEAP_CENSUS_RTS = frozenset({
+    "-hb", "-hc", "-hd", "-hm", "-hr", "-hy", "-hT", "-hC", "-h",
+})
+
+
+def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Map ``+RTS ... -RTS`` profiling controls onto JVM launch options.
+
+    Returns ``(jvm_opts, prog_args)``. ``-p``/``-prof`` arms
+    ``-Dghcjvm.rts.prof=true``, ``-xc`` arms ``-Dghcjvm.rts.xc=true``,
+    ``-po PATH``/``-poPATH`` routes ``-Dghcjvm.rts.profOutput=PATH``
+    (empty paths fail closed), and ``-N2`` is acknowledged-and-dropped
+    (SMP is inherent to the scheduler). The bracket itself never reaches
+    the program, so ``getArgs`` parity with the oracle (which strips
+    ``+RTS``) holds. Anything else effective inside a bracket --
+    heap-census flags, unknown ``-p...`` tokens, other ``-N`` shapes,
+    stray tokens, or an unterminated bracket -- raises :class:`Refused`
+    (never silent, never a crash). A lone ``-RTS`` outside a bracket
+    likewise refuses. Markers after ``--`` are ordinary arguments in
+    pinned ``rts/RtsFlags.c`` and pass through unchanged. Pure and
+    unit-testable.
+    """
+    jvm_opts: list[str] = []
+    prog_args: list[str] = []
+    argv = list(args)
+    i, n = 0, len(argv)
+    while i < n:
+        tok = argv[i]
+        i += 1
+        if tok == "--":
+            prog_args.extend(argv[i - 1:])
             break
-        if arg in ("+RTS", "-RTS", "--RTS"):
-            raise Refused(f"effective {arg} control is unsupported by the packaged runtime")
+        if tok != "+RTS":
+            if tok in ("-RTS", "--RTS"):
+                raise Refused(f"effective {tok} control is unsupported "
+                              "by the packaged runtime")
+            prog_args.append(tok)
+            continue
+        end = i
+        while end < n and argv[end] not in ("-RTS", "--"):
+            end += 1
+        if end >= n or argv[end] != "-RTS":
+            raise Refused("unterminated +RTS bracket; refusing")
+        j = i
+        while j < end:
+            r = argv[j]
+            j += 1
+            if r in ("-p", "-prof"):
+                jvm_opts.append("-Dghcjvm.rts.prof=true")
+            elif r == "-xc":
+                jvm_opts.append("-Dghcjvm.rts.xc=true")
+            elif r == "-po":
+                if j >= end or not argv[j]:
+                    raise Refused("-po needs a non-empty path")
+                jvm_opts.append("-Dghcjvm.rts.profOutput=" + argv[j])
+                j += 1
+            elif r.startswith("-po") and len(r) > 3:
+                jvm_opts.append("-Dghcjvm.rts.profOutput=" + r[3:])
+            elif r == "-N2":
+                continue
+            elif r in HEAP_CENSUS_RTS or r.startswith("-h"):
+                raise Refused(f"heap-census {r} has no JVM execution; "
+                              "refusing")
+            elif r.startswith("-p"):
+                raise Refused(f"unknown profiling option: {r}")
+            elif r.startswith("-N"):
+                raise Refused(f"capability {r} is not a JVM capability "
+                              "request; refusing")
+            else:
+                raise Refused(f"effective {r} control is unsupported "
+                              "by the packaged runtime")
+        i = end + 1
+    return jvm_opts, prog_args
 
 
 def child_environment(env: Mapping[str, str]) -> dict[str, str]:
@@ -197,6 +279,7 @@ def main(argv: Sequence[str] | None = None,
             raise Refused("usage: ghc_testsuite_target_wrapper.py TARGET [PROGRAM_ARG ...]")
         target, *program_args = args
         check_arguments(program_args, env)
+        rts_opts, program_args = translate_rts_args(program_args)
         profile = runtime_profile(env)
         java = resolve_java(env)
         check_target(target)
@@ -204,10 +287,13 @@ def main(argv: Sequence[str] | None = None,
         restore_python_signals()
         # Inherit fd 0/1/2, cwd and process group. Never spawn, pipe, wait,
         # normalize a status, select an entry, or add program flags. The fixed
-        # test JVM caps precede -jar and cannot be replaced by program args.
+        # test JVM caps precede -jar and cannot be replaced by program args;
+        # translated profiling properties ride between the caps and -jar, and
+        # the consumed +RTS bracket never reaches the program.
         os.execve(SANDBOX_EXEC,
                   [SANDBOX_EXEC, "-f", profile, str(java), "-Xmx1g",
-                   "-XX:ActiveProcessorCount=4", "-jar", target, *program_args],
+                   "-XX:ActiveProcessorCount=4", *rts_opts,
+                   "-jar", target, *program_args],
                   clean)
     except (Refused, OSError, UnicodeError, ValueError) as exc:
         print(f"ghc-testsuite-target-wrapper: UNSUPPORTED: {exc}", file=sys.stderr)

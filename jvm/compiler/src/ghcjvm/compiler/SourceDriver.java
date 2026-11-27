@@ -252,7 +252,7 @@ public final class SourceDriver {
    */
   public static final java.util.Set<String> FRONTEND_BOOL_FLAGS = java.util.Set.of(
       "-w", "-cpp", "-haddock", "-no-haddock", "-no-hs-main",
-      "-static", "-hide-all-packages", "-prof");
+      "-static", "-hide-all-packages", "-prof", "-threaded");
 
   /**
    * Value-taking GHC flags forwarded verbatim with their value
@@ -558,7 +558,7 @@ public final class SourceDriver {
           // the -m machine-flag rule (-main-is pairs with its value,
           // never rides as a machine flag). Boolean shapes (-w, -cpp,
           // -haddock, -no-haddock, -no-hs-main, -static,
-          // -hide-all-packages, -prof), -v<n> verbosity (handled
+          // -hide-all-packages, -prof, -threaded), -v<n> verbosity (handled
           // above), joined -D/-U/-I/-i shapes, and lone -I/-i/-D/-U/
           // -RTS shapes ride verbatim -- the frontend (real GHC)
           // validates them loudly. Value-taking shapes
@@ -849,7 +849,8 @@ public final class SourceDriver {
           + "  distinct files stay a usage error.\n"
           + "  GHC-namespaced flags (-d, -f, -W, -X single tokens), boolean\n"
           + "  -w/-cpp/-haddock/-no-hs-main/-static/-hide-all-packages/\n"
-          + "  -prof/-px, joined -D/-U/-I/-i and lone -I/-i/-D/-U/-RTS, -v<n>,\n"
+          + "  -prof/-px/-threaded, joined -D/-U/-I/-i and lone\n"
+          + "  -I/-i/-D/-U/-RTS, -v<n>,\n"
           + "  value-taking -package/-package-db/-main-is/-with-rtsopts/\n"
           + "  -outputdir/-odir/-hidir/-stubdir/-dumpdir/-ohi/-fplugin/\n"
           + "  -dinline-check/-optc/...\n"
@@ -860,7 +861,8 @@ public final class SourceDriver {
           + "  unknown option fails closed with exit 2.\n"
           + "  Profiling: -prof arms .prof attribution, -px arms -xc\n"
           + "  exception traces, -fprof-auto* arms per-binding scc codegen\n"
-          + "  attribution, -fno-prof* disarms last-wins, and\n"
+          + "  attribution, -fno-prof* disarms last-wins, -threaded rides\n"
+          + "  verbatim (SMP is inherent to the scheduler), and\n"
           + "  +RTS -p/-xc/-po ride in the RTS bracket (mapped onto\n"
           + "  -Dghcjvm.rts.prof/-Dghcjvm.rts.xc at launch). Invalid -p...\n"
           + "  spellings and malformed +RTS brackets fail closed with\n"

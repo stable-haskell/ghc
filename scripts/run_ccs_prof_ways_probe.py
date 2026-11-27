@@ -25,6 +25,13 @@ both are recognized inside ``+RTS ... -RTS`` runs. Unknown ``-p...``
 tokens, empty/missing ``-po`` paths, and out-of-budget CCS depths fail
 closed with ``ValueError`` (mirroring the ``ProfReportEmitter`` /
 ``CcsPhaseHookAdapter`` refusal contract); nothing here ever crashes.
+
+Heap-profiling ways (``prof_hb`` / ``prof_hr`` / ``prof_hc_hb`` /
+``prof_hy``) are classified, never executed: ``--check`` partitions
+them over the catalog and reports ``unsupported-heap-census`` (the JVM
+RTS performs no heap census -- no ``.hp`` writer -- so only ``-p``
+``.prof`` reports and ``-xc`` backtraces execute for real; see
+``heap_way_support`` and ``runtime_token_support``).
 """
 
 from __future__ import annotations
@@ -37,6 +44,35 @@ from pathlib import Path
 # Upstream profiling ways this probe drives. ``profasm`` shares ``prof``'s
 # flags (the backend selects native codegen); ``profthreaded`` adds SMP.
 PROF_WAYS = ("prof", "profasm", "profthreaded")
+
+# Upstream heap-profiling ways (``extra_prof_ways`` in the testsuite
+# ``.T`` files, e.g. ``profiling/should_run:T3001`` with
+# ``only: [prof_hb]``). The JVM RTS performs no heap census (no
+# ``.hp`` writer: only headed ``.prof`` cost-centre reports via ``-p``
+# and ``-xc`` backtraces execute for real), so these ways are
+# classified, never executed: ``resolve_way_schedule`` partitions them
+# honestly (heap-gated tests eligible, everything else ``WAY_NA``),
+# and ``heap_way_support`` reports the execution refusal. Real
+# execution where supported, explicit honest classification where
+# heap-census flags differ (INV-TEST-003).
+HEAP_PROF_WAYS = ("prof_hb", "prof_hr", "prof_hc_hb", "prof_hy")
+
+# Runtime RTS tokens the JVM executes for real (mapped onto
+# ``-Dghcjvm.rts.*`` launch properties by the matrix run lane and the
+# packaged target wrapper).
+JVM_REAL_RTS_TOKENS = frozenset({"-p", "-prof", "-xc", "-po"})
+
+# Heap-census RTS tokens with no JVM execution (refused honestly by
+# the matrix run lane and the packaged target wrapper).
+JVM_UNSUPPORTED_HEAP_RTS = frozenset({
+    "-hb", "-hc", "-hd", "-hm", "-hr", "-hy", "-hT", "-hC", "-h",
+})
+
+# Capability requests the JVM scheduler owns inherently: accepted and
+# dropped by the matrix run lane and the packaged target wrapper.
+# Exactly the way-table ``-N2`` shape; anything else ``-N``-led is not
+# a token this probe classifies.
+JVM_ACKNOWLEDGED_SMP_RTS = frozenset({"-N2"})
 
 # Compile-time flags per prof way (native-oracle lane, mirroring
 # ``WAY_HC_FLAGS`` in ``run_full_testsuite_matrix.py``).
@@ -68,6 +104,42 @@ MAX_CCS_DEPTH = 512
 def is_prof_way(way: str) -> bool:
     """True when ``way`` is a profiling way this probe drives."""
     return way in PROF_WAY_HC_FLAGS
+
+
+def is_heap_way(way: str) -> bool:
+    """True when ``way`` is a heap-profiling way (classified, never run)."""
+    return way in HEAP_PROF_WAYS
+
+
+def heap_way_support(way: str) -> str:
+    """Execution support for a heap-profiling ``way`` on the JVM target.
+
+    Always ``"unsupported-heap-census"``: the RTS performs no heap
+    census there (no ``.hp`` writer). Unknown ways fail closed with
+    ``ValueError`` (never a silent "real").
+    """
+    if way not in HEAP_PROF_WAYS:
+        raise ValueError("unknown heap prof way: %r" % (way,))
+    return "unsupported-heap-census"
+
+
+def runtime_token_support(token: str) -> str:
+    """Execution support for one RTS ``token`` on the JVM target.
+
+    Returns ``"real"`` (executed via ``-Dghcjvm.rts.*`` properties),
+    ``"acknowledged-smp"`` (accepted and dropped: SMP is inherent), or
+    ``"unsupported-heap-census"`` (refused honestly). Anything else --
+    including non-string input -- fails closed with ``ValueError``.
+    """
+    if not isinstance(token, str) or not token:
+        raise ValueError("runtime token must be a non-empty string")
+    if token in JVM_REAL_RTS_TOKENS:
+        return "real"
+    if token in JVM_ACKNOWLEDGED_SMP_RTS:
+        return "acknowledged-smp"
+    if token in JVM_UNSUPPORTED_HEAP_RTS or token.startswith("-h"):
+        return "unsupported-heap-census"
+    raise ValueError("unknown runtime token: %r" % (token,))
 
 
 def prof_hc_flags(way: str) -> list[str]:
@@ -169,9 +241,11 @@ def resolve_way_schedule(
 
     Gating mirrors ``way_ineligible`` in ``run_full_testsuite_matrix.py``:
     ``wl.only`` confines, ``wl.omit`` excludes, and ghci runners only run
-    under ghci ways. Unknown ways fail closed with ``ValueError``.
+    under ghci ways. Heap-profiling ways (``is_heap_way``) partition the
+    same way but are classified, never executed (see ``heap_way_support``).
+    Unknown ways fail closed with ``ValueError``.
     """
-    if not is_prof_way(way):
+    if not (is_prof_way(way) or is_heap_way(way)):
         raise ValueError("unknown prof way: %r" % (way,))
     eligible: list[dict] = []
     skipped: list[tuple[str, str]] = []
@@ -241,6 +315,10 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print("way %s: %d eligible, %d skipped (of %d catalog tests)"
               % (args.way, len(eligible), len(skipped), len(tests)))
+        if is_heap_way(args.way):
+            print("way %s: heap-census lane (%s): eligible tests are "
+                  "classified, never executed on JVM"
+                  % (args.way, heap_way_support(args.way)))
         return 0
     build_parser().print_usage(sys.stderr)
     return 2

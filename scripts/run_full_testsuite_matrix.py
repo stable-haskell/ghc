@@ -173,7 +173,14 @@ NATIVE_ORACLE_TARGETS = {"stock-ghc-oracle"}
 # way survives as the opt flag below (``normal`` pins ``-O0`` so the
 # unoptimized/optimized way distinction stays meaningful under the
 # driver's ``-O1`` default); unknown ways fall back to the driver
-# default (no flag).
+# default (no flag). Profiling ways additionally carry their way-table
+# compile flags verbatim: the driver's documented subset forwards
+# ``-prof``/``-fprof-auto*``/``-threaded`` to the pinned frontend, where
+# the CCS phase hook (``CcsProfPhaseHook``) arms attribution and the
+# backend build JVM picks up the ``-Dghcjvm.codegen.prof*`` properties.
+# The run lane maps ``WAY_RTS_FLAGS`` onto the same launch properties
+# (see the ``+RTS`` translation in the run action); catalog ``hc``
+# tokens naming extra profiling shapes ride the entry argv unchanged.
 JVM_WRAPPER_OPT_FLAGS = {
     "normal": ["-O0"],
     "optasm": ["-O1"],
@@ -183,13 +190,15 @@ JVM_WRAPPER_OPT_FLAGS = {
     "threaded1": ["-O0"],
     "threaded2": ["-O1"],
     "threaded2_O2": ["-O2"],
-    # Profiling ways ride the optimized lane on JVM wrappers: the
-    # driver's documented subset carries no -prof flag, but catalog
-    # ``hc`` tokens (``-prof -fprof-auto``) ride the entry argv through
-    # to the frontend, where the CCS phase hook arms attribution.
-    "prof": ["-O1"],
-    "profasm": ["-O1"],
-    "profthreaded": ["-O1"],
+    # Profiling ways (CCS Slice 7+1): the optimized lane plus the exact
+    # ``WAY_HC_FLAGS`` profiling spellings, so ``--way prof`` compiles
+    # reach the real JVM compiler pipeline (never stripped, never
+    # re-spelled). ``profasm`` shares ``prof``'s flags; ``profthreaded``
+    # adds ``-threaded`` (forwarded verbatim; SMP is inherent to the
+    # JVM scheduler, and the hook ignores it while GHC validates it).
+    "prof": ["-O1", "-prof", "-fprof-auto"],
+    "profasm": ["-O1", "-prof", "-fprof-auto"],
+    "profthreaded": ["-O1", "-prof", "-fprof-auto", "-threaded"],
 }
 
 # Baseline GHC flags for native-oracle targets, mirroring upstream
@@ -483,6 +492,106 @@ def jvm_lane_c_inputs_refusal(*, runner: str, native: bool, suite: str,
         return ("BLOCKED:UNSUPPORTED_C_INPUTS req_c"
                 " (JVM lane strips C/Cmm inputs; link needs them)")
     return None
+
+
+# Heap-census RTS flags have no JVM execution: the RTS writes headed
+# ``.prof`` cost-centre reports (``-p``) and ``-xc`` backtraces for
+# real, but performs no heap census (no ``.hp`` writer), so these
+# shapes are refused honestly instead of running decoratively.
+JVM_UNSUPPORTED_HEAP_RTS = frozenset({
+    "-hb", "-hc", "-hd", "-hm", "-hr", "-hy", "-hT", "-hC", "-h",
+})
+
+# Capability requests the JVM scheduler owns inherently: accepted and
+# dropped (never forwarded to the program, never presented to getArgs
+# as if they had taken effect). Exactly the way-table ``-N2`` shape;
+# any other ``-N`` spelling fails closed like any unknown control.
+JVM_ACKNOWLEDGED_SMP_RTS = frozenset({"-N2"})
+
+
+def jvm_run_rts_translation(run_opts: list[str]) -> tuple[list[str], list[str], str | None]:
+    """Split JVM-lane run options into JVM properties and program args.
+
+    Returns ``(jvm_opts, prog_args, refusal)``. ``+RTS ... -RTS``
+    brackets are consumed: ``-p``/``-prof`` arms ``-Dghcjvm.rts.prof``,
+    ``-xc`` arms ``-Dghcjvm.rts.xc``, ``-po PATH``/``-poPATH`` routes
+    ``-Dghcjvm.rts.profOutput`` (empty paths fail closed), and ``-N2``
+    is acknowledged-and-dropped (SMP is inherent to the scheduler).
+    The bracket itself never reaches the program, so ``getArgs`` parity
+    with the oracle (which strips ``+RTS``) holds. Anything else
+    effective inside a bracket -- heap-census flags, unknown ``-p...``
+    tokens, other ``-N`` shapes, stray tokens, or an unterminated
+    bracket -- returns a ``BLOCKED:UNSUPPORTED_RTS ...`` refusal
+    (never silent, never a crash). Non-bracket tokens (program
+    arguments, including bare dash-led ones) ride through verbatim.
+    Pure and unit-testable.
+    """
+    jvm_opts: list[str] = []
+    prog_args: list[str] = []
+    i, n = 0, len(run_opts)
+    while i < n:
+        tok = run_opts[i]
+        i += 1
+        if tok is None:
+            continue
+        if tok != "+RTS":
+            if tok == "-RTS":
+                return [], [], ("BLOCKED:UNSUPPORTED_RTS lone -RTS "
+                                "closes no bracket")
+            prog_args.append(tok)
+            continue
+        end = i
+        while end < n and run_opts[end] != "-RTS":
+            end += 1
+        if end >= n:
+            return [], [], ("BLOCKED:UNSUPPORTED_RTS unterminated +RTS "
+                            "bracket; refusing")
+        j = i
+        while j < end:
+            r = run_opts[j]
+            j += 1
+            if r is None:
+                continue
+            if r in ("-p", "-prof"):
+                jvm_opts.append("-Dghcjvm.rts.prof=true")
+            elif r == "-xc":
+                jvm_opts.append("-Dghcjvm.rts.xc=true")
+            elif r == "-po":
+                # GHC's own separate-value spelling (``-po PATH``);
+                # the value rides even when dash-led (never confused
+                # with the next control).
+                if j >= end or not run_opts[j]:
+                    return [], [], ("BLOCKED:UNSUPPORTED_RTS -po needs "
+                                    "a non-empty path")
+                jvm_opts.append("-Dghcjvm.rts.profOutput=" + run_opts[j])
+                j += 1
+            elif r.startswith("-po") and len(r) > 3:
+                jvm_opts.append("-Dghcjvm.rts.profOutput=" + r[3:])
+            elif r in JVM_ACKNOWLEDGED_SMP_RTS:
+                continue
+            elif r in JVM_UNSUPPORTED_HEAP_RTS or r.startswith("-h"):
+                return [], [], ("BLOCKED:UNSUPPORTED_RTS heap-census " + r +
+                                " has no JVM execution; refusing")
+            elif r.startswith("-p"):
+                return [], [], ("BLOCKED:UNSUPPORTED_RTS unknown profiling "
+                                "option: " + r)
+            elif r.startswith("-N"):
+                return [], [], ("BLOCKED:UNSUPPORTED_RTS capability " + r +
+                                " is not a JVM capability request; refusing")
+            else:
+                return [], [], ("BLOCKED:UNSUPPORTED_RTS effective " + r +
+                                " is unsupported by the packaged runtime")
+        i = end + 1
+    return jvm_opts, prog_args, None
+
+
+def jvm_is_jar_artifact(path) -> bool:
+    """True when *path* is a ZIP/JAR artifact (magic bytes, never the name)."""
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(4) == b"PK\x03\x04"
+    except OSError:
+        return False
 
 
 # --------------------------------------------------------------------------
@@ -1789,7 +1898,24 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                 stdin_data = None
         # Upstream runs './<name>' with cwd=testdir; invoke the same way so
         # the RTS program-name prefix in run stderr matches the goldens.
-        prog_argv = ["./" + prog_name] + ro_extra + WAY_RTS_FLAGS.get(way, [])
+        # JVM-wrapper lanes link a packaged ``java -jar`` artifact (never
+        # a native executable), so a ZIP/JAR program executes under the
+        # ambient JDK with its ``+RTS`` controls translated onto the
+        # launch properties the RTS honors (``jvm_run_rts_translation``);
+        # anything the packaged runtime cannot honor fails closed as
+        # ``BLOCKED:UNSUPPORTED_RTS`` before anything executes. Native
+        # lanes keep the exact upstream ``./<name>`` shape below.
+        run_extra = ro_extra + WAY_RTS_FLAGS.get(way, [])
+        if not native and jvm_is_jar_artifact(prog):
+            jvm_opts, prog_args, rts_refusal = jvm_run_rts_translation(run_extra)
+            if rts_refusal is not None:
+                return done("BLOCKED", rts_refusal)
+            java = shutil.which("java")
+            if not java:
+                return done("BLOCKED", "BLOCKED:NO_JAVA no java on PATH")
+            prog_argv = [java, *jvm_opts, "-jar", prog_name, *prog_args]
+        else:
+            prog_argv = ["./" + prog_name] + run_extra
         env = {"TMPDIR": str(scratch), "HOME": str(scratch),
                "PATH": os.environ.get("PATH", "")}
         if combined:

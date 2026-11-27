@@ -359,7 +359,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.jvmDirectMaxDepth` | sysprop | retire-commit-default | `unset` | 5 | 16 | 13 | 5 |
 | `ghcjvm.codegen.linkerCondy` | sysprop | retire-commit-default | `unset` | 1 | 7 | 6 | 1 |
 | `ghcjvm.codegen.optimisticEvalV2` | sysprop | retire-commit-default | `false` | 2 | 10 | 13 | 1 |
-| `ghcjvm.codegen.prof` | sysprop | retire-commit-default | `false` | 3 | 34 | 36 | 3 |
+| `ghcjvm.codegen.prof` | sysprop | retire-commit-default | `false` | 3 | 34 | 37 | 3 |
 | `ghcjvm.codegen.profScope` | sysprop | retire-commit-default | `unset` | 2 | 23 | 26 | 2 |
 | `ghcjvm.codegen.pureRec` | sysprop | retire-dead | `unset` | 0 | 4 | 3 | 0 |
 | `ghcjvm.codegen.refusalHistogram` | sysprop | retire-commit-default | `unset` | 3 | 8 | 8 | 3 |
@@ -412,14 +412,14 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.rts.fastRuntime` | sysprop | retire-commit-default | `false` | 0 | 64 | 63 | 0 |
 | `ghcjvm.rts.flatExactPic` | sysprop | retire-commit-default | `false` | 1 | 2 | 1 | 1 |
 | `ghcjvm.rts.flatPap` | sysprop | retire-commit-default | `unset` | 1 | 17 | 14 | 1 |
-| `ghcjvm.rts.prof` | sysprop | retire-commit-default | `false` | 2 | 16 | 23 | 2 |
-| `ghcjvm.rts.profOutput` | sysprop | keep-diagnostic | `unset` | 3 | 5 | 13 | 3 |
+| `ghcjvm.rts.prof` | sysprop | retire-commit-default | `false` | 2 | 22 | 33 | 2 |
+| `ghcjvm.rts.profOutput` | sysprop | keep-diagnostic | `unset` | 3 | 11 | 25 | 3 |
 | `ghcjvm.rts.releaseBoundedTail` | sysprop | retire-commit-default | `unset` | 3 | 3 | 2 | 3 |
 | `ghcjvm.rts.selectorThunk` | sysprop | retire-commit-default | `true` | 6 | 14 | 9 | 6 |
 | `ghcjvm.rts.topCache` | sysprop | retire-dead | `unset` | 0 | 1 | 1 | 0 |
 | `ghcjvm.rts.traceJit` | sysprop | retire-dead | `unset` | 0 | 3 | 3 | 0 |
 | `ghcjvm.rts.wideFlatThunk` | sysprop | retire-commit-default | `true` | 1 | 1 | 1 | 1 |
-| `ghcjvm.rts.xc` | sysprop | retire-commit-default | `false` | 2 | 13 | 24 | 2 |
+| `ghcjvm.rts.xc` | sysprop | retire-commit-default | `false` | 2 | 16 | 31 | 2 |
 | `ghcjvm.sccSupermethod` | sysprop | retire-commit-default | `true` | 1 | 20 | 12 | 1 |
 | `ghcjvm.secretNewFlag` | sysprop | retire-dead | `false` | 0 | 2 | 0 | 0 |
 | `ghcjvm.startup.noop.trace` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |

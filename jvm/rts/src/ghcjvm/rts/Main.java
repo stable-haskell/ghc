@@ -683,6 +683,22 @@ public final class Main {
     if (!io) {
       MallocOps.flushCStdioIfNeeded();
       System.out.println(f.w[0]);
+      // CCS prof ways (Slice 7+1): the Int#-entry success path runs the
+      // same at-exit .prof seam as the IO lane (mapIoOutcome). Gated:
+      // with profiling off the seam writes nothing and records nothing,
+      // so non-profiling runs stay byte-identical; a failed report write
+      // faults exactly like the IO lane's cleanup failure.
+      java.util.List<String> profDiags = new java.util.ArrayList<>();
+      ProfReportEmitter.maybeWriteLiveProfAtExit(jarBase(jar), profDiags);
+      if (!profDiags.isEmpty()) {
+        for (String d : profDiags) {
+          MallocOps.flushCStdioIfNeeded();
+          System.err.println("ghc-jvm: cleanup: " + d);
+        }
+        MallocOps.flushCStdioIfNeeded();
+        System.err.println("ghc-jvm: fault: startup clean but cleanup failed");
+        return hsExit(Abi.EXIT_FAULT);
+      }
     }
     return hsExit(Abi.EXIT_OK);
   }

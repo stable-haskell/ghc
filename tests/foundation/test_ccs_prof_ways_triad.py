@@ -5,7 +5,14 @@
 Slice 7+1 unblocks the upstream profiling ways: ``prof`` / ``profasm`` /
 ``profthreaded`` resolve cleanly in the testsuite way table (compile
 ``-prof -fprof-auto``, run ``+RTS -p -RTS``) while every non-prof way
-stays byte-identical.
+stays byte-identical. The JVM execution legs below drive the real
+``ghcjvm.rts`` reporting seam live (the same ``noteEntry`` /
+``writeLiveProfReport`` / ``xcTrace`` / ``maybeWriteLiveProfAtExit``
+calls the backend build arms and ``Main`` invokes at exit); a full
+``.hs``-through-``jvm-unknown-java25-ghc`` pipeline compile is *not*
+claimed here -- driver acceptance (``SourceDriver`` forwards
+``-prof``/``-fprof-auto*``/``-threaded`` verbatim, ``CcsProfPhaseHook``
+parses them) is pinned by the table regression legs instead.
 
 Regression: the probe-built ``-prof -fprof-auto`` argv reaches the real
 pinned GHC 9.14 oracle, whose deterministic refusal (``GHC-88719``:
@@ -31,6 +38,7 @@ from __future__ import annotations
 
 import glob
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -58,6 +66,12 @@ def _load(name: str):
 PROBE = _load("run_ccs_prof_ways_probe")
 MATRIX = _load("run_full_testsuite_matrix")
 RUNTESTS = _load("run_upstream_runtests")
+# The packaged target wrapper imports ``agent_env`` as a top-level
+# module (same pattern as the e2e wrapper tests): put ``scripts/`` on
+# the import path before loading it.
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+WRAPPER = _load("ghc_testsuite_target_wrapper")
 
 # Canonical oracle-shape ``.prof`` fragment: the deterministic headers
 # plus ``MAIN``/``CAF`` attribution rows the emitter contract requires.
@@ -447,6 +461,367 @@ class ProfNegativeRefusals(unittest.TestCase):
         self.assertEqual(
             PROBE.main(["--catalog", str(CATALOG),
                         "--way", "profbogus", "--check"]), 2)
+
+
+class JvmProfTablesRegression(unittest.TestCase):
+    """Regression: exact prof-way flag pins across probe/matrix/wrapper.
+
+    The ``prof`` / ``profasm`` / ``profthreaded`` spellings must reach
+    the real JVM compiler pipeline verbatim (never stripped or
+    re-spelled); heap-profiling ways stay classified, never executed.
+    """
+
+    def test_way_hc_flags_exact(self) -> None:
+        self.assertEqual(MATRIX.WAY_HC_FLAGS["prof"], ["-prof", "-fprof-auto"])
+        self.assertEqual(MATRIX.WAY_HC_FLAGS["profasm"], ["-prof", "-fprof-auto"])
+        self.assertEqual(MATRIX.WAY_HC_FLAGS["profthreaded"],
+                         ["-prof", "-fprof-auto", "-threaded"])
+
+    def test_way_rts_flags_exact(self) -> None:
+        self.assertEqual(MATRIX.WAY_RTS_FLAGS["prof"], ["+RTS", "-p", "-RTS"])
+        self.assertEqual(MATRIX.WAY_RTS_FLAGS["profasm"], ["+RTS", "-p", "-RTS"])
+        self.assertEqual(MATRIX.WAY_RTS_FLAGS["profthreaded"],
+                         ["+RTS", "-p", "-N2", "-RTS"])
+
+    def test_jvm_wrapper_opt_flags_exact(self) -> None:
+        # JVM-wrapper lanes carry the optimized lane plus the exact
+        # way-table profiling spellings into ``jvm-unknown-java25-ghc``.
+        self.assertEqual(MATRIX.JVM_WRAPPER_OPT_FLAGS["prof"],
+                         ["-O1", "-prof", "-fprof-auto"])
+        self.assertEqual(MATRIX.JVM_WRAPPER_OPT_FLAGS["profasm"],
+                         ["-O1", "-prof", "-fprof-auto"])
+        self.assertEqual(MATRIX.JVM_WRAPPER_OPT_FLAGS["profthreaded"],
+                         ["-O1", "-prof", "-fprof-auto", "-threaded"])
+
+    def test_jvm_wrapper_opt_extends_way_hc(self) -> None:
+        for way in ("prof", "profasm", "profthreaded"):
+            with self.subTest(way=way):
+                for flag in MATRIX.WAY_HC_FLAGS[way]:
+                    self.assertIn(flag, MATRIX.JVM_WRAPPER_OPT_FLAGS[way])
+
+    def test_canonical_way_identity(self) -> None:
+        for way in ("prof", "profasm", "profthreaded"):
+            with self.subTest(way=way):
+                self.assertEqual(MATRIX.canonical_way(way), way)
+
+    def test_probe_tables_match_matrix_exactly(self) -> None:
+        for way in ("prof", "profasm", "profthreaded"):
+            with self.subTest(way=way):
+                self.assertEqual(PROBE.PROF_WAY_HC_FLAGS[way],
+                                 MATRIX.WAY_HC_FLAGS[way])
+                self.assertEqual(PROBE.PROF_WAY_RTS_FLAGS[way],
+                                 MATRIX.WAY_RTS_FLAGS[way])
+
+    def test_heap_ways_classified_never_executed(self) -> None:
+        # Upstream heap-profiling ways: the JVM RTS performs no heap
+        # census (no ``.hp`` writer), so every one reports
+        # ``unsupported-heap-census`` and unknown ways fail closed.
+        self.assertEqual(list(PROBE.HEAP_PROF_WAYS),
+                         ["prof_hb", "prof_hr", "prof_hc_hb", "prof_hy"])
+        for way in PROBE.HEAP_PROF_WAYS:
+            with self.subTest(way=way):
+                self.assertEqual(PROBE.heap_way_support(way),
+                                 "unsupported-heap-census")
+        with self.assertRaises(ValueError):
+            PROBE.heap_way_support("prof")
+
+    def test_heap_token_sets_agree(self) -> None:
+        # Wrapper and matrix refuse the same heap-census shapes; the
+        # probe classifies them identically (no silent divergence).
+        for token in ("-hb", "-hc", "-hr", "-hy"):
+            with self.subTest(token=token):
+                self.assertIn(token, WRAPPER.HEAP_CENSUS_RTS)
+                self.assertIn(token, MATRIX.JVM_UNSUPPORTED_HEAP_RTS)
+                self.assertEqual(PROBE.runtime_token_support(token),
+                                 "unsupported-heap-census")
+        for token in ("-p", "-prof", "-xc", "-po"):
+            with self.subTest(token=token):
+                self.assertEqual(PROBE.runtime_token_support(token), "real")
+        self.assertEqual(PROBE.runtime_token_support("-N2"), "acknowledged-smp")
+
+
+class RunRtsTranslationRefusals(unittest.TestCase):
+    """Negative (-): ``+RTS`` translation fails closed on both lanes.
+
+    The matrix run lane (``jvm_run_rts_translation``) and the packaged
+    target wrapper (``translate_rts_args``) honor the same contract:
+    ``-p``/``-xc``/``-po`` execute, ``-N2`` is acknowledged and
+    dropped, and everything else effective -- heap-census flags,
+    unknown ``-p...`` tokens, foreign ``-N`` shapes, stray controls,
+    empty ``-po`` paths, unterminated brackets -- refuses
+    deterministically (never silent, never a crash).
+    """
+
+    def test_matrix_valid_shapes_translate(self) -> None:
+        jvm_opts, prog_args, refusal = MATRIX.jvm_run_rts_translation(
+            ["+RTS", "-p", "-RTS"])
+        self.assertIsNone(refusal)
+        self.assertEqual(jvm_opts, ["-Dghcjvm.rts.prof=true"])
+        self.assertEqual(prog_args, [])
+        jvm_opts, prog_args, refusal = MATRIX.jvm_run_rts_translation(
+            ["boom", "+RTS", "-p", "-xc", "-N2", "-RTS"])
+        self.assertIsNone(refusal)
+        self.assertEqual(jvm_opts,
+                         ["-Dghcjvm.rts.prof=true", "-Dghcjvm.rts.xc=true"])
+        self.assertEqual(prog_args, ["boom"])
+        jvm_opts, prog_args, refusal = MATRIX.jvm_run_rts_translation(
+            ["+RTS", "-p", "-po", "mine.prof", "-RTS"])
+        self.assertIsNone(refusal)
+        self.assertIn("-Dghcjvm.rts.profOutput=mine.prof", jvm_opts)
+        jvm_opts, _, refusal = MATRIX.jvm_run_rts_translation(
+            ["+RTS", "-p", "-pomine.prof", "-RTS"])
+        self.assertIsNone(refusal)
+        self.assertIn("-Dghcjvm.rts.profOutput=mine.prof", jvm_opts)
+
+    def test_matrix_bracket_consumed_getargs_parity(self) -> None:
+        # The consumed bracket never reaches the program: ``getArgs``
+        # parity with the oracle (which strips ``+RTS``) holds.
+        _, prog_args, refusal = MATRIX.jvm_run_rts_translation(
+            ["a", "+RTS", "-p", "-RTS", "b"])
+        self.assertIsNone(refusal)
+        self.assertEqual(prog_args, ["a", "b"])
+
+    def test_matrix_refusals_fail_closed(self) -> None:
+        bad = (["+RTS", "-hb", "-RTS"], ["+RTS", "-hr", "-RTS"],
+               ["+RTS", "-hy", "-RTS"], ["+RTS", "-hc", "-RTS"],
+               ["+RTS", "-hm", "-RTS"], ["+RTS", "-hT", "-RTS"],
+               ["+RTS", "-pzzt", "-RTS"], ["+RTS", "-p-unknown", "-RTS"],
+               ["+RTS", "-N4", "-RTS"], ["+RTS", "-N8", "-RTS"],
+               ["+RTS", "-T", "-RTS"], ["+RTS", "-p"],
+               ["+RTS", "-po", "-RTS"], ["+RTS", "-po", "", "-RTS"],
+               ["-RTS"])
+        for argv in bad:
+            with self.subTest(argv=argv):
+                jvm_opts, prog_args, refusal = MATRIX.jvm_run_rts_translation(
+                    list(argv))
+                self.assertIsNotNone(refusal)
+                self.assertTrue(refusal.startswith("BLOCKED:UNSUPPORTED_RTS"),
+                                refusal)
+                self.assertEqual(jvm_opts, [])
+                self.assertEqual(prog_args, [])
+
+    def test_wrapper_mirrors_matrix_contract(self) -> None:
+        # Same valid shapes translate; the same malformed shapes raise
+        # ``Refused`` (never exec, never a crash).
+        jvm_opts, prog_args = WRAPPER.translate_rts_args(
+            ["+RTS", "-p", "-xc", "-RTS"])
+        self.assertEqual(jvm_opts,
+                         ["-Dghcjvm.rts.prof=true", "-Dghcjvm.rts.xc=true"])
+        self.assertEqual(prog_args, [])
+        jvm_opts, prog_args = WRAPPER.translate_rts_args(
+            ["boom", "+RTS", "-p", "-N2", "-RTS"])
+        self.assertEqual(jvm_opts, ["-Dghcjvm.rts.prof=true"])
+        self.assertEqual(prog_args, ["boom"])
+        bad = (["+RTS", "-hb", "-RTS"], ["+RTS", "-hr", "-RTS"],
+               ["+RTS", "-hy", "-RTS"], ["+RTS", "-hc", "-RTS"],
+               ["+RTS", "-pzzt", "-RTS"], ["+RTS", "-N4", "-RTS"],
+               ["+RTS", "-T", "-RTS"], ["+RTS", "-p"],
+               ["+RTS", "-po", "-RTS"], ["+RTS", "-po", "", "-RTS"],
+               ["+RTS"], ["-RTS"], ["--RTS"])
+        for argv in bad:
+            with self.subTest(argv=argv):
+                with self.assertRaises(WRAPPER.Refused):
+                    WRAPPER.translate_rts_args(list(argv))
+
+    def test_probe_token_support_refusals(self) -> None:
+        # Unknown runtime tokens fail closed, including non-string and
+        # empty input (never a silent "real").
+        for token in ("-pzzt", "-N4", "-T", "--RTS", ""):
+            with self.subTest(token=token):
+                with self.assertRaises(ValueError):
+                    PROBE.runtime_token_support(token)
+        for token in (None, 42, b"-p"):
+            with self.subTest(token=token):
+                with self.assertRaises(ValueError):
+                    PROBE.runtime_token_support(token)
+
+
+def _find_java() -> str | None:
+    java_home = os.environ.get("JAVA_HOME", "")
+    if java_home:
+        cand = Path(java_home) / "bin" / "java"
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    cands = sorted(Path("/nix/store").glob("*-temurin-bin-25*/bin/java"))
+    if cands:
+        return str(cands[0])
+    return shutil.which("java")
+
+
+def _rts_classes_dir() -> Path | None:
+    """Built RTS classes: explicit env, then the repo ``.build`` tree."""
+    env = os.environ.get("WO_B12_CCS7_CLASSES", "")
+    if env and Path(env).is_dir():
+        return Path(env)
+    cand = REPO_ROOT / ".build" / "jvm" / "rts"
+    if cand.is_dir() and (cand / "ghcjvm").is_dir():
+        return cand
+    return None
+
+
+JVM_PROF_PROBE = """\
+import ghcjvm.rts.Abi;
+import ghcjvm.rts.CostCentreStack;
+import ghcjvm.rts.Fiber;
+import ghcjvm.rts.ProfReportEmitter;
+import ghcjvm.rts.RaiseOps;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+public class JvmProfProbe {
+  public static void main(String[] args) throws Exception {
+    String mode = args[0];
+    if (mode.equals("good")) {
+      ProfReportEmitter.apply(ProfReportEmitter.parseRtsArgs(
+          List.of("+RTS", "-p", "-xc", "-RTS")));
+      CostCentreStack.CostCentre mainCc =
+          CostCentreStack.CostCentre.intern("MAIN", "MAIN");
+      CostCentreStack.CostCentre cafCc =
+          CostCentreStack.CostCentre.intern("Lib", "CAF");
+      ProfReportEmitter.noteEntry(mainCc, 100);
+      ProfReportEmitter.noteEntry(cafCc, 40);
+      boolean wrote =
+          ProfReportEmitter.writeLiveProfReport(Path.of(args[1]), "profdemo");
+      System.out.println("PROBE-PROF-WROTE=" + wrote);
+      Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, true);
+      f.currentCcs = CostCentreStack.EMPTY.push(cafCc).push(mainCc);
+      RaiseOps.raise(f, "xc-boom");
+      String trace = ProfReportEmitter.xcTrace(f, f.raised).orElse("NO-TRACE");
+      System.out.println("PROBE-XC-BEGIN");
+      System.out.println(trace);
+      System.out.println("PROBE-XC-END");
+    } else if (mode.equals("seam-unwritable")) {
+      // -Dghcjvm.rts.profOutput names an existing directory: the
+      // at-exit seam (the same call Main makes) must fail closed --
+      // false plus a diagnostic, never a throw.
+      ProfReportEmitter.apply(ProfReportEmitter.parseRtsArgs(
+          List.of("+RTS", "-p", "-RTS")));
+      List<String> diags = new ArrayList<>();
+      boolean ok =
+          ProfReportEmitter.maybeWriteLiveProfAtExit("profdemo", diags);
+      System.out.println("SEAM-OK=" + ok);
+      System.out.println("SEAM-DIAGS=" + diags.size());
+    } else {
+      System.out.println("UNKNOWN-MODE=" + mode);
+      System.exit(2);
+    }
+  }
+}
+"""
+
+
+class JvmProfLiveParity(unittest.TestCase):
+    """Positive (+): live JVM ``.prof`` / ``-xc`` parity with the oracle.
+
+    The JVM legs execute the real ``ghcjvm.rts`` reporting seam on
+    Temurin 25 (the same ``noteEntry`` / ``writeLiveProfReport`` /
+    ``xcTrace`` calls the backend build arms and ``Main`` invokes at
+    exit) and check the identical headed-report predicates the native
+    ``.prof`` legs use. Both legs skip loudly when their toolchain is
+    absent instead of faking green.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.java = _find_java()
+        cls.rts = _rts_classes_dir()
+        if cls.java is None or cls.rts is None:
+            raise unittest.SkipTest(
+                "live JVM prof legs need Temurin 25 plus built RTS "
+                "classes (make rts-build-fast)")
+
+    def _run_probe(self, workdir: Path, extra_java: list[str],
+                   *probe_args: str) -> "subprocess.CompletedProcess[str]":
+        probe = workdir / "JvmProfProbe.java"
+        probe.write_text(JVM_PROF_PROBE, encoding="utf-8")
+        cmd = [self.java, *extra_java, "-cp", str(self.rts),
+               str(probe), *probe_args]
+        return subprocess.run(cmd, cwd=workdir, capture_output=True,
+                              text=True, timeout=300)
+
+    def test_live_prof_report_parity(self) -> None:
+        """The live JVM ``.prof`` carries the headed ``COST CENTRE`` /
+        ``MODULE`` columns with genuine ``MAIN`` / ``CAF`` rows."""
+        with tempfile.TemporaryDirectory(prefix="jvm-prof-live-") as tmp:
+            workdir = Path(tmp)
+            out = workdir / "profdemo.prof"
+            proc = self._run_probe(workdir, [], "good", str(out))
+            self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+            self.assertIn("PROBE-PROF-WROTE=true", proc.stdout)
+            text = out.read_text(encoding="utf-8")
+            self.assertTrue(PROBE.check_prof_report_headers(text), text)
+            self.assertTrue(PROBE.check_prof_report_centres(text), text)
+            self.assertIn("MAIN\tMAIN", text)
+            self.assertIn("CAF\tLib", text)
+
+    def test_live_xc_trace_names_ccs(self) -> None:
+        """The live JVM ``-xc`` trace names the raising CCS path."""
+        with tempfile.TemporaryDirectory(prefix="jvm-xc-live-") as tmp:
+            workdir = Path(tmp)
+            proc = self._run_probe(
+                workdir, [], "good", str(workdir / "x.prof"))
+            self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+            self.assertIn("PROBE-XC-BEGIN", proc.stdout)
+            body = proc.stdout.split("PROBE-XC-BEGIN")[1]
+            self.assertIn("Lib.CAF", body)
+            self.assertIn("MAIN.MAIN", body)
+            self.assertIn("java.lang.String", body)
+
+    def test_native_jvm_prof_parity_same_predicates(self) -> None:
+        """Native ``+RTS -p`` and live-JVM reports pass one predicate set.
+
+        The stock-oracle ``-prof`` build and the live JVM RTS report
+        both satisfy ``check_prof_report_headers`` /
+        ``check_prof_report_centres``: one headed-report contract,
+        two independent executors.
+        """
+        ghc = _find_stock_ghc()
+        if ghc is None:
+            raise unittest.SkipTest("no profiling-capable stock GHC 9.14")
+        with tempfile.TemporaryDirectory(prefix="prof-parity-") as tmp:
+            workdir = Path(tmp)
+            (workdir / "ProfLib.hs").write_text(STOCK_LIB, encoding="utf-8")
+            (workdir / "ProfMain.hs").write_text(STOCK_MAIN, encoding="utf-8")
+            build = subprocess.run(
+                [ghc] + PROBE.prof_hc_flags("prof")
+                + ["ProfMain.hs", "ProfLib.hs", "-o", "profdemo"],
+                cwd=workdir, capture_output=True, text=True, timeout=600)
+            self.assertEqual(build.returncode, 0, build.stderr[-2000:])
+            run = subprocess.run(
+                ["./profdemo", "+RTS", "-p", "-RTS"],
+                cwd=workdir, capture_output=True, text=True, timeout=300)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+            native_text = (workdir / "profdemo.prof").read_text(
+                encoding="utf-8")
+            jvm_out = workdir / "jvm.prof"
+            proc = self._run_probe(workdir, [], "good", str(jvm_out))
+            self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+            jvm_text = jvm_out.read_text(encoding="utf-8")
+            for label, text in (("native", native_text), ("jvm", jvm_text)):
+                with self.subTest(executor=label):
+                    self.assertTrue(PROBE.check_prof_report_headers(text),
+                                    text[:500])
+                    self.assertTrue(PROBE.check_prof_report_centres(text),
+                                    text[:500])
+
+    def test_live_unwritable_po_fails_closed(self) -> None:
+        """Negative (-): an unwritable ``-po`` target fails the at-exit
+        seam closed (``false`` plus a diagnostic), never a throw."""
+        with tempfile.TemporaryDirectory(prefix="jvm-prof-badpo-") as tmp:
+            workdir = Path(tmp)
+            # ``-Dghcjvm.rts.profOutput`` names the directory itself:
+            # no report can ever be written there.
+            proc = self._run_probe(
+                workdir,
+                ["-Dghcjvm.rts.profOutput=" + str(workdir)],
+                "seam-unwritable")
+            self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+            self.assertIn("SEAM-OK=false", proc.stdout)
+            diags = [line for line in proc.stdout.splitlines()
+                     if line.startswith("SEAM-DIAGS=")]
+            self.assertEqual(len(diags), 1)
+            self.assertGreaterEqual(int(diags[0].split("=")[1]), 1)
 
 
 if __name__ == "__main__":

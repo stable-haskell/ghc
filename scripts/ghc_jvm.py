@@ -424,7 +424,8 @@ def normalize_opt_level(flag: str) -> str | None:
 # FRONTEND-GAP extends the set below with the further shapes the
 # testsuite matrix carries: ``-rtsopts``/``-rtsopts=``,
 # ``+RTS ... -RTS``, ``-j``/``-j<n>``, ``-m`` machine flags,
-# ``-g``/``-g<n>``, ``-prof``/``-px``, ``-fplugin*``/``-ffrontend-opt``,
+# ``-g``/``-g<n>``, ``-prof``/``-px``/``-threaded``,
+# ``-fplugin*``/``-ffrontend-opt``,
 # ``-dinline-check``/``-drule-check``, and ``-I``/``-i`` lone-shape
 # corrections; WO-OPTASM-COMPILE-BUCKET-8-3A adds the remaining
 # standard value shapes the optasm ``FAIL:COMPILE`` bucket carries
@@ -442,10 +443,14 @@ def normalize_opt_level(flag: str) -> str | None:
 # ``frontend/app/Main.hs``), so the frontend accepts them exactly as
 # GHC does; ``-px`` rides alongside as the compile-time half of
 # ``+RTS -xc`` (``CcsProfPhaseHook`` maps both onto
-# ``-Dghcjvm.rts.xc=true`` at launch).
+# ``-Dghcjvm.rts.xc=true`` at launch). ``-threaded`` rides verbatim
+# the same way: GHC validates it loudly, codegen stays backend-
+# transparent (SMP is inherent to the JVM scheduler; the CCS hook
+# ignores it), and the frontend runs ``-no-link`` so no threaded
+# RTS library is ever linked.
 _FRONTEND_BOOL_FLAGS = frozenset({
     "-w", "-cpp", "-haddock", "-no-haddock", "-no-hs-main",
-    "-static", "-hide-all-packages", "-prof", "-px",
+    "-static", "-hide-all-packages", "-prof", "-px", "-threaded",
 })
 
 # Flags taking a separate value token (``-package base``,
@@ -2000,7 +2005,8 @@ def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
     tokens such as the upstream ``TEST_HC_OPTS`` diagnostic baseline,
     plus the WO-COMPILE-TRIAGE passthrough shapes (extended by
     WO-STDERR-FRONTEND-GAP) -- boolean ``-w``/``-haddock``/``-cpp``/
-    ``-no-hs-main``/``-static``/``-hide-all-packages``/``-prof``,
+    ``-no-hs-main``/``-static``/``-hide-all-packages``/``-prof``/
+    ``-threaded``,
     joined ``-D``/``-U``/``-I``/``-i`` and lone ``-I``/``-i``/
     ``-D``/``-U``/``-RTS``, ``-v<n>``, value-taking ``-package``/
     ``-package-db``/``-package-env``/``-main-is``/``-with-rtsopts``/
@@ -2372,7 +2378,7 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     # -dcore-lint, -dstg-lint) reaches the frontend through this
     # driver, alongside the WO-COMPILE-TRIAGE passthrough shapes
     # (extended by WO-STDERR-FRONTEND-GAP: boolean -w/-haddock/-cpp/
-    # -no-hs-main/-static/-hide-all-packages/-prof, -v<n> verbosity,
+    # -no-hs-main/-static/-hide-all-packages/-prof/-threaded, -v<n> verbosity,
     # value-taking -package/-package-db/-package-env/-main-is/
     # -with-rtsopts/-outputdir/-odir/-hidir/-stubdir/-dumpdir/
     # -fplugin/-dinline-check/-optc/... pairs plus

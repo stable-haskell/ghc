@@ -101,6 +101,9 @@ WAY_DESCRIPTIONS = {
     "threaded1 (-threaded -O0, -N2)": "unoptimized build on the threaded runtime (-N2)",
     "threaded2 (-threaded -O1, -N2)": "optimized build on the threaded runtime (-N2)",
     "threaded2_O2 (-threaded -O2, -N2)": "heavily optimized build on the threaded runtime (-N2)",
+    "prof (-prof -fprof-auto, +RTS -p)": "profiled build with cost-centre attribution (.prof via +RTS -p)",
+    "profasm (-prof -fprof-auto, +RTS -p)": "profiled native-codegen build with cost-centre attribution (.prof via +RTS -p)",
+    "profthreaded (-prof -fprof-auto -threaded, +RTS -p -N2)": "profiled threaded build with cost-centre attribution (.prof via +RTS -p -N2)",
 }
 
 
@@ -200,6 +203,12 @@ def way_display_label(way, target=None) -> str:
         return "threaded2 (-threaded -O1, -N2)"
     if way == "threaded2_O2":
         return "threaded2_O2 (-threaded -O2, -N2)"
+    if way == "prof":
+        return "prof (-prof -fprof-auto, +RTS -p)"
+    if way == "profasm":
+        return "profasm (-prof -fprof-auto, +RTS -p)"
+    if way == "profthreaded":
+        return "profthreaded (-prof -fprof-auto -threaded, +RTS -p -N2)"
     return str(way)
 
 
