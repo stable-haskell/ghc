@@ -126,6 +126,22 @@
 -- aliases keep their fail-closed refusals and self-referential macro
 -- bombs keep the Slice 11 budget refusal.
 --
+-- Slice 13 completes @#if@\/@#elif@ integer literals and expressions,
+-- names the declaration-splice vocabulary, and covers the
+-- @addDependentFile@ alias
+-- (See Note [PureTH Slice 13 radix literals, short-circuit, and decl splices]):
+-- @0x@\/@0b@\/@0@-prefixed and suffixed (@U@\/@L@) literals decide by
+-- value exactly as the clang-backed oracle values them; @&&@ with a
+-- zero left side and @||@ with a nonzero left side decide without
+-- evaluating the right side, so @0 && (1\/0)@ and @1 || (1\/0)@
+-- select exactly as the oracle selects them; a division or remainder
+-- by zero on an evaluated path fails closed under @CatCppError@;
+-- @[d| ... |]@ bodies splice pure declaration groups while
+-- @qNewName@\/@newName@ freshen binders ('pureDeclSplices'); and
+-- @addDependentFile@ joins the banned table and the sandbox blanker,
+-- so an in-sandbox relative literal passes exactly like
+-- @qAddDependentFile@ while @..@ escapes and absolute paths refuse.
+--
 -- See Note [Frontend PhaseHooks Seam] in PhaseHooks.
 module GhcJvm.Frontend.PureThSplice
   ( ImpurityHit (..)
@@ -141,6 +157,7 @@ module GhcJvm.Frontend.PureThSplice
   , pureQuoteReify
   , pureTypedQueries
   , pureReifyQueries
+  , pureDeclSplices
   , normalizeIncludePath
   , includeDepOrder
   , fnv1aHash
@@ -164,6 +181,7 @@ module GhcJvm.Frontend.PureThSplice
   , unitCacheKeyFull
   , evalGateIf
   , evalGateIfFull
+  , evalGateIfError
   , parseFuncDefine
   , headerDefinesFullOf
   , threadHeaderDefinesFull
@@ -358,6 +376,7 @@ bannedTokens =
   , ("CatRunIO", "qRunIO", "qRunIO executes arbitrary IO at compile time; express the splice as a pure expression")
   , ("CatRunIO", "qAddModFinalizer", "module finalizers schedule arbitrary Q after typechecking; inline the declarations instead")
   , ("CatFileIO", "qAddDependentFile", "file dependencies require filesystem access; inline the content instead")
+  , ("CatFileIO", "addDependentFile", "file dependencies require filesystem access; inline the content instead")
   , ("CatFileIO", "qAddTempFile", "temporary files require filesystem access; compute the content purely")
   , ("CatFileIO", "qAddForeignFile", "foreign file entries require filesystem access; link the object outside the splice")
   , ("CatFileIO", "qAddForeignFilePath", "foreign file paths require filesystem access; link the object outside the splice")
@@ -459,30 +478,40 @@ isSandboxedDepPath p =
       (seg, []) -> [seg]
       (seg, _ : rest) -> seg : splitDepPath rest
 
--- | Blank sandboxed @qAddDependentFile "path"@ occurrences (with
--- spaces, preserving length so neighbors cannot fuse). Anything
--- else -- a non-literal argument, an out-of-sandbox path, or a bare
--- mention -- stays visible and fails closed through the banned table.
+-- | Blank sandboxed dependency registrations (@"qAddDependentFile"
+-- or the unqualified @addDependentFile@ applied to a string literal
+-- that stays inside the sandbox) with spaces, preserving length so
+-- neighbors cannot fuse. Anything else -- a non-literal argument,
+-- an out-of-sandbox path, or a bare mention -- stays visible and
+-- fails closed through the banned table. Runs on the unmasked
+-- source: the Slice 11 lexeme mask blanks string quotes, so
+-- stripping after expansion could never match (the Slice 6
+-- regression Slice 13 repairs); the callers strip first and expand
+-- over spaces.
 -- See Note [PureTH Slice 6 quasiquote directions and header defines].
+-- See Note [PureTH Slice 13 radix literals, short-circuit, and decl splices].
 stripSandboxedDeps :: String -> String
 stripSandboxedDeps = go Nothing
   where
-    sym = "qAddDependentFile"
+    syms = ["qAddDependentFile", "addDependentFile"]
     go _ [] = []
-    go prev rest@(c : after)
-      | sym `isPrefixOf` rest
-      , boundary prev
-      , boundary (endChar rest) =
-          case stripDepArg (drop (length sym) rest) of
-            Just (spaces, tailAfter) -> spaces ++ go (Just ' ') tailAfter
-            Nothing -> c : go (Just c) after
-      | otherwise = c : go (Just c) after
+    go prev rest@(c : after) = case matchSym rest of
+      Just sym
+        | boundary prev
+        , boundary (endChar sym rest) ->
+            case stripDepArg sym (drop (length sym) rest) of
+              Just (spaces, tailAfter) -> spaces ++ go (Just ' ') tailAfter
+              Nothing -> c : go (Just c) after
+      _other -> c : go (Just c) after
+    matchSym r = case [dep | dep <- syms, dep `isPrefixOf` r] of
+      (found : _) -> Just found
+      [] -> Nothing
     boundary Nothing = True
     boundary (Just d) = not (isTokenChar d)
-    endChar rest = case drop (length sym) rest of
+    endChar sym rest = case drop (length sym) rest of
       (d : _) -> Just d
       [] -> Nothing
-    stripDepArg tailAfter = case dropWhile isBlank tailAfter of
+    stripDepArg sym tailAfter = case dropWhile isBlank tailAfter of
       ('"' : lit) -> case takeDepLit lit of
         Just (body, afterLit)
           | isSandboxedDepPath body ->
@@ -529,9 +558,13 @@ findImpurityWithEnvDefines predefined source = case cppErrorOf predefined [] sou
     -- applies predefined and header macros to every file, whether or
     -- not the file itself carries directives. With an empty
     -- environment this agrees with the Slice 5 file-local reading
-    -- verdict-for-verdict.
+    -- verdict-for-verdict. Sandboxed dependency registrations blank
+    -- on the unmasked source first: the Slice 11 mask blanks string
+    -- quotes, so stripping after expansion could never match (the
+    -- Slice 6 regression Slice 13 repairs).
     -- See Note [PureTH Slice 6 quasiquote directions and header defines].
-    gate = stripSandboxedDeps (expandCppForGateEnv predefined source)
+    -- See Note [PureTH Slice 13 radix literals, short-circuit, and decl splices].
+    gate = expandCppForGateEnv predefined (stripSandboxedDeps source)
 
 -- | Ill-scoped splice shapes (See Note [PureTH Slice 3 splice shapes]):
 -- the empty splice and the unclosed quasi-quote. Neither occurs in a
@@ -957,6 +990,64 @@ pureReifyQueries =
   , "reify"
   , "qLookupName"
   , "reifyInstances"
+  ]
+
+-- Note [PureTH Slice 13 radix literals, short-circuit, and decl splices]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 13 closes the three gaps Slice 12 left against real Stackage 9.14
+-- packages and the pinned GHC 9.14 \/ clang oracles, which guard
+-- configuration with prefixed and suffixed integer literals, rely on
+-- short-circuit selection over failing branches, and splice declaration
+-- groups with fresh names and file dependencies:
+--
+-- * Radix and suffix literals: @#if@ numbers now read @0x@ hexadecimal,
+--   @0b@ binary, @0@ octal, and decimal cores, each with an optional
+--   @U@\/@L@ suffix run (@1U@, @1L@, @1UL@, case-insensitive), valued
+--   exactly as the clang-backed oracle values them (@010@ is 8,
+--   @0b101@ is 5, @0xFFul@ is 255). A malformed core (@08@, a bare
+--   @0x@, @0b102@) never parses, so the branch keeps the Slice 8
+--   undecided reading (the @#if@ group inactive, @#else@ and undecided
+--   @#elif@ live): the oracle rejects the build either way, so no
+--   compiled impurity can hide behind a literal the oracle itself
+--   refuses.
+-- * Strict right-hand short-circuit: @&&@ with a zero left side and
+--   @||@ with a nonzero left side decide without evaluating the right
+--   side ('parseGateOr'\/'parseGateAnd' suppress an unevaluated
+--   'GateErr' or unknown), so @0 && (1\/0)@, @1 || (1\/0)@, and the
+--   @0 && UNKNOWN@ \/ @1 || UNKNOWN@ twins select exactly as the
+--   oracle selects them. Unknown identifiers on an evaluated path
+--   still keep the expression undecided (the Slice 8 reading), while
+--   a division or remainder by zero on an evaluated path is a live
+--   CPP error ('evalGateIfError' names it with the oracle's own
+--   words), recorded into the gate pass ('forceCppError', outer-live
+--   only so skipped branches stay inert) and refused under
+--   @CatCppError@ before the banned table runs -- exactly as the
+--   oracle rejects the build. A negative or gigantic shift keeps the
+--   Slice 9 undecided reading instead.
+-- * Declaration splices: @[d| ... |]@ bodies were already
+--   splice-marked by the Slice 3 token table, so they pass once their
+--   payload is pure. 'pureDeclSplices' names the declaration-splice
+--   vocabulary (@qNewName@, @newName@, and the unqualified
+--   @addDependentFile@ alias the sandbox blanker covers): naming one
+--   alongside a splice marker stays pure, and only a banned token
+--   refuses. @addDependentFile@ joins the banned table under
+--   @CatFileIO@ and 'stripSandboxedDeps' blanks both spellings, so an
+--   in-sandbox relative literal passes exactly like @qAddDependentFile@
+--   while @..@ escapes, absolute paths, and non-literal arguments fail
+--   closed through the same category.
+--
+-- | Declaration-splice vocabulary covered by Slice 13
+-- (See Note [PureTH Slice 13 radix literals, short-circuit, and decl splices]):
+-- the fresh-name constructors upstream declaration splices freshen
+-- binders with, plus the unqualified dependency alias the sandbox
+-- blanker covers. @[d| ... |]@ bodies are already splice-marked by
+-- the Slice 3 token table, so they pass once their payload is pure;
+-- only a banned token refuses.
+pureDeclSplices :: [String]
+pureDeclSplices =
+  [ "qNewName"
+  , "newName"
+  , "addDependentFile"
   ]
 
 -- | Deterministic expansion bounds: substitution sweeps per live line
@@ -1710,8 +1801,24 @@ evalGateCompound :: [(String, Maybe String)] -> FuncEnv -> String -> Maybe Bool
 evalGateCompound defs funcs s = do
   expanded <- expandGateExprText defs (objectDefines defs) funcs [] s
   toks <- lexGateExpr (applyTokenPaste expanded)
-  val <- evalGateToks toks
-  return (val /= 0)
+  case evalGateToks toks of
+    GateVal val -> return (val /= 0)
+    GateUndecided -> Nothing
+    GateErr _msg -> Nothing
+
+-- | The live CPP error an @#if@\/@#elif@ expression raises, if any:
+-- a division or remainder by zero on an evaluated path
+-- (short-circuited paths never evaluate, so they never raise).
+-- Unknown identifiers and malformed shapes yield 'Nothing' (the
+-- branch keeps the undecided reading), exactly as before.
+-- See Note [PureTH Slice 13 radix literals, short-circuit, and decl splices].
+evalGateIfError :: [(String, Maybe String)] -> FuncEnv -> String -> Maybe String
+evalGateIfError defs funcs s = do
+  expanded <- expandGateExprText defs (objectDefines defs) funcs [] s
+  toks <- lexGateExpr (applyTokenPaste expanded)
+  case evalGateToks toks of
+    GateErr msg -> return msg
+    _other -> Nothing
 
 -- | Expand macros in an @#if@\/@#elif@ expression: object-like names
 -- and well-formed function-like calls (painted per name so a
@@ -1921,18 +2028,38 @@ substFuncArgs bound mva t = applyTokenPaste (substRaw (applyVaCommaSwallow mva t
         | otherwise -> c : substRaw rest
 
 -- | Tokens of a compound @#if@ expression: numbers, C operators,
--- and parentheses. Identifiers never reach the lexer (unknown
--- names fail it on purpose, so the expression stays undecided).
+-- and parentheses. Unknown identifiers lex as 'GTokUnknown' so the
+-- short-circuit levels ('parseGateOr', 'parseGateAnd') can suppress
+-- an unevaluated right side exactly as the oracle does; anything
+-- else but numbers, blanks, parentheses, and C operators fails
+-- ('Nothing'): strings, character constants, ternaries, and trailing
+-- punctuation all keep the branch live.
+-- See Note [PureTH Slice 13 radix literals, short-circuit, and decl splices].
 data GateTok
   = GTokNum Integer
+  | GTokUnknown String
   | GTokOp String
   | GTokLParen
   | GTokRParen
   deriving (Eq, Show)
 
+-- | The outcome of evaluating one @#if@ expression: a value, an
+-- undecided shape (an unknown identifier on an evaluated path, a
+-- malformed shape, or a shift the evaluator refuses to
+-- materialise), or a live CPP error (a division or remainder by
+-- zero on an evaluated path). Short-circuit levels suppress the
+-- right-side outcome when the left side already decides; every
+-- other level propagates errors over undecided over values.
+-- See Note [PureTH Slice 13 radix literals, short-circuit, and decl splices].
+data GateOutcome
+  = GateVal Integer
+  | GateUndecided
+  | GateErr String
+  deriving (Eq, Show)
+
 -- | Tokenize a compound expression. Anything but numbers, blanks,
--- parentheses, and C operators fails ('Nothing'): strings,
--- character constants, ternaries, identifiers, and trailing
+-- parentheses, identifiers, and C operators fails ('Nothing'):
+-- strings, character constants, ternaries, and trailing
 -- punctuation all keep the branch live.
 lexGateExpr :: String -> Maybe [GateTok]
 lexGateExpr t = case dropWhile isBlank t of
@@ -1943,28 +2070,57 @@ lexGateExpr t = case dropWhile isBlank t of
     | isDecDigit c -> case parseGateNumber (c : rest) of
         Just (val, tailAfter) -> fmap (GTokNum val :) (lexGateExpr tailAfter)
         Nothing -> Nothing
-    | isGateIdentStart c -> Nothing
+    | isGateIdentStart c ->
+        let (nm, tailAfter) = spanWhile isGateIdentChar rest
+        in fmap (GTokUnknown (c : nm) :) (lexGateExpr tailAfter)
     | otherwise -> case matchGateOp (c : rest) of
         Just (op, tailAfter) -> fmap (GTokOp op :) (lexGateExpr tailAfter)
         Nothing -> Nothing
 
--- | Parse a non-negative number: decimal, or @0x@ hexadecimal.
--- At least one digit must follow the prefix.
+-- | Parse a non-negative number: decimal, @0x@ hexadecimal, @0b@
+-- binary, or @0@ octal, each with an optional @U@\/@L@ suffix run
+-- (@1U@, @0xFFul@), valued exactly as the oracle values them.
+-- At least one core digit must follow a prefix; an octal core stops
+-- at @8@\/@9@ and a suffix glued to an identifier character fails
+-- ('Nothing', so the branch keeps the undecided reading the oracle's
+-- own rejection makes safe).
+-- See Note [PureTH Slice 13 radix literals, short-circuit, and decl splices].
 parseGateNumber :: String -> Maybe (Integer, String)
 parseGateNumber s = case s of
-  ('0' : 'x' : rest) -> hexDigits rest
-  ('0' : 'X' : rest) -> hexDigits rest
+  ('0' : 'x' : rest) -> radixDigits 16 isHexGateDigit rest
+  ('0' : 'X' : rest) -> radixDigits 16 isHexGateDigit rest
+  ('0' : 'b' : rest) -> radixDigits 2 isBinGateDigit rest
+  ('0' : 'B' : rest) -> radixDigits 2 isBinGateDigit rest
+  ('0' : rest) -> octOrZero rest
   _other -> decDigits s
   where
     decDigits t = case spanWhile isDecDigit t of
       ([], _) -> Nothing
-      (ds, tailAfter) -> Just (foldl step 0 ds, tailAfter)
-    hexDigits t = case spanWhile isHexGateDigit t of
+      (ds, tailAfter) -> suffixGate (foldl step 0 ds) tailAfter
+    radixDigits base isDigit t = case spanWhile isDigit t of
       ([], _) -> Nothing
-      (ds, tailAfter) -> Just (foldl hexStep 0 ds, tailAfter)
+      (ds, tailAfter) -> suffixGate (foldl (radixStep base) 0 ds) tailAfter
+    octOrZero t = case t of
+      (c : _)
+        | isDecDigit c -> case spanWhile isOctGateDigit t of
+            (ds, tailAfter)
+              | not (null ds) -> case tailAfter of
+                  (d : _)
+                    | isDecDigit d -> Nothing
+                  _tailDigits -> suffixGate (foldl octStep 0 ds) tailAfter
+              | otherwise -> Nothing
+        | otherwise -> suffixGate 0 t
+      [] -> suffixGate 0 []
+    suffixGate val t =
+      let (_, tailAfter) = spanWhile isGateSuffix t
+      in case tailAfter of
+        (c : _)
+          | isGateIdentChar c -> Nothing
+        _tailSuffix -> Just (val, tailAfter)
     step acc c = acc * 10 + toInteger (fromEnum c - fromEnum '0')
-    hexStep acc c = acc * 16 + toInteger (hexGateVal c)
-    hexGateVal c
+    radixStep base acc c = acc * base + toInteger (gateDigitVal c)
+    octStep acc c = acc * 8 + toInteger (fromEnum c - fromEnum '0')
+    gateDigitVal c
       | isDecDigit c = fromEnum c - fromEnum '0'
       | c >= 'a' && c <= 'f' = fromEnum c - fromEnum 'a' + 10
       | otherwise = fromEnum c - fromEnum 'A' + 10
@@ -1973,6 +2129,19 @@ parseGateNumber s = case s of
 isHexGateDigit :: Char -> Bool
 isHexGateDigit c =
   isDecDigit c || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+
+-- | Whether a character is an octal digit.
+isOctGateDigit :: Char -> Bool
+isOctGateDigit c = c >= '0' && c <= '7'
+
+-- | Whether a character is a binary digit.
+isBinGateDigit :: Char -> Bool
+isBinGateDigit c = c == '0' || c == '1'
+
+-- | Whether a character continues an integer suffix run (@U@\/@L@,
+-- case-insensitive, exactly as the oracle spells them).
+isGateSuffix :: Char -> Bool
+isGateSuffix c = c == 'u' || c == 'U' || c == 'l' || c == 'L'
 
 -- | Match a C operator at the head: two-character operators first.
 matchGateOp :: String -> Maybe (String, String)
@@ -1990,126 +2159,190 @@ matchGateOp u = case u of
     | otherwise -> Nothing
   [] -> Nothing
 
--- | Evaluate tokenized @#if@ expression with C precedence
--- (@||@ lowest, unary highest, parentheses override). Division and
--- remainder by zero, negative or gigantic shifts (which would hang
--- the evaluator), and trailing tokens all fail ('Nothing').
-evalGateToks :: [GateTok] -> Maybe Integer
+-- | Evaluate a tokenized @#if@ expression with C precedence
+-- (@||@ lowest, unary highest, parentheses override) and strict
+-- right-hand short-circuiting: @&&@ with a zero left side and @||@
+-- with a nonzero left side decide without evaluating the right
+-- side, exactly as the oracle does. Division or remainder by zero
+-- on an evaluated path is a live CPP error ('GateErr'); a negative
+-- or gigantic shift (which would hang the evaluator materialising
+-- @2 ^ rhs@) stays undecided instead. Trailing tokens keep the
+-- outcome undecided, unless a 'GateErr' already fired.
+-- See Note [PureTH Slice 13 radix literals, short-circuit, and decl splices].
+evalGateToks :: [GateTok] -> GateOutcome
 evalGateToks toks = case parseGateOr toks of
-  Just (val, []) -> Just val
-  _other -> Nothing
+  Just (out, []) -> out
+  Just (GateErr msg, _) -> GateErr msg
+  Just (_, _) -> GateUndecided
+  Nothing -> GateUndecided
 
--- | One left-associative binary level.
-parseGateBinary :: ([GateTok] -> Maybe (Integer, [GateTok])) -> [String]
-                -> [GateTok] -> Maybe (Integer, [GateTok])
+-- | One left-associative binary level over the next-higher level.
+-- Errors propagate over undecided over values, so a division by
+-- zero anywhere on an evaluated path stays a live CPP error.
+parseGateBinary :: ([GateTok] -> Maybe (GateOutcome, [GateTok])) -> [String]
+                -> [GateTok] -> Maybe (GateOutcome, [GateTok])
 parseGateBinary sub ops toks = case sub toks of
   Just (lhs, rest) -> loopGate lhs rest
     where
       loopGate acc u = case u of
         (GTokOp op : tailAfter)
           | op `elem` ops -> case sub tailAfter of
-              Just (rhs, rest2) -> case applyGateOp op acc rhs of
-                Just val -> loopGate val rest2
-                Nothing -> Nothing
+              Just (rhs, rest2) -> loopGate (combineGateOp op acc rhs) rest2
               Nothing -> Nothing
           | otherwise -> Just (acc, u)
         _other -> Just (acc, u)
   Nothing -> Nothing
 
--- | Apply one binary operator. Shifts and division mirror
--- @NativeHsCpp@: truncating division, floor right shifts, and no
--- negative shifts.
-applyGateOp :: String -> Integer -> Integer -> Maybe Integer
-applyGateOp op lhs rhs = case op of
-  "||" -> Just (if lhs /= 0 || rhs /= 0 then 1 else 0)
-  "&&" -> Just (if lhs /= 0 && rhs /= 0 then 1 else 0)
-  "|" -> Just (lhs .|. rhs)
-  "^" -> Just (lhs `xor` rhs)
-  "&" -> Just (lhs .&. rhs)
-  "==" -> Just (if lhs == rhs then 1 else 0)
-  "!=" -> Just (if lhs /= rhs then 1 else 0)
-  "<" -> Just (if lhs < rhs then 1 else 0)
-  "<=" -> Just (if lhs <= rhs then 1 else 0)
-  ">" -> Just (if lhs > rhs then 1 else 0)
-  ">=" -> Just (if lhs >= rhs then 1 else 0)
+-- | Combine one binary operator over two outcomes: an error on
+-- either side stays an error, an undecided side without an error
+-- stays undecided, and two values apply the operator. Division and
+-- remainder by zero on two values raise the live CPP error with the
+-- oracle's own words.
+combineGateOp :: String -> GateOutcome -> GateOutcome -> GateOutcome
+combineGateOp op lhs rhs = case (lhs, rhs) of
+  (GateErr msg, _) -> GateErr msg
+  (_, GateErr msg) -> GateErr msg
+  (GateUndecided, _) -> GateUndecided
+  (_, GateUndecided) -> GateUndecided
+  (GateVal a, GateVal b) -> applyGateVal op a b
+
+-- | Apply one binary operator to two values. Shifts and division
+-- mirror the oracle: truncating division, floor right shifts, and
+-- no materialised gigantic shifts (those stay undecided).
+applyGateVal :: String -> Integer -> Integer -> GateOutcome
+applyGateVal op lhs rhs = case op of
+  "||" -> GateVal (if lhs /= 0 || rhs /= 0 then 1 else 0)
+  "&&" -> GateVal (if lhs /= 0 && rhs /= 0 then 1 else 0)
+  "|" -> GateVal (lhs .|. rhs)
+  "^" -> GateVal (lhs `xor` rhs)
+  "&" -> GateVal (lhs .&. rhs)
+  "==" -> GateVal (if lhs == rhs then 1 else 0)
+  "!=" -> GateVal (if lhs /= rhs then 1 else 0)
+  "<" -> GateVal (if lhs < rhs then 1 else 0)
+  "<=" -> GateVal (if lhs <= rhs then 1 else 0)
+  ">" -> GateVal (if lhs > rhs then 1 else 0)
+  ">=" -> GateVal (if lhs >= rhs then 1 else 0)
   "<<" -> shiftGate lhs rhs True
   ">>" -> shiftGate lhs rhs False
-  "+" -> Just (lhs + rhs)
-  "-" -> Just (lhs - rhs)
-  "*" -> Just (lhs * rhs)
-  "/" -> if rhs == 0 then Nothing else Just (lhs `quot` rhs)
-  "%" -> if rhs == 0 then Nothing else Just (lhs `rem` rhs)
-  _other -> Nothing
+  "+" -> GateVal (lhs + rhs)
+  "-" -> GateVal (lhs - rhs)
+  "*" -> GateVal (lhs * rhs)
+  "/" -> if rhs == 0
+    then GateErr "division by zero in preprocessor expression"
+    else GateVal (lhs `quot` rhs)
+  "%" -> if rhs == 0
+    then GateErr "remainder by zero in preprocessor expression"
+    else GateVal (lhs `rem` rhs)
+  _other -> GateUndecided
 
--- | Shift with the oracle's failure modes: a negative shift is an
--- error, and a gigantic shift (which would hang the evaluator
--- materialising @2 ^ rhs@) stays undecided instead. Right shifts
--- floor like the oracle's @div@.
-shiftGate :: Integer -> Integer -> Bool -> Maybe Integer
+-- | Shift with the oracle's failure modes: a negative or gigantic
+-- shift (which would hang the evaluator materialising @2 ^ rhs@)
+-- stays undecided instead. Right shifts floor like the oracle's
+-- @div@.
+shiftGate :: Integer -> Integer -> Bool -> GateOutcome
 shiftGate lhs rhs isLeft
-  | rhs < 0 || rhs > 1024 = Nothing
-  | isLeft = Just (lhs * (2 ^ rhs))
-  | otherwise = Just (lhs `div` (2 ^ rhs))
+  | rhs < 0 || rhs > 1024 = GateUndecided
+  | isLeft = GateVal (lhs * (2 ^ rhs))
+  | otherwise = GateVal (lhs `div` (2 ^ rhs))
 
 -- | Expression precedence levels, lowest (@||@) first: each level
--- is left-associative over the next-higher level, and parentheses
--- or a number or a unary operator bottom out in 'parseGateUnary'.
-parseGateOr :: [GateTok] -> Maybe (Integer, [GateTok])
-parseGateOr = parseGateBinary parseGateAnd ["||"]
+-- is left-associative over the next-higher level, and parentheses,
+-- numbers, unknowns, or a unary operator bottom out in
+-- 'parseGateUnary'. The @||@ and @&&@ levels short-circuit on a
+-- deciding left side; every other level combines strictly.
+parseGateOr :: [GateTok] -> Maybe (GateOutcome, [GateTok])
+parseGateOr toks = case parseGateAnd toks of
+  Just (lhs, rest) -> loopOr lhs rest
+    where
+      loopOr acc u = case u of
+        (GTokOp "||" : tailAfter) -> case parseGateAnd tailAfter of
+          Just (rhs, rest2) -> loopOr (orOutcome acc rhs) rest2
+          Nothing -> Nothing
+        (GTokOp _otherOp : _) -> Just (acc, u)
+        _tailOther -> Just (acc, u)
+      orOutcome left right = case left of
+        GateErr msg -> GateErr msg
+        GateVal v
+          | v /= 0 -> GateVal 1
+          | otherwise -> right
+        GateUndecided -> GateUndecided
+  Nothing -> Nothing
 
--- | @&&@ binds tighter than @||@.
-parseGateAnd :: [GateTok] -> Maybe (Integer, [GateTok])
-parseGateAnd = parseGateBinary parseGateBitOr ["&&"]
+-- | @&&@ binds tighter than @||@: a zero left side decides without
+-- evaluating the right side, exactly as the oracle does.
+parseGateAnd :: [GateTok] -> Maybe (GateOutcome, [GateTok])
+parseGateAnd toks = case parseGateBitOr toks of
+  Just (lhs, rest) -> loopAnd lhs rest
+    where
+      loopAnd acc u = case u of
+        (GTokOp "&&" : tailAfter) -> case parseGateBitOr tailAfter of
+          Just (rhs, rest2) -> loopAnd (andOutcome acc rhs) rest2
+          Nothing -> Nothing
+        (GTokOp _otherOp : _) -> Just (acc, u)
+        _tailOther -> Just (acc, u)
+      andOutcome left right = case left of
+        GateErr msg -> GateErr msg
+        GateVal v
+          | v == 0 -> GateVal 0
+          | otherwise -> right
+        GateUndecided -> GateUndecided
+  Nothing -> Nothing
 
 -- | @|@ binds tighter than @&&@.
-parseGateBitOr :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateBitOr :: [GateTok] -> Maybe (GateOutcome, [GateTok])
 parseGateBitOr = parseGateBinary parseGateBitXor ["|"]
 
 -- | @^@ binds tighter than @|@.
-parseGateBitXor :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateBitXor :: [GateTok] -> Maybe (GateOutcome, [GateTok])
 parseGateBitXor = parseGateBinary parseGateBitAnd ["^"]
 
 -- | @&@ binds tighter than @^@.
-parseGateBitAnd :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateBitAnd :: [GateTok] -> Maybe (GateOutcome, [GateTok])
 parseGateBitAnd = parseGateBinary parseGateEq ["&"]
 
 -- | @==@ and @!=@ bind tighter than @&@.
-parseGateEq :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateEq :: [GateTok] -> Maybe (GateOutcome, [GateTok])
 parseGateEq = parseGateBinary parseGateRel ["==", "!="]
 
 -- | Comparisons bind tighter than equality.
-parseGateRel :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateRel :: [GateTok] -> Maybe (GateOutcome, [GateTok])
 parseGateRel = parseGateBinary parseGateShift ["<=", ">=", "<", ">"]
 
 -- | Shifts bind tighter than comparisons.
-parseGateShift :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateShift :: [GateTok] -> Maybe (GateOutcome, [GateTok])
 parseGateShift = parseGateBinary parseGateAdd ["<<", ">>"]
 
 -- | Addition binds tighter than shifts.
-parseGateAdd :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateAdd :: [GateTok] -> Maybe (GateOutcome, [GateTok])
 parseGateAdd = parseGateBinary parseGateMul ["+", "-"]
 
 -- | Multiplication binds tighter than addition.
-parseGateMul :: [GateTok] -> Maybe (Integer, [GateTok])
+parseGateMul :: [GateTok] -> Maybe (GateOutcome, [GateTok])
 parseGateMul = parseGateBinary parseGateUnary ["*", "/", "%"]
 
--- | Unary operators, parentheses, and numbers.
-parseGateUnary :: [GateTok] -> Maybe (Integer, [GateTok])
+-- | Unary operators, parentheses, numbers, and unknowns. An
+-- unknown identifier on an evaluated path keeps the outcome
+-- undecided; operators propagate errors and undecided through.
+parseGateUnary :: [GateTok] -> Maybe (GateOutcome, [GateTok])
 parseGateUnary toks = case toks of
   (GTokOp "!" : rest) -> case parseGateUnary rest of
-    Just (val, rest2) -> Just (if val == 0 then 1 else 0, rest2)
+    Just (GateVal val, rest2) -> Just (if val == 0 then GateVal 1 else GateVal 0, rest2)
+    Just (other, rest2) -> Just (other, rest2)
     Nothing -> Nothing
   (GTokOp "~" : rest) -> case parseGateUnary rest of
-    Just (val, rest2) -> Just (complement val, rest2)
+    Just (GateVal val, rest2) -> Just (GateVal (complement val), rest2)
+    Just (other, rest2) -> Just (other, rest2)
     Nothing -> Nothing
   (GTokOp "-" : rest) -> case parseGateUnary rest of
-    Just (val, rest2) -> Just (negate val, rest2)
+    Just (GateVal val, rest2) -> Just (GateVal (negate val), rest2)
+    Just (other, rest2) -> Just (other, rest2)
     Nothing -> Nothing
   (GTokOp "+" : rest) -> parseGateUnary rest
   (GTokLParen : rest) -> case parseGateOr rest of
     Just (val, GTokRParen : rest2) -> Just (val, rest2)
     _other -> Nothing
-  (GTokNum val : rest) -> Just (val, rest)
+  (GTokNum val : rest) -> Just (GateVal val, rest)
+  (GTokUnknown _name : rest) -> Just (GateUndecided, rest)
   _other -> Nothing
 
 -- | Push a conditional frame: a decided-true branch is live and
@@ -2242,7 +2475,12 @@ gateDirective st origLn maskedLn word expr = case word of
   "ifndef" -> case parseGateName (dropWhile isBlank expr) of
     Just (name, _) -> pushGate st (Just (not (isGateDefined (accDefines st) name)))
     Nothing -> pushGate st Nothing
-  "if" -> pushGate st (evalGateIfFull (accDefines st) (accFuncs st) expr)
+  "if" ->
+    let wasLive = gateLive st
+        st1 = pushGate st (evalGateIfFull (accDefines st) (accFuncs st) expr)
+    in case (wasLive, evalGateIfError (accDefines st) (accFuncs st) expr) of
+      (True, Just msg) -> forceCppError st1 msg
+      _other -> st1
   "elif" -> elifGate st expr
   "else" -> elseGate st
   "endif" -> withCond st (drop 1 (accCond st))
@@ -2256,6 +2494,20 @@ gateDirective st origLn maskedLn word expr = case word of
       ('#' : after) -> case directiveWordAfter after of
         (_word, origExpr) -> origExpr
       _other -> expr
+
+-- | Record a live CPP error on liveness the caller already
+-- checked (an @#if@ div-zero fires on the outer liveness, not the
+-- pushed branch liveness, which the error itself turns dead; a
+-- skipped branch stays inert, exactly as the oracle ignores it).
+-- The first live message wins, so the refusal names the diagnostic
+-- the oracle itself reports first.
+-- See Note [PureTH Slice 13 radix literals, short-circuit, and decl splices].
+forceCppError :: GateAccum -> String -> GateAccum
+forceCppError st msg = case accCppError st of
+  Just _old -> st
+  Nothing ->
+    GateAccum (accOut st) (accIncludes st) (accDefineOrder st) (accDefines st)
+      (accFuncs st) (accCond st) (Just msg) (accWarnings st)
 
 -- | Record a live @#error@ message: only live lines record (an
 -- @#error@ inside a skipped branch stays inert, exactly as the
@@ -2299,7 +2551,10 @@ elifGate st expr = case accCond st of
         Just False ->
           withCond st (CppFrame (frameOuter fr) False (frameSawElse fr) False : rest)
         Nothing ->
-          withCond st (CppFrame (frameOuter fr) False (frameSawElse fr) (frameOuter fr) : rest)
+          let st1 = withCond st (CppFrame (frameOuter fr) False (frameSawElse fr) (frameOuter fr) : rest)
+          in case evalGateIfError (accDefines st) (accFuncs st) expr of
+            Just msg -> forceCppError st1 msg
+            Nothing -> st1
 
 -- | An @#else@: live exactly when the outer is live and nothing was taken.
 elseGate :: GateAccum -> GateAccum
@@ -2417,7 +2672,11 @@ findImpurityWithFullEnv predefined funcs source = case cppErrorOf predefined fun
           else Just (ImpurityHit "CatRunIO" ("quasiquoter " ++ name) "unknown quasi-quoters may run arbitrary IO at compile time; use one of sql, regex, uri, fmt")
       Nothing -> findIllScoped gate
   where
-    gate = stripSandboxedDeps (expandCppForGateFull predefined funcs source)
+    -- Sandboxed dependency registrations blank on the unmasked source
+    -- first (the Slice 11 mask blanks string quotes, so stripping
+    -- after expansion could never match).
+    -- See Note [PureTH Slice 13 radix literals, short-circuit, and decl splices].
+    gate = expandCppForGateFull predefined funcs (stripSandboxedDeps source)
 
 -- | The refusal for a live CPP diagnostic: a live @#error@, a
 -- malformed dangling @##@ paste, or a macro-expansion budget breach.

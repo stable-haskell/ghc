@@ -147,6 +147,21 @@ import java.util.Set;
  * DAGs, VA-ANSI rendering, and reify descriptors] in {@code
  * GhcJvm.Frontend.PureThSplice}.
  *
+ * <p>Slice 13 completes {@code #if} / {@code #elif} integer literals
+ * and expressions, names the declaration-splice vocabulary, and
+ * covers the {@code addDependentFile} alias: {@code 0x} / {@code 0b}
+ * / {@code 0}-prefixed and suffixed ({@code U} / {@code L})
+ * literals decide by value exactly as the clang-backed oracle values
+ * them; {@code &&} with a zero left side and {@code ||} with a
+ * nonzero left side decide without evaluating the right side;
+ * division or remainder by zero on an evaluated path fails closed
+ * under {@code CatCppError}; {@code [d| ... |]} bodies splice pure
+ * declaration groups while {@code qNewName} / {@code newName}
+ * freshen binders ({@link #pureDeclSplicesForCheck}); and {@code
+ * addDependentFile} joins the banned table and the sandbox blanker.
+ * See Note [PureTH Slice 13 radix literals, short-circuit, and decl
+ * splices] in {@code GhcJvm.Frontend.PureThSplice}.
+ *
  * <p>See Note [Frontend PhaseHooks Seam] in PhaseHooks.
  *
  * <p>See Note [DriverPhaseHooks Composition Order] in
@@ -284,6 +299,8 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       new BannedToken("CatRunIO", "qAddModFinalizer",
           "module finalizers schedule arbitrary Q after typechecking; inline the declarations instead"),
       new BannedToken("CatFileIO", "qAddDependentFile",
+          "file dependencies require filesystem access; inline the content instead"),
+      new BannedToken("CatFileIO", "addDependentFile",
           "file dependencies require filesystem access; inline the content instead"),
       new BannedToken("CatFileIO", "qAddTempFile",
           "temporary files require filesystem access; compute the content purely"),
@@ -517,6 +534,20 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   private static final List<String> PURE_REIFY_QUERIES = List.of(
       "qReify", "reify", "qLookupName", "reifyInstances");
+
+  /**
+   * Declaration-splice vocabulary covered by Slice 13 (See Note
+   * [PureTH Slice 13 radix literals, short-circuit, and decl splices]
+   * in {@code GhcJvm.Frontend.PureThSplice}): the fresh-name
+   * constructors upstream declaration splices freshen binders with,
+   * plus the unqualified dependency alias the sandbox blanker
+   * covers. {@code [d| ... |]} bodies are already splice-marked, so
+   * they pass once their payload is pure; only a banned token
+   * refuses. Older vocabulary lists are untouched: earlier slices pin
+   * their exact contents.
+   */
+  private static final List<String> PURE_DECL_SPLICES = List.of(
+      "qNewName", "newName", "addDependentFile");
 
   /**
    * Quasiquote-direction vocabulary covered by Slice 6 (See Note
@@ -1035,7 +1066,14 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
         String[] parsed = parseGateName(skipBlanks(expr));
         pushGate(pass, parsed == null ? null : !pass.env.isDefined(parsed[0]));
       }
-      case "if" -> pushGate(pass, evalGateIf(pass.env, expr));
+      case "if" -> {
+        boolean outer = pass.live();
+        pushGate(pass, evalGateIf(pass.env, expr));
+        String ifError = evalGateIfError(pass.env, expr);
+        if (outer && ifError != null && pass.cppError == null) {
+          pass.cppError = ifError;
+        }
+      }
       case "elif" -> elifGate(pass, expr);
       case "else" -> elseGate(pass);
       case "endif" -> {
@@ -1104,6 +1142,10 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     } else if (Boolean.FALSE.equals(cond)) {
       pass.stack.push(new CondFrame(frame.outer(), false, frame.sawElse(), false));
     } else {
+      String elifError = evalGateIfError(pass.env, expr);
+      if (elifError != null && pass.cppError == null) {
+        pass.cppError = elifError;
+      }
       pass.stack.push(new CondFrame(frame.outer(), false, frame.sawElse(), frame.outer()));
     }
   }
@@ -1527,11 +1569,35 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     if (toks == null) {
       return null;
     }
-    BigInteger value = evalGateToks(toks);
-    if (value == null) {
+    GateOutcome outcome = evalGateToks(toks);
+    if (outcome.kind() != GateOutcome.VAL) {
       return null;
     }
-    return !value.equals(BigInteger.ZERO);
+    return !outcome.value().equals(BigInteger.ZERO);
+  }
+
+  /**
+   * The live CPP error an {@code #if} / {@code #elif} expression
+   * raises, if any: a division or remainder by zero on an evaluated
+   * path (short-circuited paths never evaluate, so they never
+   * raise). Unknown identifiers and malformed shapes yield null (the
+   * branch keeps the undecided reading), exactly as before.
+   * Mirrors the Haskell {@code evalGateIfError}. See Note [PureTH
+   * Slice 13 radix literals, short-circuit, and decl splices] in
+   * {@code GhcJvm.Frontend.PureThSplice}.
+   */
+  static String evalGateIfError(CppDefineEnv env, String expr) {
+    String expanded = expandGateExprText(
+        env, env.objects, env.funcs, new LinkedHashSet<>(), expr);
+    if (expanded == null) {
+      return null;
+    }
+    List<GateTok> toks = lexGateExpr(applyTokenPaste(expanded));
+    if (toks == null) {
+      return null;
+    }
+    GateOutcome outcome = evalGateToks(toks);
+    return outcome.kind() == GateOutcome.ERR ? outcome.error() : null;
   }
 
   /**
@@ -1843,12 +1909,46 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     return env.isDefined(parsed[0]);
   }
 
-  /** One compound-expression token: number, operator, or paren. */
-  private record GateTok(int kind, BigInteger num, String op) {
+  /** One compound-expression token: number, operator, paren, or unknown name. */
+  private record GateTok(int kind, BigInteger num, String op, String name) {
     static final int NUM = 0;
     static final int OP = 1;
     static final int LPAREN = 2;
     static final int RPAREN = 3;
+    static final int UNKNOWN = 4;
+  }
+
+  /**
+   * One {@code #if} evaluation outcome: a value, an undecided shape
+   * (an unknown identifier on an evaluated path, a malformed shape,
+   * or a shift the evaluator refuses to materialise), or a live CPP
+   * error (a division or remainder by zero on an evaluated path).
+   * Short-circuit levels suppress the right-side outcome when the
+   * left side already decides; every other level propagates errors
+   * over undecided over values. Mirrors the Haskell {@code
+   * GateOutcome}. See Note [PureTH Slice 13 radix literals,
+   * short-circuit, and decl splices] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  record GateOutcome(int kind, BigInteger value, String error) {
+    static final int VAL = 0;
+    static final int UNDECIDED = 1;
+    static final int ERR = 2;
+  }
+
+  /** A decided value outcome. */
+  static GateOutcome gateVal(BigInteger value) {
+    return new GateOutcome(GateOutcome.VAL, value, null);
+  }
+
+  /** An undecided-shape outcome. */
+  static GateOutcome gateUndecided() {
+    return new GateOutcome(GateOutcome.UNDECIDED, null, null);
+  }
+
+  /** A live CPP error outcome. */
+  static GateOutcome gateErr(String message) {
+    return new GateOutcome(GateOutcome.ERR, null, message);
   }
 
   /**
@@ -1865,10 +1965,10 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
         i++;
       } else if (c == '(') {
-        toks.add(new GateTok(GateTok.LPAREN, null, null));
+        toks.add(new GateTok(GateTok.LPAREN, null, null, null));
         i++;
       } else if (c == ')') {
-        toks.add(new GateTok(GateTok.RPAREN, null, null));
+        toks.add(new GateTok(GateTok.RPAREN, null, null, null));
         i++;
       } else if (c >= '0' && c <= '9') {
         String head = text.substring(i);
@@ -1876,18 +1976,25 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
         if (number == null) {
           return null;
         }
-        toks.add(new GateTok(GateTok.NUM, new BigInteger(number[0]), null));
+        toks.add(new GateTok(GateTok.NUM, new BigInteger(number[0]), null, null));
         // number[1] is the unconsumed suffix: advance past the digits.
         i += head.length() - number[1].length();
       } else if (isGateIdentStart(c)) {
-        // An unresolved identifier: the expression stays undecided.
-        return null;
+        // An unresolved identifier: unknown on an evaluated path
+        // keeps the expression undecided, while a short-circuited
+        // path never evaluates it, exactly as the oracle does.
+        int j = i + 1;
+        while (j < text.length() && isGateIdentChar(text.charAt(j))) {
+          j++;
+        }
+        toks.add(new GateTok(GateTok.UNKNOWN, null, null, text.substring(i, j)));
+        i = j;
       } else {
         String[] op = matchGateOp(text.substring(i));
         if (op == null) {
           return null;
         }
-        toks.add(new GateTok(GateTok.OP, null, op[0]));
+        toks.add(new GateTok(GateTok.OP, null, op[0], null));
         i += op[0].length();
       }
     }
@@ -1895,41 +2002,118 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   }
 
   /**
-   * Parses a non-negative number: decimal, or {@code 0x}
-   * hexadecimal. Returns {@code [digits, rest]}, or null when no
-   * digits follow the prefix.
+   * Parses a non-negative number: decimal, {@code 0x} hexadecimal,
+   * {@code 0b} binary, or {@code 0} octal, each with an optional
+   * {@code U} / {@code L} suffix run ({@code 1U}, {@code 0xFFul}),
+   * valued exactly as the oracle values them. Returns {@code
+   * [value, rest]}, or null when no core digits follow a prefix, an
+   * octal core meets {@code 8} / {@code 9}, or a suffix glues to an
+   * identifier character. Mirrors the Haskell {@code
+   * parseGateNumber}. See Note [PureTH Slice 13 radix literals,
+   * short-circuit, and decl splices] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
    */
   static String[] parseGateNumber(String text) {
-    int j = 0;
-    int base = 10;
-    if (text.startsWith("0x") || text.startsWith("0X")) {
-      base = 16;
+    BigInteger value;
+    int j;
+    if (text.startsWith("0x") || text.startsWith("0X")
+        || text.startsWith("0b") || text.startsWith("0B")) {
+      int base = (text.charAt(1) == 'b' || text.charAt(1) == 'B') ? 2 : 16;
       j = 2;
-    }
-    int start = j;
-    while (j < text.length()) {
-      char c = text.charAt(j);
-      boolean digit = c >= '0' && c <= '9'
-          || (base == 16 && c >= 'a' && c <= 'f')
-          || (base == 16 && c >= 'A' && c <= 'F');
-      if (!digit) {
-        break;
+      int start = j;
+      while (j < text.length() && isBaseDigit(text.charAt(j), base)) {
+        j++;
       }
-      j++;
+      if (j == start) {
+        return null;
+      }
+      value = baseValue(text.substring(start, j), base);
+    } else if (text.length() > 1 && text.charAt(0) == '0' && isDecDigit(text.charAt(1))) {
+      j = 1;
+      while (j < text.length() && isOctDigit(text.charAt(j))) {
+        j++;
+      }
+      if (j == 1 || (j < text.length() && isDecDigit(text.charAt(j)))) {
+        return null;
+      }
+      value = baseValue(text.substring(1, j), 8);
+    } else {
+      j = 0;
+      while (j < text.length() && isDecDigit(text.charAt(j))) {
+        j++;
+      }
+      if (j == 0) {
+        return null;
+      }
+      value = baseValue(text.substring(0, j), 10);
     }
-    if (j == start) {
+    int end = suffixEnd(text, j);
+    if (end < 0) {
       return null;
     }
-    String digits = text.substring(base == 16 ? start : 0, j);
+    return new String[] {value.toString(), text.substring(end)};
+  }
+
+  /** Whether a character is a decimal digit. */
+  static boolean isDecDigit(char c) {
+    return c >= '0' && c <= '9';
+  }
+
+  /** Whether a character is an octal digit. */
+  static boolean isOctDigit(char c) {
+    return c >= '0' && c <= '7';
+  }
+
+  /** Whether a character is a digit in the given radix. */
+  static boolean isBaseDigit(char c, int base) {
+    if (c >= '0' && c <= '9') {
+      return c < '0' + base;
+    }
+    if (base == 16 && c >= 'a' && c <= 'f') {
+      return true;
+    }
+    return base == 16 && c >= 'A' && c <= 'F';
+  }
+
+  /** Whether a character continues an integer suffix run ({@code U} / {@code L}). */
+  static boolean isGateSuffix(char c) {
+    return c == 'u' || c == 'U' || c == 'l' || c == 'L';
+  }
+
+  /**
+   * End offset of the integer suffix run opening at {@code j}, or
+   * {@code -1} when the suffix glues to an identifier character.
+   */
+  static int suffixEnd(String text, int j) {
+    int k = j;
+    while (k < text.length() && isGateSuffix(text.charAt(k))) {
+      k++;
+    }
+    if (k < text.length() && isGateIdentChar(text.charAt(k))) {
+      return -1;
+    }
+    return k;
+  }
+
+  /** Values an all-digit string in the given radix. */
+  static BigInteger baseValue(String digits, int base) {
     BigInteger value = BigInteger.ZERO;
     BigInteger radix = BigInteger.valueOf(base);
     for (int k = 0; k < digits.length(); k++) {
-      char c = digits.charAt(k);
-      int digit = c <= '9' ? c - '0'
-          : (c <= 'F' ? c - 'A' + 10 : c - 'a' + 10);
-      value = value.multiply(radix).add(BigInteger.valueOf(digit));
+      value = value.multiply(radix).add(BigInteger.valueOf(digitVal(digits.charAt(k))));
     }
-    return new String[] {value.toString(), text.substring(j)};
+    return value;
+  }
+
+  /** Values one radix digit. */
+  static int digitVal(char c) {
+    if (c <= '9') {
+      return c - '0';
+    }
+    if (c <= 'F') {
+      return c - 'A' + 10;
+    }
+    return c - 'a' + 10;
   }
 
   /**
@@ -1956,21 +2140,24 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    * (which would hang the evaluator), and trailing tokens all fail
    * (null).
    */
-  static BigInteger evalGateToks(List<GateTok> toks) {
+  static GateOutcome evalGateToks(List<GateTok> toks) {
     int[] pos = {0};
-    BigInteger value = parseGateOr(toks, pos);
-    if (value == null || pos[0] != toks.size()) {
-      return null;
+    GateOutcome value = parseGateOr(toks, pos);
+    if (value == null) {
+      return gateUndecided();
+    }
+    if (pos[0] != toks.size()) {
+      return value.kind() == GateOutcome.ERR ? value : gateUndecided();
     }
     return value;
   }
 
   /** One left-associative binary level over the next-higher level. */
-  static BigInteger parseGateBinary(
+  static GateOutcome parseGateBinary(
       List<GateTok> toks, int[] pos,
-      java.util.function.BiFunction<List<GateTok>, int[], BigInteger> sub,
+      java.util.function.BiFunction<List<GateTok>, int[], GateOutcome> sub,
       Set<String> ops) {
-    BigInteger lhs = sub.apply(toks, pos);
+    GateOutcome lhs = sub.apply(toks, pos);
     if (lhs == null) {
       return null;
     }
@@ -1980,90 +2167,196 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
         return lhs;
       }
       pos[0]++;
-      BigInteger rhs = sub.apply(toks, pos);
+      GateOutcome rhs = sub.apply(toks, pos);
       if (rhs == null) {
         return null;
       }
-      lhs = applyGateOp(tok.op(), lhs, rhs);
-      if (lhs == null) {
-        return null;
-      }
+      lhs = combineGateOp(tok.op(), lhs, rhs);
     }
     return lhs;
   }
 
-  static BigInteger parseGateOr(List<GateTok> toks, int[] pos) {
-    return parseGateBinary(toks, pos,
-        PureThPhaseHook::parseGateAnd, Set.of("||"));
+  /**
+   * Combines one binary operator over two outcomes: an error on
+   * either side stays an error, an undecided side without an error
+   * stays undecided, and two values apply the operator. Division and
+   * remainder by zero on two values raise the live CPP error with the
+   * oracle's own words.
+   */
+  static GateOutcome combineGateOp(String op, GateOutcome lhs, GateOutcome rhs) {
+    if (lhs.kind() == GateOutcome.ERR) {
+      return lhs;
+    }
+    if (rhs.kind() == GateOutcome.ERR) {
+      return rhs;
+    }
+    if (lhs.kind() == GateOutcome.UNDECIDED || rhs.kind() == GateOutcome.UNDECIDED) {
+      return gateUndecided();
+    }
+    return applyGateOp(op, lhs.value(), rhs.value());
   }
 
-  static BigInteger parseGateAnd(List<GateTok> toks, int[] pos) {
-    return parseGateBinary(toks, pos,
-        PureThPhaseHook::parseGateBitOr, Set.of("&&"));
+  /**
+   * Lowest precedence level ({@code ||}), left-associative with
+   * strict right-hand short-circuiting: a nonzero left side decides
+   * without evaluating the right side, exactly as the oracle does.
+   */
+  static GateOutcome parseGateOr(List<GateTok> toks, int[] pos) {
+    GateOutcome lhs = parseGateAnd(toks, pos);
+    if (lhs == null) {
+      return null;
+    }
+    while (pos[0] < toks.size()) {
+      GateTok tok = toks.get(pos[0]);
+      if (tok.kind() != GateTok.OP || !tok.op().equals("||")) {
+        return lhs;
+      }
+      pos[0]++;
+      GateOutcome rhs = parseGateAnd(toks, pos);
+      if (rhs == null) {
+        return null;
+      }
+      lhs = orOutcome(lhs, rhs);
+    }
+    return lhs;
   }
 
-  static BigInteger parseGateBitOr(List<GateTok> toks, int[] pos) {
+  /** Combines one {@code ||} step with short-circuiting. */
+  static GateOutcome orOutcome(GateOutcome lhs, GateOutcome rhs) {
+    if (lhs.kind() == GateOutcome.ERR) {
+      return lhs;
+    }
+    if (lhs.kind() == GateOutcome.UNDECIDED) {
+      return gateUndecided();
+    }
+    if (!lhs.value().equals(BigInteger.ZERO)) {
+      return gateVal(BigInteger.ONE);
+    }
+    return rhs;
+  }
+
+  /**
+   * {@code &&} binds tighter than {@code ||}: a zero left side
+   * decides without evaluating the right side, exactly as the oracle
+   * does.
+   */
+  static GateOutcome parseGateAnd(List<GateTok> toks, int[] pos) {
+    GateOutcome lhs = parseGateBitOr(toks, pos);
+    if (lhs == null) {
+      return null;
+    }
+    while (pos[0] < toks.size()) {
+      GateTok tok = toks.get(pos[0]);
+      if (tok.kind() != GateTok.OP || !tok.op().equals("&&")) {
+        return lhs;
+      }
+      pos[0]++;
+      GateOutcome rhs = parseGateBitOr(toks, pos);
+      if (rhs == null) {
+        return null;
+      }
+      lhs = andOutcome(lhs, rhs);
+    }
+    return lhs;
+  }
+
+  /** Combines one {@code &&} step with short-circuiting. */
+  static GateOutcome andOutcome(GateOutcome lhs, GateOutcome rhs) {
+    if (lhs.kind() == GateOutcome.ERR) {
+      return lhs;
+    }
+    if (lhs.kind() == GateOutcome.UNDECIDED) {
+      return gateUndecided();
+    }
+    if (lhs.value().equals(BigInteger.ZERO)) {
+      return gateVal(BigInteger.ZERO);
+    }
+    return rhs;
+  }
+
+  static GateOutcome parseGateBitOr(List<GateTok> toks, int[] pos) {
     return parseGateBinary(toks, pos,
         PureThPhaseHook::parseGateBitXor, Set.of("|"));
   }
 
-  static BigInteger parseGateBitXor(List<GateTok> toks, int[] pos) {
+  static GateOutcome parseGateBitXor(List<GateTok> toks, int[] pos) {
     return parseGateBinary(toks, pos,
         PureThPhaseHook::parseGateBitAnd, Set.of("^"));
   }
 
-  static BigInteger parseGateBitAnd(List<GateTok> toks, int[] pos) {
+  static GateOutcome parseGateBitAnd(List<GateTok> toks, int[] pos) {
     return parseGateBinary(toks, pos,
         PureThPhaseHook::parseGateEq, Set.of("&"));
   }
 
-  static BigInteger parseGateEq(List<GateTok> toks, int[] pos) {
+  static GateOutcome parseGateEq(List<GateTok> toks, int[] pos) {
     return parseGateBinary(toks, pos,
         PureThPhaseHook::parseGateRel, Set.of("==", "!="));
   }
 
-  static BigInteger parseGateRel(List<GateTok> toks, int[] pos) {
+  static GateOutcome parseGateRel(List<GateTok> toks, int[] pos) {
     return parseGateBinary(toks, pos,
         PureThPhaseHook::parseGateShift, Set.of("<=", ">=", "<", ">"));
   }
 
-  static BigInteger parseGateShift(List<GateTok> toks, int[] pos) {
+  static GateOutcome parseGateShift(List<GateTok> toks, int[] pos) {
     return parseGateBinary(toks, pos,
         PureThPhaseHook::parseGateAdd, Set.of("<<", ">>"));
   }
 
-  static BigInteger parseGateAdd(List<GateTok> toks, int[] pos) {
+  static GateOutcome parseGateAdd(List<GateTok> toks, int[] pos) {
     return parseGateBinary(toks, pos,
         PureThPhaseHook::parseGateMul, Set.of("+", "-"));
   }
 
-  static BigInteger parseGateMul(List<GateTok> toks, int[] pos) {
+  static GateOutcome parseGateMul(List<GateTok> toks, int[] pos) {
     return parseGateBinary(toks, pos,
         PureThPhaseHook::parseGateUnary, Set.of("*", "/", "%"));
   }
 
-  /** Unary operators, parentheses, and numbers. */
-  static BigInteger parseGateUnary(List<GateTok> toks, int[] pos) {
+  /**
+   * Unary operators, parentheses, numbers, and unknowns. An unknown
+   * identifier on an evaluated path keeps the outcome undecided;
+   * operators propagate errors and undecided through.
+   */
+  static GateOutcome parseGateUnary(List<GateTok> toks, int[] pos) {
     if (pos[0] >= toks.size()) {
       return null;
     }
     GateTok tok = toks.get(pos[0]);
     if (tok.kind() == GateTok.OP && tok.op().equals("!")) {
       pos[0]++;
-      BigInteger value = parseGateUnary(toks, pos);
-      return value == null
-          ? null
-          : (value.equals(BigInteger.ZERO) ? BigInteger.ONE : BigInteger.ZERO);
+      GateOutcome value = parseGateUnary(toks, pos);
+      if (value == null) {
+        return null;
+      }
+      if (value.kind() != GateOutcome.VAL) {
+        return value;
+      }
+      return value.value().equals(BigInteger.ZERO)
+          ? gateVal(BigInteger.ONE) : gateVal(BigInteger.ZERO);
     }
     if (tok.kind() == GateTok.OP && tok.op().equals("~")) {
       pos[0]++;
-      BigInteger value = parseGateUnary(toks, pos);
-      return value == null ? null : value.not();
+      GateOutcome value = parseGateUnary(toks, pos);
+      if (value == null) {
+        return null;
+      }
+      if (value.kind() != GateOutcome.VAL) {
+        return value;
+      }
+      return gateVal(value.value().not());
     }
     if (tok.kind() == GateTok.OP && tok.op().equals("-")) {
       pos[0]++;
-      BigInteger value = parseGateUnary(toks, pos);
-      return value == null ? null : value.negate();
+      GateOutcome value = parseGateUnary(toks, pos);
+      if (value == null) {
+        return null;
+      }
+      if (value.kind() != GateOutcome.VAL) {
+        return value;
+      }
+      return gateVal(value.value().negate());
     }
     if (tok.kind() == GateTok.OP && tok.op().equals("+")) {
       pos[0]++;
@@ -2071,7 +2364,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     }
     if (tok.kind() == GateTok.LPAREN) {
       pos[0]++;
-      BigInteger value = parseGateOr(toks, pos);
+      GateOutcome value = parseGateOr(toks, pos);
       if (value == null
           || pos[0] >= toks.size()
           || toks.get(pos[0]).kind() != GateTok.RPAREN) {
@@ -2082,53 +2375,61 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     }
     if (tok.kind() == GateTok.NUM) {
       pos[0]++;
-      return tok.num();
+      return gateVal(tok.num());
+    }
+    if (tok.kind() == GateTok.UNKNOWN) {
+      pos[0]++;
+      return gateUndecided();
     }
     return null;
   }
 
   /**
-   * Applies one binary operator. Shifts and division mirror the
-   * native oracle: truncating division, arithmetic right shifts,
-   * and no negative shifts.
+   * Applies one binary operator to two values. Shifts and division
+   * mirror the oracle: truncating division, arithmetic right shifts,
+   * and no materialised gigantic shifts (those stay undecided).
    */
-  static BigInteger applyGateOp(String op, BigInteger lhs, BigInteger rhs) {
+  static GateOutcome applyGateOp(String op, BigInteger lhs, BigInteger rhs) {
     return switch (op) {
       case "||" -> (!lhs.equals(BigInteger.ZERO) || !rhs.equals(BigInteger.ZERO))
-          ? BigInteger.ONE : BigInteger.ZERO;
+          ? gateVal(BigInteger.ONE) : gateVal(BigInteger.ZERO);
       case "&&" -> (!lhs.equals(BigInteger.ZERO) && !rhs.equals(BigInteger.ZERO))
-          ? BigInteger.ONE : BigInteger.ZERO;
-      case "|" -> lhs.or(rhs);
-      case "^" -> lhs.xor(rhs);
-      case "&" -> lhs.and(rhs);
-      case "==" -> lhs.equals(rhs) ? BigInteger.ONE : BigInteger.ZERO;
-      case "!=" -> lhs.equals(rhs) ? BigInteger.ZERO : BigInteger.ONE;
-      case "<" -> lhs.compareTo(rhs) < 0 ? BigInteger.ONE : BigInteger.ZERO;
-      case "<=" -> lhs.compareTo(rhs) <= 0 ? BigInteger.ONE : BigInteger.ZERO;
-      case ">" -> lhs.compareTo(rhs) > 0 ? BigInteger.ONE : BigInteger.ZERO;
-      case ">=" -> lhs.compareTo(rhs) >= 0 ? BigInteger.ONE : BigInteger.ZERO;
+          ? gateVal(BigInteger.ONE) : gateVal(BigInteger.ZERO);
+      case "|" -> gateVal(lhs.or(rhs));
+      case "^" -> gateVal(lhs.xor(rhs));
+      case "&" -> gateVal(lhs.and(rhs));
+      case "==" -> gateVal(lhs.equals(rhs) ? BigInteger.ONE : BigInteger.ZERO);
+      case "!=" -> gateVal(lhs.equals(rhs) ? BigInteger.ZERO : BigInteger.ONE);
+      case "<" -> gateVal(lhs.compareTo(rhs) < 0 ? BigInteger.ONE : BigInteger.ZERO);
+      case "<=" -> gateVal(lhs.compareTo(rhs) <= 0 ? BigInteger.ONE : BigInteger.ZERO);
+      case ">" -> gateVal(lhs.compareTo(rhs) > 0 ? BigInteger.ONE : BigInteger.ZERO);
+      case ">=" -> gateVal(lhs.compareTo(rhs) >= 0 ? BigInteger.ONE : BigInteger.ZERO);
       case "<<" -> shiftGate(lhs, rhs, true);
       case ">>" -> shiftGate(lhs, rhs, false);
-      case "+" -> lhs.add(rhs);
-      case "-" -> lhs.subtract(rhs);
-      case "*" -> lhs.multiply(rhs);
-      case "/" -> rhs.equals(BigInteger.ZERO) ? null : lhs.divide(rhs);
-      case "%" -> rhs.equals(BigInteger.ZERO) ? null : lhs.remainder(rhs);
-      default -> null;
+      case "+" -> gateVal(lhs.add(rhs));
+      case "-" -> gateVal(lhs.subtract(rhs));
+      case "*" -> gateVal(lhs.multiply(rhs));
+      case "/" -> rhs.equals(BigInteger.ZERO)
+          ? gateErr("division by zero in preprocessor expression")
+          : gateVal(lhs.divide(rhs));
+      case "%" -> rhs.equals(BigInteger.ZERO)
+          ? gateErr("remainder by zero in preprocessor expression")
+          : gateVal(lhs.remainder(rhs));
+      default -> gateUndecided();
     };
   }
 
   /**
-   * Shifts with the oracle's failure modes: a negative shift is an
-   * error, and a gigantic shift (which would hang the evaluator)
-   * stays undecided instead.
+   * Shifts with the oracle's failure modes: a negative or gigantic
+   * shift (which would hang the evaluator) stays undecided instead.
+   * Right shifts are arithmetic, like the oracle's.
    */
-  static BigInteger shiftGate(BigInteger lhs, BigInteger rhs, boolean left) {
+  static GateOutcome shiftGate(BigInteger lhs, BigInteger rhs, boolean left) {
     if (rhs.signum() < 0 || rhs.compareTo(BigInteger.valueOf(1024)) > 0) {
-      return null;
+      return gateUndecided();
     }
     int count = rhs.intValue();
-    return left ? lhs.shiftLeft(count) : lhs.shiftRight(count);
+    return gateVal(left ? lhs.shiftLeft(count) : lhs.shiftRight(count));
   }
 
   /** Parses a macro name at the head: {@code [name, rest]}, or null. */
@@ -2829,23 +3130,36 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   }
 
   /**
-   * Blanks sandboxed {@code qAddDependentFile "path"} occurrences
-   * (with spaces, preserving length so neighbors cannot fuse).
-   * Anything else -- a non-literal argument, an out-of-sandbox path,
-   * or a bare mention -- stays visible and fails closed through the
-   * banned table. See Note [PureTH Slice 6 quasiquote directions and
-   * header defines] in {@code
-   * GhcJvm.Frontend.PureThSplice}.
+   * Blanks sandboxed dependency registrations ({@code
+   * qAddDependentFile} or the unqualified {@code addDependentFile}
+   * applied to a string literal that stays inside the sandbox) with
+   * spaces, preserving length so neighbors cannot fuse. Anything
+   * else -- a non-literal argument, an out-of-sandbox path, or a
+   * bare mention -- stays visible and fails closed through the
+   * banned table. Runs on the unmasked source: the lexeme mask
+   * blanks string quotes, so stripping after expansion could never
+   * match (the Slice 6 regression Slice 13 repairs); the callers
+   * strip first and expand over spaces. See Note [PureTH Slice 6
+   * quasiquote directions and header defines] and See Note [PureTH
+   * Slice 13 radix literals, short-circuit, and decl splices] in
+   * {@code GhcJvm.Frontend.PureThSplice}.
    */
   static String stripSandboxedDeps(String source) {
     Objects.requireNonNull(source, "source");
-    String token = "qAddDependentFile";
+    List<String> tokens = List.of("qAddDependentFile", "addDependentFile");
     StringBuilder out = new StringBuilder(source.length());
     int i = 0;
     while (i < source.length()) {
-      if (source.startsWith(token, i) && boundaryBefore(source, i)
-          && boundaryAfter(source, i + token.length())) {
-        int end = blankedEnd(source, i + token.length());
+      String hit = null;
+      for (String token : tokens) {
+        if (source.startsWith(token, i) && boundaryBefore(source, i)
+            && boundaryAfter(source, i + token.length())) {
+          hit = token;
+          break;
+        }
+      }
+      if (hit != null) {
+        int end = blankedEnd(source, i + hit.length());
         if (end >= 0) {
           for (int k = i; k < end; k++) {
             out.append(' ');
@@ -2950,7 +3264,12 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
           "live CPP stops the build (" + error.get() + ");"
               + " select a supported configuration or remove the directive instead"));
     }
-    String gate = stripSandboxedDeps(expandCppForGate(predefined, source));
+    // Sandboxed dependency registrations blank on the unmasked source
+    // first: the lexeme mask blanks string quotes, so stripping after
+    // expansion could never match. See Note [PureTH Slice 13 radix
+    // literals, short-circuit, and decl splices] in {@code
+    // GhcJvm.Frontend.PureThSplice}.
+    String gate = expandCppForGate(predefined, stripSandboxedDeps(source));
     for (BannedToken banned : BANNED_TOKENS) {
       if (tokenHit(banned.token(), gate)) {
         return Optional.of(
@@ -3968,6 +4287,17 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   static List<String> pureReifyQueriesForCheck() {
     return List.copyOf(PURE_REIFY_QUERIES);
+  }
+
+  /**
+   * Declaration-splice vocabulary covered by Slice 13, for the check
+   * harness. The returned list is a copy; mutating it never affects
+   * the gate. See Note [PureTH Slice 13 radix literals,
+   * short-circuit, and decl splices] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  static List<String> pureDeclSplicesForCheck() {
+    return List.copyOf(PURE_DECL_SPLICES);
   }
 
   /**

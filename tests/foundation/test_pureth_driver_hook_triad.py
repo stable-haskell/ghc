@@ -325,7 +325,7 @@ class JavaPureThPhaseHook(unittest.TestCase):
                 capture_output=True, text=True, timeout=300)
         self.assertEqual(run.returncode, 0,
                          "Java check failed:\n" + run.stderr[-4000:])
-        self.assertIn("PureThPhaseHookCheck: 6/6 legs green", run.stdout.splitlines())
+        self.assertIn("PureThPhaseHookCheck: 7/7 legs green", run.stdout.splitlines())
         self.assertNotIn("iserv", run.stdout.replace("(no iserv)", ""),
                          "no interpreter round-trip outside attribution")
 

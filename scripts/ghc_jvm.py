@@ -1458,6 +1458,7 @@ PURETH_BANNED_TOKENS: tuple[tuple[str, str], ...] = (
     ("CatRunIO", "qRunIO"),
     ("CatRunIO", "qAddModFinalizer"),
     ("CatFileIO", "qAddDependentFile"),
+    ("CatFileIO", "addDependentFile"),
     ("CatFileIO", "qAddTempFile"),
     ("CatFileIO", "qAddForeignFile"),
     ("CatFileIO", "qAddForeignFilePath"),
@@ -1641,10 +1642,10 @@ def _pureth_is_sandboxed_dep(path: str) -> bool:
 
 
 def _pureth_strip_sandboxed_deps(source: str) -> str:
-    """Blank sandboxed ``qAddDependentFile "path"`` occurrences (mirrors
-    ``stripSandboxedDeps``); anything else stays visible and fails
-    closed through the banned table."""
-    sym = "qAddDependentFile"
+    """Blank sandboxed ``qAddDependentFile`` / ``addDependentFile``
+    ``"path"`` occurrences (mirrors ``stripSandboxedDeps``); anything
+    else stays visible and fails closed through the banned table."""
+    syms = ("qAddDependentFile", "addDependentFile")
 
     def is_tok(ch: str | None) -> bool:
         return ch is not None and _pureth_is_token_char(ch)
@@ -1652,7 +1653,8 @@ def _pureth_strip_sandboxed_deps(source: str) -> str:
     out: list[str] = []
     i = 0
     while i < len(source):
-        if source.startswith(sym, i) \
+        sym = next((s for s in syms if source.startswith(s, i)), "")
+        if sym \
                 and not is_tok(source[i - 1] if i > 0 else None) \
                 and not is_tok(source[i + len(sym)] if i + len(sym) < len(source) else None):
             j = i + len(sym)

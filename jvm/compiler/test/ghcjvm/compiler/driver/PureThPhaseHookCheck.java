@@ -40,7 +40,8 @@ public final class PureThPhaseHookCheck {
       blessedQuotersPassUnknownRefuses();
       boundariesAndChaining();
       refusesClosedEndToEnd(scratch);
-      System.out.println("PureThPhaseHookCheck: 6/6 legs green");
+      slice13RadixShortCircuitAndDeclSplices();
+      System.out.println("PureThPhaseHookCheck: 7/7 legs green");
     } finally {
       deleteTree(scratch);
     }
@@ -238,6 +239,76 @@ public final class PureThPhaseHookCheck {
                 new DriverPhaseHooks.FrontendStageContext(missing))).isEmpty(),
         "missing file defers to the frontend diagnostic");
     System.out.println("impure build refused end to end: " + refused.message());
+  }
+
+  /**
+   * Slice 13: radix and suffixed literals decide by value, strict
+   * right-hand short-circuiting suppresses unevaluated div-zero and
+   * unknowns, evaluated div-zero fails closed under {@code
+   * CatCppError}, declaration splices with fresh names and sandboxed
+   * dependencies pass, and the {@code addDependentFile} alias refuses
+   * exactly like {@code qAddDependentFile}. See Note [PureTH Slice 13
+   * radix literals, short-circuit, and decl splices] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  private static void slice13RadixShortCircuitAndDeclSplices() {
+    PureThPhaseHook.CppDefineEnv empty = new PureThPhaseHook.CppDefineEnv();
+    assertEquals(Boolean.TRUE, PureThPhaseHook.evalGateIf(empty, "0x10 == 16"), "hex decides");
+    assertEquals(Boolean.TRUE, PureThPhaseHook.evalGateIf(empty, "010 == 8"), "octal decides");
+    assertEquals(Boolean.TRUE, PureThPhaseHook.evalGateIf(empty, "0b101 == 5"), "binary decides");
+    assertEquals(Boolean.TRUE, PureThPhaseHook.evalGateIf(empty, "1U == 1"), "U suffix decides");
+    assertEquals(Boolean.TRUE, PureThPhaseHook.evalGateIf(empty, "1L == 1"), "L suffix decides");
+    assertEquals(Boolean.TRUE, PureThPhaseHook.evalGateIf(empty, "1UL == 1"), "UL suffix decides");
+    assertEquals(Boolean.TRUE, PureThPhaseHook.evalGateIf(empty, "0xFFul == 255"), "hex suffix decides");
+    assertEquals(Boolean.TRUE, PureThPhaseHook.evalGateIf(empty, "~0 == -1"), "complement decides");
+    assertEquals(Boolean.TRUE, PureThPhaseHook.evalGateIf(empty, "(1 << 3) == 8"), "shift left decides");
+    assertEquals(Boolean.TRUE, PureThPhaseHook.evalGateIf(empty, "(8 >> 2) == 2"), "shift right decides");
+    assertEquals(Boolean.TRUE, PureThPhaseHook.evalGateIf(empty, "(0xF0 & 0x0F) == 0"), "and decides");
+    assertEquals(Boolean.TRUE, PureThPhaseHook.evalGateIf(empty, "(0xF0 | 0x0F) == 0xFF"), "or decides");
+    assertEquals(Boolean.TRUE, PureThPhaseHook.evalGateIf(empty, "(0xFF ^ 0x0F) == 0xF0"), "xor decides");
+    assertEquals(Boolean.FALSE, PureThPhaseHook.evalGateIf(empty, "0 && (1/0)"),
+        "short-circuit && suppresses div-zero");
+    assertEquals(Boolean.TRUE, PureThPhaseHook.evalGateIf(empty, "1 || (1/0)"),
+        "short-circuit || suppresses div-zero");
+    assertEquals(Boolean.FALSE, PureThPhaseHook.evalGateIf(empty, "0 && NOPE13X"),
+        "short-circuit && suppresses unknowns");
+    assertEquals(Boolean.TRUE, PureThPhaseHook.evalGateIf(empty, "1 || NOPE13X"),
+        "short-circuit || suppresses unknowns");
+    assertTrue(PureThPhaseHook.evalGateIfError(empty, "1 && (1/0)") != null
+        && PureThPhaseHook.evalGateIfError(empty, "1 && (1/0)").contains("division by zero"),
+        "evaluated div-zero names the live CPP error");
+    assertTrue(PureThPhaseHook.evalGateIfError(empty, "0 || (1 % 0)") != null
+        && PureThPhaseHook.evalGateIfError(empty, "0 || (1 % 0)").contains("remainder by zero"),
+        "evaluated remainder-by-zero names the live CPP error");
+    assertTrue(PureThPhaseHook.evalGateIfError(empty, "0 && (1/0)") == null,
+        "short-circuited div-zero raises nothing");
+    assertTrue(PureThPhaseHook.evalGateIfError(empty, "NOPE13X + 1") == null,
+        "unknowns raise no error");
+    assertTrue(PureThPhaseHook.evaluateSource("M",
+        "module M where\nimport Language.Haskell.TH\n#if 010 == 8\ngood13 = $(litE (integerL 1))\n#else\nbad13 = $(runIO (return (LitE (IntegerL 7))))\n#endif\n")
+        .isEmpty(), "octal selects the pure branch");
+    assertTrue(PureThPhaseHook.evaluateSource("M",
+        "module M where\nimport Language.Haskell.TH\n#if 1 || (1/0)\ngood13 = $(litE (integerL 1))\n#else\nbad13 = $(runIO (return (LitE (IntegerL 7))))\n#endif\n")
+        .isEmpty(), "short-circuit || selects the pure branch");
+    Optional<DriverPhaseHooks.HookRefusal> divRefused = PureThPhaseHook.evaluateSource("M",
+        "module M where\nimport Language.Haskell.TH\n#if 1 && (1/0)\ngood13 = $(litE (integerL 1))\n#else\ngood13b = $(litE (integerL 2))\n#endif\n");
+    assertTrue(divRefused.isPresent(), "evaluated div-zero refuses");
+    assertTrue(divRefused.get().reason().contains("CatCppError"), "div-zero names CatCppError");
+    assertTrue(divRefused.get().reason().contains("no iserv"), "div-zero stays hermetic");
+    assertTrue(PureThPhaseHook.evaluateSource("M",
+        "module M where\nimport Language.Haskell.TH\n$(do { ds <- [d| thing13 :: Int\n thing13 = 40 + 2 |]; return ds })\n")
+        .isEmpty(), "declaration splice passes");
+    assertTrue(PureThPhaseHook.evaluateSource("M",
+        "module M where\nimport Language.Haskell.TH\nval13 = $(do { n <- qNewName \"fresh13\"; m <- newName \"fresh13b\"; addDependentFile \"dep13.txt\"; litE (integerL 1) })\n")
+        .isEmpty(), "fresh names with sandboxed alias pass");
+    Optional<DriverPhaseHooks.HookRefusal> aliasRefused = PureThPhaseHook.evaluateSource("M",
+        "module M where\nimport Language.Haskell.TH\nval13 = $(do { addDependentFile \"../evil.txt\"; litE (integerL 1) })\n");
+    assertTrue(aliasRefused.isPresent(), "traversal alias refuses");
+    assertTrue(aliasRefused.get().reason().contains("CatFileIO"), "traversal names CatFileIO");
+    assertTrue(aliasRefused.get().reason().contains("addDependentFile"), "traversal names the alias");
+    assertEquals(List.of("qNewName", "newName", "addDependentFile"),
+        PureThPhaseHook.pureDeclSplicesForCheck(), "decl-splice vocabulary named");
+    System.out.println("radix, short-circuit, and decl splices agree on both sides");
   }
 
   private static SourceDriver.Request fastRequestAt(Path scratch, Path output) {
