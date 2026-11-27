@@ -57,14 +57,14 @@
     "p0_ready": 2,
     "p0_unblockers": 3
   },
-  "commits_14d": 948,
-  "commits_24h": 210,
-  "commits_28d": 1725,
-  "commits_56d": 4925,
-  "commits_72h": 386,
-  "commits_7d": 638,
-  "commits_90d": 6882,
-  "commits_since_start": 7421,
+  "commits_14d": 949,
+  "commits_24h": 211,
+  "commits_28d": 1726,
+  "commits_56d": 4926,
+  "commits_72h": 387,
+  "commits_7d": 639,
+  "commits_90d": 6883,
+  "commits_since_start": 7422,
   "daily_56d": [
     {
       "count": 15,
@@ -287,7 +287,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 167,
+      "count": 168,
       "day": "2026-11-27"
     }
   ],
@@ -649,7 +649,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 167,
+      "count": 168,
       "day": "2026-11-27"
     }
   ],
@@ -1051,7 +1051,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 167,
+      "count": 168,
       "day": "2026-11-27"
     }
   ],
@@ -1110,8 +1110,8 @@
     "total": 378
   },
   "gantt": {
-    "anchor_epoch": 1795768800,
-    "anchor_utc": "2026-11-27 08:40 UTC",
+    "anchor_epoch": 1795768920,
+    "anchor_utc": "2026-11-27 08:42 UTC",
     "items": [
       {
         "cal_factor": 1.0,
@@ -1437,7 +1437,7 @@
     "past_items": [
       {
         "actual_min": 29,
-        "end_min": -356,
+        "end_min": -358,
         "est_min": 40,
         "id": "stackage-ffi",
         "is_critical": false,
@@ -1451,11 +1451,11 @@
         "title": "stackage-ffi",
         "track_id": "stackage-conformance",
         "track_title": "stackage-conformance",
-        "window": "-6h00m -> -5h56m"
+        "window": "-6h00m -> -5h58m"
       },
       {
         "actual_min": 252,
-        "end_min": -278,
+        "end_min": -280,
         "est_min": 120,
         "id": "jvm-temurin-normal-j8",
         "is_critical": false,
@@ -1469,11 +1469,11 @@
         "title": "jvm-temurin-normal-j8",
         "track_id": "testsuite-pixel",
         "track_title": "testsuite-pixel",
-        "window": "-6h00m -> -4h38m"
+        "window": "-6h00m -> -4h40m"
       },
       {
         "actual_min": 355,
-        "end_min": -65,
+        "end_min": -67,
         "est_min": 150,
         "id": "jvm-temurin-optasm-j8",
         "is_critical": false,
@@ -1487,205 +1487,205 @@
         "title": "jvm-temurin-optasm-j8",
         "track_id": "testsuite-pixel",
         "track_title": "testsuite-pixel",
-        "window": "-6h00m -> -1h05m"
+        "window": "-6h00m -> -1h07m"
       },
       {
         "actual_min": 24,
-        "end_min": -324,
+        "end_min": -326,
         "est_min": 30,
         "id": "cas-default-on",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-1",
         "priority": "DONE",
-        "ready_min": -348,
+        "ready_min": -350,
         "resource_class": "M",
-        "start_min": -348,
+        "start_min": -350,
         "state": "DONE",
         "title": "cas-default-on",
         "track_id": "cas-declscc",
         "track_title": "cas-declscc",
-        "window": "-5h48m -> -5h24m"
+        "window": "-5h50m -> -5h26m"
       },
       {
         "actual_min": 26,
-        "end_min": -322,
+        "end_min": -324,
         "est_min": 45,
         "id": "pkgcas-dynamic-too",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-2",
         "priority": "DONE",
-        "ready_min": -348,
+        "ready_min": -350,
         "resource_class": "M",
-        "start_min": -348,
+        "start_min": -350,
         "state": "DONE",
         "title": "pkgcas-dynamic-too",
         "track_id": "zero-io-pkg-cas",
         "track_title": "zero-io-pkg-cas",
-        "window": "-5h48m -> -5h22m"
+        "window": "-5h50m -> -5h24m"
       },
       {
         "actual_min": 27,
-        "end_min": -321,
+        "end_min": -323,
         "est_min": 30,
         "id": "flag-shellcheck",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-3",
         "priority": "DONE",
-        "ready_min": -348,
+        "ready_min": -350,
         "resource_class": "M",
-        "start_min": -348,
+        "start_min": -350,
         "state": "DONE",
         "title": "flag-shellcheck",
         "track_id": "flagship-apps",
         "track_title": "flagship-apps",
-        "window": "-5h48m -> -5h21m"
+        "window": "-5h50m -> -5h23m"
       },
       {
         "actual_min": 28,
-        "end_min": -320,
+        "end_min": -322,
         "est_min": 25,
         "id": "ccs-qual-corpus",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-4",
         "priority": "DONE",
-        "ready_min": -348,
+        "ready_min": -350,
         "resource_class": "M",
-        "start_min": -348,
+        "start_min": -350,
         "state": "DONE",
         "title": "ccs-qual-corpus",
         "track_id": "ccs-profiling",
         "track_title": "ccs-profiling",
-        "window": "-5h48m -> -5h20m"
+        "window": "-5h50m -> -5h22m"
       },
       {
         "actual_min": 17,
-        "end_min": -284,
+        "end_min": -286,
         "est_min": 20,
         "id": "upstream-rebase-auditor",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-1",
         "priority": "DONE",
-        "ready_min": -301,
+        "ready_min": -303,
         "resource_class": "L",
-        "start_min": -301,
+        "start_min": -303,
         "state": "DONE",
         "title": "upstream-rebase-auditor",
         "track_id": "qual-consolidation",
         "track_title": "qual-consolidation",
-        "window": "-5h01m -> -4h44m"
+        "window": "-5h03m -> -4h46m"
       },
       {
         "actual_min": 19,
-        "end_min": -282,
+        "end_min": -284,
         "est_min": 30,
         "id": "perf-bignum-conc",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-2",
         "priority": "DONE",
-        "ready_min": -301,
+        "ready_min": -303,
         "resource_class": "M",
-        "start_min": -301,
+        "start_min": -303,
         "state": "DONE",
         "title": "perf-bignum-conc",
         "track_id": "jvm-performance",
         "track_title": "jvm-performance",
-        "window": "-5h01m -> -4h42m"
+        "window": "-5h03m -> -4h44m"
       },
       {
         "actual_min": 21,
-        "end_min": -280,
+        "end_min": -282,
         "est_min": 30,
         "id": "ppc64-ncg-slice2",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-3",
         "priority": "DONE",
-        "ready_min": -301,
+        "ready_min": -303,
         "resource_class": "M",
-        "start_min": -301,
+        "start_min": -303,
         "state": "DONE",
         "title": "ppc64-ncg-slice2",
         "track_id": "mstg-multibackend",
         "track_title": "mstg-multibackend",
-        "window": "-5h01m -> -4h40m"
+        "window": "-5h03m -> -4h42m"
       },
       {
         "actual_min": 22,
-        "end_min": -196,
+        "end_min": -198,
         "est_min": 30,
         "id": "perf-unwind",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-1",
         "priority": "DONE",
-        "ready_min": -218,
+        "ready_min": -220,
         "resource_class": "M",
-        "start_min": -218,
+        "start_min": -220,
         "state": "DONE",
         "title": "perf-unwind",
         "track_id": "jvm-performance",
         "track_title": "jvm-performance",
-        "window": "-3h38m -> -3h16m"
+        "window": "-3h40m -> -3h18m"
       },
       {
         "actual_min": 24,
-        "end_min": -194,
+        "end_min": -196,
         "est_min": 45,
         "id": "qual-unified",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-2",
         "priority": "DONE",
-        "ready_min": -218,
+        "ready_min": -220,
         "resource_class": "M",
-        "start_min": -218,
+        "start_min": -220,
         "state": "DONE",
         "title": "qual-unified",
         "track_id": "qual-consolidation",
         "track_title": "qual-consolidation",
-        "window": "-3h38m -> -3h14m"
+        "window": "-3h40m -> -3h16m"
       },
       {
         "actual_min": 26,
-        "end_min": -192,
+        "end_min": -194,
         "est_min": 35,
         "id": "pureth-pixel-unblock",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-3",
         "priority": "DONE",
-        "ready_min": -218,
+        "ready_min": -220,
         "resource_class": "M",
-        "start_min": -218,
+        "start_min": -220,
         "state": "DONE",
         "title": "pureth-pixel-unblock",
         "track_id": "pure-th",
         "track_title": "pure-th",
-        "window": "-3h38m -> -3h12m"
+        "window": "-3h40m -> -3h14m"
       },
       {
         "actual_min": 31,
-        "end_min": -187,
+        "end_min": -189,
         "est_min": 60,
         "id": "flag-cabal-pandoc",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-4",
         "priority": "DONE",
-        "ready_min": -218,
+        "ready_min": -220,
         "resource_class": "M",
-        "start_min": -218,
+        "start_min": -220,
         "state": "DONE",
         "title": "flag-cabal-pandoc",
         "track_id": "flagship-apps",
         "track_title": "flagship-apps",
-        "window": "-3h38m -> -3h07m"
+        "window": "-3h40m -> -3h09m"
       },
       {
         "actual_min": 185,
@@ -2048,7 +2048,7 @@
         "window": "-0h04m -> +0h00m"
       }
     ],
-    "projected_done_utc": "2026-11-28 04:40 UTC",
+    "projected_done_utc": "2026-11-28 04:42 UTC",
     "slots": {
       "local_h": 1,
       "local_lm": 6,
@@ -2056,8 +2056,8 @@
     },
     "total_work_min": 2783
   },
-  "generated_utc": "2026-11-27 08:40 UTC",
-  "head": "bf3420233",
+  "generated_utc": "2026-11-27 08:42 UTC",
+  "head": "6d7364ac1",
   "hourly_14d": {
     "2026-08-20T00": 0,
     "2026-08-20T01": 0,
@@ -4452,7 +4452,7 @@
     "2026-11-27T14": 14,
     "2026-11-27T15": 5,
     "2026-11-27T16": 6,
-    "2026-11-27T17": 7,
+    "2026-11-27T17": 8,
     "2026-11-27T18": 0,
     "2026-11-27T19": 0,
     "2026-11-27T20": 0,
@@ -6854,7 +6854,7 @@
     "2026-11-27T14": 14,
     "2026-11-27T15": 5,
     "2026-11-27T16": 6,
-    "2026-11-27T17": 7,
+    "2026-11-27T17": 8,
     "2026-11-27T18": 0,
     "2026-11-27T19": 0,
     "2026-11-27T20": 0,
@@ -9256,7 +9256,7 @@
     "2026-11-27T14": 14,
     "2026-11-27T15": 5,
     "2026-11-27T16": 6,
-    "2026-11-27T17": 7,
+    "2026-11-27T17": 8,
     "2026-11-27T18": 0,
     "2026-11-27T19": 0,
     "2026-11-27T20": 0,
@@ -9550,7 +9550,7 @@
       "hour": "2026-11-27T16"
     },
     {
-      "count": 7,
+      "count": 8,
       "hour": "2026-11-27T17"
     }
   ],
@@ -9762,6 +9762,15 @@
     "total": 10796
   },
   "recent_commits": [
+    {
+      "author": "Moritz Angermann",
+      "body": "",
+      "domain": "GEN",
+      "full_sha": "6d7364ac1cef791bfa2fffa66698985cad746b7e",
+      "sha": "6d7364ac1",
+      "subject": "docs(todo): check off 5 completed TODOs and classify remaining open items truthfully on dashboard",
+      "when": "2026-11-27 17:41"
+    },
     {
       "author": "Moritz Angermann",
       "body": "",
@@ -10076,15 +10085,6 @@
       "sha": "0ec88f94b",
       "subject": "feat(lane32): perf-bignum & perf-conc RTS fast-path verification & contention stress triad",
       "when": "2026-11-27 14:01"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Goal-0005-Category: none",
-      "domain": "CAS/IR",
-      "full_sha": "14108425f7b26f61c0d838e81ca86847b9793dde",
-      "sha": "14108425f",
-      "subject": "chore(integrate): reconcile cas-ghc-lib docstring, remove got-info-table, pin 21b baseline",
-      "when": "2026-11-27 13:36"
     }
   ],
   "remotes": {
@@ -11046,7 +11046,7 @@
   "worktrees": [
     {
       "ahead": 1,
-      "behind": 5,
+      "behind": 6,
       "branch": "feat/b26b-ghcd-pureth",
       "dirty": false,
       "head": "049c48333",
@@ -11058,7 +11058,7 @@
     },
     {
       "ahead": 4,
-      "behind": 22,
+      "behind": 23,
       "branch": "feat/b18-pixel-buckets",
       "dirty": true,
       "head": "6c51fb003",
@@ -11070,7 +11070,7 @@
     },
     {
       "ahead": 2,
-      "behind": 58,
+      "behind": 59,
       "branch": "feat/b17-canonical-and-th-cpp",
       "dirty": true,
       "head": "e41b41a5c",
@@ -11082,7 +11082,7 @@
     },
     {
       "ahead": 11,
-      "behind": 599,
+      "behind": 600,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -11094,7 +11094,7 @@
     },
     {
       "ahead": 1,
-      "behind": 3,
+      "behind": 4,
       "branch": "feat/dashboard-unstarted-todos",
       "dirty": false,
       "head": "9ffa205b1",
@@ -11106,7 +11106,7 @@
     },
     {
       "ahead": 2,
-      "behind": 5,
+      "behind": 6,
       "branch": "feat/b26b-w43-opt",
       "dirty": false,
       "head": "6f01fbf86",
@@ -11118,7 +11118,7 @@
     },
     {
       "ahead": 0,
-      "behind": 42,
+      "behind": 43,
       "branch": "feat/lane31-mb-dotnet-qual",
       "dirty": false,
       "head": "800be44a8",
@@ -11130,7 +11130,7 @@
     },
     {
       "ahead": 0,
-      "behind": 32,
+      "behind": 33,
       "branch": "feat/lane35-pkgcas-cpp-ci",
       "dirty": false,
       "head": "588d889e4",
@@ -11142,7 +11142,7 @@
     },
     {
       "ahead": 0,
-      "behind": 330,
+      "behind": 331,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -11154,7 +11154,7 @@
     },
     {
       "ahead": 0,
-      "behind": 800,
+      "behind": 801,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -11166,7 +11166,7 @@
     },
     {
       "ahead": 0,
-      "behind": 528,
+      "behind": 529,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -11178,7 +11178,7 @@
     },
     {
       "ahead": 1,
-      "behind": 296,
+      "behind": 297,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -11190,7 +11190,7 @@
     },
     {
       "ahead": 1,
-      "behind": 460,
+      "behind": 461,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -11202,7 +11202,7 @@
     },
     {
       "ahead": 1,
-      "behind": 32,
+      "behind": 33,
       "branch": "feat/lane36-pureth-pixel-unblock",
       "dirty": false,
       "head": "1e27b725d",
@@ -11214,7 +11214,7 @@
     },
     {
       "ahead": 1,
-      "behind": 32,
+      "behind": 33,
       "branch": "feat/lane38-qual-unified-ghc",
       "dirty": false,
       "head": "54e118352",
@@ -11226,7 +11226,7 @@
     },
     {
       "ahead": 1,
-      "behind": 286,
+      "behind": 287,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -11238,7 +11238,7 @@
     },
     {
       "ahead": 1,
-      "behind": 32,
+      "behind": 33,
       "branch": "feat/lane39-perf-unwind-stress",
       "dirty": false,
       "head": "dae791eb6",
@@ -11250,7 +11250,7 @@
     },
     {
       "ahead": 5,
-      "behind": 811,
+      "behind": 812,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -11262,7 +11262,7 @@
     },
     {
       "ahead": 1,
-      "behind": 32,
+      "behind": 33,
       "branch": "feat/lane40-flagship-cabal-pandoc",
       "dirty": false,
       "head": "b3223f2ea",
@@ -11274,7 +11274,7 @@
     },
     {
       "ahead": 1,
-      "behind": 296,
+      "behind": 297,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -11286,7 +11286,7 @@
     },
     {
       "ahead": 1,
-      "behind": 32,
+      "behind": 33,
       "branch": "feat/lane37-qual-flags-retire",
       "dirty": false,
       "head": "0315f5c30",
@@ -11298,7 +11298,7 @@
     },
     {
       "ahead": 1,
-      "behind": 460,
+      "behind": 461,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

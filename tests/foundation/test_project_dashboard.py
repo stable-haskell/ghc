@@ -2096,10 +2096,12 @@ class OpenTodosSectionTest(unittest.TestCase):
         self.assertIn("Open & Distant TODOs", html)
         self.assertIn(
             f"{len(items)} unchecked items in TODO.md", html)
-        self.assertIn("tracked as UNSTARTED", html)
+        self.assertIn("live status from TODO.md", html)
         self.assertIn('<span class="pill slate">UNSTARTED</span>', html)
+        self.assertIn("<code>MSTG 3.0</code>", html)
+        self.assertIn("<em>Managed STG</em>", html)
         for sec in {i["section"] for i in items}:
-            self.assertIn(render._esc(sec), html)
+            self.assertIn(render._md_inline_html(sec), html)
             self.assertIn(sec, md)
         self.assertIn("## Open & Distant TODOs (UNSTARTED)", md)
         self.assertIn("[UNSTARTED]", md)

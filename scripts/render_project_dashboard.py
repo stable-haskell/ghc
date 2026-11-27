@@ -3832,6 +3832,15 @@ def render_tracks(ctx: dict) -> str:
 
 # Note [Open TODOs section]: compact UNSTARTED card grouped by TODO.md
 # ``##`` section. Pure markup: no new JS, no emoji, monochrome slate pills.
+def _md_inline_html(text: str) -> str:
+    """Render minimal XSS-safe inline Markdown (`code`, **bold**, *italic*)."""
+    s = _esc(text)
+    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+    s = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", s)
+    s = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", s)
+    return s
+
+
 def render_open_todos(ctx: dict) -> str:
     items = ctx.get("todo", {}).get("open_items", []) or []
     order: list[str] = []
@@ -3851,14 +3860,14 @@ def render_open_todos(ctx: dict) -> str:
             pcls = pill_map.get(st, "slate")
             rows.append(
                 f'<tr><td><span class="pill {pcls}">{_esc(st)}</span></td>'
-                f'<td class="t-tags">{_esc(sec)}</td>'
-                f"<td>{_esc(item.get('title', ''))}</td></tr>")
+                f'<td class="t-tags">{_md_inline_html(sec)}</td>'
+                f"<td>{_md_inline_html(str(item.get('title', '')))}</td></tr>")
     body = ("".join(rows) if rows else
             '<tr><td colspan="3" class="k-sub">No open items.</td></tr>')
     return (
         "<section><h2>Open & Distant TODOs "
         f'<span class="side">{len(items)} unchecked items in TODO.md '
-        "&middot; tracked as UNSTARTED</span></h2>"
+        "&middot; live status from TODO.md</span></h2>"
         '<div class="card"><table><thead><tr><th>Status</th><th>Section</th>'
         "<th>Item</th></tr></thead><tbody>" + body + "</tbody></table></div>"
         "</section>")
