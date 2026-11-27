@@ -88,7 +88,7 @@
       "priority": "P2"
     },
     {
-      "blocker": "Splice PureTH hook directly into the jvm-unknown-java25-ghc driver and burn down the ~334 BLOCKED TH/QuasiQuote testsuite cells.",
+      "blocker": "None \u2014 PureTH 100/100 complete (default-on in driver with opt-out).",
       "checks": [
         "make check-pure-th",
         "python3 -m unittest tests.foundation.test_pure_th"
@@ -100,7 +100,8 @@
         "Wired into DriverPhaseHooks + fphSplicePureTh and verified on upstream TH/QQ patterns (e04200dbe, d57a93f4f)",
         "Slice 6 burndown expansion -- lenses, JSON tags, typed splices, nested spans (5b1846c43)",
         "Slice 7 multi-module real-corpus aeson/lens qualification (2270097e4)",
-        "pureth-pixel-unblock: remaining TH/QuasiQuote testsuite cells unblocked in pixel matrix (est 35m / actual 26m, 2026-11-27)"
+        "pureth-pixel-unblock: remaining TH/QuasiQuote testsuite cells unblocked in pixel matrix (est 35m / actual 26m, 2026-11-27)",
+        "pureth-default-on: PureTH splicing enabled by default in jvm-unknown-java25-ghc driver with -fno-pureth/GHC_JVM_PURETH=0 opt-out (est 30m / actual 39m, 2026-11-27)"
       ],
       "engine_pct": 100,
       "evidence": "PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired + S6 burndown (5b1846c43) + S7 corpus (2270097e4) + pureth-pixel-unblock",
@@ -110,28 +111,19 @@
         "INV-QUAL-001",
         "INV-QUAL-002"
       ],
-      "missing_to_100": [
-        {
-          "dep": "none",
-          "id": "pureth-default-on",
-          "state": "IN_FLIGHT",
-          "title": "Enable PureTH splicing by default in jvm-unknown-java25-ghc driver",
-          "resource_class": "M",
-          "est_min": 30
-        }
-      ],
-      "prod_pct": 90,
+      "missing_to_100": [],
+      "prod_pct": 100,
       "sources": [
         "native-hs/pure-th",
         "frontend/app/Main.hs"
       ],
-      "status": "PROD CUTOVER",
+      "status": "DONE",
       "title": "PureTH Hermetic IO-Free Template Haskell (Zero iserv)",
       "depends_on": [
         "done-core-jvm-rts"
       ],
       "short_title": "PureTH (Zero iserv)",
-      "priority": "P0"
+      "priority": "DONE"
     },
     {
       "blocker": "Land the WO-P1 zero-/tmp PATH=\"\" unified driver cutover, then delete -dynamic-too.",
