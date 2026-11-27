@@ -191,7 +191,8 @@ type RpcResult = Either (Integer, String, Maybe JVal) JVal
 srvErr :: String -> RpcResult
 srvErr msg = Left (-32000, msg, Nothing)
 
--- | Method table: the ten tools + commit_overlay + status.
+-- | Method table: the ten tools + the position/shadow queries below +
+-- commit_overlay + status.
 callMethod :: RpcEnv -> String -> JVal -> IO RpcResult
 callMethod env m params = case m of
   "ghcd.speculate_patch" -> doSpeculate env params
@@ -204,6 +205,8 @@ callMethod env m params = case m of
   "ghcd.definition" -> doDefinition env params
   "ghcd.references" -> doReferences env params
   "ghcd.dap_inspect" -> doDapInspect params
+  "ghcd.type_at" -> doTypeAt env params
+  "ghcd.eval_shadow" -> doEvalShadow env params
   "ghcd.commit_overlay" -> doCommit env params
   "ghcd.status" -> doStatus env
   _unknown -> pure (Left (-32601, "method not found: " ++ m, Nothing))
@@ -442,6 +445,67 @@ doDapInspect :: JVal -> IO RpcResult
 doDapInspect params = case dapInspectSnapshot params of
   Left err -> pure (Left (-32602, err, Nothing))
   Right j -> pure (Right j)
+
+-- Note [Position and shadow evaluation methods]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @ghcd.type_at@ and @ghcd.eval_shadow@ are dispatcher methods over the
+-- same resident epoch store as the ten listed tools, additionally
+-- reachable through @tools/call@ (see 'extraCallTools' in
+-- 'GhcdMcpTools'); @tools/list@ keeps reporting exactly the ten
+-- normative tools. Both read the shadow epoch only: no thunk is ever
+-- forced and no code is executed. @type_at@ resolves a file line to
+-- the innermost declaration covering it; @eval_shadow@ resolves the
+-- head symbol of an expression to its declaration record and describes
+-- it (the same peek-without-forcing contract as DAP @evaluate@ outside
+-- a @repl@ context). Unknown epochs or unresolvable positions/symbols
+-- keep the dispatcher code (@-32000@); malformed params are @-32602@.
+doTypeAt :: RpcEnv -> JVal -> IO RpcResult
+doTypeAt env params = case (getNum "epoch" params, getStr "file" params, getNum "line" params) of
+  (Just e, Just f, Just l) -> do
+    mep <- lookupEpoch (rpcStore env) (ep e)
+    case mep of
+      Nothing -> pure (srvErr "unknown epoch")
+      Just wep ->
+        case innermostAt (Map.elems (epDecls wep)) f (fromInteger l) of
+          Nothing -> pure (srvErr ("no declaration at " ++ f ++ ":" ++ show l))
+          Just d -> pure (Right (jObj
+            [ ("symbol", jStr (declName d))
+            , ("signature", jStr (declSig d))
+            , ("file", jStr (declFile d))
+            , ("span", jStr (spanToString (declSpan d)))
+            ]))
+  _otherwise -> pure (Left (-32602, "type_at needs epoch/file/line", Nothing))
+  where
+    innermostAt decls f l = case filter (covers f l) decls of
+      [] -> Nothing
+      (d : ds) -> Just (foldr narrower d ds)
+    covers f l d = declFile d == f
+      && spanStartLine (declSpan d) <= l && l <= spanEndLine (declSpan d)
+    narrower d1 d2
+      | spanStartLine (declSpan d1) >= spanStartLine (declSpan d2) = d1
+      | otherwise = d2
+
+doEvalShadow :: RpcEnv -> JVal -> IO RpcResult
+doEvalShadow env params = case (getNum "epoch" params, getStr "expression" params) of
+  (Just e, Just expr)
+    | null expr -> pure (Left (-32602, "eval_shadow needs a non-empty expression", Nothing))
+    | otherwise -> do
+        mep <- lookupEpoch (rpcStore env) (ep e)
+        case mep of
+          Nothing -> pure (srvErr "unknown epoch")
+          Just wep -> case resolveDeclRecordByString wep (headSym expr) of
+            Nothing -> pure (srvErr ("unknown symbol: " ++ headSym expr))
+            Just d -> pure (Right (jObj
+              [ ("expression", jStr expr)
+              , ("symbol", jStr (declName d))
+              , ("signature", jStr (declSig d))
+              , ("span", jStr (spanToString (declSpan d)))
+              , ("forced", jBool False)
+              ]))
+  _otherwise -> pure (Left (-32602, "eval_shadow needs epoch/expression", Nothing))
+  where
+    headSym = takeWhile isSymChar . dropWhile (not . isSymChar)
+    isSymChar c = c `elem` (['a'..'z'] ++ ['A'..'Z'] ++ ['0'..'9'] ++ "_.'")
 
 doCommit :: RpcEnv -> JVal -> IO RpcResult
 doCommit env params = case getNum "epoch" params of

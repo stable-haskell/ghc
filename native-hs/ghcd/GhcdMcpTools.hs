@@ -36,6 +36,7 @@ module GhcdMcpTools
   , mcpReferences
   , dapInspectSnapshot
   , toolNames
+  , extraCallTools
   ) where
 
 import Control.Concurrent.MVar (MVar)
@@ -636,6 +637,14 @@ toolNames =
   , "ghcd.references"
   , "ghcd.dap_inspect"
   ]
+
+-- | Dispatcher methods additionally accepted by @tools/call@ beyond
+-- 'toolNames': the position query (@ghcd.type_at@) and the shadow peek
+-- (@ghcd.eval_shadow@). They stay out of @tools/list@, which reports
+-- exactly the ten normative tools (see Note [Position and shadow
+-- evaluation methods] in 'GhcdMcpJsonRpc').
+extraCallTools :: [String]
+extraCallTools = ["ghcd.type_at", "ghcd.eval_shadow"]
 
 -- ---------------------------------------------------------------------------
 -- Slice 4 code-intelligence tools

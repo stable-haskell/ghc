@@ -8,6 +8,7 @@
 -- > ghcd --dap         Content-Length-framed DAP loop ('GhcdDapEngine')
 -- > ghcd --mcp [--seed FILE]...  newline-delimited MCP loop ('GhcdMcpJsonRpc')
 -- > ghcd --version     print the version line and exit 0
+-- > ghcd --health      print the health line and exit 0
 -- > ghcd --self-check   deterministic offline smoke test, exit 0 or 1
 --
 -- Any other argument shape is refused fail-closed: usage goes to stderr
@@ -40,15 +41,17 @@ import GhcdMcpJson (JVal (JNumber, JObject, JString),
                     jArr, jBool, jNull, jNum, jObj, jStr)
 import qualified GhcdMcpJson as McpJson
 import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
-import GhcdMcpTools (parseWorkspaceFile, toolNames)
+import GhcdMcpTools (extraCallTools, parseWorkspaceFile, toolNames)
 
 -- Note [Unified CLI dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- The accepted argv shapes are exactly one mode flag, with @--mcp@
--- additionally accepting any number of @--seed FILE@ pairs. Anything
--- else (unknown flags, extra positionals, combined modes like
--- @--lsp --dap@, a bare @--seed@ without @--mcp@) is refused
--- fail-closed with a usage line on stderr and a nonzero exit.
+-- The accepted argv shapes are exactly one mode flag (@--lsp@, @--dap@,
+-- or @--mcp@, the latter additionally accepting any number of
+-- @--seed FILE@ pairs) or exactly one probe flag (@--version@,
+-- @--health@, or @--self-check@). Anything else (unknown flags, extra
+-- positionals, combined modes like @--lsp --dap@, a bare @--seed@
+-- without @--mcp@) is refused fail-closed with a usage line on stderr
+-- and a nonzero exit.
 --
 -- Framing per surface:
 --
@@ -94,7 +97,12 @@ ghcdVersion = "ghcd 0.1.0.0 (GHC 9.14, JSTG 3.0, RTS 1.0, JVM 25)"
 
 -- | Usage line printed on fail-closed refusal.
 usage :: String
-usage = "usage: ghcd (--lsp | --dap | --mcp [--seed FILE]... | --version | --self-check)"
+usage = "usage: ghcd (--lsp | --dap | --mcp [--seed FILE]... | --version | --health | --self-check)"
+
+-- | Health line printed by @--health@: the resident surfaces behind the
+-- single binary. Deterministic; exit 0 with no surface started.
+ghcdHealth :: String
+ghcdHealth = "ghcd health: ok (lsp dap mcp)"
 
 -- | MCP protocol version spoken by @--mcp@ @initialize@.
 mcpProtocolVersion :: String
@@ -105,6 +113,7 @@ main = do
   args <- getArgs
   case args of
     ["--version"] -> putStrLn ghcdVersion
+    ["--health"] -> putStrLn ghcdHealth
     ["--self-check"] -> selfCheck
     ["--lsp"] -> serveLsp
     ["--dap"] -> serveDap
@@ -567,6 +576,10 @@ answerDap sess req = case dapMethod req of
         (_, RespError msg) -> (sess, RespError msg)
         (_, RespOk _frames) ->
           (sess, RespOk (DapJson.JObj [("paused", DapJson.JBool True)]))
+  -- | @launch@ (re)starts the model debuggee parked at entry
+  -- (stop-on-entry), so a following @stackTrace@ observes live frames.
+  Just "launch" ->
+    (parkLiveThread sess, RespOk (DapJson.JObj [("launched", DapJson.JBool True)]))
   Just "disconnect" ->
     (emptySession, RespOk (DapJson.JObj [("disconnected", DapJson.JBool True)]))
   Just _unknown -> (sess, RespError "method not found")
@@ -765,20 +778,24 @@ toolDesc name
   | name == "ghcd.definition" = "Goto-definition span for a symbol in an epoch"
   | name == "ghcd.references" = "Caller and callee references for a symbol in an epoch"
   | name == "ghcd.dap_inspect" = "Validate and canonicalize a posted paused-thread snapshot"
+  | name == "ghcd.type_at" = "Resolve a file line to its innermost declaration and signature"
+  | name == "ghcd.eval_shadow" = "Describe an expression against the shadow epoch without forcing"
   | otherwise = "ghcd tool"
 
 -- | Dispatch one @tools/call@: @{"name", "arguments"}@ against the real
--- dispatcher. An unknown tool name, a non-object @arguments@, or
--- missing @name@\/@arguments@ is @-32602@, and a @file@ argument
--- naming no loaded file is @-32602@; a tool-level failure keeps its
--- dispatcher code (@-32000@ unknown epoch or symbol, @-32602@ bad
--- tool params).
+-- dispatcher. The ten listed tools plus 'extraCallTools' (the position
+-- and shadow queries, see Note [Position and shadow evaluation
+-- methods] in 'GhcdMcpJsonRpc') are accepted; an unknown tool name, a
+-- non-object @arguments@, or missing @name@\/@arguments@ is @-32602@,
+-- and a @file@ argument naming no loaded file is @-32602@; a
+-- tool-level failure keeps its dispatcher code (@-32000@ unknown epoch
+-- or symbol, @-32602@ bad tool params).
 -- See Note [Unified CLI dispatch].
 callTool :: RpcEnv -> JVal -> JVal -> IO JVal
 callTool env i params = case params of
   JObject kvs -> case (lookup "name" kvs, lookup "arguments" kvs) of
     (Just (JString name), Just args@(JObject _))
-      | name `elem` toolNames -> do
+      | name `elem` toolNames || name `elem` extraCallTools -> do
           bad <- checkFileArg env args
           case bad of
             Just msg -> return (errObj i (-32602) msg)
