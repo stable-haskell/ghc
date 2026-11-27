@@ -2749,6 +2749,16 @@ public final class ByteArray {
    * scan under {@code -N > 1}, and the exact D2 locked scan otherwise. Pure
    * stock JDK 25 (no Vector API): 64-bit unaligned little-endian SWAR at 8
    * bytes per cycle plus a scalar tail.
+   *
+   * <p>Note [W43 ElemIndex Inline Budget]: Wave 43 keeps the two hottest
+   * zero-volatile/zero-fence SWAR lanes inline and delegates the rest verbatim
+   * to {@link #elemIndexSlow} (the D2a epoch-guarded SWAR lane plus the exact D2
+   * locked tail: same gate order, same {@code synchronized (ensurePin())}
+   * monitor, same epoch enter/re-check/drain discipline, same bounds-throw
+   * precedence, frozen sources reading identically on every tier), so this
+   * accessor sits under HotSpot C2 {@code FreqInlineSize} (325 B; was 331 B).
+   * General lane dispatch only, no benchmark or symbol special-casing
+   * (INV-QUAL-006).
    */
   public int elemIndex(int off, int len, byte needle) {
     // W20-1: single-capability zero-volatile words[] SWAR (no heapView, no FFM).
@@ -2780,6 +2790,15 @@ public final class ByteArray {
         }
       }
     }
+    // See Note [W43 ElemIndex Inline Budget]: epoch fallback + locked tail.
+    return elemIndexSlow(off, len, needle);
+  }
+
+  /**
+   * See Note [W43 ElemIndex Inline Budget]: the epoch-guarded SWAR lane plus the exact
+   * D2 locked tail of {@link #elemIndex}, verbatim out of line.
+   */
+  private int elemIndexSlow(int off, int len, byte needle) {
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
       EPOCH.getAndIncrement(slot);
