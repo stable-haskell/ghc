@@ -15248,7 +15248,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 20,
+      "test_refs": 21,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15335,6 +15335,12 @@
         {
           "file": "tests/foundation/test_export_manifest_v32_triad.py",
           "line": 49,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p2_runner_triage_sync_triad.py",
+          "line": 69,
           "role": "mention",
           "detail": "mention"
         },
