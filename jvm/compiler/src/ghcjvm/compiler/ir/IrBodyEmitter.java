@@ -30,7 +30,14 @@ import java.util.function.IntSupplier;
  * touches a spill slot (Wave 43 slice 10): the consumer materializes it
  * recursively on the operand stack, so an add chain of any length
  * compiles to one flat {@code load}/{@code ladd} sequence with a single
- * terminal store instead of one store/load round-trip per link.
+ * terminal store instead of one store/load round-trip per link. A
+ * single-use non-root {@code PrimAddInt} whose two operands are both
+ * {@code ConstI64} leaves folds further to one {@code ldc} of the
+ * wrapped sum (Wave 43 slice 12): the add of two constants is itself a
+ * constant, so the {@code ldc}/{@code ldc}/{@code ladd} triple is dead
+ * density. Java {@code long} {@code +} wraps mod 2^64 exactly like the
+ * reference {@code ladd}, so the folded value is identical on the
+ * 64-bit machine model.
  *
  * <p>Fail-closed: the function is first replayed through a fresh
  * {@link IrV0.Builder} in index order, so every builder refusal
@@ -82,7 +89,11 @@ public final class IrBodyEmitter {
    * <p>Forwarding is purely use-count driven (one consumer, non-root,
    * leaf or {@code PrimAddInt} opcode): no benchmark, symbol, or posture
    * names participate, and multi-use or root nodes keep the resident
-   * spill so shared values still load from one slot. Nodes on this path
+   * spill so shared values still load from one slot. A forwarded
+   * intermediate over two {@code ConstI64} operands folds to one
+   * {@code ldc} of the wrapped sum (Wave 43 slice 12); the fold
+   * dispatches on operand opcodes only, never on specific constant
+   * values. Nodes on this path
    * are side-effect-free by construction (no eval, enter, or update),
    * so materializing a forwarded node at its consumer in operand order
    * preserves semantics; the recursion depth is bounded by the
@@ -173,9 +184,13 @@ public final class IrBodyEmitter {
    * / {@code ldc}), a forwarded intermediate replays its own operands
    * recursively followed by the same single {@code ladd} the reference
    * {@code +#} emitter uses, and anything resident loads its spill slot.
-   * Only side-effect-free nodes reach this path, so operand-order
-   * materialization preserves semantics; recursion depth is bounded by
-   * the validated function size.
+   * A forwarded intermediate whose two operands are both
+   * {@code ConstI64} leaves folds to one {@code ldc} of the wrapped sum
+   * instead (Wave 43 slice 12): the triple is pure values, and Java
+   * {@code long} {@code +} wraps exactly like {@code ladd}, so the
+   * folded constant is identical. Only side-effect-free nodes reach this
+   * path, so operand-order materialization preserves semantics;
+   * recursion depth is bounded by the validated function size.
    */
   private static void emitValue(CodeBuilder cb, IrV0.IrFunc func, int[] slot,
       boolean[] forwarded, int argumentWordSlot, int id) {
@@ -189,6 +204,13 @@ public final class IrBodyEmitter {
       case IrV0.OP_CONST_I64 -> cb.ldc(n.imm());
       case IrV0.OP_PRIM_ADD_INT -> {
         int[] ops = n.operands();
+        IrV0.Node lhs = func.nodes().get(ops[0]);
+        IrV0.Node rhs = func.nodes().get(ops[1]);
+        if (lhs.opcode() == IrV0.OP_CONST_I64
+            && rhs.opcode() == IrV0.OP_CONST_I64) {
+          cb.ldc(lhs.imm() + rhs.imm());
+          return;
+        }
         emitValue(cb, func, slot, forwarded, argumentWordSlot, ops[0]);
         emitValue(cb, func, slot, forwarded, argumentWordSlot, ops[1]);
         cb.ladd();
