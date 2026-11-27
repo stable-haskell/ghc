@@ -1062,6 +1062,29 @@ install-demo-java: install-demo ## Install experimental Java-owned CLI as bin/jv
 	"$$P/bin/jvm-unknown-java25-ghc-java" --version; \
 	echo "install-demo-java: installed to $$P"
 
+install-ghcd-hls: ## Build ghcd (-Wall -Werror) and install bin/ghcd + haskell-language-server-wrapper/haskell-language-server/hls shims into PREFIX (zero Python)
+	@if [ -z "$(PREFIX)" ]; then echo "install-ghcd-hls: PREFIX=<dir> is required" >&2; exit 2; fi
+	@set -eu; \
+	P="$(PREFIX)"; GHC_BIN="$(or $(GHCD_GHC_BIN),$(PINNED_GHC))"; \
+	case "$$GHC_BIN" in /*) ;; *) echo "install-ghcd-hls: GHC binary path must be absolute: $$GHC_BIN" >&2; exit 2;; esac; \
+	if [ ! -x "$$GHC_BIN" ]; then echo "install-ghcd-hls: GHC not executable: $$GHC_BIN" >&2; exit 2; fi; \
+	mkdir -p "$$P/bin" "$(BUILD_ROOT)/native-cli/ghcd-hls-obj"; \
+	"$$GHC_BIN" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns \
+	  -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists \
+	  -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory \
+	  -package filepath -package unix -package ghc -package ghc-boot \
+	  native-hs/ghcd/GhcdMain.hs \
+	  -inative-hs/ghcd -inative-hs/declscc -inative-hs/codegen \
+	  -outputdir "$(BUILD_ROOT)/native-cli/ghcd-hls-obj" \
+	  -o "$$P/bin/ghcd"; \
+	install -m 755 native-hs/ghcd/bin/haskell-language-server-wrapper "$$P/bin/haskell-language-server-wrapper"; \
+	ln -sf haskell-language-server-wrapper "$$P/bin/haskell-language-server"; \
+	ln -sf haskell-language-server-wrapper "$$P/bin/hls"; \
+	"$$P/bin/haskell-language-server-wrapper" --test; \
+	"$$P/bin/hls" --numeric-version; \
+	echo "install-ghcd-hls: installed to $$P"
+
 # Shared GHC -i closure for the native source-to-JAR seam (driver gate +
 # plan lanes). native-jar-build and boot-native-mint-build consume it so
 # the receipt mint binds exactly what the gate validates; keep the two

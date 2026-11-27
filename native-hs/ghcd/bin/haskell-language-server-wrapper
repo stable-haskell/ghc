@@ -1,0 +1,159 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# haskell-language-server-wrapper: stock-HLS drop-in backed by `ghcd --lsp`.
+#
+# Editors (VS Code `haskell.haskell`, Neovim `hls`, Emacs `lsp-haskell`,
+# Zed, Helix) invoke one of the `haskell-language-server-wrapper`,
+# `haskell-language-server`, or `hls` entrypoints with stock HLS flags.
+# All three names are the same script (symlinks); behaviour is identical
+# regardless of the name used: probe flags are answered here, and
+# `--lsp` (the default when no mode flag is given) execs the sibling
+# `ghcd --lsp` over stdio with byte-clean Content-Length JSON-RPC framing.
+#
+# Self-locating: the install prefix is resolved from this script's own
+# path, so the installer copies this file verbatim (no substitution step
+# to get wrong). The sibling binary is `$PREFIX/bin/ghcd`, falling back
+# to `$PREFIX/libexec/ghc-jvm/ghcd`; anything else is a fail-closed
+# refusal. Zero Python on this path (INV-COMP-006): POSIX sh plus exec
+# only, so the wrapper works with `python3` absent or broken.
+set -eu
+
+HLS_VERSION="2.9.0.0"
+PROJECT_GHC_VERSION="9.14.1"
+
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PREFIX=$(CDPATH= cd -- "$SELF_DIR/.." && pwd)
+
+usage() {
+  # $1 (optional): error line printed before the usage text.
+  if [ "${1-}" != "" ]; then
+    printf '%s\n' "haskell-language-server-wrapper: $1" >&2
+  fi
+  cat >&2 <<'EOF'
+usage: haskell-language-server-wrapper [--lsp] [--cwd DIR] [-l FILE] [-d]
+       haskell-language-server-wrapper (--version | --numeric-version |
+           --project-ghc-version | --probe-tools | --test)
+       haskell-language-server-wrapper (--help | -h)
+  --lsp                 run ghcd --lsp over stdio (default mode)
+  --cwd DIR             change to DIR before launching ghcd --lsp
+  -l FILE, --logfile FILE
+                        append wrapper/ghcd diagnostics to FILE (stdout stays
+                        byte-clean JSON-RPC)
+  -d, --debug           log the resolved ghcd invocation to stderr/logfile
+  --version             stock-compatible HLS version banner
+  --numeric-version     bare HLS version number (for vscode-haskell)
+  --project-ghc-version bare project GHC version number
+  --probe-tools         ghc/cabal/ghcd discovery report, exit 0
+  --test                fast self-check (ghcd present + --health), exit 0/1
+EOF
+  if [ "${1-}" != "" ]; then exit 2; else exit 0; fi
+}
+
+resolve_ghcd() {
+  # Print the ghcd binary path, or fail closed (nonzero, stderr only).
+  if [ -f "$PREFIX/bin/ghcd" ] && [ -x "$PREFIX/bin/ghcd" ]; then
+    printf '%s\n' "$PREFIX/bin/ghcd"
+  elif [ -f "$PREFIX/libexec/ghc-jvm/ghcd" ] && [ -x "$PREFIX/libexec/ghc-jvm/ghcd" ]; then
+    printf '%s\n' "$PREFIX/libexec/ghc-jvm/ghcd"
+  else
+    printf '%s\n' "haskell-language-server-wrapper: ghcd binary not found (looked in $PREFIX/bin/ghcd and $PREFIX/libexec/ghc-jvm/ghcd)" >&2
+    return 1
+  fi
+}
+
+tool_line() {
+  # $1 = tool name, $2... = argv printing "<version>" on success.
+  name="$1"; shift
+  bin=$(command -v "$name" 2>/dev/null || true)
+  if [ "${bin-}" = "" ]; then
+    printf '%s: not found\n' "$name"
+    return 0
+  fi
+  ver=$("$bin" "$@" 2>/dev/null | head -n 1 || true)
+  if [ "${ver-}" = "" ]; then ver="(version query failed)"; fi
+  printf '%s: %s (%s)\n' "$name" "$bin" "$ver"
+}
+
+probe_tools() {
+  printf 'haskell-language-server-wrapper probe-tools (backed by ghcd)\n'
+  tool_line ghc --numeric-version
+  tool_line cabal --numeric-version
+  ghcd=$(resolve_ghcd 2>/dev/null || true)
+  if [ "${ghcd-}" = "" ]; then
+    printf 'ghcd: not found (looked in %s)\n' "$PREFIX/bin/ghcd"
+  else
+    ver=$("$ghcd" --version 2>/dev/null | head -n 1 || true)
+    if [ "${ver-}" = "" ]; then ver="(version query failed)"; fi
+    printf 'ghcd: %s (%s)\n' "$ghcd" "$ver"
+  fi
+}
+
+self_check() {
+  ghcd=$(resolve_ghcd) || return 1
+  health=$("$ghcd" --health 2>/dev/null) || {
+    printf '%s\n' "haskell-language-server-wrapper: self-check failed (ghcd --health nonzero)" >&2
+    return 1
+  }
+  printf 'hls-wrapper self-check: ok (%s)\n' "$health"
+}
+
+MODE="lsp"
+CWD=""
+LOGFILE=""
+DEBUG=0
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --lsp) MODE="lsp"; shift ;;
+    --version)
+      printf 'haskell-language-server version: %s (GHC: %s, backed by ghcd)\n' "$HLS_VERSION" "$PROJECT_GHC_VERSION"
+      exit 0 ;;
+    --numeric-version)
+      printf '%s\n' "$HLS_VERSION"
+      exit 0 ;;
+    --project-ghc-version)
+      printf '%s\n' "$PROJECT_GHC_VERSION"
+      exit 0 ;;
+    --probe-tools) probe_tools; exit 0 ;;
+    --test) self_check; exit "$?" ;;
+    --cwd)
+      if [ "${2-}" = "" ]; then usage "missing directory for --cwd"; fi
+      CWD="$2"; shift 2 ;;
+    --cwd=*) CWD="${1#--cwd=}"; shift ;;
+    -l|--logfile)
+      if [ "${2-}" = "" ]; then usage "missing file for $1"; fi
+      LOGFILE="$2"; shift 2 ;;
+    --logfile=*) LOGFILE="${1#--logfile=}"; shift ;;
+    -d|--debug) DEBUG=1; shift ;;
+    -h|--help) usage ;;
+    --*) usage "refusing unknown flag $1" ;;
+    -*) usage "refusing unknown flag $1" ;;
+    *) usage "refusing unexpected argument $1" ;;
+  esac
+done
+
+if [ "$CWD" != "" ]; then
+  if [ ! -d "$CWD" ]; then
+    printf '%s\n' "haskell-language-server-wrapper: --cwd directory does not exist: $CWD" >&2
+    exit 2
+  fi
+  cd -- "$CWD"
+fi
+
+if [ "$LOGFILE" != "" ]; then
+  if ! : >>"$LOGFILE" 2>/dev/null; then
+    printf '%s\n' "haskell-language-server-wrapper: cannot write --logfile: $LOGFILE" >&2
+    exit 2
+  fi
+  exec 2>>"$LOGFILE"
+fi
+
+GHCD=$(resolve_ghcd) || exit 1
+
+if [ "$DEBUG" -eq 1 ]; then
+  printf '%s\n' "haskell-language-server-wrapper: exec $GHCD --lsp (cwd=$(pwd))" >&2
+fi
+
+# Byte-clean handoff: exec replaces the wrapper so stdout carries only
+# ghcd's Content-Length frames; stderr (or the logfile) carries logs.
+exec "$GHCD" --lsp
