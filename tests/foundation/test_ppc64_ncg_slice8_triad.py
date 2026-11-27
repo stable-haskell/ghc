@@ -437,7 +437,7 @@ class Slice8Regression(unittest.TestCase):
         cls.make_output = ensure_built()
 
     def test_make_check_ppc64_ncg_green(self) -> None:
-        self.assertIn("ppc64-ncg: 813/813 passed", self.make_output)
+        self.assertIn("ppc64-ncg: 901/901 passed", self.make_output)
         self.assertNotIn("FAIL", self.make_output)
         for label in (
             "PASS s8-qcas-success",

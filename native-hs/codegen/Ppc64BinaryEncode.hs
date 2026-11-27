@@ -87,6 +87,21 @@
 -- (@PPOPCNTD@, @PCNTTZD@, @PCNTTZW@, @PBPERMD@)
 -- (See Note [PowerPC64 bit-count and permute]).
 --
+-- Slice 9 adds the POWER10 ELFv2 large code model and GOT-relative
+-- PC-relative pairs (@PPLWA_PC@ word-algebraic loads plus @PPLD_GOTPC@\/
+-- @PPSTD_GOTPC@ GOT-slot loads\/stores through @R_PPC64_PCREL34=132@ and
+-- @R_PPC64_GOT_PCREL34=133@), the VSX byte permute @PXXPERM@, the
+-- with-update store @PSTDU@ behind the ELFv2 variadic parameter save
+-- area (See Note [PowerPC64 GOT PCREL34 large model],
+-- Note [PowerPC64 VSX byte permute] and
+-- Note [PowerPC64 ELFv2 variadic save area]). A Slice 9 pair carries a
+-- 64-byte containment contract enforced without disturbing established
+-- layouts: @RK_GOT_PCREL34@ pairs must not cross a 64-byte boundary at
+-- link time, and @plwa@ (@LWZ@-suffix) pairs must not cross one at
+-- decode time. Every prefix must carry the PC-relative @R@ bit, and
+-- every suffix must be an @LD@, @STD@ or @LWZ@ (@plwa@) template with a
+-- zero @RA@ field.
+--
 -- Note [PowerPC64 TOC access sequence]:
 -- An ELFv2 TOC slot at @tocBase + off@ is read with an @ADDIS@\/@LD@ pair
 -- through the TOC base pointer @%r2@ (which every kernel preserves):
@@ -291,6 +306,51 @@
 -- @XO=538@, @BPERMD@ @XO=252@).
 -- (See Note [PowerPC64 quadword atomics and barriers].)
 --
+-- Note [PowerPC64 GOT PCREL34 large model]:
+-- Slice 9 models the POWER10 ELFv2 large-model GOT access. @PPLD_GOTPC@
+-- and @PPSTD_GOTPC@ are @PO=1@-prefixed @LD@\/@STD@ pairs carrying an
+-- @R_PPC64_GOT_PCREL34=133@ relocation against a @.got@ slot symbol;
+-- @PPLWA_PC@ is the word-algebraic large-model load (a prefixed @LWZ@
+-- suffix, sign-extended to 64 bits) carrying @R_PPC64_PCREL34=132@. The
+-- link step ('resolveGotPrefReloc') splits the word-aligned @target - site@
+-- delta exactly like Slice 4; the GOT pair additionally requires the
+-- caller to pass the slot through the loaded @.got@ image, so a static
+-- link resolves the slot address while the dynamic loader binds the
+-- slot value. Relocation numbers follow @binutils\/include\/elf\/ppc64.h@:
+-- @R_PPC64_PCREL34=132@, @R_PPC64_GOT_PCREL34=133@. A single-word
+-- @RK_GOT_PCREL34@ template is out of contract: the class needs the
+-- prefix\/suffix pair and 'resolveReloc' fails closed on it. The GOT
+-- class carries a 64-byte containment contract: a pair starting at
+-- @site mod 64 == 60@ would fetch across the boundary, so the link step
+-- fails closed there; legacy @R_PPC64_PCREL34@ @LD@\/@STD@ pairs keep
+-- their established layouts (only the new @plwa@ @LWZ@ suffix is
+-- boundary-checked at decode time, where it is distinguishable).
+-- (See Note [PowerPC64 PC-relative prefixed loads and stores].)
+--
+-- Note [PowerPC64 VSX byte permute]:
+-- Slice 9 models the POWER10 @PXXPERM@ VSX byte permute over @VS0@..@VS63@
+-- (See Note [PowerPC64 VSX quadword SIMD]): @PXXPERM XT,XA,XB@ (@PO=60@,
+-- 7-bit @XO=100@ at bits 2--8, @Rc@ at bit 0) treats the @(lo, hi)@ lane
+-- pair of @XA@ as sixteen bytes @(b0 .. b15)@ (byte 0 is least
+-- significant) and the sixteen bytes of @XB@ as selectors: result byte
+-- @i@ is source byte @(sel_i `mod` 16)@, so the identity selector copies
+-- @XA@ and a constant selector splats one byte. The oracle executes the
+-- permute exactly; misaligned quadword traffic around it still fails
+-- closed at run time.
+-- (See Note [PowerPC64 VSX permute/compare/FMA].)
+--
+-- Note [PowerPC64 ELFv2 variadic save area]:
+-- Slice 9 models the ELFv2 variadic parameter save area used when a
+-- callee spills its register arguments. @PSTDU RS,D(RA)@ (@PO=62@,
+-- @DS@-form with @XO=1@) stores @RS@ at @RA+D@ and then updates
+-- @RA <- RA+D@; the kernel shape is @stdu %r1,-frame(%r1)@ (backchain
+-- at @0(new %r1)@) followed by eight @STD@ saves of @%r3@..@%r10@ at the
+-- ABI save offsets above the new backchain ('variadicSaveArea'). The
+-- update form with @RA=0@ is out of contract (there is no register to
+-- update) and fails closed at encode time; @STD@ (@XO=0@) keeps its
+-- non-updating semantics.
+-- (See Note [PowerPC64 ELFv2 multi-argument spills].)
+--
 -- Note [PowerPC64 dynamic JMP_SLOT/RELATIVE relocations]:
 -- Slice 7 models the two ELFv2 dynamic relocation classes applied by the
 -- shared-object loader
@@ -357,6 +417,7 @@ module Ppc64BinaryEncode
   , matConst
   , tocPair
   , tprelPair
+  , variadicSaveArea
   , canRelaxTocToPcrel
   , checkLocalEntry6
   , localEntryStOther
@@ -369,6 +430,7 @@ module Ppc64BinaryEncode
   , relocNumber
   , resolveReloc
   , resolvePrefReloc
+  , resolveGotPrefReloc
   , resolveDynReloc
   ) where
 
@@ -530,6 +592,11 @@ data PpcInstr
   | PLD_GOTTPREL !Reg !String -- ^ @RT,0(%r13) + RK_GOT_TPREL16_DS@: IE slot
   | PPLD_PC !Reg !String -- ^ @RT,sym + RK_PCREL34@: PC-relative prefixed doubleword load (8 bytes)
   | PPSTD_PC !Reg !String -- ^ @RS,sym + RK_PCREL34@: PC-relative prefixed doubleword store (8 bytes)
+  | PPLWA_PC !Reg !String -- ^ @RT,sym + RK_PCREL34@: prefixed word-algebraic load, sign-extended (8 bytes)
+  | PPLD_GOTPC !Reg !String -- ^ @RT,sym + RK_GOT_PCREL34@: PC-relative prefixed GOT-slot doubleword load (8 bytes)
+  | PPSTD_GOTPC !Reg !String -- ^ @RS,sym + RK_GOT_PCREL34@: PC-relative prefixed GOT-slot doubleword store (8 bytes)
+  | PXXPERM !VReg !VReg !VReg -- ^ @XT,XA,XB@: byte permute of @XA@ controlled by @XB@
+  | PSTDU !Reg !Int !Reg -- ^ @RS,D(RA)@: 8-byte store with update, @D@ multiple of 4, @RA@ nonzero
   | PLWSYNC -- ^ lightweight barrier (@SYNC L=1@)
   | PHWSYNC -- ^ heavyweight barrier (@SYNC L=0@)
   | PLWARX !Reg !Reg !Reg -- ^ @RT,RA,RB@: load word and reserve indexed
@@ -591,6 +658,7 @@ data PRelocKind
   | RK_TOC16_HA -- ^ @R_PPC64_TOC16_HA@: TOC-relative high adjusted
   | RK_TOC16_LO_DS -- ^ @R_PPC64_TOC16_LO_DS@: TOC-relative low, DS-form
   | RK_PCREL34 -- ^ @R_PPC64_PCREL34@: PC-relative 34-bit prefixed pair
+  | RK_GOT_PCREL34 -- ^ @R_PPC64_GOT_PCREL34@: GOT-slot PC-relative 34-bit prefixed pair
   | RK_TPREL16_HA -- ^ @R_PPC64_TPREL16_HA@: TP-relative high adjusted
   | RK_TPREL16_LO -- ^ @R_PPC64_TPREL16_LO@: TP-relative low, D-form
   | RK_GOT_TPREL16_DS -- ^ @R_PPC64_GOT_TPREL16_DS@: TP GOT slot, DS-form
@@ -673,6 +741,24 @@ encX1 xo t s
         .|. fromIntegral (regNum s) `shiftL` 16
         .|. fromIntegral xo `shiftL` 1)))
 
+-- | DS-form with-update skeleton (@STDU@: @XO=1@): 14-bit signed
+-- offset, low two bits must be zero, and the update register must be
+-- nonzero (there is no register to update at @RA=0@).
+-- (See Note [PowerPC64 ELFv2 variadic save area].)
+encDSU :: Word8 -> Reg -> Int -> Reg -> Maybe PEnc
+encDSU op t d b
+  | not (validReg t) || not (validReg b) = Nothing
+  | regNum b == 0 = Nothing
+  | d < -32768 || d > 32767 || d `mod` 4 /= 0 = Nothing
+  | otherwise =
+      let ds = fromIntegral (fromIntegral (d `div` 4) :: Word16) :: Word32
+      in Just (PWord (le32
+           (fromIntegral op `shiftL` 26
+             .|. fromIntegral (regNum t) `shiftL` 21
+             .|. fromIntegral (regNum b) `shiftL` 16
+             .|. ((ds .&. 0x3FFF) `shiftL` 2)
+             .|. 1)))
+
 -- | DS-form skeleton: 14-bit signed offset, low two bits must be zero.
 encDS :: Word8 -> Reg -> Int -> Reg -> Maybe PEnc
 encDS op t d b
@@ -728,6 +814,13 @@ prefPCWord = 0x06000000
 suffLDWord, suffSTDWord :: Reg -> Word32
 suffLDWord t = (58 `shiftL` 26) .|. (fromIntegral (regNum t) `shiftL` 21)
 suffSTDWord s = (62 `shiftL` 26) .|. (fromIntegral (regNum s) `shiftL` 21)
+
+-- | D-form suffix template for a prefixed word-algebraic load (@plwa@):
+-- the @LWZ@ opcode plus the target register; the 16-bit @D@ field is a
+-- zero low-displacement placeholder
+-- (See Note [PowerPC64 GOT PCREL34 large model]).
+suffLWZWord :: Reg -> Word32
+suffLWZWord t = (32 `shiftL` 26) .|. (fromIntegral (regNum t) `shiftL` 21)
 
 -- | XFX-form move-to-special-register skeleton: @PO=31@, @XO=467@.
 encMTSPR :: Word16 -> Reg -> Maybe PEnc
@@ -920,6 +1013,17 @@ encodeInstr i = case i of
   PPSTD_PC s sym
     | not (validReg s) -> Nothing
     | otherwise -> Just (Just (PRelocPref RK_PCREL34 sym prefPCWord (suffSTDWord s)))
+  PPLWA_PC t sym
+    | not (validReg t) -> Nothing
+    | otherwise -> Just (Just (PRelocPref RK_PCREL34 sym prefPCWord (suffLWZWord t)))
+  PPLD_GOTPC t sym
+    | not (validReg t) -> Nothing
+    | otherwise -> Just (Just (PRelocPref RK_GOT_PCREL34 sym prefPCWord (suffLDWord t)))
+  PPSTD_GOTPC s sym
+    | not (validReg s) -> Nothing
+    | otherwise -> Just (Just (PRelocPref RK_GOT_PCREL34 sym prefPCWord (suffSTDWord s)))
+  PXXPERM t a b -> fmap Just (encVA 100 t a b)
+  PSTDU s d b -> fmap Just (encDSU 62 s d b)
   PLWSYNC -> Just (Just (PWord (le32 0x7C2004AC)))
   PHWSYNC -> Just (Just (PWord (le32 0x7C0004AC)))
   PLWARX t a b -> fmap Just (encX 20 t a b)
@@ -980,6 +1084,9 @@ instrLen i = case i of
   PComment _ -> 0
   PPLD_PC _ _ -> 8
   PPSTD_PC _ _ -> 8
+  PPLWA_PC _ _ -> 8
+  PPLD_GOTPC _ _ -> 8
+  PPSTD_GOTPC _ _ -> 8
   PADDIS_TPREL _ _ -> 4
   PADDI_TPREL _ _ -> 4
   PLD_GOTTPREL _ _ -> 4
@@ -1068,6 +1175,22 @@ tocPair r sym = [PADDIS_TOC r sym, PLD_TOC r sym]
 tprelPair :: Reg -> String -> [PpcInstr]
 tprelPair r sym = [PADDIS_TPREL r sym, PADDI_TPREL r sym]
 
+-- | ELFv2 variadic parameter save area: @stdu %r1,-frame(%r1)@ opens a
+-- @frame@-byte frame (writing the backchain at @0(new %r1)@) and the
+-- eight argument registers @%r3@..@%r10@ spill at the ABI save offsets
+-- @8, 16, .., 64@ above the new backchain. @frame@ must be a multiple
+-- of 16 (ELFv2 stack alignment) with room for the backchain plus the
+-- eight saves; anything else is out of contract
+-- (See Note [PowerPC64 ELFv2 variadic save area]).
+variadicSaveArea :: Int -> [PpcInstr]
+variadicSaveArea frame
+  | frame `mod` 16 /= 0 = []
+  | frame < 80 = []
+  | otherwise =
+      PSTDU r1 (-frame) r1
+        : [ PSTD r (8 * (regNum r - 2)) r1
+          | r <- [r3, r4, r5, r6, r7, r8, r9, r10] ]
+
 -- | Encode a work-order local-entry offset as an @st_other@ byte: @0@
 -- (single entry, GOTless callee) maps to @0x00@ and @8@ (two-instruction
 -- TOC prologue skip) maps to @0x60@; anything else is out of contract
@@ -1149,6 +1272,7 @@ relocNumber k = case k of
   RK_TOC16_HA -> 50
   RK_TOC16_LO_DS -> 52
   RK_PCREL34 -> 132
+  RK_GOT_PCREL34 -> 133
   RK_TPREL16_HA -> 72
   RK_TPREL16_LO -> 70
   RK_GOT_TPREL16_DS -> 87
@@ -1161,9 +1285,15 @@ relocNumber k = case k of
 -- @target - site@ delta (@q = d `div` 4@) must fit in signed 34 bits
 -- and splits into a 20-bit high part (@(q `shiftR` 14)@) ORed into the
 -- prefix low 20 bits and a 14-bit low part ORed into the suffix @DS@
--- field (See Note [PowerPC64 PC-relative prefixed loads and stores]).
--- Fails closed on misaligned or out-of-range targets and on templates
--- whose placeholder fields are already occupied.
+-- field (or the low 16-bit @D@ field of an @LWZ@ @plwa@ suffix, where it
+-- lands scaled by 4)
+-- (See Note [PowerPC64 PC-relative prefixed loads and stores] and
+-- Note [PowerPC64 GOT PCREL34 large model]).
+-- Fails closed on misaligned or out-of-range targets, on a prefix
+-- without the PC-relative @R@ bit, on a suffix with a nonzero @RA@
+-- field (@R=1@ PC-relative pairs address relative to the prefix
+-- itself), on a non-@LD@\/@STD@\/@LWZ@ suffix, and on templates whose
+-- placeholder fields are already occupied.
 resolvePrefReloc :: Word32 -> Word32 -> Word64 -> Word64 -> Either String [Word8]
 resolvePrefReloc pref suff site target = do
   if pref `shiftR` 26 /= 1
@@ -1176,15 +1306,24 @@ resolvePrefReloc pref suff site target = do
     then Left "ppc64: PCREL34 patch overlaps prefix placeholder bits"
     else Right ()
   let sop = suff `shiftR` 26
-  if sop /= 58 && sop /= 62
-    then Left "ppc64: PCREL34 suffix is not LD/STD"
+  if sop /= 58 && sop /= 62 && sop /= 32
+    then Left "ppc64: PCREL34 suffix is not LD/STD/LWZ"
     else Right ()
-  if suff .&. 3 /= 0
-    then Left "ppc64: PCREL34 suffix has nonzero XO bits"
+  if (suff `shiftR` 16) .&. 31 /= 0
+    then Left "ppc64: PCREL34 suffix with nonzero RA (want RA=0 for R=1 PC-relative)"
     else Right ()
-  if (suff `shiftR` 2) .&. 0x3FFF /= 0
-    then Left "ppc64: PCREL34 patch overlaps suffix placeholder bits"
-    else Right ()
+  if sop == 32
+    then do
+      if suff .&. 0xFFFF /= 0
+        then Left "ppc64: PCREL34 patch overlaps suffix placeholder bits"
+        else Right ()
+    else do
+      if suff .&. 3 /= 0
+        then Left "ppc64: PCREL34 suffix has nonzero XO bits"
+        else Right ()
+      if (suff `shiftR` 2) .&. 0x3FFF /= 0
+        then Left "ppc64: PCREL34 patch overlaps suffix placeholder bits"
+        else Right ()
   let d = toInteger target - toInteger site
   if d `mod` 4 /= 0
     then Left "ppc64: PCREL34 target not word-aligned"
@@ -1199,6 +1338,18 @@ resolvePrefReloc pref suff site target = do
       hi20 = fromInteger ((masked `shiftR` 14) .&. 0xFFFFF) :: Word32
       loField = fromInteger ((masked .&. 0x3FFF) `shiftL` 2) :: Word32
   Right (le32 (pref .|. hi20) ++ le32 (suff .|. loField))
+
+-- | Resolve a GOT-relative PC-relative prefixed relocation: enforce the
+-- Slice 9 64-byte containment contract, then resolve exactly like
+-- 'resolvePrefReloc'. A pair starting at @site mod 64 == 60@ would
+-- fetch its suffix across the boundary and fails closed here, at link
+-- time (See Note [PowerPC64 GOT PCREL34 large model]).
+resolveGotPrefReloc :: Word32 -> Word32 -> Word64 -> Word64 -> Either String [Word8]
+resolveGotPrefReloc pref suff site target = do
+  if site `mod` 64 == 60
+    then Left "ppc64: prefixed instruction crosses 64B boundary"
+    else Right ()
+  resolvePrefReloc pref suff site target
 
 -- | Resolve a relocation against a 32-bit instruction template,
 -- returning the full patched little-endian word. @site@ is the address
@@ -1237,6 +1388,8 @@ resolveDynReloc kind base val = case kind of
     Left "ppc64: TOC16_LO_DS is not a dynamic relocation (see resolveReloc)"
   RK_PCREL34 ->
     Left "ppc64: PCREL34 is not a dynamic relocation (see resolvePrefReloc)"
+  RK_GOT_PCREL34 ->
+    Left "ppc64: GOT_PCREL34 is not a dynamic relocation (see resolvePrefReloc)"
   RK_TPREL16_HA ->
     Left "ppc64: TPREL16_HA is not a dynamic relocation (see resolveReloc)"
   RK_TPREL16_LO ->
@@ -1248,6 +1401,8 @@ resolveReloc :: PRelocKind -> Word32 -> Word64 -> Word64 -> Either String [Word8
 resolveReloc kind tmpl site target = case kind of
   RK_PCREL34 ->
     Left "ppc64: PCREL34 needs a prefixed template pair (see resolvePrefReloc)"
+  RK_GOT_PCREL34 ->
+    Left "ppc64: GOT_PCREL34 needs a prefixed template pair (see resolvePrefReloc)"
   RK_JMP_SLOT ->
     Left "ppc64: JMP_SLOT needs a dynamic loader (see resolveDynReloc)"
   RK_RELATIVE ->

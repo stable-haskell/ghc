@@ -63,6 +63,25 @@
 -- DSO's imports against a provider DSO's exports, while
 -- 'checkPltNopSlots' enforces the cross-DSO @bl sym\@plt@ nop-slot rule.
 --
+-- Slice 9 executes the POWER10 ELFv2 large-model GOT pairs
+-- (See Note [PowerPC64 GOT PCREL34 large model] in Ppc64BinaryEncode):
+-- @plwa@ word-algebraic loads sign-extend through 'MPldWaPc', GOT-slot
+-- pairs decode through the same prefix\/suffix split as Slice 4 and
+-- execute against the loaded @.got@ image exactly like direct
+-- PC-relative pairs, the VSX byte permute @xxperm@
+-- (See Note [PowerPC64 VSX byte permute] in Ppc64BinaryEncode) runs
+-- lane-exact, and @stdu@ updates the base register after storing
+-- (See Note [PowerPC64 ELFv2 variadic save area] in Ppc64BinaryEncode).
+-- A @plwa@ pair crossing a 64-byte boundary at decode time, a GOT pair
+-- crossing one at link time ('resolveGotPrefReloc'), a prefix without
+-- the PC-relative @R@ bit, a suffix with a nonzero @RA@ field, a
+-- truncated prefixed fetch, or an out-of-range 34-bit delta fails
+-- closed; legacy @PCREL34@ @LD@\/@STD@ pairs keep their established
+-- layouts. Three shared objects link at once: 'loadProcDyn3' chains a
+-- provider, a middle and a consumer DSO so PIC, GOT
+-- (@JMP_SLOT@\/@RELATIVE@) and large-model (@PCREL34@\/@GOT_PCREL34@)
+-- resolution agree across two cross-DSO edges.
+--
 -- Note [PowerPC64 JMM release-acquire mapping]:
 -- The Slice 8 barriers map onto Java-memory-model ordering the way the
 -- ELFv2 ABI intends POWER synchronization for managed runtimes:
@@ -123,6 +142,7 @@ module Ppc64SimOracle
   , DynLayout (..)
   , loadProcDyn
   , loadProcDyn2
+  , loadProcDyn3
   , checkPltNopSlots
   ) where
 
@@ -144,6 +164,7 @@ import Ppc64BinaryEncode
   , encodeProc
   , resolveReloc
   , resolvePrefReloc
+  , resolveGotPrefReloc
   , resolveDynReloc
   )
 
@@ -261,6 +282,7 @@ data MicroOp
   | MSrad !Int !Int !Int
   | MLd !Int !Int !Int -- ^ RT, RA (0 = literal zero), signed D
   | MStd !Int !Int !Int -- ^ RS, RA (0 = literal zero), signed D
+  | MStdu !Int !Int !Int -- ^ RS, RA (nonzero), signed D: store with update
   | MLfd !Int !Int !Int -- ^ FRT, RA (0 = literal zero), signed D
   | MStfd !Int !Int !Int -- ^ FRS, RA (0 = literal zero), signed D
   | MFadd !Int !Int !Int -- ^ FRT, FRA, FRB
@@ -306,6 +328,8 @@ data MicroOp
   | MBpermd !Int !Int !Int -- ^ RT, RA, RB: bit permute doubleword
   | MPldPc !Int !Int64 -- ^ RT, PC-relative byte displacement
   | MPstPc !Int !Int64 -- ^ RS, PC-relative byte displacement
+  | MPldWaPc !Int !Int64 -- ^ RT, PC-relative byte displacement: word-algebraic load, sign-extended
+  | MXxperm !Int !Int !Int -- ^ XT, XA, XB: byte permute of XA controlled by XB
   deriving (Eq, Show)
 
 -- | Read a little-endian 32-bit word.
@@ -352,7 +376,10 @@ decodeAt code pc = do
     25 -> Right (MOris (field w 16) (field w 21) (fromIntegral (w .&. 0xFFFF)))
     31 -> decodeX w
     58 -> decodeDS MLd w
-    62 -> decodeDS MStd w
+    62 -> case w .&. 3 of
+      0 -> decodeDS MStd w
+      1 -> decodeDSU w
+      _ -> Left "ppc64: DS-form with unknown XO (want STD/STDU)"
     50 -> decodeDF MLfd w
     54 -> decodeDF MStfd w
     63 -> decodeF w
@@ -400,8 +427,10 @@ decodeAt code pc = do
               else Right MBlr
             else Right (MBctr (lk == 1))
     1 -> do
-      suffix <- mapM fetchByte [4 .. 7]
-      decodePref w (get32 suffix)
+      suffix <- case mapM fetchByte [4 .. 7] of
+        Left _ -> Left "ppc64: truncated prefixed fetch outside code"
+        Right s -> Right s
+      decodePref pc w (get32 suffix)
     _ -> Left "ppc64: unknown opcode"
   where
     fetchByte :: Word64 -> Either String Word8
@@ -463,6 +492,7 @@ decodeAt code pc = do
             49 -> Right (MXvmuldp xt xa xb)
             78 -> Right (MXvcmpgedp xt xa xb)
             97 -> Right (MXxlxor xt xa xb)
+            100 -> Right (MXxperm xt xa xb)
             _ -> Left "ppc64: unknown VSX XO"
     -- | X-form dispatch on the 10-bit @XO@ field. Record-bit and
     -- reserved-field discipline is per-instruction: load-reserve and
@@ -565,8 +595,8 @@ decodeAt code pc = do
     -- offset is sign-extended and scaled back to a byte displacement
     -- against the prefix address
     -- (See Note [PowerPC64 PC-relative prefixed loads and stores]).
-    decodePref :: Word32 -> Word32 -> Either String MicroOp
-    decodePref pref suff = do
+    decodePref :: Word64 -> Word32 -> Word32 -> Either String MicroOp
+    decodePref at pref suff = do
       if (pref `shiftR` 25) .&. 1 /= 1
         then Left "ppc64: prefix without PC-relative R bit"
         else Right ()
@@ -579,8 +609,15 @@ decodeAt code pc = do
       case sop of
         58 -> Right ()
         62 -> Right ()
-        _ -> Left "ppc64: prefixed suffix is not LD/STD"
-      if suff .&. 3 /= 0
+        32 -> Right ()
+        _ -> Left "ppc64: prefixed suffix is not LD/STD/LWZ"
+      if sop == 32 && at `mod` 64 == 60
+        then Left "ppc64: prefixed instruction crosses 64B boundary"
+        else Right ()
+      if field suff 16 /= 0
+        then Left "ppc64: prefixed suffix with nonzero RA (want RA=0 for R=1 PC-relative)"
+        else Right ()
+      if sop /= 32 && suff .&. 3 /= 0
         then Left "ppc64: prefixed suffix has nonzero XO bits"
         else Right ()
       let lo14 = toInteger ((suff `shiftR` 2) .&. 0x3FFF)
@@ -590,6 +627,7 @@ decodeAt code pc = do
             else q * 4
       case sop of
         58 -> Right (MPldPc rt (fromInteger disp))
+        32 -> Right (MPldWaPc rt (fromInteger disp))
         _ -> Right (MPstPc rt (fromInteger disp))
     -- | D-form floating-point dispatch (@LFD@\/@STFD@: the low 16
     -- bits are all displacement, with no @XO@ sub-field).
@@ -634,6 +672,20 @@ decodeAt code pc = do
             then Left "ppc64: FCTIWZ with nonzero FRA"
             else Right (MFctiwz frt frb)
         _ -> Left "ppc64: unknown FP XO"
+    -- | DS-form with-update dispatch (@STDU@: @XO=1@; the update
+    -- register must be nonzero).
+    -- (See Note [PowerPC64 ELFv2 variadic save area] in
+    -- Ppc64BinaryEncode).
+    decodeDSU :: Word32 -> Either String MicroOp
+    decodeDSU w = do
+      let ds = sx14 ((w `shiftR` 2) .&. 0x3FFF) * 4
+      if ds < -32768 || ds > 32767
+        then Left "ppc64: DS offset out of range"
+        else Right ()
+      if field w 16 == 0
+        then Left "ppc64: STDU with RA=0 (no register to update)"
+        else Right ()
+      Right (MStdu (field w 21) (field w 16) (fromInteger ds))
     -- | DS-form dispatch (LD\/STD share the field layout).
     decodeDS :: (Int -> Int -> Int -> MicroOp) -> Word32 -> Either String MicroOp
     decodeDS con w = do
@@ -683,6 +735,9 @@ loadProc base is
         PRelocPref RK_PCREL34 sym pref suff -> case Map.lookup sym syms of
           Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
           Just target -> resolvePrefReloc pref suff site target
+        PRelocPref RK_GOT_PCREL34 sym pref suff -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveGotPrefReloc pref suff site target
         PRelocPref _ sym _ _ ->
           Left ("ppc64: prefixed TOC relocation needs a TOC base: " ++ sym)
       let addrs = [site .. site + fromIntegral (length bytes - 1)]
@@ -737,10 +792,15 @@ loadProcFull base tocBase extras is
         PRelocPref RK_PCREL34 sym pref suff -> case Map.lookup sym syms of
           Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
           Just target -> resolvePrefReloc pref suff site target
+        PRelocPref RK_GOT_PCREL34 sym pref suff -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveGotPrefReloc pref suff site target
         PRelocPref _ sym _ _ ->
           Left ("ppc64: prefixed TOC relocation must be absolute: " ++ sym)
         PReloc RK_PCREL34 sym _ ->
           Left ("ppc64: PCREL34 needs a prefixed template pair: " ++ sym)
+        PReloc RK_GOT_PCREL34 sym _ ->
+          Left ("ppc64: GOT_PCREL34 needs a prefixed template pair: " ++ sym)
       let addrs = [site .. site + fromIntegral (length bytes - 1)]
       Right (foldl (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
 
@@ -791,6 +851,9 @@ loadProcFullTP base tocBase tpBase extras is
         PReloc RK_GOT_TPREL16_DS sym tmpl -> case Map.lookup sym syms of
           Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
           Just target -> resolveReloc RK_GOT_TPREL16_DS tmpl tpBase target
+        PRelocPref RK_GOT_PCREL34 sym pref suff -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveGotPrefReloc pref suff site target
         PReloc RK_JMP_SLOT sym _ ->
           Left ("ppc64: JMP_SLOT needs a dynamic loader: " ++ sym)
         PReloc RK_RELATIVE sym _ ->
@@ -802,6 +865,8 @@ loadProcFullTP base tocBase tpBase extras is
           Left ("ppc64: prefixed TOC relocation must be absolute: " ++ sym)
         PReloc RK_PCREL34 sym _ ->
           Left ("ppc64: PCREL34 needs a prefixed template pair: " ++ sym)
+        PReloc RK_GOT_PCREL34 sym _ ->
+          Left ("ppc64: GOT_PCREL34 needs a prefixed template pair: " ++ sym)
       let addrs = [site .. site + fromIntegral (length bytes - 1)]
       Right (foldl (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
 
@@ -862,11 +927,16 @@ loadProcMulti base objs extras
           Just target -> resolveReloc RK_REL24 tmpl site target
         PReloc RK_PCREL34 sym _ ->
           Left ("ppc64: PCREL34 needs a prefixed template pair: " ++ sym)
+        PReloc RK_GOT_PCREL34 sym _ ->
+          Left ("ppc64: GOT_PCREL34 needs a prefixed template pair: " ++ sym)
         PReloc _ sym _ ->
           Left ("ppc64: object relocation needs a base register: " ++ sym)
         PRelocPref RK_PCREL34 sym pref suff -> case Map.lookup sym syms of
           Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
           Just target -> resolvePrefReloc pref suff site target
+        PRelocPref RK_GOT_PCREL34 sym pref suff -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveGotPrefReloc pref suff site target
         PRelocPref _ sym _ _ ->
           Left ("ppc64: prefixed object relocation needs a base: " ++ sym)
       let addrs = [site .. site + fromIntegral (length bytes - 1)]
@@ -949,6 +1019,8 @@ loadProcDyn base lay externs
           Left "ppc64: static TOC16_LO_DS in dynamic section"
         RK_PCREL34 ->
           Left "ppc64: static PCREL34 in dynamic section"
+        RK_GOT_PCREL34 ->
+          Left "ppc64: static GOT_PCREL34 in dynamic section"
         RK_TPREL16_HA ->
           Left "ppc64: static TPREL16_HA in dynamic section"
         RK_TPREL16_LO ->
@@ -981,6 +1053,34 @@ loadProcDyn2 baseA layA baseB layB bindNames = do
     bindOne prog n = case Map.lookup n (progSyms prog) of
       Just addr -> Right (n, addr)
       Nothing -> Left ("ppc64: cross-DSO unresolved import " ++ n)
+
+-- | Load three shared objects modelling a two-edge cross-DSO link: the
+-- provider at @baseA@ (which must need no imports), the middle at
+-- @baseB@ whose @bindsB@ imports resolve against the provider, and the
+-- consumer at @baseC@ whose @bindsC@ imports resolve against the union
+-- of the provider and middle exports. Fails closed when a bound name is
+-- missing, when an import is left unbound, or when any image fails its
+-- own 'loadProcDyn' validation
+-- (See Note [PowerPC64 dynamic shared objects] in Ppc64Elf64Writer).
+loadProcDyn3 :: Word64 -> DynLayout -> Word64 -> DynLayout -> Word64 -> DynLayout
+  -> [String] -> [String] -> Either String Prog
+loadProcDyn3 baseA layA baseB layB baseC layC bindsB bindsC = do
+  progA <- loadProcDyn baseA layA []
+  externsB <- mapM (bindOne progA "middle") bindsB
+  progB <- loadProcDyn baseB layB externsB
+  let scopeBC = Prog (Map.union (progCode progB) (progCode progA))
+        (Map.union (progSyms progB) (progSyms progA))
+  externsC <- mapM (bindOne scopeBC "consumer") bindsC
+  progC <- loadProcDyn baseC layC externsC
+  Right (Prog
+    (Map.unions [progCode progC, progCode progB, progCode progA])
+    (Map.unions [progSyms progC, progSyms progB, progSyms progA]))
+  where
+    bindOne :: Prog -> String -> String -> Either String (String, Word64)
+    bindOne prog who n = case Map.lookup n (progSyms prog) of
+      Just addr -> Right (n, addr)
+      Nothing -> Left ("ppc64: cross-DSO unresolved import " ++ n
+        ++ " for " ++ who)
 
 -- | Enforce the ELFv2 cross-DSO call nop-slot rule on one kernel: every
 -- @PBL@ targeting a @plt@-prefixed stub must be followed (past labels
@@ -1045,6 +1145,23 @@ vcmpge x y =
   in if not (isNaN a) && not (isNaN b) && a >= b
     then 0xFFFFFFFFFFFFFFFF
     else 0
+
+-- | VSX byte permute: the @(lo, hi)@ pair of the source holds sixteen
+-- bytes @(b0 .. b15)@ (byte 0 least significant) and the sixteen bytes
+-- of the selector choose the result byte as @src (sel mod 16)@
+-- (See Note [PowerPC64 VSX byte permute] in Ppc64BinaryEncode).
+xperm :: Word64 -> Word64 -> Word64 -> Word64 -> (Word64, Word64)
+xperm slo shi clo chi = (lo, hi)
+  where
+    src :: Int -> Word64
+    src i = ((if i < 8 then slo else shi) `shiftR` (8 * (i `mod` 8))) .&. 0xFF
+    sel :: Int -> Int
+    sel i = fromIntegral
+      ((((if i < 8 then clo else chi) `shiftR` (8 * (i `mod` 8))) .&. 0xFF) :: Word64)
+    byte :: Int -> Word64
+    byte i = src (sel i `mod` 16)
+    lo = foldl (\acc i -> acc .|. (byte i `shiftL` (8 * i))) 0 [0 .. 7]
+    hi = foldl (\acc i -> acc .|. (byte (i + 8) `shiftL` (8 * i))) 0 [0 .. 7]
 
 fop :: Int -> Int -> (Double -> Double -> Double) -> Cpu -> Double
 fop a b f cpu =
@@ -1205,6 +1322,9 @@ execOp op cpu = case op of
     let base = if a == 0 then 0 else readReg cpu a
         ea = base + fromIntegral d
     in Right (advance (clearRsv (writeMem64 cpu ea (readReg cpu s))))
+  MStdu s a d ->
+    let ea = readReg cpu a + fromIntegral d
+    in Right (advance (clearRsv (writeReg (writeMem64 cpu ea (readReg cpu s)) a ea)))
   MLfd t a d ->
     let base = if a == 0 then 0 else readReg cpu a
         ea = base + fromIntegral d
@@ -1219,6 +1339,10 @@ execOp op cpu = case op of
   MPstPc s d ->
     let ea = fromIntegral (toInteger (cpuPc cpu) + toInteger d) :: Word64
     in Right (advance8 (clearRsv (writeMem64 cpu ea (readReg cpu s))))
+  MPldWaPc t d ->
+    let ea = fromIntegral (toInteger (cpuPc cpu) + toInteger d) :: Word64
+        v = fromIntegral (fromIntegral (readMem32 cpu ea) :: Int32) :: Word64
+    in Right (advance8 (writeReg cpu t v))
   MLwarx t a b -> do
     let ea = idxEA cpu a b
     if ea `mod` 4 /= 0
@@ -1312,6 +1436,10 @@ execOp op cpu = case op of
     let (alo, ahi) = readVReg cpu a
         (blo, bhi) = readVReg cpu b
     in Right (advance (writeVReg cpu t (vcmpge alo blo, vcmpge ahi bhi)))
+  MXxperm t a b ->
+    let (alo, ahi) = readVReg cpu a
+        (blo, bhi) = readVReg cpu b
+    in Right (advance (writeVReg cpu t (xperm alo ahi blo bhi)))
   MLwsync -> Right (advance cpu)
   MHwsync -> Right (advance cpu)
   MIsync -> Right (advance cpu)

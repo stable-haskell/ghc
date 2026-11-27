@@ -25,6 +25,13 @@
 -- images with @.got@\/@.plt@\/@.rela.dyn@ plus a dynamic symbol table
 -- (See Note [PowerPC64 dynamic shared objects]).
 --
+-- Slice 9 adds the GOT-relative PC-relative class @R_PPC64_GOT_PCREL34@
+-- to the relocation-class table shared by every verifier, alongside the
+-- existing @R_PPC64_PCREL34@ POWER10-style prefixed pairs. Static links
+-- keep them as 8-byte @.text@ entries; shared objects resolve them
+-- against @.got@ slots at emit time exactly like @PCREL34@
+-- (See Note [PowerPC64 GOT PCREL34 large model] in Ppc64BinaryEncode).
+--
 -- Note [PowerPC64 dynamic shared objects]:
 -- A Slice 7 shared object is a deterministic little-endian @ET_DYN@
 -- (@e_type = 3@, @EM_PPC64@, @EF_PPC64_ABI@) image with eight sections:
@@ -121,6 +128,7 @@ import Ppc64BinaryEncode
   , relocNumber
   , resolveReloc
   , resolvePrefReloc
+  , resolveGotPrefReloc
   )
 
 -- | One validated relocation entry.
@@ -541,6 +549,7 @@ classifyRela typ
   | typ == 50 = Right RK_TOC16_HA
   | typ == 52 = Right RK_TOC16_LO_DS
   | typ == 132 = Right RK_PCREL34
+  | typ == 133 = Right RK_GOT_PCREL34
   | typ == 70 = Right RK_TPREL16_LO
   | typ == 72 = Right RK_TPREL16_HA
   | typ == 87 = Right RK_GOT_TPREL16_DS
@@ -990,6 +999,13 @@ emitPpc64ObjFull funcs absSyms extSyms = do
               Right (patchAt8 bytes off patch, kept)
             (RK_PCREL34, Nothing) ->
               Right (bytes, kept ++ [(off, kind, sym)])
+            (RK_GOT_PCREL34, Just target) -> do
+              let (pref, suff) = wordsAt8 bytes off
+              patch <- resolveGotPrefReloc pref suff
+                (fromIntegral off) (fromIntegral target)
+              Right (patchAt8 bytes off patch, kept)
+            (RK_GOT_PCREL34, Nothing) ->
+              Right (bytes, kept ++ [(off, kind, sym)])
             (RK_TOC16_HA, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
             (RK_TOC16_LO_DS, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
             (RK_TPREL16_HA, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
@@ -1032,6 +1048,7 @@ emitPpc64ObjFull funcs absSyms extSyms = do
     checkTocAbs funcOffs (_, kind, sym) = case kind of
       RK_REL24 -> Right ()
       RK_PCREL34 -> Right ()
+      RK_GOT_PCREL34 -> Right ()
       RK_TOC16_HA -> requireAbs sym
       RK_TOC16_LO_DS -> requireAbs sym
       RK_TPREL16_HA -> requireAbs sym
@@ -1711,6 +1728,13 @@ emitPpc64ObjFull5 funcs absSyms extSyms localEntries = do
               Right (patchAt8 bytes off patch, kept)
             (RK_PCREL34, Nothing) ->
               Right (bytes, kept ++ [(off, kind, sym)])
+            (RK_GOT_PCREL34, Just target) -> do
+              let (pref, suff) = wordsAt8 bytes off
+              patch <- resolveGotPrefReloc pref suff
+                (fromIntegral off) (fromIntegral target)
+              Right (patchAt8 bytes off patch, kept)
+            (RK_GOT_PCREL34, Nothing) ->
+              Right (bytes, kept ++ [(off, kind, sym)])
             (RK_TOC16_HA, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
             (RK_TOC16_LO_DS, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
             (RK_TPREL16_HA, Nothing) -> Right (bytes, kept ++ [(off, kind, sym)])
@@ -1759,6 +1783,7 @@ emitPpc64ObjFull5 funcs absSyms extSyms localEntries = do
     checkTlsAbs funcOffs (_, kind, sym) = case kind of
       RK_REL24 -> Right ()
       RK_PCREL34 -> Right ()
+      RK_GOT_PCREL34 -> Right ()
       RK_TOC16_HA -> requireAbs sym
       RK_TOC16_LO_DS -> requireAbs sym
       RK_TPREL16_HA -> requireTlsAbs sym
@@ -2049,6 +2074,7 @@ verifyPpc64Relas textLen relas = mapM_ check relas
             RK_TOC16_HA -> Just 4
             RK_TOC16_LO_DS -> Just 4
             RK_PCREL34 -> Just 8
+            RK_GOT_PCREL34 -> Just 8
             RK_TPREL16_HA -> Just 4
             RK_TPREL16_LO -> Just 4
             RK_GOT_TPREL16_DS -> Just 4
@@ -2388,6 +2414,15 @@ emitPpc64DynObj funcs gotSpecs pltSyms exports imports = do
                 Right (patchAt8 bytes off patch)
               Nothing ->
                 Left ("emitPpc64Obj: PC-relative must name a .got slot: "
+                  ++ sym)
+            RK_GOT_PCREL34 -> case lookup sym gotOffs of
+              Just slotOff -> do
+                let (pref, suff) = wordsAt8 bytes off
+                patch <- resolveGotPrefReloc pref suff
+                  (fromIntegral off) (fromIntegral (gotLink + slotOff))
+                Right (patchAt8 bytes off patch)
+              Nothing ->
+                Left ("emitPpc64Obj: GOT PC-relative must name a .got slot: "
                   ++ sym)
             RK_TOC16_HA ->
               Left "emitPpc64Obj: TOC16 has no slot in a shared object"

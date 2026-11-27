@@ -156,6 +156,28 @@
 -- * @gRegression8@: Slice 8 regression pins (quadword CAS and bit-mix
 --   kernel bytes and execution, cross-DSO call execution, Dyn8A\/Dyn8B
 --   image heads and layout).
+-- * @gEncode9@: Slice 9 byte-exact encoder goldens (@plwa@\/GOT-slot
+--   prefixed templates, @R_PPC64_GOT_PCREL34=133@, @xxperm@, @stdu@,
+--   the variadic save-area shape, plus the decode round trip);
+-- * @gGot9@: Slice 9 differential large-model checks (@plwa@
+--   sign extension, GOT-slot load\/store with direct-load agreement,
+--   thread-pointer plus GOT composition);
+-- * @gVsxPerm9@: Slice 9 differential permute checks (@xxperm@
+--   identity\/splat\/reverse, top-of-@DQ@ traffic, unaligned refusal);
+-- * @gVariadic9@: Slice 9 differential variadic save-area checks
+--   (@stdu@ backchain, @%r1@ update, eight register save pins);
+-- * @gDyn9@: Slice 9 cross-DSO link checks (the provider\/middle\/
+--   consumer @ET_DYN@ triple, GOT-indirect call across two edges,
+--   exact symbols\/@st_other@\/relocations\/@.got@ bytes and @.plt@
+--   shapes);
+-- * @gNeg9@: Slice 9 negative fail-closed checks: 64-byte prefix
+--   crossing, single-word @GOT_PCREL34@, @R@-bit and nonzero-@RA@
+--   violations, truncated prefixes, out-of-range 34-bit offsets, bad
+--   @xxperm@\/@stdu@ forms, unaligned VSX traffic, unbound triple-edge
+--   imports, and corrupt Dyn9 images;
+-- * @gRegression9@: Slice 9 regression pins (@plwa@ bytes and
+--   execution, variadic save, two-edge call execution, Dyn9A\/B\/C
+--   image heads and layout).
 module Main (main) where
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.), xor, complement)
@@ -4056,6 +4078,371 @@ runUseSvc8 regs = do
   runProcFMem prog e regs [] gotMem stackPtr 2000000
 
 -- ---------------------------------------------------------------------------
+-- Slice 9 kernels: large-model GOT pairs, xxperm, variadic save area.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 9 scratch addresses (disjoint from the Slice 8 litmus cells).
+slot9, cell9, data9, tlsSlot9, tlsData9, tpBase9, buf9 :: Word64
+slot9 = 0xC300
+cell9 = 0xC310
+data9 = 0xC320
+tlsSlot9 = 0xC400
+tlsData9 = 0xC410
+tpBase9 = 0xB000
+buf9 = 0xD000
+
+-- | Word-algebraic large-model load leaf: @%r3 <- sext32(*cell)@.
+plwaKernel9 :: [PpcInstr]
+plwaKernel9 = [PLabel "plwa9", PPLWA_PC r3 "cell", PBLR]
+
+-- | Run @plwaKernel9@ with @cell9@ holding @w@ (only the low 32 bits
+-- are loaded).
+runPlwa9 :: Word64 -> Either String Cpu
+runPlwa9 w = do
+  prog <- loadProcFull codeBase 0 [("cell", cell9)] plwaKernel9
+  e <- maybe (Left "ppc64-check: no plwa9 entry") Right
+    (entryAddr prog "plwa9")
+  runProcFMem prog e [] [] [(cell9, w)] stackPtr 2000000
+
+-- | GOT-slot doubleword load leaf: @%r4 <- *slot@, @%r3 <- *%r4@.
+gotLdKernel9 :: [PpcInstr]
+gotLdKernel9 =
+  [ PLabel "gotld9"
+  , PPLD_GOTPC r4 "slot"
+  , PLD r3 0 r4
+  , PBLR
+  ]
+
+-- | Run @gotLdKernel9@: the slot holds @data9@, which holds @val@.
+runGotLd9 :: Word64 -> Either String Cpu
+runGotLd9 val = do
+  prog <- loadProcFull codeBase 0 [("slot", slot9)] gotLdKernel9
+  e <- maybe (Left "ppc64-check: no gotld9 entry") Right
+    (entryAddr prog "gotld9")
+  runProcFMem prog e [] [] [(slot9, data9), (data9, val)] stackPtr 2000000
+
+-- | Direct PC-relative load of the same datum, for the GOT agreement
+-- check.
+gotDirectKernel9 :: [PpcInstr]
+gotDirectKernel9 = [PLabel "gotd9", PPLD_PC r3 "cell", PBLR]
+
+-- | Run the direct load of @data9@ holding @val@.
+runGotDirect9 :: Word64 -> Either String Cpu
+runGotDirect9 val = do
+  prog <- loadProcFull codeBase 0 [("cell", data9)] gotDirectKernel9
+  e <- maybe (Left "ppc64-check: no gotd9 entry") Right
+    (entryAddr prog "gotd9")
+  runProcFMem prog e [] [] [(data9, val)] stackPtr 2000000
+
+-- | GOT-slot doubleword store leaf: @*slot <- %r3@.
+gotStKernel9 :: [PpcInstr]
+gotStKernel9 = [PLabel "gotst9", PPSTD_GOTPC r3 "slot", PBLR]
+
+-- | Run @gotStKernel9@ storing @val@ through the slot.
+runGotSt9 :: Word64 -> Either String Cpu
+runGotSt9 val = do
+  prog <- loadProcFull codeBase 0 [("slot", slot9)] gotStKernel9
+  e <- maybe (Left "ppc64-check: no gotst9 entry") Right
+    (entryAddr prog "gotst9")
+  runProcFMem prog e [(3, val)] [] [(slot9, 0)] stackPtr 2000000
+
+-- | Thread-pointer plus GOT composition: @%r3 <- (tp+0x100) + *slot@.
+tlsGotKernel9 :: [PpcInstr]
+tlsGotKernel9 =
+  [PLabel "tlsgot9"] ++ tprelPair r3 "tlsvar" ++
+  [ PPLD_GOTPC r4 "slot"
+  , PLD r5 0 r4
+  , PADD r3 r3 r5
+  , PBLR
+  ]
+
+-- | Run @tlsGotKernel9@ with @%r13@ preset to @tpBase9@.
+runTlsGot9 :: Either String Cpu
+runTlsGot9 = do
+  prog <- loadProcFullTP codeBase 0 tpBase9
+    [("tlsvar", tpBase9 + 0x100), ("slot", tlsSlot9)] tlsGotKernel9
+  e <- maybe (Left "ppc64-check: no tlsgot9 entry") Right
+    (entryAddr prog "tlsgot9")
+  runProcFMem prog e [(13, tpBase9)] []
+    [(tlsSlot9, tlsData9), (tlsData9, 7)] stackPtr 2000000
+
+-- | VSX byte-permute leaf: permute the quadword at @%r5@ with the
+-- selector at @%r5+16@, spilling the result at @%r5+32@.
+permKernel9 :: [PpcInstr]
+permKernel9 =
+  [ PLabel "perm9"
+  , PLXV (VReg 11) 0 r5
+  , PLXV (VReg 12) 16 r5
+  , PXXPERM (VReg 10) (VReg 11) (VReg 12)
+  , PSTXV (VReg 10) 32 r5
+  , PBLR
+  ]
+
+-- | Run @permKernel9@ over the source\/selector image at @buf9@.
+runPerm9 :: (Word64, Word64) -> (Word64, Word64) -> Either String Cpu
+runPerm9 (slo, shi) (clo, chi) = do
+  prog <- loadProc codeBase permKernel9
+  e <- maybe (Left "ppc64-check: no perm9 entry") Right
+    (entryAddr prog "perm9")
+  runProcFMem prog e [(5, buf9)] []
+    [(buf9, slo), (buf9 + 8, shi), (buf9 + 16, clo), (buf9 + 24, chi)]
+    stackPtr 2000000
+
+-- | 16-byte traffic at the top of the @DQ@ range: @DQ=32752@ is the
+-- largest 16-aligned offset.
+lxvMaxKernel9 :: [PpcInstr]
+lxvMaxKernel9 =
+  [ PLabel "lxvmax9"
+  , PLXV (VReg 0) 32752 r5
+  , PSTXV (VReg 0) 0 r6
+  , PBLR
+  ]
+
+-- | Run @lxvMaxKernel9@: @%r5@ is @0x9000@ so the effective address is
+-- the aligned @0x10FF0@, spilling to @0xA000@.
+runLxvMax9 :: (Word64, Word64) -> Either String Cpu
+runLxvMax9 (lo, hi) = do
+  prog <- loadProc codeBase lxvMaxKernel9
+  e <- maybe (Left "ppc64-check: no lxvmax9 entry") Right
+    (entryAddr prog "lxvmax9")
+  runProcFMem prog e [(5, 0x9000), (6, 0xA000)] []
+    [(0x10FF0, lo), (0x10FF8, hi)] stackPtr 2000000
+
+-- | Variadic save-area leaf: @stdu@ plus the eight register saves.
+variadicKernel9 :: [PpcInstr]
+variadicKernel9 = [PLabel "var9"] ++ variadicSaveArea 96 ++ [PBLR]
+
+-- | Run @variadicKernel9@ with @%r3@..@%r10@ preset to @vals@.
+runVariadic9 :: [Word64] -> Either String Cpu
+runVariadic9 vals = do
+  prog <- loadProc codeBase variadicKernel9
+  e <- maybe (Left "ppc64-check: no var9 entry") Right
+    (entryAddr prog "var9")
+  runProcFMem prog e (zip [3 .. 10] vals) [] [] stackPtr 2000000
+
+-- | The Slice 9 provider leaf and framed intra-DSO caller.
+svcKernel9 :: [PpcInstr]
+svcKernel9 = [PLabel "svc9", PLI r3 42, PBLR]
+
+callSvc9PKernel :: [PpcInstr]
+callSvc9PKernel =
+  [ PLabel "callSvc9P"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PBL "stubSvc"
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | The middle forwarder: a framed caller of the provider through its
+-- own @.plt@ stub.
+fwdKernel9 :: [PpcInstr]
+fwdKernel9 =
+  [ PLabel "fwd9"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PBL "stubFwd"
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | The consumer: a GOT-indirect cross-DSO call (@PPLD_GOTPC@ into
+-- @%r12@, @MTCTR@, @BCTRL@) with TOC save\/restore around it.
+useSvcKernel9 :: [PpcInstr]
+useSvcKernel9 =
+  [ PLabel "useSvc9"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PSTD r2 24 r1
+  , PPLD_GOTPC r12 "gotSvc"
+  , PMTCTR r12
+  , PBCTRL
+  , PLD r2 24 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | The Slice 9 provider shared-object functions in emission order.
+dynFuncs9A :: [(String, [PpcInstr])]
+dynFuncs9A = [("svc9", svcKernel9), ("callSvc9P", callSvc9PKernel)]
+
+-- | Slice 9 provider function extents, derived from the assembler
+-- (single source of truth for the @GotRelative@ slots).
+dynExts9A :: [(String, Int, Int)]
+dynExts9A = case assembleText dynFuncs9A of
+  Right (_, exts, _) -> exts
+  Left _ -> []
+
+-- | @.text@ offset of a Slice 9 provider function (@-1@ when absent).
+dynOff9A :: String -> Int
+dynOff9A n = case lookup n [(m, o) | (m, o, _) <- dynExts9A] of
+  Just o -> o
+  Nothing -> -1
+
+-- | Slice 9 provider @.got@ slots: one rebased link-base-0 @svc9@
+-- address plus one @JMP_SLOT@ for the intra-DSO PLT call.
+gotSpecs9A :: [(String, Int, GotKind)]
+gotSpecs9A =
+  [ ("relSvc", 0, GotRelative (dynOff9A "svc9"))
+  , ("stubSvc", 8, GotJump "svc9")
+  ]
+
+-- | Slice 9 provider @.plt@ stubs.
+pltSyms9A :: [String]
+pltSyms9A = ["stubSvc"]
+
+-- | Slice 9 provider exports: @svc9@ carries the dual-entry
+-- @.localentry 8@ prologue skip.
+exports9A :: [(String, Int)]
+exports9A = [("svc9", 8), ("callSvc9P", 0)]
+
+-- | Slice 9 provider imports: none (the provider is self-contained).
+imports9A :: [String]
+imports9A = []
+
+-- | The Slice 9 provider shared object.
+fullObj9A :: Either String B.ByteString
+fullObj9A = emitPpc64DynObj dynFuncs9A gotSpecs9A pltSyms9A exports9A imports9A
+
+-- | The verified Slice 9 provider layout for the dynamic loader.
+dynLayout9A :: Either String DynLayout
+dynLayout9A = do
+  bs <- fullObj9A
+  (obj, _) <- verifyPpc64DynObj bs
+  Right (DynLayout (pdoText obj) (pdoFuncs obj)
+    (fromIntegral (pdoGotLink obj)) (pdoGot obj)
+    (fromIntegral (pdoPltLink obj)) (pdoPlt obj) (pdoRelas obj))
+
+-- | The Slice 9 middle shared-object functions in emission order.
+dynFuncs9B :: [(String, [PpcInstr])]
+dynFuncs9B = [("fwd9", fwdKernel9)]
+
+-- | Slice 9 middle @.got@ slots: one @JMP_SLOT@ for the provider call.
+gotSpecs9B :: [(String, Int, GotKind)]
+gotSpecs9B = [("stubFwd", 0, GotJump "svc9")]
+
+-- | Slice 9 middle @.plt@ stubs.
+pltSyms9B :: [String]
+pltSyms9B = ["stubFwd"]
+
+-- | Slice 9 middle exports and imports.
+exports9B :: [(String, Int)]
+exports9B = [("fwd9", 0)]
+
+imports9B :: [String]
+imports9B = ["svc9"]
+
+-- | The Slice 9 middle shared object.
+fullObj9B :: Either String B.ByteString
+fullObj9B = emitPpc64DynObj dynFuncs9B gotSpecs9B pltSyms9B exports9B imports9B
+
+-- | The verified Slice 9 middle layout for the dynamic loader.
+dynLayout9B :: Either String DynLayout
+dynLayout9B = do
+  bs <- fullObj9B
+  (obj, _) <- verifyPpc64DynObj bs
+  Right (DynLayout (pdoText obj) (pdoFuncs obj)
+    (fromIntegral (pdoGotLink obj)) (pdoGot obj)
+    (fromIntegral (pdoPltLink obj)) (pdoPlt obj) (pdoRelas obj))
+
+-- | The Slice 9 consumer shared-object functions in emission order.
+dynFuncs9C :: [(String, [PpcInstr])]
+dynFuncs9C = [("useSvc9", useSvcKernel9)]
+
+-- | Slice 9 consumer @.got@ slots: one @JMP_SLOT@ for the middle call.
+gotSpecs9C :: [(String, Int, GotKind)]
+gotSpecs9C = [("gotSvc", 0, GotJump "fwd9")]
+
+-- | Slice 9 consumer @.plt@ stubs.
+pltSyms9C :: [String]
+pltSyms9C = ["gotSvc"]
+
+-- | Slice 9 consumer exports and imports.
+exports9C :: [(String, Int)]
+exports9C = [("useSvc9", 0)]
+
+imports9C :: [String]
+imports9C = ["fwd9"]
+
+-- | The Slice 9 consumer shared object.
+fullObj9C :: Either String B.ByteString
+fullObj9C = emitPpc64DynObj dynFuncs9C gotSpecs9C pltSyms9C exports9C imports9C
+
+-- | The verified Slice 9 consumer layout for the dynamic loader.
+dynLayout9C :: Either String DynLayout
+dynLayout9C = do
+  bs <- fullObj9C
+  (obj, _) <- verifyPpc64DynObj bs
+  Right (DynLayout (pdoText obj) (pdoFuncs obj)
+    (fromIntegral (pdoGotLink obj)) (pdoGot obj)
+    (fromIntegral (pdoPltLink obj)) (pdoPlt obj) (pdoRelas obj))
+
+-- | Load addresses: the three DSOs slide apart so their
+-- @.text@\/@.got@\/@.plt@ ranges never overlap.
+dynBase9A, dynBase9B, dynBase9C :: Word64
+dynBase9A = 0x30000
+dynBase9B = 0x50000
+dynBase9C = 0x70000
+
+-- | Sentinel TOC value: the cross-DSO caller must preserve @%r2@.
+tocSentinel9 :: Word64
+tocSentinel9 = 0x9ABCDEF012345678
+
+-- | Run @label@ of the provider DSO loaded at @dynBase9A@.
+runSvc9 :: String -> [(Int, Word64)] -> Either String Cpu
+runSvc9 label regs = do
+  lay <- dynLayout9A
+  prog <- loadProcDyn dynBase9A lay []
+  let gotBase = dynBase9A + dynGotAddr lay
+      gotMem = gotImage7 prog gotBase (length (dynGotBytes lay) `div` 8)
+  e <- maybe (Left "ppc64-check: no svc9 entry") Right
+    (entryAddr prog label)
+  runProcFMem prog e regs [] gotMem stackPtr 2000000
+
+-- | Run the middle forwarder with the provider bound at @dynBase9A@.
+runFwd9 :: [(Int, Word64)] -> Either String Cpu
+runFwd9 regs = do
+  layA <- dynLayout9A
+  layB <- dynLayout9B
+  prog <- loadProcDyn2 dynBase9A layA dynBase9B layB ["svc9"]
+  e <- maybe (Left "ppc64-check: no fwd9 entry") Right
+    (entryAddr prog "fwd9")
+  let gotA = dynBase9A + dynGotAddr layA
+      gotB = dynBase9B + dynGotAddr layB
+      gotMem = gotImage7 prog gotA (length (dynGotBytes layA) `div` 8)
+        ++ gotImage7 prog gotB (length (dynGotBytes layB) `div` 8)
+  runProcFMem prog e regs [] gotMem stackPtr 2000000
+
+-- | Run the consumer's GOT-indirect @useSvc9@ across both cross-DSO
+-- edges with the provider and middle bound, seeding all three
+-- post-relocation @.got@ images.
+runUseSvc9 :: [(Int, Word64)] -> Either String Cpu
+runUseSvc9 regs = do
+  layA <- dynLayout9A
+  layB <- dynLayout9B
+  layC <- dynLayout9C
+  prog <- loadProcDyn3 dynBase9A layA dynBase9B layB dynBase9C layC
+    ["svc9"] ["fwd9"]
+  e <- maybe (Left "ppc64-check: no useSvc9 entry") Right
+    (entryAddr prog "useSvc9")
+  let gotA = dynBase9A + dynGotAddr layA
+      gotB = dynBase9B + dynGotAddr layB
+      gotC = dynBase9C + dynGotAddr layC
+      gotMem = gotImage7 prog gotA (length (dynGotBytes layA) `div` 8)
+        ++ gotImage7 prog gotB (length (dynGotBytes layB) `div` 8)
+        ++ gotImage7 prog gotC (length (dynGotBytes layC) `div` 8)
+  runProcFMem prog e regs [] gotMem stackPtr 2000000
+
+-- ---------------------------------------------------------------------------
 -- Slice 8 encoder goldens.
 -- ---------------------------------------------------------------------------
 
@@ -4439,6 +4826,388 @@ gRegression8 =
     le64listR8 v = [fromIntegral ((v `shiftR` (8 * k)) .&. 0xFF)
                   | k <- [0 :: Int .. 7]]
 
+-- ---------------------------------------------------------------------------
+-- Slice 9 encoder goldens.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 9 byte-exact encoder goldens (hand-derived from the field
+-- layout in Notes [PowerPC64 GOT PCREL34 large model],
+-- [PowerPC64 VSX byte permute] and [PowerPC64 ELFv2 variadic save area]
+-- in Ppc64BinaryEncode).
+gEncode9 :: [Check]
+gEncode9 =
+  [ ("s9-plwa-tmpl", encRP (PPLWA_PC r3 "g")
+      == Just (RK_PCREL34, "g", 0x06000000, 0x80600000))
+  , ("s9-gotld-tmpl", encRP (PPLD_GOTPC r4 "g")
+      == Just (RK_GOT_PCREL34, "g", 0x06000000, 0xE8800000))
+  , ("s9-gotst-tmpl", encRP (PPSTD_GOTPC r5 "g")
+      == Just (RK_GOT_PCREL34, "g", 0x06000000, 0xF8A00000))
+  , ("s9-got-reloc", relocNumber RK_GOT_PCREL34 == 133
+      && relocNumber RK_PCREL34 == 132)
+  , ("s9-xxperm", encB (PXXPERM (VReg 10) (VReg 11) (VReg 12))
+      == Just [0x90, 0x61, 0x4B, 0xF1])
+  , ("s9-xxperm-hi", encB (PXXPERM (VReg 33) (VReg 34) (VReg 35))
+      == Just [0x92, 0x1F, 0x22, 0xF0])
+  , ("s9-stdu", encB (PSTDU r3 (-16) r1)
+      == Just [0xF1, 0xFF, 0x61, 0xF8])
+  , ("s9-len-prefixed", instrLen (PPLWA_PC r3 "g") == 8
+      && instrLen (PPLD_GOTPC r3 "g") == 8
+      && instrLen (PPSTD_GOTPC r3 "g") == 8)
+  , ("s9-len-s9", all (== 4)
+      [ instrLen (PXXPERM (VReg 0) (VReg 1) (VReg 2))
+      , instrLen (PSTDU r3 (-16) r1) ])
+  , ("s9-var-len", length (variadicSaveArea 96) == 9)
+  , ("s9-var-shape", case variadicSaveArea 96 of
+      (PSTDU r d b : PSTD r3' o _ : _) ->
+        r == r1 && d == -96 && b == r1 && r3' == r3 && o == 8
+      _ -> False)
+  , ("s9-var-bad-frame", variadicSaveArea 64 == []
+      && variadicSaveArea 0 == [] && variadicSaveArea 100 == [])
+  , ("s9-decode-plwa",
+      decodeAt (Map.fromList (pw8 0x06000000 0x80600100)) codeBase
+        == Right (MPldWaPc 3 0x100))
+  , ("s9-decode-gotld",
+      decodeAt (Map.fromList (pw8 0x06000000 0xE8800100)) codeBase
+        == Right (MPldPc 4 0x100))
+  , ("s9-decode-gotst",
+      decodeAt (Map.fromList (pw8 0x06000000 0xF8A00100)) codeBase
+        == Right (MPstPc 5 0x100))
+  , ("s9-decode-xxperm",
+      decodeAt (Map.fromList (w8 0xF14B6190)) codeBase
+        == Right (MXxperm 10 11 12))
+  , ("s9-decode-stdu",
+      decodeAt (Map.fromList (w8 0xF861FFF1)) codeBase
+        == Right (MStdu 3 1 (-16)))
+  ]
+  where
+    -- | Little-endian bytes of a hand-crafted word at 'codeBase'.
+    w8 :: Word32 -> [(Word64, Word8)]
+    w8 w =
+      [ (codeBase + fromIntegral k,
+         fromIntegral ((w `shiftR` (8 * k)) .&. 0xFF))
+      | k <- [0 .. 3 :: Int] ]
+    -- | Little-endian bytes of a hand-crafted prefixed pair.
+    pw8 :: Word32 -> Word32 -> [(Word64, Word8)]
+    pw8 pref suff =
+      w8 pref ++
+      [ (codeBase + 4 + fromIntegral k,
+         fromIntegral ((suff `shiftR` (8 * k)) .&. 0xFF))
+      | k <- [0 .. 3 :: Int] ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 9 differential large-model GOT checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 9 differential GOT checks: @plwa@ sign extension both ways,
+-- the GOT-slot load and its agreement with the direct PC-relative
+-- load, the GOT-slot store memory pin, and the thread-pointer plus GOT
+-- composition.
+gGot9 :: [Check]
+gGot9 =
+  [ ("s9-plwa-neg", fmap (`readReg` 3) (runPlwa9 0x00000000FFFFFFFF)
+      == Right 0xFFFFFFFFFFFFFFFF)
+  , ("s9-plwa-pos", fmap (`readReg` 3) (runPlwa9 0x000000007FFFFFFF)
+      == Right 0x000000007FFFFFFF)
+  , ("s9-gotld", fmap (`readReg` 3) (runGotLd9 gotVal9)
+      == Right gotVal9)
+  , ("s9-gotld-agrees", fmap (`readReg` 3) (runGotLd9 gotVal9)
+      == fmap (`readReg` 3) (runGotDirect9 gotVal9))
+  , ("s9-gotst", fmap (`readMem64` slot9) (runGotSt9 gotVal9)
+      == Right gotVal9)
+  , ("s9-tlsgot", fmap (`readReg` 3) runTlsGot9
+      == Right (tpBase9 + 0x100 + 7))
+  ]
+  where
+    gotVal9 :: Word64
+    gotVal9 = 0x1122334455667788
+
+-- ---------------------------------------------------------------------------
+-- Slice 9 differential VSX permute checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 9 differential permute checks: the identity selector copies,
+-- the zero selector splats the low byte, the reverse selector mirrors,
+-- and 16-byte traffic works at the top of the @DQ@ range.
+gVsxPerm9 :: [Check]
+gVsxPerm9 =
+  [ ("s9-perm-ident", fmap (permAt9 buf9) (runPerm9 src9 ident9)
+      == Right src9)
+  , ("s9-perm-splat", fmap (permAt9 buf9) (runPerm9 src9 (0, 0))
+      == Right (0x0101010101010101, 0x0101010101010101))
+  , ("s9-perm-reverse", fmap (permAt9 buf9) (runPerm9 src9 rev9)
+      == Right (0x090A0B0C0D0E0F10, 0x0102030405060708))
+  , ("s9-lxvmax", fmap (\cpu -> readMem128 cpu 0xA000) (runLxvMax9 src9)
+      == Right src9)
+  , ("s9-lxv-unaligned",
+      (do prog <- loadProc codeBase [PLabel "u9", PLXV (VReg 0) 0 r5, PBLR]
+          e <- maybe (Left "ppc64-check: no u9 entry") Right
+            (entryAddr prog "u9")
+          runProcFMem prog e [(5, 0x9001)] [] [] stackPtr 2000000)
+        `failsWith` "unaligned VSX")
+  ]
+  where
+    src9 :: (Word64, Word64)
+    src9 = (0x0807060504030201, 0x100F0E0D0C0B0A09)
+    ident9 :: (Word64, Word64)
+    ident9 = (0x0706050403020100, 0x0F0E0D0C0B0A0908)
+    rev9 :: (Word64, Word64)
+    rev9 = (0x08090A0B0C0D0E0F, 0x0001020304050607)
+    permAt9 :: Word64 -> Cpu -> (Word64, Word64)
+    permAt9 a cpu = readMem128 cpu (a + 32)
+
+-- ---------------------------------------------------------------------------
+-- Slice 9 differential variadic save-area checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 9 variadic save-area checks: the @stdu@ updates @%r1@, the
+-- backchain word holds the old stack pointer, and @%r3@..@%r10@ land
+-- at the ABI save offsets above it.
+gVariadic9 :: [Check]
+gVariadic9 =
+  [ ("s9-var-sp", fmap (`readReg` 1) runVar9 == Right (stackPtr - 96))
+  , ("s9-var-backchain", fmap (`readMem64` (stackPtr - 96)) runVar9
+      == Right stackPtr)
+  , ("s9-var-r3", fmap (`readMem64` (stackPtr - 88)) runVar9 == Right 0x31)
+  , ("s9-var-r4", fmap (`readMem64` (stackPtr - 80)) runVar9 == Right 0x32)
+  , ("s9-var-r5", fmap (`readMem64` (stackPtr - 72)) runVar9 == Right 0x33)
+  , ("s9-var-r6", fmap (`readMem64` (stackPtr - 64)) runVar9 == Right 0x34)
+  , ("s9-var-r7", fmap (`readMem64` (stackPtr - 56)) runVar9 == Right 0x35)
+  , ("s9-var-r8", fmap (`readMem64` (stackPtr - 48)) runVar9 == Right 0x36)
+  , ("s9-var-r9", fmap (`readMem64` (stackPtr - 40)) runVar9 == Right 0x37)
+  , ("s9-var-r10", fmap (`readMem64` (stackPtr - 32)) runVar9 == Right 0x38)
+  ]
+  where
+    runVar9 :: Either String Cpu
+    runVar9 = runVariadic9 [0x31 .. 0x38]
+
+-- ---------------------------------------------------------------------------
+-- Slice 9 cross-DSO link checks.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 9 cross-DSO checks: the consumer's GOT-indirect call reaches
+-- the provider's service across two DSO edges (@%r3@, @%r2@ and @%r1@
+-- pins), agrees with the middle forwarder and the intra-DSO call, and
+-- all three images round-trip with exact symbols, @st_other@ bytes,
+-- relocations, @.got@ bytes and @.plt@ shapes
+-- (See Note [PowerPC64 dynamic shared objects] in Ppc64Elf64Writer).
+gDyn9 :: [Check]
+gDyn9 =
+  [ ("s9-link-usesvc", fmap (`readReg` 3) (runUseSvc9 [(2, tocSentinel9)])
+      == Right 42)
+  , ("s9-link-toc-kept", fmap (`readReg` 2) (runUseSvc9 [(2, tocSentinel9)])
+      == Right tocSentinel9)
+  , ("s9-link-sp", fmap (`readReg` 1) (runUseSvc9 [(2, tocSentinel9)])
+      == Right stackPtr)
+  , ("s9-link-fwd", fmap (`readReg` 3) (runFwd9 [(2, tocSentinel9)])
+      == Right 42)
+  , ("s9-link-agrees", fmap (`readReg` 3) (runUseSvc9 [(2, tocSentinel9)])
+      == fmap (`readReg` 3) (runFwd9 [(2, tocSentinel9)]))
+  , ("s9-link-callsvc", fmap (`readReg` 3) (runSvc9 "callSvc9P" [])
+      == Right 42)
+  , ("s9-dyn-syms", fmap (pdoSyms . fst)
+      (verifyPpc64DynObj full9ABytes)
+      == Right [(n, fromIntegral o) | (n, o, _) <- dynExts9A])
+  , ("s9-dyn-others", fmap snd
+      (verifyPpc64DynObj full9ABytes)
+      == Right [(n, if n == "svc9" then 0x60 else 0x00)
+               | (n, _, _) <- dynExts9A])
+  , ("s9-dyn-relas", fmap (pdoRelas . fst)
+      (verifyPpc64DynObj full9ABytes)
+      == Right [ DynRela 0 RK_RELATIVE ""
+                   (fromIntegral (dynOff9A "svc9"))
+               , DynRela 8 RK_JMP_SLOT "svc9" 0 ])
+  , ("s9-dyn-got", fmap (pdoGot . fst)
+      (verifyPpc64DynObj full9ABytes)
+      == Right (replicate 16 0))
+  , ("s9-dyn-plt-len", fmap (length . pdoPlt . fst)
+      (verifyPpc64DynObj full9ABytes) == Right 16)
+  , ("s9-dyn-text-len", fmap (length . pdoText . fst)
+      (verifyPpc64DynObj full9ABytes) == Right 40)
+  , ("s9-dynb-syms", fmap (pdoSyms . fst)
+      (verifyPpc64DynObj full9BBytes)
+      == Right [("fwd9", 0)])
+  , ("s9-dynb-imports", fmap (pdoImports . fst)
+      (verifyPpc64DynObj full9BBytes) == Right ["svc9"])
+  , ("s9-dynb-relas", fmap (pdoRelas . fst)
+      (verifyPpc64DynObj full9BBytes)
+      == Right [DynRela 0 RK_JMP_SLOT "svc9" 0])
+  , ("s9-dynb-text-len", fmap (length . pdoText . fst)
+      (verifyPpc64DynObj full9BBytes) == Right 32)
+  , ("s9-dync-syms", fmap (pdoSyms . fst)
+      (verifyPpc64DynObj full9CBytes)
+      == Right [("useSvc9", 0)])
+  , ("s9-dync-imports", fmap (pdoImports . fst)
+      (verifyPpc64DynObj full9CBytes) == Right ["fwd9"])
+  , ("s9-dync-relas", fmap (pdoRelas . fst)
+      (verifyPpc64DynObj full9CBytes)
+      == Right [DynRela 0 RK_JMP_SLOT "fwd9" 0])
+  , ("s9-dync-text-len", fmap (length . pdoText . fst)
+      (verifyPpc64DynObj full9CBytes) == Right 52)
+  , ("s9-dyn-emit-twice", emitAgain9A == fullObj9A)
+  , ("s9-dynb-emit-twice", emitAgain9B == fullObj9B)
+  , ("s9-dync-emit-twice", emitAgain9C == fullObj9C)
+  ]
+  where
+    full9ABytes :: B.ByteString
+    full9ABytes = either (const B.empty) id fullObj9A
+    full9BBytes :: B.ByteString
+    full9BBytes = either (const B.empty) id fullObj9B
+    full9CBytes :: B.ByteString
+    full9CBytes = either (const B.empty) id fullObj9C
+    -- | The emitter is a pure function: a second evaluation agrees.
+    emitAgain9A :: Either String B.ByteString
+    emitAgain9A =
+      emitPpc64DynObj dynFuncs9A gotSpecs9A pltSyms9A exports9A imports9A
+    emitAgain9B :: Either String B.ByteString
+    emitAgain9B =
+      emitPpc64DynObj dynFuncs9B gotSpecs9B pltSyms9B exports9B imports9B
+    emitAgain9C :: Either String B.ByteString
+    emitAgain9C =
+      emitPpc64DynObj dynFuncs9C gotSpecs9C pltSyms9C exports9C imports9C
+
+-- ---------------------------------------------------------------------------
+-- Slice 9 refusal tests.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 9 refusal tests: every malformed Slice 9 input fails closed.
+-- The 64-byte containment contract is covered twice: a @plwa@ pair at
+-- @60 mod 64@ fails at decode time, and a GOT pair at @60 mod 64@
+-- fails at link time.
+gNeg9 :: [Check]
+gNeg9 =
+  [ ("s9-neg-64b-cross",
+      decodeAt (Map.fromList
+        [(codeBase + 60 + fromIntegral k, b)
+        | (k, b) <- zip [0 .. 7 :: Int]
+            [0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x60, 0x80]])
+        (codeBase + 60) `failsWith` "crosses 64B")
+  , ("s9-neg-got-64b-cross",
+      loadProcFull codeBase 0 [("slot", slot9)]
+        ([PLabel "m9"] ++ replicate 15 (PLI r0 0)
+          ++ [PPLD_GOTPC r3 "slot", PBLR])
+        `failsWith` "crosses 64B")
+  , ("s9-neg-got-single",
+      resolveReloc RK_GOT_PCREL34 0 0 4
+        `failsWith` "prefixed template pair")
+  , ("s9-neg-r-bit",
+      resolvePrefReloc 0x04000000 0xE8800000 0x10000 0x10200
+        `failsWith` "R bit")
+  , ("s9-neg-ra",
+      resolvePrefReloc 0x06000000 0xE8810000 0x10000 0x10200
+        `failsWith` "nonzero RA")
+  , ("s9-neg-truncated",
+      decodeAt (Map.fromList (take 4 (pw9 0x06000000 0xE8800000))) codeBase
+        `failsWith` "truncated prefixed")
+  , ("s9-neg-range",
+      resolvePrefReloc 0x06000000 0xE8800000 0 0x800000000
+        `failsWith` "out of range")
+  , ("s9-neg-xxperm-reg",
+      encodeInstr (PXXPERM (VReg 64) (VReg 1) (VReg 2)) == Nothing)
+  , ("s9-neg-stdu-ra0",
+      encodeInstr (PSTDU r3 (-16) r0) == Nothing)
+  , ("s9-neg-stdu-misaligned",
+      encodeInstr (PSTDU r3 2 r1) == Nothing)
+  , ("s9-neg-stdu-xo",
+      decodeAt (Map.fromList (w9 0xF861FFF2)) codeBase
+        `failsWith` "unknown XO")
+  , ("s9-neg-stdu-decode-ra0",
+      decodeAt (Map.fromList (w9 0xF860FFF1)) codeBase
+        `failsWith` "RA=0")
+  , ("s9-neg-lxv-unaligned",
+      (do prog <- loadProc codeBase [PLabel "u9", PLXV (VReg 0) 0 r5, PBLR]
+          e <- maybe (Left "ppc64-check: no u9 entry") Right
+            (entryAddr prog "u9")
+          runProcFMem prog e [(5, 0x9001)] [] [] stackPtr 2000000)
+        `failsWith` "unaligned VSX")
+  , ("s9-neg-xdso3-unbound",
+      loadDyn39 ["svc9"] ["ghost"] `failsWith` "unresolved import")
+  , ("s9-neg-full9a-magic",
+      verifyPpc64DynObj (patchByte fullNeg9ABytes 0 0)
+        `failsWith` "magic")
+  , ("s9-neg-full9a-shnum",
+      verifyPpc64DynObj (patchByte fullNeg9ABytes 60 7)
+        `failsWith` "shnum")
+  ]
+  where
+    fullNeg9ABytes :: B.ByteString
+    fullNeg9ABytes = either (const B.empty) id fullObj9A
+    -- | Little-endian bytes of a hand-crafted word at 'codeBase'.
+    w9 :: Word32 -> [(Word64, Word8)]
+    w9 w =
+      [ (codeBase + fromIntegral k,
+         fromIntegral ((w `shiftR` (8 * k)) .&. 0xFF))
+      | k <- [0 .. 3 :: Int] ]
+    -- | Little-endian bytes of a hand-crafted prefixed pair.
+    pw9 :: Word32 -> Word32 -> [(Word64, Word8)]
+    pw9 pref suff =
+      w9 pref ++
+      [ (codeBase + 4 + fromIntegral k,
+         fromIntegral ((suff `shiftR` (8 * k)) .&. 0xFF))
+      | k <- [0 .. 3 :: Int] ]
+    -- | Load the provider\/middle\/consumer triple with the given bindings.
+    loadDyn39 :: [String] -> [String] -> Either String Prog
+    loadDyn39 bindsB bindsC = do
+      layA <- dynLayout9A
+      layB <- dynLayout9B
+      layC <- dynLayout9C
+      loadProcDyn3 dynBase9A layA dynBase9B layB dynBase9C layC
+        bindsB bindsC
+
+-- ---------------------------------------------------------------------------
+-- Slice 9 regression pins.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 9 regression pins: large-model kernel bytes and execution,
+-- the variadic save, the two-edge cross-DSO call and Dyn9A\/B\/C image
+-- pins. These bytes must never change without a deliberate golden update.
+gRegression9 :: [Check]
+gRegression9 =
+  [ ("regression9-plwa-head", take 8 plwaProgBytes
+      == [0xFF, 0xFF, 0x0F, 0x06, 0x10, 0xC3, 0x60, 0x80])
+  , ("regression9-plwa-exec", fmap (`readReg` 3)
+      (runPlwa9 0x00000000FFFFFFFF) == Right 0xFFFFFFFFFFFFFFFF)
+  , ("regression9-var-exec", fmap (`readReg` 1)
+      (runVariadic9 [1 .. 8]) == Right (stackPtr - 96))
+  , ("regression9-usesvc-exec", fmap (`readReg` 3)
+      (runUseSvc9 [(2, tocSentinel9)]) == Right 42)
+  , ("regression9-usesvc-toc", fmap (`readReg` 2)
+      (runUseSvc9 [(2, tocSentinel9)]) == Right tocSentinel9)
+  , ("regression9-perm-exec", fmap (\cpu -> readMem128 cpu (buf9 + 32))
+      (runPerm9 (0x0807060504030201, 0x100F0E0D0C0B0A09)
+        (0x0706050403020100, 0x0F0E0D0C0B0A0908))
+      == Right (0x0807060504030201, 0x100F0E0D0C0B0A09))
+  , ("regression9-full-head", B.unpack (B.take 24 fullReg9ABytes)
+      == [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0]
+        ++ replicate 8 0
+        ++ [3, 0, 21, 0, 1, 0, 0, 0])
+  , ("regression9-full-text-len", length full9AText == 40)
+  , ("regression9-full-got", full9AGot == replicate 16 0)
+  , ("regression9-fullb-text-len", length full9BText == 32)
+  , ("regression9-fullc-text-len", length full9CText == 52)
+  ]
+  where
+    plwaProgBytes :: [Word8]
+    plwaProgBytes = either (const []) progBytes
+      (loadProcFull codeBase 0 [("cell", cell9)] plwaKernel9)
+    fullReg9ABytes :: B.ByteString
+    fullReg9ABytes = either (const B.empty) id fullObj9A
+    fullReg9BBytes :: B.ByteString
+    fullReg9BBytes = either (const B.empty) id fullObj9B
+    fullReg9CBytes :: B.ByteString
+    fullReg9CBytes = either (const B.empty) id fullObj9C
+    full9AText :: [Word8]
+    full9AText =
+      either (const []) (pdoText . fst) (verifyPpc64DynObj fullReg9ABytes)
+    full9AGot :: [Word8]
+    full9AGot =
+      either (const []) (pdoGot . fst) (verifyPpc64DynObj fullReg9ABytes)
+    full9BText :: [Word8]
+    full9BText =
+      either (const []) (pdoText . fst) (verifyPpc64DynObj fullReg9BBytes)
+    full9CText :: [Word8]
+    full9CText =
+      either (const []) (pdoText . fst) (verifyPpc64DynObj fullReg9CBytes)
+
 allChecks :: [Check]
 allChecks = concat
   [ gEncode, gMatConst, gNeg, gKernels, gFp, gAbi, gElf
@@ -4447,7 +5216,8 @@ allChecks = concat
   , gEncode5, gTls5, gEhFrame5, gElfFull5, gNeg5, gRegression5
   , gEncode6, gVsx6, gLink6, gNeg6, gRegression6
   , gEncode7, gVsx7, gDyn7, gNeg7, gRegression7
-  , gEncode8, gAtomic8, gBitcount8, gJmm8, gDyn8, gNeg8, gRegression8 ]
+  , gEncode8, gAtomic8, gBitcount8, gJmm8, gDyn8, gNeg8, gRegression8
+  , gEncode9, gGot9, gVsxPerm9, gVariadic9, gDyn9, gNeg9, gRegression9 ]
 
 main :: IO ()
 main = do
@@ -4467,6 +5237,12 @@ main = do
     ["--verify-full8", path] -> verifyFull8A path
     ["--emit-full8b", path] -> emitFull8B path
     ["--verify-full8b", path] -> verifyFull8B path
+    ["--emit-full9", path] -> emitFull9A path
+    ["--verify-full9", path] -> verifyFull9A path
+    ["--emit-full9b", path] -> emitFull9B path
+    ["--verify-full9b", path] -> verifyFull9B path
+    ["--emit-full9c", path] -> emitFull9C path
+    ["--verify-full9c", path] -> verifyFull9C path
     _knownOrEmpty -> runChecks
 
 -- | Write the Slice 3 Full object to @path@ for external structural
@@ -4630,6 +5406,68 @@ emitFull8B path = case fullObj8B of
 -- 'verifyPpc64DynObj'. Fails closed on any malformed input.
 verifyFull8B :: FilePath -> IO ()
 verifyFull8B path = do
+  bs <- B.readFile path
+  case verifyPpc64DynObj bs of
+    Right (obj, _) -> putStrLn ("ppc64-ncg: verified "
+      ++ show (length (pdoSyms obj)) ++ " symbols, "
+      ++ show (length (pdoImports obj)) ++ " imports, "
+      ++ show (length (pdoRelas obj)) ++ " relocations, "
+      ++ show (length (pdoGot obj)) ++ " got bytes, "
+      ++ show (length (pdoPlt obj)) ++ " plt bytes")
+    Left err -> do
+      hPutStrLn stderr ("ppc64-ncg: verify failed: " ++ err)
+      exitFailure
+
+-- | Write the Slice 9 provider shared object at @path@ for external
+-- structural verification
+-- (See Note [PowerPC64 dynamic shared objects] in Ppc64Elf64Writer).
+emitFull9A :: FilePath -> IO ()
+emitFull9A path = case fullObj9A of
+  Right bs -> B.writeFile path bs
+  Left err -> do
+    hPutStrLn stderr ("ppc64-ncg: emit failed: " ++ err)
+    exitFailure
+
+-- | Verify the Slice 9 provider object at @path@ with
+-- 'verifyPpc64DynObj'. Fails closed on any malformed input.
+verifyFull9A :: FilePath -> IO ()
+verifyFull9A path =
+  verifyDyn9 path "provider"
+
+-- | Write the Slice 9 middle shared object at @path@ for external
+-- structural verification (the single-edge forwarder).
+emitFull9B :: FilePath -> IO ()
+emitFull9B path = case fullObj9B of
+  Right bs -> B.writeFile path bs
+  Left err -> do
+    hPutStrLn stderr ("ppc64-ncg: emit failed: " ++ err)
+    exitFailure
+
+-- | Verify the Slice 9 middle object at @path@ with
+-- 'verifyPpc64DynObj'. Fails closed on any malformed input.
+verifyFull9B :: FilePath -> IO ()
+verifyFull9B path =
+  verifyDyn9 path "middle"
+
+-- | Write the Slice 9 consumer shared object at @path@ for external
+-- structural verification (the GOT-indirect two-edge caller).
+emitFull9C :: FilePath -> IO ()
+emitFull9C path = case fullObj9C of
+  Right bs -> B.writeFile path bs
+  Left err -> do
+    hPutStrLn stderr ("ppc64-ncg: emit failed: " ++ err)
+    exitFailure
+
+-- | Verify the Slice 9 consumer object at @path@ with
+-- 'verifyPpc64DynObj'. Fails closed on any malformed input.
+verifyFull9C :: FilePath -> IO ()
+verifyFull9C path =
+  verifyDyn9 path "consumer"
+
+-- | Verify the Slice 9 shared object at @path@ (which of the triple is
+-- named only for the failure message).
+verifyDyn9 :: FilePath -> String -> IO ()
+verifyDyn9 path _who = do
   bs <- B.readFile path
   case verifyPpc64DynObj bs of
     Right (obj, _) -> putStrLn ("ppc64-ncg: verified "
