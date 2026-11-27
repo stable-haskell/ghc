@@ -5,9 +5,15 @@ import ghcjvm.validator.Finding;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -21,13 +27,21 @@ import java.util.Objects;
  * attributed refusals. The old Python install is preserved separately
  * until parity and never executed here.
  *
- * <p>This version fully validates libraries on every link build: there
- * is no cache-reuse port, and historical receipts never authorize
- * validation — only the bytes hashed before and after the validator
- * run do. The boot snapshot is fingerprinted before validation and
- * re-fingerprinted after; any drift (a library changed mid-run, or
- * became unreadable) refuses the build. The compiler always receives
- * every document, boot plus fresh, either way.
+ * <p>Link builds fully validate libraries, but without re-running the
+ * schema validator over unchanged boot bytes on every build: accepted
+ * boot-document verdicts are memoized per process by content SHA-256
+ * (see {@link #BOOT_MEMO_CAP}). The memo is sound because {@code
+ * ghcjvm.validator.Validator.validate} is a pure function of the input
+ * bytes (deterministic parse, rules, and evidence minted from the
+ * document hash alone), so identical bytes always carry the identical
+ * verdict. Historical receipts still never authorize validation — only
+ * the bytes hashed before and after the validator run do: the boot
+ * snapshot is fingerprinted before validation and re-fingerprinted
+ * after, and any drift (a library changed mid-run, or became
+ * unreadable) refuses the build. Fresh documents always run the full
+ * validator; a cold JVM starts with an empty memo and validates
+ * everything, so both lanes observe identical verdicts. The compiler
+ * always receives every document, boot plus fresh, either way.
  *
  * <p>The compile-only lane ({@code -c}) instead uses
  * {@link #validateFresh}: the install-tree boot snapshot was already
@@ -40,6 +54,30 @@ import java.util.Objects;
  */
 public final class Validation {
   private Validation() {}
+
+  /**
+   * Per-process memo of accepted boot-document schema verdicts by
+   * content SHA-256. Only valid verdicts are stored (a refusal throws,
+   * so a refusal is never cached); a hit means the exact bytes were
+   * already accepted by the full validator in this process, and the
+   * verdict is replayed instead of re-running the schema pass.
+   *
+   * <p>Bounded LRU (far above the ~207-document boot snapshot):
+   * eviction only costs a re-validation, never a wrong verdict, and
+   * the shared verdict objects are immutable. Fresh documents never
+   * consult this memo — they always run the full validator.
+   */
+  static final int BOOT_MEMO_CAP = 4096;
+
+  private static final Map<String, ghcjvm.validator.Validation> BOOT_MEMO =
+      Collections.synchronizedMap(new LinkedHashMap<>(512, 0.75f, true) {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, ghcjvm.validator.Validation> eldest) {
+          return size() > BOOT_MEMO_CAP;
+        }
+      });
 
   /** An attributed refusal naming the refusing validator step and reason. */
   public static final class RefusedException extends Exception {
@@ -154,7 +192,40 @@ public final class Validation {
     }
     diagnostics.mark("validator[full]");
     int done = 0;
-    for (Path doc : ordered) {
+    for (Path doc : bootDocs) {
+      if (System.nanoTime() - deadlineNanos >= 0) {
+        throw new RefusedException("validator-timeout",
+            "validator budget " + timeout + " exhausted after " + done
+                + " of " + ordered.size() + " documents");
+      }
+      done++;
+      byte[] bytes;
+      try {
+        bytes = Files.readAllBytes(doc);
+      } catch (IOException e) {
+        throw new RefusedException("library-unreadable", "cannot read " + doc);
+      }
+      // Immutable snapshot + pure validator: identical bytes carry the
+      // identical verdict, so a per-process content-hash hit replays
+      // the earlier acceptance instead of re-running the schema pass.
+      // A miss (or an evicted entry) runs the full validator exactly
+      // like before; refusals throw and are never memoized.
+      String contentHash;
+      try {
+        contentHash = sha256Hex(bytes);
+      } catch (IOException e) {
+        throw new RefusedException("library-unreadable", "cannot hash " + doc);
+      }
+      if (BOOT_MEMO.get(contentHash) == null) {
+        ghcjvm.validator.Validation result = ghcjvm.validator.Validator.validate(bytes);
+        if (!result.isValid()) {
+          throw new RefusedException("validator-refused",
+              doc.getFileName() + ": " + firstFinding(result));
+        }
+        BOOT_MEMO.put(contentHash, result);
+      }
+    }
+    for (Path doc : freshDocs) {
       if (System.nanoTime() - deadlineNanos >= 0) {
         throw new RefusedException("validator-timeout",
             "validator budget " + timeout + " exhausted after " + done
@@ -184,6 +255,16 @@ public final class Validation {
     all.addAll(freshDocs);
     diagnostics.note("validate", "admitted " + all.size() + " documents");
     return List.copyOf(all);
+  }
+
+  /** Hex SHA-256 of the exact validated bytes (the memo key). */
+  private static String sha256Hex(byte[] bytes) throws IOException {
+    try {
+      MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      return HexFormat.of().formatHex(digest.digest(bytes));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IOException("SHA-256 unavailable", e);
+    }
   }
 
   /** First finding as phase/rule/path attribution for the refusal. */
