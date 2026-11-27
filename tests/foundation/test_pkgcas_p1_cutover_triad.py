@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """INV-QUAL-007 triad for Lane 11 Slice 6 (zero-``/tmp`` ``PATH=""`` cutover).
 
-``native-hs/pkg-cas/PkgCasUnitLoader.hs`` (production) plus
-``native-hs/pkg-cas/PkgCasP1CutoverCheck.hs`` (gate) cut the ``.pkg-cas``
+``native-hs/mstg/PkgCasUnitLoader.hs`` (production) plus
+``native-hs/mstg/PkgCasP1CutoverCheck.hs`` (gate) cut the ``.pkg-cas``
 driver over to a zero-``/tmp`` in-memory pipeline: prebuilt ``.pkg-cas``
 unit archives load directly from read-only memory views with zero
 temporary files and zero external tool invocations, and multi-unit
@@ -41,7 +41,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PKG_CAS = ROOT / "native-hs" / "pkg-cas"
+PKG_CAS = ROOT / "native-hs" / "mstg"
 LOADER = PKG_CAS / "PkgCasUnitLoader.hs"
 CHECK = PKG_CAS / "PkgCasP1CutoverCheck.hs"
 CABAL = PKG_CAS / "pkg-cas.cabal"
@@ -76,7 +76,7 @@ def _compile_check(out_dir: Path, exe: Path) -> subprocess.CompletedProcess[str]
     return subprocess.run(
         [
             ghc, "--make", "-Wall", "-Werror",
-            "-inative-hs/pkg-cas",
+            "-inative-hs/mstg",
             str(CHECK),
             "-odir", str(out_dir),
             "-hidir", str(out_dir),

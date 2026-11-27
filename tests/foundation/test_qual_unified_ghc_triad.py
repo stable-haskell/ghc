@@ -98,7 +98,6 @@ INCLUDE_DIRS = (
     "native-hs/ghc-jvm-umbrella",
     "native-hs/mstg",
     "native-hs/pure-th",
-    "native-hs/pkg-cas",
     "native-hs/ghcd",
 )
 
@@ -127,7 +126,9 @@ class QualUnifiedGhcFilesPresent(unittest.TestCase):
             self.assertTrue(path.is_file(), "missing lane file: " + str(path))
 
     def test_no_existing_island_moves(self) -> None:
-        for sibling in ("mstg", "pure-th", "pkg-cas", "ghcd", "declscc"):
+        # ``pkg-cas`` folded into ``mstg`` by the qual-folds lane
+        # (``PkgCas*`` members now live under ``native-hs/mstg/``).
+        for sibling in ("mstg", "pure-th", "ghcd", "declscc"):
             self.assertTrue((ROOT / "native-hs" / sibling).is_dir(),
                             "lane must not move islands: " + sibling)
 

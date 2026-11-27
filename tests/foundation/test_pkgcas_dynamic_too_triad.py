@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """INV-QUAL-007 triad for Lane 28 (``pkgcas-dynamic-too`` prebuilt multi-way loader).
 
-``native-hs/pkg-cas/PkgCasUnitLoader.hs`` (production) plus
-``native-hs/pkg-cas/PkgCasDynamicTooCheck.hs`` (gate) abolish
+``native-hs/mstg/PkgCasUnitLoader.hs`` (production) plus
+``native-hs/mstg/PkgCasDynamicTooCheck.hs`` (gate) abolish
 ``-dynamic-too`` double compilation: a single prebuilt ``.pkg-cas``
 unit archive serves the static (``normal``), dynamic (``dyn``), and
 profiled (``prof``) way projections from ONE canonical MSTG/interface
@@ -44,7 +44,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PKG_CAS = ROOT / "native-hs" / "pkg-cas"
+PKG_CAS = ROOT / "native-hs" / "mstg"
 LOADER = PKG_CAS / "PkgCasUnitLoader.hs"
 CHECK = PKG_CAS / "PkgCasDynamicTooCheck.hs"
 CABAL = PKG_CAS / "pkg-cas.cabal"
@@ -77,7 +77,7 @@ def _compile_check(out_dir: Path, exe: Path) -> subprocess.CompletedProcess[str]
     return subprocess.run(
         [
             ghc, "--make", "-Wall", "-Werror",
-            "-inative-hs/pkg-cas",
+            "-inative-hs/mstg",
             str(CHECK),
             "-odir", str(out_dir),
             "-hidir", str(out_dir),

@@ -17,6 +17,13 @@ plus `boot/` into `driver/`, taking `native-hs/` from 20 down to 17
 directories. `native-hs/got-info-table/` holds no stale remnants: it
 was already retired (its `GotInfo*` members live in `codegen/`).
 
+Lane 43 (qual-folds) folds `pkg-cas/` into `mstg/` (the CAS home:
+`cas-ghc-lib`, `GHC.Core.Cas`, and `UnifiedGhcdDaemon` already import
+`PkgCas*`), and the orphaned `ppc64-ncg/` plus `s390x-ncg/` ELF64 NCG
+backends into `codegen/` (the NCG home alongside the `Arm64`/`Rv64`/
+`X86_64` atoms and `multiarch-native`), taking `native-hs/` from 18
+down to 15 directories.
+
 Regression guard for INV-QUAL-001 island folding: the retired island
 directories must stay gone, every folded file must exist under its
 unified directory, the Makefile must carry the unified `-i` closures
@@ -73,6 +80,9 @@ RETIRED = (
     "native-hs/boot",
     "native-hs/core-sem-cas",
     "native-hs/metadata",
+    "native-hs/pkg-cas",
+    "native-hs/ppc64-ncg",
+    "native-hs/s390x-ncg",
 )
 
 # Every file moved by the fold, grouped by unified directory.
@@ -96,6 +106,16 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "README.md",
     ),
     "native-hs/mstg": (
+        "pkg-cas.cabal",
+        "PkgCasCheck.hs",
+        "PkgCasDynamicTooCheck.hs",
+        "PkgCasFormat.hs",
+        "PkgCasHash.hs",
+        "PkgCasP1CutoverCheck.hs",
+        "PkgCasPhaseHook.hs",
+        "PkgCasReader.hs",
+        "PkgCasUnitLoader.hs",
+        "PkgCasWriter.hs",
         "LegacyHiProjector.hs",
         "LegacyHiProjectorCheck.hs",
         "RealGhcHi.hs",
@@ -211,6 +231,14 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "MultiArchNativeCompiler.hs",
         "MultiArchNativeMain.hs",
         "MultiArchTarget.hs",
+        "Ppc64BinaryEncode.hs",
+        "Ppc64Elf64Writer.hs",
+        "Ppc64NcgCheck.hs",
+        "Ppc64SimOracle.hs",
+        "S390xBinaryEncode.hs",
+        "S390xElf64Writer.hs",
+        "S390xNcgCheck.hs",
+        "S390xSimOracle.hs",
     ),
     "native-hs/driver": (
         "CanonicalMultibackendCompile.hs",
@@ -375,7 +403,8 @@ OLD_ALTERNATION = (
     "bcov2|demo-highlights|host-vm-ffi|hs-cpp|"
     "multiarch-native|nofib-scaling|pure-jvm-suite|stackage-conformance|"
     "probes|self-hosted|"
-    "boot|core-sem-cas|metadata"
+    "boot|core-sem-cas|metadata|"
+    "pkg-cas|ppc64-ncg|s390x-ncg"
 )
 
 STALE_RES = (
@@ -400,6 +429,7 @@ GUARD_FILES = frozenset(
         "tests/foundation/test_cas_boot207_triad.py",
         "tests/foundation/test_flag_sprawl_audit.py",
         "tests/foundation/test_batch22_slot1b_folds_triad.py",
+        "tests/foundation/test_lane07_qual_folds_flags_triad.py",
     }
 )
 
@@ -472,6 +502,9 @@ class RemainingIslandFoldTests(unittest.TestCase):
             "boot",
             "core-sem-cas",
             "metadata",
+            "pkg-cas",
+            "ppc64-ncg",
+            "s390x-ncg",
         ):
             self.assertNotRegex(text, r"-inative-hs/" + old + r"(?![A-Za-z0-9_-])")
 

@@ -136,7 +136,7 @@ class RegressionTest(unittest.TestCase):
         additive = [
             i
             for i in committed["items"]
-            if i["path"] == "native-hs/core-sem-cas/GHC/Core/Cas/SemHash.hs"
+            if i["path"] == "native-hs/mstg/GHC/Core/Cas/SemHash.hs"
         ]
         self.assertEqual(len(additive), 1)
         self.assertEqual(additive[0]["class"], "ADDITIVE_NEW_MODULE")

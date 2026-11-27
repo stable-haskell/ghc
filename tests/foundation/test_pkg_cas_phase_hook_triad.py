@@ -48,7 +48,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
-HS_HOOK = ROOT / "native-hs" / "pkg-cas" / "PkgCasPhaseHook.hs"
+HS_HOOK = ROOT / "native-hs" / "mstg" / "PkgCasPhaseHook.hs"
 JAVA_HOOK = (
     ROOT / "jvm" / "compiler" / "src" / "ghcjvm" / "compiler"
     / "driver" / "PkgCasPhaseHook.java"
@@ -375,7 +375,7 @@ class HaskellPkgCasHookSeam(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="pkg-cas-hook-obj-") as tmp:
             proc = subprocess.run(
                 [str(ghc)] + STRICT_FLAGS + [
-                    "-inative-hs/pkg-cas", "-outputdir", tmp,
+                    "-inative-hs/mstg", "-outputdir", tmp,
                     "--make", "-fno-code", str(HS_HOOK.relative_to(ROOT)),
                 ],
                 cwd=str(ROOT), capture_output=True, text=True, timeout=300)
@@ -393,7 +393,7 @@ class HaskellPkgCasHookSeam(unittest.TestCase):
             binary = Path(tmp) / "pkg-cas-hook-check"
             build = subprocess.run(
                 [str(ghc)] + STRICT_FLAGS + [
-                    "-inative-hs/pkg-cas", "-outputdir", tmp,
+                    "-inative-hs/mstg", "-outputdir", tmp,
                     str(check_src), "-o", str(binary),
                 ],
                 cwd=str(ROOT), capture_output=True, text=True, timeout=300)

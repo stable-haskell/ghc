@@ -373,7 +373,7 @@
       "removed": 0
     },
     {
-      "path": "native-hs/core-sem-cas/GHC/Core/Cas/SemHash.hs",
+      "path": "native-hs/mstg/GHC/Core/Cas/SemHash.hs",
       "class": "ADDITIVE_NEW_MODULE",
       "subsystem": "CAS",
       "source": null,
@@ -382,9 +382,18 @@
       "removed": 0
     },
     {
-      "path": "native-hs/core-sem-cas/GHC/Driver/DeclScc.hs",
+      "path": "native-hs/mstg/GHC/Driver/DeclScc.hs",
       "class": "ADDITIVE_NEW_MODULE",
       "subsystem": "CAS",
+      "source": null,
+      "hunks": 0,
+      "added": 0,
+      "removed": 0
+    },
+    {
+      "path": "native-hs/mstg/PkgCasPhaseHook.hs",
+      "class": "THIN_HOOK_SEAM",
+      "subsystem": "PkgCas",
       "source": null,
       "hunks": 0,
       "added": 0,
@@ -394,15 +403,6 @@
       "path": "native-hs/mstg/StgToMstgThHook.hs",
       "class": "THIN_HOOK_SEAM",
       "subsystem": "Mstg",
-      "source": null,
-      "hunks": 0,
-      "added": 0,
-      "removed": 0
-    },
-    {
-      "path": "native-hs/pkg-cas/PkgCasPhaseHook.hs",
-      "class": "THIN_HOOK_SEAM",
-      "subsystem": "PkgCas",
       "source": null,
       "hunks": 0,
       "added": 0,

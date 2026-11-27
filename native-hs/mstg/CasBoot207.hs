@@ -22,7 +22,7 @@
 --  Batch 22 Slot 1B) wherever they sort (self-stability: the
 --  qualifying sources must not perturb the slice they qualify),
 --  taking the first 207 entries. The 770 micro-island
---  probes under @native-hs\/plan\/@ sort after @native-hs\/pkg-cas\/@
+--  probes under @native-hs\/plan\/@ sort after @native-hs\/mstg\/@
 --  and therefore never enter the slice; no other directory is
 --  excluded. The selection rule and the corpus digest are recorded in
 --  the emitted report so drift is detectable.

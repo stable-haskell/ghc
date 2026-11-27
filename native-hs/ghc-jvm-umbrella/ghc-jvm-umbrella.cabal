@@ -35,7 +35,6 @@ library
   hs-source-dirs:   .
                     ../mstg
                     ../pure-th
-                    ../pkg-cas
                     ../ghcd
   exposed-modules:
       GhcJvmUmbrella
@@ -57,7 +56,6 @@ executable ghc-jvm-umbrella-check
   hs-source-dirs:   .
                     ../mstg
                     ../pure-th
-                    ../pkg-cas
                     ../ghcd
   build-depends:
       base >= 4.18 && < 5

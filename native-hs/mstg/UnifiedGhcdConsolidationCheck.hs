@@ -43,7 +43,6 @@
 --   -inative-hs/ghcd \
 --   -inative-hs/codegen \
 --   -inative-hs/declscc \
---   -inative-hs/pkg-cas \
 --   -inative-hs/frontend-tools \
 --   native-hs/mstg/UnifiedGhcdConsolidationCheck.hs \
 --   -o /tmp/ghcd-consolidation-check
