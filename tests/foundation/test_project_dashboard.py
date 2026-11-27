@@ -1199,21 +1199,21 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
 
     def test_positive_calibration_math_and_surfaces(self):
         calib = render.collect_estimate_calibration(REPO)
-        self.assertEqual(calib["samples"], 41)
-        self.assertAlmostEqual(calib["median_ratio"], 0.7333, places=3)
-        self.assertAlmostEqual(calib["mae_min"], 20.73, places=2)
-        self.assertEqual(calib["over_estimated"], 35)
-        self.assertEqual(calib["under_estimated"], 6)
+        self.assertEqual(calib["samples"], 44)
+        self.assertAlmostEqual(calib["median_ratio"], 0.7292, places=3)
+        self.assertAlmostEqual(calib["mae_min"], 20.07, places=2)
+        self.assertEqual(calib["over_estimated"], 37)
+        self.assertEqual(calib["under_estimated"], 7)
         per = calib["per_class"]
         self.assertEqual(set(per), {"L", "M", "H", "X"})
         self.assertEqual(
             (per["L"]["samples"], per["M"]["samples"],
-             per["H"]["samples"], per["X"]["samples"]), (13, 24, 0, 4))
+             per["H"]["samples"], per["X"]["samples"]), (13, 27, 0, 4))
         self.assertIsNone(per["H"]["median_ratio"])
         self.assertAlmostEqual(per["L"]["median_ratio"], 0.75)
-        self.assertAlmostEqual(per["M"]["median_ratio"], 0.65)
+        self.assertAlmostEqual(per["M"]["median_ratio"], 0.64)
         self.assertAlmostEqual(per["X"]["median_ratio"], 2.0778, places=3)
-        self.assertAlmostEqual(per["M"]["mae_min"], 14.125, places=2)
+        self.assertAlmostEqual(per["M"]["mae_min"], 13.78, places=2)
         self.assertEqual(calib["biggest_over"]["slice_id"],
                          "ghcd-single-binary")
         self.assertEqual(calib["biggest_under"]["slice_id"],
@@ -1233,7 +1233,7 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
         self.assertIn("Estimate calibration:", render.render_md(ctx))
         snap = render.render_snapshot(ctx)
         self.assertIn("calibration", snap)
-        self.assertEqual(snap["calibration"]["samples"], 41)
+        self.assertEqual(snap["calibration"]["samples"], 44)
 
     def test_negative_malformed_calibration_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1476,9 +1476,9 @@ class WaterfallAndMicroHeatmapTest(unittest.TestCase):
         self.assertIn('data-g="track" class="on" aria-pressed="true"',
                       html_text)
         self.assertIn('data-g="lane" aria-pressed="false"', html_text)
-        self.assertIn('id="gantt-lane" class="hm-grid-wrap" '
+        self.assertIn('id="gantt-lane" class="hm-grid-wrap gantt-scroll" '
                       'style="display:none"', html_text)
-        self.assertNotIn('id="gantt-track" class="hm-grid-wrap" '
+        self.assertNotIn('id="gantt-track" class="hm-grid-wrap gantt-scroll" '
                          'style="display:none"', html_text)
         # Rows flow top-left -> bottom-right: P0 unblocker above P1 child.
         self.assertEqual(self._track_labels(html_text), ["t-p0", "t-p1"])
@@ -1567,8 +1567,9 @@ class WaterfallAndMicroHeatmapTest(unittest.TestCase):
                           html_text)
         self.assertTrue(axes)
         for axis in axes:
-            # Full-hour :00 ticks only: no :38/:52 offsets allowed.
-            self.assertRegex(axis, r"^\d{2}:00$")
+            # Full-hour :00 ticks only (day-qualified past one day of
+            # span): no :38/:52 offsets allowed.
+            self.assertRegex(axis, r"^(\d{2}-\d{2} )?\d{2}:00$")
         # Soft-red live "Now" line + dot, sliding via tickNow every 15s.
         self.assertIn('class="gantt-now"', html_text)
         self.assertIn('class="gantt-now-dot"', html_text)
@@ -1593,8 +1594,8 @@ class WaterfallAndMicroHeatmapTest(unittest.TestCase):
 class TuftePaceAndPastGanttTest(unittest.TestCase):
     """+ / - / regression triad for WO-DASHBOARD-TUFTE-PAST-GANTT (INV-QUAL-007).
 
-    Pure Tufte pace sparkline (unshaded gradient + end dot) and past 6h
-    completed DONE bars left of the soft-red Now line.
+    Pure Tufte pace sparkline (unshaded gradient + end dot) and
+    full-history completed DONE bars left of the soft-red Now line.
     """
 
     @staticmethod
@@ -1639,11 +1640,18 @@ class TuftePaceAndPastGanttTest(unittest.TestCase):
         self.assertIsNotNone(trend)
         pts = trend.group(1).split(" ")
         self.assertEqual(f"{dot.group(1)},{dot.group(2)}", pts[-1])
-        # 2. Live Gantt past window: 6h lookback with DONE bars.
+        # 2. Full-history past window: EVERY calibration record renders.
         gantt = ctx["gantt"]
         past = gantt.get("past_items", [])
+        calib = json.loads(
+            (REPO / "docs/reports/estimate-calibration.json")
+            .read_text(encoding="utf-8"))["records"]
         self.assertTrue(past)
-        self.assertEqual(gantt.get("lookback_min"), 360)
+        self.assertEqual(len(past), len(calib))
+        self.assertEqual({p["id"] for p in past},
+                         {r["slice_id"] for r in calib})
+        self.assertEqual(gantt.get("lookback_min"),
+                         max(-p["start_min"] for p in past))
         for p in past:
             self.assertEqual(p["state"], "DONE")
             self.assertTrue(p["is_past"])
@@ -1651,7 +1659,6 @@ class TuftePaceAndPastGanttTest(unittest.TestCase):
             self.assertIsInstance(p["est_min"], int)
             self.assertLess(p["start_min"], 0)
             self.assertLessEqual(p["end_min"], 0)
-            self.assertGreaterEqual(p["start_min"], -360)
         # Past bars strictly left of Now, future bars at/right of Now.
         now_xs = [float(v) for v in re.findall(
             r'class="gantt-now"[^>]*data-x0="([\d.]+)"', html)]
@@ -1667,11 +1674,12 @@ class TuftePaceAndPastGanttTest(unittest.TestCase):
         self.assertTrue(future_xs)
         for x in future_xs:
             self.assertGreaterEqual(x, min(now_xs))
-        # Full-hour axis ticks only, past wash, DONE tooltips.
+        # Full-hour axis ticks only (day-qualified past one day of span),
+        # past wash, DONE tooltips.
         axes = re.findall(r'class="gantt-axis"[^>]*>([^<]+)</text>', html)
         self.assertTrue(axes)
         for axis in axes:
-            self.assertRegex(axis, r"^\d{2}:00$")
+            self.assertRegex(axis, r"^(\d{2}-\d{2} )?\d{2}:00$")
         self.assertIn('fill-opacity="0.45"', html)
         self.assertIn(".gb-done", html)
         self.assertRegex(html, r"DONE · actual \d+m \(est \d+m\)")
@@ -1703,16 +1711,22 @@ class TuftePaceAndPastGanttTest(unittest.TestCase):
         ]
         gantt = render.compute_gantt_schedule(
             tracks, now=anchor, past_records=records)
-        # 400m-ago entry ages out of the 6h window; H pins to the lock.
-        self.assertEqual(gantt["lookback_min"], 360)
+        # Full history keeps even the 400m-ago entry; H pins to the lock.
+        self.assertEqual(gantt["lookback_min"], 410)
         by = {p["id"]: p for p in gantt["past_items"]}
-        self.assertEqual(set(by), {"s-l1", "s-h1"})
+        self.assertEqual(set(by), {"s-l1", "s-h1", "s-old"})
         self.assertTrue(by["s-l1"]["lane"].startswith("Local-"))
         self.assertEqual(by["s-h1"]["lane"], "BuildLock-1")
         html = render.render_gantt_section(
             {"tracks": tracks, "gantt": gantt, "calibration": {}})
         self.assertIn('class="gantt-bar gb-done"', html)
         self.assertIn("DONE · actual 10m (est 15m)", html)
+        # An explicit lookback keeps the legacy 6h window (s-old filtered).
+        legacy = render.compute_gantt_schedule(
+            tracks, now=anchor, past_records=records, lookback_min=360)
+        self.assertEqual(legacy["lookback_min"], 360)
+        self.assertEqual({p["id"] for p in legacy["past_items"]},
+                         {"s-l1", "s-h1"})
 
     def test_negative_malformed_completed_at_fails_closed(self):
         anchor = datetime.datetime(2026, 11, 27, 3, 0,
@@ -1729,14 +1743,18 @@ class TuftePaceAndPastGanttTest(unittest.TestCase):
             {"slice_id": "b4", "track_id": "t1", "resource_class": "M",
              "actual_min": 10, "est_min": 15,
              "completed_at": "2026-13-99T99:99"},
-            {"slice_id": "b5", "track_id": "t1", "resource_class": "M",
-             "actual_min": 10, "est_min": 15, "completed_at": 123456},
             {"slice_id": "b6", "track_id": "t1", "resource_class": "Q",
              "actual_min": 10, "est_min": 15,
              "completed_at": anchor.isoformat()},
             {"slice_id": "b7", "track_id": "t1", "resource_class": "M",
              "actual_min": 0, "est_min": 15,
              "completed_at": anchor.isoformat()},
+            {"slice_id": "b8", "track_id": "t1", "resource_class": "M",
+             "actual_min": 10, "est_min": 15,
+             "completed_at": "2099-01-01T00:00:00+00:00"},
+            {"slice_id": "b9", "track_id": "t1", "resource_class": "M",
+             "actual_min": 10, "est_min": 15,
+             "completed_at": "2099-01-01"},
             "not-a-dict",
             None,
         ]
@@ -1751,6 +1769,16 @@ class TuftePaceAndPastGanttTest(unittest.TestCase):
         html = render.render_gantt_section(
             {"tracks": tracks, "gantt": empty, "calibration": {}})
         self.assertNotIn("gb-done", html)
+        # An ancient numeric epoch is a valid timestamp, not malformed:
+        # full history keeps it far left of Now.
+        ancient = render.compute_gantt_schedule(
+            tracks, now=anchor, past_records=[
+                {"slice_id": "b5", "track_id": "t1",
+                 "resource_class": "M", "actual_min": 10, "est_min": 15,
+                 "completed_at": 123456}])
+        self.assertEqual(len(ancient["past_items"]), 1)
+        self.assertLess(ancient["past_items"][0]["start_min"], -360)
+        self.assertLessEqual(ancient["past_items"][0]["end_min"], 0)
 
     def test_regression_js_budget_and_fixed_tooltips(self):
         self.assertLessEqual(len(render.JS.splitlines()), 80)
@@ -1762,6 +1790,148 @@ class TuftePaceAndPastGanttTest(unittest.TestCase):
         self.assertGreaterEqual(html.count("position: fixed"), 3)
         self.assertNotIn("position:absolute", flat)
         self.assertEqual(render.render_html(ctx), html)
+
+
+class FullHistoryGanttLane45Test(unittest.TestCase):
+    """+ / - / regression triad for Lane 45 Part 1 (INV-QUAL-007).
+
+    Full-history Gantt: every calibration record renders left of Now,
+    DONE/UNSTARTED tracks stay visible, ISOLATED stays out of the delivery
+    schedule, the viewport auto-scrolls to Now, ticks never collide, and
+    the SVG stays within ~8000px.
+    """
+
+    @staticmethod
+    def _slice(sid, state="READY_PARALLEL", rc="M", est=30, dep="none"):
+        return {"id": sid, "title": f"Slice {sid}", "state": state,
+                "resource_class": rc, "est_min": est, "dep": dep}
+
+    @staticmethod
+    def _track(tid, deps=(), status="ACTIVE", priority="P1", slices=()):
+        return {"id": tid, "title": f"Title {tid}",
+                "short_title": tid[:12], "status": status,
+                "engine_pct": 50, "prod_pct": 40,
+                "evidence": "e", "blocker": "b",
+                "depends_on": list(deps), "priority": priority,
+                "missing_to_100": [dict(s) for s in slices]}
+
+    def test_positive_every_record_renders_left_of_now(self):
+        ctx = _live_context()
+        gantt = ctx["gantt"]
+        calib = json.loads(
+            (REPO / "docs/reports/estimate-calibration.json")
+            .read_text(encoding="utf-8"))["records"]
+        by = {p["id"]: p for p in gantt.get("past_items", [])}
+        self.assertEqual(set(by), {r["slice_id"] for r in calib})
+        # Date-only stamps pack chronologically (file order) on their day.
+        dated = [r for r in calib if "T" not in r["completed_at"]]
+        self.assertTrue(dated)
+        ends = [by[r["slice_id"]]["end_min"] for r in dated]
+        self.assertEqual(ends, sorted(ends))
+        self.assertTrue(all(e <= 0 for e in ends))
+        # Both views carry every DONE bar left of the Now line.
+        html = render.render_html(ctx)
+        self.assertEqual(html.count('class="gantt-bar gb-done"'),
+                         2 * len(calib))
+        now_xs = [float(v) for v in re.findall(
+            r'class="gantt-now"[^>]*data-x0="([\d.]+)"', html)]
+        self.assertTrue(now_xs)
+        done_xs = [float(v) for v in re.findall(
+            r'class="gantt-bar gb-done" x="([\d.]+)"', html)]
+        self.assertEqual(len(done_xs), 2 * len(calib))
+        for x in done_xs:
+            self.assertLess(x, min(now_xs))
+
+    def test_positive_tracks_viewport_ticks_and_width(self):
+        ctx = _live_context()
+        html = render.render_html(ctx)
+        gantt = ctx["gantt"]
+        # DONE tracks with past bars head the By Track waterfall.
+        labels = WaterfallAndMicroHeatmapTest._track_labels(html)
+        self.assertIn("pure-th", labels)
+        # UNSTARTED release-distribution schedules right of its upstreams.
+        rel = [i for i in gantt["items"]
+               if i["track_id"] == "release-distribution"]
+        self.assertTrue(rel)
+        up = [i for i in gantt["items"] if i["track_id"] in (
+            "stackage-conformance", "flagship-apps", "qual-consolidation")]
+        self.assertTrue(up)
+        self.assertGreaterEqual(
+            min(i["start_min"] for i in rel),
+            max(i["end_min"] for i in up))
+        # ISOLATED tracks stay out of the delivery schedule.
+        iso = [t for t in ctx["tracks"]
+               if t["id"] == "dependent-haskell"]
+        self.assertEqual(len(iso), 1)
+        self.assertEqual(iso[0]["status"], "ISOLATED")
+        self.assertNotIn('data-tr="dependent-haskell"', html)
+        # Scrollable viewport auto-scrolls Now ~25% from the left edge.
+        self.assertIn('class="hm-grid-wrap gantt-scroll"', html)
+        self.assertIn("DOMContentLoaded", render.JS)
+        self.assertIn(".gantt-scroll", render.JS)
+        self.assertIn("clientWidth*0.25", render.JS)
+        self.assertLessEqual(len(render.JS.splitlines()), 80)
+        # Every SVG stays within ~8000px with collision-free ticks.
+        for view in ("gantt-lane", "gantt-track"):
+            seg = html.split(f'id="{view}"')[1].split("</svg>")[0]
+            width = int(re.search(r"min-width:(\d+)px", seg).group(1))
+            self.assertLessEqual(width, 8000)
+            xs = sorted(float(x) for x in re.findall(
+                r'<text class="gantt-axis" x="([\d.]+)"', seg))
+            self.assertTrue(xs)
+            for left, right in zip(xs, xs[1:]):
+                self.assertGreaterEqual(right - left, 20.0)
+
+    def test_negative_isolated_future_and_bad_rows_stay_out(self):
+        anchor = datetime.datetime(2026, 11, 27, 3, 0,
+                                  tzinfo=datetime.timezone.utc)
+        iso = self._track("iso-x", status="ISOLATED",
+                          slices=[self._slice("q1")])
+        act = self._track("t1", slices=[self._slice("f1")])
+        # ISOLATED future slices never enter the delivery schedule ...
+        sched = render.compute_gantt_schedule(
+            [iso, act], now=anchor, past_records=None)
+        self.assertEqual({i["track_id"] for i in sched["items"]}, {"t1"})
+        # ... unless they own completed records, which render as past bars.
+        rec = {"slice_id": "done-q", "track_id": "iso-x",
+               "resource_class": "L", "actual_min": 8, "est_min": 10,
+               "completed_at": (anchor - datetime.timedelta(minutes=20))
+               .isoformat()}
+        with_past = render.compute_gantt_schedule(
+            [iso, act], now=anchor, past_records=[rec])
+        self.assertEqual({p["track_id"] for p in with_past["past_items"]},
+                         {"iso-x"})
+        self.assertEqual({i["track_id"] for i in with_past["items"]},
+                         {"t1"})
+        # Zero/negative estimates, unknown classes, missing ids fail closed.
+        bad = [
+            {"slice_id": "z1", "track_id": "t1", "resource_class": "M",
+             "actual_min": 0, "est_min": 10,
+             "completed_at": anchor.isoformat()},
+            {"slice_id": "z2", "track_id": "t1", "resource_class": "M",
+             "actual_min": 5, "est_min": -5,
+             "completed_at": anchor.isoformat()},
+            {"slice_id": "z3", "track_id": "t1", "resource_class": "Q",
+             "actual_min": 5, "est_min": 10,
+             "completed_at": anchor.isoformat()},
+            {"track_id": "t1", "resource_class": "M",
+             "actual_min": 5, "est_min": 10,
+             "completed_at": anchor.isoformat()},
+        ]
+        skipped = render.compute_gantt_schedule(
+            [act], now=anchor, past_records=bad)
+        self.assertEqual(skipped["past_items"], [])
+        self.assertEqual(skipped["lookback_min"], 0)
+
+    def test_regression_check_audit_determinism_and_links(self):
+        self.assertEqual(
+            render.main(["--repo-root", str(REPO), "--check",
+                         "--audit-breakdown"]), 0)
+        ctx = _live_context()
+        html = render.render_html(ctx)
+        self.assertEqual(render.render_html(ctx), html)
+        self.assertIn('href="estimation-dashboard.html"', html)
+        self.assertIn("Open estimation model", html)
 
 
 class GanttZeroOverlapAndArrowsTest(unittest.TestCase):
@@ -1923,7 +2093,7 @@ class GanttZeroOverlapAndArrowsTest(unittest.TestCase):
                           html_text)
         self.assertTrue(axes)
         for axis in axes:
-            self.assertRegex(axis, r"^\d{2}:00$")
+            self.assertRegex(axis, r"^(\d{2}-\d{2} )?\d{2}:00$")
         self.assertIn('class="gantt-now"', html_text)
         self.assertIn('class="gantt-now-dot"', html_text)
         self.assertIn("stroke=\"#ef4444\"", html_text)

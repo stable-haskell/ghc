@@ -1921,23 +1921,43 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
     # serial-dependency connectors (By Lane stays clean). lookback_min opens
     # a past window [-lookback_min, 0] left of the soft-red Now line for
     # completed DONE bars (class gb-done); min_min is -lookback_min when
-    # past items exist, else 0.
-    top, hour_px = 30, 90
-    try:
-        lookback = int(lookback_min)
-    except (TypeError, ValueError):
-        lookback = 0
-    if lookback < 0:
-        lookback = 0
+    # past items exist, else 0. lookback_min None derives the window from
+    # the oldest past bar (full history, see Note [Gantt full-history]).
+    # Note [Gantt full-history scale]: the past window is unbounded (every
+    # completed record renders left of Now), so hour_px shrinks
+    # dynamically to cap the SVG at ~8000px, and axis ticks switch to
+    # day-qualified labels with an adaptive step past one day of span,
+    # keeping labels collision-free.
+    top, hour_px = 30, 90.0
+    if lookback_min is None:
+        try:
+            need = max([-int(i.get("start_min", 0))
+                        for i in items if isinstance(i, dict)] or [0])
+        except (TypeError, ValueError):
+            need = 0
+        lookback = max(0, need)
+    else:
+        try:
+            lookback = int(lookback_min)
+        except (TypeError, ValueError):
+            lookback = 0
+        if lookback < 0:
+            lookback = 0
     has_past = lookback > 0 and any(
         isinstance(i, dict) and i.get("is_past") for i in items)
     min_min = -lookback if has_past else 0
     plot_w = 180.0
+    span_min = 0
     if items:
         max_end = max(int(i.get("end_min", 0)) for i in items)
         min_start = min(int(i.get("start_min", 0)) for i in items)
         min_start = min(min_start, min_min)
-        plot_w = max(180.0, (max_end - min_start) / 60.0 * hour_px)
+        span_min = max(0, max_end - min_start)
+        if span_min > 0:
+            cap_px = (8000.0 - label_w - 16.0) / (span_min / 60.0)
+            if cap_px < hour_px:
+                hour_px = max(8.0, cap_px)
+        plot_w = max(180.0, span_min / 60.0 * hour_px)
     svg_w = label_w + plot_w + 16
     # Note [Gantt sub-rows]: each row group (lane or track) owns a vertical
     # band sized by its greedy sub-row count (sub_h 22 per sub-row, 6px pad
@@ -1994,16 +2014,28 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
             else:
                 first_epoch = (floor_dt
                                + datetime.timedelta(hours=1)).timestamp()
+            # Note [Gantt day+hour ticks]: past one day of span every tick
+            # carries its calendar day ("%m-%d %H:00") and the step widens
+            # (1/2/3/4/6/8/12/24h) so neighboring labels always clear each
+            # other; inside one day plain "%H:00" ticks keep the axis quiet.
+            multi_day = span_min > 24 * 60
+            gap_need = 78.0 if multi_day else 46.0
+            tick_fmt = "%m-%d %H:00" if multi_day else "%H:00"
+            step_h = 24
+            for _cand in (1, 2, 3, 4, 6, 8, 12, 24):
+                if _cand * hour_px >= gap_need:
+                    step_h = _cand
+                    break
             tick_epoch = first_epoch
             guard = 0
             while tick_epoch <= end_epoch + 0.5 and guard < 10000:
                 try:
                     clock_label = datetime.datetime.fromtimestamp(
-                        tick_epoch).astimezone().strftime("%H:00")
+                        tick_epoch).astimezone().strftime(tick_fmt)
                 except (TypeError, ValueError, OverflowError, OSError):
                     clock_label = "--:00"
                 hour_ticks.append((tick_epoch, clock_label))
-                tick_epoch += 3600.0
+                tick_epoch += step_h * 3600.0
                 guard += 1
     for tick_epoch, clock in hour_ticks:
         m = (tick_epoch - float(anchor_epoch)) / 60.0
@@ -2242,7 +2274,9 @@ def render_gantt_section(ctx: dict) -> str:
             f"({_esc(str(calib.get('over_estimated', 0)))} over-estimated "
             f"&middot; {_esc(str(calib.get('under_estimated', 0)))} "
             "under-estimated)</summary>"
-            f"<ul>{''.join(rows)}</ul><p>{miss_line}</p></details>")
+            f"<ul>{''.join(rows)}</ul><p>{miss_line}</p>"
+            '<p><a href="estimation-dashboard.html">Open estimation model '
+            "&amp; loss-over-time &#8599;</a></p></details>")
     calibrated = any(isinstance(i, dict)
                      and i.get("cal_factor", 1.0) != 1.0 for i in items)
     self_pill = (
@@ -2277,9 +2311,9 @@ def render_gantt_section(ctx: dict) -> str:
             '<span class="sw" style="background:#64748b"></span>P2</span><span>'
             '<span class="sw" style="background:none;border:1px solid '
             'var(--text-primary)"></span>critical</span></span></div>'
-            f'<div id="gantt-lane" class="hm-grid-wrap" style="display:none">'
+            f'<div id="gantt-lane" class="hm-grid-wrap gantt-scroll" style="display:none">'
             f"{lane_svg}</div>"
-            f'<div id="gantt-track" class="hm-grid-wrap">'
+            f'<div id="gantt-track" class="hm-grid-wrap gantt-scroll">'
             f"{track_svg}</div>"
             '<div id="gantt-tip" role="tooltip"></div>')
     if not items:
@@ -2476,20 +2510,25 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
                            local_h_slots: int = 1, remote_x_slots: int = 2,
                            now: datetime.datetime | None = None,
                            past_records: list[dict] | None = None,
-                           lookback_min: int = 360,
+                           lookback_min: int | None = None,
                            calibration: dict | None = None) -> dict:
-    """Schedule non-DONE tracks' remaining slices onto capacity lanes.
+    """Schedule non-DONE, non-ISOLATED tracks' remaining slices onto lanes.
 
     Returns items with ``start_min``/``end_min``/``lane``/``is_critical``
     plus ``makespan_min``, ``total_work_min``, ``parallelism_factor`` and
     ``projected_done_utc`` anchored at ``now`` (generation time).
 
-    When ``past_records`` (raw estimate-calibration records) is given,
-    completed entries whose ``completed_at`` falls in
-    ``[anchor - lookback_min, anchor]`` are mapped to negative
-    ``[start_min, end_min]`` offsets (clamped to ``[-lookback_min, 0]``)
-    as ``past_items`` with ``state DONE`` / ``is_past True``; otherwise
-    ``past_items`` is empty and ``lookback_min`` is 0.
+    Note [Gantt full-history]: when ``past_records`` (raw
+    estimate-calibration records) is given, EVERY valid completed entry
+    on/before the anchor becomes a ``past_items`` bar with ``state DONE``
+    / ``is_past True`` at negative ``[start_min, end_min]`` offsets left
+    of Now (full timestamps at ``completed_at - actual_min``; date-only
+    stamps packed chronologically on their day, so the whole recorded
+    history is visible by scrolling left). A positive ``lookback_min``
+    keeps the legacy ``[anchor - lookback, anchor]`` window instead;
+    otherwise ``past_items`` is empty and ``lookback_min`` is 0. The
+    returned ``lookback_min`` is the explicit window, or the oldest past
+    bar's age under full history.
 
     When ``calibration`` (``collect_estimate_calibration`` output) is
     given, each future slice's estimate is scaled by its resource-class
@@ -2514,8 +2553,14 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
     anchor = now.astimezone(datetime.timezone.utc).replace(second=0,
                                                            microsecond=0)
 
+    # Note [Gantt delivery scope]: DONE tracks contribute only past
+    # completion bars (via past_records); ISOLATED tracks stay out of the
+    # delivery schedule unless they own completed records; UNSTARTED tracks
+    # (e.g. release-distribution) schedule right of their upstream
+    # dependencies through the track-level barrier below.
     order_tracks = [t for t in tracks
-                    if isinstance(t, dict) and t.get("status") != "DONE"
+                    if isinstance(t, dict)
+                    and t.get("status") not in ("DONE", "ISOLATED")
                     and isinstance(t.get("id"), str)]
     nodes: dict[tuple[str, str], dict] = {}
     for t in order_tracks:
@@ -2710,15 +2755,25 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
     parallel = round(total / makespan, 2) if makespan > 0 else 1.0
     done_at = anchor + datetime.timedelta(minutes=makespan)
     anchor_epoch = int(anchor.timestamp())
-    try:
-        lookback = int(lookback_min)
-    except (TypeError, ValueError):
-        lookback = 0
+    if lookback_min is None:
+        lookback: int | None = None
+    else:
+        try:
+            lookback = int(lookback_min)
+        except (TypeError, ValueError):
+            lookback = None
+        if lookback is not None and lookback <= 0:
+            lookback = 0
     past_items: list[dict] = []
-    if isinstance(past_records, list) and past_records and lookback > 0:
+    if isinstance(past_records, list) and past_records and lookback != 0:
         past_items = collect_past_work_items(
             past_records, anchor_epoch, lookback_min=lookback,
             lm_n=lm_n, h_n=h_n, x_n=x_n)
+    if past_items and lookback is None:
+        try:
+            lookback = max(-int(p.get("start_min", 0)) for p in past_items)
+        except (TypeError, ValueError):
+            lookback = 0
     return {
         "anchor_utc": anchor.strftime("%Y-%m-%d %H:%M UTC"),
         "anchor_epoch": anchor_epoch,
@@ -2730,18 +2785,22 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
         "lanes": lanes["lm"] + lanes["h"] + lanes["x"],
         "items": items,
         "past_items": past_items,
-        "lookback_min": lookback if past_items else 0,
+        "lookback_min": (lookback if lookback is not None else 0)
+        if past_items else 0,
     }
 
 
-# Note [Gantt past 6h completed work]: estimate-calibration records whose
-# `completed_at` falls in [anchor - lookback, anchor] render as muted
-# emerald DONE bars left of the soft-red Now line. Date-only stamps on the
-# anchor's own UTC date count as just-completed (completed_at = anchor) so
-# daily-granularity "done today" rows stay visible all day; other date-only
-# stamps resolve to that day's UTC midnight and naturally age out of the
-# 6h window. Empty or malformed `completed_at` values fail closed to zero
-# past items (lookback 0), never a crash.
+# Note [Gantt full-history past work]: with lookback_min None (the
+# default) EVERY valid estimate-calibration record completed on/before the
+# anchor renders as a muted emerald DONE bar left of the soft-red Now
+# line. Full ISO-8601 timestamps land at [completed_at - actual_min,
+# completed_at]; date-only "YYYY-MM-DD" stamps are packed
+# deterministically in file order on their UTC day (past days forward
+# from midnight, the anchor's own day ending exactly at Now), so every
+# single record appears cleanly left of Now with zero overlap (greedy
+# sub-row packing, Note [Gantt sub-rows]). A positive lookback_min keeps
+# the legacy [anchor - lookback, anchor] window instead. Empty or
+# malformed `completed_at` values fail closed (skipped, never a crash).
 PAST_LOOKBACK_MIN = 360
 
 
@@ -2805,26 +2864,38 @@ def _fmt_past_offset(mins: int) -> str:
 
 def collect_past_work_items(records: list[dict] | None,
                             anchor_epoch: int,
-                            lookback_min: int = PAST_LOOKBACK_MIN,
+                            lookback_min: int | None = None,
                             lm_n: int = 6, h_n: int = 1,
                             x_n: int = 2) -> list[dict]:
-    """Map calibration records completed in the past window to Gantt bars.
+    """Map calibration records completed on/before the anchor to bars.
 
-    Each entry's ``[completed_at - actual_min, completed_at]`` becomes a
-    negative ``[start_min, end_min]`` offset clamped to
-    ``[-lookback_min, 0]``. L/M pack across Local lanes, H pins to
-    BuildLock-1, X packs across Remote lanes (deterministic first-fit).
-    Malformed rows fail closed (skipped, never raise).
+    With ``lookback_min`` None (the default) every valid record renders
+    (full history, Note [Gantt full-history past work]); a positive int
+    keeps the legacy ``[anchor - lookback, anchor]`` window with the lower
+    clamp ``[-lookback, 0]``. Full timestamps map to
+    ``[completed_at - actual_min, completed_at]``; date-only stamps pack
+    deterministically in file order on their UTC day (see Note). L/M pack
+    across Local lanes, H pins to BuildLock-1, X packs across Remote lanes
+    (deterministic first-fit). Malformed rows fail closed (skipped, never
+    raise).
     """
-    try:
-        lookback = int(lookback_min)
-    except (TypeError, ValueError):
-        return []
-    if lookback <= 0:
-        return []
+    if lookback_min is None:
+        lookback = None
+    else:
+        try:
+            lookback = int(lookback_min)
+        except (TypeError, ValueError):
+            return []
+        if lookback <= 0:
+            return []
     try:
         anchor = int(anchor_epoch)
     except (TypeError, ValueError):
+        return []
+    try:
+        anchor_day = datetime.datetime.fromtimestamp(
+            anchor, tz=datetime.timezone.utc).date()
+    except (TypeError, ValueError, OverflowError, OSError):
         return []
     try:
         lm_total = max(1, int(lm_n))
@@ -2838,14 +2909,10 @@ def collect_past_work_items(records: list[dict] | None,
     x_lanes = [f"Remote-{i + 1}" for i in range(x_total)]
     if not isinstance(records, list):
         return []
-    pending: list[dict] = []
-    for rec in records:
+    timed: list[dict] = []
+    dated: dict[datetime.date, list[dict]] = {}
+    for idx, rec in enumerate(records):
         if not isinstance(rec, dict):
-            continue
-        completed = _parse_completed_epoch(rec.get("completed_at"), anchor)
-        if completed is None:
-            continue
-        if completed < anchor - lookback * 60 or completed > anchor:
             continue
         actual = _calib_number(rec.get("actual_min"))
         est = _calib_number(rec.get("est_min"))
@@ -2860,24 +2927,76 @@ def collect_past_work_items(records: list[dict] | None,
             continue
         if not isinstance(track_id, str) or not track_id:
             continue
-        actual_i, est_i = int(actual), int(est)
+        base = {
+            "id": slice_id, "track_id": track_id,
+            "resource_class": rclass,
+            "actual_min": int(actual), "est_min": int(est),
+            "file_idx": idx,
+        }
+        raw_ts = rec.get("completed_at")
+        if isinstance(raw_ts, str) and "T" not in raw_ts.strip():
+            try:
+                day = datetime.datetime.strptime(
+                    raw_ts.strip()[:10], "%Y-%m-%d").date()
+            except ValueError:
+                continue
+            if day > anchor_day:
+                continue
+            dated.setdefault(day, []).append(dict(base))
+            continue
+        completed = _parse_completed_epoch(raw_ts, anchor)
+        if completed is None or completed > anchor:
+            continue
+        if lookback is not None and completed < anchor - lookback * 60:
+            continue
+        base["completed"] = completed
+        timed.append(base)
+    # Note [Gantt date-only packing]: date-only records carry no time of
+    # day, so each UTC day packs its records (file order = chronological
+    # tie-break) back-to-back ending at min(next midnight, anchor): the
+    # anchor's own day ends exactly at Now, older days at their midnight.
+    # Totals spilling past the day start simply extend left (still past),
+    # never right of Now.
+    pending: list[dict] = list(timed)
+    for day in sorted(dated):
+        group = sorted(dated[day], key=lambda p: p["file_idx"])
+        try:
+            midnight = int(datetime.datetime(
+                day.year, day.month, day.day,
+                tzinfo=datetime.timezone.utc).timestamp())
+        except (OverflowError, OSError, ValueError):
+            continue
+        day_end = min(midnight + 86400, anchor)
+        cursor = day_end - sum(p["actual_min"] for p in group) * 60
+        for p in group:
+            completed = cursor + p["actual_min"] * 60
+            cursor = completed
+            if lookback is not None and completed < anchor - lookback * 60:
+                continue
+            p["completed"] = completed
+            pending.append(p)
+    bars: list[dict] = []
+    for p in pending:
+        completed = p["completed"]
         end_min = (completed - anchor) // 60
         if end_min > 0:
             end_min = 0
-        start_min = max(end_min - actual_i, -lookback)
+        start_min = end_min - p["actual_min"]
+        if lookback is not None:
+            start_min = max(start_min, -lookback)
         if start_min >= end_min:
             continue
-        pending.append({
-            "id": slice_id, "track_id": track_id,
-            "resource_class": rclass,
-            "actual_min": actual_i, "est_min": est_i,
+        bars.append({
+            "id": p["id"], "track_id": p["track_id"],
+            "resource_class": p["resource_class"],
+            "actual_min": p["actual_min"], "est_min": p["est_min"],
             "start_min": int(start_min), "end_min": int(end_min),
         })
-    pending.sort(key=lambda p: (p["start_min"], p["end_min"], p["id"]))
+    bars.sort(key=lambda p: (p["start_min"], p["end_min"], p["id"]))
     lm_free = [-(10 ** 12)] * len(lm_lanes)
     x_free = [-(10 ** 12)] * len(x_lanes)
     out: list[dict] = []
-    for p in pending:
+    for p in bars:
         rc = p["resource_class"]
         if rc in ("L", "M"):
             idx = next((i for i, free in enumerate(lm_free)
@@ -3234,7 +3353,7 @@ details.track-row[open] > summary .chev { transform: rotate(90deg); color: var(-
 .dag-toggle button { font-variant-numeric: tabular-nums; }
 .hm-full { margin-bottom: 16px; }
 .hm-pills { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 10px; }
-.hm-grid-wrap, .hm-bars-wrap { overflow-x: auto; }
+.hm-grid-wrap, .hm-bars-wrap, .gantt-scroll { overflow-x: auto; }
 .hm-axis { font-size: 9px; fill: var(--text-muted); font-variant-numeric: tabular-nums; }
 .hm-day { font-size: 9.5px; fill: var(--text-muted); font-variant-numeric: tabular-nums; }
 .hm-hour { font-size: 8.5px; fill: var(--text-muted);
@@ -3360,7 +3479,8 @@ b.addEventListener('mouseenter',enter);b.addEventListener('mousemove',function(e
 function tickNow(){var now=Date.now()/1000;document.querySelectorAll('.gantt-now').forEach(function(el){var a=+el.dataset.anchor,x0=+el.dataset.x0,hp=+el.dataset.hpx,xm=+el.dataset.xmax;if(!a||!hp)return;var x=Math.max(x0,Math.min(x0+(now-a)/3600*hp,xm));el.setAttribute('x1',x.toFixed(1));el.setAttribute('x2',x.toFixed(1));var dot=el.nextElementSibling;if(dot&&dot.classList.contains('gantt-now-dot'))dot.setAttribute('cx',x.toFixed(1))});document.querySelectorAll('.gantt-progress').forEach(function(r){var s=+r.dataset.startEpoch,e=+r.dataset.endEpoch,f=+r.dataset.fullW;if(!(e>s)||!f)return;var q=Math.min(1,Math.max(0.06,(now-s)/(e-s)));r.setAttribute('width',(f*q).toFixed(1))})}tickNow();setInterval(tickNow,15000);
 var lr=document.getElementById('live-refresh');
 function lrOn(){try{return sessionStorage.getItem('gantt-live')==='1'}catch(e){return false}}
-if(lr){if(lrOn()){lr.classList.add('on');lr.setAttribute('aria-pressed','true');setTimeout(function(){location.reload()},60000)}lr.addEventListener('click',function(){var n=!lrOn();try{sessionStorage.setItem('gantt-live',n?'1':'0')}catch(e){}if(n)location.reload();else{lr.classList.remove('on');lr.setAttribute('aria-pressed','false')}})}"""
+if(lr){if(lrOn()){lr.classList.add('on');lr.setAttribute('aria-pressed','true');setTimeout(function(){location.reload()},60000)}lr.addEventListener('click',function(){var n=!lrOn();try{sessionStorage.setItem('gantt-live',n?'1':'0')}catch(e){}if(n)location.reload();else{lr.classList.remove('on');lr.setAttribute('aria-pressed','false')}})}
+document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('.gantt-scroll').forEach(function(s){try{var n=s.querySelector('.gantt-now');if(n&&!s.dataset.sc){s.dataset.sc='1';s.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))-s.clientWidth*0.25)}}catch(e){}})})}"""
 
 
 def _fmt_float(value: object, digits: int = 2) -> str:
@@ -3885,6 +4005,7 @@ def render_html(ctx: dict) -> str:
         f"&middot; Generated {_esc(ctx['generated_utc'])}</p></div>"
         '<nav class="nav">'
         '<a href="perf-dashboard.html">Performance (log10) &#8599;</a>'
+        '<a href="estimation-dashboard.html">Estimation Model &#8599;</a>'
         '<a href="testsuite-pixel-normal.html">10,796 Testsuite Matrix &#8599;</a>'
         '<a href="PERF-DASHBOARD.md">PERF-DASHBOARD.md</a>'
         '<a href="FLAG-SPRAWL-AUDIT.md">FLAG-SPRAWL-AUDIT.md</a>'
@@ -3913,8 +4034,8 @@ def render_html(ctx: dict) -> str:
     open_todos = render_open_todos(ctx)
     foot = (
         "<footer>Deterministic zero-LLM render from project-tracks.json plus live "
-        "repo signals. Sibling views: perf-dashboard.html, testsuite-pixel-normal.html, "
-        "PERF-DASHBOARD.md, FLAG-SPRAWL-AUDIT.md.</footer>")
+        "repo signals. Sibling views: perf-dashboard.html, estimation-dashboard.html, "
+        "testsuite-pixel-normal.html, PERF-DASHBOARD.md, FLAG-SPRAWL-AUDIT.md.</footer>")
     return (
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
@@ -3934,8 +4055,9 @@ def render_md(ctx: dict) -> str:
              f"HEAD `{ctx['commits']['head']}` - "
              f"{ctx['commits']['branch']} - Generated {ctx['generated_utc']}.",
              "",
-             "Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, "
-             "`PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.",
+             "Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, "
+             "`testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, "
+             "`FLAG-SPRAWL-AUDIT.md`.",
              "",
              "## Executive KPIs",
              ""]
