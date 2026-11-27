@@ -127,6 +127,11 @@ module LspServer
   , singleCodeLens18
   , singlePrepareGen
   , singleRenameGen
+    -- * Slice 19 deterministic formatting
+  , workspaceFormatting
+  , workspaceFormattingGen
+  , singleFormatting
+  , singleFormattingGen
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -1841,7 +1846,7 @@ dispatch srv m msg = case m of
              ++ "\"foldingRange\":true,\"selectionRange\":true,"
              ++ "\"linkedEditingRange\":true,\"workspaceDiagnostic\":true,"
              ++ "\"workspaceSymbol\":true,\"documentSymbol\":true,"
-             ++ "\"callHierarchy\":true,"
+             ++ "\"callHierarchy\":true,\"documentFormatting\":true,"
              ++ "\"semanticTokens\":{\"legend\":{\"tokenTypes\":"
              ++ "[\"keyword\",\"variable\",\"operator\",\"string\","
              ++ "\"macro\",\"comment\"],\"tokenModifiers\":"
@@ -1879,6 +1884,7 @@ dispatch srv m msg = case m of
   "workspace/diagnostic" -> (srv, [workspaceDiagnosticResp srv msg])
   "textDocument/incrementalEdit" -> incrementalEditResp srv msg
   "textDocument/codeLens" -> (srv, [respOk (reqId msg) (lensJson srv)])
+  "textDocument/formatting" -> (srv, [formattingResp srv msg])
   "textDocument/semanticTokens/full" ->
     (srv, [respOk (reqId msg) (tokensJson srv Nothing)])
   "textDocument/semanticTokens/full/delta" ->
@@ -4539,4 +4545,163 @@ singleRenameGen srv known file l c newName
   | otherwise = case renameSingle srv file l c newName of
       Left r -> Left (refusalMsg r (Just newName))
       Right sites -> Right sites
+
+-- Note [Slice 19 deterministic formatting, semantic tokens, call hierarchy and epoch history]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 19 serves @textDocument/formatting@ over the single-file
+-- server plus a workspace twin, without touching the Slice 10
+-- rename/tokens, Slice 11 call-hierarchy or Slice 18
+-- WorkspaceEdit/highlight/lens backends (their regression pins in
+-- @GhcdMain --self-check@ and the Slice 19 triad hold them byte
+-- still). 'singleFormatting' formats the current buffer only when
+-- its parsed diagnostics are empty: a buffer with syntax errors
+-- (stubs, holes, or any 'srvDiags' entry) refuses fail-closed with
+-- @format-syntax-error@ and zero partial edits, so an unparsed
+-- buffer is never half-rewritten. The rewrite itself is three
+-- total, deterministic line rules ('formatDocument'): trailing
+-- whitespace stripped, tabs expanded to two spaces, and maximal
+-- runs of @import@ lines aligned on the module column (the
+-- @import@/@import qualified@ keyword is padded to the run's
+-- maximum keyword width with exactly one space before the module
+-- name). The rules are idempotent (formatting twice is
+-- byte-identical) and order-preserving otherwise. 'formattingResp'
+-- serves one whole-document @TextEdit@ (@edits@ with a single
+-- @(0,0)..(n,0)@ range) or a structured @-32602@ refusal for
+-- unknown files (@format-unknown-file@), error buffers and stale
+-- @generation@ pins; @initialize@ advertises
+-- @documentFormatting@. The DAP epoch snapshot history
+-- ('ReqEpochHistory' in GhcdDapEngine, served as @epochHistory@ by
+-- @ghcd --dap@) and the unified @ghcd.call_hierarchy@ MCP tool
+-- ('mcpCallHierarchy' in GhcdMcpTools over the exact Slice 11
+-- prepare/incoming/outgoing engine) share this note: history
+-- entries are immutable recorded snapshots navigated by
+-- @stepBack@/@reverseContinue@, and a @stepBack@ at epoch 0
+-- (empty journal) refuses cleanly through 'DapRuntimeGate' with
+-- the pinned @empty journal@ message.
+--
+-- See Note [Slice 19 deterministic formatting, semantic tokens,
+-- call hierarchy and epoch history] at 'singleFormatting',
+-- 'singleFormattingGen', 'workspaceFormatting',
+-- 'workspaceFormattingGen', 'formatDocument' and 'formattingResp'.
+
+-- | Format the current buffer deterministically, or refuse
+-- fail-closed when its parsed diagnostics are non-empty. A refused
+-- format mutates nothing: there are no partial edits by
+-- construction. See Note [Slice 19 deterministic formatting,
+-- semantic tokens, call hierarchy and epoch history].
+singleFormatting :: ServerState -> Either String String
+singleFormatting srv
+  | not (null (srvDiags srv)) =
+      Left ("format-syntax-error: buffer has "
+            ++ show (length (srvDiags srv)) ++ " diagnostic(s)")
+  | otherwise = Right (unlines (formatDocument (docLines (srvDoc srv))))
+
+-- | Generation-gated 'singleFormatting': a stale @known@ epoch
+-- refuses before any formatting. See Note [Slice 19 deterministic
+-- formatting, semantic tokens, call hierarchy and epoch history].
+singleFormattingGen :: ServerState -> Int -> Either String String
+singleFormattingGen srv known
+  | known /= wEpoch (srvWorld srv) =
+      Left ("stale generation " ++ show known
+            ++ " (current " ++ show (wEpoch (srvWorld srv)) ++ ")")
+  | otherwise = singleFormatting srv
+
+-- | One home file's formatted text, or the structured refusal for
+-- an unknown file or an error buffer. Pure query: the workspace is
+-- never mutated. See Note [Slice 19 deterministic formatting,
+-- semantic tokens, call hierarchy and epoch history].
+workspaceFormatting :: Workspace -> FileId -> Either String String
+workspaceFormatting ws f = case Map.lookup f (wsFiles ws) of
+  Nothing -> Left "format-unknown-file: unknown file"
+  Just srv -> singleFormatting srv
+
+-- | Generation-gated 'workspaceFormatting': a stale @known@ epoch
+-- refuses before any formatting. See Note [Slice 19 deterministic
+-- formatting, semantic tokens, call hierarchy and epoch history].
+workspaceFormattingGen :: Workspace -> Int -> FileId
+                       -> Either String String
+workspaceFormattingGen ws known f
+  | known /= workspaceEpoch ws =
+      Left ("stale generation " ++ show known
+            ++ " (current " ++ show (workspaceEpoch ws) ++ ")")
+  | otherwise = workspaceFormatting ws f
+
+-- | The three deterministic formatting rules: strip trailing
+-- whitespace, expand tabs to two spaces, align maximal @import@
+-- runs on the module column. Total and idempotent. See Note
+-- [Slice 19 deterministic formatting, semantic tokens, call
+-- hierarchy and epoch history].
+formatDocument :: [String] -> [String]
+formatDocument = alignImports . map cleanLine
+  where
+    cleanLine :: String -> String
+    cleanLine = expandTabs . stripTrailing
+    stripTrailing :: String -> String
+    stripTrailing = reverse . dropWhile isSpace . reverse
+    expandTabs :: String -> String
+    expandTabs = concatMap (\c -> if c == '\t' then "  " else [c])
+
+-- | Align maximal runs of @import@ lines on the module column,
+-- preserving leading indentation and every other line
+-- byte-for-byte. See Note [Slice 19 deterministic formatting,
+-- semantic tokens, call hierarchy and epoch history].
+alignImports :: [String] -> [String]
+alignImports [] = []
+alignImports (l : ls)
+  | isImportLine l =
+      let (run, rest) = span isImportLine (l : ls)
+      in map (alignImport (runWidth run)) run ++ alignImports rest
+  | otherwise = l : alignImports ls
+  where
+    isImportLine :: String -> Bool
+    isImportLine x =
+      "import qualified " `isPrefixOf` s || "import " `isPrefixOf` s
+      where s = dropWhile isSpace x
+    runWidth :: [String] -> Int
+    runWidth = foldr (max . importKeyWidth) 0
+    importKeyWidth :: String -> Int
+    importKeyWidth x = length (fst (splitImportKey (dropWhile isSpace x)))
+    alignImport :: Int -> String -> String
+    alignImport w x =
+      let (ind, rest) = span isSpace x
+          (key, after) = splitImportKey rest
+      in ind ++ key ++ replicate (w - length key) ' ' ++ after
+
+-- | Split an @import@ line body into its keyword (@import@ or
+-- @import qualified@) and the remainder starting with exactly one
+-- space. See Note [Slice 19 deterministic formatting, semantic
+-- tokens, call hierarchy and epoch history].
+splitImportKey :: String -> (String, String)
+splitImportKey rest
+  | "import qualified " `isPrefixOf` rest =
+      ("import qualified", " " ++ dropWhile isSpace (drop 17 rest))
+  | "import " `isPrefixOf` rest =
+      ("import", " " ++ dropWhile isSpace (drop 6 rest))
+  | otherwise = (rest, "")
+
+-- | @textDocument/formatting@: one whole-document @TextEdit@, or a
+-- structured @-32602@ refusal for unknown files, error buffers and
+-- stale @generation@ pins. See Note [Slice 19 deterministic
+-- formatting, semantic tokens, call hierarchy and epoch history].
+formattingResp :: ServerState -> JVal -> String
+formattingResp srv msg =
+  let rid = reqId msg
+      file = fromIntegral
+        (fromMaybe (fromIntegral (srvFile srv)) (optInt msg "file"))
+      known = optInt msg "generation"
+      body :: String -> String
+      body text =
+        let n = length (docLines (srvDoc srv))
+        in "{\"edits\":[{\"range\":{\"startLine\":0,\"startCol\":0,"
+           ++ "\"endLine\":" ++ show n ++ ",\"endCol\":0},"
+           ++ "\"newText\":\"" ++ jsonEscape text ++ "\"}]}"
+  in if file /= srvFile srv
+     then respErr rid (-32602) "format-unknown-file: unknown file"
+     else case known of
+       Just g -> case singleFormattingGen srv g of
+         Left err -> respErr rid (-32602) err
+         Right text -> respOk rid (body text)
+       Nothing -> case singleFormatting srv of
+         Left err -> respErr rid (-32602) err
+         Right text -> respOk rid (body text)
 

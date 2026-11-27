@@ -55,6 +55,9 @@ module GhcdDapEngine
   , hotSwapDiff
   , renameSymbolCheck
   , sessionBinders
+    -- * Slice 19 epoch snapshot history navigation
+  , epochHistoryDepth
+  , epochHistoryJson
     -- * Requests / responses
   , DapRequest (..)
   , DapResponse (..)
@@ -428,6 +431,7 @@ data DapRequest
   | ReqStepOut ThreadId
   | ReqStepDemand ThreadId
   | ReqStepBack
+  | ReqEpochHistory
   | ReqContinue ThreadId
   | ReqPause ThreadId
   | ReqSetCondBp String Int String (Maybe Int)
@@ -1248,6 +1252,49 @@ evalLogpointAt s tid lp = case validateLogpoint (lpMessage lp) (lpCondition lp) 
           WatchEffect _prim -> Right Nothing
           WatchUnknown -> Right Nothing
 
+-- Note [Slice 19 epoch snapshot history navigation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'ReqEpochHistory' is a read-only introspection over the immutable
+-- recorded snapshot history: every mutating step ('ReqStepIn',
+-- 'ReqNext', 'ReqStepOut', 'ReqStepDemand') pushes the pre-step
+-- thread frames first ('pushJournal'), so the journal is an
+-- append-only list of immutable snapshots and 'ReqStepBack'
+-- navigates exactly one entry back. 'epochHistoryDepth' reports
+-- the navigable depth, 'epochHistoryJson' renders
+-- @{"depth","generation","atEpochZero"}@, and @atEpochZero@ is
+-- 'True' exactly when no step has been recorded (empty journal at
+-- generation 0). A @stepBack@ (or its @reverseContinue@ twin, which
+-- shares the request) at epoch 0 refuses fail-closed with the
+-- pinned @empty journal: nothing to step back to@ message through
+-- 'DapRuntimeGate' ('GStepBack' delegates to this dispatch, see
+-- Note [Gate pause protocol] there and the
+-- @regression-stepback-empty-refuses@ pin in 'DapRuntimeGateCheck'):
+-- the refusal mutates nothing, so a later step still succeeds and
+-- repeated observers stay byte-identical. Stale hot-swap clients
+-- keep their Slice 16 @stale generation K (current G)@ refusal
+-- ('ReqHotSwap', 'ReqHotSwapDiff'); history navigation never
+-- consults generations, only journal depth.
+--
+-- See Note [Slice 19 epoch snapshot history navigation] at
+-- 'ReqEpochHistory', 'epochHistoryDepth' and 'epochHistoryJson'.
+
+-- | Navigable history depth: the number of immutable recorded
+-- snapshots a @stepBack@ can still restore. See Note [Slice 19
+-- epoch snapshot history navigation].
+epochHistoryDepth :: Session -> Int
+epochHistoryDepth = length . sessJournal
+
+-- | Render the epoch snapshot history introspection:
+-- @{"depth","generation","atEpochZero"}@. Total and read-only:
+-- the session is never mutated. See Note [Slice 19 epoch snapshot
+-- history navigation].
+epochHistoryJson :: Session -> Json
+epochHistoryJson s =
+  JObj [ ("depth", jnum (epochHistoryDepth s))
+       , ("generation", jnum (sessGeneration s))
+       , ("atEpochZero", jbool (null (sessJournal s)))
+       ]
+
 dispatch :: Session -> DapRequest -> (Session, DapResponse)
 dispatch s (ReqSetBreakpoints file ls) = case badBpLine ls of
   Just bad -> (s, RespError ("bad breakpoint line " ++ show bad))
@@ -1365,6 +1412,11 @@ dispatch s ReqStepBack = case sessJournal s of
           (sessPaused s) (sessConds s) (sessGeneration s)
           (sessExcFilters s) (sessWatchpoints s) (sessLogpoints s)
     in (restoreThreads s' snap, RespOk (JObj [("restored", jbool True)]))
+
+-- | 'ReqEpochHistory': report the immutable snapshot history depth
+-- without mutating it. Total: always succeeds. See Note [Slice 19
+-- epoch snapshot history navigation].
+dispatch s ReqEpochHistory = (s, RespOk (epochHistoryJson s))
 
 -- | 'ReqContinue': resume a paused thread with a read-only
 -- acknowledgement (no journal entry: resume is not time travel).

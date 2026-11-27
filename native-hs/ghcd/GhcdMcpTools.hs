@@ -46,6 +46,7 @@ module GhcdMcpTools
   , mcpCallPrepare
   , mcpCallIncoming
   , mcpCallOutgoing
+  , mcpCallHierarchy
   , mcpTypeAt
   , mcpEvalShadow
   , mcpResolveQualified
@@ -1096,6 +1097,37 @@ mcpCallOutgoing ep name
       Just r -> declSpan r
       Nothing -> nullSpan f
 
+-- Note [Slice 19 unified MCP call hierarchy]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mcpCallHierarchy' answers @ghcd.call_hierarchy@ (and the
+-- @ghcd_call_hierarchy@ spelling) over one epoch: it prepares the
+-- cursor @(file, line, col)@ through the exact Slice 11
+-- 'mcpCallPrepare' engine, then answers the incoming and outgoing
+-- calls of the prepared symbol through the exact 'mcpCallIncoming'
+-- and 'mcpCallOutgoing' engines. One request therefore reports the
+-- same @(name, span, callers, callees)@ the three separate tools
+-- report; a refusal (unknown file, invalid position, span miss)
+-- carries the underlying engine's structured message and mutates
+-- nothing. Pure query over an immutable snapshot.
+--
+-- See Note [Slice 19 unified MCP call hierarchy] at
+-- 'mcpCallHierarchy'.
+
+-- | Unified call hierarchy over one epoch: prepare the cursor,
+-- then report the incoming and outgoing calls of the prepared
+-- symbol through the exact Slice 11 engines. See Note [Slice 19
+-- unified MCP call hierarchy].
+mcpCallHierarchy :: WorkspaceEpoch -> String -> Int -> Int
+                 -> Either String (String, Span
+                                  , [(String, Span)], [(String, Span)])
+mcpCallHierarchy ep f l c = case mcpCallPrepare ep f l c of
+  Left err -> Left err
+  Right (name, sp) -> case mcpCallIncoming ep name of
+    Left err -> Left err
+    Right callers -> case mcpCallOutgoing ep name of
+      Left err -> Left err
+      Right callees -> Right (name, sp, callers, callees)
+
 -- ---------------------------------------------------------------------------
 -- Slice 12 cross-module type_at and eval_shadow
 -- ---------------------------------------------------------------------------
@@ -1321,9 +1353,11 @@ toolNames =
 -- (@ghcd.rename_plan@, @ghcd.tokens_full@), the Slice 11 symbol
 -- search, document symbols and call hierarchy, the Slice 16
 -- shadow inspection and hot-swap status (@ghcd.shadow_inspect@,
--- @ghcd.hotswap_status@), and the Slice 17 cross references,
+-- @ghcd.hotswap_status@), the Slice 17 cross references,
 -- watchpoints and symbol search (@ghcd.cross_refs@,
--- @ghcd.watchpoint@, @ghcd.symbol_search@). They stay out of
+-- @ghcd.watchpoint@, @ghcd.symbol_search@), and the Slice 19
+-- unified call hierarchy (@ghcd.call_hierarchy@,
+-- @ghcd_call_hierarchy@). They stay out of
 -- @tools/list@, which reports exactly the ten normative tools (see
 -- Note [Position and shadow evaluation methods] and Note [Slice 10
 -- MCP rename and token methods] in 'GhcdMcpJsonRpc', Note
@@ -1339,7 +1373,8 @@ extraCallTools =
   , "ghcd.shadow_inspect", "ghcd.hotswap_status"
   , "ghcd.cross_refs", "ghcd.watchpoint", "ghcd.symbol_search"
   , "ghcd.rename_symbol", "ghcd.hot_swap_diff"
-  , "ghcd_rename_symbol", "ghcd_hot_swap_diff"]
+  , "ghcd_rename_symbol", "ghcd_hot_swap_diff"
+  , "ghcd.call_hierarchy", "ghcd_call_hierarchy"]
 
 -- ---------------------------------------------------------------------------
 -- Slice 4 code-intelligence tools

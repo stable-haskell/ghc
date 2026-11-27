@@ -82,14 +82,19 @@ import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
                       singleHighlightsAt,
                       singleCodeLens18,
                       singlePrepareGen,
-                      singleRenameGen)
+                      singleRenameGen,
+                      workspaceFormatting,
+                      workspaceFormattingGen,
+                      singleFormatting,
+                      singleFormattingGen)
 import GhcdSlice9 (BootIface (..), detectCycle, resolveClosure)
 import SidecarShard (decodeShardSummary, emptyShard, encodeShardSummary,
                      validateShard)
 import GhcdDapEngine (DapRequest (..), DapResponse (RespError, RespOk),
                       HotSwapDiff (..), Logpoint (..), Session, ThreadId,
                       bindModuleBreakpoints, demoHomeModules, dispatch,
-                      emptySession, encodeFrame, evalLogpointAt,
+                      emptySession, encodeFrame, epochHistoryDepth,
+                      epochHistoryJson, evalLogpointAt,
                       hotSwapDiff, parkLiveThread, resolveFrameSpan,
                       sessExcFilters, sessLogpoints, sessPaused,
                       sessWatchpoints, validExceptionFilters,
@@ -108,7 +113,8 @@ import qualified GhcdMcpJson as McpJson
 import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
 import GhcdMcpTypes (NameSpaceTag (NsValue), Span (..), symIdOf)
 import GhcdMcpTools (McpRenamePlan (..), extraCallTools, mcpAbiDirty,
-                             mcpCallIncoming, mcpCallOutgoing,
+                             mcpCallHierarchy, mcpCallIncoming,
+                             mcpCallOutgoing,
                              mcpCallPrepare, mcpCrossRefs, mcpDocumentSymbols,
                              mcpEvalShadow, mcpHotSwapDiff,
                              mcpMultiDirty, mcpPrepareRename,
@@ -724,7 +730,8 @@ bpSource kvs = case lookup "source" kvs of
 -- @evaluate@, plus the @inspectPaused@/@tsoState@/@costTrace@
 -- observers and the Slice 16 @shadowInspect@ structured value
 -- inspection) -> resume (@continue@, @next@, @stepIn@, @stepOut@,
--- @stepDemand@, @stepBack@, @toggleBreakpoint@), with hot-swap
+-- @stepDemand@, @stepBack@, @reverseContinue@, @epochHistory@,
+-- @toggleBreakpoint@), with hot-swap
 -- generation tracking (@hotSwap@ installs, @syncBreakpoints@
 -- rebinds at a matching generation or refuses stale), with per-breakpoint
 -- @condition@\/@hitCondition@ gates validated by 'bpConds' and
@@ -832,6 +839,7 @@ answerDap sess req = case dapMethod req of
       Right tid -> dispatch sess (ReqStepDemand tid)
   Just "stepBack" -> dispatch sess ReqStepBack
   Just "reverseContinue" -> dispatch sess ReqStepBack
+  Just "epochHistory" -> dispatch sess ReqEpochHistory
   Just "toggleBreakpoint" ->
     let args = reqArgs req
     in case argInt args "infoId" of
@@ -1138,6 +1146,8 @@ toolDesc name
   | name == "ghcd.call_prepare" = "Call-hierarchy prepare for a file position"
   | name == "ghcd.call_incoming" = "Incoming calls for a home symbol"
   | name == "ghcd.call_outgoing" = "Outgoing calls for a home symbol"
+  | name == "ghcd.call_hierarchy" = "Unified call hierarchy for a file position"
+  | name == "ghcd_call_hierarchy" = "Unified call hierarchy for a file position"
   | name == "ghcd.cross_refs" = "Cross references with roles and declaration toggle"
   | name == "ghcd.watchpoint" = "Validate a thunk/MVar/closure watchpoint without forcing"
   | name == "ghcd.symbol_search" = "Fuzzy symbol search with kinds and containers"
@@ -2410,6 +2420,134 @@ selfCheck = do
                 , RespError "stale generation 3 (current 0)")
         && "ghcd.rename_symbol" `notElem` toolNames
         && "ghcd.hot_swap_diff" `notElem` toolNames
+      -- Slice 19 fixtures reuse the Slice 17/18 workspace plus one
+      -- unformatted single-file server, one hole buffer (parsed
+      -- diagnostics make formatting refuse) and the parked live
+      -- session for history navigation.
+      slice19FmtSrv = newServerAt 1 "module Lib\nimport  Data.List\nhelper = 1   \n"
+        []
+        [Decl "helper" (Just "Int") SigComplete True "1"
+          Nothing [] False False False]
+        [] []
+      slice19HoleSrv = newServerAt 1 "module Lib\nhelper = _\n"
+        []
+        [Decl "helper" (Just "Int") SigComplete True "1"
+          Nothing [] False False False]
+        [] []
+      slice19FmtText = "module Lib\nimport Data.List\nhelper = 1\n"
+      slice19FormatOk =
+        singleFormatting slice19FmtSrv == Right slice19FmtText
+        && (case singleFormatting slice19HoleSrv of
+              Left e -> "format-syntax-error:" `isPrefixOf` e
+              Right _t -> False)
+        && (case singleFormatting
+                   (newServerAt 1 slice19FmtText []
+                     [Decl "helper" (Just "Int") SigComplete True "1"
+                       Nothing [] False False False]
+                     [] []) of
+              Right t2 -> t2 == slice19FmtText
+              Left _e -> False)
+        && (case workspaceFormatting slice18Ws 2 of
+              Right _t -> True
+              Left _e -> False)
+        && workspaceFormatting slice18Ws 2
+             == workspaceFormatting slice18Ws 2
+      slice19WireOk =
+        let run19 msg = snd (handleJson slice19FmtSrv msg)
+            fmtOut = concat
+              (run19 ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":"
+                     ++ "\"textDocument/formatting\",\"params\":{}}"))
+            fmtAgain = concat
+              (run19 ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":"
+                      ++ "\"textDocument/formatting\",\"params\":{}}"))
+            fmtStale = run19 ("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":"
+                              ++ "\"textDocument/formatting\","
+                              ++ "\"params\":{\"generation\":9999}}")
+            fmtBadFile = run19 ("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":"
+                                ++ "\"textDocument/formatting\","
+                                ++ "\"params\":{\"file\":9}}")
+            fmtHole = snd (handleJson slice19HoleSrv
+              ("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":"
+               ++ "\"textDocument/formatting\",\"params\":{}}"))
+            capsOut = concat
+              (run19 ("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":"
+                      ++ "\"initialize\",\"params\":{}}"))
+            tokOut = concat
+              (run19 ("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":"
+                      ++ "\"textDocument/semanticTokens/full\","
+                      ++ "\"params\":{}}"))
+            prepOut = concat
+              (run19 ("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":"
+                      ++ "\"callHierarchy/prepare\",\"params\":"
+                      ++ "{\"file\":1,\"line\":3,\"col\":2}}"))
+        in isInfixOf ("\"newText\":\"" ++ "module Lib\\nimport Data.List\\nhelper = 1\\n" ++ "\"") fmtOut
+           && fmtOut == fmtAgain
+           && any (isInfixOf "stale generation") fmtStale
+           && any (isInfixOf "-32602") fmtStale
+           && any (isInfixOf "format-unknown-file") fmtBadFile
+           && any (isInfixOf "format-syntax-error") fmtHole
+           && isInfixOf "documentFormatting" capsOut
+           && isInfixOf "\"data\":" tokOut
+           && isInfixOf "\"items\":" prepOut
+      slice19HistOk =
+        dispatch emptySession ReqEpochHistory
+          == (emptySession, RespOk (DapJson.JObj
+               [ ("depth", DapJson.JNum 0)
+               , ("generation", DapJson.JNum 0)
+               , ("atEpochZero", DapJson.JBool True) ]))
+        && epochHistoryDepth emptySession == 0
+        && (case dispatch slice16Live (ReqStepIn 1) of
+              (stepped, RespOk _b) ->
+                epochHistoryDepth stepped == 1
+                && dispatch stepped ReqEpochHistory
+                     == (stepped, RespOk (epochHistoryJson stepped))
+                && (case dispatch stepped ReqStepBack of
+                      (restored, RespOk _b2) ->
+                        epochHistoryDepth restored == 0
+                      (_s, RespError _m) -> False)
+              (_s, RespError _m) -> False)
+        && dispatch emptySession ReqStepBack
+             == (emptySession
+                , RespError "empty journal: nothing to step back to")
+      (slice19HierOk, slice19McpOk, slice19HierFailOk) =
+        case mcpEpFound of
+          Nothing -> (False, False, False)
+          Just mcpEp ->
+            let hierOk =
+                  mcpCallHierarchy mcpEp "AppM.hs" 3 7
+                    == (case (mcpCallPrepare mcpEp "AppM.hs" 3 7
+                             , mcpCallIncoming mcpEp "useM"
+                             , mcpCallOutgoing mcpEp "useM") of
+                          (Right (n, sp), Right ins, Right outs) ->
+                            Right (n, sp, ins, outs)
+                          (Left e, _, _) -> Left e
+                          (_, Left e, _) -> Left e
+                          (_, _, Left e) -> Left e)
+                  && (case mcpCallHierarchy mcpEp "AppM.hs" 3 7 of
+                        Right ("useM", _sp, [], [("incM", _sp2)]) -> True
+                        _other -> False)
+                hierMcpOk = "ghcd.call_hierarchy" `elem` extraCallTools
+                            && "ghcd_call_hierarchy" `elem` extraCallTools
+                            && "ghcd.call_hierarchy" `notElem` toolNames
+                            && "ghcd_call_hierarchy" `notElem` toolNames
+                hierFailOk =
+                  mcpCallHierarchy mcpEp "Nope.hs" 1 1
+                    == Left "symbol-unknown-file: unknown file: Nope.hs"
+                  && mcpCallHierarchy mcpEp "AppM.hs" 0 1
+                       == Left ("symbol-bad-position: "
+                                ++ "call_prepare needs a positive line "
+                                ++ "and non-negative col")
+                  && mcpCallHierarchy mcpEp "AppM.hs" 99 1
+                       == Left "symbol-no-symbol: no symbol at AppM.hs:99:1"
+            in (hierOk, hierMcpOk, hierFailOk)
+      slice19FailOk =
+        workspaceFormatting slice18Ws 9
+          == Left "format-unknown-file: unknown file"
+        && workspaceFormattingGen slice18Ws (slice18Gen + 5) 2
+             == Left (slice18Stale (slice18Gen + 5))
+        && singleFormattingGen slice19FmtSrv 41
+             == Left "stale generation 41 (current 0)"
+        && slice19HierFailOk
       slice13FailOk =
         workspaceCodeActions slice13Ws 9 1 0 2 20
           == Left "codeaction-unknown-file: unknown file"
@@ -2487,7 +2625,12 @@ selfCheck = do
               ("slice18-codelens", slice18LensOk),
               ("slice18-hotswap", slice18SwapOk),
               ("slice18-mcp", slice18McpOk),
-              ("slice18-fail-closed", slice18FailOk)]
+              ("slice18-fail-closed", slice18FailOk),
+              ("slice19-format", slice19FormatOk && slice19WireOk),
+              ("slice19-history", slice19HistOk),
+              ("slice19-hierarchy", slice19HierOk),
+              ("slice19-mcp", slice19McpOk),
+              ("slice19-fail-closed", slice19FailOk)]
   mapM_ (\(name, ok) -> putStrLn ("self-check " ++ name ++ ": " ++ if ok then "ok" else "FAIL")) legs
   if all snd legs
     then putStrLn "ghcd self-check: PASS" >> exitSuccess

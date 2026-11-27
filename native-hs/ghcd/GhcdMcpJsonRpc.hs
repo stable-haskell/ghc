@@ -221,6 +221,8 @@ callMethod env m params = case m of
   "ghcd.call_prepare" -> doCallPrepare env params
   "ghcd.call_incoming" -> doCallIncoming env params
   "ghcd.call_outgoing" -> doCallOutgoing env params
+  "ghcd.call_hierarchy" -> doCallHierarchy env params
+  "ghcd_call_hierarchy" -> doCallHierarchy env params
   "ghcd.shadow_inspect" -> doShadowInspect env params
   "ghcd.hotswap_status" -> doHotSwapStatus env params
   "ghcd.rename_symbol" -> doRenameSymbol env params
@@ -695,6 +697,55 @@ doCallOutgoing env params =
                  , Nothing))
     _otherwise ->
       pure (Left (-32602, "call_outgoing needs epoch/symbol", Nothing))
+
+-- Note [Slice 19 unified MCP call hierarchy method]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @ghcd.call_hierarchy@ (and the @ghcd_call_hierarchy@ spelling)
+-- is a dispatcher method over the same resident epoch store as the
+-- ten listed tools, additionally reachable through @tools/call@
+-- (see 'extraCallTools' in 'GhcdMcpTools'); @tools/list@ keeps
+-- reporting exactly the ten normative tools. It takes
+-- @epoch\/file\/line\/col@ and answers the prepared symbol with
+-- its incoming and outgoing calls in one response, through the
+-- exact 'mcpCallHierarchy' engine (which shares the Slice 11
+-- prepare/incoming/outgoing core, see Note [Slice 19 unified MCP
+-- call hierarchy] in 'GhcdMcpTools'). A refused lookup mutates
+-- nothing: unknown files, invalid positions and span misses are
+-- @-32602@, unknown epochs keep @-32000@, and a missing parameter
+-- is @-32602@.
+--
+-- See Note [Slice 19 unified MCP call hierarchy method] at
+-- 'doCallHierarchy'.
+doCallHierarchy :: RpcEnv -> JVal -> IO RpcResult
+doCallHierarchy env params =
+  case (getNum "epoch" params, getStr "file" params,
+        getNum "line" params, getNum "col" params) of
+    (Just e, Just f, Just l, Just c) -> do
+      mep <- lookupEpoch (rpcStore env) (ep e)
+      case mep of
+        Nothing -> pure (srvErr "unknown epoch")
+        Just wep -> case mcpCallHierarchy wep f (fromInteger l)
+                                              (fromInteger c) of
+          Left err
+            | "symbol-" `isPrefixOf` err ->
+                pure (Left (-32602, err, Nothing))
+            | otherwise -> pure (srvErr err)
+          Right (name, sp, callers, callees) ->
+            pure (Right (jObj
+              [ ("name", jStr name)
+              , ("file", jStr f)
+              , ("span", jStr (spanToString sp))
+              , ("callers", jArr [jObj [("name", jStr n)
+                                       , ("file", jStr (spanFile sp2))
+                                       , ("span", jStr (spanToString sp2))]
+                                  | (n, sp2) <- callers])
+              , ("callees", jArr [jObj [("name", jStr n)
+                                       , ("file", jStr (spanFile sp3))
+                                       , ("span", jStr (spanToString sp3))]
+                                  | (n, sp3) <- callees]) ]))
+    _otherwise ->
+      pure (Left (-32602, "call_hierarchy needs epoch/file/line/col"
+                 , Nothing))
 
 -- Note [Position and shadow evaluation methods]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
