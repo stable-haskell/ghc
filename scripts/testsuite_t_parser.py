@@ -29,7 +29,12 @@ run opts, ``ec`` expected exit code (or ``None``), ``io`` stdio flags,
 ``ef`` static extra-files, ``multimod`` / ``multi_compile`` static module
 specs (or ``None``), ``c_src`` C/Cmm sources (mirrors ``c_sources``),
 ``goldens`` implied stdout/stderr golden tokens plus explicit
-``*.stdout``/``*.stderr`` constants referenced by the call.
+``*.stdout``/``*.stderr`` constants referenced by the call, ``em``
+static ``testlib`` errmsg normalisers (``grep_errmsg``/``check_errmsg``/
+``multiline_grep_errmsg``) applied to both expected and actual output,
+and ``wl`` static ``only_ways``/``omit_ways`` restrictions. Suite-local
+string bindings (``overlapping_incomplete = '...'``) resolve in ``hc``
+positions; anything dynamic stays unclaimed rather than guessed.
 
 Golden implication is conservative and documented, not filesystem
 verified: run-family runners imply ``stdout``, ``compile_fail``-family
@@ -142,6 +147,141 @@ def _const_str(node):
 def _const_int(node):
     if isinstance(node, ast.Constant) and isinstance(node.value, int):
         return node.value
+    return None
+
+
+def _module_string_env(tree):
+    """Map suite-local names bound once to a static string literal.
+
+    Upstream ``.T`` files bind flag fragments in module-level assignments
+    (e.g. ``overlapping_incomplete = '-Woverlapping-patterns ...'``) and
+    splice them into ``test(...)`` flag positions, bare or via ``+``
+    concatenation. Only names assigned exactly once to a string constant
+    resolve here (reassignment is left dynamic rather than guessed), and
+    names used as loop targets are excluded so loop shadowing can never
+    misresolve. Pure static extraction; never executes anything.
+    """
+    counts = {}
+    values = {}
+    for stmt in tree.body:
+        if (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
+                and isinstance(stmt.targets[0], ast.Name)):
+            name = stmt.targets[0].id
+            counts[name] = counts.get(name, 0) + 1
+            if (isinstance(stmt.value, ast.Constant)
+                    and isinstance(stmt.value.value, str)):
+                values[name] = stmt.value.value
+    shadowed = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.For) and isinstance(node.target, ast.Name):
+            shadowed.add(node.target.id)
+        elif isinstance(node, ast.comprehension) and isinstance(node.target, ast.Name):
+            shadowed.add(node.target.id)
+    return {n: v for n, v in values.items()
+            if counts.get(n) == 1 and n not in shadowed}
+
+
+def _static_str(node, env):
+    """Resolve *node* to a static string via constants, suite-local names, and ``+``.
+
+    ``env`` maps suite-local names to string literals (see
+    :func:`_module_string_env`); unknown names and non-string shapes stay
+    ``None`` rather than guessed.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        return env.get(node.id)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _static_str(node.left, env)
+        right = _static_str(node.right, env)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def _static_way_list(node, env):
+    """Resolve an ``only_ways``/``omit_ways`` argument to a way-name list.
+
+    Accepts the upstream spellings: a single string (``'[optasm]'``,
+    ``'optasm'``), a suite-local name for one, or a list/tuple of strings
+    (``['optasm']``). Anything else (dynamic expressions) stays ``None``
+    rather than guessed.
+    """
+    if isinstance(node, ast.Name):
+        resolved = env.get(node.id)
+        if resolved is None:
+            return None
+        node = ast.Constant(value=resolved)
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        text = node.value.strip()
+        if text.startswith("[") and text.endswith("]"):
+            text = text[1:-1]
+        ways = [p.strip().strip("'\"") for p in text.split(",")]
+        ways = [w for w in ways if w]
+        return ways or None
+    if isinstance(node, (ast.List, ast.Tuple)):
+        ways = []
+        for elt in node.elts:
+            if not (isinstance(elt, ast.Constant)
+                    and isinstance(elt.value, str)):
+                return None
+            ways.append(elt.value)
+        return ways or None
+    return None
+
+
+# Upstream ``testlib`` stderr normalisers with a fully static shape: the
+# same joined filter applies to expected and actual output (see
+# ``compare_outputs``), so the matrix can port them exactly. Anything else
+# (``normalise_fun`` with an arbitrary function, conditional wrappers)
+# stays unmodelled by design.
+_STATIC_ERRMSG_FILTERS = ("grep_errmsg", "check_errmsg",
+                          "multiline_grep_errmsg")
+
+
+def _static_errmsg_filter(item, env):
+    """Describe one static ``testlib`` errmsg-normaliser call, else ``None``.
+
+    Returns ``{"f", "needle"[, "groups"]}`` mirroring the upstream call:
+    ``grep_errmsg`` keeps matching lines (or group matches), ``check_errmsg``
+    reduces each side to a contained/not-contained verdict line, and
+    ``multiline_grep_errmsg`` keeps the first whole-output match. *env*
+    resolves suite-local needle names (see :func:`_module_string_env`).
+    """
+    if not (isinstance(item, ast.Call) and isinstance(item.func, ast.Name)):
+        return None
+    fname = item.func.id
+    if fname not in _STATIC_ERRMSG_FILTERS:
+        return None
+    if not item.args:
+        return None
+    needle = _static_str(item.args[0], env)
+    if needle is None:
+        return None
+    spec = {"f": fname, "needle": needle}
+    if fname == "grep_errmsg" and len(item.args) > 1:
+        groups = _static_int_list(item.args[1])
+        if groups is None:
+            return None
+        spec["groups"] = groups
+    elif len(item.args) > 1 and fname != "grep_errmsg":
+        return None
+    if item.keywords:
+        return None
+    return spec
+
+
+def _static_int_list(node):
+    """Return a list of constant ints if *node* is a static list/tuple of them."""
+    if isinstance(node, (ast.List, ast.Tuple)):
+        vals = []
+        for elt in node.elts:
+            v = _const_int(elt)
+            if v is None:
+                return None
+            vals.append(v)
+        return vals
     return None
 
 
@@ -278,12 +418,15 @@ def _call_name(node):
     return None
 
 
-def _exec_summary(runner, setup_node, call_node, c_sources):
+def _exec_summary(runner, setup_node, call_node, c_sources, env=None):
     """Build the compact ``exec`` summary for one ``test()`` call.
 
     Pure static extraction; dynamic (non-constant) values become ``None``
     rather than guessing.  See the module docstring for key meanings.
+    *env* resolves suite-local flag/name bindings (see
+    :func:`_module_string_env`); pass ``{}`` when unknown.
     """
+    env = env or {}
     hc_parts = []
     ro_parts = []
     exit_code = None
@@ -292,6 +435,8 @@ def _exec_summary(runner, setup_node, call_node, c_sources):
     ignore_stderr = False
     combined = False
     extra_files: list = []
+    errmsg_filters: list = []
+    ways: dict = {}
 
     for item in _setup_nodes(setup_node):
         if isinstance(item, ast.Name):
@@ -307,11 +452,11 @@ def _exec_summary(runner, setup_node, call_node, c_sources):
             continue
         fname = _call_name(item)
         if fname == "extra_hc_opts" and item.args:
-            s = _const_str(item.args[0])
+            s = _static_str(item.args[0], env)
             if s is not None:
                 hc_parts.append(s)
         elif fname == "extra_run_opts" and item.args:
-            s = _const_str(item.args[0])
+            s = _static_str(item.args[0], env)
             if s is not None:
                 ro_parts.append(s)
         elif fname == "exit_code" and item.args:
@@ -334,6 +479,21 @@ def _exec_summary(runner, setup_node, call_node, c_sources):
                 ignore_stderr = True
             else:
                 combined = True
+        elif fname in ("only_ways", "omit_ways") and item.args:
+            key = "only" if fname == "only_ways" else "omit"
+            resolved = _static_way_list(item.args[0], env)
+            if resolved is not None:
+                seen = set(ways.get(key, []))
+                merged = list(ways.get(key, []))
+                for w in resolved:
+                    if w not in seen:
+                        seen.add(w)
+                        merged.append(w)
+                ways[key] = merged
+        else:
+            spec = _static_errmsg_filter(item, env)
+            if spec is not None:
+                errmsg_filters.append(spec)
 
     # Intentionally no substring fallback: wrapped forms such as
     # ``when(c, exit_code(1))`` stay visible in ``opts_srcs``/``gates``
@@ -346,13 +506,13 @@ def _exec_summary(runner, setup_node, call_node, c_sources):
         args = list(raw[0].elts)
     else:
         args = list(raw)
-    arg_strs = [_const_str(a) for a in args]
+    arg_strs = [_static_str(a, env) for a in args]
 
     multimod = None
     multi_compile = None
     if runner.startswith("multimod"):
         top = _const_str(args[0]) if len(args) > 0 else None
-        hc = _const_str(args[1]) if len(args) > 1 else None
+        hc = _static_str(args[1], env) if len(args) > 1 else None
         multimod = {"top": top, "hc": hc}
         if hc is not None:
             hc_parts.append(hc)
@@ -373,7 +533,7 @@ def _exec_summary(runner, setup_node, call_node, c_sources):
                     break
             if not ok:
                 mods = None
-        hc = _const_str(args[2]) if len(args) > 2 else None
+        hc = _static_str(args[2], env) if len(args) > 2 else None
         multi_compile = {"top": top, "mods": mods, "hc": hc}
         if hc is not None:
             hc_parts.append(hc)
@@ -408,6 +568,8 @@ def _exec_summary(runner, setup_node, call_node, c_sources):
         "multi_compile": multi_compile,
         "c_src": list(c_sources),
         "goldens": goldens,
+        "em": errmsg_filters,
+        "wl": ways,
     }
 
 
@@ -460,6 +622,10 @@ def parse_t_source(source, *, t_relpath, suite_relpath):
                      commented=[{"line": n, "text": t}
                                 for n, t in find_commented_tests(source)])
     helpers = {}  # name -> FunctionDef for single-level wrapper expansion
+    # Suite-local flag bindings resolve in ``exec`` positions (see
+    # :func:`_module_string_env`); computed once per file, shared by every
+    # record below.
+    string_env = _module_string_env(tree)
 
     def base_record(call, name, name_src, origin, loop_values=None, guard=None):
         args = call.args
@@ -488,7 +654,8 @@ def parse_t_source(source, *, t_relpath, suite_relpath):
             "markers": extract_markers(opts_srcs),
             "args_src": args_src,
             "c_sources": c_sources,
-            "exec": _exec_summary(runner, setup_node, call, c_sources),
+            "exec": _exec_summary(runner, setup_node, call, c_sources,
+                                string_env),
             "line": call.lineno,
             "end_line": getattr(call, "end_lineno", call.lineno),
             "origin": origin,

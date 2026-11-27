@@ -28,7 +28,7 @@
   },
   "catalog": {
     "path": "docs/testing/testsuite-catalog.json",
-    "sha256": "fe702fc544e9b64d6f72e1c431281509b74bcd660135a73a7cf6fa94ac4b8c70",
+    "sha256": "ff4afa5b8e8f6bec233c4a0917d5307599ab0651300c920319a09e3bd5be2623",
     "tests": 10796
   },
   "categories": {

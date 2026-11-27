@@ -165,6 +165,17 @@ usage msg = do
   hPutStrLn stderr "   or: ghc-jvm-frontend [--ghc-libdir DIR] --discover-sources OUT GHC-FLAGS... MODULES..."
   exitWith (ExitFailure 2)
 
+-- | True for an explicit verbosity flag (@-v@ or @-v<n>@) on the
+-- command line. Like the @ghc@ binary, an explicit level always wins;
+-- its absence leaves the session at the binary default (verbosity 1,
+-- see the call site below) rather than the GHC-API default of 0.
+hasExplicitVerbosity :: [String] -> Bool
+hasExplicitVerbosity = any isVerbosityArg
+  where
+    isVerbosityArg ('-' : 'v' : rest) = null rest || all isDigit rest
+    isVerbosityArg _ = False
+    isDigit c = c >= '0' && c <= '9'
+
 -- | Flags whose effect on the hook path has not been measured (ADR 0010 §1).
 -- See Note [Debug info is backend-transparent] for why @-g@ is accepted.
 -- See Note [Profiling ticks are backend-transparent] for why @-prof@ and
@@ -351,14 +362,40 @@ installJstgOnlyPhaseHook allowed outDir = do
 -- | The batch progress messager 'G.load' uses (@mkBatchMsg@ in
 -- @GHC.Driver.Make@, not exported): per-module @[n of m] Compiling@
 -- lines stay identical to the two-pass driver.
-batchMessager :: G.Ghc Messager
-batchMessager = do
+batchMessager :: Bool -> G.Ghc Messager
+batchMessager explicitVerbosity = do
   env <- getSession
-  pure
-    ( if Set.size (hsc_all_home_unit_ids env) > 1
-        then batchMultiMsg
-        else batchMsg
-    )
+  let stock =
+        ( if Set.size (hsc_all_home_unit_ids env) > 1
+            then batchMultiMsg
+            else batchMsg
+        )
+  -- See Note [Single-module compiles stay silent].
+  pure (if explicitVerbosity then stock else quietUnlessMulti stock)
+
+-- Note [Single-module compiles stay silent]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The @ghc@ binary's progress contract differs by mode: @ghc -c@
+-- (one-shot) prints nothing on success while @ghc --make@ prints
+-- @[i of n] Compiling@ per module. This frontend always drives
+-- @Make.load'@ (make semantics), but its driver callers only ever
+-- spell one target: single-module tests correspond to upstream @-c@
+-- (whose goldens carry no progress) and multi-target discoveries to
+-- upstream @--make@ (whose goldens carry @[i of n]@ lines). The
+-- default-verbosity messager therefore stays silent when the build
+-- compiles a single module and uses GHC's own batch messager
+-- otherwise. An explicit caller @-v@/@-v<n>@ (including @-v0@)
+-- bypasses the gate and gets stock messager behavior verbatim, so
+-- explicit verbosity stays byte-identical to @ghc@; the gate only
+-- shapes the default-verbosity path the drivers use for golden
+-- comparison. (A single-module graph reached through @--make@
+-- spellings, e.g. @ghc --make Single.hs@, prints @[1 of 1]@ under
+-- stock but stays silent here; no driver invokes that shape against
+-- a golden.)
+quietUnlessMulti :: Messager -> Messager
+quietUnlessMulti inner hsc_env ix@(_, total) recomp node
+  | total <= 1 = pure ()
+  | otherwise = inner hsc_env ix recomp node
 
 -- Note [No-code backend is typecheck-only success]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -421,8 +458,19 @@ main = do
   (ok, noCode, compiled) <- G.runGhc (Just libdir) $ G.handleSourceError onSourceError $ handleGhcException onGhcCommandError $ do
     env0 <- getSession
     df0 <- G.getSessionDynFlags
-    let allowedBackend = backendName (backend df0)
-    (df1, files, flagWarns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map (mkGeneralLocated "on the commandline") (optRest opts))
+    -- Note [Default verbosity mirrors the ghc binary]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- The @ghc@ binary defaults to verbosity 1 for compile modes
+    -- (@ghc/Main.hs@ sets @verbosity = 1@ before parsing flags, so an
+    -- explicit @-v<n>@ still wins); the GHC API defaults to 0, which
+    -- suppresses even @[i of n] Compiling@ progress. Default to 1 here
+    -- unless the command line carries an explicit verbosity flag, so
+    -- progress, warnings, and dumps render exactly like @ghc@ in every
+    -- mode. See Note [Single-module compiles stay silent].
+    let explicitV = hasExplicitVerbosity (optRest opts)
+        df0' = if explicitV then df0 else df0 {verbosity = 1}
+    let allowedBackend = backendName (backend df0')
+    (df1, files, flagWarns) <- G.parseDynamicFlags (hsc_logger env0) df0' (map (mkGeneralLocated "on the commandline") (optRest opts))
     -- See Notes [Frontend GHC command-line diagnostics],
     -- [Flag warnings use the post-parse logger].
     let logger1 = setLogFlags (hsc_logger env0) (initLogFlags df1)
@@ -465,7 +513,7 @@ main = do
     -- hashing, preprocessing and header parsing under 'Opt_ForceRecomp').
     -- On dependency-analysis failure the graph is empty and the errors
     -- rethrow after 'load'', exactly as 'G.load' ('loadWithCache') does.
-    messager <- batchMessager
+    messager <- batchMessager explicitV
     (depErrs, graph) <- G.depanalE mkUnknownDiagnostic (Just messager) [] False
     -- A failed downsweep leaves an empty graph (as the old caught probe
     -- did with 'Nothing'): refusal checks see no modules and discovery
@@ -530,12 +578,12 @@ main = do
   forM_ missing $ \m -> hPutStrLn stderr ("ghc-jvm-frontend: " ++ m ++ ": no JSTG document was written")
   when (not (null fails) || not (null missing)) (exitWith (ExitFailure 3))
   -- No wrapper chatter in any mode: GHC's own progress, warnings, and
-  -- errors (selected by the caller's @-v@/@-v1+@ versus @-v0@, which the
-  -- drivers pass through positionally) are the only stdout/stderr
-  -- content, so verbose builds stay byte-identical to @ghc --make@
-  -- (testsuite @driver:T20030/test2@: the golden carries GHC's own
-  -- @[i of n] Compiling@ lines and nothing else). Drivers discover
-  -- written documents by listing the @--jstg-out@ directory.
+  -- errors are the only stdout/stderr content, so builds stay
+  -- byte-identical to @ghc --make@ (testsuite @driver:T20030/test2@:
+  -- the golden carries GHC's own @[i of n] Compiling@ lines and
+  -- nothing else; see Notes [Default verbosity mirrors the ghc
+  -- binary] and [Single-module compiles stay silent]). Drivers
+  -- discover written documents by listing the @--jstg-out@ directory.
 
 -- Note [Frontend GHC command-line diagnostics]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

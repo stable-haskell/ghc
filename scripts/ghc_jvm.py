@@ -433,9 +433,9 @@ def normalize_opt_level(flag: str) -> str | None:
 # oracle probes).
 #
 # Boolean (standalone) flags ride verbatim; the pinned frontend
-# (real GHC) validates them loudly. ``-v0`` is the driver's quiet
-# default already, so it is dropped; ``-v<n>`` (n > 0) selects
-# driver chatter and rides along so the frontend chats too.
+# (real GHC) validates them loudly. Every ``-v<n>`` spelling rides
+# verbatim (see ``extract_frontend_passthrough``): the frontend owns
+# verbosity, defaulting to the ``ghc``-binary level.
 # ``-prof`` rides verbatim: profiling/HPC only add ``StgTick``
 # cost-centre annotations that the JSTG pipeline carries transparently
 # (see Note [Profiling ticks are backend-transparent] in
@@ -503,7 +503,13 @@ def extract_frontend_passthrough(argv: list[str]) -> tuple[list[str], list[str],
     the frontend, *verbose* when ``-v<n>`` (n > 0) was seen, and an
     error message (or ``None``) when a value flag lacks its value.
     Unknown dash tokens stay in *cleaned_argv* for the caller's
-    usage-error path -- this never invents acceptance.
+    usage-error path -- this never invents acceptance. Every ``-v<n>``
+    spelling (including ``-v0``) rides verbatim to the frontend, which
+    owns verbosity: an explicit ``-v0`` silences (testsuite goldens
+    with ``-v0`` in their flags carry no progress), anything else
+    selects that level, and the absence of ``-v`` leaves the
+    frontend's ``ghc``-binary default (verbosity 1, progress for
+    multi-module builds only).
 
     Order is load-bearing: exact value flags match before the joined
     ``-D``/``-U``/``-I``/``-i`` prefix rule (``-ignore-package`` must
@@ -522,7 +528,7 @@ def extract_frontend_passthrough(argv: list[str]) -> tuple[list[str], list[str],
         if m:
             if int(m.group(1)) > 0:
                 verbose = True
-                extra.append(tok)
+            extra.append(tok)
             i += 1
             continue
         if tok in _FRONTEND_BOOL_FLAGS:
@@ -709,9 +715,16 @@ def _resolve_source_operand(inv_cwd: Path, spelling: str) -> Path | None:
 def _select_source_spellings(positionals: list[str]) -> tuple[str | None, list[str], str | None]:
     """Pick the entry spelling plus redundant same-file spellings.
 
-    Returns ``(entry, extras, error)``: ``entry`` is the first
-    ``.hs``-suffixed spelling resolving to an existing file (the
-    driver's build identity: ``-o`` naming, ``-i`` parent, worker
+    Returns ``(entry, extras, error)``: ``entry`` is the first spelling
+    resolving to an existing ``.hs`` file -- spelled with the suffix
+    (``Foo.hs``, the ``ghc -c`` shape whose objects take the module
+    name) or bare (``Foo``, the ``ghc --make`` top shape whose objects
+    take the file stem, exactly like upstream ``multimod_compile``
+    passing its bare top). The entry keeps the CALLER spelling: the
+    frontend receives it verbatim, so module targets compile to
+    file-stem objects (``Completesig03.o``, not ``Module.o``) and
+    diagnostics render the caller-relative name. The entry is the
+    driver's build identity (``-o`` naming, ``-i`` parent, worker
     bindings); ``extras`` are the remaining spellings in typed order,
     each resolving to that same file, forwarded so GHC itself reports
     the duplicate (``GHC-29235``, byte-identical to stock).
@@ -726,10 +739,16 @@ def _select_source_spellings(positionals: list[str]) -> tuple[str | None, list[s
         return None, [], None
     inv_cwd = Path.cwd()
     resolved = [(sp, _resolve_source_operand(inv_cwd, sp)) for sp in positionals]
-    entry_index = next((i for i, (sp, path) in enumerate(resolved)
-                        if sp.endswith(".hs") and path is not None), None)
-    if entry_index is None:
+    hits = [i for i, (_sp, path) in enumerate(resolved)
+            if path is not None and path.suffix == ".hs"]
+    if not hits:
         return None, [], f"need one existing .hs file, got: {positionals[0]}"
+    # Prefer an explicitly ``.hs``-suffixed spelling as the entry (the
+    # historical order, so duplicate-input diagnostics render exactly as
+    # before); a bare top resolves to the entry only when no suffixed
+    # spelling names the file.
+    suffixed = [i for i in hits if resolved[i][0].endswith(".hs")]
+    entry_index = suffixed[0] if suffixed else hits[0]
     entry_path = resolved[entry_index][1]
     extras: list[str] = []
     for i, (sp, path) in enumerate(resolved):
@@ -851,11 +870,14 @@ def replay_command(argv: list[str]) -> int:
 # runs without `--require-entry`, the classes pass `Loader.check`
 # (`ghcjvm.compiler.LoaderCheck`), and the thin compiler jar publishes
 # directly -- no `:Main.main` entry, no Main-pruning, no fat-JAR
-# packaging. The driver is quiet by default like `ghc`: GHC's own
-# progress (printed by the frontend itself) and successful step output
-# print only with `-v`/`--verbose`; a frontend failure forwards the
-# frontend's exact stdout/stderr verbatim and exits with the
-# frontend's status. PureTH splicing is on by default: pure
+# packaging. The driver is quiet by default like `ghc`: single-module
+# builds print nothing on success (like `ghc -c`), multi-module builds
+# print GHC's own `[i of n] Compiling` lines (like `ghc --make`), and
+# successful step output otherwise stays silent unless `-v`/`--verbose`
+# is passed; a frontend failure forwards the frontend's exact
+# stdout/stderr verbatim and exits with the frontend's status.
+# An explicit caller `-v0` always silences. PureTH splicing is on by
+# default: pure
 # splice/quote sources flow to real frontend expansion while impure
 # ones fail closed with exit 3 and no artifact (`-fno-pureth` /
 # `GHC_JVM_PURETH=0` opts out, `-fpureth` re-enables).
@@ -1749,16 +1771,18 @@ def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
     verbatim right after the opt level -- the frontend (GHC)
     validates them loudly. The driver's own
     ``-outputdir`` follows them, so caller output-dir shapes can never
-    redirect artifacts outside the invocation directory. GHC renders
-    the output directory verbatim in its ``[i of n] Compiling``
-    progress lines, so the spelling is verbosity-dependent: quiet
-    builds keep the owned scratch (rendering is invisible), while
-    verbose builds use the invocation directory itself (``.``,
-    exactly like ``ghc --make``), rendering stock-identical relative
-    object paths (testsuite ``driver/T20030/test2``). An empty list
-    keeps the argv byte-identical to the plain form above (and
-    ``-v0`` still gates the ``[i of n] Compiling`` progress chatter
-    unless verbose).
+    redirect artifacts outside the invocation directory. The output
+    directory is always the invocation directory itself (``.``, exactly
+    like ``ghc --make``), so GHC renders stock-identical relative
+    object paths in its ``[i of n] Compiling`` progress lines
+    (testsuite ``driver/T20030/test2`` goldens carry no driver framing).
+    Verbosity is never injected here: an explicit caller ``-v<n>``
+    (including ``-v0`` from tests whose goldens carry no progress)
+    rides verbatim in the extras, and its absence leaves the
+    frontend's ``ghc``-binary default (verbosity 1, progress only for
+    multi-module builds, silence for single-module ``-c``-like
+    compiles). An empty list keeps the argv byte-identical to the
+    plain form above.
     """
     # Note [Frontend source spelling is caller-relative]
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1777,15 +1801,17 @@ def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
     # search never leaks into diagnostics, and sibling imports resolve
     # no matter which directory the frontend step runs in.
     spelling = getattr(args, "source", None) or str(src)
-    verbose = bool(getattr(args, "verbose", False))
-    ghc_out = "." if verbose else str(tmp / "ghc")
+    # ``-outputdir`` is always the invocation directory (``.``), exactly
+    # like ``ghc --make``: GHC then renders stock-identical relative
+    # object paths in progress lines. No ``-v0`` is injected: callers
+    # that need silence pass it explicitly (it rides verbatim in the
+    # extras), and its absence leaves the frontend's ``ghc``-binary
+    # default (verbosity 1, progress only for multi-module builds).
     fe_argv = [str(tools["frontend"]), "--jstg-out", str(tmp / "jstg"),
                args.opt, *getattr(args, "extra_frontend_args", []),
-               "-no-link", "-outputdir", ghc_out,
+               "-no-link", "-outputdir", ".",
                "-i" + str(src.parent), spelling,
                *getattr(args, "extra_source_spellings", [])]
-    if not verbose:
-        fe_argv += ["-v0"]
     return fe_argv
 
 
@@ -1812,11 +1838,13 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
             print(f"timing: {phase} {time.monotonic() - marks[phase]:.1f}s", file=sys.stderr, flush=True)
 
     # No driver progress chatter in any mode: GHC's own ``[i of n]
-    # Compiling`` lines (printed by the frontend itself when verbose)
-    # are the only progress output, so verbose builds stay
-    # byte-identical to ``ghc --make`` (testsuite ``driver/T20030``
-    # goldens carry no driver framing). Quiet builds stay silent like
-    # ``ghc -c``. (``verbose`` still gates ``-v0`` and step output.)
+    # Compiling`` lines (printed by the frontend itself for multi-module
+    # builds, exactly like ``ghc --make``) are the only progress output,
+    # so builds stay byte-identical to ``ghc --make`` (testsuite
+    # ``driver/T20030`` goldens carry no driver framing) while
+    # single-module builds stay silent like ``ghc -c``. An explicit
+    # caller ``-v0`` (testsuite goldens with no progress) still
+    # silences. (``verbose`` still gates step output.)
     # Atomic publish through a unique owned staging dir on the OUTPUT
     # filesystem (same dir => same filesystem => atomic os.replace). We
     # never delete a predictable OUT.building we do not own; the previous
@@ -1841,10 +1869,12 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         # (SourceCompile: invocationCwd + sourceSpelling).
         inv_cwd = Path.cwd()
         mark("frontend")
-        # Quiet by default like ghc -c: the frontend's [i of n]
-        # Compiling progress stays silent; warnings and errors still
-        # print (they are diagnostics, not progress). GHC-namespaced
-        # extras (upstream TEST_HC_OPTS baseline) ride along verbatim.
+        # ghc-faithful progress: the frontend prints its own [i of n]
+        # Compiling lines for multi-module builds (like ``ghc --make``)
+        # and stays silent for single-module builds (like ``ghc -c``);
+        # warnings and errors always print (they are diagnostics, not
+        # progress). GHC-namespaced extras (upstream TEST_HC_OPTS
+        # baseline) ride along verbatim.
         fe_argv = executable_frontend_argv(args, tools, src, tmp)
         # Verbatim: the frontend's exact stdout/stderr reach the caller
         # unframed, and its exit status is the driver's (zero wrapper
@@ -2133,7 +2163,11 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     if not a.source:
         parser.print_usage(sys.stderr)
         return 2
-    src = Path(a.source)
+    # ``a.source`` keeps the caller spelling (a bare multimod top stays
+    # bare for the frontend's module target); resolve it for every local
+    # filesystem use (suffix check, ``-i`` parent, ``-o`` stem, reads).
+    src = (_resolve_source_operand(Path.cwd(), a.source)
+           or Path(a.source))
     if src.suffix != ".hs" or not src.is_file():
         print(f"{prog}: need one existing .hs file, got: {a.source}", file=sys.stderr)
         return 2

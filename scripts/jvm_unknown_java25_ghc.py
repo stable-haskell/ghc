@@ -50,10 +50,13 @@ impure splices (``runIO``, ``unsafePerformIO``, unknown quoters,
 ``GHC_JVM_PURETH=0``) restores the pre-cutover straight-to-frontend
 behavior; ``-fpureth`` re-enables it explicitly.
 
-Documented subset (v1): exactly one existing ``.hs`` file, plus ``-c`` /
-``-fno-link`` (compile only: no ``:Main.main`` entry, no Main-pruning,
-no fat-JAR packaging) and ``-v`` / ``--verbose`` (progress chatter;
-the driver is quiet by default like ``ghc``). GHC-namespaced
+Documented subset (v1): exactly one existing ``.hs`` file (or its bare
+module top, the ``ghc --make`` shape whose objects take the file stem),
+plus ``-c`` / ``-fno-link`` (compile only: no ``:Main.main`` entry, no
+Main-pruning, no fat-JAR packaging) and ``-v`` / ``--verbose``
+(progress chatter; single-module builds stay silent like ``ghc -c``,
+multi-module builds print GHC's own ``[i of n] Compiling`` lines like
+``ghc --make``). GHC-namespaced
 single-token flags (``-d`` / ``-f`` / ``-W`` / ``-X``, e.g. the
 upstream ``TEST_HC_OPTS`` diagnostic/lint baseline) pass through
 verbatim to the pinned frontend, which validates them loudly, as do

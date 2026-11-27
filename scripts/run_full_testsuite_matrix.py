@@ -840,9 +840,77 @@ def check_oracle(suite_dir: Path, name: str, actual_exit: int,
     return ("PASS", f"exit {actual_exit}" + ("" if oracle else " (no stdout oracle)"))
 
 
+def apply_errmsg_filters(text: str, specs) -> str:
+    """Port upstream ``testlib`` errmsg normaliser calls to both compare sides.
+
+    ``specs`` are catalog ``em`` entries (``{"f", "needle"[, "groups"]}``,
+    extracted from the test's ``grep_errmsg``/``check_errmsg``/
+    ``multiline_grep_errmsg`` opts). Upstream joins the test's
+    ``extra_errmsg_normaliser`` with ``normalise_errmsg`` and applies the
+    result to expected AND actual output (``compare_outputs``), so the same
+    filter runs here on both sides before ``stderr_match``. Semantics mirror
+    ``testlib`` exactly: ``grep_errmsg`` keeps matching lines (or group
+    matches joined by newlines), ``check_errmsg`` reduces each side to a
+    contained/not-contained verdict line, and ``multiline_grep_errmsg``
+    keeps the first whole-output match. Unknown shapes fail closed with
+    ``ValueError`` (never silently passed through).
+    """
+    out = text
+    for spec in specs or []:
+        fname = spec.get("f") if isinstance(spec, dict) else None
+        needle = spec.get("needle") if isinstance(spec, dict) else None
+        if not isinstance(needle, str):
+            raise ValueError("bad errmsg filter (needle must be str): %r" % (spec,))
+        if fname == "grep_errmsg":
+            groups = spec.get("groups")
+            if groups is None:
+                out = "".join(
+                    line for line in out.splitlines(keepends=True)
+                    if re.search(needle, line))
+            else:
+                if (not isinstance(groups, list)
+                        or not all(isinstance(g, int) for g in groups)):
+                    raise ValueError(
+                        "bad errmsg filter (groups must be [int]): %r" % (spec,))
+                matches = []
+                for line in out.splitlines(keepends=True):
+                    m = re.search(needle, line)
+                    if m:
+                        try:
+                            got = "".join(
+                                g for g in
+                                (m.group(i) for i in groups)
+                                if g is not None)
+                        except IndexError:
+                            raise ValueError(
+                                "bad errmsg filter (group out of range): %r"
+                                % (spec,))
+                        matches.append(got)
+                out = "\n".join(x for x in matches if x)
+        elif fname == "check_errmsg":
+            if "groups" in spec:
+                raise ValueError(
+                    "bad errmsg filter (check_errmsg takes no groups): %r" % (spec,))
+            if needle in out:
+                out = "%s contained in -ddump-simpl\n" % needle
+            else:
+                out = "%s not contained in -ddump-simpl\n" % needle
+        elif fname == "multiline_grep_errmsg":
+            if "groups" in spec:
+                raise ValueError(
+                    "bad errmsg filter (multiline_grep_errmsg takes no groups): %r"
+                    % (spec,))
+            m = re.search(needle, out)
+            out = m.group(0) if m is not None else ""
+        else:
+            raise ValueError("unknown errmsg filter: %r" % (spec,))
+    return out
+
+
 def check_compile_stderr(suite_dir: Path, name: str,
                          actual_err: str,
-                         actual_out: str = "") -> tuple[str, str]:
+                         actual_out: str = "",
+                         filters=None) -> tuple[str, str]:
     """Upstream ``do_compile`` stderr contract for compile-only and
     ``compile_fail`` tests: the actual stderr must match the expected
     ``.stderr`` golden (when one exists) after errmsg + whitespace
@@ -850,11 +918,17 @@ def check_compile_stderr(suite_dir: Path, name: str,
     Mirrors ``testlib.simple_build`` (testlib.py:2295), which redirects
     compiler stdout and stderr to the same ``comp.stderr`` file
     (``stderr=subprocess.STDOUT``): ``-ddump-*`` output on stdout is part
-    of the ``.stderr`` golden, so match against stdout+stderr combined."""
+    of the ``.stderr`` golden, so match against stdout+stderr combined.
+    ``filters`` are the test's catalog ``em`` normalisers
+    (``grep_errmsg``/``check_errmsg``/...), applied to both sides exactly
+    as upstream ``compare_outputs`` applies ``extra_errmsg_normaliser``."""
     expected_err, err_oracle = expected_output(suite_dir, name, "stderr")
     if err_oracle is None:
         return ("PASS", "no stderr oracle")
     combined = (actual_out or "") + (actual_err or "")
+    if filters:
+        combined = apply_errmsg_filters(combined, filters)
+        expected_err = apply_errmsg_filters(expected_err, filters)
     if not stderr_match(combined, expected_err):
         return ("FAIL:STDERR_MISMATCH",
                 f"stderr mismatch vs {err_oracle}: want "
@@ -1019,6 +1093,18 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
             hc_unique = [t for t in hc_extra
                          if t not in src_names
                          and (Path(t).suffix != "" or t not in src_stems)]
+            # Upstream passes a multimod top as the bare module name
+            # (``ghc --make Completesig03``, never ``Completesig03.hs``),
+            # so object paths and progress render exactly like the
+            # goldens (``Completesig03.o`` even when the top file
+            # declares ``module Module``); single-module compiles pass
+            # the file (``ghc -c T11245.hs``). Falls back to the staged
+            # file name when the catalog top does not name it.
+            mm = str(test.get("mm") or "")
+            bare_top = (top is not None and mm != ""
+                        and "/" not in mm and "\\" not in mm
+                        and Path(mm).stem == top.stem
+                        and len(sources) == 1 and sources[0] == top)
             if native:
                 argv = ([args.compiler] + baseline + way_flags + hc_unique)
                 if mode == "--make":
@@ -1027,7 +1113,11 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                     argv += ["-c"]
                 # Relative names with cwd=scratch: diagnostics show
                 # suite-relative paths like the goldens.
-                argv += [p.name for p in sources] + [p.name for p in c_inputs]
+                if bare_top:
+                    argv += [mm]
+                else:
+                    argv += [p.name for p in sources]
+                argv += [p.name for p in c_inputs]
                 if link:
                     argv += ["-o", prog_name]
                 return argv
@@ -1058,9 +1148,15 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
             warm_fidelity = (["--no-frontend-cotune"]
                              if getattr(args, "warm_pool", None) is not None
                              else [])
+            # Multimod tops travel bare (see the ``bare_top`` rule above):
+            # the driver resolves the module target itself, so object
+            # paths and progress match the goldens exactly like upstream
+            # ``ghc --make <Top>``. Single-module entries keep the file.
+            entry_spelling = (mm if (bare_top and entry == top)
+                              else entry.name)
             argv = ([args.compiler] + JVM_WRAPPER_OPT_FLAGS.get(way, [])
                     + warm_fidelity
-                    + JVM_BASELINE_FLAGS + entry_unique + [entry.name])
+                    + JVM_BASELINE_FLAGS + entry_unique + [entry_spelling])
             if link:
                 argv += ["-o", prog_name]
             else:
@@ -1168,7 +1264,8 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                 return done(classify_result("FAIL", test, way),
                             "FAIL:UNEXPECTED_COMPILE_SUCCESS compiled cleanly",
                             actual_exit=rc)
-            verdict, detail = check_compile_stderr(suite_dir, name, err, out)
+            verdict, detail = check_compile_stderr(
+                suite_dir, name, err, out, filters=test.get("em"))
             if verdict != "PASS":
                 return done(classify_result("FAIL", test, way),
                             f"FAIL:STDERR_MISMATCH {detail}",
@@ -1184,7 +1281,8 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                             raw_verdict="FAIL:COMPILE")
             return done("FAIL:COMPILE", detail, actual_exit=rc)
         if runner in COMPILE_OK:
-            verdict, detail = check_compile_stderr(suite_dir, name, err, out)
+            verdict, detail = check_compile_stderr(
+                suite_dir, name, err, out, filters=test.get("em"))
             if verdict != "PASS":
                 return done(classify_result("FAIL", test, way),
                             f"FAIL:STDERR_MISMATCH {detail}", actual_exit=rc)
