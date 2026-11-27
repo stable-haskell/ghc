@@ -7353,9 +7353,9 @@
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 8,
-      "production_mentions": 54,
-      "test_refs": 104,
-      "override_refs": 2,
+      "production_mentions": 63,
+      "test_refs": 109,
+      "override_refs": 3,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:21",
       "values_seen": [],
@@ -7535,68 +7535,68 @@
           "detail": "mention"
         },
         {
-          "file": "scripts/ghc_jvm.py",
-          "line": 843,
+          "file": "scripts/build_relocatable_archive.py",
+          "line": 14,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "scripts/ghc_jvm.py",
-          "line": 872,
+          "file": "scripts/build_relocatable_archive.py",
+          "line": 82,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "scripts/ghc_jvm.py",
-          "line": 876,
-          "role": "read",
-          "detail": "get"
-        },
-        {
-          "file": "scripts/ghc_jvm.py",
-          "line": 1664,
+          "file": "scripts/build_relocatable_archive.py",
+          "line": 86,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 306,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 313,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/jvm_java_toolchain.sh",
-          "line": 7,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/jvm_java_toolchain.sh",
-          "line": 7,
+          "file": "scripts/build_relocatable_archive.py",
+          "line": 86,
           "role": "set",
           "detail": "set"
         },
         {
-          "file": "scripts/jvm_unknown_java25_ghc.py",
-          "line": 31,
+          "file": "scripts/build_relocatable_archive.py",
+          "line": 102,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "scripts/jvm_unknown_java25_ghc.py",
-          "line": 34,
+          "file": "scripts/build_relocatable_archive.py",
+          "line": 105,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "scripts/jvm_unknown_java25_ghc.py",
-          "line": 37,
+          "file": "scripts/build_relocatable_archive.py",
+          "line": 114,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/build_relocatable_archive.py",
+          "line": 128,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/build_relocatable_archive.py",
+          "line": 262,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/build_relocatable_archive.py",
+          "line": 263,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_jvm.py",
+          "line": 843,
           "role": "mention",
           "detail": "mention"
         }
