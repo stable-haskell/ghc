@@ -25,6 +25,10 @@ module GhcJvm.Frontend.GhcCompatAdapter
   , ghcCompatVersion
   , isSupportedGhcVersion
   , checkGhcCompatVersion
+    -- * Core compat shim (see Note [Core Bind Compat Shim])
+  , CompatCoreBind
+  , CompatTyCon
+  , compatCoreBindBndrs
     -- * Re-exported codegen-input STG surface
   , module GHC.Stg.Syntax
   , module GHC.StgToCmm.Types
@@ -40,6 +44,8 @@ module GhcJvm.Frontend.GhcCompatAdapter
 
 import Data.List (isPrefixOf)
 
+import GHC.Core (Bind (..))
+import GHC.Core.TyCon (TyCon)
 import GHC.Platform (Platform)
 import GHC.Stg.Syntax
 import GHC.StgToCmm.Closure (mkConLFInfo, mkLFReEntrant, mkLFStringLit, mkLFThunk)
@@ -88,6 +94,33 @@ checkGhcCompatVersion v
             ++ v
             ++ "); review the adapter before rebasing past 9.14"
         )
+
+-- ---------------------------------------------------------------------------
+-- Core compat shim
+-- ---------------------------------------------------------------------------
+--
+-- Note [Core Bind Compat Shim]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The hook installer ('GhcJvm.Frontend.MstgPlugin', see Note [Core Bind
+-- Compat Shim] in that module) consumes two Core-syntax facts: the binders
+-- of a 'Bind' and the 'TyCon' type. Both spellings are version-sensitive
+-- GHC internals ('Bind' constructor shape, 'TyCon' representation), so this
+-- adapter owns the only direct imports and exposes stable signatures:
+-- 'CompatCoreBind' / 'CompatTyCon' aliases plus 'compatCoreBindBndrs',
+-- the single case analysis over the 'NonRec' / 'Rec' shape. A future GHC
+-- pin that reshapes 'Bind' fails to compile here first, never silently in
+-- a consumer. 'Export.hs' keeps its own direct Core imports for the
+-- normalizer (a later slot migrates that family); only the hook-installer
+-- pair moves behind this shim now.
+type CompatCoreBind = Bind Id
+
+type CompatTyCon = TyCon
+
+-- | The binders of one Core binding (hook-site @flattenBind@: @NonRec@
+-- holds one binder, @Rec@ holds the pair firsts).
+compatCoreBindBndrs :: CompatCoreBind -> [Id]
+compatCoreBindBndrs (NonRec b _) = [b]
+compatCoreBindBndrs (Rec pairs) = map fst pairs
 
 -- ---------------------------------------------------------------------------
 -- Pinned codegen-config accessors

@@ -1124,15 +1124,15 @@ API_TIER_GHC_COMPAT_ADAPTER = "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs"
 TIER_2_OWNERS: dict[str, tuple[str, ...]] = {
     "GHC.Core": (
         "frontend/src/GhcJvm/Frontend/Export.hs",
-        "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
+        API_TIER_GHC_COMPAT_ADAPTER,
     ),
     "GHC.Core.Coercion": (API_TIER_TC_PLUGIN,),
     "GHC.Core.DataCon": ("frontend/src/GhcJvm/Frontend/Export.hs",),
     "GHC.Core.Reduction": (API_TIER_TC_PLUGIN,),
     "GHC.Core.TyCon": (
         "frontend/src/GhcJvm/Frontend/Export.hs",
-        "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
         API_TIER_TC_PLUGIN,
+        API_TIER_GHC_COMPAT_ADAPTER,
     ),
     "GHC.Core.Type": (
         "frontend/src/GhcJvm/Frontend/Export.hs",

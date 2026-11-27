@@ -56,7 +56,6 @@ import qualified Data.Map.Strict as Map
 import System.IO (hPutStrLn, stderr)
 
 import qualified GHC as G
-import GHC.Core (Bind (..))
 import GHC.Driver.Env (hsc_hooks)
 import GHC.Driver.Hooks (Hooks (..))
 import GHC.Driver.Monad (modifySession)
@@ -66,12 +65,16 @@ import GHC.Driver.Plugins
   ( Plugin (..)
   , defaultPlugin
   )
-import GHC.Core.TyCon (TyCon)
 import GHC.Driver.Session (DynFlags, gopt)
 -- See Note [GHC 9.14 Adapter Boundary] in GhcJvm.Frontend.GhcCompatAdapter:
 -- codegen-input STG/LF surface arrives only through the compat adapter.
+-- See Note [Core Bind Compat Shim] in GhcJvm.Frontend.GhcCompatAdapter:
+-- Core 'Bind' / 'TyCon' facts arrive only through the shim aliases and
+-- 'compatCoreBindBndrs'; this module names no 'GHC.Core.*' import.
 import GhcJvm.Frontend.GhcCompatAdapter
   ( CgStgTopBinding
+  , CompatTyCon
+  , compatCoreBindBndrs
   , compatEmptyLFInfos
   , compatStgLFInfos
   , compatStgToCmmOmitIfPragmas
@@ -269,7 +272,7 @@ data StgHookInput = StgHookInput
   , shiOptFlags :: [String]
   , shiGhcVersion :: String
   , shiFrontendVersion :: String
-  , shiTyCons :: [TyCon]
+  , shiTyCons :: [CompatTyCon]
   , shiBinds :: [CgStgTopBinding]
   }
 
@@ -284,7 +287,7 @@ mkStgHookInput
   :: MstgPluginOptions
   -> Module
   -> DynFlags
-  -> [TyCon]
+  -> [CompatTyCon]
   -> [CgStgTopBinding]
   -> StgHookInput
 mkStgHookInput opts this df tcs binds = StgHookInput
@@ -368,7 +371,7 @@ seamPass opts guts = do
   let briefs =
         [ (occNameString (nameOccName (idName b)), idArity b, fmap length (typePrimRep_maybe (idType b)))
         | bind <- mg_binds guts
-        , b <- flattenBind bind
+        , b <- compatCoreBindBndrs bind
         ]
   liftIO $ do
     case validateRepCounts [(occ, reps) | (occ, _, reps) <- briefs] of
@@ -378,9 +381,6 @@ seamPass opts guts = do
       then hPutStrLn stderr ("mstg-plugin core: " ++ formatCoreSummary (moduleNameString (moduleName (mg_module guts))) briefs)
       else pure ()
   pure guts
-  where
-    flattenBind (NonRec b _) = [b]
-    flattenBind (Rec pairs) = map fst pairs
 
 -- | The GHC plugin: @-fplugin=GhcJvm.Frontend.MstgPlugin@ with options
 -- via @-fplugin-opt=GhcJvm.Frontend.MstgPlugin:<token>@ using the same
