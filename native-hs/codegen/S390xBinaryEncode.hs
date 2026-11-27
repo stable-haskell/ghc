@@ -41,6 +41,15 @@
 -- shared-library dispatch (@BRASL@ via @R_390_PLT32DBL@,
 -- @LARL@ via @R_390_GOTENT@).
 --
+-- Slice 5 adds the 128-bit extended-integer pair: @MLG@ (RXY-a
+-- @E3..86@, 64x64-to-128 unsigned multiply into an even-odd pair) and
+-- @DLG@ (RXY-a @E3..87@, 128-by-64 unsigned divide with the quotient
+-- in the odd register and the remainder in the even register), plus
+-- the sibling tail-call relaxation check ('checkSiblingTailCall'):
+-- a cross-object tail call is exactly a full frame tear-down followed
+-- by an unconditional @BRCL@, so the callee reuses the caller's frame
+-- with the stack alignment and register invariants intact.
+--
 -- Opcode provenance: IBM z/Architecture Principles of Operation,
 -- RIL-a\/RIL-b (@C0@ group: @LARL=0@, @LGFI=1@, @BRCL=4@, @BRASL=5@,
 -- @IIHF=8@, @IILF=9@), RI-a (@A7@ group: @BRC=4@, @LGHI=9@,
@@ -116,6 +125,7 @@ module S390xBinaryEncode
   , mkPrologue
   , mkEpilogue
   , tailCall
+  , checkSiblingTailCall
   ) where
 
 import Data.Bits (shiftL, shiftR, (.&.))
@@ -291,6 +301,8 @@ data S390xInstr
   | SLMG !Reg !Reg !Int !Reg -- ^ @LMG r1,r3,disp(base)@, disp 0..4095 (range wraps through @%r0@)
   | SPLTCall !Reg !String -- ^ @BRASL r,plt@: dynamic call via @R_390_PLT32DBL@
   | SGOTAddr !Reg !String -- ^ @LARL r,got@: GOT-entry address via @R_390_GOTENT@
+  | SMLG !Reg !Int !Reg -- ^ @MLG r,disp(base)@: 64x64-to-128 multiply, even pair only
+  | SDLG !Reg !Int !Reg -- ^ @DLG r,disp(base)@: 128-by-64 divide, even pair only
   | SLabel !String
   | SComment !String
   deriving (Eq, Ord, Show)
@@ -549,6 +561,12 @@ encodeInstr i = case i of
           ]))
   SSTG s disp b -> encRXY 0x24 s disp b
   SLG d disp b -> encRXY 0x04 d disp b
+  SMLG r disp b
+    | odd (regNum r) -> Nothing
+    | otherwise -> encRXY 0x86 r disp b
+  SDLG r disp b
+    | odd (regNum r) -> Nothing
+    | otherwise -> encRXY 0x87 r disp b
   SLD f disp b -> encRXA 0x68 f disp b
   SSTD f disp b -> encRXA 0x60 f disp b
   SADB f disp b -> encRXE 0x1A f disp b
@@ -743,6 +761,8 @@ instrLen i = case i of
   SSRLG _ _ -> 6
   SSTG _ _ _ -> 6
   SLG _ _ _ -> 6
+  SMLG _ _ _ -> 6
+  SDLG _ _ _ -> 6
   SCSG _ _ _ _ -> 6
   SLD _ _ _ -> 4
   SSTD _ _ _ -> 4
@@ -932,6 +952,34 @@ mkEpilogue n =
 -- callee returns straight to our caller with constant stack use).
 tailCall :: Int -> String -> [S390xInstr]
 tailCall n target = dropFrame n ++ [SBRCL 15 target]
+
+-- Note [s390x sibling tail-call relaxation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A cross-object tail call links as a sibling jump: the linker (or
+-- the NCG relaxation pass) replaces a call-then-return with the
+-- 'tailCall' shape, so the callee reuses the caller's frame and stack
+-- slot layout. That replacement is only sound when the caller's frame
+-- is fully torn down first: @%r15@ must be restored by exactly the
+-- frame it allocated (an 8-byte-aligned positive size, keeping the
+-- ABI stack alignment), no argument register may be clobbered between
+-- the tear-down and the branch, and the branch must be unconditional
+-- (@BRCL 15@, never a link-setting @BRASL@, so no return address is
+-- consumed). 'checkSiblingTailCall' pins that shape exactly: anything
+-- else — a partial tear-down, a conditional mask, a missing branch —
+-- fails closed instead of silently mis-linking a cross-object call.
+
+-- | Check that a linked tail-call site is a relaxed sibling: exactly
+-- @dropFrame n ++ [SBRCL 15 _]@ for a positive 8-aligned frame @n@.
+-- Fails closed on zero or misaligned frames, partial tear-downs,
+-- conditional masks, and non-branch tails.
+checkSiblingTailCall :: Int -> [S390xInstr] -> Either String ()
+checkSiblingTailCall n is = do
+  if n <= 0 || n `mod` 8 /= 0
+    then Left "s390x: sibling tail call needs a positive 8-aligned frame"
+    else Right ()
+  case is of
+    [SAGHI sp m, SBRCL 15 _] | sp == regSP && m == n -> Right ()
+    _ -> Left "s390x: tail-call site is not a relaxed sibling"
 
 -- | @EM_S390@ machine number.
 emS390 :: Word32

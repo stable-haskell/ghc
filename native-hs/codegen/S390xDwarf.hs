@@ -38,6 +38,9 @@ module S390xDwarf
   , fdeRecord
   , emitEhFrame
   , verifyEhFrame
+  , decodeProgram
+  , checkFrameRestore
+  , verifyMultiFdeRestore
   ) where
 
 import Data.Bits (shiftL, shiftR, testBit, (.&.), (.|.))
@@ -477,3 +480,113 @@ verifyEhFrame textBase textLen bytes = do
 -- emitted factored offsets cannot describe a slot the frame does not
 -- own. This Note is the unwinding half of the branch-encoding half in
 -- See Note [s390x relocation numbers] in S390xBinaryEncode.
+
+-- ---------------------------------------------------------------------------
+-- Slice 5 multi-function frame-restore checks.
+-- ---------------------------------------------------------------------------
+
+-- Note [s390x multi-function frame restore]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A linked image carries one FDE per function, and the unwinder steps
+-- from callee to caller by restoring registers from those rules. The
+-- load-bearing rule is the return-address column (@%r14@, column 14):
+-- without a saved @%r14@ location the unwinder cannot find the
+-- caller's resume address, so a function whose program lacks a column
+-- 14 rule unwinds nowhere. 'verifyMultiFdeRestore' checks a whole
+-- @.eh_frame@ section with at least two functions (caller plus
+-- callee): every FDE must verify, every program must decode to CFA
+-- plus @(column, factored-offset)@ rules with unique columns, and
+-- every function must carry the column-14 restore rule. A single-FDE
+-- section, a missing @%r14@ rule, or a duplicated column fails closed.
+-- The decode half ('decodeProgram') is total over the opcodes the
+-- emitter produces ('checkRest' admits exactly those); anything else
+-- fails closed in 'checkProgram' before decoding starts.
+
+-- | Decode one CFI program into its CFA size and its
+-- @(column, factored-offset)@ rules. Fails closed on anything
+-- 'checkProgram' refuses.
+decodeProgram :: [Word8] -> Either String (Word64, [(Word64, Int64)])
+decodeProgram prog = do
+  checkProgram prog
+  case prog of
+    (0x0C : rest) -> do
+      (_, n1) <- decodeUleb rest
+      let rest1 = drop n1 rest
+      (cfa, n2) <- decodeUleb rest1
+      (rules, _) <- decodeRules (drop n2 rest1)
+      Right (cfa, rules)
+    _ -> Left "s390x-dwarf: FDE program must open with DW_CFA_def_cfa"
+  where
+    decodeRules :: [Word8] -> Either String ([(Word64, Int64)], [Word8])
+    decodeRules [] = Right ([], [])
+    decodeRules (0x00 : bs) = decodeRules bs
+    decodeRules (0x0E : bs) = do
+      (_, n) <- decodeUleb bs
+      decodeRules (drop n bs)
+    decodeRules (0x11 : bs) = do
+      (col, n1) <- decodeUleb bs
+      let r1 = drop n1 bs
+      (off, n2) <- decodeSleb r1
+      fmap (\(rs, t) -> ((col, off) : rs, t)) (decodeRules (drop n2 r1))
+    decodeRules (b : bs)
+      | b .&. 0xC0 == 0x40 = decodeRules bs
+      | b .&. 0xC0 == 0x80 = do
+          (_, n) <- decodeUleb bs
+          decodeRules (drop n bs)
+      | otherwise = Left "s390x-dwarf: unknown CFI opcode"
+
+-- | Check decoded per-function programs for frame restore: at least
+-- two functions (caller plus callee), unique columns per function,
+-- and a column-14 (@%r14@ return-address) restore rule in every
+-- function. Returns the per-function rule counts.
+checkFrameRestore :: [(Word64, [(Word64, Int64)])]
+  -> Either String [Int]
+checkFrameRestore progs = do
+  if length progs < 2
+    then Left "s390x-dwarf: need at least two functions for frame restore"
+    else Right ()
+  mapM checkOne progs
+  where
+    checkOne :: (Word64, [(Word64, Int64)]) -> Either String Int
+    checkOne (_, rules) = do
+      let cols = map fst rules
+      if length (nub cols) /= length cols
+        then Left "s390x-dwarf: duplicate CFI column in FDE program"
+        else Right ()
+      if returnAddrColumn `notElem` cols
+        then Left "s390x-dwarf: FDE program has no %r14 restore rule"
+        else Right ()
+      Right (length rules)
+
+-- | Verify a whole multi-function @.eh_frame@ section for frame
+-- restore: every FDE verifies against @.text@, every program decodes,
+-- and every function carries the @%r14@ restore rule. Returns the
+-- @(location, (cfa-size, decoded-rules))@ triples in order.
+verifyMultiFdeRestore :: Word64 -> Word64 -> [Word8]
+  -> Either String [(Word64, (Word64, [(Word64, Int64)]))]
+verifyMultiFdeRestore textBase textLen bytes = do
+  recs <- splitRecords bytes
+  case recs of
+    [] -> Left "s390x-dwarf: empty .eh_frame"
+    (RawCie cie : rest) -> do
+      checkCie cie
+      if null rest
+        then Left "s390x-dwarf: no FDE records"
+        else Right ()
+      decoded <- mapM checkFdeProg rest
+      let ranges = [r | (r, _) <- decoded]
+          progs = [(loc, prog) | ((loc, _), prog) <- decoded]
+      _ <- checkFrameRestore (map snd progs)
+      checkOrder ranges
+      Right progs
+    (RawFde _ _ : _) -> Left "s390x-dwarf: first record is not a CIE"
+  where
+    checkFdeProg :: RawRec
+      -> Either String ((Word64, Word64), (Word64, [(Word64, Int64)]))
+    checkFdeProg (RawFde ptr body) = do
+      range <- checkFde textBase textLen ptr body
+      (cfa, rules) <- decodeProgram (drop 16 body)
+      Right (range, (cfa, rules))
+    -- Defensive: 'splitOne' only yields FDEs past the first record.
+    checkFdeProg (RawCie _) =
+      Left "s390x-dwarf: multiple CIEs not supported"

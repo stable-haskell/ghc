@@ -23,6 +23,12 @@ module S390xElfReloc
   , decodeRela
   , emitRelocObject
   , verifyRelocObject
+  , checkRelaAddend
+  , LinkSym (..)
+  , LinkUnit (..)
+  , LinkSummary (..)
+  , extractLinkUnit
+  , linkRelocObjects
   ) where
 
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
@@ -31,6 +37,7 @@ import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.Char (ord)
 import Data.Int (Int64)
+import Data.List (nub)
 import Data.Word (Word8, Word16, Word32, Word64)
 
 import S390xBinaryEncode
@@ -238,8 +245,29 @@ checkRelaSpec textLen numSyms e = do
   if size == 4
     then if relaAddend e < -2147483648 || relaAddend e > 2147483647
          then Left "s390x-reloc: addend out of range"
-         else Right ()
+         else checkRelaAddend (relaType e) (relaAddend e)
     else Right ()
+
+-- | Check one @RELA@ addend against its relocation kind. Every
+-- @*DBL@ kind halves @(S+A-P)@: the symbol value and the patch site
+-- are both halfword-aligned inside the verifiable subset, so an odd
+-- addend can never resolve to an aligned target and fails closed
+-- here instead of at link time. Absolute (@R_390_64@) and
+-- TP-relative (@R_390_TLS_LE64@) fields carry no halving and admit
+-- any in-range addend.
+checkRelaAddend :: Word32 -> Int64 -> Either String ()
+checkRelaAddend t addend
+  | t == relocNumber RK_PC16DBL
+  , odd addend = Left "s390x-reloc: invalid relocation addend"
+  | t == relocNumber RK_PC32DBL
+  , odd addend = Left "s390x-reloc: invalid relocation addend"
+  | t == relocNumber RK_PLT32DBL
+  , odd addend = Left "s390x-reloc: invalid relocation addend"
+  | t == relocNumber RK_GOTENT
+  , odd addend = Left "s390x-reloc: invalid relocation addend"
+  | t == relocNumber RK_TLS_IEENT
+  , odd addend = Left "s390x-reloc: invalid relocation addend"
+  | otherwise = Right ()
 
 -- | Emit a deterministic @ET_REL@ object. The file is a pure function
 -- of the spec: no timestamps, fixed section order, fixed alignments.
@@ -616,7 +644,7 @@ verifyRelocObject bs = do
       if size == 4
         then if relaAddend e < -2147483648 || relaAddend e > 2147483647
              then Left "s390x-reloc: addend out of range"
-             else Right ()
+             else checkRelaAddend (relaType e) (relaAddend e)
         else Right ()
 
 -- Note [s390x verifiable relocatable subset]
@@ -634,3 +662,179 @@ verifyRelocObject bs = do
 -- symbols must sit inside @.text@: anything a static linker would
 -- need beyond that (versioning, groups, TLS) is outside the subset
 -- and fails closed here rather than passing half-checked.
+
+-- ---------------------------------------------------------------------------
+-- Slice 5 multi-object linker (symbol-level resolution).
+-- ---------------------------------------------------------------------------
+
+-- Note [s390x cross-object linking]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The verifiable subset has no @.got@ or @.plt@ sections: cross-object
+-- dispatch is expressed entirely through @.rela.text@ entries whose
+-- symbol is @UNDEF@ — an @R_390_PLT32DBL@ entry names the callee whose
+-- PLT slot the linker will plant, and an @R_390_GOTENT@ entry names
+-- the variable whose GOT entry the linker will plant. Linking is
+-- therefore symbol resolution, not section surgery: 'linkRelocObjects'
+-- collects every global definition (@STB_GLOBAL@, any live section),
+-- rejects a name defined twice ('duplicate global symbol'), and
+-- resolves every @UNDEF@ reference against another object's
+-- definition ('unresolved UNDEF reference' otherwise). Null-symbol
+-- (@r_sym == 0@) entries are absolute addends, already resolved, and
+-- same-object references need no other object. The sibling tail-call
+-- check (See Note [s390x sibling tail-call relaxation] in
+-- S390xBinaryEncode) is the code-shape half of the same link: the
+-- linker may only relax a call into a sibling @BRCL@ when the site
+-- already tore its frame down.
+
+-- | One linkable symbol: name, binding, section index, and value.
+data LinkSym = LinkSym
+  { linkName :: !String
+  , linkBind :: !Word8
+  , linkShndx :: !Word16
+  , linkValue :: !Word64
+  } deriving (Eq, Show)
+
+-- | One parsed object for the linker: its @.text@ length, its symbol
+-- table (null entry excluded), and its @.rela.text@ entries.
+data LinkUnit = LinkUnit
+  { unitTextLen :: !Int
+  , unitSyms :: ![LinkSym]
+  , unitRelas :: ![RelaEntry]
+  } deriving (Eq, Show)
+
+-- | Linked-image summary: input object count, global definitions,
+-- resolved @UNDEF@ references, and the cross-object dispatch
+-- relocations (@R_390_PLT32DBL@ call slots and @R_390_GOTENT@ GOT
+-- slots) carried across @.rela.text@.
+data LinkSummary = LinkSummary
+  { linkUnits :: !Int
+  , linkDefined :: !Int
+  , linkResolved :: !Int
+  , linkPltRefs :: !Int
+  , linkGotRefs :: !Int
+  } deriving (Eq, Show)
+
+-- | Parse one object into link inputs. The 'verifyRelocObject' gate
+-- runs first, so every section, name, and entry below is already
+-- bounds-checked; the re-parse only projects the fields the linker
+-- resolves.
+extractLinkUnit :: B.ByteString -> Either String LinkUnit
+extractLinkUnit bs = do
+  _ <- verifyRelocObject bs
+  shoff <- getU64 bs 40
+  shnum <- getU16 bs 60
+  shstrndx <- getU16 bs 62
+  let shoffI = fromIntegral shoff :: Int
+      shnumI = fromIntegral shnum :: Int
+  hdrs <- mapM (parseSecHeader bs)
+    [shoffI, shoffI + 64 .. shoffI + (shnumI - 1) * 64]
+  shstrHdr <- atHdr hdrs (fromIntegral shstrndx)
+  let shstrOff' = fromIntegral (secOff shstrHdr) :: Int
+      shstrLen = fromIntegral (secSize shstrHdr) :: Int
+  named <- mapM
+    (\h -> fmap (, h) (secName bs shstrOff' shstrLen (secNameOff h))) hdrs
+  textHdr <- singleSec ".text" [h | (n, h) <- named, n == ".text"]
+  symHdr <- singleSec ".symtab" [h | (n, h) <- named, n == ".symtab"]
+  strHdr <- singleSec ".strtab" [h | (n, h) <- named, n == ".strtab"]
+  textBytes <- sliceBytes textHdr ".text"
+  symtabBytes <- sliceBytes symHdr ".symtab"
+  strBytes <- sliceBytes strHdr ".strtab"
+  let nSyms = B.length symtabBytes `div` 24
+  syms <- mapM (parseLinkSym strBytes)
+    [B.take 24 (B.drop (i * 24) symtabBytes) | i <- [1 .. nSyms - 1]]
+  let relaHdrs = [h | (_, h) <- named, secType h == shtRela]
+  relaBytes <- fmap B.concat (mapM (`sliceBytes` ".rela section") relaHdrs)
+  relas <- mapM (decodeRela . B.unpack)
+    [B.take 24 (B.drop (i * 24) relaBytes)
+    | i <- [0 .. B.length relaBytes `div` 24 - 1]]
+  Right (LinkUnit (B.length textBytes) syms relas)
+  where
+    atHdr :: [SecHeader] -> Int -> Either String SecHeader
+    atHdr hs i
+      | i < 0 || i >= length hs = Left "s390x-link: section index out of range"
+      | otherwise = Right (hs !! i)
+    singleSec :: String -> [SecHeader] -> Either String SecHeader
+    singleSec _ [h] = Right h
+    singleSec want _ = Left ("s390x-link: bad " ++ want ++ " section")
+    sliceBytes :: SecHeader -> String -> Either String B.ByteString
+    sliceBytes h what = do
+      let off = fromIntegral (secOff h) :: Int
+          len = fromIntegral (secSize h) :: Int
+      if off < 0 || len < 0 || off + len > B.length bs
+        then Left ("s390x-link: " ++ what ++ " outside file")
+        else Right (B.take len (B.drop off bs))
+
+-- | Parse one symbol-table entry into a 'LinkSym'.
+parseLinkSym :: B.ByteString -> B.ByteString -> Either String LinkSym
+parseLinkSym strBytes raw = do
+  if B.length raw < 24
+    then Left "s390x-link: truncated symbol entry"
+    else Right ()
+  nameOff <- getU32 raw 0
+  shndx <- getU16 raw 6
+  value <- getU64 raw 8
+  name <- strAt strBytes (fromIntegral nameOff)
+  Right (LinkSym name (B.index raw 4 `shiftR` 4) shndx value)
+
+-- | Read a NUL-terminated name out of a string table.
+strAt :: B.ByteString -> Int -> Either String String
+strAt tab off = do
+  if off < 0 || off >= B.length tab
+    then Left "s390x-link: bad symbol name"
+    else Right ()
+  case B.elemIndex 0 (B.drop off tab) of
+    Nothing -> Left "s390x-link: non-terminated symbol name"
+    Just n ->
+      Right (map (toEnum . fromIntegral) (B.unpack (B.take n (B.drop off tab))))
+
+-- | Link verified objects together at the symbol level: global
+-- definitions must be unique across objects, and every @UNDEF@
+-- reference must resolve against another object's definition. Fails
+-- closed on duplicate globals, unresolved references, and invalid
+-- addends — never a half-linked image.
+linkRelocObjects :: [B.ByteString] -> Either String LinkSummary
+linkRelocObjects objs = do
+  if null objs
+    then Left "s390x-link: no input objects"
+    else Right ()
+  units <- mapM extractLinkUnit objs
+  let defined =
+        [ linkName s
+        | u <- units
+        , s <- unitSyms u
+        , linkBind s == 1
+        , linkShndx s /= 0
+        ]
+      dupes = nub
+        [n | n <- defined, length (filter (== n) defined) > 1]
+  case dupes of
+    (d : _) -> Left ("s390x-link: duplicate global symbol `" ++ d ++ "`")
+    [] -> Right ()
+  resolved <- fmap sum (mapM (resolveUnit defined) units)
+  let isPlt e = relaType e == relocNumber RK_PLT32DBL
+      isGot e = relaType e == relocNumber RK_GOTENT
+      plt = length [e | u <- units, e <- unitRelas u, isPlt e]
+      got = length [e | u <- units, e <- unitRelas u, isGot e]
+  Right (LinkSummary (length units) (length defined) resolved plt got)
+  where
+    resolveUnit :: [String] -> LinkUnit -> Either String Int
+    resolveUnit defs u = fmap sum (mapM (resolveOne defs u) (unitRelas u))
+    resolveOne :: [String] -> LinkUnit -> RelaEntry -> Either String Int
+    resolveOne defs u e = do
+      let idx = fromIntegral (relaSym e) :: Int
+      if idx == 0
+        then Right 0
+        else do
+          s <- atSym u idx
+          if linkShndx s /= 0
+            then Right 0
+            else if linkName s `elem` defs
+              then Right 1
+              else Left
+                ("s390x-link: unresolved UNDEF reference `"
+                  ++ linkName s ++ "`")
+    atSym :: LinkUnit -> Int -> Either String LinkSym
+    atSym u idx
+      | idx < 1 || idx > length (unitSyms u) =
+          Left "s390x-link: symbol index out of range"
+      | otherwise = Right (unitSyms u !! (idx - 1))

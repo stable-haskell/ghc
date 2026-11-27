@@ -284,6 +284,8 @@ data MicroOp
   | MSRLG !Int !Int !Int !Int -- ^ dst, r3, disp, base
   | MSTG !Int !Int !Int
   | MLG !Int !Int !Int
+  | MMLG !Int !Int !Int -- ^ @MLG r,disp(base)@: 128-bit multiply, even pair
+  | MDLG !Int !Int !Int -- ^ @DLG r,disp(base)@: 128-bit divide, even pair
   | MCSG !Int !Int !Int !Int
   | MCS !Int !Int !Int !Int -- ^ r1, r3, disp, base (word CAS)
   | MCDSG !Int !Int !Int !Int -- ^ r1, r3, disp, base (double-wide CAS)
@@ -516,6 +518,8 @@ decodeAt code pc = do
     decodeRXY op r b d = case op of
       0x04 -> Right (MLG r d b, 6)
       0x24 -> Right (MSTG r d b, 6)
+      0x86 -> Right (MMLG r d b, 6)
+      0x87 -> Right (MDLG r d b, 6)
       _ -> Left "s390x: unknown RXY-a op"
     -- RX-a float op arrives decoded; the X2 index nibble is ignored
     -- (the Slice 2 subset never emits a nonzero index).
@@ -766,6 +770,37 @@ execOp op len cpu = case op of
   MLG d disp b ->
     let a = readReg cpu b + fromIntegral disp
     in Right (advance (writeReg cpu d (readMem64 cpu a)))
+  MMLG r disp b -> do
+    -- Even-odd pair only: an odd @R1@ is a specification exception,
+    -- not a shifted pair (mirrors the encoder and the CDSG rule).
+    if odd r
+      then Left "s390x: MLG odd register pair"
+      else Right ()
+    let a = effAddr cpu b disp
+        prod = toInteger (readReg cpu (r + 1)) * toInteger (readMem64 cpu a)
+        hi = fromInteger (prod `shiftR` 64) :: Word64
+        lo = fromInteger prod :: Word64
+    Right (advance (writeReg (writeReg cpu r hi) (r + 1) lo))
+  MDLG r disp b -> do
+    if odd r
+      then Left "s390x: DLG odd register pair"
+      else Right ()
+    let a = effAddr cpu b disp
+        divisor = toInteger (readMem64 cpu a)
+    if divisor == 0
+      then Left "s390x: DLG divide by zero"
+      else Right ()
+    let dividend = toInteger (readReg cpu r) `shiftL` 64
+          .|. toInteger (readReg cpu (r + 1))
+        (q, m) = dividend `quotRem` divisor
+    -- Hardware raises a fixed-point-divide exception when the
+    -- quotient does not fit 64 bits; the oracle fails closed the
+    -- same way instead of wrapping.
+    if q > toInteger (maxBound :: Word64)
+      then Left "s390x: DLG quotient overflow"
+      else Right ()
+    Right (advance
+      (writeReg (writeReg cpu (r + 1) (fromInteger q)) r (fromInteger m)))
   MCSG r1 r3 disp b ->
     let a = readReg cpu b + fromIntegral disp
         old = readMem64 cpu a

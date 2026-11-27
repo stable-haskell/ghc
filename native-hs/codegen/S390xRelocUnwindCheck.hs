@@ -50,17 +50,35 @@
 --   [s390x CFI contract] in S390xDwarf);
 -- * @gElfReloc@: @RELA@ goldens, the good-object round trip, and
 --   fail-closed section\/symbol\/relocation mutations (see See Note
---   [s390x verifiable relocatable subset] in S390xElfReloc).
+--   [s390x verifiable relocatable subset] in S390xElfReloc);
+-- * @gExtInt@: Slice 5 128-bit multiply\/divide (@MLG@\/@DLG@, RXY-a
+--   @E3..86@\/@E3..87@) byte goldens, oracle-executed full-width
+--   products and quotient\/remainder paths, and fail-closed refusals
+--   (odd pairs at encode and simulate time, divide by zero,
+--   quotient overflow, out-of-range displacements, unknown RXY ops);
+-- * @gLink@: Slice 5 multi-object linking (caller plus callee across
+--   @.rela.text@ @R_390_PLT32DBL@ and @R_390_GOTENT@ entries), the
+--   sibling tail-call relaxation check, an oracle-executed
+--   constant-stack tail-call loop, and fail-closed refusals
+--   (duplicate globals, unresolved @UNDEF@ references, invalid
+--   @R_390_*@ addends, non-sibling tail-call shapes);
+-- * @gMultiFde@: Slice 5 multi-function @.eh_frame@ frame-restore
+--   checks (caller plus callee FDEs with decoded @%r14@ restore
+--   rules), and fail-closed refusals (single-FDE sections, missing
+--   restore rules, duplicate columns, malformed CIE pointers,
+--   unsorted or overlapping ranges).
 --
 -- CLI: no arguments runs the suite; @--dump-good PATH@ writes the
 -- canonical good object, @--dump-tls-good PATH@ the canonical TLS
--- object, and @--dump-plt-good PATH@ the canonical PLT\/GOT dispatch
--- object, all shared with the python triads; any other non-flag
--- argument is a file to classify (@VERIFY-OK@ or @VERIFY-REJECT@,
--- never a crash).
+-- object, @--dump-plt-good PATH@ the canonical PLT\/GOT dispatch
+-- object, @--dump-caller-good PATH@ the canonical caller object and
+-- @--dump-callee-good PATH@ the canonical callee object, all shared
+-- with the python triads; @--link A B@ links two objects (@LINK-OK@
+-- or @LINK-REJECT@, never a crash); any other non-flag argument is a
+-- file to classify (@VERIFY-OK@ or @VERIFY-REJECT@, never a crash).
 module Main (main) where
 
-import Data.Bits ((.|.), shiftL)
+import Data.Bits ((.|.), shiftL, shiftR)
 import Data.List (isInfixOf, isPrefixOf)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word64)
@@ -89,6 +107,13 @@ codeBase = 0x10000
 failsWith :: Either String a -> String -> Bool
 failsWith (Left msg) frag = frag `isInfixOf` msg
 failsWith (Right _) _ = False
+
+-- | Nested-Either assertion for checks that patch an emitted object
+-- and then verify it.
+failsWith2 :: Either String (Either String a) -> String -> Bool
+failsWith2 (Left err) frag = frag `isInfixOf` err
+failsWith2 (Right (Left msg)) frag = frag `isInfixOf` msg
+failsWith2 (Right (Right _)) _ = False
 
 -- | Raw code bytes of an assembled image, in address order.
 progBytes :: Prog -> [Word8]
@@ -973,19 +998,24 @@ goodRelaOff = alignUp8 (64 + length (specText goodSpec))
 alignUp8 :: Int -> Int
 alignUp8 n = ((n + 7) `div` 8) * 8
 
--- | Patch one byte of the good object (total: every mutation site is
--- checked against the good length first).
-patchGood :: [(Int, Word8)] -> Either String B.ByteString
-patchGood patches = do
-  good <- goodObject
-  let bytes = B.unpack good
+-- | Patch bytes of an emitted object (total: every mutation site is
+-- checked against the object length first).
+patchBytes :: B.ByteString -> [(Int, Word8)] -> Either String B.ByteString
+patchBytes obj patches = do
+  let bytes = B.unpack obj
   if any (\(i, _) -> i < 0 || i >= length bytes) patches
-    then Left "s390x-check: patch site outside good object"
+    then Left "s390x-check: patch site outside object"
     else Right (B.pack (apply patches bytes))
   where
     apply :: [(Int, Word8)] -> [Word8] -> [Word8]
     apply [] bs = bs
     apply ((i, v) : rest) bs = apply rest (take i bs ++ [v] ++ drop (i + 1) bs)
+
+-- | Patch one byte of the good object.
+patchGood :: [(Int, Word8)] -> Either String B.ByteString
+patchGood patches = do
+  good <- goodObject
+  patchBytes good patches
 
 -- | Section-header offset of the good object, re-derived from the
 -- documented layout (64-byte header, then the padded sections).
@@ -1074,11 +1104,327 @@ gElfReloc =
     -- the documented layout.
     goodSymOff :: Int
     goodSymOff = goodRelaOff + 3 * 24
-    -- | Nested-Either assertion for checks that patch the good object.
-    failsWith2 :: Either String (Either String a) -> String -> Bool
-    failsWith2 (Left err) frag = frag `isInfixOf` err
-    failsWith2 (Right (Left msg)) frag = frag `isInfixOf` msg
-    failsWith2 (Right (Right _)) _ = False
+
+-- ---------------------------------------------------------------------------
+-- Slice 5 128-bit extended-integer multiply/divide.
+-- ---------------------------------------------------------------------------
+
+-- | @MLG@\/@DLG@ byte goldens, oracle-executed full-width products
+-- and quotient\/remainder paths, and fail-closed refusals.
+gExtInt :: [Check]
+gExtInt =
+  [ ("mlg-bytes",
+      fmap progBytes (loadProc codeBase
+        [SLabel "g", SMLG r4 100 r8, SBR r14])
+        == Right [0xE3, 0x40, 0x80, 0x64, 0x00, 0x86, 0x07, 0xFE])
+  , ("dlg-bytes",
+      fmap progBytes (loadProc codeBase
+        [SLabel "g", SDLG r6 48 r15, SBR r14])
+        == Right [0xE3, 0x60, 0xF0, 0x30, 0x00, 0x87, 0x07, 0xFE])
+  , ("mlg-carry-hi",
+      -- @(2^64-1)^2 = 0xFFFFFFFFFFFFFFFE_0000000000000001@.
+      fmap (`readReg` 4) mlgMaxCpu == Right 0xFFFFFFFFFFFFFFFE)
+  , ("mlg-carry-lo",
+      fmap (`readReg` 5) mlgMaxCpu == Right 1)
+  , ("mlg-small",
+      -- @6 * 7@ stays in the low half; the high half is zero.
+      let prog = [SLabel "go", SLARL r8 "pool"]
+            ++ matConst r5 6
+            ++ [SMLG r4 0 r8, SBR r14, SLabel "pool"]
+          cpu = runEntrySeeded prog "go" "pool" (beWord 7)
+      in fmap (`readReg` 4) cpu == Right 0
+        && fmap (`readReg` 5) cpu == Right 42)
+  , ("dlg-exec-quot",
+      -- @2^64 div 2^32 = 2^32@, remainder zero.
+      fmap (`readReg` 7) dlgCpu == Right 0x100000000)
+  , ("dlg-exec-rem",
+      fmap (`readReg` 6) dlgCpu == Right 0)
+  , ("dlg-rem-path",
+      -- @10 div 3@: quotient 3 in the odd register, remainder 1 in
+      -- the even register.
+      let prog = [SLabel "go", SLARL r8 "pool"]
+            ++ matConst r7 10
+            ++ [SDLG r6 0 r8, SBR r14, SLabel "pool"]
+          cpu = runEntrySeeded prog "go" "pool" (beWord 3)
+      in fmap (`readReg` 7) cpu == Right 3
+        && fmap (`readReg` 6) cpu == Right 1)
+  , ("neg-mlg-odd-enc",
+      encodeInstr (SMLG r3 0 r8) == Nothing)
+  , ("neg-dlg-odd-enc",
+      encodeInstr (SDLG r7 0 r8) == Nothing)
+  , ("neg-mlg-odd-exec",
+      runBytes [0xE3, 0x50, 0x00, 0x00, 0x00, 0x86]
+        `failsWith` "odd register pair")
+  , ("neg-dlg-odd-exec",
+      runBytes [0xE3, 0x70, 0x00, 0x00, 0x00, 0x87]
+        `failsWith` "odd register pair")
+  , ("neg-mlg-disp-range",
+      encodeInstr (SMLG r4 4096 r8) == Nothing)
+  , ("neg-dlg-disp-negative",
+      encodeInstr (SDLG r6 (-1) r8) == Nothing)
+  , ("neg-dlg-divzero",
+      let prog = [SLabel "go", SLARL r8 "pool"]
+            ++ matConst r7 10
+            ++ [SDLG r6 0 r8, SBR r14, SLabel "pool"]
+      in runEntrySeeded prog "go" "pool" (replicate 8 0)
+        `failsWith` "divide by zero")
+  , ("neg-dlg-overflow",
+      -- @(2^128-1) div 1@ does not fit 64 quotient bits.
+      let prog = [SLabel "go", SLARL r8 "pool"]
+            ++ matConst r6 0xFFFFFFFFFFFFFFFF
+            ++ matConst r7 0xFFFFFFFFFFFFFFFF
+            ++ [SDLG r6 0 r8, SBR r14, SLabel "pool"]
+      in runEntrySeeded prog "go" "pool" (beWord 1)
+        `failsWith` "quotient overflow")
+  , ("neg-unknown-rxy",
+      runBytes [0xE3, 0x40, 0x00, 0x00, 0x00, 0xFF]
+        `failsWith` "unknown RXY-a op")
+  ]
+  where
+    -- | Big-endian 8-byte seed word for the data-memory multiplicand
+    -- or divisor.
+    beWord :: Word64 -> [Word8]
+    beWord v = [fromIntegral (v `shiftR` n) | n <- [56, 48, 40, 32, 24, 16, 8, 0]]
+    -- | @(2^64-1) * (2^64-1)@ through the oracle.
+    mlgMaxCpu :: Either String Cpu
+    mlgMaxCpu =
+      let prog = [SLabel "go", SLARL r8 "pool"]
+            ++ matConst r5 0xFFFFFFFFFFFFFFFF
+            ++ [SMLG r4 0 r8, SBR r14, SLabel "pool"]
+      in runEntrySeeded prog "go" "pool" (replicate 8 0xFF)
+    -- | @2^64 div 2^32@ through the oracle (dividend pair @(1, 0)@).
+    dlgCpu :: Either String Cpu
+    dlgCpu =
+      let prog = [SLabel "go", SLARL r8 "pool"]
+            ++ matConst r6 1
+            ++ [SDLG r6 0 r8, SBR r14, SLabel "pool"]
+      in runEntrySeeded prog "go" "pool" [0, 0, 0, 1, 0, 0, 0, 0]
+
+-- ---------------------------------------------------------------------------
+-- Slice 5 multi-object linking and sibling tail calls.
+-- ---------------------------------------------------------------------------
+
+-- | Canonical caller object: a @LARL@ GOT-entry-address slot (patched
+-- by @R_390_GOTENT@ naming @callee_var@), a @BRASL@ PLT-call slot
+-- (patched by @R_390_PLT32DBL@ naming @callee_fn@), then @BR %r14@.
+-- Shared with @--dump-caller-good@ and the python triad.
+callerGoodSpec :: RelocSpec
+callerGoodSpec = RelocSpec
+  { specText =
+      [0xC0, 0xC0, 0x00, 0x00, 0x00, 0x00
+      , 0xC0, 0xE5, 0x00, 0x00, 0x00, 0x00
+      , 0x07, 0xFE]
+  , specSyms =
+      [ SymSpec "caller_fn" 1 2 1 0 14
+      , SymSpec "callee_fn" 1 2 0 0 0
+      , SymSpec "callee_var" 1 1 0 0 8
+      ]
+  , specRelas =
+      [ RelaEntry 2 3 26 0
+      , RelaEntry 8 2 20 0
+      ]
+  }
+
+-- | The caller object, or the emission error.
+callerGoodObject :: Either String B.ByteString
+callerGoodObject = emitRelocObject callerGoodSpec
+
+-- | Canonical callee object: defines @callee_fn@ (@LGHI %r2,42@,
+-- then @BR %r14@) and the absolute @callee_var@ the caller's GOT
+-- slot names. Shared with @--dump-callee-good@ and the python triad.
+calleeGoodSpec :: RelocSpec
+calleeGoodSpec = RelocSpec
+  { specText = [0xA7, 0x29, 0x00, 0x2A, 0x07, 0xFE]
+  , specSyms =
+      [ SymSpec "callee_fn" 1 2 1 0 6
+      , SymSpec "callee_var" 1 1 0xFFF1 0x2000 8
+      ]
+  , specRelas = []
+  }
+
+-- | The callee object, or the emission error.
+calleeGoodObject :: Either String B.ByteString
+calleeGoodObject = emitRelocObject calleeGoodSpec
+
+-- | @.rela.text@ file offset of the caller object, re-derived from
+-- the documented layout (@.text@ at 64, 8-aligned after it).
+callerRelaOff :: Int
+callerRelaOff = alignUp8 (64 + length (specText callerGoodSpec))
+
+-- | Constant-stack tail-call loop: @main@ seeds the counter, each
+-- @t@ iteration allocates 160 bytes and the tail call drops exactly
+-- those 160 bytes, so @%r15@ is identical on every iteration and
+-- fully restored at @done@.
+linkTailKernel :: [S390xInstr]
+linkTailKernel =
+  [ SLabel "main", SLGHI r2 5, SLGHI r3 0 ] ++ mkFrame 160 ++ [SBRCL 15 "t"]
+  ++ [ SLabel "t", SCGHI r2 0, SBRC 8 "done"
+     , SAGHI r2 (-1), SAGHI r3 1 ] ++ mkFrame 160 ++ tailCall 160 "t"
+  ++ [SLabel "done", SLGR r2 r3] ++ dropFrame 160 ++ [SBR r14]
+
+-- | Multi-object linking, sibling tail-call relaxation, and the
+-- constant-stack tail-call loop.
+gLink :: [Check]
+gLink =
+  [ ("link-caller-verifies",
+      fmap verifyRelocObject callerGoodObject
+        == Right (Right (RelocSummary 14 64 3 2)))
+  , ("link-callee-verifies",
+      fmap verifyRelocObject calleeGoodObject
+        == Right (Right (RelocSummary 6 64 2 0)))
+  , ("link-ok",
+      case (callerGoodObject, calleeGoodObject) of
+        (Right caller, Right callee) ->
+          linkRelocObjects [caller, callee]
+            == Right (LinkSummary 2 3 2 1 1)
+        _ -> False)
+  , ("link-extract-caller",
+      fmap extractLinkUnit callerGoodObject
+        == Right (Right (LinkUnit 14
+          [ LinkSym "caller_fn" 1 1 0
+          , LinkSym "callee_fn" 1 0 0
+          , LinkSym "callee_var" 1 0 0
+          ]
+          [RelaEntry 2 3 26 0, RelaEntry 8 2 20 0])))
+  , ("link-unresolved",
+      case callerGoodObject of
+        Right caller -> linkRelocObjects [caller]
+          `failsWith` "unresolved UNDEF reference `callee_var`"
+        _ -> False)
+  , ("link-dup-global",
+      case calleeGoodObject of
+        Right callee -> linkRelocObjects [callee, callee]
+          `failsWith` "duplicate global symbol `callee_fn`"
+        _ -> False)
+  , ("link-no-inputs",
+      linkRelocObjects [] `failsWith` "no input objects")
+  , ("link-odd-addend-emit",
+      emitRelocObject
+        (callerGoodSpec { specRelas = [RelaEntry 2 3 26 1] })
+        `failsWith` "invalid relocation addend")
+  , ("link-odd-addend-file",
+      case callerGoodObject of
+        Right caller -> fmap verifyRelocObject
+          (patchBytes caller [(callerRelaOff + 23, 0x01)])
+          `failsWith2` "invalid relocation addend"
+        _ -> False)
+  , ("sibling-ok",
+      checkSiblingTailCall 160 (tailCall 160 "t") == Right ())
+  , ("sibling-zero-frame",
+      checkSiblingTailCall 0 (tailCall 160 "t")
+        `failsWith` "positive 8-aligned")
+  , ("sibling-misaligned-frame",
+      checkSiblingTailCall 100 (tailCall 100 "t")
+        `failsWith` "positive 8-aligned")
+  , ("sibling-conditional",
+      checkSiblingTailCall 160 [SAGHI r15 160, SBRCL 8 "t"]
+        `failsWith` "relaxed sibling")
+  , ("sibling-missing-branch",
+      checkSiblingTailCall 160 [SAGHI r15 160]
+        `failsWith` "relaxed sibling")
+  , ("sibling-partial-drop",
+      checkSiblingTailCall 160 (tailCall 80 "t")
+        `failsWith` "relaxed sibling")
+  , ("sibling-brasl-tail",
+      checkSiblingTailCall 160 [SAGHI r15 160, SBRASL r14 "t"]
+        `failsWith` "relaxed sibling")
+  , ("sibling-tailcall-count",
+      fmap (`readReg` 2) (runEntry linkTailKernel "main" [])
+        == Right 5)
+  , ("sibling-tailcall-sp",
+      fmap (`readReg` 15) (runEntry linkTailKernel "main" [])
+        == Right 0x8000)
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Slice 5 multi-function .eh_frame frame restore.
+-- ---------------------------------------------------------------------------
+
+-- | Caller plus callee programs: both carry the @%r14@ restore rule
+-- the unwinder needs to step across the call.
+multiProgCaller, multiProgCallee :: Either String [Word8]
+multiProgCaller = prologueProgram 224 [r6, r14, r15] []
+multiProgCallee = prologueProgram 160 [r6, r14] []
+
+-- | Caller plus callee @.eh_frame@: FDEs at @0x10000@\/64 and
+-- @0x10040@\/32, ascending and non-overlapping.
+multiEhFrame :: Either String [Word8]
+multiEhFrame = do
+  p1 <- multiProgCaller
+  p2 <- multiProgCallee
+  Right (emitEhFrame [(0x10000, 64, p1), (0x10040, 32, p2)])
+
+-- | Multi-function frame-restore checks over two FDEs.
+gMultiFde :: [Check]
+gMultiFde =
+  [ ("multifde-two-functions",
+      case multiEhFrame of
+        Right bytes -> verifyMultiFdeRestore 0x10000 0x60 bytes
+          == Right
+            [ (0x10000, (224, [(6, 22), (14, 14), (15, 13)]))
+            , (0x10040, (160, [(6, 14), (14, 6)]))
+            ]
+        _ -> False)
+  , ("multifde-decode-caller",
+      fmap decodeProgram multiProgCaller
+        == Right (Right (224, [(6, 22), (14, 14), (15, 13)])))
+  , ("multifde-decode-callee",
+      fmap decodeProgram multiProgCallee
+        == Right (Right (160, [(6, 14), (14, 6)])))
+  , ("multifde-single-rejected",
+      case multiProgCaller of
+        Right p1 -> verifyMultiFdeRestore 0x10000 0x40
+          (emitEhFrame [(0x10000, 64, p1)])
+          `failsWith` "at least two functions"
+        _ -> False)
+  , ("multifde-no-r14-rejected",
+      case prologueProgram 224 [r6] [] of
+        Right pNoRet ->
+          let bytes = emitEhFrame
+                [(0x10000, 64, pNoRet), (0x10040, 32, pNoRet)]
+          in verifyMultiFdeRestore 0x10000 0x60 bytes
+            `failsWith` "no %r14 restore rule"
+        _ -> False)
+  , ("multifde-dup-column",
+      checkFrameRestore [(224, [(14, 1), (14, 2)]), (160, [(6, 14), (14, 6)])]
+        `failsWith` "duplicate CFI column")
+  , ("multifde-bad-cie-pointer",
+      case multiEhFrame of
+        Right bytes ->
+          -- The FDE length prefix ends at @length cieRecord@; its
+          -- 4-byte CIE pointer follows immediately after.
+          let ptr = length cieRecord + 4
+              bad = take ptr bytes ++ [0, 0, 0, 1] ++ drop (ptr + 4) bytes
+          in verifyMultiFdeRestore 0x10000 0x60 bad
+            `failsWith` "references unknown CIE"
+        _ -> False)
+  , ("multifde-unsorted",
+      case (multiProgCaller, multiProgCallee) of
+        (Right p1, Right p2) -> verifyMultiFdeRestore 0x10000 0x60
+          (emitEhFrame [(0x10040, 32, p2), (0x10000, 64, p1)])
+          `failsWith` "unsorted or overlapping"
+        _ -> False)
+  , ("multifde-overlapping",
+      case (multiProgCaller, multiProgCallee) of
+        (Right p1, Right p2) -> verifyMultiFdeRestore 0x10000 0x80
+          (emitEhFrame [(0x10000, 64, p1), (0x10020, 32, p2)])
+          `failsWith` "unsorted or overlapping"
+        _ -> False)
+  , ("multifde-outside-text",
+      case (multiProgCaller, multiProgCallee) of
+        (Right p1, Right p2) -> verifyMultiFdeRestore 0x20000 0x60
+          (emitEhFrame [(0x10000, 64, p1), (0x10040, 32, p2)])
+          `failsWith` "FDE outside .text"
+        _ -> False)
+  , ("multifde-truncated",
+      -- A 28-byte record (8-aligned with its prefix) with a 1-byte
+      -- tail truncates mid-record.
+      verifyMultiFdeRestore 0x10000 0x60 [0x00, 0x00, 0x00, 0x1C, 0x00]
+        `failsWith` "truncated")
+  , ("multifde-cie-only",
+      verifyMultiFdeRestore 0x10000 0x60 cieRecord
+        `failsWith` "no FDE records")
+  ]
 
 -- ---------------------------------------------------------------------------
 -- File classification mode.
@@ -1132,10 +1478,53 @@ dumpPltGood path = case pltGoodObject of
     putStrLn ("DUMP-OK " ++ path)
     return True
 
+-- | Write the canonical caller object for the python triad.
+dumpCallerGood :: FilePath -> IO Bool
+dumpCallerGood path = case callerGoodObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-caller-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
+-- | Write the canonical callee object for the python triad.
+dumpCalleeGood :: FilePath -> IO Bool
+dumpCalleeGood path = case calleeGoodObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-callee-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
+-- | Link two object files on stdout: @LINK-OK@ with the summary, or
+-- @LINK-REJECT@ with the first linker complaint. Never crashes:
+-- unreadable files classify as rejects.
+linkFiles :: FilePath -> FilePath -> IO ()
+linkFiles a b = go `catch` readReject
+  where
+    go = do
+      x <- B.readFile a
+      y <- B.readFile b
+      case linkRelocObjects [x, y] of
+        Right s -> putStrLn ("LINK-OK " ++ a ++ " " ++ b
+          ++ " units=" ++ show (linkUnits s)
+          ++ " defined=" ++ show (linkDefined s)
+          ++ " resolved=" ++ show (linkResolved s)
+          ++ " plt=" ++ show (linkPltRefs s)
+          ++ " got=" ++ show (linkGotRefs s))
+        Left err -> putStrLn ("LINK-REJECT " ++ a ++ " " ++ b ++ ": " ++ err)
+    readReject :: IOException -> IO ()
+    readReject _ = putStrLn ("LINK-REJECT " ++ a ++ " " ++ b ++ ": unreadable file")
+
 allChecks :: [Check]
 allChecks = gRelocNumbers ++ gAtomic ++ gTLS ++ gVector
   ++ gBranch ++ gDwarf ++ gElfReloc
   ++ gFPReg ++ gFrame ++ gDispatch
+  ++ gExtInt ++ gLink ++ gMultiFde
 
 runSuite :: IO Bool
 runSuite = do
@@ -1161,9 +1550,16 @@ main = do
     ("--dump-plt-good" : path : _) -> do
       ok <- dumpPltGood path
       if ok then return () else exitFailure
+    ("--dump-caller-good" : path : _) -> do
+      ok <- dumpCallerGood path
+      if ok then return () else exitFailure
+    ("--dump-callee-good" : path : _) -> do
+      ok <- dumpCalleeGood path
+      if ok then return () else exitFailure
+    ("--link" : a : b : _) -> linkFiles a b
     _ -> if any ("--" `isPrefixOf`) args
       then do
-        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good/--dump-plt-good are supported)"
+        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good/--dump-plt-good/--dump-caller-good/--dump-callee-good/--link are supported)"
         exitFailure
       else case args of
         [] -> do
