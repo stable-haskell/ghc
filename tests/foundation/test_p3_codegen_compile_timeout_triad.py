@@ -31,6 +31,39 @@ Negative (-) legs: corrupt/adversarial assemblies through the same buffered
 path fail closed -- duplicates, path escapes, missing entry records, and
 the invalid-rebuild case refuse with no partial publish and byte-preserved
 previous output.
+
+Second defect (same P3 codeGen cluster, O2 lane): ``--trace-phases`` on the
+``codeGen/should_compile:massive_array`` reproducer (0.8MB JSTG, one 18k-node
+binder nested ~2000 deep around a 500-element literal array) shows
+``opt-jstg`` at ~104s wall against the 30s per-test deadline while every
+other stage is ~1s. Bisection over the default pass spec isolates
+``constructor-specialize`` (~65s alone; every other pass < 1s): its three
+analyzers (satellite-use scan, free variables, use counting) copied the
+in-scope binder-key set at every case/let/closure boundary, so one analyzer
+sweep over a depth-d nest paid O(d) copies per visited node -- over a minute
+with zero rewrites fired. The fix threads one reference-counted scope
+(``Scope``: push on entry, pop on exit; see Note [Refcounted analyzer
+scope]) through all three analyzers: every contains-check answers exactly
+as the copied set did, so analyzer decisions -- and hence every rewrite --
+are unchanged, while one sweep costs O(1) amortized per node (~0.6s on the
+same reproducer, ~26x faster end to end). No test names, no thresholds, no
+pass-list changes: purely the accidental copies removed.
+
+Regression leg: the scope type, its Note cross-reference, and the absence
+of per-boundary set copies (``new HashSet<>(shadowed|rhsScope|inner)``) and
+of the copy helper in ``ConstructorSpecializePass.java``.
+
+Positive (+) legs: a generated Prelude-only deeply-nested program (nested
+constructor lets, the same shape that stalled) compiles through
+``constructor-specialize`` well under the pre-fix stall (timing bound with
+wide headroom over the fixed latency), and the same document compiled with
+the pass off (``none``) versus on carries byte-identical ``.class`` entries
+(semantics preserved on the no-rewrite shape; only the nondeterministic
+manifest ordering may vary and is not compared).
+
+Negative (-) legs: corrupt/adversarial optimizer inputs through the same
+pass fail closed -- a truncated JSTG document and an unknown pass name both
+refuse with a non-zero exit and publish no output.
 """
 
 import hashlib
@@ -236,6 +269,172 @@ class BufferedAssemblyLiveTest(unittest.TestCase):
             self.assertNotEqual(retry.returncode, 0)
             self.assertEqual(out.read_bytes(), before,
                              "failed rebuild must preserve previous bytes")
+
+
+CSPASS = (REPO / "jvm" / "compiler" / "src" / "ghcjvm" / "compiler"
+          / "opt" / "ConstructorSpecializePass.java")
+
+# Pre-fix the constructor-specialize pass alone measured ~65s wall on the
+# deep-nest reproducer shape here (full default pipeline ~104s); post-fix
+# the same shape compiles in ~1s. The bound keeps wide headroom over the
+# fixed latency while failing the old stall outright.
+CSPASS_WALL_BOUND_S = 25.0
+
+# Depth of the generated nested-let reproducer: deep enough that the old
+# per-boundary set copies stall (quadratic in depth), shallow enough that
+# the fixed pass answers in about a second.
+NEST_DEPTH = 500
+
+
+def _deep_nest_hs(depth=NEST_DEPTH):
+    # Prelude-only nested constructor lets: each level binds a boxed pair
+    # (a satellite candidate) used exactly once by the next level, so the
+    # analyzer sweeps traverse the full depth with nothing to rewrite --
+    # the same no-rewrite deep-nest shape as the massive_array stall.
+    lines = ["module Main (main) where", "main :: IO ()"]
+    expr = "print (fst t%d)" % (depth - 1)
+    for i in range(depth - 1, -1, -1):
+        if i == 0:
+            rhs = "(0 :: Int, 0 :: Int)"
+        else:
+            rhs = "(%d :: Int, t%d)" % (i, i - 1)
+        expr = "let t%d = %s in %s" % (i, rhs, expr)
+    lines.append("main = " + expr)
+    return "\n".join(lines) + "\n"
+
+
+class ConstructorSpecializeScopeSourceTest(unittest.TestCase):
+    """Regression legs for the refcounted analyzer scope (sources only)."""
+
+    def test_regression_scope_note_and_cross_reference(self):
+        # Regression: the algorithmic invariant lives in a named Note with
+        # a mechanical cross-reference, per the Note discipline.
+        text = CSPASS.read_text(encoding="utf-8")
+        self.assertIn("Note [Refcounted analyzer scope]", text)
+        self.assertIn("See Note [Refcounted analyzer scope]", text)
+
+    def test_regression_scope_type_present(self):
+        # Regression: one shared refcounted scope threads the analyzers.
+        text = CSPASS.read_text(encoding="utf-8")
+        self.assertIn("final class Scope", text)
+        self.assertIn("void pushAll", text)
+        self.assertIn("void popAll", text)
+
+    def test_regression_no_per_boundary_set_copies(self):
+        # Regression: no analyzer boundary copies the scope set anymore;
+        # per-node analyzer work is O(1) amortized instead of O(scope).
+        text = CSPASS.read_text(encoding="utf-8")
+        self.assertNotIn("new HashSet<>(shadowed)", text)
+        self.assertNotIn("new HashSet<>(rhsScope)", text)
+        self.assertNotIn("new HashSet<>(inner)", text)
+        self.assertNotIn("extend(new HashSet", text)
+        self.assertNotIn("extend(rhsScope", text)
+
+    def test_regression_analyzers_share_binder_keys(self):
+        # Regression: the analyzers build push/pop key lists through one
+        # helper instead of per-boundary set arithmetic.
+        text = CSPASS.read_text(encoding="utf-8")
+        self.assertIn("binderKeys(", text)
+        self.assertIn("Scope shadowed", text)
+        self.assertNotIn("Set<String> shadowed", text)
+
+
+@unittest.skipUnless(_have_toolchain(),
+                     "scope-fix live legs need java, the built "
+                     "frontend+jvm classes, and the bcprov dep jar")
+class ConstructorSpecializeScopeLiveTest(unittest.TestCase):
+    """Live legs: generated deep-nest document through the fixed pass."""
+
+    def _export_doc(self, root):
+        jstg_dir = root / "jstg"
+        jstg_dir.mkdir()
+        main_hs = root / "Main.hs"
+        main_hs.write_text(_deep_nest_hs(), encoding="utf-8")
+        fe = _run([FRONTEND, "--jstg-out", jstg_dir, main_hs],
+                  root, 300)
+        self.assertEqual(fe.returncode, 0, fe.stderr)
+        docs = sorted(jstg_dir.glob("*.jstg.json"))
+        self.assertTrue(docs, "frontend produced no JSTG document")
+        return docs[0]
+
+    def _compile(self, root, doc, out_name, spec):
+        cp = os.pathsep.join(
+            [str(COMPILER_CLASSES), str(RTS_CLASSES), str(BCPROV)])
+        out = root / out_name
+        proc = _run(["java", "-Xmx1g",
+                     "-cp", cp, "ghcjvm.compiler.Main",
+                     "--opt-jstg=%s" % spec,
+                     "--jar", out, doc],
+                    root, 300)
+        return proc, out
+
+    @staticmethod
+    def _classes(jar_path):
+        entries = {}
+        with zipfile.ZipFile(jar_path) as jar:
+            for name in jar.namelist():
+                if name.endswith(".class"):
+                    entries[name] = jar.read(name)
+        return entries
+
+    def test_positive_deep_nest_beats_prefix_stall(self):
+        # Positive (+): the reproducer shape that stalled ~65s in the pass
+        # alone (full pipeline ~104s) before the fix now compiles with
+        # wide margin under that floor.
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            doc = self._export_doc(root)
+            start = time.perf_counter()
+            proc, out = self._compile(root, doc, "deep.jar",
+                                      "constructor-specialize")
+            wall = time.perf_counter() - start
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertTrue(out.is_file())
+            self.assertLess(
+                wall, CSPASS_WALL_BOUND_S,
+                "deep-nest pass took %.1fs (pre-fix stall: ~65s)" % wall)
+
+    def test_positive_pass_preserves_class_bytes(self):
+        # Positive (+): on this no-rewrite deep-nest shape the pass must be
+        # semantics-preserving -- identical .class bytes with the pass off
+        # (``none``) versus on. Manifest ordering is nondeterministic and
+        # is not compared, only class content.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            doc = self._export_doc(root)
+            proc_off, out_off = self._compile(root, doc, "off.jar", "none")
+            self.assertEqual(proc_off.returncode, 0, proc_off.stderr)
+            proc_on, out_on = self._compile(
+                root, doc, "on.jar", "constructor-specialize")
+            self.assertEqual(proc_on.returncode, 0, proc_on.stderr)
+            self.assertEqual(self._classes(out_off), self._classes(out_on))
+
+    def test_negative_truncated_doc_refuses_without_publish(self):
+        # Negative (-): a corrupt (truncated) JSTG document refuses closed
+        # and publishes no output.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            doc = self._export_doc(root)
+            bad = root / "bad.jstg.json"
+            bad.write_bytes(doc.read_bytes()[:100])
+            proc, out = self._compile(root, bad, "bad.jar",
+                                      "constructor-specialize")
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertFalse(out.exists(),
+                             "refused compile must not publish a JAR")
+
+    def test_negative_unknown_pass_refuses_without_publish(self):
+        # Negative (-): an adversarial unknown pass name refuses closed
+        # instead of silently compiling with a different pipeline.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            doc = self._export_doc(root)
+            proc, out = self._compile(root, doc, "bogus.jar",
+                                      "does-not-exist-pass")
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertFalse(out.exists(),
+                             "refused compile must not publish a JAR")
 
 
 if __name__ == "__main__":

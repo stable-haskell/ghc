@@ -810,9 +810,76 @@ public final class ConstructorSpecializePass implements JstgPass {
   }
 
   /**
+   * Note [Refcounted analyzer scope]
+   * The three JSTG analyzers in this pass (the satellite-use scan below,
+   * free variables, and use counting) walk arbitrarily deep case/let/closure
+   * nests to decide whether a rewrite fires. Each boundary used to copy the
+   * whole in-scope binder-key set, so one sweep over a depth-d nest paid O(d)
+   * set copies per visited node. They now thread one shared refcounted
+   * {@link Scope}: push binder keys on entry, pop the same keys on exit in
+   * {@code try/finally}. A key is in scope exactly when its count is
+   * positive, so every contains-answer matches the copied set it replaces;
+   * analyzer decisions, and hence every rewrite, are unchanged, while one
+   * sweep costs O(1) amortized per node.
+   */
+  private static final class Scope {
+    private final Map<String, Integer> counts = new HashMap<>();
+
+    boolean contains(String key) {
+      return counts.getOrDefault(key, 0) > 0;
+    }
+
+    void push(String key) {
+      counts.merge(key, 1, Integer::sum);
+    }
+
+    void pushAll(List<String> keys) {
+      for (String k : keys) {
+        push(k);
+      }
+    }
+
+    void pop(String key) {
+      Integer n = counts.get(key);
+      if (n == null) {
+        return;
+      }
+      if (n <= 1) {
+        counts.remove(key);
+      } else {
+        counts.put(key, n - 1);
+      }
+    }
+
+    void popAll(List<String> keys) {
+      for (String k : keys) {
+        pop(k);
+      }
+    }
+  }
+
+  private static List<String> binderKeys(List<Binder> binders) {
+    List<String> keys = new ArrayList<>(binders.size());
+    for (Binder b : binders) {
+      keys.add(b.id().key());
+    }
+    return keys;
+  }
+
+  private static List<String> bindKeys(List<Bind> binds) {
+    List<String> keys = new ArrayList<>(binds.size());
+    for (Bind b : binds) {
+      keys.add(b.binder().id().key());
+    }
+    return keys;
+  }
+
+  /**
    * Count satellite uses. {@code inRhs} marks bind RHSs (a same-key bind
    * shadows); {@code scrutineeUse} records a use as a case scrutinee
    * outside any closure.
+   *
+   * <p>See Note [Refcounted analyzer scope].
    */
   private static void scanSatUses(Rhs rhs, Set<String> keys,
       Map<String, Integer> counts, Map<String, Boolean> underClosure,
@@ -824,12 +891,20 @@ public final class ConstructorSpecializePass implements JstgPass {
           underClosure.put(f.key(), true);
         }
       }
-      scanSatUsesExpr(c.body(), keys, counts, underClosure, scrutineeUse,
-          extend(new HashSet<>(), c.args()), true);
+      Scope shadowed = new Scope();
+      List<String> argKeys = binderKeys(c.args());
+      shadowed.pushAll(argKeys);
+      try {
+        scanSatUsesExpr(c.body(), keys, counts, underClosure, scrutineeUse,
+            shadowed, true);
+      } finally {
+        shadowed.popAll(argKeys);
+      }
     } else if (rhs instanceof ConRhs cr) {
+      Scope shadowed = new Scope();
       for (Arg a : cr.args()) {
         countArg(a, keys, counts, underClosure, scrutineeUse, true, false,
-            new HashSet<>());
+            shadowed);
       }
     }
   }
@@ -837,12 +912,14 @@ public final class ConstructorSpecializePass implements JstgPass {
   private static void scanSatUses(Expr e, Set<String> keys,
       Map<String, Integer> counts, Map<String, Boolean> underClosure,
       Map<String, Boolean> scrutineeUse, boolean underCl) {
-    scanSatUsesExpr(e, keys, counts, underClosure, scrutineeUse, new HashSet<>(), underCl);
+    // See Note [Refcounted analyzer scope].
+    scanSatUsesExpr(e, keys, counts, underClosure, scrutineeUse, new Scope(), underCl);
   }
 
   private static void scanSatUsesExpr(Expr e, Set<String> keys,
       Map<String, Integer> counts, Map<String, Boolean> underClosure,
-      Map<String, Boolean> scrutineeUse, Set<String> shadowed, boolean underCl) {
+      Map<String, Boolean> scrutineeUse, Scope shadowed, boolean underCl) {
+    // See Note [Refcounted analyzer scope].
     if (e instanceof App a) {
       if (!shadowed.contains(a.fun().key()) && keys.contains(a.fun().key())) {
         counts.merge(a.fun().key(), 1, Integer::sum);
@@ -869,48 +946,86 @@ public final class ConstructorSpecializePass implements JstgPass {
     }
     if (e instanceof CaseE ce) {
       scanScrutinee(ce.scrut(), keys, counts, underClosure, scrutineeUse, shadowed, underCl);
-      Set<String> inner = new HashSet<>(shadowed);
-      inner.add(ce.binder().id().key());
-      for (Alt a : ce.alts()) {
-        Set<String> alt = new HashSet<>(inner);
-        for (Binder bd : a.binders()) {
-          alt.add(bd.id().key());
+      String caseKey = ce.binder().id().key();
+      shadowed.push(caseKey);
+      try {
+        for (Alt a : ce.alts()) {
+          List<String> altKeys = binderKeys(a.binders());
+          shadowed.pushAll(altKeys);
+          try {
+            scanSatUsesExpr(a.rhs(), keys, counts, underClosure, scrutineeUse, shadowed, underCl);
+          } finally {
+            shadowed.popAll(altKeys);
+          }
         }
-        scanSatUsesExpr(a.rhs(), keys, counts, underClosure, scrutineeUse, alt, underCl);
+      } finally {
+        shadowed.pop(caseKey);
       }
       return;
     }
     if (e instanceof LetE l) {
-      Set<String> rhsScope = new HashSet<>(shadowed);
       if (l.rec()) {
-        for (Bind b : l.binds()) {
-          rhsScope.add(b.binder().id().key());
-        }
-      }
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure c) {
-          for (Ident f : c.free()) {
-            if (!rhsScope.contains(f.key()) && keys.contains(f.key())) {
-              counts.merge(f.key(), 1, Integer::sum);
-              underClosure.put(f.key(), true);
+        List<String> allKeys = bindKeys(l.binds());
+        shadowed.pushAll(allKeys);
+        try {
+          for (Bind b : l.binds()) {
+            if (b.rhs() instanceof Closure c) {
+              for (Ident f : c.free()) {
+                if (!shadowed.contains(f.key()) && keys.contains(f.key())) {
+                  counts.merge(f.key(), 1, Integer::sum);
+                  underClosure.put(f.key(), true);
+                }
+              }
+              List<String> argKeys = binderKeys(c.args());
+              shadowed.pushAll(argKeys);
+              try {
+                scanSatUsesExpr(c.body(), keys, counts, underClosure, scrutineeUse,
+                    shadowed, true);
+              } finally {
+                shadowed.popAll(argKeys);
+              }
+            } else if (b.rhs() instanceof ConRhs cr) {
+              for (Arg a : cr.args()) {
+                countArg(a, keys, counts, underClosure, scrutineeUse, true, false, shadowed);
+              }
             }
           }
-          scanSatUsesExpr(c.body(), keys, counts, underClosure, scrutineeUse,
-              extend(rhsScope, c.args()), true);
-        } else if (b.rhs() instanceof ConRhs cr) {
-          for (Arg a : cr.args()) {
-            countArg(a, keys, counts, underClosure, scrutineeUse, true, false, rhsScope);
+          scanSatUsesExpr(l.body(), keys, counts, underClosure, scrutineeUse, shadowed, underCl);
+        } finally {
+          shadowed.popAll(allKeys);
+        }
+      } else {
+        List<String> pushed = new ArrayList<>();
+        try {
+          for (Bind b : l.binds()) {
+            if (b.rhs() instanceof Closure c) {
+              for (Ident f : c.free()) {
+                if (!shadowed.contains(f.key()) && keys.contains(f.key())) {
+                  counts.merge(f.key(), 1, Integer::sum);
+                  underClosure.put(f.key(), true);
+                }
+              }
+              List<String> argKeys = binderKeys(c.args());
+              shadowed.pushAll(argKeys);
+              try {
+                scanSatUsesExpr(c.body(), keys, counts, underClosure, scrutineeUse,
+                    shadowed, true);
+              } finally {
+                shadowed.popAll(argKeys);
+              }
+            } else if (b.rhs() instanceof ConRhs cr) {
+              for (Arg a : cr.args()) {
+                countArg(a, keys, counts, underClosure, scrutineeUse, true, false, shadowed);
+              }
+            }
+            shadowed.push(b.binder().id().key());
+            pushed.add(b.binder().id().key());
           }
-        }
-        if (!l.rec()) {
-          rhsScope.add(b.binder().id().key());
+          scanSatUsesExpr(l.body(), keys, counts, underClosure, scrutineeUse, shadowed, underCl);
+        } finally {
+          shadowed.popAll(pushed);
         }
       }
-      Set<String> body = new HashSet<>(shadowed);
-      for (Bind b : l.binds()) {
-        body.add(b.binder().id().key());
-      }
-      scanSatUsesExpr(l.body(), keys, counts, underClosure, scrutineeUse, body, underCl);
       return;
     }
     if (e instanceof TickE t) {
@@ -918,17 +1033,9 @@ public final class ConstructorSpecializePass implements JstgPass {
     }
   }
 
-  private static Set<String> extend(Set<String> base, List<Binder> args) {
-    Set<String> out = new HashSet<>(base);
-    for (Binder b : args) {
-      out.add(b.id().key());
-    }
-    return out;
-  }
-
   private static void scanScrutinee(Expr s, Set<String> keys,
       Map<String, Integer> counts, Map<String, Boolean> underClosure,
-      Map<String, Boolean> scrutineeUse, Set<String> shadowed, boolean underCl) {
+      Map<String, Boolean> scrutineeUse, Scope shadowed, boolean underCl) {
     if (s instanceof App a && a.args().isEmpty()
         && !shadowed.contains(a.fun().key()) && keys.contains(a.fun().key())) {
       counts.merge(a.fun().key(), 1, Integer::sum);
@@ -945,7 +1052,8 @@ public final class ConstructorSpecializePass implements JstgPass {
   private static void countArg(Arg arg, Set<String> keys,
       Map<String, Integer> counts, Map<String, Boolean> underClosure,
       Map<String, Boolean> scrutineeUse, boolean underCl, boolean scrut,
-      Set<String> shadowed) {
+      Scope shadowed) {
+    // See Note [Refcounted analyzer scope].
     if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
         && keys.contains(v.id().key())) {
       counts.merge(v.id().key(), 1, Integer::sum);
@@ -1052,25 +1160,36 @@ public final class ConstructorSpecializePass implements JstgPass {
   // ---------------------------------------------------------- free variables
 
   private static Set<String> freeVars(Expr e) {
+    // See Note [Refcounted analyzer scope].
     Set<String> out = new HashSet<>();
-    freeVarsInto(e, out, new HashSet<>());
+    freeVarsInto(e, out, new Scope());
     return out;
   }
 
   private static Set<String> freeVarsAlts(Binder binder, List<Alt> alts) {
+    // See Note [Refcounted analyzer scope].
     Set<String> out = new HashSet<>();
-    for (Alt a : alts) {
-      Set<String> shadowed = new HashSet<>();
-      shadowed.add(binder.id().key());
-      for (Binder bd : a.binders()) {
-        shadowed.add(bd.id().key());
+    Scope shadowed = new Scope();
+    String caseKey = binder.id().key();
+    shadowed.push(caseKey);
+    try {
+      for (Alt a : alts) {
+        List<String> altKeys = binderKeys(a.binders());
+        shadowed.pushAll(altKeys);
+        try {
+          freeVarsInto(a.rhs(), out, shadowed);
+        } finally {
+          shadowed.popAll(altKeys);
+        }
       }
-      freeVarsInto(a.rhs(), out, shadowed);
+    } finally {
+      shadowed.pop(caseKey);
     }
     return out;
   }
 
-  private static void freeVarsInto(Expr e, Set<String> out, Set<String> shadowed) {
+  private static void freeVarsInto(Expr e, Set<String> out, Scope shadowed) {
+    // See Note [Refcounted analyzer scope].
     if (e instanceof App a) {
       if (!shadowed.contains(a.fun().key())) {
         out.add(a.fun().key());
@@ -1100,52 +1219,86 @@ public final class ConstructorSpecializePass implements JstgPass {
     }
     if (e instanceof CaseE ce) {
       freeVarsInto(ce.scrut(), out, shadowed);
-      Set<String> inner = new HashSet<>(shadowed);
-      inner.add(ce.binder().id().key());
-      for (Alt a : ce.alts()) {
-        Set<String> alt = new HashSet<>(inner);
-        for (Binder bd : a.binders()) {
-          alt.add(bd.id().key());
+      String caseKey = ce.binder().id().key();
+      shadowed.push(caseKey);
+      try {
+        for (Alt a : ce.alts()) {
+          List<String> altKeys = binderKeys(a.binders());
+          shadowed.pushAll(altKeys);
+          try {
+            freeVarsInto(a.rhs(), out, shadowed);
+          } finally {
+            shadowed.popAll(altKeys);
+          }
         }
-        freeVarsInto(a.rhs(), out, alt);
+      } finally {
+        shadowed.pop(caseKey);
       }
       return;
     }
     if (e instanceof LetE l) {
-      Set<String> rhsScope = new HashSet<>(shadowed);
       if (l.rec()) {
-        for (Bind b : l.binds()) {
-          rhsScope.add(b.binder().id().key());
-        }
-      }
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure cl) {
-          for (Ident f : cl.free()) {
-            if (!rhsScope.contains(f.key())) {
-              out.add(f.key());
+        List<String> allKeys = bindKeys(l.binds());
+        shadowed.pushAll(allKeys);
+        try {
+          for (Bind b : l.binds()) {
+            if (b.rhs() instanceof Closure cl) {
+              for (Ident f : cl.free()) {
+                if (!shadowed.contains(f.key())) {
+                  out.add(f.key());
+                }
+              }
+              List<String> argKeys = binderKeys(cl.args());
+              shadowed.pushAll(argKeys);
+              try {
+                freeVarsInto(cl.body(), out, shadowed);
+              } finally {
+                shadowed.popAll(argKeys);
+              }
+            } else if (b.rhs() instanceof ConRhs cr) {
+              for (Arg arg : cr.args()) {
+                if (arg instanceof VarArg v && !shadowed.contains(v.id().key())) {
+                  out.add(v.id().key());
+                }
+              }
             }
           }
-          Set<String> inner = new HashSet<>(rhsScope);
-          for (Binder bd : cl.args()) {
-            inner.add(bd.id().key());
-          }
-          freeVarsInto(cl.body(), out, inner);
-        } else if (b.rhs() instanceof ConRhs cr) {
-          for (Arg arg : cr.args()) {
-            if (arg instanceof VarArg v && !rhsScope.contains(v.id().key())) {
-              out.add(v.id().key());
+          freeVarsInto(l.body(), out, shadowed);
+        } finally {
+          shadowed.popAll(allKeys);
+        }
+      } else {
+        List<String> pushed = new ArrayList<>();
+        try {
+          for (Bind b : l.binds()) {
+            if (b.rhs() instanceof Closure cl) {
+              for (Ident f : cl.free()) {
+                if (!shadowed.contains(f.key())) {
+                  out.add(f.key());
+                }
+              }
+              List<String> argKeys = binderKeys(cl.args());
+              shadowed.pushAll(argKeys);
+              try {
+                freeVarsInto(cl.body(), out, shadowed);
+              } finally {
+                shadowed.popAll(argKeys);
+              }
+            } else if (b.rhs() instanceof ConRhs cr) {
+              for (Arg arg : cr.args()) {
+                if (arg instanceof VarArg v && !shadowed.contains(v.id().key())) {
+                  out.add(v.id().key());
+                }
+              }
             }
+            shadowed.push(b.binder().id().key());
+            pushed.add(b.binder().id().key());
           }
-        }
-        if (!l.rec()) {
-          rhsScope.add(b.binder().id().key());
+          freeVarsInto(l.body(), out, shadowed);
+        } finally {
+          shadowed.popAll(pushed);
         }
       }
-      Set<String> body = new HashSet<>(shadowed);
-      for (Bind b : l.binds()) {
-        body.add(b.binder().id().key());
-      }
-      freeVarsInto(l.body(), out, body);
       return;
     }
     if (e instanceof TickE t) {
@@ -1153,7 +1306,8 @@ public final class ConstructorSpecializePass implements JstgPass {
     }
   }
 
-  private static long countUses(Expr e, String key, Set<String> shadowed) {
+  private static long countUses(Expr e, String key, Scope shadowed) {
+    // See Note [Refcounted analyzer scope].
     if (e instanceof App a) {
       long n = (!shadowed.contains(a.fun().key()) && a.fun().key().equals(key)) ? 1 : 0;
       for (Arg arg : a.args()) {
@@ -1186,46 +1340,79 @@ public final class ConstructorSpecializePass implements JstgPass {
     }
     if (e instanceof CaseE ce) {
       long n = countUses(ce.scrut(), key, shadowed);
-      Set<String> inner = new HashSet<>(shadowed);
-      inner.add(ce.binder().id().key());
-      for (Alt a : ce.alts()) {
-        Set<String> alt = new HashSet<>(inner);
-        for (Binder bd : a.binders()) {
-          alt.add(bd.id().key());
+      String caseKey = ce.binder().id().key();
+      shadowed.push(caseKey);
+      try {
+        for (Alt a : ce.alts()) {
+          List<String> altKeys = binderKeys(a.binders());
+          shadowed.pushAll(altKeys);
+          try {
+            n += countUses(a.rhs(), key, shadowed);
+          } finally {
+            shadowed.popAll(altKeys);
+          }
         }
-        n += countUses(a.rhs(), key, alt);
+      } finally {
+        shadowed.pop(caseKey);
       }
       return n;
     }
     if (e instanceof LetE l) {
       long n = 0;
-      Set<String> rhsScope = new HashSet<>(shadowed);
       if (l.rec()) {
-        for (Bind b : l.binds()) {
-          rhsScope.add(b.binder().id().key());
+        List<String> allKeys = bindKeys(l.binds());
+        shadowed.pushAll(allKeys);
+        try {
+          for (Bind b : l.binds()) {
+            if (b.rhs() instanceof Closure cl) {
+              List<String> argKeys = binderKeys(cl.args());
+              shadowed.pushAll(argKeys);
+              try {
+                n += countUses(cl.body(), key, shadowed);
+              } finally {
+                shadowed.popAll(argKeys);
+              }
+            } else if (b.rhs() instanceof ConRhs cr) {
+              for (Arg arg : cr.args()) {
+                if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+                    && v.id().key().equals(key)) {
+                  n++;
+                }
+              }
+            }
+          }
+          n += countUses(l.body(), key, shadowed);
+        } finally {
+          shadowed.popAll(allKeys);
         }
+        return n;
       }
       for (Bind b : l.binds()) {
         if (b.rhs() instanceof Closure cl) {
-          Set<String> inner = new HashSet<>(rhsScope);
-          for (Binder bd : cl.args()) {
-            inner.add(bd.id().key());
+          List<String> argKeys = binderKeys(cl.args());
+          shadowed.pushAll(argKeys);
+          try {
+            n += countUses(cl.body(), key, shadowed);
+          } finally {
+            shadowed.popAll(argKeys);
           }
-          n += countUses(cl.body(), key, inner);
         } else if (b.rhs() instanceof ConRhs cr) {
           for (Arg arg : cr.args()) {
-            if (arg instanceof VarArg v && !rhsScope.contains(v.id().key())
+            if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
                 && v.id().key().equals(key)) {
               n++;
             }
           }
         }
       }
-      Set<String> body = new HashSet<>(shadowed);
-      for (Bind b : l.binds()) {
-        body.add(b.binder().id().key());
+      List<String> bodyKeys = bindKeys(l.binds());
+      shadowed.pushAll(bodyKeys);
+      try {
+        n += countUses(l.body(), key, shadowed);
+      } finally {
+        shadowed.popAll(bodyKeys);
       }
-      return n + countUses(l.body(), key, body);
+      return n;
     }
     if (e instanceof TickE t) {
       return countUses(t.body(), key, shadowed);
@@ -1297,7 +1484,8 @@ public final class ConstructorSpecializePass implements JstgPass {
   }
 
   private static boolean selfRefers(Expr e, String key) {
-    return countUses(e, key, new HashSet<>()) > 0;
+    // See Note [Refcounted analyzer scope].
+    return countUses(e, key, new Scope()) > 0;
   }
 
   // ---------------------------------------------------------- freshening
