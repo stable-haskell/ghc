@@ -1,36 +1,36 @@
 {
  "attribution": {
-  "cold_spawn_s": 0.352,
-  "cold_start_share": 0.067,
+  "cold_spawn_s": 0.162,
+  "cold_start_share": 0.107,
   "deadline_s": 30.0,
-  "median_stage_a_s": 1.143,
-  "median_stage_b_s": 4.074,
+  "median_stage_a_s": 0.465,
+  "median_stage_b_s": 1.052,
   "phase_totals_s": {
-   "admission": 0.019,
+   "admission": 0.014,
    "agree": 0.0,
-   "binding-admission": 7.334,
-   "codegen-compile": 2.65,
-   "codegen-construct": 0.305,
-   "compile": 19.502,
+   "binding-admission": 1.636,
+   "codegen-compile": 1.189,
+   "codegen-construct": 0.165,
+   "compile": 4.6,
    "entry-merge": 0.0,
-   "entry-record": 0.0,
-   "manifest": 0.087,
-   "module": 10.729,
-   "opt-jstg": 6.727,
-   "parse": 1.782,
-   "read": 0.086,
-   "total": 21.737,
-   "write-jar": 1.518
+   "entry-record": 0.001,
+   "manifest": 0.024,
+   "module": 3.058,
+   "opt-jstg": 1.118,
+   "parse": 0.325,
+   "read": 0.016,
+   "total": 5.63,
+   "write-jar": 0.901
   },
   "reasons": [
-   "median single-module frontend 1.14s + lowering/emission/verify 4.07s = 5.22s wall",
-   "stage-A scaling fit over real-corpus sizes: quadratic (linear R^2=0.135, quad R^2=0.925)",
-   "cold java spawn 0.18s; every compile pays >=2 JVM/process starts (validator + lowering)",
-   "stage-B scaling fit over real-corpus sizes: linear (linear R^2=0.692, quad R^2=0.731)",
-   "one frontend invocation over 6 modules: 2.45s vs 6.41s summed singles (marginal 0.41s/module)",
-   "single-module total 5.22s is 5.8x under the 30s per-test deadline: multi-module builds multiply cold starts; individual slow tests need per-test traces"
+   "median single-module frontend 0.47s + lowering/emission/verify 1.05s = 1.52s wall",
+   "stage-A scaling fit over real-corpus sizes: constant (linear R^2=0.145, quad R^2=0.456)",
+   "cold java spawn 0.08s; every compile pays >=2 JVM/process starts (validator + lowering)",
+   "stage-B scaling fit over real-corpus sizes: linear (linear R^2=0.538, quad R^2=0.786)",
+   "one frontend invocation over 6 modules: 0.99s vs 3.62s summed singles (marginal 0.17s/module)",
+   "single-module total 1.52s is 19.8x under the 30s per-test deadline: multi-module builds multiply cold starts; individual slow tests need per-test traces"
   ],
-  "single_module_total_s": 5.217,
+  "single_module_total_s": 1.517,
   "verdict": "multi-module-suspect"
  },
  "fixtures": {
@@ -79,28 +79,28 @@
    "compiler_jars_found": true,
    "frontend_found": true,
    "java_found": true,
-   "java_version_median_s": 0.176,
+   "java_version_median_s": 0.081,
    "java_version_runs": [
     {
      "exit": 0,
      "status": "ok",
      "stderr_tail": "openjdk version \"25.0.4.1\" 2026-08-18 LTS\nOpenJDK Runtime Environment Temurin-25.0.4.1+1 (build 25.0.4.1+1-LTS)\nOpenJDK 64-Bit Server VM Temurin-25.0.4.1+1 (build 25.0.4.1+1-LTS, mixed mode, sharing)\n",
      "stdout_tail": "",
-     "wall_s": 0.176
+     "wall_s": 0.195
     },
     {
      "exit": 0,
      "status": "ok",
      "stderr_tail": "openjdk version \"25.0.4.1\" 2026-08-18 LTS\nOpenJDK Runtime Environment Temurin-25.0.4.1+1 (build 25.0.4.1+1-LTS)\nOpenJDK 64-Bit Server VM Temurin-25.0.4.1+1 (build 25.0.4.1+1-LTS, mixed mode, sharing)\n",
      "stdout_tail": "",
-     "wall_s": 0.079
+     "wall_s": 0.081
     },
     {
      "exit": 0,
      "status": "ok",
      "stderr_tail": "openjdk version \"25.0.4.1\" 2026-08-18 LTS\nOpenJDK Runtime Environment Temurin-25.0.4.1+1 (build 25.0.4.1+1-LTS)\nOpenJDK 64-Bit Server VM Temurin-25.0.4.1+1 (build 25.0.4.1+1-LTS, mixed mode, sharing)\n",
      "stdout_tail": "",
-     "wall_s": 0.216
+     "wall_s": 0.08
     }
    ]
   },
@@ -118,32 +118,32 @@
      "status": "ok",
      "stderr_tail": "",
      "stdout_tail": "",
-     "wall_s": 1.212
+     "wall_s": 1.724
     },
     "stage_b": {
      "exit": 0,
      "jar_bytes": 1365,
      "phases_s": {
-      "admission:program": 0.002,
+      "admission:program": 0.007,
       "agree:program": 0.0,
-      "binding-admission:main:ControlSameBA": 0.017,
-      "codegen-compile:main:ControlSameBA": 0.28,
-      "codegen-construct:main:ControlSameBA": 0.034,
-      "compile:program": 0.663,
+      "binding-admission:main:ControlSameBA": 0.136,
+      "codegen-compile:main:ControlSameBA": 0.038,
+      "codegen-construct:main:ControlSameBA": 0.033,
+      "compile:program": 0.373,
       "entry-merge:main:ControlSameBA": 0.0,
       "entry-record:program": 0.0,
-      "manifest:main:ControlSameBA": 0.037,
-      "module:main:ControlSameBA": 0.548,
-      "opt-jstg:ControlSameBA.jstg.json": 0.055,
-      "parse:ControlSameBA.jstg.json": 0.053,
+      "manifest:main:ControlSameBA": 0.006,
+      "module:main:ControlSameBA": 0.223,
+      "opt-jstg:ControlSameBA.jstg.json": 0.065,
+      "parse:ControlSameBA.jstg.json": 0.026,
       "read:ControlSameBA.jstg.json": 0.002,
-      "total:program": 0.743,
-      "write-jar:ControlSameBA.jar": 0.063
+      "total:program": 0.433,
+      "write-jar:ControlSameBA.jar": 0.045
      },
      "status": "ok",
-     "stderr_tail": "0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":63466542,\"elapsed_ns\":741537417,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":13760920,\"identity\":\"ControlSameBA.jar\",\"phase\":\"write-jar\"}\n{\"attempt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":743360541,\"elapsed_ns\":743811250,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":14285208,\"identity\":\"program\",\"phase\":\"total\"}\n",
+     "stderr_tail": "0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":45046875,\"elapsed_ns\":430947042,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":13760920,\"identity\":\"ControlSameBA.jar\",\"phase\":\"write-jar\"}\n{\"attempt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":432911125,\"elapsed_ns\":433098875,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":14301608,\"identity\":\"program\",\"phase\":\"total\"}\n",
      "stdout_tail": "",
-     "wall_s": 0.931
+     "wall_s": 0.743
     },
     "test_id": "corpus:frontend/test/scope/ControlSameBA.hs"
    },
@@ -160,32 +160,32 @@
      "status": "ok",
      "stderr_tail": "",
      "stdout_tail": "",
-     "wall_s": 0.802
+     "wall_s": 0.465
     },
     "stage_b": {
      "exit": 0,
      "jar_bytes": 1942,
      "phases_s": {
-      "admission:program": 0.002,
+      "admission:program": 0.001,
       "agree:program": 0.0,
-      "binding-admission:main:ReproAlias": 2.32,
-      "codegen-compile:main:ReproAlias": 0.179,
-      "codegen-construct:main:ReproAlias": 0.008,
-      "compile:program": 3.034,
+      "binding-admission:main:ReproAlias": 0.407,
+      "codegen-compile:main:ReproAlias": 0.313,
+      "codegen-construct:main:ReproAlias": 0.006,
+      "compile:program": 0.832,
       "entry-merge:main:ReproAlias": 0.0,
       "entry-record:program": 0.0,
-      "manifest:main:ReproAlias": 0.003,
-      "module:main:ReproAlias": 2.514,
-      "opt-jstg:ReproAlias.jstg.json": 0.254,
-      "parse:ReproAlias.jstg.json": 0.232,
-      "read:ReproAlias.jstg.json": 0.026,
-      "total:program": 3.772,
-      "write-jar:ReproAlias.jar": 0.613
+      "manifest:main:ReproAlias": 0.002,
+      "module:main:ReproAlias": 0.733,
+      "opt-jstg:ReproAlias.jstg.json": 0.075,
+      "parse:ReproAlias.jstg.json": 0.019,
+      "read:ReproAlias.jstg.json": 0.002,
+      "total:program": 0.908,
+      "write-jar:ReproAlias.jar": 0.06
      },
      "status": "ok",
-     "stderr_tail": ",\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":613194625,\"elapsed_ns\":3767386791,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":37878168,\"identity\":\"ReproAlias.jar\",\"phase\":\"write-jar\"}\n{\"attempt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":3771856583,\"elapsed_ns\":3772058791,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":37878168,\"identity\":\"program\",\"phase\":\"total\"}\n",
+     "stderr_tail": "t\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":59864875,\"elapsed_ns\":903664667,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":37878168,\"identity\":\"ReproAlias.jar\",\"phase\":\"write-jar\"}\n{\"attempt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":908431792,\"elapsed_ns\":908613042,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":37878168,\"identity\":\"program\",\"phase\":\"total\"}\n",
      "stdout_tail": "",
-     "wall_s": 4.074
+     "wall_s": 1.035
     },
     "test_id": "corpus:frontend/test/scope/ReproAlias.hs"
    },
@@ -202,32 +202,32 @@
      "status": "ok",
      "stderr_tail": "",
      "stdout_tail": "",
-     "wall_s": 0.676
+     "wall_s": 0.214
     },
     "stage_b": {
      "exit": 0,
-     "jar_bytes": 3304,
+     "jar_bytes": 3307,
      "phases_s": {
       "admission:program": 0.001,
       "agree:program": 0.0,
-      "binding-admission:main:StabEval": 1.684,
-      "codegen-compile:main:StabEval": 0.344,
-      "codegen-construct:main:StabEval": 0.051,
-      "compile:program": 2.991,
+      "binding-admission:main:StabEval": 0.393,
+      "codegen-compile:main:StabEval": 0.249,
+      "codegen-construct:main:StabEval": 0.007,
+      "compile:program": 0.772,
       "entry-merge:main:StabEval": 0.0,
       "entry-record:program": 0.0,
-      "manifest:main:StabEval": 0.003,
-      "module:main:StabEval": 2.159,
-      "opt-jstg:StabEval.jstg.json": 0.325,
-      "parse:StabEval.jstg.json": 0.336,
-      "read:StabEval.jstg.json": 0.035,
-      "total:program": 3.332,
-      "write-jar:StabEval.jar": 0.228
+      "manifest:main:StabEval": 0.002,
+      "module:main:StabEval": 0.655,
+      "opt-jstg:StabEval.jstg.json": 0.075,
+      "parse:StabEval.jstg.json": 0.035,
+      "read:StabEval.jstg.json": 0.003,
+      "total:program": 0.957,
+      "write-jar:StabEval.jar": 0.158
      },
      "status": "ok",
-     "stderr_tail": ":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":228282250,\"elapsed_ns\":3326670500,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":42072472,\"identity\":\"StabEval.jar\",\"phase\":\"write-jar\"}\n{\"attempt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":3331848958,\"elapsed_ns\":3332068250,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":42072472,\"identity\":\"program\",\"phase\":\"total\"}\n",
+     "stderr_tail": "pt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":158023125,\"elapsed_ns\":952748917,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":42072472,\"identity\":\"StabEval.jar\",\"phase\":\"write-jar\"}\n{\"attempt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":957488208,\"elapsed_ns\":957683208,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":42072472,\"identity\":\"program\",\"phase\":\"total\"}\n",
      "stdout_tail": "",
-     "wall_s": 3.603
+     "wall_s": 1.052
     },
     "test_id": "corpus:conformance/stable/StableEval/StabEval.hs"
    },
@@ -244,32 +244,32 @@
      "status": "ok",
      "stderr_tail": "",
      "stdout_tail": "",
-     "wall_s": 1.143
+     "wall_s": 0.246
     },
     "stage_b": {
      "exit": 0,
      "jar_bytes": 3089,
      "phases_s": {
-      "admission:program": 0.002,
+      "admission:program": 0.001,
       "agree:program": 0.0,
-      "binding-admission:main:D": 0.138,
-      "codegen-compile:main:D": 0.425,
-      "codegen-construct:main:D": 0.029,
-      "compile:program": 1.359,
+      "binding-admission:main:D": 0.019,
+      "codegen-compile:main:D": 0.155,
+      "codegen-construct:main:D": 0.092,
+      "compile:program": 0.459,
       "entry-merge:main:D": 0.0,
       "entry-record:program": 0.0,
-      "manifest:main:D": 0.005,
-      "module:main:D": 0.619,
-      "opt-jstg:D.jstg.json": 0.382,
-      "parse:D.jstg.json": 0.337,
-      "read:D.jstg.json": 0.014,
-      "total:program": 1.43,
-      "write-jar:D.jar": 0.022
+      "manifest:main:D": 0.004,
+      "module:main:D": 0.278,
+      "opt-jstg:D.jstg.json": 0.11,
+      "parse:D.jstg.json": 0.062,
+      "read:D.jstg.json": 0.004,
+      "total:program": 0.832,
+      "write-jar:D.jar": 0.332
      },
      "status": "ok",
-     "stderr_tail": "attempt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":22454833,\"elapsed_ns\":1429000541,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":17955224,\"identity\":\"D.jar\",\"phase\":\"write-jar\"}\n{\"attempt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":1430279125,\"elapsed_ns\":1430496083,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":17955224,\"identity\":\"program\",\"phase\":\"total\"}\n",
+     "stderr_tail": "{\"attempt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":331962750,\"elapsed_ns\":816433292,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":17955224,\"identity\":\"D.jar\",\"phase\":\"write-jar\"}\n{\"attempt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":832107792,\"elapsed_ns\":832462792,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":17955224,\"identity\":\"program\",\"phase\":\"total\"}\n",
      "stdout_tail": "",
-     "wall_s": 2.052
+     "wall_s": 0.974
     },
     "test_id": "corpus:conformance/stable/StableCycle/D.hs"
    },
@@ -286,32 +286,32 @@
      "status": "ok",
      "stderr_tail": "",
      "stdout_tail": "",
-     "wall_s": 0.798
+     "wall_s": 0.463
     },
     "stage_b": {
      "exit": 0,
-     "jar_bytes": 4918,
+     "jar_bytes": 4915,
      "phases_s": {
-      "admission:program": 0.008,
+      "admission:program": 0.003,
       "agree:program": 0.0,
-      "binding-admission:main:StableSelf": 2.946,
-      "codegen-compile:main:StableSelf": 0.753,
-      "codegen-construct:main:StableSelf": 0.01,
-      "compile:program": 4.526,
+      "binding-admission:main:StableSelf": 0.608,
+      "codegen-compile:main:StableSelf": 0.214,
+      "codegen-construct:main:StableSelf": 0.011,
+      "compile:program": 1.005,
       "entry-merge:main:StableSelf": 0.0,
-      "entry-record:program": 0.0,
-      "manifest:main:StableSelf": 0.004,
-      "module:main:StableSelf": 3.718,
-      "opt-jstg:StableSelf.jstg.json": 0.662,
-      "parse:StableSelf.jstg.json": 0.126,
-      "read:StableSelf.jstg.json": 0.005,
-      "total:program": 5.042,
-      "write-jar:StableSelf.jar": 0.476
+      "entry-record:program": 0.001,
+      "manifest:main:StableSelf": 0.003,
+      "module:main:StableSelf": 0.844,
+      "opt-jstg:StableSelf.jstg.json": 0.103,
+      "parse:StableSelf.jstg.json": 0.05,
+      "read:StableSelf.jstg.json": 0.002,
+      "total:program": 1.255,
+      "write-jar:StableSelf.jar": 0.235
      },
      "status": "ok",
-     "stderr_tail": ",\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":476088208,\"elapsed_ns\":5041176833,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":45218200,\"identity\":\"StableSelf.jar\",\"phase\":\"write-jar\"}\n{\"attempt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":5041686125,\"elapsed_ns\":5043114500,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":45218200,\"identity\":\"program\",\"phase\":\"total\"}\n",
+     "stderr_tail": ",\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":235384875,\"elapsed_ns\":1254045292,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":45218200,\"identity\":\"StableSelf.jar\",\"phase\":\"write-jar\"}\n{\"attempt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":1255343458,\"elapsed_ns\":1255519000,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":45218200,\"identity\":\"program\",\"phase\":\"total\"}\n",
      "stdout_tail": "",
-     "wall_s": 5.336
+     "wall_s": 1.395
     },
     "test_id": "corpus:conformance/stable/StableSelf/StableSelf.hs"
    },
@@ -328,32 +328,32 @@
      "status": "ok",
      "stderr_tail": "",
      "stdout_tail": "",
-     "wall_s": 1.783
+     "wall_s": 0.504
     },
     "stage_b": {
      "exit": 0,
      "jar_bytes": 3604,
      "phases_s": {
-      "admission:program": 0.004,
+      "admission:program": 0.001,
       "agree:program": 0.0,
-      "binding-admission:main:GhcJvm.Frontend.Json": 0.229,
-      "codegen-compile:main:GhcJvm.Frontend.Json": 0.669,
-      "codegen-construct:main:GhcJvm.Frontend.Json": 0.173,
-      "compile:program": 6.929,
+      "binding-admission:main:GhcJvm.Frontend.Json": 0.073,
+      "codegen-compile:main:GhcJvm.Frontend.Json": 0.22,
+      "codegen-construct:main:GhcJvm.Frontend.Json": 0.016,
+      "compile:program": 1.159,
       "entry-merge:main:GhcJvm.Frontend.Json": 0.0,
       "entry-record:program": 0.0,
-      "manifest:main:GhcJvm.Frontend.Json": 0.035,
-      "module:main:GhcJvm.Frontend.Json": 1.171,
-      "opt-jstg:GhcJvm.Frontend.Json.jstg.json": 5.049,
-      "parse:GhcJvm.Frontend.Json.jstg.json": 0.698,
-      "read:GhcJvm.Frontend.Json.jstg.json": 0.004,
-      "total:program": 7.418,
-      "write-jar:Json.jar": 0.116
+      "manifest:main:GhcJvm.Frontend.Json": 0.007,
+      "module:main:GhcJvm.Frontend.Json": 0.325,
+      "opt-jstg:GhcJvm.Frontend.Json.jstg.json": 0.69,
+      "parse:GhcJvm.Frontend.Json.jstg.json": 0.133,
+      "read:GhcJvm.Frontend.Json.jstg.json": 0.003,
+      "total:program": 1.245,
+      "write-jar:Json.jar": 0.071
      },
      "status": "ok",
-     "stderr_tail": "mpt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":116077417,\"elapsed_ns\":7411403209,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":10313008,\"identity\":\"Json.jar\",\"phase\":\"write-jar\"}\n{\"attempt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":7418023375,\"elapsed_ns\":7418250917,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":10313008,\"identity\":\"program\",\"phase\":\"total\"}\n",
+     "stderr_tail": "empt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":70669375,\"elapsed_ns\":1243155375,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":10363184,\"identity\":\"Json.jar\",\"phase\":\"write-jar\"}\n{\"attempt\":0,\"compiler_phase\":\"end\",\"duration_kind\":\"inclusive_nonadditive\",\"duration_ns\":1244726667,\"elapsed_ns\":1244913750,\"heap_committed_bytes\":538968064,\"heap_max_bytes\":1073741824,\"heap_used_bytes\":10363184,\"identity\":\"program\",\"phase\":\"total\"}\n",
      "stdout_tail": "",
-     "wall_s": 7.946
+     "wall_s": 1.457
     },
     "test_id": "corpus:frontend/src/GhcJvm/Frontend/Json.hs"
    }
@@ -364,19 +364,19 @@
    "status": "ok",
    "stderr_tail": "",
    "stdout_tail": "ias.o )\n[5 of 6] Compiling StabEval         ( /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4/conformance/stable/StableEval/StabEval.hs, /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4/conformance/stable/StableEval/StabEval.o )\n[6 of 6] Compiling StableSelf       ( /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4/conformance/stable/StableSelf/StableSelf.hs, /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4/conformance/stable/StableSelf/StableSelf.o )\n",
-   "wall_s": 2.454
+   "wall_s": 0.993
   },
   "scaling": {
    "stage_a_frontend": {
     "points": 6,
-    "r2_linear": 0.135,
-    "r2_quadratic": 0.925,
-    "verdict": "quadratic"
+    "r2_linear": 0.145,
+    "r2_quadratic": 0.456,
+    "verdict": "constant"
    },
    "stage_b_lowering": {
     "points": 6,
-    "r2_linear": 0.692,
-    "r2_quadratic": 0.731,
+    "r2_linear": 0.538,
+    "r2_quadratic": 0.786,
     "verdict": "linear"
    }
   },
@@ -386,14 +386,14 @@
     "status": "ok",
     "stderr_tail": "",
     "stdout_tail": "42\n",
-    "wall_s": 0.329
+    "wall_s": 0.06
    },
    "javac": {
     "exit": 0,
     "status": "ok",
     "stderr_tail": "",
     "stdout_tail": "",
-    "wall_s": 3.792
+    "wall_s": 0.934
    }
   }
  },
@@ -403,26 +403,22 @@
   "facet_run": "matrix:f57e700085:jvm-temurin:O2",
   "per_suite_cluster_counts": {
    "codeGen": 161,
-   "numeric": 66,
-   "rts": 8,
-   "typecheck": 135
+   "numeric": 66
   },
   "sample": [
    "codeGen/should_run:CCallConv",
-   "typecheck/should_compile:T17343",
    "numeric/should_run:CarryOverflow",
-   "rts/T13287:T13287",
    "codeGen/should_run:CallConv",
-   "typecheck/should_compile:tc159",
    "numeric/should_run:FloatFnInverses",
-   "rts/continuations:T23513"
+   "codeGen/should_run:CgStaticPointers",
+   "numeric/should_run:IntegerToFloat",
+   "codeGen/should_run:CgStaticPointersNoFullLazyness",
+   "numeric/should_run:NumDecimals"
   ],
-  "store": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4/docs/reports/testsuite-pixel-normal.json",
+  "store": "docs/reports/testsuite-pixel-normal.json",
   "suites": [
    "codeGen",
-   "typecheck",
-   "numeric",
-   "rts"
+   "numeric"
   ],
   "target": "jvm-temurin",
   "way": "O2"

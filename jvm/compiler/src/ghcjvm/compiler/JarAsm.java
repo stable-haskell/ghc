@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -257,8 +258,17 @@ public final class JarAsm {
     Path tmp =
         Files.createTempFile(parent, outJar.getFileName() + ".", ".tmp");
     try {
+      // Buffered file sink for the zip stream: a real assembly merges
+      // thousands of entries (RTS classes plus dependency jars), and an
+      // unbuffered file channel pays a sub-kilobyte write syscall per
+      // deflate flush -- ~20s wall on a real RTS+bcprov install against
+      // a 30s per-test compile deadline. Buffering changes only write
+      // chunking, never entry bytes, order, times, or level, so the
+      // artifact stays byte-identical while every lane (cold child and
+      // resident in-process) drops the stall.
       try (OutputStream os = Files.newOutputStream(tmp);
-          ZipOutputStream zip = new ZipOutputStream(os)) {
+          OutputStream buffered = new BufferedOutputStream(os, 1 << 20);
+          ZipOutputStream zip = new ZipOutputStream(buffered)) {
         writeEntry(zip, MANIFEST_PATH, manifestBytes());
         for (Map.Entry<String, byte[]> e : entries.entrySet()) {
           writeEntry(zip, e.getKey(), e.getValue());
