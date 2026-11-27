@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -63,6 +64,20 @@ import java.util.concurrent.ConcurrentHashMap;
  * attributed byte. Thunk/PAP/fun-value allocations stay later work (the
  * same boundary the compiler's constructor charge documents), never
  * fabricated.
+ *
+ * <p>Slice 7 bounds deep recursion and profiling memory (budget): stacks
+ * deeper than {@link CostCentreStack#MAX_PATH_DEPTH} record their
+ * cycle-compressed form ({@link CostCentreStack#compressedPath}) in the
+ * per-path counters instead of a raw multi-thousand-section key; the
+ * live maps refuse new keys past {@link #MAX_LIVE_CENTRES} /
+ * {@link #MAX_LIVE_PATHS} (existing keys still update, so hot centres
+ * never starve); {@code -xc} renders at most {@link #MAX_XC_FRAMES}
+ * frames before naming the remainder. {@link #snapshotCompressedPaths}
+ * aggregates the recorded paths by cycle core and {@link
+ * #writeLiveProfCycleReport} renders the indented cycle-compressed
+ * call-graph section, so mutual recursion reads as one
+ * {@code " (recursive)"} row. Shallow stacks and the Slice-6 tree writer
+ * are unchanged.
  *
  * <p>Slice 6 records per-path attribution ({@link #notePathEntry}, fed by
  * every {@link CostCentreStack} push/install with the resulting CCS):
@@ -159,6 +174,38 @@ public final class ProfReportEmitter {
   public static final String PROF_OUTPUT_PROPERTY = "ghcjvm.rts.profOutput";
 
   /**
+   * Slice-7 {@code +RTS -p} memory budget: the live per-centre map
+   * refuses new keys past this many centres (existing keys still
+   * update, so hot centres never starve). Fail-closed and silent: a
+   * profiled program with more distinct centres than this still runs
+   * correctly and attributes its hot paths. The bound is approximate
+   * under concurrent fibers (two racers may both admit one key), never
+   * below it by more than the racing writers. See Note [Cost-Centre
+   * Stacks and -xc Exception Traces] in {@link CostCentreStack}.
+   */
+  public static final int MAX_LIVE_CENTRES = 4096;
+
+  /**
+   * Slice-7 {@code +RTS -p} memory budget for the per-path map: the live
+   * call-graph counters refuse new path keys past this many paths
+   * (existing keys still update). Same fail-closed, silent, approximate
+   * contract as {@link #MAX_LIVE_CENTRES}. Deep stacks additionally
+   * compress past {@link CostCentreStack#MAX_PATH_DEPTH}, so recursion
+   * occupies one short key instead of many long ones.
+   */
+  public static final int MAX_LIVE_PATHS = 4096;
+
+  /**
+   * Slice-7 {@code +RTS -xc} frame budget: the exception backtrace renders
+   * at most this many Haskell frames innermost-first, then names the
+   * remainder in one {@code "... (N more Haskell frames)"} line, so a
+   * 10,000-deep recursive raise cannot flood stderr. Deterministic for
+   * equal states. See Note [Cost-Centre Stacks and -xc Exception Traces]
+   * in {@link CostCentreStack}.
+   */
+  public static final int MAX_XC_FRAMES = 128;
+
+  /**
    * Live per-centre attribution counters, keyed by interned
    * {@link CostCentreStack.CostCentre}. Each cell is
    * {@code [ticks, allocBytes, entries]}. Written only by
@@ -186,7 +233,13 @@ public final class ProfReportEmitter {
       return;
     }
     long alloc = Math.max(0L, allocBytes);
-    long[] cell = LIVE.computeIfAbsent(cc, k -> new long[3]);
+    long[] cell = LIVE.get(cc);
+    if (cell == null) {
+      if (LIVE.size() >= MAX_LIVE_CENTRES) {
+        return;
+      }
+      cell = LIVE.computeIfAbsent(cc, k -> new long[3]);
+    }
     synchronized (cell) {
       cell[0]++;
       cell[1] += alloc;
@@ -244,8 +297,14 @@ public final class ProfReportEmitter {
       return;
     }
     long alloc = Math.max(0L, allocBytes);
-    String path = ccs.ccsPath();
-    long[] cell = PATHS.computeIfAbsent(path, k -> new long[3]);
+    String path = pathKeyOf(ccs);
+    long[] cell = PATHS.get(path);
+    if (cell == null) {
+      if (PATHS.size() >= MAX_LIVE_PATHS) {
+        return;
+      }
+      cell = PATHS.computeIfAbsent(path, k -> new long[3]);
+    }
     synchronized (cell) {
       cell[0]++;
       cell[1] += alloc;
@@ -266,10 +325,38 @@ public final class ProfReportEmitter {
     if (!RtsSwitchPoints.isProfilingEnabled() || ccs == null || ccs.isEmpty() || bytes <= 0) {
       return;
     }
-    long[] cell = PATHS.computeIfAbsent(ccs.ccsPath(), k -> new long[3]);
+    String path = pathKeyOf(ccs);
+    long[] cell = PATHS.get(path);
+    if (cell == null) {
+      if (PATHS.size() >= MAX_LIVE_PATHS) {
+        return;
+      }
+      cell = PATHS.computeIfAbsent(path, k -> new long[3]);
+    }
     synchronized (cell) {
       cell[1] += bytes;
     }
+  }
+
+  /**
+   * Slice-7 per-path counter key: the raw path for shallow stacks, the
+   * cycle-compressed path once the stack grows past {@link
+   * CostCentreStack#MAX_PATH_DEPTH}. Both {@link #notePathEntry} and
+   * {@link #notePathAlloc} route through this, so ticks and alloc bytes
+   * for one deep stack always land on the same key. Never null for a
+   * non-empty stack.
+   *
+   * <p>Boundary (documented, not faked): for a self-recursive centre the
+   * compressed key coincides with the raw depth-1 key (both spell the
+   * lone centre), so the depth-1 prefix tick merges into the compressed
+   * row. That is correct aggregation — one displayed row for one
+   * centre — not double counting.
+   */
+  private static String pathKeyOf(CostCentreStack ccs) {
+    if (ccs.depth() > CostCentreStack.MAX_PATH_DEPTH) {
+      return ccs.compressedPath();
+    }
+    return ccs.ccsPath();
   }
 
   /**
@@ -320,6 +407,38 @@ public final class ProfReportEmitter {
         }
       }
       out.add(new PathSample(path, depth, ticks, alloc, entries));
+    }
+    out.sort(Comparator.comparingLong(PathSample::ticks).reversed()
+        .thenComparing(Comparator.comparingLong(PathSample::allocBytes).reversed())
+        .thenComparing(PathSample::path));
+    return out;
+  }
+
+  /**
+   * A deterministic snapshot of the live per-path counters aggregated by
+   * cycle core (Slice 7): every recorded raw path is compressed with
+   * {@link CostCentreStack#compressCcsPath} and its ticks, alloc bytes,
+   * and entries are summed into the compressed key, so a mutual
+   * recursion observed as many raw rotations reads as one
+   * {@code " (recursive)"} row. Sorted with the same order contract as
+   * {@link #snapshotPaths} (ticks desc, then alloc desc, then path asc).
+   * Empty when nothing was recorded. The returned list is a copy.
+   */
+  public static List<PathSample> snapshotCompressedPaths() {
+    List<PathSample> raw = snapshotPaths();
+    Map<String, long[]> agg = new LinkedHashMap<>();
+    for (PathSample s : raw) {
+      String key = CostCentreStack.compressCcsPath(s.path());
+      long[] cell = agg.computeIfAbsent(key, k -> new long[3]);
+      cell[0] += s.ticks();
+      cell[1] += s.allocBytes();
+      cell[2] += s.entries();
+    }
+    List<PathSample> out = new ArrayList<>(agg.size());
+    for (Map.Entry<String, long[]> e : agg.entrySet()) {
+      long[] cell = e.getValue();
+      out.add(new PathSample(
+          e.getKey(), CostCentreStack.compressedDepth(e.getKey()), cell[0], cell[1], cell[2]));
     }
     out.sort(Comparator.comparingLong(PathSample::ticks).reversed()
         .thenComparing(Comparator.comparingLong(PathSample::allocBytes).reversed())
@@ -493,6 +612,58 @@ public final class ProfReportEmitter {
   }
 
   /**
+   * Write the Slice-7 cycle-compressed call-graph report over {@link
+   * #snapshotCompressedPaths}: fixed header (no timestamps), one row per
+   * compressed path sorted top-first (ticks desc, then alloc desc, then
+   * path asc) with {@code %TIME} / {@code %ALLOC} shares plus exact
+   * counts, indented two spaces per nesting level of the compressed
+   * core, then totals. Returns {@code false} and creates nothing when
+   * {@code +RTS -p} did not arm this runtime. An empty snapshot still
+   * writes a valid totals-only report (all zeros). Null inputs fail
+   * closed loudly. Two writes over unchanged counters render
+   * byte-identical text.
+   */
+  public static boolean writeLiveProfCycleReport(Path out, String progName) throws IOException {
+    if (!RtsSwitchPoints.isProfilingEnabled()) {
+      return false;
+    }
+    Objects.requireNonNull(out, "prof output path");
+    if (progName == null || progName.isEmpty()) {
+      throw new IllegalArgumentException("prof report needs a program name");
+    }
+    List<PathSample> sorted = snapshotCompressedPaths();
+    long totalTicks = 0;
+    long totalAlloc = 0;
+    long totalEntries = 0;
+    for (PathSample s : sorted) {
+      totalTicks += s.ticks();
+      totalAlloc += s.allocBytes();
+      totalEntries += s.entries();
+    }
+    StringBuilder sb = new StringBuilder();
+    sb.append("GHC-JVM live call-graph report (Slice 7, deterministic, entry-sampled, cycle-compressed)\n");
+    sb.append("program: ").append(progName).append('\n');
+    sb.append("CALL PATH\t%TIME\t%ALLOC\tTICKS\tALLOC(B)\tENTRIES\n");
+    for (PathSample s : sorted) {
+      double pctTime = totalTicks == 0 ? 0.0 : 100.0 * s.ticks() / totalTicks;
+      double pctAlloc = totalAlloc == 0 ? 0.0 : 100.0 * s.allocBytes() / totalAlloc;
+      sb.append("  ".repeat(Math.max(0, s.depth() - 1))).append(s.path()).append('\t')
+          .append(String.format(Locale.ROOT, "%.1f", pctTime)).append('\t')
+          .append(String.format(Locale.ROOT, "%.1f", pctAlloc)).append('\t')
+          .append(s.ticks()).append('\t').append(s.allocBytes()).append('\t')
+          .append(s.entries()).append('\n');
+    }
+    sb.append("TOTAL\t-\t100.0\t100.0\t").append(totalTicks).append('\t').append(totalAlloc)
+        .append('\t').append(totalEntries).append('\n');
+    Path parent = out.toAbsolutePath().getParent();
+    if (parent != null) {
+      Files.createDirectories(parent);
+    }
+    Files.writeString(out, sb.toString(), StandardCharsets.UTF_8);
+    return true;
+  }
+
+  /**
    * Emit the {@code +RTS -xc} uncaught-exception CCS backtrace to
    * {@code stderr} (the packaged-launcher seam behind
    * {@code TopHandler.report}): the same body as {@link #uncaughtReport}
@@ -584,6 +755,9 @@ public final class ProfReportEmitter {
    * {@code raiseAsync} semantics). Unstamped carriers (direct construction,
    * STM control, gate-OFF raises) fall back to the fiber's current CCS and
    * live frames, exactly the Slice-1 behavior.
+   *
+   * <p>Slice 7: at most {@link #MAX_XC_FRAMES} frames render; deeper
+   * stacks name the remainder in one trailing line.
    */
   public static Optional<String> xcTrace(Fiber f, HsException raised) {
     if (!RtsSwitchPoints.isXcEnabled() || f == null || raised == null) {
@@ -603,10 +777,16 @@ public final class ProfReportEmitter {
     }
     if (frames.isEmpty()) {
       sb.append("***   <no Haskell frames>\n");
-    } else {
+    } else if (frames.size() <= MAX_XC_FRAMES) {
       for (String name : frames) {
         sb.append("***   ").append(name).append('\n');
       }
+    } else {
+      for (int i = 0; i < MAX_XC_FRAMES; i++) {
+        sb.append("***   ").append(frames.get(i)).append('\n');
+      }
+      sb.append("***   ... (").append(frames.size() - MAX_XC_FRAMES)
+          .append(" more Haskell frames)\n");
     }
     return Optional.of(sb.toString());
   }

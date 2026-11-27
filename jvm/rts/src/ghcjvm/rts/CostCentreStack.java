@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -97,6 +99,20 @@ import java.util.concurrent.ConcurrentHashMap;
  *       two live ref slots under the top {@code Info}) fail closed with
  *       a fiber fault instead of an array-index throw, in every
  *       return/unwind/async leg.</li>
+ *   <li>Slice 7 bounds deep recursion and profiling memory (budget):
+ *       stacks deeper than {@link #MAX_PATH_DEPTH} record their
+ *       {@link #compressedPath} in the per-path counters instead of a
+ *       raw multi-thousand-section key — self-recursion collapses to
+ *       one section, mutual recursion to its cycle core plus
+ *       {@code " (recursive)"} — while the flat per-centre counters
+ *       stay depth-free and shallow stacks record raw paths exactly as
+ *       in Slice 6. The live maps refuse new keys past
+ *       {@link ProfReportEmitter#MAX_LIVE_CENTRES} /
+ *       {@link ProfReportEmitter#MAX_LIVE_PATHS} (existing keys still
+ *       update), and {@code -xc} renders at most
+ *       {@link ProfReportEmitter#MAX_XC_FRAMES} frames. {@code mask} /
+ *       {@code uninterruptibleMask} delivery keeps the handler-time CCS
+ *       exactly like Slice 6; the uninterruptible leg is covered too.</li>
  * </ul>
  *
  * <p>Fail-closed rules: null fibers, null centres, and null stacks make the
@@ -163,6 +179,17 @@ public final class CostCentreStack {
    * ({@link #enterPap}) attribute one node per inherited centre.
    */
   public static final long CCS_NODE_ALLOC_BYTES = 16L;
+
+  /**
+   * Slice-7 deep-recursion budget: per-path counter keys switch from the
+   * raw path to {@link #compressedPath} once a stack grows past this many
+   * centres, so a 10,000-deep recursive stack occupies one short key
+   * instead of a 10,000-section string. The flat per-centre counters are
+   * depth-free and unaffected; shallow stacks (the whole Slice-6 surface)
+   * keep recording raw paths. See Note [Cost-Centre Stacks and -xc
+   * Exception Traces].
+   */
+  public static final int MAX_PATH_DEPTH = 512;
 
   private final CostCentre head;
   private final CostCentreStack parent;
@@ -264,6 +291,94 @@ public final class CostCentreStack {
   @Override
   public String toString() {
     return ccsPath();
+  }
+
+  /**
+   * Deterministic cycle compression of one innermost-first CCS path
+   * string (sections split on {@code ':'}): collapse consecutive
+   * duplicate sections (self-recursion {@code M.f:M.f:...} becomes
+   * {@code M.f}), then, when the innermost section repeats later in the
+   * chain (mutual recursion {@code E.even:O.odd:E.even:...}), truncate at
+   * its second occurrence and append {@code " (recursive)"}. Paths with
+   * no repeat compress to themselves (idempotent: compressing an already
+   * compressed path is a fixed point, since the marker section never
+   * equals a plain section). {@code "<no-ccs>"} compresses to itself.
+   * Null or empty input fails closed loudly.
+   *
+   * <p>See Note [Cost-Centre Stacks and -xc Exception Traces].
+   */
+  public static String compressCcsPath(String path) {
+    if (path == null || path.isEmpty()) {
+      throw new IllegalArgumentException("cycle compression needs a path");
+    }
+    if ("<no-ccs>".equals(path)) {
+      return path;
+    }
+    return compressSections(Arrays.asList(path.split(":", -1)));
+  }
+
+  /**
+   * This stack's cycle-compressed path: {@link #compressCcsPath} applied
+   * to this stack without first materializing the raw multi-thousand
+   * character string, so deep recursion compresses in linear time. The
+   * empty stack renders {@code "<no-ccs>"}.
+   *
+   * <p>See Note [Cost-Centre Stacks and -xc Exception Traces].
+   */
+  public String compressedPath() {
+    if (isEmpty()) {
+      return "<no-ccs>";
+    }
+    List<String> sections = new ArrayList<>(depth);
+    for (CostCentreStack cur = this; cur != null && !cur.isEmpty(); cur = cur.parent) {
+      sections.add(cur.head.display());
+    }
+    return compressSections(sections);
+  }
+
+  /**
+   * Section count of a compressed path ({@link #compressCcsPath} output):
+   * one per {@code ':'}-separated core section; the {@code " (recursive)"}
+   * marker carries no section, and {@code "<no-ccs>"} counts 1. Null or
+   * empty input fails closed loudly.
+   *
+   * <p>See Note [Cost-Centre Stacks and -xc Exception Traces].
+   */
+  public static int compressedDepth(String compressed) {
+    if (compressed == null || compressed.isEmpty()) {
+      throw new IllegalArgumentException("compressed path needs a value");
+    }
+    String core = compressed;
+    int marker = core.indexOf(" (recursive)");
+    if (marker >= 0) {
+      core = core.substring(0, marker);
+    }
+    if (core.isEmpty()) {
+      throw new IllegalArgumentException("compressed path needs a core");
+    }
+    int depth = 1;
+    for (int i = 0; i < core.length(); i++) {
+      if (core.charAt(i) == ':') {
+        depth++;
+      }
+    }
+    return depth;
+  }
+
+  /** Shared core: dedupe consecutive repeats, then truncate cycles. */
+  private static String compressSections(List<String> innermostFirst) {
+    List<String> dedup = new ArrayList<>(innermostFirst.size());
+    for (String s : innermostFirst) {
+      if (dedup.isEmpty() || !dedup.get(dedup.size() - 1).equals(s)) {
+        dedup.add(s);
+      }
+    }
+    for (int j = 1; j < dedup.size(); j++) {
+      if (dedup.get(j).equals(dedup.get(0))) {
+        return String.join(":", dedup.subList(0, j)) + " (recursive)";
+      }
+    }
+    return String.join(":", dedup);
   }
 
   /** Master profiling gate: false unless {@code +RTS -p} (or tests) armed it. */
