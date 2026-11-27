@@ -16842,7 +16842,7 @@
       "default": "false",
       "production_reads": 66,
       "production_mentions": 0,
-      "test_refs": 458,
+      "test_refs": 459,
       "override_refs": 289,
       "hot_reads": 66,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1630",
@@ -20508,8 +20508,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 274,
-      "override_refs": 200,
+      "test_refs": 277,
+      "override_refs": 203,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -23424,12 +23424,18 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 6,
-      "override_refs": 7,
+      "test_refs": 8,
+      "override_refs": 10,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
+        {
+          "file": "scripts/run_crypto_ffm_probe.py",
+          "line": 468,
+          "role": "override",
+          "detail": "-D=true"
+        },
         {
           "file": "scripts/run_ffm_native_boundary_probe.py",
           "line": 347,
@@ -23453,6 +23459,18 @@
           "line": 40,
           "role": "override",
           "detail": "-D=true}"
+        },
+        {
+          "file": "tests/foundation/test_crypto_ffm_triad.py",
+          "line": 255,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_crypto_ffm_triad.py",
+          "line": 315,
+          "role": "override",
+          "detail": "-D=true"
         },
         {
           "file": "tests/foundation/test_ffm_native_boundary_triad.py",
