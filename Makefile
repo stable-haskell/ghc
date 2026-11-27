@@ -7622,6 +7622,18 @@ check-declscc-hsboot: ## Build and run the .hs-boot interface SCC breaker + incr
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-hsboot-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/declscc-hsboot-check" +RTS -N2 -M512m -RTS
 
+.PHONY: check-declscc-pkgcas-handoff
+check-declscc-pkgcas-handoff: ## Build and run the Boot-207 .pkg-cas chunk/interface manifest handoff suite (49 checks, CAS zero-copy reuse, permutation-identical digests)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/declscc-pkgcas-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers \
+	 -inative-hs/declscc -inative-hs/mstg -inative-hs/jstg \
+	  -main-is Main native-hs/declscc/DeclSccPkgCasHandoffCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-pkgcas-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-pkgcas-handoff-check"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/declscc-pkgcas-handoff-check" +RTS -N2 -M512m -RTS
+
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
 	@nix develop --offline --ignore-environment -c python3 scripts/run_native_vs_jvm_bench.py $(BENCH_ARGS)

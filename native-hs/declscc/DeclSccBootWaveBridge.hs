@@ -62,6 +62,10 @@ module DeclSccBootWaveBridge
   , bootReexportExpected
   , bootReexportDirect
   , verifyBootReexports
+  , bootPkgCasDescs207
+  , bootPkgCasExports207
+  , bootPkgCasSeals207
+  , verifyBootPkgCasCutover
   ) where
 
 import Data.List (sort)
@@ -73,6 +77,15 @@ import qualified Data.ByteString.Char8 as BSC
 
 import qualified AbiReusePlanner as Planner
 import qualified MstgCasHasher as Cas
+import DeclSccPkgCasHandoff
+  ( PkgCasHandoffReport
+  , SccIfaceDesc
+  , bootSccDesc
+  , sealModuleBoot
+  , splitModuleOcc
+  , verifyPkgCasCutover
+  )
+import DeclSccBootInterface (BootSeal (..))
 import DeclSccGranularCutoff
   ( DeclAbiRecord (..)
   , SccEditClass (..)
@@ -402,3 +415,53 @@ verifyBootReexports = do
       False ->
         Left "boot bridge: re-export chain does not seal the head hash"
       True -> Right pulled
+
+-- ------------------------------------------------------------ pkg-cas handoff
+
+-- | Split ABI plus sealed boot, arity, and exported-type digests for
+-- every boot declaration, derived deterministically from the wave
+-- ABI records: the @.pkg-cas@ chunk-handoff input.
+-- See Note [PkgCas Handoff] in 'DeclSccPkgCasHandoff'.
+bootPkgCasDescs207 :: Map String SccIfaceDesc
+bootPkgCasDescs207 =
+  Map.mapWithKey toDesc bootAbiRecords207
+  where
+    toDesc u rec =
+      bootSccDesc u (darIface rec) (darBody rec) (sealModuleBoot mo)
+      where
+        (mo, _occ) = splitModuleOcc u
+
+-- | Exported @(module, occurrence)@ symbol per boot SCC, split from
+-- its label: the duplicate-export refusal input. Every boot label
+-- carries its own symbol. See Note [PkgCas Handoff] in
+-- 'DeclSccPkgCasHandoff'.
+bootPkgCasExports207 :: Map String (String, String)
+bootPkgCasExports207 =
+  Map.mapWithKey toExport bootAbiRecords207
+  where
+    toExport u _rec = splitModuleOcc u
+
+-- | Sealed @.hs-boot@ loop-breaker hash per owning module: thirteen
+-- seals (twelve packages plus @Main@) shared by every SCC of the
+-- module. See Note [PkgCas Handoff] in 'DeclSccPkgCasHandoff'.
+bootPkgCasSeals207 :: [BootSeal]
+bootPkgCasSeals207 =
+  [ BootSeal mo (sealModuleBoot mo) | mo <- sort (Set.toList modules) ]
+  where
+    modules = Set.fromList [mo | u <- Map.keys bootAbiRecords207
+                                , let (mo, _occ) = splitModuleOcc u]
+
+-- | Full @.pkg-cas@ handoff cutover over the 207-node boot corpus:
+-- the candidate schedule must group exactly the canonical waves and
+-- the reuse plan must match the expected minimal set, with every
+-- reused SCC keeping a bit-identical chunk key (CAS zero-copy).
+-- See Note [PkgCas Handoff] in 'DeclSccPkgCasHandoff'.
+verifyBootPkgCasCutover ::
+  WavePlan
+  -> Map String SccIfaceDesc
+  -> [[String]]
+  -> Set String
+  -> Either String PkgCasHandoffReport
+verifyBootPkgCasCutover plan newDescs schedule expected =
+  verifyPkgCasCutover plan bootGraph207 bootPkgCasExports207
+    bootPkgCasDescs207 newDescs schedule expected
