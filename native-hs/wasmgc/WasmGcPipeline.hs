@@ -1,0 +1,401 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Batch 34 Slot 5A (Class M): canonical end-to-end
+-- @.hs -> MSTG -> WasmGC@ pipeline.
+--
+-- This module wires the real, pinned toolchain pieces into one
+-- end-to-end path over 'WasmGcPrograms' canonical MSTG 3.0 programs
+-- (no live runtimes and no hand-coded benchmark kernels, INV-TEST-004
+-- scope discipline):
+--
+-- * 'selectE2ePrograms' resolves the five canonical multi-function
+--   programs (fibonacci, tail-recursive sum, mutual tail recursion,
+--   algebraic tree allocation, list allocation) by name, failing
+--   closed when any is absent;
+-- * 'compileE2eProgram' runs the stock 6-pass MSTG optimizer
+--   ('MstgOpt') and the real MSTG 3.0 to WasmGC compiler
+--   ('MstgToWasmGc') on the selected program, then checks the AST
+--   module and the serialized bytes with the independent structural
+--   verifier ('WasmGcVerifier'), requiring the two summaries to
+--   agree;
+-- * 'censusTailCalls' \/ 'requireTailCalls' prove the tail-recursive
+--   programs actually lower to @return_call@ \/ @return_call_ref@
+--   sites (INV-STACK-001: no caller frame survives the jump);
+-- * 'linkE2eBinary' appends the complete linked-sections triple --
+--   the @name@ custom section, the @linking@ symbol table, and the
+--   @reloc.CODE@ \/ @reloc.DATA@ fixup sections -- behind the numeric
+--   sections (the byte verifier requires custom sections last), and
+--   'verifyLinkedBinary' re-verifies the linked bytes;
+-- * 'requireLinkSymbols' and 'linkUnitOf' close the static-link leg:
+--   the entry @main@ export symbol must be named in the linking
+--   table (a missing start\/export symbol fails closed), and each
+--   compiled unit yields a bounds-checked 'LinkUnit' (offsets inside
+--   the real code payload, indices inside the function space) ready
+--   for 'staticLinkUnits'.
+--
+-- Every failure carries the @e2e-pipeline:@ prefix, except refusals
+-- propagated unchanged from the descriptor slices they quote
+-- (@refuse-wasmgc:@, @verify-wasmgc:@, @link-section:@,
+-- @leb128:@).
+module WasmGcPipeline
+  ( E2eArtifact (..)
+  , canonicalE2eNames
+  , e2ePipelineErr
+  , selectE2ePrograms
+  , compileE2eProgram
+  , censusTailCalls
+  , requireTailCalls
+  , requireMainExport
+  , splitE2eSections
+  , codePayloadSize
+  , buildNameSection
+  , buildLinkSymbols
+  , linkE2eBinary
+  , verifyLinkedBinary
+  , requireLinkSymbols
+  , linkUnitOf
+  ) where
+
+import Data.List (find)
+import Data.Word (Word8, Word32)
+
+import qualified Data.ByteString as BS
+import Data.ByteString (ByteString)
+
+import MstgAst (wasmGcProfile)
+import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
+import MstgToWasmGc (compileModule)
+import WasmGcAst
+  ( Instr (..)
+  , WasmExport (..)
+  , WasmFunc (..)
+  , WasmModule (..)
+  , WasmModuleSummary (..)
+  , flattenTypes
+  , secCode
+  , wasmMagic
+  , wasmVersion
+  )
+import WasmGcBinaryWriter (writeWasm)
+import qualified WasmGcLeb128 as L
+import WasmGcLinkSection
+  ( LinkSymbol (..)
+  , LinkSymbolKind (..)
+  , LinkUnit (..)
+  , NameSection (..)
+  , RelocEntry (..)
+  , RelocSection (..)
+  , checkNameSection
+  , checkRelocSection
+  , encodeLinkingSection
+  , encodeNameSection
+  , encodeRelocSection
+  , relocCodeSectionName
+  , relocDataSectionName
+  , relocFunctionIndexLeb
+  )
+import WasmGcPrograms (WasmProgram (..), canonicalPrograms)
+import WasmGcVerifier (verifyWasmGcBytes, verifyWasmModule)
+
+-- ---------------------------------------------------------------------------
+-- Error prefix
+-- ---------------------------------------------------------------------------
+
+-- | Attach the @e2e-pipeline:@ prefix to any pipeline refusal.
+e2ePipelineErr :: String -> Either String a
+e2ePipelineErr msg = Left ("e2e-pipeline: " ++ msg)
+
+-- ---------------------------------------------------------------------------
+-- Program selection
+-- ---------------------------------------------------------------------------
+
+-- | The five canonical multi-function MSTG 3.0 programs this slice
+-- carries end to end: fibonacci (@fib20@), the tail-recursive
+-- accumulator sum (@tailsum100000@, the @return_call@ leg), mutual
+-- tail recursion (@mutualEvenOdd@), algebraic tree allocation
+-- (@adtTreeSum@) and list allocation (@listMapFold@).
+canonicalE2eNames :: [String]
+canonicalE2eNames =
+  ["fib20", "tailsum100000", "mutualEvenOdd", "adtTreeSum", "listMapFold"]
+
+-- | Resolve the canonical program set in 'canonicalE2eNames' order.
+-- A missing program fails closed: the slice never silently narrows
+-- its coverage.
+selectE2ePrograms :: Either String [WasmProgram]
+selectE2ePrograms = mapM findOne canonicalE2eNames
+  where
+    findOne :: String -> Either String WasmProgram
+    findOne want =
+      case find (\prog -> wpName prog == want) canonicalPrograms of
+        Just prog -> Right prog
+        Nothing ->
+          e2ePipelineErr ("canonical program missing: " ++ want)
+
+-- ---------------------------------------------------------------------------
+-- Compilation
+-- ---------------------------------------------------------------------------
+
+-- | One compiled end-to-end artifact: the source program, the AST
+-- module, the bare emission, and the byte-level summary.
+data E2eArtifact = E2eArtifact
+  { eaProgram :: WasmProgram
+  , eaModule :: WasmModule
+  , eaBytes :: ByteString
+  , eaSummary :: WasmModuleSummary
+  } deriving (Eq, Show)
+
+-- | Run the stock optimizer and the real MSTG 3.0 to WasmGC compiler
+-- on one canonical program, then verify the AST module and the
+-- serialized bytes independently and require the two summaries to
+-- agree on the type and function counts.
+compileE2eProgram :: WasmProgram -> Either String E2eArtifact
+compileE2eProgram prog = do
+  mm <- case runMstgPipeline (defaultOptEnv wasmGcProfile) defaultPipeline (wpModule prog) of
+    Right optimized -> Right optimized
+    Left errs ->
+      e2ePipelineErr
+        ( "opt pipeline failed on "
+            ++ wpName prog
+            ++ " with "
+            ++ show (length errs)
+            ++ " lint errors"
+        )
+  wmod <- case compileModule wasmGcProfile mm (wpEntry prog) of
+    Right compiled -> Right compiled
+    Left err -> Left err
+  summaryA <- case verifyWasmModule wmod of
+    Right summary -> Right summary
+    Left err -> Left err
+  let bytes = writeWasm wmod
+  summaryB <- case verifyWasmGcBytes bytes of
+    Right summary -> Right summary
+    Left err -> Left err
+  if sumTypeCount summaryA == sumTypeCount summaryB
+    && sumFuncCount summaryA == sumFuncCount summaryB
+    then Right (E2eArtifact prog wmod bytes summaryB)
+    else
+      e2ePipelineErr
+        ("module/bytes summary disagreement on " ++ wpName prog)
+
+-- ---------------------------------------------------------------------------
+-- Tail-call census
+-- ---------------------------------------------------------------------------
+
+-- | Count @(direct, ref)@ tail-call sites in one instruction list,
+-- descending into blocks, loops, and both if-arms.  Any other
+-- instruction is not a tail-call site.
+censusInstrs :: [Instr] -> (Int, Int)
+censusInstrs = foldr addSite (0, 0)
+  where
+    addSite :: Instr -> (Int, Int) -> (Int, Int)
+    addSite instr (direct, ref) = case instr of
+      I_ReturnCall _ -> (direct + 1, ref)
+      I_ReturnCallRef _ -> (direct, ref + 1)
+      I_Block _ arm ->
+        combine (censusInstrs arm) (0, 0) (direct, ref)
+      I_Loop _ arm ->
+        combine (censusInstrs arm) (0, 0) (direct, ref)
+      I_If _ armA armB ->
+        combine (censusInstrs armA) (censusInstrs armB) (direct, ref)
+      _ -> (direct, ref)
+    combine :: (Int, Int) -> (Int, Int) -> (Int, Int) -> (Int, Int)
+    combine (a1, b1) (a2, b2) (direct, ref) =
+      (direct + a1 + a2, ref + b1 + b2)
+
+-- | Count @(direct @return_call@, @return_call_ref@)@ sites across
+-- every defined function body.
+censusTailCalls :: WasmModule -> (Int, Int)
+censusTailCalls wmod =
+  foldr combine (0, 0) (map (censusInstrs . wfBody) (wmFuncs wmod))
+  where
+    combine :: (Int, Int) -> (Int, Int) -> (Int, Int)
+    combine (a1, b1) (a2, b2) = (a1 + a2, b1 + b2)
+
+-- | Require at least one tail-call site in the named program's
+-- module: constant-space tail recursion must be observable in the
+-- emission, never merely claimed.
+requireTailCalls :: String -> WasmModule -> Either String (Int, Int)
+requireTailCalls progName wmod =
+  let census@(direct, ref) = censusTailCalls wmod
+   in if direct + ref >= 1
+        then Right census
+        else
+          e2ePipelineErr
+            ("no return_call site in tail program " ++ progName)
+
+-- ---------------------------------------------------------------------------
+-- Exports
+-- ---------------------------------------------------------------------------
+
+-- | Require the @main@ function export and return its function index.
+requireMainExport :: WasmModule -> Either String Word32
+requireMainExport wmod =
+  case [idx | ExpFunc name idx <- wmExports wmod, name == "main"] of
+    (idx : _) -> Right idx
+    [] -> e2ePipelineErr "missing main function export"
+
+-- ---------------------------------------------------------------------------
+-- Section framing
+-- ---------------------------------------------------------------------------
+
+-- | Split raw @.wasm@ bytes into @(section id, payload)@ pairs,
+-- checking the magic, the version, and exact length consumption.
+-- Refusals carry the @e2e-pipeline:@ prefix.
+splitE2eSections :: ByteString -> Either String [(Word8, ByteString)]
+splitE2eSections bs = do
+  let magicLen = length wasmMagic
+  if BS.unpack (BS.take magicLen bs) /= wasmMagic
+    then e2ePipelineErr "bad magic"
+    else case BS.unpack (BS.take 4 (BS.drop magicLen bs)) of
+      [v0, v1, v2, v3]
+        | [v0, v1, v2, v3] == wasmVersion -> go (magicLen + 4)
+        | otherwise -> e2ePipelineErr "bad version"
+      _ -> e2ePipelineErr "truncated version"
+  where
+    go :: Int -> Either String [(Word8, ByteString)]
+    go off
+      | off == BS.length bs = Right []
+      | off > BS.length bs = e2ePipelineErr "section offset past end"
+      | otherwise = do
+          sid <- atE2e bs off
+          (len, afterLen) <- wrapLeb (L.decodeU32 bs (off + 1))
+          let end = afterLen + fromIntegral len
+          if end > BS.length bs
+            then e2ePipelineErr "section payload overrun"
+            else do
+              rest <- go end
+              Right ((sid, BS.take (fromIntegral len) (BS.drop afterLen bs)) : rest)
+    atE2e :: ByteString -> Int -> Either String Word8
+    atE2e bytes off
+      | off < 0 || off >= BS.length bytes =
+          e2ePipelineErr "truncated section header"
+      | otherwise = Right (BS.index bytes off)
+    wrapLeb :: Either String (Word32, Int) -> Either String (Word32, Int)
+    wrapLeb (Right pair) = Right pair
+    wrapLeb (Left err) = Left ("e2e-pipeline: " ++ err)
+
+-- | The payload size of the code section, used to bound CODE reloc
+-- offsets to the real emitted code.
+codePayloadSize :: [(Word8, ByteString)] -> Either String Word32
+codePayloadSize sections =
+  case [BS.length payload | (sid, payload) <- sections, sid == secCode] of
+    (len : _) -> Right (fromIntegral len)
+    [] -> e2ePipelineErr "no code section in emission"
+
+-- ---------------------------------------------------------------------------
+-- Linked sections
+-- ---------------------------------------------------------------------------
+
+-- | Build the @name@ section: the module name plus every defined
+-- function index (past the imports) paired with its compiler name.
+buildNameSection :: WasmModule -> NameSection
+buildNameSection wmod =
+  NameSection
+    { nsModule = Just "wasmgc-e2e"
+    , nsFuncNames =
+        zip [fromIntegral (length (wmImports wmod)) ..] (map wfName (wmFuncs wmod))
+    , nsLocalNames = []
+    }
+
+-- | Build the @linking@ symbol table: one entry per export,
+-- functions in the function space and globals in the data space.
+buildLinkSymbols :: WasmModule -> [LinkSymbol]
+buildLinkSymbols wmod = concatMap oneExport (wmExports wmod)
+  where
+    oneExport :: WasmExport -> [LinkSymbol]
+    oneExport (ExpFunc name idx) = [LinkSymbol SymFunc 0 idx name]
+    oneExport (ExpGlobal name idx) = [LinkSymbol SymData 0 idx name]
+
+-- | Append the linked-sections triple behind the numeric sections:
+-- @name@, @linking@, @reloc.CODE@ (one real function-index fixup at
+-- offset zero when the unit is non-empty), and @reloc.DATA@ (framing
+-- only: these units carry no data section, so the entry vector is
+-- empty and the DATA fixup path is exercised through 'linkUnitOf'
+-- bounds checks instead).
+linkE2eBinary :: WasmModule -> Either String ByteString
+linkE2eBinary wmod = do
+  let base = writeWasm wmod
+  sections <- splitE2eSections base
+  codeSize <- codePayloadSize sections
+  let funcCount = fromIntegral (length (wmImports wmod) + length (wmFuncs wmod)) :: Word32
+      names = buildNameSection wmod
+  case checkNameSection funcCount [] names of
+    Right () -> Right ()
+    Left err -> Left err
+  let syms = buildLinkSymbols wmod
+      codeIdx = codeSectionIndex sections
+      codeRelocs =
+        if funcCount > 0 && codeSize > 0
+          then [RelocEntry relocFunctionIndexLeb 0 0 0]
+          else []
+      dataRelocs = []
+  case checkRelocSection
+         codeSize
+         funcCount
+         (RelocSection relocCodeSectionName codeIdx codeRelocs) of
+    Right () -> Right ()
+    Left err -> Left err
+  Right
+    ( base
+        <> encodeNameSection names
+        <> encodeLinkingSection syms
+        <> encodeRelocSection relocCodeSectionName codeIdx codeRelocs
+        <> encodeRelocSection relocDataSectionName 0 dataRelocs
+    )
+  where
+    codeSectionIndex :: [(Word8, ByteString)] -> Word32
+    codeSectionIndex sections =
+      case [idx | (idx, (sid, _)) <- zip [(0 :: Word32) ..] sections, sid == secCode] of
+        (idx : _) -> idx
+        [] -> 0
+
+-- | Re-verify linked bytes with the independent byte verifier.  The
+-- verifier requires custom sections last and skips non-@name@
+-- customs, so the linking and reloc sections ride along silently
+-- while every numeric section is re-checked.
+verifyLinkedBinary
+  :: ByteString -> Either String WasmModuleSummary
+verifyLinkedBinary bytes = case verifyWasmGcBytes bytes of
+  Right summary -> Right summary
+  Left err -> Left err
+
+-- | Require the entry @main@ export symbol in the linking table: a
+-- linked binary with no start\/export symbol fails closed instead of
+-- silently dropping its entry point.
+requireLinkSymbols :: [LinkSymbol] -> Either String ()
+requireLinkSymbols syms =
+  case [idx | LinkSymbol SymFunc _ idx name <- syms, name == "main"] of
+    (_ : _) -> Right ()
+    [] -> e2ePipelineErr "missing start/export symbol \"main\" in linking table"
+
+-- | Build the static-link unit for one compiled module: flattened
+-- structural types, the function-space exports, the real code
+-- payload size, and one bounds-checked CODE fixup.  The DATA space
+-- is empty (no data section), so its fixup vector is empty and the
+-- DATA rebase path is covered by the empty-vector merge laws.
+linkUnitOf :: WasmModule -> ByteString -> Either String LinkUnit
+linkUnitOf wmod bytes = do
+  sections <- splitE2eSections bytes
+  codeSize <- codePayloadSize sections
+  let funcCount =
+        fromIntegral (length (wmImports wmod) + length (wmFuncs wmod)) :: Word32
+      exports =
+        [(name, idx) | ExpFunc name idx <- wmExports wmod]
+      codeRelocs =
+        if funcCount > 0 && codeSize > 0
+          then [RelocEntry relocFunctionIndexLeb 0 0 0]
+          else []
+  Right
+    ( LinkUnit
+        { luTypes = flattenTypes (wmTypes wmod)
+        , luExports = exports
+        , luFuncCount = funcCount
+        , luCodeSize = codeSize
+        , luDataSize = 0
+        , luCodeRelocs = codeRelocs
+        , luDataRelocs = []
+        }
+    )
+
+-- ---------------------------------------------------------------------------
+-- End of pipeline.
+-- ---------------------------------------------------------------------------

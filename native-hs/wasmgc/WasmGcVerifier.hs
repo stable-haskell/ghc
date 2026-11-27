@@ -308,7 +308,7 @@ pSub bs o = do
     pSubFinal fin o' = do
       (ss, o'') <- pVec L.decodeU32 bs o'
       (c, o''') <- pComposite bs o''
-      Right (SubType fin (map fromIntegral ss) c, o''')
+      Right (SubType fin ss c, o''')
 
 -- | Parse one type-section entry into a recursive group: @rec@
 -- (0x4E) groups stay grouped, a lone composite becomes a singleton.
@@ -374,7 +374,7 @@ pInstr bs o = do
     0x0E -> do
       (ls, o2) <- pVec L.decodeU32 bs o1
       (d, o3) <- L.decodeU32 bs o2
-      Right (I_BrTable (map fromIntegral ls) (fromIntegral d), o3)
+      Right (I_BrTable ls d, o3)
     0x0F -> Right (I_Return, o1)
     0x10 -> pU I_Call o1
     0x12 -> pU I_ReturnCall o1
@@ -526,7 +526,7 @@ pGc bs o = do
               let rt1 = RefType (flags .&. 0x01 /= 0) h1
                   rt2 = RefType (flags .&. 0x02 /= 0) h2
                in Right
-                    ( I_BrOnCast (fromIntegral l) rt1 rt2,
+                    ( I_BrOnCast l rt1 rt2,
                       o5
                     )
       | sub == gcBrOnCastFail = Left "br_on_cast_fail not supported"
@@ -604,7 +604,7 @@ parseSection slice sid o end partial = dispatch sid
           exact o'
           case partFuncIdxs partial of
             Nothing ->
-              Right partial {partFuncIdxs = Just (map fromIntegral ts)}
+              Right partial {partFuncIdxs = Just ts}
             Just _ -> Left "duplicate function section"
       | s == secGlobal = do
           (gs, o') <- pVec pGlobal slice o
@@ -618,7 +618,7 @@ parseSection slice sid o end partial = dispatch sid
           (i, o') <- L.decodeU32 slice o
           exact o'
           case partStart partial of
-            Nothing -> Right partial {partStart = Just (fromIntegral i)}
+            Nothing -> Right partial {partStart = Just i}
             Just _ -> Left "duplicate start section"
       | s == secElem = do
           (es, o') <- pVec pElem slice o
@@ -684,8 +684,8 @@ pExport bs o = do
   (k, o2) <- getByte bs o1
   (i, o3) <- L.decodeU32 bs o2
   case k of
-    0x00 -> Right (ExpFunc n (fromIntegral i), o3)
-    0x03 -> Right (ExpGlobal n (fromIntegral i), o3)
+    0x00 -> Right (ExpFunc n i, o3)
+    0x03 -> Right (ExpGlobal n i, o3)
     _ -> Left ("unsupported export kind: " ++ show k)
 
 -- | Parse one declarative element segment: flags u32=3, elemkind
@@ -701,7 +701,7 @@ pElem bs o = do
         then Left "invalid element kind byte"
         else do
           (fs, o3) <- pVec L.decodeU32 bs o2
-          Right (WasmElem (map fromIntegral fs), o3)
+          Right (WasmElem fs, o3)
 
 -- | Parse @n@ code bodies: @size + locals vec + instrs + 0x0B@, each
 -- consumed exactly.
