@@ -7596,7 +7596,7 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 843,
+          "line": 862,
           "role": "mention",
           "detail": "mention"
         }
@@ -11470,31 +11470,31 @@
       "defining": [
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 861,
+          "line": 883,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1374,
+          "line": 1396,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1397,
+          "line": 1419,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1698,
+          "line": 1720,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2148,
+          "line": 2182,
           "role": "mention",
           "detail": "mention"
         },

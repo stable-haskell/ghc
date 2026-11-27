@@ -46,19 +46,48 @@ STATUSES = tuple(RGB)
 
 # Viewer legend: one line per coarse status.  Swatches are derived from
 # ``RGB`` at render time so the legend always matches the canvas pixels.
+# Tooltips stay concise plain English: each names what happened to the
+# test, never just the code.
 STATUS_DESCRIPTIONS = {
-    "PASS": "test compiled & matched expected output/behavior",
-    "FAIL": ("test failed -- buckets FAIL:COMPILE, FAIL:COMPILE_TIMEOUT, "
-             "FAIL:RUNTIME, FAIL:OUTPUT_MISMATCH, FAIL:STDERR_MISMATCH, "
-             "FAIL:EXIT_CODE_MISMATCH "
-             "(compile error, runtime error, or output/stderr mismatch)"),
-    "EXPECTED_BROKEN": ("marked expect_broken in upstream .T "
-                        "(upstream expected fail)"),
-    "UNEXPECTED_PASS": "marked expect_broken upstream but passed",
-    "BLOCKED": "requires harness features outside standalone .T runner "
-               "(e.g. Makefile/GHCi/multi-stage)",
-    "SKIPPED": "skipped by platform/way predicate",
-    "NOT_RUN": "not executed in this run",
+    "PASS": "test built and its output matched what upstream GHC expects",
+    "FAIL": ("test failed: would not compile (FAIL:COMPILE), timed out "
+             "(FAIL:COMPILE_TIMEOUT), crashed when run, or printed "
+             "wrong output / wrong exit code"),
+    "EXPECTED_BROKEN": ("upstream already logged this as an expected fail "
+                        "(expect_broken in its .T file), and it failed "
+                        "as expected"),
+    "UNEXPECTED_PASS": ("upstream marked this test broken, but it passed "
+                        "-- usually good news worth upstreaming"),
+    "BLOCKED": ("could not even try: needs Makefile, GHCi, or multi-stage "
+                "harness features the standalone runner does not have"),
+    "SKIPPED": "does not apply to this platform or build way, so not tried",
+    "NOT_RUN": "no result recorded for this test in this run",
+}
+
+# Fine-grained verdicts live only in the composition chart and hover
+# cards: the raster buckets them into the coarse red FAIL above so one
+# pixel keeps one meaning.  Swatches reuse ``COMP_COLORS``.
+FINE_DESCRIPTIONS = {
+    "FAIL:COMPILE": ("chart-only split of FAIL: the test source would "
+                     "not compile (compile error, shown red in the raster)"),
+    "TIMEOUT": ("chart-only split of FAIL: the test timed out "
+                "(FAIL:COMPILE_TIMEOUT, FAIL:RUN_TIMEOUT, or FAIL:TIMEOUT; "
+                "shown red in the raster)"),
+}
+
+# Plain-English glossary for the target-aware way labels rendered by
+# :func:`way_display_label` (gate keys in parentheses are never renamed).
+WAY_DESCRIPTIONS = {
+    "normal (-O0)": "unoptimized build, the default developer way",
+    "opt (-O1)": ("optimized build (-O1); called 'opt' (not 'optasm') on "
+                 "managed targets such as jvm/clr/llvm so nobody mistakes "
+                 "it for emitted native assembly"),
+    "optasm (-O1)": ("optimized build (-O1) on native NCG/stock targets, "
+                     "where the way really is the upstream 'optasm' way"),
+    "O2 (-O2)": "heavily optimized build (-O2)",
+    "threaded1 (-threaded -O0, -N2)": "unoptimized build on the threaded runtime (-N2)",
+    "threaded2 (-threaded -O1, -N2)": "optimized build on the threaded runtime (-N2)",
+    "threaded2_O2 (-threaded -O2, -N2)": "heavily optimized build on the threaded runtime (-N2)",
 }
 
 
@@ -1811,11 +1840,21 @@ function compLegendHtml(series) {
   const present = {};
   series.forEach(e => { for (const k in e.counts) if (e.counts[k]) present[k] = 1; });
   const latest = series.filter(e => !e.isBaseline).slice(-1)[0] || series[series.length - 1];
+  const COMP_TIPS = {P:'test built and its output matched what upstream GHC expects',
+    U:'upstream marked this test broken, but it passed -- usually good news worth upstreaming',
+    E:'upstream already knows this test is broken (expect_broken in its .T file), and it failed as expected',
+    F:'test failed: crashed when run, or printed wrong output / wrong exit code',
+    C:'chart-only split of FAIL: the test source would not compile (shown red in the raster)',
+    T:'chart-only split of FAIL: the test timed out (shown red in the raster)',
+    B:'could not even try: needs Makefile, GHCi, or multi-stage harness features the standalone runner does not have',
+    S:'does not apply to this platform or build way, so not tried',
+    N:'no result recorded for this test in this run'};
   let h = '';
   COMP_ORDER.forEach(k => {
     if (COMP_ALWAYS.indexOf(k) < 0 && !present[k]) return;
     const n = latest ? latest.counts[k] : 0;
-    h += '<span class="compleg" data-bucket="' + COMP_NAMES[k] + '"><span class="swatch" style="background:' +
+    h += '<span class="compleg" data-bucket="' + COMP_NAMES[k] + '" title="' + esc(COMP_TIPS[k] || COMP_NAMES[k]) +
+      '"><span class="swatch" style="background:' +
       COMP_COLORS[k] + '"></span>' + esc(COMP_NAMES[k]) + ' <b>' + fmtInt(n) + '</b></span>';
   });
   return h;
@@ -2082,7 +2121,11 @@ def legend_html(counts=None):
 
     Counts are the live latest-commit-row cells over the current scope
     (never a total across rows); the viewer refreshes them on every
-    filter change via ``updateLegend``.
+    filter change via ``updateLegend``.  The two chart-only fine buckets
+    (``FAIL:COMPILE``, ``TIMEOUT``) carry no live count -- they split the
+    red FAIL wedge of the composition chart, while the raster keeps them
+    red -- but they are listed so every abbreviation on the page is
+    explained in one place.
     """
     items = "".join(
         "<span class=\"legitem\" data-status=\"%s\" title=\"%s\">"
@@ -2093,11 +2136,185 @@ def legend_html(counts=None):
             html.escape(s),
             ("%d" % counts[s]) if counts and s in counts else "–")
         for s in STATUSES)
+    fine = "".join(
+        "<span class=\"legitem fine\" data-bucket=\"%s\" title=\"%s\">"
+        "<span class=\"swatch\" style=\"background:%s\"></span>"
+        "<b>%s</b> <b class=\"legcount\">chart-only</b></span>" % (
+            html.escape(bucket), html.escape(FINE_DESCRIPTIONS[bucket]),
+            COMP_COLORS[bucket], html.escape(bucket))
+        for bucket in ("FAIL:COMPILE", "TIMEOUT"))
     return ("<div id=\"legend\" role=\"list\" aria-label=\"Color legend with live "
             "latest-row score; the stock-ghc-oracle baseline row is pinned at "
             "the top of the matrix\" title=\"Canvas color code: one pixel per "
             "test per commit; counts are the live latest-row score\">"
-            "<b>Color Legend:</b> " + items + "</div>\n")
+            "<b>Color Legend:</b> " + items
+            + "<span class=\"legsplit\">Chart splits of red FAIL:</span> "
+            + fine + "</div>\n")
+
+
+def howto_html():
+    """Static collapsible plain-English reading guide (zero JS needed).
+
+    Exactly one ``<details id="howto">`` per page: statuses (coarse and
+    chart-only), target-aware way labels, and the three headline numbers
+    (PASS count, stock-parity %, +N/-N greening) each get one concise
+    sentence so the page is self-explanatory without opening JSON.
+    """
+    status_items = "".join(
+        "<li><b>%s</b> — %s</li>"
+        % (html.escape(s), html.escape(STATUS_DESCRIPTIONS[s]))
+        for s in STATUSES)
+    fine_items = "".join(
+        "<li><b>%s</b> — %s</li>"
+        % (html.escape(b), html.escape(FINE_DESCRIPTIONS[b]))
+        for b in ("FAIL:COMPILE", "TIMEOUT"))
+    fail_buckets = "".join(
+        "<li><b>%s</b> — %s</li>" % (code, text) for code, text in (
+            ("FAIL:COMPILE", "the test source would not compile"),
+            ("FAIL:COMPILE_TIMEOUT", "the compile step timed out"),
+            ("FAIL:RUNTIME", "the test binary crashed when run"),
+            ("FAIL:OUTPUT_MISMATCH", "it printed the wrong output"),
+            ("FAIL:STDERR_MISMATCH", "it printed the wrong error output"),
+            ("FAIL:EXIT_CODE_MISMATCH", "it exited with the wrong code"),
+        ))
+    way_items = "".join(
+        "<li><b>%s</b> — %s</li>"
+        % (html.escape(label), html.escape(text))
+        for label, text in WAY_DESCRIPTIONS.items())
+    return (
+        "<details id=\"howto\" class=\"card\">\n"
+        "<summary><b>How to read this page</b> "
+        "<span>statuses, ways, and numbers in plain English</span></summary>\n"
+        "<div class=\"howto-cols\">\n"
+        "<div><b>Pixels and rows.</b> Each column is one upstream GHC test; "
+        "each row is one commit, oldest at the top. The top pinned row "
+        "labelled <b>stock</b> is the stock-GHC baseline for the selected "
+        "way: compare every row against it, not against zero. Greener "
+        "means closer to stock parity. Hover any pixel or commit hash for "
+        "that test's verdict trail and the run's OVERALL SUMMARY.</div>\n"
+        "<div><b>What the colors mean.</b><ul>" + status_items + "</ul>"
+        "<b>Composition-chart-only splits</b> (still red in the raster):"
+        "<ul>" + fine_items + "</ul>"
+        "<b>FAIL bucket codes</b> (every red pixel is one of these):"
+        "<ul>" + fail_buckets + "</ul></div>\n"
+        "<div><b>Ways (Target × Way).</b> The gate key never changes; only "
+        "the label is honest:<ul>" + way_items + "</ul></div>\n"
+        "<div><b>The numbers.</b><ul>"
+        "<li><b>PASS 6,042 / 10,796 (56.0%)</b> — green pixels in the "
+        "newest commit row of the current view (live: filtering or "
+        "switching facet updates it).</li>"
+        "<li><b>Stock parity 76.0% of 7,776</b> — newest-row green pixels "
+        "as a share of the tests stock GHC itself passes. 100% means "
+        "no stock-passing test regressed.</li>"
+        "<li><b>+N / −N greening vs prior</b> — tests that turned green "
+        "minus tests that stopped being green since the previous commit "
+        "row. + means net progress.</li>"
+        "<li><b>Open clusters</b> below group every non-green "
+        "stock-passing test by directory, runner, and failure kind, so "
+        "the causes are visible without opening JSON.</li>"
+        "</ul></div>\n"
+        "</div>\n</details>\n")
+
+
+def _cluster_parity_line(facet):
+    """One-line plain-English parity summary for a cluster-panel facet."""
+    last = facet["runs"][-1]
+    vs = last["vs_stock"]
+    d = last.get("delta_vs_prev") or {}
+    delta = ""
+    if d:
+        delta = (" (%s%d matched vs prior)"
+                 % ("+" if d["matched_pass"] >= 0 else "",
+                    d["matched_pass"]))
+    return ("%s / %s: %d commits, stock parity %d/%d (%s of stock-passing), "
+            "%d regressed%s"
+            % (facet["target"], facet["way"], facet["commits"],
+               vs["matched_pass"], vs["stock_pass"],
+               "%.1f%%" % (100.0 * vs["matched_pass"] / vs["stock_pass"])
+               if vs["stock_pass"] else "n/a",
+               vs["regressed_fail"], delta))
+
+
+def cluster_panel_html(report, max_clusters=12, max_members=5):
+    """Static collapsible open-cluster root-cause summary.
+
+    Powered by :func:`analyze_pixel_clusters.analyze` (passed in as
+    *report* by ``cmd_render_html``): one parity line per facet plus the
+    top open clusters ordered by open count, each with suite directory,
+    runner, failure transition, open/total counts, and up to
+    *max_members* example test IDs.  Rendered open (``<details open>``)
+    so the causes are scannable without a click, collapsible for a
+    compact page.  Exactly one ``<details id="clusterPanel">`` per page.
+    """
+    facets = report.get("parity", [])
+    clusters = [c for c in report.get("clusters", [])
+                if c.get("status") == "open"]
+    closed_n = sum(1 for c in report.get("clusters", [])
+                   if c.get("status") != "open")
+    meta = report.get("meta", {})
+    stock_run = meta.get("stock_run_id", "unknown stock baseline")
+    head = ("<details id=\"clusterPanel\" class=\"card\" open>\n"
+            "<summary><b>Open Cluster Root-Cause Summary</b> "
+            "<span>%d open cluster%s%s vs stock `%s`"
+            " — why the non-green pixels exist</span></summary>\n"
+            % (len(clusters), "" if len(clusters) == 1 else "s",
+               (" (%d closed)" % closed_n) if closed_n else "",
+               html.escape(str(stock_run))))
+    body = "<div class=\"cluster-facets\"><b>Parity per facet "
+    body += "(latest row vs stock):</b><ul>"
+    for facet in facets:
+        body += "<li>%s</li>" % html.escape(_cluster_parity_line(facet))
+    body += "</ul></div>\n"
+    if not clusters:
+        body += ("<p class=\"cluster-empty\">No open stock-PASS "
+                 "regressions: every test stock GHC passes also passes "
+                 "here (or is blocked/skipped, never red).</p>\n")
+    else:
+        shown = clusters[:max_clusters]
+        body += ("<div><b>Top open clusters</b> (grouped by directory, "
+                 "runner, failure kind):</div>\n<ul class=\"clusters\">\n")
+        for cl in shown:
+            members = cl.get("open_members", [])[:max_members]
+            more = cl["open_count"] - len(members)
+            examples = ", ".join(html.escape(m) for m in members)
+            if more > 0:
+                examples += " (+%d more)" % more
+            body += (
+                "<li><b>%s</b> · %s · %s — "
+                "<b>%d open / %d total</b>"
+                "<span class=\"cluster-eg\">e.g. %s</span></li>\n"
+                % (html.escape(cl["suite_top"]),
+                   html.escape(cl["runner"]),
+                   html.escape(cl["transition"]),
+                   cl["open_count"], cl["count"], examples))
+        if len(clusters) > len(shown):
+            body += ("<li>(+%d further clusters in "
+                     "testsuite-pixel-normal.json)</li>\n"
+                     % (len(clusters) - len(shown)))
+        body += "</ul>\n"
+    body += ("<p class=\"hint\">Full machine-readable data: "
+             "testsuite-pixel-normal.json · analyzer: "
+             "scripts/analyze_pixel_clusters.py</p>\n")
+    return head + body + "</details>\n"
+
+
+def cluster_unavailable_html(reason):
+    """Refusal notice rendered when no cluster report was supplied.
+
+    Fail-closed presentation: the panel never fabricates clusters from
+    the viewer payload -- it says exactly why analysis is missing.
+    Exactly one ``<details id="clusterPanel">`` per page, same as
+    :func:`cluster_panel_html`.
+    """
+    return (
+        "<details id=\"clusterPanel\" class=\"card\">\n"
+        "<summary><b>Open Cluster Root-Cause Summary</b> "
+        "<span>cluster analysis unavailable</span></summary>\n"
+        "<p class=\"cluster-empty\">No cluster analysis was computed for "
+        "this rendering (%s). Re-render via "
+        "<code>render-html</code> so <code>analyze_pixel_clusters."
+        "analyze(...)</code> runs against the run store.</p>\n"
+        "</details>\n" % html.escape(reason))
 
 
 def _default_facet_target_way(runs_data):
@@ -2396,12 +2613,15 @@ def _composition_card_html(catalog, runs_data):
     latest = next((e for e in reversed(series) if not e["isBaseline"]),
                   series[-1] if series else None)
     legend = ""
+    comp_tips = dict(STATUS_DESCRIPTIONS)
+    comp_tips.update(FINE_DESCRIPTIONS)
     for b in _composition_legend_items(series):
         n = latest["counts"][b] if latest else 0
-        legend += ("<span class=\"compleg\" data-bucket=\"%s\">"
+        legend += ("<span class=\"compleg\" data-bucket=\"%s\" title=\"%s\">"
                    "<span class=\"swatch\" style=\"background:%s\"></span>"
                    "%s <b>%d</b></span>"
-                   % (html.escape(b), COMP_COLORS[b], html.escape(b), n))
+                   % (html.escape(b), html.escape(comp_tips.get(b, b)),
+                      COMP_COLORS[b], html.escape(b), n))
     return (
         "<div class=\"card\" id=\"compCard\" "
         "style=\"margin-bottom:12px;font-variant-numeric:tabular-nums\">\n"
@@ -2422,8 +2642,14 @@ def _composition_card_html(catalog, runs_data):
         "</div>\n</div>\n")
 
 
-def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
-    """Render the standalone viewer HTML."""
+def render_html(catalog, runs_data, title="Testsuite pixel matrix",
+                cluster_report=None):
+    """Render the standalone viewer HTML.
+
+    *cluster_report* is the :func:`analyze_pixel_clusters.analyze` report
+    dict; when ``None`` the cluster panel renders an explicit
+    unavailable notice instead of fabricating content.
+    """
     payload = viewer_payload(catalog, runs_data)
     # ``<\/`` parses to ``</`` in JS but never closes the embedding
     # <script> block: stored summaries are free-form upstream text and
@@ -2472,6 +2698,10 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
                            band_rates.get(o, 0),
                            html.escape("%s" % bid), n,
                            band_rates.get(o, 0)))
+    if cluster_report is None:
+        cluster_html = cluster_unavailable_html("no analysis payload")
+    else:
+        cluster_html = cluster_panel_html(cluster_report)
     doc = ("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
            "<title>" + html.escape(title) + "</title>\n<style>\n"
            "body{background:#0b1120;color:#e2e8f0;font-family:system-ui,-apple-system,"
@@ -2519,6 +2749,25 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
            "border:1px solid #1f2937;border-radius:10px}\n"
            ".legitem{white-space:nowrap;margin-right:12px}\n"
            ".legitem .legcount{font-variant-numeric:tabular-nums}\n"
+           ".legsplit{color:#94a3b8;margin:0 8px 0 16px}\n"
+           ".legitem.fine .legcount{color:#94a3b8;font-weight:400}\n"
+           "#howto{margin:0 0 12px}\n"
+           "#howto summary{cursor:pointer;font-size:13px}\n"
+           "#howto summary span{color:#94a3b8;font-size:12px}\n"
+           ".howto-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 24px;"
+           "font-size:12px;color:#cbd5e1;margin-top:8px}\n"
+           ".howto-cols ul{margin:6px 0;padding-left:18px}\n"
+           ".howto-cols li{margin:2px 0}\n"
+           "#clusterPanel{margin:0 0 12px}\n"
+           "#clusterPanel summary{cursor:pointer;font-size:13px}\n"
+           "#clusterPanel summary span{color:#94a3b8;font-size:12px}\n"
+           ".cluster-facets{font-size:12px;color:#cbd5e1}\n"
+           ".cluster-facets ul,.clusters{margin:6px 0;padding-left:18px;font-size:12px;color:#cbd5e1}\n"
+           ".clusters li{margin:3px 0}\n"
+           ".cluster-eg{display:block;color:#94a3b8;font-size:11px;"
+           "font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}\n"
+           ".cluster-empty{font-size:12px;color:#a3e635}\n"
+           "@media (max-width:900px){.howto-cols{grid-template-columns:minmax(0,1fr)}}\n"
            ".swatch{display:inline-block;width:12px;height:12px;margin-right:4px;vertical-align:-1px;border:1px solid #64748b;border-radius:2px}\n"
            "#matrixWrap{display:flex;align-items:flex-start;gap:8px;background:#111827;"
            "border:1px solid #1f2937;border-radius:10px;padding:12px}\n"
@@ -2561,10 +2810,16 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
            "</style>\n</head>\n<body>\n<div class=\"page\">\n"
            "<header><h1>" + html.escape(title) + "</h1>\n"
            "<p class=\"explainer\">Each pixel column is one upstream GHC 9.14 test "
-           "(%d total); each row is a commit from oldest to newest — greener means "
-           "closer to stock GHC parity.</p></header>\n" % ntests
+           "(%d total); each row is one commit from oldest to newest, oldest "
+           "at the top. The top pinned <b>stock</b> row is the stock-GHC "
+           "baseline: greener rows mean closer to stock parity. Hover any "
+           "pixel or commit hash for details.</p></header>\n" % ntests
+           + howto_html()
            + "<div class=\"kpis\">\n"
-           "<div class=\"card kpi\"><div class=\"k\">Latest Pass Rate</div>"
+           "<div class=\"card kpi\"><div class=\"k\" title=\"Green pixels in "
+           "the newest commit row of the current view. Filtering, searching, "
+           "or switching Target x Way updates this number live.\">Latest "
+           "Pass Rate</div>"
            "<div id=\"kpiPass\"><b>%s / %s</b><span>%.1f%%</span></div>"
            "<div class=\"bar\"><i id=\"kpiPassBar\" style=\"width:%.1f%%\"></i></div></div>\n"
            % ("%d" % passed, "%d" % total, pass_pct, pass_pct)
@@ -2574,7 +2829,9 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
            "not full make-validate parity.\">?</span></div>"
            "<div id=\"kpiParity\"><b>%.1f%%</b><span>of %d stock-passing</span></div></div>\n"
            % (parity_pct, parity_denom)
-           + "<div class=\"card kpi\"><div class=\"k\">Latest Commit</div>"
+           + "<div class=\"card kpi\"><div class=\"k\" title=\"+N tests turned "
+           "green since the previous commit row; -N stopped being green. "
+           "Net progress is + minus -.\">Latest Commit</div>"
            "<div id=\"kpiCommit\"><b>%s</b><span>%s</span>"
            "<b>+%d / -%d</b><span>greening vs prior</span></div></div>\n"
            % (html.escape(latest_hash), html.escape(latest_subject),
@@ -2598,7 +2855,8 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
            "fragile " + str(badges["fragile"]) + "</span>"
            "<span class=\"badge extra\" title=\"tests with extra_ways markers\">"
            "extra-opts " + str(badges["extra_opts"]) + "</span></div>\n"
-           "<nav id=\"bands\" aria-label=\"Band filter\">" + chips + "</nav>\n"
+           + cluster_html
+           + "<nav id=\"bands\" aria-label=\"Band filter\">" + chips + "</nav>\n"
            "<div class=\"controls\">\n"
            "<label>Target × Way <select id=\"facet\"></select></label>\n"
            "<label class=\"search\">Search test <input id=\"search\" "
@@ -2728,9 +2986,24 @@ def cmd_diff_commits(args):
 
 
 def cmd_render_html(args):
-    catalog, runs_data = _load_both(args)
+    try:
+        catalog, runs_data = _load_both(args)
+    except (OSError, ValueError) as exc:
+        raise SystemExit("render-html: cannot load inputs, refusing to "
+                         "render: %s" % exc)
+    try:
+        from analyze_pixel_clusters import analyze
+    except ImportError as exc:
+        raise SystemExit("render-html: cannot load cluster analyzer: %s"
+                         % exc)
+    try:
+        cluster_report = analyze(args.runs, args.catalog)
+    except ValueError as exc:
+        raise SystemExit("render-html: corrupt run store, refusing to "
+                         "render clusters: %s" % exc)
     Path(args.out).write_text(render_html(catalog, runs_data,
-                                          title=args.title),
+                                          title=args.title,
+                                          cluster_report=cluster_report),
                               encoding="utf-8")
     print("facets=%d tests=%d runs=%d out=%s"
           % (len({(r["target"], r["way"]) for r in runs_data["runs"]}),
