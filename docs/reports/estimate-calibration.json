@@ -741,6 +741,19 @@
       "started_at": "2026-11-28T07:07:46+09:00",
       "status": "completed",
       "track_id": "zero-io-pkg-cas"
+    },
+    {
+      "actual_min": 22,
+      "completed_at": "2026-11-28T07:43:00+09:00",
+      "delta_min": -98,
+      "est_min": 120,
+      "notes": "Flag-cardano live parity + FFM boundary",
+      "ratio": 0.18,
+      "resource_class": "M",
+      "slice_id": "flag-cardano",
+      "started_at": "2026-11-28T07:20:38+09:00",
+      "status": "completed",
+      "track_id": "flagship-apps"
     }
   ],
   "schema": "estimate-calibration.v1"
