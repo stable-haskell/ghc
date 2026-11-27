@@ -12,15 +12,15 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | Bucket | Count | Meaning |
 | --- | --- | --- |
 | keep-user | 46 | Supported user-facing runtime/driver contract. |
-| keep-diagnostic | 77 | Load-bearing diagnostic/verification/profiling or harness switch. |
-| retire-commit-default | 40 | Experimental wave/ISO switch; commit to one default, delete the branch. |
-| retire-dead | 216 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **379** | across 1003 production references |
+| keep-diagnostic | 78 | Load-bearing diagnostic/verification/profiling or harness switch. |
+| retire-commit-default | 41 | Experimental wave/ISO switch; commit to one default, delete the branch. |
+| retire-dead | 215 | Unread/orphaned; delete lookup and plumbing. |
+| **total** | **380** | across 1018 production references |
 
 | Kind | Count |
 | --- | --- |
 | sysprop | 94 |
-| env | 271 |
+| env | 272 |
 | compiler-flag | 14 |
 
 ## Priority Hot-Path Retirement Candidates
