@@ -7180,7 +7180,7 @@ check-ppc64-ncg: ## Build and run the PowerPC64le (ELFv2) Native Code Generator 
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/ppc64-ncg-check" +RTS -M384m -RTS
 
 .PHONY: check-s390x-ncg
-check-s390x-ncg: ## Build and run the s390x ELF64 relocation/GOT-PLT/DWARF-CFI/EhFrame verifier suite (361 assertions)
+check-s390x-ncg: ## Build and run the s390x ELF64 relocation/GOT-PLT/DWARF-CFI/EhFrame verifier suite (420 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/s390x-reloc-unwind-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \

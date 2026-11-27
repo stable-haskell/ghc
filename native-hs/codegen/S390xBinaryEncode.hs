@@ -74,6 +74,18 @@
 -- literal pool]), and the @R_390_TLS_IE64@ absolute-64 GOT-entry
 -- Initial-Exec relocation (See Note [s390x relocation numbers]).
 --
+-- Slice 8 adds the variadic-ABI register-save prologue, the
+-- execute-relative hint, and the compact compare-and-branch pair: the
+-- @STMG %r2,%r6,8(%r15)@ + @STD %f0\/%f2\/%f4\/%f6@ incoming-argument
+-- spill ('variadicPrologue', valid only for frames covering the 160-byte
+-- backchain save area; See Note [s390x variadic prologue and compact
+-- sequences]), @EXRL@ (RIL-b @C6 0D@ via @R_390_PC32DBL@, executing one
+-- target instruction inline), @AGSI@ (SIY @EB..7A@, 64-bit memory add of
+-- a signed-8 immediate), and @CGIJ@ (RIE @EC..7C@, compare-GPR-with-
+-- signed-8-and-branch via @R_390_PC16DBL@ patched into the middle
+-- halfword field with 'SRelocAt'; the 16-bit halfword offset shares the
+-- 'halfwordReloc' range choke point with @BRC@).
+--
 -- Opcode provenance: IBM z/Architecture Principles of Operation,
 -- RIL-a\/RIL-b (@C0@ group: @LARL=0@, @LGFI=1@, @BRCL=4@, @BRASL=5@,
 -- @IIHF=8@, @IILF=9@), RI-a (@A7@ group: @BRC=4@, @LGHI=9@,
@@ -154,6 +166,11 @@ module S390xBinaryEncode
   , checkLiteralAlign
   , tlsLETemplate
   , tlsIE64Template
+  , variadicFrameMin
+  , checkVariadicFrame
+  , checkStmgRange
+  , variadicPrologue
+  , checkExrlTarget
   ) where
 
 import Data.Bits (shiftL, shiftR, (.&.))
@@ -342,15 +359,26 @@ data S390xInstr
   | SSTOCG !Reg !Int !Reg !Int -- ^ @STOCG r1,disp(base),mask@: 64-bit store if CC in mask (RSY-b @EB..E3@), disp 0..4095, mask 0..15
   | SLRL !Reg !String -- ^ @LRL r,pool@: 32-bit PC-relative pool load (RIL-b @C4 0D@ via @R_390_PC32DBL@)
   | SSTRL !Reg !String -- ^ @STRL r,pool@: 32-bit PC-relative pool store (RIL-b @C4 0F@ via @R_390_PC32DBL@)
+  | SEXRL !Reg !String -- ^ @EXRL r,target@: execute one target instruction (RIL-b @C6 0D@ via @R_390_PC32DBL@)
+  | SAGSI !Int !Reg !Int -- ^ @AGSI disp(base),imm@: 64-bit memory add of signed-8 (SIY @EB..7A@), disp 0..4095, imm -128..127
+  | SCGIJ !Reg !Int !Int !String -- ^ @CGIJ r,imm,mask,label@: compare GPR with signed-8 and branch (RIE @EC..7C@ via @R_390_PC16DBL@ middle field), imm -128..127, mask 0..15
   | SLabel !String
   | SComment !String
   deriving (Eq, Ord, Show)
 
--- | An encoded instruction: raw big-endian bytes, or a placeholder
--- plus a PC-relative relocation resolved by the oracle\/linker.
+-- | An encoded instruction: raw big-endian bytes, a placeholder
+-- plus a PC-relative relocation resolved by the oracle\/linker, or a
+-- placeholder with a relocation patched into a middle field. 'SReloc'
+-- splices the resolved field over the placeholder tail (every RIL and
+-- RSY-b field is trailing); 'SRelocAt' splices it at the given byte
+-- offset instead (the 'SCGIJ' @RI4@ halfword lives in bytes 2-3 with
+-- the @I2@ immediate and @0x7C@ opcode after it). The offset must land
+-- the whole patch inside the placeholder; anything else fails closed
+-- at link time.
 data SEnc
   = SWord ![Word8]
   | SReloc !SRelocKind !String ![Word8]
+  | SRelocAt !SRelocKind !String !Int ![Word8]
   deriving (Eq, Ord, Show)
 
 -- | ELF64 s390x relocation kinds: the Slice 1 static trio, the PIC
@@ -840,6 +868,35 @@ encodeInstr i = case i of
     | otherwise ->
         Just (Just (SReloc RK_PC32DBL l
           ([0xC4, fromIntegral (regNum r `shiftL` 4) + 0x0F] ++ be32 0)))
+  SEXRL r l
+    | not (validReg r) -> Nothing
+    | otherwise ->
+        Just (Just (SReloc RK_PC32DBL l
+          ([0xC6, fromIntegral (regNum r `shiftL` 4) + 0x0D] ++ be32 0)))
+  SAGSI disp b imm
+    | not (validReg b) -> Nothing
+    | disp < 0 || disp > 4095 -> Nothing
+    | imm < -128 || imm > 127 -> Nothing
+    | otherwise ->
+        -- SIY @AGSI D(B),I@: @EB@ + @I2@ + @(B1, DL)@ + @DH=0@ + @7A@
+        -- (See Note [s390x variadic prologue and compact sequences]).
+        Just (Just (SWord
+          [ 0xEB, fromIntegral (imm .&. 0xFF)
+          , fromIntegral (regNum b `shiftL` 4 + ((disp `shiftR` 8) .&. 0xF))
+          , fromIntegral (disp .&. 0xFF), 0x00, 0x7A
+          ]))
+  SCGIJ r imm m l
+    | not (validReg r) -> Nothing
+    | imm < -128 || imm > 127 -> Nothing
+    | m < 0 || m > 15 -> Nothing
+    | otherwise ->
+        -- RIE @CGIJ R1,I2,M3,RI4@: @EC@ + @(R1, M3)@ + @RI4@ (patched
+        -- in place at offset 2) + @I2@ + @7C@ (See Note [s390x
+        -- variadic prologue and compact sequences]).
+        Just (Just (SRelocAt RK_PC16DBL l 2
+          [ 0xEC, fromIntegral (regNum r `shiftL` 4 + m), 0, 0
+          , fromIntegral (imm .&. 0xFF), 0x7C
+          ]))
   SLabel _ -> Just Nothing
   SComment _ -> Just Nothing
 
@@ -1006,6 +1063,9 @@ instrLen i = case i of
   SSTOCG _ _ _ _ -> 6
   SLRL _ _ -> 6
   SSTRL _ _ -> 6
+  SEXRL _ _ -> 6
+  SAGSI _ _ _ -> 6
+  SCGIJ _ _ _ _ -> 6
 
 -- | Encode a procedure: byte-offset stream with relocations.
 -- Meta instructions contribute no bytes.
@@ -1243,6 +1303,103 @@ tlsIE64Template :: Reg -> Reg -> Reg -> String -> [S390xInstr]
 tlsIE64Template t t2 t3 pool =
   [ SEAR t 0, SEAR t2 1, SSLLG t 32, SAGR t t2
   , SLARL t3 pool, SLG t3 0 t3, SLG t3 0 t3, SAGR t t3 ]
+
+-- Note [s390x variadic prologue and compact sequences]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A variadic callee cannot trust the register state its caller left:
+-- the ELF psABI therefore requires it to spill the whole incoming
+-- argument-register file — @%r2@..@%r6@ at @8(%r15)@..@40(%r15)@ (see
+-- 'slotArgGPR') and @%f0@, @%f2@, @%f4@, @%f6@ at @128(%r15)@..@152(%r15)@
+-- (see 'slotArgFPR') — so @va_arg@ can walk the stack image. The spill
+-- sits inside the mandatory 160-byte register save area (back chain at
+-- @+0@, see 'saveAreaBytes'), so 'variadicPrologue' fails closed unless
+-- the frame covers it: a smaller frame would alias the back chain or
+-- the incoming-argument slots. Unlike the callee-saved @STMG@ ranges
+-- (which wrap through @%r0@), the variadic spill is strictly ascending
+-- (@%r2@..@%r6@), so 'checkStmgRange' pins that order: a reversed range
+-- is a caller bug, not an encodable spill.
+--
+-- The compact sequences shorten the call-heavy paths around that
+-- prologue. @EXRL@ (RIL-b @C6 0D@, corroborated against QEMU
+-- @target-s390x@ @C(0xc600, EXRL, RIL_b, ...)@ and the KVM
+-- @guestdbg.c@ decoder) executes the single instruction at @P+2*RI4@
+-- inline and continues past the @EXRL@: the NCG uses it to plant a
+-- two-byte-effect hint (a single @LGHI@\/@AGHI@ constant probe) without
+-- paying a branch. Its target rides @R_390_PC32DBL@, so the shared
+-- 'halfwordReloc' choke point covers the range and 'checkExrlTarget'
+-- pins the halfword alignment up front. @AGSI@ (SIY @EB..7A@,
+-- corroborated against @binutils@ @opcodes\/s390-opc.txt@
+-- @eb000000007a agsi SIY_IRD@, the IBM Reference Summary @SIY EB7A@,
+-- QEMU @C(0xeb7a, AGSI, SIY, ...)@, and V8 @constants-s390.h@
+-- @AGSI = 0xEB7A@) adds a signed-8 immediate straight into a 64-bit
+-- memory word — the counter bump in a call loop with no register
+-- traffic. @CGIJ@ (RIE @EC..7C@, @cgij R1,I2,M3,RI4@ "compare immediate
+-- and branch relative (64<8)", corroborated against @binutils@
+-- @opcodes\/s390-opc.txt@ @ec000000007c cgij RIE_RUPI@ and the GAS
+-- disassembly @ec 18 00 04 00 7c cgije %r1,0,...@: byte 0 @EC@, byte 1
+-- @(R1, M3)@, bytes 2-3 @RI4@ halfwords, byte 4 @I2@, byte 5 @7C@)
+-- folds a signed compare against an 8-bit immediate and a masked
+-- branch into one 6-byte instruction, replacing the @CGR@+@BRC@
+-- skeleton on loop-trip and argument-count checks. Its @RI4@ field is
+-- a 16-bit halfword offset in the middle of the instruction, so it
+-- rides @R_390_PC16DBL@ patched in place with 'SRelocAt' at offset 2
+-- (the only non-trailing PC-relative field in the subset) and shares
+-- the 'halfwordReloc' 16-bit range choke point with @BRC@.
+
+-- | Minimum frame for a variadic prologue: the ABI-mandated 160-byte
+-- register save area (back chain plus incoming-argument slots).
+variadicFrameMin :: Int
+variadicFrameMin = 160
+
+-- | Gate a variadic frame size: it must cover the 160-byte backchain
+-- ABI minimum ('saveAreaBytes') and stay 8-aligned. Fails closed on
+-- smaller or misaligned frames instead of aliasing the back chain or
+-- the incoming-argument spill slots.
+checkVariadicFrame :: Int -> Either String ()
+checkVariadicFrame n
+  | n < saveAreaBytes =
+      Left "s390x: variadic frame below 160B backchain ABI minimum"
+  | n `mod` 8 /= 0 =
+      Left "s390x: variadic frame must be a positive multiple of 8"
+  | otherwise = Right ()
+
+-- | Gate a variadic spill range: the incoming-argument save is strictly
+-- ascending (@%r2@..@%r6@). A reversed range is a caller bug, not an
+-- encodable spill (the wrapping @%r0@ order belongs to the
+-- callee-saved restore path only).
+checkStmgRange :: Reg -> Reg -> Either String ()
+checkStmgRange q1 q3
+  | regNum q1 <= regNum q3 = Right ()
+  | otherwise = Left "s390x: invalid STMG register range order"
+
+-- | Canonical variadic-ABI register-save prologue for a frame of @n@
+-- bytes: @STMG %r2,%r6,8(%r15)@ spills the incoming integer registers,
+-- one @STD@ per incoming double register spills @%f0@, @%f2@, @%f4@,
+-- @%f6@ into its 'slotArgFPR' slot, then @AGHI %r15,-n@ allocates.
+-- 'Nothing' when the frame fails 'checkVariadicFrame'.
+variadicPrologue :: Int -> Maybe [S390xInstr]
+variadicPrologue n = case checkVariadicFrame n of
+  Left _ -> Nothing
+  -- Slot literals mirror 'slotArgFPR' (like 'mkPrologue' mirrors
+  -- 'slotSavedGPR'\/'slotSavedFPR'); the check suite pins each one
+  -- against its slot function, so drift fails closed there.
+  Right () -> Just
+    [ SSTMG r2 r6 8 r15
+    , SSTD f0 128 r15, SSTD f2 136 r15, SSTD f4 144 r15, SSTD f6 152 r15
+    , SAGHI regSP (negate n)
+    ]
+
+-- | Gate an @EXRL@ site against its target: the target must be
+-- halfword-aligned (an odd target has no exact @RI4@ encoding), and
+-- the halved delta must fit the 32-bit @RI4@ field. Fails closed on
+-- unaligned targets and out-of-range sites.
+checkExrlTarget :: Word64 -> Word64 -> Either String ()
+checkExrlTarget site target
+  | target `mod` 2 /= 0 =
+      Left "s390x: unaligned EXRL halfword target"
+  | otherwise = case halfwordReloc "EXRL" site target of
+      Left err -> Left err
+      Right _ -> Right ()
 
 -- | @EM_S390@ machine number.
 emS390 :: Word32

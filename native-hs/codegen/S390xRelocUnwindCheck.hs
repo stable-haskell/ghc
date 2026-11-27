@@ -102,7 +102,18 @@
 --   relocation (number, eager absolute resolution against the PLT
 --   slot, @.got.plt@ object round trip and link accounting), and
 --   fail-closed refusals (misaligned slot targets, nonzero lazy
---   addends, misaligned slot offsets, odd CAS pairs).
+--   addends, misaligned slot offsets, odd CAS pairs);
+-- * @gSlice8@: Slice 8 variadic-ABI register-save prologue
+--   (@variadicPrologue@: @STMG %r2,%r6@ plus @STD %f0\/%f2\/%f4\/%f6@
+--   spill slots, the 160-byte backchain minimum, the ascending-range
+--   gate, and the variadic CFI program), the @EXRL@\/@AGSI@\/@CGIJ@
+--   compact sequences (byte goldens, oracle-executed hint, memory-add
+--   and compare-and-branch paths), and multi-DSO GOT + @.got.plt@ +
+--   TLS linking with an oracle-executed DSO call shape, plus
+--   fail-closed refusals (sub-minimum and misaligned variadic frames,
+--   reversed @STMG@ ranges, unaligned @EXRL@ targets, out-of-range
+--   @EXRL@\/@CGIJ@ offsets, @EXRL@ OR-register and branch targets,
+--   corrupt @R_390_JMP_SLOT@ resolver addends and offsets).
 --
 -- CLI: no arguments runs the suite; @--dump-good PATH@ writes the
 -- canonical good object, @--dump-tls-good PATH@ the canonical TLS
@@ -112,8 +123,11 @@
 -- @--dump-gotplt-good PATH@ the canonical @.got.plt@ lazy-binding
 -- object, @--dump-tlsie64-good PATH@ the canonical @R_390_TLS_IE64@
 -- Initial-Exec object, @--dump-tlsext-good PATH@ its provider, and
--- @--dump-pool-good PATH@ the canonical literal-pool object, all
--- shared with the python triads; @--link A B@ links two
+-- @--dump-pool-good PATH@ the canonical literal-pool object, and
+-- @--dump-slice8caller-good@\/@--dump-slice8plt-good@\/
+-- @--dump-slice8tls-good PATH@ the multi-DSO caller, resolver-slot and
+-- provider objects, all shared with the python triads; @--link A B@
+-- links two
 -- objects (@LINK-OK@ or @LINK-REJECT@, never a crash); any other
 -- non-flag argument is a file to classify (@VERIFY-OK@ or
 -- @VERIFY-REJECT@, never a crash).
@@ -2174,6 +2188,359 @@ dumpPoolGood path = case poolGoodObject of
     return True
 
 -- ---------------------------------------------------------------------------
+-- Slice 8 variadic prologue, EXRL/AGSI/CGIJ, and multi-DSO dynamic linking.
+-- ---------------------------------------------------------------------------
+
+-- | Variadic spill\/restore kernel: spill the incoming register file,
+-- then reload it into a disjoint register file through the
+-- still-allocated frame, proving the spill slots alias nothing.
+variadicKernel :: [S390xInstr]
+variadicKernel = case variadicPrologue 224 of
+  -- The prologue spills against the caller's stack pointer, so the
+  -- test saves it in @%r12@ first and reloads through it (the
+  -- epilogue shape), proving the spill slots alias nothing.
+  Just pro -> [SLabel "go", SLGR r12 regSP] ++ pro
+    ++ [ SLMG r7 r11 8 r12
+       , SLD (FReg 8) 128 r12, SLD (FReg 10) 136 r12
+       , SLD (FReg 12) 144 r12, SLD (FReg 14) 152 r12
+       , SAGHI regSP 224, SBR r14 ]
+  Nothing -> [SLabel "go", SBR r14]
+
+-- | Execute-relative hint kernel: @EXRL %r0@ runs the @SLGHI %r2,7@
+-- probe at @tgt@ inline and continues past the @EXRL@.
+exrlKernel :: [S390xInstr]
+exrlKernel =
+  [ SLabel "go", SEXRL r0 "tgt", SBR r14, SLabel "tgt", SLGHI r2 7 ]
+
+-- | DSO call-shape kernel: a link-setting call into a counter bump
+-- (@AGSI@), a compact compare-and-branch on the argument count
+-- (@CGIJ@), and the counter load. Mirrors the linked DSO image the
+-- @slice8CallerSpec@\/@slice8PltSpec@\/@slice8TlsSpec@ trio resolves.
+dsoExecKernel :: [S390xInstr]
+dsoExecKernel =
+  -- The outer call clobbers @%r14@, so it is parked in @%r13@ across
+  -- the @SBRASL@; the inner return lands back at the restore.
+  [ SLabel "go", SLGR r13 r14, SBRASL r14 "fn", SLGR r14 r13, SBR r14
+  , SLabel "fn", SLGFI r6 (fromIntegral condWord), SAGSI 0 r6 7
+  , SCGIJ r2 42 8 "done", SLGHI r2 0, SBR r14
+  , SLabel "done", SLG r2 0 r6, SBR r14 ]
+
+-- | Multi-DSO caller: a @BRASL@ via @R_390_PLT32DBL@, an @LARL@ via
+-- @R_390_GOTENT@, and an @AGFI@ via @R_390_TLS_LE64@, then @BR %r14@.
+-- Shared with @--dump-slice8caller-good@ and the python triad.
+slice8CallerSpec :: RelocSpec
+slice8CallerSpec = RelocSpec
+  { specText =
+      [0xC0, 0xE5, 0x00, 0x00, 0x00, 0x00
+      , 0xC0, 0xC0, 0x00, 0x00, 0x00, 0x00
+      , 0xC2, 0x28, 0x00, 0x00, 0x00, 0x00
+      , 0x07, 0xFE]
+  , specSyms =
+      [ SymSpec "dso_main" 1 2 1 0 20
+      , SymSpec "dso_fn" 1 2 0 0 0
+      , SymSpec "dso_var" 1 1 0 0 8
+      , SymSpec "dso_tls" 1 1 0 0 8
+      ]
+  , specRelas =
+      [ RelaEntry 2 2 20 0
+      , RelaEntry 8 3 26 0
+      , RelaEntry 14 4 51 0
+      ]
+  }
+
+-- | The multi-DSO caller object, or the emission error.
+slice8CallerObject :: Either String B.ByteString
+slice8CallerObject = emitRelocObject slice8CallerSpec
+
+-- | Multi-DSO resolver slot: an 8-byte @R_390_JMP_SLOT@ @.got.plt@
+-- entry plus @BR %r14@. Shared with @--dump-slice8plt-good@ and the
+-- python triad.
+slice8PltSpec :: RelocSpec
+slice8PltSpec = RelocSpec
+  { specText =
+      [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+      , 0x07, 0xFE]
+  , specSyms =
+      [ SymSpec "dso_stub" 1 2 1 0 10
+      , SymSpec "dso_fn" 1 2 0 0 0
+      ]
+  , specRelas =
+      [ RelaEntry 0 2 11 0
+      ]
+  }
+
+-- | The multi-DSO resolver-slot object, or the emission error.
+slice8PltObject :: Either String B.ByteString
+slice8PltObject = emitRelocObject slice8PltSpec
+
+-- | Multi-DSO provider: defines @dso_fn@ (@LGHI %r2,42@, then
+-- @BR %r14@) and the absolute @dso_var@\/@dso_tls@ the caller names.
+-- Shared with @--dump-slice8tls-good@ and the python triad.
+slice8TlsSpec :: RelocSpec
+slice8TlsSpec = RelocSpec
+  { specText = [0xA7, 0x29, 0x00, 0x2A, 0x07, 0xFE]
+  , specSyms =
+      [ SymSpec "dso_fn" 1 2 1 0 6
+      , SymSpec "dso_var" 1 1 0xFFF1 0x2000 8
+      , SymSpec "dso_tls" 1 1 0xFFF1 0x3000 8
+      ]
+  , specRelas = []
+  }
+
+-- | The multi-DSO provider object, or the emission error.
+slice8TlsObject :: Either String B.ByteString
+slice8TlsObject = emitRelocObject slice8TlsSpec
+
+-- | @.rela.text@ file offset of the resolver-slot object, re-derived
+-- from the documented layout (@.text@ at 64, 8-aligned after it).
+slice8PltRelaOff :: Int
+slice8PltRelaOff = alignUp8 (64 + length (specText slice8PltSpec))
+
+-- | Write the multi-DSO caller object for the python triad.
+dumpSlice8CallerGood :: FilePath -> IO Bool
+dumpSlice8CallerGood path = case slice8CallerObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-slice8caller-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
+-- | Write the multi-DSO resolver-slot object for the python triad.
+dumpSlice8PltGood :: FilePath -> IO Bool
+dumpSlice8PltGood path = case slice8PltObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-slice8plt-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
+-- | Write the multi-DSO provider object for the python triad.
+dumpSlice8TlsGood :: FilePath -> IO Bool
+dumpSlice8TlsGood path = case slice8TlsObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-slice8tls-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
+gSlice8 :: [Check]
+gSlice8 =
+  [ ("variadic-frame-min",
+      variadicFrameMin == 160 && saveAreaBytes == 160)
+  , ("variadic-frame-ok",
+      checkVariadicFrame 160 == Right ()
+      && checkVariadicFrame 224 == Right ())
+  , ("variadic-prologue-shape",
+      variadicPrologue 224
+        == Just [ SSTMG r2 r6 8 r15
+                , SSTD f0 128 r15, SSTD f2 136 r15
+                , SSTD f4 144 r15, SSTD f6 152 r15
+                , SAGHI regSP (negate 224) ])
+  , ("variadic-slot-pairing",
+      case variadicPrologue 224 of
+        Just (_ : SSTD _ a _ : SSTD _ b _ : SSTD _ c _ : SSTD _ d _ : _) ->
+          all (\(slot, k) -> slotArgFPR k == Just slot)
+            (zip [a, b, c, d] [0 .. 3])
+        _ -> False)
+  , ("variadic-stmg-bytes",
+      fmap progBytes (loadProc codeBase [SSTMG r2 r6 8 r15])
+        == Right [0xEB, 0x26, 0xF0, 0x08, 0x00, 0x24])
+  , ("variadic-exec-gpr",
+      case runEntry variadicKernel "go"
+        [(2, 11), (3, 22), (4, 33), (5, 44), (6, 55)] of
+        Right cpu -> all (\(r, v) -> readReg cpu r == v)
+          (zip [7 .. 11] [11, 22, 33, 44, 55])
+        Left _ -> False)
+  , ("variadic-exec-fpr",
+      case runEntryF variadicKernel "go" []
+        (map (\(f, d) -> (f, castDoubleToWord64 d))
+          [(0, 1.5), (2, 2.5), (4, 3.5), (6, 4.5)]) of
+        Right cpu -> all (\(f, d) -> readFReg cpu f == castDoubleToWord64 d)
+          [(8, 1.5), (10, 2.5), (12, 3.5), (14, 4.5)]
+        Left _ -> False)
+  , ("variadic-cfi-ok",
+      case variadicPrologueProgram 224 of
+        Right _ -> True
+        Left _ -> False)
+  , ("variadic-cfi-cfa",
+      fmap (take 4) (variadicPrologueProgram 224)
+        == Right [0x0C, 0x0F, 0xE0, 0x01])
+  , ("variadic-cfi-rules",
+      fmap decodeProgram (variadicPrologueProgram 224)
+        == Right (Right (224,
+          [(2, 27), (3, 26), (4, 25), (5, 24), (6, 23)
+          , (16, 12), (18, 11), (20, 10), (22, 9)])))
+  , ("variadic-order-ok", checkStmgRange r2 r6 == Right ())
+  , ("neg-variadic-small",
+      checkVariadicFrame 152 `failsWith` "backchain")
+  , ("neg-variadic-zero",
+      checkVariadicFrame 0 `failsWith` "backchain")
+  , ("neg-variadic-misaligned",
+      checkVariadicFrame 164 `failsWith` "multiple of 8")
+  , ("neg-variadic-prologue", variadicPrologue 152 == Nothing)
+  , ("neg-stmg-order",
+      checkStmgRange r6 r2 `failsWith` "range order")
+  , ("exrl-len", instrLen (SEXRL r0 "t") == 6)
+  , ("exrl-golden",
+      fmap progBytes (loadProc codeBase [SEXRL r0 "t", SLabel "t"])
+        == Right [0xC6, 0x0D, 0x00, 0x00, 0x00, 0x03])
+  , ("exrl-back",
+      fmap progBytes (loadProc codeBase
+        [SLabel "t", SLGHI r2 1, SEXRL r0 "t"])
+        == Right [0xA7, 0x29, 0x00, 0x01, 0xC6, 0x0D, 0xFF, 0xFF, 0xFF, 0xFE])
+  , ("exrl-site-ok", checkExrlTarget 0x1000 0x2000 == Right ())
+  , ("exrl-exec", runR2 exrlKernel "go" [] == Right 7)
+  , ("neg-exrl-odd-target",
+      checkExrlTarget 0x1000 0x1001 `failsWith` "unaligned EXRL")
+  , ("neg-exrl-range",
+      checkExrlTarget 0 0x100000000 `failsWith` "out of range")
+  , ("neg-exrl-or-reg",
+      runBytes [0xC6, 0x1D, 0x00, 0x00, 0x00, 0x03, 0x07, 0xFE]
+        `failsWith` "OR register")
+  , ("neg-exrl-branch-target",
+      runBytes [0xC6, 0x0D, 0x00, 0x00, 0x00, 0x03, 0x07, 0xFE]
+        `failsWith` "EXRL branch target")
+  , ("neg-exrl-trunc",
+      runBytes [0xC6, 0x0D, 0x00] `failsWith` "fetch outside code")
+  , ("neg-exrl-badop",
+      runBytes [0xC6, 0x0E, 0x00, 0x00, 0x00, 0x03, 0x07, 0xFE]
+        `failsWith` "unknown RIL-b")
+  , ("neg-exrl-badreg", encodeInstr (SEXRL (Reg 16) "x") == Nothing)
+  , ("agsi-len", instrLen (SAGSI 0 r6 1) == 6)
+  , ("agsi-golden",
+      fmap progBytes (loadProc codeBase [SAGSI 16 r3 5])
+        == Right [0xEB, 0x05, 0x30, 0x10, 0x00, 0x7A])
+  , ("agsi-exec",
+      case runEntryARAbs
+        [SLabel "go", SLGFI r6 (fromIntegral condWord), SAGSI 0 r6 5, SBR r14]
+        "go" [] [] (seed64 condWord 100) of
+        Right cpu -> readMem64 cpu condWord == 105 && cpuCc cpu == 2
+        Left _ -> False)
+  , ("agsi-exec-neg",
+      case runEntryARAbs
+        [SLabel "go", SLGFI r6 (fromIntegral condWord), SAGSI 0 r6 (-3), SBR r14]
+        "go" [] [] (seed64 condWord 100) of
+        Right cpu -> readMem64 cpu condWord == 97 && cpuCc cpu == 2
+        Left _ -> False)
+  , ("neg-agsi-disp",
+      encodeInstr (SAGSI 4096 r3 1) == Nothing
+      && encodeInstr (SAGSI (-1) r3 1) == Nothing)
+  , ("neg-agsi-imm",
+      encodeInstr (SAGSI 0 r3 128) == Nothing
+      && encodeInstr (SAGSI 0 r3 (-129)) == Nothing)
+  , ("neg-agsi-badreg", encodeInstr (SAGSI 0 (Reg 16) 1) == Nothing)
+  , ("neg-agsi-eb",
+      runBytes [0xEB, 0x05, 0x30, 0x10, 0x00, 0xFF]
+        `failsWith` "unknown EB op")
+  , ("cgij-len", instrLen (SCGIJ r2 5 8 "t") == 6)
+  , ("cgij-golden",
+      fmap progBytes (loadProc codeBase
+        [SCGIJ r2 5 8 "t", SLGHI r2 99, SLabel "t", SBR r14])
+        == Right [0xEC, 0x28, 0x00, 0x05, 0x05, 0x7C
+                 , 0xA7, 0x29, 0x00, 0x63, 0x07, 0xFE])
+  , ("cgij-taken",
+      runR2 [ SLabel "go", SCGIJ r2 5 8 "t", SLGHI r2 99
+            , SLabel "t", SBR r14 ] "go" [(2, 5)]
+        == Right 5)
+  , ("cgij-skipped",
+      runR2 [ SLabel "go", SCGIJ r2 5 8 "t", SLGHI r2 99
+            , SLabel "t", SBR r14 ] "go" [(2, 6)]
+        == Right 99)
+  , ("cgij-cc",
+      case runEntry
+        [ SLabel "go", SCGIJ r2 5 8 "t", SLGHI r2 99
+        , SLabel "t", SBR r14 ] "go" [(2, 5)] of
+        Right cpu -> cpuCc cpu == 0 && readReg cpu 2 == 5
+        Left _ -> False)
+  , ("cgij-neg-imm-taken",
+      runR2 [ SLabel "go", SCGIJ r2 (-5) 8 "t", SLGHI r2 99
+            , SLabel "t", SBR r14 ] "go" [(2, 0xFFFFFFFFFFFFFFFB)]
+        == Right 0xFFFFFFFFFFFFFFFB)
+  , ("neg-cgij-mask",
+      encodeInstr (SCGIJ r2 5 16 "t") == Nothing
+      && encodeInstr (SCGIJ r2 5 (-1) "t") == Nothing)
+  , ("neg-cgij-imm",
+      encodeInstr (SCGIJ r2 128 8 "t") == Nothing
+      && encodeInstr (SCGIJ r2 (-129) 8 "t") == Nothing)
+  , ("neg-cgij-badreg",
+      encodeInstr (SCGIJ (Reg 16) 5 8 "t") == Nothing)
+  , ("neg-cgij-range",
+      loadProc codeBase
+        ([SCGIJ r2 5 8 "far"] ++ replicate 20000 (SLGHI r0 0)
+          ++ [SLabel "far", SBR r14])
+        `failsWith` "out of range")
+  , ("neg-cgij-ec",
+      runBytes [0xEC, 0x28, 0x00, 0x06, 0x05, 0xFF]
+        `failsWith` "unknown RIE (EC) op")
+  , ("dso-caller-verifies",
+      fmap verifyRelocObject slice8CallerObject
+        == Right (Right (RelocSummary 20 64 4 3)))
+  , ("dso-plt-verifies",
+      fmap verifyRelocObject slice8PltObject
+        == Right (Right (RelocSummary 10 64 2 1)))
+  , ("dso-tls-verifies",
+      fmap verifyRelocObject slice8TlsObject
+        == Right (Right (RelocSummary 6 64 3 0)))
+  , ("dso-extract-caller",
+      fmap extractLinkUnit slice8CallerObject
+        == Right (Right (LinkUnit 20
+          [ LinkSym "dso_main" 1 1 0
+          , LinkSym "dso_fn" 1 0 0
+          , LinkSym "dso_var" 1 0 0
+          , LinkSym "dso_tls" 1 0 0
+          ]
+          [ RelaEntry 2 2 20 0
+          , RelaEntry 8 3 26 0
+          , RelaEntry 14 4 51 0 ])))
+  , ("dso-link-3way",
+      case (slice8CallerObject, slice8PltObject, slice8TlsObject) of
+        (Right caller, Right plt, Right tls) ->
+          linkRelocObjects [caller, plt, tls]
+            == Right (LinkSummary 3 5 4 2 1)
+        _ -> False)
+  , ("dso-exec-taken",
+      fmap (`readReg` 2)
+        (runEntryARAbs dsoExecKernel "go" [(2, 42)] []
+          (seed64 condWord 100))
+        == Right 107)
+  , ("dso-exec-skipped",
+      fmap (`readReg` 2)
+        (runEntryARAbs dsoExecKernel "go" [(2, 0)] []
+          (seed64 condWord 100))
+        == Right 0)
+  , ("neg-dso-unresolved",
+      case slice8CallerObject of
+        Right caller -> linkRelocObjects [caller]
+          `failsWith` "unresolved UNDEF reference `dso_fn`"
+        _ -> False)
+  , ("neg-dso-dup",
+      case slice8TlsObject of
+        Right tls -> linkRelocObjects [tls, tls]
+          `failsWith` "duplicate global symbol `dso_fn`"
+        _ -> False)
+  , ("neg-dso-plt-addend-emit",
+      emitRelocObject
+        (slice8PltSpec { specRelas = [RelaEntry 0 2 11 1] })
+        `failsWith` "invalid relocation addend")
+  , ("neg-dso-plt-addend-file",
+      case slice8PltObject of
+        Right plt -> fmap verifyRelocObject
+          (patchBytes plt [(slice8PltRelaOff + 23, 0x01)])
+          `failsWith2` "invalid relocation addend"
+        _ -> False)
+  , ("neg-dso-plt-offset-emit",
+      emitRelocObject
+        (slice8PltSpec { specRelas = [RelaEntry 2 2 11 0] })
+        `failsWith` "misaligned relocation offset")
+  ]
+
+-- ---------------------------------------------------------------------------
 -- File classification mode.
 -- ---------------------------------------------------------------------------
 
@@ -2286,6 +2653,7 @@ allChecks = gRelocNumbers ++ gAtomic ++ gTLS ++ gVector
   ++ gExtInt ++ gLink ++ gMultiFde
   ++ gVec6 ++ gCasPlt
   ++ gTlsAr ++ gCond ++ gPool
+  ++ gSlice8
 
 runSuite :: IO Bool
 runSuite = do
@@ -2332,10 +2700,19 @@ main = do
     ("--dump-pool-good" : path : _) -> do
       ok <- dumpPoolGood path
       if ok then return () else exitFailure
+    ("--dump-slice8caller-good" : path : _) -> do
+      ok <- dumpSlice8CallerGood path
+      if ok then return () else exitFailure
+    ("--dump-slice8plt-good" : path : _) -> do
+      ok <- dumpSlice8PltGood path
+      if ok then return () else exitFailure
+    ("--dump-slice8tls-good" : path : _) -> do
+      ok <- dumpSlice8TlsGood path
+      if ok then return () else exitFailure
     ("--link" : a : b : _) -> linkFiles a b
     _ -> if any ("--" `isPrefixOf`) args
       then do
-        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good/--dump-plt-good/--dump-caller-good/--dump-callee-good/--dump-gotplt-good/--dump-extfn-good/--dump-tlsie64-good/--dump-tlsext-good/--dump-pool-good/--link are supported)"
+        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good/--dump-plt-good/--dump-caller-good/--dump-callee-good/--dump-gotplt-good/--dump-extfn-good/--dump-tlsie64-good/--dump-tlsext-good/--dump-pool-good/--dump-slice8caller-good/--dump-slice8plt-good/--dump-slice8tls-good/--link are supported)"
         exitFailure
       else case args of
         [] -> do

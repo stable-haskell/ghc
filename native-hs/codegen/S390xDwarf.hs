@@ -34,6 +34,7 @@ module S390xDwarf
   , decodeSleb
   , frameProgram
   , prologueProgram
+  , variadicPrologueProgram
   , cieRecord
   , fdeRecord
   , emitEhFrame
@@ -48,7 +49,9 @@ import Data.Int (Int64)
 import Data.List (nub)
 import Data.Word (Word8, Word32, Word64)
 
-import S390xBinaryEncode (FReg (..), Reg (..), slotSavedFPR, slotSavedGPR)
+import S390xBinaryEncode
+  (FReg (..), Reg (..), argFPRs, argGPRs, saveAreaBytes, slotArgFPR
+  , slotArgGPR, slotSavedFPR, slotSavedGPR)
 
 -- | Code alignment factor: halfword instruction units.
 codeAlignFactor :: Word64
@@ -208,6 +211,47 @@ prologueProgram frameSize gprs fprs = do
         Right (rule (fromIntegral (regNum r)) (slot - frameSize))
     fprRule f = case slotSavedFPR f of
       Nothing -> Left "s390x-dwarf: FPR is not callee-saved"
+      Just slot -> do
+        checkSlot slot
+        Right (rule (16 + fromIntegral (fRegNum f)) (slot - frameSize))
+    rule col off =
+      0x11 : encodeUleb col ++ encodeSleb (fromIntegral (off `div` (-8)))
+
+-- | Variadic register-save prologue program: @DW_CFA_def_cfa %r15,
+-- frameSize@ followed by one @DW_CFA_offset_extended_sf@ per incoming
+-- argument register — GPR @%rN@ at @8+8(N-2)@ for @%r2@..@%r6@ and FPR
+-- @%fN@ at @128+8k@ (DWARF column @16+N@) for @%f0@, @%f2@, @%f4@,
+-- @%f6@ — each paired with its exact ABI spill slot. This is the CFI
+-- half of the 'S390xBinaryEncode.variadicPrologue' spill: a prologue
+-- and its program agree exactly or the emission fails closed. Fails
+-- closed when the frame drops below the 160-byte backchain ABI minimum
+-- (the spill would alias the back chain), on a misaligned frame, or on
+-- a slot the frame does not cover.
+variadicPrologueProgram :: Int -> Either String [Word8]
+variadicPrologueProgram frameSize = do
+  if frameSize < saveAreaBytes
+    then Left "s390x-dwarf: variadic frame below 160B backchain ABI minimum"
+    else Right ()
+  if frameSize `mod` 8 /= 0
+    then Left "s390x-dwarf: frame size must be a positive multiple of 8"
+    else Right ()
+  gRules <- mapM gprRule (zip argGPRs [0 ..])
+  fRules <- mapM fprRule (zip argFPRs [0 ..])
+  Right (cfa ++ concat gRules ++ concat fRules)
+  where
+    cfa = 0x0C : encodeUleb 15 ++ encodeUleb (fromIntegral frameSize)
+    checkSlot :: Int -> Either String ()
+    checkSlot slot
+      | slot < 0 || slot + 8 > frameSize =
+          Left "s390x-dwarf: CFA offset outside frame"
+      | otherwise = Right ()
+    gprRule (r, k) = case slotArgGPR k of
+      Nothing -> Left "s390x-dwarf: GPR is not an incoming argument"
+      Just slot -> do
+        checkSlot slot
+        Right (rule (fromIntegral (regNum r)) (slot - frameSize))
+    fprRule (f, k) = case slotArgFPR k of
+      Nothing -> Left "s390x-dwarf: FPR is not an incoming argument"
       Just slot -> do
         checkSlot slot
         Right (rule (16 + fromIntegral (fRegNum f)) (slot - frameSize))

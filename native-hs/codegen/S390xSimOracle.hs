@@ -52,6 +52,14 @@
 -- S390xBinaryEncode). The access-register thread pointer (@(%a0 <<
 -- 32) | %a1@) needs no new operation: two @EAR@ reads plus @SLLG@
 -- combine it with full 64-bit wrap semantics.
+--
+-- Slice 8 adds @EXRL@ (the target instruction executes inline with the
+-- return address past the @EXRL@; branch and nested-@EXRL@ targets trap
+-- like specification exceptions), @AGSI@ (signed-8 memory add with
+-- @AGFI@ condition-code semantics), and @CGIJ@ (signed compare of a GPR
+-- against a sign-extended 8-bit immediate, branching on the @BRC@ mask
+-- rule; See Note [s390x variadic prologue and compact sequences] in
+-- S390xBinaryEncode).
 module S390xSimOracle
   ( Mem
   , Cpu (..)
@@ -81,7 +89,7 @@ module S390xSimOracle
   ) where
 
 import Data.Bits ((.&.), (.|.), shiftL, shiftR, testBit)
-import Data.Int (Int16, Int32, Int64)
+import Data.Int (Int8, Int16, Int32, Int64)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word16, Word32, Word64)
@@ -308,6 +316,8 @@ instrLength b
   | b == 0xE3 = Just 6
   | b == 0xE7 = Just 6
   | b == 0xEB = Just 6
+  | b == 0xC6 = Just 6
+  | b == 0xEC = Just 6
   | b == 0xED = Just 6
   | otherwise = Nothing
 
@@ -379,6 +389,9 @@ data MicroOp
   | MSTMG !Int !Int !Int !Int
   | MLMG !Int !Int !Int !Int
   | MBRCL !Int !Int
+  | MEXRL !Int !Int32 -- ^ dst-OR register, PC-relative halfword offset
+  | MAGSI !Int !Int !Int -- ^ disp, base, signed-8 immediate (SIY memory add)
+  | MCGIJ !Int !Int !Int !Int -- ^ reg, signed-8 immediate, mask, halfword offset
   deriving (Eq, Show)
 
 -- | Read a big-endian 16-bit field.
@@ -396,6 +409,10 @@ get32 _ = 0
 -- | Sign-extend a 16-bit field.
 sx16 :: [Word8] -> Int
 sx16 bs = fromIntegral (fromIntegral (get16 bs) :: Int16)
+
+-- | Sign-extend an 8-bit field.
+sx8 :: Word8 -> Int
+sx8 w = fromIntegral (fromIntegral w :: Int8)
 
 -- | Decode the instruction at @pc@. 'Left' = unknown opcode or a
 -- truncated fetch.
@@ -429,6 +446,16 @@ decodeAt code pc = do
       (fromIntegral ((bs !! 1) `shiftR` 4))
       (fromIntegral ((bs !! 1) .&. 0xF))
       (fromIntegral (get32 (drop 2 bs)) :: Int32)
+    (0xC6, 6) -> decodeEXRL
+      (fromIntegral ((bs !! 1) `shiftR` 4))
+      (fromIntegral ((bs !! 1) .&. 0xF))
+      (fromIntegral (get32 (drop 2 bs)) :: Int32)
+    (0xEC, 6) -> decodeCGIJ
+      (fromIntegral ((bs !! 1) `shiftR` 4))
+      (fromIntegral ((bs !! 1) .&. 0xF))
+      (sx16 (take 2 (drop 2 bs)))
+      (bs !! 5)
+      (sx8 (bs !! 4))
     (0x60, 4) -> decodeRXA MSTD
       (fromIntegral ((bs !! 1) `shiftR` 4))
       (fromIntegral ((bs !! 2) `shiftR` 4))
@@ -513,6 +540,11 @@ decodeAt code pc = do
             (fromIntegral ((bs !! 1) .&. 0xF))
             (disp12 (bs !! 2) (bs !! 3))
             (fromIntegral ((bs !! 2) `shiftR` 4)), 6)
+      | bs !! 5 == 0x7A -> Right
+          (MAGSI
+            (disp20 (bs !! 2) (bs !! 3) (bs !! 4))
+            (fromIntegral ((bs !! 2) `shiftR` 4))
+            (sx8 (bs !! 1)), 6)
       | otherwise -> Left "s390x: unknown EB op"
     _ -> Left "s390x: unknown opcode shape"
   where
@@ -563,6 +595,20 @@ decodeAt code pc = do
     decodeRILC2 r op i2 = case op of
       8 -> Right (MAGFI r i2, 6)
       _ -> Left "s390x: unknown RIL (C2) op"
+    -- RIL-b @C6@ group: only @EXRL@ (op2 13) in the Slice 8 subset.
+    decodeEXRL :: Int -> Int -> Int32 -> Either String (MicroOp, Int)
+    decodeEXRL r op2 i2 = case op2 of
+      0x0D -> Right (MEXRL r i2, 6)
+      _ -> Left "s390x: unknown RIL-b (C6) op"
+    -- RIE @EC@ group: only @CGIJ@ (op2 124) in the Slice 8 subset.
+    -- Bytes 2-3 are the signed-16 @RI4@ halfword offset, byte 4 the
+    -- signed-8 @I2@ immediate (See Note [s390x variadic prologue and
+    -- compact sequences] in S390xBinaryEncode).
+    decodeCGIJ :: Int -> Int -> Int -> Word8 -> Int
+      -> Either String (MicroOp, Int)
+    decodeCGIJ r m ri4 op2 imm = case op2 of
+      0x7C -> Right (MCGIJ r imm m ri4, 6)
+      _ -> Left "s390x: unknown RIE (EC) op"
     -- RIL @C4@ group: @LGRL@ (op2 12, Slice 3) plus @LRL@
     -- (op2 13) and @STRL@ (op2 15, Slice 7).
     decodeRILC4 :: Int -> Int -> Int32 -> Either String (MicroOp, Int)
@@ -703,6 +749,13 @@ loadProc base is
             if length patch > length ph
               then Left "s390x: relocation size mismatch"
               else Right (take (length ph - length patch) ph ++ patch)
+        SRelocAt kind sym at ph -> case Map.lookup sym syms of
+          Nothing -> Left ("s390x: unresolved symbol " ++ sym)
+          Just target -> do
+            patch <- resolveReloc kind site target
+            if at < 0 || at + length patch > length ph
+              then Left "s390x: relocation size mismatch"
+              else Right (take at ph ++ patch ++ drop (at + length patch) ph)
       let addrs = [site .. site + fromIntegral (length bytes - 1)]
       Right (foldl (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
 
@@ -800,15 +853,16 @@ stepCpu :: Prog -> Cpu -> Either String (Cpu, Bool)
 stepCpu prog cpu = do
   let pc = cpuPc cpu
   (op, len) <- decodeAt (progCode prog) pc
-  cpu' <- execOp op len cpu
+  cpu' <- execOp prog op len cpu
   if cpuPc cpu' == sentinelLr
     then Right (cpu', True)
     else Right (cpu', False)
 
 -- | Execute one decoded operation; @len@ is the current PC advance
--- unless the operation sets @cpuPc@ itself.
-execOp :: MicroOp -> Int -> Cpu -> Either String Cpu
-execOp op len cpu = case op of
+-- unless the operation sets @cpuPc@ itself. The program image travels
+-- along so @EXRL@ can fetch its target instruction.
+execOp :: Prog -> MicroOp -> Int -> Cpu -> Either String Cpu
+execOp prog op len cpu = case op of
   MIIHF r w ->
     let old = readReg cpu r
         v = (fromIntegral w `shiftL` 32) .|. (old .&. 0xFFFFFFFF)
@@ -1141,6 +1195,53 @@ execOp op len cpu = case op of
       else if maskTakes m (cpuCc cpu)
         then Right cpu{cpuPc = cpuPc cpu + 2 * fromIntegral i2}
         else Right (advance cpu)
+  MEXRL r i2 -> do
+    -- Execute-relative: run the single target instruction inline and
+    -- continue past the @EXRL@. The oracle subset pins the OR register
+    -- to @%r0@ (no OR effect, matching the NCG hint emission) and
+    -- rejects branch and nested-@EXRL@ targets the way hardware
+    -- raises a specification exception for them.
+    if r /= 0
+      then Left "s390x: EXRL OR register outside subset"
+      else Right ()
+    let exrlPc = cpuPc cpu
+        t = exrlPc + 2 * fromIntegral i2
+    if t `mod` 2 /= 0
+      then Left "s390x: unaligned EXRL halfword target"
+      else Right ()
+    (top, _) <- decodeAt (progCode prog) t
+    case top of
+      MBRCL _ _ -> Left "s390x: EXRL branch target"
+      MBRC _ _ -> Left "s390x: EXRL branch target"
+      MBCR _ _ -> Left "s390x: EXRL branch target"
+      MBRASL _ _ -> Left "s390x: EXRL branch target"
+      MCGIJ _ _ _ _ -> Left "s390x: EXRL branch target"
+      MEXRL _ _ -> Left "s390x: EXRL branch target"
+      _ -> do
+        cpu' <- execOp prog top 0 cpu{cpuPc = t}
+        Right cpu'{cpuPc = exrlPc + fromIntegral len}
+  MAGSI disp b imm -> do
+    -- Memory add of a signed-8 immediate with @AGFI@ condition-code
+    -- semantics (See Note [s390x variadic prologue and compact
+    -- sequences] in S390xBinaryEncode).
+    let a = (if b == 0 then 0 else readReg cpu b) + fromIntegral disp
+        old = readMem64 cpu a
+        addend = fromIntegral imm :: Word64
+        v = old + addend
+    Right (advance (writeMem64 cpu{cpuCc = addCc old addend} a v))
+  MCGIJ r imm m off -> do
+    -- Signed compare of @r@ against the sign-extended immediate,
+    -- branching on the @BRC@ mask rule and leaving CC set.
+    if m < 0 || m > 15
+      then Left "s390x: bad CGIJ mask"
+      else Right ()
+    let cc = case compare (sx64 (readReg cpu r)) (fromIntegral imm :: Int64) of
+          EQ -> 0
+          LT -> 1
+          GT -> 2
+    if maskTakes m cc
+      then Right cpu{cpuCc = cc, cpuPc = cpuPc cpu + fromIntegral (2 * off)}
+      else Right cpu{cpuCc = cc, cpuPc = cpuPc cpu + fromIntegral len}
   where
     advance :: Cpu -> Cpu
     advance c = c{cpuPc = cpuPc c + fromIntegral len}
