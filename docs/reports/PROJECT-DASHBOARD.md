@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `99c7595ae` - master - Generated 2026-11-27 02:38 UTC.
+HEAD `17839c768` - feat/dashboard-day1-fullhours - Generated 2026-11-27 02:59 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -8,13 +8,13 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
-- Island consolidation: 228 -> 21 dirs (95.8% retired)
-- TODO: 138 / 162 (85.2% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 194 commits / 24h; 22 worktrees tracked
+- Island consolidation: 228 -> 20 dirs (96.3% retired)
+- TODO: 138 / 163 (84.7% [x]); flags: 122 permanent, 256 slated for retirement
+- Fleet: 195 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 194 commits; 7d: 581; 14d: 891; 28d: 1668; 56d: 4868; peak 203/hr at 2026-09-21T20.
+Last 24h: 195 commits; 7d: 588; 14d: 898; 28d: 1675; 56d: 4875; Since 2026-08-20: 7,371 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -26,7 +26,7 @@ Last 24h: 194 commits; 7d: 581; 14d: 891; 28d: 1668; 56d: 4868; peak 203/hr at 2
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | PROD CUTOVER | 100% | 80% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired + S6 burndown (5b1846c43) + S7 corpus (2270097e4) | Splice PureTH hook directly into the jvm-unknown-java25-ghc driver and burn down the ~334 BLOCKED TH/QuasiQuote testsuite cells. |
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | ACTIVE | 90% | 75% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) | Land the WO-P1 zero-/tmp PATH="" unified driver cutover, then delete -dynamic-too. |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | ACTIVE | 95% | 72% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) | Prove GreenCst edit-script commutation over all 207 boot modules and clear JCStress litmus on the DAP runtime gate. |
-| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 96% | 96% | 228 -> 21 dirs (95.8% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
+| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 96% | 96% | 228 -> 20 dirs (96.3% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | QUALIFYING | 88% | 70% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x. |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 96% | 84% | 5,729/7,776 stock (73.7%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 92% | 65% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) | Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns. |
@@ -61,6 +61,13 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `17839c768` 2026-11-27 11:51 [GEN] docs(todo): add additive-first GHC customisations and low-friction upstream rebase goal
+- `1b367dfaf` 2026-11-27 11:50 [STACKAGE] feat(lane26): Stackage C-FFI zlib/cbor/sqlite FFM shims with differential triad
+- `d42d6a5f8` 2026-11-27 11:50 [GEN] feat(lane25): expand Note cross-ref linter to .py, repair dangling See Note refs
+- `2e6e9cf9e` 2026-11-27 11:50 [STACKAGE] feat(lane24): unified prefix installer for drop-in ghc/ghc-pkg/cabal/hls backed by ghcd
+- `8b443ee28` 2026-11-27 11:50 [CAS/IR] feat(lane23): unified GHC.Core.Cas / GHC.Driver.DeclScc namespace (cas-ghc-lib)
+- `877f46b39` 2026-11-27 11:50 [GEN] feat(lane22): 207-boot-module GreenCst random-edit commutation fuzzer (ghcd-fuzz207)
+- `dd31af926` 2026-11-27 11:39 [GEN] chore(dashboard): rotate heatmap X-axis labels -45deg and add live soft-red Gantt Now line
 - `99c7595ae` 2026-11-27 11:37 [GEN] chore(dashboard): extend micro-heatmap to 90d x 24h with one-line top pace sparkline
 - `94513bdce` 2026-11-27 11:28 [STACKAGE] chore(integrate): reconcile Batch-21 SourceDriver.Request overload, native-cli libdir, and triad checks
 - `4aa9d29c7` 2026-11-27 11:24 [GEN] Dashboard: unified 56d x 24h micro-heatmap with overlaid daily-pace sparkline
@@ -90,13 +97,6 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 - `f0a32e8eb` 2026-11-27 10:08 [CAS/IR] feat(lane14): 207-boot-module DeclSCC/CoreSemHasher qualification (cas-boot207)
 - `9866aca49` 2026-11-27 10:04 [GEN] Dashboard: hourly commit activity heatmap and 72h bar chart
 - `2ce50adda` 2026-11-27 09:53 [STACKAGE] feat(ecosystem): flagship strict-State/CPS-parser live parity Slice 7
-- `4d032d7e8` 2026-11-27 09:53 [GEN] feat(ghcd): Slice 7 multi-module check and cross-module DAP stepping
-- `d16ac54e7` 2026-11-27 09:02 [PIXEL] fix(driver): close driver pixel FAIL cluster without test-name special-casing
-- `238aff36c` 2026-11-27 09:01 [PERF] perf(rts,w43): enterFromStack reads shared sealed count tables, back under FreqInlineSize
-- `fd8f12c69` 2026-11-27 09:48 [GEN] chore(dashboard): extend Recent master Landings feed from 12 to 36 commits
-- `c0609a0ae` 2026-11-27 09:32 [STACKAGE] docs(goals): add Goal 0036 drop-in stock toolchain UX (ghc, cabal-install, hls)
-- `6239993ef` 2026-11-27 09:25 [GEN] chore(dashboard): 09:24 JST harvest refresh with P0/P1/P2 and L/M/H/X badges
-- `1c0ca5d58` 2026-11-27 09:24 [CONSOLIDATION] refactor(native-hs): fold 8 micro-islands into codegen/frontend-tools/driver (Lane 6F)
 
 ## Dependency Graph
 
@@ -149,13 +149,13 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ccs-profiling flagship-apps ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 11.0h (done ~2026-11-27 13:38 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 11.0h (done ~2026-11-27 13:59 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calibrated ETA ~6.0h.
 
@@ -196,6 +196,13 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 
 ## Recent master Landings
 
+- `17839c768` 2026-11-27 11:51 [GEN] docs(todo): add additive-first GHC customisations and low-friction upstream rebase goal
+- `1b367dfaf` 2026-11-27 11:50 [STACKAGE] feat(lane26): Stackage C-FFI zlib/cbor/sqlite FFM shims with differential triad
+- `d42d6a5f8` 2026-11-27 11:50 [GEN] feat(lane25): expand Note cross-ref linter to .py, repair dangling See Note refs
+- `2e6e9cf9e` 2026-11-27 11:50 [STACKAGE] feat(lane24): unified prefix installer for drop-in ghc/ghc-pkg/cabal/hls backed by ghcd
+- `8b443ee28` 2026-11-27 11:50 [CAS/IR] feat(lane23): unified GHC.Core.Cas / GHC.Driver.DeclScc namespace (cas-ghc-lib)
+- `877f46b39` 2026-11-27 11:50 [GEN] feat(lane22): 207-boot-module GreenCst random-edit commutation fuzzer (ghcd-fuzz207)
+- `dd31af926` 2026-11-27 11:39 [GEN] chore(dashboard): rotate heatmap X-axis labels -45deg and add live soft-red Gantt Now line
 - `99c7595ae` 2026-11-27 11:37 [GEN] chore(dashboard): extend micro-heatmap to 90d x 24h with one-line top pace sparkline
 - `94513bdce` 2026-11-27 11:28 [STACKAGE] chore(integrate): reconcile Batch-21 SourceDriver.Request overload, native-cli libdir, and triad checks
 - `4aa9d29c7` 2026-11-27 11:24 [GEN] Dashboard: unified 56d x 24h micro-heatmap with overlaid daily-pace sparkline
@@ -225,17 +232,10 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 - `f0a32e8eb` 2026-11-27 10:08 [CAS/IR] feat(lane14): 207-boot-module DeclSCC/CoreSemHasher qualification (cas-boot207)
 - `9866aca49` 2026-11-27 10:04 [GEN] Dashboard: hourly commit activity heatmap and 72h bar chart
 - `2ce50adda` 2026-11-27 09:53 [STACKAGE] feat(ecosystem): flagship strict-State/CPS-parser live parity Slice 7
-- `4d032d7e8` 2026-11-27 09:53 [GEN] feat(ghcd): Slice 7 multi-module check and cross-module DAP stepping
-- `d16ac54e7` 2026-11-27 09:02 [PIXEL] fix(driver): close driver pixel FAIL cluster without test-name special-casing
-- `238aff36c` 2026-11-27 09:01 [PERF] perf(rts,w43): enterFromStack reads shared sealed count tables, back under FreqInlineSize
-- `fd8f12c69` 2026-11-27 09:48 [GEN] chore(dashboard): extend Recent master Landings feed from 12 to 36 commits
-- `c0609a0ae` 2026-11-27 09:32 [STACKAGE] docs(goals): add Goal 0036 drop-in stock toolchain UX (ghc, cabal-install, hls)
-- `6239993ef` 2026-11-27 09:25 [GEN] chore(dashboard): 09:24 JST harvest refresh with P0/P1/P2 and L/M/H/X badges
-- `1c0ca5d58` 2026-11-27 09:24 [CONSOLIDATION] refactor(native-hs): fold 8 micro-islands into codegen/frontend-tools/driver (Lane 6F)
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - jvm-graal-normal: 2,264/10,796 (21.0%)
-- aarch64-darwin-4.lan: active - angerman         50163   0.0  0.1 435582944  15504   ??  SN    3:50PM   0:32.60 /Library/Developer/CommandLineTools/Libr
+- aarch64-darwin-3.lan: active - jvm-temurin-O2: 7,648/10,796 (70.8%)
+- aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: idle - reachable, queue idle
