@@ -4809,13 +4809,28 @@ final class PureWorkerLowering {
     /**
      * W23: true when a call actual carries no JVM lane (a {@code State#}
      * token after unarisation): a variable naming one of the enclosing
-     * worker's zero-width formals, or a void rubbish literal. Admission
-     * skips exactly the callee's void formal positions, so eliding these
-     * here keeps admission and emission in lockstep.
+     * worker's zero-width formals, the wired global void token, or a void
+     * rubbish literal. GHC's STG unariser passes {@code
+     * GHC.Internal.Prim.void#} rather than the closure's local void formal
+     * (same rule as {@code JvmDirectWorkerLowering.isStateToken} and the
+     * {@code Codegen} void-formal gate), so the token names no enclosing
+     * formal yet carries no lane either. Admission skips exactly the
+     * callee's void formal positions, so eliding these here keeps admission
+     * and emission in lockstep.
      */
     boolean isVoidActual(Arg a) {
       if (a instanceof VarArg va) {
-        return va.id() != null && voidKeys.contains(va.id().key());
+        if (va.id() != null) {
+          if (voidKeys.contains(va.id().key())) {
+            return true;
+          }
+          if ("void#".equals(va.id().name())
+              && ("GHC.Internal.Prim".equals(va.id().module())
+                  || "GHC.Prim".equals(va.id().module()))) {
+            return true;
+          }
+        }
+        return false;
       }
       if (a instanceof LitArg la && la.lit() != null && "rubbish".equals(la.lit().kind())) {
         List<Rep> rs = la.lit().rubbishReps();
