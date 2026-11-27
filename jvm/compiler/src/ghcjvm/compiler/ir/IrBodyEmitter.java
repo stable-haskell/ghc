@@ -53,6 +53,19 @@ import java.util.function.IntSupplier;
  * every {@code long} including wraparound boundaries, and one
  * {@code ldc}/{@code ladd} pair is dead density on both the
  * forwarded materialization path and the resident definition site.
+ * A standalone method worker never needs the root's spill slot
+ * (Wave 43 slice 18): the root has no consumer to load it, so the
+ * method body materializes the root directly on the operand stack
+ * and returns -- a {@code Param} root is one {@code lload}, a
+ * {@code ConstI64} root one {@code ldc}, and a {@code PrimAddInt}
+ * root the same fold-priority operand replay ({@code const+const}
+ * to one {@code ldc}, identity to its survivor, chained-constant
+ * merge to survivor plus one merged {@code ldc}, else both operands
+ * plus one {@code ladd}) with no terminal store/load. The replayed
+ * prefix is exactly the reference {@code IntFamily} {@code +#}
+ * emitter ({@code lload}/{@code lload}/{@code ladd}) minus its
+ * store, on the same side-effect-free nodes in the same operand
+ * order, so the returned value is identical for every {@code long}.
  *
  * <p>Fail-closed: the function is first replayed through a fresh
  * {@link IrV0.Builder} in index order, so every builder refusal
@@ -67,17 +80,150 @@ public final class IrBodyEmitter {
 
   /**
    * Emits the method body of {@code func} into {@code cb}: the method
-   * argument (slot 0) feeds param 0, node {@code i} lands in long local
-   * {@code 2 + 2 * i}, and the root local is returned.
+   * argument (slot 0) feeds param 0, every non-root node {@code i}
+   * lands in long local {@code 2 + 2 * i} exactly like
+   * {@link #emitInline} (same use-count forwarding, same fold
+   * priority, same allocator order), and the root materializes
+   * directly on the operand stack followed by {@code lreturn} (Wave
+   * 43 slice 18: the root has no consumer, so its terminal
+   * store/load round-trip is dead density on every worker shape).
+   * A {@code Param} root is one {@code lload}, a {@code ConstI64}
+   * root one {@code ldc}, and a {@code PrimAddInt} root the same
+   * fold-priority replay the definition site uses ({@code const+const}
+   * to one {@code ldc}, identity to its survivor, chained-constant
+   * merge to survivor plus one merged {@code ldc}, else both
+   * operands plus one {@code ladd}) with no terminal store. The
+   * replayed prefix is the reference {@code IntFamily} {@code +#}
+   * prefix ({@code lload}/{@code lload}/{@code ladd}) minus its
+   * store, over the same side-effect-free nodes in operand order.
+   *
+   * <p>Fail-closed exactly like {@link #emitInline}: null inputs
+   * refuse, the function is replayed through a fresh
+   * {@link IrV0.Builder}, the rebuild must equal {@code func}, at
+   * most one param (index 0) is allowed, an unknown opcode refuses,
+   * and a missing {@code +#} emitter refuses.
    */
   public static void emitBody(CodeBuilder cb, IrV0.IrFunc func) {
-    int[] next = {2};
-    int result = emitInline(cb, func, 0, () -> {
-      int s = next[0];
-      next[0] += 2;
-      return s;
-    });
-    cb.lload(result);
+    if (cb == null || func == null) {
+      throw new IrV0.Refused("emitter null body or function");
+    }
+    Primops.Emitter add = new IntFamily().emitters().get("+#");
+    if (add == null) {
+      throw new IrV0.Refused("emitter reference +# emitter missing");
+    }
+    validate(func);
+    int size = func.nodes().size();
+    int[] slot = new int[size];
+    for (int i = 0; i < size; i++) {
+      slot[i] = 2 + 2 * i;
+    }
+    // Same single-use forwarding as emitInline: a Param/ConstI64 leaf
+    // or PrimAddInt intermediate with exactly one consumer that is not
+    // the root never needs its spill. use counts come straight from
+    // the validated operand edges; the dispatch is purely structural.
+    int[] uses = new int[size];
+    for (IrV0.Node n : func.nodes()) {
+      if (n.opcode() == IrV0.OP_PRIM_ADD_INT) {
+        for (int op : n.operands()) {
+          uses[op]++;
+        }
+      }
+    }
+    boolean[] forwarded = new boolean[size];
+    for (int i = 0; i < size; i++) {
+      int opcode = func.nodes().get(i).opcode();
+      forwarded[i] = uses[i] == 1 && i != func.root()
+          && (opcode == IrV0.OP_PARAM || opcode == IrV0.OP_CONST_I64
+              || opcode == IrV0.OP_PRIM_ADD_INT);
+    }
+    for (int i = 0; i < size; i++) {
+      if (i == func.root()) {
+        continue;
+      }
+      IrV0.Node n = func.nodes().get(i);
+      switch (n.opcode()) {
+        case IrV0.OP_PARAM -> {
+          if (!forwarded[i]) {
+            cb.lload(0);
+            cb.lstore(slot[i]);
+          }
+        }
+        case IrV0.OP_CONST_I64 -> {
+          if (!forwarded[i]) {
+            cb.ldc(n.imm());
+            cb.lstore(slot[i]);
+          }
+        }
+        case IrV0.OP_PRIM_ADD_INT -> {
+          if (forwarded[i]) {
+            continue;
+          }
+          int[] ops = n.operands();
+          int surviving = identityOther(func, ops);
+          if (surviving >= 0) {
+            emitValue(cb, func, slot, forwarded, 0, surviving);
+            cb.lstore(slot[i]);
+            continue;
+          }
+          long[] merged = {0L};
+          int mergedFrom = mergeOther(func, forwarded, ops, merged);
+          if (mergedFrom >= 0) {
+            emitValue(cb, func, slot, forwarded, 0, mergedFrom);
+            cb.ldc(merged[0]);
+            cb.ladd();
+            cb.lstore(slot[i]);
+            continue;
+          }
+          if (!forwarded[ops[0]] && !forwarded[ops[1]]) {
+            add.emit(cb, new int[] {slot[ops[0]], slot[ops[1]]},
+                new int[] {slot[i]});
+          } else {
+            emitValue(cb, func, slot, forwarded, 0, ops[0]);
+            emitValue(cb, func, slot, forwarded, 0, ops[1]);
+            cb.ladd();
+            cb.lstore(slot[i]);
+          }
+        }
+        default -> throw new IrV0.Refused("emitter unknown opcode " + n.opcode());
+      }
+    }
+    // Wave 43 slice 18: the root has no consumer, so it never spills.
+    // A Param root loads the argument, a ConstI64 root loads its home
+    // constant, and a PrimAddInt root replays the definition-site
+    // fold priority (const+const, identity, chained-constant merge,
+    // else operand order plus one ladd) directly onto the stack.
+    IrV0.Node root = func.nodes().get(func.root());
+    switch (root.opcode()) {
+      case IrV0.OP_PARAM -> cb.lload(0);
+      case IrV0.OP_CONST_I64 -> cb.ldc(root.imm());
+      case IrV0.OP_PRIM_ADD_INT -> {
+        int[] ops = root.operands();
+        IrV0.Node lhs = func.nodes().get(ops[0]);
+        IrV0.Node rhs = func.nodes().get(ops[1]);
+        if (lhs.opcode() == IrV0.OP_CONST_I64
+            && rhs.opcode() == IrV0.OP_CONST_I64) {
+          cb.ldc(lhs.imm() + rhs.imm());
+        } else {
+          int surviving = identityOther(func, ops);
+          if (surviving >= 0) {
+            emitValue(cb, func, slot, forwarded, 0, surviving);
+          } else {
+            long[] merged = {0L};
+            int mergedFrom = mergeOther(func, forwarded, ops, merged);
+            if (mergedFrom >= 0) {
+              emitValue(cb, func, slot, forwarded, 0, mergedFrom);
+              cb.ldc(merged[0]);
+              cb.ladd();
+            } else {
+              emitValue(cb, func, slot, forwarded, 0, ops[0]);
+              emitValue(cb, func, slot, forwarded, 0, ops[1]);
+              cb.ladd();
+            }
+          }
+        }
+      }
+      default -> throw new IrV0.Refused("emitter unknown opcode " + root.opcode());
+    }
     cb.lreturn();
   }
 
