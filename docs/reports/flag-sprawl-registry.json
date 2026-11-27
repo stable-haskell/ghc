@@ -35,12 +35,12 @@
     ]
   },
   "summary": {
-    "total": 381,
+    "total": 380,
     "keep-user": 46,
     "keep-diagnostic": 78,
-    "retire-commit-default": 42,
+    "retire-commit-default": 41,
     "retire-dead": 215,
-    "sysprop": 95,
+    "sysprop": 94,
     "env": 272,
     "compiler-flag": 14
   },
@@ -56,7 +56,7 @@
       "test_refs": 12,
       "override_refs": 0,
       "hot_reads": 13,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:435",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:428",
       "values_seen": [
         "aot",
         "aot|cas-condy]",
@@ -68,61 +68,61 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
+          "line": 428,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
+          "line": 429,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
+          "line": 431,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
+          "line": 434,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
           "line": 435,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 436,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 438,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 441,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 442,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 463,
+          "line": 456,
           "role": "read",
           "detail": "value=cas-condy"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 466,
+          "line": 459,
           "role": "read",
           "detail": "value=cas-condy"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 509,
+          "line": 502,
           "role": "read",
           "detail": "value=aot,cas-condy"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 534,
+          "line": 527,
           "role": "read",
           "detail": "value=aot|cas-condy]"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 605,
+          "line": 598,
           "role": "read",
           "detail": "value=cas-condy}"
         },
@@ -11222,7 +11222,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 301,
+          "line": 293,
           "role": "mention",
           "detail": "mention"
         },
@@ -20615,82 +20615,6 @@
       ]
     },
     {
-      "name": "ghcjvm.driver.inProcessBuildJvm",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental driver wave/ISO switch: commit to a single default (in-repo default 'false') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "false",
-      "production_reads": 1,
-      "production_mentions": 2,
-      "test_refs": 7,
-      "override_refs": 4,
-      "hot_reads": 3,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java:802",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 802,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 806,
-          "role": "read",
-          "detail": "System.getProperty=false"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/driver/ResidentSourceWorker.java",
-          "line": 73,
-          "role": "mention",
-          "detail": "const-ref"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/driver/InProcessBuildJvmCheck.java",
-          "line": 79,
-          "role": "mention",
-          "detail": "const-ref"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/driver/InProcessBuildJvmCheck.java",
-          "line": 81,
-          "role": "override",
-          "detail": "clearProperty"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/driver/InProcessBuildJvmCheck.java",
-          "line": 86,
-          "role": "mention",
-          "detail": "const-ref"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/driver/InProcessBuildJvmCheck.java",
-          "line": 90,
-          "role": "override",
-          "detail": "setProperty"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/driver/InProcessBuildJvmCheck.java",
-          "line": 96,
-          "role": "override",
-          "detail": "clearProperty"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/driver/InProcessBuildJvmCheck.java",
-          "line": 98,
-          "role": "override",
-          "detail": "setProperty"
-        },
-        {
-          "file": "tests/foundation/test_pixel_timeout_mitigation_triad.py",
-          "line": 89,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
       "name": "ghcjvm.fastRuntime",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
@@ -22136,7 +22060,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 753,
+          "line": 746,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
