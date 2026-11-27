@@ -29,21 +29,24 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
                   isEOF, stdin, stdout, stderr, hPutStr)
 
 import GreenCst (chunkModule, renderGreenCst)
-import LspServer (CodeAction (..), RenameRefusal (..),
+import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
                       WatchedDelta (..),
                       emptyWorkspace, handleJson,
                       isExitRequest, newServer, workspaceAddFile,
                       workspaceApplyCodeAction, workspaceApplyDeclEdit,
+                      workspaceApplySignatureAction,
                       workspaceApplyWatchedDelta, workspaceCallIncoming,
                       workspaceCallOutgoing, workspaceCallPrepare,
                       workspaceCodeActions, workspaceCompletionAt,
                       workspaceDefinitionAt,
                       workspaceDiagnostics, workspaceDiagnosticsFor,
                       workspaceDocumentSymbols, workspaceHoverAt,
+                      workspaceInlayHints,
                       workspacePlanEdit, workspacePlanWatchedDelta,
                       workspacePrepareRename, workspacePrepareRenameIn,
                       workspaceReferencesAt, workspaceRefreshDiagnostics,
-                      workspaceRename, workspaceSignatureHelpAt,
+                      workspaceRename, workspaceSignatureActions,
+                      workspaceSignatureHelpAt,
                       workspaceSymbol,
                       workspaceTokensDelta, workspaceTokensFull)
 import GhcdSlice9 (BootIface (..), detectCycle, resolveClosure)
@@ -52,7 +55,7 @@ import SidecarShard (decodeShardSummary, emptyShard, encodeShardSummary,
 import GhcdDapEngine (DapRequest (..), DapResponse (RespError, RespOk),
                       Session, ThreadId, bindModuleBreakpoints,
                       demoHomeModules, dispatch, emptySession, encodeFrame,
-                      parkLiveThread, resolveFrameSpan)
+                      parkLiveThread, resolveFrameSpan, sessPaused)
 import IncrementalChecker (Decl (..), SigStatus (..), buildModGraph,
                                multiDirtyModules)
 import GhcdDapJson (Json)
@@ -477,6 +480,76 @@ bpLines kvs = case lookup "breakpoints" kvs of
       Just l -> [l]
       Nothing -> []
 
+-- | Per-breakpoint gates of a @setBreakpoints@ request: @(line,
+-- condition, hitCount)@ triples in request order for entries naming a
+-- valid line. Conditions are validated fail-closed ('condExprOf',
+-- 'hitOf'): a mistyped or empty condition, or a malformed hit count,
+-- refuses the whole request with the session untouched. Entries
+-- without a valid line are skipped exactly like 'bpLines' skips
+-- them, so historical leniency on bare line lists is unchanged.
+-- See Note [DAP pause and conditional breakpoints] (in
+-- GhcdDapEngine) and See Note [Unified CLI dispatch].
+bpConds :: [(String, Json)] -> Either String [(Int, Maybe String, Maybe Int)]
+bpConds kvs = case lookup "breakpoints" kvs of
+  Just (DapJson.JArr xs) -> fmap concat (mapM one xs)
+  Just _nonArr -> Right []
+  Nothing -> Right []
+  where
+    one (DapJson.JObj fs) = case lookup "line" fs >>= asInt of
+      Nothing -> Right []
+      Just l -> case lookup "condition" fs of
+        Just (DapJson.JStr "") ->
+          Left "bad condition: empty condition"
+        _other -> case condExprOf fs of
+          Left msg -> Left msg
+          Right expr -> case hitOf fs of
+            Left msg -> Left msg
+            Right hit
+              | null expr && hit == Nothing -> Right []
+              | null expr -> Right [(l, Nothing, hit)]
+              | otherwise -> Right [(l, Just expr, hit)]
+    one _bare = Right []
+
+-- | Record one validated gate (total: entries without a gate are
+-- unchanged; validated entries cannot fail). See Note [Unified CLI
+-- dispatch].
+applyCondBp :: String -> Session -> (Int, Maybe String, Maybe Int) -> Session
+applyCondBp file sess (l, me, mh) = case (me, mh) of
+  (Nothing, Nothing) -> sess
+  _gated -> case dispatch sess (ReqSetCondBp file l (maybe "" id me) mh) of
+    (sess2, RespOk _body) -> sess2
+    (sess2, RespError _msg) -> sess2
+
+-- | A @condition@ field: absent is @""@ (no gate), a string is the
+-- gate, anything else refuses fail-closed. See Note [Unified CLI
+-- dispatch].
+condExprOf :: [(String, Json)] -> Either String String
+condExprOf kvs = case lookup "condition" kvs of
+  Nothing -> Right ""
+  Just (DapJson.JStr s) -> Right s
+  Just _nonStr -> Left "bad condition: condition must be a string"
+
+-- | A @hitCondition@ field: absent is 'Nothing', a positive-integer
+-- string is the gate, anything else refuses fail-closed. See Note
+-- [Unified CLI dispatch].
+hitOf :: [(String, Json)] -> Either String (Maybe Int)
+hitOf kvs = case lookup "hitCondition" kvs of
+  Nothing -> Right Nothing
+  Just (DapJson.JStr s) -> case readPos s of
+    Just n -> Right (Just n)
+    Nothing -> Left ("bad hitCondition: " ++ s)
+  Just _nonStr -> Left "bad hitCondition: hitCondition must be a string"
+
+-- | Non-negative decimal to a positive 'Int': total, no overflow (the
+-- magnitude check precedes the conversion). See Note [Unified CLI
+-- dispatch].
+readPos :: String -> Maybe Int
+readPos s = case reads s :: [(Integer, String)] of
+  [(n, "")]
+    | n >= 1 && n <= fromIntegral (maxBound :: Int) -> Just (fromIntegral n)
+    | otherwise -> Nothing
+  _noParse -> Nothing
+
 -- | Breakpoint source: VS Code @source: {path|name}@ (or a bare string)
 -- or the simple @file@/@path@ shapes. Total: 'Nothing' refuses
 -- fail-closed (@missing source@); empty strings never name a file.
@@ -506,14 +579,18 @@ bpSource kvs = case lookup "source" kvs of
 -- | Answer one parsed DAP request against the live session.
 -- See Note [DAP live session] (in GhcdDapEngine): the session threads
 -- through every request, so one framed pipe drives pause
--- (@setBreakpoints@ parks the live fiber) -> inspect (@threads@,
--- @stackTrace@, @scopes@, @variables@, @evaluate@, plus the
--- @inspectPaused@/@tsoState@/@costTrace@ observers) -> resume
--- (@continue@, @next@, @stepIn@, @stepOut@, @stepDemand@, @stepBack@,
--- @toggleBreakpoint@). Every argument lookup is total and fail-closed:
--- a missing or mistyped thread, frame, reference, expression, source,
--- or breakpoint list refuses in-band with a stable message and leaves
--- the session untouched. See Note [Unified CLI dispatch].
+-- (@setBreakpoints@ parks the live fiber, @pause@ records it) ->
+-- inspect (@threads@, @stackTrace@, @scopes@, @variables@,
+-- @evaluate@, plus the @inspectPaused@/@tsoState@/@costTrace@
+-- observers) -> resume (@continue@, @next@, @stepIn@, @stepOut@,
+-- @stepDemand@, @stepBack@, @toggleBreakpoint@), with per-breakpoint
+-- @condition@\/@hitCondition@ gates validated by 'bpConds' and
+-- evaluated by @checkCond@ (See Note [DAP pause and conditional
+-- breakpoints] in GhcdDapEngine). Every argument lookup is total and
+-- fail-closed: a missing or mistyped thread, frame, reference,
+-- expression, source, line, condition or breakpoint list refuses
+-- in-band with a stable message and leaves the session untouched.
+-- See Note [Unified CLI dispatch].
 answerDap :: Session -> Json -> (Session, DapResponse)
 answerDap sess req = case dapMethod req of
   Just "initialize" ->
@@ -525,10 +602,42 @@ answerDap sess req = case dapMethod req of
     let args = reqArgs req
     in case bpSource args of
       Nothing -> (sess, RespError "missing source")
-      Just file ->
-        let ls = bpLines args
-            (sess2, resp) = dispatch sess (ReqSetBreakpoints file ls)
-        in (if null ls then sess2 else parkLiveThread sess2, resp)
+      Just file -> case bpConds args of
+        Left msg -> (sess, RespError msg)
+        Right conds ->
+          let ls = bpLines args
+          in case dispatch sess (ReqSetBreakpoints file ls) of
+            (sess2, RespError msg) -> (sess2, RespError msg)
+            (sess2, resp) ->
+              let sess3 = foldl (applyCondBp file) sess2 conds
+              in (if null ls then sess3 else parkLiveThread sess3, resp)
+  Just "setCondBp" ->
+    let args = reqArgs req
+    in case bpSource args of
+      Nothing -> (sess, RespError "missing source")
+      Just file -> case argInt args "line" of
+        Nothing -> (sess, RespError "missing line")
+        Just l -> case condExprOf args of
+          Left msg -> (sess, RespError msg)
+          Right expr -> case hitOf args of
+            Left msg -> (sess, RespError msg)
+            Right hit -> dispatch sess (ReqSetCondBp file l expr hit)
+  Just "clearCondBp" ->
+    let args = reqArgs req
+    in case bpSource args of
+      Nothing -> (sess, RespError "missing source")
+      Just file -> case argInt args "line" of
+        Nothing -> (sess, RespError "missing line")
+        Just l -> dispatch sess (ReqClearCondBp file l)
+  Just "checkCond" ->
+    let args = reqArgs req
+    in case threadArg args of
+      Left msg -> (sess, RespError msg)
+      Right tid -> case bpSource args of
+        Nothing -> (sess, RespError "missing source")
+        Just file -> case argInt args "line" of
+          Nothing -> (sess, RespError "missing line")
+          Just l -> dispatch sess (ReqCheckCond tid file l)
   Just "stackTrace" ->
     let args = reqArgs req
     in case threadArg args of
@@ -604,10 +713,7 @@ answerDap sess req = case dapMethod req of
     let args = reqArgs req
     in case threadArg args of
       Left msg -> (sess, RespError msg)
-      Right tid -> case dispatch sess (ReqStackTrace tid) of
-        (_, RespError msg) -> (sess, RespError msg)
-        (_, RespOk _frames) ->
-          (sess, RespOk (DapJson.JObj [("paused", DapJson.JBool True)]))
+      Right tid -> dispatch sess (ReqPause tid)
   -- | @launch@ (re)starts the model debuggee parked at entry
   -- (stop-on-entry), so a following @stackTrace@ observes live frames.
   Just "launch" ->
@@ -1349,6 +1455,115 @@ selfCheck = do
                       slice13MainDs [("main", "helper")]
                    ,WatchedUpsert 3 "module Other\nimport Main\nother = helper\n"
                       slice13OtherDs [("other", "helper")]]
+      slice14LibSrc = "module Lib\nunused :: Int\nunused = 1\ninc x = x\n"
+      slice14LibDs =
+        [Decl "unused" (Just "Int") SigComplete True "1" Nothing [] False False False
+        ,Decl "inc" (Just "Int -> Int") SigPartial True "x" Nothing [] False False False]
+      slice14MainSrc = "module Main\nimport Lib\nimport Lib\nmain = inc\n"
+      slice14MainDs =
+        [Decl "main" Nothing SigComplete False "inc" Nothing [] False False False]
+      slice14Ws =
+        workspaceAddFile
+          (workspaceAddFile emptyWorkspace 1 slice14LibSrc []
+            slice14LibDs [] [])
+          2 slice14MainSrc [] slice14MainDs [("main", "inc")] []
+      slice14InlayOk =
+        case workspaceInlayHints slice14Ws 1 1 0 9 60 of
+          Right hs ->
+            [(ihLine h, ihLabel h, ihKind h) | h <- hs]
+              == [(2, "unused :: Int", "type")
+                 ,(4, "inc :: Int -> Int", "type")]
+          Left _e -> False
+      slice14SigOk =
+        case workspaceSignatureActions slice14Ws 1 1 0 9 60 of
+          Right as -> any ((== "add-signature:inc") . caId) as
+                      && all ((/= "add-signature:unused") . caId) as
+          Left _e -> False
+        && case workspaceSignatureActions slice14Ws 2 1 0 9 60 of
+             Right as -> as == [CodeAction "remove-unused-import:Lib"
+                                           "remove unused import Lib" "quickfix"]
+             Left _e -> False
+      slice14SigApplyOk =
+        case workspaceApplySignatureAction slice14Ws 1 "add-signature:inc" of
+          Right (dirty, wsAfter) ->
+            dirty == [1]
+            && case workspaceSignatureActions wsAfter 1 1 0 9 60 of
+                 Right as -> all ((/= "add-signature:inc") . caId) as
+                 Left _e -> False
+            && workspaceDiagnosticsFor wsAfter (Just 2)
+                 == workspaceDiagnosticsFor slice14Ws (Just 2)
+          Left _e -> False
+        && case workspaceApplySignatureAction slice14Ws 2 "remove-unused-import:Lib" of
+             Right (dirty, wsAfter) ->
+               dirty == [2]
+               && case workspaceSignatureActions wsAfter 2 1 0 9 60 of
+                    Right as -> null as
+                    Left _e -> False
+             Left _e -> False
+      slice14Live = parkLiveThread emptySession
+      slice14DapOk =
+        case dispatch slice14Live (ReqSetCondBp "Main.hs" 9 "Main.Cons" Nothing) of
+          (sCond, RespOk _b) ->
+            case dispatch sCond (ReqCheckCond 1 "Main.hs" 9) of
+              (sPaused, RespOk _b2) ->
+                1 `elem` sessPaused sPaused
+                && case dispatch sPaused (ReqStepIn 1) of
+                     (_s, RespError msg) -> msg == "paused thread 1"
+                     (_s, RespOk _b3) -> False
+                && case dispatch sPaused (ReqContinue 1) of
+                     (sCont, RespOk _b4) ->
+                       not (1 `elem` sessPaused sCont)
+                       && case dispatch sCont (ReqStepIn 1) of
+                            (_s, RespOk _b5) -> True
+                            (_s, RespError _m) -> False
+                     (_s, RespError _m) -> False
+              (_s, RespError _m) -> False
+          (_s, RespError _m) -> False
+      slice14FailOk =
+        workspaceInlayHints slice14Ws 9 1 0 9 60
+          == Left "inlayhint-unknown-file: unknown file"
+        && workspaceInlayHints slice14Ws 1 9 0 1 0
+             == Left "inlayhint-bad-range: invalid range"
+        && workspaceInlayHints slice14Ws 1 0 0 9 0
+             == Left "inlayhint-bad-range: invalid range"
+        && workspaceSignatureActions slice14Ws 9 1 0 9 60
+             == Left "sigaction-unknown-file: unknown file"
+        && workspaceSignatureActions slice14Ws 1 2 0 1 0
+             == Left "sigaction-bad-range: invalid range"
+        && workspaceApplySignatureAction slice14Ws 3 "add-signature:inc"
+             == Left "sigaction-unknown-file: unknown file"
+        && workspaceApplySignatureAction slice14Ws 1 "bogus-action"
+             == Left "sigaction-unknown-action: unknown action: bogus-action"
+        && case workspaceApplySignatureAction slice14Ws 1 "add-signature:inc" of
+             Right (_dirty, wsAfter) ->
+               workspaceApplySignatureAction wsAfter 1 "add-signature:inc"
+                 == Left ("sigaction-stale-action: action no longer applies: "
+                           ++ "add-signature:inc")
+             Left _e -> False
+        && case dispatch slice14Live (ReqSetCondBp "" 9 "Main.x" Nothing) of
+             (s, RespError msg) ->
+               msg == "missing source" && s == slice14Live
+             (_s, RespOk _b) -> False
+        && case dispatch slice14Live (ReqSetCondBp "Main.hs" 0 "Main.x" Nothing) of
+             (s, RespError msg) ->
+               msg == "bad breakpoint line 0" && s == slice14Live
+             (_s, RespOk _b) -> False
+        && case dispatch slice14Live (ReqSetCondBp "Main.hs" 9 "" Nothing) of
+             (s, RespError msg) ->
+               msg == "bad condition: empty condition" && s == slice14Live
+             (_s, RespOk _b) -> False
+        && case dispatch slice14Live (ReqSetCondBp "Main.hs" 9 "Main.x" (Just 0)) of
+             (s, RespError msg) ->
+               msg == "bad hitCondition: 0" && s == slice14Live
+             (_s, RespOk _b) -> False
+        && case dispatch slice14Live (ReqPause 99) of
+             (s, RespError msg) ->
+               msg == "unknown thread 99" && s == slice14Live
+             (_s, RespOk _b) -> False
+        && bindModuleBreakpoints demoHomeModules "Nope" [1]
+             == Left "unknown module Nope"
+        && bindModuleBreakpoints demoHomeModules "Main" [99]
+             == Left "unknown span Main:99"
       slice13FailOk =
         workspaceCodeActions slice13Ws 9 1 0 2 20
           == Left "codeaction-unknown-file: unknown file"
@@ -1403,7 +1618,11 @@ selfCheck = do
               ("slice12-mcp-fail-closed", slice12McpFailOk),
               ("slice13-codeaction", slice13ActOk && slice13ApplyOk),
               ("slice13-watched", slice13WatchOk),
-              ("slice13-fail-closed", slice13FailOk)]
+              ("slice13-fail-closed", slice13FailOk),
+              ("slice14-inlay", slice14InlayOk),
+              ("slice14-sigaction", slice14SigOk && slice14SigApplyOk),
+              ("slice14-dap", slice14DapOk),
+              ("slice14-fail-closed", slice14FailOk)]
   mapM_ (\(name, ok) -> putStrLn ("self-check " ++ name ++ ": " ++ if ok then "ok" else "FAIL")) legs
   if all snd legs
     then putStrLn "ghcd self-check: PASS" >> exitSuccess

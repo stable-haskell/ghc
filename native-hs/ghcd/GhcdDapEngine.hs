@@ -6,7 +6,8 @@
 --
 -- The engine implements @setBreakpoints@, @threads@, @stackTrace@, @scopes@,
 -- @variables@, @evaluate@, @stepIn@, @next@, @stepOut@, @stepDemand@,
--- @stepBack@, @continue@, and a one-atomic-8-byte GOT toggle:
+-- @stepBack@, @continue@, @pause@, @setCondBp@, @clearCondBp@,
+-- @checkCond@, and a one-atomic-8-byte GOT toggle:
 -- untrapped slots point at the direct entry, trapped slots at
 -- @rts_dap_trampoline@; @.text@ is never mutated (S7: toggle < 0.5ms).
 -- Slice 6 adds the live pause -> inspect -> continue session
@@ -36,6 +37,7 @@ module GhcdDapEngine
     -- * Requests / responses
   , DapRequest (..)
   , DapResponse (..)
+  , BpCond (..)
   , dispatch
     -- * DAP framing
   , encodeFrame
@@ -216,10 +218,12 @@ data Session = Session
   , sessEffects :: [String]
   , sessGotRegistry :: InfoRegistry
   , sessGotTrapped :: [InfoId]
+  , sessPaused :: [ThreadId]
+  , sessConds :: Map.Map (String, Int) BpCond
   } deriving (Eq, Show)
 
 emptySession :: Session
-emptySession = Session [] [] [] [] [] emptyRegistry []
+emptySession = Session [] [] [] [] [] emptyRegistry [] [] Map.empty
 
 addThread :: Session -> ThreadId -> ModelFiber -> Session
 addThread s tid f =
@@ -231,6 +235,8 @@ addThread s tid f =
     (sessEffects s)
     (sessGotRegistry s)
     (sessGotTrapped s)
+    (sessPaused s)
+    (sessConds s)
 
 -- | Replace the model heap (total construction; no partial update).
 withHeap :: Session -> [(Int, HeapObj)] -> Session
@@ -243,6 +249,8 @@ withHeap s heap =
     (sessEffects s)
     (sessGotRegistry s)
     (sessGotTrapped s)
+    (sessPaused s)
+    (sessConds s)
 
 -- | Replace the GOT registry and clear traps (total construction).
 withRegistry :: Session -> InfoRegistry -> Session
@@ -255,6 +263,8 @@ withRegistry s reg =
     (sessEffects s)
     reg
     []
+    (sessPaused s)
+    (sessConds s)
 
 setThreads :: Session -> [(ThreadId, ModelFiber)] -> Session
 setThreads s tf =
@@ -266,6 +276,8 @@ setThreads s tf =
     (sessEffects s)
     (sessGotRegistry s)
     (sessGotTrapped s)
+    (sessPaused s)
+    (sessConds s)
 
 setFiberFrames :: ModelFiber -> [DapFrame] -> ModelFiber
 setFiberFrames f fr =
@@ -357,11 +369,25 @@ data DapRequest
   | ReqStepDemand ThreadId
   | ReqStepBack
   | ReqContinue ThreadId
+  | ReqPause ThreadId
+  | ReqSetCondBp String Int String (Maybe Int)
+  | ReqClearCondBp String Int
+  | ReqCheckCond ThreadId String Int
   | ReqToggleBp Int
   | ReqInspectPaused ThreadId
   | ReqTsoState ThreadId
   | ReqCostTrace ThreadId
   deriving (Eq, Show)
+
+-- | One breakpoint condition: an optional watch expression plus an
+-- optional hit-count gate. Both are validated before they are
+-- stored (see 'dispatch'): the expression must be a non-empty string
+-- of bounded length, the hit count a positive integer.
+-- See Note [DAP pause and conditional breakpoints].
+data BpCond = BpCond
+  { condExpr :: !(Maybe String)
+  , condHit :: !(Maybe Int)
+  } deriving (Eq, Show)
 
 -- | 'RespOk' carries the response payload; 'RespError' carries a stable
 -- machine-checkable message (no pretty-error scraping, §5.6 style).
@@ -424,6 +450,8 @@ pushJournal s =
     (sessEffects s)
     (sessGotRegistry s)
     (sessGotTrapped s)
+    (sessPaused s)
+    (sessConds s)
 
 -- | Advance one cursor line (total construction; the call annotation only
 -- describes the line it was captured at).
@@ -661,13 +689,97 @@ badBpLine (l : rest)
   | l < 1 = Just l
   | otherwise = badBpLine rest
 
+-- Note [DAP pause and conditional breakpoints]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'ReqPause' records a thread in the pause set (idempotent) and
+-- 'ReqContinue' clears it; the four stepping requests refuse a
+-- paused thread with a stable @"paused thread N"@ error and push no
+-- journal entry, exactly the 'DapRuntimeGate' pause protocol (See
+-- Note [Gate pause protocol] there): a step and a pause racing on
+-- the same thread resolve to step-applied or clean refusal, never to
+-- a torn state. 'ReqStepBack' stays available while paused (as in
+-- the gate, only the stepping constructors consult the pause set).
+-- 'ReqSetCondBp' records a validated @(condition, hitCount)@ gate
+-- per @(file, line)@: an empty source, a non-positive line, an
+-- empty condition with no hit count, an over-long condition
+-- (@> 1024@ chars) and a non-positive hit count all refuse
+-- fail-closed with the session untouched. 'ReqClearCondBp' drops
+-- the entry (idempotent). 'ReqCheckCond' evaluates the recorded
+-- gate exactly like 'DapRuntimeGate.pauseWhenValue': a plain-value
+-- watch pauses the thread (@paused:true@), thunks, effect fences
+-- and unresolvable watches never pause; a location with no recorded
+-- gate reports @paused:false@. A hit-count-only gate pauses
+-- conservatively: the model session tracks no execution counts, so
+-- failing safe means stopping, never sailing past. Replacing a
+-- file's breakpoints drops its stale gates (a cleared line keeps no
+-- gate). Every refusal names a stable message and leaves the session
+-- byte-identical; malformed thread and frame ids refuse instead of
+-- hanging. Unknown threads refuse @"unknown thread N"@; unlike the
+-- gate's scheduler-side 'GPause' (which never validates), the wire
+-- engine refuses to pause a thread that does not exist.
+--
+-- See Note [DAP pause and conditional breakpoints] at 'BpCond',
+-- 'dispatch', 'setPaused', 'setConds', 'pauseThread' and
+-- 'maxCondLen'.
+
+-- | Longest accepted breakpoint condition: longer expressions refuse
+-- fail-closed instead of entering the gate table.
+-- See Note [DAP pause and conditional breakpoints].
+maxCondLen :: Int
+maxCondLen = 1024
+
+-- | Replace the pause set (total construction).
+-- See Note [DAP pause and conditional breakpoints].
+setPaused :: Session -> [ThreadId] -> Session
+setPaused s p =
+  Session
+    (sessBreakpoints s)
+    (sessThreads s)
+    (sessHeap s)
+    (sessJournal s)
+    (sessEffects s)
+    (sessGotRegistry s)
+    (sessGotTrapped s)
+    p
+    (sessConds s)
+
+-- | Replace the breakpoint-condition table (total construction).
+-- See Note [DAP pause and conditional breakpoints].
+setConds :: Session -> Map.Map (String, Int) BpCond -> Session
+setConds s c =
+  Session
+    (sessBreakpoints s)
+    (sessThreads s)
+    (sessHeap s)
+    (sessJournal s)
+    (sessEffects s)
+    (sessGotRegistry s)
+    (sessGotTrapped s)
+    (sessPaused s)
+    c
+
+-- | Record one thread paused (idempotent).
+-- See Note [DAP pause and conditional breakpoints].
+pauseThread :: Session -> ThreadId -> Session
+pauseThread s tid
+  | tid `elem` sessPaused s = s
+  | otherwise = setPaused s (tid : sessPaused s)
+
+-- | Record one thread resumed (idempotent clear).
+-- See Note [DAP pause and conditional breakpoints].
+resumeThread :: Session -> ThreadId -> Session
+resumeThread s tid = setPaused s (filter (/= tid) (sessPaused s))
+
 dispatch :: Session -> DapRequest -> (Session, DapResponse)
 dispatch s (ReqSetBreakpoints file ls) = case badBpLine ls of
   Just bad -> (s, RespError ("bad breakpoint line " ++ show bad))
   Nothing ->
     let bps = (file, ls) : filter ((/= file) . fst) (sessBreakpoints s)
+        live = [(f, l) | (f, lns) <- bps, l <- lns]
+        conds' = Map.filterWithKey (\(f, l) _cond -> (f, l) `elem` live) (sessConds s)
     in ( Session bps (sessThreads s) (sessHeap s) (sessJournal s)
-           (sessEffects s) (sessGotRegistry s) (sessGotTrapped s)
+             (sessEffects s) (sessGotRegistry s) (sessGotTrapped s)
+             (sessPaused s) conds'
        , RespOk (JObj [ ("breakpoints"
                         , JArr [ JObj [ ("verified", jbool True)
                                       , ("line", jnum l) ] | l <- ls ]) ]))
@@ -723,6 +835,7 @@ dispatch s (ReqEvaluate tid expr forceInPlace) = case lookupThread s tid of
       ( Session (sessBreakpoints s) (sessThreads s) (sessHeap s) (sessJournal s)
           ((expr ++ " :: " ++ prim) : sessEffects s)
           (sessGotRegistry s) (sessGotTrapped s)
+          (sessPaused s) (sessConds s)
       , RespOk (JObj [ ("result", jstr ("<effectful watch blocked: " ++ prim
                                        ++ " -- click Force In-Place to execute>"))
                      , ("type", jstr "fence") ]))
@@ -733,53 +846,127 @@ dispatch s (ReqEvaluate tid expr forceInPlace) = case lookupThread s tid of
     WatchUnknown ->
       (s, RespError ("cannot resolve watch " ++ show expr))
 
-dispatch s (ReqStepIn tid) = case lookupThread s tid of
-  Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just f ->
-    let s' = pushJournal s
-        (f', stepped) = stepIn f
-    in ( updateThread s' tid f'
-       , RespOk (JObj [("stepped", jbool stepped)]) )
+dispatch s (ReqStepIn tid)
+  | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
+  | otherwise = case lookupThread s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just f ->
+        let s' = pushJournal s
+            (f', stepped) = stepIn f
+        in ( updateThread s' tid f'
+           , RespOk (JObj [("stepped", jbool stepped)]) )
 
-dispatch s (ReqNext tid) = case lookupThread s tid of
-  Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just f ->
-    let s' = pushJournal s
-        (f', stepped) = stepNext f
-    in ( updateThread s' tid f'
-       , RespOk (JObj [("stepped", jbool stepped)]) )
+dispatch s (ReqNext tid)
+  | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
+  | otherwise = case lookupThread s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just f ->
+        let s' = pushJournal s
+            (f', stepped) = stepNext f
+        in ( updateThread s' tid f'
+           , RespOk (JObj [("stepped", jbool stepped)]) )
 
-dispatch s (ReqStepOut tid) = case lookupThread s tid of
-  Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just f ->
-    let s' = pushJournal s
-        (f', stepped) = stepOut f
-    in ( updateThread s' tid f'
-       , RespOk (JObj [("stepped", jbool stepped)]) )
+dispatch s (ReqStepOut tid)
+  | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
+  | otherwise = case lookupThread s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just f ->
+        let s' = pushJournal s
+            (f', stepped) = stepOut f
+        in ( updateThread s' tid f'
+           , RespOk (JObj [("stepped", jbool stepped)]) )
 
-dispatch s (ReqStepDemand tid) = case lookupThread s tid of
-  Nothing -> (s, RespError ("unknown thread " ++ show tid))
-  Just f -> case stepDemandFrames f of
-    Nothing -> (s, RespOk (JObj [("atEnd", jbool True)]))
-    Just (f', desc) ->
-      let s' = pushJournal s
-      in ( updateThread s' tid f'
-         , RespOk (JObj [("atEnd", jbool False), ("demand", jstr desc)]) )
+dispatch s (ReqStepDemand tid)
+  | tid `elem` sessPaused s = (s, RespError ("paused thread " ++ show tid))
+  | otherwise = case lookupThread s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just f -> case stepDemandFrames f of
+        Nothing -> (s, RespOk (JObj [("atEnd", jbool True)]))
+        Just (f', desc) ->
+          let s' = pushJournal s
+          in ( updateThread s' tid f'
+             , RespOk (JObj [("atEnd", jbool False), ("demand", jstr desc)]) )
 
 dispatch s ReqStepBack = case sessJournal s of
   [] -> (s, RespError "empty journal: nothing to step back to")
   (snap : rest) ->
     let s' = Session (sessBreakpoints s) (sessThreads s) (sessHeap s) rest
           (sessEffects s) (sessGotRegistry s) (sessGotTrapped s)
+          (sessPaused s) (sessConds s)
     in (restoreThreads s' snap, RespOk (JObj [("restored", jbool True)]))
 
 -- | 'ReqContinue': resume a paused thread with a read-only
 -- acknowledgement (no journal entry: resume is not time travel).
--- Total: unknown threads refuse fail-closed. See Note [DAP live session].
+-- Total: unknown threads refuse fail-closed; the pause set clears.
+-- See Note [DAP live session] and
+-- See Note [DAP pause and conditional breakpoints].
 dispatch s (ReqContinue tid) = case lookupThread s tid of
   Nothing -> (s, RespError ("unknown thread " ++ show tid))
   Just _paused ->
-    (s, RespOk (JObj [("continued", jbool True), ("threadId", jnum tid)]))
+    ( resumeThread s tid
+    , RespOk (JObj [("continued", jbool True), ("threadId", jnum tid)]))
+
+-- | 'ReqPause': record a thread paused (idempotent). Total:
+-- unknown threads refuse fail-closed instead of hanging a client
+-- waiting on a stop event that can never arrive.
+-- See Note [DAP pause and conditional breakpoints].
+dispatch s (ReqPause tid) = case lookupThread s tid of
+  Nothing -> (s, RespError ("unknown thread " ++ show tid))
+  Just _live ->
+    ( pauseThread s tid
+    , RespOk (JObj [("paused", jbool True), ("threadId", jnum tid)]))
+
+-- | 'ReqSetCondBp': validate and record one breakpoint gate.
+-- See Note [DAP pause and conditional breakpoints].
+dispatch s (ReqSetCondBp file line expr hit)
+  | null file = (s, RespError "missing source")
+  | line < 1 = (s, RespError ("bad breakpoint line " ++ show line))
+  | null expr && hit == Nothing =
+      (s, RespError "bad condition: empty condition")
+  | length expr > maxCondLen =
+      (s, RespError "bad condition: condition too long")
+  | otherwise = case hit of
+      Just h | h < 1 ->
+        (s, RespError ("bad hitCondition: " ++ show h))
+      _ok ->
+        ( setConds s (Map.insert (file, line) (BpCond (optExpr expr) hit) (sessConds s))
+        , RespOk (JObj [ ("verified", jbool True)
+                       , ("line", jnum line) ]) )
+  where
+    optExpr e
+      | null e = Nothing
+      | otherwise = Just e
+
+-- | 'ReqClearCondBp': drop one breakpoint gate (idempotent).
+-- See Note [DAP pause and conditional breakpoints].
+dispatch s (ReqClearCondBp file line)
+  | null file = (s, RespError "missing source")
+  | line < 1 = (s, RespError ("bad breakpoint line " ++ show line))
+  | otherwise =
+      ( setConds s (Map.delete (file, line) (sessConds s))
+      , RespOk (JObj [("cleared", jbool True), ("line", jnum line)]))
+
+-- | 'ReqCheckCond': evaluate one recorded gate like
+-- 'DapRuntimeGate.pauseWhenValue' (a plain value pauses; thunks,
+-- fences and unknown watches never do; a hit-only gate pauses
+-- conservatively; no gate means no pause).
+-- See Note [DAP pause and conditional breakpoints].
+dispatch s (ReqCheckCond tid file line)
+  | line < 1 = (s, RespError ("bad breakpoint line " ++ show line))
+  | otherwise = case lookupThread s tid of
+      Nothing -> (s, RespError ("unknown thread " ++ show tid))
+      Just _live -> case Map.lookup (file, line) (sessConds s) of
+        Nothing -> (s, RespOk (JObj [("paused", jbool False)]))
+        Just cond -> case condExpr cond of
+          Just expr -> case matchWatch s expr of
+            WatchValue _rendered ->
+              ( pauseThread s tid
+              , RespOk (JObj [("paused", jbool True)]))
+            _noPause ->
+              (s, RespOk (JObj [("paused", jbool False)]))
+          Nothing ->
+            ( pauseThread s tid
+            , RespOk (JObj [("paused", jbool True)]))
 
 dispatch s (ReqInspectPaused tid) = case inspectPausedJson s tid of
   Nothing -> (s, RespError ("unknown thread " ++ show tid))
@@ -804,6 +991,7 @@ dispatch s (ReqToggleBp rawId) = case toInfoId rawId of
             if isTrapped then filter (/= iid) trapped else iid : trapped
           s' = Session (sessBreakpoints s) (sessThreads s) (sessHeap s)
             (sessJournal s) (sessEffects s) (sessGotRegistry s) trapped'
+            (sessPaused s) (sessConds s)
       in ( s'
          , RespOk (JObj [ ("infoId", jnum rawId)
                         , ("slot", jnum (gotSlotIndex iid))

@@ -78,6 +78,13 @@ module LspServer
   , workspaceApplyCodeActionIn
   , workspacePlanWatchedDelta
   , workspaceApplyWatchedDelta
+    -- * Slice 14 inlay hints and signature code actions
+  , InlayHint (..)
+  , workspaceInlayHints
+  , workspaceSignatureActions
+  , workspaceApplySignatureAction
+  , deadImports
+  , hasSigLine
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -1828,7 +1835,7 @@ dispatch srv m msg = case m of
     where rid = reqId msg
   "textDocument/prepareRename" -> (srv, [prepareRenameResp srv msg])
   "textDocument/rename" -> (srv, [renameResp srv msg])
-  "textDocument/inlayHint" -> (srv, [respOk (reqId msg) (inlayJson srv)])
+  "textDocument/inlayHint" -> (srv, [inlayResp srv msg])
   "textDocument/codeAction" -> (srv, [respOk rid (actionsJson srv msg)])
     where rid = reqId msg
   "textDocument/codeLens" -> (srv, [respOk (reqId msg) (lensJson srv)])
@@ -2314,19 +2321,62 @@ callOutgoingResp srv msg =
                                    (map item (singleCallOutgoing srv b))
                               ++ "]}")
 
--- | Unannotated binders keep @: inferred@ hints; every binder gains an
--- @arity N@ hint reporting its Stage-A manifest arity (including @0@:
--- the arity is measured data, not a threshold). No per-application
--- hints are fabricated.
+-- | Type hints report the checked signature text when the declaration
+-- carries one (@factType@ of 'stageA', which is the declared signature)
+-- and @: inferred@ otherwise; every binder gains an @arity N@ hint
+-- reporting its Stage-A manifest arity (including @0@: the arity is
+-- measured data, not a threshold). No per-application hints are
+-- fabricated. See Note [Slice 14 inlay hints and signature code actions].
 inlayJson :: ServerState -> String
 inlayJson srv =
   "{\"hints\":[" ++ intercalate "," (sigHints ++ arityHints) ++ "]}"
   where
     decls = Map.elems (wDecls (srvWorld srv))
     sigHints =
-      ["{\"line\":" ++ show (declStartOf srv n) ++ ",\"label\":\": inferred\"}"
-      | d <- decls, let n = declName d
-      , declSig d == Nothing]
+      ["{\"line\":" ++ show (declStartOf srv n)
+       ++ ",\"label\":\": " ++ jsonEscape (factType (stageA d)) ++ "\"}"
+      | d <- decls, let n = declName d]
+    arityHints =
+      ["{\"line\":" ++ show (declStartOf srv (declName d))
+       ++ ",\"label\":\"arity "
+       ++ show (factArity (stageA d)) ++ "\"}"
+      | d <- decls]
+
+-- | @textDocument/inlayHint@: the type and arity hints for the opened
+-- document, optionally scoped to an explicit @startLine@\/@endLine@
+-- window, or a structured @-32602@ refusal. An unknown @file@, or an
+-- explicit window that is not a valid 1-based range, refuses
+-- fail-closed; an absent window answers every hint (the historical
+-- shape). See Note [Slice 14 inlay hints and signature code actions].
+inlayResp :: ServerState -> JVal -> String
+inlayResp srv msg =
+  let rid = reqId msg
+      file = fromIntegral
+        (fromMaybe (fromIntegral (srvFile srv)) (optInt msg "file"))
+  in if file /= srvFile srv
+     then respErr rid (-32602) "inlay-unknown-file: unknown file"
+     else case (optInt msg "startLine", optInt msg "endLine") of
+       (Nothing, Nothing) -> respOk rid (inlayJson srv)
+       (Just sl, Just el)
+         | validRange sl 0 el 0 -> respOk rid (inlayJsonIn srv sl el)
+         | otherwise -> respErr rid (-32602) "inlay-bad-range: invalid range"
+       (_sl, _el) -> respErr rid (-32602) "inlay-bad-range: invalid range"
+
+-- | Hints restricted to binders overlapping @[sl..el]@: the same labels
+-- as 'inlayJson'. See Note [Slice 14 inlay hints and signature code
+-- actions].
+inlayJsonIn :: ServerState -> Int -> Int -> String
+inlayJsonIn srv sl el =
+  "{\"hints\":[" ++ intercalate "," (sigHints ++ arityHints) ++ "]}"
+  where
+    inWin n = case declRangeOf srv n of
+      Just (s, e) -> s <= el && sl <= e
+      Nothing -> False
+    decls = [d | d <- Map.elems (wDecls (srvWorld srv)), inWin (declName d)]
+    sigHints =
+      ["{\"line\":" ++ show (declStartOf srv n)
+       ++ ",\"label\":\": " ++ jsonEscape (factType (stageA d)) ++ "\"}"
+      | d <- decls, let n = declName d]
     arityHints =
       ["{\"line\":" ++ show (declStartOf srv (declName d))
        ++ ",\"label\":\"arity "
@@ -2345,9 +2395,15 @@ inlayJson srv =
 -- See Note [Data-driven strictness actions] at 'actionsJson'.
 
 -- See Note [Data-driven strictness actions].
+--
+-- Slice 14 additionally offers @remove unused import M@ for imports
+-- provable dead from the parsed source alone: self-imports and exact
+-- duplicate import lines (see 'deadImports'). Anything needing
+-- cross-module knowledge stays with the workspace actions.
+-- See Note [Slice 14 inlay hints and signature code actions].
 actionsJson :: ServerState -> JVal -> String
 actionsJson srv msg =
-  "{\"actions\":[" ++ intercalate "," (sigActs ++ holeActs ++ leakActs) ++ "]}"
+  "{\"actions\":[" ++ intercalate "," (sigActs ++ holeActs ++ leakActs ++ importActs) ++ "]}"
   where
     l = fromMaybe 0 (optInt msg "line")
     declsAtLine = [d | d <- Map.elems (wDecls (srvWorld srv))
@@ -2358,6 +2414,9 @@ actionsJson srv msg =
     sigActs =
       ["{\"title\":\"add missing signature\",\"kind\":\"quickfix\"}"
       | d <- declsAtLine, declSig d == Nothing]
+    importActs =
+      ["{\"title\":\"remove unused import " ++ jsonEscape m ++ "\",\"kind\":\"quickfix\"}"
+      | m <- deadImports srv]
     holeActs =
       ["{\"title\":\"fill typed hole\",\"kind\":\"quickfix\"}"
       | (hl, m) <- srvDiags srv, hl == l, take 4 m == "hole"]
@@ -2482,6 +2541,219 @@ isTriviaTok :: Tok -> Bool
 isTriviaTok t = case tokKind t of
   TkTrivia _uC27 -> True
   _uC28 -> False
+
+-- Note [Slice 14 inlay hints and signature code actions]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'workspaceInlayHints' answers @textDocument/inlayHint@ over home
+-- modules: one @type@ hint per binder whose line window overlaps the
+-- requested range, labelled with the checked signature text
+-- (@factType@ of 'stageA', which renders the declared signature and
+-- @inferred@ otherwise). The label never invents a type: a binder
+-- without a checked signature reports @inferred@, and let-bound
+-- names get no hint at all ('Decl' carries no let-level entries, so
+-- emitting one would be a guess, forbidden by INV-QUAL-001). Unknown
+-- files and malformed ranges refuse fail-closed; pure query, the
+-- workspace is never mutated, hints sort by @(line, label)@.
+-- 'workspaceSignatureActions' answers @textDocument/codeAction@
+-- for the two shapes provable from real parsed\/checked module
+-- artifacts: @add-signature:<binder>@ fires when the checked 'Decl'
+-- carries a signature text the source never writes (no explicit
+-- @binder ::@ line), and @remove-unused-import:<M>@ fires for
+-- self-imports and exact-duplicate import lines (see 'deadImports':
+-- provably dead without any cross-module knowledge; everything the
+-- source alone cannot prove stays with Slice 13's home-evidence
+-- actions). 'workspaceApplySignatureAction' executes one action id
+-- atomically through the 'workspaceApplyDeclEdit' incremental path,
+-- re-validating its precondition first so unknown, stale and
+-- edited-away actions fail closed with the workspace unchanged.
+-- The single-file JSON-RPC loop serves the same surface over the
+-- opened document ('inlayResp' with optional @startLine@\/@endLine@
+-- scoping and @inlay-unknown-file@\/@inlay-bad-range@ refusals;
+-- 'actionsJson' additionally offers the source-provable removals).
+--
+-- See Note [Slice 14 inlay hints and signature code actions] at
+-- 'InlayHint', 'workspaceInlayHints', 'workspaceSignatureActions',
+-- 'workspaceApplySignatureAction', 'deadImports', 'hasSigLine',
+-- 'inlayResp', 'inlayJsonIn' and 'actionsJson'.
+
+-- | One inlay hint: a 1-based line, a 0-based column, the rendered
+-- label and the LSP kind (@type@ here). See Note [Slice 14 inlay
+-- hints and signature code actions].
+data InlayHint = InlayHint
+  { ihLine :: !Int
+  , ihCol :: !Int
+  , ihLabel :: !String
+  , ihKind :: !String
+  } deriving (Eq, Show)
+
+-- | Type hints for every binder overlapping @[sl..el]@: the label is
+-- @binder :: checked-type@ from the checked declaration (or
+-- @binder :: inferred@ when the artifact carries no signature).
+-- Unknown files and malformed ranges refuse fail-closed. Pure query.
+-- See Note [Slice 14 inlay hints and signature code actions].
+workspaceInlayHints :: Workspace -> FileId -> Int -> Int -> Int -> Int
+                    -> Either String [InlayHint]
+workspaceInlayHints ws f sl sc el ec =
+  case Map.lookup f (wsFiles ws) of
+    Nothing -> Left "inlayhint-unknown-file: unknown file"
+    Just srv
+      | not (validRange sl sc el ec) ->
+          Left "inlayhint-bad-range: invalid range"
+      | otherwise -> Right (sortBy (comparing ihKey) hints)
+      where
+        hints =
+          [ InlayHint s 0 (n ++ " :: " ++ factType (stageA d)) "type"
+          | d <- Map.elems (wDecls (srvWorld srv)), let n = declName d
+          , Just (s, e) <- [declRangeOf srv n]
+          , s <= el && sl <= e
+          ]
+        ihKey h = (ihLine h, ihLabel h)
+
+-- | Signature and dead-import quick fixes for one file's range: the
+-- checked signature text for binders the source never annotates, and
+-- removals for self-imports and duplicate import lines. Unknown
+-- files and malformed ranges refuse fail-closed; a range naming
+-- nothing actionable answers @Right []@. Pure query: the workspace
+-- is never mutated. See Note [Slice 14 inlay hints and signature
+-- code actions].
+workspaceSignatureActions :: Workspace -> FileId -> Int -> Int -> Int -> Int
+                          -> Either String [CodeAction]
+workspaceSignatureActions ws f sl sc el ec =
+  case Map.lookup f (wsFiles ws) of
+    Nothing -> Left "sigaction-unknown-file: unknown file"
+    Just srv
+      | not (validRange sl sc el ec) ->
+          Left "sigaction-bad-range: invalid range"
+      | otherwise -> Right (sortBy (comparing caId) acts)
+      where
+        ls = docLines (srvDoc srv)
+        inRange n = case declRangeOf srv n of
+          Just (s, e) -> s <= el && sl <= e
+          Nothing -> False
+        sigActs =
+          [ CodeAction ("add-signature:" ++ n)
+                       ("add missing explicit type signature "
+                        ++ n ++ " :: " ++ s) "quickfix"
+          | d <- Map.elems (wDecls (srvWorld srv)), let n = declName d
+          , inRange n
+          , Just s <- [declSig d]
+          , not (hasSigLine ls n)
+          ]
+        importActs =
+          [ CodeAction ("remove-unused-import:" ++ m)
+                       ("remove unused import " ++ m) "quickfix"
+          | m <- deadImports srv
+          ]
+        acts = sigActs ++ importActs
+
+-- | Whether one source carries an explicit @binder ::@ signature line:
+-- the first token names the binder and the second opens with @::@
+-- (covering both @f :: T@ and @f:: T@ spellings). Total over every
+-- line. See Note [Slice 14 inlay hints and signature code actions].
+hasSigLine :: [String] -> String -> Bool
+hasSigLine ls n = any (isSig n) ls
+  where
+    isSig b l = case words (dropWhile isSpace l) of
+      (w1 : w2 : _) -> (w1 == b && take 2 w2 == "::") || w1 == b ++ "::"
+      _noSig -> False
+
+-- | Imports provable dead from the parsed source alone: self-imports
+-- (the module importing itself) and modules imported more than once
+-- (every copy past the first). Both are dead under any resolution,
+-- so no cross-module evidence is needed; anything else stays with
+-- the Slice 13 home-evidence actions. Sorted, duplicate-free. See
+-- Note [Slice 14 inlay hints and signature code actions].
+deadImports :: ServerState -> [String]
+deadImports srv =
+  let ownMod = docName (srvDoc srv)
+      imported = importsOf (unlines (docLines (srvDoc srv)))
+      counts = Map.fromListWith (+) [(m, 1 :: Int) | m <- imported]
+      dups = [m | (m, k) <- Map.toList counts, k > 1]
+      selfs = [m | m <- orderedNub imported, m == ownMod]
+  in sort (nub (dups ++ selfs))
+
+-- | Execute one signature action id atomically: @add-signature:@
+-- inserts the checked @binder :: sig@ line before the binder's first
+-- chunk, @remove-unused-import:@ drops the dead import lines (all
+-- self-import lines, every duplicate past the first). Declarations
+-- and call edges are unchanged, so the edit reuses the
+-- 'workspaceApplyDeclEdit' incremental path. Unknown files, unknown
+-- action ids and stale actions (whose precondition no longer holds)
+-- fail closed with the workspace unchanged. See Note [Slice 14 inlay
+-- hints and signature code actions].
+workspaceApplySignatureAction :: Workspace -> FileId -> String
+                              -> Either String ([FileId], Workspace)
+workspaceApplySignatureAction ws f actId =
+  case Map.lookup f (wsFiles ws) of
+    Nothing -> Left "sigaction-unknown-file: unknown file"
+    Just srv -> case splitAction actId of
+      ["add-signature", b] -> applyAddSignature ws f srv b
+      ["remove-unused-import", m] -> applyRemoveUnusedImport ws f srv m
+      _noAction -> Left ("sigaction-unknown-action: unknown action: " ++ actId)
+
+-- | Insert the checked @binder :: sig@ line before the binder's first
+-- source line. Stale when the binder is gone, the checked signature
+-- changed, or the source already carries the line. See Note [Slice
+-- 14 inlay hints and signature code actions].
+applyAddSignature :: Workspace -> FileId -> ServerState -> String
+                  -> Either String ([FileId], Workspace)
+applyAddSignature ws f srv b =
+  case lookupDecl (srvWorld srv) b of
+    Just d -> case declSig d of
+      Just s
+        | not (hasSigLine (docLines (srvDoc srv)) b) ->
+            let ls = docLines (srvDoc srv)
+                at = case declRangeOf srv b of
+                  Just (st, _e) -> max 1 st
+                  Nothing -> 1
+                newSrc = unlines
+                  (take (at - 1) ls ++ [b ++ " :: " ++ s] ++ drop (at - 1) ls)
+                (newDecls, newCalls) = currentDecls ws f srv
+            in Right (workspaceApplyDeclEdit ws f newSrc newDecls newCalls)
+      _stale -> Left ("sigaction-stale-action: action no longer applies: "
+                      ++ "add-signature:" ++ b)
+    Nothing -> Left ("sigaction-stale-action: action no longer applies: "
+                     ++ "add-signature:" ++ b)
+
+-- | Drop the dead import lines for one module: every self-import line
+-- and every duplicate past the first. Stale when the module is no
+-- longer dead. See Note [Slice 14 inlay hints and signature code
+-- actions].
+applyRemoveUnusedImport :: Workspace -> FileId -> ServerState -> String
+                        -> Either String ([FileId], Workspace)
+applyRemoveUnusedImport ws f srv m
+  | m `elem` deadImports srv =
+      let ls = docLines (srvDoc srv)
+          keep = keepFirstDup ls
+          newSrc = unlines [l | (l, k) <- zip ls keep, k]
+          (newDecls, newCalls) = currentDecls ws f srv
+      in Right (workspaceApplyDeclEdit ws f newSrc newDecls newCalls)
+  | otherwise = Left ("sigaction-stale-action: action no longer applies: "
+                      ++ "remove-unused-import:" ++ m)
+  where
+    -- | Keep every line except dead ones: all self-import lines go,
+    -- and of duplicate import lines only the first stays. Total.
+    keepFirstDup :: [String] -> [Bool]
+    keepFirstDup lns = go lns (Set.empty :: Set.Set String)
+      where
+        go [] _ = []
+        go (l : rest) seen
+          | isImportLineOf l m
+          , m == docName (srvDoc srv) = False : go rest seen
+          | isImportLineOf l m
+          , m `Set.member` seen = False : go rest seen
+          | isImportLineOf l m = True : go rest (Set.insert m seen)
+          | otherwise = True : go rest seen
+
+-- | The current declarations and call edges of one file: the build
+-- spec when present, else the live world. See Note [Slice 14 inlay
+-- hints and signature code actions].
+currentDecls :: Workspace -> FileId -> ServerState -> ([Decl], [(String, String)])
+currentDecls ws f srv = case Map.lookup f (wsSpecs ws) of
+  Just sp -> (specDecls sp, specCalls sp)
+  Nothing -> (Map.elems (wDecls (srvWorld srv))
+             , [(a, c2) | (a, cs) <- Map.toList (wCalls (srvWorld srv))
+                        , c2 <- cs])
 
 -- Note [Slice 13 quick-fix code actions and watched delta reload]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
