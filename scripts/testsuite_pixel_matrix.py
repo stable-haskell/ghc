@@ -2643,12 +2643,14 @@ def _composition_card_html(catalog, runs_data):
 
 
 def render_html(catalog, runs_data, title="Testsuite pixel matrix",
-                cluster_report=None):
+                cluster_report=None,
+                cluster_unavailable_reason="no analysis payload"):
     """Render the standalone viewer HTML.
 
     *cluster_report* is the :func:`analyze_pixel_clusters.analyze` report
     dict; when ``None`` the cluster panel renders an explicit
-    unavailable notice instead of fabricating content.
+    unavailable notice naming *cluster_unavailable_reason* instead of
+    fabricating content.
     """
     payload = viewer_payload(catalog, runs_data)
     # ``<\/`` parses to ``</`` in JS but never closes the embedding
@@ -2699,7 +2701,7 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
                            html.escape("%s" % bid), n,
                            band_rates.get(o, 0)))
     if cluster_report is None:
-        cluster_html = cluster_unavailable_html("no analysis payload")
+        cluster_html = cluster_unavailable_html(cluster_unavailable_reason)
     else:
         cluster_html = cluster_panel_html(cluster_report)
     doc = ("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
@@ -2992,19 +2994,26 @@ def cmd_render_html(args):
         raise SystemExit("render-html: cannot load inputs, refusing to "
                          "render: %s" % exc)
     try:
-        from analyze_pixel_clusters import analyze
+        from analyze_pixel_clusters import analyze, MissingBaselineError
     except ImportError as exc:
         raise SystemExit("render-html: cannot load cluster analyzer: %s"
                          % exc)
     try:
         cluster_report = analyze(args.runs, args.catalog)
+        unavailable_reason = "no analysis payload"
+    except MissingBaselineError:
+        # A well-formed store without a stock baseline still renders:
+        # the pixel raster needs no baseline, and the cluster panel
+        # names exactly what is missing instead of fabricating parity.
+        cluster_report, unavailable_reason = None, \
+            "missing stock-ghc-oracle baseline"
     except ValueError as exc:
         raise SystemExit("render-html: corrupt run store, refusing to "
                          "render clusters: %s" % exc)
-    Path(args.out).write_text(render_html(catalog, runs_data,
-                                          title=args.title,
-                                          cluster_report=cluster_report),
-                              encoding="utf-8")
+    Path(args.out).write_text(render_html(
+        catalog, runs_data, title=args.title,
+        cluster_report=cluster_report,
+        cluster_unavailable_reason=unavailable_reason), encoding="utf-8")
     print("facets=%d tests=%d runs=%d out=%s"
           % (len({(r["target"], r["way"]) for r in runs_data["runs"]}),
              len(catalog["tests"]), len(runs_data["runs"]), args.out))

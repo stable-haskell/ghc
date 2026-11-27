@@ -21,10 +21,12 @@ Standard library only.  All output is deterministic: runs sort by
 ``(timestamp, commit, run_id)``, clusters by ``(-count, key)``, members
 alphabetically, JSON with ``sort_keys=True``.
 
-Modes: ``--json <path>`` and ``--markdown <path>`` write reports;
-``--check`` runs the strict schema/parity gate (refuses corrupt stores, a
-missing ``stock-ghc-oracle`` baseline, or duplicate/non-deterministic run
-IDs) printing a one-line-per-facet summary and writing zero files.
+Modes: ``--json <path>`` and ``--markdown <path>`` write reports,
+``--summary <path>`` writes the compact JSON summary consumed by
+``run_upstream_runtests.py --cluster-report``; ``--check`` runs the
+strict schema/parity gate (refuses corrupt stores, empty-outcome runs,
+a missing ``stock-ghc-oracle`` baseline, or duplicate/non-deterministic
+run IDs) printing a one-line-per-facet summary and writing zero files.
 """
 
 from __future__ import annotations
@@ -58,6 +60,16 @@ REGRESSED = frozenset({"FAIL", "FAIL:COMPILE", "FAIL:COMPILE_TIMEOUT"})
 
 class StoreError(ValueError):
     """A corrupt run store, catalog, or gate violation (fails closed)."""
+
+
+class MissingBaselineError(StoreError):
+    """The store is well-formed but carries no stock-oracle baseline.
+
+    Unlike corruption, this is a missing prerequisite: cluster parity
+    needs a ``stock-ghc-oracle`` run to compare against.  Callers that
+    can render honestly without clusters (the standalone HTML viewer)
+    catch this specifically; every other gate still fails closed.
+    """
 
 
 def _parse_timestamp(value, run_id):
@@ -116,6 +128,8 @@ def load_store(path):
         outcomes = entry["outcomes"]
         if not isinstance(outcomes, dict):
             raise StoreError("run %r: outcomes must be an object" % (run_id,))
+        if not outcomes:
+            raise StoreError("run %r: no outcomes (empty shard)" % (run_id,))
         for tid, status in outcomes.items():
             if status not in ALLOWED_STATUSES:
                 raise StoreError("run %r test %r: unknown status %r"
@@ -150,10 +164,15 @@ def _run_sort_key(run):
 
 
 def pick_stock_baseline(runs):
-    """Return the earliest ``stock-ghc-oracle`` run (deterministic)."""
+    """Return the earliest ``stock-ghc-oracle`` run (deterministic).
+
+    Raises :class:`MissingBaselineError` (a :class:`StoreError`) when no
+    baseline run exists, so callers can tell a missing prerequisite
+    apart from a corrupt store.
+    """
     stock = [r for r in runs if r["target"] == "stock-ghc-oracle"]
     if not stock:
-        raise StoreError("missing stock-ghc-oracle baseline")
+        raise MissingBaselineError("missing stock-ghc-oracle baseline")
     stock.sort(key=_run_sort_key)
     return stock[0]
 
@@ -295,6 +314,52 @@ def analyze(store_path, catalog_path=None, closed_globs=()):
     }
 
 
+def summarize(report):
+    """Compact JSON-able summary of a full analysis report.
+
+    One row per ``(target, way)`` facet (latest run vs stock plus the
+    previous-commit deltas) and one compact row per cluster, in the same
+    deterministic order as the full report.  This is the payload
+    ``run_upstream_runtests.py --cluster-report`` writes after ingest.
+    """
+    facets = []
+    for facet in report.get("parity", []):
+        runs = facet.get("runs") or []
+        last = runs[-1] if runs else None
+        if last is None:
+            continue
+        delta = last.get("delta_vs_prev") or {}
+        facets.append({
+            "target": facet["target"],
+            "way": facet["way"],
+            "commits": facet.get("commits", len(runs)),
+            "stock_pass": last["vs_stock"]["stock_pass"],
+            "matched_pass": last["vs_stock"]["matched_pass"],
+            "regressed_fail": last["vs_stock"]["regressed_fail"],
+            "blocked": last["vs_stock"]["blocked"],
+            "skipped": last["vs_stock"]["skipped"],
+            "delta_pass": delta.get("pass_delta"),
+            "delta_regressed": delta.get("regressed_fail"),
+        })
+    clusters = [{
+        "target": c["target"],
+        "way": c["way"],
+        "suite_top": c["suite_top"],
+        "runner": c["runner"],
+        "transition": c["transition"],
+        "open_count": c["open_count"],
+        "count": c["count"],
+        "status": c["status"],
+    } for c in report.get("clusters", [])]
+    return {
+        "meta": report.get("meta", {}),
+        "facets": facets,
+        "open_cluster_count": sum(1 for c in clusters
+                                  if c["status"] == "open"),
+        "clusters": clusters,
+    }
+
+
 def render_markdown(report):
     """Render the report as Markdown (deterministic)."""
     out = ["# Pixel Cluster Root-Cause Analysis", ""]
@@ -367,6 +432,8 @@ def build_parser():
                     help="write full report JSON to <path>")
     ap.add_argument("--markdown", default=None,
                     help="write Markdown report to <path>")
+    ap.add_argument("--summary", default=None,
+                    help="write compact JSON summary to <path>")
     ap.add_argument("--check", action="store_true",
                     help="strict schema/parity gate; writes zero files")
     return ap
@@ -375,9 +442,9 @@ def build_parser():
 def main(argv=None):
     """CLI entry point; returns a process exit code (0 ok, 2 gate fail)."""
     args = build_parser().parse_args(argv)
-    if args.check and (args.json or args.markdown):
-        print("error: --check writes zero files; drop --json/--markdown",
-              file=sys.stderr)
+    if args.check and (args.json or args.markdown or args.summary):
+        print("error: --check writes zero files; "
+              "drop --json/--markdown/--summary", file=sys.stderr)
         return 2
     try:
         report = analyze(args.store, _resolve_catalog(args),
@@ -404,7 +471,11 @@ def main(argv=None):
     if args.markdown:
         Path(args.markdown).write_text(render_markdown(report),
                                        encoding="utf-8")
-    if not args.json and not args.markdown:
+    if args.summary:
+        Path(args.summary).write_text(
+            json.dumps(summarize(report), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8")
+    if not args.json and not args.markdown and not args.summary:
         sys.stdout.write(render_markdown(report))
     return 0
 

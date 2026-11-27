@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -61,6 +62,44 @@ DEFAULT_CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
 # ``-prof``/``-fprof-auto`` compile flags and ``+RTS -p`` run lane.
 # Mirrored by ``PROF_WAYS`` in ``run_ccs_prof_ways_probe.py``.
 PROF_WAYS = frozenset({"prof", "profasm", "profthreaded"})
+
+# Optimization-level spellings accepted by ``--way`` and canonicalized by
+# :func:`normalize_way` before validation: ``-O``/``-O1`` (the raw GHC
+# optimization flags) and ``O1`` all mean the repo-level optimized way
+# ``opt`` (``-O1``).  ``normal`` is ``-O0``, ``O2`` is ``-O2``.  The
+# upstream ``optasm`` gate key is native-NCG-only: on managed targets
+# (see :func:`is_managed_target`) it fails closed with guidance to use
+# ``opt``, so a JVM run never silently inherits a native-assembly way.
+WAY_ALIASES = {
+    "-O": "opt",
+    "-O1": "opt",
+    "O1": "opt",
+    "opt": "opt",
+}
+
+# Targets whose backend is managed/JVM-like or otherwise non-NCG: the
+# upstream ``optasm`` way name would falsely imply emitted native
+# assembly there (mirrors ``MANAGED_TARGET_PREFIXES`` in
+# ``testsuite_pixel_matrix.py``).
+MANAGED_TARGET_PREFIXES = ("jvm", "clr", "wasm", "llvm")
+
+
+def is_managed_target(target) -> bool:
+    """True for non-NCG targets where ``optasm`` must not imply asm."""
+    return str(target or "").startswith(MANAGED_TARGET_PREFIXES)
+
+
+def normalize_way(way):
+    """Canonicalize ``--way`` optimization spellings (no validation).
+
+    ``-O``/``-O1``/``O1``/``opt`` all become ``opt``; every other token
+    passes through unchanged for :func:`validate_way` to accept or
+    refuse.  Non-string tokens pass through untouched (validation fails
+    them closed).
+    """
+    if isinstance(way, str) and way in WAY_ALIASES:
+        return WAY_ALIASES[way]
+    return way
 
 # Ways the standalone runner forwards, the pixel matrix ingests, and the
 # viewer labels (see ``way_display_label``/``GHCI_WAYS`` in
@@ -90,6 +129,72 @@ def validate_way(way):
             "unknown --way %r: expected one of %s"
             % (way, ", ".join(sorted(KNOWN_WAYS))))
     return way
+
+
+def check_way_for_target(way, target):
+    """Fail closed on stale ``optasm`` usage for managed targets.
+
+    The upstream ``optasm`` gate key presumes a native code generator;
+    on managed targets (``jvm*``/``clr*``/``wasm*``/``llvm*``) the
+    honest optimized way is ``opt`` (``-O1``).  Raises ``SystemExit``
+    with the correction; returns the way unchanged otherwise.
+    """
+    if way == "optasm" and is_managed_target(target):
+        raise SystemExit(
+            "stale --way optasm for managed target %r: use --way opt "
+            "(-O1) instead (optasm implies emitted native assembly)"
+            % (target,))
+    return way
+
+
+def validate_only_names(names):
+    """Fail closed on path-traversal ``--only`` selections.
+
+    ``--only`` tokens travel into the driver argv and the ingest merge;
+    entries carrying ``..``, absolute paths, backslashes, or NUL bytes
+    are refused before anything executes.  Plain test names (``T10582``)
+    and relative suite directories (``rename/should_compile``) pass.
+    """
+    for name in names or []:
+        if (not isinstance(name, str) or not name or ".." in name
+                or name.startswith(("/", "\\"))
+                or "\\" in name or "\0" in name):
+            raise SystemExit(
+                "refusing path-traversal --only %r: pass a plain test "
+                "name (T10582) or a relative suite directory" % (name,))
+    return list(names or [])
+
+
+def parse_shard(spec):
+    """Parse a ``K/N`` shard selector into ``(k, n)`` (1-based).
+
+    Raises ``ValueError`` on malformed specs, ``N < 1``, or ``K``
+    outside ``1..N`` (``0/M`` is rejected: shards are 1-based).
+    """
+    match = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", spec or "")
+    if not match:
+        raise ValueError("bad --shard %r: want K/N (1-based)" % (spec,))
+    k, n = int(match.group(1)), int(match.group(2))
+    if n < 1 or k < 1 or k > n:
+        raise ValueError("bad --shard %r: want 1 <= K <= N" % (spec,))
+    return k, n
+
+
+def apply_shard(items, spec):
+    """Deterministically slice a sorted selection to shard ``K`` of ``N``.
+
+    Items sort first so every resumer computes the same slice; shard
+    ``K`` keeps indices ``i % N == K - 1``.  Raises ``ValueError`` on a
+    malformed spec or when the slice is empty (resuming an empty shard
+    would ingest a zero-entry run).
+    """
+    k, n = parse_shard(spec)
+    ordered = sorted(items)
+    picked = [item for i, item in enumerate(ordered) if i % n == (k - 1)]
+    if not picked:
+        raise ValueError("empty --shard %s over %d item(s): nothing to run"
+                         % (spec, len(ordered)))
+    return picked
 
 # ``TEST_HC_OPTS`` from upstream ``testsuite/mk/test.mk`` (minus
 # ``$(EXTRA_HC_OPTS)``): lint everything, keep output byte-stable and
@@ -528,9 +633,13 @@ def parse_args(argv=None):
     # upstream driver, which owns their -prof/-fprof-auto compile flags
     # and +RTS -p run lane. Mirrored in run_ccs_prof_ways_probe.py.
     parser.add_argument("--way", default="normal",
-                        help="upstream way to run (default: normal; "
-                             "profiling ways prof/profasm/profthreaded "
-                             "pass through to the upstream driver)")
+                        help="upstream way to run (default: normal; -O/-O1 "
+                             "spell opt (-O1) via the --way=-O1 equals form "
+                             "(a bare -O1 reads as a flag), O2 is -O2, "
+                             "optasm is native-NCG-only and refused for "
+                             "managed targets; profiling ways prof/profasm/"
+                             "profthreaded pass through to the upstream "
+                             "driver)")
     parser.add_argument("--only-way", default=None,
                         help="deprecated alias for --way")
     parser.add_argument("--threads", type=int,
@@ -555,11 +664,22 @@ def parse_args(argv=None):
                         help="human-readable summary output "
                              "(default: summary.txt)")
     parser.add_argument("--only", action="append", default=[],
-                        help="just this test (repeatable)")
+                        help="just this test (repeatable; plain test names "
+                             "or relative suite directories; path "
+                             "traversal is refused)")
+    parser.add_argument("--shard", default=None, metavar="K/N",
+                        help="run shard K of N over the sorted --only "
+                             "selection (1-based; repeat the run with "
+                             "every K and merge via --ingest-into to "
+                             "resume; empty shards fail closed)")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the driver argv without executing it")
     parser.add_argument("--ingest-into", default=None, metavar="RUNS_JSON",
                         help="pixel-matrix run store to write after the run")
+    parser.add_argument("--cluster-report", default=None, metavar="REPORT_JSON",
+                        help="write the analyze_pixel_clusters JSON summary "
+                             "for the ingested store after --ingest-into "
+                             "(requires --ingest-into)")
     parser.add_argument("--catalog", default=str(DEFAULT_CATALOG),
                         help="testsuite catalog for --ingest-into")
     parser.add_argument("--target", default="stock-ghc-oracle",
@@ -570,13 +690,184 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
+def _fail_closed_merge(old_run, new_run):
+    """Union two same-``run_id`` shard runs (FAIL-wins, deterministic).
+
+    Shard ``K`` of ``N`` runs cover disjoint test selections, so overlap
+    only happens on resume re-runs (identical verdicts, idempotent) or
+    genuinely conflicting evidence.  Conflicts resolve FAIL-wins
+    (mirroring ledger retry accounting in ``testsuite_pixel_matrix``);
+    disjoint keys union; the timestamp keeps the earliest evidence and
+    ``attempts`` sum.  Returns the merged run dict.
+    """
+    old_out = old_run.get("outcomes") or {}
+    new_out = new_run.get("outcomes") or {}
+    if new_out == old_out:
+        # Identical evidence (resume re-run): a strict no-op so
+        # re-ingesting a shard is byte-stable (attempts/timestamps kept).
+        return dict(old_run)
+    merged = dict(old_run)
+    outcomes = dict(old_out)
+    for tid, status in new_out.items():
+        prev = outcomes.get(tid)
+        if prev is None or prev == status:
+            outcomes[tid] = status
+        elif str(prev).startswith("FAIL"):
+            outcomes[tid] = prev
+        elif str(status).startswith("FAIL"):
+            outcomes[tid] = status
+        else:
+            outcomes[tid] = status
+    merged["outcomes"] = outcomes
+    merged["attempts"] = (old_run.get("attempts") or 0) + (new_run.get("attempts") or 0)
+    stamps = [s for s in (old_run.get("timestamp"), new_run.get("timestamp")) if s]
+    if stamps:
+        merged["timestamp"] = min(stamps)
+    return merged
+
+
+def merge_shard_store(dest_path, shard_store_path, catalog_path):
+    """Merge one shard's run store into the destination store (resume).
+
+    Same-``run_id`` runs union via :func:`_fail_closed_merge` (so every
+    ``--shard K/N`` slice accumulates instead of clobbering); new runs
+    append chronologically.  Fails closed (``SystemExit``) when either
+    file is corrupt, schemas disagree, or the catalog revisions differ.
+    Returns the merged store dict.
+    """
+    try:
+        shard_doc = json.loads(Path(shard_store_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit("shard merge: cannot read %s: %s" % (shard_store_path, exc))
+    if not isinstance(shard_doc, dict) or not isinstance(shard_doc.get("runs"), list):
+        raise SystemExit("shard merge: %s is not a run store "
+                         "(object with a runs list)" % shard_store_path)
+    if not shard_doc["runs"]:
+        raise SystemExit("shard merge: refusing empty shard store %s "
+                         "(nothing was ingested)" % shard_store_path)
+    dest = Path(dest_path)
+    if dest.is_file():
+        try:
+            existing = json.loads(dest.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise SystemExit("shard merge: cannot merge into existing %s: %s"
+                             % (dest_path, exc))
+        if (not isinstance(existing, dict)
+                or not isinstance(existing.get("runs"), list)):
+            raise SystemExit("shard merge: existing %s is not a run store "
+                             "(object with a runs list)" % dest_path)
+        if existing.get("schema") != shard_doc.get("schema"):
+            raise SystemExit("shard merge: schema mismatch (%r vs %r)"
+                             % (existing.get("schema"), shard_doc.get("schema")))
+        if existing.get("catalog_sha256") != shard_doc.get("catalog_sha256"):
+            raise SystemExit("shard merge: existing %s came from a different "
+                             "catalog revision; move it aside or re-ingest "
+                             "from scratch" % dest_path)
+    else:
+        existing = {"schema": shard_doc.get("schema"),
+                    "catalog_sha256": shard_doc.get("catalog_sha256"),
+                    "runs": []}
+    by_id = {r.get("run_id"): dict(r) for r in existing["runs"]}
+    for incoming in shard_doc["runs"]:
+        rid = incoming.get("run_id")
+        if rid in by_id:
+            by_id[rid] = _fail_closed_merge(by_id[rid], incoming)
+        else:
+            by_id[rid] = dict(incoming)
+    merged_runs = sorted(by_id.values(),
+                         key=lambda r: (r.get("timestamp", ""),
+                                        r.get("commit", ""),
+                                        r.get("run_id", "")))
+    merged = {"schema": shard_doc.get("schema"),
+              "catalog_sha256": shard_doc.get("catalog_sha256"),
+              "runs": merged_runs}
+    try:
+        with open(catalog_path, "rb") as fh:
+            digest = hashlib.sha256(fh.read()).hexdigest()
+    except OSError as exc:
+        raise SystemExit("shard merge: cannot hash catalog %s: %s"
+                         % (catalog_path, exc))
+    if digest != merged["catalog_sha256"]:
+        raise SystemExit("shard merge: catalog %s changed since ingest; "
+                         "refusing to merge" % catalog_path)
+    dest.write_text(json.dumps(merged, separators=(",", ":")), encoding="utf-8")
+    return merged
+
+
+def write_cluster_report(store_path, catalog_path, report_path):
+    """Write the compact cluster summary for an ingested store.
+
+    Runs :func:`analyze_pixel_clusters.analyze` over the merged store
+    and writes :func:`analyze_pixel_clusters.summarize` as sorted JSON.
+    Fails closed (``SystemExit``) on corrupt stores or catalogs.
+    """
+    sys.path.insert(0, str(HERE))
+    try:
+        import analyze_pixel_clusters as apc
+    except ImportError as exc:
+        raise SystemExit("cluster report: cannot load analyzer: %s" % exc)
+    catalog = catalog_path if Path(catalog_path).is_file() else None
+    try:
+        report = apc.analyze(str(store_path), str(catalog) if catalog else None)
+    except (ValueError, OSError) as exc:
+        # StoreError subclasses ValueError; keep the message actionable.
+        raise SystemExit("cluster report: corrupt store/catalog: %s" % exc)
+    summary = apc.summarize(report)
+    Path(report_path).write_text(
+        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return summary
+
+
+def ingest_and_report(args) -> int:
+    """Ingest one shard's evidence, merge for resume, then cluster-report.
+
+    Ingests ``--junit`` (+ ``--summary-file`` when present) into a
+    scratch store via the pixel-matrix CLI, union-merges it into
+    ``--ingest-into`` (every ``--shard K/N`` slice accumulates), and
+    writes ``--cluster-report`` when requested.  Returns ``0``; corrupt
+    JUnit/summary inputs surface as the CLI's nonzero exit, merge and
+    cluster failures raise ``SystemExit``.
+    """
+    with tempfile.TemporaryDirectory() as tmpd:
+        shard_store = str(Path(tmpd) / "shard.json")
+        ingest = [sys.executable, str(HERE / "testsuite_pixel_matrix.py"),
+                  "ingest", "--catalog", args.catalog,
+                  "--from-runtests", args.junit,
+                  "--target", args.target, "--way", args.way,
+                  "--commit", args.commit, "--out", shard_store]
+        if Path(args.summary_file).is_file():
+            ingest[7:7] = ["--runtests-summary", args.summary_file]
+        res = subprocess.run(ingest, check=False)
+        if res.returncode != 0:
+            return res.returncode
+        merge_shard_store(args.ingest_into, shard_store, args.catalog)
+    if args.cluster_report:
+        write_cluster_report(args.ingest_into, args.catalog, args.cluster_report)
+        print("cluster-report=%s" % args.cluster_report)
+    print("runs-merged out=%s" % args.ingest_into)
+    return 0
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     if args.only_way is not None:
         if args.way != "normal":
             raise SystemExit("--way and --only-way conflict; use one")
         args.way = args.only_way
+    args.way = normalize_way(args.way)
     validate_way(args.way)
+    check_way_for_target(args.way, args.target)
+    args.only = validate_only_names(args.only)
+    if args.shard is not None:
+        if not args.only:
+            raise SystemExit("--shard requires --only: pass the test/directory "
+                             "selection to slice (e.g. --only T10582 --shard 1/4)")
+        try:
+            args.only = apply_shard(args.only, args.shard)
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+    if args.cluster_report and not args.ingest_into:
+        raise SystemExit("--cluster-report requires --ingest-into")
     if not args.hc:
         raise SystemExit("no compiler: pass --hc or set $TEST_HC")
     driver = Path(args.ghc_src) / "testsuite" / "driver" / "runtests.py"
@@ -657,16 +948,9 @@ def main(argv=None) -> int:
     env["PATH"] = os.pathsep.join(prepend)
     proc = subprocess.run(argv, env=env, check=False)
     if args.ingest_into:
-        ingest = [sys.executable, str(HERE / "testsuite_pixel_matrix.py"),
-                  "ingest", "--catalog", args.catalog,
-                  "--from-runtests", args.junit,
-                  "--target", args.target, "--way", args.way,
-                  "--commit", args.commit, "--out", args.ingest_into]
-        if Path(args.summary_file).is_file():
-            ingest[7:7] = ["--runtests-summary", args.summary_file]
-        res = subprocess.run(ingest, check=False)
-        if res.returncode != 0:
-            return res.returncode
+        rc = ingest_and_report(args)
+        if rc != 0:
+            return rc
     return proc.returncode
 
 

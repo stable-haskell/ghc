@@ -202,8 +202,45 @@ class RuntestsIngestorPositiveTest(unittest.TestCase):
             tpm.main(["render-html", "--catalog", str(catalog_path),
                       "--runs", str(out), "--out", str(html_out)])
             self.assertTrue(html_out.is_file())
-            self.assertIn("PIXEL_MATRIX",
-                          html_out.read_text(encoding="utf-8"))
+            html = html_out.read_text(encoding="utf-8")
+            self.assertIn("PIXEL_MATRIX", html)
+            # Regression pin for the missing-baseline refusal: a
+            # well-formed store without a stock baseline still renders,
+            # and the cluster panel names exactly what is missing
+            # instead of fabricating parity.
+            self.assertIn("clusterPanel", html)
+            self.assertIn("cluster analysis unavailable", html)
+            self.assertIn("missing stock-ghc-oracle baseline", html)
+
+    def test_render_html_with_baseline_shows_cluster_panel(self):
+        # Positive (+): with a stock baseline present the viewer renders
+        # the real cluster panel for the stock-PASS -> JVM-FAIL row.
+        catalog = _synthetic_catalog()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog_path = root / "catalog.json"
+            catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+            outcomes = {t["id"]: "PASS" for t in catalog["tests"]}
+            stock = {"run_id": "stock:oracle:normal", "commit": "stock",
+                     "timestamp": "2026-01-01T00:00:00Z",
+                     "target": "stock-ghc-oracle", "way": "normal",
+                     "outcomes": dict(outcomes)}
+            jvm_outcomes = dict(outcomes)
+            jvm_outcomes["codeGen/should_run:cgrun003"] = "FAIL"
+            jvm = {"run_id": "matrix:jvm:normal", "commit": "c1",
+                   "timestamp": "2026-01-02T00:00:00Z",
+                   "target": "jvm", "way": "normal",
+                   "outcomes": jvm_outcomes}
+            out = root / "runs.json"
+            out.write_text(json.dumps({"schema": 1, "runs": [stock, jvm]}),
+                           encoding="utf-8")
+            html_out = root / "view.html"
+            tpm.main(["render-html", "--catalog", str(catalog_path),
+                      "--runs", str(out), "--out", str(html_out)])
+            html = html_out.read_text(encoding="utf-8")
+            self.assertIn("clusterPanel", html)
+            self.assertNotIn("cluster analysis unavailable", html)
+            self.assertIn("codeGen/should_run:cgrun003", html)
 
     def test_cli_ingest_from_runtests_end_to_end(self):
         catalog = _synthetic_catalog()
@@ -304,6 +341,31 @@ class RuntestsIngestorNegativeTest(unittest.TestCase):
                           "--from-runtests", str(junit),
                           "--out", str(root / "runs.json")])
             self.assertIn("--target", str(cli.exception))
+
+    def test_render_html_corrupt_store_fails_closed(self):
+        # Negative (-): a genuinely corrupt store (unknown status) still
+        # fails closed at render time and writes zero files, even though
+        # a merely baseline-less store now renders with an explicit
+        # unavailable notice.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog_path = root / "catalog.json"
+            catalog_path.write_text(json.dumps(_synthetic_catalog()),
+                                    encoding="utf-8")
+            out = root / "runs.json"
+            out.write_text(json.dumps({
+                "schema": 1,
+                "runs": [{"run_id": "bogus", "commit": "c",
+                          "timestamp": "2026-01-01T00:00:00Z",
+                          "target": "jvm", "way": "normal",
+                          "outcomes": {"layout:layout001": "BOGUS"}}]}),
+                encoding="utf-8")
+            html_out = root / "view.html"
+            with self.assertRaises(SystemExit) as ctx:
+                tpm.main(["render-html", "--catalog", str(catalog_path),
+                          "--runs", str(out), "--out", str(html_out)])
+            self.assertIn("corrupt run store", str(ctx.exception))
+            self.assertFalse(html_out.exists())
 
     def test_summary_without_junit_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
