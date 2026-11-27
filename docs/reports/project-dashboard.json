@@ -1,10 +1,49 @@
 {
-  "branch": "feat/dashboard-gantt-and-commit-hover",
+  "branch": "feat/dashboard-compact-heatmap-calibration",
   "breakdown": {
     "dep_gated": 11,
     "in_flight": 10,
     "incomplete_tracks": 11,
     "ready_parallel": 16
+  },
+  "calibration": {
+    "biggest_over": {
+      "delta_min": -33.0,
+      "ratio": 0.45,
+      "slice_id": "ghcd-single-binary"
+    },
+    "biggest_under": {
+      "delta_min": 95.0,
+      "ratio": 2.0555555555555554,
+      "slice_id": "jvm-temurin-O2-j4"
+    },
+    "mae_min": 17.55,
+    "median_ratio": 0.5444444444444445,
+    "over_estimated": 19,
+    "per_class": {
+      "H": {
+        "mae_min": null,
+        "median_ratio": null,
+        "samples": 0
+      },
+      "L": {
+        "mae_min": 5.0,
+        "median_ratio": 0.7166666666666666,
+        "samples": 8
+      },
+      "M": {
+        "mae_min": 19.3,
+        "median_ratio": 0.5222222222222221,
+        "samples": 10
+      },
+      "X": {
+        "mae_min": 59.0,
+        "median_ratio": 1.2722222222222221,
+        "samples": 2
+      }
+    },
+    "samples": 20,
+    "under_estimated": 1
   },
   "capacity": {
     "class_counts": {
@@ -18,9 +57,9 @@
     "p0_ready": 6,
     "p0_unblockers": 8
   },
-  "commits_14d": 864,
-  "commits_24h": 180,
-  "commits_72h": 321,
+  "commits_14d": 873,
+  "commits_24h": 188,
+  "commits_72h": 330,
   "dep_graph": {
     "layers": {
       "cas-declscc": 1,
@@ -49,7 +88,6 @@
       "ghcd-daemon",
       "jvm-performance",
       "mstg-multibackend",
-      "pure-th",
       "qual-consolidation",
       "stackage-conformance",
       "testsuite-pixel",
@@ -60,10 +98,7 @@
         "wt-w29c: b21_3a_finish_pkg_cas_gc_and_fuzz"
       ],
       "mstg-multibackend": [
-        "wt-wasmgc-jsffi: b21_1a_w43_opt_sieve_and_bignat"
-      ],
-      "pure-th": [
-        "wt-w31: b21_4b_pureth_cpp_slice7"
+        "wt-wasmgc-jsffi: b21_1b_native_hs_islands_fold4"
       ],
       "testsuite-pixel": [
         "aarch64-darwin-3.lan: jvm-temurin-O2: 7,648/10,796 (70.8%)",
@@ -77,8 +112,8 @@
     "total": 378
   },
   "gantt": {
-    "anchor_epoch": 1795742040,
-    "anchor_utc": "2026-11-27 01:14 UTC",
+    "anchor_epoch": 1795742820,
+    "anchor_utc": "2026-11-27 01:27 UTC",
     "items": [
       {
         "end_min": 90,
@@ -649,7 +684,7 @@
     ],
     "makespan_min": 1560,
     "parallelism_factor": 2.1,
-    "projected_done_utc": "2026-11-28 03:14 UTC",
+    "projected_done_utc": "2026-11-28 03:27 UTC",
     "slots": {
       "local_h": 1,
       "local_lm": 6,
@@ -657,8 +692,8 @@
     },
     "total_work_min": 3275
   },
-  "generated_utc": "2026-11-27 01:14 UTC",
-  "head": "9866aca49",
+  "generated_utc": "2026-11-27 01:27 UTC",
+  "head": "eb859df88",
   "hourly_14d": {
     "2026-11-14T00": 16,
     "2026-11-14T01": 20,
@@ -982,7 +1017,7 @@
     "2026-11-27T07": 5,
     "2026-11-27T08": 8,
     "2026-11-27T09": 15,
-    "2026-11-27T10": 1,
+    "2026-11-27T10": 10,
     "2026-11-27T11": 0,
     "2026-11-27T12": 0,
     "2026-11-27T13": 0,
@@ -1283,14 +1318,14 @@
       "hour": "2026-11-27T09"
     },
     {
-      "count": 1,
+      "count": 10,
       "hour": "2026-11-27T10"
     }
   ],
   "islands": {
-    "current": 21,
+    "current": 22,
     "peak": 228,
-    "retired_pct": 95.83333333333333
+    "retired_pct": 95.37037037037037
   },
   "peak_hour": {
     "count": 20,
@@ -1489,12 +1524,93 @@
     "jvm_pass": 5729,
     "jvm_run": "matrix:eb61c3980:jvm-temurin:normal",
     "jvm_skipped": 430,
-    "parity_pct": 94.39775910364146,
-    "stock_pass": 6069,
-    "stock_run": "matrix:8bdeb9d55e:stock-ghc-oracle:normal",
+    "parity_pct": 73.67541152263375,
+    "stock_pass": 7776,
+    "stock_run": "runtests:stock-ghc-9.14.1:normal",
     "total": 10796
   },
   "recent_commits": [
+    {
+      "author": "Moritz Angermann",
+      "body": "Clip Recent master Landings rows to one line and replace the title\nattribute with a viewport-clamped position:fixed hover card carrying\nfull SHA, author, timestamp, domain, subject and body (single git log\ncall, no per-commit subprocesses).\n\nAdd deterministic critical-path list scheduler compute_gantt_schedule\nover non-DONE tracks (intra-track dep + inter-track depends_on gating,\nIN_FLIGHT first, P0/P1/P2 with downstream fanout, 6 Local L/M + 1\nBuildLock + 2 Remote -j8 lanes, cycle-safe termination) rendered as an\ninline-SVG Estimated Completion Timeline card with By Lane / By Track\nviews, critical-path outlines and fixed hover tooltips.\n\nTests: GanttAndCommitHoverTest + / - / regression triad.",
+      "domain": "GEN",
+      "full_sha": "eb859df88cf697a6f4f96b14dc14c0ea82df9d4b",
+      "sha": "eb859df88",
+      "subject": "Dashboard: commit-feed overflow clip + full hover card, estimated DAG Gantt timeline",
+      "when": "2026-11-27 10:15"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "",
+      "domain": "PIXEL",
+      "full_sha": "2c2adc4bec1f7628cb4d8391575a5ebd3ab20510",
+      "sha": "2c2adc4be",
+      "subject": "fix(testsuite): strip (way) suffix on stock junit ingest (7,776 PASS + verbatim summary, 67/67 tests OK)",
+      "when": "2026-11-27 10:11"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "",
+      "domain": "PIXEL",
+      "full_sha": "1bc457286caa0d0329c8d10166ed0522407db749",
+      "sha": "1bc457286",
+      "subject": "feat(testsuite): ingest real upstream stock-ghc-oracle runtests.py -j8 baseline (7,780 PASS + verbatim summary)",
+      "when": "2026-11-27 10:09"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Add zero-Python haskell-language-server-wrapper (plus\nhaskell-language-server/hls symlinks) that answers the stock HLS\nprobe flags editors rely on (--version, --numeric-version,\n--project-ghc-version, --probe-tools, --cwd, -l/--logfile,\n-d/--debug, --test, default --lsp) and execs the sibling ghcd --lsp\nwith byte-clean Content-Length framing. Wire install-ghcd-hls into\nthe PREFIX layout. Ship the INV-QUAL-007 + / - / regression triad.",
+      "domain": "GEN",
+      "full_sha": "b4395f1f4701af7c534fcc55762aa5e86f67687c",
+      "sha": "b4395f1f4",
+      "subject": "feat(lane19): drop-in hls wrapper backed by ghcd --lsp",
+      "when": "2026-11-27 10:08"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "CcsPhaseHookAdapter maps the standard GHC profiling spellings\n(-prof, -fprof-auto*, -fno-prof*, -px, bare -xc, +RTS -p/-xc/-po)\nthrough the DriverPhaseHooks seam onto the RTS launch properties\n(-Dghcjvm.rts.prof/xc/profOutput) and the backend build-JVM\nproperties (-Dghcjvm.codegen.prof/profScope). Default non-prof\ncompilation stays byte-identical (empty mappings, no injected\nfrontend flags, zero hot-path overhead). -prof/-fprof-auto arms\nCCS entry/exit metadata plus .prof emission at exit; -xc arms\nCCS traces on uncaught exceptions.\n\nFail-closed: unknown -p..., empty/missing -po, unterminated +RTS,\nand conflicting -po-without-prof (bare, glued, +RTS-wrapped, or\norphaned by -fno-prof) throw, and the beforeFrontend gate refuses.\n\nINV-QUAL-007 triad: CcsFrontendWireCheck (50/50 legs green via\njavac/java) plus tests/foundation/test_ccs_frontend_wire_triad.py\n(8 tests green: source/mapping/gate positives, invalid/conflict\nnegatives, neighboring-check + byte-identity regressions).\n\nGoal-0005-Category: none",
+      "domain": "RTS",
+      "full_sha": "dd41d242924bbc52ea1d14cd9693609aa3f7092b",
+      "sha": "dd41d2429",
+      "subject": "feat(ccs): Lane 18 wire -prof/-fprof-auto/-xc CLI flags via DriverPhaseHooks",
+      "when": "2026-11-27 10:08"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Add GhcdConcurrencyLitmusCheck, a deterministic multi-threaded stress\nharness for the ghcd --dap debug path (INV-QUAL-003): pause/resume/step\nepisodes across N workers plus a controller thread with exact trap\nisolation, ShadowEvalContext snapshot isolation under mutating host\ncapabilities, throwTo delivery/cancellation/deferral at paused safe\npoints, and fail-closed null/closed/illegal-transition legs. Built and\nrun with javac/java on PATH (JDK 25), no build-tool lock contention.\n\nShip the INV-QUAL-007 +/-/regression triad in\ntests/foundation/test_ghcd_jcstress_triad.py (52/52 legs green,\nmalformed CLI args exit 2). No production race found, so no RTS source\nchange was needed.\n\nGoal-0005-Category: none",
+      "domain": "GEN",
+      "full_sha": "c73ae1354f9ba12be379ca07953374c1dd4f836d",
+      "sha": "c73ae1354",
+      "subject": "feat(ghcd): Lane 17 weak-memory concurrency and safe-point litmus suite",
+      "when": "2026-11-27 10:08"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Expand the HsCppCheck differential oracle with three parity fixtures\n(paste.hs: verbatim ##/# passthrough; linemarker.hs: #line/GNU markers\nwith __LINE__/__FILE__; condelif.hs: #elif chains) and ship\ndocs/reports/native-hs-cpp-oracle.json (26/26 pass, parity_rate 1.0,\nmismatch_count 0: 21 corpus cases plus 5 real CPP-heavy modules up to\n135KB, byte-identical) alongside the INV-QUAL-007 triad in\ntests/foundation/test_pkgcas_cpp_oracle_triad.py (15 tests: spacing /\nresync / elif-taken regressions, MIN_VERSION_*, cond battery, pasting,\nlinemarkers, nested includes, zero-/tmp, and the four mandated\nfail-closed negatives: cyclic #include, #error, unterminated #if,\ndivision-by-zero in #if).\n\nFix two genuine NativeHsCpp defects the expanded oracle exposed:\n\n* long blank-run resyncs: runs of 9+ collapsible blanks collapse to\n  one blank (none after a marker) plus a '# N \"file\"' resync, while\n  #line/GNU markers supersede it (condelif.hs failed 20/21 before);\n* #elif taken-tracking: a false #elif recorded its group taken and\n  dropped later true branches (skipped- and live-region paths).\n\nBump the HsCppCacheKey version tag to /2 per its change contract.",
+      "domain": "CAS/IR",
+      "full_sha": "c3c94d9515b0dae432ee5f9f3a5700ea70b68823",
+      "sha": "c3c94d951",
+      "subject": "feat(lane16): NativeHsCpp vs clang -E -traditional differential oracle (pkgcas-cpp-oracle)",
+      "when": "2026-11-27 10:08"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Extend the hermetic PureTH stack to real-corpus derivation shapes while\nkeeping runIO / arbitrary IO fail-closed:\n\n* PureThDerive: aeson-style deriveJSONWith under caller JsonOptions\n  (FieldModifier field/constructor tags, SumEncoding tagged/untagged/\n  single-field, omitNothingFields folded into a generated\n  jsonEncoding witness); lens-style makePrisms (_Con review prisms)\n  and makeClassy (Has<T> class plus instance); makeLenses now types\n  combinators over the applied type constructor so polymorphic\n  records keep their parameters (Box a, not bare Box). Monomorphic\n  output renders byte-identically to Slice 6.\n* PureThCheck: sSlice7Corpus pins modifier/encoding rules, generated\n  declaration shapes and counts, cross-module reification, polymorphic\n  lens types, prism/classy generation, and gate-cleanliness of every\n  generated group (1225 assertions green, 0 failures, 0 skips).\n* docs/reports/pureth-corpus-qualification.json records the four\n  corpus modules, generated declaration counts, and hermeticity\n  refusal counts (12 refusals, 0 shim invocations).\n\nTriad in tests/foundation/test_pureth_corpus_slice7.py: regression\nis the bare-Box lens defect plus report/probe count syn",
+      "domain": "GEN",
+      "full_sha": "2270097e4a027036d75d93b7c3b73eeb538f9915",
+      "sha": "2270097e4",
+      "subject": "feat(pureth): Slice 7 multi-module real-corpus aeson/lens qualification",
+      "when": "2026-11-27 10:08"
+    },
+    {
+      "author": "Moritz Angermann",
+      "body": "Deterministic qualification runner over 207 real .hs modules\n(sorted native-hs slice, self-stable): Tarjan SCC partition with Kahn\nlayering, zero-missed .hs-boot audit, canonical H_sem/H_mstg hashes\ndeterministic across runs and invariant under comment/whitespace/\nalpha edits. Gate: 21/21 legs green (ghc -Wall -Werror); report with\nmodule/SCC counts and wall-time metrics; INV-QUAL-007 triad.",
+      "domain": "CAS/IR",
+      "full_sha": "f0a32e8ebf1265710c4d9b52a2e72ee1129b5239",
+      "sha": "f0a32e8eb",
+      "subject": "feat(lane14): 207-boot-module DeclSCC/CoreSemHasher qualification (cas-boot207)",
+      "when": "2026-11-27 10:08"
+    },
     {
       "author": "Moritz Angermann",
       "body": "Add GitHub-style 14x24 hourly contribution grid plus last-72-hours\nbar strip to the Live Operations section, with fixed-position hover\ntooltip, Less/More legend, and 24h/72h/14d/peak pills. collect_commits\ngains a single 21-day git log call bucketed into 336 hourly buckets,\npeak_hour, and 72h strip, all fail-closed on empty history. Snapshot,\nmarkdown summary, and INV-QUAL-007 + / - / regression triad included.",
@@ -1737,87 +1853,6 @@
       "sha": "2c117e51e",
       "subject": "fix(pixel-matrix): use position:fixed for #compTip so hover tracks cursor",
       "when": "2026-11-27 07:26"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Capture the upstream OVERALL SUMMARY block on ingest\n(extract_overall_summary_block, capped 40 lines / 2048 chars) with\nsummary_source runtests, synthesize a GHC-style block for legacy and\nmatrix-runner rows, and surface it in the viewer: comp-summary-pre\nsection on composition chart hover and commit row-label hover, with\nviewport-clamped tooltips and escaped markup. Matrix runner writes\nsummary.txt, attaches summary on ingest, and defaults jobs to\nmin(8, cpu_count). RunSummaryHoverTest triad included.",
-      "domain": "PIXEL",
-      "full_sha": "2089e71f88067bbf6a2874ebe2e84f3ea575722e",
-      "sha": "2089e71f8",
-      "subject": "pixel-matrix: record end-of-run summary and show on hover",
-      "when": "2026-11-27 07:22"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "- Update native-hs/got-info-table -> native-hs/codegen include paths in\n  tests/foundation/test_ghcd_slice6_triad.py after bf40cbf50 island fold.\n- Qualify Foldable.foldl' in native-hs/mstg/MstgToJvmClass.hs so it builds\n  cleanly under both GHC 9.8 (nix develop) and GHC 9.14 (-Wunused-imports).\n- Register GHC_JVM_NATIVE_GHC in scripts/audit_flag_sprawl.py and refresh\n  registry (378 flags in sync).\n\nGoal-0005-Category: none",
-      "domain": "CONSOLIDATION",
-      "full_sha": "5395ac683536e46c022652e3f50dd515c3c1e46e",
-      "sha": "5395ac683",
-      "subject": "chore(integrate): reconcile Batch-18 ghcd/codegen path, GHC 9.14 foldl' import, and flag-sprawl registry",
-      "when": "2026-11-27 07:25"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Renders a compact inline SVG card (bars for <=6 rows, 100% stacked\narea above) with fine-grained FAIL:COMPILE (C) and TIMEOUT (T) buckets\ntravelling in a parallel payload dict; coarse pixel colors unchanged.",
-      "domain": "PIXEL",
-      "full_sha": "572bc0167bbd6ae8d1c533009ba4cff857a63165",
-      "sha": "572bc0167",
-      "subject": "Add stacked test-composition-over-time chart to pixel matrix viewer",
-      "when": "2026-11-27 06:50"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "",
-      "domain": "RTS",
-      "full_sha": "9e5d167e6f9696fa79f6e51541cc47e251fce469",
-      "sha": "9e5d167e6",
-      "subject": "feat(ecosystem): flagship STM/binary/crypto multi-module live parity Slice 6",
-      "when": "2026-11-27 06:54"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "ghcd --dap now threads a live model session across framed JSON-RPC:\nsetBreakpoints parks the paused fiber (VS Code source/breakpoints\nshapes), threads/stackTrace/scopes/variables/evaluate/tsoState/\ncostTrace/inspectPaused inspect without forcing, stepIn/next/stepOut/\nstepDemand/stepBack mutate with journal cover, and the new ReqContinue\nresumes read-only; pause/disconnect round out the cycle. Every\nargument lookup is total and fail-closed (unknown thread/frame/\nreference/expression/source/info-id refuse in-band, session untouched).\nFrame/TSO vocabulary matches DapRuntimeGate snapshot shapes; zero\noverhead while disarmed is preserved on both halves.\n\nShips the + / - / regression triad in\ntests/foundation/test_ghcd_slice6_triad.py (20 live stdio pins + 20\nengine live- pins + owned-rule lint gate).\n\nAlso fixes the GhcdLspCheck repair-latency-p99-under-8ms tail (master\nmax=44.136ms): precomputed replacements plus per-iteration performGC\noutside the timed region. Thresholds unchanged (INV-TEST-003).\n\nGates: test_ghcd_slice6_triad 20 OK, test_ghcd_corpus_and_litmus 10\nOK, test_ghcd_slice5_triad 24 OK, lint_ghc_quality.py --repo . exit 0\nwith zero findings in touched files.",
-      "domain": "GEN",
-      "full_sha": "474e1e92dcd043300abd8a56f71b890dbde7aa00",
-      "sha": "474e1e92d",
-      "subject": "feat(ghcd): Slice 6 live JVM DAP session pause/inspect/resume integration",
-      "when": "2026-11-27 06:16"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "compile_arguments refused every GHC flag outside a tiny allowlist,\nso the whole hiefile/should_compile pixel cluster (15 oracle-PASS\nrows, all carrying -fno-code -fwrite-ide-info -fvalidate-ide-info,\nplus -ddump-hie on T24493) reported FAIL where stock-ghc-oracle\npasses -- even though the real frontend already handles those\nspellings exactly like GHC. Forward the four exact spellings\nverbatim to the installed native CLI; spelling variants still refuse\n(no generic namespace escape, per the maintained e2e contract).\nRefresh the HELPERS adapter hash binding accordingly.\n\nAdds the INV-QUAL-007 + / - / regression triad in\ntests/foundation/test_testsuite_fail_bucket_18b_triad.py.",
-      "domain": "GEN",
-      "full_sha": "91f9a3325c17d5397eb02fb90bc8d7f554ee71c3",
-      "sha": "91f9a3325",
-      "subject": "fix(adapter): forward exact hiefile flag spellings instead of refusing them",
-      "when": "2026-11-27 06:24"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "The testsuite closure lacked a GHC.Internal.CString document. GHC's\ndesugarer emits GHC.Internal.CString.unpackCString# for every Haskell\nstring literal, so every module mentioning a literal references values\ndefined in exactly that module. Without it Admission refuses the call\nas not in the program and the compiler silently drops the\nliteral-unpacking statics, failing 15 oracle-passing rows (1 numeric,\n14 simplCore).\n\nOne general closure-completeness row through the existing\nghc-internal batch path; zero test-name special-casing. Proved live:\nfrontend exit 0 with matching dumps on both sides, Main refuses\nunpackCString# without the doc (deterministically) and admits cleanly\nwith it (jar emitted, LoaderCheck clean).\n\nINV-QUAL-007 triad in tests/foundation/test_testsuite_fail_bucket_18a_triad.py.",
-      "domain": "GEN",
-      "full_sha": "6b4eddd14b4e182251f69f4c29e7c55405f1e5ea",
-      "sha": "6b4eddd14",
-      "subject": "fix(closure): include GHC.Internal.CString for desugarer string-literal workers",
-      "when": "2026-11-27 06:13"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Fold canonical-multibackend/ into driver/, got-info-table/ into codegen/, and legacy-hi-projector/ into mstg/ via git mv; update every Makefile -i closure and entry point, .cabal hs-source-dirs, Haddock build recipes, and test paths. Repair stale pre-fold native-hs/classfile-writer and native-hs/plan-model references in the wave18 parity test (plus the identical sibling paths) and add the missing mstg include the fast-path probe needs.",
-      "domain": "CONSOLIDATION",
-      "full_sha": "bf40cbf5037ec7b1acd0e3bf76df6d7317875cfb",
-      "sha": "bf40cbf50",
-      "subject": "refactor(native-hs): fold micro-islands and update folded test paths",
-      "when": "2026-11-27 06:32"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "Three hot selector entry sites (Selector.enter, forceDirect,\nenterForCaseReturnSlow) read the selector slot and observe\nUNEVAL_SENTINEL immediately before shortening, then re-acquired the\nsame slot inside tryShorten: a second isSingleCarrierFast poll\n(Thread.currentThread plus two speculation invokers) and a second\nslot load on every selector entry along lazy recursive structures.\n\nAdd Selector.tryShortenKnownUnevaluated (Note [W43 Selector\nKnown-Unevaluated Shorten]): the caller lends its fresh UNEVAL_SENTINEL\nobservation, so the hit path publishes with one poll total; the miss\npath re-reads once and reports settled state exactly like tryShorten\n(a concurrent publish clears slot0 via clearEnv, so the peek misses\nand the re-read observes INDIRECTION instead of faulting).\n\nGeneral closure/shape dispatch only, no benchmark or symbol\nspecial-casing (INV-QUAL-006). Wave42 C2 budgets stay satisfied:\nforceDirect/forceForApplyDirect remain under FreqInlineSize with\nbodies out of line (Wave42HotPathC2BudgetCheck green, default and\nfastRuntime).\n\nTriad: tests/foundation/test_w43_opt_slice1_triad.py (failing-first\non the pre-fix double-acquire shape; Wave33O selector semantics\nplus Wave42 bu",
-      "domain": "PERF",
-      "full_sha": "a3e216761278b3eef1ee8bdf7d6c3727fbbbb206",
-      "sha": "a3e216761",
-      "subject": "perf(compiler,rts,w43): selector known-unevaluated shorten skips redundant slot acquire",
-      "when": "2026-11-27 06:10"
     }
   ],
   "remotes": {
@@ -2168,8 +2203,8 @@
         "done-artifact-abi",
         "ghcd-daemon"
       ],
-      "engine_pct": 95.8,
-      "evidence": "228 -> 21 dirs (95.8% retired toward GHC.* hierarchy)",
+      "engine_pct": 95.4,
+      "evidence": "228 -> 22 dirs (95.4% retired toward GHC.* hierarchy)",
       "id": "qual-consolidation",
       "invariants": [
         "INV-QUAL-001",
@@ -2213,7 +2248,7 @@
         }
       ],
       "priority": "P2",
-      "prod_pct": 95.8,
+      "prod_pct": 95.4,
       "short_title": "Island + Flag Consolidation",
       "sources": [
         "native-hs",
@@ -2318,7 +2353,7 @@
         "zero-io-pkg-cas"
       ],
       "engine_pct": 96,
-      "evidence": "5,729/6,069 stock (94.4%)",
+      "evidence": "5,729/7,776 stock (73.7%)",
       "id": "testsuite-pixel",
       "invariants": [
         "INV-QUAL-002",
@@ -2826,7 +2861,7 @@
   "worktrees": [
     {
       "ahead": 1,
-      "behind": 25,
+      "behind": 26,
       "branch": "feat/b15-ghcd-and-ccs",
       "dirty": true,
       "head": "39bc40fe8",
@@ -2838,9 +2873,9 @@
     },
     {
       "ahead": 0,
-      "behind": 9,
+      "behind": 10,
       "branch": "feat/b18-pixel-buckets",
-      "dirty": false,
+      "dirty": true,
       "head": "2ce50adda",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w30",
@@ -2849,44 +2884,32 @@
       "task": "b21_2a_pixel_simplcore_root_cause"
     },
     {
-      "ahead": 3,
-      "behind": 36,
-      "branch": "feat/b17-canonical-and-th-cpp",
-      "dirty": true,
-      "head": "9ca073cde",
-      "isolated": false,
-      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
-      "running": true,
-      "stale": false,
-      "task": "b21_4b_pureth_cpp_slice7"
-    },
-    {
       "ahead": 0,
-      "behind": 8,
-      "branch": "feat/dashboard-gantt-and-commit-hover",
+      "behind": 0,
+      "branch": "feat/dashboard-compact-heatmap-calibration",
       "dirty": true,
-      "head": "9866aca49",
+      "head": "eb859df88",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w32",
       "running": true,
       "stale": false,
-      "task": "WO_DASHBOARD_GANTT_AND_COMMIT_HOVER"
+      "task": "WO_DASHBOARD_COMPACT_HEATMAP_AND_CALIBRATION"
     },
     {
-      "ahead": 0,
-      "behind": 9,
+      "ahead": 1,
+      "behind": 10,
       "branch": "feat/b18-w43-and-islands",
       "dirty": true,
-      "head": "2ce50adda",
+      "head": "e0dff4542",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
       "running": true,
       "stale": false,
-      "task": "b21_1a_w43_opt_sieve_and_bignat"
+      "task": "b21_1b_native_hs_islands_fold4"
     },
     {
       "ahead": 1,
-      "behind": 15,
+      "behind": 16,
       "branch": "feat/lane14-cas-boot207",
       "dirty": false,
       "head": "5b94e5bfe",
@@ -2898,7 +2921,7 @@
     },
     {
       "ahead": 11,
-      "behind": 523,
+      "behind": 524,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -2910,7 +2933,7 @@
     },
     {
       "ahead": 1,
-      "behind": 15,
+      "behind": 16,
       "branch": "feat/lane15-pureth-corpus",
       "dirty": false,
       "head": "3eb75fa31",
@@ -2922,7 +2945,7 @@
     },
     {
       "ahead": 1,
-      "behind": 15,
+      "behind": 16,
       "branch": "feat/lane16-pkgcas-cpp-oracle",
       "dirty": false,
       "head": "9374e2726",
@@ -2934,7 +2957,7 @@
     },
     {
       "ahead": 1,
-      "behind": 15,
+      "behind": 16,
       "branch": "feat/lane17-ghcd-jcstress",
       "dirty": false,
       "head": "3f46632af",
@@ -2946,7 +2969,7 @@
     },
     {
       "ahead": 1,
-      "behind": 15,
+      "behind": 16,
       "branch": "feat/lane19-hls-dropin-wrapper",
       "dirty": false,
       "head": "358a3621e",
@@ -2958,7 +2981,7 @@
     },
     {
       "ahead": 1,
-      "behind": 15,
+      "behind": 16,
       "branch": "feat/lane18-ccs-frontend-wire",
       "dirty": false,
       "head": "9f31abda5",
@@ -2970,7 +2993,7 @@
     },
     {
       "ahead": 0,
-      "behind": 254,
+      "behind": 255,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -2982,7 +3005,7 @@
     },
     {
       "ahead": 0,
-      "behind": 724,
+      "behind": 725,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -2994,7 +3017,7 @@
     },
     {
       "ahead": 0,
-      "behind": 15,
+      "behind": 16,
       "branch": "feat/lane13-flag-sprawl-retire",
       "dirty": false,
       "head": "6239993ef",
@@ -3006,7 +3029,7 @@
     },
     {
       "ahead": 0,
-      "behind": 452,
+      "behind": 453,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -3018,7 +3041,7 @@
     },
     {
       "ahead": 1,
-      "behind": 220,
+      "behind": 221,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -3030,7 +3053,7 @@
     },
     {
       "ahead": 1,
-      "behind": 384,
+      "behind": 385,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -3042,7 +3065,7 @@
     },
     {
       "ahead": 1,
-      "behind": 210,
+      "behind": 211,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -3054,7 +3077,7 @@
     },
     {
       "ahead": 5,
-      "behind": 735,
+      "behind": 736,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -3066,7 +3089,7 @@
     },
     {
       "ahead": 1,
-      "behind": 220,
+      "behind": 221,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -3077,8 +3100,20 @@
       "task": ""
     },
     {
+      "ahead": 4,
+      "behind": 37,
+      "branch": "feat/b17-canonical-and-th-cpp",
+      "dirty": false,
+      "head": "89e14135a",
+      "isolated": false,
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-w31",
+      "running": false,
+      "stale": true,
+      "task": ""
+    },
+    {
       "ahead": 1,
-      "behind": 384,
+      "behind": 385,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

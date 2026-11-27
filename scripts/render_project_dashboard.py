@@ -41,6 +41,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 TRACKS_REL = Path("docs/reports/project-tracks.json")
+CALIB_REL = Path("docs/reports/estimate-calibration.json")
 HTML_REL = Path("docs/reports/project-dashboard.html")
 MD_REL = Path("docs/reports/PROJECT-DASHBOARD.md")
 JSON_REL = Path("docs/reports/project-dashboard.json")
@@ -274,6 +275,107 @@ def collect_flags(repo: Path) -> dict:
         out["retire"] = int(summary.get("retire-commit-default", 0)) + int(summary.get("retire-dead", 0))
         out["total"] = int(summary.get("total", out["keep"] + out["retire"]))
     return out
+
+
+# Note [Estimate calibration]: actual vs estimated wall-clock minutes for
+# completed slices (docs/reports/estimate-calibration.json, schema
+# estimate-calibration.v1). Malformed rows fail closed: missing/non-numeric
+# fields, unknown resource classes, and non-positive est_min are skipped
+# (never ZeroDivisionError), so a corrupt row can only shrink the sample,
+# never crash the render or skew a ratio.
+def _calib_median(values: list[float]) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return float(ordered[mid])
+    return (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
+def _calib_number(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return number
+
+
+def collect_estimate_calibration(repo: Path,
+                                 calib_rel: Path = CALIB_REL) -> dict:
+    """Load estimate-calibration records; compute median ratios and MAE.
+
+    Returns per-class (L/M/H/X) and overall median actual/est ratio, mean
+    absolute error in minutes, over/under-estimated counts, the biggest
+    miscalculations by absolute delta, and the raw sample count. Empty or
+    missing input yields zero samples with None medians (fail closed).
+    """
+    empty = {"samples": 0, "median_ratio": None, "mae_min": None,
+             "over_estimated": 0, "under_estimated": 0, "per_class": {},
+             "biggest_over": None, "biggest_under": None}
+    try:
+        data = json.loads((repo / calib_rel).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return empty
+    records = data.get("records") if isinstance(data, dict) else None
+    if not isinstance(records, list):
+        return empty
+    ratios: list[float] = []
+    errors: list[float] = []
+    by_class: dict[str, dict[str, list[float]]] = {}
+    deltas: list[tuple[float, str, float]] = []
+    for rec in records:
+        if not isinstance(rec, dict):
+            continue
+        est = _calib_number(rec.get("est_min"))
+        actual = _calib_number(rec.get("actual_min"))
+        rclass = rec.get("resource_class")
+        if (est is None or actual is None or est <= 0 or actual < 0
+                or rclass not in RESOURCE_CLASSES):
+            continue
+        ratio = actual / est
+        delta = actual - est
+        ratios.append(ratio)
+        errors.append(abs(delta))
+        slot = by_class.setdefault(rclass, {"ratios": [], "errors": []})
+        slot["ratios"].append(ratio)
+        slot["errors"].append(abs(delta))
+        sid = str(rec.get("slice_id") or "unknown")
+        deltas.append((delta, sid, ratio))
+    if not ratios:
+        return empty
+    per_class = {}
+    for rclass in RESOURCE_CLASSES:
+        slot = by_class.get(rclass)
+        if not slot:
+            per_class[rclass] = {"samples": 0, "median_ratio": None,
+                                 "mae_min": None}
+        else:
+            per_class[rclass] = {
+                "samples": len(slot["ratios"]),
+                "median_ratio": _calib_median(slot["ratios"]),
+                "mae_min": sum(slot["errors"]) / len(slot["errors"]),
+            }
+    overs = [(d, s, r) for d, s, r in deltas if d < 0]
+    unders = [(d, s, r) for d, s, r in deltas if d > 0]
+    over = min(overs) if overs else None
+    under = max(unders) if unders else None
+    return {
+        "samples": len(ratios),
+        "median_ratio": _calib_median(ratios),
+        "mae_min": sum(errors) / len(errors),
+        "over_estimated": len(overs),
+        "under_estimated": len(unders),
+        "per_class": per_class,
+        "biggest_over": ({"slice_id": over[1], "ratio": over[2],
+                           "delta_min": over[0]} if over else None),
+        "biggest_under": ({"slice_id": under[1], "ratio": under[2],
+                            "delta_min": under[0]} if under else None),
+    }
 
 
 _HOURLY_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2})$")
@@ -1390,9 +1492,48 @@ def render_gantt_section(ctx: dict) -> str:
                                 int(g.get("anchor_epoch", 0)), prefix="gt")
     makespan_h = g["makespan_min"] / 60.0
     total_h = g["total_work_min"] / 60.0
+    calib = ctx.get("calibration") or {}
+    calib_pill = ""
+    calib_details = ""
+    if calib.get("samples") and calib.get("median_ratio"):
+        median = float(calib["median_ratio"])
+        cal_eta_h = g["makespan_min"] * median / 60.0
+        calib_pill = (
+            f'<span class="pill green">Calibration: {median:.2f}x median '
+            f"actual/est &middot; {int(calib['samples'])} samples &middot; "
+            f"Calibrated ETA: ~{cal_eta_h:.1f}h</span>")
+        rows = []
+        for rclass in RESOURCE_CLASSES:
+            pc = (calib.get("per_class") or {}).get(rclass) or {}
+            n = int(pc.get("samples") or 0)
+            if not n or pc.get("median_ratio") is None:
+                rows.append(f"<li>{rclass}: no samples</li>")
+                continue
+            rows.append(
+                f"<li>{rclass}: {n} samples &middot; "
+                f"{float(pc['median_ratio']):.2f}x median &middot; "
+                f"MAE {float(pc['mae_min']):.1f}m</li>")
+        misses = []
+        for key in ("biggest_under", "biggest_over"):
+            big = calib.get(key) or {}
+            if big.get("slice_id"):
+                misses.append(
+                    f"{_esc(str(big['slice_id']))}: "
+                    f"{float(big['delta_min']):+.0f}m "
+                    f"({float(big['ratio']):.2f}x)")
+        # Note: misses fragments are already escaped above; join raw.
+        miss_line = ("Biggest misses: " + " vs ".join(misses)
+                     if misses else "No misses recorded.")
+        calib_details = (
+            '<details class="calib"><summary>Calibration breakdown '
+            f"({_esc(str(calib.get('over_estimated', 0)))} over-estimated "
+            f"&middot; {_esc(str(calib.get('under_estimated', 0)))} "
+            "under-estimated)</summary>"
+            f"<ul>{''.join(rows)}</ul><p>{miss_line}</p></details>")
     pills = (
         '<div class="hm-pills">'
         f'<span class="pill amber">Est. Makespan: {makespan_h:.1f}h</span>'
+        f"{calib_pill}"
         f'<span class="pill blue">Total Work: {total_h:.1f}h</span>'
         f'<span class="pill green">Effective Parallelism: '
         f'{g["parallelism_factor"]:.1f}x</span>'
@@ -1401,6 +1542,7 @@ def render_gantt_section(ctx: dict) -> str:
         f'<span class="pill slate">Done ~{_esc(g["projected_done_utc"])}</span>'
         "</div>")
     body = (f"{pills}"
+            f"{calib_details}"
             '<div class="controls gantt-toggle">'
             '<button data-g="lane" class="on">By Lane '
             f'({len(g.get("lanes", []))} capacity lanes)</button>'
@@ -1829,6 +1971,7 @@ def build_context(repo: Path, probe: bool,
     }
     ctx["tracks"] = enrich_tracks(tracks, ctx)
     ctx["capacity"] = capacity_summary(ctx["tracks"])
+    ctx["calibration"] = collect_estimate_calibration(repo)
     ctx["gantt"] = compute_gantt_schedule(ctx["tracks"], now=generated_dt)
     counts = Counter()
     for t in ctx["tracks"]:
@@ -2083,6 +2226,22 @@ details.track-row[open] > summary .chev { transform: rotate(90deg); color: var(-
   background: var(--text-primary); color: var(--bg-surface); font-size: 12px;
   border-radius: 6px; padding: 5px 9px; white-space: nowrap;
   font-variant-numeric: tabular-nums; }
+.hm-strip { display: grid; grid-template-columns: 1.22fr 1fr; gap: 14px;
+  align-items: start; }
+@media (max-width: 960px) { .hm-strip { grid-template-columns: 1fr; } }
+.hm-sub { font-size: 11px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.04em; color: var(--text-muted); margin: 2px 0 6px; }
+.hm-stats .pill { font-variant-numeric: tabular-nums; }
+.hm-strip .hm-legend { margin: 6px 0 0; font-size: 11px; }
+.hm-spark-wrap { margin-top: 6px; }
+details.calib { font-size: 12px; color: var(--text-secondary);
+  background: var(--bg-subtle); border: 1px solid var(--border-hairline);
+  border-radius: 8px; padding: 8px 12px; margin: 10px 0 4px; }
+details.calib > summary { cursor: pointer; font-weight: 600;
+  color: var(--text-primary); }
+details.calib ul { margin: 6px 0; padding-left: 18px;
+  font-variant-numeric: tabular-nums; }
+details.calib p { margin: 4px 0 0; font-variant-numeric: tabular-nums; }
 footer { margin-top: 26px; color: var(--text-muted); font-size: 12px; }
 """
 
@@ -2378,7 +2537,13 @@ def _hm_peak_label(peak: dict) -> str:
 
 
 def render_hourly_commits(ctx: dict) -> str:
-    """Full-width hourly heatmap (14x24) plus 72h bar strip, inline SVG."""
+    """Compact Tufte 2-column strip: 14x24 micro-heatmap + 72h sparkline.
+
+    Left (~55%): crisp 8px micro-heatmap cells with day/hour hairlines.
+    Right (~45%): Geomean-style 72h sparkline (polyline + translucent area,
+    day-boundary hairlines, tabular-nums callouts). Both columns reuse the
+    existing position:fixed #hm-tip hover handler via .hm-cell dots.
+    """
     c = ctx.get("commits", {})
     hourly = c.get("hourly_14d") or c.get("hourly_buckets") or {}
     hours_72h = c.get("hours_72h") or []
@@ -2396,23 +2561,21 @@ def render_hourly_commits(ctx: dict) -> str:
     while len(dates) < 14 and dates:
         first = datetime.datetime.strptime(dates[0], "%Y-%m-%d").date()
         dates.insert(0, (first - datetime.timedelta(days=1)).strftime("%Y-%m-%d"))
-    cw, chh, gap = 20, 12, 3
-    ox, oy, top = 44, 20, 20
+    cw, chh, gap = 8, 8, 2
+    ox, top = 30, 14
     grid_w = 24 * (cw + gap) - gap
     grid_h = len(dates) * (chh + gap) - gap
-    svg_w = ox + grid_w + 44
-    svg_h = top + grid_h + 8
+    svg_w = ox + grid_w
+    svg_h = top + grid_h
     cells = []
     for r, day in enumerate(dates):
         try:
             day_label = datetime.datetime.strptime(day, "%Y-%m-%d").strftime("%m-%d")
         except ValueError:
             day_label = day
-        day_total = 0
         for hh in range(24):
             key = f"{day}T{hh:02d}"
             n = int(hourly.get(key, 0) or 0)
-            day_total += n
             x = ox + hh * (cw + gap)
             y = top + r * (chh + gap)
             lvl = hourly_level(n)
@@ -2421,13 +2584,14 @@ def render_hourly_commits(ctx: dict) -> str:
                 f'<rect class="hm-cell hm-l{lvl}" x="{x}" y="{y}" '
                 f'width="{cw}" height="{chh}" data-tip="{_esc(tip)}">'
                 f"<title>{_esc(tip)}</title></rect>")
-        ymid = top + r * (chh + gap) + chh - 2
-        cells.append(f'<text class="hm-day" x="4" y="{ymid}">{_esc(day_label)}</text>')
-        cells.append(
-            f'<text class="hm-total" x="{ox + grid_w + 6}" y="{ymid}">{day_total}</text>')
-    for hh in (0, 3, 6, 9, 12, 15, 18, 21, 23):
+        if r % 3 == 0:
+            ymid = top + r * (chh + gap) + chh - 2
+            cells.append(
+                f'<text class="hm-day" x="0" y="{ymid}">'
+                f"{_esc(day_label)}</text>")
+    for hh in (0, 6, 12, 18, 23):
         x = ox + hh * (cw + gap)
-        cells.append(f'<text class="hm-axis" x="{x}" y="12">{hh:02d}h</text>')
+        cells.append(f'<text class="hm-axis" x="{x}" y="10">{hh:02d}h</text>')
     grid_svg = (
         f'<svg viewBox="0 0 {svg_w} {svg_h}" width="100%" role="img" '
         'aria-label="hourly commit activity heatmap">'
@@ -2437,60 +2601,86 @@ def render_hourly_commits(ctx: dict) -> str:
         f'width="11" height="11" data-tip="level {i}"/></svg>'
         for i in range(5))
     peak_label = _hm_peak_label(peak)
-    pills = (
-        '<div class="hm-pills">'
+    stats = (
+        '<div class="hm-pills hm-stats">'
+        f'<span class="pill slate">Latest: {int((hours_72h[-1].get("count", 0) if hours_72h else 0) or 0)}/hr</span>'
         f'<span class="pill slate">24h: {int(commits_24h)}</span>'
         f'<span class="pill slate">72h: {int(commits_72h)}</span>'
         f'<span class="pill slate">14d: {int(commits_14d)}</span>'
         f'<span class="pill green">{_esc(peak_label)}</span></div>')
-    # 72h bar strip.
+    # 72h sparkline in JVM Warm Geomean style: polyline stroke + translucent
+    # area fill, faint day-boundary hairlines, hover dots. Dots reuse the
+    # .hm-cell selector so the existing position:fixed #hm-tip handler binds
+    # them with zero extra JS.
     strip = hours_72h[-72:] if len(hours_72h) > 72 else list(hours_72h)
     while len(strip) < 72:
         strip = [{"hour": "", "count": 0}] * (72 - len(strip)) + strip
-    bw, bgap, bh, base = 7, 2, 110, 96
-    sw = 72 * (bw + bgap) + 8
-    bmax = max([int(h.get("count", 0) or 0) for h in strip] + [0])
-    bars = []
-    prev_day = None
+    counts = [int(h.get("count", 0) or 0) for h in strip]
+    smax = max(counts + [0])
+    sw, sheight, base, pad = 360, 110, 92, 6
+    scolor = "#16a34a" if counts[-1] <= counts[0] else "#d97706"
+    pts = []
+    for i, n in enumerate(counts):
+        x = pad + (i * (sw - 2 * pad) / 71)
+        y = base - (n / smax * (base - 8)) if smax > 0 else float(base)
+        pts.append((x, y))
+    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+    area = f"{pad},{base} " + line + f" {sw - pad},{base}"
+    elems = []
+    prev_day = ""
     for i, hcell in enumerate(strip):
-        n = int(hcell.get("count", 0) or 0)
         key = hcell.get("hour", "")
-        height = int(round((n / bmax) * 72)) if bmax > 0 else 0
-        x = 4 + i * (bw + bgap)
-        y = base - height
-        if key and len(key) == 13:
-            tip = f"{key[:10]} {key[11:]}:00 \u00b7 {n} commits"
-            day = key[:10]
-        else:
-            tip = f"no data \u00b7 {n} commits"
-            day = ""
-        if day != prev_day:
-            if i > 0 and day:
-                bars.append(
-                    f'<line class="hm-div" x1="{x - 1}" y1="8" x2="{x - 1}" y2="{base}"/>')
+        day = key[:10] if isinstance(key, str) and len(key) == 13 else ""
+        if day and day != prev_day:
+            if i > 0:
+                x = pad + (i * (sw - 2 * pad) / 71)
+                elems.append(
+                    f'<line class="hm-div" x1="{x:.1f}" y1="8" '
+                    f'x2="{x:.1f}" y2="{base}"/>')
                 try:
                     dl = datetime.datetime.strptime(day, "%Y-%m-%d").strftime("%m-%d")
                 except ValueError:
                     dl = day
-                bars.append(
-                    f'<text class="hm-axis" x="{x}" y="{base + 12}">{_esc(dl)}</text>')
+                elems.append(
+                    f'<text class="hm-axis" x="{x:.1f}" y="{base + 14}">'
+                    f"{_esc(dl)}</text>")
             prev_day = day
-        bars.append(
-            f'<rect class="hm-bar" x="{x}" y="{y}" width="{bw}" height="{height}" '
-            f'data-tip="{_esc(tip)}"><title>{_esc(tip)}</title></rect>')
-    bars.append(f'<line class="hm-div" x1="4" y1="{base}" x2="{sw - 4}" y2="{base}"/>')
-    bars_svg = (
-        f'<svg viewBox="0 0 {sw} {base + 18}" width="100%" role="img" '
-        'aria-label="last 72 hours hourly bar chart">'
-        + "".join(bars) + "</svg>")
+    elems.append(
+        f'<polygon points="{area}" fill="{scolor}" fill-opacity="0.14" '
+        'stroke="none"/>')
+    elems.append(
+        f'<line class="hm-div" x1="{pad}" y1="{base}" x2="{sw - pad}" '
+        f'y2="{base}"/>')
+    elems.append(
+        f'<polyline points="{line}" fill="none" stroke="{scolor}" '
+        'stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>')
+    for i, (x, y) in enumerate(pts):
+        key = strip[i].get("hour", "")
+        n = counts[i]
+        if isinstance(key, str) and len(key) == 13:
+            tip = f"{key[:10]} {key[11:]}:00 \u00b7 {n} commits"
+        else:
+            tip = f"no data \u00b7 {n} commits"
+        r = 3 if i == len(pts) - 1 else 2
+        elems.append(
+            f'<circle class="hm-cell" cx="{x:.1f}" cy="{y:.1f}" r="{r}" '
+            f'fill="{scolor}" data-tip="{_esc(tip)}">'
+            f"<title>{_esc(tip)}</title></circle>")
+    spark_svg = (
+        f'<svg viewBox="0 0 {sw} {sheight}" width="100%" role="img" '
+        'aria-label="last 72 hours commits sparkline">'
+        + "".join(elems) + "</svg>")
     return (
-        '<div class="card hm-full">'
+        '<div class="card hm-full hm-compact-card">'
         "<h3 class=\"block\">Commit Activity Over Time (Hourly Buckets)</h3>"
-        f"{pills}"
+        '<div class="hm-strip">'
+        '<div class="hm-left"><div class="hm-sub">14 days x 24 hours</div>'
         f'<div class="hm-grid-wrap">{grid_svg}</div>'
-        f'<div class="hm-legend"><span>Less</span>{legend_cells}<span>More</span></div>'
-        "<h3 class=\"block\">Last 72 Hours (Hourly Bars)</h3>"
-        f'<div class="hm-bars-wrap">{bars_svg}</div>'
+        f'<div class="hm-legend"><span>Less</span>{legend_cells}<span>More</span></div></div>'
+        '<div class="hm-right"><div class="hm-sub">Last 72 Hours</div>'
+        f"{stats}"
+        f'<div class="hm-spark-wrap">{spark_svg}</div></div>'
+        "</div>"
         '<div id="hm-tip" role="tooltip"></div></div>')
 
 
@@ -2714,6 +2904,18 @@ def render_md(ctx: dict) -> str:
               f"{g['slots']['local_h']} Build Lock, "
               f"{g['slots']['remote_x']} Remote -j8.",
               ""]
+    calib = ctx.get("calibration") or {}
+    if calib.get("samples") and calib.get("median_ratio"):
+        median = float(calib["median_ratio"])
+        cal_eta_h = g["makespan_min"] * median / 60.0
+        lines.append(
+            f"Estimate calibration: {median:.2f}x median actual/est over "
+            f"{int(calib['samples'])} samples "
+            f"(MAE {float(calib['mae_min']):.1f}m); calibrated ETA "
+            f"~{cal_eta_h:.1f}h.")
+    else:
+        lines.append("Estimate calibration: no completed samples yet.")
+    lines.append("")
     for it in g["items"]:
         crit = " [critical]" if it["is_critical"] else ""
         lines.append(
@@ -2739,6 +2941,8 @@ def render_snapshot(ctx: dict) -> dict:
         "schema_version": SCHEMA_VERSION,
         "generated_utc": ctx["generated_utc"],
         "capacity": ctx.get("capacity") or capacity_summary(ctx["tracks"]),
+        "calibration": ctx.get("calibration")
+        or collect_estimate_calibration(REPO),
         "gantt": ctx.get("gantt") or compute_gantt_schedule(ctx["tracks"]),
         "dep_graph": {
             "layers": dict(sorted(dep_layers(ctx["tracks"]).items())),

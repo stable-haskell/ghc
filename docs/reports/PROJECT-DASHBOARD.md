@@ -1,20 +1,20 @@
 # GHC-JVM Project Dashboard
 
-HEAD `9866aca49` - feat/dashboard-gantt-and-commit-hover - Generated 2026-11-27 01:14 UTC.
+HEAD `eb859df88` - feat/dashboard-compact-heatmap-calibration - Generated 2026-11-27 01:27 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
 ## Executive KPIs
 
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
-- Upstream testsuite: 5,729/6,069 stock-passing (94.4%) on normal (-O0)
-- Island consolidation: 228 -> 21 dirs (95.8% retired)
+- Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
+- Island consolidation: 228 -> 22 dirs (95.4% retired)
 - TODO: 138 / 162 (85.2% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 180 commits / 24h; 22 worktrees tracked
+- Fleet: 188 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 180 commits; 72h: 321; 14d: 864; peak 20/hr at 2026-11-14T01.
+Last 24h: 188 commits; 72h: 330; 14d: 873; peak 20/hr at 2026-11-14T01.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -26,9 +26,9 @@ Last 24h: 180 commits; 72h: 321; 14d: 864; peak 20/hr at 2026-11-14T01.
 | PureTH Hermetic IO-Free Template Haskell (Zero iserv) | PROD CUTOVER | 100% | 65% | PureThBcoV2Eval 1047/1047 + DriverPhaseHooks/fphSplicePureTh wired (e04200dbe, d57a93f4f) | Splice PureTH hook directly into the jvm-unknown-java25-ghc driver and burn down the ~334 BLOCKED TH/QuasiQuote testsuite cells. |
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | ACTIVE | 80% | 62% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector | Land the WO-P1 zero-/tmp PATH="" unified driver cutover, then delete -dynamic-too. |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | ACTIVE | 85% | 50% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack | Prove GreenCst edit-script commutation over all 207 boot modules and clear JCStress litmus on the DAP runtime gate. |
-| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 96% | 96% | 228 -> 21 dirs (95.8% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
+| INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | QUALIFYING | 95% | 95% | 228 -> 22 dirs (95.4% retired toward GHC.* hierarchy) | Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | QUALIFYING | 88% | 70% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x. |
-| Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 96% | 84% | 5,729/6,069 stock (94.4%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
+| Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 96% | 84% | 5,729/7,776 stock (73.7%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 90% | 58% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images | Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns. |
 | Stackage 9.14 Snapshot Build and Differential test-suite Campaign | ACTIVE | 45% | 28% | Wave 4 exitcode-stdio-1.0 differential runner landed | Climb the Wave 5+ topological package build order and shim the C-FFI surface (zlib/cborg/sqlite). |
 | End-to-End Flagship Applications (cabal-install, ghcup, pandoc, simplex-chat, cardano-node, alex, happy, hscolour, ShellCheck) | ACTIVE | 45% | 28% | CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) | Bring cabal-install, ghcup and pandoc to green first; simplex-chat and cardano-node need the FFM crypto + networking shims. |
@@ -61,6 +61,15 @@ Capacity and priority: P0 unblockers: 8 slices (2 IN_FLIGHT, 6 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `eb859df88` 2026-11-27 10:15 [GEN] Dashboard: commit-feed overflow clip + full hover card, estimated DAG Gantt timeline
+- `2c2adc4be` 2026-11-27 10:11 [PIXEL] fix(testsuite): strip (way) suffix on stock junit ingest (7,776 PASS + verbatim summary, 67/67 tests OK)
+- `1bc457286` 2026-11-27 10:09 [PIXEL] feat(testsuite): ingest real upstream stock-ghc-oracle runtests.py -j8 baseline (7,780 PASS + verbatim summary)
+- `b4395f1f4` 2026-11-27 10:08 [GEN] feat(lane19): drop-in hls wrapper backed by ghcd --lsp
+- `dd41d2429` 2026-11-27 10:08 [RTS] feat(ccs): Lane 18 wire -prof/-fprof-auto/-xc CLI flags via DriverPhaseHooks
+- `c73ae1354` 2026-11-27 10:08 [GEN] feat(ghcd): Lane 17 weak-memory concurrency and safe-point litmus suite
+- `c3c94d951` 2026-11-27 10:08 [CAS/IR] feat(lane16): NativeHsCpp vs clang -E -traditional differential oracle (pkgcas-cpp-oracle)
+- `2270097e4` 2026-11-27 10:08 [GEN] feat(pureth): Slice 7 multi-module real-corpus aeson/lens qualification
+- `f0a32e8eb` 2026-11-27 10:08 [CAS/IR] feat(lane14): 207-boot-module DeclSCC/CoreSemHasher qualification (cas-boot207)
 - `9866aca49` 2026-11-27 10:04 [GEN] Dashboard: hourly commit activity heatmap and 72h bar chart
 - `2ce50adda` 2026-11-27 09:53 [STACKAGE] feat(ecosystem): flagship strict-State/CPS-parser live parity Slice 7
 - `4d032d7e8` 2026-11-27 09:53 [GEN] feat(ghcd): Slice 7 multi-module check and cross-module DAP stepping
@@ -88,15 +97,6 @@ Capacity and priority: P0 unblockers: 8 slices (2 IN_FLIGHT, 6 READY_PARALLEL); 
 - `51e3b3087` 2026-11-27 08:10 [CONSOLIDATION] refactor(native-hs): fold artifact-abi, proc-adapter, prune islands; repair canonical-rts closure and scanner root
 - `d01e34201` 2026-11-27 07:43 [PERF] perf(compiler,w43): single-division unsigned quotRemWord# and quotRemWord2# fast path
 - `2c117e51e` 2026-11-27 07:26 [PIXEL] fix(pixel-matrix): use position:fixed for #compTip so hover tracks cursor
-- `2089e71f8` 2026-11-27 07:22 [PIXEL] pixel-matrix: record end-of-run summary and show on hover
-- `5395ac683` 2026-11-27 07:25 [CONSOLIDATION] chore(integrate): reconcile Batch-18 ghcd/codegen path, GHC 9.14 foldl' import, and flag-sprawl registry
-- `572bc0167` 2026-11-27 06:50 [PIXEL] Add stacked test-composition-over-time chart to pixel matrix viewer
-- `9e5d167e6` 2026-11-27 06:54 [RTS] feat(ecosystem): flagship STM/binary/crypto multi-module live parity Slice 6
-- `474e1e92d` 2026-11-27 06:16 [GEN] feat(ghcd): Slice 6 live JVM DAP session pause/inspect/resume integration
-- `91f9a3325` 2026-11-27 06:24 [GEN] fix(adapter): forward exact hiefile flag spellings instead of refusing them
-- `6b4eddd14` 2026-11-27 06:13 [GEN] fix(closure): include GHC.Internal.CString for desugarer string-literal workers
-- `bf40cbf50` 2026-11-27 06:32 [CONSOLIDATION] refactor(native-hs): fold micro-islands and update folded test paths
-- `a3e216761` 2026-11-27 06:10 [PERF] perf(compiler,rts,w43): selector known-unevaluated shorten skips redundant slot acquire
 
 ## Dependency Graph
 
@@ -109,7 +109,7 @@ flowchart LR
     pure-th["PureTH (Zero iserv) (100/65 · P0)"]
     zero-io-pkg-cas["Zero-IO .pkg-cas Driver (80/62 · P0)"]
     ghcd-daemon["ghcd Daemon (LSP/DAP/MCP) (85/50 · P0)"]
-    qual-consolidation["Island + Flag Consolidation (96/96 · P2)"]
+    qual-consolidation["Island + Flag Consolidation (95/95 · P2)"]
     jvm-performance["JVM Perf (Waves <2x/<1x) (88/70 · P2)"]
     testsuite-pixel["Pixel Matrix (10,796) (96/84 · P1)"]
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (90/58 · P1)"]
@@ -149,13 +149,15 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling ghcd-daemon jvm-performance mstg-multibackend pure-th qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ccs-profiling ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 26.0h (done ~2026-11-28 03:14 UTC); total work: 54.6h; effective parallelism: 2.1x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 26.0h (done ~2026-11-28 03:27 UTC); total work: 54.6h; effective parallelism: 2.1x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+
+Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calibrated ETA ~14.2h.
 
 - zero-io-pkg-cas/pkgcas-p1-cutover: +0h00m -> +1h30m on BuildLock-1 [P0 H 90m]
 - cas-declscc/cas-wire-driver: +0h00m -> +0h45m on Local-1 [P0 M 45m]
@@ -197,6 +199,15 @@ Est. makespan: 26.0h (done ~2026-11-28 03:14 UTC); total work: 54.6h; effective 
 
 ## Recent master Landings
 
+- `eb859df88` 2026-11-27 10:15 [GEN] Dashboard: commit-feed overflow clip + full hover card, estimated DAG Gantt timeline
+- `2c2adc4be` 2026-11-27 10:11 [PIXEL] fix(testsuite): strip (way) suffix on stock junit ingest (7,776 PASS + verbatim summary, 67/67 tests OK)
+- `1bc457286` 2026-11-27 10:09 [PIXEL] feat(testsuite): ingest real upstream stock-ghc-oracle runtests.py -j8 baseline (7,780 PASS + verbatim summary)
+- `b4395f1f4` 2026-11-27 10:08 [GEN] feat(lane19): drop-in hls wrapper backed by ghcd --lsp
+- `dd41d2429` 2026-11-27 10:08 [RTS] feat(ccs): Lane 18 wire -prof/-fprof-auto/-xc CLI flags via DriverPhaseHooks
+- `c73ae1354` 2026-11-27 10:08 [GEN] feat(ghcd): Lane 17 weak-memory concurrency and safe-point litmus suite
+- `c3c94d951` 2026-11-27 10:08 [CAS/IR] feat(lane16): NativeHsCpp vs clang -E -traditional differential oracle (pkgcas-cpp-oracle)
+- `2270097e4` 2026-11-27 10:08 [GEN] feat(pureth): Slice 7 multi-module real-corpus aeson/lens qualification
+- `f0a32e8eb` 2026-11-27 10:08 [CAS/IR] feat(lane14): 207-boot-module DeclSCC/CoreSemHasher qualification (cas-boot207)
 - `9866aca49` 2026-11-27 10:04 [GEN] Dashboard: hourly commit activity heatmap and 72h bar chart
 - `2ce50adda` 2026-11-27 09:53 [STACKAGE] feat(ecosystem): flagship strict-State/CPS-parser live parity Slice 7
 - `4d032d7e8` 2026-11-27 09:53 [GEN] feat(ghcd): Slice 7 multi-module check and cross-module DAP stepping
@@ -224,15 +235,6 @@ Est. makespan: 26.0h (done ~2026-11-28 03:14 UTC); total work: 54.6h; effective 
 - `51e3b3087` 2026-11-27 08:10 [CONSOLIDATION] refactor(native-hs): fold artifact-abi, proc-adapter, prune islands; repair canonical-rts closure and scanner root
 - `d01e34201` 2026-11-27 07:43 [PERF] perf(compiler,w43): single-division unsigned quotRemWord# and quotRemWord2# fast path
 - `2c117e51e` 2026-11-27 07:26 [PIXEL] fix(pixel-matrix): use position:fixed for #compTip so hover tracks cursor
-- `2089e71f8` 2026-11-27 07:22 [PIXEL] pixel-matrix: record end-of-run summary and show on hover
-- `5395ac683` 2026-11-27 07:25 [CONSOLIDATION] chore(integrate): reconcile Batch-18 ghcd/codegen path, GHC 9.14 foldl' import, and flag-sprawl registry
-- `572bc0167` 2026-11-27 06:50 [PIXEL] Add stacked test-composition-over-time chart to pixel matrix viewer
-- `9e5d167e6` 2026-11-27 06:54 [RTS] feat(ecosystem): flagship STM/binary/crypto multi-module live parity Slice 6
-- `474e1e92d` 2026-11-27 06:16 [GEN] feat(ghcd): Slice 6 live JVM DAP session pause/inspect/resume integration
-- `91f9a3325` 2026-11-27 06:24 [GEN] fix(adapter): forward exact hiefile flag spellings instead of refusing them
-- `6b4eddd14` 2026-11-27 06:13 [GEN] fix(closure): include GHC.Internal.CString for desugarer string-literal workers
-- `bf40cbf50` 2026-11-27 06:32 [CONSOLIDATION] refactor(native-hs): fold micro-islands and update folded test paths
-- `a3e216761` 2026-11-27 06:10 [PERF] perf(compiler,rts,w43): selector known-unevaluated shorten skips redundant slot acquire
 
 ## Remote Hosts
 

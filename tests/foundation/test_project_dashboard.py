@@ -15,6 +15,7 @@ import copy
 import datetime
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -728,8 +729,10 @@ class HourlyCommitChartTest(unittest.TestCase):
                       html_text)
         self.assertIn('class="hm-cell hm-l4"', html_text)
         self.assertIn('class="hm-cell hm-l0"', html_text)
-        self.assertIn('class="hm-bar"', html_text)
-        self.assertEqual(html_text.count('class="hm-bar"'), 72)
+        self.assertIn("<polyline", html_text)
+        self.assertIn('aria-label="last 72 hours commits sparkline"',
+                      html_text)
+        self.assertEqual(html_text.count('<circle class="hm-cell"'), 72)
         self.assertIn("24h:", html_text)
         self.assertIn("72h: 7", html_text)
         self.assertIn("14d: 32", html_text)
@@ -765,6 +768,135 @@ class HourlyCommitChartTest(unittest.TestCase):
         self.assertIn("position: fixed", html_text)
         self.assertIn('id="hm-tip"', html_text)
         self.assertNotIn("position:absolute", html_text.replace(" ", ""))
+
+
+class CompactHeatmapAndCalibrationTest(unittest.TestCase):
+    """+ / - / regression triad for WO-DASHBOARD-COMPACT-CALIBRATION (INV-QUAL-007)."""
+
+    def test_positive_compact_heatmap_geometry(self):
+        ctx = _live_context()
+        html_text = render.render_html(ctx)
+        match = re.search(
+            r'<svg viewBox="0 0 (\d+) (\d+)"[^>]*'
+            r'aria-label="hourly commit activity heatmap"', html_text)
+        self.assertIsNotNone(match)
+        width, height = int(match.group(1)), int(match.group(2))
+        self.assertLessEqual(height, 220)
+        self.assertLess(width, 400)
+        # Tight header + sparse day labels + inline legend, no day totals.
+        for token in ("00h", "06h", "12h", "18h", "23h", "Less", "More",
+                      'class="hm-strip"', 'class="hm-sub"'):
+            self.assertIn(token, html_text)
+        self.assertLessEqual(html_text.count('class="hm-day"'), 5)
+        self.assertNotIn('class="hm-total"', html_text)
+
+    def test_positive_geomean_style_72h_sparkline(self):
+        ctx = _live_context()
+        html_text = render.render_html(ctx)
+        match = re.search(
+            r'<svg viewBox="0 0 (\d+) (\d+)"[^>]*'
+            r'aria-label="last 72 hours commits sparkline"', html_text)
+        self.assertIsNotNone(match)
+        self.assertLessEqual(int(match.group(2)), 120)
+        self.assertIn("<polyline", html_text)
+        self.assertIn("<polygon", html_text)
+        self.assertIn('fill-opacity="0.14"', html_text)
+        self.assertEqual(html_text.count('<circle class="hm-cell"'), 72)
+        # Latest/peak/24h callouts in tabular-nums.
+        for token in ("Latest:", "24h:", "Peak:", 'hm-stats',
+                      "font-variant-numeric: tabular-nums"):
+            self.assertIn(token, html_text)
+
+    def test_positive_calibration_math_and_surfaces(self):
+        calib = render.collect_estimate_calibration(REPO)
+        self.assertEqual(calib["samples"], 20)
+        self.assertAlmostEqual(calib["median_ratio"], 0.5444, places=3)
+        self.assertAlmostEqual(calib["mae_min"], 17.55, places=2)
+        self.assertEqual(calib["over_estimated"], 19)
+        self.assertEqual(calib["under_estimated"], 1)
+        per = calib["per_class"]
+        self.assertEqual(set(per), {"L", "M", "H", "X"})
+        self.assertEqual(
+            (per["L"]["samples"], per["M"]["samples"],
+             per["H"]["samples"], per["X"]["samples"]), (8, 10, 0, 2))
+        self.assertIsNone(per["H"]["median_ratio"])
+        self.assertEqual(calib["biggest_over"]["slice_id"],
+                         "ghcd-single-binary")
+        self.assertEqual(calib["biggest_under"]["slice_id"],
+                         "jvm-temurin-O2-j4")
+        ctx = _live_context()
+        html_text = render.render_html(ctx)
+        makespan = ctx["gantt"]["makespan_min"]
+        cal_eta = makespan * calib["median_ratio"] / 60.0
+        self.assertIn("Calibration:", html_text)
+        self.assertIn(f"{calib['median_ratio']:.2f}x median", html_text)
+        self.assertIn(f"Calibrated ETA: ~{cal_eta:.1f}h", html_text)
+        # Breakdown is closed by default and names both biggest misses.
+        self.assertIn('<details class="calib">', html_text)
+        self.assertNotIn('<details class="calib" open', html_text)
+        self.assertIn("ghcd-single-binary", html_text)
+        self.assertIn("jvm-temurin-O2-j4", html_text)
+        self.assertIn("Estimate calibration:", render.render_md(ctx))
+        snap = render.render_snapshot(ctx)
+        self.assertIn("calibration", snap)
+        self.assertEqual(snap["calibration"]["samples"], 20)
+
+    def test_negative_malformed_calibration_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            # Missing file degrades to zero samples without raising.
+            empty = render.collect_estimate_calibration(repo)
+            self.assertEqual(empty["samples"], 0)
+            self.assertIsNone(empty["median_ratio"])
+            self.assertIsNone(empty["mae_min"])
+            # Malformed JSON degrades the same way.
+            reports = repo / "docs" / "reports"
+            reports.mkdir(parents=True)
+            (reports / "estimate-calibration.json").write_text(
+                "{not json", encoding="utf-8")
+            self.assertEqual(
+                render.collect_estimate_calibration(repo)["samples"], 0)
+            # Zero/negative/non-numeric est_min rows are skipped, never crash.
+            (reports / "estimate-calibration.json").write_text(json.dumps({
+                "schema": "estimate-calibration.v1",
+                "records": [
+                    {"slice_id": "zero", "resource_class": "M",
+                     "est_min": 0, "actual_min": 5},
+                    {"slice_id": "neg", "resource_class": "M",
+                     "est_min": -10, "actual_min": 5},
+                    {"slice_id": "str", "resource_class": "M",
+                     "est_min": "30", "actual_min": "x"},
+                    {"slice_id": "bool", "resource_class": "M",
+                     "est_min": True, "actual_min": 5},
+                    {"slice_id": "bogus", "resource_class": "Q",
+                     "est_min": 30, "actual_min": 15},
+                    "not-a-dict",
+                    {"slice_id": "ok", "resource_class": "M",
+                     "est_min": 10, "actual_min": 5},
+                ]}), encoding="utf-8")
+            calib = render.collect_estimate_calibration(repo)
+            self.assertEqual(calib["samples"], 1)
+            self.assertAlmostEqual(calib["median_ratio"], 0.5)
+            self.assertAlmostEqual(calib["mae_min"], 5.0)
+        # Empty calibration renders no pill or breakdown, without raising.
+        ctx = _live_context()
+        with tempfile.TemporaryDirectory() as tmp2:
+            ctx["calibration"] = render.collect_estimate_calibration(
+                Path(tmp2))
+        gantt_html = render.render_gantt_section(ctx)
+        self.assertNotIn("Calibration:", gantt_html)
+        self.assertNotIn('<details class="calib">', gantt_html)
+        self.assertIn("no completed samples yet", render.render_md(ctx))
+
+    def test_regression_js_budget_and_fixed_tooltips(self):
+        self.assertLessEqual(len(render.JS.splitlines()), 80)
+        ctx = _live_context()
+        html_text = render.render_html(ctx)
+        flat = html_text.replace(" ", "")
+        for tip in ('id="hm-tip"', 'id="gantt-tip"', 'id="commit-tip"'):
+            self.assertIn(tip, html_text)
+        self.assertGreaterEqual(html_text.count("position: fixed"), 3)
+        self.assertNotIn("position:absolute", flat)
 
 
 if __name__ == "__main__":
