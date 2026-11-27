@@ -5,6 +5,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MutableCallSite;
 import java.lang.invoke.SwitchPoint;
+import java.lang.invoke.VarHandle;
 import java.lang.ref.WeakReference;
 
 /**
@@ -288,6 +289,25 @@ public final class RtsSwitchPoints {
    */
   private static volatile Thread singleCarrierThread;
 
+  /**
+   * Opaque identity handle for {@link #singleCarrierThread} (See Note
+   * [Single-Carrier Opaque Identity Read]). The field itself stays {@code
+   * volatile} for the cross-thread registration-visibility protocol the FFM
+   * upcall entries rely on; the per-operation self-equality gates below only
+   * need single-copy atomicity, so they read through this handle with {@code
+   * getOpaque} (a plain load, no fence) instead of an acquire.
+   */
+  private static final VarHandle SINGLE_CARRIER_VH = singleCarrierHandle();
+
+  private static VarHandle singleCarrierHandle() {
+    try {
+      return MethodHandles.lookup()
+          .findStaticVarHandle(RtsSwitchPoints.class, "singleCarrierThread", Thread.class);
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
   /** The registered single-carrier thread, or null outside Scheduler runs. */
   static Thread singleCarrierThread() {
     return singleCarrierThread;
@@ -342,9 +362,46 @@ public final class RtsSwitchPoints {
    * the verified branch no concurrent Haskell writer can exist, so the
    * branch re-reads the cell with a plain ({@code VarHandle.get}) load
    * instead of a volatile ({@code ldar}) load.
+   *
+   * <p>Note [Single-Carrier Opaque Identity Read]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The thread-identity legs of {@link #isSingleCarrierCapability()} and
+   * {@link #isSingleCarrierFast()} read {@link #singleCarrierThread} with
+   * {@code VarHandle.getOpaque} ({@link #SINGLE_CARRIER_VH}) instead of a
+   * volatile read. The field itself stays {@code volatile}: the FFM
+   * upcall-invalidation protocol (foreign upcall entries read the
+   * registration from another thread and invalidate the single-capability
+   * speculation when a carrier is live) needs cross-thread registration
+   * visibility, which only the volatile access provides.
+   *
+   * <p>The opaque read is verdict-identical to the volatile read for both
+   * gates, which test only self-equality ({@code Thread.currentThread()
+   * == registration}):
+   * <ul>
+   *   <li>A thread always observes its own latest write in program order, in
+   *   every access mode, so the registered carrier still observes itself and
+   *   an unbound ex-carrier still observes its own clearing write.</li>
+   *   <li>Every other readable value ({@code null}, another thread) compares
+   *   unequal to the reader, so staleness can only fail closed toward the
+   *   CAS/locked fallback, never open it: a {@code true} verdict still
+   *   requires observing the reader's own live registration while both
+   *   speculation guards hold, and any real contender (second carrier,
+   *   foreign entry) invalidates the speculation at a global safepoint
+   *   first, forcing deoptimization and fresh reads.</li>
+   * </ul>
+   *
+   * <p>Effect is purely cost: on AArch64 the opaque read compiles to a plain
+   * load instead of an acquire ({@code ldar}), removing one fence per
+   * carrier probe on every MVar flat gate, Thunk slot read/claim/publish,
+   * and STM flat commit — the per-operation carrier-identity tax that grew
+   * in Wave 40 — with zero behavior change (INV-RTS-004 ordering and
+   * INV-RTS-002 {@code throwTo} semantics intact: no barrier is added to or
+   * removed from any cell/queue protocol, and every blind store stays inside
+   * the same verified branch).
    */
   public static boolean isSingleCarrierCapability() {
-    return Thread.currentThread() == singleCarrierThread && isSingleCapability();
+    // See Note [Single-Carrier Opaque Identity Read]: opaque identity leg.
+    return Thread.currentThread() == SINGLE_CARRIER_VH.getOpaque() && isSingleCapability();
   }
 
   /**
@@ -362,7 +419,8 @@ public final class RtsSwitchPoints {
    * #isSingleCarrierCapability()} instead of this conjunction.
    */
   static boolean isSingleCarrierFast() {
-    return Thread.currentThread() == singleCarrierThread
+    // See Note [Single-Carrier Opaque Identity Read]: opaque identity leg.
+    return Thread.currentThread() == SINGLE_CARRIER_VH.getOpaque()
         && isSingleCapability()
         && isNoPinOrShrink();
   }

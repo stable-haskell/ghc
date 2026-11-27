@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.ArrayDeque;
-import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 /**
  * One scheduler capability (Goal 0009/0010). The carrier thread is not semantic.
@@ -14,8 +15,26 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
  * the binding stays. A second concurrent binder faults loudly (O2T-D1 CAS).
  */
 public final class Capability {
-  private static final AtomicReferenceFieldUpdater<Capability, Thread> CARRIER =
-      AtomicReferenceFieldUpdater.newUpdater(Capability.class, Thread.class, "carrier");
+  /**
+   * Direct {@link VarHandle} for the {@code carrier} field: volatile CAS for
+   * bind/unbind (identical semantics to the previous {@code
+   * AtomicReferenceFieldUpdater}, intrinsified by C2) plus {@code getOpaque}
+   * for the hot self-equality gates ({@link #carrierOpaque}). See Note
+   * [Single-Carrier Opaque Identity Read] in {@link RtsSwitchPoints} for the
+   * verdict-equivalence proof (the same self-equality argument covers the
+   * per-capability carrier check: only the bound carrier thread observes
+   * itself, every other value compares unequal).
+   */
+  private static final VarHandle CARRIER;
+
+  static {
+    try {
+      CARRIER =
+          MethodHandles.lookup().findVarHandle(Capability.class, "carrier", Thread.class);
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
 
   public final int id;
   final ArrayDeque<Fiber> runq = new ArrayDeque<>();
@@ -313,6 +332,18 @@ public final class Capability {
   /** Clear carrier when {@code self} still owns it (end of capability loop). */
   void casUnbind(Thread self) {
     CARRIER.compareAndSet(this, self, null);
+  }
+
+  /**
+   * Opaque carrier read for the hot self-equality gates ({@link
+   * Scheduler#postHandoffWakeLocked}, {@link Scheduler#tryDirectWakeLocked},
+   * {@link Scheduler#tryChainNextLocked}). Verdict-identical to the volatile
+   * read for self-equality (See Note [Single-Carrier Opaque Identity Read]
+   * in {@link RtsSwitchPoints}); bind/unbind keep the volatile CAS above, and
+   * every other reader keeps the volatile read.
+   */
+  Thread carrierOpaque() {
+    return (Thread) CARRIER.getOpaque(this);
   }
 
   public int runnable() {

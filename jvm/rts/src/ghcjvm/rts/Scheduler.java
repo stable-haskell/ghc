@@ -1847,7 +1847,9 @@ public final class Scheduler implements Waker {
         && singleCap
         && RtsSwitchPoints.isSingleCapability()
         && (fastRuntimeAtInit || isFastRuntime())
-        && c.carrier == Thread.currentThread()
+        // Opaque carrier leg (See Note [Single-Carrier Opaque Identity Read]
+        // in RtsSwitchPoints): self-equality only, verdict-identical.
+        && c.carrierOpaque() == Thread.currentThread()
         && c.dispatchingFiber != null
         && c.inbox.isEmpty()
         && !c.inboxPending
@@ -1906,7 +1908,9 @@ public final class Scheduler implements Waker {
         && singleCap
         && RtsSwitchPoints.isSingleCapability()
         && (fastRuntimeAtInit || isFastRuntime())
-        && c.carrier == Thread.currentThread()
+        // Opaque carrier leg (See Note [Single-Carrier Opaque Identity Read]
+        // in RtsSwitchPoints): self-equality only, verdict-identical.
+        && c.carrierOpaque() == Thread.currentThread()
         && c.dispatchingFiber != null
         && c.inbox.isEmpty()
         && !c.inboxPending
@@ -3692,7 +3696,9 @@ public final class Scheduler implements Waker {
         || exitRequest != null
         || (stopOnRootDone && root != null && root.state == FiberState.DONE)
         || !singleCap
-        || c.carrier != self
+        // Opaque carrier leg (See Note [Single-Carrier Opaque Identity
+        // Read] in RtsSwitchPoints): self-equality only, verdict-identical.
+        || c.carrierOpaque() != self
         || c.dispatchingFiber != null
         || c.inboxPending
         || pendingMigrationCount != 0
