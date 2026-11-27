@@ -11946,7 +11946,7 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 10,
-      "test_refs": 8,
+      "test_refs": 9,
       "override_refs": 0,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Subprocess.java:116",
@@ -12065,6 +12065,12 @@
           "line": 1462,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p2_dmdanal_base_regressions_triad.py",
+          "line": 257,
+          "role": "read",
+          "detail": "get="
         }
       ]
     },

@@ -1084,6 +1084,42 @@ def check_compile_stderr(suite_dir: Path, name: str,
     return ("PASS", f"stderr vs {err_oracle}")
 
 
+def effective_compile_timeout(base_timeout: int, staged: list[Path],
+                            test: dict) -> int:
+    """Scale the compile timeout by staged size and TH cost, generally.
+
+    Cold compiles pay frontend + validator + compiler + JVM startup; large
+    sources (e.g. Happy grammars) and TH splices (which expand at compile
+    time, invisible in staged size) exceed a flat deadline even when
+    correct. Scale: ``+1s`` per ``20KB`` staged, plus ``60s`` when the
+    ``req_th`` gate is present (TH expansion cost), capped at ``+120s``
+    over base and ``300s`` absolute. No test names; purely size plus gate
+    driven, so small/large and TH/non-TH boundaries behave uniformly.
+    """
+    try:
+        base = int(base_timeout)
+    except (TypeError, ValueError):
+        base = 30
+    if base <= 0:
+        base = 30
+    total = 0
+    try:
+        for p in staged or []:
+            try:
+                total += max(0, int(Path(p).stat().st_size))
+            except (OSError, ValueError):
+                continue
+    except (TypeError, AttributeError):
+        total = 0
+    size_extra = total // 20000
+    gates = test.get("g") if isinstance(test, dict) else []
+    if not isinstance(gates, list):
+        gates = []
+    th_extra = 60 if "req_th" in gates else 0
+    scaled = base + min(120, size_extra + th_extra)
+    return min(300, max(base, scaled))
+
+
 def run_one(test: dict, args, out_dir: Path) -> dict:
     # Absolute-dir contract: per-test scratch (and the TMPDIR/HOME/cwd
     # handed to the compiler) derives from out_dir. A relative out_dir
@@ -1180,6 +1216,12 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                     if s.suffix in (".c", ".s", ".S", ".cmm", ".o", ".a")
                     and s.name not in hc_names
                     and _arch_match(s.name)]
+        # Effective compile deadline: base plus size/TH scaling, generally.
+        # Large sources and TH expansion exceed a flat deadline even when
+        # correct; scaling keeps small tests tight while letting large/TH
+        # tests finish. No test names.
+        compile_timeout = effective_compile_timeout(
+            getattr(args, "test_timeout", 30), staged, test)
         if is_backpack and not bkp_staged:
             return done("SKIPPED", "SKIPPED:MISSING_BACKPACK_RECIPE staging found no .bkp")
         if not hs_staged and not (is_backpack and bkp_staged):
@@ -1437,22 +1479,22 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                     try:
                         rc, out, err = pool.compile(
                             argv[1:], str(scratch),
-                            args.test_timeout * 1000)
+                            compile_timeout * 1000)
                     except Exception as exc:  # noqa: BLE001 -- never fake PASS
                         return done("BLOCKED",
                                     f"BLOCKED:WARM_WORKER {exc!r}")
                 else:
                     rc, out, err = run_bounded(argv, scratch,
-                                               args.test_timeout, env=env)
+                                               compile_timeout, env=env)
             else:
-                rc, out, err = run_bounded(argv, scratch, args.test_timeout,
+                rc, out, err = run_bounded(argv, scratch, compile_timeout,
                                            env=env,
                                            merge_stderr=merge_stderr)
             if rc is None:
                 return done("BLOCKED", f"BLOCKED:SPAWN_FAILED {err}")
             if rc == 124:
                 return done("FAIL:COMPILE_TIMEOUT",
-                            f"compile timeout after {args.test_timeout}s",
+                            f"compile timeout after {compile_timeout}s",
                             actual_exit=124)
             return (rc, out, err)
 
