@@ -2060,5 +2060,83 @@ class GanttInteractiveUxV2Test(unittest.TestCase):
         self.assertIn('class="gantt-progress"', html)
 
 
+class OpenTodosSectionTest(unittest.TestCase):
+    """+ / - / regression triad for WO-DASHBOARD-UNSTARTED-TODOS (INV-QUAL-007)."""
+
+    def test_positive_open_todos_collected_and_rendered(self):
+        ctx = _live_context()
+        items = ctx["todo"]["open_items"]
+        text = (REPO / "TODO.md").read_text(encoding="utf-8")
+        expected_total = sum(
+            1 for line in text.splitlines()
+            if re.match(r"\s*[-*]\s+\[([ xX])\]", line))
+        expected_open = sum(
+            1 for line in text.splitlines()
+            if re.match(r"[-*]\s+\[ \]", line))
+        # done/total/pct accounting is 100% unchanged by open_items.
+        self.assertEqual(ctx["todo"]["total"], expected_total)
+        self.assertEqual(len(items), expected_open)
+        self.assertGreater(len(items), 0)
+        titles = [i["title"] for i in items]
+        self.assertTrue(
+            any("Additive-First GHC Customisations" in t for t in titles))
+        self.assertTrue(
+            any("Production-Grade Multi-Platform Distribution" in t
+                for t in titles))
+        for item in items:
+            self.assertEqual(item["status"], "UNSTARTED")
+            self.assertTrue(item["section"])
+            self.assertTrue(item["title"])
+            self.assertLessEqual(len(item["title"]), 143)
+            self.assertNotIn("**", item["title"])
+        html = render.render_html(ctx)
+        md = render.render_md(ctx)
+        snap = render.render_snapshot(ctx)
+        self.assertIn("Open & Distant TODOs", html)
+        self.assertIn(
+            f"{len(items)} unchecked items in TODO.md", html)
+        self.assertIn("tracked as UNSTARTED", html)
+        self.assertIn('<span class="pill slate">UNSTARTED</span>', html)
+        for sec in {i["section"] for i in items}:
+            self.assertIn(render._esc(sec), html)
+            self.assertIn(sec, md)
+        self.assertIn("## Open & Distant TODOs (UNSTARTED)", md)
+        self.assertIn("[UNSTARTED]", md)
+        self.assertIn("open_items", snap["todo"])
+        self.assertEqual(snap["todo"]["open_items"], items)
+        self.assertTrue(
+            all(i["status"] == "UNSTARTED"
+                for i in snap["todo"]["open_items"]))
+        self.assertEqual(
+            render.check_outputs(html, md, snap), [])
+
+    def test_negative_missing_or_empty_todo_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            missing = render.collect_todo(repo)
+            self.assertEqual(missing["open_items"], [])
+            self.assertIsNone(missing["pct"])
+            (repo / "TODO.md").write_text("", encoding="utf-8")
+            empty = render.collect_todo(repo)
+            self.assertEqual(empty["open_items"], [])
+            self.assertIsNone(empty["pct"])
+            ctx = _live_context()
+            ctx["todo"] = missing
+            html = render.render_html(ctx)
+            md = render.render_md(ctx)
+            snap = render.render_snapshot(ctx)
+            self.assertIn("0 unchecked items in TODO.md", html)
+            self.assertIn("Open & Distant TODOs", html)
+            self.assertIn("## Open & Distant TODOs (UNSTARTED)", md)
+            self.assertEqual(
+                render.check_outputs(html, md, snap), [])
+
+    def test_regression_js_budget_check_and_audit_pass(self):
+        self.assertLessEqual(len(render.JS.splitlines()), 80)
+        self.assertEqual(
+            render.main(["--repo-root", str(REPO), "--check",
+                         "--audit-breakdown"]), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

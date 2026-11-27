@@ -57,14 +57,14 @@
     "p0_ready": 2,
     "p0_unblockers": 3
   },
-  "commits_14d": 945,
-  "commits_24h": 212,
-  "commits_28d": 1722,
-  "commits_56d": 4922,
-  "commits_72h": 383,
-  "commits_7d": 635,
-  "commits_90d": 6879,
-  "commits_since_start": 7418,
+  "commits_14d": 946,
+  "commits_24h": 209,
+  "commits_28d": 1723,
+  "commits_56d": 4923,
+  "commits_72h": 384,
+  "commits_7d": 636,
+  "commits_90d": 6880,
+  "commits_since_start": 7419,
   "daily_56d": [
     {
       "count": 15,
@@ -287,7 +287,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 164,
+      "count": 165,
       "day": "2026-11-27"
     }
   ],
@@ -649,7 +649,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 164,
+      "count": 165,
       "day": "2026-11-27"
     }
   ],
@@ -1051,7 +1051,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 164,
+      "count": 165,
       "day": "2026-11-27"
     }
   ],
@@ -1111,8 +1111,8 @@
     "total": 378
   },
   "gantt": {
-    "anchor_epoch": 1795767900,
-    "anchor_utc": "2026-11-27 08:25 UTC",
+    "anchor_epoch": 1795768200,
+    "anchor_utc": "2026-11-27 08:30 UTC",
     "items": [
       {
         "cal_factor": 1.0,
@@ -1438,7 +1438,7 @@
     "past_items": [
       {
         "actual_min": 18,
-        "end_min": -352,
+        "end_min": -357,
         "est_min": 15,
         "id": "qual-notes",
         "is_critical": false,
@@ -1452,11 +1452,11 @@
         "title": "qual-notes",
         "track_id": "qual-consolidation",
         "track_title": "qual-consolidation",
-        "window": "-6h00m -> -5h52m"
+        "window": "-6h00m -> -5h57m"
       },
       {
         "actual_min": 21,
-        "end_min": -349,
+        "end_min": -354,
         "est_min": 20,
         "id": "cas-ghc-lib",
         "is_critical": false,
@@ -1470,11 +1470,11 @@
         "title": "cas-ghc-lib",
         "track_id": "cas-declscc",
         "track_title": "cas-declscc",
-        "window": "-6h00m -> -5h49m"
+        "window": "-6h00m -> -5h54m"
       },
       {
         "actual_min": 23,
-        "end_min": -347,
+        "end_min": -352,
         "est_min": 25,
         "id": "ghcd-install-cutover",
         "is_critical": false,
@@ -1488,11 +1488,11 @@
         "title": "ghcd-install-cutover",
         "track_id": "ghcd-daemon",
         "track_title": "ghcd-daemon",
-        "window": "-6h00m -> -5h47m"
+        "window": "-6h00m -> -5h52m"
       },
       {
         "actual_min": 25,
-        "end_min": -345,
+        "end_min": -350,
         "est_min": 30,
         "id": "ghcd-fuzz207",
         "is_critical": false,
@@ -1506,11 +1506,11 @@
         "title": "ghcd-fuzz207",
         "track_id": "ghcd-daemon",
         "track_title": "ghcd-daemon",
-        "window": "-6h00m -> -5h45m"
+        "window": "-6h00m -> -5h50m"
       },
       {
         "actual_min": 29,
-        "end_min": -341,
+        "end_min": -346,
         "est_min": 40,
         "id": "stackage-ffi",
         "is_critical": false,
@@ -1524,11 +1524,11 @@
         "title": "stackage-ffi",
         "track_id": "stackage-conformance",
         "track_title": "stackage-conformance",
-        "window": "-6h00m -> -5h41m"
+        "window": "-6h00m -> -5h46m"
       },
       {
         "actual_min": 252,
-        "end_min": -263,
+        "end_min": -268,
         "est_min": 120,
         "id": "jvm-temurin-normal-j8",
         "is_critical": false,
@@ -1542,11 +1542,11 @@
         "title": "jvm-temurin-normal-j8",
         "track_id": "testsuite-pixel",
         "track_title": "testsuite-pixel",
-        "window": "-6h00m -> -4h23m"
+        "window": "-6h00m -> -4h28m"
       },
       {
         "actual_min": 355,
-        "end_min": -50,
+        "end_min": -55,
         "est_min": 150,
         "id": "jvm-temurin-optasm-j8",
         "is_critical": false,
@@ -1560,205 +1560,205 @@
         "title": "jvm-temurin-optasm-j8",
         "track_id": "testsuite-pixel",
         "track_title": "testsuite-pixel",
-        "window": "-6h00m -> -0h50m"
+        "window": "-6h00m -> -0h55m"
       },
       {
         "actual_min": 24,
-        "end_min": -309,
+        "end_min": -314,
         "est_min": 30,
         "id": "cas-default-on",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-1",
         "priority": "DONE",
-        "ready_min": -333,
+        "ready_min": -338,
         "resource_class": "M",
-        "start_min": -333,
+        "start_min": -338,
         "state": "DONE",
         "title": "cas-default-on",
         "track_id": "cas-declscc",
         "track_title": "cas-declscc",
-        "window": "-5h33m -> -5h09m"
+        "window": "-5h38m -> -5h14m"
       },
       {
         "actual_min": 26,
-        "end_min": -307,
+        "end_min": -312,
         "est_min": 45,
         "id": "pkgcas-dynamic-too",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-2",
         "priority": "DONE",
-        "ready_min": -333,
+        "ready_min": -338,
         "resource_class": "M",
-        "start_min": -333,
+        "start_min": -338,
         "state": "DONE",
         "title": "pkgcas-dynamic-too",
         "track_id": "zero-io-pkg-cas",
         "track_title": "zero-io-pkg-cas",
-        "window": "-5h33m -> -5h07m"
+        "window": "-5h38m -> -5h12m"
       },
       {
         "actual_min": 27,
-        "end_min": -306,
+        "end_min": -311,
         "est_min": 30,
         "id": "flag-shellcheck",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-3",
         "priority": "DONE",
-        "ready_min": -333,
+        "ready_min": -338,
         "resource_class": "M",
-        "start_min": -333,
+        "start_min": -338,
         "state": "DONE",
         "title": "flag-shellcheck",
         "track_id": "flagship-apps",
         "track_title": "flagship-apps",
-        "window": "-5h33m -> -5h06m"
+        "window": "-5h38m -> -5h11m"
       },
       {
         "actual_min": 28,
-        "end_min": -305,
+        "end_min": -310,
         "est_min": 25,
         "id": "ccs-qual-corpus",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-4",
         "priority": "DONE",
-        "ready_min": -333,
+        "ready_min": -338,
         "resource_class": "M",
-        "start_min": -333,
+        "start_min": -338,
         "state": "DONE",
         "title": "ccs-qual-corpus",
         "track_id": "ccs-profiling",
         "track_title": "ccs-profiling",
-        "window": "-5h33m -> -5h05m"
+        "window": "-5h38m -> -5h10m"
       },
       {
         "actual_min": 17,
-        "end_min": -269,
+        "end_min": -274,
         "est_min": 20,
         "id": "upstream-rebase-auditor",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-1",
         "priority": "DONE",
-        "ready_min": -286,
+        "ready_min": -291,
         "resource_class": "L",
-        "start_min": -286,
+        "start_min": -291,
         "state": "DONE",
         "title": "upstream-rebase-auditor",
         "track_id": "qual-consolidation",
         "track_title": "qual-consolidation",
-        "window": "-4h46m -> -4h29m"
+        "window": "-4h51m -> -4h34m"
       },
       {
         "actual_min": 19,
-        "end_min": -267,
+        "end_min": -272,
         "est_min": 30,
         "id": "perf-bignum-conc",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-2",
         "priority": "DONE",
-        "ready_min": -286,
+        "ready_min": -291,
         "resource_class": "M",
-        "start_min": -286,
+        "start_min": -291,
         "state": "DONE",
         "title": "perf-bignum-conc",
         "track_id": "jvm-performance",
         "track_title": "jvm-performance",
-        "window": "-4h46m -> -4h27m"
+        "window": "-4h51m -> -4h32m"
       },
       {
         "actual_min": 21,
-        "end_min": -265,
+        "end_min": -270,
         "est_min": 30,
         "id": "ppc64-ncg-slice2",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-3",
         "priority": "DONE",
-        "ready_min": -286,
+        "ready_min": -291,
         "resource_class": "M",
-        "start_min": -286,
+        "start_min": -291,
         "state": "DONE",
         "title": "ppc64-ncg-slice2",
         "track_id": "mstg-multibackend",
         "track_title": "mstg-multibackend",
-        "window": "-4h46m -> -4h25m"
+        "window": "-4h51m -> -4h30m"
       },
       {
         "actual_min": 22,
-        "end_min": -181,
+        "end_min": -186,
         "est_min": 30,
         "id": "perf-unwind",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-1",
         "priority": "DONE",
-        "ready_min": -203,
+        "ready_min": -208,
         "resource_class": "M",
-        "start_min": -203,
+        "start_min": -208,
         "state": "DONE",
         "title": "perf-unwind",
         "track_id": "jvm-performance",
         "track_title": "jvm-performance",
-        "window": "-3h23m -> -3h01m"
+        "window": "-3h28m -> -3h06m"
       },
       {
         "actual_min": 24,
-        "end_min": -179,
+        "end_min": -184,
         "est_min": 45,
         "id": "qual-unified",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-2",
         "priority": "DONE",
-        "ready_min": -203,
+        "ready_min": -208,
         "resource_class": "M",
-        "start_min": -203,
+        "start_min": -208,
         "state": "DONE",
         "title": "qual-unified",
         "track_id": "qual-consolidation",
         "track_title": "qual-consolidation",
-        "window": "-3h23m -> -2h59m"
+        "window": "-3h28m -> -3h04m"
       },
       {
         "actual_min": 26,
-        "end_min": -177,
+        "end_min": -182,
         "est_min": 35,
         "id": "pureth-pixel-unblock",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-3",
         "priority": "DONE",
-        "ready_min": -203,
+        "ready_min": -208,
         "resource_class": "M",
-        "start_min": -203,
+        "start_min": -208,
         "state": "DONE",
         "title": "pureth-pixel-unblock",
         "track_id": "pure-th",
         "track_title": "pure-th",
-        "window": "-3h23m -> -2h57m"
+        "window": "-3h28m -> -3h02m"
       },
       {
         "actual_min": 31,
-        "end_min": -172,
+        "end_min": -177,
         "est_min": 60,
         "id": "flag-cabal-pandoc",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-4",
         "priority": "DONE",
-        "ready_min": -203,
+        "ready_min": -208,
         "resource_class": "M",
-        "start_min": -203,
+        "start_min": -208,
         "state": "DONE",
         "title": "flag-cabal-pandoc",
         "track_id": "flagship-apps",
         "track_title": "flagship-apps",
-        "window": "-3h23m -> -2h52m"
+        "window": "-3h28m -> -2h57m"
       },
       {
         "actual_min": 185,
@@ -2121,7 +2121,7 @@
         "window": "-0h04m -> +0h00m"
       }
     ],
-    "projected_done_utc": "2026-11-28 04:25 UTC",
+    "projected_done_utc": "2026-11-28 04:30 UTC",
     "slots": {
       "local_h": 1,
       "local_lm": 6,
@@ -2129,8 +2129,8 @@
     },
     "total_work_min": 2783
   },
-  "generated_utc": "2026-11-27 08:25 UTC",
-  "head": "d3874bec5",
+  "generated_utc": "2026-11-27 08:30 UTC",
+  "head": "5ce16812d",
   "hourly_14d": {
     "2026-08-20T00": 0,
     "2026-08-20T01": 0,
@@ -4525,7 +4525,7 @@
     "2026-11-27T14": 14,
     "2026-11-27T15": 5,
     "2026-11-27T16": 6,
-    "2026-11-27T17": 4,
+    "2026-11-27T17": 5,
     "2026-11-27T18": 0,
     "2026-11-27T19": 0,
     "2026-11-27T20": 0,
@@ -6927,7 +6927,7 @@
     "2026-11-27T14": 14,
     "2026-11-27T15": 5,
     "2026-11-27T16": 6,
-    "2026-11-27T17": 4,
+    "2026-11-27T17": 5,
     "2026-11-27T18": 0,
     "2026-11-27T19": 0,
     "2026-11-27T20": 0,
@@ -9329,7 +9329,7 @@
     "2026-11-27T14": 14,
     "2026-11-27T15": 5,
     "2026-11-27T16": 6,
-    "2026-11-27T17": 4,
+    "2026-11-27T17": 5,
     "2026-11-27T18": 0,
     "2026-11-27T19": 0,
     "2026-11-27T20": 0,
@@ -9623,7 +9623,7 @@
       "hour": "2026-11-27T16"
     },
     {
-      "count": 4,
+      "count": 5,
       "hour": "2026-11-27T17"
     }
   ],
@@ -9835,6 +9835,15 @@
     "total": 10796
   },
   "recent_commits": [
+    {
+      "author": "Moritz Angermann",
+      "body": "",
+      "domain": "GEN",
+      "full_sha": "5ce16812d44a8970d2d53adc8ed10476918da9c1",
+      "sha": "5ce16812d",
+      "subject": "chore(dashboard): full-scale horizontally scrollable taller Gantt + right-aligned SVG moon/sun theme button",
+      "when": "2026-11-27 17:26"
+    },
     {
       "author": "Moritz Angermann",
       "body": "",
@@ -10149,15 +10158,6 @@
       "sha": "04f4fb360",
       "subject": "test(dashboard): verify 5-segment forward-entry S-bend connectors in GanttZeroOverlapAndArrowsTest",
       "when": "2026-11-27 13:26"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "",
-      "domain": "GEN",
-      "full_sha": "46f0ccb0811f3c604a051ccc19080e496528befa",
-      "sha": "46f0ccb08",
-      "subject": "chore(dashboard): S-bend Gantt arrows when pred end == succ start + animated [////] stripes on IN_FLIGHT bars",
-      "when": "2026-11-27 13:26"
     }
   ],
   "remotes": {
@@ -10197,6 +10197,113 @@
   "start_date": "2026-08-20",
   "todo": {
     "done": 138,
+    "open_items": [
+      {
+        "section": "Compiler driver",
+        "status": "UNSTARTED",
+        "title": "\u00a75 In-Tree Pure-Haskell Backend Integration & `JSTG 2.3 \u2192 MSTG 3.0` (Managed STG) Transition (queued strictly after Waves 22\u201326 stabilize..."
+      },
+      {
+        "section": "JVM backend performance experiments & ADR amendments",
+        "status": "UNSTARTED",
+        "title": "Fix `copyAddrToAddr#` span bounds bug in NoFib `fannkuch-redux` (`MallocOps.java`)"
+      },
+      {
+        "section": "JVM backend performance experiments & ADR amendments",
+        "status": "UNSTARTED",
+        "title": "Wave 29 (Zero-Overhead RTS Fast Paths \u2014 Split `Fiber.pushContinuation`, $O(1)$ `lowestCatchRsp` Unwind, Lock-Free Uncontended `MVar`/`STM`..."
+      },
+      {
+        "section": "JVM backend performance experiments & ADR amendments",
+        "status": "UNSTARTED",
+        "title": "Wave 32 (Fault-Reverting `OptimisticEval` \u2014 Runtime Force-Rate Speculative Thunk Elision) (`OptimisticEval.java`, `Thunk.java`..."
+      },
+      {
+        "section": "JVM backend performance experiments & ADR amendments",
+        "status": "UNSTARTED",
+        "title": "Wave 33 (Graal Partial Escape Analysis, Project Valhalla `value class` Flattened `Con`/`Pap` `ValhallaValueCarriers.java`, & Leyden Tier-4..."
+      },
+      {
+        "section": "JVM backend performance experiments & ADR amendments",
+        "status": "UNSTARTED",
+        "title": "Wave 41 (Creative General Lazy-Haskell Breakthroughs \u2014 Breaking the Thunk, `Fiber`-Escape, & Megamorphic `eval` Walls Without Overfitting \u2014..."
+      },
+      {
+        "section": "JVM backend performance experiments & ADR amendments",
+        "status": "UNSTARTED",
+        "title": "Extended Real-World Haskell Benchmark Suite (`benchmarks/suite/tier5/` \u2014 Layers 1 & 2, measurement gated strictly until `< 2.0\u00d7` across the..."
+      },
+      {
+        "section": "Multi-Target Managed Backend Track: `MSTG 3.0` (*Managed STG*) & CLR Target (`clr-unknown-net10-ghc`)",
+        "status": "UNSTARTED",
+        "title": "Phase 0 (`JSTG 2.3 \u2192 MSTG 3.0` Managed STG & Composable `opt :: MSTG -> MSTG` (`Mstg2Mstg`) Transformer Pipeline \u2014 benefits JVM, CLR, LLVM..."
+      },
+      {
+        "section": "Multi-Target Managed Backend Track: `MSTG 3.0` (*Managed STG*) & CLR Target (`clr-unknown-net10-ghc`)",
+        "status": "UNSTARTED",
+        "title": "Phase 3 (`[SuppressGCTransition]` Native C FFI, `clr-unknown-net10-ghc` Driver, Cabal `clr-sources`, Warm Daemon, & Perf Dashboard..."
+      },
+      {
+        "section": "Multi-Target Managed Backend Track: `MSTG 3.0` (*Managed STG*) & CLR Target (`clr-unknown-net10-ghc`)",
+        "status": "UNSTARTED",
+        "title": "Phase 4 (NoFib-114, Upstream GHC Testsuite, Self-Hosted `ghc.dll`, & `.NET NativeAOT` `clr-unknown-net10-aot-ghc`)"
+      },
+      {
+        "section": "Lofty Compiler Architecture Goals",
+        "status": "UNSTARTED",
+        "title": "Zero-Temp-File In-Memory Compiler Pipeline, `-dynamic-too` Abolition, & Zero-Copy `mmap` Package Interface/Atom Packs (`.pkg-cas` \u2014..."
+      },
+      {
+        "section": "Lofty Compiler Architecture Goals",
+        "status": "UNSTARTED",
+        "title": "Sub-Millisecond Content-Addressed Language Server (`ghcd --lsp`), Zero-Deopt Lazy/Time-Travel Debug Server (`ghcd --dap`), & Agent-Native..."
+      },
+      {
+        "section": "Upstream / Stable-GHC Native Backend Track: ARMv7-A & z/Linux `s390x` Native Code Generators (`-fasm`)",
+        "status": "UNSTARTED",
+        "title": "ARMv7-A (A32) Native Code Generator for GHC (`GHC.CmmToAsm.ARM32.`, `HARD` / `SOFTFP` / `SOFT` ABIs, & ARM\u2194Thumb-2 Interworking)"
+      },
+      {
+        "section": "Upstream / Stable-GHC Native Backend Track: ARMv7-A & z/Linux `s390x` Native Code Generators (`-fasm`)",
+        "status": "UNSTARTED",
+        "title": "z/Linux `s390x` Native Code Generator (`-fasm` `GHC.CmmToAsm.S390X.` & `MSTG 3.0 -> s390x` Direct Big-Endian `ELF64` `EM_S390`) (low..."
+      },
+      {
+        "section": "Pre-Release Cleanup & Hardening",
+        "status": "UNSTARTED",
+        "title": "Industrial-Grade Upstream-GHC Consolidation, `native-hs/` Island Retirement, Totality/`Note [...]` Gate, & Adversarial Qualification..."
+      },
+      {
+        "section": "Pre-Release Cleanup & Hardening",
+        "status": "UNSTARTED",
+        "title": "Flag Sprawl Audit & Branch Simplification (`-Dghcjvm.`, compiler `-f` toggles, & experimental ISO/wave switches)"
+      },
+      {
+        "section": "Pre-Release Cleanup & Hardening",
+        "status": "UNSTARTED",
+        "title": "Massive Stackage 9.14 Snapshot Build & Differential Package Test-Suite Conformance Campaign (`native-hs/stackage-conformance/`..."
+      },
+      {
+        "section": "Pre-Release Cleanup & Hardening",
+        "status": "UNSTARTED",
+        "title": "End-to-End Demo Highlights & Flagship Application Suite (`ghcup`, `cabal-install`, `pandoc`, `simplex-chat`, `cardano-node`, `alex`..."
+      },
+      {
+        "section": "Ambitious Goals",
+        "status": "UNSTARTED",
+        "title": "Dependent Haskell (` (strictly isolated add-on branch `feat/dependent-haskell-slice1` \u2014 NEVER merge into `master`)"
+      },
+      {
+        "section": "Upstream Rebase & Low-Friction Maintainability",
+        "status": "UNSTARTED",
+        "title": "Additive-First GHC Customisations & Low-Friction Upstream Rebase Discipline"
+      },
+      {
+        "section": "High-Fidelity Packaging & Multi-Platform Distribution",
+        "status": "UNSTARTED",
+        "title": "Production-Grade Multi-Platform Distribution & Package Repositories"
+      }
+    ],
     "pct": 84.14634146341463,
     "total": 164
   },
@@ -11037,7 +11144,7 @@
   "worktrees": [
     {
       "ahead": 0,
-      "behind": 2,
+      "behind": 3,
       "branch": "feat/b26b-ghcd-pureth",
       "dirty": true,
       "head": "b7c1be510",
@@ -11049,7 +11156,7 @@
     },
     {
       "ahead": 4,
-      "behind": 19,
+      "behind": 20,
       "branch": "feat/b18-pixel-buckets",
       "dirty": true,
       "head": "6c51fb003",
@@ -11061,7 +11168,7 @@
     },
     {
       "ahead": 2,
-      "behind": 55,
+      "behind": 56,
       "branch": "feat/b17-canonical-and-th-cpp",
       "dirty": true,
       "head": "e41b41a5c",
@@ -11073,7 +11180,7 @@
     },
     {
       "ahead": 1,
-      "behind": 2,
+      "behind": 3,
       "branch": "feat/b26b-w43-opt",
       "dirty": true,
       "head": "368f17da5",
@@ -11085,7 +11192,7 @@
     },
     {
       "ahead": 11,
-      "behind": 596,
+      "behind": 597,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -11097,7 +11204,7 @@
     },
     {
       "ahead": 1,
-      "behind": 0,
+      "behind": 1,
       "branch": "feat/dashboard-unstarted-todos",
       "dirty": false,
       "head": "9ffa205b1",
@@ -11109,7 +11216,7 @@
     },
     {
       "ahead": 0,
-      "behind": 39,
+      "behind": 40,
       "branch": "feat/lane31-mb-dotnet-qual",
       "dirty": false,
       "head": "800be44a8",
@@ -11121,7 +11228,7 @@
     },
     {
       "ahead": 0,
-      "behind": 29,
+      "behind": 30,
       "branch": "feat/lane35-pkgcas-cpp-ci",
       "dirty": false,
       "head": "588d889e4",
@@ -11133,7 +11240,7 @@
     },
     {
       "ahead": 0,
-      "behind": 327,
+      "behind": 328,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -11145,7 +11252,7 @@
     },
     {
       "ahead": 0,
-      "behind": 797,
+      "behind": 798,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -11157,7 +11264,7 @@
     },
     {
       "ahead": 0,
-      "behind": 525,
+      "behind": 526,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -11169,7 +11276,7 @@
     },
     {
       "ahead": 1,
-      "behind": 293,
+      "behind": 294,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -11181,7 +11288,7 @@
     },
     {
       "ahead": 1,
-      "behind": 457,
+      "behind": 458,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -11193,7 +11300,7 @@
     },
     {
       "ahead": 1,
-      "behind": 29,
+      "behind": 30,
       "branch": "feat/lane36-pureth-pixel-unblock",
       "dirty": false,
       "head": "1e27b725d",
@@ -11205,7 +11312,7 @@
     },
     {
       "ahead": 1,
-      "behind": 29,
+      "behind": 30,
       "branch": "feat/lane38-qual-unified-ghc",
       "dirty": false,
       "head": "54e118352",
@@ -11217,7 +11324,7 @@
     },
     {
       "ahead": 1,
-      "behind": 283,
+      "behind": 284,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -11229,7 +11336,7 @@
     },
     {
       "ahead": 1,
-      "behind": 29,
+      "behind": 30,
       "branch": "feat/lane39-perf-unwind-stress",
       "dirty": false,
       "head": "dae791eb6",
@@ -11241,7 +11348,7 @@
     },
     {
       "ahead": 5,
-      "behind": 808,
+      "behind": 809,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -11253,7 +11360,7 @@
     },
     {
       "ahead": 1,
-      "behind": 29,
+      "behind": 30,
       "branch": "feat/lane40-flagship-cabal-pandoc",
       "dirty": false,
       "head": "b3223f2ea",
@@ -11265,7 +11372,7 @@
     },
     {
       "ahead": 1,
-      "behind": 293,
+      "behind": 294,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -11277,7 +11384,7 @@
     },
     {
       "ahead": 1,
-      "behind": 29,
+      "behind": 30,
       "branch": "feat/lane37-qual-flags-retire",
       "dirty": false,
       "head": "0315f5c30",
@@ -11289,7 +11396,7 @@
     },
     {
       "ahead": 1,
-      "behind": 457,
+      "behind": 458,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

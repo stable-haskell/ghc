@@ -246,21 +246,59 @@ def collect_islands(repo: Path) -> dict:
     }
 
 
+# Note [Open TODOs]: every unchecked top-level ``- [ ]`` / ``* [ ]`` line in
+# ``TODO.md`` is surfaced on the dashboard as UNSTARTED, grouped by its
+# enclosing ``##`` section. Only column-0 (top-level) checkboxes qualify;
+# indented sub-items stay out. Titles prefer the first ``**...**`` bold span
+# (the author's own headline), else the stripped remainder; over-long titles
+# truncate cleanly at a word boundary near 140 chars.
+_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_BARE_URL_RE = re.compile(r"https?://\S+")
+
+
+def _clean_open_title(raw: str) -> str:
+    text = _MD_LINK_RE.sub(r"\1", raw.strip())
+    text = _BARE_URL_RE.sub("", text)
+    m = re.search(r"\*\*(.+?)\*\*", text)
+    title = m.group(1).strip() if m else text
+    title = title.replace("*", "")
+    title = re.sub(r"\(\s*\)", "", title)
+    title = re.sub(r"\s{2,}", " ", title).strip()
+    title = title.rstrip(":").strip()
+    if len(title) > 140:
+        cut = title[:140]
+        if " " in cut:
+            cut = cut.rsplit(" ", 1)[0]
+        title = cut.rstrip(":,;") + "..."
+    return title
+
+
 def collect_todo(repo: Path) -> dict:
     done = todo = 0
+    open_items: list[dict] = []
     try:
         text = (repo / TODO_REL).read_text(encoding="utf-8")
     except OSError:
-        return {"done": 0, "total": 0, "pct": None}
+        return {"done": 0, "total": 0, "pct": None, "open_items": []}
+    section = "General"
     for line in text.splitlines():
+        heading = re.match(r"\s*##\s+(.*)", line)
+        if heading and not line.lstrip().startswith("###"):
+            section = heading.group(1).strip() or "General"
+            continue
         m = re.match(r"\s*[-*]\s+\[([ xX])\]", line)
         if not m:
             continue
         todo += 1
         if m.group(1).lower() == "x":
             done += 1
+        elif re.match(r"[-*]\s+\[ \]", line):
+            title = _clean_open_title(line[m.end():])
+            open_items.append({"section": section, "title": title,
+                               "status": "UNSTARTED"})
     return {"done": done, "total": todo,
-            "pct": (100.0 * done / todo) if todo else None}
+            "pct": (100.0 * done / todo) if todo else None,
+            "open_items": open_items}
 
 
 def collect_flags(repo: Path) -> dict:
@@ -3779,6 +3817,36 @@ def render_tracks(ctx: dict) -> str:
     return controls + strip + thead + "".join(rows)
 
 
+# Note [Open TODOs section]: compact UNSTARTED card grouped by TODO.md
+# ``##`` section. Pure markup: no new JS, no emoji, monochrome slate pills.
+def render_open_todos(ctx: dict) -> str:
+    items = ctx.get("todo", {}).get("open_items", []) or []
+    order: list[str] = []
+    grouped: dict[str, list[dict]] = {}
+    for item in items:
+        sec = str(item.get("section", "General") or "General")
+        if sec not in grouped:
+            grouped[sec] = []
+            order.append(sec)
+        grouped[sec].append(item)
+    rows = []
+    for sec in order:
+        for item in grouped[sec]:
+            rows.append(
+                '<tr><td><span class="pill slate">UNSTARTED</span></td>'
+                f'<td class="t-tags">{_esc(sec)}</td>'
+                f"<td>{_esc(item.get('title', ''))}</td></tr>")
+    body = ("".join(rows) if rows else
+            '<tr><td colspan="3" class="k-sub">No open items.</td></tr>')
+    return (
+        "<section><h2>Open & Distant TODOs "
+        f'<span class="side">{len(items)} unchecked items in TODO.md '
+        "&middot; tracked as UNSTARTED</span></h2>"
+        '<div class="card"><table><thead><tr><th>Status</th><th>Section</th>'
+        "<th>Item</th></tr></thead><tbody>" + body + "</tbody></table></div>"
+        "</section>")
+
+
 def render_html(ctx: dict) -> str:
     c = ctx["commits"]
     topbar = (
@@ -3814,6 +3882,7 @@ def render_html(ctx: dict) -> str:
         f"{render_tracks(ctx)}</section>")
     dep = render_dep_graph_section(ctx)
     gantt = render_gantt_section(ctx)
+    open_todos = render_open_todos(ctx)
     foot = (
         "<footer>Deterministic zero-LLM render from project-tracks.json plus live "
         "repo signals. Sibling views: perf-dashboard.html, testsuite-pixel-normal.html, "
@@ -3827,7 +3896,7 @@ def render_html(ctx: dict) -> str:
         "'data-theme',s)}}catch(e){}</script>\n"
         f'<div class="shell">{topbar}'
         f'<section><h2>Executive KPI Strip <span class="side">computed live from '
-        f"repo state</span></h2>{kpi}</section>{live}{dep}{gantt}{tracks}{foot}</div>\n"
+        f"repo state</span></h2>{kpi}</section>{live}{dep}{gantt}{tracks}{open_todos}{foot}</div>\n"
         "<script>\n" + JS + "\n</script>\n</body>\n</html>\n")
 
 
@@ -3852,8 +3921,10 @@ def render_md(ctx: dict) -> str:
     lines.append(f"- Island consolidation: {ctx['islands']['peak']} -> "
                  f"{ctx['islands']['current']} dirs "
                  f"({ctx['islands']['retired_pct']:.1f}% retired)")
+    todo_pct = ctx["todo"]["pct"]
+    todo_pct_s = f"{todo_pct:.1f}%" if todo_pct is not None else "n/a"
     lines.append(f"- TODO: {ctx['todo']['done']} / {ctx['todo']['total']} "
-                 f"({ctx['todo']['pct']:.1f}% [x]); flags: "
+                 f"({todo_pct_s} [x]); flags: "
                  f"{ctx['flags']['keep']} permanent, "
                  f"{ctx['flags']['retire']} slated for retirement")
     lines.append(f"- Fleet: {ctx['commits']['commits_24h']} commits / 24h; "
@@ -3905,6 +3976,23 @@ def render_md(ctx: dict) -> str:
         lines.append(
             f"- {t['id']}: {t.get('priority', 'n/a')} - {len(rc_bits)} "
             f"slices [{', '.join(rc_bits) if rc_bits else 'complete'}]")
+    open_items = ctx.get("todo", {}).get("open_items", []) or []
+    lines += ["",
+              "## Open & Distant TODOs (UNSTARTED)",
+              "",
+              f"{len(open_items)} unchecked items in TODO.md, "
+              "tracked as UNSTARTED.",
+              ""]
+    grouped_md: dict[str, list[str]] = {}
+    for item in open_items:
+        grouped_md.setdefault(
+            str(item.get("section", "General") or "General"),
+            []).append(str(item.get("title", "")))
+    for sec, titles in grouped_md.items():
+        lines.append(f"- {sec}:")
+        for title in titles:
+            lines.append(f"  - [UNSTARTED] {title}")
+    lines.append("")
     lines += ["",
               "## Recent master Landings",
               ""]

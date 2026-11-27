@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `d3874bec5` - master - Generated 2026-11-27 08:25 UTC.
+HEAD `5ce16812d` - master - Generated 2026-11-27 08:30 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 18 dirs (97.2% retired)
 - TODO: 138 / 164 (84.1% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 212 commits / 24h; 22 worktrees tracked
+- Fleet: 209 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 212 commits; 7d: 635; 14d: 945; 28d: 1722; 56d: 4922; Since 2026-08-20: 7,418 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 209 commits; 7d: 636; 14d: 946; 28d: 1723; 56d: 4923; Since 2026-08-20: 7,419 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -59,8 +59,45 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 - flagship-apps: P2 - 3 slices [M 30m, M 90m, M 120m]
 - dependent-haskell: P2 - 0 slices [complete]
 
+## Open & Distant TODOs (UNSTARTED)
+
+21 unchecked items in TODO.md, tracked as UNSTARTED.
+
+- Compiler driver:
+  - [UNSTARTED] §5 In-Tree Pure-Haskell Backend Integration & `JSTG 2.3 → MSTG 3.0` (Managed STG) Transition (queued strictly after Waves 22–26 stabilize...
+- JVM backend performance experiments & ADR amendments:
+  - [UNSTARTED] Fix `copyAddrToAddr#` span bounds bug in NoFib `fannkuch-redux` (`MallocOps.java`)
+  - [UNSTARTED] Wave 29 (Zero-Overhead RTS Fast Paths — Split `Fiber.pushContinuation`, $O(1)$ `lowestCatchRsp` Unwind, Lock-Free Uncontended `MVar`/`STM`...
+  - [UNSTARTED] Wave 32 (Fault-Reverting `OptimisticEval` — Runtime Force-Rate Speculative Thunk Elision) (`OptimisticEval.java`, `Thunk.java`...
+  - [UNSTARTED] Wave 33 (Graal Partial Escape Analysis, Project Valhalla `value class` Flattened `Con`/`Pap` `ValhallaValueCarriers.java`, & Leyden Tier-4...
+  - [UNSTARTED] Wave 41 (Creative General Lazy-Haskell Breakthroughs — Breaking the Thunk, `Fiber`-Escape, & Megamorphic `eval` Walls Without Overfitting —...
+  - [UNSTARTED] Extended Real-World Haskell Benchmark Suite (`benchmarks/suite/tier5/` — Layers 1 & 2, measurement gated strictly until `< 2.0×` across the...
+- Multi-Target Managed Backend Track: `MSTG 3.0` (*Managed STG*) & CLR Target (`clr-unknown-net10-ghc`):
+  - [UNSTARTED] Phase 0 (`JSTG 2.3 → MSTG 3.0` Managed STG & Composable `opt :: MSTG -> MSTG` (`Mstg2Mstg`) Transformer Pipeline — benefits JVM, CLR, LLVM...
+  - [UNSTARTED] Phase 3 (`[SuppressGCTransition]` Native C FFI, `clr-unknown-net10-ghc` Driver, Cabal `clr-sources`, Warm Daemon, & Perf Dashboard...
+  - [UNSTARTED] Phase 4 (NoFib-114, Upstream GHC Testsuite, Self-Hosted `ghc.dll`, & `.NET NativeAOT` `clr-unknown-net10-aot-ghc`)
+- Lofty Compiler Architecture Goals:
+  - [UNSTARTED] Zero-Temp-File In-Memory Compiler Pipeline, `-dynamic-too` Abolition, & Zero-Copy `mmap` Package Interface/Atom Packs (`.pkg-cas` —...
+  - [UNSTARTED] Sub-Millisecond Content-Addressed Language Server (`ghcd --lsp`), Zero-Deopt Lazy/Time-Travel Debug Server (`ghcd --dap`), & Agent-Native...
+- Upstream / Stable-GHC Native Backend Track: ARMv7-A & z/Linux `s390x` Native Code Generators (`-fasm`):
+  - [UNSTARTED] ARMv7-A (A32) Native Code Generator for GHC (`GHC.CmmToAsm.ARM32.`, `HARD` / `SOFTFP` / `SOFT` ABIs, & ARM↔Thumb-2 Interworking)
+  - [UNSTARTED] z/Linux `s390x` Native Code Generator (`-fasm` `GHC.CmmToAsm.S390X.` & `MSTG 3.0 -> s390x` Direct Big-Endian `ELF64` `EM_S390`) (low...
+- Pre-Release Cleanup & Hardening:
+  - [UNSTARTED] Industrial-Grade Upstream-GHC Consolidation, `native-hs/` Island Retirement, Totality/`Note [...]` Gate, & Adversarial Qualification...
+  - [UNSTARTED] Flag Sprawl Audit & Branch Simplification (`-Dghcjvm.`, compiler `-f` toggles, & experimental ISO/wave switches)
+  - [UNSTARTED] Massive Stackage 9.14 Snapshot Build & Differential Package Test-Suite Conformance Campaign (`native-hs/stackage-conformance/`...
+  - [UNSTARTED] End-to-End Demo Highlights & Flagship Application Suite (`ghcup`, `cabal-install`, `pandoc`, `simplex-chat`, `cardano-node`, `alex`...
+- Ambitious Goals:
+  - [UNSTARTED] Dependent Haskell (` (strictly isolated add-on branch `feat/dependent-haskell-slice1` — NEVER merge into `master`)
+- Upstream Rebase & Low-Friction Maintainability:
+  - [UNSTARTED] Additive-First GHC Customisations & Low-Friction Upstream Rebase Discipline
+- High-Fidelity Packaging & Multi-Platform Distribution:
+  - [UNSTARTED] Production-Grade Multi-Platform Distribution & Package Repositories
+
+
 ## Recent master Landings
 
+- `5ce16812d` 2026-11-27 17:26 [GEN] chore(dashboard): full-scale horizontally scrollable taller Gantt + right-aligned SVG moon/sun theme button
 - `d3874bec5` 2026-11-27 17:09 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin optasm-j8 10,796-test run
 - `bb891203e` 2026-11-27 17:07 [STACKAGE] feat(gantt): self-calibrating model + afternoon calibration sync + record CLI
 - `b7c1be510` 2026-11-27 16:47 [CAS/IR] feat(pkg-cas): Slice 7 incremental transitive dep cache and lock-free read validation
@@ -96,7 +133,6 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 - `14108425f` 2026-11-27 13:36 [CAS/IR] chore(integrate): reconcile cas-ghc-lib docstring, remove got-info-table, pin 21b baseline
 - `f99e3e869` 2026-11-27 13:24 [CONSOLIDATION] feat(fold,22-1B): fold boot/metadata into driver, core-sem-cas into mstg
 - `04f4fb360` 2026-11-27 13:26 [GEN] test(dashboard): verify 5-segment forward-entry S-bend connectors in GanttZeroOverlapAndArrowsTest
-- `46f0ccb08` 2026-11-27 13:26 [GEN] chore(dashboard): S-bend Gantt arrows when pred end == succ start + animated [////] stripes on IN_FLIGHT bars
 
 ## Dependency Graph
 
@@ -155,7 +191,7 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 20.0h (done ~2026-11-28 04:25 UTC); total work: 46.4h; effective parallelism: 2.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 20.0h (done ~2026-11-28 04:30 UTC); total work: 46.4h; effective parallelism: 2.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calibrated ETA ~14.7h.
 
@@ -179,6 +215,7 @@ Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calib
 
 ## Recent master Landings
 
+- `5ce16812d` 2026-11-27 17:26 [GEN] chore(dashboard): full-scale horizontally scrollable taller Gantt + right-aligned SVG moon/sun theme button
 - `d3874bec5` 2026-11-27 17:09 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin optasm-j8 10,796-test run
 - `bb891203e` 2026-11-27 17:07 [STACKAGE] feat(gantt): self-calibrating model + afternoon calibration sync + record CLI
 - `b7c1be510` 2026-11-27 16:47 [CAS/IR] feat(pkg-cas): Slice 7 incremental transitive dep cache and lock-free read validation
@@ -214,7 +251,6 @@ Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calib
 - `14108425f` 2026-11-27 13:36 [CAS/IR] chore(integrate): reconcile cas-ghc-lib docstring, remove got-info-table, pin 21b baseline
 - `f99e3e869` 2026-11-27 13:24 [CONSOLIDATION] feat(fold,22-1B): fold boot/metadata into driver, core-sem-cas into mstg
 - `04f4fb360` 2026-11-27 13:26 [GEN] test(dashboard): verify 5-segment forward-entry S-bend connectors in GanttZeroOverlapAndArrowsTest
-- `46f0ccb08` 2026-11-27 13:26 [GEN] chore(dashboard): S-bend Gantt arrows when pred end == succ start + animated [////] stripes on IN_FLIGHT bars
 
 ## Remote Hosts
 
