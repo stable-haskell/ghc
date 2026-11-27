@@ -1678,10 +1678,17 @@ class GanttZeroOverlapAndArrowsTest(unittest.TestCase):
                 testcase.assertEqual(
                     d.count("L"), 1,
                     f"same-row connector must be straight: {d}")
+            elif x1 - x0 < 12.0:
+                testcase.assertEqual(
+                    d.count("L"), 5, f"tight S-bend must have 5 segments: {d}")
+                testcase.assertIn(f"L{x0 + 8.0:.1f},{y0:.1f}", d,
+                                  f"S-bend must exit right: {d}")
+                testcase.assertIn(f"L{x1 - 8.0:.1f},{y1:.1f}", d,
+                                  f"S-bend must enter left-to-right: {d}")
             else:
                 testcase.assertEqual(
                     d.count("L"), 3, f"elbow must have 3 segments: {d}")
-                mid = x0 + min(12.0, max(4.0, (x1 - x0) / 2.0))
+                mid = x0 + min(12.0, (x1 - x0) / 2.0)
                 testcase.assertIn(f"L{mid:.1f},{y0:.1f}", d,
                                   f"elbow must hug the predecessor bar: {d}")
 
