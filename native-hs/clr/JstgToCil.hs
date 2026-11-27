@@ -1717,8 +1717,11 @@ primTable = Map.fromList $
   ] ++
   [ (name, (TFloat64, shape))
   | (names, shape) <-
-      [ (["plusDouble#", "addDouble", "plusFloat#"], PArith IAdd)
-      , (["minusDouble#", "subDouble", "minusFloat#"], PArith ISub)
+      -- Pinned GHC 9.14 spells 'Double#' addition/subtraction '+##'
+      -- and '-##' (the wordish 'plusDouble#' family is legacy-only);
+      -- CIL 'add'/'sub' implement IEEE-754 double arithmetic.
+      [ (["plusDouble#", "addDouble", "plusFloat#", "+##"], PArith IAdd)
+      , (["minusDouble#", "subDouble", "minusFloat#", "-##"], PArith ISub)
       , (["timesDouble#", "mulDouble", "timesFloat#", "*##"], PArith IMul)
       , (["divideDouble#", "divDouble", "divideFloat#", "/##"], PArith IDiv)
       , (["negateDouble#", "negateFloat#"], PNeg)
@@ -3160,7 +3163,18 @@ lowerStatefulOp name reps args = do
         (Ast.AstLitArg Ast.NullAddrLiteral : rest) -> (reverse rest, True)
         _ -> (args, False)
   lowered <- mapM lowerArg vals
-  (mode, ty, code) <- case statefulCode name lowered of
+  -- See Note [Canonical Integer Bitwise and Addition]: the boxed
+  -- 'Integer' truncations take 'IS'\/'IP'\/'IN' cells, so unbox to
+  -- the carrier lane before the primop table (carrier-typed inputs
+  -- pass through unchanged, preserving existing behavior).
+  lowered' <- case (name, lowered) of
+    (n, [v])
+      | n `elem` [ "integerToInt#", "integerToWord#"
+                 , "integerToInt64#", "integerToWord64#" ] -> do
+          u <- unboxInteger v
+          return [(TClass ghcBigNatRef, u)]
+    _ -> return lowered
+  (mode, ty, code) <- case statefulCode name lowered' of
     Left _ -> do
       (ty', code') <- lowerPrimStub name reps lowered hadNull
       return (AlreadyPaired, ty', code')
@@ -5029,6 +5043,11 @@ data CanonBuiltin
   | CanonReadEither
   | CanonDivZeroError
   | CanonOverflowError
+  | CanonIntegerAdd
+  | CanonIntegerAnd
+  | CanonIntegerOr
+  | CanonIntegerXor
+  | CanonIntegerTruncate
   deriving (Eq, Show)
 
 -- | Match a call against the canonical builtin table (see Note
@@ -5102,6 +5121,31 @@ matchCanonBuiltin fun args =
       _) -> Just CanonDivZeroError
     (Just "ghc-internal", Just "GHC.Internal.Real", "overflowError",
       _) -> Just CanonOverflowError
+    -- See Note [Canonical Integer Bitwise and Addition]: the boxed
+    -- 'Integer' entry points that survive @-O2@ in 'Integer'-bitwise
+    -- canonical code. Matching is exact on identity and arity (two
+    -- 'Integer' arguments); anything else falls through to the
+    -- honest external-call refusal.
+    (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerAdd",
+      [_, _]) -> Just CanonIntegerAdd
+    (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerAnd",
+      [_, _]) -> Just CanonIntegerAnd
+    (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerOr",
+      [_, _]) -> Just CanonIntegerOr
+    (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerXor",
+      [_, _]) -> Just CanonIntegerXor
+    -- See Note [Canonical Integer Bitwise and Addition]: the boxed
+    -- 'Integer' truncations that survive @-O2@. Each takes exactly
+    -- one 'Integer' argument; anything else falls through to the
+    -- honest external-call refusal.
+    (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerToInt#",
+      [_]) -> Just CanonIntegerTruncate
+    (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerToWord#",
+      [_]) -> Just CanonIntegerTruncate
+    (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerToInt64#",
+      [_]) -> Just CanonIntegerTruncate
+    (Just "ghc-internal", Just "GHC.Internal.Bignum.Integer", "integerToWord64#",
+      [_]) -> Just CanonIntegerTruncate
     _ -> Nothing
   where
     isDictVar p (Ast.AstVar v) = p v
@@ -5130,6 +5174,317 @@ lowerCanonBuiltin builtin args = case builtin of
   CanonReadEither -> lowerReadEither args
   CanonDivZeroError -> lowerDivError "divZeroError" args
   CanonOverflowError -> lowerDivError "overflowError" args
+  CanonIntegerAdd -> lowerIntegerBinOp "integerAdd" bigNatAdd args
+  CanonIntegerAnd -> lowerIntegerBinOp "integerAnd" bigNatAnd args
+  CanonIntegerOr -> lowerIntegerBinOp "integerOr" bigNatOr args
+  CanonIntegerXor -> lowerIntegerBinOp "integerXor" bigNatXor args
+  CanonIntegerTruncate -> lowerIntegerTruncate args
+
+-- Note [Canonical Integer Bitwise and Addition]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Boxed 'Integer' arithmetic that survives @-O2@ in canonical code
+-- ('GHC.Internal.Bignum.Integer' 'integerAdd', 'integerAnd',
+-- 'integerOr', 'integerXor', each applied to exactly two 'Integer'
+-- arguments) lowers through the canonical 'Integer' lane: unbox
+-- both 'IS'\/'IP'\/'IN' 'ConData' cells to signed 'GhcBigNat'
+-- carriers ('unboxInteger'), apply the RTS method ('BigNatAdd',
+-- 'BigNatAnd', 'BigNatOr', 'BigNatXor'), and rebox the carrier to a
+-- normalized 'IS'\/'IP'\/'IN' cell ('reboxInteger'). The RTS carrier
+-- is a signed bignum whose Haskell-'Integer' oracle semantics
+-- ('CilSimOracle' applies '(+)', '(.&.)', '(.|.)', 'xor' on
+-- 'Integer') match GHC's two's-complement bitwise specification
+-- exactly, so the lane round-trip is semantics-preserving: small
+-- results rebox to 'IS' (zero is always 'IS' @0@), large results to
+-- 'IP'\/'IN' with a limb buffer built by the same 'GhcByteArray'
+-- machinery every 'ByteArray#' use goes through, and reboxed cells
+-- share their layout with generic constructor lowering by
+-- construction (same field sites, same spill shape). Tags resolve
+-- from the linked table with canonical fallbacks (@IS 1@, @IP 2@,
+-- @IN 3@, mirroring the LLVM backend): a fallback tag is never
+-- observed by discrimination, since any alternative naming the
+-- constructor needs its table row to lower. Carrier-typed
+-- inputs (unboxed 'BigNat#' producers) pass through 'unboxInteger'
+-- unchanged; anything else (a non-cell, non-carrier lane, an
+-- unexpected constructor layout, or any other arity) fails closed
+-- instead of emitting a dangling external call. Any other
+-- 'Bignum.Integer' entry point (shifts, 'integerComplement',
+-- comparisons other than the primop lane, conversions outside the
+-- truncation family, ...) still refuses loudly through the general
+-- external-call path.
+intISKey, intIPKey, intINKey :: String
+intISKey = "ghc-internal.GHC.Internal.Bignum.Integer.IS"
+intIPKey = "ghc-internal.GHC.Internal.Bignum.Integer.IP"
+intINKey = "ghc-internal.GHC.Internal.Bignum.Integer.IN"
+
+-- | Canonical 'IS'\/'IP'\/'IN' tags. GHC's 'Integer' type carries
+-- declaration-order tags (@IS 1@, @IP 2@, @IN 3@, stable across GHC
+-- versions); the linked table carries the exact tags whenever the
+-- program names the constructor, and the fallback applies only when
+-- it does not (mirroring the LLVM backend's constructor fallbacks).
+-- A fallback tag is never observed by discrimination: any case
+-- alternative naming the constructor needs its table row to lower,
+-- so fallback-tagged cells only ever flow through code that never
+-- discriminates them (they are produced solely by 'reboxInteger').
+intISTag, intIPTag, intINTag :: Integer
+intISTag = 1
+intIPTag = 2
+intINTag = 3
+
+-- | Constructor tag from the linked table with the canonical
+-- fallback (see Note [Canonical Integer Bitwise and Addition]).
+intConTag :: String -> Integer -> Lower Integer
+intConTag key fb = conTagOr fb key
+
+-- | Assert a constructor's single-field lane (see Note [Canonical
+-- Integer Bitwise and Addition]): when the linked table names the
+-- constructor, the lane follows deterministically
+-- ('assignConLanes'), so anything unexpected is a loud refusal,
+-- never a guessed field read. When the table omits it, the
+-- canonical layout is assumed (@IS Int#@ in 'x0', @IP\/IN
+-- ByteArray#@ in 'r0', exactly GHC's definitions): nothing in the
+-- link unit can construct or match an unlisted constructor, so the
+-- assumption is unobservable except through 'reboxInteger' cells,
+-- which are built to that same layout.
+assertConLane :: String -> ConLane -> Lower ()
+assertConLane key want = do
+  env <- askEnv
+  case Map.lookup key (leCons env) of
+    Nothing -> return ()
+    Just (ConFields _ reps) ->
+      case assignConLanes key reps of
+        Left err -> throwL err
+        Right [lane] | lane == want -> return ()
+        _ -> throwL ("unexpected Integer constructor layout: " ++ key)
+    Just _ ->
+      throwL ("Integer constructor is not a field constructor: " ++ key)
+
+-- | Unbox a boxed 'Integer' to a 'GhcBigNat' carrier left on the
+-- stack (see Note [Canonical Integer Bitwise and Addition]).
+-- Carrier-typed inputs pass through; 'ConData' cells discriminate
+-- their tag ('IS' reads the 'x0' word lane, 'IP'\/'IN' fold the
+-- 'r0' buffer limbs with 'foldLimbs', negated for 'IN'); anything
+-- else throws a loud refusal.
+unboxInteger :: (CilType, [CilInstr]) -> Lower [CilInstr]
+unboxInteger (TClass r, code)
+  | r == ghcBigNatRef = return code
+  | r == conDataRef = unboxCell code
+  | otherwise =
+      throwL "integer operation needs an Integer cell or carrier"
+unboxInteger (TObject, code) =
+  unboxCell (code ++ [ICastClass (TClass conDataRef)])
+unboxInteger _ =
+  throwL "integer operation needs an Integer cell or carrier"
+
+-- | Unbox a 'ConData' cell (code leaves the cell on the stack) to a
+-- carrier left on the stack (see Note [Canonical Integer Bitwise
+-- and Addition]). 'IS' reads the 'x0' word lane; 'IP'\/'IN' fold
+-- the 'r0' buffer limbs (Horner accumulation from the top limb
+-- down, so no per-limb shift amount is ever computed; each limb
+-- word reinterprets as unsigned, adding @2^64@ when negative),
+-- negated for 'IN' through 'BigNatSub'; any other tag throws
+-- instead of fabricating a value. The buffer length must be whole
+-- words; every loop runs on an 'Int32' counter ('Int64' conditions
+-- only flow through 'IClt' plus 'IBrTrue', never through 64-bit
+-- branch opcodes).
+unboxCell :: [CilInstr] -> Lower [CilInstr]
+unboxCell cellCode = do
+  assertConLane intISKey (LaneX 0)
+  assertConLane intIPKey (LaneR 0)
+  assertConLane intINKey (LaneR 0)
+  isTag <- intConTag intISKey intISTag
+  ipTag <- intConTag intIPKey intIPTag
+  inTag <- intConTag intINKey intINTag
+  cellSlot <- freshSlot TObject
+  bufSlot <- freshSlot TObject
+  lenSlot <- freshSlot TInt64
+  nSlot <- freshSlot TInt32
+  iSlot <- freshSlot TInt32
+  accSlot <- freshSlot (TClass ghcBigNatRef)
+  limbSlot <- freshSlot (TClass ghcBigNatRef)
+  twoSlot <- freshSlot (TClass ghcBigNatRef)
+  isL <- freshLabel "canon$intIs"
+  ipL <- freshLabel "canon$intIp"
+  inL <- freshLabel "canon$intIn"
+  doneL <- freshLabel "canon$intDone"
+  badL <- freshLabel "canon$intBad"
+  loopL1 <- freshLabel "canon$intFoldLoop"
+  foldDoneL1 <- freshLabel "canon$intFoldDone"
+  nonNegL1 <- freshLabel "canon$intFoldNonNeg"
+  joinL1 <- freshLabel "canon$intFoldJoin"
+  loopL2 <- freshLabel "canon$intFoldLoop"
+  foldDoneL2 <- freshLabel "canon$intFoldDone"
+  nonNegL2 <- freshLabel "canon$intFoldNonNeg"
+  joinL2 <- freshLabel "canon$intFoldJoin"
+  let is32 t = ILdcI4 (fromInteger t :: Int32)
+      setupBig =
+        [ ILdLoc cellSlot, ILdFld (conDataRLanes !! 0), IStLoc bufSlot
+        , ILdLoc bufSlot, ICall byteArrayGetLen, IConv ConvI8
+        , IStLoc lenSlot
+        , ILdLoc lenSlot, ILdcI8 7, IAnd, IBrTrue badL
+        , ILdLoc lenSlot, ILdcI8 3, IShr, IConv ConvI4, IStLoc nSlot
+        , ILdLoc nSlot, IStLoc iSlot
+        , ILdcI8 0, ICall bigNatFromInt64, IStLoc accSlot
+        , ILdcI8 1, ICall bigNatFromInt64
+        , ILdcI8 64, ICall bigNatShiftL, IStLoc twoSlot
+        ]
+      foldFrag loopL foldDoneL nonNegL joinL =
+        [ ILabel loopL
+        , ILdLoc iSlot, ILdcI4 0, IBle foldDoneL
+        , ILdLoc bufSlot
+        , ILdLoc iSlot, ILdcI4 1, ISub, IDup, IStLoc iSlot
+        , IConv ConvI8, ICall byteArrayGetWord
+        , IDup, ILdcI8 0, IClt, IBrFalse nonNegL
+        , ILdLoc twoSlot, ICall bigNatAdd, IBr joinL
+        , ILabel nonNegL
+        , ILabel joinL
+        , ICall bigNatFromInt64, IStLoc limbSlot
+        , ILdLoc accSlot, ILdcI8 64, ICall bigNatShiftL
+        , ILdLoc limbSlot, ICall bigNatAdd, IStLoc accSlot
+        , IBr loopL
+        , ILabel foldDoneL, ILdLoc accSlot
+        ]
+  return $
+    cellCode ++ [IStLoc cellSlot]
+    ++ [ILdLoc cellSlot, ILdFld conDataTagSite, is32 isTag, IBeq isL]
+    ++ [ILdLoc cellSlot, ILdFld conDataTagSite, is32 ipTag, IBeq ipL]
+    ++ [ILdLoc cellSlot, ILdFld conDataTagSite, is32 inTag, IBeq inL]
+    ++ [ILabel badL] ++ throwExn "canonical integer: not an IS/IP/IN cell"
+    ++ [ILabel isL
+       , ILdLoc cellSlot, ILdFld (conDataXLanes !! 0)
+       , ICall bigNatFromInt64, IBr doneL]
+    ++ [ILabel ipL] ++ setupBig
+    ++ foldFrag loopL1 foldDoneL1 nonNegL1 joinL1 ++ [IBr doneL]
+    ++ [ILabel inL] ++ setupBig
+    ++ foldFrag loopL2 foldDoneL2 nonNegL2 joinL2
+    ++ [ IStLoc accSlot
+       , ILdcI8 0, ICall bigNatFromInt64
+       , ILdLoc accSlot, ICall bigNatSub, IBr doneL ]
+    ++ [ILabel doneL]
+
+-- | Rebox a carrier (code leaves it on the stack) to a normalized
+-- 'IS'\/'IP'\/'IN' cell left on the stack (see Note [Canonical
+-- Integer Bitwise and Addition]). Exact when the carrier round-trips
+-- through 'Int64' (so zero is always 'IS' @0@), otherwise limbs
+-- export through 'BigNatToInt64'\/'BigNatShiftR' into a fresh
+-- 'GhcByteArray' with the 'IP'\/'IN' tag by sign; the export loop
+-- provably runs at least once (anything reaching it has magnitude
+-- @>= 2^63@). Cell layout mirrors generic constructor lowering (the
+-- same 'ConData' field sites plus an empty spill array), so reboxed
+-- cells discriminate exactly like constructed ones.
+reboxInteger :: [CilInstr] -> Lower [CilInstr]
+reboxInteger carrierCode = do
+  isTag <- intConTag intISKey intISTag
+  ipTag <- intConTag intIPKey intIPTag
+  inTag <- intConTag intINKey intINTag
+  cSlot <- freshSlot (TClass ghcBigNatRef)
+  loSlot <- freshSlot TInt64
+  backSlot <- freshSlot (TClass ghcBigNatRef)
+  zeroSlot <- freshSlot (TClass ghcBigNatRef)
+  magSlot <- freshSlot (TClass ghcBigNatRef)
+  tSlot <- freshSlot (TClass ghcBigNatRef)
+  mSlot <- freshSlot (TClass ghcBigNatRef)
+  nSlot <- freshSlot TInt32
+  iSlot <- freshSlot TInt32
+  bufSlot <- freshSlot (TClass byteArrayRef)
+  tagSlot <- freshSlot TInt32
+  smallL <- freshLabel "canon$intSmall"
+  bigL <- freshLabel "canon$intBig"
+  negL <- freshLabel "canon$intNeg"
+  magL <- freshLabel "canon$intMag"
+  doneL <- freshLabel "canon$intReboxDone"
+  countL <- freshLabel "canon$intCount"
+  countDoneL <- freshLabel "canon$intCountDone"
+  fillL <- freshLabel "canon$intFill"
+  fillDoneL <- freshLabel "canon$intFillDone"
+  let is32 t = ILdcI4 (fromInteger t :: Int32)
+      conCell tagCode payload =
+        tagCode
+        ++ [ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0]
+        ++ payload ++ replicate 7 ILdNull
+        ++ [ILdcI4 0, INewArr TObject]
+        ++ [INewObj conDataCtor]
+  return $
+    carrierCode ++ [IStLoc cSlot]
+    ++ [ILdcI8 0, ICall bigNatFromInt64, IStLoc zeroSlot]
+    ++ [ILdLoc cSlot, ICall bigNatToInt64, IStLoc loSlot]
+    ++ [ILdLoc loSlot, ICall bigNatFromInt64, IStLoc backSlot]
+    ++ [ ILdLoc backSlot, ILdLoc cSlot, ICall bigNatCmp
+       , ILdcI4 0, ICeq, IBrTrue smallL, IBr bigL ]
+    ++ [ILabel smallL]
+    ++ conCell [is32 isTag] [ILdLoc loSlot]
+    ++ [IBr doneL]
+    ++ [ ILabel bigL
+       , ILdLoc cSlot, ILdLoc zeroSlot, ICall bigNatCmp
+       , ILdcI4 0, IClt, IBrTrue negL
+       , ILdLoc cSlot, IStLoc magSlot, is32 ipTag, IStLoc tagSlot
+       , IBr magL
+       , ILabel negL
+       , ILdLoc zeroSlot, ILdLoc cSlot, ICall bigNatSub
+       , IStLoc magSlot, is32 inTag, IStLoc tagSlot
+       , ILabel magL
+       , ILdLoc magSlot, IStLoc tSlot
+       , ILdLoc magSlot, IStLoc mSlot
+       , ILdcI4 0, IStLoc nSlot
+       , ILabel countL
+       , ILdLoc tSlot, ILdLoc zeroSlot, ICall bigNatCmp
+       , ILdcI4 0, ICeq, IBrTrue countDoneL
+       , ILdLoc tSlot, ILdcI8 64, ICall bigNatShiftR, IStLoc tSlot
+       , ILdLoc nSlot, ILdcI4 1, IAdd, IStLoc nSlot
+       , IBr countL
+       , ILabel countDoneL
+       , ILdLoc nSlot, ILdcI4 3, IShl, ICall byteArrayNew
+       , IStLoc bufSlot
+       , ILdcI4 0, IStLoc iSlot
+       , ILabel fillL
+       , ILdLoc iSlot, ILdLoc nSlot, IClt, IBrFalse fillDoneL
+       , ILdLoc bufSlot
+       , ILdLoc iSlot, IConv ConvI8
+       , ILdLoc mSlot, ICall bigNatToInt64
+       , ICall byteArraySetWord
+       , ILdLoc mSlot, ILdcI8 64, ICall bigNatShiftR, IStLoc mSlot
+       , ILdLoc iSlot, ILdcI4 1, IAdd, IStLoc iSlot
+       , IBr fillL
+       , ILabel fillDoneL]
+    ++ conCell [ILdLoc tagSlot] [ILdLoc bufSlot]
+    ++ [IBr doneL]
+    ++ [ILabel doneL]
+
+-- | Lower a boxed 'Integer' binary operation (see Note [Canonical
+-- Integer Bitwise and Addition]): unbox both sides, apply the RTS
+-- method, and rebox. The result rides the object lane holding the
+-- normalized 'ConData' cell.
+lowerIntegerBinOp :: String -> CallSite -> [Ast.AstArg]
+  -> Lower (CilType, [CilInstr])
+lowerIntegerBinOp _what site [aA, bA] = do
+  (aTy, aCode) <- lowerArg aA
+  (bTy, bCode) <- lowerArg bA
+  aSlot <- freshSlot (TClass ghcBigNatRef)
+  bSlot <- freshSlot (TClass ghcBigNatRef)
+  cSlot <- freshSlot (TClass ghcBigNatRef)
+  ua <- unboxInteger (aTy, aCode)
+  ub <- unboxInteger (bTy, bCode)
+  cell <- reboxInteger [ILdLoc cSlot]
+  return
+    ( TObject
+    , ua ++ [IStLoc aSlot]
+      ++ ub ++ [IStLoc bSlot]
+      ++ [ILdLoc aSlot, ILdLoc bSlot, ICall site, IStLoc cSlot]
+      ++ cell
+    )
+lowerIntegerBinOp what _ _ =
+  throwL (what ++ " needs exactly two Integer arguments")
+
+-- | Lower a boxed 'Integer' truncation (see Note [Canonical Integer
+-- Bitwise and Addition]): unbox to the carrier lane and truncate
+-- through 'BigNatToInt64', riding the 'Int64' lane exactly like the
+-- primop 'bnToWord' family.
+lowerIntegerTruncate :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerIntegerTruncate [aA] = do
+  (aTy, aCode) <- lowerArg aA
+  u <- unboxInteger (aTy, aCode)
+  return (TInt64, u ++ [ICall bigNatToInt64])
+lowerIntegerTruncate _ =
+  throwL "integer truncation needs exactly one Integer argument"
 
 -- Note [Canonical Object-Lane Boxing]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -21,12 +21,20 @@
 --   backedge value per tail-call site) and tail self-calls become
 --   branches to the header instead of calls. Non-tail recursion stays
 --   a direct call, which is always correct.
+-- * Every other tail-position call carries a tail marker: uniform
+--   signatures lower to @musttail@, all remaining direct calls,
+--   closure dispatches (whose tail-mode arms return directly) and
+--   apply trampolines carry @tail@ (see Note [Tail-Call Fastcc
+--   Continuation Jumps]), so direct self/mutual tail recursion holds
+--   O(1) native stack at any depth.
 -- * Nullary closures (thunks and top-level constructor RHSs) are
 --   allocated once as typed fat-slot heap objects ('objType') and
 --   memoized: the first @case@ on one calls @mstg.forceThunk ::
---   ptr (ptr, ptr)@, which evaluates the uniform @ptr (ptr, ptr)@ code
---   function (heap object, then the forwarded '%cap')
---   once and updates the object tag to indirection. Sharing is by
+--   ptr (ptr, ptr)@, which blackholes the object ('bhTag', see Note
+--   [Thunk Blackholing and Update Frames]), evaluates the uniform
+--   @ptr (ptr, ptr)@ code function (heap object, then the forwarded
+--   '%cap') once and updates the object tag to indirection; forcing
+--   a blackholed object aborts (@<<loop>>@). Sharing is by
 --   single allocation. Thunk code always returns a WHNF object
 --   pointer (heap references are entered before returning, so a thunk
 --   never evaluates to another thunk); the forcer is single-step.
@@ -203,6 +211,14 @@ indTag = -1
 -- so forcing a function value is identity.
 funTag :: Integer
 funTag = -3
+
+-- | Black-hole tag: written by 'mstg.forceThunk' on entry to a thunk
+-- under evaluation and replaced by the indirection tag on completion
+-- (see Note [Thunk Blackholing and Update Frames]). Disjoint from
+-- every other tag, so no existing tag switch can observe it: the
+-- only path that reads it aborts the program deterministically.
+bhTag :: Integer
+bhTag = -4
 
 -- | Keep letters, digits and a few GHC/LLVM-friendly symbols; escape
 -- everything else deterministically so mangled names are stable.
@@ -738,6 +754,10 @@ rtsInterface = Map.fromList
   , entry "mstg.integerPow" TyPtr [TyPtr, i64] CCFast
   , entry "mstg.integerPowLoop" TyPtr [TyPtr, TyPtr, i64] CCFast
   , entry "mstg.integerGcd" TyPtr [TyPtr, TyPtr] CCFast
+  , entry "mstg.integerBitwise" TyPtr [TyPtr, TyPtr, i64] CCFast
+  , entry "mstg.integerBitwiseLoop" TyVoid
+      [TyPtr, TyPtr, TyPtr, i64, i64] CCFast
+  , entry "mstg.integerNegateBuf" i64 [TyPtr, i64, i64] CCFast
   , entry "mstg.ratioReduce" (TyStruct False [TyPtr, TyPtr])
       [TyPtr, TyPtr] CCFast
   , entry "mstg.ratioPercent" (TyStruct False [TyPtr, TyPtr])
@@ -1198,6 +1218,9 @@ builtinInferredType callee
       Just [TyStruct False [TyPtr, TyPtr]]
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerNe" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerGe" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerAnd" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerOr" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerXor" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerToInt#" = Just [i64]
   | isBaseFn callee "GHC.Internal.Real" "$w$spowImpl1" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Real" "$w$s%" =
@@ -1333,14 +1356,34 @@ coerceTo (val, from) to
 -- * Calls, heap objects, thunks, strings
 -- ---------------------------------------------------------------------------
 
+-- | Demote a tail call to a plain call when it would carry a
+-- caller-stack address. A @tail@/@musttail@ call lets the backend
+-- reuse the caller's stack frame, so the packed @%overflow@ struct --
+-- caller-allocated by 'buildOverflowStruct' with 'alloca' -- would
+-- dangle: the callee's own frame setup (spills, fresh allocas)
+-- clobbers it before its entry loads run, misreading as
+-- clobbered-stack garbage. Spilling tail calls therefore always
+-- lower as plain calls; only register-only shapes keep their tail
+-- marker. Purely a codegen-safety demotion, never a semantics change
+-- (see Note [Tail-Call Fastcc Continuation Jumps]).
+tailKindFor :: Sig -> TailKind -> TailKind
+tailKindFor sig tk
+  | null (sigOverflow sig) = tk
+  | otherwise = case tk of
+      TailCall -> TailNone
+      TailMustTail -> TailNone
+      TailNone -> TailNone
+      TailNoTail -> TailNoTail
+
 -- | Direct call through the whole-module prototype table. When the
 -- callee is pinned in 'ctxProtos' (top-level functions, runtime and
 -- external symbols), the call uses exactly the authoritative
 -- 'TyFun' and refuses loudly on any drift; otherwise (locally
 -- outlined codes) it uses the call-site signature and the
 -- 'canonicalizeModule' post-pass pins it to the definition.
-directCall :: Ctx -> String -> Sig -> [LlvmValue] -> M LlvmValue
-directCall ctx name sig argVals = do
+directCall :: TailKind -> Ctx -> String -> Sig -> [LlvmValue] -> M LlvmValue
+directCall tk ctx name sig argVals = do
+  let tk' = tailKindFor sig tk
   (funTy, cc) <- case Map.lookup name (ctxProtos ctx) of
     Just proto -> do
       let wantTy = protoFuncType proto
@@ -1358,18 +1401,27 @@ directCall ctx name sig argVals = do
     Nothing -> pure (TyFun (sigRet sig) (sigParams sig) False, CCFast)
   if sigRet sig == TyVoid
     then do
-      _ <- emit (ICall TailNone cc funTy (ValGlobal name) argVals [])
+      _ <- emit (ICall tk' cc funTy (ValGlobal name) argVals [])
       pure (ValConstTy TyPtr ConstNull)
-    else emitV (ICall TailNone cc funTy (ValGlobal name) argVals [])
+    else emitV (ICall tk' cc funTy (ValGlobal name) argVals [])
 
 -- | Call a callee known by signature, coercing actuals to parameters.
 -- A leading '%cap' is forwarded (or rooted at 'capGlobalName'), and
 -- packed overflow arguments are materialized into a caller-allocated
 -- struct behind the trailing @ptr %overflow@ register parameter in
--- declaration order (deterministic on every target).
+-- declaration order (deterministic on every target). The 'TailKind'
+-- marks tail-position calls ('TailCall', returned to the caller)
+-- separately from value-position calls ('TailNone'); it is only ever
+-- an optimization hint, never a semantics change (see Note
+-- [Tail-Call Fastcc Continuation Jumps]).
 callWith
-  :: Ctx -> String -> Sig -> [(LlvmValue, LlvmType)] -> M (LlvmValue, LlvmType)
-callWith ctx name sig actuals = do
+  :: TailKind
+  -> Ctx
+  -> String
+  -> Sig
+  -> [(LlvmValue, LlvmType)]
+  -> M (LlvmValue, LlvmType)
+callWith tk ctx name sig actuals = do
   let full = sigUserRegs sig ++ sigOverflow sig
   if length actuals /= length full
     then
@@ -1386,7 +1438,7 @@ callWith ctx name sig actuals = do
       overflowPtr <- case sigOverflow sig of
         [] -> pure []
         _ -> (: []) <$> buildOverflowStruct sig overflowVals
-      val <- directCall ctx name sig (capVals ++ keptVals ++ overflowPtr)
+      val <- directCall tk ctx name sig (capVals ++ keptVals ++ overflowPtr)
       pure (val, sigRet sig)
   where
     coerceTo' (v, t) want = coerceTo (v, t) want
@@ -1770,32 +1822,33 @@ lowerArg arg = case arg of
 -- | Value-position application: direct @fastcc@ call through a global
 -- or a captured local function reference.
 lowerApp
-  :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
-lowerApp ctx callee args = do
+  :: TailKind -> Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
+lowerApp tk ctx callee args = do
   builtin <- lowerBuiltinApp ctx callee args
   case builtin of
     Just lowered -> pure lowered
-    Nothing -> lowerAppPlain ctx callee args
+    Nothing -> lowerAppPlain tk ctx callee args
 
 -- | Non-builtin application: direct @fastcc@ call through a global
--- or a captured local function reference.
+-- or a captured local function reference (see Note [Tail-Call
+-- Fastcc Continuation Jumps] for the 'TailKind' contract).
 lowerAppPlain
-  :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
-lowerAppPlain ctx callee args = do
+  :: TailKind -> Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
+lowerAppPlain tk ctx callee args = do
   found <- lookupEnv callee
   case found of
     Just (EVFun name sig freevals) -> do
       actuals <- mapM lowerArg args
-      callWith ctx name sig (freevals ++ actuals)
+      callWith tk ctx name sig (freevals ++ actuals)
     Just (EVVal fv ft)
-      | ft == TyPtr -> applyClosure ctx callee fv args
+      | ft == TyPtr -> applyClosure tk ctx callee fv args
     Just _ ->
       lowerFail
         ("MstgToLlvmBitcode: applied a non-function value: " ++ show callee)
     Nothing -> case lookup callee (ctxTops ctx) of
       Just (EVFun name sig freevals) -> do
         actuals <- mapM lowerArg args
-        callWith ctx name sig (freevals ++ actuals)
+        callWith tk ctx name sig (freevals ++ actuals)
       -- Cross-module direct call: the callee lives in another
       -- link-unit member. Its authoritative prototype comes from that
       -- member's interface ('docInterfaceProtos'); arity drift or a
@@ -1808,12 +1861,12 @@ lowerAppPlain ctx callee args = do
         -- apply exactly as for same-member calls.
         Just sig -> do
           actuals <- mapM lowerArg args
-          callWith ctx (mangleTop callee) sig actuals
+          callWith tk ctx (mangleTop callee) sig actuals
         Nothing -> case Map.lookup (mangleTop callee) (ctxExternal ctx) of
           Just proto
             | not (cfpVarArgs proto) -> do
                 actuals <- mapM lowerArg args
-                callWith ctx (mangleTop callee)
+                callWith tk ctx (mangleTop callee)
                   (Sig (cfpParams proto) (cfpRet proto) False []) actuals
             | otherwise ->
                 lowerFail
@@ -1917,32 +1970,39 @@ isUnitRet _ = False
 -- | Apply an unknown closure object to explicit actuals (see Note
 -- [First-Class Function Values]).
 applyClosure
-  :: Ctx -> AstIdent -> LlvmValue -> [AstArg] -> M (LlvmValue, LlvmType)
-applyClosure ctx callee fv args =
-  applyClosureOn ctx callee fv args Nothing
+  :: TailKind
+  -> Ctx
+  -> AstIdent
+  -> LlvmValue
+  -> [AstArg]
+  -> M (LlvmValue, LlvmType)
+applyClosure tk ctx callee fv args =
+  applyClosureOn tk ctx callee fv args Nothing
 
 -- | Apply an unknown closure object with an independently pinned
 -- result type (see Note [Expected-Type Higher-Order Apply]): keep
 -- only the candidates returning exactly the expected type, then
 -- dispatch as usual. Refuses loudly on an empty set.
 applyClosureExpected
-  :: Ctx
+  :: TailKind
+  -> Ctx
   -> AstIdent
   -> LlvmValue
   -> [AstArg]
   -> LlvmType
   -> M (LlvmValue, LlvmType)
-applyClosureExpected ctx callee fv args want =
-  applyClosureOn ctx callee fv args (Just want)
+applyClosureExpected tk ctx callee fv args want =
+  applyClosureOn tk ctx callee fv args (Just want)
 
 applyClosureOn
-  :: Ctx
+  :: TailKind
+  -> Ctx
   -> AstIdent
   -> LlvmValue
   -> [AstArg]
   -> Maybe LlvmType
   -> M (LlvmValue, LlvmType)
-applyClosureOn ctx callee fv args mWant
+applyClosureOn tk ctx callee fv args mWant
   | null args = pure (fv, TyPtr)
   | otherwise = do
       actuals <- mapM lowerArg args
@@ -1992,7 +2052,7 @@ applyClosureOn ctx callee fv args mWant
           if all (\cs -> sigRet (csSig cs) == retTy) matching
             then do
               coerced <- mapM coerceActual (zip actuals wantTys)
-              dispatchApply ctx callee fv coerced matching retTy
+              dispatchApply tk ctx callee fv coerced matching retTy
             else
               lowerFail
                 ("MstgToLlvmBitcode: cannot apply: candidate result mismatch at: "
@@ -2012,16 +2072,20 @@ applyClosureOn ctx callee fv args mWant
 
 -- | Emit the code-pointer dispatch over the candidate functions and
 -- join the trampoline results in a phi (see Note [First-Class
--- Function Values]).
+-- Function Values]). In tail mode (anything but 'TailNone', see
+-- Note [Tail-Call Fastcc Continuation Jumps]) every arm returns its
+-- trampoline call directly with no join block, so a mutual tail
+-- cycle through closures holds O(1) native stack.
 dispatchApply
-  :: Ctx
+  :: TailKind
+  -> Ctx
   -> AstIdent
   -> LlvmValue
   -> [LlvmValue]
   -> [ClosureSite]
   -> LlvmType
   -> M (LlvmValue, LlvmType)
-dispatchApply ctx _callee fv coerced matching retTy = do
+dispatchApply tk ctx _callee fv coerced matching retTy = do
   obj <- forceObj fv
   tag <- loadTag obj
   isFun <- emitV (ICmp ICmpEq i64 tag (intConst i64 funTag))
@@ -2032,19 +2096,27 @@ dispatchApply ctx _callee fv coerced matching retTy = do
   trapHere
   beginBlock tDispatch
   code <- loadPtr obj 0
-  tJoin <- fresh "apply.join"
-  vals <- go code obj coerced matching tJoin
-  beginBlock tJoin
-  phi <- emitV (IPhi retTy vals)
-  pure (phi, retTy)
+  case tk of
+    TailNone -> do
+      tJoin <- fresh "apply.join"
+      vals <- goJoin code obj coerced matching tJoin
+      beginBlock tJoin
+      phi <- emitV (IPhi retTy vals)
+      pure (phi, retTy)
+    _ -> do
+      goTail code obj coerced matching retTy
+      -- Every dynamic path above returns through exactly one arm or
+      -- traps; the current block is terminated by that trap, so the
+      -- value below is dead (it only satisfies the pure result).
+      pure (ValConstTy retTy ConstUndef, retTy)
   where
-    go _ _ _ [] _join = do
+    goJoin _ _ _ [] _join = do
       tTrap <- fresh "apply.unknown"
       _ <- emit (IBr tTrap)
       beginBlock tTrap
       trapHere
       pure []
-    go codeP objP coercedP (cs : rest) join = do
+    goJoin codeP objP coercedP (cs : rest) join = do
       tArm <- fresh "apply.arm"
       tNext <- fresh "apply.next"
       isThis <-
@@ -2055,17 +2127,44 @@ dispatchApply ctx _callee fv coerced matching retTy = do
       _ <- emit (ICondBr isThis tArm tNext)
       beginBlock tArm
       ensureHelper (csCode cs ++ ".apply") (emitApplyTramp ctx cs)
-      v <- emitApplyCall cs objP coercedP
+      v <- emitApplyCall TailNone cs objP coercedP
       src <- currentBlock
       _ <- emit (IBr join)
       beginBlock tNext
-      restVals <- go codeP objP coercedP rest join
+      restVals <- goJoin codeP objP coercedP rest join
       pure ((v, src) : restVals)
+    -- Tail mode: each arm calls its trampoline and returns the
+    -- coerced result directly; the final fallthrough traps (an
+    -- unknown code pointer cannot arise from materialization, so
+    -- every dynamic path returns through exactly one arm).
+    goTail _ _ _ [] _tailRet = do
+      tTrap <- fresh "apply.tailunknown"
+      _ <- emit (IBr tTrap)
+      beginBlock tTrap
+      trapHere
+    goTail codeP objP coercedP (cs : rest) tailRet = do
+      tArm <- fresh "apply.tailarm"
+      tNext <- fresh "apply.tailnext"
+      isThis <-
+        emitV
+          (ICmp ICmpEq TyPtr codeP
+            (ValConstTy TyPtr (ConstGlobalAddr (csCode cs)))
+          )
+      _ <- emit (ICondBr isThis tArm tNext)
+      beginBlock tArm
+      ensureHelper (csCode cs ++ ".apply") (emitApplyTramp ctx cs)
+      v <- emitApplyCall TailCall cs objP coercedP
+      out <- coerceTo (v, sigRet (csSig cs)) tailRet
+      _ <- emit (IRet (Just (tailRet, out)))
+      beginBlock tNext
+      goTail codeP objP coercedP rest tailRet
 
 -- | Call one candidate's apply trampoline with the forced object and
 -- the coerced site actuals (see Note [First-Class Function Values]).
-emitApplyCall :: ClosureSite -> LlvmValue -> [LlvmValue] -> M LlvmValue
-emitApplyCall cs obj coerced = do
+-- The 'TailKind' marks the trampoline call (see Note [Tail-Call
+-- Fastcc Continuation Jumps]).
+emitApplyCall :: TailKind -> ClosureSite -> LlvmValue -> [LlvmValue] -> M LlvmValue
+emitApplyCall tk cs obj coerced = do
   let sig = csSig cs
       retTy = sigRet sig
   if isUnitRet retTy
@@ -2083,13 +2182,15 @@ emitApplyCall cs obj coerced = do
               ((if sigCap sig then [TyPtr] else []) ++ [TyPtr] ++ wantTys)
               False
       emitV
-        (ICall TailNone CCFast funTy (ValGlobal tramp)
+        (ICall tk CCFast funTy (ValGlobal tramp)
           (capVs ++ [obj] ++ coerced) []
         )
 
 -- | Emit one candidate's apply trampoline: unpack its captures from
 -- the object and direct-call its code (see Note [First-Class
--- Function Values]).
+-- Function Values]). The inner call is always in tail position (its
+-- result is returned directly), so it carries 'TailCall' (see Note
+-- [Tail-Call Fastcc Continuation Jumps]).
 emitApplyTramp :: Ctx -> ClosureSite -> M ()
 emitApplyTramp ctx cs = do
   let code = csCode cs
@@ -2117,7 +2218,7 @@ emitApplyTramp ctx cs = do
               pure (v, t)
             )
             (zip [0 :: Int ..] (csCapSlots cs))
-        (v, _) <- callWith ctx code sig (caps ++ zip explicitVals wantTys)
+        (v, _) <- callWith TailCall ctx code sig (caps ++ zip explicitVals wantTys)
         _ <- emit (IRet (Just (retTy, v)))
         pure ()
       checkBlocks blocks
@@ -2278,6 +2379,26 @@ oneRet ts name =
 -- 'indexWord8Array', 'readWord8Array', 'writeWord8Array',
 -- 'copyBytes', 'compareByteArrays', 'setByteArray', 'memcmpDecl',
 -- 'memmoveDecl' and 'memsetDecl'.
+--
+-- Note [Canonical Float Symbolic Primops]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned GHC 9.14 STG spells 'Double#' arithmetic with symbolic
+-- @##@ primops ('+##', '-##', '*##', '/##', '==##', '/=##', '<##',
+-- '<=##', '>##', '>=##', 'negateDouble#', 'int2Double#',
+-- 'word2Double#', 'double2Int#', 'double2Float#') and 'Float#'
+-- arithmetic with wordish primops ('plusFloat#', 'timesFloat#', ...,
+-- 'eqFloat#', ..., 'int2Float#', 'word2Float#', 'float2Int#',
+-- 'float2Double#'). The 'plusDouble#'/'intToDouble#' wordish family
+-- and the 'floatToWord#'/'double2Word#' conversions do not exist in
+-- GHC 9.14 ('GHC.Exts' rejects them); they lower here for legacy
+-- MSTG documents only and real STG never emits them. Arithmetic maps
+-- to ordered IEEE-754 LLVM float instructions ('BFAdd'/'BFSub'/
+-- 'BFMul'/'BFDiv', 'IFNeg'), comparisons to ordered 'FCmp'
+-- predicates (false on NaN, matching GHC), and conversions to the
+-- matching 'SIToFP'/'UIToFP'/'FPToSI'/'FPExt'/'FPTrunc' casts.
+-- Transcendentals ('sqrtDouble#', 'sinDouble#', ...) still refuse
+-- loudly at 'lowerPrimop': unsupported, never approximated.
+-- See Note [Canonical Float Symbolic Primops] at 'lowerPrimop'.
 --
 -- | Lower a machine operation. Integer/word/address/float/double
 -- arithmetic, comparisons and conversions map to single LLVM
@@ -2446,6 +2567,14 @@ lowerPrimop ctx name args rets tycon = case name of
   "floatToInt#" -> intConvert CFPToSI
   "floatToWord#" -> intConvert CFPToUI
   "floatToDouble#" -> floatConvert CFPExt
+  -- Pinned GHC 9.14 'Float#' conversions (See Note [Canonical Float
+  -- Symbolic Primops]): 'int2Float#'/'word2Float#' widen with the
+  -- matching signedness, 'float2Int#' truncates toward zero, and
+  -- 'float2Double#' is an exact extension.
+  "int2Float#" -> floatConvert CSIToFP
+  "word2Float#" -> floatConvert CUIToFP
+  "float2Int#" -> intConvert CFPToSI
+  "float2Double#" -> floatConvert CFPExt
   -- Double arithmetic and conversions.
   "plusDouble#" -> floatBinop BFAdd
   "minusDouble#" -> floatBinop BFSub
@@ -2463,6 +2592,25 @@ lowerPrimop ctx name args rets tycon = case name of
   "doubleToInt#" -> intConvert CFPToSI
   "doubleToWord#" -> intConvert CFPToUI
   "doubleToFloat#" -> floatConvert CFPTrunc
+  -- Pinned GHC 9.14 'Double#' symbolic spellings (See Note
+  -- [Canonical Float Symbolic Primops]): IEEE-754 arithmetic,
+  -- ordered comparisons and conversions. The wordish 'plusDouble#'
+  -- family above is retained for legacy MSTG documents only: real
+  -- GHC 9.14 STG never emits it.
+  "+##" -> floatBinop BFAdd
+  "-##" -> floatBinop BFSub
+  "*##" -> floatBinop BFMul
+  "/##" -> floatBinop BFDiv
+  "==##" -> floatCmp FCmpOeq
+  "/=##" -> floatCmp FCmpOne
+  "<##" -> floatCmp FCmpOlt
+  "<=##" -> floatCmp FCmpOle
+  ">##" -> floatCmp FCmpOgt
+  ">=##" -> floatCmp FCmpOge
+  "int2Double#" -> floatConvert CSIToFP
+  "word2Double#" -> floatConvert CUIToFP
+  "double2Int#" -> intConvert CFPToSI
+  "double2Float#" -> floatConvert CFPTrunc
   -- Multi-value and special primops.
   "quotRemInt#" -> quotRemPrim
   "quotRemWord#" -> quotRemWordPrim
@@ -3016,7 +3164,7 @@ lowerScrutinee ctx scrut alttype alts = case scrut of
       found <- lookupEnv callee
       case found of
         Just (EVVal fv TyPtr) ->
-          applyClosureExpected ctx callee fv args want
+          applyClosureExpected TailNone ctx callee fv args want
         _ -> lowerVal ctx scrut
     Nothing -> lowerVal ctx scrut
   _ -> lowerVal ctx scrut
@@ -3273,6 +3421,49 @@ lowerJoinedAlts ctx scrut bindAlt assigned = do
 -- * Value and tail expressions
 -- ---------------------------------------------------------------------------
 
+-- Note [Tail-Call Fastcc Continuation Jumps]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Self-tail-recursive top-level functions lower to SSA phi backedge
+-- loops; every other tail call must still hold O(1) native stack or
+-- deep mutual recursion (100k+ iterations) overflows it
+-- ('INV-STACK-001', 'INV-STACK-004'). The lowering marks every
+-- tail-position call by shape:
+--
+-- * A uniform-signature direct callee (identical register parameters
+--   and result, so the LLVM verifier accepts a guaranteed tail call)
+--   with no packed @%overflow@ parameters lowers to @musttail@,
+--   holding O(1) stack without any RTS bounce.
+-- * Any other tail-position direct call ('lowerDirectTail' fallback),
+--   closure-dispatch call ('dispatchApply' tail mode, whose arms
+--   return directly with no join block), trampoline call
+--   ('emitApplyTramp', always directly returned) and trampoline-arm
+--   call ('emitApplyCall' in tail mode) carries the @tail@ marker: a
+--   pure optimization hint the backend honors with a jump wherever
+--   the shape allows (and silently ignores elsewhere), so it can
+--   never change semantics. The bounded direct-depth fuel counter
+--   keeps ticking in the fallback path, accounting-only until the
+--   top-level scheduler loop exists.
+--
+-- A tail call (hint or guarantee) hands the callee the caller's stack
+-- frame when the backend acts on it, so no caller-stack address may
+-- cross one. The packed @%overflow@ struct is caller-allocated
+-- ('buildOverflowStruct' uses 'alloca'); passing its address across a
+-- frame-reusing jump leaves the callee reading clobbered stack (its
+-- own spills land on the popped frame first), miscompiling to
+-- nondeterministic garbage. Spilling tail calls therefore demote to
+-- plain calls ('tailKindFor' at every 'directCall' and at the
+-- 'lowerDirectTail' @musttail@ site; the guard there additionally
+-- routes them through the fuel-accounting fallback): O(1) native
+-- stack holds for register-only tail shapes, while spilling shapes
+-- stay correct plain calls. Purely a codegen-safety demotion, never
+-- a semantics change.
+--
+-- Value-position calls always carry 'TailNone': identical codegen to
+-- before on every non-tail path.
+-- See Note [Tail-Call Fastcc Continuation Jumps] at 'callWith',
+-- 'lowerAppPlain', 'emitApplyTramp', 'dispatchApply' and
+-- 'lowerDirectTail'.
+--
 -- | Value-position expression: produces an SSA value in the current block.
 -- A nullary application is a variable reference, not a call.
 lowerVal :: Ctx -> AstExpr -> M (LlvmValue, LlvmType)
@@ -3290,7 +3481,7 @@ lowerVal ctx expr = case expr of
       -- arguments) stays a loud 'lowerVar' refusal, as before.
       Just (EVFun name sig freevals)
         | sigUserRegs sig ++ sigOverflow sig == map snd freevals ->
-            callWith ctx name sig freevals
+            callWith TailNone ctx name sig freevals
       -- Nullary base-library calls (division error helpers) lower
       -- through the builtin table; anything else stays a loud
       -- 'lowerVar' refusal, as before.
@@ -3299,7 +3490,7 @@ lowerVal ctx expr = case expr of
         case builtin of
           Just lowered -> pure lowered
           Nothing -> lowerVar callee
-  AstApp callee args -> lowerApp ctx callee args
+  AstApp callee args -> lowerApp TailNone ctx callee args
   AstLit lit -> eitherFail (litConst lit)
   AstCon con args _ -> lowerCon ctx con args
   AstOp op args reps tycon -> do
@@ -3411,11 +3602,18 @@ storeOverflowArgs sig slot vals = do
 
 -- | Tail-position direct call (ADR 0033 mitigation 1): a
 -- uniform-signature callee (identical register parameters and
--- result, so the LLVM verifier accepts a guaranteed tail call)
--- lowers to @musttail@, holding O(1) native stack without any RTS
--- bounce ('INV-STACK-001'). Any other cross-function tail call
+-- result, so the LLVM verifier accepts a guaranteed tail call) with
+-- no packed @%overflow@ parameters lowers to @musttail@, holding
+-- O(1) native stack without any RTS bounce ('INV-STACK-001'). A
+-- @musttail@ call hands the callee the caller's stack frame, so a
+-- spilling callee (whose packed struct 'buildOverflowStruct' keeps
+-- in a caller 'alloca') would read clobbered memory. Any other
+-- cross-function tail call
 -- decrements the bounded 'capDirectDepthInit' fuel
--- ('INV-STACK-004') and lowers to a direct call plus return.
+-- ('INV-STACK-004') and lowers to a direct @tail@ call plus return
+-- (see Note [Tail-Call Fastcc Continuation Jumps]): the marker is a
+-- pure hint, so semantics never change while eligible shapes (direct
+-- self/mutual recursion, closure dispatch) compile to jumps.
 lowerDirectTail
   :: Ctx -> AstIdent -> Sig -> AstIdent -> [AstArg] -> M ()
 lowerDirectTail ctx _self sig callee args = do
@@ -3430,7 +3628,14 @@ lowerDirectTail ctx _self sig callee args = do
   case target of
     Just (name, calleeSig, freevals)
       | sigParams calleeSig == sigParams sig
-        && sigRet calleeSig == sigRet sig -> do
+        && sigRet calleeSig == sigRet sig
+        -- A @musttail@ call hands the callee the caller's stack
+        -- frame, so no caller-stack address may cross it. The packed
+        -- @%overflow@ struct is caller-allocated ('buildOverflowStruct'
+        -- uses 'alloca'), hence spilling tail calls take the @tail@
+        -- fallback below instead (see Note [Tail-Call Fastcc
+        -- Continuation Jumps]).
+        && null (sigOverflow calleeSig) -> do
           actuals <- mapM lowerArg args
           let given = freevals ++ actuals
               full = sigUserRegs calleeSig ++ sigOverflow calleeSig
@@ -3448,7 +3653,8 @@ lowerDirectTail ctx _self sig callee args = do
           let funTy =
                 TyFun (sigRet calleeSig) (sigParams calleeSig) False
               call =
-                ICall TailMustTail CCFast funTy (ValGlobal name)
+                ICall (tailKindFor calleeSig TailMustTail) CCFast funTy
+                  (ValGlobal name)
                   (capVs ++ keptU ++ ovfPtr) []
           -- A @musttail@ call must be returned directly: the call
           -- value (or @void@) flows straight into @ret@.
@@ -3468,12 +3674,16 @@ lowerDirectTail ctx _self sig callee args = do
       -- Apply]); anything else lowers exactly as before.
       case found of
         Just (EVVal fv TyPtr) -> do
-          (v, t) <- applyClosureExpected ctx callee fv args (sigRet sig)
-          out <- coerceTo (v, t) (sigRet sig)
-          _ <- emit (IRet (Just (sigRet sig, out)))
+          -- Tail-mode dispatch returns through exactly one arm (or
+          -- traps) and yields a dead value: the block is terminated,
+          -- so nothing further is emitted (see Note [Tail-Call
+          -- Fastcc Continuation Jumps]). Tail mode needs a real
+          -- application: this branch is unreachable on nullary
+          -- applications (handled by the value/return guard above).
+          _ <- applyClosureExpected TailCall ctx callee fv args (sigRet sig)
           pure ()
         _ -> do
-          (v, t) <- lowerApp ctx callee args
+          (v, t) <- lowerApp TailCall ctx callee args
           -- A bottom tail never produces a value (see 'isBottomCallee').
           if isBottomCallee callee
             then retBottom (sigRet sig)
@@ -5931,13 +6141,16 @@ clockMonotonicBuiltin retTys = do
 -- 'integerMul', 'integerDiv', 'integerNegate' and 'integerToInt#';
 -- 'integer-divmod' additionally needs 'integerMod',
 -- 'integerDivMod', 'integerQuotRem', 'integerNe', 'integerGe' and the
--- '(^)' worker '$w$spowImpl1'). The simplifier keeps every 'BigNat'
--- manipulation inside those un-inlined calls: home-module STG only
--- constructs small 'IS' values, discriminates 'IS'\/'IP'\/'IN' (whose
--- big payloads are dead), and passes whole values back into the
--- entry points, so lowering exactly this value-level set closes the
--- suite. Anything else from that module ('integerGcd', bitwise
--- ops, shifts, 'integerLog2', ...) still refuses loudly at the
+-- '(^)' worker '$w$spowImpl1'; the 'Integer'-bitwise family needs
+-- 'integerAnd', 'integerOr' and 'integerXor' (two's-complement
+-- infinite-sign-extension semantics, exactly like GHC). The
+-- simplifier keeps every 'BigNat' manipulation inside those
+-- un-inlined calls: home-module STG only constructs small 'IS'
+-- values, discriminates 'IS'\/'IP'\/'IN' (whose big payloads are
+-- dead), and passes whole values back into the entry points, so
+-- lowering exactly this value-level set closes the suite. Anything
+-- else from that module ('integerGcd', shifts, 'integerLog2',
+-- 'integerComplement', ...) still refuses loudly at the
 -- 'unknown callee' gate: supported means differentially proven
 -- ('mstg.integerGcd' below is an internal helper, not that entry
 -- point).
@@ -6265,6 +6478,25 @@ integerCmpBuiltin ctx args pred' = case args of
 integerNeBuiltin, integerGeBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
 integerNeBuiltin ctx args = integerCmpBuiltin ctx args ICmpNe
 integerGeBuiltin ctx args = integerCmpBuiltin ctx args ICmpSge
+
+-- | Canonical 'Integer' bitwise builtin: two heap arguments plus a
+-- static op code (@0@ and, @1@ or, @2@ xor) into the shared
+-- 'mstg.integerBitwise' core (see Note [Canonical Integer Bignum
+-- Lowering]). The op comes from the dispatch site, never from
+-- program data, so only the three differentially proven ops exist.
+integerBitwiseBuiltin :: Ctx -> [AstArg] -> Integer -> M (LlvmValue, LlvmType)
+integerBitwiseBuiltin ctx args op = case args of
+  [xArg, yArg] -> do
+    tags <- resolveIntTags ctx
+    ensureIntegerCore tags
+    x <- forceHeapArg xArg
+    y <- forceHeapArg yArg
+    v <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr, TyPtr, i64] False)
+        (ValGlobal "mstg.integerBitwise") [x, y, intConst i64 op] [])
+    pure (v, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: integerBitwise needs 2 heap arguments"
 
 -- | 'integerToInt#': the low 64 bits, wrapping (see Note [Canonical
 -- Integer Bignum Lowering]). The unboxed 'Int#' result rides the
@@ -7075,6 +7307,9 @@ emitIntegerHelpers tags = do
   emitIntegerPowOp tags
   emitIntegerPowLoop
   emitIntegerGcd tags
+  emitIntegerBitwiseLoop
+  emitIntegerNegateBuf
+  emitIntegerBitwise tags
   emitRatioReduce tags
   emitRatioPercent tags
   emitRatioPlus
@@ -7109,6 +7344,144 @@ emitIntegerGcd tags =
           v <- emitV
             (ICall TailNone CCFast selfSig (ValGlobal "mstg.integerGcd") [b, r] [])
           pure (v, TyPtr))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+
+-- | @mstg.integerBitwiseLoop(dst, tA, tB, k, op)@: one word step of
+-- the shared bitwise core (see Note [Canonical Integer Bignum
+-- Lowering]). @tA@\/@tB@ hold the two's-complement forms (exactly
+-- @W@ words each, sign-extended by the entry wrapper); limb @k - 1@
+-- combines with @op@ (@0@ and, @1@ or, @2@ xor) and the loop
+-- recurses to @0@. Word steps are independent (no carry), so
+-- top-down order is exact, and @W >= 1@ by construction.
+emitIntegerBitwiseLoop :: M ()
+emitIntegerBitwiseLoop =
+  emitIntHelper "mstg.integerBitwiseLoop" TyVoid
+    [(TyPtr, []), (TyPtr, []), (TyPtr, []), (i64, []), (i64, [])] $ do
+    let dst = ValArg 0
+        tA = ValArg 1
+        tB = ValArg 2
+        k = ValArg 3
+        op = ValArg 4
+        selfSig = TyFun TyVoid [TyPtr, TyPtr, TyPtr, i64, i64] False
+    done <- emitV (ICmp ICmpEq i64 k (intConst i64 0))
+    tDone <- fresh "bitloop.done"
+    tStep <- fresh "bitloop.step"
+    _ <- emit (ICondBr done tDone tStep)
+    beginBlock tStep
+    k1 <- emitV (IBinop BSub [] i64 k (intConst i64 1))
+    a <- limbLoad tA k1
+    b <- limbLoad tB k1
+    vand <- emitV (IBinop BAnd [] i64 a b)
+    vor <- emitV (IBinop BOr [] i64 a b)
+    vxor <- emitV (IBinop BXor [] i64 a b)
+    isAnd <- emitV (ICmp ICmpEq i64 op (intConst i64 0))
+    isOr <- emitV (ICmp ICmpEq i64 op (intConst i64 1))
+    t <- emitV (ISelect i64 isAnd vand vxor)
+    r <- emitV (ISelect i64 isOr vor t)
+    _ <- limbStore dst k1 r
+    _ <- emit
+      (ICall TailNone CCFast selfSig (ValGlobal "mstg.integerBitwiseLoop")
+        [dst, tA, tB, k1, op] [])
+    _ <- emit (IBr tDone)
+    beginBlock tDone
+    _ <- emit (IRet Nothing)
+    pure ()
+
+-- | @mstg.integerNegateBuf(buf, k, carry) -> i64@: in-place two's
+-- complement (@~x + 1@) of the @k@-limb buffer, threading the
+-- incoming @carry@ (@0@\/@1@) from limb @0@ upward and returning the
+-- outgoing carry. The recursion descends to limb @0@ first so the
+-- carry ripples upward exactly like the infinite-precision
+-- operation; @~w + c@ overflows (carry out @1@) exactly when @c = 1@
+-- and @w = 0@. See Note [Canonical Integer Bignum Lowering].
+emitIntegerNegateBuf :: M ()
+emitIntegerNegateBuf =
+  emitIntHelper "mstg.integerNegateBuf" i64
+    [(TyPtr, []), (i64, []), (i64, [])] $ do
+    let buf = ValArg 0
+        k = ValArg 1
+        carry = ValArg 2
+        selfSig = TyFun i64 [TyPtr, i64, i64] False
+    done <- emitV (ICmp ICmpEq i64 k (intConst i64 0))
+    out <- branchVal i64 done
+      (pure (carry, i64))
+      (do k1 <- emitV (IBinop BSub [] i64 k (intConst i64 1))
+          cIn <- emitV
+            (ICall TailNone CCFast selfSig
+              (ValGlobal "mstg.integerNegateBuf") [buf, k1, carry] [])
+          w <- limbLoad buf k1
+          nw <- emitV (IBinop BXor [] i64 w (intConst i64 (-1)))
+          r <- emitV (IBinop BAdd [] i64 nw cIn)
+          _ <- limbStore buf k1 r
+          wZero <- emitV (ICmp ICmpEq i64 w (intConst i64 0))
+          nc <- emitV (ISelect i64 wZero cIn (intConst i64 0))
+          pure (nc, i64))
+    _ <- emit (IRet (Just (i64, out)))
+    pure ()
+
+-- | @mstg.integerBitwise(a, b, op) -> Integer@: the shared
+-- two's-complement bitwise core (see Note [Canonical Integer Bignum
+-- Lowering]). Both heap values decode to @(sign, limbs)@; each side
+-- expands to @W = max(nA, nB) + 1@ two's-complement words in a
+-- zeroed buffer ('mstg.integerCopyDown' copies the magnitude limbs,
+-- and a negative side negates in place through
+-- 'mstg.integerNegateBuf'). The extra top word is pure sign
+-- extension on both sides, so the word-wise @op@ result truncated
+-- to @W@ words is exact; the sign of the top result word selects
+-- the back-conversion (negate for negative) and 'intEncode'
+-- normalizes (zero is always 'IS' @0@).
+emitIntegerBitwise :: IntTags -> M ()
+emitIntegerBitwise tags =
+  emitIntHelper "mstg.integerBitwise" TyPtr
+    [(TyPtr, []), (TyPtr, []), (i64, [])] $ do
+    let aObj = ValArg 0
+        bObj = ValArg 1
+        op = ValArg 2
+        copySig = TyFun TyVoid [TyPtr, TyPtr, i64] False
+        negSig = TyFun i64 [TyPtr, i64, i64] False
+        loopSig = TyFun TyVoid [TyPtr, TyPtr, TyPtr, i64, i64] False
+        expand p n s w = do
+          t <- callocMagBuf w
+          _ <- emit
+            (ICall TailNone CCFast copySig
+              (ValGlobal "mstg.integerCopyDown") [t, p, n] [])
+          neg <- emitV (ICmp ICmpSlt i64 s (intConst i64 0))
+          tNeg <- fresh "bitwise.neg"
+          tJoin <- fresh "bitwise.join"
+          _ <- emit (ICondBr neg tNeg tJoin)
+          beginBlock tNeg
+          _ <- emit
+            (ICall TailNone CCFast negSig
+              (ValGlobal "mstg.integerNegateBuf") [t, w, intConst i64 1] [])
+          _ <- emit (IBr tJoin)
+          beginBlock tJoin
+          pure t
+    (sA, nA, pA) <- intDecode tags aObj
+    (sB, nB, pB) <- intDecode tags bObj
+    aGe <- emitV (ICmp ICmpSge i64 nA nB)
+    maxN <- emitV (ISelect i64 aGe nA nB)
+    w <- emitV (IBinop BAdd [] i64 maxN (intConst i64 1))
+    tA <- expand pA nA sA w
+    tB <- expand pB nB sB w
+    dst <- callocMagBuf w
+    _ <- emit
+      (ICall TailNone CCFast loopSig (ValGlobal "mstg.integerBitwiseLoop")
+        [dst, tA, tB, w, op] [])
+    topK <- emitV (IBinop BSub [] i64 w (intConst i64 1))
+    top <- limbLoad dst topK
+    neg <- emitV (ICmp ICmpSlt i64 top (intConst i64 0))
+    tBackNeg <- fresh "bitwise.backneg"
+    tBackJoin <- fresh "bitwise.backjoin"
+    _ <- emit (ICondBr neg tBackNeg tBackJoin)
+    beginBlock tBackNeg
+    _ <- emit
+      (ICall TailNone CCFast negSig (ValGlobal "mstg.integerNegateBuf")
+        [dst, w, intConst i64 1] [])
+    _ <- emit (IBr tBackJoin)
+    beginBlock tBackJoin
+    s <- emitV (ISelect i64 neg (intConst i64 (-1)) (intConst i64 1))
+    out <- intEncode tags s w dst
     _ <- emit (IRet (Just (TyPtr, out)))
     pure ()
 
@@ -7846,6 +8219,17 @@ lowerBuiltinApp ctx callee args
       Just <$> integerNeBuiltin ctx args
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerGe" =
       Just <$> integerGeBuiltin ctx args
+  -- Canonical 'Integer' bitwise family (see Note [Canonical Integer
+  -- Bignum Lowering]): two's-complement 'and'\/'or'\/'xor' over the
+  -- decoded heap values through one shared 'mstg.integerBitwise'
+  -- core. Anything else bitwise ('integerComplement', shifts, ...)
+  -- falls through to the honest 'unknown callee' refusal.
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerAnd" =
+      Just <$> integerBitwiseBuiltin ctx args 0
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerOr" =
+      Just <$> integerBitwiseBuiltin ctx args 1
+  | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerXor" =
+      Just <$> integerBitwiseBuiltin ctx args 2
   | isBaseFn callee "GHC.Internal.Bignum.Integer" "integerToInt#" =
       Just <$> integerToIntBuiltin ctx args
   -- Integer power worker (see Note [Canonical Integer Bignum
@@ -8178,7 +8562,7 @@ mapBuiltin ctx args = case args of
     let freeTys = map snd frees
         loopSig = Sig (freeTys ++ [TyPtr]) TyPtr False []
     emitMapLoop ctx loopName loopSig code sig frees tags
-    (v, _) <- callWith ctx loopName loopSig (frees ++ [(xs, TyPtr)])
+    (v, _) <- callWith TailNone ctx loopName loopSig (frees ++ [(xs, TyPtr)])
     pure (v, TyPtr)
   _ -> lowerFail "MstgToLlvmBitcode: map needs 2 args"
 
@@ -8218,9 +8602,9 @@ emitMapLoop ctx loopName loopSig funCode funSig frees tags = do
                     tailObj <- loadPtr obj 1
                     nextTail <- forceObj tailObj
                     (r, _) <-
-                      callWith ctx funCode funSig (fArgs ++ [(headObj, TyPtr)])
+                      callWith TailNone ctx funCode funSig (fArgs ++ [(headObj, TyPtr)])
                     (rest, _) <-
-                      callWith ctx loopName loopSig (fArgs ++ [(nextTail, TyPtr)])
+                      callWith TailNone ctx loopName loopSig (fArgs ++ [(nextTail, TyPtr)])
                     cell <- consCell (rtCons tags) (r, TyPtr) (rest, TyPtr)
                     pure (cell, TyPtr))
               _ <- emit (IRet (Just (TyPtr, out)))
@@ -8810,7 +9194,7 @@ withFile1Builtin ctx args = case args of
                   ++ "plus the state slot, got: " ++ show f)
       _ -> lowerFail "MstgToLlvmBitcode: withFile1 needs a function action"
     ensureHelper "mstg.putFile" (emitPutFileHelp tags)
-    (result, resultTy) <- callWith ctx code sig
+    (result, resultTy) <- callWith TailNone ctx code sig
       (frees ++ [(handle, TyPtr), (voidDummy, i64)])
     _ <- emitV
       (ICall TailNone CCC (TyFun i32 [TyPtr] False)
@@ -8844,7 +9228,7 @@ runMainIO1Builtin ctx args = case args of
               pure (freevals ++ [(sActual, wantTy)])
         | otherwise -> lowerFail
             "MstgToLlvmBitcode: runMainIO1 action shape unsupported"
-    (v, t) <- callWith ctx name sig actuals
+    (v, t) <- callWith TailNone ctx name sig actuals
     case t of
       TyStruct False [st] -> do
         comp <- emitV (IExtractValue v [0])
@@ -9598,11 +9982,34 @@ mstgAllocSlow =
           ]
       ]
 
--- | Single-threaded memoizing thunk forcing with update-on-first-force.
+-- Note [Thunk Blackholing and Update Frames]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The reference evaluator ('MstgEval.forceAddr', the MSTG 3.0
+-- semantics) blackholes every thunk before evaluating it
+-- (@Unevaluated -> Evaluating@), updates it on completion
+-- (@Evaluating -> Evaluated@), and fails a re-entrant force closed
+-- with @"blackhole: infinite loop in thunk"@. 'mstgForce' implements
+-- exactly that protocol with the object header: entering a thunk
+-- stores the black-hole tag ('bhTag', @-4@) before calling its code,
+-- completing it overwrites the header with the indirection tag and
+-- the result lanes (the update frame), and forcing a blackholed
+-- object aborts the program (the backend's '@<<loop>>@', matching
+-- the 'raise#' convention). A self-referential thunk (@let x = x in
+-- x@) therefore fails closed and fast instead of overflowing the
+-- native stack. The tag is disjoint from every produced tag, and
+-- single-threaded evaluation re-enters an under-evaluation thunk
+-- only through genuine loops, so the abort is faithful, never a
+-- false positive.
+-- See Note [Thunk Blackholing and Update Frames] at 'bhTag' and
+-- 'mstgForce'.
+--
+-- | Single-threaded memoizing thunk forcing with update-on-first-force
+-- and blackholing (see Note [Thunk Blackholing and Update Frames]).
 -- The argument and result are opaque 'TyPtr', and the result is
--- always the object holding the value: a thunk is entered, updated
--- to indirection, and its result object returned; an indirection is
--- chased to its result object; anything else is already a value.
+-- always the object holding the value: a thunk is blackholed, then
+-- entered, updated to indirection, and its result object returned; a
+-- black hole aborts; an indirection is chased to its result object;
+-- anything else is already a value.
 -- Thunk code returns WHNF ('thunkResult') and updates always store
 -- WHNF results, so chasing a single indirection edge always lands on
 -- a value (scalar results have a null link and stay in the updated
@@ -9613,11 +10020,16 @@ mstgAllocSlow =
 -- prefix layout, and nullary objects only ever read field 0, so the
 -- view is always sound. Plain typed loads only; no
 -- @invariant.load@ metadata anywhere.
+--
+-- 'ValTmp' numbers below are function-wide positional ids (see
+-- 'LlvmBitcodeWriter.buildFuncEnv'): inserting an instruction shifts
+-- every later id, so the sequence is threaded by hand.
 mstgForce :: LlvmFunc
 mstgForce = mkFunc "mstg.forceThunk" LInternal CCFast TyPtr [(TyPtr, []), (TyPtr, [ANoAlias, ANonNull])] [] [] blocks
   where
     view = objType 1
     nullLink = ValConstTy TyPtr ConstNull
+    abortTy = TyFun TyVoid [] False
     tagAddr obj = IGetElementPtr True view obj [intConst i64 0, intConst i32 0]
     wordLaneAddr obj = IGetElementPtr True view obj [intConst i64 0, intConst i32 1]
     linkAddr obj = IGetElementPtr True view obj [intConst i64 0, intConst i32 2]
@@ -9630,20 +10042,30 @@ mstgForce = mkFunc "mstg.forceThunk" LInternal CCFast TyPtr [(TyPtr, []), (TyPtr
           ]
       , LlvmBlock "check"
           [ ICmp ICmpEq i64 (ValTmp 1) (intConst i64 indTag)
-          , ICondBr (ValTmp 3) "ind" "done"
+          , ICondBr (ValTmp 3) "ind" "checkbh"
+          ]
+      , LlvmBlock "checkbh"
+          [ ICmp ICmpEq i64 (ValTmp 1) (intConst i64 bhTag)
+          , ICondBr (ValTmp 4) "abortbh" "done"
+          ]
+      , LlvmBlock "abortbh"
+          [ ICall TailNone CCFast abortTy (ValGlobal "mstg.abort") [] []
+          , IUnreachable
           ]
       , LlvmBlock "thunk"
-          [ linkAddr (ValArg 0)
-          , ILoad TyPtr (ValTmp 4) Nothing False
-          , ICall TailNone CCFast thunkCodeTy (ValTmp 5) [ValArg 0, ValArg 1] []
-          , IExtractValue (ValTmp 6) [0]
-          , IExtractValue (ValTmp 6) [1]
-          , tagAddr (ValArg 0)
-          , IStore (intConst i64 indTag) (ValTmp 9) Nothing False
-          , wordLaneAddr (ValArg 0)
-          , IStore (ValTmp 7) (ValTmp 10) Nothing False
+          [ tagAddr (ValArg 0)
+          , IStore (intConst i64 bhTag) (ValTmp 5) Nothing False
           , linkAddr (ValArg 0)
-          , IStore (ValTmp 8) (ValTmp 11) Nothing False
+          , ILoad TyPtr (ValTmp 6) Nothing False
+          , ICall TailNone CCFast thunkCodeTy (ValTmp 7) [ValArg 0, ValArg 1] []
+          , IExtractValue (ValTmp 8) [0]
+          , IExtractValue (ValTmp 8) [1]
+          , tagAddr (ValArg 0)
+          , IStore (intConst i64 indTag) (ValTmp 11) Nothing False
+          , wordLaneAddr (ValArg 0)
+          , IStore (ValTmp 9) (ValTmp 12) Nothing False
+          , linkAddr (ValArg 0)
+          , IStore (ValTmp 10) (ValTmp 13) Nothing False
           , IBr "ind"
           ]
       , LlvmBlock "ind"
@@ -9652,12 +10074,12 @@ mstgForce = mkFunc "mstg.forceThunk" LInternal CCFast TyPtr [(TyPtr, []), (TyPtr
           -- the result, which is WHNF by the update invariant. A null
           -- link is a scalar result held by this object itself.
           [ linkAddr (ValArg 0)
-          , ILoad TyPtr (ValTmp 12) Nothing False
-          , ICmp ICmpEq TyPtr (ValTmp 13) nullLink
-          , ICondBr (ValTmp 14) "done" "retLink"
+          , ILoad TyPtr (ValTmp 14) Nothing False
+          , ICmp ICmpEq TyPtr (ValTmp 15) nullLink
+          , ICondBr (ValTmp 16) "done" "retLink"
           ]
       , LlvmBlock "retLink"
-          [ IRet (Just (TyPtr, ValTmp 13)) ]
+          [ IRet (Just (TyPtr, ValTmp 15)) ]
       , LlvmBlock "done"
           [ IRet (Just (TyPtr, ValArg 0)) ]
       ]

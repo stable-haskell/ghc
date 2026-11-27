@@ -43,9 +43,10 @@ Test triad (INV-QUAL-007) for the Slice 7 defects:
   canary; every leg carries external verification when installed.
 * Negative (-): every unexecutable leg fails closed with zero
   fabricated runs -- the ``nqueens`` infinite-list callee
-  (``cycle1``), the ``tail-sum`` bignum callee (``integerAnd``) and
-  the ``bernoulli`` bignum callee (``integerAbs``) exit 3 with
-  ``CANONICAL_COMPILE_UNSUPPORTED`` and emit no artifact; unknown
+  (``cycle1``) and the ``bernoulli`` bignum callee (``integerAbs``)
+  exit 3 with ``CANONICAL_COMPILE_UNSUPPORTED`` and emit no
+  artifact (the former ``tail-sum``/``integerAnd`` gap is closed by
+  the S9 Integer-bitwise slice and now emits); unknown
   targets, missing sources, and tampered source hashes never
   verify; constant (prebaked) stdout never passes the canary. The
   shootout names ``spectral-norm`` / ``digits-of-e1`` have no
@@ -397,8 +398,31 @@ class ClrGapTests(unittest.TestCase):
         # honest refusal at ``emit-target``, no artifact.
         self.assert_gap("tier1", "nqueens", "$wunsafeTake")
 
-    def test_tail_sum_clr_gap_names_bignum_callee(self) -> None:
-        self.assert_gap("tier1", "tail-sum", "integerAnd")
+    def test_tail_sum_clr_gap_closed_by_integer_bitwise(self) -> None:
+        # The S9 Integer-bitwise slice closed this gap: tail-sum now
+        # emits a verified CLR image instead of refusing on
+        # ``integerAnd``. The closure is pinned by
+        # test_canonical_llvm_clr_s9_triad.S9RegressionCompileTests;
+        # this leg keeps the S7 suite green on the new behavior.
+        self.assertTrue(COMPILER.is_file())
+        with tempfile.TemporaryDirectory(prefix="canon-s7-tail-sum-clr-") as tmp:
+            work = Path(tmp)
+            artifact = work / "tail-sum.dll"
+            proc = compile_clr(str(COMPILER),
+                               SUITE_DIR / "tier1" / "tail-sum" / "Main.hs",
+                               work, artifact)
+            stdout = (proc.stdout or b"").decode("utf-8", "replace")
+            self.assertEqual(proc.returncode, 0,
+                             msg="tail-sum clr gap closed, expected rc=0: "
+                             + stdout[:1000]
+                             + (proc.stderr or b"").decode("utf-8",
+                                                           "replace")[:1000])
+            self.assertIn("CANONICAL_COMPILE_OK", stdout)
+            self.assertNotIn("CANONICAL_COMPILE_UNSUPPORTED", stdout)
+            self.assertNotIn("integerAnd", stdout)
+            self.assertTrue(artifact.is_file())
+            self.assertGreater(artifact.stat().st_size, 0,
+                               msg="emitted empty artifact")
 
     def test_bernoulli_clr_gap_names_bignum_callee(self) -> None:
         self.assert_gap("tier2", "bernoulli", "integerAbs")
