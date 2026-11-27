@@ -7,10 +7,10 @@
       "jvm-temurin/optasm"
     ],
     "latest_snapshot": "2026-11-25-post-wave40-darwin4",
-    "perf_history": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4/docs/reports/perf-history.json",
+    "perf_history": "/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/perf-history.json",
     "prev_snapshot": "2026-11-24-post-wave39-darwin4",
     "stock_run_id": "runtests:stock-ghc-9.14.1:normal",
-    "testsuite_store": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-cas-s4/docs/reports/testsuite-pixel-normal.json"
+    "testsuite_store": "/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/testsuite-pixel-normal.json"
   },
   "items": [
     {
