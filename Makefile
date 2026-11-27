@@ -7251,7 +7251,7 @@ check-x86_64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> x86-64 CodeA
 	MSTG_X86_64_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-x86_64-native" \
 	  timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/x86_64-codegen-check" +RTS -N2 -M1024m -RTS
 
-.PHONY: check-riscv64-codegen check-wasmgc-writer check-wasmgc-closure-slice check-wasmgc-jsffi-abi check-wasmgc-exn-dispatch check-wasmgc-simd-tables check-wasmgc-phase2 check-multiarch-native check-stg-multitarget check-arm32-mstg-direct check-clr-bench check-mstg-omni check-bitcode-pipe check-pure-jvm-suite check-declscc-multitarget check-declscc-granular-cutoff check-declscc-wave-sched
+.PHONY: check-riscv64-codegen check-wasmgc-writer check-wasmgc-closure-slice check-wasmgc-jsffi-abi check-wasmgc-exn-dispatch check-wasmgc-simd-tables check-wasmgc-link-section check-wasmgc-phase2 check-multiarch-native check-stg-multitarget check-arm32-mstg-direct check-clr-bench check-mstg-omni check-bitcode-pipe check-pure-jvm-suite check-declscc-multitarget check-declscc-granular-cutoff check-declscc-wave-sched
 check-riscv64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> RISC-V RV64IM CodeAtom -> direct ELF64 PIE compiler & Rv64SimOracle suite (778 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/rv64-cli-obj" "$(BUILD_ROOT)/native-cli/rv64-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -7331,6 +7331,17 @@ check-wasmgc-simd-tables: ## Build and run the WasmGC typed-global / element+dat
 	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-simd-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-simd-tables-check"; \
 	timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/wasmgc-simd-tables-check" +RTS -N2 -M1024m -RTS
+
+check-wasmgc-link-section: ## Build and run the WasmGC custom name section / linking + reloc.CODE/DATA static-link & type-dedup slice check (name maps, symbol table, reloc fixups, static-link triad)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/wasmgc-link-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	 -inative-hs/wasmgc \
+	  -main-is Main native-hs/wasmgc/WasmGcLinkSectionCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-link-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-link-section-check"; \
+	timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/wasmgc-link-section-check" +RTS -N2 -M1024m -RTS
 
 check-wasmgc-phase2: ## Build and run the Phase 2 multi-module WasmGC linker, return_call tail-call, WASI Preview 1 bridge & 15-kernel benchmark suite (763 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/wasmgc-p2-cli-obj" "$(BUILD_ROOT)/native-cli/wasmgc-p2-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
