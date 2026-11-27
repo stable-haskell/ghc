@@ -1624,9 +1624,9 @@ def _gantt_bar_fill(state: str, priority: object) -> str:
         priority if isinstance(priority, str) else "", "gb-p2")
 
 
-_GANTT_SUB_H = 22
-_GANTT_GROUP_PAD = 6
-_GANTT_BAR_H = 18
+_GANTT_SUB_H = 26
+_GANTT_GROUP_PAD = 8
+_GANTT_BAR_H = 20
 
 
 def _gantt_xw(start_min: int, end_min: int, label_w: int = 176,
@@ -1898,7 +1898,8 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
     group_pad = layout["group_pad"]
     svg_h = layout["svg_h"]
     now_x = label_w + ((0 - min_min) / 60.0) * hour_px
-    parts = [f'<svg viewBox="0 0 {svg_w:.0f} {svg_h}" width="100%" role="img"'
+    parts = [f'<svg viewBox="0 0 {svg_w:.0f} {svg_h}" width="{svg_w:.0f}" height="{svg_h}" '
+             f'style="display:block;min-width:{svg_w:.0f}px" role="img"'
              ' aria-label="estimated completion timeline">',
              f'<defs><pattern id="{prefix}gflight-stripes" width="8" height="8" '
              'patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
@@ -2000,13 +2001,13 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
                    f'{_gantt_dur_label(it)}] {it["window"]} on {it["lane"]}')
         parts.append(
             f'<clipPath id="{prefix}gclip{b}"><rect x="{x:.1f}" y="{y:.1f}" '
-            f'width="{w:.1f}" height="18" rx="4"/></clipPath>')
+            f'width="{w:.1f}" height="{_GANTT_BAR_H}" rx="4"/></clipPath>')
         bar_key = f"{it['track_id']}/{it['id']}"
         bar_deps = ",".join(it.get("deps") or [])
         bar_unblocks = ",".join(it.get("unblocks") or [])
         parts.append(
             f'<rect class="gantt-bar {fill}" x="{x:.1f}" y="{y:.1f}" '
-            f'width="{w:.1f}" height="18" rx="4" {stroke} '
+            f'width="{w:.1f}" height="{_GANTT_BAR_H}" rx="4" {stroke} '
             f'data-key="{_esc(bar_key)}" '
             f'data-deps="{_esc(bar_deps)}" '
             f'data-unblocks="{_esc(bar_unblocks)}" '
@@ -2022,7 +2023,7 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
         if fill == "gb-flight":
             parts.append(
                 f'<rect class="gantt-flight-stripes" x="{x:.1f}" y="{y:.1f}" '
-                f'width="{w:.1f}" height="18" rx="4" '
+                f'width="{w:.1f}" height="{_GANTT_BAR_H}" rx="4" '
                 f'fill="url(#{prefix}gflight-stripes)" '
                 'style="pointer-events:none"/>')
             dur = max(int(it["end_min"]) - int(it["start_min"]), 0)
@@ -3017,7 +3018,7 @@ header.topbar .sub { color: var(--text-secondary); font-size: 13px; margin: 2px 
 header.topbar .meta { color: var(--text-muted); font-size: 12px; margin: 4px 0 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums; }
-.nav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.nav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex: 1 1 auto; }
 .nav a, .nav button { border: 1px solid var(--border-strong); background: var(--bg-surface);
   color: var(--text-secondary); border-radius: 999px; padding: 5px 12px; font-size: 12px;
   text-decoration: none; cursor: pointer; font-family: inherit; }
@@ -3100,9 +3101,13 @@ tr:last-child td { border-bottom: 0; }
 [data-theme="dark"] .gb-p0 { fill: #fbbf24; }
 [data-theme="dark"] .gb-p1 { fill: #38bdf8; }
 [data-theme="dark"] .gb-p2 { fill: #94a3b8; }
-.gantt-axis { font-size: 10px; fill: var(--text-muted); font-variant-numeric: tabular-nums; }
-.gantt-lane-label { font-size: 11px; fill: var(--text-secondary); font-variant-numeric: tabular-nums; }
-.gantt-bar-label { font-size: 10px; font-weight: 600; fill: #ffffff; pointer-events: none; }
+.gantt-axis { font-size: 11px; fill: var(--text-muted); font-variant-numeric: tabular-nums; }
+.gantt-lane-label { font-size: 11.5px; fill: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.gantt-bar-label { font-size: 11px; font-weight: 600; fill: #ffffff; pointer-events: none; }
+.nav .theme-toggle { margin-left: auto; display: inline-flex; align-items: center;
+  justify-content: center; width: 30px; height: 28px; padding: 0; }
+.ico-sun { display: none; } [data-theme="dark"] .ico-sun { display: block; }
+[data-theme="dark"] .ico-moon { display: none; }
 [data-theme="dark"] .gantt-bar-label { fill: #0b1120; }
 #gantt-tip { position: fixed; display: none; z-index: 50; max-width: 520px;
   background: var(--bg-surface); color: var(--text-primary);
@@ -3787,7 +3792,11 @@ def render_html(ctx: dict) -> str:
         '<a href="testsuite-pixel-normal.html">10,796 Testsuite Matrix &#8599;</a>'
         '<a href="PERF-DASHBOARD.md">PERF-DASHBOARD.md</a>'
         '<a href="FLAG-SPRAWL-AUDIT.md">FLAG-SPRAWL-AUDIT.md</a>'
-        '<button onclick="toggle()">Theme</button>'
+        '<button class="theme-toggle" onclick="toggle()" aria-label="Toggle theme" title="Toggle theme">'
+        '<svg class="ico-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>'
+        '<svg class="ico-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>'
         "</nav></header>")
     kpi = render_kpi_strip(ctx)
     live = (

@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `cd7d57e73` - feat/gantt-self-calibrating-model - Generated 2026-11-27 08:06 UTC.
+HEAD `d3874bec5` - master - Generated 2026-11-27 08:25 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,12 +9,12 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 18 dirs (97.2% retired)
-- TODO: 138 / 163 (84.7% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 205 commits / 24h; 22 worktrees tracked
+- TODO: 138 / 164 (84.1% [x]); flags: 122 permanent, 256 slated for retirement
+- Fleet: 212 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 205 commits; 7d: 628; 14d: 938; 28d: 1715; 56d: 4915; Since 2026-08-20: 7,411 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 212 commits; 7d: 635; 14d: 945; 28d: 1722; 56d: 4922; Since 2026-08-20: 7,418 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -61,6 +61,13 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `d3874bec5` 2026-11-27 17:09 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin optasm-j8 10,796-test run
+- `bb891203e` 2026-11-27 17:07 [STACKAGE] feat(gantt): self-calibrating model + afternoon calibration sync + record CLI
+- `b7c1be510` 2026-11-27 16:47 [CAS/IR] feat(pkg-cas): Slice 7 incremental transitive dep cache and lock-free read validation
+- `29cb9f319` 2026-11-27 17:01 [PERF] perf(compiler,w43): fold single-use +0 identity adds to survivor copy
+- `f4663ed05` 2026-11-27 16:52 [PERF] perf(rts,w43): outline ByteArray int32 epoch+locked tail under FreqInlineSize
+- `79a666a82` 2026-11-27 17:00 [GEN] docs(todo): add high-fidelity multi-platform packaging and distribution roadmap
+- `0edf468a4` 2026-11-27 16:54 [PIXEL] chore(testsuite): ingest darwin-3 optasm-j8 and darwin-4 O2-j8 10,796-test runs
 - `cd7d57e73` 2026-11-27 16:18 [GEN] feat(ghcd): Slice 10 cross-module rename and semantic tokens
 - `d0af69512` 2026-11-27 16:04 [PERF] perf(compiler,w43): fold single-use const+const adds to one ldc
 - `27699e109` 2026-11-27 15:55 [PERF] perf(rts,w43): outline ByteArray int64 epoch+locked tail under FreqInlineSize
@@ -90,13 +97,6 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 - `f99e3e869` 2026-11-27 13:24 [CONSOLIDATION] feat(fold,22-1B): fold boot/metadata into driver, core-sem-cas into mstg
 - `04f4fb360` 2026-11-27 13:26 [GEN] test(dashboard): verify 5-segment forward-entry S-bend connectors in GanttZeroOverlapAndArrowsTest
 - `46f0ccb08` 2026-11-27 13:26 [GEN] chore(dashboard): S-bend Gantt arrows when pred end == succ start + animated [////] stripes on IN_FLIGHT bars
-- `27dbe6aa2` 2026-11-27 13:01 [MULTIBACKEND] feat(multibackend): canonical live-exec slice 2, external manifest constants 22-4A
-- `f57e70008` 2026-11-27 13:03 [PIXEL] chore(testsuite): ingest darwin-4 jvm-temurin normal -j8 run (2nd longitudinal commit)
-- `0f9fa6817` 2026-11-27 12:43 [GEN] Dashboard: zero-overlap Gantt sub-row packing and clean forward connectors
-- `800be44a8` 2026-11-27 12:38 [GEN] feat(lane30): flagship ShellCheck lexer/AST/linter kernel probe with differential triad
-- `c8fb3acd9` 2026-11-27 12:38 [GEN] feat(lane29): -prof/-xc multi-module qual corpus with .prof differential oracle
-- `1325f049c` 2026-11-27 12:38 [CAS/IR] feat(lane28): prebuilt .pkg-cas multi-way unit loader & -dynamic-too abolition
-- `9533f5895` 2026-11-27 12:38 [CAS/IR] feat(lane27): default-on intra-unit CAS hash cache with pin verification (cas-default-on)
 
 ## Dependency Graph
 
@@ -149,13 +149,13 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ghcd-daemon jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 20.0h (done ~2026-11-28 04:06 UTC); total work: 46.4h; effective parallelism: 2.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 20.0h (done ~2026-11-28 04:25 UTC); total work: 46.4h; effective parallelism: 2.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calibrated ETA ~14.7h.
 
@@ -179,6 +179,13 @@ Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calib
 
 ## Recent master Landings
 
+- `d3874bec5` 2026-11-27 17:09 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin optasm-j8 10,796-test run
+- `bb891203e` 2026-11-27 17:07 [STACKAGE] feat(gantt): self-calibrating model + afternoon calibration sync + record CLI
+- `b7c1be510` 2026-11-27 16:47 [CAS/IR] feat(pkg-cas): Slice 7 incremental transitive dep cache and lock-free read validation
+- `29cb9f319` 2026-11-27 17:01 [PERF] perf(compiler,w43): fold single-use +0 identity adds to survivor copy
+- `f4663ed05` 2026-11-27 16:52 [PERF] perf(rts,w43): outline ByteArray int32 epoch+locked tail under FreqInlineSize
+- `79a666a82` 2026-11-27 17:00 [GEN] docs(todo): add high-fidelity multi-platform packaging and distribution roadmap
+- `0edf468a4` 2026-11-27 16:54 [PIXEL] chore(testsuite): ingest darwin-3 optasm-j8 and darwin-4 O2-j8 10,796-test runs
 - `cd7d57e73` 2026-11-27 16:18 [GEN] feat(ghcd): Slice 10 cross-module rename and semantic tokens
 - `d0af69512` 2026-11-27 16:04 [PERF] perf(compiler,w43): fold single-use const+const adds to one ldc
 - `27699e109` 2026-11-27 15:55 [PERF] perf(rts,w43): outline ByteArray int64 epoch+locked tail under FreqInlineSize
@@ -208,17 +215,10 @@ Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calib
 - `f99e3e869` 2026-11-27 13:24 [CONSOLIDATION] feat(fold,22-1B): fold boot/metadata into driver, core-sem-cas into mstg
 - `04f4fb360` 2026-11-27 13:26 [GEN] test(dashboard): verify 5-segment forward-entry S-bend connectors in GanttZeroOverlapAndArrowsTest
 - `46f0ccb08` 2026-11-27 13:26 [GEN] chore(dashboard): S-bend Gantt arrows when pred end == succ start + animated [////] stripes on IN_FLIGHT bars
-- `27dbe6aa2` 2026-11-27 13:01 [MULTIBACKEND] feat(multibackend): canonical live-exec slice 2, external manifest constants 22-4A
-- `f57e70008` 2026-11-27 13:03 [PIXEL] chore(testsuite): ingest darwin-4 jvm-temurin normal -j8 run (2nd longitudinal commit)
-- `0f9fa6817` 2026-11-27 12:43 [GEN] Dashboard: zero-overlap Gantt sub-row packing and clean forward connectors
-- `800be44a8` 2026-11-27 12:38 [GEN] feat(lane30): flagship ShellCheck lexer/AST/linter kernel probe with differential triad
-- `c8fb3acd9` 2026-11-27 12:38 [GEN] feat(lane29): -prof/-xc multi-module qual corpus with .prof differential oracle
-- `1325f049c` 2026-11-27 12:38 [CAS/IR] feat(lane28): prebuilt .pkg-cas multi-way unit loader & -dynamic-too abolition
-- `9533f5895` 2026-11-27 12:38 [CAS/IR] feat(lane27): default-on intra-unit CAS hash cache with pin verification (cas-default-on)
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - jvm-temurin-O2: 7,648/10,796 (70.8%)
-- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - jvm-graal-normal: 6,448/10,796 (59.7%)
+- aarch64-darwin-4.lan: active - angerman         57247   0.0  0.0 435580208   4160   ??  SN    8:03PM   0:46.65 /Library/Developer/CommandLineTools/Libr
 - aarch64-darwin-5.lan: idle - reachable, queue idle

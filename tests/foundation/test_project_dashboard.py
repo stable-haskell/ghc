@@ -1820,7 +1820,7 @@ class GanttZeroOverlapAndArrowsTest(unittest.TestCase):
 
     @classmethod
     def _assert_clean_arrows(cls, testcase, bars, deps):
-        centers = {round(y + 9.0, 1) for _x, y, _w in bars}
+        centers = {round(y + render._GANTT_BAR_H / 2.0, 1) for _x, y, _w in bars}
         lefts = {round(x, 1) for x, _y, _w in bars}
         rights = {round(x + w, 1) for x, _y, w in bars}
         testcase.assertLessEqual(len(deps), 16)
