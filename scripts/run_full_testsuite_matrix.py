@@ -27,8 +27,12 @@ the count. NOTE: shards are 1-based ``I/M``; ``0/M`` is rejected.
 Ways map to upstream GHC flags for native-oracle targets
 (``normal`` -> [], ``optasm`` -> [-O], ``O2`` -> [-O2],
 ``threaded1`` -> [-threaded], ``threaded2`` -> [-threaded -O],
-``threaded2_O2`` -> [-threaded -O2], plus ``+RTS -N2 -RTS`` at program
-runtime for threaded ways; ``--way O1``/``--way opt`` are aliases for
+``threaded2_O2`` -> [-threaded -O2],
+``prof``/``profasm`` -> [-prof -fprof-auto],
+``profthreaded`` -> [-prof -fprof-auto -threaded],
+plus ``+RTS -N2 -RTS`` at program
+runtime for threaded ways (``+RTS -p -RTS`` for prof ways, ``-N2`` added
+for ``profthreaded``); ``--way O1``/``--way opt`` are aliases for
 ``optasm``). Upstream's
 ``-debug`` threaded1 flag is intentionally not passed: the pinned
 oracle is not a debug build. Tests ineligible for --way via
@@ -108,12 +112,25 @@ WAY_HC_FLAGS = {
     "threaded1": ["-threaded"],
     "threaded2": ["-threaded", "-O"],
     "threaded2_O2": ["-threaded", "-O2"],
+    # Profiling ways (CCS Slice 7+1): compile-time cost-centre
+    # attribution plus the matching ``+RTS -p`` run lane. ``profasm``
+    # shares ``prof``'s flags (the backend selects native codegen);
+    # ``profthreaded`` adds SMP on both sides. Mirrored by
+    # ``PROF_WAY_HC_FLAGS``/``PROF_WAY_RTS_FLAGS`` in
+    # ``run_ccs_prof_ways_probe.py`` (the probe is standalone so the
+    # triad can import it without the matrix harness).
+    "prof": ["-prof", "-fprof-auto"],
+    "profasm": ["-prof", "-fprof-auto"],
+    "profthreaded": ["-prof", "-fprof-auto", "-threaded"],
 }
-# Runtime RTS flags appended to program argv for threaded ways.
+# Runtime RTS flags appended to program argv for threaded/prof ways.
 WAY_RTS_FLAGS = {
     "threaded1": ["+RTS", "-N2", "-RTS"],
     "threaded2": ["+RTS", "-N2", "-RTS"],
     "threaded2_O2": ["+RTS", "-N2", "-RTS"],
+    "prof": ["+RTS", "-p", "-RTS"],
+    "profasm": ["+RTS", "-p", "-RTS"],
+    "profthreaded": ["+RTS", "-p", "-N2", "-RTS"],
 }
 
 # CLI aliases for matrix ways: bare -O level spellings map to the
@@ -156,6 +173,13 @@ JVM_WRAPPER_OPT_FLAGS = {
     "threaded1": ["-O0"],
     "threaded2": ["-O1"],
     "threaded2_O2": ["-O2"],
+    # Profiling ways ride the optimized lane on JVM wrappers: the
+    # driver's documented subset carries no -prof flag, but catalog
+    # ``hc`` tokens (``-prof -fprof-auto``) ride the entry argv through
+    # to the frontend, where the CCS phase hook arms attribution.
+    "prof": ["-O1"],
+    "profasm": ["-O1"],
+    "profthreaded": ["-O1"],
 }
 
 # Baseline GHC flags for native-oracle targets, mirroring upstream

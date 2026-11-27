@@ -56,6 +56,12 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 DEFAULT_CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
 
+# Profiling ways (CCS Slice 7+1): accepted by ``--way`` and passed
+# straight through to the upstream driver, which owns their
+# ``-prof``/``-fprof-auto`` compile flags and ``+RTS -p`` run lane.
+# Mirrored by ``PROF_WAYS`` in ``run_ccs_prof_ways_probe.py``.
+PROF_WAYS = frozenset({"prof", "profasm", "profthreaded"})
+
 # ``TEST_HC_OPTS`` from upstream ``testsuite/mk/test.mk`` (minus
 # ``$(EXTRA_HC_OPTS)``): lint everything, keep output byte-stable and
 # caret/link-free.  ``$EXTRA_HC_OPTS`` content is appended when set.
@@ -489,8 +495,13 @@ def parse_args(argv=None):
     parser.add_argument("--top", default=os.environ.get("TOP"),
                         help="top of testsuite/ tree (default: $TOP or "
                              "<ghc-src>/testsuite)")
+    # Profiling ways (CCS Slice 7+1): passed straight through to the
+    # upstream driver, which owns their -prof/-fprof-auto compile flags
+    # and +RTS -p run lane. Mirrored in run_ccs_prof_ways_probe.py.
     parser.add_argument("--way", default="normal",
-                        help="upstream way to run (default: normal)")
+                        help="upstream way to run (default: normal; "
+                             "profiling ways prof/profasm/profthreaded "
+                             "pass through to the upstream driver)")
     parser.add_argument("--only-way", default=None,
                         help="deprecated alias for --way")
     parser.add_argument("--threads", type=int,
