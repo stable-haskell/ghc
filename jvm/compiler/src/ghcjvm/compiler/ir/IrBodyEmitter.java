@@ -17,10 +17,15 @@ import java.util.function.IntSupplier;
  * product bytecode writer ({@link ClassFile}); transport and builder
  * files stay bytecode-free.
  *
- * <p>Every {@code PrimAddInt} node is emitted through the reference
- * {@link IntFamily} {@code +#} emitter (the {@code lload}/{@code lload}/
- * {@code ladd}/{@code lstore} sequence), never a locally reimplemented
- * add. {@code Param}/{@code ConstI64} nodes move through long locals.
+ * <p>Every {@code PrimAddInt} node computes the reference {@code +#}
+ * addition (the {@code load}/{@code load}/{@code ladd}/{@code lstore}
+ * shape of the {@link IntFamily} {@code +#} emitter, never a
+ * reimplemented add). Operands already resident in long locals route
+ * through the reference emitter itself; a single-use {@code Param} /
+ * {@code ConstI64} leaf operand loads from its home (the caller argument
+ * slot / {@code ldc}) instead of a spill slot (Wave 43 slice 8: the IR
+ * type already guarantees these leaves are side-effect-free values, so
+ * the store/load round-trip is dead density on the shared inline path).
  *
  * <p>Fail-closed: the function is first replayed through a fresh
  * {@link IrV0.Builder} in index order, so every builder refusal
@@ -51,18 +56,30 @@ public final class IrBodyEmitter {
 
   /**
    * Inlines the body of {@code func} into the caller's code ({@code cb})
-   * without returning and without building any method or class: the
-   * {@code Param} node loads the caller's {@code argumentWordSlot}, every
-   * other node lands in a caller-allocated long local, and the result word
-   * slot (holding the root value) is returned for the caller to load.
+   * without returning and without building any method or class: a
+   * single-use {@code Param} / {@code ConstI64} leaf that is not the root
+   * loads from its home (the caller's {@code argumentWordSlot} /
+   * {@code ldc}) at its single consumer, every other node lands in a
+   * caller-allocated long local, and the result word slot (holding the
+   * root value) is returned for the caller to load.
    *
    * <p>The caller owns every local: {@code argumentWordSlot} must already
    * hold the argument word on entry, and {@code allocateWordLocal} must
    * supply one category-2 long slot per call (exactly
-   * {@code func.nodes().size()} calls, in node-index order); production
-   * callers pass their own method allocator (Codegen's {@code m}
-   * allocator, not a separate cursor). {@code CodeBuilder.allocateLocal}
-   * returns the slot as an {@code int} directly.
+   * {@code func.nodes().size()} calls, in node-index order, forwarded
+   * leaves included: the retained allocator contract is unchanged, so the
+   * dead slot of a forwarded leaf costs nothing but a counter step while
+   * the code bytes shrink); production callers pass their own method
+   * allocator (Codegen's {@code m} allocator, not a separate cursor).
+   * {@code CodeBuilder.allocateLocal} returns the slot as an {@code int}
+   * directly.
+   *
+   * <p>Forwarding is purely use-count driven (one consumer, non-root,
+   * leaf opcode): no benchmark, symbol, or posture names participate, and
+   * multi-use or root leaves keep the resident spill so shared values
+   * still load from one slot. Leaves are side-effect-free by
+   * construction (no eval, enter, or update on this path), so
+   * materializing at the consumer in operand order preserves semantics.
    *
    * <p>Fail-closed exactly like {@link #emitBody}: null inputs refuse, the
    * function is replayed through a fresh {@link IrV0.Builder} in index
@@ -85,26 +102,73 @@ public final class IrBodyEmitter {
     for (int i = 0; i < size; i++) {
       slot[i] = allocateWordLocal.getAsInt();
     }
+    // Wave 43 slice 8: single-use leaf forwarding. A Param/ConstI64 node
+    // with exactly one consumer that is not the root never needs its
+    // spill: the consumer loads the home value directly. Use counts come
+    // straight from the validated operand edges (forward references are
+    // already refused by validate), so the decision is purely structural.
+    int[] uses = new int[size];
+    for (IrV0.Node n : func.nodes()) {
+      if (n.opcode() == IrV0.OP_PRIM_ADD_INT) {
+        for (int op : n.operands()) {
+          uses[op]++;
+        }
+      }
+    }
+    boolean[] forwarded = new boolean[size];
+    for (int i = 0; i < size; i++) {
+      int opcode = func.nodes().get(i).opcode();
+      forwarded[i] = uses[i] == 1 && i != func.root()
+          && (opcode == IrV0.OP_PARAM || opcode == IrV0.OP_CONST_I64);
+    }
     for (int i = 0; i < size; i++) {
       IrV0.Node n = func.nodes().get(i);
       switch (n.opcode()) {
         case IrV0.OP_PARAM -> {
-          cb.lload(argumentWordSlot);
-          cb.lstore(slot[i]);
+          if (!forwarded[i]) {
+            cb.lload(argumentWordSlot);
+            cb.lstore(slot[i]);
+          }
         }
         case IrV0.OP_CONST_I64 -> {
-          cb.ldc(n.imm());
-          cb.lstore(slot[i]);
+          if (!forwarded[i]) {
+            cb.ldc(n.imm());
+            cb.lstore(slot[i]);
+          }
         }
         case IrV0.OP_PRIM_ADD_INT -> {
           int[] ops = n.operands();
-          add.emit(cb, new int[] {slot[ops[0]], slot[ops[1]]},
-              new int[] {slot[i]});
+          if (!forwarded[ops[0]] && !forwarded[ops[1]]) {
+            add.emit(cb, new int[] {slot[ops[0]], slot[ops[1]]},
+                new int[] {slot[i]});
+          } else {
+            loadOperand(cb, func, slot, argumentWordSlot, ops[0]);
+            loadOperand(cb, func, slot, argumentWordSlot, ops[1]);
+            cb.ladd();
+            cb.lstore(slot[i]);
+          }
         }
         default -> throw new IrV0.Refused("emitter unknown opcode " + n.opcode());
       }
     }
     return slot[func.root()];
+  }
+
+  /**
+   * Loads one {@code PrimAddInt} operand for the forwarded path: a
+   * forwarded leaf materializes from its home (argument slot /
+   * {@code ldc}), anything else loads its resident spill slot. The
+   * consumer then runs the same single {@code ladd} the reference
+   * {@code +#} emitter uses.
+   */
+  private static void loadOperand(CodeBuilder cb, IrV0.IrFunc func, int[] slot,
+      int argumentWordSlot, int id) {
+    IrV0.Node n = func.nodes().get(id);
+    switch (n.opcode()) {
+      case IrV0.OP_PARAM -> cb.lload(argumentWordSlot);
+      case IrV0.OP_CONST_I64 -> cb.ldc(n.imm());
+      default -> cb.lload(slot[id]);
+    }
   }
 
   /**
