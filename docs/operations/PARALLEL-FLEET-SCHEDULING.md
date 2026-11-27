@@ -35,9 +35,11 @@ rather than a flat worker count:
 | **`H` (Heavy)** | Full `./gradlew` compiler/RTS jar builds, `207`-module `boot-archive` compile, multi-way perf A/B | `4–6 cores` | `2–4 GB` | `10–30 min` | **1 local** (shared build lock) or offload to idle `darwin-4` / `darwin-1` |
 | **`X` (Campaign)** | Full `10,796`-test upstream pixel matrix (`-j8`), Stackage bulk package builds | `8 cores` | `2–4 GB` | `45–90 min` | **Remote fleet** (`darwin-3`, `darwin-4`, `darwin-1`; keep `darwin-5` capped `< 3 GB` due to co-hosted `cardano-node`) |
 
-### Local Mix Rule of Thumb
-- Target **`8` concurrent local `muse` lanes**: e.g., `4–6` Class `L`/`M` lanes + at most `1` Class `H` build-locked job.
-- Total baseline memory: `~1.5 GB`; typical burst envelope: `~4–6 GB` (well inside `32 GB` RAM).
+### Mandatory Dynamic Saturation Policy (No Artificial 4-Slot Caps)
+- **Never cap the rolling pool at 4 slots.** Always run as many concurrent disjoint `muse-spark-1.3` lanes as independent `READY_PARALLEL` slices and host resources permit.
+- **Default local floor on 10c / 32 GB Mac:** **`8` active concurrent lanes** (scaling up to **`10–12`** Class `L`/`M` lanes whenever free RAM `>= 6 GB`, host load `< 8`, and disjoint slices exist), plus at most **`1`** Class `H` build-locked job locally (offload extra Class `H`/`X` jobs to idle `darwin-1` / `darwin-3` / `darwin-4`).
+- **Auto-replenishment rule:** Both Tier 2 (`%37` Execution Dispatcher) and the 2-hour Tier 1 (`%2` Supervisor) audit MUST check `live_muse_count` against available disjoint slices and host headroom, and immediately launch replacement lanes whenever `live_muse_count < 8` (or `< available_disjoint_slices`, up to host capacity).
+- Total baseline memory at 8–10 lanes: `~0.6–1.8 GB`; typical burst envelope: `~4–8 GB` (well inside `32 GB` RAM).
 
 ---
 
