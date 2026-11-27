@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 378,
+    "total": 379,
     "keep-user": 46,
-    "keep-diagnostic": 76,
+    "keep-diagnostic": 77,
     "retire-commit-default": 40,
     "retire-dead": 216,
     "sysprop": 94,
-    "env": 270,
+    "env": 271,
     "compiler-flag": 14
   },
   "flags": [
@@ -7353,9 +7353,9 @@
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 8,
-      "production_mentions": 54,
-      "test_refs": 106,
-      "override_refs": 2,
+      "production_mentions": 63,
+      "test_refs": 115,
+      "override_refs": 3,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:21",
       "values_seen": [],
@@ -11449,6 +11449,130 @@
         {
           "file": "tests/e2e/test_executable_metadata_pruning.py",
           "line": 454,
+          "role": "mention",
+          "detail": "mention"
+        }
+      ]
+    },
+    {
+      "name": "GHC_JVM_PURETH",
+      "kind": "env",
+      "bucket": "keep-diagnostic",
+      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 6,
+      "test_refs": 12,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "scripts/ghc_jvm.py",
+          "line": 861,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_jvm.py",
+          "line": 1374,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_jvm.py",
+          "line": 1397,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_jvm.py",
+          "line": 1698,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_jvm.py",
+          "line": 2148,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/jvm_unknown_java25_ghc.py",
+          "line": 50,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pureth_default_on_triad.py",
+          "line": 10,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pureth_default_on_triad.py",
+          "line": 23,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pureth_default_on_triad.py",
+          "line": 28,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pureth_default_on_triad.py",
+          "line": 159,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pureth_default_on_triad.py",
+          "line": 244,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pureth_default_on_triad.py",
+          "line": 295,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pureth_default_on_triad.py",
+          "line": 299,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pureth_default_on_triad.py",
+          "line": 301,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pureth_default_on_triad.py",
+          "line": 306,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pureth_default_on_triad.py",
+          "line": 315,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pureth_default_on_triad.py",
+          "line": 326,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pureth_default_on_triad.py",
+          "line": 330,
           "role": "mention",
           "detail": "mention"
         }
