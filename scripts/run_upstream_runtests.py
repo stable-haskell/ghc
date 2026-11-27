@@ -62,6 +62,35 @@ DEFAULT_CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
 # Mirrored by ``PROF_WAYS`` in ``run_ccs_prof_ways_probe.py``.
 PROF_WAYS = frozenset({"prof", "profasm", "profthreaded"})
 
+# Ways the standalone runner forwards, the pixel matrix ingests, and the
+# viewer labels (see ``way_display_label``/``GHCI_WAYS`` in
+# ``testsuite_pixel_matrix.py``): the batch ways ``normal``/``optasm``/``O2``,
+# the profiling ways, the threaded lanes, and the ghci lanes.  ``O2`` (and
+# its ``O1``/``opt`` spellings) are repo-level optimized ways forwarded
+# verbatim; the rest mirror upstream ``config/ghc`` ``way_flags`` keys.
+# Anything else fails closed here: the upstream driver only prints
+# ``WARNING: Unknown WAY ...`` and runs nothing, which would ingest as an
+# all-``NOT_RUN`` row and silently poison the pixel matrix.
+KNOWN_WAYS = frozenset({
+    "normal", "optasm", "O1", "opt", "O2",
+    "prof", "profasm", "profthreaded",
+    "threaded1", "threaded2", "threaded2_O2",
+    "ghci", "ghci-opt",
+})
+
+
+def validate_way(way):
+    """Fail closed on unknown ``--way`` tokens (no warn-and-run-nothing).
+
+    Raises ``SystemExit`` with the offending token and the accepted
+    vocabulary; returns the way unchanged when known.
+    """
+    if way not in KNOWN_WAYS:
+        raise SystemExit(
+            "unknown --way %r: expected one of %s"
+            % (way, ", ".join(sorted(KNOWN_WAYS))))
+    return way
+
 # ``TEST_HC_OPTS`` from upstream ``testsuite/mk/test.mk`` (minus
 # ``$(EXTRA_HC_OPTS)``): lint everything, keep output byte-stable and
 # caret/link-free.  ``$EXTRA_HC_OPTS`` content is appended when set.
@@ -547,6 +576,7 @@ def main(argv=None) -> int:
         if args.way != "normal":
             raise SystemExit("--way and --only-way conflict; use one")
         args.way = args.only_way
+    validate_way(args.way)
     if not args.hc:
         raise SystemExit("no compiler: pass --hc or set $TEST_HC")
     driver = Path(args.ghc_src) / "testsuite" / "driver" / "runtests.py"

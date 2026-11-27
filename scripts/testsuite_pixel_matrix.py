@@ -761,7 +761,9 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
         by_name.setdefault(test.get("n", ""), []).append(tid)
     raws, unknown = {}, []
     pending = []
+    seen_ways = set()
     for directory, test, entry_way, raw in parse_runtests_junit(junit_path):
+        seen_ways.add(entry_way)
         if entry_way != way:
             continue
         tid = _runtests_resolve(directory, test, by_id, by_name)
@@ -773,6 +775,7 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     if summary_path:
         for directory, test, entry_way, raw in parse_runtests_summary(
                 summary_path):
+            seen_ways.add(entry_way)
             if entry_way != way:
                 continue
             seen.add(test)
@@ -793,6 +796,17 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
         raise ValueError("unknown runtests test IDs (%d): %s"
                          % (len(unknown),
                             ", ".join(sorted(set(unknown))[:12])))
+    if not raws:
+        # A way label matching nothing is a caller error (wrong --way for
+        # this evidence), not an empty facet: ingesting it would render an
+        # all-NOT_RUN row indistinguishable from a real all-missing run.
+        # Unknown test IDs already failed closed above, so reaching here
+        # means every entry belonged to another facet (or there were no
+        # entries at all).
+        raise ValueError(
+            "no runtests entries for way %r in %s (saw ways: %s)"
+            % (way, junit_path,
+               ", ".join(sorted(seen_ways)) if seen_ways else "none"))
     if timestamp is None:
         mtimes = []
         for path in (junit_path, summary_path):

@@ -15318,7 +15318,7 @@
       "default": "unset",
       "production_reads": 3,
       "production_mentions": 11,
-      "test_refs": 15,
+      "test_refs": 16,
       "override_refs": 3,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15344,67 +15344,67 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 193,
+          "line": 222,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 199,
+          "line": 228,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 207,
+          "line": 236,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 216,
+          "line": 245,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 217,
+          "line": 246,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 471,
+          "line": 500,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 476,
+          "line": 505,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 477,
+          "line": 506,
           "role": "mention",
           "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 569,
-          "role": "read",
-          "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
           "line": 599,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 629,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 606,
+          "line": 636,
           "role": "mention",
           "detail": "mention"
         },
@@ -15497,6 +15497,12 @@
           "line": 410,
           "role": "read",
           "detail": "get"
+        },
+        {
+          "file": "tests/foundation/test_runtests_multiway_triad.py",
+          "line": 208,
+          "role": "mention",
+          "detail": "mention"
         }
       ]
     },
