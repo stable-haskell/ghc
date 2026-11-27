@@ -35,6 +35,7 @@ library
       GhcdDapJson
     , GhcdDapEngine
     , DapRuntimeGate
+    , GhcdMcpTypes
 
 executable ghcd-dap-check
   import:           warnings

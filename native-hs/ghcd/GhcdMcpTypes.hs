@@ -17,6 +17,12 @@ module GhcdMcpTypes
   , nullSpan
   , Severity (..)
   , fnv1a64
+    -- * Slice 17 shared validation vocabulary
+  , exceptionFilterNames
+  , watchAccessTypes
+  , findUnknownExceptionFilter
+  , findBadWatchRefs
+  , checkLogpointParts
   ) where
 
 import Data.Bits (xor)
@@ -80,3 +86,66 @@ fnv1a64 = foldl step 14695981039346656037 . map (fromIntegral . ord)
   where
     step :: Word64 -> Word64 -> Word64
     step h b = (h `xor` b) * 1099511628211
+
+-- Note [Slice 17 shared validation vocabulary]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The DAP engine ('GhcdDapEngine') and the MCP twins
+-- ('GhcdMcpTools') share this exact validation vocabulary with zero
+-- duplicated logic: the accepted exception-break filters, the
+-- accepted data-breakpoint access types, the first-bad watchpoint
+-- probe over known references, and the logpoint triple check. Every
+-- refusal message is produced here once, so the LSP, DAP and MCP
+-- surfaces agree verbatim.
+--
+-- See Note [Slice 17 shared validation vocabulary] at
+-- 'exceptionFilterNames', 'watchAccessTypes',
+-- 'findUnknownExceptionFilter', 'findBadWatchRefs' and
+-- 'checkLogpointParts'.
+
+-- | Accepted DAP exception-break filters. See Note [Slice 17 shared
+-- validation vocabulary].
+exceptionFilterNames :: [String]
+exceptionFilterNames = ["all", "uncaught"]
+
+-- | Accepted data-breakpoint access types. See Note [Slice 17 shared
+-- validation vocabulary].
+watchAccessTypes :: [String]
+watchAccessTypes = ["read", "write", "readWrite"]
+
+-- | First unknown exception filter, if any. See Note [Slice 17
+-- shared validation vocabulary].
+findUnknownExceptionFilter :: [String] -> Maybe String
+findUnknownExceptionFilter filters = case filter (`notElem` exceptionFilterNames) filters of
+  (bad : _rest) -> Just bad
+  [] -> Nothing
+
+-- | First bad watch assignment against known references, if any: an
+-- unknown access type or an unknown reference. See Note [Slice 17
+-- shared validation vocabulary].
+findBadWatchRefs :: [Int] -> [(Int, String)] -> Maybe String
+findBadWatchRefs knownRefs pairs = case filter badOne pairs of
+  ((ref, a) : _rest)
+    | a `notElem` watchAccessTypes -> Just ("unknown watchpoint access " ++ a)
+    | otherwise -> Just ("unknown variablesReference " ++ show ref)
+  [] -> Nothing
+  where
+    badOne (ref, a) = a `notElem` watchAccessTypes || ref `notElem` knownRefs
+
+-- | Validate one logpoint's message, condition and hit threshold
+-- against a maximum length: the normalized triple, or the stable
+-- @malformed expression ...@ refusal. See Note [Slice 17 shared
+-- validation vocabulary].
+checkLogpointParts :: Int -> String -> String -> String
+                   -> Either String (String, String, String)
+checkLogpointParts maxLen msg cond hit
+  | null msg = Left "malformed expression: empty log message"
+  | length msg > maxLen = Left "malformed expression: log message too long"
+  | length cond > maxLen = Left "malformed expression: condition too long"
+  | not (null hit) && not (validHit hit) =
+      Left ("malformed expression: bad hit condition " ++ hit)
+  | otherwise = Right (take maxLen msg, cond, hit)
+  where
+    validHit :: String -> Bool
+    validHit h = case reads h of
+      [(n, "")] -> n > (0 :: Int)
+      _otherwise -> False

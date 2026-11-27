@@ -42,6 +42,14 @@ module GhcdDapEngine
   , shadowInspect
   , shadowViewJson
   , setGeneration
+    -- * Slice 17 exception filters, watchpoints and logpoints
+  , Logpoint (..)
+  , validExceptionFilters
+  , validWatchAccess
+  , findBadWatchRefs
+  , findUnknownFilter
+  , validateLogpoint
+  , evalLogpointAt
     -- * Requests / responses
   , DapRequest (..)
   , DapResponse (..)
@@ -71,6 +79,7 @@ import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (find, intercalate, isSuffixOf)
 import qualified Data.Map.Strict as Map
 import GhcdDapJson (Json (..))
+import qualified GhcdMcpTypes as McpTypes
 import GotInfoLayout
   ( InfoId
   , InfoRegistry
@@ -229,10 +238,22 @@ data Session = Session
   , sessPaused :: [ThreadId]
   , sessConds :: Map.Map (String, Int) BpCond
   , sessGeneration :: !Int
+  , sessExcFilters :: ![String]
+  , sessWatchpoints :: ![(Int, String)]
+  , sessLogpoints :: !(Map.Map (String, Int) Logpoint)
+  } deriving (Eq, Show)
+
+-- | One conditional logpoint: the message template plus the optional
+-- gating condition and hit-count threshold (empty means absent).
+-- See Note [Slice 17 exception filters, watchpoints and logpoints].
+data Logpoint = Logpoint
+  { lpMessage :: !String
+  , lpCondition :: !String
+  , lpHit :: !String
   } deriving (Eq, Show)
 
 emptySession :: Session
-emptySession = Session [] [] [] [] [] emptyRegistry [] [] Map.empty 0
+emptySession = Session [] [] [] [] [] emptyRegistry [] [] Map.empty 0 [] [] Map.empty
 
 addThread :: Session -> ThreadId -> ModelFiber -> Session
 addThread s tid f =
@@ -247,6 +268,9 @@ addThread s tid f =
     (sessPaused s)
     (sessConds s)
     (sessGeneration s)
+    (sessExcFilters s)
+    (sessWatchpoints s)
+    (sessLogpoints s)
 
 -- | Replace the model heap (total construction; no partial update).
 withHeap :: Session -> [(Int, HeapObj)] -> Session
@@ -262,6 +286,9 @@ withHeap s heap =
     (sessPaused s)
     (sessConds s)
     (sessGeneration s)
+    (sessExcFilters s)
+    (sessWatchpoints s)
+    (sessLogpoints s)
 
 -- | Replace the GOT registry and clear traps (total construction).
 withRegistry :: Session -> InfoRegistry -> Session
@@ -277,6 +304,9 @@ withRegistry s reg =
     (sessPaused s)
     (sessConds s)
     (sessGeneration s)
+    (sessExcFilters s)
+    (sessWatchpoints s)
+    (sessLogpoints s)
 
 setThreads :: Session -> [(ThreadId, ModelFiber)] -> Session
 setThreads s tf =
@@ -291,6 +321,9 @@ setThreads s tf =
     (sessPaused s)
     (sessConds s)
     (sessGeneration s)
+    (sessExcFilters s)
+    (sessWatchpoints s)
+    (sessLogpoints s)
 
 setFiberFrames :: ModelFiber -> [DapFrame] -> ModelFiber
 setFiberFrames f fr =
@@ -401,6 +434,10 @@ data DapRequest
   | ReqShadowInspect ThreadId Int Int
   | ReqHotSwap Int
   | ReqSyncBreakpoints String [Int] Int
+  | ReqSetExceptionBreakpoints [String] [(String, String)]
+  | ReqDataBreakpointInfo Int
+  | ReqSetDataBreakpoints [(Int, String)]
+  | ReqSetLogpoint String Int String String String
   deriving (Eq, Show)
 
 -- | One breakpoint condition: an optional watch expression plus an
@@ -483,6 +520,9 @@ pushJournal s =
     (sessPaused s)
     (sessConds s)
     (sessGeneration s)
+    (sessExcFilters s)
+    (sessWatchpoints s)
+    (sessLogpoints s)
 
 -- | Advance one cursor line (total construction; the call annotation only
 -- describes the line it was captured at).
@@ -827,6 +867,9 @@ setGeneration s g =
     (sessPaused s)
     (sessConds s)
     g
+    (sessExcFilters s)
+    (sessWatchpoints s)
+    (sessLogpoints s)
 
 -- | Install a breakpoint list with its condition-table pruning (the
 -- shared core of 'ReqSetBreakpoints' and 'ReqSyncBreakpoints').
@@ -839,6 +882,7 @@ applyBreakpoints s file ls =
   in Session bps (sessThreads s) (sessHeap s) (sessJournal s)
        (sessEffects s) (sessGotRegistry s) (sessGotTrapped s)
        (sessPaused s) conds' (sessGeneration s)
+       (sessExcFilters s) (sessWatchpoints s) (sessLogpoints s)
 
 -- | Verified-line payload shared by the breakpoint setters. See Note
 -- [DAP pause and conditional breakpoints].
@@ -988,6 +1032,9 @@ setPaused s p =
     p
     (sessConds s)
     (sessGeneration s)
+    (sessExcFilters s)
+    (sessWatchpoints s)
+    (sessLogpoints s)
 
 -- | Replace the breakpoint-condition table (total construction).
 -- See Note [DAP pause and conditional breakpoints].
@@ -1004,6 +1051,9 @@ setConds s c =
     (sessPaused s)
     c
     (sessGeneration s)
+    (sessExcFilters s)
+    (sessWatchpoints s)
+    (sessLogpoints s)
 
 -- | Record one thread paused (idempotent).
 -- See Note [DAP pause and conditional breakpoints].
@@ -1016,6 +1066,179 @@ pauseThread s tid
 -- See Note [DAP pause and conditional breakpoints].
 resumeThread :: Session -> ThreadId -> Session
 resumeThread s tid = setPaused s (filter (/= tid) (sessPaused s))
+
+-- Note [Slice 17 exception filters, watchpoints and logpoints]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'ReqSetExceptionBreakpoints' installs the DAP exception-break
+-- filter set atomically: only 'validExceptionFilters' (@all@,
+-- caught vs uncaught via @uncaught@) are accepted, and every
+-- @exceptionOptions@ entry validates its filter and its path
+-- (unknown filters refuse @unknown exception filter F@, empty paths
+-- refuse @bad exception path P@) with the session untouched.
+-- 'ReqDataBreakpointInfo' describes one heap reference (thunk,
+-- blackholed thunk, constructor closure or primitive) as a
+-- watchpoint candidate -- class plus supported access types -- without
+-- forcing it; unknown references refuse @unknown
+-- variablesReference N@. 'ReqSetDataBreakpoints' installs the
+-- watchpoints atomically: unknown references and access types
+-- outside 'validWatchAccess' refuse fail-closed.
+-- 'ReqSetLogpoint' installs one conditional logpoint ('Logpoint'):
+-- the message, condition and hit condition validate through
+-- 'validateLogpoint' (empty or over-long messages and conditions,
+-- and non-numeric or non-positive hit thresholds, refuse as
+-- @malformed expression ...@), then store atomically.
+-- 'evalLogpointAt' evaluates a stored logpoint's gate on a session
+-- snapshot with bounded, peek-only semantics: an empty condition
+-- emits, a plain-value watch emits, and thunks, blackholes, effect
+-- fences and unresolvable watches suppress -- unevaluated thunks and
+-- 'BlackHole's are never forced and no session is ever written. The
+-- 'DapRuntimeGate' actions ('GSetExceptionBreakpoints',
+-- 'GDataBreakpointInfo', 'GSetDataBreakpoints', 'GSetLogpoint')
+-- delegate to 'dispatch', so engine and gate agree verbatim on
+-- every refusal (@paused thread N@, unknown filter, malformed
+-- expression, invalid frame/variable reference, stale generation).
+--
+-- See Note [Slice 17 exception filters, watchpoints and logpoints]
+-- at 'validExceptionFilters', 'validWatchAccess', 'validateLogpoint',
+-- 'evalLogpointAt', 'dispatch' and 'Logpoint'.
+
+-- | Accepted DAP exception-break filters, shared with the MCP
+-- twin via 'McpTypes.exceptionFilterNames' (zero duplicated logic).
+-- See Note [Slice 17 exception filters, watchpoints and logpoints].
+validExceptionFilters :: [String]
+validExceptionFilters = McpTypes.exceptionFilterNames
+
+-- | Accepted data-breakpoint access types, shared with the MCP twin
+-- via 'McpTypes.watchAccessTypes' (zero duplicated logic).
+-- See Note [Slice 17 exception filters, watchpoints and logpoints].
+validWatchAccess :: [String]
+validWatchAccess = McpTypes.watchAccessTypes
+
+-- | Replace the exception-break filter set (total construction).
+-- See Note [Slice 17 exception filters, watchpoints and logpoints].
+setExcFilters :: Session -> [String] -> Session
+setExcFilters s fs =
+  Session
+    (sessBreakpoints s)
+    (sessThreads s)
+    (sessHeap s)
+    (sessJournal s)
+    (sessEffects s)
+    (sessGotRegistry s)
+    (sessGotTrapped s)
+    (sessPaused s)
+    (sessConds s)
+    (sessGeneration s)
+    fs
+    (sessWatchpoints s)
+    (sessLogpoints s)
+
+-- | Replace the data-breakpoint table (total construction).
+-- See Note [Slice 17 exception filters, watchpoints and logpoints].
+setWatchpoints :: Session -> [(Int, String)] -> Session
+setWatchpoints s ws =
+  Session
+    (sessBreakpoints s)
+    (sessThreads s)
+    (sessHeap s)
+    (sessJournal s)
+    (sessEffects s)
+    (sessGotRegistry s)
+    (sessGotTrapped s)
+    (sessPaused s)
+    (sessConds s)
+    (sessGeneration s)
+    (sessExcFilters s)
+    ws
+    (sessLogpoints s)
+
+-- | Replace the logpoint table (total construction).
+-- See Note [Slice 17 exception filters, watchpoints and logpoints].
+setLogpoints :: Session -> Map.Map (String, Int) Logpoint -> Session
+setLogpoints s ls =
+  Session
+    (sessBreakpoints s)
+    (sessThreads s)
+    (sessHeap s)
+    (sessJournal s)
+    (sessEffects s)
+    (sessGotRegistry s)
+    (sessGotTrapped s)
+    (sessPaused s)
+    (sessConds s)
+    (sessGeneration s)
+    (sessExcFilters s)
+    (sessWatchpoints s)
+    ls
+
+-- | First unknown exception filter, if any, shared with the MCP
+-- twin via 'McpTypes.findUnknownExceptionFilter'. See Note [Slice 17
+-- exception filters, watchpoints and logpoints].
+findUnknownFilter :: [String] -> Maybe String
+findUnknownFilter = McpTypes.findUnknownExceptionFilter
+
+-- | First malformed exception option, if any: an unknown filter or
+-- an empty path. See Note [Slice 17 exception filters, watchpoints
+-- and logpoints].
+findBadOption :: [(String, String)] -> Maybe String
+findBadOption opts = case filter badOne opts of
+  ((f, _p) : _rest)
+    | f `notElem` validExceptionFilters -> Just ("unknown exception filter " ++ f)
+  ((_f, p) : _rest) -> Just ("bad exception path " ++ p)
+  [] -> Nothing
+  where
+    badOne (f, p) = f `notElem` validExceptionFilters || null p
+
+-- | First bad watch assignment against known references, shared
+-- with the MCP twin via 'McpTypes.findBadWatchRefs' (zero duplicated
+-- logic). See Note [Slice 17 exception filters, watchpoints and
+-- logpoints].
+findBadWatchRefs :: [Int] -> [(Int, String)] -> Maybe String
+findBadWatchRefs = McpTypes.findBadWatchRefs
+
+-- | First malformed data breakpoint, if any, against the live
+-- session heap. See Note [Slice 17 exception filters, watchpoints
+-- and logpoints].
+findBadWatch :: Session -> [(Int, String)] -> Maybe String
+findBadWatch s pairs = findBadWatchRefs (map fst (sessHeap s)) pairs
+
+-- | Heap class of one heap object for watchpoint candidates. Total.
+-- See Note [Slice 17 exception filters, watchpoints and logpoints].
+heapClass :: HeapObj -> String
+heapClass obj = case obj of
+  HThunk _name _w _r Nothing -> "thunk"
+  HThunk _name _w _r (Just _k) -> "blackholed"
+  HCon _name _fs -> "closure"
+  HPrim _n -> "primitive"
+
+-- | Validate one logpoint's message, condition and hit threshold
+-- through 'McpTypes.checkLogpointParts' (zero duplicated logic with
+-- the MCP twin). See Note [Slice 17 exception filters, watchpoints
+-- and logpoints].
+validateLogpoint :: String -> String -> String -> Either String Logpoint
+validateLogpoint msg cond hit = case McpTypes.checkLogpointParts maxCondLen msg cond hit of
+  Left err -> Left err
+  Right (m, c, h) -> Right (Logpoint m c h)
+
+-- | Evaluate one logpoint gate on a session snapshot without forcing
+-- anything: an empty condition emits the message, a plain-value
+-- watch emits, and thunks, blackholes, effect fences and
+-- unresolvable watches suppress ('Nothing'). Malformed logpoints
+-- refuse ('Left'); the session is never written. See Note [Slice 17
+-- exception filters, watchpoints and logpoints].
+evalLogpointAt :: Session -> ThreadId -> Logpoint -> Either String (Maybe String)
+evalLogpointAt s tid lp = case validateLogpoint (lpMessage lp) (lpCondition lp) (lpHit lp) of
+  Left err -> Left err
+  Right good -> case lookupThread s tid of
+    Nothing -> Left ("unknown thread " ++ show tid)
+    Just _thread
+      | null (lpCondition good) -> Right (Just (lpMessage good))
+      | otherwise -> case matchWatch s (lpCondition good) of
+          WatchValue _rendered -> Right (Just (lpMessage good))
+          WatchThunk _rendered -> Right Nothing
+          WatchBlackholed _k -> Right Nothing
+          WatchEffect _prim -> Right Nothing
+          WatchUnknown -> Right Nothing
 
 dispatch :: Session -> DapRequest -> (Session, DapResponse)
 dispatch s (ReqSetBreakpoints file ls) = case badBpLine ls of
@@ -1074,6 +1297,7 @@ dispatch s (ReqEvaluate tid expr forceInPlace) = case lookupThread s tid of
           ((expr ++ " :: " ++ prim) : sessEffects s)
           (sessGotRegistry s) (sessGotTrapped s)
           (sessPaused s) (sessConds s) (sessGeneration s)
+          (sessExcFilters s) (sessWatchpoints s) (sessLogpoints s)
       , RespOk (JObj [ ("result", jstr ("<effectful watch blocked: " ++ prim
                                        ++ " -- click Force In-Place to execute>"))
                      , ("type", jstr "fence") ]))
@@ -1131,6 +1355,7 @@ dispatch s ReqStepBack = case sessJournal s of
     let s' = Session (sessBreakpoints s) (sessThreads s) (sessHeap s) rest
           (sessEffects s) (sessGotRegistry s) (sessGotTrapped s)
           (sessPaused s) (sessConds s) (sessGeneration s)
+          (sessExcFilters s) (sessWatchpoints s) (sessLogpoints s)
     in (restoreThreads s' snap, RespOk (JObj [("restored", jbool True)]))
 
 -- | 'ReqContinue': resume a paused thread with a read-only
@@ -1272,10 +1497,74 @@ dispatch s (ReqToggleBp rawId) = case toInfoId rawId of
           s' = Session (sessBreakpoints s) (sessThreads s) (sessHeap s)
             (sessJournal s) (sessEffects s) (sessGotRegistry s) trapped'
             (sessPaused s) (sessConds s) (sessGeneration s)
+            (sessExcFilters s) (sessWatchpoints s) (sessLogpoints s)
       in ( s'
          , RespOk (JObj [ ("infoId", jnum rawId)
                         , ("slot", jnum (gotSlotIndex iid))
                         , ("trapped", jbool (not isTrapped)) ]) )
+
+-- | 'ReqSetExceptionBreakpoints': install the exception-break
+-- filter set atomically. Unknown filters refuse fail-closed with
+-- the session untouched; exception options validate the same way.
+-- See Note [Slice 17 exception filters, watchpoints and logpoints].
+dispatch s (ReqSetExceptionBreakpoints filters opts) =
+  case findUnknownFilter filters of
+    Just bad -> (s, RespError ("unknown exception filter " ++ bad))
+    Nothing -> case findBadOption opts of
+      Just msg -> (s, RespError msg)
+      Nothing ->
+        ( setExcFilters s (nubSorted filters)
+        , RespOk (JObj [("filters", JArr (map jstr (nubSorted filters)))]))
+  where
+    nubSorted :: [String] -> [String]
+    nubSorted xs = case xs of
+      [] -> []
+      (y : ys) -> y : nubSorted (filter (/= y) ys)
+
+-- | 'ReqDataBreakpointInfo': describe one heap reference as a
+-- watchpoint candidate without forcing it: the reference, its heap
+-- class and the supported access types. Unknown references refuse
+-- fail-closed.
+-- See Note [Slice 17 exception filters, watchpoints and logpoints].
+dispatch s (ReqDataBreakpointInfo ref) = case lookup ref (sessHeap s) of
+  Nothing -> (s, RespError ("unknown variablesReference " ++ show ref))
+  Just obj ->
+    ( s
+    , RespOk (JObj [ ("dataId", jstr (show ref))
+                   , ("class", jstr (heapClass obj))
+                   , ("accessTypes", JArr (map jstr validWatchAccess))
+                   , ("canWatch", jbool True) ]))
+
+-- | 'ReqSetDataBreakpoints': install thunk/MVar/closure watchpoints
+-- atomically over heap references. Unknown references and unknown
+-- access types refuse fail-closed with the session untouched.
+-- See Note [Slice 17 exception filters, watchpoints and logpoints].
+dispatch s (ReqSetDataBreakpoints pairs) = case findBadWatch s pairs of
+  Just msg -> (s, RespError msg)
+  Nothing ->
+    ( setWatchpoints s pairs
+    , RespOk (JObj [("breakpoints", JArr (map watchJson pairs))]))
+  where
+    watchJson (ref, access) = JObj
+      [ ("dataId", jstr (show ref))
+      , ("accessType", jstr access)
+      , ("verified", jbool True)
+      ]
+
+-- | 'ReqSetLogpoint': install one conditional logpoint without
+-- forcing anything: the message, condition and hit condition
+-- validate first (malformed expressions refuse fail-closed), then
+-- the entry stores atomically. See Note [Slice 17 exception
+-- filters, watchpoints and logpoints].
+dispatch s (ReqSetLogpoint file line msg cond hit)
+  | line < 1 = (s, RespError ("bad breakpoint line " ++ show line))
+  | null file = (s, RespError "missing source")
+  | otherwise = case validateLogpoint msg cond hit of
+      Left err -> (s, RespError err)
+      Right lp ->
+        ( setLogpoints s (Map.insert (file, line) lp (sessLogpoints s))
+        , RespOk (JObj [ ("verified", jbool True)
+                       , ("line", jnum line) ]))
 
 -- ------------------------------------------------- Slice 7 cross-module
 

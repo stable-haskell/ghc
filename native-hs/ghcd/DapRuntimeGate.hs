@@ -30,7 +30,8 @@ import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import GhcdDapEngine (DapRequest (..), DapResponse (..), ModelFiber (..),
                       Session, ThreadId, dispatch, sessBreakpoints,
-                      sessGotTrapped, sessHeap, sessThreads)
+                      sessExcFilters, sessGotTrapped, sessHeap,
+                      sessLogpoints, sessThreads, sessWatchpoints)
 import GhcdDapJson (Json (..))
 
 -- Note [Gate pause protocol]
@@ -112,6 +113,10 @@ data GateAction
   | GClearCondBp String Int
   | GHitCondBp ThreadId String Int
   | GPauseCond ThreadId String
+  | GSetExceptionBreakpoints [String] [(String, String)]
+  | GDataBreakpointInfo Int
+  | GSetDataBreakpoints [(Int, String)]
+  | GSetLogpoint String Int String String String
   deriving (Eq, Show)
 
 -- | Shadow classification of one watch evaluation.
@@ -196,6 +201,23 @@ runAction g act = case act of
       Nothing -> return (RespOk (JBool False))
       Just expr -> pauseWhenValue g tid expr
   GPauseCond tid expr -> pauseWhenValue g tid expr
+  -- | Slice 17 debug operations delegate to 'dispatch' on the live
+  -- session, so engine and gate agree verbatim on every refusal.
+  -- See Note [Slice 17 exception filters, watchpoints and logpoints]
+  -- in GhcdDapEngine.
+  GSetExceptionBreakpoints filters opts ->
+    modifyMVar (gateSession g)
+      (\s -> return (dispatch s (ReqSetExceptionBreakpoints filters opts)))
+  GDataBreakpointInfo ref -> do
+    s <- readMVar (gateSession g)
+    let (_, resp) = dispatch s (ReqDataBreakpointInfo ref)
+    return resp
+  GSetDataBreakpoints pairs ->
+    modifyMVar (gateSession g)
+      (\s -> return (dispatch s (ReqSetDataBreakpoints pairs)))
+  GSetLogpoint file line msg cond hit ->
+    modifyMVar (gateSession g)
+      (\s -> return (dispatch s (ReqSetLogpoint file line msg cond hit)))
 
 -- | Pause the thread iff the watch expression classifies as a plain
 -- value on a session snapshot (peek without forcing): thunks, effect
@@ -260,6 +282,9 @@ sessionDigestOf s =
   ++ " heap=" ++ show (sessHeap s)
   ++ " bps=" ++ show (sort (sessBreakpoints s))
   ++ " trapped=" ++ show (sort (sessGotTrapped s))
+  ++ " exc=" ++ show (sort (sessExcFilters s))
+  ++ " watch=" ++ show (sort (sessWatchpoints s))
+  ++ " logpoints=" ++ show (Map.toAscList (sessLogpoints s))
 
 -- | Live thread depths canonicalized by caller: @(threadId, depth)@.
 gateThreads :: Gate -> IO [(ThreadId, Int)]

@@ -57,6 +57,11 @@ module GhcdMcpTools
   , dapInspectSnapshot
   , toolNames
   , extraCallTools
+    -- * Slice 17 cross references, watchpoints and symbol search
+  , mcpSlice17Cap
+  , mcpCrossRefs
+  , mcpWatchpoint
+  , mcpSymbolSearch
   ) where
 
 import Control.Concurrent.MVar (MVar)
@@ -1325,21 +1330,25 @@ toolNames =
 -- 'toolNames': the position query (@ghcd.type_at@), the shadow peek
 -- (@ghcd.eval_shadow@), the Slice 10 rename plan and token stream
 -- (@ghcd.rename_plan@, @ghcd.tokens_full@), the Slice 11 symbol
--- search, document symbols and call hierarchy, and the Slice 16
+-- search, document symbols and call hierarchy, the Slice 16
 -- shadow inspection and hot-swap status (@ghcd.shadow_inspect@,
--- @ghcd.hotswap_status@). They stay out of
+-- @ghcd.hotswap_status@), and the Slice 17 cross references,
+-- watchpoints and symbol search (@ghcd.cross_refs@,
+-- @ghcd.watchpoint@, @ghcd.symbol_search@). They stay out of
 -- @tools/list@, which reports exactly the ten normative tools (see
 -- Note [Position and shadow evaluation methods] and Note [Slice 10
 -- MCP rename and token methods] in 'GhcdMcpJsonRpc', Note
 -- [Slice 11 MCP symbol search, document symbols and call hierarchy]
--- above, and Note [Slice 16 MCP shadow inspection and hot-swap
--- status] above).
+-- above, Note [Slice 16 MCP shadow inspection and hot-swap
+-- status] above, and Note [Slice 17 MCP cross references,
+-- watchpoints and symbol search] below).
 extraCallTools :: [String]
 extraCallTools =
   ["ghcd.type_at", "ghcd.eval_shadow", "ghcd.rename_plan", "ghcd.tokens_full"
   , "ghcd.workspace_symbol", "ghcd.document_symbols", "ghcd.call_prepare"
   , "ghcd.call_incoming", "ghcd.call_outgoing"
-  , "ghcd.shadow_inspect", "ghcd.hotswap_status"]
+  , "ghcd.shadow_inspect", "ghcd.hotswap_status"
+  , "ghcd.cross_refs", "ghcd.watchpoint", "ghcd.symbol_search"]
 
 -- ---------------------------------------------------------------------------
 -- Slice 4 code-intelligence tools
@@ -1639,3 +1648,126 @@ dapInspectSnapshot v = case v of
     costOf c = case c of
       JString s2 -> Right s2
       _badCost -> Left "dap_inspect cost_trace entries must be strings"
+
+-- ---------------------------------------------------------------------------
+-- Slice 17 cross references, watchpoints and symbol search
+-- ---------------------------------------------------------------------------
+
+-- Note [Slice 17 MCP cross references, watchpoints and symbol search]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mcpCrossRefs' answers @ghcd.cross_refs@ over one epoch: the
+-- target declaration plus every home caller and callee (declaration
+-- bodies re-parsed with the miniature-language parser like
+-- 'mcpReferences'), each row carrying its role (@declaration@ or
+-- @reference@). The @includeDeclaration@ toggle truncates the
+-- declaration row exactly like
+-- 'LspServer.workspaceReferencesToggled'; rows sort deterministically
+-- by @(file, startLine, startCol, name, role)@ and truncate to the
+-- caller limit clamped to 'mcpSlice17Cap'. A missing or empty
+-- symbol, a non-positive limit and an unknown symbol refuse
+-- fail-closed.
+-- 'mcpWatchpoint' answers @ghcd.watchpoint@ over caller-posted
+-- known references: the candidate validates through the shared
+-- 'findBadWatchRefs' vocabulary (zero duplicated logic with
+-- 'GhcdDapEngine'), so unknown access types and unknown references
+-- refuse with the exact DAP messages; a valid candidate echoes
+-- @(reference, accessType)@ without forcing anything.
+-- 'mcpSymbolSearch' answers @ghcd.symbol_search@ over one epoch:
+-- every declaration whose name matches the query by substring or
+-- ordered-subsequence (fuzzy) order, each hit carrying its
+-- data-driven kind (@12@ for functions with parameters, @13@
+-- otherwise) and its container file, sorted by @(name, file)@ and
+-- bounded by the caller limit clamped to 'mcpSlice17Cap'. An empty
+-- query or a non-positive limit refuses fail-closed. All three are
+-- pure queries over immutable snapshots: refused calls mutate
+-- nothing.
+--
+-- See Note [Slice 17 MCP cross references, watchpoints and symbol
+-- search] at 'mcpCrossRefs', 'mcpWatchpoint' and 'mcpSymbolSearch'.
+
+-- | Bounded Slice 17 answer cap, mirroring
+-- 'LspServer.slice17SymbolCap'. See Note [Slice 17 MCP cross
+-- references, watchpoints and symbol search].
+mcpSlice17Cap :: Int
+mcpSlice17Cap = 100
+
+-- | Cross references over one epoch: @(name, span, role)@ for the
+-- target declaration (exactly when the toggle is set) plus every
+-- home caller and callee, sorted by @(file, startLine, startCol,
+-- name, role)@ and bounded by the caller limit clamped to
+-- 'mcpSlice17Cap'. Fail closed on missing, empty or unknown symbols
+-- and non-positive limits. See Note [Slice 17 MCP cross references,
+-- watchpoints and symbol search].
+mcpCrossRefs :: WorkspaceEpoch -> String -> Int -> Bool
+             -> Either String [(String, Span, String)]
+mcpCrossRefs ep name limit includeDecl
+  | null name = Left "crossrefs-bad-symbol: cross_refs needs a non-empty symbol"
+  | limit <= 0 = Left "crossrefs-bad-query: cross_refs needs a positive limit"
+  | otherwise = case lookupDeclByName ep name of
+      Nothing -> Left ("crossrefs-unknown-symbol: unknown symbol: " ++ name)
+      Just d -> case mcpReferences ep (declSym d) (Map.size (epDecls ep)) of
+        Nothing -> Left ("crossrefs-unknown-symbol: unknown symbol: " ++ name)
+        Just (callers, callees) ->
+          let declRow
+                | includeDecl = [(declName d, declSpan d, "declaration")]
+                | otherwise = []
+              refRows = [(c, sp, "reference") | (c, sp) <- callers]
+                     ++ [(c, sp, "reference") | (c, sp) <- callees]
+              ordered = sortOn (\(n, sp, r) -> (spanFile sp
+                                               , spanStartLine sp
+                                               , spanStartCol sp, n, r))
+                               (declRow ++ refRows)
+          in Right (take (min limit mcpSlice17Cap) ordered)
+
+-- | Watchpoint validation over caller-posted known references: the
+-- candidate @(reference, accessType)@ validates through the shared
+-- 'findBadWatchRefs' vocabulary and echoes back. Unknown access
+-- types and unknown references refuse with the exact DAP messages;
+-- nothing is ever forced. See Note [Slice 17 MCP cross references,
+-- watchpoints and symbol search].
+mcpWatchpoint :: [Int] -> Int -> String -> Either String (Int, String)
+mcpWatchpoint knownRefs ref access =
+  case findBadWatchRefs knownRefs [(ref, access)] of
+    Just err -> Left err
+    Nothing -> Right (ref, access)
+
+-- | Ordered-subsequence (fuzzy) match shared with the Slice 17
+-- symbol search. See Note [Slice 17 MCP cross references,
+-- watchpoints and symbol search].
+mcpFuzzy :: String -> String -> Bool
+mcpFuzzy [] _cand = True
+mcpFuzzy _q [] = False
+mcpFuzzy (q : qs) (c : cs)
+  | q == c = mcpFuzzy qs cs
+  | otherwise = mcpFuzzy (q : qs) cs
+
+-- | Symbol search over one epoch: @(name, span, kind, container)@
+-- for every declaration matching by substring or fuzzy order,
+-- sorted by @(name, file)@ and bounded by the caller limit clamped
+-- to 'mcpSlice17Cap'. An empty query or a non-positive limit
+-- refuses fail-closed. See Note [Slice 17 MCP cross references,
+-- watchpoints and symbol search].
+mcpSymbolSearch :: WorkspaceEpoch -> String -> Int
+                -> Either String [(String, Span, Int, String)]
+mcpSymbolSearch ep q limit
+  | null q = Left "symbol-bad-query: symbol_search needs a non-empty query"
+  | limit <= 0 = Left "symbol-bad-query: symbol_search needs a positive limit"
+  | otherwise =
+      Right (take (min limit mcpSlice17Cap) (sortOn (\(n, sp, _k, _c) -> (n, spanFile sp))
+        [(declName d, declSpan d, mcpKindOf d, declFile d)
+        | d <- Map.elems (epDecls ep)
+        , q `isInfixOfM` declName d || mcpFuzzy q (declName d)]))
+  where
+    mcpKindOf :: DeclRecord -> Int
+    mcpKindOf d
+      | null (declParams d) = 13
+      | otherwise = 12
+    isInfixOfM :: String -> String -> Bool
+    isInfixOfM needle hay = any (isPre needle) (tailsOf hay)
+      where
+        isPre [] _ = True
+        isPre _ [] = False
+        isPre (x : xs) (y : ys) = x == y && isPre xs ys
+    tailsOf :: [a] -> [[a]]
+    tailsOf [] = [[]]
+    tailsOf s@(_ : rest) = s : tailsOf rest

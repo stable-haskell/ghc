@@ -32,7 +32,8 @@ import GreenCst (chunkModule, renderGreenCst)
 import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
                       WatchedDelta (..),
                       emptyWorkspace, handleJson,
-                      isExitRequest, newServer, workspaceAddFile,
+                      isExitRequest, newServer, newServerAt,
+                      workspaceAddFile,
                       workspaceApplyCodeAction, workspaceApplyDeclEdit,
                       workspaceApplySignatureAction,
                       workspaceApplyWatchedDelta, workspaceCallIncoming,
@@ -56,14 +57,29 @@ import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
                       workspaceApplyIncrementalEdit,
                       workspaceInvalidate, sortDiagItems,
                       workspaceDiagDelta, coalesceDiagBatches,
-                      workspaceDiagnosticReport)
+                      workspaceDiagnosticReport,
+                      slice17SymbolCap,
+                      workspaceDefinitionRangesAt,
+                      workspaceReferencesToggled,
+                      workspaceSymbolSearch,
+                      workspaceResolveQualified,
+                      workspaceEpoch,
+                      workspaceDefinitionRangesGen,
+                      workspaceReferencesGen,
+                      workspaceSymbolSearchGen,
+                      singleDefinitionRanges,
+                      singleReferencesToggled,
+                      singleSymbolSearch)
 import GhcdSlice9 (BootIface (..), detectCycle, resolveClosure)
 import SidecarShard (decodeShardSummary, emptyShard, encodeShardSummary,
                      validateShard)
 import GhcdDapEngine (DapRequest (..), DapResponse (RespError, RespOk),
-                      Session, ThreadId, bindModuleBreakpoints,
-                      demoHomeModules, dispatch, emptySession, encodeFrame,
-                      parkLiveThread, resolveFrameSpan, sessPaused)
+                      Logpoint (..), Session, ThreadId,
+                      bindModuleBreakpoints, demoHomeModules, dispatch,
+                      emptySession, encodeFrame, evalLogpointAt,
+                      parkLiveThread, resolveFrameSpan, sessExcFilters,
+                      sessLogpoints, sessPaused, sessWatchpoints,
+                      validExceptionFilters, validWatchAccess)
 import IncrementalChecker (Decl (..), SigStatus (..), buildModGraph,
                                multiDirtyModules)
 import GhcdDapJson (Json)
@@ -79,11 +95,12 @@ import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
 import GhcdMcpTypes (NameSpaceTag (NsValue), Span (..), symIdOf)
 import GhcdMcpTools (McpRenamePlan (..), extraCallTools, mcpAbiDirty,
                              mcpCallIncoming, mcpCallOutgoing,
-                             mcpCallPrepare, mcpDocumentSymbols,
+                             mcpCallPrepare, mcpCrossRefs, mcpDocumentSymbols,
                              mcpEvalShadow,
                              mcpMultiDirty, mcpPrepareRename,
-                             mcpRenamePlan, mcpSymbolReferencesAt,
-                             mcpTokensFull, mcpTypeAt, mcpWorkspaceSymbol,
+                             mcpRenamePlan, mcpSlice17Cap, mcpSymbolReferencesAt,
+                             mcpSymbolSearch, mcpTokensFull, mcpTypeAt,
+                             mcpWatchpoint, mcpWorkspaceSymbol,
                              parseWorkspaceFile, toolNames)
 
 -- Note [Unified CLI dispatch]
@@ -558,6 +575,81 @@ readPos s = case reads s :: [(Integer, String)] of
     | otherwise -> Nothing
   _noParse -> Nothing
 
+-- | Exception-break filters of a @setExceptionBreakpoints@ request:
+-- the @filters@ string array. Missing or mistyped arrays refuse
+-- fail-closed; unknown names are refused by 'dispatch' with the
+-- session untouched. See Note [Unified CLI dispatch].
+excFiltersOf :: [(String, Json)] -> Either String [String]
+excFiltersOf kvs = case lookup "filters" kvs of
+  Nothing -> Left "missing filters"
+  Just (DapJson.JArr xs) -> mapM strOf xs
+  Just _nonArr -> Left "bad filters: filters must be a string array"
+  where
+    strOf (DapJson.JStr s) = Right s
+    strOf _badFilter = Left "bad filters: filters must be a string array"
+
+-- | Exception options of a @setExceptionBreakpoints@ request:
+-- @(filter, path)@ pairs. Malformed shapes refuse fail-closed;
+-- unknown filters and empty paths are refused by 'dispatch'.
+-- See Note [Unified CLI dispatch].
+excOptionsOf :: [(String, Json)] -> Either String [(String, String)]
+excOptionsOf kvs = case lookup "exceptionOptions" kvs of
+  Nothing -> Right []
+  Just (DapJson.JArr xs) -> mapM optOf xs
+  Just _nonArr ->
+    Left "malformed expression: exceptionOptions must be an array"
+  where
+    optOf (DapJson.JObj fs) =
+      case (lookup "filter" fs, lookup "path" fs) of
+        (Just (DapJson.JStr f), Just (DapJson.JStr p)) -> Right (f, p)
+        (Just (DapJson.JStr f), Nothing) -> Right (f, "")
+        _badOption ->
+          Left "malformed expression: exceptionOptions need filter/path strings"
+    optOf _badOption =
+      Left "malformed expression: exceptionOptions need filter/path strings"
+
+-- | Data breakpoints of a @setDataBreakpoints@ request:
+-- @(reference, accessType)@ pairs. Malformed shapes refuse
+-- fail-closed; unknown references and access types are refused by
+-- 'dispatch' with the session untouched.
+-- See Note [Unified CLI dispatch].
+dataBpsOf :: [(String, Json)] -> Either String [(Int, String)]
+dataBpsOf kvs = case lookup "breakpoints" kvs of
+  Nothing -> Left "missing breakpoints"
+  Just (DapJson.JArr xs) -> mapM one xs
+  Just _nonArr ->
+    Left "malformed expression: breakpoints must be an array"
+  where
+    one (DapJson.JObj fs) =
+      case (lookup "dataId" fs, lookup "accessType" fs) of
+        (Just didJ, Just (DapJson.JStr a)) -> case dataIdOf didJ of
+          Just r -> Right (r, a)
+          Nothing ->
+            Left "malformed expression: dataId must be an integer"
+        _badBp ->
+          Left "malformed expression: breakpoints need dataId/accessType"
+    one _badBp =
+      Left "malformed expression: breakpoints need dataId/accessType"
+    dataIdOf (DapJson.JNum n)
+      | n >= fromIntegral (minBound :: Int)
+          && n <= fromIntegral (maxBound :: Int) = Just (fromIntegral n)
+      | otherwise = Nothing
+    dataIdOf (DapJson.JStr s) = case reads s of
+      [(n, "")] -> Just (n :: Int)
+      _noParse -> Nothing
+    dataIdOf _nonId = Nothing
+
+-- | A @hitCondition@ logpoint threshold: absent is @""@ (no gate),
+-- a string is the gate, anything else refuses fail-closed. The
+-- numeric validation lives in 'dispatch'. See Note [Unified CLI
+-- dispatch].
+hitStrOf :: [(String, Json)] -> Either String String
+hitStrOf kvs = case lookup "hitCondition" kvs of
+  Nothing -> Right ""
+  Just (DapJson.JStr s) -> Right s
+  Just _nonStr ->
+    Left "malformed expression: hitCondition must be a string"
+
 -- | Breakpoint source: VS Code @source: {path|name}@ (or a bare string)
 -- or the simple @file@/@path@ shapes. Total: 'Nothing' refuses
 -- fail-closed (@missing source@); empty strings never name a file.
@@ -741,6 +833,38 @@ answerDap sess req = case dapMethod req of
       Just file -> case argInt args "generation" of
         Nothing -> (sess, RespError "missing generation")
         Just known -> dispatch sess (ReqSyncBreakpoints file (bpLines args) known)
+  Just "setExceptionBreakpoints" ->
+    let args = reqArgs req
+    in case excFiltersOf args of
+      Left msg -> (sess, RespError msg)
+      Right filters -> case excOptionsOf args of
+        Left msg -> (sess, RespError msg)
+        Right opts -> dispatch sess (ReqSetExceptionBreakpoints filters opts)
+  Just "dataBreakpointInfo" ->
+    let args = reqArgs req
+    in case argInt args "variablesReference" of
+      Nothing -> (sess, RespError "missing variablesReference")
+      Just ref -> dispatch sess (ReqDataBreakpointInfo ref)
+  Just "setDataBreakpoints" ->
+    let args = reqArgs req
+    in case dataBpsOf args of
+      Left msg -> (sess, RespError msg)
+      Right pairs -> dispatch sess (ReqSetDataBreakpoints pairs)
+  Just "setLogpoint" ->
+    let args = reqArgs req
+    in case bpSource args of
+      Nothing -> (sess, RespError "missing source")
+      Just file -> case argInt args "line" of
+        Nothing -> (sess, RespError "missing line")
+        Just l -> case lookup "logMessage" args of
+          Just (DapJson.JStr msg) -> case condExprOf args of
+            Left errmsg -> (sess, RespError errmsg)
+            Right cond -> case hitStrOf args of
+              Left errmsg -> (sess, RespError errmsg)
+              Right hit -> dispatch sess (ReqSetLogpoint file l msg cond hit)
+          Just _nonStr ->
+            (sess, RespError "malformed expression: logMessage must be a string")
+          Nothing -> (sess, RespError "missing logMessage")
   Just "pause" ->
     let args = reqArgs req
     in case threadArg args of
@@ -955,6 +1079,9 @@ toolDesc name
   | name == "ghcd.call_prepare" = "Call-hierarchy prepare for a file position"
   | name == "ghcd.call_incoming" = "Incoming calls for a home symbol"
   | name == "ghcd.call_outgoing" = "Outgoing calls for a home symbol"
+  | name == "ghcd.cross_refs" = "Cross references with roles and declaration toggle"
+  | name == "ghcd.watchpoint" = "Validate a thunk/MVar/closure watchpoint without forcing"
+  | name == "ghcd.symbol_search" = "Fuzzy symbol search with kinds and containers"
   | otherwise = "ghcd tool"
 
 -- | Dispatch one @tools/call@: @{"name", "arguments"}@ against the real
@@ -1774,6 +1901,202 @@ selfCheck = do
              == (slice16Live, RespError "bad generation -1")
         && dispatch slice16Live (ReqSyncBreakpoints "Live.hs" [3] 3)
              == (slice16Live, RespError "stale generation 3 (current 0)")
+      slice17Ws =
+        workspaceAddFile
+          (workspaceAddFile emptyWorkspace 1 "module Lib\nhelper = 1\n" []
+            [Decl "helper" (Just "Int") SigComplete True "1" Nothing [] False False False]
+            [] [])
+          2 "module Main\nimport Lib\nmain = helper\n" []
+            [Decl "main" Nothing SigComplete False "helper" Nothing [] False False False]
+            [("main", "helper")] []
+      slice17Gen = workspaceEpoch slice17Ws
+      slice17DefHits =
+        [(f, dl, dc, el, ec)
+        | (l, c) <- [(t1, t2) | t1 <- [1 .. 5], t2 <- [0 .. 20]]
+        , (f, dl, dc, el, ec) <- workspaceDefinitionRangesAt slice17Ws 2 l c]
+      slice17NavOk =
+        not (null [() | (f, _dl, _dc, _el, _ec) <- slice17DefHits, f == 1])
+        && all (\(_f, dl, dc, el, ec) -> (dl, dc) <= (el, ec)) slice17DefHits
+        && case slice17DefHits of
+             ((f, dl, dc, _el, _ec) : _) ->
+               not (null (workspaceReferencesToggled slice17Ws f dl dc True))
+               && length (workspaceReferencesToggled slice17Ws f dl dc True)
+                    >= length (workspaceReferencesToggled slice17Ws f dl dc False)
+               && not (null (workspaceReferencesToggled slice17Ws f dl dc False))
+             [] -> False
+        && not (null (workspaceSymbolSearch slice17Ws "help" 10))
+        && [b | (_f, b, _k, _sl, _sc, _m)
+                 <- workspaceSymbolSearch slice17Ws "help" 10]
+             == ["helper"]
+        && not (null (workspaceSymbolSearch slice17Ws "hlpr" 10))
+        && workspaceSymbolSearch slice17Ws "" 10 == []
+        && workspaceSymbolSearch slice17Ws "help" 0 == []
+        && take 1 (workspaceSymbolSearch slice17Ws "help" 1)
+             == take 1 (workspaceSymbolSearch slice17Ws "help" 10)
+        && workspaceResolveQualified slice17Ws 2 "Lib.helper"
+             `elem` [Just (f, dl, dc)
+                    | (f, dl, dc, _el, _ec) <- slice17DefHits]
+        && workspaceResolveQualified slice17Ws 2 "Lib.nope" == Nothing
+        && workspaceResolveQualified slice17Ws 9 "helper" == Nothing
+        && workspaceResolveQualified slice17Ws 2 "Other.helper" == Nothing
+        && workspaceDefinitionRangesAt slice17Ws 9 1 1 == []
+        && workspaceDefinitionRangesAt slice17Ws 2 0 0 == []
+        && workspaceReferencesToggled slice17Ws 9 1 1 True == []
+        && workspaceReferencesToggled slice17Ws 2 1 (-1) False == []
+        && slice17SymbolCap == 100
+        && mcpSlice17Cap == 100
+        && (case workspaceDefinitionRangesGen slice17Ws slice17Gen 2 3 8 of
+              Right _ranges -> True
+              Left _err -> False)
+        && (case workspaceDefinitionRangesGen slice17Ws (slice17Gen + 99) 2 3 8 of
+              Left e -> e == "stale generation " ++ show (slice17Gen + 99)
+                             ++ " (current " ++ show slice17Gen ++ ")"
+              Right _ranges -> False)
+        && (case workspaceSymbolSearchGen slice17Ws slice17Gen "help" 10 of
+              Right hits -> not (null hits)
+              Left _err -> False)
+        && (case workspaceSymbolSearchGen slice17Ws slice17Gen "" 10 of
+              Left e -> "symbol-bad-query:" `isPrefixOf` e
+              Right _hits -> False)
+        && (case workspaceReferencesGen slice17Ws (slice17Gen + 7) 2 3 8 True of
+              Left e -> "stale generation " `isPrefixOf` e
+              Right _hits -> False)
+      slice17WireOk =
+        let srv17 = newServerAt 1 "module Lib\nhelper = 1\n" []
+                      [Decl "helper" (Just "Int") SigComplete True "1"
+                        Nothing [] False False False]
+                      [] []
+            run17 msg = snd (handleJson srv17 msg)
+            defOut = concat
+              [ run17 ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":"
+                      ++ "\"textDocument/definition\",\"params\":"
+                      ++ "{\"file\":1,\"line\":" ++ show l
+                      ++ ",\"col\":" ++ show c ++ "}}")
+              | l <- [1 .. 3] :: [Int], c <- [0 .. 10] :: [Int] ]
+            refsOut = run17 ("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":"
+                             ++ "\"textDocument/references\",\"params\":"
+                             ++ "{\"file\":1,\"line\":2,\"col\":2}}")
+            refsNoDecl = run17 ("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":"
+                                ++ "\"textDocument/references\",\"params\":"
+                                ++ "{\"file\":1,\"line\":2,\"col\":2,"
+                                ++ "\"context\":{\"includeDeclaration\":false}}}")
+            symOut = run17 ("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":"
+                            ++ "\"workspace/symbol\",\"params\":"
+                            ++ "{\"query\":\"help\",\"limit\":10}}")
+            symBad = run17 ("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":"
+                            ++ "\"workspace/symbol\",\"params\":"
+                            ++ "{\"query\":\"\"}}")
+        in any (isInfixOf "\"endLine\"") defOut
+           && any (isInfixOf "\"locations\"") refsOut
+           && any (isInfixOf "\"locations\"") refsNoDecl
+           && any (isInfixOf "helper") symOut
+           && any (isInfixOf "containerName") symOut
+           && any (isInfixOf "-32602") symBad
+      slice17ExcOk =
+        validExceptionFilters == ["all", "uncaught"]
+        && validWatchAccess == ["read", "write", "readWrite"]
+        && (case dispatch slice16Live
+                   (ReqSetExceptionBreakpoints ["all", "uncaught"] []) of
+              (sExc, RespOk _) -> sessExcFilters sExc == ["all", "uncaught"]
+              (_sExc, RespError _msg) -> False)
+        && dispatch slice16Live (ReqSetExceptionBreakpoints ["bogus"] [])
+             == (slice16Live, RespError "unknown exception filter bogus")
+        && dispatch slice16Live
+             (ReqSetExceptionBreakpoints ["all"] [("bogus", "p")])
+             == (slice16Live, RespError "unknown exception filter bogus")
+        && dispatch slice16Live
+             (ReqSetExceptionBreakpoints ["all"] [("all", "")])
+             == (slice16Live, RespError "bad exception path ")
+        && dispatch slice16Live (ReqSetExceptionBreakpoints [] [])
+             == (slice16Live, RespOk (DapJson.JObj [("filters", DapJson.JArr [])]))
+      slice17WatchOk =
+        dispatch slice16Live (ReqDataBreakpointInfo 11)
+          == (slice16Live, RespOk (DapJson.JObj
+               [ ("dataId", DapJson.JStr "11")
+               , ("class", DapJson.JStr "thunk")
+               , ("accessTypes", DapJson.JArr
+                   [ DapJson.JStr "read"
+                   , DapJson.JStr "write"
+                   , DapJson.JStr "readWrite" ])
+               , ("canWatch", DapJson.JBool True) ]))
+        && dispatch slice16Live (ReqDataBreakpointInfo 999)
+             == (slice16Live, RespError "unknown variablesReference 999")
+        && (case dispatch slice16Live (ReqSetDataBreakpoints [(11, "read")]) of
+              (sWp, RespOk _) -> sessWatchpoints sWp == [(11, "read")]
+              (_sWp, RespError _msg) -> False)
+        && dispatch slice16Live (ReqSetDataBreakpoints [(11, "execute")])
+             == (slice16Live, RespError "unknown watchpoint access execute")
+        && dispatch slice16Live (ReqSetDataBreakpoints [(999, "read")])
+             == (slice16Live, RespError "unknown variablesReference 999")
+      slice17LogOk =
+        (case dispatch slice16Live
+                (ReqSetLogpoint "Live.hs" 9 "hit {x}" "" "") of
+           (sLp, RespOk _) ->
+             Map.lookup ("Live.hs", 9) (sessLogpoints sLp)
+               == Just (Logpoint "hit {x}" "" "")
+           (_sLp, RespError _msg) -> False)
+        && dispatch slice16Live (ReqSetLogpoint "Live.hs" 0 "m" "" "")
+             == (slice16Live, RespError "bad breakpoint line 0")
+        && dispatch slice16Live (ReqSetLogpoint "Live.hs" 9 "" "" "")
+             == (slice16Live
+                , RespError "malformed expression: empty log message")
+        && dispatch slice16Live (ReqSetLogpoint "Live.hs" 9 "m" "" "0")
+             == (slice16Live
+                , RespError "malformed expression: bad hit condition 0")
+        && evalLogpointAt slice16Live 1 (Logpoint "m" "" "")
+             == Right (Just "m")
+        && evalLogpointAt slice16Live 1 (Logpoint "m" "42" "")
+             == Right (Just "m")
+        && evalLogpointAt slice16Live 1 (Logpoint "m" "Main.x" "")
+             == Right Nothing
+        && evalLogpointAt slice16Live 1 (Logpoint "m" "takeMVar#" "")
+             == Right Nothing
+        && evalLogpointAt slice16Live 99 (Logpoint "m" "" "")
+             == Left "unknown thread 99"
+        && evalLogpointAt slice16Live 1 (Logpoint "" "" "")
+             == Left "malformed expression: empty log message"
+      slice17McpOk = case mcpEpFound of
+        Just ep0 ->
+          mcpWatchpoint [11, 13] 11 "read" == Right (11, "read")
+          && mcpWatchpoint [11, 13] 11 "execute"
+               == Left "unknown watchpoint access execute"
+          && mcpWatchpoint [11, 13] 999 "read"
+               == Left "unknown variablesReference 999"
+          && (case mcpSymbolSearch ep0 "useM" 10 of
+                Right hits -> not (null hits)
+                Left _err -> False)
+          && (case mcpSymbolSearch ep0 "" 10 of
+                Left e -> "symbol-bad-query:" `isPrefixOf` e
+                Right _hits -> False)
+          && (case mcpSymbolSearch ep0 "useM" 0 of
+                Left e -> "symbol-bad-query:" `isPrefixOf` e
+                Right _hits -> False)
+          && (case mcpCrossRefs ep0 "useM" 10 True of
+                Right rows -> any (\(_n, _sp, r) -> r == "declaration") rows
+                Left _err -> False)
+          && (case mcpCrossRefs ep0 "useM" 10 False of
+                Right rows -> all (\(_n, _sp, r) -> r == "reference") rows
+                Left _err -> False)
+          && mcpCrossRefs ep0 "zzz-no-such" 10 True
+               == Left "crossrefs-unknown-symbol: unknown symbol: zzz-no-such"
+          && mcpCrossRefs ep0 "" 10 True
+               == Left "crossrefs-bad-symbol: cross_refs needs a non-empty symbol"
+        Nothing -> False
+      slice17FailOk =
+        dispatch slice16Live (ReqSetExceptionBreakpoints ["all"] [("all", "")])
+          == (slice16Live, RespError "bad exception path ")
+        && dispatch slice16Live (ReqSetLogpoint "" 9 "m" "" "")
+             == (slice16Live, RespError "missing source")
+        && singleDefinitionRanges slice17SrvSingle 9 1 1 == []
+        && singleDefinitionRanges slice17SrvSingle 1 0 0 == []
+        && singleReferencesToggled slice17SrvSingle 9 1 1 True == []
+        && singleSymbolSearch slice17SrvSingle "" 10 == []
+        && singleSymbolSearch slice17SrvSingle "help" 0 == []
+        && workspaceSymbolSearchGen slice17Ws slice17Gen "help" 0
+             == Left "symbol-bad-query: workspace/symbol needs a positive limit"
+      slice17SrvSingle = newServerAt 1 "module Lib\nhelper = 1\n" []
+        [Decl "helper" (Just "Int") SigComplete True "1" Nothing [] False False False]
+        [] []
       slice13FailOk =
         workspaceCodeActions slice13Ws 9 1 0 2 20
           == Left "codeaction-unknown-file: unknown file"
@@ -1840,7 +2163,12 @@ selfCheck = do
               ("slice15-fail-closed", slice15FailOk),
               ("slice16-shadow", slice16ShadowOk),
               ("slice16-hotswap", slice16HotSwapOk),
-              ("slice16-fail-closed", slice16FailOk)]
+              ("slice16-fail-closed", slice16FailOk),
+              ("slice17-nav", slice17NavOk && slice17WireOk),
+              ("slice17-exc-watch", slice17ExcOk && slice17WatchOk),
+              ("slice17-logpoint", slice17LogOk),
+              ("slice17-mcp", slice17McpOk),
+              ("slice17-fail-closed", slice17FailOk)]
   mapM_ (\(name, ok) -> putStrLn ("self-check " ++ name ++ ": " ++ if ok then "ok" else "FAIL")) legs
   if all snd legs
     then putStrLn "ghcd self-check: PASS" >> exitSuccess

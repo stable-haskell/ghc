@@ -100,6 +100,20 @@ module LspServer
   , workspaceDiagResultId
   , workspaceDiagnosticReport
   , parseFileUri
+    -- * Slice 17 cross-module navigation with exact ranges
+  , slice17SymbolCap
+  , slice17MaxRefs
+  , workspaceDefinitionRangesAt
+  , workspaceReferencesToggled
+  , workspaceSymbolSearch
+  , workspaceResolveQualified
+  , workspaceEpoch
+  , workspaceDefinitionRangesGen
+  , workspaceReferencesGen
+  , workspaceSymbolSearchGen
+  , singleDefinitionRanges
+  , singleReferencesToggled
+  , singleSymbolSearch
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -1407,20 +1421,6 @@ startsIn srv b =
   [(sl, sc) | (_, sl, sc) <- sortedDefStarts (srvIndex srv)
                                             (mkSym (docName (srvDoc srv)) b)]
 
--- | Single-file symbol search over one server's binders: @(binder,
--- line, col)@ for every binder containing the query substring,
--- sorted by @(binder, line, col)@. An empty query answers @[]@.
--- See Note [Slice 11 workspace symbol search, document symbols and
--- call hierarchy].
-singleSymbol :: ServerState -> String -> [(String, Int, Int)]
-singleSymbol srv q
-  | null q = []
-  | otherwise =
-      [(b, sl, sc)
-      | b <- sort [b2 | b2 <- Map.keys (wDecls (srvWorld srv))
-                      , q `isInfixOf` b2]
-      , (sl, sc) <- take 1 (startsIn srv b)]
-
 -- | Single-file document symbols: @(binder, kind, startLine,
 -- startCol, endLine, endCol)@ sorted by @(startLine, startCol,
 -- binder)@. See Note [Slice 11 workspace symbol search, document
@@ -2036,31 +2036,54 @@ hoverJson srv msg =
 symBinder :: ServerState -> AstNode -> String
 symBinder srv n = Map.findWithDefault "" (nodeSym n) (srvSymNames srv)
 
-defAt :: ServerState -> JVal -> [(Int, Int)]
+defAt :: ServerState -> JVal -> [(Int, Int, Int, Int)]
 defAt srv msg =
   let file = fromIntegral (fromMaybe 1 (optInt msg "file"))
       l = fromMaybe 0 (optInt msg "line")
       c = fromMaybe 0 (optInt msg "col")
-  in case stabCursor (srvIndex srv) file l c of
-       Nothing -> []
-       Just n -> [(spanStartLine s, spanStartCol s)
-                 | s <- lookupDef (srvIndex srv) (nodeSym n)]
+  in singleDefinitionRanges srv file l c
 
-refsAt :: ServerState -> JVal -> [(Int, Int)]
+refsAt :: ServerState -> JVal -> [(Int, Int, Int, Int)]
 refsAt srv msg =
   let file = fromIntegral (fromMaybe 1 (optInt msg "file"))
       l = fromMaybe 0 (optInt msg "line")
       c = fromMaybe 0 (optInt msg "col")
-  in case stabCursor (srvIndex srv) file l c of
-       Nothing -> []
-       Just n -> [(refLine r, refCol r)
-                 | r <- lookupRefs (srvIndex srv) (nodeSym n)]
+  in singleReferencesToggled srv file l c (refsIncludeDecl msg)
 
-locJson :: [(Int, Int)] -> String
+-- | @textDocument/references@ declaration toggle: top-level or
+-- @context.includeDeclaration@, defaulting to included. See Note
+-- [Slice 17 cross-module navigation with exact ranges].
+refsIncludeDecl :: JVal -> Bool
+refsIncludeDecl v = case optBool v "includeDeclaration" of
+  Just b -> b
+  Nothing -> case jField (scopeOf v) "context" of
+    Just (JObj fs) -> case lookup "includeDeclaration" fs of
+      Just (JBool b) -> b
+      _otherwise -> True
+    _otherwise -> True
+
+optBool :: JVal -> String -> Maybe Bool
+optBool v k = case jField (scopeOf v) k of
+  Just (JBool b) -> Just b
+  _otherwise -> Nothing
+
+-- | @workspace/symbol@ result cap: @limit@ (or @cap@), defaulting to
+-- 'slice17SymbolCap'. Non-positive values fail closed downstream.
+-- See Note [Slice 17 cross-module navigation with exact ranges].
+symbolLimitOf :: JVal -> Int
+symbolLimitOf v = case optInt v "limit" of
+  Just n -> n
+  Nothing -> case optInt v "cap" of
+    Just n -> n
+    Nothing -> slice17SymbolCap
+
+locJson :: [(Int, Int, Int, Int)] -> String
 locJson locs =
   "{\"locations\":["
-  ++ intercalate "," ["{\"line\":" ++ show l ++ ",\"col\":" ++ show c ++ "}"
-                     | (l, c) <- locs] ++ "]}"
+  ++ intercalate "," ["{\"line\":" ++ show l ++ ",\"col\":" ++ show c
+                      ++ ",\"endLine\":" ++ show el ++ ",\"endCol\":" ++ show ec
+                      ++ "}"
+                     | (l, c, el, ec) <- locs] ++ "]}"
 
 -- Note [Qualifier-driven auto-import]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2222,15 +2245,19 @@ renameResp srv msg =
 symbolResp :: ServerState -> JVal -> String
 symbolResp srv msg =
   let rid = reqId msg
+      lim = symbolLimitOf msg
   in case optStr msg "query" of
        Nothing -> respErr rid (-32602) "symbol-bad-query: workspace/symbol needs a query"
        Just q | null q -> respErr rid (-32602) "symbol-bad-query: workspace/symbol needs a non-empty query"
+       Just _q | lim <= 0 -> respErr rid (-32602) "symbol-bad-query: workspace/symbol needs a positive limit"
        Just q ->
-         let item (n, l, c) = "{\"name\":\"" ++ jsonEscape n
+         let item (n, k, l, c, m) = "{\"name\":\"" ++ jsonEscape n
+                              ++ "\",\"kind\":" ++ show k
+                              ++ ",\"containerName\":\"" ++ jsonEscape m
                               ++ "\",\"line\":" ++ show l
                               ++ ",\"col\":" ++ show c ++ "}"
          in respOk rid ("{\"symbols\":["
-                       ++ intercalate "," (map item (singleSymbol srv q))
+                       ++ intercalate "," (map item (singleSymbolSearch srv q lim))
                        ++ "]}")
 
 -- | @textDocument/documentSymbol@: every binder of the open file with
@@ -3785,6 +3812,305 @@ diagReportJson items cur =
     ditem (f, l, m) =
       "{\"file\":" ++ show f ++ ",\"line\":" ++ show l
       ++ ",\"message\":\"" ++ jsonEscape m ++ "\"}"
+
+-- Note [Slice 17 cross-module navigation with exact ranges]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'workspaceDefinitionRangesAt' answers @textDocument/definition@
+-- across home modules with exact source 'Range's (start and end),
+-- routed through the binder directory ('wsDefFile') exactly like
+-- 'workspaceDefinition', so a qualified @Mod.name@ use site resolves
+-- through the real import map ('importsOf' over the requesting
+-- file's lines, 'wsModFile' for the module directory) and the
+-- transitive dependency shards: only modules reachable through the
+-- import graph are consulted, and files with no home definition are
+-- never touched ('Map.lookup' probes only, no unbuilt-module
+-- side effects). Unknown files, invalid positions and dead positions
+-- answer @[]@ (fail closed, never a partial cross-file guess).
+-- 'workspaceReferencesToggled' answers @textDocument/references@
+-- with the @context.includeDeclaration@ toggle: the declaration spans
+-- join the answer exactly when the flag is set (defaulting to
+-- included), reference sites union across every file's index (own
+-- plus linked foreign occurrence rows), sorted deterministically by
+-- @(file, startLine, startCol)@ and bounded by 'slice17MaxRefs';
+-- unknown files, invalid positions and dead positions answer @[]@,
+-- and a references query never mutates the workspace (incremental
+-- edits invalidate minimally through 'workspaceEditFile', which
+-- re-links exactly the edited module's importers).
+-- 'workspaceSymbolSearch' answers @workspace/symbol@ over indexed
+-- exported and top-level home declarations: a binder matches when
+-- the query is a substring or an ordered subsequence (fuzzy) of its
+-- name, each hit carries its data-driven kind ('symKindOf'),
+-- defining location and container module name, the answer sorts
+-- deterministically by @(binder, file, line, col)@ and is bounded by
+-- the caller cap clamped to 'slice17SymbolCap'. An empty or
+-- whitespace-only query, a non-positive cap and a stale generation
+-- answer @[]@ (fail closed, never a match-everything listing).
+-- 'workspaceResolveQualified' resolves a possibly qualified
+-- spelling from a requesting file: a bare name resolves through the
+-- binder directory, a @Mod.name@ spelling additionally requires the
+-- qualifier to name the defining module and the requesting file to
+-- import it (or share it), otherwise 'Nothing'. All five pure
+-- queries share the single-file engines ('singleDefinitionRanges',
+-- 'singleReferencesToggled', 'singleSymbolSearch') with the stdio
+-- JSON loop, so the wire and the workspace agree byte-for-byte.
+--
+-- See Note [Slice 17 cross-module navigation with exact ranges] at
+-- 'slice17SymbolCap', 'workspaceDefinitionRangesAt',
+-- 'workspaceReferencesToggled', 'workspaceSymbolSearch',
+-- 'workspaceResolveQualified', 'workspaceEpoch',
+-- 'workspaceDefinitionRangesGen', 'workspaceReferencesGen' and
+-- 'workspaceSymbolSearchGen'.
+
+-- | Bounded @workspace/symbol@ answer cap: larger requests clamp to
+-- this many items. See Note [Slice 17 cross-module navigation with
+-- exact ranges].
+slice17SymbolCap :: Int
+slice17SymbolCap = 100
+
+-- | Bounded @textDocument/references@ answer size: larger answers
+-- truncate deterministically after sorting. See Note [Slice 17
+-- cross-module navigation with exact ranges].
+slice17MaxRefs :: Int
+slice17MaxRefs = 1000
+
+-- | Goto-definition across the workspace with exact ranges:
+-- @(defining file, startLine, startCol, endLine, endCol)@ for the
+-- cursor's symbol, routed through the binder directory to the
+-- defining file's deterministic definition spans. Unknown files,
+-- invalid positions and dead positions answer @[]@ (fail closed).
+-- See Note [Slice 17 cross-module navigation with exact ranges].
+workspaceDefinitionRangesAt :: Workspace -> FileId -> Int -> Int
+                           -> [(FileId, Int, Int, Int, Int)]
+workspaceDefinitionRangesAt ws f l c
+  | not (validPos l c) = []
+  | otherwise = case Map.lookup f (wsFiles ws) of
+      Nothing -> []
+      Just srv -> case stabCursor (srvIndex srv) f l c of
+        Nothing -> []
+        Just n -> case Map.lookup (symBinder srv n) (wsDefFile ws) of
+          Nothing -> []
+          Just df -> case Map.lookup df (wsFiles ws) of
+            Nothing -> []
+            Just dsrv ->
+              [(gf, spanStartLine s, spanStartCol s
+                  , spanEndLine s, spanEndCol s)
+              | (gf, s) <- sortedDefSpans (srvIndex dsrv) (nodeSym n)]
+
+-- | Find-references across the workspace with the declaration
+-- toggle: @(file, startLine, startCol, endLine, endCol)@ over every
+-- reference site, plus the defining spans exactly when the flag is
+-- set, sorted by @(file, startLine, startCol)@ and bounded by
+-- 'slice17MaxRefs'. Declaration spans render as their full range;
+-- use sites render as single-token ranges. Unknown files, invalid
+-- positions and dead positions answer @[]@ (fail closed). Pure
+-- query: the workspace is never mutated. See Note [Slice 17
+-- cross-module navigation with exact ranges].
+workspaceReferencesToggled :: Workspace -> FileId -> Int -> Int -> Bool
+                          -> [(FileId, Int, Int, Int, Int)]
+workspaceReferencesToggled ws f l c includeDecl
+  | not (validPos l c) = []
+  | otherwise = case Map.lookup f (wsFiles ws) of
+      Nothing -> []
+      Just srv -> case stabCursor (srvIndex srv) f l c of
+        Nothing -> []
+        Just n ->
+          let sym = nodeSym n
+              decls
+                | includeDecl =
+                    [(gf, spanStartLine s, spanStartCol s
+                        , spanEndLine s, spanEndCol s)
+                    | (gf, s) <- concatMap
+                        (\(_g, s2) -> sortedDefSpans (srvIndex s2) sym)
+                        (Map.toList (wsFiles ws))]
+                | otherwise = []
+              uses = [(g, refLine r, refCol r, refLine r, refCol r + 1)
+                     | (g, s2) <- Map.toList (wsFiles ws)
+                     , r <- lookupRefs (srvIndex s2) sym]
+                     ++ [(g2, spanStartLine s, spanStartCol s
+                             , spanEndLine s, spanEndCol s)
+                        | (g2, s) <- concatMap
+                            (\(_g, s2) -> lookupSpans (srvIndex s2) sym)
+                            (Map.toList (wsFiles ws)), g2 /= f]
+          in take slice17MaxRefs (sort (orderedNub (decls ++ uses)))
+
+-- | Ordered-subsequence (fuzzy) match: every query character appears
+-- in the candidate in order. Empty queries never match (the caller
+-- refuses them first). See Note [Slice 17 cross-module navigation
+-- with exact ranges].
+fuzzyMatch :: String -> String -> Bool
+fuzzyMatch [] _cand = True
+fuzzyMatch _q [] = False
+fuzzyMatch (q : qs) (c : cs)
+  | q == c = fuzzyMatch qs cs
+  | otherwise = fuzzyMatch (q : qs) cs
+
+-- | Home-workspace symbol search: @(defining file, binder, kind,
+-- line, col, container module)@ for every home binder matching the
+-- query by substring or fuzzy order, sorted by @(binder, file, line,
+-- col)@ and bounded by the caller cap clamped to
+-- 'slice17SymbolCap'. An empty query or a non-positive cap answers
+-- @[]@ (fail closed). See Note [Slice 17 cross-module navigation
+-- with exact ranges].
+workspaceSymbolSearch :: Workspace -> String -> Int
+                     -> [(FileId, String, Int, Int, Int, String)]
+workspaceSymbolSearch ws q cap
+  | null q = []
+  | cap <= 0 = []
+  | otherwise =
+      let lim = min cap slice17SymbolCap
+          binders = sort (orderedNub (Map.keys (wsDefFile ws)))
+          hits = [(f, b, k, sl, sc, m)
+                 | b <- binders
+                 , q `isInfixOf` b || fuzzyMatch q b
+                 , Just (f, sl, sc, k, m) <- [symbolHit ws b]]
+      in take lim hits
+  where
+    symbolHit :: Workspace -> String
+              -> Maybe (FileId, Int, Int, Int, String)
+    symbolHit ws2 b2 = case Map.lookup b2 (wsDefFile ws2) of
+      Nothing -> Nothing
+      Just df -> case Map.lookup df (wsFiles ws2) of
+        Nothing -> Nothing
+        Just dsrv -> case sortedDefSpans (srvIndex dsrv)
+                                          (mkSym (docName (srvDoc dsrv)) b2) of
+          ((gf, s) : _rest) -> Just (gf, spanStartLine s, spanStartCol s
+                                    , symKindOf dsrv b2, docName (srvDoc dsrv))
+          [] -> Nothing
+
+-- | Resolve a possibly module-qualified spelling from a requesting
+-- file: @(defining file, line, col)@ for the target binder. A bare
+-- name resolves through the binder directory; a @Mod.name@
+-- spelling additionally requires the qualifier to name the defining
+-- module and the requesting file to import it (or share it).
+-- 'Nothing' for unknown files, unimported qualifiers and binders
+-- with no home definition. See Note [Slice 17 cross-module
+-- navigation with exact ranges].
+workspaceResolveQualified :: Workspace -> FileId -> String
+                         -> Maybe (FileId, Int, Int)
+workspaceResolveQualified ws f spelling = case Map.lookup f (wsFiles ws) of
+  Nothing -> Nothing
+  Just srv -> case splitQualified spelling of
+    (Nothing, b) -> homeStart b
+    (Just q, b) -> case Map.lookup b (wsDefFile ws) of
+      Nothing -> Nothing
+      Just df -> case Map.lookup df (wsFiles ws) of
+        Nothing -> Nothing
+        Just dsrv
+          | docName (srvDoc dsrv) /= q -> Nothing
+          | docName (srvDoc srv) /= q
+            && q `notElem` importsOf (unlines (docLines (srvDoc srv))) ->
+              Nothing
+          | otherwise -> homeStart b
+  where
+    homeStart :: String -> Maybe (FileId, Int, Int)
+    homeStart b = case Map.lookup b (wsDefFile ws) of
+      Nothing -> Nothing
+      Just df -> case Map.lookup df (wsFiles ws) of
+        Nothing -> Nothing
+        Just dsrv -> case sortedDefStarts (srvIndex dsrv)
+                                              (mkSym (docName (srvDoc dsrv)) b) of
+          ((gf, sl, sc) : _rest) -> Just (gf, sl, sc)
+          [] -> Nothing
+
+-- | Workspace epoch: the maximum checker epoch across files (@0@
+-- when empty). Generation-guarded queries refuse clients behind it.
+-- See Note [Slice 17 cross-module navigation with exact ranges].
+workspaceEpoch :: Workspace -> Int
+workspaceEpoch ws = case [wEpoch (srvWorld s) | s <- Map.elems (wsFiles ws)] of
+  [] -> 0
+  eps -> maximum eps
+
+-- | Generation-guarded exact definition: a stale client generation
+-- refuses with @stale generation K (current G)@ and mutates nothing.
+-- See Note [Slice 17 cross-module navigation with exact ranges].
+workspaceDefinitionRangesGen :: Workspace -> Int -> FileId -> Int -> Int
+                            -> Either String [(FileId, Int, Int, Int, Int)]
+workspaceDefinitionRangesGen ws known f l c
+  | known /= workspaceEpoch ws =
+      Left ("stale generation " ++ show known
+            ++ " (current " ++ show (workspaceEpoch ws) ++ ")")
+  | otherwise = Right (workspaceDefinitionRangesAt ws f l c)
+
+-- | Generation-guarded references with the declaration toggle.
+-- See Note [Slice 17 cross-module navigation with exact ranges].
+workspaceReferencesGen :: Workspace -> Int -> FileId -> Int -> Int -> Bool
+                      -> Either String [(FileId, Int, Int, Int, Int)]
+workspaceReferencesGen ws known f l c includeDecl
+  | known /= workspaceEpoch ws =
+      Left ("stale generation " ++ show known
+            ++ " (current " ++ show (workspaceEpoch ws) ++ ")")
+  | otherwise = Right (workspaceReferencesToggled ws f l c includeDecl)
+
+-- | Generation-guarded symbol search with a caller cap.
+-- See Note [Slice 17 cross-module navigation with exact ranges].
+workspaceSymbolSearchGen :: Workspace -> Int -> String -> Int
+                        -> Either String [(FileId, String, Int, Int, Int, String)]
+workspaceSymbolSearchGen ws known q cap
+  | known /= workspaceEpoch ws =
+      Left ("stale generation " ++ show known
+            ++ " (current " ++ show (workspaceEpoch ws) ++ ")")
+  | null q = Left "symbol-bad-query: workspace/symbol needs a non-empty query"
+  | cap <= 0 = Left "symbol-bad-query: workspace/symbol needs a positive limit"
+  | otherwise = Right (workspaceSymbolSearch ws q cap)
+
+-- | Single-file exact definition ranges for the stdio loop:
+-- @(startLine, startCol, endLine, endCol)@ over the defining spans
+-- of the cursor's symbol. Fail closed with @[]@. See Note [Slice 17
+-- cross-module navigation with exact ranges].
+singleDefinitionRanges :: ServerState -> FileId -> Int -> Int
+                      -> [(Int, Int, Int, Int)]
+singleDefinitionRanges srv file l c
+  | file /= srvFile srv = []
+  | not (validPos l c) = []
+  | otherwise = case stabCursor (srvIndex srv) file l c of
+      Nothing -> []
+      Just n -> [(spanStartLine s, spanStartCol s
+                 , spanEndLine s, spanEndCol s)
+                | s <- lookupDef (srvIndex srv) (nodeSym n)]
+
+-- | Single-file references with the declaration toggle for the
+-- stdio loop: reference sites always, defining spans exactly when
+-- the flag is set, sorted and bounded by 'slice17MaxRefs'. Fail
+-- closed with @[]@. See Note [Slice 17 cross-module navigation with
+-- exact ranges].
+singleReferencesToggled :: ServerState -> FileId -> Int -> Int -> Bool
+                       -> [(Int, Int, Int, Int)]
+singleReferencesToggled srv file l c includeDecl
+  | file /= srvFile srv = []
+  | not (validPos l c) = []
+  | otherwise = case stabCursor (srvIndex srv) file l c of
+      Nothing -> []
+      Just n ->
+        let sym = nodeSym n
+            decls
+              | includeDecl =
+                  [(spanStartLine s, spanStartCol s
+                   , spanEndLine s, spanEndCol s)
+                  | s <- lookupDef (srvIndex srv) sym]
+              | otherwise = []
+            uses = [(refLine r, refCol r, refLine r, refCol r + 1)
+                   | r <- lookupRefs (srvIndex srv) sym]
+        in take slice17MaxRefs (sort (orderedNub (decls ++ uses)))
+
+-- | Single-file symbol search for the stdio loop: @(binder, kind,
+-- line, col, container)@ over the file's own binders matching by
+-- substring or fuzzy order, sorted by @(binder, line, col)@ and
+-- bounded by the caller cap clamped to 'slice17SymbolCap'. An empty
+-- query or a non-positive cap answers @[]@. See Note [Slice 17
+-- cross-module navigation with exact ranges].
+singleSymbolSearch :: ServerState -> String -> Int
+                  -> [(String, Int, Int, Int, String)]
+singleSymbolSearch srv q cap
+  | null q = []
+  | cap <= 0 = []
+  | otherwise =
+      let lim = min cap slice17SymbolCap
+          modName = docName (srvDoc srv)
+          binders = sort [b | b <- Map.keys (wDecls (srvWorld srv))
+                            , q `isInfixOf` b || fuzzyMatch q b]
+      in take lim [(b, symKindOf srv b, sl, sc, modName)
+                  | b <- binders
+                  , (sl, sc) <- take 1 (startsIn srv b)]
 
 -- | @textDocument/incrementalEdit@: validate one line-span edit over
 -- the opened document ('validRange'), rebuild its shards and push

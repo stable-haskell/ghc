@@ -196,6 +196,7 @@ srvErr msg = Left (-32000, msg, Nothing)
 -- | Method table: the ten tools + the position/shadow queries below +
 -- the Slice 10 rename/token queries + the Slice 11 symbol and call
 -- queries + the Slice 16 shadow inspection and hot-swap status +
+-- the Slice 17 cross references, watchpoint and symbol search +
 -- commit_overlay + status.
 callMethod :: RpcEnv -> String -> JVal -> IO RpcResult
 callMethod env m params = case m of
@@ -220,6 +221,9 @@ callMethod env m params = case m of
   "ghcd.call_outgoing" -> doCallOutgoing env params
   "ghcd.shadow_inspect" -> doShadowInspect env params
   "ghcd.hotswap_status" -> doHotSwapStatus env params
+  "ghcd.cross_refs" -> doCrossRefs env params
+  "ghcd.watchpoint" -> doWatchpoint params
+  "ghcd.symbol_search" -> doSymbolSearch env params
   "ghcd.commit_overlay" -> doCommit env params
   "ghcd.status" -> doStatus env
   _unknown -> pure (Left (-32601, "method not found: " ++ m, Nothing))
@@ -826,6 +830,104 @@ doHotSwapStatus env params = case getNum "epoch" params of
           ]))
   Nothing ->
     pure (Left (-32602, "hotswap_status needs epoch", Nothing))
+
+-- Note [Slice 17 MCP cross references, watchpoint and symbol search methods]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @ghcd.cross_refs@, @ghcd.watchpoint@ and @ghcd.symbol_search@ are
+-- dispatcher methods over the same resident epoch store as the ten
+-- listed tools, additionally reachable through @tools/call@ (see
+-- 'extraCallTools' in 'GhcdMcpTools'); @tools/list@ keeps reporting
+-- exactly the ten normative tools. All three are pure queries: a
+-- refused call mutates nothing. @cross_refs@ takes
+-- @epoch\/symbol\/limit?\/includeDeclaration?@: a missing or empty
+-- symbol, a non-positive limit and an unknown symbol are @-32602@,
+-- an unknown epoch keeps the dispatcher code (@-32000@).
+-- @watchpoint@ takes @known_refs\/reference\/access@: unknown
+-- references and access types are @-32602@ with the exact DAP
+-- messages (shared vocabulary, zero duplicated logic). Missing
+-- parameters are @-32602@. @symbol_search@ takes
+-- @epoch\/query\/limit?@: a missing or empty query and a
+-- non-positive limit are @-32602@, an unknown epoch keeps @-32000@.
+--
+-- See Note [Slice 17 MCP cross references, watchpoints and symbol
+-- search] in 'GhcdMcpTools'.
+doCrossRefs :: RpcEnv -> JVal -> IO RpcResult
+doCrossRefs env params =
+  case (getNum "epoch" params, getStr "symbol" params) of
+    (Just e, Just sym) -> do
+      mep <- lookupEpoch (rpcStore env) (ep e)
+      case mep of
+        Nothing -> pure (srvErr "unknown epoch")
+        Just wep ->
+          let limit = maybe mcpSlice17Cap fromInteger (getNum "limit" params)
+              includeDecl = maybe True id (getBool "includeDeclaration" params)
+          in case mcpCrossRefs wep sym limit includeDecl of
+            Left err -> pure (Left (-32602, err, Nothing))
+            Right rows -> pure (Right (jObj
+              [ ("symbols", jArr
+                  [ jObj [ ("name", jStr n)
+                         , ("file", jStr (spanFile sp))
+                         , ("span", jStr (spanToString sp))
+                         , ("role", jStr r) ]
+                  | (n, sp, r) <- rows ]) ]))
+    (Nothing, _sym) ->
+      pure (Left (-32602, "cross_refs needs epoch/symbol", Nothing))
+    (Just _e, Nothing) ->
+      pure (Left (-32602, "cross_refs needs epoch/symbol", Nothing))
+
+doWatchpoint :: JVal -> IO RpcResult
+doWatchpoint params =
+  case (knownRefsOf params, getNum "reference" params, getStr "access" params) of
+    (Just known, Just ref, Just access) ->
+      case mcpWatchpoint (map fromInteger known) (fromInteger ref) access of
+        Left err -> pure (Left (-32602, err, Nothing))
+        Right (r, a) -> pure (Right (jObj
+          [ ("reference", jNum (toInteger r))
+          , ("accessType", jStr a)
+          , ("verified", jBool True)
+          ]))
+    _otherwise ->
+      pure (Left (-32602, "watchpoint needs known_refs/reference/access", Nothing))
+  where
+    knownRefsOf :: JVal -> Maybe [Integer]
+    knownRefsOf (JObject kvs) = case lookup "known_refs" kvs of
+      Just (JArray xs) -> mapM refOf xs
+      _otherwise -> Nothing
+    knownRefsOf _nonObject = Nothing
+    refOf :: JVal -> Maybe Integer
+    refOf (JNumber n) = Just n
+    refOf _nonNumber = Nothing
+
+doSymbolSearch :: RpcEnv -> JVal -> IO RpcResult
+doSymbolSearch env params =
+  case (getNum "epoch" params, getStr "query" params) of
+    (Just e, Just q) -> do
+      mep <- lookupEpoch (rpcStore env) (ep e)
+      case mep of
+        Nothing -> pure (srvErr "unknown epoch")
+        Just wep ->
+          let limit = maybe mcpSlice17Cap fromInteger (getNum "limit" params)
+          in case mcpSymbolSearch wep q limit of
+            Left err -> pure (Left (-32602, err, Nothing))
+            Right hits -> pure (Right (jObj
+              [ ("symbols", jArr
+                  [ jObj [ ("name", jStr n)
+                         , ("file", jStr (spanFile sp))
+                         , ("span", jStr (spanToString sp))
+                         , ("kind", jNum (toInteger k))
+                         , ("containerName", jStr c) ]
+                  | (n, sp, k, c) <- hits ]) ]))
+    (Nothing, _q) ->
+      pure (Left (-32602, "symbol_search needs epoch/query", Nothing))
+    (Just _e, Nothing) ->
+      pure (Left (-32602, "symbol_search needs epoch/query", Nothing))
+
+getBool :: String -> JVal -> Maybe Bool
+getBool k (JObject kvs) = case lookup k kvs of
+  Just (JBool b) -> Just b
+  Just _nonBool -> Nothing
+  Nothing -> Nothing
+getBool _k _nonObject = Nothing
 
 doCommit :: RpcEnv -> JVal -> IO RpcResult
 doCommit env params = case getNum "epoch" params of
