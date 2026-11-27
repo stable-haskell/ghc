@@ -237,7 +237,8 @@
         "qual-notes: Note [Title] cross-reference linter enforced (est 15m / actual 18m, 2026-11-27)",
         "upstream-rebase-auditor: upstream rebase auditor sweep (est 20m / actual 17m, 2026-11-27)",
         "qual-unified: unified single GHC.* cabal hierarchy (est 45m / actual 24m, 2026-11-27)",
-        "qual-folds-batch2: folded pkg-cas->mstg and ppc64-ncg/s390x-ncg->codegen (18 pure renames, 66/66 triad tests OK, 2026-11-27)"
+        "qual-folds-batch2: folded pkg-cas->mstg and ppc64-ncg/s390x-ncg->codegen (18 pure renames, 66/66 triad tests OK, 2026-11-27)",
+        "qual-consolidation-s2: flag-sprawl ground-truth regen + Slice-2 fold/flag guardrails 10/10 (est 30m / actual 22m, 2026-11-28)"
       ],
       "engine_pct": 88,
       "evidence": "dynamic: computed live from native-hs/* count and flag-sprawl registry",
@@ -294,7 +295,8 @@
         "ABBA paired-campaign harness on darwin-3/darwin-4",
         "perf-bignum-conc: bignum arith/show plus mvar/stm/unsafe-downcall below 2.0x (est 30m / actual 19m, 2026-11-27)",
         "perf-unwind: exception-catch-unwind below 2.0x with O(1) unwind (est 30m / actual 22m, 2026-11-27)",
-        "p2-case-var-alias-fold: PeepholeLicmPass case-var-alias-fold + P2 bytestring/carry/bytearray triad 13/13 (est 30m / actual 24m, 2026-11-28)"
+        "p2-case-var-alias-fold: PeepholeLicmPass case-var-alias-fold + P2 bytestring/carry/bytearray triad 13/13 (est 30m / actual 24m, 2026-11-28)",
+        "p2-bignum-ffi-remediation: BigNatOps ShowScratch 72-limb rent + ForeignPtrOps/UnsafeFfiFastPath 45/45 + 13/13 (est 45m / actual 33m, 2026-11-28)"
       ],
       "engine_pct": 94,
       "evidence": "dynamic: enriched live from docs/reports/perf-history.json",

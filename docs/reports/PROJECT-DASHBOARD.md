@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `90a83952c` - master - Generated 2026-11-27 23:04 UTC.
+HEAD `cf242149b` - master - Generated 2026-11-27 23:29 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -9,12 +9,12 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - JVM warm geomean (Temurin 25): 1.18x vs ghc -O2 (14/35 < 1.0x, 25/35 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 16 dirs (98.1% retired)
-- TODO: 144 / 177 (81.4% [x]); flags: 0 permanent, 0 slated for retirement
+- TODO: 144 / 177 (81.4% [x]); flags: 124 permanent, 257 slated for retirement
 - Fleet: 380 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 380 commits; 7d: 901; 14d: 1108; 28d: 1782; 56d: 5180; Since 2026-08-20: 7,691 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 380 commits; 7d: 905; 14d: 1112; 28d: 1786; 56d: 5184; Since 2026-08-20: 7,695 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -112,6 +112,10 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `cf242149b` 2026-11-28 08:03 [CONSOLIDATION] qual-consolidation: regen flag-sprawl ground truth, lock slice-2 triad
+- `77ebe6d35` 2026-11-28 08:03 [PERF] perf(rts): P2 bignum show-rent + ForeignPtr/FFI-link remediation
+- `50b58be0d` 2026-11-28 08:05 [MULTIBACKEND] dashboard: record mb-canon-s12-wasmgc delivery and calibration
+- `7fb527ee1` 2026-11-28 07:57 [PIXEL] Finish canonical multibackend Slice 12: wasmgc worker-entry live legs + LLVM/CLR matrix
 - `90a83952c` 2026-11-28 07:48 [STACKAGE] dashboard: record flag-cardano calibration and refresh dashboards
 - `cbae4041f` 2026-11-28 07:37 [GEN] Flag-cardano live parity slice: multi-seed JVM, WHNF, loopback, FFM boundary
 - `4baa6ef7f` 2026-11-28 07:43 [STACKAGE] dashboard: mark flag-simplex delivered (flagship-apps 88/78) & record Batch 45 calibration
@@ -144,10 +148,6 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 - `783699c98` 2026-11-28 06:15 [RTS] Implement Batch 43 Slot 6B (Class M): RtsStableNameWeakChainStressCheck
 - `2821bf16b` 2026-11-28 06:09 [GEN] Batch 43 Slot 3A (Class M): ghcd Slice 21 - pull diagnostics, range inlay, edit actions, watchpoints, hole candidates (regression+positive+negative triad complete)
 - `aa03e8ad4` 2026-11-28 06:09 [CAS/IR] Batch 41 Slot 8B (Class M): image-writer DWARFv5 debug tables — .debug_line/.debug_aranges, Mach-O LC_SYMTAB, ELF .gnu.hash, PE CODEVIEW/.idata
-- `d01cf3ee7` 2026-11-28 06:06 [GEN] Batch 43 Slot 10A (Class M): AArch64 NCG Slice 8 - PAC/BTI signing, GNU property notes, chained-fixup GOT stubs
-- `b7a1edea4` 2026-11-28 06:08 [CONSOLIDATION] chore(audit): sync flag-sprawl registry after licm-prim-guard and MVar handoff P2 harvest
-- `e52b89272` 2026-11-28 06:03 [PERF] Wave 43 (Class M, P2 Remediation): MVar/Fiber handoff fast paths for mvar-pingpong & thread-ring
-- `18e64a431` 2026-11-28 06:03 [GEN] Batch 41 Slot 1A (Class M): licm-prim-guard unswitching + outline-join refusal telemetry + P2 wheel-sieve2/bernoulli triad
 
 ## Dependency Graph
 
@@ -213,31 +213,31 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc pure-th ghcd-daemon done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling closed-loop-remediation flagship-apps ghcd-daemon jvm-performance mstg-multibackend ncg-image-writer-depth qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ccs-profiling closed-loop-remediation flagship-apps jvm-performance mstg-multibackend ncg-image-writer-depth qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 10.9h (done ~2026-11-28 10:01 UTC); total work: 30.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 10.9h (done ~2026-11-28 10:26 UTC); total work: 30.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.72x median actual/est over 59 samples (MAE 20.2m); calibrated ETA ~7.9h.
+Estimate calibration: 0.73x median actual/est over 61 samples (MAE 19.8m); calibrated ETA ~8.0h.
 
-- mstg-multibackend/mb-canon-suite35: -0h07m -> +0h53m on BuildLock-1 [P1 H 60m]
+- mstg-multibackend/mb-canon-suite35: +0h00m -> +1h00m on BuildLock-1 [P1 H 60m]
 - zero-io-pkg-cas/pkgcas-p1-default: +0h00m -> +0h19m on Local-1 [P0 M 19m (raw 30m · M 0.64x)]
-- testsuite-pixel/pixel-triage: -0h19m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
+- testsuite-pixel/pixel-triage: -0h16m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - flagship-apps/flag-cardano: +0h00m -> +1h17m on Local-3 [P2 M 77m (raw 120m · M 0.64x)]
-- qual-consolidation/qual-folds: +0h00m -> +0h16m on Local-4 [P2 L 16m (raw 20m · L 0.80x)]
-- qual-consolidation/qual-flags: +0h00m -> +0h12m on Local-5 [P2 L 12m (raw 15m · L 0.80x)]
+- qual-consolidation/qual-folds: +0h00m -> +0h15m on Local-4 [P2 L 15m (raw 20m · L 0.75x)]
+- qual-consolidation/qual-flags: +0h00m -> +0h11m on Local-5 [P2 L 11m (raw 15m · L 0.75x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-6 [P2 M 26m (raw 40m · M 0.64x)]
-- testsuite-pixel/pixel-graal-opt-o2: -0h19m -> +3h50m on Remote-1 [P1 X 249m (raw 120m · X 2.08x)]
-- stackage-conformance/stackage-w5a-core-text: -0h28m -> +2h39m on Remote-2 [P2 X 187m (raw 90m · X 2.08x)] [critical]
-- ncg-image-writer-depth/ncg-cross-e2e-link: +0h12m -> +0h34m on Local-5 [P2 M 22m (raw 35m · M 0.64x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: +0h16m -> +0h38m on Local-4 [P2 M 22m (raw 35m · M 0.64x)]
+- testsuite-pixel/pixel-graal-opt-o2: -0h16m -> +3h53m on Remote-1 [P1 X 249m (raw 120m · X 2.08x)]
+- stackage-conformance/stackage-w5a-core-text: +0h00m -> +3h07m on Remote-2 [P2 X 187m (raw 90m · X 2.08x)] [critical]
+- ncg-image-writer-depth/ncg-cross-e2e-link: +0h11m -> +0h33m on Local-5 [P2 M 22m (raw 35m · M 0.64x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: +0h15m -> +0h37m on Local-4 [P2 M 22m (raw 35m · M 0.64x)]
 - ccs-profiling/ccs-prof-frame-wire: +0h19m -> +0h48m on Local-1 [P2 M 29m (raw 45m · M 0.64x)]
 - ncg-image-writer-depth/ncg-armv6-32bit: +0h19m -> +0h48m on Local-2 [P2 M 29m (raw 45m · M 0.64x)]
 - pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h26m -> +0h45m on Local-6 [P2 M 19m (raw 30m · M 0.64x)]
-- jvm-performance/perf-w41-promo: -2h21m -> +0h05m on BuildLock-1 [P2 H 90m]
+- jvm-performance/perf-w41-promo: -2h46m -> +0h05m on BuildLock-1 [P2 H 90m]
 - mstg-multibackend/mb-canon-nofib114: +2h30m -> +4h00m on BuildLock-1 [P1 H 90m]
 - stackage-conformance/stackage-w5b-aeson-net: +3h07m -> +6h14m on Remote-2 [P2 X 187m (raw 90m · X 2.08x)] [critical]
 - jvm-performance/perf-tier5: +4h00m -> +6h00m on BuildLock-1 [P2 H 120m]
@@ -248,10 +248,14 @@ Estimate calibration: 0.72x median actual/est over 59 samples (MAE 20.2m); calib
 - release-distribution/dist-relocatable-archives: +9h50m -> +10h19m on Local-1 [P2 M 29m (raw 45m · M 0.64x)] [critical]
 - release-distribution/dist-deb-rpm-repos: +10h19m -> +10h57m on Local-1 [P2 M 38m (raw 60m · M 0.64x)] [critical]
 - release-distribution/dist-windows-macos-installers: +10h19m -> +10h57m on Local-2 [P2 M 38m (raw 60m · M 0.64x)] [critical]
-- release-distribution/dist-ghcup-channel: +10h19m -> +10h39m on Local-3 [P2 L 20m (raw 25m · L 0.80x)]
+- release-distribution/dist-ghcup-channel: +10h19m -> +10h38m on Local-3 [P2 L 19m (raw 25m · L 0.75x)]
 
 ## Recent master Landings
 
+- `cf242149b` 2026-11-28 08:03 [CONSOLIDATION] qual-consolidation: regen flag-sprawl ground truth, lock slice-2 triad
+- `77ebe6d35` 2026-11-28 08:03 [PERF] perf(rts): P2 bignum show-rent + ForeignPtr/FFI-link remediation
+- `50b58be0d` 2026-11-28 08:05 [MULTIBACKEND] dashboard: record mb-canon-s12-wasmgc delivery and calibration
+- `7fb527ee1` 2026-11-28 07:57 [PIXEL] Finish canonical multibackend Slice 12: wasmgc worker-entry live legs + LLVM/CLR matrix
 - `90a83952c` 2026-11-28 07:48 [STACKAGE] dashboard: record flag-cardano calibration and refresh dashboards
 - `cbae4041f` 2026-11-28 07:37 [GEN] Flag-cardano live parity slice: multi-seed JVM, WHNF, loopback, FFM boundary
 - `4baa6ef7f` 2026-11-28 07:43 [STACKAGE] dashboard: mark flag-simplex delivered (flagship-apps 88/78) & record Batch 45 calibration
@@ -284,10 +288,6 @@ Estimate calibration: 0.72x median actual/est over 59 samples (MAE 20.2m); calib
 - `783699c98` 2026-11-28 06:15 [RTS] Implement Batch 43 Slot 6B (Class M): RtsStableNameWeakChainStressCheck
 - `2821bf16b` 2026-11-28 06:09 [GEN] Batch 43 Slot 3A (Class M): ghcd Slice 21 - pull diagnostics, range inlay, edit actions, watchpoints, hole candidates (regression+positive+negative triad complete)
 - `aa03e8ad4` 2026-11-28 06:09 [CAS/IR] Batch 41 Slot 8B (Class M): image-writer DWARFv5 debug tables — .debug_line/.debug_aranges, Mach-O LC_SYMTAB, ELF .gnu.hash, PE CODEVIEW/.idata
-- `d01cf3ee7` 2026-11-28 06:06 [GEN] Batch 43 Slot 10A (Class M): AArch64 NCG Slice 8 - PAC/BTI signing, GNU property notes, chained-fixup GOT stubs
-- `b7a1edea4` 2026-11-28 06:08 [CONSOLIDATION] chore(audit): sync flag-sprawl registry after licm-prim-guard and MVar handoff P2 harvest
-- `e52b89272` 2026-11-28 06:03 [PERF] Wave 43 (Class M, P2 Remediation): MVar/Fiber handoff fast paths for mvar-pingpong & thread-ring
-- `18e64a431` 2026-11-28 06:03 [GEN] Batch 41 Slot 1A (Class M): licm-prim-guard unswitching + outline-join refusal telemetry + P2 wheel-sieve2/bernoulli triad
 
 ## Remote Hosts
 

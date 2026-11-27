@@ -767,6 +767,32 @@
       "started_at": "2026-11-28T06:44:53+09:00",
       "status": "completed",
       "track_id": "mstg-multibackend"
+    },
+    {
+      "actual_min": 33,
+      "completed_at": "2026-11-28T08:03:00+09:00",
+      "delta_min": -12,
+      "est_min": 45,
+      "notes": "BigNatOps ShowScratch 72-limb + ForeignPtrOps/UnsafeFfiFastPath",
+      "ratio": 0.73,
+      "resource_class": "M",
+      "slice_id": "p2-bignum-ffi-remediation",
+      "started_at": "2026-11-28T07:29:59+09:00",
+      "status": "completed",
+      "track_id": "jvm-performance"
+    },
+    {
+      "actual_min": 22,
+      "completed_at": "2026-11-28T08:03:44+09:00",
+      "delta_min": -8,
+      "est_min": 30,
+      "notes": "qual-consolidation Slice 2 flag/fold audit",
+      "ratio": 0.73,
+      "resource_class": "L",
+      "slice_id": "qual-consolidation-s2",
+      "started_at": "2026-11-28T07:41:25+09:00",
+      "status": "completed",
+      "track_id": "qual-consolidation"
     }
   ],
   "schema": "estimate-calibration.v1"
