@@ -876,25 +876,25 @@
         },
         {
           "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
-          "line": 667,
+          "line": 696,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
-          "line": 674,
+          "line": 703,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
-          "line": 722,
+          "line": 751,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg/MstgMetamorphicCheck.hs",
-          "line": 785,
+          "line": 814,
           "role": "read",
           "detail": "flag"
         },
@@ -15298,7 +15298,7 @@
         },
         {
           "file": "tests/foundation/test_testsuite_fail_bucket_26b_triad.py",
-          "line": 85,
+          "line": 111,
           "role": "mention",
           "detail": "mention"
         },
@@ -17054,31 +17054,31 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 1827,
+          "line": 1852,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 1880,
+          "line": 1905,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 2157,
+          "line": 2182,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 2360,
+          "line": 2385,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 2591,
+          "line": 2616,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
