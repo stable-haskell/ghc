@@ -8318,9 +8318,11 @@ def _archived_backend_without_verified_data(
 
 
 # --------------------------------------------------------------------------
-# INV-TEST-004 retroactive quarantine.
+# Note [INV-TEST-004 gate]
+# ~~~~~~~~~~~~~~~~~~~~~~~
 #
-# Historical snapshots ingested before the provenance gate carry live
+# Retroactive quarantine: historical snapshots ingested before the
+# provenance gate carry live
 # non-JVM (CLR/R2R/NativeAOT/LLVM/WasmGC) cells, summaries, and NoFib
 # slots with NO cryptographic same-source ``.hs`` provenance: plain
 # floats such as ``tak: 1.44e-06 ms``, ``LLVM Phase B: 0.79x`` or

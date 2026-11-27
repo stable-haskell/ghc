@@ -2210,7 +2210,7 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
     # slice exists (earliest-ready time <= t, i.e. all prereqs complete)
     # AND its pool has a free lane, then schedules the highest-priority
     # such slice. IN_FLIGHT outranks READY_PARALLEL outranks DEP_GATED via
-    # _rank (see Note [Gantt scheduler]).
+    # _rank (See Note [Gantt scheduler]).
     lane_free = {lane: 0 for pool in lanes.values() for lane in pool}
     completed: set[tuple[str, str]] = set()
     unscheduled = set(nodes)

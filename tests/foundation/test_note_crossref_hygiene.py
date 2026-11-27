@@ -9,11 +9,15 @@ and the STM entry-seq handler check is free of partial list functions
 (no ``partial`` findings, ``endsOp`` instead of ``last``).
 
 Triad coverage for the linter semantics themselves:
-* regression: the exact repaired files stay clean;
-* positive (+): a well-formed def + See-ref pair is accepted;
+* regression: the exact repaired files stay clean, every ``See Note``
+  across the Lane 25 scope (``.hs``/``.java``/``.py``) resolves, and
+  vendored ``oracle/`` excerpts stay excluded;
+* positive (+): well-formed def + See-ref pairs are accepted in ``.hs``
+  and ``.py``, and ``Note`` text inside Python strings never counts;
 * negative (-): duplicate defs, partial functions, and dangling refs
-  on synthetic inputs are all refused (flagged), so the regression leg
-  cannot pass vacuously.
+  (including a synthetic ``See Note [Missing]``) on synthetic inputs
+  are all refused (flagged) with exact file:line diagnostics, so the
+  regression leg cannot pass vacuously.
 """
 
 import importlib.util
@@ -57,6 +61,22 @@ REPAIRED = [
 
 PARTIAL_FREE = [
     "native-hs/plan/ModuleStmEntrySeqHandlerCheck.hs",
+]
+
+# Every file that carried a dangling ``See Note`` reference before Lane 25,
+# plus the homes of the titles those references point at. The ``frontend/``
+# entries matter: the ``PhaseHooks``/``PureTH``/``Export`` Notes live there,
+# so a ``jvm/``-only scan used to report them as dangling.
+NOTE_SCOPE = [
+    "frontend/src/GhcJvm/Frontend/PhaseHooks.hs",
+    "frontend/src/GhcJvm/Frontend/PureThSplice.hs",
+    "frontend/src/GhcJvm/Frontend/Export.hs",
+    "jvm/compiler/src/ghcjvm/compiler/driver/DriverPhaseHooks.java",
+    "jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java",
+    "native-hs/mstg/StgToMstg.hs",
+    "scripts/perf_dashboard.py",
+    "scripts/render_project_dashboard.py",
+    "scripts/ghc_jvm.py",
 ]
 
 
@@ -139,6 +159,91 @@ class NoteCrossRefHygieneTest(unittest.TestCase):
         self.assertIn("note-duplicate", by_rule)
         self.assertIn("partial", by_rule)
         self.assertIn("note-dangling", by_rule)
+
+    def test_note_scope_has_no_dangling(self):
+        """Regression: every See Note across the Lane 25 scope resolves."""
+        findings = _scan_abs(NOTE_SCOPE)
+        dangling = [f for f in findings if f["rule"] == "note-dangling"]
+        self.assertEqual(
+            [],
+            ["%s:%s %s" % (f["path"], f["line"], f["message"]) for f in dangling],
+        )
+
+    def test_py_gate_note_is_wired(self):
+        """Regression: the new gate Note has one def; both See refs resolve."""
+        path = REPO / "scripts/perf_dashboard.py"
+        defs, refs = lint.scan_notes(
+            path, str(path.relative_to(REPO)), ".py"
+        )
+        title = "INV-TEST-004 gate"
+        self.assertEqual(1, sum(1 for d in defs if d["title"] == title))
+        self.assertEqual(2, sum(1 for r in refs if r["title"] == title))
+
+    def test_python_pair_is_accepted(self):
+        """Positive (+): a well-formed .py def + See ref pair passes clean."""
+        findings = _scan_tree(
+            {
+                "ok.py": (
+                    "# Note [Solo Py]\n"
+                    "# ~~~~~~~~~~~~~~\n"
+                    "# A single definition.\n"
+                    "# See Note [Solo Py].\n"
+                    "x = 1\n"
+                )
+            }
+        )
+        self.assertEqual([], findings)
+
+    def test_python_strings_are_not_comments(self):
+        """Positive (+): Note text inside Python strings never counts."""
+        findings = _scan_tree(
+            {
+                "strs.py": (
+                    'a = "See Note [Ghost In String]"\n'
+                    "b = '''\n"
+                    "Note [Block In String]\n"
+                    "'''\n"
+                    "# See Note [Ghost In String].\n"
+                    "x = 1\n"
+                )
+            }
+        )
+        dangling = [f for f in findings if f["rule"] == "note-dangling"]
+        self.assertEqual(1, len(dangling))
+        self.assertEqual("Ghost In String", dangling[0]["name"])
+
+    def test_synthetic_missing_ref_fails_closed(self):
+        """Negative (-): a synthetic dangling See Note fails deterministically."""
+        files = {"missing.py": "# See Note [Missing].\nx = 1\n"}
+
+        def _normalized(findings):
+            return sorted(
+                (f["rule"], f["name"], f["line"], f["message"])
+                for f in findings
+            )
+
+        first = _scan_tree(files)
+        second = _scan_tree(files)
+        dangling = [f for f in first if f["rule"] == "note-dangling"]
+        self.assertEqual(1, len(dangling))
+        self.assertEqual("Missing", dangling[0]["name"])
+        self.assertEqual(1, dangling[0]["line"])
+        self.assertIn("Missing", dangling[0]["message"])
+        self.assertTrue(dangling[0]["path"].endswith("missing.py"))
+        self.assertEqual(_normalized(first), _normalized(second))
+
+    def test_oracle_evidence_is_excluded(self):
+        """Regression: vendored oracle excerpts never count as dangling."""
+        content = "-- See Note [Upstream Only].\nok = 1\n"
+        findings = _scan_tree(
+            {
+                "oracle/0001/evidence/a.hs": content,
+                "src/a.hs": content,
+            }
+        )
+        dangling = [f for f in findings if f["rule"] == "note-dangling"]
+        self.assertEqual(1, len(dangling))
+        self.assertTrue(dangling[0]["path"].endswith("src/a.hs"))
 
 
 if __name__ == "__main__":

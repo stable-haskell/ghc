@@ -21,10 +21,14 @@ Fast, zero-dependency (stdlib only) checks over Haskell (``.hs``), Java
    -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities
    -Wredundant-constraints -Wmissing-export-lists``).
 4. Bidirectional ``Note [Title]`` <-> ``See Note [Title]`` cross-reference
-   audit across ``.hs`` (``-- Note [Title]``) and ``.java`` (``//`` or
-   ``* Note [Title]``) files, including ``See Note [Title] in Module``
-   references. Dangling references and same-file duplicate definitions
-   are flagged.
+   audit across ``.hs`` (``-- Note [Title]``), ``.java`` (``//`` or
+   ``* Note [Title]``) and ``.py`` (``# Note [Title]``) files, including
+   ``See Note [Title] in Module`` references. Dangling references and
+   same-file duplicate definitions are flagged. Python string literals
+   never count as comments. Vendored ``oracle/`` evidence excerpts are
+   excluded from the note audit: they quote upstream GHC sources whose
+   ``Note`` targets live outside this repository and are protected from
+   edits by INV-TEST-001.
 
 Exit status is 0 unless ``--check`` is given and an in-scope violation
 exists. ``--report``/``--json`` always write their artifacts; the exit
@@ -217,6 +221,58 @@ def split_java_line(line, depth):
         code_chars.append(c)
         i += 1
     return "".join(code_chars), "".join(comment_chars), depth
+
+
+def python_comments(text):
+    """Yield the ``#`` comment of every line, honoring string literals.
+
+    Single-, double- and triple-quoted strings are skipped so ``#`` and
+    ``Note [...]`` text inside them never counts as a comment. A ``#``
+    outside a string starts a comment running to the end of the line,
+    so quotes inside a comment never toggle string state.
+    """
+    comments = []
+    i = 0
+    n = len(text)
+    state = None
+    lineno = 1
+    while i < n:
+        c = text[i]
+        if state is None:
+            if c in ("'", '"'):
+                if text.startswith(c * 3, i):
+                    state = c * 3
+                    i += 3
+                    continue
+                state = c
+                i += 1
+                continue
+            if c == "#":
+                end = text.find("\n", i)
+                if end == -1:
+                    end = n
+                comments.append((lineno, text[i:end]))
+                i = end
+                continue
+            if c == "\n":
+                comments.append((lineno, ""))
+                lineno += 1
+                i += 1
+                continue
+            i += 1
+            continue
+        if c == "\\" and len(state) == 1:
+            i += 2
+            continue
+        if text.startswith(state, i):
+            i += len(state)
+            state = None
+            continue
+        if c == "\n":
+            comments.append((lineno, ""))
+            lineno += 1
+        i += 1
+    return comments
 
 
 def pragma_allows(raw_line, name):
@@ -471,13 +527,17 @@ def scan_notes(path, rel, suffix):
         for raw in text.splitlines():
             _, comment, depth = split_haskell_line(raw, depth)
             comments.append(comment)
+        numbered = list(enumerate(comments, 1))
+    elif suffix == ".py":
+        numbered = python_comments(text)
     else:
         in_block = False
         comments = []
         for raw in text.splitlines():
             _, comment, in_block = split_java_line(raw, in_block)
             comments.append(comment)
-    for lineno, comment in enumerate(comments, 1):
+        numbered = list(enumerate(comments, 1))
+    for lineno, comment in numbered:
         for match in _SEE_NOTE_RE.finditer(comment):
             title = match.group(1).strip()
             target = match.group(2)
@@ -499,7 +559,8 @@ def scan_notes(path, rel, suffix):
 
 def collect_files(roots):
     """Gather (path, rel, suffix) tuples under ``roots`` in stable order."""
-    wanted = {".hs": "hs", ".java": "java", ".cabal": "cabal", "Makefile": "make"}
+    wanted = {".hs": "hs", ".java": "java", ".py": "py",
+              ".cabal": "cabal", "Makefile": "make"}
     found = []
     for root in roots:
         root = Path(root)
@@ -966,13 +1027,20 @@ def lint_roots(roots, strict_paths=(), baseline=(), only_paths=None):
             findings.extend(scan_haskell_partials(full, rel))
             findings.extend(scan_haskell_catchalls(full, rel))
             findings.extend(scan_synthetic_kernel_emitters(full, rel))
-            defs, refs = scan_notes(full, rel, suffix)
-            definitions.extend(defs)
-            references.extend(refs)
+            if not _is_vendored_oracle(rel):
+                defs, refs = scan_notes(full, rel, suffix)
+                definitions.extend(defs)
+                references.extend(refs)
         elif suffix == ".java":
-            defs, refs = scan_notes(full, rel, suffix)
-            definitions.extend(defs)
-            references.extend(refs)
+            if not _is_vendored_oracle(rel):
+                defs, refs = scan_notes(full, rel, suffix)
+                definitions.extend(defs)
+                references.extend(refs)
+        elif suffix == ".py":
+            if not _is_vendored_oracle(rel):
+                defs, refs = scan_notes(full, rel, suffix)
+                definitions.extend(defs)
+                references.extend(refs)
         elif suffix == ".cabal":
             findings.extend(scan_cabal_flags(full, rel))
         elif suffix == "Makefile":
@@ -1039,6 +1107,17 @@ def _is_relative(full):
         return True
     except ValueError:
         return False
+
+
+def _is_vendored_oracle(rel):
+    """True for vendored ``oracle/`` evidence (never note-audited).
+
+    Those files quote upstream GHC sources whose ``Note`` targets live
+    outside this repository, and INV-TEST-001 protects oracle evidence
+    from implementation-slice edits, so their references can never be
+    repaired in-tree.
+    """
+    return "oracle" in Path(str(rel)).parts
 
 
 def build_note_stats(definitions, references):
