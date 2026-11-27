@@ -1,4 +1,31 @@
 {
+  "bridge": {
+    "deferred_needs_reify": 22,
+    "eligible_th_qq": 511,
+    "generator": "scripts/pureth_testsuite_bridge.py",
+    "lane": "lane36-pureth-pixel-unblock",
+    "matrix_status": {
+      "BLOCKED_attributed": 10,
+      "BLOCKED_deferred": 22,
+      "PASS": 479
+    },
+    "note": "Lane 36 wires the eligible th/ + quasiquotation/ universe through PureTH: PURETH_PASS pixels are decided green, PURETH_REFUSED_IMPURE pixels stay BLOCKED but attributed with their gate category, PURETH_DEFERRED_NEEDS_REIFY pixels stay BLOCKED pending the reify extension. Live legs ran under a poisoned PATH with failing iserv shims; zero shim invocations.",
+    "refused_impure_by_design": 10,
+    "triage": "tests/foundation/test_pureth_pixel_unblock_triad.py",
+    "unblocked_pass": 479,
+    "verification": {
+      "check_binary": ".build/native-cli/bin/pure-th-check",
+      "driver": ".build/native-cli/bin/ghc-pure-th",
+      "poisoned_path": "<shimdir>:/nonexistent-poison",
+      "probes": 30,
+      "pure_th_check": {
+        "assertions": 1225,
+        "failures": 0,
+        "skips": 0
+      },
+      "shim_invocations": 0
+    }
+  },
   "catalog": {
     "path": "docs/testing/testsuite-catalog.json",
     "sha256": "fe702fc544e9b64d6f72e1c431281509b74bcd660135a73a7cf6fa94ac4b8c70",
