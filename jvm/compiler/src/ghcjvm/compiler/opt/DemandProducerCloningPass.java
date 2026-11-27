@@ -76,6 +76,16 @@ import java.util.Set;
  * <p>Opt-in behind {@code -Dghcjvm.codegen.demandProducerCloning=true}
  * (default {@code false}); when disabled {@link #apply} returns the input
  * document identically, so the default pipeline stays byte-identical.
+ *
+ * <p>Note [Tick-wrapped demanding scrutinees]
+ * A demanding scrutinee may carry cost-centre or profiling ticks:
+ * {@code case tick[h] (f args) of Con ... -> ...}. Ticks are strictness-
+ * and evaluation-neutral annotations, so demand collection unwraps them
+ * to find the underlying saturated producer call, and retargeting
+ * rebuilds the identical tick spine around the clone call. Matching or
+ * rewriting the tick itself would perturb tick scopes; dropping it
+ * would lose profiling attribution. Both phases therefore treat only
+ * the wrapped {@code App} as the demand/retarget subject.
  */
 public final class DemandProducerCloningPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -260,7 +270,9 @@ public final class DemandProducerCloningPass implements JstgPass {
     private void collectFromExpr(Expr e, Map<String, Demand> demands) {
       if (e instanceof CaseE c) {
         collectFromExpr(c.scrut(), demands);
-        if (c.scrut() instanceof App s && s.fun() != null) {
+        // See Note [Tick-wrapped demanding scrutinees].
+        App s = demandingApp(c.scrut());
+        if (s != null && s.fun() != null) {
           noteDemand(s, c, demands);
         }
         for (Alt a : c.alts()) {
@@ -439,6 +451,39 @@ public final class DemandProducerCloningPass implements JstgPass {
   }
 
   /**
+   * Unwrap tick annotations to the demanding producer call, if any.
+   * See Note [Tick-wrapped demanding scrutinees]: returns the
+   * underlying {@code App} when the scrutinee is a saturated call with
+   * only {@code TickE} wrappers between the {@code case} and the call,
+   * and {@code null} otherwise.
+   */
+  private static App demandingApp(Expr scrut) {
+    Expr cur = scrut;
+    while (cur instanceof TickE t) {
+      cur = t.body();
+    }
+    return cur instanceof App s ? s : null;
+  }
+
+  /**
+   * Rebuild a scrutinee with its demanding call retargeted at a clone.
+   * See Note [Tick-wrapped demanding scrutinees]: the tick spine is
+   * rebuilt identically around the clone call; ticks are never matched
+   * or dropped. Returns the original scrutinee when it does not wrap
+   * {@code oldApp}.
+   */
+  private static Expr retargetScrutinee(Expr scrut, App oldApp, Ident cloneId) {
+    if (scrut == oldApp) {
+      return new App(cloneId, oldApp.args());
+    }
+    if (scrut instanceof TickE t) {
+      Expr inner = retargetScrutinee(t.body(), oldApp, cloneId);
+      return inner == t.body() ? t : new TickE(t.tick(), inner);
+    }
+    return scrut;
+  }
+
+  /**
    * True for our own clone sibling identities (never re-clone, keeps
    * idempotence). The check is on the binder name: clone keys are fresh
    * canonical JSON renders (see {@link #cloneIdent}), so a key-suffix
@@ -520,7 +565,9 @@ public final class DemandProducerCloningPass implements JstgPass {
           alts.add(rhs == a.rhs() ? a
               : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
         }
-        if (scrut instanceof App s && s.fun() != null && c.alts().size() == 1
+        // See Note [Tick-wrapped demanding scrutinees].
+        App s = demandingApp(scrut);
+        if (s != null && s.fun() != null && c.alts().size() == 1
             && producerArity.containsKey(s.fun().key())) {
           Alt alt = c.alts().get(0);
           if ("data".equals(alt.c()) && alt.con() != null
@@ -531,7 +578,7 @@ public final class DemandProducerCloningPass implements JstgPass {
             if (cloneId != null) {
               ctx.recordMatch(NAME, CALLSITE_RETARGETED);
               ctx.recordRewrite(NAME, CALLSITE_RETARGETED);
-              scrut = new App(cloneId, s.args());
+              scrut = retargetScrutinee(scrut, s, cloneId);
               changed = true;
             }
           }
