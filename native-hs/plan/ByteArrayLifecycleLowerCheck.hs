@@ -31,8 +31,8 @@
 -- with the pinned GHC via
 --   "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages
 --     -package base -package bytestring -package text -inative-hs/plan
---     -inative-hs/plan -inative-hs/metadata
---     -inative-hs/jstg -inative-hs/boot
+--     -inative-hs/plan -inative-hs/driver
+--     -inative-hs/jstg
 --     -inative-hs/jstg
 --     -main-is Main native-hs/plan/ByteArrayLifecycleLowerCheck.hs
 -- and then run the resulting binary under the existing bounded sandbox.

@@ -7,10 +7,10 @@
 -- newline). Any refusal is reported on stderr with a non-zero exit.
 --
 -- Intended intake run (from the repository root):
--- @ghc --make -Wall -inative-hs/metadata
--- native-hs/metadata/Main.hs -o /tmp/linkmeta@
+-- @ghc --make -Wall -inative-hs/driver
+-- native-hs/driver/Main.hs -o /tmp/linkmeta@
 -- then @\/tmp\/linkmeta decode
--- native-hs/metadata/fixtures-link-metadata/Main.link.json@.
+-- native-hs/driver/fixtures-link-metadata/Main.link.json@.
 module Main where
 
 import LinkMetadata (decodeManifest, encodeManifest, manifestSummary)

@@ -101,6 +101,7 @@ GUARD_FILES = frozenset(
         "tests/foundation/test_probes_island_fold.py",
         "tests/foundation/test_q5_domain_final_fold.py",
         "tests/foundation/test_remaining_island_folds.py",
+        "tests/foundation/test_batch22_slot1b_folds_triad.py",
     }
 )
 
@@ -278,12 +279,12 @@ class Batch21Slot1BFoldsTriadTests(unittest.TestCase):
             (
                 "native-hs/driver/SchemaProbe.hs",
                 ["base", "bytestring", "text"],
-                ["native-hs/driver", "native-hs/jstg", "native-hs/boot"],
+                ["native-hs/driver", "native-hs/jstg"],
             ),
             (
                 "native-hs/driver/StagePolicyOsProbeCheck.hs",
                 ["base", "directory", "filepath", "unix", "bytestring", "text"],
-                ["native-hs/driver", "native-hs/boot",
+                ["native-hs/driver",
                  "native-hs/frontend-tools", "native-hs/jstg",
                  "native-hs/native-cli"],
             ),
@@ -357,7 +358,7 @@ class Batch21Slot1BFoldsTriadTests(unittest.TestCase):
 
     def test_shims_shadow_no_include_root(self) -> None:
         roots = ("native-hs/driver", "native-hs/codegen", "native-hs/mstg",
-                 "native-hs/boot", "native-hs/jstg", "native-hs/native-cli",
+                 "native-hs/jstg", "native-hs/native-cli",
                  "native-hs/frontend-tools", "native-hs/plan")
         for root in roots:
             self.assertFalse(

@@ -16,9 +16,12 @@
 -- Note [Cas Boot207 Qualification]
 --  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 --  Corpus rule: every @.hs@ file under @native-hs/@, sorted by
---  @/@-separated relative path, excluding @native-hs\/core-sem-cas\/@
---  itself (self-stability: the runner's own sources must not perturb
---  the slice), taking the first 207 entries. The 770 micro-island
+--  @/@-separated relative path, excluding exactly the runner's own
+--  two sources (@CasBoot207.hs@ and @CasBoot207Check.hs@, folded from
+--  the retired per-lane island into @native-hs\/mstg\/@ under
+--  Batch 22 Slot 1B) wherever they sort (self-stability: the
+--  qualifying sources must not perturb the slice they qualify),
+--  taking the first 207 entries. The 770 micro-island
 --  probes under @native-hs\/plan\/@ sort after @native-hs\/pkg-cas\/@
 --  and therefore never enter the slice; no other directory is
 --  excluded. The selection rule and the corpus digest are recorded in

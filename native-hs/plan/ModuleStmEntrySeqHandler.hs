@@ -1020,7 +1020,7 @@ owned obj\/dumps (pure legs, no tools needed):
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqhandlercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-handler-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	  -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-handler-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmEntrySeqHandlerCheck.hs \

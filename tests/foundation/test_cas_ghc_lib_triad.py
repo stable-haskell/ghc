@@ -46,7 +46,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CASEM = ROOT / "native-hs" / "core-sem-cas"
+CASEM = ROOT / "native-hs" / "mstg"
 SEMHASH = CASEM / "GHC" / "Core" / "Cas" / "SemHash.hs"
 DECLSCC = CASEM / "GHC" / "Driver" / "DeclScc.hs"
 ENGINE = CASEM / "CasBoot207.hs"
@@ -190,7 +190,7 @@ class CasGhcLibBuildAndRun(unittest.TestCase):
         cls._exe = tmp / "cas-ghc-lib-check"
         build = subprocess.run(
             [_ghc(), "--make", "-Wall", "-Werror", "-Wmissing-export-lists",
-             "-inative-hs/core-sem-cas", str(CHECK),
+             "-inative-hs/mstg", str(CHECK),
              "-odir", str(cls._obj), "-hidir", str(cls._obj),
              "-o", str(cls._exe)],
             cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE,

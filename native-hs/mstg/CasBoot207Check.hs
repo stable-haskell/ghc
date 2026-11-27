@@ -44,7 +44,7 @@ import Data.Version (showVersion)
 import System.Directory (doesDirectoryExist, listDirectory)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath (makeRelative, takeExtension, (</>))
+import System.FilePath (makeRelative, takeExtension, takeFileName, (</>))
 import System.Info (compilerName, compilerVersion)
 import System.IO (hPutStr, hPutStrLn, hSetEncoding, stderr, stdout, utf8, withFile, IOMode (..))
 
@@ -149,14 +149,21 @@ listHsRecursive root = go root
         let p = dir </> e
         isDir <- doesDirectoryExist p
         if isDir
-          then
-            if e == "core-sem-cas"
+          then go p
+          else
+            -- Self-stability: the qualification runner's own two sources
+            -- (folded from the retired per-lane island into native-hs/mstg/
+            -- under Batch 22 Slot 1B) must not perturb the slice they
+            -- qualify, so exactly these basenames stay excluded wherever
+            -- they sort. Every other module is corpus-eligible, exactly
+            -- as before the fold.
+            if takeFileName p == "CasBoot207.hs"
+              || takeFileName p == "CasBoot207Check.hs"
               then return ([], [])
-              else go p
-          else case takeExtension p of
-            ".hs" -> return ([p], [])
-            ".hs-boot" -> return ([], [p])
-            _other -> return ([], [])
+              else case takeExtension p of
+                ".hs" -> return ([p], [])
+                ".hs-boot" -> return ([], [p])
+                _other -> return ([], [])
       return (concatMap fst results, concatMap snd results)
 
 corpusDigest :: [FilePath] -> HashHex
@@ -253,7 +260,7 @@ reportText opts cd rep =
     ++ jStr (optGitRev opts)
     ++ ",\n"
     ++ "  \"corpus\": {\"root\": \"native-hs\", "
-    ++ "\"selection\": \"sorted-first-207-excl-core-sem-cas\", "
+    ++ "\"selection\": \"sorted-first-207-excl-casboot207-runners\", "
     ++ "\"module_count\": "
     ++ show (length (cdPaths cd))
     ++ ", "

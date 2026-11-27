@@ -295,7 +295,7 @@ BASE_INCLUDE_DIRS = (
     "native-hs/plan",
     "native-hs/jstg",
     "native-hs/jstg",
-    "native-hs/metadata",
+    "native-hs/driver",
 )
 
 BASE_PACKAGES = (

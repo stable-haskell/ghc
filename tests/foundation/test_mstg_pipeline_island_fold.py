@@ -42,6 +42,8 @@ REQUIRED_MEMBERS = (
     "CoreSemDriver.hs",
     "CoreSemHasher.hs",
     "CoreSemHasherCheck.hs",
+    "CasBoot207.hs",
+    "CasBoot207Check.hs",
     "StgMultiTargetCheck.hs",
     "StgMultiTargetDriver.hs",
     "StgMultiTargetPipeline.hs",
@@ -105,6 +107,15 @@ STALE_RES = (
 )
 
 SELF = "tests/foundation/test_mstg_pipeline_island_fold.py"
+# Sibling INV-QUAL-001 guards intentionally name the retired island paths too.
+GUARD_FILES = frozenset(
+    {
+        SELF,
+        "tests/foundation/test_remaining_island_folds.py",
+        "tests/foundation/test_cas_boot207_triad.py",
+        "tests/foundation/test_batch22_slot1b_folds_triad.py",
+    }
+)
 
 
 def _code_files() -> list[Path]:
@@ -125,7 +136,7 @@ class MstgPipelineIslandFoldTests(unittest.TestCase):
     def test_unified_directory_carries_every_folded_file(self) -> None:
         unified = ROOT / "native-hs" / "mstg"
         self.assertTrue(unified.is_dir(), "missing unified dir: native-hs/mstg/")
-        self.assertEqual(len(REQUIRED_MEMBERS), 33)
+        self.assertEqual(len(REQUIRED_MEMBERS), 35)
         for name in REQUIRED_MEMBERS:
             self.assertTrue(
                 (unified / name).is_file(),
@@ -171,8 +182,8 @@ class MstgPipelineIslandFoldTests(unittest.TestCase):
         stale: list[str] = []
         for path in _code_files():
             rel = str(path.relative_to(ROOT))
-            if rel == SELF:
-                continue  # this guard intentionally names the retired dirs
+            if rel in GUARD_FILES:
+                continue  # these guards intentionally name the retired dirs
             for i, line in enumerate(
                 path.read_text(encoding="utf-8").splitlines(), 1
             ):

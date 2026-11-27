@@ -84,7 +84,7 @@ native-boot-largest-doc-probe
 native-boot-corpus-denominator
 ```
 
-Tiny synthetic fixtures live in `native-hs/boot/fixtures/`
+Tiny synthetic fixtures live in `native-hs/driver/fixtures-boot/`
 (synthetic schema plus two canonical samples under 30 bytes); the retained
 corpus inputs are never copied into the repo. No new framework, dashboard,
 driver, dependency, or global bound is introduced.

@@ -6,6 +6,11 @@ Batch 21 Slot 1B history: `native-hs/self-hosted/` (plus its `Data/`
 shim tree) is folded into `native-hs/driver/`; every other unified home
 below is untouched.
 
+Batch 22 Slot 1B history: `native-hs/metadata/` (link metadata plus the
+prune transport/envelope/timing/reachability family) is folded into
+`native-hs/driver/`, where its consumers (`PruneCore`, `PruneStage`,
+`SourceToJar`, `NativeDriverMain`) already live.
+
 Regression guard for INV-QUAL-001 island folding: the retired island
 directories must stay gone, every folded file must exist under its
 unified directory (README/fixture collisions resolved with per-source
@@ -43,6 +48,7 @@ RETIRED = (
     "native-hs/link-metadata",
     "native-hs/metadata-prune-transport",
     "native-hs/metadata-reachability",
+    "native-hs/metadata",
     "native-hs/self-hosted-shims",
     "native-hs/self-hosted",
 )
@@ -131,7 +137,7 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "cbits/wo60_clock.c",
         "cbits/wo60_ffi_helper.c",
     ),
-    "native-hs/metadata": (
+    "native-hs/driver": (
         "check_oracle.py",
         "check_prune_plan_oracle.py",
         "README-metadata-reachability.md",
@@ -164,8 +170,6 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "fixtures-metadata-prune-transport/unicode.json",
         "fixtures-metadata-prune-transport/unsorted.json",
         "fixtures-metadata-prune-transport/util.link.json",
-    ),
-    "native-hs/driver": (
         "SelfHostedCompilerMain.hs",
         # Base-only Stage-2 container/ByteString shims: nested under
         # `stage2-shims/` so the `-i driver` root keeps resolving
@@ -195,7 +199,7 @@ OLD_ALTERNATION = (
     "wasmgc-jsffi|wasmgc-link|wasmgc-live|"
     "llvm-phaseb-suite|llvm-proto|bitcode-pipe|"
     "link-metadata|metadata-prune-transport|metadata-reachability|"
-    "self-hosted-shims|self-hosted"
+    "self-hosted-shims|self-hosted|metadata"
 )
 
 STALE_RES = (
@@ -212,6 +216,7 @@ GUARD_FILES = frozenset(
         "tests/foundation/test_probes_island_fold.py",
         "tests/foundation/test_remaining_island_folds.py",
         "tests/foundation/test_batch21_slot1b_folds_triad.py",
+        "tests/foundation/test_batch22_slot1b_folds_triad.py",
     }
 )
 
@@ -243,8 +248,8 @@ class DomainFinalFoldTests(unittest.TestCase):
                 )
         for name in REACHABILITY_FIXTURES:
             self.assertTrue(
-                (ROOT / "native-hs/metadata" / name).is_file(),
-                f"missing folded member: native-hs/metadata/{name}",
+                (ROOT / "native-hs/driver" / name).is_file(),
+                f"missing folded member: native-hs/driver/{name}",
             )
 
     def test_makefile_uses_unified_includes(self) -> None:
@@ -253,7 +258,7 @@ class DomainFinalFoldTests(unittest.TestCase):
             "-inative-hs/clr",
             "-inative-hs/wasmgc",
             "-inative-hs/llvm",
-            "-inative-hs/metadata",
+            "-inative-hs/driver",
         ):
             self.assertIn(flag, text)
         for old in (
@@ -270,6 +275,7 @@ class DomainFinalFoldTests(unittest.TestCase):
             "link-metadata",
             "metadata-prune-transport",
             "metadata-reachability",
+            "metadata",
             "self-hosted-shims",
         ):
             self.assertNotRegex(text, r"-inative-hs/" + old + r"(?![A-Za-z0-9_-])")
@@ -281,7 +287,7 @@ class DomainFinalFoldTests(unittest.TestCase):
             "native-hs/wasmgc/WasmGcPhase2Check.hs",
             "native-hs/llvm/BitcodePipeCheck.hs",
             "native-hs/llvm/LlvmProtoCheck.hs",
-            "native-hs/metadata/MetadataPruneTransportCheck.hs",
+            "native-hs/driver/MetadataPruneTransportCheck.hs",
         ):
             self.assertIn(entry, text)
 

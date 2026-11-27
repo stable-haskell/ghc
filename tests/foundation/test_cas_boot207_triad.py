@@ -4,9 +4,10 @@
 
 The lane qualifies ``DeclSCC`` partitioning and ``CoreSemHasher``-style
 content addressing over the 207-boot-module real-``.hs`` corpus:
-``native-hs/core-sem-cas/CasBoot207.hs`` (library: total lexer, module
+``native-hs/mstg/CasBoot207.hs`` (library: total lexer, module
 graph, Tarjan SCCs, Kahn layers, canonical ``H_sem``/``H_mstg``
-hashing) plus ``native-hs/core-sem-cas/CasBoot207Check.hs`` (gate)
+hashing; folded from ``native-hs/core-sem-cas/`` under
+Batch 22 Slot 1B) plus ``native-hs/mstg/CasBoot207Check.hs`` (gate)
 emits ``docs/reports/cas-boot207-qualification.json`` with exact module
 count, SCC count, zero-cycle verification, and wall-time metrics.
 
@@ -48,7 +49,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CASEM = ROOT / "native-hs" / "core-sem-cas"
+CASEM = ROOT / "native-hs" / "mstg"
 LIB = CASEM / "CasBoot207.hs"
 CHECK = CASEM / "CasBoot207Check.hs"
 REPORT = ROOT / "docs" / "reports" / "cas-boot207-qualification.json"
@@ -183,7 +184,7 @@ class Boot207BuildAndRun(unittest.TestCase):
         cls._report_b = tmp / "b.json"
         build = subprocess.run(
             [_ghc(), "--make", "-Wall", "-Werror",
-             "-inative-hs/core-sem-cas", str(CHECK),
+             "-inative-hs/mstg", str(CHECK),
              "-odir", str(cls._obj), "-hidir", str(cls._obj),
              "-o", str(cls._exe)],
             cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -219,7 +220,15 @@ class Boot207BuildAndRun(unittest.TestCase):
         cls._tmp.cleanup()
 
     def test_no_build_artefacts_leak_into_sources(self) -> None:
-        leftovers = [p for p in CASEM.iterdir() if p.suffix in (".o", ".hi")]
+        # Scoped to the two runner sources: the unified mstg/ home also
+        # legitimately carries other builds' artefacts (e.g. JvmClosureLower
+        # objects), which are not this gate's business.
+        leftovers = [
+            p for name in ("CasBoot207", "CasBoot207Check")
+            for suffix in (".o", ".hi")
+            for p in [CASEM / (name + suffix)]
+            if p.is_file()
+        ]
         self.assertEqual(leftovers, [])
 
     def test_all_legs_green_with_final_tally(self) -> None:

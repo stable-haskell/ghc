@@ -40,7 +40,7 @@ sys.modules[DEMO_SPEC.name] = demo
 DEMO_SPEC.loader.exec_module(demo)
 
 PIPE_POLICY_SOURCE = (
-    ROOT / "native-hs/boot/CompilerFrontendPipePolicy.hs"
+    ROOT / "native-hs/driver/CompilerFrontendPipePolicy.hs"
 )
 SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
 BASH = "/bin/bash"

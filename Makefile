@@ -950,9 +950,9 @@ native-boot-native-receipt-check-build: ## Strict single-job build of the persis
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootnativereceiptcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootnative-receipt-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text -package unix \
-	 -inative-hs/boot -inative-hs/driver -inative-hs/jstg \
+	 -inative-hs/driver -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-native-receipt-check \
-	  native-hs/boot/BootNativeReceiptCheck.hs \
+	  native-hs/driver/BootNativeReceiptCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-native-receipt-check"
 
 .PHONY: native-boot-native-receipt-check
@@ -1090,13 +1090,13 @@ install-ghcd-hls: ## Build ghcd (-Wall -Werror) and install bin/ghcd + haskell-l
 # the receipt mint binds exactly what the gate validates; keep the two
 # builds on the same closure.
 NATIVE_SEAM_INCLUDES := \
- -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
- -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+ -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+ -inative-hs/jstg -inative-hs/driver \
  -inative-hs/plan -inative-hs/jstg \
  -inative-hs/jstg \
  -inative-hs/driver \
- -inative-hs/boot \
- -inative-hs/boot
+ -inative-hs/driver \
+ -inative-hs/driver
 NATIVE_JAR_BIN_DEFAULT := $(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-native
 .NOTPARALLEL: install-demo-native install-native-cli install-tool-runtime-roots install-native-command supervisor-build native-jar-build native-jar-check-build native-jar-prunecheck-build native-jar-cliprunecheck-build native-word64-cast-check-build native-int64-word64-cast-check-build native-int64-arithmetic-literal-check-build native-int64-chain-check-build native-int64-equalitycase-check-build native-int64-predicate-literal-check-build native-int64-shift-check-build native-int64-shift-literal-check-build native-word64-arithmetic-literal-check-build native-word64-bit-literal-check-build native-word64-equalitycase-check-build native-word64-predicate-literal-check-build native-word64-shift-check-build native-word64-shift-literal-check-build native-int64-ordercase-check-build native-word64-ordercase-check-build native-sized-word-cast-check-build native-sized-int-cast-check-build native-int-case-tree-check-build native-word-case-tree-check-build native-int64-case-tree-check-build native-word64-case-tree-check-build native-sized-int-case-tree-check-build native-int-bit-case-tree-check-build native-word-bit-case-tree-check-build native-word64-bit-case-tree-check-build native-sized-word-case-tree-check-build native-sized-word-bit-case-tree-check-build native-sized-word-complement-check-build native-sized-word-shift-check-build native-sized-int-shift-check-build native-int-narrow-check-build native-word-narrow-check-build native-word-chain-check-build native-int8-arithmetic-check-build native-word8-arithmetic-check-build native-int16-32-arithmetic-check-build native-word16-32-arithmetic-check-build native-float-add-check-build native-double-add-check-build native-float-mul-check-build native-double-mul-check-build native-float-div-check-build native-double-div-check-build native-fp-compare-check-build native-fp-compare-emit-check-build native-fp-compare-case-check-build native-int-nontail-call-shape-check-build native-int-nontail-frame-check-build native-int-nontail-codec-check-build native-word8-predicate-check-build native-int8-predicate-check-build native-word16-32-predicate-check-build native-int16-32-predicate-check-build native-int64-arithmetic-check-build native-word64-arithmetic-check-build native-word-ordercase-check-build native-word64-bit-check-build native-int64-predicate-check-build native-word64-predicate-check-build native-int64-negate-check-build native-word64-not-check-build native-resource-digest-batch-check-build native-pipeline-timing-check-build native-canonical-depth-check-build native-prune-stage-java-check-build native-jar-autoplancheck-build native-jar-outcomecheck-build native-jar-localmodulecheck-build native-jar-clioutcomecheck-build native-plan-targetaccept-check-build native-plan-encoder-build native-plan-route-check-build native-plan-auto-check-build native-plan-auto-ast-check-build native-plan-target-lookup-check-build native-full-validation-check-build native-int-arithmetic-check-build native-int-predicate-check-build native-int-chain-check-build native-int-chain-three-check-build native-int-ordercase-check-build native-int-negate-check-build native-word-check-build native-word-complement-check-build native-word-literal-check-build native-word-cast-check-build native-schema-probe-build native-schema-probecheck-build native-schema-workcheck-build native-word-bit-check-build native-word-bit-literal-check-build native-int-bit-check-build native-int-bit-literal-check-build native-int64-to-int-check-build native-int-shift-literal-check-build native-int-shift-check-build native-word-shift-literal-check-build native-word-shift-check-build native-word-equality-check-build native-word-order-check-build native-int-arithmetic-literal-check-build native-int-complement-check-build native-int-predicate-literal-check-build native-word-predicate-literal-check-build native-int-to-int64-check-build
 
@@ -1116,13 +1116,13 @@ native-cli-plan-pair-check-build: ## Build the native CLI two-method opt-in pars
 	OUTDIR="$(BUILD_ROOT)/native-cli/plan-pair-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/plan-pair-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
 	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg \
 	 -inative-hs/driver \
-	 -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-plan-pair \
 	  -main-is NativeCliPlanPairCheck native-hs/native-cli/NativeCliPlanPairCheck.hs \
 	  native-hs/native-cli/JarMain.hs \
@@ -1133,12 +1133,12 @@ native-plan-pair-sidecar-check-build: ## Strict pair-sidecar filesystem regressi
 	OUTDIR="$(BUILD_ROOT)/native-cli/pair-sidecar-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/pair-sidecar-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
 	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg \
-	 -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix pair-sidecar \
 	  native-hs/native-cli/SourceToJarPairSidecarCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-pair-sidecar-check"
@@ -1215,7 +1215,7 @@ native-scheduling-captured-check-build: ## Build-only: compile the strict captur
 	OUTDIR="$(BUILD_ROOT)/native-cli/scheduling-captured-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/scheduling-captured-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/plan -inative-hs/metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleSchedulingCapturedCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/scheduling-captured-check"
 
@@ -1499,7 +1499,7 @@ boot-native-mint-build: ## SETUP ONLY (heavy, Root window): build the installer-
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	  $(NATIVE_SEAM_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-native-mint \
-	  native-hs/boot/BootNativeMint.hs \
+	  native-hs/driver/BootNativeMint.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-native-mint"
 
 # Shared PlanRoute projector closure (the -i list of
@@ -1519,7 +1519,7 @@ native-module-envelope-build: ## Strict single-job build of the native finished-
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelope-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelope-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/plan -inative-hs/codegen -inative-hs/metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/codegen -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-envelope \
 	  native-hs/native-cli/EnvelopeMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope"
@@ -1546,7 +1546,7 @@ native-lazy-list-take-check: native-module-envelope-build ## Check source-derive
 	@set -eu; for CHECK in ModuleLazyListTakePlanCheck ModuleLazyListTakeMethodsCheck; do \
 	  timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	    -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/plan -inative-hs/metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	    "native-hs/plan/$$CHECK.hs" -outputdir "$(BUILD_ROOT)/native-cli/lazy-list-check-obj" \
 	    -o "$(BUILD_ROOT)/native-cli/bin/lazy-list-check"; \
 	  timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/lazy-list-check" +RTS -M384m -RTS; \
@@ -1569,7 +1569,7 @@ native-local-function-plan-check: ## Check source-derived recursive local-functi
 	@mkdir -p "$(BUILD_ROOT)/native-cli/local-function-plan-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/plan -inative-hs/metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleLocalFunctionPlanCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/local-function-plan-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/local-function-plan-check"
@@ -1581,7 +1581,7 @@ native-closed-literal-caf-check: ## Check source-derived closed I#-literal CAF e
 	@mkdir -p "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/plan -inative-hs/metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleClosedLiteralCafPlanCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/literal-caf-check"
@@ -1593,7 +1593,7 @@ native-local-function-caf-check: ## Check private local-function CAF ownership a
 	@mkdir -p "$(BUILD_ROOT)/native-cli/local-function-caf-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/plan -inative-hs/metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleLocalFunctionCafCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/local-function-caf-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/local-function-caf-check"
@@ -1606,7 +1606,7 @@ native-sched-seq-check: ## Check source-derived MVar-sequencing spine facts, ref
 	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-seq-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/plan -inative-hs/metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleSchedSeqCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/sched-seq-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/sched-seq-check"
@@ -1618,7 +1618,7 @@ native-sched-sat-check: ## Check sat-action capture plans and staged constructio
 	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-sat-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/plan -inative-hs/metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleSchedSatCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/sched-sat-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/sched-sat-check"
@@ -1630,7 +1630,7 @@ native-sched-catch-check: ## Check catch-frame emission helpers
 	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-catch-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/plan -inative-hs/metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleSchedCatchCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/sched-catch-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/sched-catch-check"
@@ -1641,7 +1641,7 @@ native-boxed-word-call-check: ## Check source-derived imported word-call CAF low
 	@mkdir -p "$(BUILD_ROOT)/native-cli/boxed-word-call-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/plan -inative-hs/metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleBoxedWordCallCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/boxed-word-call-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/boxed-word-call-check"
@@ -1654,7 +1654,7 @@ native-lexical-thunk-check: native-module-envelope-build ## Check source-owned c
 	@set -eu; for CHECK in ModuleLexicalThunkMethodsCheck ModuleLexicalThunkRouteCheck; do \
 	  timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	    -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/plan -inative-hs/metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	    "native-hs/plan/$$CHECK.hs" -outputdir "$(BUILD_ROOT)/native-cli/lexical-check-obj" \
 	    -o "$(BUILD_ROOT)/native-cli/bin/lexical-check"; \
 	  timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/lexical-check" +RTS -M384m -RTS; \
@@ -1690,7 +1690,7 @@ native-fma-worker-check-build: ## Build the source-bound native FMA worker-libra
 	@mkdir -p "$(BUILD_ROOT)/native-cli/fma-worker-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/plan -inative-hs/metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-cli -inative-hs/plan -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan/ModuleFmaWorkerRouteCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/fma-worker-check-obj" -o "$(BUILD_ROOT)/native-cli/bin/fma-worker-check"
 
@@ -1708,7 +1708,7 @@ native-stm-app-check-build: ## Build the source-bound STM application-shape regr
 	@mkdir -p "$(BUILD_ROOT)/native-cli/stm-app-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmAppCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stm-app-check-obj" -o "$(BUILD_ROOT)/native-cli/bin/stm-app-check"
@@ -1720,7 +1720,7 @@ native-module-envelope-check-build: ## Strict envelope producer checks (exact -i
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelopecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelopecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/metadata -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/driver -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-envelope-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleEnvelopeCheck.hs \
@@ -1851,13 +1851,13 @@ native-cli-verbosity-check-build: ## Build the native CLI parser/verbosity callb
 	OUTDIR="$(BUILD_ROOT)/native-cli/verbosity-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/verbosity-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
 	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg \
 	 -inative-hs/driver \
-	 -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-verbosity \
 	  -main-is NativeCliVerbosityCheck native-hs/native-cli/NativeCliVerbosityCheck.hs \
 	  native-hs/native-cli/JarMain.hs \
@@ -1870,13 +1870,13 @@ native-cli-save-jstg-check-build: ## Build the native CLI --save-main-jstg parse
 	OUTDIR="$(BUILD_ROOT)/native-cli/savejstg-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/savejstg-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
 	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg \
 	 -inative-hs/driver \
-	 -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-save-jstg \
 	  -main-is NativeCliSaveJstgCheck native-hs/native-cli/NativeCliSaveJstgCheck.hs \
 	  native-hs/native-cli/JarMain.hs \
@@ -1889,13 +1889,13 @@ native-cli-frontend-checks-check-build: ## Build the native CLI frontend lint-op
 	OUTDIR="$(BUILD_ROOT)/native-cli/frontend-checks-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/frontend-checks-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
 	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg \
 	 -inative-hs/driver \
-	 -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-frontend-checks \
 	  -main-is NativeCliFrontendChecksCheck native-hs/native-cli/NativeCliFrontendChecksCheck.hs \
 	  native-hs/native-cli/JarMain.hs \
@@ -1908,13 +1908,13 @@ native-cli-opt-level-check-build: ## Build the native CLI optimisation-level par
 	OUTDIR="$(BUILD_ROOT)/native-cli/opt-level-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/opt-level-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
 	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg \
 	 -inative-hs/driver \
-	 -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-opt-level \
 	  -main-is NativeCliOptLevelCheck native-hs/native-cli/NativeCliOptLevelCheck.hs \
 	  native-hs/native-cli/JarMain.hs \
@@ -1925,12 +1925,12 @@ native-jar-check-build: ## Strict single-job build of the source-to-JAR check bi
 	OUTDIR="$(BUILD_ROOT)/native-cli/check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/check-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
 	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg \
-	 -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-check \
 	  native-hs/driver/SourceToJarCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-check"
@@ -1942,12 +1942,12 @@ native-jar-live-check-build: ## Strict single-job build of the native source-to-
 	OUTDIR="$(BUILD_ROOT)/native-cli/livecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/livecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
 	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg \
-	 -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-livecheck \
 	  native-hs/native-cli/SourceToJarLiveCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-livecheck"
@@ -2069,7 +2069,7 @@ native-envelope-reuse-build: ## Strict CLI-only envelope build reusing the seale
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
-	  native-hs/metadata/LinkMetadata.hs \
+	  native-hs/driver/LinkMetadata.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/LinkMetadata.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
@@ -2218,62 +2218,62 @@ native-prune-transport-reuse-build: ## Strict CLI-only prune-transport build reu
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
-	  native-hs/metadata/LinkMetadata.hs \
+	  native-hs/driver/LinkMetadata.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/LinkMetadata.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
-	  native-hs/metadata/MetadataReachability.hs \
+	  native-hs/driver/MetadataReachability.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataReachability.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
-	  native-hs/metadata/MetadataPrunePlan.hs \
+	  native-hs/driver/MetadataPrunePlan.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPrunePlan.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
-	  native-hs/metadata/MetadataPruneCompact.hs \
+	  native-hs/driver/MetadataPruneCompact.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneCompact.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
-	  native-hs/metadata/MetadataPruneEnvelope.hs \
+	  native-hs/driver/MetadataPruneEnvelope.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneEnvelope.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
-	  native-hs/metadata/MetadataPruneMemDiag.hs \
+	  native-hs/driver/MetadataPruneMemDiag.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneMemDiag.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
-	  native-hs/metadata/MetadataPruneMemDiagPhaseAlloc.hs \
+	  native-hs/driver/MetadataPruneMemDiagPhaseAlloc.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneMemDiagPhaseAlloc.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
-	  native-hs/metadata/MetadataPruneTransport.hs \
+	  native-hs/driver/MetadataPruneTransport.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneTransport.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
-	  native-hs/metadata/MetadataPruneTiming.hs \
+	  native-hs/driver/MetadataPruneTiming.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneTiming.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
 	  -main-is MetadataPruneMain \
-	  native-hs/metadata/MetadataPruneMain.hs \
+	  native-hs/driver/MetadataPruneMain.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneMain.hi"; \
 	test -r "$$OUTDIR/MetadataPruneMain.o"; \
 	test -r "$$OUTDIR/LinkMetadata.o"; \
@@ -2299,12 +2299,12 @@ native-driver-at-use-check-build: ## Strict single-job build of the driver at-us
 	OUTDIR="$(BUILD_ROOT)/native-cli/driveratusecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/driveratuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
 	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg \
-	 -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix driver-at-use-check \
 	  native-hs/driver/DriverAtUseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/driver-at-use-check"
@@ -2316,15 +2316,15 @@ native-compiler-frontend-policy-check-build: ## Strict single-job build of the f
 	OUTDIR="$(BUILD_ROOT)/native-cli/frontendpolicycheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/frontend-policy-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
 	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg \
 	 -inative-hs/driver \
-	 -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix frontend-policy-check \
-	  native-hs/boot/CompilerFrontendPolicyCheck.hs \
+	  native-hs/driver/CompilerFrontendPolicyCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/compiler-frontend-policy-check"
 
 .PHONY: native-compiler-frontend-fd-policy-check
@@ -2344,12 +2344,12 @@ native-pipeline-verifier-check-build: ## Strict single-job build of the pipeline
 	OUTDIR="$(BUILD_ROOT)/native-cli/verifiercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/verifiercheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
 	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg \
-	 -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix pipeline-verifier-check \
 	  native-hs/native-cli/PipelineVerifierCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/pipeline-verifier-check"
@@ -2361,13 +2361,13 @@ native-boot-resource-verifier-check-build: ## Strict single-job build of the boo
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootresourceverifiercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootresourceverifier-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
 	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg \
 	 -inative-hs/driver \
-	 -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-resource-verifier-check \
 	  native-hs/driver/SourceToJarVerifierCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-resource-verifier-check"
@@ -2379,9 +2379,9 @@ native-pipeline-digest-batch-check-build: ## Strict single-job build of the pipe
 	OUTDIR="$(BUILD_ROOT)/native-cli/digestbatchcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/digestbatch-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/driver -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
+	  -inative-hs/driver -inative-hs/native-cli -inative-hs/frontend-tools \
 	 -inative-hs/driver -inative-hs/jstg \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix pipeline-digest-batch-check \
 	  native-hs/native-cli/PipelineDigestBatchCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/pipeline-digest-batch-check"
@@ -2391,12 +2391,12 @@ native-jar-prunecheck-build: ## Strict single-job build of the pruned source-to-
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
 	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg \
-	 -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-check \
 	  native-hs/native-cli/SourceToJarPruneCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-prunecheck"
@@ -2406,9 +2406,9 @@ native-jar-cliprunecheck-build: ## Strict single-job build of the public install
 	OUTDIR="$(BUILD_ROOT)/native-cli/cliprunecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/cliprunecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/driver -inative-hs/jstg -inative-hs/frontend-tools -inative-hs/boot \
+	 -inative-hs/driver -inative-hs/jstg -inative-hs/frontend-tools \
 	 -inative-hs/native-cli \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix cli-prune-check \
 	  native-hs/native-cli/SourceToJarCliPruneCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-cliprunecheck"
@@ -2418,9 +2418,9 @@ native-prune-stage-java-check-build: ## Strict single-job build of the real-tool
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunestagejavacheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunestagejava-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/boot -inative-hs/native-cli \
-	 -inative-hs/boot \
+	 -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver -inative-hs/native-cli \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-stage-java-check \
 	  native-hs/driver/PruneStageJavaCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-stage-java-check"
@@ -2445,7 +2445,7 @@ native-full-validation-core-build: ## Fresh --make -no-link of the 19-module Ful
 	OUTDIR="$(BUILD_ROOT)/native-cli/full-validation-core-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/full-validation-core-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR"; \
 	timeout -k 60 120 "$(PINNED_GHC)" --make -no-link -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -i -inative-hs/jstg -inative-hs/boot \
+	 -i -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix full-validation-core \
 	  native-hs/jstg/FullValidation.hs \
 	  -outputdir "$$OUTDIR"
@@ -2541,7 +2541,7 @@ native-module-request-check-build: ## Strict finished-module request contract ch
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulerequestcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulerequest-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-request-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleRequestCheck.hs \
@@ -2554,7 +2554,7 @@ native-terminal-forward-check-build: ## Strict terminal-forward shape/lowering c
 	OUTDIR="$(BUILD_ROOT)/native-cli/terminalforwardcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/terminalforward-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix terminal-forward-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleTerminalForwardCheck.hs \
@@ -2567,7 +2567,7 @@ native-stm-seq-check-build: ## Strict STM terminal-worker shape/lowering checks 
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmseqcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stmseq-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-seq-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmSeqCheck.hs \
@@ -2580,7 +2580,7 @@ native-stm-sat-nest-check-build: ## Strict nested-sat STM lowering checks (exact
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmsatnestcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-sat-nest-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-sat-nest-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmSatNestCheck.hs \
@@ -2593,7 +2593,7 @@ native-stm-nested-private-child-check-build: ## Strict nested private child-acti
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmnestedprivatechildcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-nested-private-child-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-nested-private-child-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmNestedPrivateChildCheck.hs \
@@ -2606,7 +2606,7 @@ native-stm-nested-private-handler-check-build: ## Strict nested private handler-
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmnestedprivatehandlercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-nested-private-handler-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-nested-private-handler-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmNestedPrivateHandlerCheck.hs \
@@ -2619,7 +2619,7 @@ native-stm-sat-action-check-build: ## Strict STM sat-action lowering checks (exa
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmsatactioncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-sat-action-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-sat-action-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmSatActionLowerCheck.hs \
@@ -2632,7 +2632,7 @@ native-stm-app-lower-check-build: ## Strict STM application lowering checks (exa
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmapplowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stmapp-lower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-app-lower-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmAppLowerCheck.hs \
@@ -2645,7 +2645,7 @@ native-stm-app-captured-check-build: ## Build-only: compile the strict captured-
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmappcapturedcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stmapp-captured-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-app-captured-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmAppCapturedCheck.hs \
@@ -2663,7 +2663,7 @@ native-stm-main-lower-check-build: ## Strict STM Main lowering checks (exact -i 
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmmainlowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-main-lower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-main-lower-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmMainLowerCheck.hs \
@@ -2676,7 +2676,7 @@ native-stm-entry-seq-check-build: ## Strict whole-entry STM sequencing checks (e
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmEntrySeqCheck.hs \
@@ -2689,7 +2689,7 @@ native-stm-entry-seq-worker-check-build: ## Strict entry-seq worker-body checks 
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqworkercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-worker-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-worker-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmEntrySeqWorkerCheck.hs \
@@ -2702,7 +2702,7 @@ native-stm-entry-seq-bypass-check-build: ## Strict no-newTVar retry-bypass entry
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqbypasscheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-bypass-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-bypass-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmEntrySeqBypassCheck.hs \
@@ -2715,7 +2715,7 @@ native-stm-entry-seq-forward-check-build: ## Strict int-forward wrapper checks (
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqforwardcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-forward-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-forward-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmEntrySeqForwardCheck.hs \
@@ -2728,7 +2728,7 @@ native-stm-entry-seq-literal-check-build: ## Strict literal-worker checks (exact
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-literal-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-literal-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmEntrySeqLiteralCheck.hs \
@@ -2741,7 +2741,7 @@ native-stm-entry-seq-handler-check-build: ## Strict discard-handler checks (exac
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqhandlercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-handler-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-handler-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmEntrySeqHandlerCheck.hs \
@@ -2754,7 +2754,7 @@ native-stm-sat-direct-app-check-build: ## Strict direct-application sat checks (
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmsatdirectappcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-sat-direct-app-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-sat-direct-app-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmSatDirectAppCheck.hs \
@@ -2767,7 +2767,7 @@ native-stm-entry-seq-rebox-check-build: ## Strict solo-rebox wrapper checks (exa
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqreboxcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-rebox-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-rebox-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleStmEntrySeqReboxCheck.hs \
@@ -2780,7 +2780,7 @@ native-parked-input-lower-check-build: ## Strict parked awaitPark/readerChild ch
 	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputlowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-lower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-lower-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleParkedInputLowerCheck.hs \
@@ -2793,7 +2793,7 @@ native-parked-input-foreign-check-build: ## Strict parked foreign-leaf checks (e
 	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputforeigncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-foreign-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-foreign-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleParkedInputForeignCheck.hs \
@@ -2806,7 +2806,7 @@ native-module-body-check-build: ## Strict additive body/block contract checks (e
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulebodycheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulebody-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-body-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleBodyCheck.hs \
@@ -2819,7 +2819,7 @@ native-module-produce-check-build: ## Strict structural producer checks (exact -
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduleproducecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduleproduce-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-produce-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleProduceCheck.hs \
@@ -2838,7 +2838,7 @@ native-apply-tail-check-build: ## Source-derived generic tail application checks
 	OUTDIR="$(BUILD_ROOT)/native-cli/applytailcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/applytail-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix apply-tail-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleApplyTailLowerCheck.hs \
@@ -2855,7 +2855,7 @@ native-static-import-check-build: ## Build exact source-field provenance and ref
 	OUTDIR="$(BUILD_ROOT)/native-cli/staticimportcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/staticimportcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix static-import-check \
 	  -main-is Main native-hs/plan/StaticImportSourceCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/static-import-check"
@@ -2870,7 +2870,7 @@ native-ref-case-check-build: ## Source-derived REF case and continuation checks 
 	OUTDIR="$(BUILD_ROOT)/native-cli/refcasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/refcase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix ref-case-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleRefCaseLowerCheck.hs \
@@ -2887,7 +2887,7 @@ native-parked-input-check-build: ## Source-derived parked-input nested-case fami
 	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleParkedInputLowerCheck.hs \
@@ -2903,7 +2903,7 @@ native-parked-input-foreign-check-build: ## Source-derived parked-input foreign-
 	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputforeigncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-foreign-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-foreign-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleParkedInputForeignCheck.hs \
@@ -2919,7 +2919,7 @@ native-module-tail-lower-check-build: ## Strict Hello tail-call producer checks 
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduletailcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduletail-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-tail-lower-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleTailLowerCheck.hs \
@@ -2932,7 +2932,7 @@ native-module-scaffold-check-build: ## Strict module scaffold assembly checks (e
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulescaffoldcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulescaffold-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-scaffold-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleScaffoldCheck.hs \
@@ -2945,7 +2945,7 @@ native-module-tail-vs-vector-check-build: ## Strict producer-vs-vector acceptanc
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduletailvsvectorcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduletailvsvector-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-tail-vs-vector-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleTailVsVectorCheck.hs \
@@ -2958,7 +2958,7 @@ native-module-collection-mutant-check-build: ## Strict bound-collection mutant c
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulecollectionmutantcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulecollectionmutant-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-collection-mutant-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleCollectionMutantCheck.hs \
@@ -2971,7 +2971,7 @@ native-module-production-check-build: ## Strict production-path regression check
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduleproductioncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduleproduction-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-production-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleProductionCheck.hs \
@@ -2984,7 +2984,7 @@ native-finished-method-check-build: ## Strict finished-method carrier checks (ex
 	OUTDIR="$(BUILD_ROOT)/native-cli/finishedmethodcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/finishedmethod-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix finished-method-check \
 	  -main-is Main \
 	  native-hs/plan/FinishedMethodCheck.hs \
@@ -2996,7 +2996,7 @@ native-finished-body-adapter-check-build: ## Strict single-job build of the pure
 	OUTDIR="$(BUILD_ROOT)/native-cli/finishedbodyadaptercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/finishedbodyadapter-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix finished-body-adapter-check \
 	  -main-is Main \
 	  native-hs/plan/FinishedBodyAdapterCheck.hs \
@@ -3009,7 +3009,7 @@ native-classfile-writer-check-build: ## Strict single-job build of the pure-Hask
 	OUTDIR="$(BUILD_ROOT)/native-cli/classfilewritercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/classfilewriter-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	 -inative-hs/codegen -inative-hs/driver -inative-hs/mstg -inative-hs/plan -inative-hs/jstg -inative-hs/metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/codegen -inative-hs/driver -inative-hs/mstg -inative-hs/plan -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix classfile-writer-check \
 	  -main-is Main \
 	  native-hs/codegen/ghcd_posix_ipc.c \
@@ -3017,7 +3017,7 @@ native-classfile-writer-check-build: ## Strict single-job build of the pure-Hask
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	 -inative-hs/codegen -inative-hs/driver -inative-hs/mstg -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/codegen -inative-hs/driver -inative-hs/mstg -inative-hs/plan -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix jvm-unknown-java25-ghc \
 	  -main-is Main \
 	  native-hs/codegen/ghcd_posix_ipc.c \
@@ -3054,7 +3054,7 @@ native-ref-tail-lower-check-build: ## Strict single-job build of the closed REF/
 	OUTDIR="$(BUILD_ROOT)/native-cli/reftaillowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/reftaillower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix ref-tail-lower-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleRefTailLowerCheck.hs \
@@ -3067,7 +3067,7 @@ native-ref-tail-join-check-build: ## Strict single-job build of the coordinator-
 	OUTDIR="$(BUILD_ROOT)/native-cli/reftailjoincheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/reftailjoin-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/plan -inative-hs/jstg -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix ref-tail-join-check \
 	  -main-is Main \
 	  native-hs/plan/ModuleRefTailJoinCheck.hs \
@@ -3607,9 +3607,9 @@ native-boot-validation-check-build: ## Strict single-job build of the boot-valid
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidationcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidation-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text \
-	 -inative-hs/boot -inative-hs/jstg \
+	 -inative-hs/driver -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validation-check \
-	  native-hs/boot/BootValidationCheck.hs \
+	  native-hs/driver/BootValidationCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validation-check"
 
 .PHONY: native-boot-native-gate-check-build
@@ -3619,10 +3619,10 @@ native-boot-native-gate-check-build: ## Strict single-job build of the automatic
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootnativegatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootnativegate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text \
-	 -inative-hs/boot -inative-hs/jstg \
+	 -inative-hs/driver -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-native-gate-check \
 	  -main-is Main \
-	  native-hs/boot/BootNativeGateCheck.hs \
+	  native-hs/driver/BootNativeGateCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-native-gate-check"
 
 native-boot-validator-cli-check-build: ## Strict single-job build of the validator-CLI contract check (same qualified argv/packages as native-jar-check-build; exact -i closure boot-validator-cli; separate owned obj/dumps; pure legs, no tools needed)
@@ -3630,9 +3630,9 @@ native-boot-validator-cli-check-build: ## Strict single-job build of the validat
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorclicheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidatorcli-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-cli-check \
-	  native-hs/boot/BootValidatorCliCheck.hs \
+	  native-hs/driver/BootValidatorCliCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-cli-check"
 
 native-boot-validator-run-check-build: ## Strict single-job build of the supervised boot-validator consumer check (same qualified argv as native-jar-check-build with the base/directory/filepath/unix consumer package set; exact -i closure boot-validator-cli + boot-validator-sandbox + driver + boot-phase-timing; separate owned obj/dumps; snapshot IO legs use an owned temp staging dir, no tools needed)
@@ -3640,10 +3640,10 @@ native-boot-validator-run-check-build: ## Strict single-job build of the supervi
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorruncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidatorrun-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	 -inative-hs/boot -inative-hs/driver -inative-hs/native-cli \
-	 -inative-hs/boot \
+	 -inative-hs/driver -inative-hs/native-cli \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-run-check \
-	  native-hs/boot/BootValidatorRunCheck.hs \
+	  native-hs/driver/BootValidatorRunCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-run-check"
 
 native-boot-validator-diag-check-build: ## Strict single-job build of the validator refusal diagnostic-context check (same qualified argv as native-boot-validator-run-check-build with the base/directory/filepath/unix package set; exact -i closure boot-validator-cli + boot-validator-sandbox + driver + native-pipeline + boot-phase-timing; separate owned obj/dumps; pure legs, no tools needed)
@@ -3651,10 +3651,10 @@ native-boot-validator-diag-check-build: ## Strict single-job build of the valida
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatordiagcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidator-diag-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	 -inative-hs/boot -inative-hs/driver -inative-hs/native-cli \
-	 -inative-hs/boot \
+	 -inative-hs/driver -inative-hs/native-cli \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-diag-check \
-	  -main-is BootValidatorDiagCheck.main native-hs/boot/BootValidatorDiagCheck.hs \
+	  -main-is BootValidatorDiagCheck.main native-hs/driver/BootValidatorDiagCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-diag-check"
 
 native-boot-validator-sandbox-check-build: ## Strict single-job build of the read-only sandbox argv/policy check (same qualified argv as native-jar-check-build with the base/filepath package set; exact -i closure boot-validator-sandbox; separate owned obj/dumps; pure legs, no tools needed)
@@ -3662,9 +3662,9 @@ native-boot-validator-sandbox-check-build: ## Strict single-job build of the rea
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorsandboxcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidator-sandbox-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package filepath \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-sandbox-check \
-	  native-hs/boot/BootValidatorSandboxCheck.hs \
+	  native-hs/driver/BootValidatorSandboxCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-sandbox-check"
 
 native-boot-validator-policy-check-build: ## Strict single-job build of the validator policy-file ownership check (same qualified argv as native-jar-check-build with the base/directory/filepath/unix consumer package set; exact -i closure boot-validator-sandbox; separate owned obj/dumps; policy IO legs use owned temp dirs, no tools needed)
@@ -3672,9 +3672,9 @@ native-boot-validator-policy-check-build: ## Strict single-job build of the vali
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorpolicycheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidator-policy-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-policy-check \
-	  native-hs/boot/BootValidatorPolicyFileCheck.hs \
+	  native-hs/driver/BootValidatorPolicyFileCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-policy-check"
 
 native-compiler-policy-check-build: ## Strict single-job build of the per-stage compiler policy/argv helper check (same qualified argv as native-boot-validator-policy-check-build with the base/directory/filepath/unix package set; exact -i closure boot-validator-sandbox; separate owned obj/dumps; staging legs use owned temp dirs, no tools needed; source lands via the compiler-policy loan intake, do NOT wire into aggregates before then)
@@ -3682,9 +3682,9 @@ native-compiler-policy-check-build: ## Strict single-job build of the per-stage 
 	OUTDIR="$(BUILD_ROOT)/native-cli/compilerpolicycheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/compiler-policy-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix compiler-policy-check \
-	  native-hs/boot/CompilerPolicyCheck.hs \
+	  native-hs/driver/CompilerPolicyCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/compiler-policy-check"
 
 .PHONY: native-supervised-capture-check-build
@@ -3695,7 +3695,7 @@ native-supervised-capture-check-build: ## Strict single-job build of the supervi
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package unix \
 	 -inative-hs/driver -inative-hs/native-cli \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix supervised-capture-check \
 	  native-hs/driver/SupervisedCaptureCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/supervised-capture-check"
@@ -3719,9 +3719,9 @@ native-stage-policy-io-check-build: ## Strict single-job build of the per-stage 
 	OUTDIR="$(BUILD_ROOT)/native-cli/stagepolicyiocheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stage-policy-io-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	 -inative-hs/boot -inative-hs/driver -inative-hs/jstg \
+	 -inative-hs/driver -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stage-policy-io-check \
-	  native-hs/boot/StagePolicyIOCheck.hs \
+	  native-hs/driver/StagePolicyIOCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stage-policy-io-check"
 
 native-stage-policy-os-probe-check-build: ## Strict single-job build of the staged-policy host OS probe check (same qualified argv as native-stage-policy-io-check-build with the base/directory/filepath/unix/bytestring/text package set; exact -i closure stage-policy-os-probe + boot + driver + native-driver + installed-resources + jstg + jstg + boot + native-pipeline; separate owned obj/dumps; the built check takes bound tool/hash argv from the qualification harness and stages real sandboxed children, no tools baked in)
@@ -3729,8 +3729,8 @@ native-stage-policy-os-probe-check-build: ## Strict single-job build of the stag
 	OUTDIR="$(BUILD_ROOT)/native-cli/stagepolicyosprobecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stage-policy-os-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/driver -inative-hs/boot -inative-hs/driver -inative-hs/frontend-tools -inative-hs/jstg -inative-hs/native-cli \
-	 -inative-hs/boot \
+	  -inative-hs/driver -inative-hs/frontend-tools -inative-hs/jstg -inative-hs/native-cli \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stage-policy-os-probe-check \
 	  native-hs/driver/StagePolicyOsProbeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stage-policy-os-probe-check"
@@ -3740,9 +3740,9 @@ native-boot-validator-snapshot-timing-check-build: ## Strict single-job build of
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorsnapshottimingcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidator-snapshot-timing-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	 -inative-hs/boot -inative-hs/native-cli \
+	 -inative-hs/driver -inative-hs/native-cli \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-snapshot-timing-check \
-	  native-hs/boot/BootValidatorSnapshotTimingCheck.hs \
+	  native-hs/driver/BootValidatorSnapshotTimingCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-snapshot-timing-check"
 
 native-int-arithmetic-literal-check-build: ## Strict single-job build of the Int arithmetic-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
@@ -4606,9 +4606,9 @@ native-resource-digest-batch-check-build: ## Strict single-job build of the reso
 	OUTDIR="$(BUILD_ROOT)/native-cli/resourcedigestbatchcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/resourcedigestbatch-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/driver -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
+	  -inative-hs/driver -inative-hs/frontend-tools \
 	 -inative-hs/driver -inative-hs/jstg -inative-hs/native-cli \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix resource-digest-batch-check \
 	  native-hs/driver/ResourceDigestBatchCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/resource-digest-batch-check"
@@ -4628,9 +4628,9 @@ native-boot-phase-timing-check-build: ## Strict single-job build of the boot-pha
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootphasetimingcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootphase-timing-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/boot -inative-hs/native-cli \
+	 -inative-hs/driver -inative-hs/native-cli \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-phase-timing-check \
-	  native-hs/boot/BootPhaseTimingCheck.hs \
+	  native-hs/driver/BootPhaseTimingCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-phase-timing-check"
 
 native-boot-phase-timing-fallback-check-build: ## Strict single-job build of the untimed mandatory fallback regression check (same qualified argv as native-boot-phase-timing-check-build, base-only packages; exact -i closure boot-phase-timing + native-pipeline; separate owned obj/dumps; thread legs only, no tools or filesystem needed)
@@ -4638,9 +4638,9 @@ native-boot-phase-timing-fallback-check-build: ## Strict single-job build of the
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootphasetimingfallbackcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootphase-timing-fallback-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/boot -inative-hs/native-cli \
+	 -inative-hs/driver -inative-hs/native-cli \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-phase-timing-fallback-check \
-	  native-hs/boot/BootPhaseTimingFallbackCheck.hs \
+	  native-hs/driver/BootPhaseTimingFallbackCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-phase-timing-fallback-check"
 
 native-frontend-exec-binding-check-build: ## Strict single-job build of the assembler exec-chain policy check (same qualified argv as native-pipeline-timing-check-build, base + filepath; exact -i closure frontend-exec-binding; separate owned obj/dumps; pure legs, no tools or filesystem needed)
@@ -4658,7 +4658,7 @@ native-canonical-depth-check-build: ## Strict single-job build of the bounded ca
 	OUTDIR="$(BUILD_ROOT)/native-cli/canonicaldepthcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/canonicaldepth-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/mstg -inative-hs/jstg -inative-hs/boot \
+	 -inative-hs/mstg -inative-hs/jstg -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix canonical-depth-check \
 	  native-hs/mstg/CanonicalDepthCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/canonical-depth-check"
@@ -4682,13 +4682,13 @@ native-bytearray-lifecycle-chain-check-build: ## Build the focused native ByteAr
 	@mkdir -p "$(BUILD_ROOT)/native-cli/bytearray-chain-obj" "$(BUILD_ROOT)/native-cli/bytearray-emit-check" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 5 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/driver \
 	 -inative-hs/jstg \
 	  native-hs/plan/ByteArrayLifecycleChainCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/bytearray-chain-obj" -o "$(BUILD_ROOT)/native-cli/bin/bytearray-lifecycle-chain-check"
 	@timeout -k 5 120 "$(PINNED_GHC)" --make -fno-code -Wall -Werror -hide-all-packages \
 	  -package base -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/driver \
 	 -inative-hs/jstg \
 	  native-hs/plan/ByteArrayLifecycleEmit.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/bytearray-emit-check"
@@ -4698,7 +4698,7 @@ native-schema-probe-build: ## Strict single-job build of the recurring schema-ev
 	OUTDIR="$(BUILD_ROOT)/native-cli/schemaprobe-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/schemaprobe-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text \
-	  -inative-hs/driver -inative-hs/jstg -inative-hs/boot \
+	  -inative-hs/driver -inative-hs/jstg \
 	 -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix schema-probe \
 	  native-hs/driver/SchemaProbe.hs \
@@ -4709,7 +4709,7 @@ native-schema-probecheck-build: ## Strict single-job build of the schema probe c
 	OUTDIR="$(BUILD_ROOT)/native-cli/schemaprobecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/schemaprobecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text \
-	  -inative-hs/driver -inative-hs/jstg -inative-hs/boot \
+	  -inative-hs/driver -inative-hs/jstg \
 	 -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix schema-probecheck \
 	  native-hs/driver/SchemaProbeCheck.hs \
@@ -4717,7 +4717,7 @@ native-schema-probecheck-build: ## Strict single-job build of the schema probe c
 
 .PHONY: native-boot-pipeline-probecheck-run
 native-boot-pipeline-probecheck-run: native-schema-probecheck-build ## Run the schema probe check incl. boot-schema domain regressions (pure legs, owned binary, known-positive fixture, stdin closed)
-	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/schema-probecheck" native-hs/boot/fixtures/synthetic-schema.json native-hs/boot/fixtures/sample-a.json </dev/null
+	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/schema-probecheck" native-hs/driver/fixtures-boot/synthetic-schema.json native-hs/driver/fixtures-boot/sample-a.json </dev/null
 
 .PHONY: native-boot-largest-doc-probe
 native-boot-largest-doc-probe: native-boot-validation-check-build ## Stage one bound document through validateBootPipelineStages with stats (admitted controller; caller-bound schema/doc/ref)
@@ -4744,7 +4744,7 @@ native-schema-workcheck-build: ## Strict single-job build of the schema tail-ref
 	OUTDIR="$(BUILD_ROOT)/native-cli/schemaworkcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/schemaworkcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text \
-	  -inative-hs/driver -inative-hs/jstg -inative-hs/boot \
+	  -inative-hs/driver -inative-hs/jstg \
 	 -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix schema-workcheck \
 	  native-hs/driver/SchemaWorkCheck.hs \
@@ -4757,9 +4757,9 @@ native-boot-envelope-census-check-build: ## Strict single-job build of the boot-
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootenvelopecensuscheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootenvelopecensuscheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/boot -inative-hs/jstg \
+	 -inative-hs/driver -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix bootenvelopecensuscheck \
-	  native-hs/boot/BootEnvelopeCensusCheck.hs \
+	  native-hs/driver/BootEnvelopeCensusCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/bootenvelopecensuscheck"
 
 .PHONY: native-boot-envelope-census-probe-build
@@ -4769,9 +4769,9 @@ native-boot-envelope-census-probe-build: ## Strict single-job build of the boot-
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootenvelopecensusprobe-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootenvelopecensusprobe-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/boot -inative-hs/jstg \
+	 -inative-hs/driver -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix bootenvelopecensusprobe \
-	  native-hs/boot/BootEnvelopeCensusProbe.hs \
+	  native-hs/driver/BootEnvelopeCensusProbe.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/bootenvelopecensusprobe"
 
 native-plan-auto-check-build: ## Strict single-job build of the plan decision check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg; separate owned obj/dumps; pure legs, no tools needed)
@@ -5180,12 +5180,12 @@ native-jar-outcomecheck-build: ## Strict single-job build of the source-to-JAR o
 	OUTDIR="$(BUILD_ROOT)/native-cli/outcomecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/outcome-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
 	 -inative-hs/plan -inative-hs/jstg \
 	 -inative-hs/jstg \
-	 -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix outcome-check \
 	  native-hs/native-cli/SourceToJarOutcomeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-outcomecheck"
@@ -5197,10 +5197,10 @@ native-plan-targetaccept-check-build: ## Strict single-job build of the recorded
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	 -inative-hs/jstg -inative-hs/plan \
 	 -inative-hs/jstg \
-	 -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot -inative-hs/native-cli \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
-	 -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/driver -inative-hs/frontend-tools -inative-hs/native-cli \
+	 -inative-hs/jstg -inative-hs/driver \
+	 -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix targetaccept-check \
 	  native-hs/plan/PlanTargetAcceptCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/plan-targetaccept-check"
@@ -5210,9 +5210,9 @@ native-jar-localmodulecheck-build: ## Strict single-job build of the local-modul
 	OUTDIR="$(BUILD_ROOT)/native-cli/localmodulecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/localmodule-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix localmodule-check \
 	  native-hs/native-cli/SourceToJarLocalModuleCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-localmodulecheck"
@@ -5222,9 +5222,9 @@ native-jar-clioutcomecheck-build: ## Strict single-job build of the public insta
 	OUTDIR="$(BUILD_ROOT)/native-cli/clioutcomecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/clioutcome-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
-	 -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix clioutcome-check \
 	  native-hs/native-cli/SourceToJarCliOutcomeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-clioutcomecheck"
@@ -5234,10 +5234,10 @@ native-jar-autoplancheck-build: ## Strict single-job build of the public auto-pl
 	OUTDIR="$(BUILD_ROOT)/native-cli/autoplancheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/autoplan-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/driver -inative-hs/boot \
+	 -inative-hs/native-cli -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver \
 	 -inative-hs/plan \
-	 -inative-hs/boot \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix autoplan-check \
 	  native-hs/native-cli/SourceToJarAutoPlanCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-autoplancheck"
@@ -6675,10 +6675,10 @@ native-metadata-prune-transport-check-build: ## Strict metadata-prune-transport 
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunetransportcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunetransport-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make $(NATIVE_METADATA_PRUNE_GHC_FLAGS) -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	 -inative-hs/metadata -inative-hs/jstg \
+	 -inative-hs/driver -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-transport-check \
 	  -main-is Main \
-	  native-hs/metadata/MetadataPruneTransportCheck.hs \
+	  native-hs/driver/MetadataPruneTransportCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-transport-check"
 
 # Reuse-only prune-transport check build. MetadataPruneTransportCheck
@@ -6713,14 +6713,14 @@ native-prune-transport-check-reuse-build: ## Strict prune-transport check build 
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$PRUNE_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-check-reuse \
 	  -main-is Main \
-	  native-hs/metadata/MetadataPruneMain.hs \
+	  native-hs/driver/MetadataPruneMain.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneMain.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$PRUNE_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-check-reuse \
 	  -main-is Main \
-	  native-hs/metadata/MetadataPruneTransportCheck.hs \
+	  native-hs/driver/MetadataPruneTransportCheck.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi"; \
 	test -r "$$OUTDIR/Main.o"; \
 	test -r "$$OUTDIR/MetadataPruneMain.o"; \
@@ -6751,10 +6751,10 @@ native-metadata-prune-compact-check-build: ## Strict metadata-prune compact-core
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunecompactcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunecompact-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	 -inative-hs/metadata -inative-hs/jstg \
+	 -inative-hs/driver -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-compact-check \
 	  -main-is Main \
-	  native-hs/metadata/MetadataPruneCompactCheck.hs \
+	  native-hs/driver/MetadataPruneCompactCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-compact-check"
 
 .PHONY: native-metadata-prune-memdiag-check-build
@@ -6764,10 +6764,10 @@ native-metadata-prune-memdiag-check-build: ## Strict metadata-prune memory-diagn
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunememdiagcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunememdiag-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	 -inative-hs/metadata \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-memdiag-check \
 	  -main-is Main \
-	  native-hs/metadata/MetadataPruneMemDiagCheck.hs \
+	  native-hs/driver/MetadataPruneMemDiagCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-memdiag-check"
 
 .PHONY: native-metadata-prune-timing-check-build
@@ -6777,10 +6777,10 @@ native-metadata-prune-timing-check-build: ## Strict metadata-prune timing focuse
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunetransporttimingcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunetransporttiming-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	 -inative-hs/metadata \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-transport-timing-check \
 	  -main-is MetadataPruneTimingCheck \
-	  native-hs/metadata/MetadataPruneTimingCheck.hs \
+	  native-hs/driver/MetadataPruneTimingCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-transport-timing-check"
 
 native-metadata-prune-transport-cli-build: ## Strict metadata-prune-transport helper CLI (no fixture or JVM execution)
@@ -6788,10 +6788,10 @@ native-metadata-prune-transport-cli-build: ## Strict metadata-prune-transport he
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunetransportcli-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunetransportcli-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make $(NATIVE_METADATA_PRUNE_GHC_FLAGS) -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	 -inative-hs/metadata -inative-hs/jstg \
+	 -inative-hs/driver -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-transport-cli \
 	  -main-is MetadataPruneMain \
-	  native-hs/metadata/MetadataPruneMain.hs \
+	  native-hs/driver/MetadataPruneMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-transport-cli"
 
 .PHONY: native-metadata-prune-transport-pipeline-check
@@ -6810,9 +6810,9 @@ native-boot-canonical-json-check-build: ## Build bounded boot canonical JSON con
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsoncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsoncheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text \
-	 -inative-hs/boot -inative-hs/jstg \
+	 -inative-hs/driver -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-canonical-json-check \
-	  native-hs/boot/BootCanonicalJsonCheck.hs \
+	  native-hs/driver/BootCanonicalJsonCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-canonical-json-check"
 
 .PHONY: native-boot-canonical-json-probe-build
@@ -6822,9 +6822,9 @@ native-boot-canonical-json-probe-build: ## Build bounded boot canonical JSON syn
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsonprobe-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsonprobe-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text \
-	 -inative-hs/boot -inative-hs/jstg \
+	 -inative-hs/driver -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-canonical-json-probe \
-	  native-hs/boot/BootCanonicalJsonProbe.hs \
+	  native-hs/driver/BootCanonicalJsonProbe.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-canonical-json-probe"
 
 .PHONY: native-boot-full-validation-check-build
@@ -6834,9 +6834,9 @@ native-boot-full-validation-check-build: ## Build boot-only canonical and shared
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootfullvalidationcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootfullvalidationcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text \
-	 -inative-hs/boot -inative-hs/jstg \
+	 -inative-hs/driver -inative-hs/jstg \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-full-validation-check \
-	  native-hs/boot/BootFullValidationCheck.hs \
+	  native-hs/driver/BootFullValidationCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-full-validation-check"
 
 .PHONY: native-int64-quot-rem-check-build
@@ -6912,9 +6912,9 @@ native-prune-stage-native-check-build: ## Build native-planner stage ordering, e
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunestagenativecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunestagenative-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	 -inative-hs/driver -inative-hs/frontend-tools -inative-hs/boot \
-	 -inative-hs/jstg -inative-hs/boot -inative-hs/native-cli \
-	 -inative-hs/boot \
+	 -inative-hs/driver -inative-hs/frontend-tools \
+	 -inative-hs/jstg -inative-hs/driver -inative-hs/native-cli \
+	 -inative-hs/driver \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-stage-native-check \
 	  native-hs/driver/NativePruneStageCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-stage-native-check"
@@ -6926,7 +6926,7 @@ native-bytearray-lifecycle-lower-check-build: ## Build and run the native ByteAr
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/driver \
 	 -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -main-is Main native-hs/plan/ByteArrayLifecycleLowerCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/lifecycle-lowercheck-obj" \
@@ -6940,7 +6940,7 @@ native-closed-literal-caf-check: ## Build and run the source-derived literal-CAF
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/plan -inative-hs/metadata \
+	 -inative-hs/plan -inative-hs/driver \
 	 -inative-hs/jstg $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -main-is Main native-hs/plan/ModuleClosedLiteralCafPlanCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" \
@@ -7141,13 +7141,13 @@ check-mstg-canonical-rts: ## Build and run the MSTG 3.0 canonical ghcjvm.rts.* i
 	@set -eu; \
 	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot -package time \
-	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/metadata -inative-hs/wasmgc -inative-hs/driver -inative-hs/pure-th -inative-hs/ghcd -inative-hs/frontend-tools -inative-hs/pkg-cas \
+	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/driver -inative-hs/wasmgc -inative-hs/pure-th -inative-hs/ghcd -inative-hs/frontend-tools -inative-hs/pkg-cas \
 	  -main-is Main native-hs/mstg/UnifiedMstgDriverMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-drv-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-canonical"; \
 	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot -package time \
-	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/metadata -inative-hs/wasmgc -inative-hs/driver -inative-hs/pure-th -inative-hs/ghcd -inative-hs/frontend-tools -inative-hs/pkg-cas \
+	 -inative-hs/mstg -inative-hs/codegen -inative-hs/clr -inative-hs/jstg -inative-hs/declscc -inative-hs/driver -inative-hs/wasmgc -inative-hs/pure-th -inative-hs/ghcd -inative-hs/frontend-tools -inative-hs/pkg-cas \
 	  -main-is Main native-hs/mstg/MstgCanonicalRtsCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-rts-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-canonical-rts-check"; \
@@ -7159,7 +7159,7 @@ check-mstg-phase0-cutover: native-classfile-writer-check-build ## Build and run 
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg -inative-hs/plan -inative-hs/metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg -inative-hs/plan -inative-hs/driver $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -main-is Main native-hs/codegen/MstgPhase0CutoverCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/phase0-cutover-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-phase0-cutover-check"; \

@@ -12,6 +12,11 @@ Batch 21 Slot 1B folds `probes/` and `self-hosted/` (plus its `Data/`
 shim tree) into `driver/`, taking `native-hs/` from 21 down to 19
 directories.
 
+Batch 22 Slot 1B folds `core-sem-cas/` into `mstg/`, and `metadata/`
+plus `boot/` into `driver/`, taking `native-hs/` from 20 down to 17
+directories. `native-hs/got-info-table/` holds no stale remnants: it
+was already retired (its `GotInfo*` members live in `codegen/`).
+
 Regression guard for INV-QUAL-001 island folding: the retired island
 directories must stay gone, every folded file must exist under its
 unified directory, the Makefile must carry the unified `-i` closures
@@ -65,6 +70,9 @@ RETIRED = (
     "native-hs/stackage-conformance",
     "native-hs/probes",
     "native-hs/self-hosted",
+    "native-hs/boot",
+    "native-hs/core-sem-cas",
+    "native-hs/metadata",
 )
 
 # Every file moved by the fold, grouped by unified directory.
@@ -118,6 +126,8 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "MstgOpt.hs",
         "MstgOptGeneral.hs",
         "MstgOptW41Check.hs",
+        "CasBoot207.hs",
+        "CasBoot207Check.hs",
         "MstgPipeMain.hs",
         "MstgToCilDll.hs",
         "MstgToJvmClass.hs",
@@ -272,6 +282,69 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "StackageReportEmitter.hs",
         "StackageSnapshotModel.hs",
         "StackageTestRunner.hs",
+        "check_oracle.py",
+        "check_prune_plan_oracle.py",
+        "README-metadata-reachability.md",
+        "LinkMetadata.hs",
+        "LinkMetadataCheck.hs",
+        "Main.hs",
+        "MetadataPruneCompact.hs",
+        "MetadataPruneCompactCheck.hs",
+        "MetadataPruneEnvelope.hs",
+        "MetadataPruneMain.hs",
+        "MetadataPruneMemDiag.hs",
+        "MetadataPruneMemDiagCheck.hs",
+        "MetadataPruneMemDiagPhaseAlloc.hs",
+        "MetadataPrunePlan.hs",
+        "MetadataPrunePlanCheck.hs",
+        "MetadataPruneTiming.hs",
+        "MetadataPruneTimingCheck.hs",
+        "MetadataPruneTransport.hs",
+        "MetadataPruneTransportCheck.hs",
+        "MetadataReachability.hs",
+        "MetadataReachabilityCheck.hs",
+        "fixtures-link-metadata/Main.link.json",
+        "fixtures-metadata-prune-transport/entry.json",
+        "fixtures-metadata-reachability/cases.json",
+        "BootCanonicalJson.hs",
+        "BootCanonicalJsonCheck.hs",
+        "BootCanonicalJsonProbe.hs",
+        "BootFullValidationCheck.hs",
+        "BootEnvelopeCensus.hs",
+        "BootEnvelopeCensusCheck.hs",
+        "BootEnvelopeCensusProbe.hs",
+        "BootPhaseTiming.hs",
+        "BootPhaseTimingCheck.hs",
+        "BootPhaseTimingFallbackCheck.hs",
+        "PHASEMAP.md",
+        "BootNativeGate.hs",
+        "BootNativeGateCheck.hs",
+        "BootNativeMint.hs",
+        "BootNativeReceipt.hs",
+        "BootNativeReceiptCheck.hs",
+        "BootValidation.hs",
+        "BootValidationCheck.hs",
+        "BootValidatorCleanupOwnedCheck.hs",
+        "BootValidatorCli.hs",
+        "BootValidatorCliCheck.hs",
+        "BootValidatorDiagCheck.hs",
+        "BootValidatorLaunch.hs",
+        "BootValidatorRun.hs",
+        "BootValidatorRunCheck.hs",
+        "BootValidatorSnapshot.hs",
+        "BootValidatorSnapshotTimingCheck.hs",
+        "BootValidatorPolicyFile.hs",
+        "BootValidatorPolicyFileCheck.hs",
+        "BootValidatorSandbox.hs",
+        "BootValidatorSandboxCheck.hs",
+        "CompilerFrontendPipePolicy.hs",
+        "CompilerFrontendPolicyCheck.hs",
+        "CompilerPolicy.hs",
+        "CompilerPolicyCheck.hs",
+        "StagePolicyIO.hs",
+        "StagePolicyIOCheck.hs",
+        "fixtures-boot/synthetic-schema.json",
+        "fixtures-boot/sample-a.json",
         "ResourceDigestBatch.hs",
         "ResourceDigestBatchCheck.hs",
         "SchemaProbe.hs",
@@ -301,7 +374,8 @@ OLD_ALTERNATION = (
     "artifact-abi|proc-adapter|prune|"
     "bcov2|demo-highlights|host-vm-ffi|hs-cpp|"
     "multiarch-native|nofib-scaling|pure-jvm-suite|stackage-conformance|"
-    "probes|self-hosted"
+    "probes|self-hosted|"
+    "boot|core-sem-cas|metadata"
 )
 
 STALE_RES = (
@@ -311,7 +385,9 @@ STALE_RES = (
 )
 
 SELF = "tests/foundation/test_remaining_island_folds.py"
-# Sibling INV-QUAL-001 guards intentionally name retired island paths too.
+# Sibling INV-QUAL-001 guards intentionally name retired island paths too,
+# and the flag-sprawl audit names a synthetic `native-hs/boot/FixtureEngine.hs`
+# phantom path that never existed on disk.
 GUARD_FILES = frozenset(
     {
         SELF,
@@ -319,6 +395,11 @@ GUARD_FILES = frozenset(
         "tests/foundation/test_probes_island_fold.py",
         "tests/foundation/test_q5_domain_final_fold.py",
         "tests/foundation/test_batch21_slot1b_folds_triad.py",
+        "tests/foundation/test_boot_island_fold.py",
+        "tests/foundation/test_mstg_pipeline_island_fold.py",
+        "tests/foundation/test_cas_boot207_triad.py",
+        "tests/foundation/test_flag_sprawl_audit.py",
+        "tests/foundation/test_batch22_slot1b_folds_triad.py",
     }
 )
 
@@ -388,6 +469,9 @@ class RemainingIslandFoldTests(unittest.TestCase):
             "stackage-conformance",
             "probes",
             "self-hosted",
+            "boot",
+            "core-sem-cas",
+            "metadata",
         ):
             self.assertNotRegex(text, r"-inative-hs/" + old + r"(?![A-Za-z0-9_-])")
 
@@ -411,6 +495,10 @@ class RemainingIslandFoldTests(unittest.TestCase):
             "native-hs/codegen/MultiArchNativeMain.hs",
             "native-hs/codegen/MultiArchNativeCheck.hs",
             "native-hs/driver/CanonicalMultibackendCompile.hs",
+            "native-hs/driver/BootValidationCheck.hs",
+            "native-hs/driver/BootNativeGateCheck.hs",
+            "native-hs/driver/MetadataPruneTransportCheck.hs",
+            "native-hs/driver/MetadataPruneMain.hs",
             "native-hs/mstg/ArtifactAbiCheck.hs",
             "native-hs/driver/SupervisedCaptureCheck.hs",
             "native-hs/driver/PruneStageJavaCheck.hs",

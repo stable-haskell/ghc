@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""WO-Q5H: the seven `native-hs/boot-*` micro-islands are folded into `native-hs/boot/`.
+"""WO-Q5H (Batch 22 Slot 1B): the `native-hs/boot/` island is folded into `native-hs/driver/`.
+
+History: the seven `native-hs/boot-*` micro-islands were first folded
+into `native-hs/boot/`; this slot folds that island into
+`native-hs/driver/`, where its consumers (`SourceToJar`,
+`NativeDriverMain`, `CanonicalMultibackendCompile`) already live. The
+gate fixture tree moves with a per-source prefix
+(`fixtures-boot/`, following the probes precedent) so a later
+`native-cli/` fold cannot collide on a bare `fixtures/` name.
 
 Regression guard for INV-QUAL-001 island folding: the retired island
 directories must stay gone, the unified directory must carry every moved
@@ -26,9 +34,11 @@ RETIRED = (
     "native-hs/boot-validation",
     "native-hs/boot-validator-cli",
     "native-hs/boot-validator-sandbox",
+    "native-hs/boot",
 )
 
 # Members that must exist under the unified directory after the fold.
+UNIFIED = "native-hs/driver"
 REQUIRED_MEMBERS = (
     "BootCanonicalJson.hs",
     "BootCanonicalJsonCheck.hs",
@@ -67,18 +77,32 @@ REQUIRED_MEMBERS = (
     "CompilerPolicyCheck.hs",
     "StagePolicyIO.hs",
     "StagePolicyIOCheck.hs",
-    "fixtures/malformed-doc.json",
-    "fixtures/noncanonical-doc.json",
-    "fixtures/valid-boot-doc.json",
-    "fixtures/valid-boot-schema.json",
-    "fixtures/sample-a.json",
-    "fixtures/sample-b.json",
-    "fixtures/synthetic-schema.json",
+    "fixtures-boot/malformed-doc.json",
+    "fixtures-boot/noncanonical-doc.json",
+    "fixtures-boot/valid-boot-doc.json",
+    "fixtures-boot/valid-boot-schema.json",
+    "fixtures-boot/sample-a.json",
+    "fixtures-boot/sample-b.json",
+    "fixtures-boot/synthetic-schema.json",
 )
 
 STALE_RE = re.compile(
-    r"native-hs/boot-(?:canonical-json|envelope-census|native-gate-fixtures"
-    r"|phase-timing|validation|validator-cli|validator-sandbox)\b"
+    r"native-hs/boot(?:-(?:canonical-json|envelope-census|native-gate-fixtures"
+    r"|phase-timing|validation|validator-cli|validator-sandbox))?"
+    r"(?![A-Za-z0-9_-])"
+)
+
+SELF = "tests/foundation/test_boot_island_fold.py"
+# Sibling INV-QUAL-001 guards intentionally name the retired island paths,
+# and the flag-sprawl audit names a synthetic `native-hs/boot/FixtureEngine.hs`
+# phantom path that never existed on disk.
+GUARD_FILES = frozenset(
+    {
+        SELF,
+        "tests/foundation/test_remaining_island_folds.py",
+        "tests/foundation/test_batch22_slot1b_folds_triad.py",
+        "tests/foundation/test_flag_sprawl_audit.py",
+    }
 )
 
 
@@ -98,40 +122,42 @@ class BootIslandFoldTests(unittest.TestCase):
             )
 
     def test_unified_directory_present(self) -> None:
-        unified = ROOT / "native-hs" / "boot"
-        self.assertTrue(unified.is_dir(), "missing native-hs/boot/")
+        unified = ROOT / UNIFIED
+        self.assertTrue(unified.is_dir(), f"missing {UNIFIED}/")
         for rel in REQUIRED_MEMBERS:
             self.assertTrue(
-                (unified / rel).is_file(), f"missing folded member: boot/{rel}"
+                (unified / rel).is_file(), f"missing folded member: driver/{rel}"
             )
 
     def test_makefile_uses_unified_include(self) -> None:
         text = (ROOT / "Makefile").read_text(encoding="utf-8")
-        self.assertIn("-inative-hs/boot", text)
+        self.assertIn("-inative-hs/driver", text)
         self.assertNotRegex(text, STALE_RE)
-        self.assertIn("native-hs/boot/BootValidationCheck.hs", text)
-        self.assertIn("native-hs/boot/fixtures/synthetic-schema.json", text)
+        self.assertIn("native-hs/driver/BootValidationCheck.hs", text)
+        self.assertIn(
+            "native-hs/driver/fixtures-boot/synthetic-schema.json", text
+        )
 
     def test_gate_fixture_default_lives_under_unified_dir(self) -> None:
         text = (
-            ROOT / "native-hs" / "boot" / "BootNativeGateCheck.hs"
+            ROOT / "native-hs" / "driver" / "BootNativeGateCheck.hs"
         ).read_text(encoding="utf-8")
-        self.assertIn('"native-hs/boot/fixtures"', text)
+        self.assertIn('"native-hs/driver/fixtures-boot"', text)
         self.assertNotRegex(text, STALE_RE)
 
     def test_policy_tests_point_at_unified_dir(self) -> None:
         for rel, member in (
             (
                 "tests/foundation/test_boot_validator_readonly_sandbox.py",
-                "native-hs/boot/BootValidatorSandbox.hs",
+                "native-hs/driver/BootValidatorSandbox.hs",
             ),
             (
                 "tests/e2e/test_boot_validator_java_readonly_pipeline.py",
-                "native-hs/boot/BootValidatorSandbox.hs",
+                "native-hs/driver/BootValidatorSandbox.hs",
             ),
             (
                 "tests/e2e/test_native_frontend_fd_policy.py",
-                "native-hs/boot/CompilerFrontendPipePolicy.hs",
+                "native-hs/driver/CompilerFrontendPipePolicy.hs",
             ),
         ):
             text = (ROOT / rel).read_text(encoding="utf-8")
@@ -142,8 +168,8 @@ class BootIslandFoldTests(unittest.TestCase):
         stale: list[str] = []
         for path in _code_files():
             rel = str(path.relative_to(ROOT))
-            if rel == "tests/foundation/test_boot_island_fold.py":
-                continue  # this guard intentionally names the retired dirs
+            if rel in GUARD_FILES:
+                continue  # these files intentionally name the retired dirs
             for i, line in enumerate(
                 path.read_text(encoding="utf-8").splitlines(), 1
             ):
