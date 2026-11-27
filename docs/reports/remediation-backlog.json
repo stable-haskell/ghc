@@ -1,0 +1,1963 @@
+{
+  "generated_from": {
+    "facets": [
+      "jvm-temurin/O2",
+      "jvm-temurin/normal",
+      "jvm-temurin/optasm"
+    ],
+    "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+    "perf_history": "/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/perf-history.json",
+    "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+    "stock_run_id": "runtests:stock-ghc-9.14.1:normal",
+    "testsuite_store": "/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/testsuite-pixel-normal.json"
+  },
+  "items": [
+    {
+      "detail": "Canonical warm cell addr-scan-copy:default regressed from 0.276x to 0.325x (+17.8%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "addr-scan-copy:default",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 0.32533572401612815,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 0.27606437672444484,
+        "regression_pct": 17.85
+      },
+      "id": "perf-suite-regression-addr-scan-copy-default",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: addr-scan-copy:default (+17.8% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell atomic-primops-cas:default regressed from 3.201x to 4.447x (+38.9%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "atomic-primops-cas:default",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 4.4473056342814274,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 3.2010667031443156,
+        "regression_pct": 38.93
+      },
+      "id": "perf-suite-regression-atomic-primops-cas-default",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: atomic-primops-cas:default (+38.9% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell bignum-arith-show:arith regressed from 6.974x to 10.448x (+49.8%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "bignum-arith-show:arith",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 10.447711357215843,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 6.974479553364999,
+        "regression_pct": 49.8
+      },
+      "id": "perf-suite-regression-bignum-arith-show-arith",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: bignum-arith-show:arith (+49.8% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell bignum-arith-show:show regressed from 4.116x to 6.995x (+69.9%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "bignum-arith-show:show",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 6.994777501337341,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 4.116176429414446,
+        "regression_pct": 69.93
+      },
+      "id": "perf-suite-regression-bignum-arith-show-show",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: bignum-arith-show:show (+69.9% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell exception-catch-unwind:async regressed from 9.230x to 11.570x (+25.4%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "exception-catch-unwind:async",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 11.56986886451751,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 9.229611831685785,
+        "regression_pct": 25.36
+      },
+      "id": "perf-suite-regression-exception-catch-unwind-async",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: exception-catch-unwind:async (+25.4% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell exception-catch-unwind:cancel-O0 regressed from 3.242x to 4.066x (+25.4%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "exception-catch-unwind:cancel-O0",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 4.065530255548704,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 3.242013518769374,
+        "regression_pct": 25.4
+      },
+      "id": "perf-suite-regression-exception-catch-unwind-cancel-o0",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: exception-catch-unwind:cancel-O0 (+25.4% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell ffi-downcall-upcall:foreignptr-finalize regressed from 2.309x to 3.286x (+42.3%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "ffi-downcall-upcall:foreignptr-finalize",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 3.2857424793201986,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 2.3086751014020854,
+        "regression_pct": 42.32
+      },
+      "id": "perf-suite-regression-ffi-downcall-upcall-foreignptr-finalize",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: ffi-downcall-upcall:foreignptr-finalize (+42.3% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell ffi-downcall-upcall:safe-downcall regressed from 0.228x to 0.303x (+33.1%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "ffi-downcall-upcall:safe-downcall",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 0.3032165606282539,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 0.22778281320714563,
+        "regression_pct": 33.12
+      },
+      "id": "perf-suite-regression-ffi-downcall-upcall-safe-downcall",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: ffi-downcall-upcall:safe-downcall (+33.1% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell ffi-downcall-upcall:unsafe-downcall regressed from 1.847x to 2.488x (+34.7%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "ffi-downcall-upcall:unsafe-downcall",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 2.488402676453753,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 1.846934275284251,
+        "regression_pct": 34.73
+      },
+      "id": "perf-suite-regression-ffi-downcall-upcall-unsafe-downcall",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: ffi-downcall-upcall:unsafe-downcall (+34.7% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell fib:default regressed from 0.484x to 0.670x (+38.4%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "fib:default",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 0.6695035876672883,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 0.4836413024456094,
+        "regression_pct": 38.43
+      },
+      "id": "perf-suite-regression-fib-default",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: fib:default (+38.4% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell higher-order-pap:fusion regressed from 1.168x to 2.128x (+82.1%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "higher-order-pap:fusion",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 2.127522201661987,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 1.1683170433909955,
+        "regression_pct": 82.1
+      },
+      "id": "perf-suite-regression-higher-order-pap-fusion",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: higher-order-pap:fusion (+82.1% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell higher-order-pap:opaque-pap regressed from 1.469x to 2.578x (+75.4%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "higher-order-pap:opaque-pap",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 2.5776548371503174,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 1.4692269151718762,
+        "regression_pct": 75.44
+      },
+      "id": "perf-suite-regression-higher-order-pap-opaque-pap",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: higher-order-pap:opaque-pap (+75.4% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell integer-divmod:default regressed from 1.893x to 12.377x (+554.0%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "integer-divmod:default",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 12.3766715907417,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 1.8925898709483497,
+        "regression_pct": 553.95
+      },
+      "id": "perf-suite-regression-integer-divmod-default",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: integer-divmod:default (+554.0% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell mvar-pingpong:default regressed from 3.927x to 6.088x (+55.0%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "mvar-pingpong:default",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 6.088049994712798,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 3.926767975599291,
+        "regression_pct": 55.04
+      },
+      "id": "perf-suite-regression-mvar-pingpong-default",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: mvar-pingpong:default (+55.0% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell nqueens:default regressed from 1.364x to 1.609x (+18.0%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "nqueens:default",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 1.60945722524087,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 1.3642412278275984,
+        "regression_pct": 17.97
+      },
+      "id": "perf-suite-regression-nqueens-default",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: nqueens:default (+18.0% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell rb-tree-map:default regressed from 1.690x to 6.533x (+286.6%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "rb-tree-map:default",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 6.533068257902829,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 1.6898482381916033,
+        "regression_pct": 286.61
+      },
+      "id": "perf-suite-regression-rb-tree-map-default",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: rb-tree-map:default (+286.6% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell stm-contended-bank:default regressed from 4.085x to 7.572x (+85.4%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "stm-contended-bank:default",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 7.5720449471964875,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 4.085109315694171,
+        "regression_pct": 85.36
+      },
+      "id": "perf-suite-regression-stm-contended-bank-default",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: stm-contended-bank:default (+85.4% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell tak:default regressed from 1.835x to 2.421x (+31.9%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "tak:default",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 2.42081749443394,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 1.8351093989033502,
+        "regression_pct": 31.92
+      },
+      "id": "perf-suite-regression-tak-default",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: tak:default (+31.9% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell thread-ring:default regressed from 2.779x to 3.393x (+22.1%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "thread-ring:default",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 3.3934099078105424,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 2.7792645314241673,
+        "regression_pct": 22.1
+      },
+      "id": "perf-suite-regression-thread-ring-default",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: thread-ring:default (+22.1% vs prev wave)"
+    },
+    {
+      "detail": "Test dmdanal/should_compile:T9208 was PASS in matrix:eb61c3980:jvm-temurin:normal (commit eb61c3980) and became FAIL in matrix:18550f0b55:jvm-temurin:normal (commit 18550f0b55).",
+      "est_min": 30,
+      "evidence": {
+        "facet": "jvm-temurin/normal",
+        "latest_commit": "18550f0b55",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "latest_status": "FAIL",
+        "prev_commit": "eb61c3980",
+        "prev_run_id": "matrix:eb61c3980:jvm-temurin:normal",
+        "prev_status": "PASS",
+        "test": "dmdanal/should_compile:T9208"
+      },
+      "id": "ts-regression-jvm-temurin-normal-dmdanal-should-compile-t9208",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Testsuite regression: dmdanal/should_compile:T9208 [jvm-temurin/normal]"
+    },
+    {
+      "detail": "Test libraries/base/tests:CatEntail was PASS in matrix:eb61c3980:jvm-temurin:normal (commit eb61c3980) and became SKIPPED in matrix:18550f0b55:jvm-temurin:normal (commit 18550f0b55).",
+      "est_min": 30,
+      "evidence": {
+        "facet": "jvm-temurin/normal",
+        "latest_commit": "18550f0b55",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "latest_status": "SKIPPED",
+        "prev_commit": "eb61c3980",
+        "prev_run_id": "matrix:eb61c3980:jvm-temurin:normal",
+        "prev_status": "PASS",
+        "test": "libraries/base/tests:CatEntail"
+      },
+      "id": "ts-regression-jvm-temurin-normal-libraries-base-tests-catentail",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Testsuite regression: libraries/base/tests:CatEntail [jvm-temurin/normal]"
+    },
+    {
+      "detail": "Test libraries/base/tests:CatPairs was PASS in matrix:eb61c3980:jvm-temurin:normal (commit eb61c3980) and became SKIPPED in matrix:18550f0b55:jvm-temurin:normal (commit 18550f0b55).",
+      "est_min": 30,
+      "evidence": {
+        "facet": "jvm-temurin/normal",
+        "latest_commit": "18550f0b55",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "latest_status": "SKIPPED",
+        "prev_commit": "eb61c3980",
+        "prev_run_id": "matrix:eb61c3980:jvm-temurin:normal",
+        "prev_status": "PASS",
+        "test": "libraries/base/tests:CatPairs"
+      },
+      "id": "ts-regression-jvm-temurin-normal-libraries-base-tests-catpairs",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Testsuite regression: libraries/base/tests:CatPairs [jvm-temurin/normal]"
+    },
+    {
+      "detail": "Test libraries/base/tests:CLC149 was PASS in matrix:eb61c3980:jvm-temurin:normal (commit eb61c3980) and became SKIPPED in matrix:18550f0b55:jvm-temurin:normal (commit 18550f0b55).",
+      "est_min": 30,
+      "evidence": {
+        "facet": "jvm-temurin/normal",
+        "latest_commit": "18550f0b55",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "latest_status": "SKIPPED",
+        "prev_commit": "eb61c3980",
+        "prev_run_id": "matrix:eb61c3980:jvm-temurin:normal",
+        "prev_status": "PASS",
+        "test": "libraries/base/tests:CLC149"
+      },
+      "id": "ts-regression-jvm-temurin-normal-libraries-base-tests-clc149",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Testsuite regression: libraries/base/tests:CLC149 [jvm-temurin/normal]"
+    },
+    {
+      "detail": "Test libraries/base/tests:T23454 was PASS in matrix:eb61c3980:jvm-temurin:normal (commit eb61c3980) and became SKIPPED in matrix:18550f0b55:jvm-temurin:normal (commit 18550f0b55).",
+      "est_min": 30,
+      "evidence": {
+        "facet": "jvm-temurin/normal",
+        "latest_commit": "18550f0b55",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "latest_status": "SKIPPED",
+        "prev_commit": "eb61c3980",
+        "prev_run_id": "matrix:eb61c3980:jvm-temurin:normal",
+        "prev_status": "PASS",
+        "test": "libraries/base/tests:T23454"
+      },
+      "id": "ts-regression-jvm-temurin-normal-libraries-base-tests-t23454",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Testsuite regression: libraries/base/tests:T23454 [jvm-temurin/normal]"
+    },
+    {
+      "detail": "Test libraries/base/tests:T9111 was PASS in matrix:eb61c3980:jvm-temurin:normal (commit eb61c3980) and became SKIPPED in matrix:18550f0b55:jvm-temurin:normal (commit 18550f0b55).",
+      "est_min": 30,
+      "evidence": {
+        "facet": "jvm-temurin/normal",
+        "latest_commit": "18550f0b55",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "latest_status": "SKIPPED",
+        "prev_commit": "eb61c3980",
+        "prev_run_id": "matrix:eb61c3980:jvm-temurin:normal",
+        "prev_status": "PASS",
+        "test": "libraries/base/tests:T9111"
+      },
+      "id": "ts-regression-jvm-temurin-normal-libraries-base-tests-t9111",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Testsuite regression: libraries/base/tests:T9111 [jvm-temurin/normal]"
+    },
+    {
+      "detail": "Test libraries/base/tests:T9586 was PASS in matrix:eb61c3980:jvm-temurin:normal (commit eb61c3980) and became SKIPPED in matrix:18550f0b55:jvm-temurin:normal (commit 18550f0b55).",
+      "est_min": 30,
+      "evidence": {
+        "facet": "jvm-temurin/normal",
+        "latest_commit": "18550f0b55",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "latest_status": "SKIPPED",
+        "prev_commit": "eb61c3980",
+        "prev_run_id": "matrix:eb61c3980:jvm-temurin:normal",
+        "prev_status": "PASS",
+        "test": "libraries/base/tests:T9586"
+      },
+      "id": "ts-regression-jvm-temurin-normal-libraries-base-tests-t9586",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Testsuite regression: libraries/base/tests:T9586 [jvm-temurin/normal]"
+    },
+    {
+      "detail": "Test libraries/base/tests:T9681 was PASS in matrix:eb61c3980:jvm-temurin:normal (commit eb61c3980) and became SKIPPED in matrix:18550f0b55:jvm-temurin:normal (commit 18550f0b55).",
+      "est_min": 30,
+      "evidence": {
+        "facet": "jvm-temurin/normal",
+        "latest_commit": "18550f0b55",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "latest_status": "SKIPPED",
+        "prev_commit": "eb61c3980",
+        "prev_run_id": "matrix:eb61c3980:jvm-temurin:normal",
+        "prev_status": "PASS",
+        "test": "libraries/base/tests:T9681"
+      },
+      "id": "ts-regression-jvm-temurin-normal-libraries-base-tests-t9681",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Testsuite regression: libraries/base/tests:T9681 [jvm-temurin/normal]"
+    },
+    {
+      "detail": "Test perf/compiler:T13379 was PASS in matrix:eb61c3980:jvm-temurin:normal (commit eb61c3980) and became FAIL:COMPILE_TIMEOUT in matrix:18550f0b55:jvm-temurin:normal (commit 18550f0b55).",
+      "est_min": 30,
+      "evidence": {
+        "facet": "jvm-temurin/normal",
+        "latest_commit": "18550f0b55",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "latest_status": "FAIL:COMPILE_TIMEOUT",
+        "prev_commit": "eb61c3980",
+        "prev_run_id": "matrix:eb61c3980:jvm-temurin:normal",
+        "prev_status": "PASS",
+        "test": "perf/compiler:T13379"
+      },
+      "id": "ts-regression-jvm-temurin-normal-perf-compiler-t13379",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Testsuite regression: perf/compiler:T13379 [jvm-temurin/normal]"
+    },
+    {
+      "detail": "Test perf/compiler:T14683 was PASS in matrix:eb61c3980:jvm-temurin:normal (commit eb61c3980) and became FAIL:COMPILE_TIMEOUT in matrix:18550f0b55:jvm-temurin:normal (commit 18550f0b55).",
+      "est_min": 30,
+      "evidence": {
+        "facet": "jvm-temurin/normal",
+        "latest_commit": "18550f0b55",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "latest_status": "FAIL:COMPILE_TIMEOUT",
+        "prev_commit": "eb61c3980",
+        "prev_run_id": "matrix:eb61c3980:jvm-temurin:normal",
+        "prev_status": "PASS",
+        "test": "perf/compiler:T14683"
+      },
+      "id": "ts-regression-jvm-temurin-normal-perf-compiler-t14683",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Testsuite regression: perf/compiler:T14683 [jvm-temurin/normal]"
+    },
+    {
+      "detail": "Test libraries/base/tests:T23454 was PASS in matrix:ca79117dd2:jvm-temurin:O2 (commit ca79117dd2) and became SKIPPED in matrix:f57e700085:jvm-temurin:O2 (commit f57e700085).",
+      "est_min": 30,
+      "evidence": {
+        "facet": "jvm-temurin/O2",
+        "latest_commit": "f57e700085",
+        "latest_run_id": "matrix:f57e700085:jvm-temurin:O2",
+        "latest_status": "SKIPPED",
+        "prev_commit": "ca79117dd2",
+        "prev_run_id": "matrix:ca79117dd2:jvm-temurin:O2",
+        "prev_status": "PASS",
+        "test": "libraries/base/tests:T23454"
+      },
+      "id": "ts-regression-jvm-temurin-o2-libraries-base-tests-t23454",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Testsuite regression: libraries/base/tests:T23454 [jvm-temurin/O2]"
+    },
+    {
+      "detail": "Test libraries/base/tests:T9681 was PASS in matrix:ca79117dd2:jvm-temurin:O2 (commit ca79117dd2) and became SKIPPED in matrix:f57e700085:jvm-temurin:O2 (commit f57e700085).",
+      "est_min": 30,
+      "evidence": {
+        "facet": "jvm-temurin/O2",
+        "latest_commit": "f57e700085",
+        "latest_run_id": "matrix:f57e700085:jvm-temurin:O2",
+        "latest_status": "SKIPPED",
+        "prev_commit": "ca79117dd2",
+        "prev_run_id": "matrix:ca79117dd2:jvm-temurin:O2",
+        "prev_status": "PASS",
+        "test": "libraries/base/tests:T9681"
+      },
+      "id": "ts-regression-jvm-temurin-o2-libraries-base-tests-t9681",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Testsuite regression: libraries/base/tests:T9681 [jvm-temurin/O2]"
+    },
+    {
+      "detail": "Test dmdanal/should_compile:T25196 was PASS in matrix:64e2d170f:jvm-temurin:optasm (commit 64e2d170f) and became FAIL:COMPILE_TIMEOUT in matrix:5bcaed6c36:jvm-temurin:optasm (commit 5bcaed6c36).",
+      "est_min": 30,
+      "evidence": {
+        "facet": "jvm-temurin/optasm",
+        "latest_commit": "5bcaed6c36",
+        "latest_run_id": "matrix:5bcaed6c36:jvm-temurin:optasm",
+        "latest_status": "FAIL:COMPILE_TIMEOUT",
+        "prev_commit": "64e2d170f",
+        "prev_run_id": "matrix:64e2d170f:jvm-temurin:optasm",
+        "prev_status": "PASS",
+        "test": "dmdanal/should_compile:T25196"
+      },
+      "id": "ts-regression-jvm-temurin-optasm-dmdanal-should-compile-t25196",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Testsuite regression: dmdanal/should_compile:T25196 [jvm-temurin/optasm]"
+    },
+    {
+      "detail": "Test dmdanal/should_compile:T9208 was PASS in matrix:64e2d170f:jvm-temurin:optasm (commit 64e2d170f) and became FAIL in matrix:5bcaed6c36:jvm-temurin:optasm (commit 5bcaed6c36).",
+      "est_min": 30,
+      "evidence": {
+        "facet": "jvm-temurin/optasm",
+        "latest_commit": "5bcaed6c36",
+        "latest_run_id": "matrix:5bcaed6c36:jvm-temurin:optasm",
+        "latest_status": "FAIL",
+        "prev_commit": "64e2d170f",
+        "prev_run_id": "matrix:64e2d170f:jvm-temurin:optasm",
+        "prev_status": "PASS",
+        "test": "dmdanal/should_compile:T9208"
+      },
+      "id": "ts-regression-jvm-temurin-optasm-dmdanal-should-compile-t9208",
+      "impact_score": 95.0,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Testsuite regression: dmdanal/should_compile:T9208 [jvm-temurin/optasm]"
+    },
+    {
+      "detail": "Canonical warm cell bytestring-builder-binary:default regressed from 1.978x to 2.235x (+13.0%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "bytestring-builder-binary:default",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 2.2346081745344044,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 1.9776871472916369,
+        "regression_pct": 12.99
+      },
+      "id": "perf-suite-regression-bytestring-builder-binary-default",
+      "impact_score": 92.99,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: bytestring-builder-binary:default (+13.0% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell tail-sum:int64 regressed from 0.148x to 0.157x (+5.9%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "tail-sum:int64",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 0.1566570357453338,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 0.14788305632392523,
+        "regression_pct": 5.93
+      },
+      "id": "perf-suite-regression-tail-sum-int64",
+      "impact_score": 85.93,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: tail-sum:int64 (+5.9% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell carry-overflow:default regressed from 1.777x to 1.875x (+5.5%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "carry-overflow:default",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 1.8754136149637255,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 1.7770146477644018,
+        "regression_pct": 5.54
+      },
+      "id": "perf-suite-regression-carry-overflow-default",
+      "impact_score": 85.54,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: carry-overflow:default (+5.5% vs prev wave)"
+    },
+    {
+      "detail": "Canonical warm cell bytearray-compare-copy:copy regressed from 0.426x to 0.449x (+5.5%) between 2026-11-24-post-wave39-darwin4 and 2026-11-25-post-wave40-darwin4.",
+      "est_min": 35,
+      "evidence": {
+        "cell": "bytearray-compare-copy:copy",
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "latest_warm_ratio": 0.449495155799302,
+        "prev_snapshot": "2026-11-24-post-wave39-darwin4",
+        "prev_warm_ratio": 0.4260154190326521,
+        "regression_pct": 5.51
+      },
+      "id": "perf-suite-regression-bytearray-compare-copy-copy",
+      "impact_score": 85.51,
+      "kind": "regression",
+      "priority": "P2",
+      "queue_role": "regression_alert",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Perf wave regression: bytearray-compare-copy:copy (+5.5% vs prev wave)"
+    },
+    {
+      "detail": "135 stock-PASS tests in testsuite subdir backpack are BLOCKED on latest jvm-temurin/normal (matrix:18550f0b55:jvm-temurin:normal).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 135,
+        "facet": "jvm-temurin/normal",
+        "failure_status": "BLOCKED",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "sample_tests": [
+          "backpack/reexport:bkpreex01",
+          "backpack/reexport:bkpreex02",
+          "backpack/reexport:bkpreex06",
+          "backpack/reexport:bkpreex07",
+          "backpack/reexport:bkpreex08"
+        ],
+        "suggested_slice_id": "rem-ts-backpack-blocked-normal",
+        "testsuite_subdir": "backpack"
+      },
+      "id": "ts-cluster-normal-backpack-blocked",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: backpack BLOCKED (135 tests, jvm-temurin/normal)"
+    },
+    {
+      "detail": "164 stock-PASS tests in testsuite subdir codeGen are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/normal (matrix:18550f0b55:jvm-temurin:normal).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 164,
+        "facet": "jvm-temurin/normal",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "sample_tests": [
+          "codeGen/should_compile:T23002",
+          "codeGen/should_compile:massive_array",
+          "codeGen/should_run:CCallConv",
+          "codeGen/should_run:CallConv",
+          "codeGen/should_run:CgStaticPointers"
+        ],
+        "suggested_slice_id": "rem-ts-codegen-fail-compile-timeout",
+        "testsuite_subdir": "codeGen"
+      },
+      "id": "ts-cluster-normal-codegen-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: codeGen FAIL:COMPILE_TIMEOUT (164 tests, jvm-temurin/normal)"
+    },
+    {
+      "detail": "55 stock-PASS tests in testsuite subdir concurrent are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/normal (matrix:18550f0b55:jvm-temurin:normal).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 55,
+        "facet": "jvm-temurin/normal",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "sample_tests": [
+          "concurrent/should_run:AtomicPrimops",
+          "concurrent/should_run:T13330",
+          "concurrent/should_run:T1980",
+          "concurrent/should_run:T2910",
+          "concurrent/should_run:T2910a"
+        ],
+        "suggested_slice_id": "rem-ts-concurrent-fail-compile-timeout-normal",
+        "testsuite_subdir": "concurrent"
+      },
+      "id": "ts-cluster-normal-concurrent-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: concurrent FAIL:COMPILE_TIMEOUT (55 tests, jvm-temurin/normal)"
+    },
+    {
+      "detail": "66 stock-PASS tests in testsuite subdir numeric are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/normal (matrix:18550f0b55:jvm-temurin:normal).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 66,
+        "facet": "jvm-temurin/normal",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "sample_tests": [
+          "numeric/should_run:CarryOverflow",
+          "numeric/should_run:FloatFnInverses",
+          "numeric/should_run:IntegerToFloat",
+          "numeric/should_run:NumDecimals",
+          "numeric/should_run:T10011"
+        ],
+        "suggested_slice_id": "rem-ts-numeric-fail-compile-timeout-normal",
+        "testsuite_subdir": "numeric"
+      },
+      "id": "ts-cluster-normal-numeric-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: numeric FAIL:COMPILE_TIMEOUT (66 tests, jvm-temurin/normal)"
+    },
+    {
+      "detail": "74 stock-PASS tests in testsuite subdir rts are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/normal (matrix:18550f0b55:jvm-temurin:normal).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 74,
+        "facet": "jvm-temurin/normal",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "sample_tests": [
+          "rts/T13287:T13287",
+          "rts/continuations:T23513",
+          "rts/continuations:cont_exn_masking",
+          "rts/continuations:cont_missing_prompt_err",
+          "rts/continuations:cont_nondet_handler"
+        ],
+        "suggested_slice_id": "rem-ts-rts-fail-compile-timeout",
+        "testsuite_subdir": "rts"
+      },
+      "id": "ts-cluster-normal-rts-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: rts FAIL:COMPILE_TIMEOUT (74 tests, jvm-temurin/normal)"
+    },
+    {
+      "detail": "70 stock-PASS tests in testsuite subdir th are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/normal (matrix:18550f0b55:jvm-temurin:normal).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 70,
+        "facet": "jvm-temurin/normal",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "sample_tests": [
+          "th/overloaded:TH_overloaded_csp",
+          "th/overloaded:TH_overloaded_extract",
+          "th:Lift_ByteArray",
+          "th:T10620",
+          "th:T10697_decided_1"
+        ],
+        "suggested_slice_id": "rem-ts-th-fail-compile-timeout-normal",
+        "testsuite_subdir": "th"
+      },
+      "id": "ts-cluster-normal-th-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: th FAIL:COMPILE_TIMEOUT (70 tests, jvm-temurin/normal)"
+    },
+    {
+      "detail": "135 stock-PASS tests in testsuite subdir typecheck are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/normal (matrix:18550f0b55:jvm-temurin:normal).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 135,
+        "facet": "jvm-temurin/normal",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:18550f0b55:jvm-temurin:normal",
+        "sample_tests": [
+          "typecheck/should_compile:T17343",
+          "typecheck/should_compile:tc159",
+          "typecheck/should_fail:tcfail149",
+          "typecheck/should_run:DefaultExceptionContext",
+          "typecheck/should_run:Defer01"
+        ],
+        "suggested_slice_id": "rem-ts-typecheck-fail-compile-timeout-normal",
+        "testsuite_subdir": "typecheck"
+      },
+      "id": "ts-cluster-normal-typecheck-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: typecheck FAIL:COMPILE_TIMEOUT (135 tests, jvm-temurin/normal)"
+    },
+    {
+      "detail": "135 stock-PASS tests in testsuite subdir backpack are BLOCKED on latest jvm-temurin/O2 (matrix:f57e700085:jvm-temurin:O2).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 135,
+        "facet": "jvm-temurin/O2",
+        "failure_status": "BLOCKED",
+        "latest_run_id": "matrix:f57e700085:jvm-temurin:O2",
+        "sample_tests": [
+          "backpack/reexport:bkpreex01",
+          "backpack/reexport:bkpreex02",
+          "backpack/reexport:bkpreex06",
+          "backpack/reexport:bkpreex07",
+          "backpack/reexport:bkpreex08"
+        ],
+        "suggested_slice_id": "rem-ts-backpack-blocked",
+        "testsuite_subdir": "backpack"
+      },
+      "id": "ts-cluster-o2-backpack-blocked",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: backpack BLOCKED (135 tests, jvm-temurin/O2)"
+    },
+    {
+      "detail": "161 stock-PASS tests in testsuite subdir codeGen are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/O2 (matrix:f57e700085:jvm-temurin:O2).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 161,
+        "facet": "jvm-temurin/O2",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:f57e700085:jvm-temurin:O2",
+        "sample_tests": [
+          "codeGen/should_run:CCallConv",
+          "codeGen/should_run:CallConv",
+          "codeGen/should_run:CgStaticPointers",
+          "codeGen/should_run:CgStaticPointersNoFullLazyness",
+          "codeGen/should_run:CheckBoundsOK"
+        ],
+        "suggested_slice_id": "rem-ts-codegen-fail-compile-timeout-o2",
+        "testsuite_subdir": "codeGen"
+      },
+      "id": "ts-cluster-o2-codegen-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: codeGen FAIL:COMPILE_TIMEOUT (161 tests, jvm-temurin/O2)"
+    },
+    {
+      "detail": "55 stock-PASS tests in testsuite subdir concurrent are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/O2 (matrix:f57e700085:jvm-temurin:O2).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 55,
+        "facet": "jvm-temurin/O2",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:f57e700085:jvm-temurin:O2",
+        "sample_tests": [
+          "concurrent/should_run:AtomicPrimops",
+          "concurrent/should_run:T13330",
+          "concurrent/should_run:T1980",
+          "concurrent/should_run:T2910",
+          "concurrent/should_run:T2910a"
+        ],
+        "suggested_slice_id": "rem-ts-concurrent-fail-compile-timeout",
+        "testsuite_subdir": "concurrent"
+      },
+      "id": "ts-cluster-o2-concurrent-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: concurrent FAIL:COMPILE_TIMEOUT (55 tests, jvm-temurin/O2)"
+    },
+    {
+      "detail": "200 stock-PASS tests in testsuite subdir module are SKIPPED on latest jvm-temurin/O2 (matrix:f57e700085:jvm-temurin:O2).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 200,
+        "facet": "jvm-temurin/O2",
+        "failure_status": "SKIPPED",
+        "latest_run_id": "matrix:f57e700085:jvm-temurin:O2",
+        "sample_tests": [
+          "module:MultiExport",
+          "module:T10233",
+          "module:T1074",
+          "module:T1074a",
+          "module:T11432"
+        ],
+        "suggested_slice_id": "rem-ts-module-skipped",
+        "testsuite_subdir": "module"
+      },
+      "id": "ts-cluster-o2-module-skipped",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: module SKIPPED (200 tests, jvm-temurin/O2)"
+    },
+    {
+      "detail": "66 stock-PASS tests in testsuite subdir numeric are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/O2 (matrix:f57e700085:jvm-temurin:O2).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 66,
+        "facet": "jvm-temurin/O2",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:f57e700085:jvm-temurin:O2",
+        "sample_tests": [
+          "numeric/should_run:CarryOverflow",
+          "numeric/should_run:FloatFnInverses",
+          "numeric/should_run:IntegerToFloat",
+          "numeric/should_run:NumDecimals",
+          "numeric/should_run:T10011"
+        ],
+        "suggested_slice_id": "rem-ts-numeric-fail-compile-timeout",
+        "testsuite_subdir": "numeric"
+      },
+      "id": "ts-cluster-o2-numeric-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: numeric FAIL:COMPILE_TIMEOUT (66 tests, jvm-temurin/O2)"
+    },
+    {
+      "detail": "70 stock-PASS tests in testsuite subdir th are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/O2 (matrix:f57e700085:jvm-temurin:O2).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 70,
+        "facet": "jvm-temurin/O2",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:f57e700085:jvm-temurin:O2",
+        "sample_tests": [
+          "th/overloaded:TH_overloaded_csp",
+          "th/overloaded:TH_overloaded_extract",
+          "th:Lift_ByteArray",
+          "th:T10620",
+          "th:T10697_decided_1"
+        ],
+        "suggested_slice_id": "rem-ts-th-fail-compile-timeout",
+        "testsuite_subdir": "th"
+      },
+      "id": "ts-cluster-o2-th-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: th FAIL:COMPILE_TIMEOUT (70 tests, jvm-temurin/O2)"
+    },
+    {
+      "detail": "135 stock-PASS tests in testsuite subdir typecheck are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/O2 (matrix:f57e700085:jvm-temurin:O2).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 135,
+        "facet": "jvm-temurin/O2",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:f57e700085:jvm-temurin:O2",
+        "sample_tests": [
+          "typecheck/should_compile:T17343",
+          "typecheck/should_compile:tc159",
+          "typecheck/should_fail:tcfail149",
+          "typecheck/should_run:DefaultExceptionContext",
+          "typecheck/should_run:Defer01"
+        ],
+        "suggested_slice_id": "rem-ts-typecheck-fail-compile-timeout-o2",
+        "testsuite_subdir": "typecheck"
+      },
+      "id": "ts-cluster-o2-typecheck-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: typecheck FAIL:COMPILE_TIMEOUT (135 tests, jvm-temurin/O2)"
+    },
+    {
+      "detail": "135 stock-PASS tests in testsuite subdir backpack are BLOCKED on latest jvm-temurin/optasm (matrix:5bcaed6c36:jvm-temurin:optasm).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 135,
+        "facet": "jvm-temurin/optasm",
+        "failure_status": "BLOCKED",
+        "latest_run_id": "matrix:5bcaed6c36:jvm-temurin:optasm",
+        "sample_tests": [
+          "backpack/reexport:bkpreex01",
+          "backpack/reexport:bkpreex02",
+          "backpack/reexport:bkpreex06",
+          "backpack/reexport:bkpreex07",
+          "backpack/reexport:bkpreex08"
+        ],
+        "suggested_slice_id": "rem-ts-backpack-blocked-optasm",
+        "testsuite_subdir": "backpack"
+      },
+      "id": "ts-cluster-optasm-backpack-blocked",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: backpack BLOCKED (135 tests, jvm-temurin/optasm)"
+    },
+    {
+      "detail": "161 stock-PASS tests in testsuite subdir codeGen are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/optasm (matrix:5bcaed6c36:jvm-temurin:optasm).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 161,
+        "facet": "jvm-temurin/optasm",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:5bcaed6c36:jvm-temurin:optasm",
+        "sample_tests": [
+          "codeGen/should_run:CCallConv",
+          "codeGen/should_run:CallConv",
+          "codeGen/should_run:CgStaticPointers",
+          "codeGen/should_run:CgStaticPointersNoFullLazyness",
+          "codeGen/should_run:CheckBoundsOK"
+        ],
+        "suggested_slice_id": "rem-ts-codegen-fail-compile-timeout-optasm",
+        "testsuite_subdir": "codeGen"
+      },
+      "id": "ts-cluster-optasm-codegen-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: codeGen FAIL:COMPILE_TIMEOUT (161 tests, jvm-temurin/optasm)"
+    },
+    {
+      "detail": "200 stock-PASS tests in testsuite subdir module are SKIPPED on latest jvm-temurin/optasm (matrix:5bcaed6c36:jvm-temurin:optasm).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 200,
+        "facet": "jvm-temurin/optasm",
+        "failure_status": "SKIPPED",
+        "latest_run_id": "matrix:5bcaed6c36:jvm-temurin:optasm",
+        "sample_tests": [
+          "module:MultiExport",
+          "module:T10233",
+          "module:T1074",
+          "module:T1074a",
+          "module:T11432"
+        ],
+        "suggested_slice_id": "rem-ts-module-skipped-optasm",
+        "testsuite_subdir": "module"
+      },
+      "id": "ts-cluster-optasm-module-skipped",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: module SKIPPED (200 tests, jvm-temurin/optasm)"
+    },
+    {
+      "detail": "66 stock-PASS tests in testsuite subdir numeric are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/optasm (matrix:5bcaed6c36:jvm-temurin:optasm).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 66,
+        "facet": "jvm-temurin/optasm",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:5bcaed6c36:jvm-temurin:optasm",
+        "sample_tests": [
+          "numeric/should_run:CarryOverflow",
+          "numeric/should_run:FloatFnInverses",
+          "numeric/should_run:IntegerToFloat",
+          "numeric/should_run:NumDecimals",
+          "numeric/should_run:T10011"
+        ],
+        "suggested_slice_id": "rem-ts-numeric-fail-compile-timeout-optasm",
+        "testsuite_subdir": "numeric"
+      },
+      "id": "ts-cluster-optasm-numeric-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: numeric FAIL:COMPILE_TIMEOUT (66 tests, jvm-temurin/optasm)"
+    },
+    {
+      "detail": "70 stock-PASS tests in testsuite subdir th are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/optasm (matrix:5bcaed6c36:jvm-temurin:optasm).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 70,
+        "facet": "jvm-temurin/optasm",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:5bcaed6c36:jvm-temurin:optasm",
+        "sample_tests": [
+          "th/overloaded:TH_overloaded_csp",
+          "th/overloaded:TH_overloaded_extract",
+          "th:Lift_ByteArray",
+          "th:T10620",
+          "th:T10697_decided_1"
+        ],
+        "suggested_slice_id": "rem-ts-th-fail-compile-timeout-optasm",
+        "testsuite_subdir": "th"
+      },
+      "id": "ts-cluster-optasm-th-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: th FAIL:COMPILE_TIMEOUT (70 tests, jvm-temurin/optasm)"
+    },
+    {
+      "detail": "136 stock-PASS tests in testsuite subdir typecheck are FAIL:COMPILE_TIMEOUT on latest jvm-temurin/optasm (matrix:5bcaed6c36:jvm-temurin:optasm).",
+      "est_min": 30,
+      "evidence": {
+        "affected_count": 136,
+        "facet": "jvm-temurin/optasm",
+        "failure_status": "FAIL:COMPILE_TIMEOUT",
+        "latest_run_id": "matrix:5bcaed6c36:jvm-temurin:optasm",
+        "sample_tests": [
+          "typecheck/should_compile:T17343",
+          "typecheck/should_compile:tc159",
+          "typecheck/should_fail:tcfail149",
+          "typecheck/should_run:DefaultExceptionContext",
+          "typecheck/should_run:Defer01"
+        ],
+        "suggested_slice_id": "rem-ts-typecheck-fail-compile-timeout",
+        "testsuite_subdir": "typecheck"
+      },
+      "id": "ts-cluster-optasm-typecheck-fail-compile-timeout",
+      "impact_score": 79.99,
+      "kind": "cluster",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "testsuite",
+      "title": "Gap cluster: typecheck FAIL:COMPILE_TIMEOUT (136 tests, jvm-temurin/optasm)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark simple runs at 56.97x native in 2026-11-25-post-wave40-darwin4 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "simple",
+        "category": "spectral",
+        "jvm_ms": 5026.421,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_ms": 88.223,
+        "ratio": 56.9740430499983
+      },
+      "id": "perf-nofib-outlier-simple",
+      "impact_score": 78.49,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: simple (56.97x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark fluid runs at 55.11x native in 2026-11-25-post-wave40-darwin4 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "fluid",
+        "category": "real",
+        "jvm_ms": 3976.177,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_ms": 72.148,
+        "ratio": 55.11139601929368
+      },
+      "id": "perf-nofib-outlier-fluid",
+      "impact_score": 77.56,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: fluid (55.11x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark anna runs at 50.92x native in 2026-11-25-post-wave40-darwin4 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "anna",
+        "category": "real",
+        "jvm_ms": 4961.507,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_ms": 97.439,
+        "ratio": 50.91910836523363
+      },
+      "id": "perf-nofib-outlier-anna",
+      "impact_score": 75.46,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: anna (50.92x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark puzzle runs at 39.23x native in 2026-11-25-post-wave40-darwin4 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "puzzle",
+        "category": "spectral",
+        "jvm_ms": 4664.678,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_ms": 118.912,
+        "ratio": 39.227983719052745
+      },
+      "id": "perf-nofib-outlier-puzzle",
+      "impact_score": 69.61,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: puzzle (39.23x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark hidden runs at 38.96x native in 2026-11-25-post-wave40-darwin4 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "hidden",
+        "category": "real",
+        "jvm_ms": 3550.319,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_ms": 91.127,
+        "ratio": 38.96012158855224
+      },
+      "id": "perf-nofib-outlier-hidden",
+      "impact_score": 69.48,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: hidden (38.96x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark paraffins runs at 36.80x native in 2026-11-25-post-wave40-darwin4 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "paraffins",
+        "category": "imaginary",
+        "jvm_ms": 2565.139,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_ms": 69.707,
+        "ratio": 36.79887242314259
+      },
+      "id": "perf-nofib-outlier-paraffins",
+      "impact_score": 68.4,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: paraffins (36.80x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark hartel/nucleic2 runs at 36.52x native in 2026-11-25-post-wave40-darwin4 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "hartel/nucleic2",
+        "category": "spectral",
+        "jvm_ms": 3458.16,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_ms": 94.687,
+        "ratio": 36.522014637701055
+      },
+      "id": "perf-nofib-outlier-hartel-nucleic2",
+      "impact_score": 68.26,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: hartel/nucleic2 (36.52x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark gg runs at 33.89x native in 2026-11-25-post-wave40-darwin4 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "gg",
+        "category": "real",
+        "jvm_ms": 2403.258,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_ms": 70.918,
+        "ratio": 33.88784229673707
+      },
+      "id": "perf-nofib-outlier-gg",
+      "impact_score": 66.94,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: gg (33.89x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark rewrite runs at 33.88x native in 2026-11-25-post-wave40-darwin4 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "rewrite",
+        "category": "spectral",
+        "jvm_ms": 2549.454,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_ms": 75.243,
+        "ratio": 33.88293927674336
+      },
+      "id": "perf-nofib-outlier-rewrite",
+      "impact_score": 66.94,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: rewrite (33.88x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark mandel2 runs at 32.78x native in 2026-11-25-post-wave40-darwin4 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "mandel2",
+        "category": "spectral",
+        "jvm_ms": 983.463,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_ms": 30.001,
+        "ratio": 32.78100729975667
+      },
+      "id": "perf-nofib-outlier-mandel2",
+      "impact_score": 66.39,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: mandel2 (32.78x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark pic runs at 32.21x native in 2026-11-25-post-wave40-darwin4 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "pic",
+        "category": "real",
+        "jvm_ms": 3070.1,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_ms": 95.317,
+        "ratio": 32.209364541477385
+      },
+      "id": "perf-nofib-outlier-pic",
+      "impact_score": 66.1,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: pic (32.21x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark life runs at 31.09x native in 2026-11-25-post-wave40-darwin4 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "life",
+        "category": "spectral",
+        "jvm_ms": 2011.052,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_ms": 64.676,
+        "ratio": 31.094254437503864
+      },
+      "id": "perf-nofib-outlier-life",
+      "impact_score": 65.55,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: life (31.09x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark hartel/sched runs at 30.91x native in 2026-11-25-post-wave40-darwin4 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "hartel/sched",
+        "category": "spectral",
+        "jvm_ms": 2456.712,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_ms": 79.479,
+        "ratio": 30.910202695051524
+      },
+      "id": "perf-nofib-outlier-hartel-sched",
+      "impact_score": 65.46,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: hartel/sched (30.91x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark dom-lt runs at 30.84x native in 2026-11-25-post-wave40-darwin4 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "dom-lt",
+        "category": "spectral",
+        "jvm_ms": 4525.225,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_ms": 146.737,
+        "ratio": 30.839018107225858
+      },
+      "id": "perf-nofib-outlier-dom-lt",
+      "impact_score": 65.42,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: dom-lt (30.84x)"
+    },
+    {
+      "detail": "Canonical fast NoFib benchmark infer runs at 30.70x native in 2026-11-25-post-wave40-darwin4 (threshold 5.0x).",
+      "est_min": 35,
+      "evidence": {
+        "benchmark": "infer",
+        "category": "real",
+        "jvm_ms": 2440.914,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_ms": 79.498,
+        "ratio": 30.70409318473421
+      },
+      "id": "perf-nofib-outlier-infer",
+      "impact_score": 65.35,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_nofib",
+      "title": "NoFib outlier: infer (30.70x)"
+    },
+    {
+      "detail": "Canonical warm suite cell exception-catch-unwind:sync runs at 13.59x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "exception-catch-unwind:sync",
+        "jvm_warm_ms": 82.41605388333333,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 6.089533333333333,
+        "warm_ratio": 13.593479512639686
+      },
+      "id": "perf-suite-outlier-exception-catch-unwind-sync",
+      "impact_score": 63.59,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: exception-catch-unwind:sync (13.59x)"
+    },
+    {
+      "detail": "Canonical warm suite cell integer-divmod:default runs at 12.38x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "integer-divmod:default",
+        "jvm_warm_ms": 16.956122900000004,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 1.3617111111111113,
+        "warm_ratio": 12.3766715907417
+      },
+      "id": "perf-suite-outlier-integer-divmod-default",
+      "impact_score": 62.38,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: integer-divmod:default (12.38x)"
+    },
+    {
+      "detail": "Canonical warm suite cell exception-catch-unwind:async runs at 11.57x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "exception-catch-unwind:async",
+        "jvm_warm_ms": 7.288937505555555,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 0.6366333333333334,
+        "warm_ratio": 11.56986886451751
+      },
+      "id": "perf-suite-outlier-exception-catch-unwind-async",
+      "impact_score": 61.57,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: exception-catch-unwind:async (11.57x)"
+    },
+    {
+      "detail": "Canonical warm suite cell bignum-arith-show:arith runs at 10.45x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "bignum-arith-show:arith",
+        "jvm_warm_ms": 0.07678912222222223,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 0.007727777777777778,
+        "warm_ratio": 10.447711357215843
+      },
+      "id": "perf-suite-outlier-bignum-arith-show-arith",
+      "impact_score": 60.45,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: bignum-arith-show:arith (10.45x)"
+    },
+    {
+      "detail": "Canonical warm suite cell stm-contended-bank:default runs at 7.57x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "stm-contended-bank:default",
+        "jvm_warm_ms": 3.120451822222222,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 0.4108888888888889,
+        "warm_ratio": 7.5720449471964875
+      },
+      "id": "perf-suite-outlier-stm-contended-bank-default",
+      "impact_score": 57.57,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: stm-contended-bank:default (7.57x)"
+    },
+    {
+      "detail": "Canonical warm suite cell bignum-arith-show:show runs at 6.99x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "bignum-arith-show:show",
+        "jvm_warm_ms": 0.10681409444444445,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 0.015233333333333333,
+        "warm_ratio": 6.994777501337341
+      },
+      "id": "perf-suite-outlier-bignum-arith-show-show",
+      "impact_score": 56.99,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: bignum-arith-show:show (6.99x)"
+    },
+    {
+      "detail": "Canonical warm suite cell rb-tree-map:default runs at 6.53x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "rb-tree-map:default",
+        "jvm_warm_ms": 23.456721605555554,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 3.6103833333333335,
+        "warm_ratio": 6.533068257902829
+      },
+      "id": "perf-suite-outlier-rb-tree-map-default",
+      "impact_score": 56.53,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: rb-tree-map:default (6.53x)"
+    },
+    {
+      "detail": "Canonical warm suite cell mvar-pingpong:default runs at 6.09x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "mvar-pingpong:default",
+        "jvm_warm_ms": 4.405348355555556,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 0.7187055555555555,
+        "warm_ratio": 6.088049994712798
+      },
+      "id": "perf-suite-outlier-mvar-pingpong-default",
+      "impact_score": 56.09,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: mvar-pingpong:default (6.09x)"
+    },
+    {
+      "detail": "Canonical warm suite cell atomic-primops-cas:default runs at 4.45x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "atomic-primops-cas:default",
+        "jvm_warm_ms": 2.9109819055555555,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 0.6630777777777778,
+        "warm_ratio": 4.4473056342814274
+      },
+      "id": "perf-suite-outlier-atomic-primops-cas-default",
+      "impact_score": 54.45,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: atomic-primops-cas:default (4.45x)"
+    },
+    {
+      "detail": "Canonical warm suite cell exception-catch-unwind:cancel-O0 runs at 4.07x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "exception-catch-unwind:cancel-O0",
+        "jvm_warm_ms": 4.6900513777777775,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 1.1477166666666667,
+        "warm_ratio": 4.065530255548704
+      },
+      "id": "perf-suite-outlier-exception-catch-unwind-cancel-o0",
+      "impact_score": 54.07,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: exception-catch-unwind:cancel-O0 (4.07x)"
+    },
+    {
+      "detail": "Canonical warm suite cell thread-ring:default runs at 3.39x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "thread-ring:default",
+        "jvm_warm_ms": 9.701981705555557,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 2.8432666666666666,
+        "warm_ratio": 3.3934099078105424
+      },
+      "id": "perf-suite-outlier-thread-ring-default",
+      "impact_score": 53.39,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: thread-ring:default (3.39x)"
+    },
+    {
+      "detail": "Canonical warm suite cell ffi-downcall-upcall:foreignptr-finalize runs at 3.29x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "ffi-downcall-upcall:foreignptr-finalize",
+        "jvm_warm_ms": 0.15860813888888892,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 0.051666666666666666,
+        "warm_ratio": 3.2857424793201986
+      },
+      "id": "perf-suite-outlier-ffi-downcall-upcall-foreignptr-finalize",
+      "impact_score": 53.29,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: ffi-downcall-upcall:foreignptr-finalize (3.29x)"
+    },
+    {
+      "detail": "Canonical warm suite cell higher-order-pap:opaque-pap runs at 2.58x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "higher-order-pap:opaque-pap",
+        "jvm_warm_ms": 0.8280937888888888,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 0.32095555555555555,
+        "warm_ratio": 2.5776548371503174
+      },
+      "id": "perf-suite-outlier-higher-order-pap-opaque-pap",
+      "impact_score": 52.58,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: higher-order-pap:opaque-pap (2.58x)"
+    },
+    {
+      "detail": "Canonical warm suite cell ffi-downcall-upcall:unsafe-downcall runs at 2.49x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "ffi-downcall-upcall:unsafe-downcall",
+        "jvm_warm_ms": 0.11784093888888889,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 0.0507,
+        "warm_ratio": 2.488402676453753
+      },
+      "id": "perf-suite-outlier-ffi-downcall-upcall-unsafe-downcall",
+      "impact_score": 52.49,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: ffi-downcall-upcall:unsafe-downcall (2.49x)"
+    },
+    {
+      "detail": "Canonical warm suite cell tak:default runs at 2.42x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "tak:default",
+        "jvm_warm_ms": 0.26244881666666664,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 0.11495,
+        "warm_ratio": 2.42081749443394
+      },
+      "id": "perf-suite-outlier-tak-default",
+      "impact_score": 52.42,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: tak:default (2.42x)"
+    },
+    {
+      "detail": "Canonical warm suite cell bytestring-builder-binary:default runs at 2.23x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "bytestring-builder-binary:default",
+        "jvm_warm_ms": 18.746355372222222,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 8.318772222222224,
+        "warm_ratio": 2.2346081745344044
+      },
+      "id": "perf-suite-outlier-bytestring-builder-binary-default",
+      "impact_score": 52.23,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: bytestring-builder-binary:default (2.23x)"
+    },
+    {
+      "detail": "Canonical warm suite cell higher-order-pap:fusion runs at 2.13x native in 2026-11-25-post-wave40-darwin4 (threshold 2.0x).",
+      "est_min": 35,
+      "evidence": {
+        "cell": "higher-order-pap:fusion",
+        "jvm_warm_ms": 0.7654211,
+        "latest_snapshot": "2026-11-25-post-wave40-darwin4",
+        "native_warm_ms": 0.3485611111111111,
+        "warm_ratio": 2.127522201661987
+      },
+      "id": "perf-suite-outlier-higher-order-pap-fusion",
+      "impact_score": 52.13,
+      "kind": "outlier",
+      "priority": "P3",
+      "queue_role": "idle_slot_filler",
+      "resource_class": "M",
+      "source": "perf_suite",
+      "title": "Slow warm cell: higher-order-pap:fusion (2.13x)"
+    }
+  ],
+  "schema_version": 1,
+  "summary": {
+    "by_kind": {
+      "cluster": 20,
+      "outlier": 32,
+      "regression": 37
+    },
+    "by_source": {
+      "perf_nofib": 15,
+      "perf_suite": 40,
+      "testsuite": 34
+    },
+    "p2_regression_alerts": 37,
+    "p3_idle_slot_fillers": 52,
+    "total": 89
+  }
+}
