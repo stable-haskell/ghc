@@ -57,14 +57,14 @@
     "p0_ready": 2,
     "p0_unblockers": 3
   },
-  "commits_14d": 946,
-  "commits_24h": 209,
-  "commits_28d": 1723,
-  "commits_56d": 4923,
-  "commits_72h": 384,
-  "commits_7d": 636,
-  "commits_90d": 6880,
-  "commits_since_start": 7419,
+  "commits_14d": 947,
+  "commits_24h": 210,
+  "commits_28d": 1724,
+  "commits_56d": 4924,
+  "commits_72h": 385,
+  "commits_7d": 637,
+  "commits_90d": 6881,
+  "commits_since_start": 7420,
   "daily_56d": [
     {
       "count": 15,
@@ -287,7 +287,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 165,
+      "count": 166,
       "day": "2026-11-27"
     }
   ],
@@ -649,7 +649,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 165,
+      "count": 166,
       "day": "2026-11-27"
     }
   ],
@@ -1051,7 +1051,7 @@
       "day": "2026-11-26"
     },
     {
-      "count": 165,
+      "count": 166,
       "day": "2026-11-27"
     }
   ],
@@ -1111,8 +1111,8 @@
     "total": 378
   },
   "gantt": {
-    "anchor_epoch": 1795768200,
-    "anchor_utc": "2026-11-27 08:30 UTC",
+    "anchor_epoch": 1795768260,
+    "anchor_utc": "2026-11-27 08:31 UTC",
     "items": [
       {
         "cal_factor": 1.0,
@@ -1438,7 +1438,7 @@
     "past_items": [
       {
         "actual_min": 18,
-        "end_min": -357,
+        "end_min": -358,
         "est_min": 15,
         "id": "qual-notes",
         "is_critical": false,
@@ -1452,11 +1452,11 @@
         "title": "qual-notes",
         "track_id": "qual-consolidation",
         "track_title": "qual-consolidation",
-        "window": "-6h00m -> -5h57m"
+        "window": "-6h00m -> -5h58m"
       },
       {
         "actual_min": 21,
-        "end_min": -354,
+        "end_min": -355,
         "est_min": 20,
         "id": "cas-ghc-lib",
         "is_critical": false,
@@ -1470,11 +1470,11 @@
         "title": "cas-ghc-lib",
         "track_id": "cas-declscc",
         "track_title": "cas-declscc",
-        "window": "-6h00m -> -5h54m"
+        "window": "-6h00m -> -5h55m"
       },
       {
         "actual_min": 23,
-        "end_min": -352,
+        "end_min": -353,
         "est_min": 25,
         "id": "ghcd-install-cutover",
         "is_critical": false,
@@ -1488,11 +1488,11 @@
         "title": "ghcd-install-cutover",
         "track_id": "ghcd-daemon",
         "track_title": "ghcd-daemon",
-        "window": "-6h00m -> -5h52m"
+        "window": "-6h00m -> -5h53m"
       },
       {
         "actual_min": 25,
-        "end_min": -350,
+        "end_min": -351,
         "est_min": 30,
         "id": "ghcd-fuzz207",
         "is_critical": false,
@@ -1506,11 +1506,11 @@
         "title": "ghcd-fuzz207",
         "track_id": "ghcd-daemon",
         "track_title": "ghcd-daemon",
-        "window": "-6h00m -> -5h50m"
+        "window": "-6h00m -> -5h51m"
       },
       {
         "actual_min": 29,
-        "end_min": -346,
+        "end_min": -347,
         "est_min": 40,
         "id": "stackage-ffi",
         "is_critical": false,
@@ -1524,11 +1524,11 @@
         "title": "stackage-ffi",
         "track_id": "stackage-conformance",
         "track_title": "stackage-conformance",
-        "window": "-6h00m -> -5h46m"
+        "window": "-6h00m -> -5h47m"
       },
       {
         "actual_min": 252,
-        "end_min": -268,
+        "end_min": -269,
         "est_min": 120,
         "id": "jvm-temurin-normal-j8",
         "is_critical": false,
@@ -1542,11 +1542,11 @@
         "title": "jvm-temurin-normal-j8",
         "track_id": "testsuite-pixel",
         "track_title": "testsuite-pixel",
-        "window": "-6h00m -> -4h28m"
+        "window": "-6h00m -> -4h29m"
       },
       {
         "actual_min": 355,
-        "end_min": -55,
+        "end_min": -56,
         "est_min": 150,
         "id": "jvm-temurin-optasm-j8",
         "is_critical": false,
@@ -1560,205 +1560,205 @@
         "title": "jvm-temurin-optasm-j8",
         "track_id": "testsuite-pixel",
         "track_title": "testsuite-pixel",
-        "window": "-6h00m -> -0h55m"
+        "window": "-6h00m -> -0h56m"
       },
       {
         "actual_min": 24,
-        "end_min": -314,
+        "end_min": -315,
         "est_min": 30,
         "id": "cas-default-on",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-1",
         "priority": "DONE",
-        "ready_min": -338,
+        "ready_min": -339,
         "resource_class": "M",
-        "start_min": -338,
+        "start_min": -339,
         "state": "DONE",
         "title": "cas-default-on",
         "track_id": "cas-declscc",
         "track_title": "cas-declscc",
-        "window": "-5h38m -> -5h14m"
+        "window": "-5h39m -> -5h15m"
       },
       {
         "actual_min": 26,
-        "end_min": -312,
+        "end_min": -313,
         "est_min": 45,
         "id": "pkgcas-dynamic-too",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-2",
         "priority": "DONE",
-        "ready_min": -338,
+        "ready_min": -339,
         "resource_class": "M",
-        "start_min": -338,
+        "start_min": -339,
         "state": "DONE",
         "title": "pkgcas-dynamic-too",
         "track_id": "zero-io-pkg-cas",
         "track_title": "zero-io-pkg-cas",
-        "window": "-5h38m -> -5h12m"
+        "window": "-5h39m -> -5h13m"
       },
       {
         "actual_min": 27,
-        "end_min": -311,
+        "end_min": -312,
         "est_min": 30,
         "id": "flag-shellcheck",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-3",
         "priority": "DONE",
-        "ready_min": -338,
+        "ready_min": -339,
         "resource_class": "M",
-        "start_min": -338,
+        "start_min": -339,
         "state": "DONE",
         "title": "flag-shellcheck",
         "track_id": "flagship-apps",
         "track_title": "flagship-apps",
-        "window": "-5h38m -> -5h11m"
+        "window": "-5h39m -> -5h12m"
       },
       {
         "actual_min": 28,
-        "end_min": -310,
+        "end_min": -311,
         "est_min": 25,
         "id": "ccs-qual-corpus",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-4",
         "priority": "DONE",
-        "ready_min": -338,
+        "ready_min": -339,
         "resource_class": "M",
-        "start_min": -338,
+        "start_min": -339,
         "state": "DONE",
         "title": "ccs-qual-corpus",
         "track_id": "ccs-profiling",
         "track_title": "ccs-profiling",
-        "window": "-5h38m -> -5h10m"
+        "window": "-5h39m -> -5h11m"
       },
       {
         "actual_min": 17,
-        "end_min": -274,
+        "end_min": -275,
         "est_min": 20,
         "id": "upstream-rebase-auditor",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-1",
         "priority": "DONE",
-        "ready_min": -291,
+        "ready_min": -292,
         "resource_class": "L",
-        "start_min": -291,
+        "start_min": -292,
         "state": "DONE",
         "title": "upstream-rebase-auditor",
         "track_id": "qual-consolidation",
         "track_title": "qual-consolidation",
-        "window": "-4h51m -> -4h34m"
+        "window": "-4h52m -> -4h35m"
       },
       {
         "actual_min": 19,
-        "end_min": -272,
+        "end_min": -273,
         "est_min": 30,
         "id": "perf-bignum-conc",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-2",
         "priority": "DONE",
-        "ready_min": -291,
+        "ready_min": -292,
         "resource_class": "M",
-        "start_min": -291,
+        "start_min": -292,
         "state": "DONE",
         "title": "perf-bignum-conc",
         "track_id": "jvm-performance",
         "track_title": "jvm-performance",
-        "window": "-4h51m -> -4h32m"
+        "window": "-4h52m -> -4h33m"
       },
       {
         "actual_min": 21,
-        "end_min": -270,
+        "end_min": -271,
         "est_min": 30,
         "id": "ppc64-ncg-slice2",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-3",
         "priority": "DONE",
-        "ready_min": -291,
+        "ready_min": -292,
         "resource_class": "M",
-        "start_min": -291,
+        "start_min": -292,
         "state": "DONE",
         "title": "ppc64-ncg-slice2",
         "track_id": "mstg-multibackend",
         "track_title": "mstg-multibackend",
-        "window": "-4h51m -> -4h30m"
+        "window": "-4h52m -> -4h31m"
       },
       {
         "actual_min": 22,
-        "end_min": -186,
+        "end_min": -187,
         "est_min": 30,
         "id": "perf-unwind",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-1",
         "priority": "DONE",
-        "ready_min": -208,
+        "ready_min": -209,
         "resource_class": "M",
-        "start_min": -208,
+        "start_min": -209,
         "state": "DONE",
         "title": "perf-unwind",
         "track_id": "jvm-performance",
         "track_title": "jvm-performance",
-        "window": "-3h28m -> -3h06m"
+        "window": "-3h29m -> -3h07m"
       },
       {
         "actual_min": 24,
-        "end_min": -184,
+        "end_min": -185,
         "est_min": 45,
         "id": "qual-unified",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-2",
         "priority": "DONE",
-        "ready_min": -208,
+        "ready_min": -209,
         "resource_class": "M",
-        "start_min": -208,
+        "start_min": -209,
         "state": "DONE",
         "title": "qual-unified",
         "track_id": "qual-consolidation",
         "track_title": "qual-consolidation",
-        "window": "-3h28m -> -3h04m"
+        "window": "-3h29m -> -3h05m"
       },
       {
         "actual_min": 26,
-        "end_min": -182,
+        "end_min": -183,
         "est_min": 35,
         "id": "pureth-pixel-unblock",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-3",
         "priority": "DONE",
-        "ready_min": -208,
+        "ready_min": -209,
         "resource_class": "M",
-        "start_min": -208,
+        "start_min": -209,
         "state": "DONE",
         "title": "pureth-pixel-unblock",
         "track_id": "pure-th",
         "track_title": "pure-th",
-        "window": "-3h28m -> -3h02m"
+        "window": "-3h29m -> -3h03m"
       },
       {
         "actual_min": 31,
-        "end_min": -177,
+        "end_min": -178,
         "est_min": 60,
         "id": "flag-cabal-pandoc",
         "is_critical": false,
         "is_past": true,
         "lane": "Local-4",
         "priority": "DONE",
-        "ready_min": -208,
+        "ready_min": -209,
         "resource_class": "M",
-        "start_min": -208,
+        "start_min": -209,
         "state": "DONE",
         "title": "flag-cabal-pandoc",
         "track_id": "flagship-apps",
         "track_title": "flagship-apps",
-        "window": "-3h28m -> -2h57m"
+        "window": "-3h29m -> -2h58m"
       },
       {
         "actual_min": 185,
@@ -2121,7 +2121,7 @@
         "window": "-0h04m -> +0h00m"
       }
     ],
-    "projected_done_utc": "2026-11-28 04:30 UTC",
+    "projected_done_utc": "2026-11-28 04:31 UTC",
     "slots": {
       "local_h": 1,
       "local_lm": 6,
@@ -2129,8 +2129,8 @@
     },
     "total_work_min": 2783
   },
-  "generated_utc": "2026-11-27 08:30 UTC",
-  "head": "5ce16812d",
+  "generated_utc": "2026-11-27 08:31 UTC",
+  "head": "1c26d7f35",
   "hourly_14d": {
     "2026-08-20T00": 0,
     "2026-08-20T01": 0,
@@ -4525,7 +4525,7 @@
     "2026-11-27T14": 14,
     "2026-11-27T15": 5,
     "2026-11-27T16": 6,
-    "2026-11-27T17": 5,
+    "2026-11-27T17": 6,
     "2026-11-27T18": 0,
     "2026-11-27T19": 0,
     "2026-11-27T20": 0,
@@ -6927,7 +6927,7 @@
     "2026-11-27T14": 14,
     "2026-11-27T15": 5,
     "2026-11-27T16": 6,
-    "2026-11-27T17": 5,
+    "2026-11-27T17": 6,
     "2026-11-27T18": 0,
     "2026-11-27T19": 0,
     "2026-11-27T20": 0,
@@ -9329,7 +9329,7 @@
     "2026-11-27T14": 14,
     "2026-11-27T15": 5,
     "2026-11-27T16": 6,
-    "2026-11-27T17": 5,
+    "2026-11-27T17": 6,
     "2026-11-27T18": 0,
     "2026-11-27T19": 0,
     "2026-11-27T20": 0,
@@ -9623,7 +9623,7 @@
       "hour": "2026-11-27T16"
     },
     {
-      "count": 5,
+      "count": 6,
       "hour": "2026-11-27T17"
     }
   ],
@@ -9835,6 +9835,15 @@
     "total": 10796
   },
   "recent_commits": [
+    {
+      "author": "Moritz Angermann",
+      "body": "",
+      "domain": "GEN",
+      "full_sha": "1c26d7f3589dc5a93920810b269ba57ddaf3f509",
+      "sha": "1c26d7f35",
+      "subject": "feat(dashboard): add live-parsed Open & Distant TODOs (UNSTARTED) section from TODO.md",
+      "when": "2026-11-27 17:30"
+    },
     {
       "author": "Moritz Angermann",
       "body": "",
@@ -10149,15 +10158,6 @@
       "sha": "f99e3e869",
       "subject": "feat(fold,22-1B): fold boot/metadata into driver, core-sem-cas into mstg",
       "when": "2026-11-27 13:24"
-    },
-    {
-      "author": "Moritz Angermann",
-      "body": "",
-      "domain": "GEN",
-      "full_sha": "04f4fb3609ddd647049a9b0170951980bcc0ad36",
-      "sha": "04f4fb360",
-      "subject": "test(dashboard): verify 5-segment forward-entry S-bend connectors in GanttZeroOverlapAndArrowsTest",
-      "when": "2026-11-27 13:26"
     }
   ],
   "remotes": {
@@ -11144,7 +11144,7 @@
   "worktrees": [
     {
       "ahead": 0,
-      "behind": 3,
+      "behind": 4,
       "branch": "feat/b26b-ghcd-pureth",
       "dirty": true,
       "head": "b7c1be510",
@@ -11156,7 +11156,7 @@
     },
     {
       "ahead": 4,
-      "behind": 20,
+      "behind": 21,
       "branch": "feat/b18-pixel-buckets",
       "dirty": true,
       "head": "6c51fb003",
@@ -11168,7 +11168,7 @@
     },
     {
       "ahead": 2,
-      "behind": 56,
+      "behind": 57,
       "branch": "feat/b17-canonical-and-th-cpp",
       "dirty": true,
       "head": "e41b41a5c",
@@ -11179,11 +11179,11 @@
       "task": "b26b_4a_finish_canonical_s3_llvm"
     },
     {
-      "ahead": 1,
-      "behind": 3,
+      "ahead": 2,
+      "behind": 4,
       "branch": "feat/b26b-w43-opt",
-      "dirty": true,
-      "head": "368f17da5",
+      "dirty": false,
+      "head": "6f01fbf86",
       "isolated": false,
       "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-wasmgc-jsffi",
       "running": true,
@@ -11192,7 +11192,7 @@
     },
     {
       "ahead": 11,
-      "behind": 597,
+      "behind": 598,
       "branch": "feat/dependent-haskell-slice1",
       "dirty": false,
       "head": "ff08e4772",
@@ -11204,7 +11204,7 @@
     },
     {
       "ahead": 1,
-      "behind": 1,
+      "behind": 2,
       "branch": "feat/dashboard-unstarted-todos",
       "dirty": false,
       "head": "9ffa205b1",
@@ -11216,7 +11216,7 @@
     },
     {
       "ahead": 0,
-      "behind": 40,
+      "behind": 41,
       "branch": "feat/lane31-mb-dotnet-qual",
       "dirty": false,
       "head": "800be44a8",
@@ -11228,7 +11228,7 @@
     },
     {
       "ahead": 0,
-      "behind": 30,
+      "behind": 31,
       "branch": "feat/lane35-pkgcas-cpp-ci",
       "dirty": false,
       "head": "588d889e4",
@@ -11240,7 +11240,7 @@
     },
     {
       "ahead": 0,
-      "behind": 328,
+      "behind": 329,
       "branch": "feat/s390x-ncg-v2",
       "dirty": false,
       "head": "90c5c8930",
@@ -11252,7 +11252,7 @@
     },
     {
       "ahead": 0,
-      "behind": 798,
+      "behind": 799,
       "branch": "feat/w22b-w23-w24-combined",
       "dirty": false,
       "head": "87686fa62",
@@ -11264,7 +11264,7 @@
     },
     {
       "ahead": 0,
-      "behind": 526,
+      "behind": 527,
       "branch": "detached",
       "dirty": false,
       "head": "6a581770e",
@@ -11276,7 +11276,7 @@
     },
     {
       "ahead": 1,
-      "behind": 294,
+      "behind": 295,
       "branch": "fix/nofib-inner-timer-no-javaagent",
       "dirty": false,
       "head": "c725f3055",
@@ -11288,7 +11288,7 @@
     },
     {
       "ahead": 1,
-      "behind": 458,
+      "behind": 459,
       "branch": "feat/jvm-sub2x-rts-bignum",
       "dirty": false,
       "head": "d711468d3",
@@ -11300,7 +11300,7 @@
     },
     {
       "ahead": 1,
-      "behind": 30,
+      "behind": 31,
       "branch": "feat/lane36-pureth-pixel-unblock",
       "dirty": false,
       "head": "1e27b725d",
@@ -11312,7 +11312,7 @@
     },
     {
       "ahead": 1,
-      "behind": 30,
+      "behind": 31,
       "branch": "feat/lane38-qual-unified-ghc",
       "dirty": false,
       "head": "54e118352",
@@ -11324,7 +11324,7 @@
     },
     {
       "ahead": 1,
-      "behind": 284,
+      "behind": 285,
       "branch": "feat/q3a-mstg-metamorphic-fuzzer",
       "dirty": false,
       "head": "e1715289f",
@@ -11336,7 +11336,7 @@
     },
     {
       "ahead": 1,
-      "behind": 30,
+      "behind": 31,
       "branch": "feat/lane39-perf-unwind-stress",
       "dirty": false,
       "head": "dae791eb6",
@@ -11348,7 +11348,7 @@
     },
     {
       "ahead": 5,
-      "behind": 809,
+      "behind": 810,
       "branch": "feat/w24-reconciled",
       "dirty": false,
       "head": "c7c0855bc",
@@ -11360,7 +11360,7 @@
     },
     {
       "ahead": 1,
-      "behind": 30,
+      "behind": 31,
       "branch": "feat/lane40-flagship-cabal-pandoc",
       "dirty": false,
       "head": "b3223f2ea",
@@ -11372,7 +11372,7 @@
     },
     {
       "ahead": 1,
-      "behind": 294,
+      "behind": 295,
       "branch": "feat/w41-07-optimistic-eval-v2",
       "dirty": false,
       "head": "5206bbe56",
@@ -11384,7 +11384,7 @@
     },
     {
       "ahead": 1,
-      "behind": 30,
+      "behind": 31,
       "branch": "feat/lane37-qual-flags-retire",
       "dirty": false,
       "head": "0315f5c30",
@@ -11396,7 +11396,7 @@
     },
     {
       "ahead": 1,
-      "behind": 458,
+      "behind": 459,
       "branch": "feat/intree-driver-mstg3-cutover",
       "dirty": false,
       "head": "d2359ddd8",

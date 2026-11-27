@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `5ce16812d` - master - Generated 2026-11-27 08:30 UTC.
+HEAD `1c26d7f35` - master - Generated 2026-11-27 08:31 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 18 dirs (97.2% retired)
 - TODO: 138 / 164 (84.1% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 209 commits / 24h; 22 worktrees tracked
+- Fleet: 210 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 209 commits; 7d: 636; 14d: 946; 28d: 1723; 56d: 4923; Since 2026-08-20: 7,419 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 210 commits; 7d: 637; 14d: 947; 28d: 1724; 56d: 4924; Since 2026-08-20: 7,420 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -97,6 +97,7 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `1c26d7f35` 2026-11-27 17:30 [GEN] feat(dashboard): add live-parsed Open & Distant TODOs (UNSTARTED) section from TODO.md
 - `5ce16812d` 2026-11-27 17:26 [GEN] chore(dashboard): full-scale horizontally scrollable taller Gantt + right-aligned SVG moon/sun theme button
 - `d3874bec5` 2026-11-27 17:09 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin optasm-j8 10,796-test run
 - `bb891203e` 2026-11-27 17:07 [STACKAGE] feat(gantt): self-calibrating model + afternoon calibration sync + record CLI
@@ -132,7 +133,6 @@ Capacity and priority: P0 unblockers: 3 slices (1 IN_FLIGHT, 2 READY_PARALLEL); 
 - `0ec88f94b` 2026-11-27 14:01 [PERF] feat(lane32): perf-bignum & perf-conc RTS fast-path verification & contention stress triad
 - `14108425f` 2026-11-27 13:36 [CAS/IR] chore(integrate): reconcile cas-ghc-lib docstring, remove got-info-table, pin 21b baseline
 - `f99e3e869` 2026-11-27 13:24 [CONSOLIDATION] feat(fold,22-1B): fold boot/metadata into driver, core-sem-cas into mstg
-- `04f4fb360` 2026-11-27 13:26 [GEN] test(dashboard): verify 5-segment forward-entry S-bend connectors in GanttZeroOverlapAndArrowsTest
 
 ## Dependency Graph
 
@@ -191,7 +191,7 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 20.0h (done ~2026-11-28 04:30 UTC); total work: 46.4h; effective parallelism: 2.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 20.0h (done ~2026-11-28 04:31 UTC); total work: 46.4h; effective parallelism: 2.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calibrated ETA ~14.7h.
 
@@ -215,6 +215,7 @@ Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calib
 
 ## Recent master Landings
 
+- `1c26d7f35` 2026-11-27 17:30 [GEN] feat(dashboard): add live-parsed Open & Distant TODOs (UNSTARTED) section from TODO.md
 - `5ce16812d` 2026-11-27 17:26 [GEN] chore(dashboard): full-scale horizontally scrollable taller Gantt + right-aligned SVG moon/sun theme button
 - `d3874bec5` 2026-11-27 17:09 [PIXEL] chore(testsuite): ingest darwin-3 jvm-temurin optasm-j8 10,796-test run
 - `bb891203e` 2026-11-27 17:07 [STACKAGE] feat(gantt): self-calibrating model + afternoon calibration sync + record CLI
@@ -250,7 +251,6 @@ Estimate calibration: 0.73x median actual/est over 41 samples (MAE 20.7m); calib
 - `0ec88f94b` 2026-11-27 14:01 [PERF] feat(lane32): perf-bignum & perf-conc RTS fast-path verification & contention stress triad
 - `14108425f` 2026-11-27 13:36 [CAS/IR] chore(integrate): reconcile cas-ghc-lib docstring, remove got-info-table, pin 21b baseline
 - `f99e3e869` 2026-11-27 13:24 [CONSOLIDATION] feat(fold,22-1B): fold boot/metadata into driver, core-sem-cas into mstg
-- `04f4fb360` 2026-11-27 13:26 [GEN] test(dashboard): verify 5-segment forward-entry S-bend connectors in GanttZeroOverlapAndArrowsTest
 
 ## Remote Hosts
 

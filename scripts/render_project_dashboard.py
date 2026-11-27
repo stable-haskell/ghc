@@ -3693,7 +3693,7 @@ def render_hourly_commits(ctx: dict) -> str:
     ty = top + grid_h + 10
     tick_cols: list[int] = [0]
     tick_cols += [k * 14 for k in range(1, (ncols + 13) // 14)
-                  if k * 14 < ncols - 1]
+                  if k * 14 <= ncols - 6]
     if ncols - 1 not in tick_cols:
         tick_cols.append(ncols - 1)
     for col in tick_cols:
