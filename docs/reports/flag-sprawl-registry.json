@@ -3978,7 +3978,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6454,
+          "line": 6469,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -4012,7 +4012,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6454,
+          "line": 6469,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -4040,7 +4040,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6454,
+          "line": 6469,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -5498,25 +5498,19 @@
         },
         {
           "file": "Makefile",
-          "line": 5964,
+          "line": 5979,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5973,
+          "line": 5988,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6001,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6020,
+          "line": 6016,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -5528,67 +5522,73 @@
         },
         {
           "file": "Makefile",
-          "line": 6422,
+          "line": 6050,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6430,
+          "line": 6437,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6438,
+          "line": 6445,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6446,
+          "line": 6453,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6462,
+          "line": 6461,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6470,
+          "line": 6477,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6478,
+          "line": 6485,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6486,
+          "line": 6493,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6494,
+          "line": 6501,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6502,
+          "line": 6509,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6510,
+          "line": 6517,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 6525,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -8718,7 +8718,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6833,
+          "line": 6848,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -8752,7 +8752,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6833,
+          "line": 6848,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -9482,43 +9482,43 @@
         },
         {
           "file": "Makefile",
-          "line": 5910,
+          "line": 5925,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5914,
+          "line": 5929,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5918,
+          "line": 5933,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5924,
+          "line": 5939,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5928,
+          "line": 5943,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5932,
+          "line": 5947,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5938,
+          "line": 5953,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -10984,13 +10984,13 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6091,
+          "line": 6106,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 6092,
+          "line": 6107,
           "role": "mention",
           "detail": "mention"
         },
@@ -11465,30 +11465,30 @@
       "test_refs": 20,
       "override_refs": 0,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java:180",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java:202",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java",
-          "line": 180,
+          "line": 202,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java",
-          "line": 182,
+          "line": 204,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java",
-          "line": 199,
+          "line": 221,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java",
-          "line": 216,
+          "line": 238,
           "role": "mention",
           "detail": "mention"
         },
@@ -13134,25 +13134,19 @@
         },
         {
           "file": "Makefile",
-          "line": 5964,
+          "line": 5979,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5973,
+          "line": 5988,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6001,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6020,
+          "line": 6016,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -13164,43 +13158,49 @@
         },
         {
           "file": "Makefile",
-          "line": 6422,
+          "line": 6050,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6430,
+          "line": 6437,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6438,
+          "line": 6445,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6446,
+          "line": 6453,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6462,
+          "line": 6461,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6470,
+          "line": 6477,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6478,
+          "line": 6485,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "Makefile",
+          "line": 6493,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -17070,7 +17070,7 @@
       "default": "false",
       "production_reads": 66,
       "production_mentions": 0,
-      "test_refs": 472,
+      "test_refs": 475,
       "override_refs": 296,
       "hot_reads": 66,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1630",
@@ -20824,8 +20824,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 382,
-      "override_refs": 290,
+      "test_refs": 401,
+      "override_refs": 306,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -23836,8 +23836,8 @@
       "default": "false",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 40,
-      "override_refs": 40,
+      "test_refs": 57,
+      "override_refs": 56,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -23897,10 +23897,34 @@
           "detail": "-D=true"
         },
         {
+          "file": "Makefile",
+          "line": 5562,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "Makefile",
+          "line": 5567,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "Makefile",
+          "line": 5572,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "jvm/rts/test/ghcjvm/rts/CardanoKernelCheck.java",
           "line": 40,
           "role": "override",
           "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/RtsAsyncBlackholeMVarChaosCheck.java",
+          "line": 83,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/test/ghcjvm/rts/RtsPinnedCafJmmLitmusCheck.java",
@@ -24023,62 +24047,38 @@
           "detail": "-D=true"
         },
         {
-          "file": "tests/foundation/test_rts_ffi_upcall_safepoint_triad.py",
+          "file": "tests/foundation/test_rts_async_blackhole_chaos_triad.py",
           "line": 364,
           "role": "override",
           "detail": "-D=true"
         },
         {
-          "file": "tests/foundation/test_rts_ffi_upcall_safepoint_triad.py",
-          "line": 431,
+          "file": "tests/foundation/test_rts_async_blackhole_chaos_triad.py",
+          "line": 444,
           "role": "override",
           "detail": "-D=true"
         },
         {
-          "file": "tests/foundation/test_rts_ffi_upcall_safepoint_triad.py",
-          "line": 449,
+          "file": "tests/foundation/test_rts_async_blackhole_chaos_triad.py",
+          "line": 462,
           "role": "override",
           "detail": "-D=true"
         },
         {
-          "file": "tests/foundation/test_rts_ffi_upcall_safepoint_triad.py",
-          "line": 512,
+          "file": "tests/foundation/test_rts_async_blackhole_chaos_triad.py",
+          "line": 474,
           "role": "override",
           "detail": "-D=true"
         },
         {
-          "file": "tests/foundation/test_rts_ffi_upcall_safepoint_triad.py",
-          "line": 529,
+          "file": "tests/foundation/test_rts_async_blackhole_chaos_triad.py",
+          "line": 535,
           "role": "override",
           "detail": "-D=true"
         },
         {
-          "file": "tests/foundation/test_rts_pinned_caf_jmm_triad.py",
-          "line": 390,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/foundation/test_rts_pinned_caf_jmm_triad.py",
-          "line": 492,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/foundation/test_rts_pinned_caf_jmm_triad.py",
-          "line": 510,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/foundation/test_rts_pinned_caf_jmm_triad.py",
-          "line": 577,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/foundation/test_rts_spark_gc_prof_stress_triad.py",
-          "line": 367,
+          "file": "tests/foundation/test_rts_conc_timer_fairness_triad.py",
+          "line": 445,
           "role": "override",
           "detail": "-D=true"
         }
