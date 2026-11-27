@@ -56,14 +56,18 @@ RESPONSE_SLACK_S = 30.0
 #: Compile-only runners whose stored verdicts may be reused from a
 #: matching ``way``/``commit`` shard doc. Run runners (``*_run``,
 #: ``compile_and_run``, ``warn_and_run``, ...) are deliberately absent:
-#: they always execute live.
+#: they always execute live. Names are the catalog ``r`` spellings
+#: (underscores); the old dashed ``backpack-compile`` spellings never
+#: matched a real runner.
 REUSABLE_COMPILE_RUNNERS = frozenset({
     "compile",
     "compile_fail",
     "multimod_compile",
     "multi_compile",
-    "backpack-compile",
-    "backpack-compile-fail",
+    "backpack_compile",
+    "backpack_compile_fail",
+    "backpack_typecheck",
+    "backpack_typecheck_fail",
 })
 
 

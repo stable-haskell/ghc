@@ -42,12 +42,18 @@ are reported ``SKIPPED:WAY_NA`` without invoking the compiler.
 Verdicts per test: PASS / FAIL:* / EXPECTED_BROKEN / UNEXPECTED_PASS /
 BLOCKED / SKIPPED. Runners this script cannot execute (ghci_script,
 makefile_test, unknown) are reported as ``BLOCKED:UNSUPPORTED_RUNNER``
--- never a faked PASS. Native-oracle compiles mirror upstream
+-- never a faked PASS. Backpack lanes (``backpack_compile``,
+``backpack_compile_fail``, ``backpack_run``, ``backpack_typecheck``,
+``backpack_typecheck_fail``) execute one ``<name>.bkp`` recipe via
+``ghc --backpack`` (``-o`` for run, ``-fno-code -fwrite-interface``
+for typecheck) with the same baseline/way/golden verdicts; compilers
+whose subset refuses ``--backpack`` (the JVM wrapper driver) fail
+honestly with the driver's own diagnostic. Native-oracle compiles mirror upstream
 ``testlib.simple_build``: single-module ``compile``/``compile_fail`` pass
-``-c`` (never link), multi-module runners pass ``--make`` with the top
+``-c`` (never link), multi-module runners pass ``--make`` with all the tops
 module, and every invocation carries the ``TEST_HC_OPTS`` baseline
 (``-fno-diagnostics-show-caret``,
-``-fprint-error-index-links=never``, ``-no-user-package-db``, ``-v0``,
+``-fprint-error-index-links=never``, ``-no-user-package-db``,
 ...). Compile-only runners verdict on compilation (plus the ``.stderr``
 golden when one exists, matched against compiler stdout+stderr combined
 per testlib.simple_build under the errmsg + whitespace normalizers); run
@@ -190,6 +196,12 @@ JVM_WRAPPER_OPT_FLAGS = {
 # ``-fprint-error-index-links=never`` GHC >= 9.8 emits source carets and
 # hyperlink footers that upstream ``.stderr`` goldens omit. ``-O0`` from
 # the shim is intentionally absent: optimization level is way-controlled.
+# ``-v0`` is likewise absent on purpose: upstream TEST_HC_OPTS carries no
+# verbosity flag (only the interactive ``TEST_HC_OPTS_INTERACTIVE``
+# variant adds ``-v0``), and testlib ``simple_build`` runs
+# ``--make`` multimod compiles at default verbosity -- upstream
+# ``.stderr`` goldens record the ``[N of M] Compiling`` progress lines,
+# which a blanket ``-v0`` would silence into STDERR_MISMATCH failures.
 NATIVE_BASELINE_FLAGS = [
     "-dcore-lint", "-dstg-lint", "-dcmm-lint",
     "-fno-dump-with-ways",
@@ -202,7 +214,6 @@ NATIVE_BASELINE_FLAGS = [
     "-fprint-error-index-links=never",
     "-Werror=compat",
     "-dno-debug-output",
-    "-v0",
 ]
 
 # Baseline GHC diagnostic/lint flags for JVM-wrapper targets
@@ -217,8 +228,9 @@ NATIVE_BASELINE_FLAGS = [
 # single tokens (``-f``/``-W``/``-d``) the driver passes through and GHC
 # validates. Driver-rejected shapes (``--make``, ``--target``/``--way``)
 # and native-only packaging flags (``-no-user-package-db``,
-# ``-rtsopts``, ``-v0``, ``-dcmm-lint``) stay out per INV-TEST-003 --
-# normalizers are not weakened to absorb the difference.
+# ``-rtsopts``, ``-dcmm-lint``) stay out per INV-TEST-003 --
+# normalizers are not weakened to absorb the difference.  (``-v0`` is in
+# neither baseline: upstream TEST_HC_OPTS carries no verbosity flag.)
 JVM_BASELINE_FLAGS = [
     "-fshow-warning-groups",
     "-fno-diagnostics-show-caret",
@@ -231,6 +243,87 @@ JVM_BASELINE_FLAGS = [
     "-dcore-lint",
     "-dstg-lint",
 ]
+
+# File-level and fragment-level ``extra_hc_opts`` resolution (upstream
+# ``executeSetups`` fidelity).  The catalog records only the per-test
+# ``hc`` line, but upstream also applies file-wide ``setTestOpts``
+# settings (``thisdir_settings`` runs before every per-test setup) and
+# the static halves of ``'<flags> ' + config.<dynamic>`` runner flag
+# concatenations.  Both are resolved here from the test's own ``.T``
+# file with :mod:`testsuite_t_parser` -- pure static extraction, never
+# executed, never guessed: anything dynamic resolves to nothing and the
+# catalog value is used unchanged.  The result is cached per ``.T``
+# file; an absent or unparsable file silently keeps catalog behavior.
+_SUITE_HC_CACHE: dict = {}
+
+
+def _t_file_suite(test: dict, ghcsource) -> tuple[list, dict] | None:
+    """Parse (and cache) the test's own ``.T`` file.
+
+    Returns ``(file_flags, by_name)`` where ``by_name`` maps test
+    names to their raw parser records (which carry ``args_src``,
+    ``exec`` fragments and ``em`` filters), or ``None`` when the
+    parser is unavailable or the file cannot be read. Results are
+    cached per ``.T`` path in :data:`_SUITE_HC_CACHE`.
+    """
+    try:
+        from testsuite_t_parser import parse_t_file as _parse_t_file
+    except Exception:  # noqa: BLE001 -- parser unavailable: catalog only
+        return None
+    key = str(test.get("f") or "")
+    if not key:
+        return None
+    hit = _SUITE_HC_CACHE.get(key)
+    if hit is None:
+        try:
+            parsed = _parse_t_file(
+                Path(ghcsource) / key,
+                t_relpath=key, suite_relpath=str(test.get("s", "")))
+        except Exception:  # noqa: BLE001 -- unreadable .T: catalog only
+            _SUITE_HC_CACHE[key] = None
+            return None
+        by_name = {}
+        for rec in parsed.records:
+            if rec.get("name"):
+                by_name.setdefault(rec["name"], rec)
+        _SUITE_HC_CACHE[key] = (list(parsed.file_hc_opts), by_name)
+        hit = _SUITE_HC_CACHE[key]
+    return hit
+
+
+def _t_file_test_record(test: dict, ghcsource) -> dict | None:
+    """The test's own parsed ``.T`` record (or ``None``).
+
+    The record carries the raw ``args_src`` runner-flags spelling
+    alongside the resolved ``exec`` fragments, so callers can tell a
+    static-fragment ``+`` concat or module-level name apart from a
+    plain string literal even when both resolve to the same tokens.
+    """
+    hit = _t_file_suite(test, ghcsource)
+    if hit is None:
+        return None
+    _file_flags, by_name = hit
+    return by_name.get(str(test.get("n", test.get("name", ""))))
+
+
+def _t_file_hc_opts(test: dict, ghcsource) -> tuple[list, list | None]:
+    """Return ``(file_flags, test_fragments)`` for *test*.
+
+    ``file_flags`` is the file-wide static ``extra_hc_opts`` list (in
+    source order, possibly empty).  ``test_fragments`` is the parser's
+    static per-test ``hc`` list, or ``None`` when the parser yields
+    nothing (or cannot run) so the caller keeps the catalog ``hc``.
+    """
+    hit = _t_file_suite(test, ghcsource)
+    if hit is None:
+        return [], None
+    file_flags, by_name = hit
+    rec = by_name.get(str(test.get("n", test.get("name", ""))))
+    if rec is None:
+        return list(file_flags), None
+    frags = list(rec.get("exec", {}).get("hc", []) or [])
+    return list(file_flags), (frags or None)
+
 
 # Suffixes of non-Haskell compilation units (testlib ``c_src``: C,
 # assembly, C--, objects, archives). The JVM-wrapper drivers accept
@@ -272,15 +365,37 @@ def jvm_entry_unique(hc_extra, entry, c_inputs, strip_entry_duplicates=True):
             and Path(t).suffix not in NON_HASKELL_UNIT_SUFFIXES]
 
 # Runners whose action is compilation only, success expected.
+# The ``backpack_*`` lanes mirror upstream ``testlib`` exactly: one
+# ``.bkp`` multi-unit recipe elaborated via ``ghc --backpack`` (see
+# ``backpack_argv``); ``_typecheck`` adds ``-fno-code
+# -fwrite-interface``, ``_run`` links with ``-o`` and executes.
 COMPILE_OK = {"compile", "multimod_compile", "multi_compile", "compile_and_link",
-              "compile-only", "compile_artifact"}
+              "compile-only", "compile_artifact",
+              "backpack_compile", "backpack_typecheck"}
 # Runners whose action is compilation only, failure expected.
 COMPILE_FAIL = {"compile_fail", "multimod_compile_fail", "multi_compile_fail",
-                "compile-fail"}
+                "compile-fail",
+                "backpack_compile_fail", "backpack_typecheck_fail"}
 # Runners whose action is compile then execute the linked program.
 RUNNERS_RUN = {"compile_and_run", "multimod_compile_and_run",
-               "multi_compile_and_run", "warn_and_run", "run", "compile_run"}
+               "multi_compile_and_run", "warn_and_run", "run", "compile_run",
+               "backpack_run"}
 COMPILE_ONLY = COMPILE_OK  # legacy alias
+
+#: Every upstream ``testlib`` Backpack lane the matrix executes (the
+#: ``cabal``/``makefile_test``/``run_command`` Backpack entries stay
+#: ``BLOCKED:UNSUPPORTED_RUNNER``: they need cabal or make, not just
+#: ``ghc --backpack``).
+BACKPACK_RUNNERS = frozenset({
+    "backpack_compile", "backpack_compile_fail", "backpack_run",
+    "backpack_typecheck", "backpack_typecheck_fail",
+})
+#: Backpack lanes whose verdict is compile-only (eligible for
+#: ``--reuse-compile-from`` via :mod:`testsuite_warm_worker`).
+BACKPACK_COMPILE_ONLY = frozenset({
+    "backpack_compile", "backpack_compile_fail",
+    "backpack_typecheck", "backpack_typecheck_fail",
+})
 
 
 # --------------------------------------------------------------------------
@@ -608,22 +723,30 @@ def apply_shard(tests: list[dict], shard: str | None) -> list[dict]:
 
 def run_bounded(argv: list[str], cwd: Path, timeout: int,
                 stdin_data: bytes | None = None,
-                env: dict | None = None) -> tuple[int | None, str, str]:
+                env: dict | None = None,
+                merge_stderr: bool = False) -> tuple[int | None, str, str]:
     """Run argv; kill the whole process group on timeout. Returns (rc, out, err).
 
     ``rc`` is 124 on timeout (never raises), ``None`` when the process
-    could not be spawned.
+    could not be spawned. With ``merge_stderr``, the child stderr is
+    redirected into stdout (``stderr=subprocess.STDOUT``, as upstream
+    ``testlib.simple_build`` does for every compile) so ``out`` carries
+    both streams in write order and ``err`` is empty; without it the
+    streams stay split for the run-phase goldens, which compare them
+    separately.
     """
     try:
         proc = subprocess.Popen(
             argv, cwd=str(cwd), stdin=subprocess.PIPE if stdin_data else None,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
             env=env, start_new_session=True)
     except OSError as exc:
         return None, "", f"spawn failed: {exc}"
     try:
         out_b, err_b = proc.communicate(input=stdin_data, timeout=timeout)
-        return proc.returncode, normalize_output(out_b or b""), normalize_output(err_b or b"")
+        return (proc.returncode, normalize_output(out_b or b""),
+                normalize_output(err_b or b"") if not merge_stderr else "")
     except subprocess.TimeoutExpired:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -633,7 +756,8 @@ def run_bounded(argv: list[str], cwd: Path, timeout: int,
             out_b, err_b = proc.communicate(timeout=10)
         except Exception:  # noqa: BLE001
             return 124, "", f"timeout after {timeout}s"
-        return 124, normalize_output(out_b or b""), normalize_output(err_b or b"")
+        return (124, normalize_output(out_b or b""),
+                normalize_output(err_b or b"") if not merge_stderr else "")
 
 
 # --------------------------------------------------------------------------
@@ -664,13 +788,37 @@ def suite_dir_of(ghcsource: Path, test: dict) -> Path:
 
 
 def _resolve_in(suite_dir: Path, stem: str) -> str | None:
-    """Resolve a module stem or filename to a suite-relative filename."""
+    """Resolve a module stem or filename to a suite-relative filename.
+
+    ``.bkp`` resolves alongside ``.hs``/``.lhs`` so Backpack lanes
+    stage ``<name>.bkp`` by stem exactly like single-module lanes
+    stage ``<name>.hs`` (the prefix scan below would usually find it
+    anyway, but stem resolution is exact where the scan is approximate
+    -- e.g. ``bkp1`` must not resolve to ``bkp10.bkp``).
+    """
     if stem.endswith((".hs", ".lhs", ".bkp")):
         return stem if (suite_dir / stem).is_file() else None
-    for ext in (".hs", ".lhs"):
+    for ext in (".hs", ".lhs", ".bkp"):
         if (suite_dir / f"{stem}{ext}").is_file():
             return f"{stem}{ext}"
     return None
+
+
+def _split_top_modules(mm) -> list[str]:
+    """Whitespace-separated multimod tops, in ``.T`` order, deduplicated.
+
+    Upstream ``multimod_compile`` passes its ``top_mod`` argument verbatim
+    to ``--make`` and several suites name several roots there (``'I.hs
+    K.hs'``, ``'O.hs N.hs'``, ``'T23944 T23944A'``).  The catalog records
+    the verbatim string, so the split happens here -- one general rule
+    over the data, never per-test.
+    """
+    seen, out = set(), []
+    for tok in str(mm or "").split():
+        if tok not in seen:
+            seen.add(tok)
+            out.append(tok)
+    return out
 
 
 def stage_sources(suite_dir: Path, test: dict, staging: Path,
@@ -700,8 +848,8 @@ def stage_sources(suite_dir: Path, test: dict, staging: Path,
         resolved = _resolve_in(suite_dir, stem)
         if resolved and resolved not in wanted:
             wanted.append(resolved)
-    top = str(test.get("mm") or test.get("top_module", "") or "")
-    if top:
+    for top in _split_top_modules(
+            test.get("mm") or test.get("top_module", "")):
         resolved = _resolve_in(suite_dir, top)
         if resolved and resolved not in wanted:
             wanted.append(resolved)
@@ -993,26 +1141,60 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
         staged = stage_sources(suite_dir, test, scratch, ghcsource)
         name = str(test.get("n", test.get("name", "")))
         hs_staged = [s for s in staged if s.suffix in (".hs", ".lhs")]
+        bkp_staged = [s for s in staged if s.suffix == ".bkp"]
+        is_backpack = runner in BACKPACK_RUNNERS
+        # Test-level extra flags and extra run opts ("ro"). File-wide
+        # ``setTestOpts`` flags and static fragments of dynamic
+        # ``'<flags> ' + config.*`` concatenations resolve from the
+        # test's own ``.T`` file (see ``_t_file_hc_opts``): file flags
+        # first, exactly as upstream ``executeSetups`` orders them,
+        # then the per-test flags -- parser fragments when the ``.T``
+        # states them, else the catalog line unchanged. For
+        # non-compile runners (ghci_script, ...) "hc" may name a
+        # script instead of flags, but those runners never reach argv
+        # construction (BLOCKED above).
+        file_flags, test_frags = _t_file_hc_opts(test, ghcsource)
+        file_flags = [str(x) for frag in file_flags for x in frag.split()]
+        if test_frags is None:
+            test_frags = [str(x) for x in ((test.get("hc") or "").split()
+                                           if isinstance(test.get("hc"), str)
+                                           else [])]
+        else:
+            test_frags = [str(x) for frag in test_frags for x in frag.split()]
+        hc_extra = file_flags + test_frags
         # Non-Haskell compiler inputs (testlib c_src: .c/.s/.cmm/.o) are
         # staged verbatim and passed to GHC, which drives gcc/as for them.
-        # Files already named positionally in hc_extra are not duplicated.
-        # Arch-variant inputs (CallConv_x86_64.s vs CallConv_aarch64.s,
-        # selected upstream via when(arch(...))) are filtered to the host.
-        hc_names = set((test.get("hc") or "").split()
-                       if isinstance(test.get("hc"), str) else [])
+        # Files already named positionally in the resolved hc_extra are
+        # not duplicated. Arch-variant inputs (CallConv_x86_64.s vs
+        # CallConv_aarch64.s, selected upstream via when(arch(...)))
+        # are filtered to the host.
+        hc_names = set(hc_extra)
         c_inputs = [s for s in staged
                     if s.suffix in (".c", ".s", ".S", ".cmm", ".o", ".a")
                     and s.name not in hc_names
                     and _arch_match(s.name)]
-        if not hs_staged:
+        if is_backpack and not bkp_staged:
+            return done("SKIPPED", "SKIPPED:MISSING_BACKPACK_RECIPE staging found no .bkp")
+        if not hs_staged and not (is_backpack and bkp_staged):
             return done("SKIPPED", "SKIPPED:NO_HASKELL_SOURCE staging found no .hs/.lhs")
-        # Test-level extra flags (catalog "hc") and extra run opts ("ro").
-        # Naive whitespace split; dynamic forms stay unexpanded and are
-        # ignored. For non-compile runners (ghci_script, ...) "hc" may name
-        # a script instead of flags, but those runners never reach argv
-        # construction (BLOCKED above).
-        hc_extra = [str(x) for x in ((test.get("hc") or "").split()
-                                     if isinstance(test.get("hc"), str) else [])]
+
+        def backpack_recipe() -> Path | None:
+            """The staged ``.bkp`` recipe this Backpack lane elaborates.
+
+            Upstream ``testlib.simple_build`` derives the recipe from the
+            test name (``add_suffix(name, 'bkp')``), so the stem-matched
+            recipe wins deterministically even when the prefix scan
+            staged similarly-named siblings (``bkp1`` beside
+            ``bkp10.bkp``). A lone recipe covers hand-staged trees;
+            anything else is missing data, never a guess.
+            """
+            for s in bkp_staged:
+                if s.stem == name:
+                    return s
+            if len(bkp_staged) == 1:
+                return bkp_staged[0]
+            return None
+
         ro_extra = [str(x) for x in ((test.get("ro") or "").split()
                                      if isinstance(test.get("ro"), str) else [])]
         has_stdin, ignore_stdout, ignore_stderr, combined = io_flags(test)
@@ -1024,28 +1206,43 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                     return s
             return hs_staged[0]
 
-        def top_source() -> Path | None:
-            """The multi-module top file (catalog "mm"), if it was staged."""
-            top = str(test.get("mm") or test.get("top_module", "") or "")
-            if not top:
-                return None
-            for s in hs_staged:
-                if s.name == top or s.stem == top or s.stem == Path(top).stem:
-                    return s
-            return None
+        def top_sources() -> list[Path]:
+            """Every staged multi-module top file, in ``.T`` order.
 
-        def extra_mod_sources(exclude: Path | None) -> list[Path]:
+            Upstream ``multimod_compile`` hands all whitespace-separated
+            tops to one ``--make`` invocation; the catalog records them
+            as one verbatim string, split here by
+            :func:`_split_top_modules`.
+            """
+            out = []
+            for tok in _split_top_modules(
+                    test.get("mm") or test.get("top_module", "")):
+                for s in hs_staged:
+                    if (s.name == tok or s.stem == tok
+                            or s.stem == Path(tok).stem):
+                        if s not in out:
+                            out.append(s)
+                        break
+            return out
+
+        def top_source() -> Path | None:
+            """The first staged multi-module top (the JVM single entry)."""
+            tops = top_sources()
+            return tops[0] if tops else None
+
+        def extra_mod_sources(excludes) -> list[Path]:
             mc = test.get("mc")
             mods: list[str] = []
             if isinstance(mc, list):
                 mods = [str(m) for m in mc if m]
             elif isinstance(mc, str) and mc:
                 mods = [mc]
+            excluded = set(excludes or ())
             out = []
             for mod in mods:
                 for s in hs_staged:
                     if s.name == mod or s.stem == mod or s.stem == Path(mod).stem:
-                        if s != exclude and s not in out:
+                        if s not in excluded and s not in out:
                             out.append(s)
             return out
 
@@ -1163,7 +1360,63 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                 argv += ["-c"]
             return argv
 
-        def run_compile(argv: list[str]) -> tuple[int | None, str, str] | dict:
+        def backpack_argv(recipe: Path, link: bool,
+                          typecheck_only: bool) -> list[str]:
+            """Build the ``--backpack`` compile argv for one recipe.
+
+            Mirrors upstream ``testlib.simple_build`` with
+            ``backpack=True`` exactly: ``{compiler} {to_do} {recipe}
+            {flags} {extra_hc_opts} -outputdir {name}.out`` where
+            ``to_do`` is ``--backpack`` (compile), ``-fno-code
+            -fwrite-interface`` added for ``_typecheck``, or ``-o
+            {prog} --backpack`` (run). ``{flags}`` is the matrix way
+            pair plus the harness baseline, exactly like every other
+            lane; the recipe's own ``.bkp`` text carries the
+            indefinite-module instantiation, so no ``--make`` tops,
+            module lists, or entry guessing apply -- one general rule
+            over the runner, never per-test.
+
+            JVM-wrapper compilers receive the same general shape: the
+            driver's documented single-``.hs`` subset refuses
+            ``--backpack`` with exit 2, which the verdict path below
+            reports honestly (``FAIL:COMPILE`` with the driver's own
+            diagnostic) -- never a fabricated ``PASS`` and never a
+            silent skip.
+            """
+            outdir = f"{name}.out"
+            if native:
+                argv = ([args.compiler] + baseline + way_flags)
+            else:
+                argv = ([args.compiler]
+                        + JVM_WRAPPER_OPT_FLAGS.get(way, [])
+                        + JVM_BASELINE_FLAGS)
+            # Never pass the recipe twice: a catalog ``hc`` token
+            # naming the recipe (exact file or bare stem, the native
+            # no-double-source rule) is dropped, while real flags and
+            # distinct files ride along.
+            hc_unique = [t for t in hc_extra
+                         if t != recipe.name
+                         and (Path(t).suffix != "" or t != recipe.stem)]
+            argv += hc_unique
+            if typecheck_only:
+                argv += ["-fno-code", "-fwrite-interface"]
+            if link:
+                argv += ["-o", prog_name]
+            argv += ["--backpack", recipe.name,
+                     "-outputdir", outdir]
+            if native:
+                argv += [p.name for p in c_inputs]
+            return argv
+
+        def run_compile(argv: list[str],
+                        merge_stderr: bool = False) -> tuple[int | None, str, str] | dict:
+            # ``merge_stderr`` is the Backpack compile-phase contract
+            # (progress to stdout, diagnostics to stderr, merged in
+            # write order exactly like upstream ``testlib``); every
+            # other lane keeps split streams. The warm route serves
+            # only non-native targets, whose drivers refuse
+            # ``--backpack`` with a short diagnostic either way, so
+            # merging applies to the cold path that produces goldens.
             env = {"TMPDIR": str(scratch), "HOME": str(scratch),
                    "PATH": os.environ.get("PATH", "")}
             pool = getattr(args, "warm_pool", None)
@@ -1186,7 +1439,8 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                                                args.test_timeout, env=env)
             else:
                 rc, out, err = run_bounded(argv, scratch, args.test_timeout,
-                                           env=env)
+                                           env=env,
+                                           merge_stderr=merge_stderr)
             if rc is None:
                 return done("BLOCKED", f"BLOCKED:SPAWN_FAILED {err}")
             if rc == 124:
@@ -1196,16 +1450,40 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
             return (rc, out, err)
 
         # -- compile action(s) --
+        # Every whitespace-separated ``mm`` top rides the single
+        # upstream ``--make`` invocation (``testlib.simple_build``
+        # passes ``top_mod`` verbatim: ``'I.hs K.hs'``,
+        # ``'T23944 T23944A'``).
+        tops = top_sources()
+        # Single-top spelling for the ``bare_top`` rule inside
+        # ``ghc_compile_argv``: the first staged top, or ``None`` when
+        # there is none. Multi-top invocations never go bare (the rule
+        # itself requires exactly one source equal to this top).
         top = top_source()
-        multi = top is not None or bool(extra_mod_sources(None))
+        multi = bool(tops) or bool(extra_mod_sources(set(tops)))
         if runner in COMPILE_FAIL or runner in COMPILE_OK:
             link = runner in ("compile_and_link", "compile_artifact")
-            if multi:
+            if is_backpack:
+                # Backpack recipes are self-contained multi-unit texts:
+                # one ``ghc --backpack`` elaboration, never ``--make``
+                # tops or helper precompiles.
+                recipe = backpack_recipe()
+                if recipe is None:
+                    return done("SKIPPED",
+                                "SKIPPED:MISSING_BACKPACK_RECIPE "
+                                "no <name>.bkp staged")
+                res = run_compile(backpack_argv(
+                    recipe, link=False,
+                    typecheck_only=runner in ("backpack_typecheck",
+                                              "backpack_typecheck_fail")),
+                    merge_stderr=True)
+            elif multi:
                 # Mirror testlib extras_build: precompile helper modules
-                # with -c, then --make the top (or -c the primary source
+                # with -c, then --make the tops (or -c the primary source
                 # when no top module is recorded).
                 prim = primary_source()
-                for mod_src in extra_mod_sources(top or prim):
+                for mod_src in extra_mod_sources(
+                        set(tops) if tops else {prim}):
                     res = run_compile(ghc_compile_argv("-c", [mod_src], False))
                     if isinstance(res, dict):
                         return res
@@ -1215,10 +1493,10 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                         return done("FAIL:COMPILE",
                                     f"helper {mod_src.name}: {snippet(tail.strip(), 200)}",
                                     actual_exit=res[0])
-                if top is not None:
+                if tops:
                     # Compile-only --make carries no -o: non-Main tops
                     # compile to .o/.hi without linking, like upstream.
-                    res = run_compile(ghc_compile_argv("--make", [top], False))
+                    res = run_compile(ghc_compile_argv("--make", list(tops), False))
                 else:
                     res = run_compile(ghc_compile_argv("-c", [prim], False))
             else:
@@ -1230,9 +1508,22 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
             rc, out, err = res
         else:
             # -- run runners: link the program --
-            if multi:
+            if is_backpack:
+                # Upstream ``compile_and_run__`` with ``backpack=True``:
+                # ``-o <name> --backpack`` links the recipe's ``Main``
+                # unit, then the program executes below like any run.
+                recipe = backpack_recipe()
+                if recipe is None:
+                    return done("SKIPPED",
+                                "SKIPPED:MISSING_BACKPACK_RECIPE "
+                                "no <name>.bkp staged")
+                res = run_compile(backpack_argv(recipe, link=True,
+                                                typecheck_only=False),
+                                merge_stderr=True)
+            elif multi:
                 prim = primary_source()
-                for mod_src in extra_mod_sources(top or prim):
+                for mod_src in extra_mod_sources(
+                        set(tops) if tops else {prim}):
                     res = run_compile(ghc_compile_argv("-c", [mod_src], False))
                     if isinstance(res, dict):
                         return res
@@ -1242,7 +1533,7 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                         return done("FAIL:COMPILE",
                                     f"helper {mod_src.name}: {snippet(tail.strip(), 200)}",
                                     actual_exit=res[0])
-                link_srcs = [top] if top is not None else [prim]
+                link_srcs = list(tops) if tops else [prim]
                 res = run_compile(ghc_compile_argv("--make", link_srcs, True))
             else:
                 # Plain link of the single primary source (no -c/--make

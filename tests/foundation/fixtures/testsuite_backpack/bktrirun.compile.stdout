@@ -1,0 +1,9 @@
+[1 of 2] Processing p-impls
+  Instantiating p-impls
+  [1 of 2] Compiling P                ( p-impls/P.hs, bktrirun.out/p-impls/P.o )
+  [2 of 2] Compiling Q                ( p-impls/Q.hs, bktrirun.out/p-impls/Q.o )
+[2 of 2] Processing main
+  Instantiating main
+  [1 of 1] Including p-impls
+  [1 of 2] Compiling Main             ( main/Main.hs, bktrirun.out/main/Main.o )
+  [2 of 2] Linking bktrirun

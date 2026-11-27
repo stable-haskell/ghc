@@ -1,0 +1,7 @@
+[1 of 2] Processing q
+  Instantiating q
+  [1 of 1] Compiling H                ( q/H.hs, bktricompile.out/q/H.o )
+[2 of 2] Processing r
+  Instantiating r
+  [1 of 1] Including q
+  [1 of 1] Compiling R                ( r/R.hs, bktricompile.out/r/R.o )

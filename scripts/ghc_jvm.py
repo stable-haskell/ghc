@@ -486,6 +486,20 @@ _FRONTEND_VALUE_FLAGS = frozenset({
 # is); a lone ``-RTS`` closes no bracket and GHC accepts it.
 _FRONTEND_LONE_FLAGS = frozenset({"-I", "-i", "-D", "-U", "-RTS"})
 
+# Bare ``-opt<phase>`` flags (GHC ``HasArg``: ``-optc arg`` or glued
+# ``-optcarg``, plus the ``=``-joined spelling). The set mirrors
+# ``compiler/GHC/Driver/Session.hs`` (``optlm``, ``optlo``,
+# ``optlc``, ``optlas``, ``opti``, ``optL``, ``optP``, ``optJSP``,
+# ``optCmmP``, ``optF``, ``optc``, ``optcxx``, ``opta``, ``optl``,
+# ``optwindres``). A token exactly equal to one of these takes a
+# separate value; anything longer (e.g. ``-optc-Wno-implicit``) is
+# the glued ``HasArg`` spelling and rides whole, consuming nothing.
+_OPT_BARE_FLAGS = frozenset({
+    "-optlm", "-optlo", "-optlc", "-optlas", "-opti", "-optL",
+    "-optP", "-optJSP", "-optCmmP", "-optF", "-optc", "-optcxx",
+    "-opta", "-optl", "-optwindres",
+})
+
 _VERBOSITY_RE = re.compile(r"-v([0-9]+)$")
 
 
@@ -572,10 +586,12 @@ def extract_frontend_passthrough(argv: list[str]) -> tuple[list[str], list[str],
             # downstream phase; the value rides along verbatim --
             # literally like GHC (``-optc -O2`` keeps its dash-led
             # value; the frontend validates it; inert under
-            # ``-no-link``). ``HasArg`` also accepts the ``=``-joined
-            # spelling (``-optc=-O2``), which rides whole and
-            # consumes nothing further.
-            if "=" in tok:
+            # ``-no-link``). GHC ``HasArg`` also accepts the glued
+            # (``-optc-Wno-implicit``) and ``=``-joined
+            # (``-optc=-O2``) spellings, which ride whole and consume
+            # nothing further; only the bare flag takes a separate
+            # value token.
+            if "=" in tok or tok not in _OPT_BARE_FLAGS:
                 extra.append(tok)
                 i += 1
                 continue

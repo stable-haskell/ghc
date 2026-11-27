@@ -326,13 +326,15 @@ class ReuseGuardTest(unittest.TestCase):
 
     def test_only_non_run_runners_are_reusable(self):
         for good in ("compile", "compile_fail", "multimod_compile",
-                     "multi_compile", "backpack-compile",
-                     "backpack-compile-fail"):
+                     "multi_compile", "backpack_compile",
+                     "backpack_compile_fail", "backpack_typecheck",
+                     "backpack_typecheck_fail"):
             self.assertTrue(warm.is_reusable_runner(good), good)
         for bad in ("compile_and_run", "multimod_compile_and_run",
                     "multi_compile_and_run", "warn_and_run", "run",
                     "compile_run", "compile_and_link", "ghci_script", "",
-                    "compile_fail_extra"):
+                    "compile_fail_extra", "backpack_run",
+                    "backpack-compile", "backpack-compile-fail"):
             self.assertFalse(warm.is_reusable_runner(bad), bad)
 
 

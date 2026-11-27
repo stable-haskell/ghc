@@ -24,22 +24,47 @@ followed by the record's own opts sources).
 
 Each record also carries a compact ``exec`` summary with short keys:
 
-``a`` runner action, ``hc`` static extra-HC opts, ``ro`` static extra
-run opts, ``ec`` expected exit code (or ``None``), ``io`` stdio flags,
-``ef`` static extra-files, ``multimod`` / ``multi_compile`` static module
-specs (or ``None``), ``c_src`` C/Cmm sources (mirrors ``c_sources``),
-``goldens`` implied stdout/stderr golden tokens plus explicit
-``*.stdout``/``*.stderr`` constants referenced by the call, ``em``
-static ``testlib`` errmsg normalisers (``grep_errmsg``/``check_errmsg``/
-``multiline_grep_errmsg``) applied to both expected and actual output,
-and ``wl`` static ``only_ways``/``omit_ways`` restrictions. Suite-local
-string bindings (``overlapping_incomplete = '...'``) resolve in ``hc``
-positions; anything dynamic stays unclaimed rather than guessed.
+``a`` runner action, ``hc`` static extra-HC opts (a fully static value
+-- constants, suite-local names, constant ``+`` chains -- resolves to the
+single joined string; otherwise the static fragments of a
+``+``-concatenated flag string ride while a dynamic half is dropped,
+never guessed, with module-level string-constant names resolved to their
+bound fragments), ``ro`` static extra run opts, ``ec`` expected exit
+code (or ``None``), ``io`` stdio flags, ``ef`` static extra-files,
+``multimod`` / ``multi_compile`` static module specs (or ``None``),
+``backpack`` static recipe record (or ``None``: ``mode`` names the
+upstream ``testlib`` lane -- ``backpack_compile`` /
+``backpack_compile_fail`` / ``backpack_run`` / ``backpack_typecheck`` /
+``backpack_typecheck_fail`` -- whose single flags operand rides ``hc``
+while the recipe itself is always ``<test-name>.bkp`` elaborated via
+``ghc --backpack`` with ``-outputdir <test-name>.out``),
+``c_src`` C/Cmm sources (mirrors ``c_sources``), ``goldens`` implied
+stdout/stderr golden tokens plus explicit ``*.stdout``/``*.stderr``
+constants referenced by the call, ``em`` static ``testlib`` errmsg
+normalisers (``grep_errmsg``/``check_errmsg``/``multiline_grep_errmsg``)
+applied to both expected and actual output, and ``wl`` static
+``only_ways``/``omit_ways`` restrictions. Suite-local string bindings
+(``overlapping_incomplete = '...'``) resolve in ``hc`` positions;
+anything dynamic stays unclaimed rather than guessed.
+
+``file_hc_opts`` (on the parsed file and merged into every record)
+carries the file-wide static ``extra_hc_opts`` fragments from
+unconditional top-level ``setTestOpts`` -- direct
+``extra_hc_opts('<flags>')`` forms and helper-indirect
+``opts.extra_hc_opts = '<flags>'`` assignments resolved through the
+named module-level helper.  Dynamic contributions resolve to nothing,
+never to a guess, and file flags precede test flags exactly as upstream
+``executeSetups`` orders them.
 
 Golden implication is conservative and documented, not filesystem
-verified: run-family runners imply ``stdout``, ``compile_fail``-family
-runners imply ``stderr``; ``ignore_stdout``/``ignore_stderr`` suppress the
-matching token; ``makefile_test``/``run_command`` imply nothing (custom
+verified: run-family runners (``compile_and_run`` via its ``and_run``
+substring, plus ``backpack_run`` which carries no such substring) imply
+``stdout``; ``compile_fail``-family runners (plus ``typecheck_fail``,
+which likewise carries no ``compile_fail`` substring) imply ``stderr``;
+plain ``compile`` / ``typecheck`` success lanes imply nothing (their
+``.stderr`` goldens, when present, are compared by the matrix runner
+itself). ``ignore_stdout``/``ignore_stderr`` suppress the matching
+token; ``makefile_test``/``run_command`` imply nothing (custom
 harness).  Use :func:`classify_c_source_file` when filesystem checks of
 the test directory are wanted.
 
@@ -150,6 +175,23 @@ def _const_int(node):
     return None
 
 
+def _loop_shadowed(tree):
+    """Names rebound as loop/comprehension targets.
+
+    A module-level name reused as a ``for``/comprehension target is
+    rebound at runtime, so neither the strict resolver (see
+    :func:`_module_string_env`) nor the fragment table (see
+    :func:`_collect_string_consts`) may treat it as a reliable constant.
+    """
+    shadowed = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.For) and isinstance(node.target, ast.Name):
+            shadowed.add(node.target.id)
+        elif isinstance(node, ast.comprehension) and isinstance(node.target, ast.Name):
+            shadowed.add(node.target.id)
+    return shadowed
+
+
 def _module_string_env(tree):
     """Map suite-local names bound once to a static string literal.
 
@@ -171,12 +213,7 @@ def _module_string_env(tree):
             if (isinstance(stmt.value, ast.Constant)
                     and isinstance(stmt.value.value, str)):
                 values[name] = stmt.value.value
-    shadowed = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.For) and isinstance(node.target, ast.Name):
-            shadowed.add(node.target.id)
-        elif isinstance(node, ast.comprehension) and isinstance(node.target, ast.Name):
-            shadowed.add(node.target.id)
+    shadowed = _loop_shadowed(tree)
     return {n: v for n, v in values.items()
             if counts.get(n) == 1 and n not in shadowed}
 
@@ -295,6 +332,63 @@ def _static_str_list(node):
                 return None
             vals.append(s)
         return vals
+    return None
+
+
+def _collect_string_consts(tree):
+    """Module-level string constants, in source order (``name -> fragments``).
+
+    A ``NAME = '<flags>'`` assignment (or a constant-folded ``+`` chain,
+    possibly referencing earlier constants) binds statically; anything
+    dynamic -- a call, attribute, subscript, or unknown name -- poisons
+    the name so it never resolves.  Only plain ``Assign`` statements
+    with a single ``Name`` target participate; the table mirrors what a
+    reader sees without executing anything.  Names rebound as
+    loop/comprehension targets never bind here (see
+    :func:`_loop_shadowed`): the loop rebinds them at runtime, so they
+    are never reliable constants.
+    """
+    shadowed = _loop_shadowed(tree)
+    consts: dict = {}
+    for stmt in getattr(tree, "body", []):
+        if not (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
+                and isinstance(stmt.targets[0], ast.Name)):
+            continue
+        name = stmt.targets[0].id
+        if name in shadowed:
+            consts.pop(name, None)
+            continue
+        frags = _static_str_fragments(stmt.value, consts)
+        if frags is None:
+            consts.pop(name, None)
+        else:
+            consts[name] = list(frags)
+    return consts
+
+
+def _static_str_fragments(node, consts=None):
+    """Static string fragments of *node*, in source order.
+
+    A plain string constant yields its value; a ``+`` concatenation yields
+    the stated fragments of each side in order, e.g. ``'-v0 '`` from
+    ``'-v0 ' + config.way_flags``.  A module-level string-constant name
+    (see :func:`_collect_string_consts`) resolves to its bound fragments.
+    Any other dynamic side (attribute access, call, unknown name, ...)
+    contributes nothing: the unknown part is never guessed, only the
+    stated fragments are kept.  A node with no static part at all yields
+    ``None``.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, ast.Name) and consts is not None:
+        found = consts.get(node.id)
+        return list(found) if found is not None else None
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _static_str_fragments(node.left, consts) or []
+        right = _static_str_fragments(node.right, consts) or []
+        if not left and not right:
+            return None
+        return left + right
     return None
 
 
@@ -418,15 +512,21 @@ def _call_name(node):
     return None
 
 
-def _exec_summary(runner, setup_node, call_node, c_sources, env=None):
+def _exec_summary(runner, setup_node, call_node, c_sources, env=None,
+                  consts=None):
     """Build the compact ``exec`` summary for one ``test()`` call.
 
     Pure static extraction; dynamic (non-constant) values become ``None``
     rather than guessing.  See the module docstring for key meanings.
     *env* resolves suite-local flag/name bindings (see
-    :func:`_module_string_env`); pass ``{}`` when unknown.
+    :func:`_module_string_env`); pass ``{}`` when unknown.  *consts*
+    maps module-level string constants to fragments (see
+    :func:`_collect_string_consts`); a fully static ``hc`` value resolves
+    to the single joined string first, otherwise static ``+`` fragments
+    ride via *consts*.
     """
     env = env or {}
+    consts = consts or {}
     hc_parts = []
     ro_parts = []
     exit_code = None
@@ -452,9 +552,17 @@ def _exec_summary(runner, setup_node, call_node, c_sources, env=None):
             continue
         fname = _call_name(item)
         if fname == "extra_hc_opts" and item.args:
+            # A fully static value resolves to the single joined string
+            # (7C byte-identity); otherwise static fragments of a ``+``
+            # concatenation ride and a dynamic half is dropped, never
+            # guessed (see _static_str_fragments).
             s = _static_str(item.args[0], env)
             if s is not None:
                 hc_parts.append(s)
+            else:
+                for frag in (_static_str_fragments(item.args[0], consts)
+                             or []):
+                    hc_parts.append(frag)
         elif fname == "extra_run_opts" and item.args:
             s = _static_str(item.args[0], env)
             if s is not None:
@@ -498,6 +606,10 @@ def _exec_summary(runner, setup_node, call_node, c_sources, env=None):
     # Intentionally no substring fallback: wrapped forms such as
     # ``when(c, exit_code(1))`` stay visible in ``opts_srcs``/``gates``
     # while ``ec``/``hc``/``ro`` only claim statically certain values.
+    # For ``hc``, statically stated fragments of a ``+`` concatenation
+    # ride (a dynamic half is dropped, never guessed); a plain constant
+    # yields exactly the old single string, so fully static records are
+    # byte-identical to before.
     #
     # Runner args arrive as one list (``['top', 'flags']``), never as
     # separate positional args: unwrap a single list/tuple first.
@@ -506,16 +618,37 @@ def _exec_summary(runner, setup_node, call_node, c_sources, env=None):
         args = list(raw[0].elts)
     else:
         args = list(raw)
-    arg_strs = [_static_str(a, env) for a in args]
+    def _hc_add(node):
+        # A fully static runner flag resolves to the single joined
+        # string (7C byte-identity); otherwise static fragments ride
+        # and a dynamic half is dropped, never guessed.
+        s = _static_str(node, env)
+        if s is not None:
+            hc_parts.append(s)
+        else:
+            for frag in _static_str_fragments(node, consts) or []:
+                hc_parts.append(frag)
 
     multimod = None
     multi_compile = None
-    if runner.startswith("multimod"):
+    backpack = None
+    if runner.startswith("backpack_"):
+        # Upstream ``testlib`` Backpack lanes elaborate one ``.bkp``
+        # multi-unit recipe (``ghc --backpack <name>.bkp <flags>
+        # -outputdir <name>.out``; ``-o <name>`` for ``_run``,
+        # ``-fno-code -fwrite-interface`` for ``_typecheck``). The lane
+        # takes a single flags operand, exactly like the single-module
+        # branch below; the record additionally names the mode so
+        # downstream consumers stage ``<name>.bkp`` (never ``<name>.hs``).
+        if len(args) > 0:
+            _hc_add(args[0])
+        backpack = {"mode": runner}
+    elif runner.startswith("multimod"):
         top = _const_str(args[0]) if len(args) > 0 else None
         hc = _static_str(args[1], env) if len(args) > 1 else None
         multimod = {"top": top, "hc": hc}
-        if hc is not None:
-            hc_parts.append(hc)
+        if len(args) > 1:
+            _hc_add(args[1])
     elif runner.startswith("multi_"):
         top = _const_str(args[0]) if len(args) > 0 else None
         mods = None
@@ -535,18 +668,18 @@ def _exec_summary(runner, setup_node, call_node, c_sources, env=None):
                 mods = None
         hc = _static_str(args[2], env) if len(args) > 2 else None
         multi_compile = {"top": top, "mods": mods, "hc": hc}
-        if hc is not None:
-            hc_parts.append(hc)
+        if len(args) > 2:
+            _hc_add(args[2])
     else:
-        if len(arg_strs) > 0 and arg_strs[0] is not None:
-            hc_parts.append(arg_strs[0])
+        if len(args) > 0:
+            _hc_add(args[0])
 
     goldens: list = []
     if "makefile_test" not in runner and "run_command" not in runner:
-        if "compile_fail" in runner:
+        if "compile_fail" in runner or "typecheck_fail" in runner:
             goldens.append("stderr")
-        elif "and_run" in runner or runner in ("ghci_script",
-                                               "ghci_multiunit_script"):
+        elif ("and_run" in runner or runner == "backpack_run"
+                or runner in ("ghci_script", "ghci_multiunit_script")):
             goldens.append("stdout")
     if "stderr" in goldens and ignore_stderr:
         goldens.remove("stderr")
@@ -566,11 +699,58 @@ def _exec_summary(runner, setup_node, call_node, c_sources, env=None):
         "ef": extra_files,
         "multimod": multimod,
         "multi_compile": multi_compile,
+        "backpack": backpack,
         "c_src": list(c_sources),
         "goldens": goldens,
         "em": errmsg_filters,
         "wl": ways,
     }
+
+
+def _file_hc_opt_nodes(setup_arg, helpers, consts=None):
+    """Static ``extra_hc_opts`` fragments contributed by one ``setTestOpts`` arg.
+
+    ``extra_hc_opts('<flags>')`` yields the stated fragments; a bare helper
+    name resolves through the module-level ``def`` of that name, collecting
+    the static fragments assigned to ``<opts-param>.extra_hc_opts`` (``=``
+    or ``+=``, constant-folded ``+`` chains) in source order.  Anything
+    dynamic -- an unknown name, a helper that never assigns the field, or a
+    non-constant value -- contributes nothing: the unknown part is never
+    guessed.
+    """
+    if (isinstance(setup_arg, ast.Call) and isinstance(setup_arg.func, ast.Name)
+            and setup_arg.func.id == "extra_hc_opts" and setup_arg.args):
+        return list(_static_str_fragments(setup_arg.args[0], consts) or [])
+    if isinstance(setup_arg, ast.Name):
+        funcdef = helpers.get(setup_arg.id)
+        if funcdef is None:
+            return []
+        params = {a.arg for a in funcdef.args.args}
+        found = []
+        for node in ast.walk(funcdef):
+            target, value = None, None
+            if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Attribute)):
+                target, value = node.targets[0], node.value
+            elif (isinstance(node, ast.AugAssign)
+                    and isinstance(node.op, ast.Add)
+                    and isinstance(node.target, ast.Attribute)):
+                target, value = node.target, node.value
+            if target is None or target.attr != "extra_hc_opts":
+                continue
+            if not (isinstance(target.value, ast.Name)
+                    and target.value.id in params):
+                continue
+            frags = _static_str_fragments(value, consts)
+            if frags is None:
+                continue
+            found.append((node.lineno, frags))
+        found.sort(key=lambda pair: pair[0])
+        out = []
+        for _, frags in found:
+            out.extend(frags)
+        return out
+    return []
 
 
 @dataclass
@@ -580,6 +760,7 @@ class ParsedT:
     records: list = field(default_factory=list)
     commented: list = field(default_factory=list)
     file_testopts: list = field(default_factory=list)
+    file_hc_opts: list = field(default_factory=list)
     helpers: list = field(default_factory=list)
 
 
@@ -626,6 +807,11 @@ def parse_t_source(source, *, t_relpath, suite_relpath):
     # :func:`_module_string_env`); computed once per file, shared by every
     # record below.
     string_env = _module_string_env(tree)
+    file_setup_args = []  # unconditional top-level setTestOpts arg nodes
+    # Module-level string constants (``NAME = '<flags>'``) resolve inside
+    # ``+`` concatenations; dynamic names never resolve (see
+    # _collect_string_consts).
+    string_consts = _collect_string_consts(tree)
 
     def base_record(call, name, name_src, origin, loop_values=None, guard=None):
         args = call.args
@@ -655,7 +841,7 @@ def parse_t_source(source, *, t_relpath, suite_relpath):
             "args_src": args_src,
             "c_sources": c_sources,
             "exec": _exec_summary(runner, setup_node, call, c_sources,
-                                string_env),
+                                string_env, string_consts),
             "line": call.lineno,
             "end_line": getattr(call, "end_lineno", call.lineno),
             "origin": origin,
@@ -687,6 +873,7 @@ def parse_t_source(source, *, t_relpath, suite_relpath):
                 parsed.file_testopts.append(
                     {"line": stmt.lineno,
                      "src": " ".join(_seg(source_lines, a) for a in call.args)})
+                file_setup_args.extend(call.args)
         elif isinstance(stmt, ast.For):
             vals = _expand_iterable(stmt.iter)
             target = stmt.target.id if isinstance(stmt.target, ast.Name) else None
@@ -756,10 +943,18 @@ def parse_t_source(source, *, t_relpath, suite_relpath):
     walk_stmt_list(tree.body)
     # File-level setTestOpts composes file-wide in the driver, independent
     # of its position relative to test() calls: merge into every record.
+    # Static ``extra_hc_opts`` fragments resolve the same way (upstream
+    # ``executeSetups`` runs the file setups before the per-test setup, so
+    # file flags precede test flags on the compile argv).
     file_srcs = [t["src"] for t in parsed.file_testopts]
+    file_hc = []
+    for arg in file_setup_args:
+        file_hc.extend(_file_hc_opt_nodes(arg, helpers, string_consts))
+    parsed.file_hc_opts = file_hc
     for rec in parsed.records:
         rec["file_testopts"] = list(file_srcs)
         rec["merged_opts_srcs"] = list(file_srcs) + list(rec["opts_srcs"])
+        rec["file_hc_opts"] = list(file_hc)
     return parsed
 
 

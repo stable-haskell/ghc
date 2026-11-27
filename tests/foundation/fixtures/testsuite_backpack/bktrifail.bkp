@@ -1,0 +1,9 @@
+unit q where
+    module H where
+        x = True
+
+unit r where
+    dependency q
+    module R where
+        import H
+        y = x + 1

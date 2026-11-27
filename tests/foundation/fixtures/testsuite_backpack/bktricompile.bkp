@@ -1,0 +1,10 @@
+unit q where
+    module H where
+        data T = T
+
+unit r where
+    dependency q
+    module R where
+        import H
+        x = T
+        y = x

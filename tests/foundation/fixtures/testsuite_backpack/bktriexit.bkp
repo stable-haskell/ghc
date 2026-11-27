@@ -1,0 +1,10 @@
+unit p-impls where
+    module P(code) where
+        import System.Exit
+        code = exitWith (ExitFailure 3)
+
+unit main where
+    dependency p-impls
+    module Main where
+        import P
+        main = code

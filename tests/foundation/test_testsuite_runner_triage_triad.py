@@ -121,7 +121,8 @@ class _OracleStub:
     def __init__(self):
         self.calls = []
 
-    def __call__(self, argv, cwd, timeout, stdin_data=None, env=None):
+    def __call__(self, argv, cwd, timeout, stdin_data=None, env=None,
+                 merge_stderr=False):
         self.calls.append(list(argv))
         hs = [a for a in argv if a.endswith((".hs", ".lhs"))]
         if len(hs) > 1:
