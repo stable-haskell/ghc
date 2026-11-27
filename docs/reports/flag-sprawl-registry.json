@@ -19082,13 +19082,13 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
-          "line": 118,
+          "line": 117,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
-          "line": 131,
+          "line": 130,
           "role": "override",
           "detail": "-D=true"
         },
@@ -19290,19 +19290,19 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
-          "line": 121,
+          "line": 120,
           "role": "override",
           "detail": "-D=none"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
-          "line": 134,
+          "line": 133,
           "role": "override",
           "detail": "-D=top"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
-          "line": 179,
+          "line": 178,
           "role": "override",
           "detail": "-D=top"
         },
@@ -20260,8 +20260,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 250,
-      "override_refs": 177,
+      "test_refs": 251,
+      "override_refs": 178,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -23472,19 +23472,19 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
-          "line": 116,
+          "line": 115,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
-          "line": 158,
+          "line": 157,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
-          "line": 168,
+          "line": 167,
           "role": "override",
           "detail": "-D=true"
         },
@@ -23662,7 +23662,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
-          "line": 168,
+          "line": 167,
           "role": "override",
           "detail": "-D=custom.prof"
         },
@@ -24094,13 +24094,13 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
-          "line": 154,
+          "line": 153,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/driver/CcsFrontendWireCheck.java",
-          "line": 158,
+          "line": 157,
           "role": "override",
           "detail": "-D=true"
         },

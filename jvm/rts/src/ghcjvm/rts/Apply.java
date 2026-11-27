@@ -72,7 +72,9 @@ public final class Apply {
    * <p>W42: the two count readers are package-visible so the {@link Pap}
    * saturating arms reuse this exact jump table instead of megamorphic
    * virtual dispatch (see Note [W42 Pap Saturation Fast Path] in
-   * {@link Pap}); behavior is identical to the accessors.
+   * {@link Pap}); behavior is identical to the accessors. W43: the
+   * {@link ApplyBootstrap} PIC fast paths reuse this table too (same
+   * single canonical copy per lane for C2 to inline and profile).
    */
   static int wordCountOf(Pap pap) {
     return switch (pap.shapeTag) {
@@ -102,8 +104,12 @@ public final class Apply {
    * Out-of-range indices fall back to the virtual accessor so the thrown
    * {@link IndexOutOfBoundsException} is exactly the subclass one; every
    * in-repo call site passes an in-range index (guarded by the counts above).
+   *
+   * <p>W43: package-visible (like the count readers above) so the
+   * {@link ApplyBootstrap} PIC fast paths read this exact jump table instead
+   * of a second inline copy; behavior is identical to the accessors.
    */
-  private static long wordAt(Pap pap, int index) {
+  static long wordAt(Pap pap, int index) {
     return switch (pap.shapeTag) {
       case Pap.TAG_W1 -> index == 0 ? ((Pap.W1) pap).w0 : pap.wordAt(index);
       case Pap.TAG_W2 ->
@@ -119,7 +125,8 @@ public final class Apply {
     };
   }
 
-  private static Object refAt(Pap pap, int index) {
+  /** W43: shared with {@link ApplyBootstrap}; see {@link #wordAt}. */
+  static Object refAt(Pap pap, int index) {
     return switch (pap.shapeTag) {
       case Pap.TAG_R1 -> index == 0 ? ((Pap.R1) pap).r0 : pap.refAt(index);
       case Pap.TAG_R2 ->
@@ -151,7 +158,8 @@ public final class Apply {
     };
   }
 
-  private static void copyWordsInto(Pap pap, long[] dst, int dstPos) {
+  /** W43: shared with {@link ApplyBootstrap}; see {@link #wordAt}. */
+  static void copyWordsInto(Pap pap, long[] dst, int dstPos) {
     switch (pap.shapeTag) {
       case Pap.TAG_C0, Pap.TAG_R1, Pap.TAG_R2 -> {}
       case Pap.TAG_W1 -> dst[dstPos] = ((Pap.W1) pap).w0;
@@ -182,7 +190,8 @@ public final class Apply {
     }
   }
 
-  private static void copyRefsInto(Pap pap, Object[] dst, int dstPos) {
+  /** W43: shared with {@link ApplyBootstrap}; see {@link #wordAt}. */
+  static void copyRefsInto(Pap pap, Object[] dst, int dstPos) {
     switch (pap.shapeTag) {
       case Pap.TAG_C0, Pap.TAG_W1, Pap.TAG_W2 -> {}
       case Pap.TAG_R1 -> dst[dstPos] = ((Pap.R1) pap).r0;
