@@ -483,11 +483,57 @@ public final class PkgCasModuleCache {
   }
 
   /**
+   * Reads back one entry's verified key material: the same magic,
+   * version, bounds, embedded-key, trailer-digest, and re-derivation
+   * gates as {@link #parseEntry}, but returning a copy of the material
+   * instead of the artifact. The garbage collector walks these
+   * materials to recover the reachable transitive closure; a missing
+   * file is an {@link IOException} (a root that was never stored fails
+   * the collection closed), and any integrity anomaly throws {@link
+   * CacheCorruptException} before a single orphan is deleted.
+   */
+  static byte[] materialOf(Path cacheDir, String keyHex)
+      throws IOException, CacheCorruptException {
+    Objects.requireNonNull(cacheDir, "cacheDir");
+    Objects.requireNonNull(keyHex, "keyHex");
+    requireDigest("keyHex", keyHex);
+    Path entry = cacheDir.resolve(keyHex + ENTRY_SUFFIX);
+    if (!Files.exists(entry)) {
+      throw new IOException("pkg-cas entry missing: " + entry.getFileName());
+    }
+    long size = Files.size(entry);
+    if (size > MAX_ENTRY_BYTES) {
+      throw new CacheCorruptException(STAGE_BOUNDS,
+          "entry oversize (" + size + " bytes): " + entry.getFileName());
+    }
+    if (size < minEntryBytes()) {
+      throw new CacheCorruptException(STAGE_BOUNDS,
+          "entry truncated (" + size + " bytes): " + entry.getFileName());
+    }
+    byte[] raw = Files.readAllBytes(entry);
+    return verified(raw, entry.getFileName().toString(), keyHex).material();
+  }
+
+  /**
    * Parses and verifies one entry file: magic, version, bounds, embedded
    * key, trailer digest, then key re-derivation from the embedded
    * material. The first anomaly throws; nothing partial is returned.
    */
   static byte[] parseEntry(byte[] raw, String fileName, String wantKeyHex)
+      throws CacheCorruptException {
+    return verified(raw, fileName, wantKeyHex).artifact();
+  }
+
+  /** One verified entry, split into its material and artifact copies. */
+  private record Verified(byte[] material, byte[] artifact) {}
+
+  /**
+   * The shared entry verifier behind {@link #parseEntry} and {@link
+   * #materialOf}: every gate fires in the same fixed order for both
+   * readers, so reachability and lookup can never disagree about which
+   * entries are live.
+   */
+  private static Verified verified(byte[] raw, String fileName, String wantKeyHex)
       throws CacheCorruptException {
     if (raw.length < minEntryBytes()) {
       throw new CacheCorruptException(STAGE_BOUNDS,
@@ -554,7 +600,8 @@ public final class PkgCasModuleCache {
       throw new CacheCorruptException(STAGE_KEY,
           "entry material re-derives another key (dependency digest skew): " + fileName);
     }
-    return Arrays.copyOfRange(raw, (int) cursor, (int) (cursor + artifactLen));
+    return new Verified(
+        material, Arrays.copyOfRange(raw, (int) cursor, (int) (cursor + artifactLen)));
   }
 
   private static List<String> sortedCopy(List<String> values) {
