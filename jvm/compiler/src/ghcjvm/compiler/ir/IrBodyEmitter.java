@@ -26,6 +26,11 @@ import java.util.function.IntSupplier;
  * slot / {@code ldc}) instead of a spill slot (Wave 43 slice 8: the IR
  * type already guarantees these leaves are side-effect-free values, so
  * the store/load round-trip is dead density on the shared inline path).
+ * A single-use non-root {@code PrimAddInt} intermediate likewise never
+ * touches a spill slot (Wave 43 slice 10): the consumer materializes it
+ * recursively on the operand stack, so an add chain of any length
+ * compiles to one flat {@code load}/{@code ladd} sequence with a single
+ * terminal store instead of one store/load round-trip per link.
  *
  * <p>Fail-closed: the function is first replayed through a fresh
  * {@link IrV0.Builder} in index order, so every builder refusal
@@ -75,11 +80,13 @@ public final class IrBodyEmitter {
    * directly.
    *
    * <p>Forwarding is purely use-count driven (one consumer, non-root,
-   * leaf opcode): no benchmark, symbol, or posture names participate, and
-   * multi-use or root leaves keep the resident spill so shared values
-   * still load from one slot. Leaves are side-effect-free by
-   * construction (no eval, enter, or update on this path), so
-   * materializing at the consumer in operand order preserves semantics.
+   * leaf or {@code PrimAddInt} opcode): no benchmark, symbol, or posture
+   * names participate, and multi-use or root nodes keep the resident
+   * spill so shared values still load from one slot. Nodes on this path
+   * are side-effect-free by construction (no eval, enter, or update),
+   * so materializing a forwarded node at its consumer in operand order
+   * preserves semantics; the recursion depth is bounded by the
+   * {@code MAX_NODES} function size.
    *
    * <p>Fail-closed exactly like {@link #emitBody}: null inputs refuse, the
    * function is replayed through a fresh {@link IrV0.Builder} in index
@@ -102,11 +109,13 @@ public final class IrBodyEmitter {
     for (int i = 0; i < size; i++) {
       slot[i] = allocateWordLocal.getAsInt();
     }
-    // Wave 43 slice 8: single-use leaf forwarding. A Param/ConstI64 node
-    // with exactly one consumer that is not the root never needs its
-    // spill: the consumer loads the home value directly. Use counts come
-    // straight from the validated operand edges (forward references are
-    // already refused by validate), so the decision is purely structural.
+    // Wave 43 slices 8+10: single-use forwarding. A Param/ConstI64 leaf
+    // or PrimAddInt intermediate with exactly one consumer that is not
+    // the root never needs its spill: the consumer materializes the home
+    // value (argument slot / ldc) or the intermediate (recursively, on
+    // the operand stack) directly. Use counts come straight from the
+    // validated operand edges (forward references are already refused by
+    // validate), so the decision is purely structural.
     int[] uses = new int[size];
     for (IrV0.Node n : func.nodes()) {
       if (n.opcode() == IrV0.OP_PRIM_ADD_INT) {
@@ -119,7 +128,8 @@ public final class IrBodyEmitter {
     for (int i = 0; i < size; i++) {
       int opcode = func.nodes().get(i).opcode();
       forwarded[i] = uses[i] == 1 && i != func.root()
-          && (opcode == IrV0.OP_PARAM || opcode == IrV0.OP_CONST_I64);
+          && (opcode == IrV0.OP_PARAM || opcode == IrV0.OP_CONST_I64
+              || opcode == IrV0.OP_PRIM_ADD_INT);
     }
     for (int i = 0; i < size; i++) {
       IrV0.Node n = func.nodes().get(i);
@@ -137,13 +147,16 @@ public final class IrBodyEmitter {
           }
         }
         case IrV0.OP_PRIM_ADD_INT -> {
+          if (forwarded[i]) {
+            continue;
+          }
           int[] ops = n.operands();
           if (!forwarded[ops[0]] && !forwarded[ops[1]]) {
             add.emit(cb, new int[] {slot[ops[0]], slot[ops[1]]},
                 new int[] {slot[i]});
           } else {
-            loadOperand(cb, func, slot, argumentWordSlot, ops[0]);
-            loadOperand(cb, func, slot, argumentWordSlot, ops[1]);
+            emitValue(cb, func, slot, forwarded, argumentWordSlot, ops[0]);
+            emitValue(cb, func, slot, forwarded, argumentWordSlot, ops[1]);
             cb.ladd();
             cb.lstore(slot[i]);
           }
@@ -155,19 +168,32 @@ public final class IrBodyEmitter {
   }
 
   /**
-   * Loads one {@code PrimAddInt} operand for the forwarded path: a
-   * forwarded leaf materializes from its home (argument slot /
-   * {@code ldc}), anything else loads its resident spill slot. The
-   * consumer then runs the same single {@code ladd} the reference
-   * {@code +#} emitter uses.
+   * Materializes the value of one operand node on the stack for the
+   * forwarded path: a forwarded leaf loads from its home (argument slot
+   * / {@code ldc}), a forwarded intermediate replays its own operands
+   * recursively followed by the same single {@code ladd} the reference
+   * {@code +#} emitter uses, and anything resident loads its spill slot.
+   * Only side-effect-free nodes reach this path, so operand-order
+   * materialization preserves semantics; recursion depth is bounded by
+   * the validated function size.
    */
-  private static void loadOperand(CodeBuilder cb, IrV0.IrFunc func, int[] slot,
-      int argumentWordSlot, int id) {
+  private static void emitValue(CodeBuilder cb, IrV0.IrFunc func, int[] slot,
+      boolean[] forwarded, int argumentWordSlot, int id) {
+    if (!forwarded[id]) {
+      cb.lload(slot[id]);
+      return;
+    }
     IrV0.Node n = func.nodes().get(id);
     switch (n.opcode()) {
       case IrV0.OP_PARAM -> cb.lload(argumentWordSlot);
       case IrV0.OP_CONST_I64 -> cb.ldc(n.imm());
-      default -> cb.lload(slot[id]);
+      case IrV0.OP_PRIM_ADD_INT -> {
+        int[] ops = n.operands();
+        emitValue(cb, func, slot, forwarded, argumentWordSlot, ops[0]);
+        emitValue(cb, func, slot, forwarded, argumentWordSlot, ops[1]);
+        cb.ladd();
+      }
+      default -> throw new IrV0.Refused("emitter unknown opcode " + n.opcode());
     }
   }
 
