@@ -1716,6 +1716,154 @@ def pureth_gate_source(module: str, source: str) -> str | None:
             + symbol + " -- express the splice purely (no iserv)")
 
 
+# Note [PureTH cold-lane sibling fast-fail]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The in-JVM lanes classify the entry plus every sibling the oracle
+# compiles with it (``PureThPhaseHook.checkSiblingSources``: same-dir
+# imports and includes, transitively bounded). The cold lane used to
+# classify only the entry file, so an impure helper behind a pure
+# entry burned the full 207-document link compile into a
+# COMPILE_TIMEOUT (testsuite ``th:T25083``/``th:T7064``) instead of
+# refusing in milliseconds. ``pureth_gate_tree`` closes that gap with
+# a bounded same-directory walk over the entry's ``import`` lines
+# (transitive, visited, depth/cap bounded exactly like the Java
+# walk's 8/128): resolution is deliberately syntactic (no CPP
+# expansion, no quote-``#include`` threading) so the scan stays
+# dependency-free; a macro-hidden import the walk cannot see is
+# judged exactly as before (entry-only), never refused on a guess.
+# Unreadable siblings pass: the frontend owns the genuine
+# missing-file diagnostic and this gate must not mask it. See Note
+# [PureTH default-on fast-fail wiring] in
+# ``jvm/compiler/src/ghcjvm/compiler/driver/PureThPhaseHook.java``.
+PURETH_SIBLING_MAX_DEPTH = 8
+PURETH_SIBLING_CAP = 128
+
+_IMPORT_LINE_RE = None
+
+
+def _pureth_import_re():
+    global _IMPORT_LINE_RE
+    if _IMPORT_LINE_RE is None:
+        import re as _re
+        _IMPORT_LINE_RE = _re.compile(
+            r"^[ \t]*import[ \t]+"
+            r"(?:qualified[ \t]+)?(?:safe[ \t]+)?"
+            r"(?:\{-#\s*SOURCE\s*#\-\}[ \t]+)?"
+            r"([A-Z][\w.']*)")
+    return _IMPORT_LINE_RE
+
+
+def pureth_sibling_modules(source: str) -> list[str]:
+    """Module names from the source's ``import`` lines (mirrors
+    ``PureThPhaseHook.importsOfText`` modulo CPP expansion: one
+    module per line, ``--`` and ``{- -}`` comments cut). Never
+    raises on ``str`` input."""
+    out: list[str] = []
+    in_block = False
+    for line in source.splitlines():
+        code = line
+        if in_block:
+            end = code.find("-}")
+            if end < 0:
+                continue
+            code = code[end + 2:]
+            in_block = False
+        while True:
+            start = code.find("{-")
+            if start < 0:
+                break
+            end = code.find("-}", start + 2)
+            if end < 0:
+                code = code[:start]
+                in_block = True
+                break
+            code = code[:start] + " " + code[end + 2:]
+        cut = code.find("--")
+        if cut >= 0:
+            code = code[:cut]
+        match = _pureth_import_re().match(code)
+        if match is not None:
+            out.append(match.group(1))
+    return out
+
+
+def _pureth_import_dirs(extra_frontend_args: list[str],
+                        start_dir: str) -> list[str]:
+    """Where sibling imports resolve (mirrors
+    ``PureThPhaseHook.importDirsFromFlags``): the entry's own
+    directory first, then joined ``-i<dir>`` spellings resolved
+    against the invocation directory."""
+    dirs = [start_dir]
+    for tok in extra_frontend_args or []:
+        if tok.startswith("-i") and len(tok) > 2:
+            dirs.append(tok[2:])
+    return dirs
+
+
+def pureth_gate_tree(source_path: str, source_text: str,
+                     extra_frontend_args: list[str] | None = None,
+                     invocation_cwd: str | None = None) -> str | None:
+    """Classify the entry plus its bounded sibling imports (see Note
+    [PureTH cold-lane sibling fast-fail]). The entry refusal wins;
+    otherwise the first impure sibling refuses with a ``(via
+    <entry>)`` attribution naming the top module. Pass-through and
+    unreadable-skip semantics match ``pureth_gate_source``; never
+    raises on ``str`` input, never reads outside the resolved
+    sibling directories."""
+    import os as _os
+    entry_module = pureth_module_of(source_path, source_text)
+    refusal = pureth_gate_source(entry_module, source_text)
+    if refusal is not None:
+        return refusal
+    start_dir = _os.path.dirname(_os.path.abspath(source_path))
+    if not start_dir:
+        return None
+    cwd = invocation_cwd or _os.getcwd()
+    dirs: list[str] = []
+    for raw in _pureth_import_dirs(extra_frontend_args or [], start_dir):
+        if _os.path.isabs(raw):
+            dirs.append(_os.path.normpath(raw))
+        else:
+            dirs.append(_os.path.normpath(_os.path.join(cwd, raw)))
+    entry_abs = _os.path.normpath(_os.path.abspath(source_path))
+    visited = {entry_abs}
+    queue: list[tuple[str, int]] = [
+        (mod, 0) for mod in pureth_sibling_modules(source_text)]
+    classified = 0
+    while queue and classified < PURETH_SIBLING_CAP:
+        module, depth = queue.pop(0)
+        rel = module.replace(".", _os.path.sep)
+        candidate = None
+        for base in dirs:
+            for ext in (".hs", ".lhs"):
+                path = _os.path.normpath(_os.path.join(base, rel + ext))
+                if path in visited:
+                    candidate = False
+                    break
+                if _os.path.isfile(path):
+                    candidate = path
+                    break
+            if candidate is not None:
+                break
+        if not candidate:
+            continue
+        visited.add(candidate)
+        classified += 1
+        try:
+            with open(candidate, encoding="utf-8") as handle:
+                dep_text = handle.read()
+        except OSError:
+            continue
+        hit = pureth_gate_source(
+            pureth_module_of(candidate, dep_text), dep_text)
+        if hit is not None:
+            return hit + " (via " + entry_module + ")"
+        if depth < PURETH_SIBLING_MAX_DEPTH:
+            for mod in pureth_sibling_modules(dep_text):
+                queue.append((mod, depth + 1))
+    return None
+
+
 def split_pureth_flags(extra: list[str]) -> tuple[list[str], str | None]:
     """Pull driver-level ``-fpureth``/``-fno-pureth`` out of the
     frontend-bound extras. Returns ``(cleaned, decision)`` where
@@ -2193,19 +2341,21 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     # given and the compiler's --require-entry records (or refuses) the
     # entry. A wrong-module file fails with real diagnostics, never a guess.
     # PureTH default-on gate (lane 41): with PureTH enabled, classify
-    # the entry source before tool discovery runs. Pure splice/quote
-    # sources and marker-free (non-TH) sources pass through to the
-    # real pipeline; impure sources fail closed here with exit 3 and
-    # no published artifact (no toolchain step runs, and no interpreter
-    # is consulted). Disabled via -fno-pureth / GHC_JVM_PURETH=0.
+    # the entry plus its bounded sibling imports before tool discovery
+    # runs (see Note [PureTH cold-lane sibling fast-fail]). Pure
+    # splice/quote sources and marker-free (non-TH) sources pass
+    # through to the real pipeline; impure sources fail closed here
+    # with exit 3 and no published artifact (no toolchain step runs,
+    # and no interpreter is consulted). Disabled via -fno-pureth /
+    # GHC_JVM_PURETH=0.
     if bool(getattr(a, "pureth_enabled", True)):
         try:
             entry_text = src.read_text(encoding="utf-8")
         except OSError as exc:
             print(f"{prog}: cannot read source {src}: {exc}", file=sys.stderr)
             return 2
-        refusal = pureth_gate_source(
-            pureth_module_of(str(src), entry_text), entry_text)
+        refusal = pureth_gate_tree(
+            str(src), entry_text, list(getattr(a, "extra_frontend_args", [])))
         if refusal is not None:
             print(f"{prog}: {refusal}", file=sys.stderr)
             return 3

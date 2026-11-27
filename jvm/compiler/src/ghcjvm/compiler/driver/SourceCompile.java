@@ -141,8 +141,10 @@ public final class SourceCompile {
    * GHC-namespaced flags ({@code -d}, {@code -f}, {@code -W}, {@code -X}
    * single tokens) appended verbatim after the co-tuning passes and
    * before {@code -no-link}; the frontend (GHC) validates them loudly.
-   * An empty list keeps the argv byte-identical to the verbosity
-   * overload above. {@code ghcOutDir} travels as given (never
+   * The driver-level {@code -fpureth} / {@code -fno-pureth} spellings
+   * are the one exception: the gate consumes them, so they never ride
+   * to GHC. An empty list keeps the argv byte-identical to the
+   * verbosity overload above. {@code ghcOutDir} travels as given (never
    * absolutized): GHC renders it verbatim in {@code [i of n] Compiling}
    * progress, so the pipeline passes the invocation directory itself
    * ({@code .}) for verbose stock-identical relative paths, and an
@@ -189,7 +191,15 @@ public final class SourceCompile {
       }
     }
     for (String extra : extraFrontendArgs) {
-      argv.add(Objects.requireNonNull(extra, "extraFrontendArgs element"));
+      String flag = Objects.requireNonNull(extra, "extraFrontendArgs element");
+      // Driver-level PureTH spellings never reach GHC (which would
+      // reject them): the beforeFrontend gate consumes them. See Note
+      // [PureTH default-on fast-fail wiring] in {@code PureThPhaseHook}.
+      if (PureThPhaseHook.PURETH_OPT_IN.equals(flag)
+          || PureThPhaseHook.PURETH_OPT_OUT.equals(flag)) {
+        continue;
+      }
+      argv.add(flag);
     }
     argv.add("-no-link");
     argv.add("-outputdir");

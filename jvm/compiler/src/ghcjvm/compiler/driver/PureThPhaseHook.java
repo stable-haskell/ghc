@@ -151,10 +151,37 @@ import java.util.Set;
  *
  * <p>See Note [DriverPhaseHooks Composition Order] in
  * {@link DriverPhaseHooks}.
+ *
+ * <p>Note [PureTH default-on fast-fail wiring]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The gate is default-on in every in-JVM lane: {@link
+ * DriverPipeline#run(SourceDriver.Request)} chains {@link #hooks()}
+ * first, so the resident worker ({@code ResidentSourceWorker}) and
+ * the {@code SourceDriver} CLI refuse impure entry and sibling
+ * sources before resource discovery (no toolchain spawn, no
+ * artifact, exit 3 with attribution). Pure sources pass every hook
+ * gate untouched, so their pipeline stays byte-identical. The
+ * differential fallback stays available on every lane: {@code
+ * -fno-pureth} (last flag wins) or {@code GHC_JVM_PURETH=0} (like
+ * {@code scripts/ghc_jvm.py}) disables this gate; an unrecognized
+ * non-empty {@code GHC_JVM_PURETH} value fails closed with an
+ * attributed refusal instead of a silent default. The driver-level
+ * {@code -fpureth} / {@code -fno-pureth} spellings never reach GHC:
+ * {@code SourceCompile#frontendArgv} strips them, mirroring the
+ * Python driver's consume-never-forward rule.
  */
 public final class PureThPhaseHook implements DriverPhaseHooks {
   /** The shared instance: the hook carries no per-build state. */
   private static final PureThPhaseHook INSTANCE = new PureThPhaseHook();
+
+  /** Driver-level opt-in spelling (consumed, never forwarded to GHC). */
+  static final String PURETH_OPT_IN = "-fpureth";
+
+  /** Driver-level opt-out spelling (consumed, never forwarded to GHC). */
+  static final String PURETH_OPT_OUT = "-fno-pureth";
+
+  /** Environment kill switch, mirrored from {@code scripts/ghc_jvm.py}. */
+  static final String PURETH_ENV_VAR = "GHC_JVM_PURETH";
 
   private PureThPhaseHook() {}
 
@@ -166,6 +193,53 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   /** Returns the shared instance as {@link DriverPhaseHooks}. */
   public static DriverPhaseHooks hooks() {
     return INSTANCE;
+  }
+
+  /**
+   * Whether the default-on gate applies to this request. A CLI flag
+   * always wins (last {@code -fpureth} / {@code -fno-pureth} in the
+   * request's extra frontend args); otherwise {@code GHC_JVM_PURETH}
+   * {@code 0/false/no/off} disables and {@code 1/true/yes/on} (or
+   * unset/empty) enables, exactly like {@code scripts/ghc_jvm.py}.
+   * An unrecognized non-empty value yields empty: the caller fails
+   * closed with an attributed refusal instead of a silent default.
+   * See Note [PureTH default-on fast-fail wiring].
+   */
+  static Optional<Boolean> purethDecision(List<String> extraArgs) {
+    Objects.requireNonNull(extraArgs, "extraArgs");
+    String cli = null;
+    for (String arg : extraArgs) {
+      if (PURETH_OPT_OUT.equals(arg)) {
+        cli = "off";
+      } else if (PURETH_OPT_IN.equals(arg)) {
+        cli = "on";
+      }
+    }
+    if ("off".equals(cli)) {
+      return Optional.of(false);
+    }
+    if ("on".equals(cli)) {
+      return Optional.of(true);
+    }
+    String raw = System.getenv(PURETH_ENV_VAR);
+    if (raw == null) {
+      return Optional.of(true);
+    }
+    String norm = raw.strip().toLowerCase(java.util.Locale.ROOT);
+    if (norm.isEmpty()
+        || norm.equals("1")
+        || norm.equals("true")
+        || norm.equals("yes")
+        || norm.equals("on")) {
+      return Optional.of(true);
+    }
+    if (norm.equals("0")
+        || norm.equals("false")
+        || norm.equals("no")
+        || norm.equals("off")) {
+      return Optional.of(false);
+    }
+    return Optional.empty();
   }
 
   /**
@@ -3062,6 +3136,15 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   @Override
   public Optional<HookRefusal> beforeFrontend(FrontendStageContext context) {
     Objects.requireNonNull(context, "context");
+    Optional<Boolean> decision = purethDecision(context.request().extraFrontendArgs());
+    if (decision.isEmpty()) {
+      return Optional.of(new HookRefusal("beforeFrontend",
+          "pureth: " + PURETH_ENV_VAR + "=" + System.getenv(PURETH_ENV_VAR)
+              + " unrecognized: expected 0/1, true/false, yes/no, or on/off (no iserv)"));
+    }
+    if (!decision.get()) {
+      return Optional.empty();
+    }
     Path source =
         context.request().invocationCwd().resolve(context.request().sourceSpelling());
     String text;

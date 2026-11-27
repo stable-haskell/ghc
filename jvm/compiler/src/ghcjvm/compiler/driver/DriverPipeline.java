@@ -99,12 +99,24 @@ public final class DriverPipeline {
    * build failures become results, never throws.
    * The supported entry point is {@link SourceDriver#compile}.
    *
-   * <p>This overload uses the ambient hooks ({@link
-   * DriverPhaseHooks#boundOrNoop}), so existing callers observe the
-   * identity hooks and stay byte-identical.
+   * <p>This overload chains the default-on PureTH fast-fail gate
+   * first ({@link PureThPhaseHook#hooks()}) with the ambient hooks
+   * ({@link DriverPhaseHooks#boundOrNoop}) after it, so impure
+   * sources refuse before resource discovery while pure sources
+   * observe the ambient hooks exactly as before.
    */
   public static SourceDriver.Result run(SourceDriver.Request request) {
-    return run(request, DriverPhaseHooks.boundOrNoop());
+    // Default-on PureTH fast-fail: the hermetic splice gate runs first
+    // in every in-JVM lane (resident worker, SourceDriver CLI), so
+    // impure entry and sibling sources refuse before resource
+    // discovery instead of burning the full pipeline into a timeout.
+    // Pure sources pass every gate untouched, and an ambient binding
+    // still composes after the gate. See Note [PureTH default-on
+    // fast-fail wiring] in {@code PureThPhaseHook}.
+    return run(
+        request,
+        DriverPhaseHooks.chain(
+            PureThPhaseHook.hooks(), DriverPhaseHooks.boundOrNoop()));
   }
 
   /**
