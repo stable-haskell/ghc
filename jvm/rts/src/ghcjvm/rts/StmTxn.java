@@ -574,6 +574,10 @@ public final class StmTxn {
       }
       if (inlineSize < INLINE_CAP) {
         // W29F / W33I: zero-allocation snapshot straight into the primitive slots.
+        // The SingleCap entry is caller-verified: the gate above was
+        // established in this thread with no safepoint, lock, or allocation
+        // before the append, so the callee takes the plain-load lane
+        // without a redundant carrier re-probe (same JMM ordering).
         int j = inlineSize;
         if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
           tv.appendSnapshotIntoSingleCap(this);
@@ -1078,6 +1082,10 @@ public final class StmTxn {
       }
       if (inlineSize < INLINE_CAP) {
         // W29F / W33I: zero-allocation snapshot straight into the primitive slots.
+        // The SingleCap entry is caller-verified: the gate above was
+        // established in this thread with no safepoint, lock, or allocation
+        // before the append, so the callee takes the plain-load lane
+        // without a redundant carrier re-probe (same JMM ordering).
         int j = inlineSize;
         if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
           tv.appendSnapshotIntoSingleCap(this);

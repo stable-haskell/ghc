@@ -199,20 +199,22 @@ public final class TVar {
 
   /**
    * Wave 33I: single-capability zero-allocation snapshot append into
-   * {@code txn}'s next inline slot. Valid only while
-   * {@link RtsSwitchPoints#isSingleCarrierCapability()} holds (see Note
-   * [Single-Carrier Identity for Non-CAS MVar/STM Fast Paths] in {@link
-   * RtsSwitchPoints}): the caller runs on the single registered carrier
-   * thread, so zero concurrent writers can interleave between reading
-   * {@code value} and {@code version}, eliminating the 3-read
-   * acquire-triple loop. Any unverified caller falls back to the exact
-   * locked snapshot triple.
+   * {@code txn}'s next inline slot. Caller-verified: the caller must have
+   * established {@code singleCapMounted && RtsSwitchPoints
+   * .isSingleCarrierCapability()} immediately before the call, with no
+   * safepoint poll, lock acquisition, blocking call, or allocation in
+   * between (both {@link StmTxn#read} and {@link StmTxn#write} verify the
+   * gate in the same thread and call through a single virtual dispatch, so
+   * the verified window holds). On the single registered carrier thread,
+   * zero concurrent writers can interleave between reading {@code value}
+   * and {@code version}, eliminating the 3-read acquire-triple loop; a
+   * racing invalidation cannot complete mid-branch (no safepoint inside),
+   * so the plain stores land exactly as under the former re-probe. Any
+   * unverified caller must use {@link #appendSnapshotInto} (the exact
+   * locked snapshot triple) instead. See Note [Single-Carrier Identity
+   * for Non-CAS MVar/STM Fast Paths] in {@link RtsSwitchPoints}.
    */
   void appendSnapshotIntoSingleCap(StmTxn txn) {
-    if (!RtsSwitchPoints.isSingleCarrierCapability()) {
-      appendSnapshotInto(txn);
-      return;
-    }
     txn.appendSlotFast(this, version, value);
   }
 
