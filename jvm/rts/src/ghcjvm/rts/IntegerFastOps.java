@@ -337,8 +337,19 @@ public final class IntegerFastOps {
             f.r[1] = BigNatOps.boxIS(f, x % y, isInfo);
             BigNatOps.noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
           } else {
-            f.r[0] = BigNatOps.boxIS(f, Math.floorDiv(x, y), isInfo);
-            f.r[1] = BigNatOps.boxIS(f, Math.floorMod(x, y), isInfo);
+            // Single-division flooring pair (Math.floorDiv/floorMod
+            // semantics): one division plus the O(1) correction instead of
+            // two hardware divisions across the two calls. The guard
+            // above excludes Long.MIN_VALUE / -1, so q - 1 and r + y below
+            // cannot overflow.
+            long q = x / y;
+            long r = x % y;
+            if (r != 0L && ((r ^ y) < 0L)) {
+              q -= 1L;
+              r += y;
+            }
+            f.r[0] = BigNatOps.boxIS(f, q, isInfo);
+            f.r[1] = BigNatOps.boxIS(f, r, isInfo);
           }
           return true;
         }

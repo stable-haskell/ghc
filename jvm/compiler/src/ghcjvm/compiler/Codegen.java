@@ -16941,16 +16941,41 @@ final class Codegen {
         cb.lrem();
         cb.lstore(rr.slot());
       } else {
+        // Single-division flooring pair: one ldiv/lrem plus the O(1)
+        // truncating-to-flooring correction (identical to
+        // Math.floorDiv/floorMod semantics). The two-call form paid two
+        // hardware divisions (floorMod re-runs floorDiv's division); the
+        // correction below needs no division. Guards above already exclude
+        // divisor zero and Long.MIN_VALUE / -1, so q - 1 and r + y below
+        // cannot overflow.
         cb.lload(ta.slot());
         cb.lload(tb.slot());
-        cb.invokestatic(ClassDesc.of("java.lang.Math"), "floorDiv",
-            MethodTypeDesc.of(CD_long, CD_long, CD_long));
+        cb.ldiv();
         cb.lstore(rq.slot());
         cb.lload(ta.slot());
         cb.lload(tb.slot());
-        cb.invokestatic(ClassDesc.of("java.lang.Math"), "floorMod",
-            MethodTypeDesc.of(CD_long, CD_long, CD_long));
+        cb.lrem();
         cb.lstore(rr.slot());
+        Label divModDone = cb.newLabel();
+        cb.lload(rr.slot());
+        cb.lconst_0();
+        cb.lcmp();
+        cb.ifeq(divModDone);
+        cb.lload(rr.slot());
+        cb.lload(tb.slot());
+        cb.lxor();
+        cb.lconst_0();
+        cb.lcmp();
+        cb.ifge(divModDone);
+        cb.lload(rq.slot());
+        cb.lconst_1();
+        cb.lsub();
+        cb.lstore(rq.slot());
+        cb.lload(rr.slot());
+        cb.lload(tb.slot());
+        cb.ladd();
+        cb.lstore(rr.slot());
+        cb.labelBinding(divModDone);
       }
       Local outQ = outRef;
       Local outR = m.alloc(true);

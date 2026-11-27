@@ -10703,8 +10703,19 @@ public final class BigNatOps {
         return false;
       }
       if (x != Long.MIN_VALUE || y != -1L) {
-        f.r[0] = boxIS(f, Math.floorDiv(x, y), infoIS);
-        f.r[1] = boxIS(f, Math.floorMod(x, y), infoIS);
+        // Single-division flooring pair (Math.floorDiv/floorMod
+        // semantics): one ldiv/lrem plus the O(1) correction. The
+        // two-call form paid two hardware divisions (floorMod re-runs
+        // floorDiv's division). The guard above excludes Long.MIN_VALUE /
+        // -1, so q - 1 and r + y below cannot overflow.
+        long q = x / y;
+        long r = x % y;
+        if (r != 0L && ((r ^ y) < 0L)) {
+          q -= 1L;
+          r += y;
+        }
+        f.r[0] = boxIS(f, q, infoIS);
+        f.r[1] = boxIS(f, r, infoIS);
         return true;
       }
     }

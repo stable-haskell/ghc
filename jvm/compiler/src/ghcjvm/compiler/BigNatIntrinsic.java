@@ -1368,24 +1368,45 @@ final class BigNatIntrinsic {
     cb.ifne(noOverflow);
     cb.goto_(slow);
     cb.labelBinding(noOverflow);
-    cb.lload(tA.slot());
-    cb.lload(tB.slot());
-    if (kind == ISSpec.QREM) {
-      cb.ldiv();
-    } else if (kind == ISSpec.DMOD) {
-      cb.invokestatic(CD_MATH, "floorDiv", MT_FLOOR_MOD);
-    } else {
+    if (kind != ISSpec.QREM && kind != ISSpec.DMOD) {
       throw new Codegen.Failure("IS speculation: unexpected kind " + kind);
     }
+    // Both pairs divide once: QREM answers the truncating ldiv/lrem
+    // directly, while DMOD adds the O(1) truncating-to-flooring correction
+    // below (Math.floorDiv/floorMod semantics). The previous two-call form
+    // paid two hardware divisions (floorMod re-runs floorDiv's division).
+    // Guards above already exclude divisor zero and Long.MIN_VALUE / -1,
+    // so q - 1 and r + y below cannot overflow.
+    cb.lload(tA.slot());
+    cb.lload(tB.slot());
+    cb.ldiv();
     cb.lstore(tQ.slot());
     cb.lload(tA.slot());
     cb.lload(tB.slot());
-    if (kind == ISSpec.QREM) {
-      cb.lrem();
-    } else {
-      cb.invokestatic(CD_MATH, "floorMod", MT_FLOOR_MOD);
-    }
+    cb.lrem();
     cb.lstore(tR.slot());
+    if (kind == ISSpec.DMOD) {
+      Label divModDone = cb.newLabel();
+      cb.lload(tR.slot());
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifeq(divModDone);
+      cb.lload(tR.slot());
+      cb.lload(tB.slot());
+      cb.lxor();
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifge(divModDone);
+      cb.lload(tQ.slot());
+      cb.lconst_1();
+      cb.lsub();
+      cb.lstore(tQ.slot());
+      cb.lload(tR.slot());
+      cb.lload(tB.slot());
+      cb.ladd();
+      cb.lstore(tR.slot());
+      cb.labelBinding(divModDone);
+    }
     cb.aload(1);
     cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
     cb.iconst_0();
