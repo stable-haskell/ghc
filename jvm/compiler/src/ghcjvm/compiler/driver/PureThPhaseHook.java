@@ -104,6 +104,18 @@ import java.util.Set;
  * function-like CPP, elif chains, and staged reification] in {@code
  * GhcJvm.Frontend.PureThSplice}.
  *
+ * <p>Slice 10 carries {@code #error} / {@code #warning} diagnostics,
+ * variadic macros, and deterministic Template Haskell AST quotation
+ * shapes: an active {@code #error} fails closed under {@code
+ * CatCppError} while a {@code #error} / {@code #warning} inside a
+ * skipped branch stays inert, {@code #define F(fmt, ...)} calls
+ * expand with the trailing arguments joined verbatim into {@code
+ * __VA_ARGS__}, and {@link #pureQuoteReifyForCheck} names the {@code
+ * AppTypeE} / constructor / record / {@code Lift} quotation
+ * vocabulary. See Note [PureTH Slice 10 error diagnostics, variadic
+ * macros, and quoted AST shapes] in {@code
+ * GhcJvm.Frontend.PureThSplice}.
+ *
  * <p>See Note [Frontend PhaseHooks Seam] in PhaseHooks.
  *
  * <p>See Note [DriverPhaseHooks Composition Order] in
@@ -364,6 +376,19 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       "Quote", "Code", "liftCode", "unTypeQ", "reifyModule", "TExp");
 
   /**
+   * Quoted-AST vocabulary covered by Slice 10 (See Note [PureTH Slice
+   * 10 error diagnostics, variadic macros, and quoted AST shapes] in
+   * {@code GhcJvm.Frontend.PureThSplice}): the type-application,
+   * constructor/record, and {@code Lift}-deriving quotation names
+   * cross-module quotes chain with. Naming one alongside a splice
+   * marker stays pure; only a banned token refuses. Older vocabulary
+   * lists are untouched: earlier slices pin their exact contents.
+   */
+  private static final List<String> PURE_QUOTE_REIFY = List.of(
+      "AppTypeE", "ConE", "RecUpdE", "NormalC", "RecC", "InfixC",
+      "FieldExp", "Lift", "DeriveLift", "lift");
+
+  /**
    * Quasiquote-direction vocabulary covered by Slice 6 (See Note
    * [PureTH Slice 6 quasiquote directions and header defines] in
    * {@code GhcJvm.Frontend.PureThSplice}): blessed quasiquotes
@@ -481,6 +506,8 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     final List<String> includes = new ArrayList<>();
     final CppDefineEnv env;
     final Deque<CondFrame> stack = new ArrayDeque<>();
+    String cppError = null;
+    final List<String> warnings = new ArrayList<>();
 
     GatePass(CppDefineEnv env) {
       this.env = env;
@@ -604,6 +631,45 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     return activeIncludes(new CppDefineEnv(), source);
   }
 
+  /**
+   * First live {@code #error} message, if any: skipped branches
+   * contribute nothing, exactly as the oracle ignores them. See Note
+   * [PureTH Slice 10 error diagnostics, variadic macros, and quoted
+   * AST shapes] in {@code GhcJvm.Frontend.PureThSplice}.
+   */
+  static Optional<String> cppErrorForCheck(CppDefineEnv predefined, String source) {
+    Objects.requireNonNull(predefined, "predefined");
+    Objects.requireNonNull(source, "source");
+    GatePass pass = runGatePass(predefined.copy(), source);
+    return Optional.ofNullable(pass.cppError);
+  }
+
+  /**
+   * Live {@code #warning} messages in source order. A warning never
+   * refuses; it is only observed, deterministically.
+   */
+  static List<String> cppWarningsForCheck(CppDefineEnv predefined, String source) {
+    Objects.requireNonNull(predefined, "predefined");
+    Objects.requireNonNull(source, "source");
+    GatePass pass = runGatePass(predefined.copy(), source);
+    return List.copyOf(pass.warnings);
+  }
+
+  /**
+   * Renders the deterministic {@code --pure-th-log} lines for one
+   * module: one line per live warning, in source order. The same
+   * module and warnings always render the same lines.
+   */
+  static List<String> formatPureThLogForCheck(String moduleName, List<String> warnings) {
+    Objects.requireNonNull(moduleName, "moduleName");
+    Objects.requireNonNull(warnings, "warnings");
+    List<String> lines = new ArrayList<>(warnings.size());
+    for (String warning : warnings) {
+      lines.add("pure-th-log " + moduleName + " warning: " + warning);
+    }
+    return List.copyOf(lines);
+  }
+
   /** Runs the single gate pass over every logical line. */
   static GatePass runGatePass(CppDefineEnv env, String source) {
     GatePass pass = new GatePass(env);
@@ -725,8 +791,26 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
           pass.includes.add(name);
         }
       }
+      case "error" -> {
+        // A live #error fails the oracle build, so the gate records
+        // the first live message for the fail-closed refusal below; a
+        // skipped #error stays inert. See Note [PureTH Slice 10 error
+        // diagnostics, variadic macros, and quoted AST shapes].
+        if (pass.live() && pass.cppError == null) {
+          pass.cppError = trimGate(skipBlanks(expr));
+        }
+      }
+      case "warning" -> {
+        // A live #warning never refuses -- the oracle compiles past it
+        // -- so the gate only observes the message, in source order,
+        // for the deterministic --pure-th-log rendering. A skipped
+        // #warning stays inert.
+        if (pass.live()) {
+          pass.warnings.add(trimGate(skipBlanks(expr)));
+        }
+      }
       default -> {
-        // #line, #error, #warning and friends: dropped from the scan.
+        // #line and friends: dropped from the scan.
       }
     }
   }
@@ -811,13 +895,14 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   /**
    * Parses a function-like {@code #define} payload: {@code [name,
    * params, body]}, where params are comma-joined (empty for {@code
-   * F()}) and the body has blank edges trimmed (exactly as object
-   * bodies trim, and as the oracle normalizes). The {@code (} must
-   * immediately follow the name, exactly as the oracle requires of
-   * function-like invocations; a {@code ...} variadic or a malformed
-   * list is not a fixed call shape and returns null (the name stays
-   * defined-only). See Note [PureTH Slice 9 function-like CPP, elif
-   * chains, and staged reification] in {@code
+   * F()}, trailing {@code ...} recorded as a final marker for {@code
+   * #define DBG(fmt, ...)}) and the body has blank edges trimmed
+   * (exactly as object bodies trim, and as the oracle normalizes).
+   * The {@code (} must immediately follow the name, exactly as the
+   * oracle requires of function-like invocations; a malformed list --
+   * including a misplaced ellipsis -- returns null (the name stays
+   * defined-only). See Note [PureTH Slice 10 error diagnostics,
+   * variadic macros, and quoted AST shapes] in {@code
    * GhcJvm.Frontend.PureThSplice}.
    */
   static String[] parseFuncDefine(String expr) {
@@ -831,7 +916,17 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       return new String[] {named[0], "", trimGate(tail.substring(1))};
     }
     while (true) {
-      String[] param = parseGateName(skipBlanks(tail));
+      String head = skipBlanks(tail);
+      if (head.startsWith("...")) {
+        String afterDots = skipBlanks(head.substring(3));
+        if (!afterDots.startsWith(")")) {
+          return null;
+        }
+        params.add("...");
+        tail = afterDots.substring(1);
+        break;
+      }
+      String[] param = parseGateName(head);
       if (param == null) {
         return null;
       }
@@ -847,6 +942,32 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       }
     }
     return new String[] {named[0], String.join(",", params), trimGate(tail)};
+  }
+
+  /**
+   * Whether a parameter list is variadic: a trailing {@code ...}
+   * marker, exactly as {@link #parseFuncDefine} records {@code
+   * #define DBG(fmt, ...)}. See Note [PureTH Slice 10 error
+   * diagnostics, variadic macros, and quoted AST shapes].
+   */
+  static boolean isVariadicParams(List<String> params) {
+    return !params.isEmpty() && params.get(params.size() - 1).equals("...");
+  }
+
+  /** Fixed parameters: everything but the trailing {@code ...} marker. */
+  static List<String> fixedParamsOf(List<String> params) {
+    if (isVariadicParams(params)) {
+      return List.copyOf(params.subList(0, params.size() - 1));
+    }
+    return List.copyOf(params);
+  }
+
+  /**
+   * Joins variadic arguments with a single comma, verbatim and
+   * untrimmed, exactly as the oracle's preprocessor leaves them.
+   */
+  static String joinVaArgs(List<String> varargs) {
+    return String.join(",", varargs);
   }
 
   /** One function-like call: the argument texts and the remainder. */
@@ -905,12 +1026,26 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   /**
    * Substitutes bound parameters into a function body: parameter
    * names match on identifier boundaries (literals shielded).
-   * Substitution is verbatim: traditional mode pastes nothing.
+   * Substitution is verbatim: traditional mode pastes nothing. A
+   * variadic call (trailing {@code ...} marker) additionally
+   * substitutes the joined trailing arguments for {@code
+   * __VA_ARGS__}; a fixed body mentioning {@code __VA_ARGS__} stays
+   * verbatim, so it can only refuse, never pass. See Note [PureTH
+   * Slice 10 error diagnostics, variadic macros, and quoted AST
+   * shapes].
    */
   static String substFuncArgs(List<String> params, List<String> args, String body) {
     Map<String, String> bound = new LinkedHashMap<>();
-    for (int k = 0; k < params.size(); k++) {
-      bound.put(params.get(k), args.get(k));
+    List<String> fixed = fixedParamsOf(params);
+    String vaText = null;
+    if (isVariadicParams(params)) {
+      List<String> varargs = args.size() <= fixed.size()
+          ? List.of()
+          : args.subList(fixed.size(), args.size());
+      vaText = joinVaArgs(varargs);
+    }
+    for (int k = 0; k < fixed.size() && k < args.size(); k++) {
+      bound.put(fixed.get(k), args.get(k));
     }
     StringBuilder out = new StringBuilder(body.length());
     int i = 0;
@@ -936,6 +1071,9 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
         }
         String name = body.substring(i, j);
         String arg = bound.get(name);
+        if (arg == null && name.equals("__VA_ARGS__") && vaText != null) {
+          arg = vaText;
+        }
         out.append(arg == null ? name : arg);
         i = j;
       } else {
@@ -1079,10 +1217,15 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       return null;
     }
     List<String> actual = call.args();
-    if (func.params().isEmpty() && actual.size() == 1 && actual.get(0).isEmpty()) {
+    List<String> fixed = fixedParamsOf(func.params());
+    if (fixed.isEmpty() && actual.size() == 1 && actual.get(0).isEmpty()) {
       actual = List.of();
     }
-    if (actual.size() != func.params().size()) {
+    if (isVariadicParams(func.params())) {
+      if (actual.size() < fixed.size()) {
+        return null;
+      }
+    } else if (actual.size() != fixed.size()) {
       return null;
     }
     List<String> expandedArgs = new ArrayList<>(actual.size());
@@ -1686,12 +1829,19 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
           continue;
         }
         List<String> actual = call.args();
-        if (func.params().isEmpty()
+        List<String> callFixed = fixedParamsOf(func.params());
+        if (callFixed.isEmpty()
             && actual.size() == 1
             && actual.get(0).isEmpty()) {
           actual = List.of();
         }
-        if (actual.size() != func.params().size()) {
+        if (isVariadicParams(func.params())) {
+          if (actual.size() < callFixed.size()) {
+            out.append(name);
+            i = j;
+            continue;
+          }
+        } else if (actual.size() != callFixed.size()) {
           out.append(name);
           i = j;
           continue;
@@ -2151,6 +2301,15 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     // agrees with the Slice 5 file-local reading verdict-for-verdict.
     // See Note [PureTH Slice 6 quasiquote directions and header
     // defines] in {@code GhcJvm.Frontend.PureThSplice}.
+    // A live #error fails closed before the banned table runs; a
+    // skipped #error never records. See Note [PureTH Slice 10 error
+    // diagnostics, variadic macros, and quoted AST shapes].
+    Optional<String> error = cppErrorForCheck(predefined, source);
+    if (error.isPresent()) {
+      return Optional.of(new ImpurityHit("CatCppError", "error",
+          "active #error stops the build (" + error.get() + ");"
+              + " select a supported configuration or remove the directive instead"));
+    }
     String gate = stripSandboxedDeps(expandCppForGate(predefined, source));
     for (BannedToken banned : BANNED_TOKENS) {
       if (tokenHit(banned.token(), gate)) {
@@ -2790,6 +2949,16 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   static List<String> pureChainQueriesForCheck() {
     return List.copyOf(PURE_CHAIN_QUERIES);
+  }
+
+  /**
+   * Quoted-AST queries covered by Slice 10, for the check harness.
+   * The returned list is a copy; mutating it never affects the gate.
+   * See Note [PureTH Slice 10 error diagnostics, variadic macros, and
+   * quoted AST shapes].
+   */
+  static List<String> pureQuoteReifyForCheck() {
+    return List.copyOf(PURE_QUOTE_REIFY);
   }
 
   /**

@@ -71,6 +71,20 @@
 -- @#elif@ live), so Slice 9 only ever moves verdicts the oracle
 -- itself moves.
 --
+-- Slice 10 carries @#error@\/@#warning@ diagnostics, variadic macros,
+-- and deterministic Template Haskell AST quotation shapes
+-- (See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes]):
+-- an active @#error@ fails closed under @CatCppError@ while a
+-- @#error@\/@#warning@ inside a skipped branch stays inert, exactly as
+-- the oracle compiles them; @#define F(fmt, ...)@ calls expand with
+-- the trailing arguments joined verbatim into @__VA_ARGS__@ (token
+-- pasting @##@ still stays verbatim, exactly as the oracle leaves it);
+-- and 'pureQuoteReify' names the @AppTypeE@\/constructor\/record\/
+-- @Lift@ quotation vocabulary quotes chain with across dependent
+-- local modules. 'formatPureThLog' renders the active warnings in
+-- source order, so a @--pure-th-log@ consumer sees the same lines
+-- for the same sources.
+--
 -- See Note [Frontend PhaseHooks Seam] in PhaseHooks.
 module GhcJvm.Frontend.PureThSplice
   ( ImpurityHit (..)
@@ -83,6 +97,11 @@ module GhcJvm.Frontend.PureThSplice
   , pureFixityQueries
   , pureNameQueries
   , pureChainQueries
+  , pureQuoteReify
+  , isVariadicParams
+  , cppErrorOf
+  , cppWarningsOf
+  , formatPureThLog
   , pureQuasiDirections
   , pureTopDecls
   , unitCacheKey
@@ -438,14 +457,16 @@ findImpurityWithDefines predefined =
 -- when it folds @#include@d headers into the includer's environment.
 -- See Note [PureTH Slice 6 quasiquote directions and header defines].
 findImpurityWithEnvDefines :: [(String, Maybe String)] -> String -> Maybe ImpurityHit
-findImpurityWithEnvDefines predefined source = case firstTokenHit bannedTokens gate of
-  Just hit -> Just hit
-  Nothing -> case findQuasi gate of
-    Just name ->
-      if name `elem` blessedQuoters
-        then findIllScoped gate
-        else Just (ImpurityHit "CatRunIO" ("quasiquoter " ++ name) "unknown quasi-quoters may run arbitrary IO at compile time; use one of sql, regex, uri, fmt")
-    Nothing -> findIllScoped gate
+findImpurityWithEnvDefines predefined source = case cppErrorOf predefined [] source of
+  Just msg -> Just (cppErrorHit msg)
+  Nothing -> case firstTokenHit bannedTokens gate of
+    Just hit -> Just hit
+    Nothing -> case findQuasi gate of
+      Just name ->
+        if name `elem` blessedQuoters
+          then findIllScoped gate
+          else Just (ImpurityHit "CatRunIO" ("quasiquoter " ++ name) "unknown quasi-quoters may run arbitrary IO at compile time; use one of sql, regex, uri, fmt")
+      Nothing -> findIllScoped gate
   where
     -- Always expanded under the threaded environment: the oracle
     -- applies predefined and header macros to every file, whether or
@@ -691,6 +712,76 @@ pureChainQueries =
   , "TExp"
   ]
 
+-- Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 10 closes the three gaps Slice 9 left against real Stackage
+-- 9.14 packages, which guard supported configurations with @#error@,
+-- configure diagnostics with variadic macros, and quote typed AST
+-- with explicit type applications and constructor\/record patterns:
+--
+-- * @#error@\/@#warning@: an @#error@ on a live branch fails closed
+--   ('cppErrorOf' reports the first live message, and every
+--   impurity query refuses it under @CatCppError@ before the banned
+--   table runs), exactly as the oracle rejects the build; an
+--   @#error@\/@#warning@ inside a skipped @#if 0@ or unselected
+--   @#elif@ arm stays inert (the gate only records on live lines).
+--   A live @#warning@ never refuses -- the oracle compiles past it
+--   with a warning -- but 'cppWarningsOf' collects the live messages
+--   in source order and 'formatPureThLog' renders them
+--   deterministically, so a @--pure-th-log@ consumer sees identical
+--   lines for identical sources.
+-- * Variadic macros: @#define DBG(fmt, ...)@ records the fixed
+--   parameters plus a trailing @"..."@ marker ('parseFuncDefine'
+--   accepts the trailing ellipsis; a malformed list stays
+--   defined-only exactly as before). Live content lines and
+--   @#if@\/@#elif@ expressions expand well-formed variadic calls:
+--   the fixed arguments substitute verbatim and the remaining
+--   arguments join with a single comma into @__VA_ARGS__@, verbatim
+--   and untrimmed, exactly as the pinned oracle's preprocessor
+--   leaves them (@SHOW2(9)@ expands to @9, ## @ and @SHOW2(8, 7)@
+--   to @8, ##  7@: token pasting @##@ stays verbatim, the Slice 8
+--   traditional-mode rule, since the oracle emits it untouched).
+--   An arity shortfall (fewer arguments than fixed parameters) or
+--   an unterminated call stays verbatim, so a bad call can only
+--   refuse, never pass.
+-- * Quoted AST shapes: @AppTypeE@ (explicit type applications),
+--   @ConE@\/@RecUpdE@, @NormalC@\/@RecC@\/@InfixC@, @FieldExp@, and
+--   the @Lift@\/@DeriveLift@\/@lift@ deriving vocabulary name the
+--   quotation shapes cross-module 'deriveLift'-style quotes chain
+--   with (a @Lift@-derived record lifted from an imported module
+--   and reified across the boundary): 'pureQuoteReify' names the
+--   exact set so discriminators pin it. Only a banned token
+--   refuses; host isolation is unchanged (no @iserv@, no subprocess,
+--   no socket in the committed hooks).
+--
+-- | Quoted-AST vocabulary covered by Slice 10
+-- (See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes]):
+-- the type-application, constructor\/record, and @Lift@-deriving
+-- quotation names cross-module quotes chain with. Naming one
+-- alongside a splice marker stays pure; only a banned token refuses.
+pureQuoteReify :: [String]
+pureQuoteReify =
+  [ "AppTypeE"
+  , "ConE"
+  , "RecUpdE"
+  , "NormalC"
+  , "RecC"
+  , "InfixC"
+  , "FieldExp"
+  , "Lift"
+  , "DeriveLift"
+  , "lift"
+  ]
+
+-- | Whether a function-like parameter list is variadic: the fixed
+-- parameters plus a trailing @"..."@ marker, exactly as
+-- 'parseFuncDefine' records @#define F(fmt, ...)@.
+-- See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes].
+isVariadicParams :: [String] -> Bool
+isVariadicParams params = case reverse params of
+  ("..." : _) -> True
+  _other -> False
+
 -- | Total association-list lookup (the environments are tiny
 -- association lists and this file takes no extra dependencies).
 lookupGateAssoc :: String -> [(String, a)] -> Maybe a
@@ -709,9 +800,11 @@ type FuncEnv = [(String, FuncDef)]
 -- bodies trim, and as the oracle normalizes). The @(@ must
 -- immediately follow the name, exactly as the oracle requires of
 -- function-like invocations; parameters are comma-separated macro
--- names (a @...@ variadic or a malformed list is not a fixed call
--- shape and stays defined-only). Anything else is not a
--- function-like definition.
+-- names with an optional trailing @...@ (recorded as a @"..."@
+-- marker, so @#define DBG(fmt, ...)@ parses). A malformed list --
+-- including a misplaced ellipsis -- is not a call shape and stays
+-- defined-only. Anything else is not a function-like definition.
+-- See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes].
 parseFuncDefine :: String -> Maybe (String, [String], String)
 parseFuncDefine expr = case parseGateName (dropWhile isBlank expr) of
   Just (name, '(' : rest) -> case parseFuncParams rest of
@@ -721,20 +814,34 @@ parseFuncDefine expr = case parseGateName (dropWhile isBlank expr) of
 
 -- | Parse a @(p1, p2) body@ parameter list: the names plus the raw
 -- body after the closing paren. Empty lists are allowed
--- (@#define F() body@); every parameter must be a macro name.
+-- (@#define F() body@); every parameter must be a macro name. A
+-- trailing ellipsis (@#define DBG(fmt, ...)@, @#define LOG(...)@)
+-- records a @"..."@ marker after the fixed parameters; the expansion
+-- joins the trailing arguments verbatim into @__VA_ARGS__@. Anything
+-- else -- a malformed list or a misplaced ellipsis -- is not a call
+-- shape and stays defined-only.
+-- See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes].
 parseFuncParams :: String -> Maybe ([String], String)
 parseFuncParams s = case dropWhile isBlank s of
   (')' : body) -> Just ([], body)
   _other -> parseParamList s
   where
-    parseParamList t = case parseGateName (dropWhile isBlank t) of
-      Nothing -> Nothing
-      Just (param, after) -> case dropWhile isBlank after of
-        (',' : rest) -> case parseParamList rest of
-          Just (params, body) -> Just (param : params, body)
-          Nothing -> Nothing
-        (')' : body) -> Just ([param], body)
+    parseParamList t = case dropWhile isBlank t of
+      ('.' : '.' : '.' : afterDots) -> case dropWhile isBlank afterDots of
+        (')' : body) -> Just (["..."], body)
         _other -> Nothing
+      _other -> case parseGateName (dropWhile isBlank t) of
+        Nothing -> Nothing
+        Just (param, after) -> case dropWhile isBlank after of
+          (',' : rest) -> case dropWhile isBlank rest of
+            ('.' : '.' : '.' : afterDots) -> case dropWhile isBlank afterDots of
+              (')' : body) -> Just ([param, "..."], body)
+              _other -> Nothing
+            _other -> case parseParamList rest of
+              Just (params, body) -> Just (param : params, body)
+              Nothing -> Nothing
+          (')' : body) -> Just ([param], body)
+          _other -> Nothing
 
 -- | Quasiquote-direction vocabulary covered by Slice 6:
 -- blessed quasiquotes expand in expression position
@@ -986,6 +1093,8 @@ data GateAccum = GateAccum
   , accDefines :: [(String, Maybe String)]
   , accFuncs :: FuncEnv
   , accCond :: [CppFrame]
+  , accCppError :: Maybe String
+  , accWarnings :: [String]
   }
 
 -- | Whether the current position is live (every enclosing branch is).
@@ -996,6 +1105,7 @@ gateLive st = all frameActive (accCond st)
 withCond :: GateAccum -> [CppFrame] -> GateAccum
 withCond st frames =
   GateAccum (accOut st) (accIncludes st) (accDefineOrder st) (accDefines st) (accFuncs st) frames
+    (accCppError st) (accWarnings st)
 
 -- | Whether a name is defined (object-like, function-like, or
 -- command-line predefined).
@@ -1023,6 +1133,8 @@ insertGateDefine st name body =
     (insertAssoc name body (accDefines st))
     (filter (\(n, _) -> n /= name) (accFuncs st))
     (accCond st)
+    (accCppError st)
+    (accWarnings st)
   where
     insertAssoc _ _ [] = [(name, body)]
     insertAssoc key val ((k, v) : rest)
@@ -1041,6 +1153,8 @@ insertGateFunc st name def =
     (accDefines st)
     (insertFunc name def (accFuncs st))
     (accCond st)
+    (accCppError st)
+    (accWarnings st)
   where
     insertFunc _ _ [] = [(name, def)]
     insertFunc key val ((k, v) : rest)
@@ -1059,6 +1173,8 @@ deleteGateDefine st name =
     (filter (\(n, _) -> n /= name) (accDefines st))
     (filter (\(n, _) -> n /= name) (accFuncs st))
     (accCond st)
+    (accCppError st)
+    (accWarnings st)
 
 -- | Parse a @#define@ payload: the name, and the object body unless a
 -- @(@ immediately follows the name (function-like, exactly as the
@@ -1302,13 +1418,16 @@ expandExprName defs objs funcs painted name after
           ('(' : rest) -> case takeFuncCallArgs rest of
             Nothing -> Nothing
             Just (args, closing) ->
-              let actual = if null params && args == [""] then [] else args
-              in if length actual /= length params
-                then Nothing
-                else do
-                  expArgs <- mapM (expandGateExprText defs objs funcs painted) actual
+              case splitCallArgs params args of
+                Nothing -> Nothing
+                Just (fixedArgv, vaArgv) -> do
+                  expFixed <- mapM (expandGateExprText defs objs funcs painted) fixedArgv
+                  expVa <- mapM (expandGateExprText defs objs funcs painted) vaArgv
+                  let mva = if isVariadicParams params
+                        then Just (joinVaArgs expVa)
+                        else Nothing
                   expSub <- expandGateExprText defs objs funcs (name : painted)
-                    (substFuncArgs (zip params expArgs) body)
+                    (substFuncArgs (zip (fixedParamsOf params) expFixed) mva body)
                   tailAfter <- expandGateExprText defs objs funcs painted closing
                   return (expSub ++ tailAfter)
           _other -> keepVerbatim
@@ -1350,27 +1469,69 @@ takeFuncCallArgs t = scanArgs t (0 :: Int) "" []
           else scanArgs rest depth (cur ++ ",") done
       (c : rest) -> scanArgs rest depth (cur ++ [c]) done
 
+-- | Split call arguments into fixed and variadic groups: a
+-- trailing @"..."@ marker binds every argument past the fixed
+-- parameters; anything else demands an exact arity match. 'Nothing'
+-- means the call is ill-formed (an arity shortfall or mismatch):
+-- the caller keeps the text verbatim or the expression undecided,
+-- so a bad call can only refuse, never pass.
+-- See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes].
+splitCallArgs :: [String] -> [String] -> Maybe ([String], [String])
+splitCallArgs params args =
+  let fixed = fixedParamsOf params
+      argv = if null fixed && args == [""] then [] else args
+  in if isVariadicParams params
+    then if length argv < length fixed
+      then Nothing
+      else Just (take (length fixed) argv, drop (length fixed) argv)
+    else if length argv == length params
+      then Just (argv, [])
+      else Nothing
+
+-- | The fixed parameters of a parameter list: everything but the
+-- trailing @"..."@ marker.
+fixedParamsOf :: [String] -> [String]
+fixedParamsOf params =
+  if isVariadicParams params then take (length params - 1) params else params
+
+-- | Join variadic arguments with a single comma, verbatim and
+-- untrimmed, exactly as the oracle's preprocessor leaves them
+-- (@SHOW2(8, 7)@ carries its @ 7@ spacing into the body).
+joinVaArgs :: [String] -> String
+joinVaArgs [] = []
+joinVaArgs [x] = x
+joinVaArgs (x : xs) = x ++ "," ++ joinVaArgs xs
+
 -- | Substitute bound parameters into a function body: parameter
 -- names match on identifier boundaries (literals shielded, so a
 -- tick keeps @f'@ distinct from @f@). Substitution is verbatim:
 -- traditional mode pastes nothing, exactly as the oracle behaves.
-substFuncArgs :: [(String, String)] -> String -> String
-substFuncArgs bound t = case t of
+-- A variadic call additionally substitutes the joined trailing
+-- arguments for @__VA_ARGS__@ (token pasting @##@ stays verbatim,
+-- the Slice 8 traditional-mode rule); a fixed body mentioning
+-- @__VA_ARGS__@ stays verbatim, so it can only refuse, never pass.
+-- See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes].
+substFuncArgs :: [(String, String)] -> Maybe String -> String -> String
+substFuncArgs bound mva t = case t of
   [] -> []
   ('"' : _) ->
     let (lit, rest) = takeGateString t
-    in lit ++ substFuncArgs bound rest
+    in lit ++ substFuncArgs bound mva rest
   ('\'' : _) -> case takeGateCharLit t of
-    Just (lit, rest) -> lit ++ substFuncArgs bound rest
-    Nothing -> '\'' : substFuncArgs bound (drop 1 t)
+    Just (lit, rest) -> lit ++ substFuncArgs bound mva rest
+    Nothing -> '\'' : substFuncArgs bound mva (drop 1 t)
   (c : rest)
     | isGateIdentStart c ->
         let (nm, after) = spanWhile isGateIdentChar rest
             full = c : nm
         in case lookupGateAssoc full bound of
-          Just arg -> arg ++ substFuncArgs bound after
-          Nothing -> full ++ substFuncArgs bound after
-    | otherwise -> c : substFuncArgs bound rest
+          Just arg -> arg ++ substFuncArgs bound mva after
+          Nothing
+            | full == "__VA_ARGS__" -> case mva of
+                Just va -> va ++ substFuncArgs bound mva after
+                Nothing -> full ++ substFuncArgs bound mva after
+            | otherwise -> full ++ substFuncArgs bound mva after
+    | otherwise -> c : substFuncArgs bound mva rest
 
 -- | Tokens of a compound @#if@ expression: numbers, C operators,
 -- and parentheses. Identifiers never reach the lexer (unknown
@@ -1599,7 +1760,7 @@ runGatePassEnv predefined source = runGatePassFull predefined [] source
 runGatePassFull :: [(String, Maybe String)] -> FuncEnv -> String -> GateAccum
 runGatePassFull predefined funcs source = foldLines initial (joinGateLines (lines source))
   where
-    initial = GateAccum [] [] [] predefined funcs []
+    initial = GateAccum [] [] [] predefined funcs [] Nothing []
     foldLines st [] = st
     foldLines st (ln : rest) = foldLines (gateLine st ln) rest
 
@@ -1626,6 +1787,8 @@ gateContent st ln
         (accDefines st)
         (accFuncs st)
         (accCond st)
+        (accCppError st)
+        (accWarnings st)
   | otherwise = st
 
 -- | Handle one known directive (the line is dropped from the scan,
@@ -1640,14 +1803,14 @@ gateDirective st ln word expr = case word of
   "define" ->
     if gateLive st
       then case parseGateDefine expr of
-        Nothing -> GateAccum (ln : accOut st) (accIncludes st) (accDefineOrder st) (accDefines st) (accFuncs st) (accCond st)
+        Nothing -> GateAccum (ln : accOut st) (accIncludes st) (accDefineOrder st) (accDefines st) (accFuncs st) (accCond st) (accCppError st) (accWarnings st)
         Just (name, body) ->
           let st2 = insertGateDefine st name body
               st3 = case parseFuncDefine expr of
                 Just (fname, params, fbody)
                   | fname == name -> insertGateFunc st2 fname (params, fbody)
                 _other -> st2
-          in GateAccum (ln : accOut st3) (accIncludes st3) (accDefineOrder st3) (accDefines st3) (accFuncs st3) (accCond st3)
+          in GateAccum (ln : accOut st3) (accIncludes st3) (accDefineOrder st3) (accDefines st3) (accFuncs st3) (accCond st3) (accCppError st3) (accWarnings st3)
       else st
   "undef" ->
     if gateLive st
@@ -1667,7 +1830,35 @@ gateDirective st ln word expr = case word of
   "endif" -> withCond st (drop 1 (accCond st))
   "include" -> includeGate st expr
   "import" -> includeGate st expr
+  "error" -> recordCppError st (trimGate expr)
+  "warning" -> recordCppWarning st (trimGate expr)
   _other -> st
+
+-- | Record a live @#error@ message: only live lines record (an
+-- @#error@ inside a skipped branch stays inert, exactly as the
+-- oracle ignores it), and the first live message wins, so the
+-- refusal names the diagnostic the oracle itself reports first.
+-- See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes].
+recordCppError :: GateAccum -> String -> GateAccum
+recordCppError st msg
+  | not (gateLive st) = st
+  | otherwise = case accCppError st of
+      Just _old -> st
+      Nothing ->
+        GateAccum (accOut st) (accIncludes st) (accDefineOrder st) (accDefines st)
+          (accFuncs st) (accCond st) (Just msg) (accWarnings st)
+
+-- | Record a live @#warning@ message: only live lines record, and
+-- messages accumulate in source order so 'formatPureThLog' renders
+-- deterministically. A warning never refuses -- the oracle compiles
+-- past it -- it is only observed.
+-- See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes].
+recordCppWarning :: GateAccum -> String -> GateAccum
+recordCppWarning st msg
+  | not (gateLive st) = st
+  | otherwise =
+      GateAccum (accOut st) (accIncludes st) (accDefineOrder st) (accDefines st)
+        (accFuncs st) (accCond st) (accCppError st) (msg : accWarnings st)
 
 -- | An @#elif@: decided under a live, untaken, @#else@-free frame;
 -- undecidable keeps the branch live without taking it.
@@ -1702,7 +1893,7 @@ includeGate :: GateAccum -> String -> GateAccum
 includeGate st expr = case parseGateInclude expr of
   Just name
     | gateLive st ->
-        GateAccum (accOut st) (name : accIncludes st) (accDefineOrder st) (accDefines st) (accFuncs st) (accCond st)
+        GateAccum (accOut st) (name : accIncludes st) (accDefineOrder st) (accDefines st) (accFuncs st) (accCond st) (accCppError st) (accWarnings st)
   _other -> st
 
 -- | Parse an include payload: @"..."@ or @<...>@.
@@ -1779,16 +1970,49 @@ expandCppForGateFull predefined funcs source =
 -- function-like bodies.
 -- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
 findImpurityWithFullEnv :: [(String, Maybe String)] -> FuncEnv -> String -> Maybe ImpurityHit
-findImpurityWithFullEnv predefined funcs source = case firstTokenHit bannedTokens gate of
-  Just hit -> Just hit
-  Nothing -> case findQuasi gate of
-    Just name ->
-      if name `elem` blessedQuoters
-        then findIllScoped gate
-        else Just (ImpurityHit "CatRunIO" ("quasiquoter " ++ name) "unknown quasi-quoters may run arbitrary IO at compile time; use one of sql, regex, uri, fmt")
-    Nothing -> findIllScoped gate
+findImpurityWithFullEnv predefined funcs source = case cppErrorOf predefined funcs source of
+  Just msg -> Just (cppErrorHit msg)
+  Nothing -> case firstTokenHit bannedTokens gate of
+    Just hit -> Just hit
+    Nothing -> case findQuasi gate of
+      Just name ->
+        if name `elem` blessedQuoters
+          then findIllScoped gate
+          else Just (ImpurityHit "CatRunIO" ("quasiquoter " ++ name) "unknown quasi-quoters may run arbitrary IO at compile time; use one of sql, regex, uri, fmt")
+      Nothing -> findIllScoped gate
   where
     gate = stripSandboxedDeps (expandCppForGateFull predefined funcs source)
+
+-- | The refusal for a live @#error@ diagnostic: the oracle rejects
+-- the build, so the gate fails closed under @CatCppError@ before the
+-- banned table runs. A skipped @#error@ never reaches here (only
+-- live lines record).
+-- See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes].
+cppErrorHit :: String -> ImpurityHit
+cppErrorHit msg = ImpurityHit "CatCppError" "error"
+  ("active #error stops the build (" ++ msg ++ "); select a supported configuration or remove the directive instead")
+
+-- | The first live @#error@ message under a full environment with
+-- function-like bodies, if any. Skipped branches contribute
+-- nothing, exactly as the oracle ignores them.
+-- See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes].
+cppErrorOf :: [(String, Maybe String)] -> FuncEnv -> String -> Maybe String
+cppErrorOf env funcs source = accCppError (runGatePassFull env funcs source)
+
+-- | The live @#warning@ messages under a full environment with
+-- function-like bodies, in source order. A warning never refuses;
+-- it is only observed, deterministically.
+-- See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes].
+cppWarningsOf :: [(String, Maybe String)] -> FuncEnv -> String -> [String]
+cppWarningsOf env funcs source = reverse (accWarnings (runGatePassFull env funcs source))
+
+-- | Render the deterministic @--pure-th-log@ lines for one module:
+-- one line per live warning, in source order. The same module,
+-- environment, and source always render the same lines.
+-- See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes].
+formatPureThLog :: String -> [String] -> [String]
+formatPureThLog modName warnings =
+  ["pure-th-log " ++ modName ++ " warning: " ++ w | w <- warnings]
 
 -- | 'unitCacheKeyEnv' over a full environment with function-like
 -- bodies: object-like pairs render @name=body;@ and function-like
@@ -1951,10 +2175,14 @@ expandGateLine defs funcs ln = expandFix 64 ln
         Just (params, body) -> case after of
           ('(' : rest) -> case takeFuncCallArgs rest of
             Just (args, closing) ->
-              let actual = if null params && args == [""] then [] else args
-              in if length actual /= length params
-                then name ++ expandOnce after
-                else substFuncArgs (zip params actual) body ++ expandOnce closing
+              case splitCallArgs params args of
+                Nothing -> name ++ expandOnce after
+                Just (fixedArgv, vaArgv) ->
+                  let mva = if isVariadicParams params
+                        then Just (joinVaArgs vaArgv)
+                        else Nothing
+                  in substFuncArgs (zip (fixedParamsOf params) fixedArgv) mva body
+                    ++ expandOnce closing
             Nothing -> name ++ expandOnce after
           _other -> name ++ expandOnce after
 
