@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "spec": "Additive-First GHC Customisations & Low-Friction Upstream Rebase Discipline",
   "scope": {
     "scan_dirs": [
@@ -597,5 +597,89 @@
       "added": 12,
       "removed": 3
     }
-  ]
+  ],
+  "adapter_boundary": {
+    "scope": [
+      "frontend",
+      "patches/ghc"
+    ],
+    "suffixes": [
+      ".hs",
+      ".py"
+    ],
+    "adapter_owners": [
+      "frontend/app/Main.hs",
+      "frontend/src/GhcJvm/Frontend/Export.hs",
+      "frontend/src/GhcJvm/Frontend/MstgPlugin.hs"
+    ],
+    "scanned_files": 63,
+    "violations": []
+  },
+  "rebase_drill": {
+    "from_ghc": "9.14",
+    "to_ghc": "9.16",
+    "supported_jstg_schema": 2,
+    "risk_scale": [
+      "LOW",
+      "MED",
+      "HIGH"
+    ],
+    "forbidden_core_patch_files": [
+      "compiler/GHC/Builtin/PrimOps.hs",
+      "compiler/GHC/CoreToStg.hs",
+      "compiler/GHC/Stg/Syntax.hs",
+      "compiler/GHC/Stg/Unarise.hs",
+      "compiler/GHC/StgToCmm/Prim.hs"
+    ],
+    "canned": [
+      {
+        "name": "clean-9.14-9.16",
+        "risk": "LOW",
+        "fail_closed": false,
+        "reasons": [
+          "no AST/PrimOp/schema/core-patch delta: clean rebase"
+        ]
+      },
+      {
+        "name": "additive-9.14-9.16",
+        "risk": "MED",
+        "fail_closed": false,
+        "reasons": [
+          "additive delta (new PrimOps: SynthPrimAddWordC; new STG constructors: SynthStgConSccTick): adapter isolation holds, extension work item"
+        ]
+      },
+      {
+        "name": "breaking-primop-9.14-9.16",
+        "risk": "HIGH",
+        "fail_closed": true,
+        "reasons": [
+          "breaking PrimOp removal: SynthPrimOldNarrow (adapter PrimOp table needs surgery)"
+        ]
+      },
+      {
+        "name": "breaking-ast-9.14-9.16",
+        "risk": "HIGH",
+        "fail_closed": true,
+        "reasons": [
+          "breaking STG shape change: SynthStgRhsChanged (normalizer shape change)"
+        ]
+      },
+      {
+        "name": "core-creep-9.14-9.16",
+        "risk": "HIGH",
+        "fail_closed": true,
+        "reasons": [
+          "forbidden core-GHC patch creep: compiler/GHC/Stg/Syntax.hs (consume via the version adapter)"
+        ]
+      },
+      {
+        "name": "schema-mismatch-9.14-9.16",
+        "risk": "HIGH",
+        "fail_closed": true,
+        "reasons": [
+          "schema mismatch: delta speaks JSTG schema 3, adapter supports 2"
+        ]
+      }
+    ]
+  }
 }

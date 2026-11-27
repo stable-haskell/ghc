@@ -26,6 +26,8 @@ Usage::
 
     python3 scripts/audit_upstream_rebase_surface.py --check   # verify report in sync + within budget
     python3 scripts/audit_upstream_rebase_surface.py --write   # regenerate docs/reports/upstream-rebase-surface.json
+    python3 scripts/audit_upstream_rebase_surface.py --drill   # canned 9.14 -> 9.16 dry-run table
+    python3 scripts/audit_upstream_rebase_surface.py --drill-json delta.json
 """
 
 from __future__ import annotations
@@ -320,7 +322,7 @@ def build_report(root: Path) -> dict:
         )
     summary["total_items"] = len(items)
     return {
-        "version": 1,
+        "version": 2,
         "spec": "Additive-First GHC Customisations & Low-Friction Upstream Rebase Discipline",
         "scope": {
             "scan_dirs": ["frontend", "native-hs", "jvm", "patches"],
@@ -345,7 +347,385 @@ def build_report(root: Path) -> dict:
         "subsystems": by_sub,
         "unparsed_patch_files": unparsed,
         "items": doc_items,
+        "adapter_boundary": build_adapter_boundary(root),
+        "rebase_drill": build_rebase_drill(),
     }
+
+
+# ---------------------------------------------------------------------------
+# Slice 2: version-adapter boundary (INV-COMP-001 / INV-COMP-002) and the
+# 9.14 -> 9.16 synthetic rebase drill.
+#
+# INV-COMP-001: the normative handoff is normalized, versioned JSTG after STG
+# transformations/unarisation and before Cmm. The only modules that may touch
+# GHC codegen internals are the hook-boundary owners below: Export.hs (the
+# normalizing JSTG serializer, consuming codegen-input STG at the hook),
+# MstgPlugin.hs (installs the post-unarise stgToCmmHook and calls stgLFInfos),
+# and app Main.hs (the driver, delegating to the codeGen fallback inside the
+# installed hook). Every other module under frontend/ and patches/ghc/ must go
+# through these adapters and never import codegen internals directly.
+#
+# INV-COMP-002: JSTG is not a serialized dump of unstable GHC datatypes.
+# Rendering whole GHC ASTs with dump entry points (showSDocUnsafe, pprStg,
+# pprCore, interface-binary reads, --show-iface driving) is forbidden in every
+# in-scope module, adapter owners included: diagnostics use stable refusal
+# codes, never rendered AST. Bare `ppr`/`text` in internal assert messages
+# (e.g. MstgPlugin's assertPpr) is diagnostics, not serialization, and stays
+# allowed; only the dump tokens below are refused.
+# ---------------------------------------------------------------------------
+
+#: Scope of the adapter-boundary scan: the version-adapter side of the tree.
+ADAPTER_SCOPE_DIRS = ("frontend", "patches/ghc")
+
+#: Hook-boundary owners (INV-COMP-001): the only in-scope files that may
+#: import GHC codegen internals. Explicit paths on purpose: a new owner needs
+#: an explicit, reviewed edit here.
+ADAPTER_OWNER_MODULES = frozenset(
+    {
+        "frontend/src/GhcJvm/Frontend/Export.hs",
+        "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
+        "frontend/app/Main.hs",
+    }
+)
+
+#: GHC codegen-internal module prefixes. An *import* of one of these outside
+#: ADAPTER_OWNER_MODULES is a version-adapter boundary violation.
+CODEGEN_INTERNAL_PREFIXES = (
+    "GHC.StgToCmm",
+    "GHC.Cmm",
+    "GHC.CmmToAsm",
+    "GHC.StgToJS",
+)
+
+#: Raw unstable-AST dump tokens (INV-COMP-002). Forbidden in every in-scope
+#: module, adapter owners included. Matched as line substrings (the boundary.py
+#: precedent): in-scope code must not even name these entry points.
+AST_DUMP_NEEDLES = (
+    "showSDocUnsafe",
+    "showSDocDump",
+    "pprStg",
+    "pprCore",
+    "dumpStg",
+    "readIface",
+    "show-iface",
+    "Iface.Binary",
+)
+
+#: Upstream core-GHC files that must never gain an invasive patch on rebase:
+#: they are consumed only through the version adapter. A synthetic rebase
+#: delta touching one of these is forbidden patch creep: HIGH, fail closed.
+FORBIDDEN_CORE_PATCH_FILES = frozenset(
+    {
+        "compiler/GHC/Stg/Syntax.hs",
+        "compiler/GHC/CoreToStg.hs",
+        "compiler/GHC/Stg/Unarise.hs",
+        "compiler/GHC/StgToCmm/Prim.hs",
+        "compiler/GHC/Builtin/PrimOps.hs",
+    }
+)
+
+#: JSTG schema version the adapter normalizes to (see Export.hs / JSTG-V2).
+SUPPORTED_JSTG_SCHEMA = 2
+
+_CODEGEN_ALT = "(%s)" % "|".join(
+    p.split("GHC.", 1)[1] for p in CODEGEN_INTERNAL_PREFIXES
+)
+HS_CODEGEN_IMPORT_RE = re.compile(
+    r"^\s*import\s+(?:qualified\s+)?GHC\.%s\b" % _CODEGEN_ALT
+)
+PY_CODEGEN_IMPORT_RE = re.compile(
+    r"^\s*(?:import|from)\s+GHC\.%s\b" % _CODEGEN_ALT
+)
+
+DRILL_FROM_GHC = "9.14"
+DRILL_TO_GHC = "9.16"
+
+
+class DrillSchemaError(ValueError):
+    """A synthetic rebase delta failed closed on schema validation."""
+
+
+def iter_adapter_files(root: Path) -> list[str]:
+    """Repo-relative posix paths of .hs/.py files under the adapter scope."""
+    out: list[str] = []
+    for base in ADAPTER_SCOPE_DIRS:
+        top = root / base
+        if not top.is_dir():
+            continue
+        for path in sorted(top.rglob("*")):
+            if not path.is_file():
+                continue
+            if path.suffix not in {".hs", ".py"}:
+                continue
+            rel = path.relative_to(root)
+            if _excluded(rel):
+                continue
+            out.append(rel.as_posix())
+    return sorted(set(out))
+
+
+def scan_adapter_boundary(root: Path) -> tuple[list[dict], int]:
+    """Scan the adapter scope; return (violations, scanned_files).
+
+    Deterministic: files in sorted order, violations in (path, line) order.
+    Each violation is {"path", "line", "needle", "kind"} with kind one of
+    "codegen-import" (outside an adapter owner) or "ast-dump" (anywhere).
+    """
+    violations: list[dict] = []
+    rels = iter_adapter_files(root)
+    for rel in rels:
+        try:
+            text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        is_hs = rel.endswith(".hs")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if is_hs:
+                m = HS_CODEGEN_IMPORT_RE.match(line)
+                if m and rel not in ADAPTER_OWNER_MODULES:
+                    violations.append(
+                        {
+                            "path": rel,
+                            "line": lineno,
+                            "needle": "GHC." + m.group(1),
+                            "kind": "codegen-import",
+                        }
+                    )
+                    continue
+            else:
+                m = PY_CODEGEN_IMPORT_RE.match(line)
+                if m and rel not in ADAPTER_OWNER_MODULES:
+                    violations.append(
+                        {
+                            "path": rel,
+                            "line": lineno,
+                            "needle": "GHC." + m.group(1),
+                            "kind": "codegen-import",
+                        }
+                    )
+                    continue
+            for needle in AST_DUMP_NEEDLES:
+                if needle in line:
+                    violations.append(
+                        {
+                            "path": rel,
+                            "line": lineno,
+                            "needle": needle,
+                            "kind": "ast-dump",
+                        }
+                    )
+                    break
+    violations.sort(key=lambda v: (v["path"], v["line"], v["needle"]))
+    return violations, len(rels)
+
+
+def build_adapter_boundary(root: Path) -> dict:
+    violations, scanned = scan_adapter_boundary(root)
+    return {
+        "scope": list(ADAPTER_SCOPE_DIRS),
+        "suffixes": [".hs", ".py"],
+        "adapter_owners": sorted(ADAPTER_OWNER_MODULES),
+        "scanned_files": scanned,
+        "violations": violations,
+    }
+
+
+def check_adapter_boundary(section: dict) -> list[str]:
+    problems = []
+    for v in section.get("violations", []):
+        problems.append(
+            "adapter-boundary violation: %s line %d uses %s (%s)"
+            % (v["path"], v["line"], v["needle"], v["kind"])
+        )
+    if section.get("scanned_files", 0) < 1:
+        problems.append("adapter-boundary scan empty (fail closed: nothing scanned)")
+    return problems
+
+
+def _as_str_list(value: object, field: str) -> list[str]:
+    if not isinstance(value, list) or any(
+        not isinstance(item, str) for item in value
+    ):
+        raise DrillSchemaError("delta field %r must be a list of strings" % field)
+    return sorted(set(value))
+
+
+def parse_delta(obj: object) -> dict:
+    """Validate a synthetic rebase delta; fail closed on schema mismatch."""
+    if not isinstance(obj, dict):
+        raise DrillSchemaError("delta must be a JSON object")
+    known = {
+        "from_ghc",
+        "to_ghc",
+        "added_primops",
+        "removed_primops",
+        "new_stg_constructors",
+        "changed_stg_constructors",
+        "patched_core_files",
+        "jstg_schema",
+    }
+    unknown = sorted(set(obj) - known)
+    if unknown:
+        raise DrillSchemaError("unknown delta field(s): %s" % ", ".join(unknown))
+    delta: dict = {
+        "from_ghc": obj.get("from_ghc", DRILL_FROM_GHC),
+        "to_ghc": obj.get("to_ghc", DRILL_TO_GHC),
+        "jstg_schema": obj.get("jstg_schema", SUPPORTED_JSTG_SCHEMA),
+    }
+    if not isinstance(delta["from_ghc"], str) or not isinstance(
+        delta["to_ghc"], str
+    ):
+        raise DrillSchemaError("delta field 'from_ghc'/'to_ghc' must be strings")
+    if not isinstance(delta["jstg_schema"], int):
+        raise DrillSchemaError("delta field 'jstg_schema' must be an integer")
+    for field in (
+        "added_primops",
+        "removed_primops",
+        "new_stg_constructors",
+        "changed_stg_constructors",
+        "patched_core_files",
+    ):
+        delta[field] = _as_str_list(obj.get(field, []), field)
+    return delta
+
+
+def score_rebase_delta(delta: dict) -> dict:
+    """Score a validated synthetic delta: LOW / MED / HIGH, fail_closed bool.
+
+    Pure function of the delta; reasons are sorted for determinism.
+    HIGH always fails closed: schema mismatch, forbidden core-GHC patch
+    creep, removed PrimOps, or changed STG constructor shapes. Additive-only
+    changes (new PrimOps / new STG constructors) score MED: adapter isolation
+    holds, with an adapter-extension work item. Anything else is LOW.
+    """
+    reasons: list[str] = []
+    risk = "LOW"
+    if delta["jstg_schema"] != SUPPORTED_JSTG_SCHEMA:
+        risk = "HIGH"
+        reasons.append(
+            "schema mismatch: delta speaks JSTG schema %d, adapter supports %d"
+            % (delta["jstg_schema"], SUPPORTED_JSTG_SCHEMA)
+        )
+    creep = sorted(set(delta["patched_core_files"]) & FORBIDDEN_CORE_PATCH_FILES)
+    if creep:
+        risk = "HIGH"
+        reasons.append(
+            "forbidden core-GHC patch creep: %s (consume via the version adapter)"
+            % ", ".join(creep)
+        )
+    removed = delta["removed_primops"]
+    changed = delta["changed_stg_constructors"]
+    if removed or changed:
+        risk = "HIGH"
+        if removed:
+            reasons.append(
+                "breaking PrimOp removal: %s (adapter PrimOp table needs surgery)"
+                % ", ".join(removed)
+            )
+        if changed:
+            reasons.append(
+                "breaking STG shape change: %s (normalizer shape change)"
+                % ", ".join(changed)
+            )
+    if risk == "LOW" and (
+        delta["added_primops"] or delta["new_stg_constructors"]
+    ):
+        risk = "MED"
+        parts = []
+        if delta["added_primops"]:
+            parts.append("new PrimOps: %s" % ", ".join(delta["added_primops"]))
+        if delta["new_stg_constructors"]:
+            parts.append(
+                "new STG constructors: %s" % ", ".join(delta["new_stg_constructors"])
+            )
+        reasons.append(
+            "additive delta (%s): adapter isolation holds, extension work item"
+            % "; ".join(parts)
+        )
+    if risk == "LOW":
+        reasons.append("no AST/PrimOp/schema/core-patch delta: clean rebase")
+    return {"risk": risk, "reasons": reasons, "fail_closed": risk == "HIGH"}
+
+
+#: Canned 9.14 -> 9.16 dry-run deltas: (name, raw delta, expected risk,
+#: expected fail_closed). Synthetic PrimOp/constructor names carry a Synth
+#: prefix so they can never be mistaken for real upstream identifiers.
+CANNED_DRILLS: tuple = (
+    ("clean-9.14-9.16", {}, "LOW", False),
+    (
+        "additive-9.14-9.16",
+        {
+            "added_primops": ["SynthPrimAddWordC"],
+            "new_stg_constructors": ["SynthStgConSccTick"],
+        },
+        "MED",
+        False,
+    ),
+    (
+        "breaking-primop-9.14-9.16",
+        {"removed_primops": ["SynthPrimOldNarrow"]},
+        "HIGH",
+        True,
+    ),
+    (
+        "breaking-ast-9.14-9.16",
+        {"changed_stg_constructors": ["SynthStgRhsChanged"]},
+        "HIGH",
+        True,
+    ),
+    (
+        "core-creep-9.14-9.16",
+        {"patched_core_files": ["compiler/GHC/Stg/Syntax.hs"]},
+        "HIGH",
+        True,
+    ),
+    ("schema-mismatch-9.14-9.16", {"jstg_schema": 3}, "HIGH", True),
+)
+
+
+def build_rebase_drill() -> dict:
+    canned = []
+    for name, raw, _expected_risk, _expected_closed in CANNED_DRILLS:
+        scored = score_rebase_delta(parse_delta(dict(raw)))
+        canned.append(
+            {
+                "name": name,
+                "risk": scored["risk"],
+                "fail_closed": scored["fail_closed"],
+                "reasons": scored["reasons"],
+            }
+        )
+    return {
+        "from_ghc": DRILL_FROM_GHC,
+        "to_ghc": DRILL_TO_GHC,
+        "supported_jstg_schema": SUPPORTED_JSTG_SCHEMA,
+        "risk_scale": ["LOW", "MED", "HIGH"],
+        "forbidden_core_patch_files": sorted(FORBIDDEN_CORE_PATCH_FILES),
+        "canned": canned,
+    }
+
+
+def verify_canned_drills() -> list[str]:
+    """Self-test: every canned drill must score its pinned risk."""
+    problems = []
+    for name, raw, expected_risk, expected_closed in CANNED_DRILLS:
+        try:
+            scored = score_rebase_delta(parse_delta(dict(raw)))
+        except DrillSchemaError as exc:
+            problems.append("canned drill %s malformed: %s" % (name, exc))
+            continue
+        if scored["risk"] != expected_risk or scored["fail_closed"] != expected_closed:
+            problems.append(
+                "canned drill %s scored %s/%s, expected %s/%s"
+                % (
+                    name,
+                    scored["risk"],
+                    scored["fail_closed"],
+                    expected_risk,
+                    expected_closed,
+                )
+            )
+    return problems
 
 
 def check_budgets(report: dict) -> list[str]:
@@ -383,9 +763,50 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", default=None, help="report path override")
     parser.add_argument("--write", action="store_true", help="regenerate the report")
     parser.add_argument("--check", action="store_true", help="verify report in sync + within budget")
+    parser.add_argument(
+        "--drill",
+        action="store_true",
+        help="print the canned 9.14 -> 9.16 rebase dry-run table",
+    )
+    parser.add_argument(
+        "--drill-json",
+        default=None,
+        metavar="DELTA_JSON",
+        help="score one synthetic rebase delta file (exit 2 when HIGH or malformed)",
+    )
     args = parser.parse_args(argv)
     root = Path(args.root)
     report_path = Path(args.report) if args.report else root / REPORT_REL
+
+    if args.drill_json is not None:
+        try:
+            raw = json.loads(Path(args.drill_json).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print("FAIL-CLOSED: cannot read delta %s: %s" % (args.drill_json, exc), file=sys.stderr)
+            return 2
+        try:
+            delta = parse_delta(raw)
+        except DrillSchemaError as exc:
+            print("FAIL-CLOSED: malformed delta: %s" % exc, file=sys.stderr)
+            return 2
+        scored = score_rebase_delta(delta)
+        print(json.dumps({"delta": delta, **scored}, indent=2))
+        if scored["fail_closed"]:
+            print(
+                "FAIL-CLOSED: HIGH rebase risk (%s)" % "; ".join(scored["reasons"]),
+                file=sys.stderr,
+            )
+            return 2
+        return 0
+
+    if args.drill:
+        drill = build_rebase_drill()
+        for entry in drill["canned"]:
+            flag = "FAIL-CLOSED" if entry["fail_closed"] else "proceed"
+            print("%s %s: %s" % (entry["risk"], entry["name"], flag))
+            for reason in entry["reasons"]:
+                print("    - %s" % reason)
+        return 0
 
     if args.write:
         report = build_report(root)
@@ -410,7 +831,25 @@ def main(argv: list[str] | None = None) -> int:
             for p in problems:
                 print(f"budget violated: {p}", file=sys.stderr)
             return 1
+        for p in check_adapter_boundary(fresh["adapter_boundary"]):
+            print(f"boundary violated: {p}", file=sys.stderr)
+            problems.append(p)
+        for p in verify_canned_drills():
+            print(f"drill invariant broken: {p}", file=sys.stderr)
+            problems.append(p)
+        if problems:
+            return 1
         print(f"rebase surface OK: {json.dumps(fresh['summary'])}")
+        print(
+            "adapter boundary OK: %d files, 0 violations; drill table pinned (%s)"
+            % (
+                fresh["adapter_boundary"]["scanned_files"],
+                ", ".join(
+                    "%s=%s" % (c["name"], c["risk"])
+                    for c in fresh["rebase_drill"]["canned"]
+                ),
+            )
+        )
         return 0
 
     report = build_report(root)
