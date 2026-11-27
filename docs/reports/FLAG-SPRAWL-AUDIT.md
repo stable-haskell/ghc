@@ -12,10 +12,10 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | Bucket | Count | Meaning |
 | --- | --- | --- |
 | keep-user | 46 | Supported user-facing runtime/driver contract. |
-| keep-diagnostic | 77 | Load-bearing diagnostic/verification/profiling or harness switch. |
-| retire-commit-default | 40 | Experimental wave/ISO switch; commit to one default, delete the branch. |
-| retire-dead | 216 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **379** | across 1010 production references |
+| keep-diagnostic | 76 | Load-bearing diagnostic/verification/profiling or harness switch. |
+| retire-commit-default | 41 | Experimental wave/ISO switch; commit to one default, delete the branch. |
+| retire-dead | 215 | Unread/orphaned; delete lookup and plumbing. |
+| **total** | **378** | across 1004 production references |
 
 | Kind | Count |
 | --- | --- |
@@ -335,7 +335,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_VER` | env | retire-dead | `unset` | 0 | 7 | 2 | 0 |
 | `GHC_VERSION` | env | retire-dead | `unset` | 0 | 18 | 2 | 0 |
 | `ghcjvm.a` | sysprop | retire-dead | `unset` | 0 | 3 | 3 | 0 |
-| `ghcjvm.allowUserFfi` | sysprop | keep-user | `false` | 66 | 457 | 289 | 66 |
+| `ghcjvm.allowUserFfi` | sysprop | keep-user | `false` | 66 | 458 | 289 | 66 |
 | `ghcjvm.aot` | sysprop | keep-user | `unset` | 2 | 3 | 21 | 2 |
 | `ghcjvm.app.jar` | sysprop | keep-user | `unset` | 4 | 4 | 21 | 4 |
 | `ghcjvm.b` | sysprop | retire-dead | `unset` | 0 | 2 | 2 | 0 |
@@ -371,7 +371,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.wideConSubclasses` | sysprop | retire-dead | `unset` | 0 | 1 | 1 | 0 |
 | `ghcjvm.codegen.wideFlatThunk` | sysprop | retire-commit-default | `unset` | 1 | 3 | 2 | 1 |
 | `ghcjvm.compiler` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
-| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 28 | 271 | 197 | 28 |
+| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 28 | 274 | 200 | 28 |
 | `ghcjvm.ffi.allowJavaFfi` | sysprop | retire-commit-default | `false` | 1 | 6 | 7 | 1 |
 | `ghcjvm.ffi.javaAllowlist` | sysprop | retire-commit-default | `unset` | 1 | 6 | 7 | 1 |
 | `ghcjvm.fixture` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
@@ -407,7 +407,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.reexec.xrs` | sysprop | keep-user | `unset` | 5 | 32 | 47 | 3 |
 | `ghcjvm.regionEscape` | sysprop | retire-commit-default | `true` | 1 | 27 | 25 | 1 |
 | `ghcjvm.rts.directThunkForce` | sysprop | retire-commit-default | `true` | 4 | 14 | 13 | 4 |
-| `ghcjvm.rts.fastRuntime` | sysprop | retire-dead | `unset` | 0 | 4 | 4 | 0 |
+| `ghcjvm.rts.fastRuntime` | sysprop | retire-commit-default | `unset` | 0 | 6 | 7 | 0 |
 | `ghcjvm.rts.flatExactPic` | sysprop | retire-commit-default | `false` | 1 | 2 | 1 | 1 |
 | `ghcjvm.rts.flatPap` | sysprop | retire-commit-default | `unset` | 1 | 17 | 14 | 1 |
 | `ghcjvm.rts.prof` | sysprop | retire-commit-default | `false` | 2 | 15 | 23 | 2 |

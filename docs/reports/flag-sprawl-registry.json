@@ -37,9 +37,9 @@
   "summary": {
     "total": 379,
     "keep-user": 46,
-    "keep-diagnostic": 77,
-    "retire-commit-default": 40,
-    "retire-dead": 216,
+    "keep-diagnostic": 76,
+    "retire-commit-default": 41,
+    "retire-dead": 215,
     "sysprop": 94,
     "env": 271,
     "compiler-flag": 14
@@ -16748,7 +16748,7 @@
       "default": "false",
       "production_reads": 66,
       "production_mentions": 0,
-      "test_refs": 457,
+      "test_refs": 458,
       "override_refs": 289,
       "hot_reads": 66,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1630",
@@ -20408,8 +20408,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 271,
-      "override_refs": 197,
+      "test_refs": 274,
+      "override_refs": 200,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -23319,17 +23319,23 @@
     {
       "name": "ghcjvm.rts.fastRuntime",
       "kind": "sysprop",
-      "bucket": "retire-dead",
-      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "bucket": "retire-commit-default",
+      "rationale": "Experimental rts wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 4,
-      "override_refs": 4,
+      "test_refs": 6,
+      "override_refs": 7,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
+        {
+          "file": "scripts/run_ffm_native_boundary_probe.py",
+          "line": 347,
+          "role": "override",
+          "detail": "-D=true"
+        },
         {
           "file": "Makefile",
           "line": 1190,
@@ -23347,6 +23353,18 @@
           "line": 40,
           "role": "override",
           "detail": "-D=true}"
+        },
+        {
+          "file": "tests/foundation/test_ffm_native_boundary_triad.py",
+          "line": 266,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_ffm_native_boundary_triad.py",
+          "line": 321,
+          "role": "override",
+          "detail": "-D=true"
         },
         {
           "file": "tests/foundation/test_flagship_cardano_triad.py",
