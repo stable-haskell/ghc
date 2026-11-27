@@ -37,19 +37,25 @@ module GhcdMcpTools
   , mcpSymbolReferencesAt
   , mcpMultiDirty
   , mcpAbiDirty
+  , McpRenamePlan (..)
+  , mcpPrepareRename
+  , mcpRenamePlan
+  , mcpTokensFull
   , dapInspectSnapshot
   , toolNames
   , extraCallTools
   ) where
 
 import Control.Concurrent.MVar (MVar)
-import Data.List (nub, sort, sortOn, isPrefixOf, isSuffixOf)
+import Data.Char (isAlpha, isAlphaNum)
+import Data.List (intercalate, nub, sort, sortOn, isPrefixOf, isSuffixOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import GhcDiagnosticsJson
 import GhcdMcpCore
 import GhcdMcpEpoch
+import qualified GreenCst as Green
 import IncrementalChecker (buildModGraph, multiDirtyModules)
 import GhcdMcpHs (HsLoadError (..), hsHoleInfoAt, hsReparseFile, hsSpliceLines, renderHsExpr, renderHsLoadError)
 import GhcdMcpJson
@@ -672,6 +678,174 @@ mcpAbiDirty pairs oldAbi newAbi root =
         | otherwise -> cascade
       _missing -> cascade
 
+-- ---------------------------------------------------------------------------
+-- Slice 10 rename plan and semantic tokens
+-- ---------------------------------------------------------------------------
+--
+-- Note [Slice 10 MCP rename plan and semantic tokens]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mcpPrepareRename' validates a rename cursor against one epoch: an
+-- unknown file, an invalid position and a dead position fail closed
+-- with a 'Left' message (wired as @-32602@). 'mcpRenamePlan'
+-- additionally validates the new name with the same
+-- reserved\/qualified\/collision rules as
+-- 'LspServer.workspaceRenameIn' (see Note [Slice 10 cross-module
+-- rename and semantic tokens] in 'LspServer'): the plan lists every
+-- affected declaration (the target plus its callers and callees from
+-- 'mcpReferences') with declaration spans at declaration
+-- granularity -- token-precise edit starts stay on the LSP surface,
+-- whose shard index carries token spans. Both are pure queries over
+-- immutable snapshots: a refused plan leaves zero partial mutation.
+-- 'mcpTokensFull' serves one epoch file's @semanticTokens/full@
+-- stream by chunking the file's stored lines with
+-- 'GreenCst.chunkModule' (no hand-written corpus) and encoding with
+-- the same legend numbers as 'LspServer' (@0@ keyword\/trivia, @1@
+-- identifier, @2@ operator, @3@ string, @4@ pragma) with bit 0 of the
+-- modifiers set on the first token of each non-directive chunk; an
+-- unknown file answers 'Nothing'. The @resultId@ is @epoch-N@ from
+-- the epoch id, matching the LSP surface.
+--
+-- See Note [Slice 10 MCP rename plan and semantic tokens] at
+-- 'McpRenamePlan', 'mcpPrepareRename', 'mcpRenamePlan' and
+-- 'mcpTokensFull'.
+
+-- | Cross-module rename plan at declaration granularity: the target
+-- file and symbol, the validated new name, and every affected
+-- declaration (target plus callers plus callees) with its span.
+-- See Note [Slice 10 MCP rename plan and semantic tokens].
+data McpRenamePlan = McpRenamePlan
+  { mrpFile :: !String
+  , mrpSymbol :: !String
+  , mrpNewName :: !String
+  , mrpSites :: ![(String, Span)]
+  } deriving (Eq, Show)
+
+-- | Validate a rename cursor against one epoch: the covering
+-- declaration's name and span. Total and fail-closed. See Note
+-- [Slice 10 MCP rename plan and semantic tokens].
+mcpPrepareRename :: WorkspaceEpoch -> String -> Int -> Int
+                 -> Either String (String, Span)
+mcpPrepareRename ep f l c
+  | l < 1 || c < 0 =
+      Left ("rename-bad-position: "
+            ++ "rename needs a positive line and non-negative col")
+  | otherwise = case Map.lookup f (epFiles ep) of
+      Nothing -> Left ("rename-unknown-file: unknown file: " ++ f)
+      Just _wf -> case sortOn (\d -> (mcpSpanArea (declSpan d), declName d))
+                                [d | d <- Map.elems (epDecls ep)
+                                   , declFile d == f
+                                   , mcpCoversAt l c (declSpan d)] of
+        [] -> Left ("rename-no-symbol: no symbol at "
+                     ++ f ++ ":" ++ show l ++ ":" ++ show c)
+        (d : _rest) -> Right (declName d, declSpan d)
+  where
+    mcpCoversAt :: Int -> Int -> Span -> Bool
+    mcpCoversAt pl pc sp =
+      (spanStartLine sp, spanStartCol sp) <= (pl, pc)
+      && (pl, pc) <= (spanEndLine sp, spanEndCol sp)
+    mcpSpanArea :: Span -> Int
+    mcpSpanArea sp = (spanEndLine sp - spanStartLine sp) * 1000
+                     + (spanEndCol sp - spanStartCol sp)
+
+-- | 'True' for new names the rename plan must never introduce: empty
+-- text, reserved words, and operator spellings. Qualified @Q.name@
+-- spellings are refused separately as foreign. This is the same rule
+-- as 'LspServer' single-file validation (see Note [Slice 10
+-- cross-module rename and semantic tokens] in 'LspServer').
+mcpReservedRename :: String -> Bool
+mcpReservedRename s = case s of
+  "" -> True
+  _uM1 | s `elem` mcpRenameReserved -> True
+       | otherwise -> not (mcpPlainIdent s)
+  where
+    mcpRenameReserved :: [String]
+    mcpRenameReserved =
+      ["case", "class", "data", "default", "deriving", "do", "else"
+      , "foreign", "hiding", "if", "import", "in", "infix", "infixl"
+      , "infixr", "instance", "let", "module", "newtype", "of"
+      , "qualified", "then", "type", "where", "_"]
+    mcpPlainIdent :: String -> Bool
+    mcpPlainIdent (c : cs) =
+      (isAlpha c || c == '_') && all mcpIdentChar cs
+    mcpPlainIdent [] = False
+    mcpIdentChar :: Char -> Bool
+    mcpIdentChar c = isAlphaNum c || c == '_' || c == '\''
+
+-- | Cross-module rename plan over one epoch, or the structured
+-- refusal. Pure query: epochs are immutable snapshots. See Note
+-- [Slice 10 MCP rename plan and semantic tokens].
+mcpRenamePlan :: WorkspaceEpoch -> String -> Int -> Int -> String
+              -> Either String McpRenamePlan
+mcpRenamePlan ep f l c newName = case mcpPrepareRename ep f l c of
+  Left err -> Left err
+  Right (name, _sp)
+    | '.' `elem` newName ->
+        Left ("rename-foreign-symbol: target outside home modules: "
+              ++ newName)
+    | mcpReservedRename newName ->
+        Left ("rename-reserved-name: reserved rename target: " ++ newName)
+    | newName /= name
+      && any ((== newName) . declName) (Map.elems (epDecls ep)) ->
+        Left ("rename-collision: rename target already bound: " ++ newName)
+    | otherwise -> case lookupDeclByName ep name of
+        Nothing -> Left ("unknown symbol: " ++ name)
+        Just d ->
+          case mcpReferences ep (declSym d) (Map.size (epDecls ep)) of
+            Nothing -> Left ("unknown symbol: " ++ name)
+            Just (callers, callees) ->
+              Right (McpRenamePlan f name newName
+                (nub ((name, declSpan d) : callers ++ callees)))
+
+-- | One epoch file's @semanticTokens/full@ stream, or 'Nothing' for
+-- an unknown file. See Note [Slice 10 MCP rename plan and semantic
+-- tokens].
+mcpTokensFull :: WorkspaceEpoch -> String -> Maybe String
+mcpTokensFull ep f = case Map.lookup f (epFiles ep) of
+  Nothing -> Nothing
+  Just wf ->
+    let doc = Green.chunkModule [] (unlines (wfLines wf))
+        rows = sortOn (\(l, c, _len, _ty, _mo) -> (l, c))
+          [ (Green.tokLine t, Green.tokCol t
+            , max 1 (length (Green.tokText t)), mcpTokType (Green.tokKind t), m)
+          | ch <- Green.docChunks doc
+          , (t, m) <- mcpMarkChunk ch ]
+    in Just ("{\"data\":[" ++ intercalate "," (map show (mcpDeltas rows))
+             ++ "],\"resultId\":\"epoch-" ++ show (epId ep) ++ "\"}")
+  where
+    mcpMarkChunk ch = case dropWhile mcpIsTrivia (Green.chunkToks ch) of
+      [] -> []
+      (t0 : _) ->
+        let bit = if take 1 (Green.chunkKey ch) == "#" then 0 else 1
+        in [(t, if Green.tokLine t == Green.tokLine t0
+                 && Green.tokCol t == Green.tokCol t0
+                then bit else 0)
+           | t <- Green.chunkToks ch, not (mcpIsTrivia t)]
+    mcpIsTrivia t = case Green.tokKind t of
+      Green.TkTrivia _uM2 -> True
+      _uM3 -> False
+    mcpTokType k = case k of
+      Green.TkIdent _uM4 -> 1
+      Green.TkOp _uM5 -> 2
+      Green.TkArrow -> 2
+      Green.TkLArrow -> 2
+      Green.TkEq -> 2
+      Green.TkPipe -> 2
+      Green.TkLambda -> 2
+      Green.TkString _uM6 -> 3
+      Green.TkQQ _uM7 -> 3
+      Green.TkCharLit -> 3
+      Green.TkPragma _uM8 -> 4
+      _uM9 -> 0
+    mcpDeltas :: [(Int, Int, Int, Int, Int)] -> [Int]
+    mcpDeltas rows = go Nothing rows
+      where
+        go _ [] = []
+        go prior ((l, c, len, ty, mo) : rs) =
+          let (dl, ds) = case prior of
+                Nothing -> (l, c)
+                Just (pl, pc) -> (l - pl, if l == pl then c - pc else c)
+          in dl : ds : len : ty : mo : go (Just (l, c)) rs
+
 -- | The ten normative MCP method names: the six speculation tools plus
 -- the Slice 4 code-intelligence tools (@ghcd.diagnostics@,
 -- @ghcd.definition@, @ghcd.references@) and the posted-snapshot paused
@@ -691,12 +865,15 @@ toolNames =
   ]
 
 -- | Dispatcher methods additionally accepted by @tools/call@ beyond
--- 'toolNames': the position query (@ghcd.type_at@) and the shadow peek
--- (@ghcd.eval_shadow@). They stay out of @tools/list@, which reports
--- exactly the ten normative tools (see Note [Position and shadow
--- evaluation methods] in 'GhcdMcpJsonRpc').
+-- 'toolNames': the position query (@ghcd.type_at@), the shadow peek
+-- (@ghcd.eval_shadow@), and the Slice 10 rename plan and token stream
+-- (@ghcd.rename_plan@, @ghcd.tokens_full@). They stay out of
+-- @tools/list@, which reports exactly the ten normative tools (see
+-- Note [Position and shadow evaluation methods] and Note [Slice 10
+-- MCP rename and token methods] in 'GhcdMcpJsonRpc').
 extraCallTools :: [String]
-extraCallTools = ["ghcd.type_at", "ghcd.eval_shadow"]
+extraCallTools =
+  ["ghcd.type_at", "ghcd.eval_shadow", "ghcd.rename_plan", "ghcd.tokens_full"]
 
 -- ---------------------------------------------------------------------------
 -- Slice 4 code-intelligence tools

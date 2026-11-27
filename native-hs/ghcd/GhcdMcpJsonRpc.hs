@@ -30,6 +30,7 @@ module GhcdMcpJsonRpc
   ) where
 
 import Control.Concurrent.MVar (MVar)
+import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import GhcDiagnosticsJson (diagnosticToJson)
@@ -192,7 +193,7 @@ srvErr :: String -> RpcResult
 srvErr msg = Left (-32000, msg, Nothing)
 
 -- | Method table: the ten tools + the position/shadow queries below +
--- commit_overlay + status.
+-- the Slice 10 rename/token queries + commit_overlay + status.
 callMethod :: RpcEnv -> String -> JVal -> IO RpcResult
 callMethod env m params = case m of
   "ghcd.speculate_patch" -> doSpeculate env params
@@ -207,6 +208,8 @@ callMethod env m params = case m of
   "ghcd.dap_inspect" -> doDapInspect params
   "ghcd.type_at" -> doTypeAt env params
   "ghcd.eval_shadow" -> doEvalShadow env params
+  "ghcd.rename_plan" -> doRenamePlan env params
+  "ghcd.tokens_full" -> doTokensFull env params
   "ghcd.commit_overlay" -> doCommit env params
   "ghcd.status" -> doStatus env
   _unknown -> pure (Left (-32601, "method not found: " ++ m, Nothing))
@@ -468,6 +471,76 @@ doDapInspect :: JVal -> IO RpcResult
 doDapInspect params = case dapInspectSnapshot params of
   Left err -> pure (Left (-32602, err, Nothing))
   Right j -> pure (Right j)
+
+-- Note [Slice 10 MCP rename and token methods]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @ghcd.rename_plan@ and @ghcd.tokens_full@ are dispatcher methods
+-- over the same resident epoch store as the ten listed tools,
+-- additionally reachable through @tools/call@ (see 'extraCallTools'
+-- in 'GhcdMcpTools'); @tools/list@ keeps reporting exactly the ten
+-- normative tools. Both are pure epoch queries: a refused plan
+-- mutates nothing. @rename_plan@ takes
+-- @epoch\/file\/line\/col\/new_name@: unknown files, invalid
+-- positions and refused targets are @-32602@, unknown epochs or
+-- unresolvable symbols keep the dispatcher code (@-32000@), and a
+-- missing parameter is @-32602@. @tokens_full@ takes @epoch\/file@
+-- and serves the file's @semanticTokens/full@ stream; an unknown
+-- file is @-32602@.
+--
+-- See Note [Slice 10 MCP rename plan and semantic tokens] in
+-- 'GhcdMcpTools'.
+doRenamePlan :: RpcEnv -> JVal -> IO RpcResult
+doRenamePlan env params =
+  case (getNum "epoch" params, getStr "file" params, getNum "line" params,
+        getNum "col" params, getStr "new_name" params) of
+    (Just e, Just f, Just l, Just c, Just newN) -> do
+      mep <- lookupEpoch (rpcStore env) (ep e)
+      case mep of
+        Nothing -> pure (srvErr "unknown epoch")
+        Just wep ->
+          case mcpRenamePlan wep f (fromInteger l)
+                               (fromInteger c) newN of
+            Left err
+              | "rename-reserved-name" `isPrefixOf` err ->
+                  pure (Left (-32602, err, Nothing))
+              | "rename-collision" `isPrefixOf` err ->
+                  pure (Left (-32602, err, Nothing))
+              | "rename-foreign-symbol" `isPrefixOf` err ->
+                  pure (Left (-32602, err, Nothing))
+              | "rename-bad-position" `isPrefixOf` err ->
+                  pure (Left (-32602, err, Nothing))
+              | "rename-unknown-file" `isPrefixOf` err ->
+                  pure (Left (-32602, err, Nothing))
+              | "rename-no-symbol" `isPrefixOf` err ->
+                  pure (srvErr err)
+              | otherwise -> pure (srvErr err)
+            Right plan -> pure (Right (jObj
+              [ ("file", jStr (mrpFile plan))
+              , ("symbol", jStr (mrpSymbol plan))
+              , ("new_name", jStr (mrpNewName plan))
+              , ("sites", jArr
+                  [ jObj [ ("name", jStr n)
+                         , ("file", jStr (spanFile sp))
+                         , ("span", jStr (spanToString sp)) ]
+                  | (n, sp) <- mrpSites plan ])
+              ]))
+    _otherwise ->
+      pure (Left (-32602, "rename_plan needs epoch/file/line/col/new_name"
+                 , Nothing))
+
+doTokensFull :: RpcEnv -> JVal -> IO RpcResult
+doTokensFull env params = case (getNum "epoch" params, getStr "file" params) of
+  (Just e, Just f) -> do
+    mep <- lookupEpoch (rpcStore env) (ep e)
+    case mep of
+      Nothing -> pure (srvErr "unknown epoch")
+      Just wep -> case mcpTokensFull wep f of
+        Nothing -> pure (Left (-32602, "unknown file: " ++ f, Nothing))
+        Just body -> case parseJson body of
+          Right v -> pure (Right v)
+          Left _badTokens -> pure (srvErr "tokens encode failed")
+  _otherwise ->
+    pure (Left (-32602, "tokens_full needs epoch/file", Nothing))
 
 -- Note [Position and shadow evaluation methods]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -32,12 +32,15 @@ module SidecarShard
   , encodeShardSummary
   , decodeShardSummary
   , validateShard
+    -- * Slice 10 rename edit sites
+  , renameEditSites
   ) where
 
 import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
 import Data.Char (digitToInt, isDigit, ord)
 import Data.Foldable (toList)
+import Data.List (nub, sort)
 import Data.Ord (comparing)
 import Data.Word (Word32, Word64)
 
@@ -166,6 +169,15 @@ lookupSpans idx k =
   , (f, es) <- Map.toList (shardSpans s)
   , e <- toList es
   , nodeSym (seNode e) == k]
+
+-- | Rename edit sites for one symbol: every indexed span carrying the
+-- symbol (the definition spans plus every occurrence span, own and
+-- linked foreign), sorted with duplicates removed. A pure query: the
+-- index is never mutated, so a refused rename leaves zero partial
+-- state. See Note [Slice 10 cross-module rename and semantic tokens]
+-- in 'LspServer'.
+renameEditSites :: EpochIndex -> DefKey -> [(FileId, SourceSpan)]
+renameEditSites idx k = nub (sort (lookupSpans idx k))
 
 -- | Cursor stab: the innermost node covering @(file, line, col)@, or
 -- 'Nothing' outside every span. The per-file sequence is binary-searched

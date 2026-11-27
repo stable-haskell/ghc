@@ -49,6 +49,15 @@ module LspServer
   , workspacePlanEdit
   , workspaceApplyDeclEdit
   , workspaceRefreshDiagnostics
+    -- * Slice 10 cross-module rename and semantic tokens
+  , RenameRefusal (..)
+  , renameRefusalCode
+  , workspacePrepareRename
+  , workspacePrepareRenameIn
+  , workspaceRename
+  , workspaceRenameIn
+  , workspaceTokensFull
+  , workspaceTokensDelta
   , validPos
   , importsOf
   ) where
@@ -56,7 +65,7 @@ module LspServer
 import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
-import Data.Char (chr, isAlphaNum, isDigit, isSpace, ord)
+import Data.Char (chr, isAlpha, isAlphaNum, isDigit, isSpace, ord)
 import Data.List (intercalate, isPrefixOf, sort, sortBy)
 import Data.Maybe (fromMaybe)
 import Data.Ord (comparing)
@@ -895,6 +904,184 @@ workspaceRefreshDiagnostics :: Workspace -> [FileId] -> [(FileId, Int, String)]
 workspaceRefreshDiagnostics ws fs =
   concatMap (\f -> workspaceDiagnosticsFor ws (Just f)) fs
 
+-- Note [Slice 10 cross-module rename and semantic tokens]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'workspacePrepareRename' ('workspacePrepareRenameIn' with an empty
+-- boot set) validates a rename cursor across home modules: an unknown
+-- file, an invalid position and a dead position refuse fail-closed;
+-- otherwise the cursor resolves in the owning file's index and the
+-- binder directory routes to the defining file. A binder with no home
+-- definition is foreign; a defining module in the caller-supplied boot
+-- set (the Slice-9 boot interfaces in real use) is boot; both refuse
+-- with a structured 'RenameRefusal' (rendered as @-32602@ on the
+-- wire). 'workspaceRename' ('workspaceRenameIn') additionally
+-- validates the new name: qualified @Q.name@ spellings (a move across
+-- the module boundary) are foreign, empty, reserved-word and
+-- operator-spelling names are reserved (use sites cannot be rewritten
+-- without parens), and a new name already bound by another home
+-- binder is a shadowed collision. The edit list unions
+-- 'SidecarShard.renameEditSites' over every file's index (defining
+-- spans plus every occurrence span, own and linked foreign), sorted,
+-- as @(file, line, col)@ start positions. Both are pure queries
+-- returning no 'Workspace': a refused rename leaves zero partial
+-- mutation by construction. 'workspaceTokensFull' and
+-- 'workspaceTokensDelta' serve one home file's @semanticTokens/full@
+-- encoding ('tokensJson') across the workspace; an unknown file
+-- answers 'Nothing'. The single-file JSON-RPC loop keeps its
+-- Slice-1..9 surface: @textDocument/prepareRename@ answers the
+-- placeholder range or @-32602@, and @textDocument/rename@ answers
+-- the edit list or @-32602@, reusing the same refusal codes.
+--
+-- See Note [Slice 10 cross-module rename and semantic tokens] at
+-- 'RenameRefusal', 'workspacePrepareRename', 'workspaceRename',
+-- 'workspaceTokensFull', 'prepareRenameResp' and 'renameResp'.
+
+-- | Structured rename refusal; every code renders in @-32602@
+-- diagnostics on the wire. See Note [Slice 10 cross-module rename
+-- and semantic tokens].
+data RenameRefusal
+  = RefUnknownFile
+  | RefBadPosition
+  | RefNoSymbol
+  | RefForeign
+  | RefBoot
+  | RefReserved
+  | RefCollision
+  deriving (Eq, Show)
+
+-- | Stable machine code for a refusal, shared by the LSP @-32602@
+-- diagnostics and the check pins. See Note [Slice 10 cross-module
+-- rename and semantic tokens].
+renameRefusalCode :: RenameRefusal -> String
+renameRefusalCode r = case r of
+  RefUnknownFile -> "rename-unknown-file"
+  RefBadPosition -> "rename-bad-position"
+  RefNoSymbol -> "rename-no-symbol"
+  RefForeign -> "rename-foreign-symbol"
+  RefBoot -> "rename-boot-symbol"
+  RefReserved -> "rename-reserved-name"
+  RefCollision -> "rename-collision"
+
+-- | Haskell 2010 reserved words (including @_@): names the renamer
+-- must never introduce. See Note [Slice 10 cross-module rename and
+-- semantic tokens].
+renameReserved :: [String]
+renameReserved =
+  ["case", "class", "data", "default", "deriving", "do", "else"
+  , "foreign", "hiding", "if", "import", "in", "infix", "infixl"
+  , "infixr", "instance", "let", "module", "newtype", "of"
+  , "qualified", "then", "type", "where", "_"]
+
+-- | 'True' for new names the renamer must never introduce: empty
+-- text, reserved words, and operator spellings (use sites cannot be
+-- rewritten without parens). Qualified @Q.name@ spellings are
+-- reported separately as 'RefForeign'. See Note [Slice 10
+-- cross-module rename and semantic tokens].
+isReservedRename :: String -> Bool
+isReservedRename s = case s of
+  "" -> True
+  _uR1 | s `elem` renameReserved -> True
+       | otherwise -> not (isPlainIdent s)
+  where
+    isPlainIdent :: String -> Bool
+    isPlainIdent (c : cs) =
+      (isAlpha c || c == '_') && all isIdentChar cs
+    isPlainIdent [] = False
+    isIdentChar :: Char -> Bool
+    isIdentChar c = isAlphaNum c || c == '_' || c == '\''
+
+-- | Cursor resolution shared by prepare and rename: the defining
+-- file, the binder, and its resolved node. See Note [Slice 10
+-- cross-module rename and semantic tokens].
+resolveRenameCursor :: Set.Set String -> Workspace -> FileId -> Int -> Int
+                    -> Either RenameRefusal (FileId, String, AstNode)
+resolveRenameCursor boots ws f l c = case Map.lookup f (wsFiles ws) of
+  Nothing -> Left RefUnknownFile
+  Just srv
+    | not (validPos l c) -> Left RefBadPosition
+    | otherwise -> case stabCursor (srvIndex srv) f l c of
+        Nothing -> Left RefNoSymbol
+        Just n ->
+          let b = symBinder srv n
+          in case Map.lookup b (wsDefFile ws) of
+               Nothing -> Left RefForeign
+               Just df -> case Map.lookup df (wsFiles ws) of
+                 Nothing -> Left RefForeign
+                 Just dsrv
+                   | docName (srvDoc dsrv) `Set.member` boots -> Left RefBoot
+                   | otherwise -> Right (df, b, n)
+
+-- | Validate a rename cursor across home modules: @(defining file,
+-- binder, definition start)@. The boot set pins ambient boot modules
+-- (the Slice-9 boot interfaces in real use). See Note [Slice 10
+-- cross-module rename and semantic tokens].
+workspacePrepareRenameIn :: Set.Set String -> Workspace -> FileId -> Int
+                         -> Int
+                         -> Either RenameRefusal (FileId, String, (Int, Int))
+workspacePrepareRenameIn boots ws f l c =
+  case resolveRenameCursor boots ws f l c of
+    Left r -> Left r
+    Right (df, b, n) -> case Map.lookup df (wsFiles ws) of
+      Nothing -> Left RefForeign
+      Just dsrv -> Right (df, b, defStart dsrv n)
+  where
+    defStart :: ServerState -> AstNode -> (Int, Int)
+    defStart dsrv n = case lookupDef (srvIndex dsrv) (nodeSym n) of
+      (s : _rest) -> (spanStartLine s, spanStartCol s)
+      [] -> (0, 0)
+
+-- | 'workspacePrepareRenameIn' with an empty boot set. See Note
+-- [Slice 10 cross-module rename and semantic tokens].
+workspacePrepareRename :: Workspace -> FileId -> Int -> Int
+                       -> Either RenameRefusal (FileId, String, (Int, Int))
+workspacePrepareRename = workspacePrepareRenameIn Set.empty
+
+-- | Cross-module rename plan across home modules: @(file, line,
+-- col)@ edit starts over every file's index, or the structured
+-- refusal. Pure query: the workspace is never mutated. See Note
+-- [Slice 10 cross-module rename and semantic tokens].
+workspaceRenameIn :: Set.Set String -> Workspace -> FileId -> Int -> Int
+                  -> String -> Either RenameRefusal [(FileId, Int, Int)]
+workspaceRenameIn boots ws f l c newName =
+  case resolveRenameCursor boots ws f l c of
+    Left r -> Left r
+    Right (_df, b, n)
+      | '.' `elem` newName -> Left RefForeign
+      | isReservedRename newName -> Left RefReserved
+      | newName /= b && newName `Set.member` homeBinders -> Left RefCollision
+      | otherwise -> Right sites
+      where
+        homeBinders :: Set.Set String
+        homeBinders = Set.delete b (Set.fromList (Map.keys (wsDefFile ws)))
+        sites :: [(FileId, Int, Int)]
+        sites = sort (orderedNub
+          [(g, spanStartLine s, spanStartCol s)
+          | (g, srv) <- Map.toList (wsFiles ws)
+          , (_gf, s) <- renameEditSites (srvIndex srv) (nodeSym n)])
+
+-- | 'workspaceRenameIn' with an empty boot set. See Note [Slice 10
+-- cross-module rename and semantic tokens].
+workspaceRename :: Workspace -> FileId -> Int -> Int -> String
+                -> Either RenameRefusal [(FileId, Int, Int)]
+workspaceRename = workspaceRenameIn Set.empty
+
+-- | One home file's @semanticTokens/full@ encoding across the
+-- workspace, or 'Nothing' for an unknown file. See Note [Slice 10
+-- cross-module rename and semantic tokens] and Note [Semantic tokens
+-- delta encoding].
+workspaceTokensFull :: Workspace -> FileId -> Maybe String
+workspaceTokensFull ws f = workspaceTokensDelta ws f Nothing
+
+-- | One home file's @semanticTokens/full/delta@ encoding: a matching
+-- @previousResultId@ answers @{"edits":[]}@, otherwise the full data.
+-- 'Nothing' for an unknown file. See Note [Slice 10 cross-module
+-- rename and semantic tokens] and Note [Semantic tokens delta
+-- encoding].
+workspaceTokensDelta :: Workspace -> FileId -> Maybe String -> Maybe String
+workspaceTokensDelta ws f prev = case Map.lookup f (wsFiles ws) of
+  Nothing -> Nothing
+  Just srv -> Just (tokensJson srv prev)
+
 -- ------------------------------------------------------------ JSON
 
 -- Note [JSON-RPC parsing]
@@ -1267,8 +1454,8 @@ dispatch srv m msg = case m of
     where rid = reqId msg
   "textDocument/references" -> (srv, [respOk rid (locJson (refsAt srv msg))])
     where rid = reqId msg
-  "textDocument/rename" -> (srv, [respOk rid (renameJson srv msg)])
-    where rid = reqId msg
+  "textDocument/prepareRename" -> (srv, [prepareRenameResp srv msg])
+  "textDocument/rename" -> (srv, [renameResp srv msg])
   "textDocument/inlayHint" -> (srv, [respOk (reqId msg) (inlayJson srv)])
   "textDocument/codeAction" -> (srv, [respOk rid (actionsJson srv msg)])
     where rid = reqId msg
@@ -1485,22 +1672,108 @@ qualifierOf prefix =
       q -> Just q
     _uC19 -> Nothing
 
-renameJson :: ServerState -> JVal -> String
-renameJson srv msg =
-  let newName = fromMaybe "renamed" (optStr msg "newName")
-      file = fromIntegral (fromMaybe 1 (optInt msg "file"))
+-- | Single-file cursor validation for prepare/rename: the binder
+-- and its definition start. A single file is home by construction,
+-- so 'RefForeign' and 'RefBoot' never arise here (they are routed
+-- through the 'Workspace' projections). See Note [Slice 10
+-- cross-module rename and semantic tokens].
+prepareSingle :: ServerState -> FileId -> Int -> Int
+              -> Either RenameRefusal (String, (Int, Int))
+prepareSingle srv file l c
+  | file /= srvFile srv = Left RefUnknownFile
+  | not (validPos l c) = Left RefBadPosition
+  | otherwise = case stabCursor (srvIndex srv) file l c of
+      Nothing -> Left RefNoSymbol
+      Just n ->
+        let b = symBinder srv n
+        in Right (b, defStart n)
+  where
+    defStart :: AstNode -> (Int, Int)
+    defStart n = case lookupDef (srvIndex srv) (nodeSym n) of
+      (s : _rest) -> (spanStartLine s, spanStartCol s)
+      [] -> (0, 0)
+
+-- | Single-file rename plan: edit starts over the file's index, or
+-- the structured refusal. Pure query. See Note [Slice 10
+-- cross-module rename and semantic tokens].
+renameSingle :: ServerState -> FileId -> Int -> Int -> String
+             -> Either RenameRefusal [(Int, Int)]
+renameSingle srv file l c newName = case prepareSingle srv file l c of
+  Left r -> Left r
+  Right (b, _pos)
+    | '.' `elem` newName -> Left RefForeign
+    | isReservedRename newName -> Left RefReserved
+    | newName /= b && newName `elem` homeBinders b -> Left RefCollision
+    | otherwise -> Right
+        [(spanStartLine s, spanStartCol s)
+        | (_f, s) <- renameEditSites (srvIndex srv) (nodeSymOf b)]
+  where
+    homeBinders :: String -> [String]
+    homeBinders b2 =
+      [declName d | d <- Map.elems (wDecls (srvWorld srv))
+                  , declName d /= b2]
+    nodeSymOf :: String -> SymId
+    nodeSymOf b2 = case stabCursor (srvIndex srv) file l c of
+      Just n | symBinder srv n == b2 -> nodeSym n
+      _uR2 -> mkSym (docName (srvDoc srv)) b2
+
+-- | Structured refusal message: the stable code plus the offending
+-- name where one applies. See Note [Slice 10 cross-module rename and
+-- semantic tokens].
+refusalMsg :: RenameRefusal -> Maybe String -> String
+refusalMsg r mName = renameRefusalCode r ++ ": " ++ detail r
+  where
+    detail :: RenameRefusal -> String
+    detail RefUnknownFile = "unknown file"
+    detail RefBadPosition = "invalid position"
+    detail RefNoSymbol = "no symbol at cursor"
+    detail RefForeign = "symbol outside home modules" ++ withName
+    detail RefBoot = "symbol owned by a boot module" ++ withName
+    detail RefReserved = "reserved rename target" ++ withName
+    detail RefCollision = "rename target already bound" ++ withName
+    withName :: String
+    withName = case mName of
+      Nothing -> ""
+      Just s -> ": " ++ s
+
+-- | @textDocument/prepareRename@: the placeholder range, or a
+-- structured @-32602@ refusal. See Note [Slice 10 cross-module
+-- rename and semantic tokens].
+prepareRenameResp :: ServerState -> JVal -> String
+prepareRenameResp srv msg =
+  let rid = reqId msg
+      file = fromIntegral
+        (fromMaybe (fromIntegral (srvFile srv)) (optInt msg "file"))
       l = fromMaybe 0 (optInt msg "line")
       c = fromMaybe 0 (optInt msg "col")
-      targets = case stabCursor (srvIndex srv) file l c of
-        Nothing -> []
-        Just n ->
-          [(spanStartLine s, spanStartCol s)
-          | s <- lookupDef (srvIndex srv) (nodeSym n)]
-          ++ [(refLine r, refCol r)
-             | r <- lookupRefs (srvIndex srv) (nodeSym n)]
-      edit (el, ec) = "{\"line\":" ++ show el ++ ",\"col\":" ++ show ec
-                      ++ ",\"newText\":\"" ++ jsonEscape newName ++ "\"}"
-  in "{\"edits\":[" ++ intercalate "," (map edit targets) ++ "]}"
+  in case prepareSingle srv file l c of
+       Left r -> respErr rid (-32602) (refusalMsg r Nothing)
+       Right (b, (dl, dc)) ->
+         respOk rid ("{\"range\":{\"startLine\":" ++ show dl
+                     ++ ",\"startCol\":" ++ show dc
+                     ++ ",\"endLine\":" ++ show dl
+                     ++ ",\"endCol\":" ++ show (dc + length b)
+                     ++ "},\"placeholder\":\"" ++ jsonEscape b ++ "\"}")
+
+-- | @textDocument/rename@: the edit list, or a structured @-32602@
+-- refusal with zero partial mutation. The success body keeps the
+-- historical @{"edits":[...]}@ shape. See Note [Slice 10
+-- cross-module rename and semantic tokens].
+renameResp :: ServerState -> JVal -> String
+renameResp srv msg =
+  let rid = reqId msg
+      file = fromIntegral
+        (fromMaybe (fromIntegral (srvFile srv)) (optInt msg "file"))
+      l = fromMaybe 0 (optInt msg "line")
+      c = fromMaybe 0 (optInt msg "col")
+      newName = fromMaybe "renamed" (optStr msg "newName")
+  in case renameSingle srv file l c newName of
+       Left r -> respErr rid (-32602) (refusalMsg r (Just newName))
+       Right targets ->
+         let edit (el, ec) = "{\"line\":" ++ show el ++ ",\"col\":" ++ show ec
+                             ++ ",\"newText\":\"" ++ jsonEscape newName ++ "\"}"
+         in respOk rid ("{\"edits\":["
+                        ++ intercalate "," (map edit targets) ++ "]}")
 
 -- | Unannotated binders keep @: inferred@ hints; every binder gains an
 -- @arity N@ hint reporting its Stage-A manifest arity (including @0@:

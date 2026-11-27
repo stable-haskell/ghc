@@ -19,8 +19,9 @@ module Main (main) where
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Control.Exception (SomeException, try)
-import Data.List (isPrefixOf, isSuffixOf, partition)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort)
 import System.Environment (getArgs)
 import System.Exit (exitFailure, exitSuccess)
 import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
@@ -28,12 +29,15 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
                   isEOF, stdin, stdout, stderr, hPutStr)
 
 import GreenCst (chunkModule, renderGreenCst)
-import LspServer (emptyWorkspace, handleJson, isExitRequest, newServer,
-                      workspaceAddFile, workspaceApplyDeclEdit,
-                      workspaceCompletionAt, workspaceDefinitionAt,
-                      workspaceDiagnostics, workspaceDiagnosticsFor,
-                      workspacePlanEdit, workspaceReferencesAt,
-                      workspaceRefreshDiagnostics)
+import LspServer (RenameRefusal (..), emptyWorkspace, handleJson,
+                      isExitRequest, newServer, workspaceAddFile,
+                      workspaceApplyDeclEdit, workspaceCompletionAt,
+                      workspaceDefinitionAt, workspaceDiagnostics,
+                      workspaceDiagnosticsFor, workspacePlanEdit,
+                      workspacePrepareRename, workspacePrepareRenameIn,
+                      workspaceReferencesAt, workspaceRefreshDiagnostics,
+                      workspaceRename, workspaceTokensDelta,
+                      workspaceTokensFull)
 import GhcdSlice9 (BootIface (..), detectCycle, resolveClosure)
 import SidecarShard (decodeShardSummary, emptyShard, encodeShardSummary,
                      validateShard)
@@ -47,14 +51,17 @@ import GhcdDapJson (Json)
 import qualified GhcdDapJson as DapJson
 import GhcdMcpEpoch (WorkspaceFile (..), baseEpoch, lookupEpoch,
                      newStore, epFiles)
+import qualified GhcdMcpEpoch as Ep
 import GhcdMcpHs (hswDecls, loadHsWorkspace, renderHsLoadError)
 import GhcdMcpJson (JVal (JNumber, JObject, JString),
                     jArr, jBool, jNull, jNum, jObj, jStr)
 import qualified GhcdMcpJson as McpJson
 import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
-import GhcdMcpTools (extraCallTools, mcpAbiDirty, mcpMultiDirty,
-                             mcpSymbolReferencesAt, parseWorkspaceFile,
-                             toolNames)
+import GhcdMcpTypes (NameSpaceTag (NsValue), Span (..), symIdOf)
+import GhcdMcpTools (McpRenamePlan (..), extraCallTools, mcpAbiDirty,
+                             mcpMultiDirty, mcpPrepareRename, mcpRenamePlan,
+                             mcpSymbolReferencesAt, mcpTokensFull,
+                             parseWorkspaceFile, toolNames)
 
 -- Note [Unified CLI dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -886,6 +893,32 @@ selfCheck = do
   store <- newStore
   epoch <- baseEpoch store [] []
   found <- lookupEpoch store epoch
+  mcpEpId <- baseEpoch store
+    [("LibM.hs", ["module LibM where", "incM = 1"])
+    ,("AppM.hs", ["module AppM where", "import LibM", "useM = (incM 1)"])]
+    [(symIdOf "main" "LibM" "incM" NsValue, Ep.DeclRecord
+       { Ep.declSym = symIdOf "main" "LibM" "incM" NsValue
+       , Ep.declName = "incM"
+       , Ep.declSig = "Int -> Int"
+       , Ep.declBody = "1"
+       , Ep.declFile = "LibM.hs"
+       , Ep.declSpan = Span "LibM.hs" 2 1 2 8
+       , Ep.declParams = ["x"]
+       , Ep.declHSig = 0
+       , Ep.declHSem = 0
+       })
+    ,(symIdOf "main" "AppM" "useM" NsValue, Ep.DeclRecord
+       { Ep.declSym = symIdOf "main" "AppM" "useM" NsValue
+       , Ep.declName = "useM"
+       , Ep.declSig = "Int"
+       , Ep.declBody = "(incM 1)"
+       , Ep.declFile = "AppM.hs"
+       , Ep.declSpan = Span "AppM.hs" 3 1 3 13
+       , Ep.declParams = []
+       , Ep.declHSig = 0
+       , Ep.declHSem = 0
+       })]
+  mcpEpFound <- lookupEpoch store mcpEpId
   let fixture = "module SelfCheck where\nvalue :: Int\nvalue = 1\n"
       roundTrip = renderGreenCst (chunkModule [] fixture) == fixture
       (_srv, lspOuts) = handleJson (newServer "" [] [] [] [])
@@ -1006,6 +1039,97 @@ selfCheck = do
         && resolveClosure [("Main", ["Lib"]), ("Lib", [])]
              [BootIface "Boot" (replicate 32 'a') []] "Nope"
              == Left "unknown module Nope"
+      slice10Probes = [(l, c) | l <- [1 .. 5], c <- [0 .. 20]]
+      slice10Hit = case [(l, c) | (l, c) <- slice10Probes
+                                , (f, _dl, _dc) <- workspaceDefinitionAt slice9Ws 2 l c
+                                , f == 1] of
+        (h : _restHits) -> Just h
+        [] -> Nothing
+      (slice10PrepOk, slice10RenameOk, slice10BootOk) = case slice10Hit of
+        Nothing -> (False, False, False)
+        Just (l, c) ->
+          let prepOk = case workspacePrepareRename slice9Ws 2 l c of
+                Right (1, "helper", _pos) -> True
+                _otherPrep -> False
+              plan = workspaceRename slice9Ws 2 l c "helper2"
+              planOk = case plan of
+                Right sites ->
+                  sort (nub [f | (f, _sl, _sc) <- sites]) == [1, 2]
+                  && not (null sites)
+                Left _r -> False
+              noopOk = workspaceRename slice9Ws 2 l c "helper" == plan
+              collOk = workspaceRename slice9Ws 2 l c "main"
+                         == Left RefCollision
+              resOk = workspaceRename slice9Ws 2 l c "where"
+                        == Left RefReserved
+                      && workspaceRename slice9Ws 2 l c "++"
+                           == Left RefReserved
+                      && workspaceRename slice9Ws 2 l c ""
+                           == Left RefReserved
+              forOk = workspaceRename slice9Ws 2 l c "Lib.helper2"
+                        == Left RefForeign
+              bootOk = workspacePrepareRenameIn (Set.singleton "Lib")
+                         slice9Ws 2 l c == Left RefBoot
+          in (prepOk, planOk && noopOk && collOk && resOk && forOk, bootOk)
+      slice10FailOk =
+        workspacePrepareRename slice9Ws 9 1 1 == Left RefUnknownFile
+        && workspacePrepareRename slice9Ws 2 0 0 == Left RefBadPosition
+        && workspacePrepareRename slice9Ws 2 (-1) 3 == Left RefBadPosition
+        && workspacePrepareRename slice9Ws 2 99 1 == Left RefNoSymbol
+        && workspaceRename slice9Ws 2 99 1 "x" == Left RefNoSymbol
+        && workspaceTokensFull slice9Ws 9 == Nothing
+        && workspaceTokensDelta slice9Ws 9 Nothing == Nothing
+      slice10TokensOk = case workspaceTokensFull slice9Ws 1 of
+        Nothing -> False
+        Just t1 ->
+          isInfixOf "\"data\":[" t1
+          && isInfixOf "\"resultId\":\"epoch-0\"" t1
+          && workspaceTokensDelta slice9Ws 1 Nothing == Just t1
+          && workspaceTokensDelta slice9Ws 1 (Just "epoch-0")
+               == Just "{\"edits\":[]}"
+          && case workspaceTokensFull slice9Ws 2 of
+               Just t2 -> isInfixOf "\"data\":[" t2
+               Nothing -> False
+      (slice10McpPrepOk, slice10McpPlanOk, slice10McpFailOk) =
+        case mcpEpFound of
+          Nothing -> (False, False, False)
+          Just mcpEp ->
+            let prepOk = mcpPrepareRename mcpEp "AppM.hs" 3 7
+                           == Right ("useM", Span "AppM.hs" 3 1 3 13)
+                planOk = case mcpRenamePlan mcpEp "LibM.hs" 2 2 "incM2" of
+                  Right plan ->
+                    mrpSymbol plan == "incM"
+                    && mrpNewName plan == "incM2"
+                    && sort [n | (n, _sp) <- mrpSites plan]
+                         == ["incM", "useM"]
+                  Left _e -> False
+                failOk =
+                  mcpPrepareRename mcpEp "Nope.hs" 1 1
+                    == Left "rename-unknown-file: unknown file: Nope.hs"
+                  && mcpPrepareRename mcpEp "LibM.hs" 0 1
+                       == Left ("rename-bad-position: "
+                                ++ "rename needs a positive line "
+                                ++ "and non-negative col")
+                  && mcpPrepareRename mcpEp "LibM.hs" 99 1
+                       == Left "rename-no-symbol: no symbol at LibM.hs:99:1"
+                  && mcpRenamePlan mcpEp "LibM.hs" 2 2 "where"
+                       == Left
+                            ("rename-reserved-name: reserved rename target: "
+                             ++ "where")
+                  && mcpRenamePlan mcpEp "LibM.hs" 2 2 "useM"
+                       == Left ("rename-collision: rename target already "
+                                ++ "bound: useM")
+                  && mcpRenamePlan mcpEp "LibM.hs" 2 2 "LibM.incM2"
+                       == Left ("rename-foreign-symbol: target outside home "
+                                ++ "modules: LibM.incM2")
+                  && mcpTokensFull mcpEp "Nope.hs" == Nothing
+                  && case mcpTokensFull mcpEp "LibM.hs" of
+                       Just t ->
+                         isInfixOf "\"data\":[" t
+                         && isInfixOf ("\"resultId\":\"epoch-"
+                                       ++ show mcpEpId ++ "\"") t
+                       Nothing -> False
+            in (prepOk, planOk, failOk)
       legs = [("green-cst-roundtrip", roundTrip), ("lsp-initialize", lspOk),
               ("dap-codec", dapOk), ("dap-engine-threads", engineOk),
               ("dap-engine-continue", bpOk && continueOk),
@@ -1019,7 +1143,14 @@ selfCheck = do
               ("slice8-diagnostics", slice8DiagOk),
               ("slice9-cutoff", slice9CutoffOk && slice9ApplyOk),
               ("slice9-cascade", slice9CascadeOk),
-              ("slice9-fail-closed", slice9FailOk)]
+              ("slice9-fail-closed", slice9FailOk),
+              ("slice10-prepare", slice10PrepOk),
+              ("slice10-rename", slice10RenameOk),
+              ("slice10-boot", slice10BootOk),
+              ("slice10-fail-closed", slice10FailOk),
+              ("slice10-tokens", slice10TokensOk),
+              ("slice10-mcp", slice10McpPrepOk && slice10McpPlanOk
+                               && slice10McpFailOk)]
   mapM_ (\(name, ok) -> putStrLn ("self-check " ++ name ++ ": " ++ if ok then "ok" else "FAIL")) legs
   if all snd legs
     then putStrLn "ghcd self-check: PASS" >> exitSuccess
