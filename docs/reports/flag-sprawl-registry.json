@@ -7354,7 +7354,7 @@
       "default": "unset",
       "production_reads": 8,
       "production_mentions": 63,
-      "test_refs": 115,
+      "test_refs": 120,
       "override_refs": 3,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:21",
@@ -7542,33 +7542,21 @@
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 82,
+          "line": 94,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 86,
+          "line": 98,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 86,
+          "line": 98,
           "role": "set",
           "detail": "set"
-        },
-        {
-          "file": "scripts/build_relocatable_archive.py",
-          "line": 102,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/build_relocatable_archive.py",
-          "line": 105,
-          "role": "mention",
-          "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
@@ -7578,19 +7566,31 @@
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 128,
+          "line": 117,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 262,
+          "line": 126,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 263,
+          "line": 140,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/build_relocatable_archive.py",
+          "line": 281,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/build_relocatable_archive.py",
+          "line": 282,
           "role": "mention",
           "detail": "mention"
         },

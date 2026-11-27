@@ -59,6 +59,18 @@ DEFAULT_MTIME = 1704067200
 # Absolute-path markers that must never appear in staged text payloads.
 # See Note [Relocatable distribution layout].
 FORBIDDEN_PREFIXES = ("/nix/store", "/Users/", "/tmp/", "/home/")
+# Absolute Python interpreter references that must never appear in staged
+# text payloads (INV-COMP-006: zero Python in the installed toolchain).
+# Checked case-insensitively against the full payload text, including
+# comments: a shipped wrapper or config must not name an interpreter path.
+FORBIDDEN_PYTHON_PATHS = (
+    "/usr/bin/python",
+    "/usr/local/bin/python",
+    "/opt/python",
+    "/opt/homebrew",
+    "/library/frameworks/python",
+    "/library/python",
+)
 FORBIDDEN_BUILD_ROOT = "build-root:"  # sentinel, replaced at audit time
 
 JAR_NAMES = ("ghc-jvm-compiler.jar", "ghc-jvm-rts.jar", "ghc-jvm-validator.jar")
@@ -232,6 +244,13 @@ def audit_tree(top: Path, target: str) -> list:
             if prefix in text:
                 errors.append(
                     "non-relocatable absolute path %r in %s" % (prefix, rel)
+                )
+        lowered = text.lower()
+        for marker in FORBIDDEN_PYTHON_PATHS:
+            if marker in lowered:
+                errors.append(
+                    "absolute Python interpreter path %r in %s "
+                    "(INV-COMP-006)" % (marker, rel)
                 )
         if build_root in text:
             errors.append("build-root path leak in %s" % rel)
