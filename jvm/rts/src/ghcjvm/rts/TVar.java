@@ -447,62 +447,84 @@ public final class TVar {
     // transaction with watchers); claim order and the commitLocks -> RtsLock
     // -> edge acquisition order are unchanged, and the loop never mutates
     // the drained list itself.
+    //
+    // P2 stm-contended-bank remediation: the two per-watch claim arms live
+    // in the cold outlines below so this hot dispatcher stays under C2
+    // FreqInlineSize (325 B). Behavior is identical, only the outline moved.
     for (int i = 0, n = deferred.size(); i < n; i++) {
       Watch w = deferred.get(i);
-      StmRetryGroup group = w.group;
-      if (group == null) {
-        // Pre-group producer: legacy per-edge settle.
-        synchronized (RtsLock.LOCK) {
-          if (!w.edge.tryAwake()) {
-            continue;
-          }
-          if (afterSuccessfulClaim != null) afterSuccessfulClaim.run();
-          // Complete this generation before an owner can install a new retry.
-          // Cleanup does not clear blockedOn (Addition B.2).
-          StmTxn.clearWatchesOnWake(w.fiber);
-        }
-        Fiber f = w.fiber;
-        if (w.edge.resource instanceof TVar tv) {
-          tv.pruneDeadEdges();
-        }
-        // Decision 5: token is the link-time edge, not a read of f.waitToken.
-        out.add(new MessageWakeup(f, w.edge));
-        // No foreign blockedOn clear.
-        continue;
+      if (w.group == null) {
+        claimLegacyWatch(w, out, afterSuccessfulClaim);
+      } else {
+        claimGroupedWatch(w, out, afterSuccessfulClaim);
       }
-      // Claim, canonical settlement, and fiber watch cleanup share one
-      // section. Otherwise owner cancel/retry could install a new generation
-      // between claim and fiber-wide cleanup, and lose its fresh watches.
-      // commitLocks -> RtsLock -> edge remains the acquisition order;
-      // clearWatchesOnWake acquires no commit locks and never posts a wake.
-      boolean won;
-      synchronized (RtsLock.LOCK) {
-        won = group.tryClaimWake() && group.canonical().tryAwake();
-        if (won) {
-          if (afterSuccessfulClaim != null) afterSuccessfulClaim.run();
-          StmTxn.clearWatchesOnWake(w.fiber);
-        }
+    }
+  }
+
+  /**
+   * Cold outline of the pre-group arm of {@link #collectRetryWakesSeam}:
+   * legacy per-edge settle. Same RtsLock section, same claim boundary, same
+   * post-section prune and wake post. Runs only for pre-group watches.
+   */
+  private static void claimLegacyWatch(
+      Watch w, List<MessageWakeup> out, Runnable afterSuccessfulClaim) {
+    // Pre-group producer: legacy per-edge settle.
+    synchronized (RtsLock.LOCK) {
+      if (!w.edge.tryAwake()) {
+        return;
       }
-      if (!won) {
-        // Lost the group race, already cancelled, or the edge settled
-        // first: settle this drained node without posting.
-        w.edge.tryCancel();
-        if (w.edge.resource instanceof TVar tv) {
-          tv.pruneDeadEdges();
-        }
-        continue;
+      if (afterSuccessfulClaim != null) afterSuccessfulClaim.run();
+      // Complete this generation before an owner can install a new retry.
+      // Cleanup does not clear blockedOn (Addition B.2).
+      StmTxn.clearWatchesOnWake(w.fiber);
+    }
+    Fiber f = w.fiber;
+    if (w.edge.resource instanceof TVar tv) {
+      tv.pruneDeadEdges();
+    }
+    // Decision 5: token is the link-time edge, not a read of f.waitToken.
+    out.add(new MessageWakeup(f, w.edge));
+    // No foreign blockedOn clear.
+  }
+
+  /**
+   * Cold outline of the grouped arm of {@link #collectRetryWakesSeam}: claim,
+   * canonical settlement, and fiber watch cleanup share one section.
+   * Otherwise owner cancel/retry could install a new generation between
+   * claim and fiber-wide cleanup, and lose its fresh watches.
+   * commitLocks -> RtsLock -> edge remains the acquisition order;
+   * clearWatchesOnWake acquires no commit locks and never posts a wake.
+   */
+  private static void claimGroupedWatch(
+      Watch w, List<MessageWakeup> out, Runnable afterSuccessfulClaim) {
+    StmRetryGroup group = w.group;
+    boolean won;
+    synchronized (RtsLock.LOCK) {
+      won = group.tryClaimWake() && group.canonical().tryAwake();
+      if (won) {
+        if (afterSuccessfulClaim != null) afterSuccessfulClaim.run();
+        StmTxn.clearWatchesOnWake(w.fiber);
       }
-      // The canonical AWAKE survives cleanup; settle this drained member.
-      if (w.edge != group.canonical()) {
-        w.edge.tryCancel();
-      }
+    }
+    if (!won) {
+      // Lost the group race, already cancelled, or the edge settled
+      // first: settle this drained node without posting.
+      w.edge.tryCancel();
       if (w.edge.resource instanceof TVar tv) {
         tv.pruneDeadEdges();
       }
-      // Captured canonical token — never a late Fiber.waitToken read.
-      out.add(new MessageWakeup(w.fiber, group.canonical()));
-      // No foreign blockedOn clear.
+      return;
     }
+    // The canonical AWAKE survives cleanup; settle this drained member.
+    if (w.edge != group.canonical()) {
+      w.edge.tryCancel();
+    }
+    if (w.edge.resource instanceof TVar tv) {
+      tv.pruneDeadEdges();
+    }
+    // Captured canonical token — never a late Fiber.waitToken read.
+    out.add(new MessageWakeup(w.fiber, group.canonical()));
+    // No foreign blockedOn clear.
   }
 
   /**

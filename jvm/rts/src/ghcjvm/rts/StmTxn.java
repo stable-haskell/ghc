@@ -2497,6 +2497,10 @@ public final class StmTxn {
    * (commitLocks -&gt; RtsLock -&gt; edge).
    */
   private Outcome parkInline2(Fiber fiber) {
+    // P2 stm-contended-bank remediation: the waitq-registration arm lives in
+    // the cold outline below so this hot entry (ordered two-lock shell plus
+    // H3 revalidation) stays under C2 FreqInlineSize (325 B). Same locks,
+    // same revalidation, same registration — only the outline moved.
     TVar first = t0;
     TVar second = t1;
     if (t1.lockOrderId < t0.lockOrderId) {
@@ -2513,38 +2517,50 @@ public final class StmTxn {
         note("stm-abort");
         return Outcome.CONFLICT;
       }
-      long token = NEXT_TOKEN.getAndIncrement();
-      if (fiber.stmWatchTokens == null) {
-        fiber.stmWatchTokens = new ArrayList<>();
-      }
-      // D-028: DISTINCT per-TVar RESOURCE_TO_WAITER edges (correct
-      // edge.resource each), but ONE canonical protocol token — the
-      // insertion-order head edge — shared by both registrations of this retry.
-      WaitEdge e0 = edgeFor(fiber, t0, token);
-      WaitEdge e1 = edgeFor(fiber, t1, token);
-      StmRetryGroup group = new StmRetryGroup(fiber, e0);
-      // D-028 cancel boundary: group link and watchlist appends happen
-      // together under RtsLock while the ordered TVar commit locks are
-      // held (commitLocks -&gt; RtsLock -&gt; edge; no reverse acquisition —
-      // watchGrouped takes RtsLock reentrantly and no commit locks), so
-      // both sides of the state machine observe the same record set.
-      synchronized (RtsLock.LOCK) {
-        t0.watchGrouped(fiber, e0, e0, group);
-        fiber.stmWatchTokens.add(new StmWatch(t0, token, e0, group));
-        t1.watchGrouped(fiber, e1, e0, group);
-        fiber.stmWatchTokens.add(new StmWatch(t1, token, e1, group));
-        // Grouped-park identity: the canonical (read head) TVar is pinned
-        // so blockedOn agrees with waitToken and the accepted orElse park
-        // oracle; both TVars stay watched.
-        fiber.blockedOn = t0;
-      }
-      return Outcome.RETRY;
+      return parkInline2Registered(fiber);
     } finally {
       if (locked > 1) {
         second.commitLock.unlock();
       }
       first.commitLock.unlock();
     }
+  }
+
+  /**
+   * Cold outline of the {@link #parkInline2} waitq-registration arm. Runs
+   * only after the H3 revalidation passed, under both ordered commit locks
+   * (insertion-order registration, canonical-head {@code blockedOn} pin, and
+   * the D-028 cancel boundary are exactly the pre-outline sequence).
+   * Fiber-private log plus held commit locks: no new synchronization, no new
+   * allocation, no changed wake identity.
+   */
+  private Outcome parkInline2Registered(Fiber fiber) {
+    long token = NEXT_TOKEN.getAndIncrement();
+    if (fiber.stmWatchTokens == null) {
+      fiber.stmWatchTokens = new ArrayList<>();
+    }
+    // D-028: DISTINCT per-TVar RESOURCE_TO_WAITER edges (correct
+    // edge.resource each), but ONE canonical protocol token — the
+    // insertion-order head edge — shared by both registrations of this retry.
+    WaitEdge e0 = edgeFor(fiber, t0, token);
+    WaitEdge e1 = edgeFor(fiber, t1, token);
+    StmRetryGroup group = new StmRetryGroup(fiber, e0);
+    // D-028 cancel boundary: group link and watchlist appends happen
+    // together under RtsLock while the ordered TVar commit locks are
+    // held (commitLocks -&gt; RtsLock -&gt; edge; no reverse acquisition —
+    // watchGrouped takes RtsLock reentrantly and no commit locks), so
+    // both sides of the state machine observe the same record set.
+    synchronized (RtsLock.LOCK) {
+      t0.watchGrouped(fiber, e0, e0, group);
+      fiber.stmWatchTokens.add(new StmWatch(t0, token, e0, group));
+      t1.watchGrouped(fiber, e1, e0, group);
+      fiber.stmWatchTokens.add(new StmWatch(t1, token, e1, group));
+      // Grouped-park identity: the canonical (read head) TVar is pinned
+      // so blockedOn agrees with waitToken and the accepted orElse park
+      // oracle; both TVars stay watched.
+      fiber.blockedOn = t0;
+    }
+    return Outcome.RETRY;
   }
 
   private static WaitEdge edgeFor(Fiber fiber, TVar tv, long token) {
