@@ -1119,6 +1119,18 @@ public final class ByteArray {
     }
   }
 
+  /**
+   * 16-bit scalar load (any alignment; ADR 0022 D1/D2/D2a).
+   *
+   * <p>Note [W43 Int16 Inline Budget]: Wave 43 keeps the three hottest
+   * zero-volatile/zero-fence lanes inline and delegates the rest verbatim
+   * to {@link #readInt16Slow} (the D2a epoch fallback lane plus the exact D2
+   * locked tail: same gate order, same {@code synchronized (ensurePin())}
+   * monitor, same epoch enter/re-check/drain discipline, same
+   * frozen/bounds/lifted precedence), so this accessor sits under HotSpot C2
+   * {@code FreqInlineSize} (325 B; was 303 B). General lane dispatch only,
+   * no benchmark or symbol special-casing (INV-QUAL-006).
+   */
   public short readInt16(int i) {
     // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
     if (HEAP_WORDS_LE && unpinnedBirthFast()) {
@@ -1146,6 +1158,15 @@ public final class ByteArray {
         }
       }
     }
+    // See Note [W43 Int16 Inline Budget]: epoch fallback + locked tail.
+    return readInt16Slow(i);
+  }
+
+  /**
+   * See Note [W43 Int16 Inline Budget]: the epoch fallback lane plus the exact
+   * D2 locked tail of {@link #readInt16}, verbatim out of line.
+   */
+  private short readInt16Slow(int i) {
     // D2a: single 16-bit lane load (any alignment) inside the epoch.
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
@@ -1174,6 +1195,18 @@ public final class ByteArray {
     }
   }
 
+  /**
+   * 16-bit scalar store (any alignment; ADR 0022 D1/D2/D2a).
+   *
+   * <p>Note [W43 Int16 Inline Budget]: Wave 43 keeps the three hottest
+   * zero-volatile/zero-fence lanes inline and delegates the rest verbatim
+   * to {@link #writeInt16Slow} (the D2a epoch fallback lane plus the exact D2
+   * locked tail: same gate order, same {@code synchronized (ensurePin())}
+   * monitor, same epoch enter/re-check/drain discipline, same
+   * frozen/bounds/lifted precedence), so this accessor sits under HotSpot C2
+   * {@code FreqInlineSize} (325 B; was 377 B). General lane dispatch only,
+   * no benchmark or symbol special-casing (INV-QUAL-006).
+   */
   public void writeInt16(int i, short v) {
     // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
     if (!frozen && HEAP_WORDS_LE && unpinnedBirthFast()) {
@@ -1202,6 +1235,15 @@ public final class ByteArray {
         }
       }
     }
+    // See Note [W43 Int16 Inline Budget]: epoch fallback + locked tail.
+    writeInt16Slow(i, v);
+  }
+
+  /**
+   * See Note [W43 Int16 Inline Budget]: the epoch fallback lane plus the exact
+   * D2 locked tail of {@link #writeInt16}, verbatim out of line.
+   */
+  private void writeInt16Slow(int i, short v) {
     // D2a: single 16-bit lane store (any alignment) inside the epoch.
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
