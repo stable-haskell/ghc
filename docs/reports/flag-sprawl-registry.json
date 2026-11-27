@@ -16878,7 +16878,7 @@
       "default": "false",
       "production_reads": 66,
       "production_mentions": 0,
-      "test_refs": 461,
+      "test_refs": 462,
       "override_refs": 289,
       "hot_reads": 66,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1630",
@@ -20550,8 +20550,8 @@
       "default": "false",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 304,
-      "override_refs": 222,
+      "test_refs": 308,
+      "override_refs": 225,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -23466,8 +23466,8 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 14,
-      "override_refs": 16,
+      "test_refs": 17,
+      "override_refs": 19,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -23523,6 +23523,24 @@
         {
           "file": "tests/foundation/test_ffm_native_boundary_triad.py",
           "line": 321,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_ffm_pinned_marshal_triad.py",
+          "line": 261,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_ffm_pinned_marshal_triad.py",
+          "line": 320,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_ffm_pinned_marshal_triad.py",
+          "line": 367,
           "role": "override",
           "detail": "-D=true"
         },
