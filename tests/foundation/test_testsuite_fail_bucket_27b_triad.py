@@ -194,7 +194,8 @@ def _native_argv_probe(tid, compiler):
     captured = []
     real = matrix.run_bounded
 
-    def fake(argv, cwd, timeout, stdin_data=None, env=None):
+    def fake(argv, cwd, timeout, stdin_data=None, env=None,
+             merge_stderr=False):
         captured.append(list(argv))
         return 0, "", ""
 

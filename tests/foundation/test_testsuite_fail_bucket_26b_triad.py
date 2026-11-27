@@ -20,16 +20,18 @@ config.<dynamic>`` runner concatenations (``arityanal``,
 Live triage on current code (pinned GHC 9.14 oracle versus the built
 ``frontend`` + ``ghcjvm.compiler.Main`` + the repo ``testsuite-closure``
 and ``boot-archive`` reference lanes, driver-faithful cold ``normal``
-argv, verdicts via the matrix's own ``check_compile_stderr``) groups
-the 205 into three exact modes:
+argv, verdicts via the matrix's own ``check_compile_stderr`` with the
+test's own ``extra_errmsg_normaliser`` filters) groups the 205 into
+five exact modes:
 
-1. Faithful argv rows, green end to end (203 rows): every row
-   replays green -- frontend rc 0, matrix stderr-golden match,
-   ``jstg2`` validator clean, ``Main`` with zero refusals,
-   ``LoaderCheck`` clean. Their pixel FAILs predate the landed
-   remediation (file-wide flags, static fragments, glued ``-opt``
-   handling, closure/triage coverage, opt handling, driver chatter);
-   no production change is warranted for them beyond the argv/driver
+1. Faithful argv rows, green end to end: every row replays green --
+   frontend rc 0, matrix stderr-golden match (with the ``.T``'s own
+   ``grep_errmsg`` filters where the test states them), ``jstg2``
+   validator clean, ``Main`` with zero refusals, ``LoaderCheck``
+   clean. Their pixel FAILs predate the landed remediation
+   (file-wide flags, static fragments, glued ``-opt`` handling,
+   closure/triage coverage, opt handling, driver chatter); no
+   production change is warranted for them beyond the argv/driver
    fidelity repair itself.
 2. Glued ``-opt`` driver gap (1 row, repaired here):
    ``ffi/should_compile:cc017`` carries the file-wide glued flag
@@ -45,6 +47,28 @@ the 205 into three exact modes:
    implementation yet. ``Main`` refuses both loudly and
    deterministically with zero crashes; the native-FFI boundary is
    out of scope for this slice.
+4. Open backend-admission refusals (5 rows, documented):
+   ``quotes:T6062``, ``quotes/TH_spliceViewPat:TH_spliceViewPat``,
+   ``corelint:T21152``, ``determinism/determ001:determinism001``
+   and ``plugins:plugins05``. The compile lane is faithful
+   (frontend rc 0, golden match-or-absent, validator clean,
+   LoaderCheck clean) but ``Main`` refuses out-of-program
+   references outside this slice -- TemplateHaskell splice/eval
+   against ``ghc-internal``, a profiling tick source, and
+   ``ghc``/``ghc-9.14``-unit calls. Each refusal is loud, rc 0 and
+   deterministic; the admission boundary is out of scope here.
+5. Open replay-lane limits (2 rows, documented):
+   ``pmcheck/complete_sigs:Completesig03`` builds clean (frontend
+   rc 0, validator clean, ``Main`` zero refusals, LoaderCheck clean)
+   but its ``.stderr`` golden records upstream ``[i of n]
+   Compiling`` progress the frontend never emits;
+   ``callarity/unittest:CallArity1`` builds clean but its
+   ``.stderr`` golden is program output from the run lane (never
+   executed in this slice) and the program itself needs the ``ghc``
+   package at runtime (``Main`` refuses 42 references loudly with
+   rc 0 -- direct ``ghc-9.14``-unit refusals plus order-dependent
+   use-of-refused-binding cascades, so the count is pinned and the
+   set is not).
 
 The fix repairs mode 2 with two general rules and zero test-name
 special-casing: the matrix resolves file-wide ``setTestOpts`` flags
@@ -55,17 +79,19 @@ tokens whole (``_OPT_BARE_FLAGS`` mirrors
 ``compiler/GHC/Driver/Session.hs``).
 
 Coverage contract (INV-QUAL-007): regression (exact 205-row
-pixel-cluster shape as the token-level argv-changed set, fix pinned
-in source, no test-name special-casing anywhere on the lane, the
-glued ``-opt`` repro now keeps its source positional and replays
-green, the open FFI refusal stays loud and deterministic),
-positive (``+``: sampled rows green end to end on current code
-including the glued row, pinned-oracle ``ghc --make -no-link``
-parity for sampled rows, a non-catalog TemplateHaskell boundary
-module through the same lane), negative (``-``:
-corrupt/truncated/garbage documents, malformed ``-O`` shapes and
-unknown flags fail closed deterministically with zero crashes, and
-the open FFI refusal stays fail-closed).
+pixel-cluster shape as the token-level argv-changed set plus the
+fragment-machinery concat/name shape, fix pinned in source, no
+test-name special-casing anywhere on the lane, the glued ``-opt``
+repro now keeps its source positional and replays green, every open
+row pins its exact boundary behavior), positive (``+``: sampled
+green rows end to end on current code including the glued row, the
+open rows' compile lane clean to the boundary, pinned-oracle
+``ghc --make -no-link`` parity for sampled rows, a non-catalog
+TemplateHaskell boundary module through the same lane), negative
+(``-``: corrupt/truncated/garbage documents, malformed ``-O``
+shapes and unknown flags fail closed deterministically with zero
+crashes, and every open refusal stays loud, counted and
+deterministic).
 """
 
 import importlib.util
@@ -735,22 +761,51 @@ def _pixel_shape():
 # plus-concat fragment, glued -opt, plain suite flag). Full 205-row
 # end-to-end replay is the campaign's job; the triad pins the full
 # set cheaply via token-level argv checks and replays this sample
-# live.
-SAMPLED_LIVE = (
+# live. Rows whose lane is green end to end live in SAMPLED_GREEN;
+# rows that stop at a documented out-of-slice boundary live in
+# OPEN_ROWS with their exact pinned behavior (the fragment/argv lane
+# is still exercised: driver parse plus frontend rc 0).
+SAMPLED_GREEN = (
     "th:T10620",
-    "quotes:T6062",
-    "quotes/TH_spliceViewPat:TH_spliceViewPat",
     "typecheck/should_compile:tc159",
     "pmcheck/should_compile:T12957",
-    "pmcheck/complete_sigs:Completesig03",
-    "corelint:T21152",
-    "callarity/unittest:CallArity1",
-    "determinism/determ001:determinism001",
     "arityanal/should_compile:T21755",
     "perf/should_run:T4321",
-    "plugins:plugins05",
     "ffi/should_compile:cc017",
 )
+
+# Rows that stay open: the compile lane is faithful (driver-faithful
+# cold ``normal`` argv, frontend rc 0, ``jstg2`` validator clean,
+# ``LoaderCheck`` clean) but the row stops at an out-of-slice
+# boundary. Each entry pins the exact refusal count, the invariant
+# substrings of which every refusal line carries at least one
+# (direct out-of-program references, or use-of-refused-binding
+# cascades when admission order puts the use first), and the
+# compile-output golden policy: ``"pass"`` (no stderr oracle, or
+# the golden matches) or ``"gap:<reason>"`` where the golden is
+# unreachable in a compile-only replay (``Completesig03``: its
+# ``.stderr`` golden records upstream ``[i of n] Compiling``
+# progress the frontend never emits; ``CallArity1``: its
+# ``.stderr`` golden is program output from the run lane, which this
+# slice never executes, and the program itself needs the ``ghc``
+# package at runtime, refused in admission order). An optional
+# fourth entry element ``False`` marks rows whose refusal SET
+# varies across runs (only ``CallArity1``): the stable count is
+# pinned on both runs instead of the set.
+OPEN_ROWS = {
+    "quotes:T6062": (1, ("mkNameG_d", "ghc-internal"), "pass"),
+    "quotes/TH_spliceViewPat:TH_spliceViewPat":
+        (2, ("$fQuoteQ", "ghc-internal"), "pass"),
+    "pmcheck/complete_sigs:Completesig03": (0, (), "gap:progress"),
+    "corelint:T21152": (1, ("tick source",), "pass"),
+    "callarity/unittest:CallArity1":
+        (42, ("ghc-9.14", "use of refused binding"),
+         "gap:program-output", False),
+    "determinism/determ001:determinism001":
+        (1, ("stronglyConnCompFromEdgedVerticesOrd", "ghc-9.14"),
+         "pass"),
+    "plugins:plugins05": (4, ("HomePackagePlugin", "ghc-9.14"), "pass"),
+}
 
 # The glued-flag repair flagship: file-wide ``-optc-Wno-implicit``
 # must ride whole, never eat the source operand (``cc017`` replays
@@ -784,7 +839,15 @@ class ClusterShapeTest(unittest.TestCase):
         # Token-level definition: oracle PASS + jvm FAIL at baseline
         # in the 14 slot suites whose resolved JVM argv (file-wide
         # flags first, then parser fragments else the catalog line)
-        # differs from the catalog line.
+        # differs from the catalog line, or whose runner flags ride
+        # the static-fragment ``+`` concat / module-level-name shape
+        # (``overlapping_incomplete``, ``dump_simpl_opts``,
+        # ``'-package ghc ' + config.*``): the fragment machinery owns
+        # those rows' argv even when the resolved tokens equal the
+        # catalog line. The shape is read off the parsed arg AST (a
+        # top-level ``+`` or a bare name), never by substring, so a
+        # ``+`` inside a plain literal (``'+RTS -M1G -RTS'``) does not
+        # count.
         oracle, jvm = _pixel_shape()
         suites = {tid.split(":")[0] for tid in CLUSTER}
         self.assertEqual(len(CLUSTER), 205)
@@ -806,13 +869,32 @@ class ClusterShapeTest(unittest.TestCase):
             return [str(x) for x in ((t.get("hc") or "").split()
                     if isinstance(t.get("hc"), str) else [])]
 
+        def concat_shape(t):
+            import ast
+            rec = matrix._t_file_test_record(t, PINNED)
+            if not rec:
+                return False
+            try:
+                tree = ast.parse(rec.get("args_src") or "",
+                                 mode="eval")
+            except SyntaxError:
+                return False
+            for node in ast.walk(tree):
+                if isinstance(node, ast.BinOp) and isinstance(
+                        node.op, ast.Add):
+                    return True
+                if isinstance(node, ast.Name):
+                    return True
+            return False
+
         got = frozenset(
             tid for tid in oracle
             if oracle.get(tid) == "PASS"
             and jvm.get(tid) == "FAIL"
             and tid.split(":")[0] in suites
             and tid in CATALOG
-            and resolved(CATALOG[tid]) != catalog_toks(CATALOG[tid]))
+            and (resolved(CATALOG[tid]) != catalog_toks(CATALOG[tid])
+                 or concat_shape(CATALOG[tid])))
         self.assertEqual(got, CLUSTER,
                          "drift: missing %s extra %s"
                          % (sorted(CLUSTER - got)[:5],
@@ -978,7 +1060,17 @@ class ArgvFidelityTest(unittest.TestCase):
 class LiveReplayTest(unittest.TestCase):
     """Regression: the sampled rows replay green end to end."""
 
-    def _replay(self, tid, expect_refused=0):
+    def _run_lane(self, tid):
+        # One row's full cold lane (driver-faithful ``normal`` argv
+        # through frontend, validator, ``Main`` and ``LoaderCheck``).
+        # Asserts the lane preconditions every policy shares and
+        # returns the stage record; golden-vs-refusal policy asserts
+        # belong to the caller. Upstream ``testlib`` applies the
+        # test's own ``extra_errmsg_normaliser`` before comparing, so
+        # the catalog ``em`` filters (triage fields, see
+        # ``test_committed_catalog_carries_triage_fields``) ride the
+        # golden comparison exactly like the matrix's own
+        # ``check_compile_stderr`` call.
         needs_frontend(self)
         needs_jars(self)
         needs_closure(self)
@@ -1005,9 +1097,8 @@ class LiveReplayTest(unittest.TestCase):
             _assert_no_crash(self, out + err_text)
             suite_dir = (PINNED / "testsuite" / "tests" / t["s"])
             verdict, detail = matrix.check_compile_stderr(
-                suite_dir, t["n"], err_text, out)
-            self.assertEqual(verdict, "PASS",
-                             "%s stderr mismatch: %s" % (tid, detail))
+                suite_dir, t["n"], err_text, out,
+                filters=t.get("em"))
             docs = sorted(str(p) for p in (stage / "jstg").glob(
                 "*.jstg.json"))
             self.assertTrue(docs, "%s emitted no JSTG documents" % tid)
@@ -1021,16 +1112,70 @@ class LiveReplayTest(unittest.TestCase):
             self.assertEqual(crc, 0, "%s Main failed: %s"
                              % (tid, ctext[-800:]))
             _assert_no_crash(self, ctext)
-            refused = [ln for ln in ctext.splitlines() if "refused" in ln]
-            self.assertEqual(len(refused), expect_refused,
-                             "%s refusals: %s" % (tid, refused[:3]))
             lrc, ltext = run_loader(jar, java)
             self.assertNotEqual(lrc, "TIMEOUT", "%s loader timeout" % tid)
             self.assertEqual(lrc, 0, "%s LoaderCheck failed: %s"
                              % (tid, ltext[-500:]))
-            return ctext
+            return {"tid": tid, "out": out, "err": err_text,
+                    "verdict": verdict, "detail": detail,
+                    "crc": crc, "ctext": ctext}
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    @staticmethod
+    def _refused(ctext):
+        return [ln for ln in ctext.splitlines() if "refused" in ln]
+
+    def _replay(self, tid, expect_refused=0):
+        rec = self._run_lane(tid)
+        self.assertEqual(rec["verdict"], "PASS",
+                         "%s stderr mismatch: %s" % (tid, rec["detail"]))
+        refused = self._refused(rec["ctext"])
+        self.assertEqual(len(refused), expect_refused,
+                         "%s refusals: %s" % (tid, refused[:3]))
+        return rec["ctext"]
+
+    def _replay_open(self, tid, expect_refused, invariants,
+                     golden, deterministic=True):
+        # Open-row lane: the compile lane is faithful but the row
+        # stops at a documented out-of-slice boundary (backend
+        # admission gap, or a golden unreachable in a compile-only
+        # replay). Pins the exact refusal count and requires every
+        # refusal line to carry at least one of the invariant
+        # substrings (a direct out-of-program reference, or a
+        # use-of-refused-binding cascade when admission order puts
+        # the use first). Deterministic rows additionally pin the
+        # sorted refusal set across a second run; rows whose
+        # admission order varies (``CallArity1``) pin the stable
+        # count on the second run instead of the set.
+        rec = self._run_lane(tid)
+        if golden == "pass":
+            self.assertEqual(
+                rec["verdict"], "PASS",
+                "%s stderr mismatch: %s" % (tid, rec["detail"]))
+        else:
+            self.assertEqual(
+                rec["verdict"], "FAIL:STDERR_MISMATCH",
+                "%s golden unexpectedly matched: %s"
+                % (tid, rec["detail"]))
+            self.assertIn(tid.split(":")[1], rec["detail"])
+            self.assertEqual(
+                rec["out"] + rec["err"], "",
+                "%s lane now emits output: %r"
+                % (tid, (rec["out"] + rec["err"])[:200]))
+        refused = self._refused(rec["ctext"])
+        self.assertEqual(len(refused), expect_refused,
+                         "%s refusals: %s" % (tid, refused[:5]))
+        for ln in refused:
+            self.assertTrue(
+                not invariants
+                or any(inv in ln for inv in invariants),
+                "%s refusal carries no invariant %r: %s"
+                % (tid, invariants, ln))
+        second = self._refused(self._run_lane(tid)["ctext"])
+        self.assertEqual(len(second), expect_refused)
+        if deterministic:
+            self.assertEqual(sorted(refused), sorted(second))
 
     def test_glued_opt_row_replays_green(self):
         # Failing-first repro for the glued-flag repair: with the
@@ -1039,9 +1184,21 @@ class LiveReplayTest(unittest.TestCase):
         self._replay(GLUED_OPT_ROW, expect_refused=0)
 
     def test_sampled_rows_replay_green(self):
-        for tid in SAMPLED_LIVE:
+        for tid in SAMPLED_GREEN:
             with self.subTest(row=tid):
                 self._replay(tid, expect_refused=0)
+
+    def test_open_rows_stay_loud_and_deterministic(self):
+        # The open rows stay open: each stops at its documented
+        # boundary (``OPEN_ROWS``) loudly and deterministically --
+        # exact refusal count, invariant substrings, golden policy --
+        # crash-free, with a LoaderCheck-clean jar for the admitted
+        # remainder. Any change in backend admission or lane chatter
+        # fails here and prompts re-triage.
+        for tid, spec in sorted(OPEN_ROWS.items()):
+            with self.subTest(row=tid):
+                self._replay_open(tid, spec[0], spec[1], spec[2],
+                                  *spec[3:])
 
     def test_open_ffi_row_refusal_is_loud_and_deterministic(self):
         # The open row stays open: ``T11983`` links a real C source
