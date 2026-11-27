@@ -371,6 +371,31 @@ unboxIntEntry entry mm = case entryBinders of
 -- slice ('allFree' minus 'topSet', locals excluded since an external
 -- row is always module-qualified). Unreferenced externals are still
 -- dropped.
+--
+-- Note [Prune Keeps Twin-Spelled Constructor Uses]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC STG spells a bare nullary-constructor occurrence in value
+-- position (a constructor passed as an argument or scrutinized as a
+-- value rather than applied) as a variable use in the value
+-- namespace: 'StgToMstg.useId' records it with the 'v' namespace
+-- while the declaration 'StgToMstg.conRef' registers carries the
+-- data namespace 'd' (see 'StgToMstg.nsPair'). 'conIdentsOf' therefore
+-- collects e.g. @GHC.Internal.Stack.Types.EmptyCallStack@ as
+-- @MstgIdent ... "v" "EmptyCallStack"@ although the only
+-- 'MstgDataCon' row is @... "d" "EmptyCallStack"@. Intersecting the
+-- raw candidate set with the declared constructors would silently
+-- drop the declaration while the reachable slice still mentions the
+-- constructor, and every backend then refuses the dangling reference
+-- ('MstgToLlvmBitcode: unknown identifier' on LLVM Phase B,
+-- 'unbound variable' on CLR). The kept set ('conSet') therefore
+-- matches each declared constructor against both its own spelling
+-- and its value-namespace twin ('valueTwin'): keeping is the safe
+-- direction (a surplus row materializes one dead global downstream),
+-- and an exact-name collision between an unrelated 'v' variable and
+-- a same-module 'd' constructor cannot arise from Haskell source
+-- (constructors are uppercase, variables lowercase).
+-- See Note [Prune Keeps Twin-Spelled Constructor Uses] at 'conSet'
+-- and 'valueTwin'.
 pruneDeadFromEntry :: String -> MstgModule -> Either String MstgModule
 pruneDeadFromEntry entry mm = do
   entryIdent <- case [ident | (ident, _) <- topBinds, miName ident == entry] of
@@ -402,7 +427,10 @@ pruneDeadFromEntry entry mm = do
         | item <- mstgItems mm
         , group <- pruneItem keepBind keepStr item
         ]
-      conSet = Set.fromList [con | MstgDataCon con _ _ _ _ <- mstgDataCons mm, con `Set.member` reachCons]
+      -- See Note [Prune Keeps Twin-Spelled Constructor Uses]: a
+      -- value-position use carries the 'v' twin of the declared 'd'
+      -- constructor, so the declaration is kept on either spelling.
+      conSet = Set.fromList [con | MstgDataCon con _ _ _ _ <- mstgDataCons mm, con `Set.member` reachCons || valueTwin con `Set.member` reachCons]
       tyconSet = Set.fromList [tc | MstgDataCon _ tc _ _ _ <- mstgDataCons mm, tc `Set.member` reachConsTcs conSet]
       -- See Note [Prune Keeps Referenced Externals]: 'reach' only ever
       -- holds home top-level binders, so deriving the external set from
@@ -442,6 +470,16 @@ reachable topSet rhss entry = go (Set.singleton entry)
       Nothing -> Set.empty
       Just rhs -> Set.intersection (freeVarsRhsSet rhs) topSet
 
+-- | Value-namespace twin of a declared constructor: the spelling a
+-- value-position use carries (see Note [Prune Keeps Twin-Spelled
+-- Constructor Uses]). Only the data namespace twins; any other
+-- namespace maps to itself (already matched by the direct member
+-- check in 'pruneDeadFromEntry').
+valueTwin :: MstgIdent -> MstgIdent
+valueTwin con
+  | miNamespace con == "d" = con {miNamespace = "v"}
+  | otherwise = con
+
 -- | Constructor identities referenced by one right-hand side (tycons
 -- resolve through the constructor table in 'pruneDeadFromEntry').
 -- Value-position references ('MVar', 'MApp' function and argument
@@ -449,8 +487,10 @@ reachable topSet rhss entry = go (Set.singleton entry)
 -- constructors such as @[]@ as first-class values, and the producer
 -- spells those as 'MVar' (see Note [List ADT Value Constructors] in
 -- @JstgToCil@). Candidates are safe: 'pruneDeadFromEntry' intersects
--- with the declared constructors, and a module-local binder can never
--- match a module-qualified constructor declaration.
+-- with the declared constructors modulo the value-namespace twin
+-- (see Note [Prune Keeps Twin-Spelled Constructor Uses]), and a
+-- module-local binder can never match a module-qualified constructor
+-- declaration.
 conIdentsOf :: MstgRhs -> Set.Set MstgIdent
 conIdentsOf = \case
   MClosure _ _ _ _ body _ _ -> conIdentsOfExpr body

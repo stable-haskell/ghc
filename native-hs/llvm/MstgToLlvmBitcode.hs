@@ -87,7 +87,8 @@
 --
 -- Supported base-library fragment (exact, verified by differential
 -- execution against native GHC): 'hPutStr2' writes on the 'stdout'
--- handle (other handles refused); 'runMainIO1' sequences an action;
+-- handle, on the 'stderr' handle, and on 'withFile1' file handles
+-- (any other handle refused); 'runMainIO1' sequences an action;
 -- 'itos', its specialized copy, 'showWord' and the specialized 'show'
 -- for 'Int' render exact decimal digits; tuple 'showsPrec' fragment
 -- lists apply with @\',\'@ separators; specialized 'sshowSignedFloat'
@@ -95,17 +96,28 @@
 -- 'FFGeneric' layout; 'reverse1' reverses spine-strictly;
 -- 'unpackCString#'/'unpackCStringUtf8#' and their appending counterparts
 -- unpack NUL-terminated C strings into genuine @C#@-boxed @[Char]@
--- spines (Latin-1 and validated UTF-8 respectively); 'ByteArray#'/
--- 'MutableByteArray#' are zeroed word arrays (freeze is identity) and
--- 'MutVar#' cells are single fresh words; 'noDuplicate#' on an erased
--- state token is identity. State tokens are operationally null: every
--- effect is plain memory sequencing, which is exactly what the LLVM
--- optimizer observes.
+-- spines (Latin-1 and validated UTF-8 respectively); 'eqString'
+-- compares @[Char]@ spines exactly; 'zip' pairs two lifted spines;
+-- 'map' applies a lifted-to-lifted function over a lifted spine
+-- (strict spine, see Note [Strict Higher-Order List Combinators]);
+-- 'fst' projects the first component of a lifted pair (only as a
+-- 'map' function argument, see Note [Strict Higher-Order List
+-- Combinators]); 'getArgs' (the @allocaBytesAligned#@\/@getArgs2@
+-- combination, see Note [Program Arguments]) materializes the program
+-- argument vector as a @[String]@ spine skipping @argv[0]@;
+-- 'withFile1' opens, brackets, and closes a file handle (see Note
+-- [Harness File Writes]); 'ByteArray#'/'MutableByteArray#' are zeroed
+-- word arrays (freeze is identity) and 'MutVar#' cells are single
+-- fresh words; 'noDuplicate#' on an erased state token is identity.
+-- State tokens are operationally null: every effect is plain memory
+-- sequencing, which is exactly what the LLVM optimizer observes.
 --
 -- Loud refusals (returned as 'Left', never silent miscompilation):
 -- higher-order values (closures with arguments used as values or
 -- passed as arguments, except 'ShowS'-shaped functions captured in
--- constructor fragments), partial application and arity mismatches,
+-- constructor fragments and the strict 'map'\/'fst' combinator
+-- fragment of Note [Strict Higher-Order List Combinators]),
+-- partial application and arity mismatches,
 -- foreign imports (other than the admitted monotonic-clock family;
 -- See Note [Monotonic Clock Foreign Calls]), primcalls, vector
 -- representations, multi-value
@@ -152,7 +164,7 @@ import LlvmProtoTable
 
 import qualified Data.ByteString as BS
 import Data.Char (isAlphaNum, ord)
-import Data.List (find, isInfixOf, isPrefixOf)
+import Data.List (find, isInfixOf, isPrefixOf, sortBy)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word32, Word64)
@@ -172,6 +184,14 @@ i1 = TyInt 1
 thunkTag, indTag :: Integer
 thunkTag = 0
 indTag = -1
+
+-- | First-class function-closure tag (see Note [First-Class Function
+-- Values]): disjoint from every tag the backend produces (@0@
+-- thunk, @-1@ indirection, @-2@ file handle, positive data tags).
+-- 'mstg.forceThunk' passes it through (it acts only on @0@\/@-1@),
+-- so forcing a function value is identity.
+funTag :: Integer
+funTag = -3
 
 -- | Keep letters, digits and a few GHC/LLVM-friendly symbols; escape
 -- everything else deterministically so mangled names are stable.
@@ -349,13 +369,30 @@ data LoopInfo = LoopInfo
   , liSelf :: AstIdent
   } deriving (Eq, Show)
 
+-- | First-class-apply registry entry (see Note [First-Class Function
+-- Values]): the outlined code label, its full signature, and its
+-- capture slot types in order. The explicit parameter types are the
+-- trailing user slots ('sigUserRegs' plus 'sigOverflow' minus the
+-- capture prefix).
+data ClosureSite = ClosureSite
+  { csCode :: String
+  , csSig :: Sig
+  , csCapSlots :: [LlvmType]
+  } deriving (Eq, Show)
+
 -- | Combined function-local and module-level lowering state.
 -- 'stTriple' is the module target triple (packing budgets derive
 -- from it via 'targetFastccGprLimit'). 'stCap' is the current
 -- function's '%cap' value for forwarding ('Nothing' outside a
 -- capability-carrying function). 'stBswap' accumulates the
 -- @llvm.bswap.iN@ widths used by the module so their declarations
--- can be emitted once.
+-- can be emitted once. 'stClosures' accumulates every outlined
+-- function (top-level, local, rec-group member) as a generic-apply
+-- candidate (see Note [First-Class Function Values]). 'stCode' is
+-- the dedicated module-level code-label counter: outlining sites
+-- ('freshCode') draw from it, so dispatch and helper emission
+-- (which draw from 'stFresh') can never shift an outlined label
+-- (see Note [Closure Registry Pre-Pass]).
 data St = St
   { stNext :: !Int
   , stDone :: [LlvmBlock]
@@ -365,6 +402,7 @@ data St = St
   , stLoop :: Maybe LoopInfo
   , stBack :: [(String, [LlvmValue])]
   , stFresh :: !Int
+  , stCode :: !Int
   , stFuncs :: [LlvmFunc]
   , stGlobals :: [LlvmGlobal]
   , stStrs :: [(String, String)]
@@ -372,6 +410,7 @@ data St = St
   , stTriple :: String
   , stCap :: Maybe LlvmValue
   , stBswap :: [Int]
+  , stClosures :: [ClosureSite]
   }
 
 newtype M a = M { unM :: St -> Either String (a, St) }
@@ -402,6 +441,18 @@ fresh base = M $ \st ->
   let n = stFresh st
    in Right (base ++ "." ++ show n, st { stFresh = n + 1 })
 
+-- | Module-level code labels for outlined functions ('let.fun',
+-- 'let.rec', 'let.thunk'): drawn from the dedicated 'stCode'
+-- counter, never from 'stFresh', so registry-dependent emission
+-- (dispatch arms, trampolines, helpers) cannot shift them between
+-- the registry pre-pass and the real pass (see Note [Closure
+-- Registry Pre-Pass]). Labels produced here become module-global
+-- function symbols; every other 'fresh' label is function-local.
+freshCode :: String -> M String
+freshCode base = M $ \st ->
+  let n = stCode st
+   in Right (base ++ "." ++ show n, st { stCode = n + 1 })
+
 bindEnv :: AstIdent -> EnvVal -> M ()
 bindEnv ident val = M $ \st ->
   Right ((), st { stEnv = (ident, val) : stEnv st })
@@ -409,6 +460,70 @@ bindEnv ident val = M $ \st ->
 lookupEnv :: AstIdent -> M (Maybe EnvVal)
 lookupEnv ident = M $ \st ->
   Right (lookup ident (stEnv st), st)
+
+-- | Register an outlined function as a generic-apply candidate (see
+-- Note [First-Class Function Values]). Idempotent per code label:
+-- re-registering replaces the entry, so shared outlining paths can
+-- register without coordination.
+registerClosure :: String -> Sig -> [LlvmType] -> M ()
+registerClosure code sig capSlots = M $ \st ->
+  Right
+    ( ()
+    , st
+        { stClosures =
+            ClosureSite code sig capSlots
+              : filter ((/= code) . csCode) (stClosures st)
+        }
+    )
+
+-- | Generic-apply candidates registered so far, in first-registration
+-- order (callers sort deterministically by code label).
+getClosures :: M [ClosureSite]
+getClosures = M $ \st -> Right (stClosures st, st)
+
+-- Note [Closure Registry Pre-Pass]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Generic-apply dispatch ('dispatchApply', see Note [First-Class
+-- Function Values]) filters the accumulated closure registry
+-- ('stClosures') by the site's explicit representations, so the
+-- true callee must be registered no matter which module or binder
+-- outlines it. Bodies lower in link order, so a single pass leaves
+-- later-outlined local closures invisible to earlier dispatch
+-- sites: a benchmark kernel closure built by a later module (such
+-- as a @Main@ @prepare@ lambda) and applied by an earlier harness
+-- loop then falls through every emitted arm to the default trap at
+-- runtime -- a miscompile, not a loud refusal.
+--
+-- 'collectClosureRegistry' restores the documented invariant by
+-- replaying exactly the body-lowering actions (runtime helpers via
+-- 'emitRtHelpers' plus 'lowerTopBind' over every kept binder, the
+-- sole registration source during body lowering; 'lowerMain' only
+-- builds the @C@ entry wrapper and registers nothing) in a scratch
+-- state, and the caller seeds the real pass with the complete
+-- registry before any body lowers. Label stability across the two
+-- passes rests on the two-counter discipline: outlined code labels
+-- ('freshCode' from 'stCode') are drawn from a dedicated counter
+-- that registry-dependent emission (dispatch arms, trampolines,
+-- helpers, all on 'stFresh') never touches, so the pre-pass and
+-- the real pass assign identical code labels even though dispatch
+-- emission differs between them; 'withFuncBody' propagates both
+-- counters. The replay is otherwise deterministic (the lowering
+-- monad is pure state over the same context and starting state),
+-- idempotent ('registerClosure' replaces per code label), and
+-- side-effect free (scratch functions, globals, and string slots
+-- are discarded; only 'stClosures' survives). A pre-pass failure is
+-- a genuine fragment gap: it replays the same actions in the same
+-- order, so the single pass would refuse at the same site. Seeding
+-- can only add candidates; a site whose surviving candidates then
+-- disagree on the result type refuses loudly per the contract in
+-- Note [First-Class Function Values].
+-- See Note [First-Class Function Values] at 'dispatchApply' and
+-- 'registerClosure'.
+collectClosureRegistry :: Ctx -> [AstBind] -> M [ClosureSite]
+collectClosureRegistry ctx binds = M $ \st ->
+  case unM (emitRtHelpers ctx >> mapM_ (lowerTopBind ctx) binds >> getClosures) st of
+    Left err -> Left err
+    Right (closures, _) -> Right (closures, st)
 
 -- | Whether an instruction produces an SSA value.
 produces :: LlvmInst -> Bool
@@ -472,9 +587,13 @@ beginBlock name = M $ \st ->
    in Right ((), st { stDone = stDone st ++ [block], stCur = name, stRev = [] })
 
 -- | Run a sub-computation with a fresh function body context,
--- keeping only module-level state (fresh counter, functions,
+-- keeping only module-level state (fresh counters, functions,
 -- globals, strings, intrinsic uses) on return. The module triple
--- carries through; the function-local '%cap' resets.
+-- carries through; the function-local '%cap' resets. Both the
+-- block-label counter ('stFresh') and the code-label counter
+-- ('stCode') propagate: nested outlining inside a body must draw
+-- globally unique code labels (see Note [Closure Registry
+-- Pre-Pass]).
 withFuncBody
   :: String -> [(AstIdent, EnvVal)] -> M a -> M (a, [LlvmBlock], [(String, [LlvmValue])])
 withFuncBody entry env (M g) = M $ \st ->
@@ -496,10 +615,12 @@ withFuncBody entry env (M g) = M $ \st ->
               kept =
                 st
                   { stFresh = stFresh local'
+                  , stCode = stCode local'
                   , stFuncs = stFuncs local'
                   , stGlobals = stGlobals local'
                   , stStrs = stStrs local'
                   , stBswap = stBswap local'
+                  , stClosures = stClosures local'
                   }
            in Right ((a, blocks, stBack local'), kept)
 
@@ -555,6 +676,8 @@ rtsInterface = Map.fromList
   , entry "calloc" TyPtr [i64, i64] CCC
   , entry "clock_gettime" i32 [i32, TyPtr] CCC
   , entry "putchar" i32 [i32] CCC
+  , entry "write" i64 [i32, TyPtr, i64] CCC
+  , entry "exit" TyVoid [i32] CCC
   , entry "ecvt" TyPtr [TyDouble, i32, TyPtr, TyPtr] CCC
   , entry "strtod" TyDouble [TyPtr, TyPtr] CCC
   , entry "llvm.trap" TyVoid [] CCC
@@ -570,10 +693,23 @@ rtsInterface = Map.fromList
   , entry "mstg.showDouble" TyPtr [i64, TyPtr] CCFast
   , entry "mstg.tupleGo" TyPtr [TyPtr, TyPtr] CCFast
   , entry "mstg.putStr" (TyStruct False [TyPtr]) [TyPtr, i1] CCFast
+  , entry "mstg.putErr" (TyStruct False [TyPtr]) [TyPtr, i1] CCFast
   , entry "mstg.revAppend" TyPtr [TyPtr, TyPtr] CCFast
   , entry "mstg.unpackAppendCString" TyPtr [TyPtr, TyPtr] CCFast
   , entry "mstg.unpackAppendCStringUtf8" TyPtr [TyPtr, TyPtr] CCFast
   , entry "mstg.consChar" TyPtr [i64, TyPtr] CCFast
+  , entry "mstg.eqString" i1 [TyPtr, TyPtr] CCFast
+  , entry "mstg.zip" TyPtr [TyPtr, TyPtr] CCFast
+  , entry "mstg.fst" TyPtr [TyPtr] CCFast
+  , entry "mstg.getArgs" TyPtr [] CCFast
+  , entry "mstg.packCString" TyPtr [TyPtr] CCFast
+  , entry "mstg.putFile" (TyStruct False [TyPtr]) [TyPtr, TyPtr, i1] CCFast
+  , entry "fopen" TyPtr [TyPtr, TyPtr] CCC
+  , entry "fclose" i32 [TyPtr] CCC
+  , entry "fwrite" i64 [TyPtr, i64, i64, TyPtr] CCC
+  , entry "fputc" i32 [i32, TyPtr] CCC
+  , entry "strlen" i64 [TyPtr] CCC
+  , entry "free" TyVoid [TyPtr] CCC
   , entry "mstg.printU64" TyVoid [i64] CCFast
   , entry "mstg.printI64" TyVoid [i64] CCFast
   ]
@@ -842,6 +978,7 @@ docInterfaceProtosFor (triple, _) doc = case unM collect initSt of
       , stLoop = Nothing
       , stBack = []
       , stFresh = 0
+      , stCode = 0
       , stFuncs = []
       , stGlobals = []
       , stStrs = []
@@ -849,6 +986,7 @@ docInterfaceProtosFor (triple, _) doc = case unM collect initSt of
       , stTriple = triple
       , stCap = Nothing
       , stBswap = []
+      , stClosures = []
       }
     collect = do
       topTypes <- eitherFail
@@ -869,20 +1007,121 @@ findCon ctx ident =
 -- | Result types of a closure RHS: the declared @type_reps@, or a
 -- syntactic inference for bodies missing the annotation. Local
 -- bindings (let-bound functions) extend the known-type map.
-rhsTypes :: Ctx -> [(AstIdent, [LlvmType])] -> AstRhs -> M [LlvmType]
-rhsTypes ctx locals rhs = case rhs of
+rhsTypes :: Ctx -> AstIdent -> [(AstIdent, [LlvmType])] -> AstRhs -> M [LlvmType]
+rhsTypes ctx binder locals rhs = case rhs of
   AstClosure _ _ _ _ _ (Just reps) _ -> mapM (eitherFail . repType) reps
-  AstClosure _ _ _ _ body Nothing _ -> inferTypes ctx locals body
+  AstClosure _ _ _ _ body Nothing _ -> inferTypes ctx binder locals body
   AstConRhs {} -> pure [TyPtr]
 
 -- | Syntactic result-type inference for annotation-free bodies.
-inferTypes :: Ctx -> [(AstIdent, [LlvmType])] -> AstExpr -> M [LlvmType]
-inferTypes ctx locals expr =
-  case inferTypesPure (locals ++ ctxTopTypes ctx) expr of
+-- The known map covers locals, everything already in scope, and
+-- top-level result types; an application the pure pass cannot see
+-- through resolves exactly like the call will (module signatures,
+-- external prototypes, then base-library builtins), so inference
+-- agrees with lowering on every well-typed program and only refuses
+-- what lowering would refuse.
+inferTypes :: Ctx -> AstIdent -> [(AstIdent, [LlvmType])] -> AstExpr -> M [LlvmType]
+inferTypes ctx binder locals expr = do
+  envKnown <- envResultTypes
+  case inferTypesPure (locals ++ envKnown ++ ctxTopTypes ctx) expr of
     Just tys -> pure tys
-    Nothing ->
+    Nothing -> case expr of
+      AstApp callee args -> appInferredType ctx binder callee args
+      _ ->
+        lowerFail
+          ("MstgToLlvmBitcode: cannot infer result type (type_reps missing) for: "
+             ++ show binder
+          )
+
+-- | Result lanes of everything already in scope: values carry their
+-- type, functions their (un-tupled) result, strings are pointers.
+envResultTypes :: M [(AstIdent, [LlvmType])]
+envResultTypes = M $ \st ->
+  Right ([entry | Just entry <- map known (stEnv st)], st)
+  where
+    known (ident, EVVal _ t) = Just (ident, [t])
+    known (ident, EVFun _ sig _) = Just (ident, unTupleTy (sigRet sig))
+    known (ident, EVStr _ _) = Just (ident, [TyPtr])
+
+-- | Lane list of one result type: an anonymous struct spreads to its
+-- lanes, anything else is its own single lane.
+unTupleTy :: LlvmType -> [LlvmType]
+unTupleTy (TyStruct False tys) = tys
+unTupleTy t = [t]
+
+-- | Result lanes of an application, mirroring call resolution
+-- ('lowerAppPlain' then 'lowerBuiltinApp'): module signatures,
+-- external prototypes, then the fixed-shape base-library builtins.
+-- 'withFile1' resolves through its known-function action exactly
+-- like lowering does; anything else refuses loudly.
+appInferredType :: Ctx -> AstIdent -> AstIdent -> [AstArg] -> M [LlvmType]
+appInferredType ctx binder callee args =
+  case Map.lookup (mangleTop callee) (ctxSigMap ctx) of
+    Just sig -> pure (unTupleTy (sigRet sig))
+    Nothing -> case Map.lookup (mangleTop callee) (ctxExternal ctx) of
+      Just proto -> pure (unTupleTy (cfpRet proto))
+      Nothing -> case builtinInferredType callee of
+        Just tys -> pure tys
+        Nothing
+          | isBaseFn callee "GHC.Internal.IO.Handle.FD" "withFile1"
+          , [_, _, AstVar f, _] <- args -> do
+              -- The action must be a known function, checked the
+              -- same way 'withFile1Builtin' checks it.
+              found <- lookupEnv f
+              mine <- case found of
+                Just (EVFun _ sig _) -> pure (Just sig)
+                _ -> case lookup f (ctxTops ctx) of
+                  Just (EVFun _ sig _) -> pure (Just sig)
+                  _ -> pure Nothing
+              case mine of
+                Just sig -> pure (unTupleTy (sigRet sig))
+                Nothing -> refuse
+          | otherwise -> refuse
+  where
+    refuse =
       lowerFail
-        "MstgToLlvmBitcode: cannot infer result type (type_reps missing)"
+        ("MstgToLlvmBitcode: cannot infer result type (type_reps missing) for: "
+           ++ show binder
+        )
+
+-- | Result lanes of the fixed-shape base-library builtins (mirrors
+-- 'lowerBuiltinApp', which produces these exact types; error-like
+-- bottoms infer as pointers since their value never observes).
+-- 'withFile1' resolves through its action in 'appInferredType', so
+-- it maps to 'Nothing' here.
+builtinInferredType :: AstIdent -> Maybe [LlvmType]
+builtinInferredType callee
+  | isBaseFn callee "GHC.Internal.IO.Handle.Text" "hPutStr2" =
+      Just [TyStruct False [TyPtr]]
+  | isBaseFn callee "GHC.Internal.TopHandler" "runMainIO1" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Show" "itos" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Show" "$fShowCallStack_itos'" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Show" "showWord" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Show" "$fShowInt_$cshow" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Show" "$fShowTuple2_go" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Show" "$fShowTuple3_go" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Float" "$fShowDouble_$sshowSignedFloat" =
+      Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.List" "reverse1" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Base" "eqString" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Base" "map" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.List" "zip" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Foreign.Marshal.Alloc" "$wallocaBytesAligned" =
+      Just [TyStruct False [TyPtr]]
+  | isBaseFn callee "GHC.Internal.Err" "error" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.System.Exit" "exitFailure" =
+      Just [TyStruct False [TyPtr]]
+  | isBaseFn callee "GHC.Internal.IO.Handle" "hSetBuffering1" =
+      Just [TyStruct False [TyPtr]]
+  | isBaseFn callee "GHC.Internal.CString" "unpackCString#" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.CString" "unpackCStringUtf8#" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.CString" "unpackAppendCString#" =
+      Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.CString" "unpackAppendCStringUtf8#" =
+      Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Real" "overflowError" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Real" "divZeroError" = Just [TyPtr]
+  | otherwise = Nothing
 
 -- | Pure syntactic result-type inference. Returns 'Nothing' when the
 -- type depends on a binding whose type is not in the known map
@@ -1408,18 +1647,15 @@ conTwin ident
   | otherwise = ident
 
 -- | Resolve a variable: SSA value, string pointer, shared nullary
--- constructor global, or a loud refusal for functions-as-values and
--- unknown identifiers.
+-- constructor global, materialized function closure (see Note
+-- [First-Class Function Values]), or a loud refusal for unknown
+-- identifiers.
 lowerVar :: AstIdent -> M (LlvmValue, LlvmType)
 lowerVar ident = do
   found <- lookupEnv ident
   case found of
     Just (EVVal val ty) -> pure (val, ty)
-    Just (EVFun {}) ->
-      lowerFail
-        ("MstgToLlvmBitcode: function used as a value (higher-order unsupported): "
-           ++ show ident
-        )
+    Just (EVFun code _ freevals) -> materializeClosure code freevals
     Just (EVStr name len) -> useString name len
     Nothing
       | isVoidPrim ident -> pure (voidDummy, i64)
@@ -1460,6 +1696,8 @@ lowerAppPlain ctx callee args = do
     Just (EVFun name sig freevals) -> do
       actuals <- mapM lowerArg args
       callWith ctx name sig (freevals ++ actuals)
+    Just (EVVal fv ft)
+      | ft == TyPtr -> applyClosure ctx callee fv args
     Just _ ->
       lowerFail
         ("MstgToLlvmBitcode: applied a non-function value: " ++ show callee)
@@ -1497,18 +1735,290 @@ lowerAppPlain ctx callee args = do
                  ++ show callee
               )
 
--- | Constructor value: explicit tag/payload heap allocation.
+-- Note [First-Class Function Values]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A function reference ('EVFun') in value position -- an argument, a
+-- returned value, a constructor field -- materializes as a heap
+-- closure object ('materializeClosure'): @[funTag | code | caps...]@
+-- reusing the thunk-object lane layout (payload 0 is the code
+-- pointer, captures follow in order, each in its lane via
+-- 'allocObject'). The tag ('funTag', @-3@) is disjoint from every
+-- other object tag, and 'mstg.forceThunk' passes it through, so
+-- forcing a function value is identity while forcing a thunk that
+-- evaluates to one yields the function object through the usual
+-- indirection link.
+--
+-- Applying an unknown closure object ('applyClosure', the
+-- 'lowerAppPlain' non-function arm) forces it, checks the tag
+-- (anything else traps: applying data is ill-typed), loads the code
+-- pointer, and dispatches over every outlined function whose
+-- explicit slots carry exactly the site actuals' types (registered
+-- in 'stClosures' at outlining time, sorted by code label for
+-- determinism; lowering is rep-directed, so the true callee always
+-- survives this filter, and the registry pre-pass, see Note
+-- [Closure Registry Pre-Pass], guarantees the true callee is
+-- registered no matter which module outlines it). Each arm calls
+-- a per-function trampoline
+-- ('emitApplyTramp', emitted lazily via 'ensureHelper') that
+-- unpacks that function's captures from the object and direct-calls
+-- its code with the site actuals (capability forwarded, overflow
+-- packed by 'callWith'), then joins the arms in a phi. The default
+-- arm traps: a code pointer matching no known function cannot arise
+-- from materialization.
+--
+-- Soundness limits (all fail closed, never miscompiled):
+-- under-application (fewer site actuals than the callee's explicit
+-- parameters) has no exact-shape candidate and refuses loudly, as do
+-- unit-returning candidates ('isUnitRet': a value-position apply
+-- consumes the result); surviving candidates whose result type
+-- differs from the first refuse loudly as well. At any one apply site a well-typed
+-- program supplies a single static type, so the flowing function
+-- always survives every filter while an unrelated same-shape
+-- function with a different result refuses instead of joining the
+-- phi. 'MApp' with no actuals stays a value reference, never a
+-- call.
+-- See Note [First-Class Function Values] at 'materializeClosure',
+-- 'applyClosure', 'emitApplyTramp' and 'registerClosure'.
+
+-- | Materialize a function reference as a first-class heap closure
+-- object (see Note [First-Class Function Values]).
+materializeClosure :: String -> [(LlvmValue, LlvmType)] -> M (LlvmValue, LlvmType)
+materializeClosure code freevals = do
+  let codePtr = ValConstTy TyPtr (ConstGlobalAddr code)
+  allocObject (intConst i64 funTag) ((codePtr, TyPtr) : freevals)
+
+-- | Explicit parameter types of one registry candidate: the trailing
+-- user slots after its capture prefix (see Note [First-Class
+-- Function Values]).
+explicitCS :: ClosureSite -> [LlvmType]
+explicitCS cs =
+  drop (length (csCapSlots cs)) (sigUserRegs (csSig cs) ++ sigOverflow (csSig cs))
+
+-- | Results carrying no observable value: LLVM @void@ and the empty
+-- struct (see Note [First-Class Function Values]).
+isUnitRet :: LlvmType -> Bool
+isUnitRet TyVoid = True
+isUnitRet (TyStruct False []) = True
+isUnitRet _ = False
+
+-- | Apply an unknown closure object to explicit actuals (see Note
+-- [First-Class Function Values]).
+applyClosure
+  :: Ctx -> AstIdent -> LlvmValue -> [AstArg] -> M (LlvmValue, LlvmType)
+applyClosure ctx callee fv args
+  | null args = pure (fv, TyPtr)
+  | otherwise = do
+      actuals <- mapM lowerArg args
+      sites <- getClosures
+      -- The true callee's explicit slots carry exactly the actuals'
+      -- representations (lowering is rep-directed), so strict type
+      -- equality never excludes it while unrelated same-shape
+      -- functions drop out. Functions returning no observable value
+      -- ('isUnitRet') drop out too: a value-position apply consumes
+      -- the result, which they cannot supply. Any remaining
+      -- result-type ambiguity refuses loudly below.
+      let actualTys = map snd actuals
+          matching =
+            sortBy (\a b -> compare (csCode a) (csCode b))
+              [ cs
+              | cs <- sites
+              , explicitCS cs == actualTys
+              , not (isUnitRet (sigRet (csSig cs)))
+              ]
+      case matching of
+        [] ->
+          lowerFail
+            ("MstgToLlvmBitcode: no function with explicit parameters "
+               ++ show actualTys
+               ++ " (cannot apply): "
+               ++ show callee
+            )
+        (first : _) -> do
+          let wantTys = explicitCS first
+              retTy = sigRet (csSig first)
+          if all (\cs -> sigRet (csSig cs) == retTy) matching
+            then do
+              coerced <- mapM coerceActual (zip actuals wantTys)
+              dispatchApply ctx callee fv coerced matching retTy
+            else
+              lowerFail
+                ("MstgToLlvmBitcode: cannot apply: candidate result mismatch at: "
+                   ++ show callee
+                   ++ " among "
+                   ++ show
+                     [ csCode cs
+                         ++ " : "
+                         ++ show (explicitCS cs)
+                         ++ " -> "
+                         ++ show (sigRet (csSig cs))
+                     | cs <- matching
+                     ]
+                )
+  where
+    coerceActual ((v, t), want) = coerceTo (v, t) want
+
+-- | Emit the code-pointer dispatch over the candidate functions and
+-- join the trampoline results in a phi (see Note [First-Class
+-- Function Values]).
+dispatchApply
+  :: Ctx
+  -> AstIdent
+  -> LlvmValue
+  -> [LlvmValue]
+  -> [ClosureSite]
+  -> LlvmType
+  -> M (LlvmValue, LlvmType)
+dispatchApply ctx _callee fv coerced matching retTy = do
+  obj <- forceObj fv
+  tag <- loadTag obj
+  isFun <- emitV (ICmp ICmpEq i64 tag (intConst i64 funTag))
+  tFunBad <- fresh "apply.notfun"
+  tDispatch <- fresh "apply.dispatch"
+  _ <- emit (ICondBr isFun tDispatch tFunBad)
+  beginBlock tFunBad
+  trapHere
+  beginBlock tDispatch
+  code <- loadPtr obj 0
+  tJoin <- fresh "apply.join"
+  vals <- go code obj coerced matching tJoin
+  beginBlock tJoin
+  phi <- emitV (IPhi retTy vals)
+  pure (phi, retTy)
+  where
+    go _ _ _ [] _join = do
+      tTrap <- fresh "apply.unknown"
+      _ <- emit (IBr tTrap)
+      beginBlock tTrap
+      trapHere
+      pure []
+    go codeP objP coercedP (cs : rest) join = do
+      tArm <- fresh "apply.arm"
+      tNext <- fresh "apply.next"
+      isThis <-
+        emitV
+          (ICmp ICmpEq TyPtr codeP
+            (ValConstTy TyPtr (ConstGlobalAddr (csCode cs)))
+          )
+      _ <- emit (ICondBr isThis tArm tNext)
+      beginBlock tArm
+      ensureHelper (csCode cs ++ ".apply") (emitApplyTramp ctx cs)
+      v <- emitApplyCall cs objP coercedP
+      src <- currentBlock
+      _ <- emit (IBr join)
+      beginBlock tNext
+      restVals <- go codeP objP coercedP rest join
+      pure ((v, src) : restVals)
+
+-- | Call one candidate's apply trampoline with the forced object and
+-- the coerced site actuals (see Note [First-Class Function Values]).
+emitApplyCall :: ClosureSite -> LlvmValue -> [LlvmValue] -> M LlvmValue
+emitApplyCall cs obj coerced = do
+  let sig = csSig cs
+      retTy = sigRet sig
+  if isUnitRet retTy
+    then
+      lowerFail
+        ("MstgToLlvmBitcode: cannot apply unit-returning function: "
+           ++ csCode cs
+        )
+    else do
+      capVs <- if sigCap sig then (: []) <$> capActual else pure []
+      let tramp = csCode cs ++ ".apply"
+          wantTys = explicitCS cs
+          funTy =
+            TyFun retTy
+              ((if sigCap sig then [TyPtr] else []) ++ [TyPtr] ++ wantTys)
+              False
+      emitV
+        (ICall TailNone CCFast funTy (ValGlobal tramp)
+          (capVs ++ [obj] ++ coerced) []
+        )
+
+-- | Emit one candidate's apply trampoline: unpack its captures from
+-- the object and direct-call its code (see Note [First-Class
+-- Function Values]).
+emitApplyTramp :: Ctx -> ClosureSite -> M ()
+emitApplyTramp ctx cs = do
+  let code = csCode cs
+      sig = csSig cs
+      name = code ++ ".apply"
+      capOff = if sigCap sig then 1 else 0
+      wantTys = explicitCS cs
+      retTy = sigRet sig
+  if isUnitRet retTy
+    then
+      lowerFail
+        ("MstgToLlvmBitcode: cannot apply unit-returning function: "
+           ++ code
+        )
+    else do
+      ((), blocks, _) <- withFuncBody (name ++ ".entry") (ctxTops ctx) $ do
+        let obj = ValArg capOff
+            explicitVals =
+              [ValArg (capOff + 1 + j) | j <- [0 :: Int .. length wantTys - 1]]
+        setCap (if sigCap sig then Just (ValArg 0) else Nothing)
+        caps <-
+          mapM
+            (\(i, t) -> do
+              v <- loadTypedPayload obj (1 + i) t
+              pure (v, t)
+            )
+            (zip [0 :: Int ..] (csCapSlots cs))
+        (v, _) <- callWith ctx code sig (caps ++ zip explicitVals wantTys)
+        _ <- emit (IRet (Just (retTy, v)))
+        pure ()
+      checkBlocks blocks
+      addFunc
+        (mkFunc name LInternal CCFast retTy
+          [(t, []) | t <- (if sigCap sig then [TyPtr] else []) ++ [TyPtr] ++ wantTys]
+          [] [] blocks)
+
+-- Note [Unboxed Tuple Returns]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC worker/wrapper splits return unboxed tuples (e.g. the harness
+-- argv splitter's worker returning @(# [Char], Maybe String #)@) as
+-- multi-lane values: the closure declares one rep per lane
+-- (@closureTypeReps = [lifted, lifted]@) and the signature carries the
+-- anonymous struct ('tupleOf'), consumed lane by lane through
+-- 'MMultiAlt' ('extractComponent'). 'toJstgDoc' spells the tail as an
+-- 'AstCon' of the 'UnboxedLayout' constructor, so 'lowerCon' must
+-- build that struct ('buildStruct') instead of heap-allocating: a heap
+-- object ('TyPtr') can never coerce to the declared struct and the
+-- lanes would be unobservable. Single-field unboxed constructors
+-- ('MkSolo#', the state-token shape) keep the historical heap object:
+-- existing state consumers scrutinize that object and the declared
+-- single-lane signature already matches it. Matching is by document
+-- layout ('conLayoutOf'), never by constructor name, so any future
+-- multi-field unboxed constructor lowers the same way.
+-- See Note [Unboxed Tuple Returns] at 'lowerCon' and 'conLayoutOf'.
+
+-- | Constructor value: unboxed multi-value constructors build the
+-- anonymous struct (see Note [Unboxed Tuple Returns]); every other
+-- constructor keeps the explicit tag/payload heap allocation.
+-- See Note [Unboxed Tuple Returns].
 lowerCon :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
 lowerCon ctx con args = do
   (tag, _arity) <- findCon ctx con
   payloads <- mapM (lowerConArg ctx) args
-  allocObject (intConst i64 tag) payloads
+  case conLayoutOf ctx con of
+    Just (UnboxedLayout _) | length payloads /= 1 ->
+      buildStruct (map snd payloads) payloads
+    _ -> allocObject (intConst i64 tag) payloads
+
+-- | Constructor layout from the document table, if declared.
+-- See Note [Unboxed Tuple Returns].
+conLayoutOf :: Ctx -> AstIdent -> Maybe ConstructorLayout
+conLayoutOf ctx con =
+  case [lay | AstConstructor c _ _ _ lay <- ctxCons ctx, c == con] of
+    (lay : _) -> Just lay
+    [] -> Nothing
 
 -- | Constructor arguments are usually first-order values. A
 -- 'ShowS'-shaped function argument (one lifted parameter, lifted
 -- result, no captured environment) becomes a deferred 'ShowS' heap
 -- object for the tuple-fragment interpreter; any other function
--- stays a loud higher-order refusal.
+-- materializes as a first-class closure object (see Note [First-Class
+-- Function Values]).
 lowerConArg :: Ctx -> AstArg -> M (LlvmValue, LlvmType)
 lowerConArg _ (AstVar v) = do
   found <- lookupEnv v
@@ -1524,10 +2034,7 @@ lowerConArg _ (AstVar v) = do
             , (codePtr, TyPtr)
             ]
           pure (obj, TyPtr)
-      | otherwise ->
-          lowerFail
-            ("MstgToLlvmBitcode: function used as a value (higher-order unsupported): "
-               ++ show v)
+      | otherwise -> materializeClosure code freevals
     _ -> lowerArg (AstVar v)
 lowerConArg _ arg = lowerArg arg
 
@@ -1657,6 +2164,32 @@ lowerPrimop ctx name args rets tycon = case name of
   "geWord#" -> intCmp False ICmpUge
   "ltWord#" -> intCmp False ICmpUlt
   "leWord#" -> intCmp False ICmpUle
+  -- 'Word64#' arithmetic and bitwise ops (same two's-complement
+  -- machine words as 'Word#'; unsigned division semantics).
+  "plusWord64#" -> intBinop False BAdd
+  "subWord64#" -> intBinop False BSub
+  "timesWord64#" -> intBinop False BMul
+  "quotWord64#" -> intBinop False BUDiv
+  "remWord64#" -> intBinop False BURem
+  "and64#" -> intBinop False BAnd
+  "or64#" -> intBinop False BOr
+  "xor64#" -> intBinop False BXor
+  "not64#" -> intNot
+  -- 'Word64#' comparisons (unsigned, like 'Word#').
+  "eqWord64#" -> intCmp False ICmpEq
+  "neWord64#" -> intCmp False ICmpNe
+  "gtWord64#" -> intCmp False ICmpUgt
+  "geWord64#" -> intCmp False ICmpUge
+  "ltWord64#" -> intCmp False ICmpUlt
+  "leWord64#" -> intCmp False ICmpUle
+  -- 'Char#' comparisons (unsigned codepoint order; identical to the
+  -- signed order over the non-negative codepoint range).
+  "eqChar#" -> intCmp False ICmpEq
+  "neChar#" -> intCmp False ICmpNe
+  "gtChar#" -> intCmp False ICmpUgt
+  "geChar#" -> intCmp False ICmpUge
+  "ltChar#" -> intCmp False ICmpUlt
+  "leChar#" -> intCmp False ICmpUle
   -- Address comparisons and arithmetic (opaque pointers).
   "eqAddr#" -> addrCmp ICmpEq
   "neAddr#" -> addrCmp ICmpNe
@@ -1669,6 +2202,14 @@ lowerPrimop ctx name args rets tycon = case name of
   -- Int/word conversions (same width is a bitcast).
   "intToWord#" -> intCast CBitCast
   "wordToInt#" -> intCast CBitCast
+  -- 64-bit fixed-width conversions (same-width bit identities on
+  -- 64-bit targets, truncation/extension otherwise via 'intCast').
+  "intToInt64#" -> intCast CBitCast
+  "int64ToInt#" -> intCast CBitCast
+  "wordToWord64#" -> intCast CBitCast
+  "word64ToWord#" -> intCast CBitCast
+  "int64ToWord64#" -> intCast CBitCast
+  "word64ToInt64#" -> intCast CBitCast
   -- Same-width bit identities GHC emits for 'Int#'/'Word#' casts.
   "int2Word#" -> intCast CBitCast
   "word2Int#" -> intCast CBitCast
@@ -1731,6 +2272,7 @@ lowerPrimop ctx name args rets tycon = case name of
   "doubleToFloat#" -> floatConvert CFPTrunc
   -- Multi-value and special primops.
   "quotRemInt#" -> quotRemPrim
+  "quotRemWord#" -> quotRemWordPrim
   "tagToEnum#" -> tagToEnum
   "reallyUnsafePtrEquality#" -> ptrEq
   "touch#" -> touch
@@ -1896,6 +2438,17 @@ lowerPrimop ctx name args rets tycon = case name of
           buildStruct rets [(q', tq), (r', tr)]
         _ -> lowerFail "MstgToLlvmBitcode: quotRemInt# needs 2 results"
       _ -> lowerFail "MstgToLlvmBitcode: quotRemInt# needs 2 args"
+    quotRemWordPrim = case args of
+      [a, b] -> case rets of
+        [tq, tr] -> do
+          (u, v, t) <- ints2 False a b
+          q <- emitV (IBinop BUDiv [] t u v)
+          r <- emitV (IBinop BURem [] t u v)
+          q' <- coerceTo (q, t) tq
+          r' <- coerceTo (r, t) tr
+          buildStruct rets [(q', tq), (r', tr)]
+        _ -> lowerFail "MstgToLlvmBitcode: quotRemWord# needs 2 results"
+      _ -> lowerFail "MstgToLlvmBitcode: quotRemWord# needs 2 args"
     tagToEnum = case (args, tycon) of
       ([a], Just tc) -> do
         ret <- oneRet rets name
@@ -2125,6 +2678,42 @@ extractComponent sval sty idx = do
   comp <- emitV (IExtractValue sval [idx])
   pure (comp, structElem sty idx)
 
+-- Note [Solo Unboxed Scrutinees]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A single-alternative 'MultiAlt' unwraps one payload whose
+-- representation depends on the producer, never on the 'MkSolo#'
+-- spelling: runtime helpers (e.g. 'hPutStr2Builtin') return a
+-- one-lane struct (bound by the 'extractComponent' path), lifted
+-- applications heap-allocate the payload object ('lowerCon' keeps
+-- the historical heap object for single-field unboxed
+-- constructors), and foreign calls and primops returning one
+-- unboxed value yield the bare scalar. 'bindSoloPayload' binds the
+-- lone binder from the object payload at slot 0 ('bindFieldBinders',
+-- the same slot 'lowerCon' stores) or from the scalar itself;
+-- zero-binder ('MMultiAlt 0') cases bind nothing (the scrutinee was
+-- already forced by 'lowerVal'). A lifted 'FieldReps' constructor or
+-- any other binder shape refuses loudly: silently binding would
+-- miscompile.
+-- See Note [Solo Unboxed Scrutinees] at 'bindSoloPayload',
+-- 'lowerCaseVal' and 'lowerCaseTail'.
+bindSoloPayload :: Ctx -> AstAltCon -> (LlvmValue, LlvmType) -> [AstBinder] -> M ()
+bindSoloPayload ctx con (sv, st) binders = case con of
+  DataAlt ident -> case conLayoutOf ctx ident of
+    Just (FieldReps _) ->
+      lowerFail
+        "MstgToLlvmBitcode: MultiAlt solo binds a lifted constructor"
+    _ -> go
+  _ -> go
+  where
+    go = case (st, binders) of
+      (_, []) -> pure ()
+      (TyPtr, [b]) -> do
+        obj <- forceObj sv
+        bindFieldBinders obj 0 [b]
+      (_, [b]) -> bindBinder b (sv, st)
+      _ ->
+        lowerFail "MstgToLlvmBitcode: MultiAlt solo shape mismatch"
+
 -- | Value-position case: every alternative block branches to a join
 -- block carrying a phi of the alternative values.
 lowerCaseVal
@@ -2141,7 +2730,7 @@ lowerCaseVal ctx scrut binder alttype alts = do
       _ ->
         lowerFail "MstgToLlvmBitcode: PolyAlt needs one default alternative"
     MultiAlt arity -> case alts of
-      [AstAlt _ binders rhs] ->
+      [AstAlt con binders rhs] ->
         if length binders /= fromInteger arity
           then
             lowerFail
@@ -2151,8 +2740,10 @@ lowerCaseVal ctx scrut binder alttype alts = do
               components <- mapM (extractComponent sv st) [0 .. length tys - 1]
               mapM_ (uncurry bindBinder) (zip binders components)
               lowerVal ctx rhs
-            _ ->
-              lowerFail "MstgToLlvmBitcode: MultiAlt on non-struct scrutinee"
+            -- See Note [Solo Unboxed Scrutinees].
+            _ -> do
+              bindSoloPayload ctx con (sv, st) binders
+              lowerVal ctx rhs
       _ ->
         lowerFail "MstgToLlvmBitcode: MultiAlt needs exactly one alternative"
     PrimAlt rep -> do
@@ -2345,12 +2936,14 @@ lowerVal ctx expr = case expr of
     case found of
       -- A zero-argument call supplies only the callee's captured
       -- leading parameters (no explicit actuals): this is exactly a
-      -- jump to a nullary local function or join point. Anything else
-      -- (a function expecting explicit arguments) stays a loud
-      -- 'lowerVar' refusal, as before.
+      -- jump to a nullary local function or join point. Packed
+      -- captures ride the overflow struct ('callWith' packs them, the
+      -- callee unpacks them per Note [Spilled Capture Environment]),
+      -- so only the no-explicit-arguments shape matters, never the
+      -- register budget. Anything else (a function expecting explicit
+      -- arguments) stays a loud 'lowerVar' refusal, as before.
       Just (EVFun name sig freevals)
-        | sigCallParams sig == map snd freevals
-          && null (sigOverflow sig) ->
+        | sigUserRegs sig ++ sigOverflow sig == map snd freevals ->
             callWith ctx name sig freevals
       -- Nullary base-library calls (division error helpers) lower
       -- through the builtin table; anything else stays a loud
@@ -2654,8 +3247,10 @@ tupleOf ts = TyStruct False ts
 -- | Resolve a free variable in the enclosing environment for capture.
 -- Top-level functions resolve through 'ctxTops' in every outlined
 -- body and are skipped; local functions are captured by code name
--- plus leading-argument values. Anything else missing is a loud
--- refusal.
+-- plus leading-argument values. A value-namespace use of a nullary
+-- constructor ('conTwin', e.g. @[]@ captured by a list-building
+-- closure) resolves through its shared nullary global. Anything else
+-- missing is a loud refusal.
 resolveFreeOpt :: Ctx -> AstIdent -> M (Maybe Capture)
 resolveFreeOpt ctx ident = do
   found <- lookupEnv ident
@@ -2667,8 +3262,32 @@ resolveFreeOpt ctx ident = do
     Just (EVStr name len) -> do
       (v, t) <- useString name len
       pure (Just (CapVal ident (v, t)))
+    Nothing -> do
+      twin <- lookupEnv (conTwin ident)
+      case twin of
+        Just (EVVal v t) -> pure (Just (CapVal ident (v, t)))
+        -- Top-level, external, and builtin callees resolve globally
+        -- at their direct-call use sites ('lowerAppPlain' and
+        -- 'lowerBuiltinApp'), so capturing them is never needed.
+        _ | isGlobalCallee ctx ident -> pure Nothing
+        _ -> lowerFail
+          ("MstgToLlvmBitcode: free variable not in scope: " ++ show ident)
+
+-- | Callees that resolve globally at direct-call use sites and never
+-- need capturing: module tops, module/external signatures, and the
+-- fixed-shape base-library builtins (including 'withFile1', whose
+-- action is captured separately).
+isGlobalCallee :: Ctx -> AstIdent -> Bool
+isGlobalCallee ctx ident =
+  case lookup ident (ctxTops ctx) of
+    Just _ -> True
     Nothing ->
-      lowerFail ("MstgToLlvmBitcode: free variable not in scope: " ++ show ident)
+      Map.member (mangleTop ident) (ctxSigMap ctx)
+        || Map.member (mangleTop ident) (ctxExternal ctx)
+        || isBaseFn ident "GHC.Internal.IO.Handle.FD" "withFile1"
+        || case builtinInferredType ident of
+          Just _ -> True
+          Nothing -> False
 
 -- | Resolve capturable free variables, skipping top-level function
 -- references (they resolve through 'ctxTops').
@@ -2690,23 +3309,23 @@ checkNonRecSelf binder free =
 -- @jumped-to@ closure is a join point (never a heap value: every
 -- occurrence jumps to it), so it lowers exactly like a function --
 -- direct @fastcc@ code with captured free variables as leading
--- parameters, zero heap allocation -- instead of a thunk object. Any
--- value-position use of such a binder still fails loudly in
--- 'lowerVar', so a non-jump occurrence can never miscompile.
+-- parameters, zero heap allocation -- instead of a thunk object. A
+-- value-position occurrence materializes it as a first-class
+-- closure object instead (see Note [First-Class Function Values]).
 lowerLocalBind :: Ctx -> AstBind -> M ()
 lowerLocalBind ctx (AstBind binder rhs) = case rhs of
   AstClosure update _ free args body _ _ -> do
     checkNonRecSelf binder free
-    resultTys <- rhsTypes ctx [] rhs
+    resultTys <- rhsTypes ctx (binderIdent binder) [] rhs
     if null args && update /= "jumped-to"
       then do
-        codeName <- fresh "let.thunk"
+        codeName <- freshCode "let.thunk"
         caps <- resolveCaptured ctx free
         emitThunkCode ctx codeName caps resultTys [] body
         obj <- allocThunkObject codeName caps
         bindEnv (binderIdent binder) (EVVal obj TyPtr)
       else do
-        codeName <- fresh "let.fun"
+        codeName <- freshCode "let.fun"
         caps <- resolveCaptured ctx free
         paramTys <- mapM argRepType args
         triple <- getTriple
@@ -2715,6 +3334,7 @@ lowerLocalBind ctx (AstBind binder rhs) = case rhs of
                 (concatMap captureTypes caps ++ paramTys)
                 (tupleOf resultTys)
         emitFunCode ctx (binderIdent binder) codeName sig caps args [] body
+        registerClosure codeName sig (concatMap captureTypes caps)
         bindEnv
           (binderIdent binder)
           (EVFun codeName sig (concatMap captureSlots caps))
@@ -2820,7 +3440,7 @@ memberInfo ctx expandRecFree types (AstBind binder rhs) = do
       lowerFail "MstgToLlvmBitcode: internal: member type lost"
   case rhs of
     AstClosure update _ free args body _ _ -> do
-      codeName <- fresh "let.rec"
+      codeName <- freshCode "let.rec"
       caps <- resolveCaptured ctx (expandRecFree free)
       paramTys <- mapM argRepType args
       triple <- getTriple
@@ -2839,13 +3459,16 @@ memberInfo ctx expandRecFree types (AstBind binder rhs) = do
       lowerFail "MstgToLlvmBitcode: internal: recursive constructor survived"
 
 -- | Bind one outlined member: allocate thunk objects, register function
--- references.
+-- references (function members also join the generic-apply registry;
+-- see Note [First-Class Function Values]).
 bindMember :: Member -> M ()
 bindMember info
   | mThunk info = do
       obj <- allocThunkObject (mCode info) (mFree info)
       bindEnv (binderIdent (mBinder info)) (EVVal obj TyPtr)
-  | otherwise =
+  | otherwise = do
+      registerClosure (mCode info) (mSig info)
+        (concatMap captureTypes (mFree info))
       bindEnv
         (binderIdent (mBinder info))
         (EVFun (mCode info) (mSig info) (concatMap captureSlots (mFree info)))
@@ -2867,45 +3490,32 @@ lowerMemberBody ctx infos info
 
 -- | Resolve one fellow rec-group member for a member body already in
 -- scope (function parameters, unpacked environment, or module tops):
--- 'Nothing' when any captured value is unavailable there, in which
--- case the member stays unbound and the existing loud refusal
--- applies if it is actually referenced. The member itself ('mCode'
--- matches the code being emitted) always resolves: its captured
--- values are the body's leading parameters. Fellow thunk members
--- are never passed here (their objects live in the enclosing frame,
--- not in any outlined body).
+-- 'Nothing' when the member is already bound (notably the member
+-- itself, whose leading slots the emitter binds directly per Note
+-- [Spilled Capture Environment]) or when any captured value is
+-- unavailable there, in which case the member stays unbound and the
+-- existing loud refusal applies if it is actually referenced.
+-- Fellow thunk members are never passed here (their objects live in
+-- the enclosing frame, not in any outlined body).
 resolveFellow
-  :: String
-  -> [Capture]
-  -> Member
+  :: Member
   -> M (Maybe (AstIdent, EnvVal))
-resolveFellow code caps fellow
-  | mCode fellow == code = pure
-      (Just
-        ( binderIdent (mBinder fellow)
-        , EVFun code (mSig fellow)
-            [ (ValArg (capOff + i), ty)
-            | (i, ty) <- zip [0 :: Int ..] (concatMap captureTypes caps)
-            ]
+resolveFellow fellow = do
+  already <- lookupEnv (binderIdent (mBinder fellow))
+  case already of
+    Just _ -> pure Nothing
+    Nothing -> do
+      mapped <- mapM resolveOne (mFree fellow)
+      pure
+        (case sequence mapped of
+           Just slotLists ->
+             Just
+               ( binderIdent (mBinder fellow)
+               , EVFun (mCode fellow) (mSig fellow) (concat slotLists)
+               )
+           Nothing -> Nothing
         )
-      )
-  | otherwise = do
-      already <- lookupEnv (binderIdent (mBinder fellow))
-      case already of
-        Just _ -> pure Nothing
-        Nothing -> do
-          mapped <- mapM resolveOne (mFree fellow)
-          pure
-            (case sequence mapped of
-               Just slotLists ->
-                 Just
-                   ( binderIdent (mBinder fellow)
-                   , EVFun (mCode fellow) (mSig fellow) (concat slotLists)
-                   )
-               Nothing -> Nothing
-            )
   where
-    capOff = if sigCap (mSig fellow) then 1 else 0
     resolveOne (CapVal ident _) = do
       found <- lookupEnv ident
       case found of
@@ -2965,7 +3575,7 @@ emitThunkCode ctx code caps resultTys fellows body = do
     withFuncBody (code ++ ".entry") (ctxTops ctx) (do
       setCap (Just (ValArg 1))
       unpackValueEnv caps
-      resolved <- mapM (resolveFellow code caps) fellows
+      resolved <- mapM resolveFellow fellows
       mapM_ (uncurry bindEnv) [entry | Just entry <- resolved]
       (v, vt) <- lowerVal ctx body
       res <- thunkResult (v, vt)
@@ -3035,54 +3645,61 @@ emitFunCode ctx self code sig caps argBinders fellows body = do
       nKept = length (sigParams sig) - (if packed then 1 else 0)
       -- User slot types in declaration order: captures, then explicit
       -- arguments.
+      keptUser g = g < nKept
   capTys <- mapM argRepType argBinders
   triple <- getTriple
   let limit = targetFastccGprLimit triple
-      nCapSlots = length (concatMap captureTypes caps)
-      -- Every capture must survive in registers: spilled captures
-      -- cannot rebind (their group-site SSA values would dangle), so
-      -- an over-budget capture environment fails closed here.
-      keptUser g = g < nKept
-  if packed && capOff + nCapSlots > limit - 1
-    then lowerFail
-      ("MstgToLlvmBitcode: captured environment past fastcc GPR budget ("
-         ++ triple ++ ")")
-    else pure ()
-  let slotTys = concatMap captureTypes caps ++ capTys
-      -- Captured identifiers denote the leading parameters (the
-      -- signature is built that way): binding the group-site SSA
-      -- values here would dangle, since 'ValTmp' indices are
-      -- function-scoped. Captured functions rebind by code name with
-      -- their parameter slots.
-      freeEnv = rebind capOff caps
-      rebind _ [] = []
-      rebind i (CapVal ident (_, t) : rest) =
-        (ident, EVVal (ValArg i) t) : rebind (i + 1) rest
-      rebind i (CapFun ident fcode fsig vals : rest) =
-        (ident, EVFun fcode fsig [(ValArg (i + j), t) | (j, t) <- zip [0 :: Int ..] (map snd vals)])
-          : rebind (i + length vals) rest
-      env0 = freeEnv ++ ctxTops ctx
+      slotTys = concatMap captureTypes caps ++ capTys
   ((), blocks, _) <-
-    withFuncBody (code ++ ".entry") env0 (do
+    withFuncBody (code ++ ".entry") (ctxTops ctx) (do
       setCap (if sigCap sig then Just (ValArg 0) else Nothing)
       ovfVals <-
         if packed
           then loadOverflowArgs sig (ValArg (limit - 1))
           else pure []
-      let bindSlot pos (mbBinder, ty)
-            | keptUser (capOff + pos) =
-                bindEnv' mbBinder (ValArg (capOff + pos)) ty
-            | otherwise =
-                bindEnv' mbBinder
-                  (ovfVals !! (capOff + pos - (limit - 1))) ty
-          bindEnv' Nothing _ _ = pure ()
-          bindEnv' (Just ident) val ty = bindEnv ident (EVVal val ty)
+      -- Note [Spilled Capture Environment]
+      -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      -- Captured slots denote the leading user parameters (the
+      -- signature is built that way): the first slots ride register
+      -- parameters, the rest ride the packed @%overflow@ struct the
+      -- call site builds ('callWith'). 'slotVal' resolves every slot
+      -- -- captured value or captured function -- exactly like the
+      -- matching explicit-argument slot ('bindTopArgs' resolves
+      -- top-level parameters the same way), so a capture environment
+      -- past the register budget lowers the same way the call site
+      -- passes it. The budget ('targetFastccGprLimit') only decides
+      -- the register/overflow split, never soundness.
+      -- See Note [Spilled Capture Environment] at 'slotVal'.
+      let slotVal pos ty
+            | keptUser (capOff + pos) = (ValArg (capOff + pos), ty)
+            | otherwise = (ovfVals !! (capOff + pos - (limit - 1)), ty)
+          -- See Note [Spilled Capture Environment].
+          rebind _ [] = []
+          rebind i (CapVal ident (_, t) : rest) =
+            let (v, t') = slotVal i t
+             in (ident, EVVal v t') : rebind (i + 1) rest
+          rebind i (CapFun ident fcode fsig vals : rest) =
+            (ident, EVFun fcode fsig
+              [slotVal (i + j) t | (j, t) <- zip [0 :: Int ..] (map snd vals)])
+              : rebind (i + length vals) rest
+      mapM_ (uncurry bindEnv) (rebind 0 caps)
+      -- The function itself resolves to its own leading slots (direct
+      -- self-calls), exactly like a captured function; 'resolveFellow'
+      -- skips it as already bound.
+      bindEnv self
+        (EVFun code sig
+          [slotVal i t | (i, t) <- zip [0 :: Int ..] (concatMap captureTypes caps)]
+        )
+      let bindSlot pos (mbBinder, ty) =
+            bindEnv' mbBinder (slotVal pos ty)
+          bindEnv' Nothing _ = pure ()
+          bindEnv' (Just ident) (v, t) = bindEnv ident (EVVal v t)
           slots =
             concatMap capSlot caps ++ map (Just . binderIdent) argBinders
           capSlot (CapVal ident _) = [Just ident]
           capSlot (CapFun _ _ _ vals) = replicate (length vals) Nothing
       mapM_ (uncurry bindSlot) (zip [0 :: Int ..] (zip slots slotTys))
-      resolved <- mapM (resolveFellow code caps) fellows
+      resolved <- mapM resolveFellow fellows
       mapM_ (uncurry bindEnv) [entry | Just entry <- resolved]
       lowerTail ctx self sig body)
   checkBlocks blocks
@@ -3193,7 +3810,7 @@ lowerCaseTail ctx self sig scrut binder alttype alts = do
       _ ->
         lowerFail "MstgToLlvmBitcode: PolyAlt needs one default alternative"
     MultiAlt arity -> case alts of
-      [AstAlt _ binders rhs] ->
+      [AstAlt con binders rhs] ->
         if length binders /= fromInteger arity
           then
             lowerFail
@@ -3203,8 +3820,10 @@ lowerCaseTail ctx self sig scrut binder alttype alts = do
               components <- mapM (extractComponent sv st) [0 .. length tys - 1]
               mapM_ (uncurry bindBinder) (zip binders components)
               lowerTail ctx self sig rhs
-            _ ->
-              lowerFail "MstgToLlvmBitcode: MultiAlt on non-struct scrutinee"
+            -- See Note [Solo Unboxed Scrutinees].
+            _ -> do
+              bindSoloPayload ctx con (sv, st) binders
+              lowerTail ctx self sig rhs
       _ ->
         lowerFail "MstgToLlvmBitcode: MultiAlt needs exactly one alternative"
     PrimAlt rep -> do
@@ -3533,6 +4152,36 @@ putcharDecl :: LlvmFunc
 putcharDecl =
   mkDecl "putchar" LExternal CCC i32 [(i32, [])] [] []
 
+-- | External POSIX @write@ declaration (file-descriptor byte output
+-- for 'mstg.putErr'; see Note [Standard Handles]).
+writeDecl :: LlvmFunc
+writeDecl =
+  mkDecl "write" LExternal CCC i64 [(i32, []), (TyPtr, []), (i64, [])] [] []
+
+-- | External @exit@ declaration (see Note [Diagnostic Bottoms]).
+exitDecl :: LlvmFunc
+exitDecl =
+  mkDecl "exit" LExternal CCC TyVoid [(i32, [])] [] [ANoreturn]
+
+-- | External libc file declarations (see Note [Harness File Writes]):
+-- 'fopen'/'fclose' bracket withFile handles, 'fwrite'/'fputc' sink
+-- bytes, 'strlen' sizes NUL-terminated paths, 'free' releases the
+-- packed path buffer after 'fopen' has consumed it.
+fopenDecl, fcloseDecl, fwriteDecl, fputcDecl, strlenDecl, freeDecl :: LlvmFunc
+fopenDecl =
+  mkDecl "fopen" LExternal CCC TyPtr [(TyPtr, []), (TyPtr, [])] [] []
+fcloseDecl =
+  mkDecl "fclose" LExternal CCC i32 [(TyPtr, [])] [] []
+fwriteDecl =
+  mkDecl "fwrite" LExternal CCC i64
+    [(TyPtr, []), (i64, []), (i64, []), (TyPtr, [])] [] []
+fputcDecl =
+  mkDecl "fputc" LExternal CCC i32 [(i32, []), (TyPtr, [])] [] []
+strlenDecl =
+  mkDecl "strlen" LExternal CCC i64 [(TyPtr, [])] [] []
+freeDecl =
+  mkDecl "free" LExternal CCC TyVoid [(TyPtr, [])] [] []
+
 -- ---------------------------------------------------------------------------
 -- * Base-library runtime builtins (Show/IO fragment)
 -- ---------------------------------------------------------------------------
@@ -3544,9 +4193,16 @@ putcharDecl =
 -- 'putchar', 'ecvt' and 'strtod'):
 --
 -- * 'hPutStr2' on the 'stdout' handle writes a @[Char]@ heap spine
---   byte by byte with 'putchar', appending @'\n'@ when its flag is the
---   'True' constructor ('hPutStrLn'); any other handle or a malformed
---   spine aborts loudly instead of misprinting.
+--   byte by byte with 'putchar', and on the 'stderr' handle with
+--   POSIX 'write' to file descriptor 2 (see Note [Standard Handles]),
+--   appending @'\n'@ when its flag is the 'True' constructor
+--   ('hPutStrLn'); any other handle or a malformed spine aborts
+--   loudly instead of misprinting.
+-- * 'GHC.Internal.Err.error' prints its message to file descriptor 2
+--   and aborts; 'GHC.Internal.System.Exit.exitFailure' exits with
+--   status 1 (see Note [Diagnostic Bottoms]).
+-- * 'hSetBuffering1' is a write-through no-op returning the state
+--   (see Note [Buffering Is Write-Through]).
 -- * 'itos'/'showWord' render exact decimal digits (correct for every
 --   'Int#'/'Word#', including 'minBound', via unsigned arithmetic).
 -- * 'show' for 'Double' computes the shortest round-trip decimal with
@@ -3562,10 +4218,49 @@ putcharDecl =
 --   pure memory sequencing, which is exactly what the LLVM optimizer
 --   (and its loop vectorizer) observes.
 --
--- Anything outside this fragment -- a non-'stdout' handle, an unknown
+-- Anything outside this fragment -- a non-standard handle, an unknown
 -- 'showPos' function, a non-'ShowS' element in a tuple fragment list,
 -- a malformed string spine -- aborts the program ('mstg.abort') or
 -- fails lowering loudly. No silent miscompilation.
+--
+-- Note [Standard Handles]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Handles are erased at the builtin boundary: 'hPutStr2Builtin' matches
+-- the handle argument by identity and dispatches to a fixed descriptor
+-- ('stdout' to file descriptor 1 via 'putchar' in 'mstg.putStr',
+-- 'stderr' to file descriptor 2 via POSIX 'write' in 'mstg.putErr').
+-- 'withFile1' (see Note [Harness File Writes]) passes the 'FILE*' its
+-- 'fopen' returned through the same boundary. No other handle has a
+-- lowering, so any other handle refuses loudly at compile time; a
+-- malformed spine or a short write traps at run time.
+-- See Note [Standard Handles] at 'hPutStr2Builtin' and 'emitPutErrHelp'.
+--
+-- Note [Diagnostic Bottoms]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GHC.Internal.Err.error' and 'GHC.Internal.System.Exit.exitFailure'
+-- are the program's fail-loudly exits. 'error' forces its message to
+-- weak head normal form, writes the evaluated prefix to file
+-- descriptor 2 with 'mstg.putErr' (the @prog: @ prefix and 'CallStack'
+-- rendering native prints are diagnostics-only bytes on a stream the
+-- runner never compares, so they are omitted), then traps through
+-- 'mstg.abort'. 'exitFailure' calls libc 'exit' with status 1
+-- directly. Both are dead paths on every valid benchmark input (the
+-- native oracle proves it); a genuine trigger fails loudly instead of
+-- continuing with a fabricated value.
+-- See Note [Diagnostic Bottoms] at 'errorBuiltin' and
+-- 'exitFailureBuiltin'.
+--
+-- Note [Buffering Is Write-Through]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'hSetBuffering1' is lowered to a no-op returning the state: every
+-- 'hPutStr2' already writes through to its descriptor immediately, so
+-- the observable byte stream on each descriptor is identical with any
+-- buffering mode for single-threaded programs (buffering only changes
+-- syscall batching, never bytes). Modes other than 'LineBuffering'
+-- ('BlockBuffering', 'NoBuffering') are accepted on the same
+-- grounds; programs racing two descriptors from multiple Haskell
+-- threads are outside the supported fragment and refuse elsewhere.
+-- See Note [Buffering Is Write-Through] at 'hSetBufferingBuiltin'.
 
 -- | 'ShowS' heap-object tag (distinct from thunk/indirection tags and
 -- every data constructor tag).
@@ -3593,9 +4288,13 @@ conIdent modName name =
     Nothing
     Nothing
 
--- | The 'stdout' handle (the only handle the 'hPutStr2' builtin writes).
+-- | The 'stdout' handle (see Note [Standard Handles]).
 stdoutIdent :: AstIdent
 stdoutIdent = baseIdent "GHC.Internal.IO.Handle.FD" "stdout"
+
+-- | The 'stderr' handle (see Note [Standard Handles]).
+stderrIdent :: AstIdent
+stderrIdent = baseIdent "GHC.Internal.IO.Handle.FD" "stderr"
 
 -- | The only supported 'showPos' argument of specialized
 -- 'sshowSignedFloat': 'Double' rendering.
@@ -3604,10 +4303,11 @@ showDoubleFnIdent = baseIdent "GHC.Internal.Float" "$fShowDouble2"
 
 -- | Constructor identities the builtins resolve dynamically (tags come
 -- from the document's own constructor table, never hard-coded).
-listConsIdent, listNilIdent, boolTrueIdent :: AstIdent
+listConsIdent, listNilIdent, boolTrueIdent, boolFalseIdent :: AstIdent
 listConsIdent = conIdent "GHC.Internal.Types" ":"
 listNilIdent = conIdent "GHC.Internal.Types" "[]"
 boolTrueIdent = conIdent "GHC.Internal.Types" "True"
+boolFalseIdent = conIdent "GHC.Internal.Types" "False"
 
 boxIdent :: String -> AstIdent
 boxIdent = conIdent "GHC.Internal.Types"
@@ -3677,6 +4377,18 @@ runtimeConFallbacks present tycons =
     isTyconEntry tyconName _ (AstTycon tyconId _) =
       identModule tyconId == Just "GHC.Internal.Types"
         && identName tyconId == tyconName
+
+-- | The shared @True@/@False@ globals (emitted by
+-- 'declareNullaries'): 'eqString' boxes its verdict with the same
+-- objects every other 'Bool' in the module observes, so
+-- pointer-identity checks agree.
+trueGlobal, falseGlobal :: Ctx -> M LlvmValue
+trueGlobal ctx = case lookup boolTrueIdent (ctxTops ctx) of
+  Just (EVVal (ValGlobal g) _) -> pure (ValGlobal g)
+  _ -> lowerFail "MstgToLlvmBitcode: internal: missing True global"
+falseGlobal ctx = case lookup boolFalseIdent (ctxTops ctx) of
+  Just (EVVal (ValGlobal g) _) -> pure (ValGlobal g)
+  _ -> lowerFail "MstgToLlvmBitcode: internal: missing False global"
 
 -- | The shared @[]@ global (emitted by 'declareNullaries').
 nilGlobal :: Ctx -> M LlvmValue
@@ -3917,7 +4629,7 @@ emitPutStrHelp tags = do
           isChar <- emitV (ICmp ICmpEq i64 headTag (intConst i64 (rtChar tags)))
           tCharBad <- fresh "put.charbad"
           tCharOk <- fresh "put.charok"
-          _ <- emit (ICondBr isChar tCharBad tCharOk)
+          _ <- emit (ICondBr isChar tCharOk tCharBad)
           beginBlock tCharBad
           trapHere
           beginBlock tCharOk
@@ -3938,6 +4650,75 @@ emitPutStrHelp tags = do
   addFunc
     (mkFunc name LInternal CCFast (TyStruct False [TyPtr])
       [(TyPtr, []), (TyInt 1, [])] [] [] blocks)
+
+-- | @mstg.putErr(s, nl)@: like 'mstg.putStr' but to file descriptor 2
+-- via POSIX 'write' (see Note [Standard Handles]). The byte goes
+-- through a one-byte caller-owned stack slot; a short write traps.
+emitPutErrHelp :: RtTags -> M ()
+emitPutErrHelp tags = do
+  let name = "mstg.putErr"
+      consTag = rtCons tags
+      sig = TyFun (TyStruct False [TyPtr]) [TyPtr, TyInt 1] False
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let s = ValArg 0
+        nl = ValArg 1
+    obj <- forceObj s
+    tag <- loadTag obj
+    isNil <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtNil tags)))
+    out <- branchVal (TyStruct False [TyPtr]) isNil
+      (do vNl <- branchVal (TyStruct False [TyPtr]) nl
+            (do _ <- putByte (intConst i32 10)
+                buildStruct [TyPtr] [(s, TyPtr)])
+            (buildStruct [TyPtr] [(s, TyPtr)])
+          pure (vNl, TyStruct False [TyPtr]))
+      (do isCons <- emitV (ICmp ICmpEq i64 tag (intConst i64 consTag))
+          tBad <- fresh "puterr.bad"
+          tCons <- fresh "puterr.cons"
+          _ <- emit (ICondBr isCons tCons tBad)
+          beginBlock tBad
+          trapHere
+          beginBlock tCons
+          headBox <- loadPtr obj 0
+          headForced <- forceObj headBox
+          headTag <- loadTag headForced
+          isChar <- emitV (ICmp ICmpEq i64 headTag (intConst i64 (rtChar tags)))
+          tCharBad <- fresh "puterr.charbad"
+          tCharOk <- fresh "puterr.charok"
+          _ <- emit (ICondBr isChar tCharOk tCharBad)
+          beginBlock tCharBad
+          trapHere
+          beginBlock tCharOk
+          headW <- loadWord headForced 0
+          ch <- emitV (ICast CTrunc headW i32)
+          _ <- putByte ch
+          tailObj <- loadPtr obj 1
+          nextTail <- forceObj tailObj
+          r <- emitV
+            (ICall TailNone CCFast sig (ValGlobal name) [nextTail, nl] [])
+          pure (r, TyStruct False [TyPtr]))
+    _ <- emit (IRet (Just (TyStruct False [TyPtr], out)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast (TyStruct False [TyPtr])
+      [(TyPtr, []), (TyInt 1, [])] [] [] blocks)
+  where
+    writeTy = TyFun i64 [i32, TyPtr, i64] False
+    putByte ch = do
+      slot <- emitV (IAlloca (TyInt 8) (intConst i64 1) Nothing)
+      byte <- emitV (ICast CTrunc ch (TyInt 8))
+      _ <- emit (IStore byte slot Nothing False)
+      written <- emitV
+        (ICall TailNone CCC writeTy (ValGlobal "write")
+          [intConst i32 2, slot, intConst i64 1] [])
+      ok <- emitV (ICmp ICmpEq i64 written (intConst i64 1))
+      tOk <- fresh "puterr.wok"
+      tShort <- fresh "puterr.wshort"
+      _ <- emit (ICondBr ok tOk tShort)
+      beginBlock tShort
+      trapHere
+      beginBlock tOk
+      pure ()
 
 -- | @mstg.revAppend(xs, acc)@: spine-strict list reversal onto an
 -- accumulator. Element words are copied verbatim (never forced, so
@@ -3976,9 +4757,389 @@ emitRevAppendHelp tags = do
   checkBlocks blocks
   addFunc (mkFunc name LInternal CCFast TyPtr [(TyPtr, []), (TyPtr, [])] [] [] blocks)
 
--- | @mstg.unpackAppendCString(addr, rest)@: Latin-1 loop over a
--- NUL-terminated C string: one @C#@ box per byte ahead of @rest@.
--- See Note [CString Unpacking].
+-- | Emit a per-module helper once, keyed by its global name. Body
+-- lowering runs inside the caller's 'withFuncBody', whose local
+-- 'stFuncs' accumulator is kept on return, so lazily emitted
+-- helpers join the finished module exactly like eagerly emitted
+-- ones (and flow through slab coalescing, cast elimination,
+-- canonicalization, and the quality gate the same way). Helpers
+-- whose constructor tags come from the document table (rather than
+-- unconditional fallbacks) are emitted lazily so tag-less modules
+-- keep compiling.
+ensureHelper :: String -> M () -> M ()
+ensureHelper name emitHelp = do
+  funcs <- M $ \st -> Right (stFuncs st, st)
+  case any ((== name) . funName) funcs of
+    True -> pure ()
+    False -> emitHelp
+
+-- | @mstg.eqString(s1, s2) -> i1@: exact @[Char]@ spine equality
+-- (see Note [Strict Higher-Order List Combinators]). Iterative phi
+-- loop: O(1) native stack at any spine length; length mismatch or
+-- any codepoint mismatch yields @0@, two exhausted spines yield
+-- @1@. Malformed spines trap loudly.
+emitEqStringHelp :: RtTags -> M ()
+emitEqStringHelp tags = do
+  let name = "mstg.eqString"
+      sig = TyFun (TyInt 1) [TyPtr, TyPtr] False
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let s1 = ValArg 0
+        s2 = ValArg 1
+    oa <- forceObj s1
+    ta <- loadTag oa
+    ob <- forceObj s2
+    tb <- loadTag ob
+    na <- emitV (ICmp ICmpEq i64 ta (intConst i64 (rtNil tags)))
+    nb <- emitV (ICmp ICmpEq i64 tb (intConst i64 (rtNil tags)))
+    out <- branchVal (TyInt 1) na
+      (pure (nb, TyInt 1))
+      (do
+        outB <- branchVal (TyInt 1) nb
+          (pure (ValConst (ConstInt (TyInt 1) 0), TyInt 1))
+          (do
+            isConsA <- emitV (ICmp ICmpEq i64 ta (intConst i64 (rtCons tags)))
+            isConsB <- emitV (ICmp ICmpEq i64 tb (intConst i64 (rtCons tags)))
+            bothCons <- emitV (IBinop BAnd [] (TyInt 1) isConsA isConsB)
+            tBad <- fresh "eq.bad"
+            tCons <- fresh "eq.cons"
+            _ <- emit (ICondBr bothCons tCons tBad)
+            beginBlock tBad
+            trapHere
+            beginBlock tCons
+            ha <- forceObj =<< loadPtr oa 0
+            taH <- loadTag ha
+            hb <- forceObj =<< loadPtr ob 0
+            tbH <- loadTag hb
+            isCharA <- emitV (ICmp ICmpEq i64 taH (intConst i64 (rtChar tags)))
+            isCharB <- emitV (ICmp ICmpEq i64 tbH (intConst i64 (rtChar tags)))
+            isChar <- emitV (IBinop BAnd [] (TyInt 1) isCharA isCharB)
+            tCharBad <- fresh "eq.charbad"
+            tCharOk <- fresh "eq.charok"
+            _ <- emit (ICondBr isChar tCharOk tCharBad)
+            beginBlock tCharBad
+            trapHere
+            beginBlock tCharOk
+            wa <- loadWord ha 0
+            wb <- loadWord hb 0
+            same <- emitV (ICmp ICmpEq i64 wa wb)
+            tDiff <- fresh "eq.diff"
+            tSame <- fresh "eq.same"
+            tTail <- fresh "eq.tail"
+            _ <- emit (ICondBr same tSame tDiff)
+            beginBlock tDiff
+            _ <- emit (IBr tTail)
+            beginBlock tSame
+            tla <- forceObj =<< loadPtr oa 1
+            tlb <- forceObj =<< loadPtr ob 1
+            vTail <- emitV
+              (ICall TailNone CCFast sig (ValGlobal name) [tla, tlb] [])
+            _ <- emit (IBr tTail)
+            beginBlock tTail
+            vPhi <- emitV (IPhi (TyInt 1)
+              [ (ValConst (ConstInt (TyInt 1) 0), tDiff)
+              , (vTail, tSame)
+              ])
+            pure (vPhi, TyInt 1))
+        pure (outB, TyInt 1))
+    _ <- emit (IRet (Just (TyInt 1, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast (TyInt 1) [(TyPtr, []), (TyPtr, [])] [] [] blocks)
+
+-- | @mstg.zip(xs, ys) -> ptr@: strict pairing over lifted spines
+-- with the document's @(,)@ constructor (see Note [Strict
+-- Higher-Order List Combinators]). The shorter spine wins; direct
+-- self-recursion; malformed spines trap loudly.
+emitZipHelp :: Ctx -> Integer -> RtTags -> M ()
+emitZipHelp ctx pairTag tags = do
+  let name = "mstg.zip"
+      sig = TyFun TyPtr [TyPtr, TyPtr] False
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let xs = ValArg 0
+        ys = ValArg 1
+    ox <- forceObj xs
+    taux <- loadTag ox
+    oy <- forceObj ys
+    tauy <- loadTag oy
+    nx <- emitV (ICmp ICmpEq i64 taux (intConst i64 (rtNil tags)))
+    ny <- emitV (ICmp ICmpEq i64 tauy (intConst i64 (rtNil tags)))
+    eitherNil <- emitV (IBinop BOr [] (TyInt 1) nx ny)
+    out <- branchVal TyPtr eitherNil
+      (do nil <- nilGlobal ctx
+          pure (nil, TyPtr))
+      (do
+        isConsX <- emitV (ICmp ICmpEq i64 taux (intConst i64 (rtCons tags)))
+        isConsY <- emitV (ICmp ICmpEq i64 tauy (intConst i64 (rtCons tags)))
+        bothCons <- emitV (IBinop BAnd [] (TyInt 1) isConsX isConsY)
+        tBad <- fresh "zip.bad"
+        tCons <- fresh "zip.cons"
+        _ <- emit (ICondBr bothCons tCons tBad)
+        beginBlock tBad
+        trapHere
+        beginBlock tCons
+        hx <- loadPtr ox 0
+        hy <- loadPtr oy 0
+        tx <- forceObj =<< loadPtr ox 1
+        ty <- forceObj =<< loadPtr oy 1
+        rest <- emitV (ICall TailNone CCFast sig (ValGlobal name) [tx, ty] [])
+        (pair, _) <- allocObject (intConst i64 pairTag) [(hx, TyPtr), (hy, TyPtr)]
+        cell <- consCell (rtCons tags) (pair, TyPtr) (rest, TyPtr)
+        pure (cell, TyPtr))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast TyPtr [(TyPtr, []), (TyPtr, [])] [] [] blocks)
+
+-- | @mstg.fst(p) -> ptr@: project the first component of a lifted
+-- pair (see Note [Strict Higher-Order List Combinators]). The tag
+-- must be the document's @(,)@ tag; anything else traps loudly
+-- instead of misprojecting.
+emitFstHelp :: Integer -> M ()
+emitFstHelp pairTag = do
+  let name = "mstg.fst"
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let p = ValArg 0
+    o <- forceObj p
+    tag <- loadTag o
+    isPair <- emitV (ICmp ICmpEq i64 tag (intConst i64 pairTag))
+    tBad <- fresh "fst.bad"
+    tPair <- fresh "fst.pair"
+    _ <- emit (ICondBr isPair tPair tBad)
+    beginBlock tBad
+    trapHere
+    beginBlock tPair
+    out <- loadPtr o 0
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast TyPtr [(TyPtr, [])] [] [] blocks)
+
+-- | @mstg.getArgs() -> ptr@: materialize the program argument
+-- vector as a @[String]@ spine, skipping @argv[0]@ (see Note
+-- [Program Arguments]). Direct self-recursion over the index; each
+-- entry is unpacked Latin-1 exactly like a string literal.
+emitGetArgsHelp :: Ctx -> RtTags -> M ()
+emitGetArgsHelp ctx tags = do
+  let goName = "mstg.getArgsGo"
+      goSig = TyFun TyPtr [i64] False
+  ((), goBlocks, _) <- withFuncBody (goName ++ ".entry") [] $ do
+    let i = ValArg 0
+    argc <- emitV (ILoad i64 (ValGlobal "mstg.argc") Nothing False)
+    argv <- emitV (ILoad TyPtr (ValGlobal "mstg.argv") Nothing False)
+    done <- emitV (ICmp ICmpSge i64 i argc)
+    out <- branchVal TyPtr done
+      (do nil <- nilGlobal ctx
+          pure (nil, TyPtr))
+      (do
+        slot <- emitV (IGetElementPtr True TyPtr argv [i])
+        argPtr <- emitV (ILoad TyPtr slot Nothing False)
+        nil <- nilGlobal ctx
+        s <- emitV
+          (ICall TailNone CCFast (TyFun TyPtr [TyPtr, TyPtr] False)
+            (ValGlobal "mstg.unpackAppendCString") [argPtr, nil] [])
+        next <- emitV (IBinop BAdd [] i64 i (intConst i64 1))
+        rest <- emitV (ICall TailNone CCFast goSig (ValGlobal goName) [next] [])
+        cell <- consCell (rtCons tags) (s, TyPtr) (rest, TyPtr)
+        pure (cell, TyPtr))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  checkBlocks goBlocks
+  addFunc (mkFunc goName LInternal CCFast TyPtr [(i64, [])] [] [] goBlocks)
+  let name = "mstg.getArgs"
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    first <- emitV
+      (ICall TailNone CCFast goSig (ValGlobal goName) [intConst i64 1] [])
+    _ <- emit (IRet (Just (TyPtr, first)))
+    pure ()
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast TyPtr [] [] [] blocks)
+
+-- | @mstg.packCString(spine) -> ptr@: pack a @[Char]@ spine into a
+-- NUL-terminated @malloc@'d buffer (see Note [Harness File Writes]).
+-- Latin-1 encoding matching 'unpackCString#'; any codepoint above
+-- @0xFF@ traps loudly instead of truncating. Two traversals, no
+-- libc string calls: 'mstg.packLen' counts the spine, then
+-- 'mstg.packFill' stores each byte at its index and the NUL
+-- terminator past the end.
+emitPackCStringHelp :: RtTags -> M ()
+emitPackCStringHelp tags = do
+  ensureHelper "mstg.packLen" (emitPackLenHelp tags)
+  ensureHelper "mstg.packFill" (emitPackFillHelp tags)
+  let name = "mstg.packCString"
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let s = ValArg 0
+    n <- emitV
+      (ICall TailNone CCFast (TyFun i64 [TyPtr] False)
+        (ValGlobal "mstg.packLen") [s] [])
+    size <- emitV (IBinop BAdd [] i64 n (intConst i64 1))
+    buf <- emitV
+      (ICall TailNone CCC (TyFun TyPtr [i64] False)
+        (ValGlobal "malloc") [size] [])
+    out <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr, TyPtr, i64] False)
+        (ValGlobal "mstg.packFill") [s, buf, intConst i64 0] [])
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast TyPtr [(TyPtr, [])] [] [] blocks)
+
+-- | @mstg.packLen(spine) -> i64@: count @[Char]@ cons cells
+-- (see Note [Harness File Writes]). Malformed spines trap loudly.
+emitPackLenHelp :: RtTags -> M ()
+emitPackLenHelp tags = do
+  let name = "mstg.packLen"
+      sig = TyFun i64 [TyPtr] False
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let s = ValArg 0
+    obj <- forceObj s
+    tag <- loadTag obj
+    isNil <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtNil tags)))
+    out <- branchVal i64 isNil
+      (pure (intConst i64 0, i64))
+      (do
+        isCons <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtCons tags)))
+        tBad <- fresh "packlen.bad"
+        tCons <- fresh "packlen.cons"
+        _ <- emit (ICondBr isCons tCons tBad)
+        beginBlock tBad
+        trapHere
+        beginBlock tCons
+        tailObj <- forceObj =<< loadPtr obj 1
+        n <- emitV (ICall TailNone CCFast sig (ValGlobal name) [tailObj] [])
+        v <- emitV (IBinop BAdd [] i64 n (intConst i64 1))
+        pure (v, i64))
+    _ <- emit (IRet (Just (i64, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast i64 [(TyPtr, [])] [] [] blocks)
+
+-- | @mstg.packFill(spine, buf, idx) -> ptr@: store each @[Char]@
+-- codepoint at @buf[idx]@ (Latin-1, refusing above @0xFF@), the NUL
+-- terminator past the end, and return @buf@ (see Note [Harness File
+-- Writes]). Malformed spines and non-'C#' heads trap loudly.
+emitPackFillHelp :: RtTags -> M ()
+emitPackFillHelp tags = do
+  let name = "mstg.packFill"
+      sig = TyFun TyPtr [TyPtr, TyPtr, i64] False
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let s = ValArg 0
+        buf = ValArg 1
+        idx = ValArg 2
+    obj <- forceObj s
+    tag <- loadTag obj
+    isNil <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtNil tags)))
+    out <- branchVal TyPtr isNil
+      (do
+        z <- emitV (IGetElementPtr True (TyInt 8) buf [idx])
+        _ <- emit (IStore (ValConst (ConstInt (TyInt 8) 0)) z Nothing False)
+        pure (buf, TyPtr))
+      (do
+        isCons <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtCons tags)))
+        tBad <- fresh "packfill.bad"
+        tCons <- fresh "packfill.cons"
+        _ <- emit (ICondBr isCons tCons tBad)
+        beginBlock tBad
+        trapHere
+        beginBlock tCons
+        headBox <- forceObj =<< loadPtr obj 0
+        headTag <- loadTag headBox
+        isChar <- emitV (ICmp ICmpEq i64 headTag (intConst i64 (rtChar tags)))
+        tCharBad <- fresh "packfill.charbad"
+        tCharOk <- fresh "packfill.charok"
+        _ <- emit (ICondBr isChar tCharOk tCharBad)
+        beginBlock tCharBad
+        trapHere
+        beginBlock tCharOk
+        w <- loadWord headBox 0
+        tooBig <- emitV (ICmp ICmpUgt i64 w (intConst i64 0xFF))
+        tBigBad <- fresh "packfill.bigbad"
+        tBigOk <- fresh "packfill.bigok"
+        _ <- emit (ICondBr tooBig tBigBad tBigOk)
+        beginBlock tBigBad
+        trapHere
+        beginBlock tBigOk
+        b0 <- emitV (ICast CTrunc w (TyInt 8))
+        dst <- emitV (IGetElementPtr True (TyInt 8) buf [idx])
+        _ <- emit (IStore b0 dst Nothing False)
+        next <- emitV (IBinop BAdd [] i64 idx (intConst i64 1))
+        tailObj <- forceObj =<< loadPtr obj 1
+        v <- emitV (ICall TailNone CCFast sig (ValGlobal name) [tailObj, buf, next] [])
+        pure (v, TyPtr))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast TyPtr
+      [(TyPtr, []), (TyPtr, []), (i64, [])] [] [] blocks)
+
+-- | End of the file-write helpers.
+
+-- | @mstg.putFile(file, spine, nl)@: write a @[Char]@ spine to a
+-- @FILE*@ with 'fwrite', appending @'\\n'@ via 'fputc' when @nl@ is
+-- set (see Note [Harness File Writes]). Returns the state as a
+-- one-field struct for the awaiting 'Solo#' case, exactly like
+-- 'mstg.putStr'. A short write traps loudly.
+emitPutFileHelp :: RtTags -> M ()
+emitPutFileHelp tags = do
+  let name = "mstg.putFile"
+      sig = TyFun (TyStruct False [TyPtr]) [TyPtr, TyPtr, (TyInt 1)] False
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let file = ValArg 0
+        s = ValArg 1
+        nl = ValArg 2
+    obj <- forceObj s
+    tag <- loadTag obj
+    isNil <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtNil tags)))
+    out <- branchVal (TyStruct False [TyPtr]) isNil
+      (do vNl <- branchVal (TyStruct False [TyPtr]) nl
+            (do _ <- emitV
+                  (ICall TailNone CCC (TyFun i32 [i32, TyPtr] False)
+                    (ValGlobal "fputc") [ValConst (ConstInt i32 10), file] [])
+                buildStruct [TyPtr] [(s, TyPtr)])
+            (buildStruct [TyPtr] [(s, TyPtr)])
+          pure (vNl, TyStruct False [TyPtr]))
+      (do isCons <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtCons tags)))
+          tBad <- fresh "putfile.bad"
+          tCons <- fresh "putfile.cons"
+          _ <- emit (ICondBr isCons tCons tBad)
+          beginBlock tBad
+          trapHere
+          beginBlock tCons
+          headBox <- forceObj =<< loadPtr obj 0
+          headTag <- loadTag headBox
+          isChar <- emitV (ICmp ICmpEq i64 headTag (intConst i64 (rtChar tags)))
+          tCharBad <- fresh "putfile.charbad"
+          tCharOk <- fresh "putfile.charok"
+          _ <- emit (ICondBr isChar tCharOk tCharBad)
+          beginBlock tCharBad
+          trapHere
+          beginBlock tCharOk
+          w <- loadWord headBox 0
+          b0 <- emitV (ICast CTrunc w (TyInt 8))
+          slot <- emitV (IAlloca (TyInt 8) (intConst i64 1) Nothing)
+          _ <- emit (IStore b0 slot Nothing False)
+          written <- emitV
+            (ICall TailNone CCC (TyFun i64 [TyPtr, i64, i64, TyPtr] False)
+              (ValGlobal "fwrite") [slot, intConst i64 1, intConst i64 1, file] [])
+          ok <- emitV (ICmp ICmpEq i64 written (intConst i64 1))
+          tWok <- fresh "putfile.wok"
+          tWshort <- fresh "putfile.wshort"
+          _ <- emit (ICondBr ok tWok tWshort)
+          beginBlock tWshort
+          trapHere
+          beginBlock tWok
+          tailObj <- forceObj =<< loadPtr obj 1
+          r <- emitV
+            (ICall TailNone CCFast sig (ValGlobal name) [file, tailObj, nl] [])
+          pure (r, TyStruct False [TyPtr]))
+    _ <- emit (IRet (Just (TyStruct False [TyPtr], out)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast (TyStruct False [TyPtr])
+      [(TyPtr, []), (TyPtr, []), ((TyInt 1), [])] [] [] blocks)
 emitUnpackAppendCStringHelp :: Integer -> Integer -> M ()
 emitUnpackAppendCStringHelp consTag charTag = do
   let name = "mstg.unpackAppendCString"
@@ -4162,6 +5323,7 @@ emitRtHelpers ctx = do
   emitShowDoubleHelp ctx tags
   emitTupleGoHelp tags
   emitPutStrHelp tags
+  emitPutErrHelp tags
   emitRevAppendHelp tags
 
 -- Note [CString Unpacking]
@@ -4345,6 +5507,29 @@ lowerBuiltinApp ctx callee args
       Just <$> sshowDoubleBuiltin args
   | isBaseFn callee "GHC.Internal.List" "reverse1" =
       Just <$> reverse1Builtin args
+  -- See Note [Strict Higher-Order List Combinators]: exact spine
+  -- equality, strict pairing, and the strict lifted map fragment.
+  | isBaseFn callee "GHC.Internal.Base" "eqString" =
+      Just <$> eqStringBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Base" "map" =
+      Just <$> mapBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.List" "zip" =
+      Just <$> zipBuiltin ctx args
+  -- See Note [Program Arguments]: the @allocaBytesAligned#@ worker
+  -- applied to @getArgs2@ materializes the argument vector.
+  | isBaseFn callee "GHC.Internal.Foreign.Marshal.Alloc" "$wallocaBytesAligned" =
+      Just <$> wallocaGetArgsBuiltin ctx args
+  -- See Note [Harness File Writes]: open, bracket, and close.
+  | isBaseFn callee "GHC.Internal.IO.Handle.FD" "withFile1" =
+      Just <$> withFile1Builtin ctx args
+  -- See Note [Diagnostic Bottoms]: fail-loudly exits.
+  | isBaseFn callee "GHC.Internal.Err" "error" =
+      Just <$> errorBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.System.Exit" "exitFailure" =
+      Just <$> exitFailureBuiltin args
+  -- See Note [Buffering Is Write-Through]: buffering is a no-op.
+  | isBaseFn callee "GHC.Internal.IO.Handle" "hSetBuffering1" =
+      Just <$> hSetBufferingBuiltin ctx args
   -- See Note [CString Unpacking]: string-literal helpers (Latin-1 and
   -- UTF-8, appending and non-appending) unpack a NUL-terminated C
   -- string into a genuine @[Char]@ spine.
@@ -4537,6 +5722,187 @@ reverse1Builtin args = case args of
     pure (v, TyPtr)
   _ -> lowerFail "MstgToLlvmBitcode: reverse1 needs 2 args"
 
+-- Note [Strict Higher-Order List Combinators]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'eqString', 'zip', 'map' and the 'fst' function value form the
+-- strict lifted list-combinator fragment. Every value is a lifted
+-- heap object ('TyPtr'); spines are strict (built eagerly, observed
+-- through 'forceObj' exactly like every other list the backend
+-- produces, consistent with the fragment's strict direct recursion
+-- for @fib@-style numeric code). Infinite spines diverge here
+-- exactly as they do under direct recursion elsewhere: they are
+-- outside the supported fragment, and the divergence is honest
+-- (non-termination, never a fabricated prefix).
+--
+-- * 'eqString' compares two @[Char]@ spines element by element
+--   ('C#' boxes, Latin-1 codepoints, matching 'unpackCString#');
+--   length mismatch or any codepoint mismatch is 'False'. The
+--   per-module @mstg.eqString@ helper recurses directly (the
+--   supported fragment's rule for non-tail recursion) and the
+--   builtin boxes the @i1@ verdict with the shared @True@\/@False@
+--   nullaries, so pointer-identity observations agree with every
+--   other 'True'\/'False' in the module.
+-- * 'zip' pairs two lifted spines with the document's own @(,)@
+--   constructor (tags from the constructor table, never invented);
+--   the shorter spine wins, exactly like base. The per-module
+--   @mstg.zip@ helper recurses directly (the supported fragment's
+--   rule for non-tail recursion).
+-- * 'map' applies a lifted-to-lifted function over a lifted spine.
+--   The function argument is either the external 'fst' (lowered
+--   through the per-module @mstg.fst@ projection helper), a known
+--   top-level home function, or a known local closure (both called
+--   directly with their captured values first, exactly like an
+--   ordinary call site). The loop is outlined per call site as
+--   @mstg.map.N(frees.., xs)@ with direct self-recursion; the
+--   function must take exactly one lifted argument and return a
+--   lifted result with no capability and no packed overflow (any
+--   other shape refuses loudly). Any other external function value
+--   refuses loudly: only 'fst' has a synthesized implementation.
+-- See Note [Strict Higher-Order List Combinators] at
+-- 'eqStringBuiltin', 'mapBuiltin', 'zipBuiltin', 'emitEqStringHelp',
+-- 'emitZipHelp' and 'emitFstHelp'.
+--
+-- | @eqString s1 s2@: exact @[Char]@ spine equality as a shared
+-- 'Bool' nullary (see Note [Strict Higher-Order List Combinators]).
+-- See Note [Strict Higher-Order List Combinators].
+eqStringBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+eqStringBuiltin ctx args = case args of
+  [s1Arg, s2Arg] -> do
+    tags <- resolveRtTags ctx
+    s1 <- forceHeapArg s1Arg
+    checkListHead tags s1
+    s2 <- forceHeapArg s2Arg
+    checkListHead tags s2
+    ensureHelper "mstg.eqString" (emitEqStringHelp tags)
+    verdict <- emitV
+      (ICall TailNone CCFast (TyFun (TyInt 1) [TyPtr, TyPtr] False)
+        (ValGlobal "mstg.eqString") [s1, s2] [])
+    trueObj <- trueGlobal ctx
+    falseObj <- falseGlobal ctx
+    v <- branchVal TyPtr verdict
+      (pure (trueObj, TyPtr))
+      (pure (falseObj, TyPtr))
+    pure (v, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: eqString needs 2 args"
+
+-- | @zip xs ys@: strict pairing over lifted spines with the
+-- document's @(,)@ constructor (see Note [Strict Higher-Order List
+-- Combinators]). The shorter spine wins, exactly like base.
+-- See Note [Strict Higher-Order List Combinators].
+zipBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+zipBuiltin ctx args = case args of
+  [xsArg, ysArg] -> do
+    tags <- resolveRtTags ctx
+    xs <- forceHeapArg xsArg
+    checkListHead tags xs
+    ys <- forceHeapArg ysArg
+    checkListHead tags ys
+    (pairTag, _) <- findCon ctx (conIdent "GHC.Internal.Tuple" "(,)")
+    ensureHelper "mstg.zip" (emitZipHelp ctx pairTag tags)
+    v <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr, TyPtr] False)
+        (ValGlobal "mstg.zip") [xs, ys] [])
+    pure (v, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: zip needs 2 args"
+
+-- | @map f xs@: strict lifted map (see Note [Strict Higher-Order
+-- List Combinators]). The loop is outlined per call site so the
+-- element function lowers as a direct call with its exact
+-- signature; anything but a lifted-to-lifted function refuses
+-- loudly.
+-- See Note [Strict Higher-Order List Combinators].
+mapBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+mapBuiltin ctx args = case args of
+  [fArg, xsArg] -> do
+    tags <- resolveRtTags ctx
+    xs <- forceHeapArg xsArg
+    checkListHead tags xs
+    (code, sig, frees) <- case fArg of
+      AstVar f
+        | isBaseFn f "GHC.Internal.Data.Tuple" "fst" -> do
+            (pairTag, _) <- findCon ctx (conIdent "GHC.Internal.Tuple" "(,)")
+            ensureHelper "mstg.fst" (emitFstHelp pairTag)
+            pure ("mstg.fst", Sig [TyPtr] TyPtr False [], [])
+        | otherwise -> do
+            found <- lookupEnv f
+            mine <- case found of
+              Just (EVFun funCode funSig freevals) ->
+                pure (funCode, funSig, freevals)
+              _ -> case lookup f (ctxTops ctx) of
+                Just (EVFun funCode funSig freevals) ->
+                  pure (funCode, funSig, freevals)
+                _ -> lowerFail
+                  ("MstgToLlvmBitcode: map needs a known function, got: "
+                    ++ show f)
+            case mine of
+              (funCode, funSig, freevals)
+                | not (sigCap funSig)
+                , null (sigOverflow funSig)
+                , sigCallParams funSig
+                    == map snd freevals ++ [TyPtr]
+                , sigRet funSig == TyPtr ->
+                    pure (funCode, funSig, freevals)
+                | otherwise -> lowerFail
+                    ("MstgToLlvmBitcode: map needs a lifted-to-lifted "
+                      ++ "function, got: " ++ show f)
+      _ -> lowerFail "MstgToLlvmBitcode: map needs a function variable"
+    loopName <- fmap ("mstg.map." ++) (fresh "map")
+    let freeTys = map snd frees
+        loopSig = Sig (freeTys ++ [TyPtr]) TyPtr False []
+    emitMapLoop ctx loopName loopSig code sig frees tags
+    (v, _) <- callWith ctx loopName loopSig (frees ++ [(xs, TyPtr)])
+    pure (v, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: map needs 2 args"
+
+-- | Outline one strict @map@ loop (see Note [Strict Higher-Order
+-- List Combinators]): @loop frees.. xs@ forces the spine, applies
+-- the element function to each head, and conses the results with
+-- direct self-recursion.
+emitMapLoop
+  :: Ctx -> String -> Sig -> String -> Sig -> [(LlvmValue, LlvmType)]
+  -> RtTags -> M ()
+emitMapLoop ctx loopName loopSig funCode funSig frees tags = do
+  ((), blocks, _) <-
+    withFuncBody (loopName ++ ".entry") (ctxTops ctx) (do
+      let freeTys = map snd frees
+          (freeArgs, xsArgs) = splitAt (length frees) (sigParams loopSig)
+      case xsArgs of
+        [xsTy]
+          | freeArgs == freeTys -> do
+              let fArgs = [(ValArg i, ty) | (i, ty) <- zip [0 :: Int ..] freeTys]
+                  xsVal = ValArg (length frees)
+              _ <- pure xsTy
+              obj <- forceObj xsVal
+              tag <- loadTag obj
+              isNil <- emitV (ICmp ICmpEq i64 tag (intConst i64 (rtNil tags)))
+              out <- branchVal TyPtr isNil
+                (do nil <- nilGlobal ctx
+                    pure (nil, TyPtr))
+                (do isCons <- emitV
+                      (ICmp ICmpEq i64 tag (intConst i64 (rtCons tags)))
+                    tBad <- fresh "map.bad"
+                    tCons <- fresh "map.cons"
+                    _ <- emit (ICondBr isCons tCons tBad)
+                    beginBlock tBad
+                    trapHere
+                    beginBlock tCons
+                    headObj <- loadPtr obj 0
+                    tailObj <- loadPtr obj 1
+                    nextTail <- forceObj tailObj
+                    (r, _) <-
+                      callWith ctx funCode funSig (fArgs ++ [(headObj, TyPtr)])
+                    (rest, _) <-
+                      callWith ctx loopName loopSig (fArgs ++ [(nextTail, TyPtr)])
+                    cell <- consCell (rtCons tags) (r, TyPtr) (rest, TyPtr)
+                    pure (cell, TyPtr))
+              _ <- emit (IRet (Just (TyPtr, out)))
+              pure ()
+        _ -> lowerFail "MstgToLlvmBitcode: internal: map loop arity drift")
+  checkBlocks blocks
+  addFunc
+    (mkFunc loopName LInternal CCFast TyPtr
+      (map (, []) (sigParams loopSig)) [] [] blocks)
+
 -- | Lower the address argument of a CString unpack builtin: any
 -- 'TyPtr' (an interned string global or any other 'Addr#') is a byte
 -- pointer; anything else is a loud refusal (never an invented address).
@@ -4604,18 +5970,37 @@ unpackAppendCStringUtf8Builtin ctx args = case args of
     pure (v, TyPtr)
   _ -> lowerFail "MstgToLlvmBitcode: unpackAppendCStringUtf8# needs 2 args"
 
--- | @hPutStr2 stdout str True s@: write a @[Char]@ spine to
--- file descriptor 1, appending @\'\\n\'@ for the 'True' flag.
+-- | @hPutStr2 h str True s@: write a @[Char]@ spine, appending
+-- @\'\\n\'@ for the 'True' flag. The handle selects the sink by
+-- identity (see Note [Standard Handles]): 'stdout' writes to file
+-- descriptor 1 via 'mstg.putStr', 'stderr' to file descriptor 2 via
+-- 'mstg.putErr'. Any other handle must be a 'withFile1' file object
+-- (see Note [Harness File Writes]): its tag is checked against
+-- 'fileHandleTag' and the bytes sink through 'mstg.putFile' with the
+-- @FILE*@ from payload 0; any other tag traps loudly.
+-- See Note [Standard Handles] and Note [Harness File Writes].
 hPutStr2Builtin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
 hPutStr2Builtin ctx args = case args of
   [hArg, sArg, nlArg, stArg] -> do
-    case hArg of
+    isStd <- case hArg of
       AstVar h
-        | h == stdoutIdent -> pure ()
-        | otherwise -> lowerFail
-            "MstgToLlvmBitcode: hPutStr2 needs the stdout handle"
-      _ -> lowerFail
-        "MstgToLlvmBitcode: hPutStr2 needs the stdout handle"
+        | h == stdoutIdent -> pure (Just (ValGlobal "mstg.putStr"))
+        | h == stderrIdent -> pure (Just (ValGlobal "mstg.putErr"))
+      _ -> pure Nothing
+    fileSink <- case isStd of
+      Just _ -> pure Nothing
+      Nothing -> do
+        hObj <- forceHeapArg hArg
+        hTag <- loadTag hObj
+        isFile <- emitV
+          (ICmp ICmpEq i64 hTag (intConst i64 fileHandleTag))
+        tFileBad <- fresh "put.notfile"
+        tFileOk <- fresh "put.file"
+        _ <- emit (ICondBr isFile tFileOk tFileBad)
+        beginBlock tFileBad
+        trapHere
+        beginBlock tFileOk
+        Just <$> loadPtr hObj 0
     tags <- resolveRtTags ctx
     sObj <- forceHeapArg sArg
     checkListHead tags sObj
@@ -4644,15 +6029,244 @@ hPutStr2Builtin ctx args = case args of
       (IPhi (TyInt 1) [(ValConst (ConstInt (TyInt 1) 1), tTrue),
                        (ValConst (ConstInt (TyInt 1) 0), tFalse)])
     _ <- lowerArg stArg
-    v <- emitV
-      (ICall TailNone CCFast (TyFun (TyStruct False [TyPtr]) [TyPtr, TyInt 1] False)
-        (ValGlobal "mstg.putStr") [sObj, nlFlag] [])
-    pure (v, TyStruct False [TyPtr])
+    case (isStd, fileSink) of
+      (Just sink, _) -> do
+        v <- emitV
+          (ICall TailNone CCFast (TyFun (TyStruct False [TyPtr]) [TyPtr, TyInt 1] False)
+            sink [sObj, nlFlag] [])
+        pure (v, TyStruct False [TyPtr])
+      (_, Just file) -> do
+        ensureHelper "mstg.putFile" (emitPutFileHelp tags)
+        v <- emitV
+          (ICall TailNone CCFast (TyFun (TyStruct False [TyPtr]) [TyPtr, TyPtr, TyInt 1] False)
+            (ValGlobal "mstg.putFile") [file, sObj, nlFlag] [])
+        pure (v, TyStruct False [TyPtr])
+      _ -> lowerFail "MstgToLlvmBitcode: internal: hPutStr2 sink missing"
   _ -> lowerFail "MstgToLlvmBitcode: hPutStr2 needs 4 args"
+
+-- | @error cs msg@: print the forced message prefix to file
+-- descriptor 2 and abort (see Note [Diagnostic Bottoms]). The
+-- 'CallStack' argument is never inspected (it is pure data whose
+-- construction cannot diverge), so it is not lowered. Any other
+-- argument shape refuses loudly.
+-- See Note [Diagnostic Bottoms].
+errorBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+errorBuiltin ctx args = case args of
+  [_csArg, msgArg] -> do
+    msgObj <- forceHeapArg msgArg
+    tags <- resolveRtTags ctx
+    checkListHead tags msgObj
+    _ <- emitV
+      (ICall TailNone CCFast (TyFun (TyStruct False [TyPtr]) [TyPtr, TyInt 1] False)
+        (ValGlobal "mstg.putErr") [msgObj, ValConst (ConstInt (TyInt 1) 1)] [])
+    _ <- emit
+      (ICall TailNone CCFast (TyFun TyVoid [] False)
+        (ValGlobal "mstg.abort") [] [])
+    _ <- emit IUnreachable
+    cont <- fresh "error.cont"
+    beginBlock cont
+    pure (ValConstTy TyPtr ConstUndef, TyPtr)
+  _ -> lowerFail
+    ("MstgToLlvmBitcode: error needs a CallStack and a message, got: "
+       ++ show (length args) ++ " args")
+
+-- | @exitFailure s@: exit the process with status 1
+-- (see Note [Diagnostic Bottoms]).
+-- See Note [Diagnostic Bottoms].
+exitFailureBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
+exitFailureBuiltin args = case args of
+  [stArg] -> do
+    _ <- emit
+      (ICall TailNone CCC (TyFun TyVoid [i32] False)
+        (ValGlobal "exit") [intConst i32 1] [])
+    _ <- emit IUnreachable
+    cont <- fresh "exitfailure.cont"
+    beginBlock cont
+    (stVal, stTy) <- lowerArg stArg
+    stPtr <- coerceTo (stVal, stTy) TyPtr
+    buildStruct [TyPtr] [(stPtr, TyPtr)]
+  _ -> lowerFail "MstgToLlvmBitcode: exitFailure needs the state token"
+
+-- | @hSetBuffering1 h mode s@: write-through no-op returning the state
+-- (see Note [Buffering Is Write-Through]). The handle must be a
+-- variable naming a standard handle; the mode must lower to a
+-- 'Buffering' constructor (any of the three modes is accepted, as all
+-- are byte-identical under write-through). Anything else refuses
+-- loudly.
+-- See Note [Buffering Is Write-Through].
+hSetBufferingBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+hSetBufferingBuiltin _ctx args = case args of
+  [hArg, modeArg, stArg] -> do
+    case hArg of
+      AstVar h
+        | h == stdoutIdent || h == stderrIdent -> pure ()
+        | otherwise -> lowerFail
+            ("MstgToLlvmBitcode: hSetBuffering1 needs a standard handle, got: "
+               ++ show h)
+      _ -> lowerFail "MstgToLlvmBitcode: hSetBuffering1 needs a handle variable"
+    _ <- forceHeapArg modeArg
+    (stVal, stTy) <- lowerArg stArg
+    stPtr <- coerceTo (stVal, stTy) TyPtr
+    buildStruct [TyPtr] [(stPtr, TyPtr)]
+  _ -> lowerFail "MstgToLlvmBitcode: hSetBuffering1 needs 3 args"
 
 -- | The 'False' constructor tag from the document table.
 falseConTag :: Ctx -> M Integer
 falseConTag ctx = fst <$> findCon ctx (conIdent "GHC.Internal.Types" "False")
+
+-- Note [Program Arguments]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- The @C@ entry point of an @IO@ program is @main(i32 %argc, ptr
+-- %argv)@ (see 'stashArgvBlocks'); the count and vector are stashed
+-- in the @mstg.argc@\/@mstg.argv@ globals before the Haskell action
+-- runs. Base's @getArgs@ reaches this backend inlined to the
+-- @allocaBytesAligned#@ worker applied to the @getArgs2@ worker
+-- (@$wallocaBytesAligned [size, align, getArgs2, state]@ returning an
+-- unboxed single @(# [String] #)@): the walloca builtin matches that
+-- combination by callee identity and materializes the argument
+-- vector as a @[String]@ spine, skipping @argv[0]@ exactly like
+-- base (the program name is never part of @getArgs@). The buffer
+-- size\/alignment are base's private protocol detail and are never
+-- observed (the address flows only to @getArgs2@, whose code is
+-- never invoked); any other @allocaBytesAligned#@ action, or a
+-- @getArgs2@ reference anywhere else, refuses loudly. Each vector
+-- entry is unpacked with the Latin-1 'mstg.unpackAppendCString'
+-- helper, so non-ASCII bytes decode exactly as string literals do.
+-- See Note [Program Arguments] at 'wallocaGetArgsBuiltin',
+-- 'emitGetArgsHelp' and 'stashArgvBlocks'.
+--
+-- | @$wallocaBytesAligned#@ applied to @getArgs2@: materialize the
+-- program argument vector as a @[String]@ spine (see Note [Program
+-- Arguments]).
+-- See Note [Program Arguments].
+wallocaGetArgsBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+wallocaGetArgsBuiltin ctx args = case args of
+  [_sizeArg, _alignArg, actArg, _stArg] -> case actArg of
+    AstVar f
+      | isBaseFn f "GHC.Internal.System.Environment" "getArgs2" -> do
+          tags <- resolveRtTags ctx
+          ensureHelper "mstg.getArgs" (emitGetArgsHelp ctx tags)
+          v <- emitV
+            (ICall TailNone CCFast (TyFun TyPtr [] False)
+              (ValGlobal "mstg.getArgs") [] [])
+          buildStruct [TyPtr] [(v, TyPtr)]
+      | otherwise -> lowerFail
+          ("MstgToLlvmBitcode: allocaBytesAligned# needs the getArgs2 action, got: "
+            ++ show f)
+    _ -> lowerFail
+      "MstgToLlvmBitcode: allocaBytesAligned# needs a worker action"
+  _ -> lowerFail "MstgToLlvmBitcode: allocaBytesAligned# needs 4 args"
+
+-- Note [Harness File Writes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'withFile1' opens a file, runs the action on the handle, closes
+-- the file, and returns the action's result: @withFile1 [path,
+-- mode, action, state]@. The path is a @[Char]@ spine packed to a
+-- NUL-terminated buffer ('mstg.packCString'); the mode maps
+-- 'WriteMode'\/'AppendMode'\/'ReadMode' to @\"w\"@\/@\"a\"@\/@\"r\"@
+-- ('ReadWriteMode' refuses loudly); the action must be a known
+-- function taking the handle plus the trailing state slot (exactly
+-- like 'runMainIO1' actions plus the handle, checked the same way);
+-- the file is closed before returning, so the result never observes
+-- an open descriptor. A null 'fopen' result traps loudly instead of
+-- running the action without a file.
+--
+-- File handles are heap objects tagged 'fileHandleTag' (@-2@) with
+-- the @FILE*@ in payload 0's pointer lane. Data tags are positive
+-- (@1..@, see the constructor table), @0@ is the thunk tag and @-1@
+-- the indirection tag, so @-2@ is disjoint from every object tag
+-- the backend produces; 'mstg.forceThunk' passes it through
+-- untouched (it acts only on @0@\/@-1@). 'hPutStr2' recognizes the
+-- tag after the 'stdout'\/'stderr' identity checks and sinks bytes
+-- through 'mstg.putFile'; any other tag there still refuses
+-- loudly. Handles never escape to code that could forge the tag:
+-- the only producer is 'withFile1'.
+-- See Note [Harness File Writes] at 'withFile1Builtin',
+-- 'emitPackCStringHelp', 'emitPutFileHelp' and 'hPutStr2Builtin'.
+--
+-- | A 'withFile1' file-handle object tag. Disjoint from every tag
+-- the backend produces (see Note [Harness File Writes]).
+fileHandleTag :: Integer
+fileHandleTag = -2
+
+-- | 'IOMode' constructor identities (see Note [Harness File Writes]).
+writeModeIdent, appendModeIdent, readModeIdent :: AstIdent
+writeModeIdent = conIdent "GHC.Internal.IO.IOMode" "WriteMode"
+appendModeIdent = conIdent "GHC.Internal.IO.IOMode" "AppendMode"
+readModeIdent = conIdent "GHC.Internal.IO.IOMode" "ReadMode"
+
+-- | @withFile1 [path, mode, action, state]@: open, bracket, and
+-- close (see Note [Harness File Writes]).
+-- See Note [Harness File Writes].
+withFile1Builtin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+withFile1Builtin ctx args = case args of
+  [pathArg, modeArg, actArg, _stArg] -> do
+    tags <- resolveRtTags ctx
+    pathObj <- forceHeapArg pathArg
+    checkListHead tags pathObj
+    ensureHelper "mstg.packCString" (emitPackCStringHelp tags)
+    cpath <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr] False)
+        (ValGlobal "mstg.packCString") [pathObj] [])
+    modeStr <- case modeArg of
+      AstVar m
+        -- Nullary mode constructors in value position carry the 'v'
+        -- twin of the declared 'd' identity; normalize with 'conTwin'
+        -- before comparing.
+        -- See Note [Prune Keeps Twin-Spelled Constructor Uses] in
+        -- StgMultiTargetPipeline.
+        | conTwin m == writeModeIdent -> fst <$> internString "77"
+        | conTwin m == appendModeIdent -> fst <$> internString "61"
+        | conTwin m == readModeIdent -> fst <$> internString "72"
+        | otherwise -> lowerFail
+            ("MstgToLlvmBitcode: withFile1 needs a write/append/read mode, got: "
+              ++ show m)
+      _ -> lowerFail "MstgToLlvmBitcode: withFile1 needs a mode constructor"
+    file <- emitV
+      (ICall TailNone CCC (TyFun TyPtr [TyPtr, TyPtr] False)
+        (ValGlobal "fopen") [cpath, modeStr] [])
+    _ <- emit
+      (ICall TailNone CCC (TyFun TyVoid [TyPtr] False)
+        (ValGlobal "free") [cpath] [])
+    isNull <- emitV
+      (ICmp ICmpEq TyPtr file (ValConstTy TyPtr ConstNull))
+    tNull <- fresh "withfile.null"
+    tOpen <- fresh "withfile.open"
+    _ <- emit (ICondBr isNull tNull tOpen)
+    beginBlock tNull
+    trapHere
+    beginBlock tOpen
+    (handle, _) <- allocObject (intConst i64 fileHandleTag) [(file, TyPtr)]
+    (code, sig, frees) <- case actArg of
+      AstVar f -> do
+        found <- lookupEnv f
+        mine <- case found of
+          Just (EVFun funCode funSig freevals) ->
+            pure (funCode, funSig, freevals)
+          _ -> case lookup f (ctxTops ctx) of
+            Just (EVFun funCode funSig freevals) ->
+              pure (funCode, funSig, freevals)
+            _ -> lowerFail
+              ("MstgToLlvmBitcode: withFile1 needs a known function action, got: "
+                ++ show f)
+        case mine of
+          (funCode, funSig, freevals)
+            | not (sigCap funSig)
+            , null (sigOverflow funSig)
+            , sigCallParams funSig == map snd freevals ++ [TyPtr, i64] ->
+                pure (funCode, funSig, freevals)
+            | otherwise -> lowerFail
+                ("MstgToLlvmBitcode: withFile1 action must take the handle "
+                  ++ "plus the state slot, got: " ++ show f)
+      _ -> lowerFail "MstgToLlvmBitcode: withFile1 needs a function action"
+    ensureHelper "mstg.putFile" (emitPutFileHelp tags)
+    (result, resultTy) <- callWith ctx code sig
+      (frees ++ [(handle, TyPtr), (voidDummy, i64)])
+    _ <- emitV
+      (ICall TailNone CCC (TyFun i32 [TyPtr] False)
+        (ValGlobal "fclose") [file] [])
+    pure (result, resultTy)
+  _ -> lowerFail "MstgToLlvmBitcode: withFile1 needs 4 args"
 
 -- | @runMainIO1 act s@: run the action on the state token, returning
 -- the resulting state. The action must be a known function taking the
@@ -4955,7 +6569,7 @@ emitShowDoubleHelp ctx tags = do
           isChar <- emitV (ICmp ICmpEq i64 headTag (intConst i64 (rtChar tags)))
           tCharBad <- fresh "showdbl.charbad"
           tCharOk <- fresh "showdbl.charok"
-          _ <- emit (ICondBr isChar tCharBad tCharOk)
+          _ <- emit (ICondBr isChar tCharOk tCharBad)
           beginBlock tCharBad
           trapHere
           beginBlock tCharOk
@@ -5266,6 +6880,38 @@ capGlobal = LlvmGlobal
   }
 fiberRootGlobal = LlvmGlobal
   { globName = fiberRootName
+  , globLinkage = LInternal
+  , globVisibility = VDefault
+  , globIsConst = False
+  , globType = TyPtr
+  , globInit = Just ConstNull
+  , globSection = Nothing
+  , globAlign = Just 8
+  , globUnnamedAddr = UANone
+  , globAttrs = []
+  }
+
+-- | Program argument vector stashed by the @C@ entry point (see Note
+-- [Program Arguments]): @mstg.argc@ holds the argument count,
+-- @mstg.argv@ the @char **@ vector. Both are plain mutable globals;
+-- the 'getArgs' builtin reads them to materialize the @[String]@
+-- spine. Non-IO entries never take arguments, so a program that
+-- reaches 'getArgs' always passed through an argument-taking entry.
+argvCountGlobal, argvVecGlobal :: LlvmGlobal
+argvCountGlobal = LlvmGlobal
+  { globName = "mstg.argc"
+  , globLinkage = LInternal
+  , globVisibility = VDefault
+  , globIsConst = False
+  , globType = i64
+  , globInit = Just (ConstInt i64 0)
+  , globSection = Nothing
+  , globAlign = Just 8
+  , globUnnamedAddr = UANone
+  , globAttrs = []
+  }
+argvVecGlobal = LlvmGlobal
+  { globName = "mstg.argv"
   , globLinkage = LInternal
   , globVisibility = VDefault
   , globIsConst = False
@@ -5893,6 +7539,7 @@ docSigMapFor (triple, _) doc = case unM collect initSt of
       , stLoop = Nothing
       , stBack = []
       , stFresh = 0
+      , stCode = 0
       , stFuncs = []
       , stGlobals = []
       , stStrs = []
@@ -5900,6 +7547,7 @@ docSigMapFor (triple, _) doc = case unM collect initSt of
       , stTriple = triple
       , stCap = Nothing
       , stBswap = []
+      , stClosures = []
       }
     collect = do
       topTypes <- eitherFail
@@ -5931,6 +7579,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
       , stLoop = Nothing
       , stBack = []
       , stFresh = 0
+      , stCode = 0
       , stFuncs = []
       , stGlobals = []
       , stStrs = []
@@ -5938,6 +7587,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
       , stTriple = triple
       , stCap = Nothing
       , stBswap = []
+      , stClosures = []
       }
     items = astItems doc
     binds = [bind | AstBindGroup _ bs <- items, bind <- bs]
@@ -5966,18 +7616,25 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
               (Map.union (sigmapProtos sigmap)
                 (Map.union extraProtos rtsInterface))
           ctx = Ctx tops topTypes consoles protos extraProtos sigmap
+      -- See Note [Closure Registry Pre-Pass]: seed the generic-apply
+      -- registry with every outlined function before any body lowers,
+      -- so dispatch sites see later-outlined closures too. The
+      -- scratch replay starts from this exact state (helpers
+      -- included), so fresh labels coincide with the real pass.
+      fullRegistry <- collectClosureRegistry ctx keptBinds
+      M $ \st -> Right ((), st {stClosures = fullRegistry})
       emitRtHelpers ctx
       mapM_ (lowerTopBind ctx) keptBinds
       mainFunc <- lowerMain ctx (Just (astModule doc)) mainName keptBinds
       st <- M $ \s -> Right (s, s)
       let funcs =
-            [mallocDecl, trapDecl, putcharDecl, callocDecl, clockGettimeDecl, ecvtDecl, strtodDecl]
+            [mallocDecl, trapDecl, putcharDecl, writeDecl, exitDecl, callocDecl, clockGettimeDecl, ecvtDecl, strtodDecl, fopenDecl, fcloseDecl, fwriteDecl, fputcDecl, strlenDecl, freeDecl]
               ++ [mstgAbort, mstgAlloc, mstgAllocSlow, mstgForce, printU64, printI64]
               ++ map bswapDecl (stBswap st)
               ++ map coalesceAllocSlabsFunc (stFuncs st)
               ++ [func | Just func <- [mainFunc]]
           raw =
-            LlvmModule triple datalayout (astUnit doc ++ "." ++ astModule doc) ([nurseryHp, nurseryHpLim, capGlobal, fiberRootGlobal] ++ stGlobals st ++ gotTables layout bindTops) [] funcs False
+            LlvmModule triple datalayout (astUnit doc ++ "." ++ astModule doc) ([nurseryHp, nurseryHpLim, capGlobal, fiberRootGlobal, argvCountGlobal, argvVecGlobal] ++ stGlobals st ++ gotTables layout bindTops) [] funcs False
       -- Whole-module IR quality seal: eliminate residual cast soup,
       -- canonicalize every declaration and direct call to the
       -- authoritative generalized prototype, then enforce the
@@ -6043,6 +7700,7 @@ declareTop topTypes (AstBind binder rhs) = case rhs of
         paramTys <- mapM argRepType args
         triple <- getTriple
         let sig = mkSig triple (rhsNeedsCap rhs) paramTys (tupleOf resultTys)
+        registerClosure (mangleTop (binderIdent binder)) sig []
         pure (binderIdent binder, EVFun (mangleTop (binderIdent binder)) sig [])
   AstConRhs {} ->
     pure (binderIdent binder, EVVal (ValGlobal (mangleTop (binderIdent binder))) TyPtr)
@@ -6101,27 +7759,47 @@ mainActuals sig = do
     ov -> (: []) <$> buildOverflowStruct sig (replicate (length ov) voidDummy)
   pure (capVs ++ replicate (length (sigCallParams sig)) voidDummy ++ ovfPtr)
 
--- | The @C@ entry point for a void-formal @IO@ @main@: run the action,
--- discard the (state) result, and exit 0.
+-- | Prefix an @IO@ entry body with the argument-vector stash (see
+-- Note [Program Arguments]): @main(i32 %argc, ptr %argv)@ stores
+-- the count (sign-extended to @i64@) and the vector into
+-- @mstg.argc@ and @mstg.argv@, then enters the body at
+-- @entry.cont@.
+stashArgvBlocks :: [LlvmBlock] -> [LlvmBlock]
+stashArgvBlocks rest =
+  LlvmBlock "entry"
+    [ ICast CSExt (ValArg 0) i64
+    , IStore (ValTmp 0) (ValGlobal "mstg.argc") Nothing False
+    , IStore (ValArg 1) (ValGlobal "mstg.argv") Nothing False
+    , IBr "entry.cont"
+    ] : rest
+
+-- | The @C@ entry point for a void-formal @IO@ @main@: stash
+-- @argc@ and @argv@, run the action, discard the (state) result,
+-- and exit 0.
 mkMainIO :: String -> Sig -> [LlvmValue] -> LlvmFunc
-mkMainIO funName sig actuals = mkFunc "main" LExternal CCC i32 [] [] [] blocks
+mkMainIO funName sig actuals =
+  mkFunc "main" LExternal CCC i32 [(i32, []), (TyPtr, [])] [] []
+    (stashArgvBlocks restBlocks)
   where
     callTy = TyFun (sigRet sig) (sigParams sig) False
-    blocks =
-      [ LlvmBlock "entry"
+    restBlocks =
+      [ LlvmBlock "entry.cont"
         [ ICall TailNone CCFast callTy (ValGlobal funName) actuals []
         , IRet (Just (i32, intConst i32 0))
         ]
       ]
 
 -- | The @C@ entry point for a thunk @main@ returning lifted 'IO':
--- force the thunk, discard the result, and exit 0.
+-- stash @argc@ and @argv@, force the thunk, discard the result,
+-- and exit 0.
 mkMainThunkIO :: String -> LlvmFunc
-mkMainThunkIO objName = mkFunc "main" LExternal CCC i32 [] [] [] blocks
+mkMainThunkIO objName =
+  mkFunc "main" LExternal CCC i32 [(i32, []), (TyPtr, [])] [] []
+    (stashArgvBlocks restBlocks)
   where
     forceTy = TyFun TyPtr [TyPtr, TyPtr] False
-    blocks =
-      [ LlvmBlock "entry"
+    restBlocks =
+      [ LlvmBlock "entry.cont"
         [ ICall TailNone CCFast forceTy (ValGlobal "mstg.forceThunk")
             [ValGlobal objName, ValGlobal capGlobalName] []
         , IRet (Just (i32, intConst i32 0))

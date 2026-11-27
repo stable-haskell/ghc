@@ -988,6 +988,32 @@ countNeedle needle hay
       | needle `isPrefixOf` s = go (drop (length needle) s) (n + 1)
       | otherwise = go cs n
 
+-- | Every conditional-branch (true-arm, false-arm) label pair in a
+-- lowered module.
+condBrArms :: LlvmModule -> [(String, String)]
+condBrArms modul =
+  [ (t, e)
+  | func <- modFuncs modul
+  , Just blocks <- [funBody func]
+  , block <- blocks
+  , ICondBr _ t e <- blockInsts block
+  ]
+
+-- | Char-tag check polarity: a @..charbad..@ label may only appear as
+-- the false arm of a branch whose true arm is the matching
+-- @..charok..@ label. The inverted polarity (true on @charbad@)
+-- traps every valid @C#@ head at runtime -- the defect this leg
+-- pins: it fails on the pre-fix emission and passes after.
+charPolarityOk :: LlvmModule -> Bool
+charPolarityOk modul = not (null arms) && all ok arms
+  where
+    arms = condBrArms modul
+    ok (t, e)
+      | "charbad" `isInfixOf` t || "charbad" `isInfixOf` e =
+          "charok" `isInfixOf` t && "charbad" `isInfixOf` e
+      | "charok" `isInfixOf` t || "charok" `isInfixOf` e = False
+      | otherwise = True
+
 -- | A zero-argument application of an unknown identifier (JSTG spells
 -- a variable use in expression position as a nullary 'App').
 unknownIdentDoc :: AstDoc
@@ -1041,7 +1067,11 @@ consCharUnitTests = do
       _ -> False
   okAdversarial <- check "conschar-unit: negative unknown identifier refused" $
     return $ isLeft (lowerDocWith (Just "clockProbe") unknownIdentDoc)
-  return (and [okReg, okPos, okProto, okNeg, okAdversarial])
+  okPolarity <- check "conschar-unit: regression char-tag checks take the charok arm on true" $
+    return $ case consCharProbeMod of
+      Right modul -> charPolarityOk modul
+      _ -> False
+  return (and [okReg, okPos, okProto, okNeg, okAdversarial, okPolarity])
 
 -- ---------------------------------------------------------------------------
 -- * Multi-module Lib + Main ThinLTO test (live tools)
