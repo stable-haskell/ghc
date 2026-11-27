@@ -69,6 +69,7 @@ main = do
   sLoopFuel ref
   sGateExtra ref
   sSlice6 ref
+  sSlice6Burndown ref
   sCrossTarget ref
   sDriver ref
   Counts pass nFail _ <- readIORef ref
@@ -1092,7 +1093,8 @@ sLoopFuel ref = do
 
 extraPlants :: [(String, String, ImpurityCategory)]
 extraPlants =
-  [ ("qAddForeignFilePath", "qAddForeignFilePath x", CatFileIO)
+  [ ("qRunIO", "qRunIO x", CatRunIO)
+  , ("qAddForeignFilePath", "qAddForeignFilePath x", CatFileIO)
   , ("bitSizeMaybe", "bitSizeMaybe (0 :: Int)", CatWordSizeProbe)
   , ("wordSizeAsInt", "wordSizeAsInt x", CatWordSizeProbe)
   , ("intSizeInBits", "intSizeInBits x", CatWordSizeProbe)
@@ -1120,7 +1122,7 @@ extraPlants =
 
 sGateExtra :: IORef Counts -> IO ()
 sGateExtra ref = do
-  checkEq ref "extra plant count" 24 (length extraPlants)
+  checkEq ref "extra plant count" 25 (length extraPlants)
   mapM_ (checkPlant ref) extraPlants
   -- raw-text path: embedded toolchain probes fail closed inside quotes
   case parseSpliceUnit "[| compilerVersion x |]" of
@@ -1242,6 +1244,132 @@ sSlice6 ref = do
     checkDepRefused r (label, src) = case parseExp src of
       Left err -> check r (label ++ " parses (" ++ show err ++ ")") False
       Right e -> checkGate r label (2, 5) CatFileIO (checkExp (2, 5) e)
+
+-- ---------------------------------------------------------------------------
+-- Slice 6 burndown: lens/JSON shapes, typed splices, nested spans, hygiene
+-- ---------------------------------------------------------------------------
+--
+-- Note [Slice 6 burndown names and spans]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The burndown universe covers @makeLenses@-style accessor generation,
+-- @deriveJSON@-style constructor tags, typed splices @[|| .. ||]@ \/
+-- @$$(..)@, and nested quasiquoters. This section pins the exact
+-- library rules ('lensTripleFor', 'jsonTagFor'), the typed-splice
+-- evaluation path, span preservation through nested expansion
+-- ('expandNestedLoc', 'expandNestedQuasiLoc',
+-- 'expandNestedQuasiPatLoc'), and 'newName' hygiene across occurrence
+-- seeds ('bindersDisjoint', 'nestedSeed'). Impurity refusal stays
+-- fail-closed: the gate sections above own every 'runIO'\/file\/network
+-- probe, so this section asserts only pure shapes.
+sSlice6Burndown :: IORef Counts -> IO ()
+sSlice6Burndown ref = do
+  let env = envFromDecs sampleDecs
+      point = mkNameQ Nothing "Point"
+      two = mkNameQ Nothing "Two"
+  -- lensTripleFor names the exact makeLenses rule for one field ...
+  checkEq ref "lens triple px"
+    (mkNameQ Nothing "viewPx", mkNameQ Nothing "setPx", mkNameQ Nothing "overPx")
+    (lensTripleFor (mkNameQ Nothing "px"))
+  checkEq ref "lens triple py"
+    (mkNameQ Nothing "viewPy", mkNameQ Nothing "setPy", mkNameQ Nothing "overPy")
+    (lensTripleFor (mkNameQ Nothing "py"))
+  -- ... and the generated group really binds that triple.
+  case makeLenses env 42 point of
+    Right ds -> do
+      let (v, s, o) = lensTripleFor (mkNameQ Nothing "px")
+      check ref "lens group binds view" (any (bindsName v) ds)
+      check ref "lens group binds set" (any (bindsName s) ds)
+      check ref "lens group binds over" (any (bindsName o) ds)
+    Left err -> check ref ("lens group (" ++ show err ++ ")") False
+  -- jsonTagFor names the exact deriveJSON rule: the constructor base.
+  checkEq ref "json tag Card" "Card" (jsonTagFor (mkNameQ Nothing "Card"))
+  checkEq ref "json tag A" "A" (jsonTagFor (mkNameQ Nothing "A"))
+  -- deriveJSON over the sample sum encodes both constructor tags.
+  case deriveJSON env two of
+    Right [toJ, _] -> do
+      let rendered = renderDec toJ
+      check ref "json sum tags A" ("\"A\"" `isInfixOf` rendered)
+      check ref "json sum tags B" ("\"B\"" `isInfixOf` rendered)
+    Right ds -> check ref ("json sum shape (got " ++ show (length ds) ++ ")") False
+    Left err -> check ref ("json sum (" ++ show err ++ ")") False
+  -- typed quote expands deterministically through the unit pipeline.
+  case parseSpliceUnit "[|| 6 * 7 ||]" of
+    Right u -> do
+      checkEq ref "typed quote unit" "[|| (6 * 7) ||]" (expandOrFail u)
+      checkEq ref "typed quote deterministic" (expandOrFail u) (expandOrFail u)
+    Left err -> check ref ("typed quote parses (" ++ show err ++ ")") False
+  -- typed splice evaluates through BCOv2 and splices back as a literal.
+  case parseSpliceUnit "$$(6 * 7)" of
+    Right u -> checkEq ref "typed splice value" "42" (expandOrFail u)
+    Left err -> check ref ("typed splice parses (" ++ show err ++ ")") False
+  -- nested typed expansion: the inner splice evaluates, the outer
+  -- quotation shape survives.
+  case parseSpliceUnit "[|| $(6 * 7) ||]" of
+    Right u -> checkEq ref "nested typed value" "[|| 42 ||]" (expandOrFail u)
+    Left err -> check ref ("nested typed parses (" ++ show err ++ ")") False
+  -- nested quasiquoter expansion preserves the occurrence span ...
+  let loc = SpliceLoc 3 7
+  case expandNestedQuasiLoc loc "sql" "select 1" of
+    Right (e, locOut) -> do
+      checkEq ref "nested qq span" loc locOut
+      checkEq ref "nested qq renders" "(Database.query \"select 1\")" (renderExp e)
+      check ref "nested qq gate clean" (gatePassed (checkExp (3, 7) e))
+    Left err -> check ref ("nested qq (" ++ err ++ ")") False
+  case expandNestedQuasiPatLoc loc "regex" "a+b" of
+    Right (p, locOut) -> do
+      checkEq ref "nested qq pat span" loc locOut
+      checkEq ref "nested qq pat renders" "\"a+b\"" (renderPat p)
+    Left err -> check ref ("nested qq pat (" ++ err ++ ")") False
+  -- ... while unknown quoters fail closed in both directions.
+  case expandNestedQuasiLoc loc "evil" "runIO" of
+    Left _ -> check ref "nested evil refused" True
+    Right _ -> check ref "nested evil refused" False
+  case expandNestedQuasiPatLoc loc "evil" "runIO" of
+    Left _ -> check ref "nested evil pat refused" True
+    Right _ -> check ref "nested evil pat refused" False
+  -- span rendering matches the gate diagnostic prefix form.
+  checkEq ref "span renders" "3:7" (renderSpliceLoc loc)
+  checkEq ref "default span" (SpliceLoc 1 1) defaultSpliceLoc
+  -- nested splice expansion preserves the occurrence span: a splice-free
+  -- pure expression passes through unchanged with its span kept.
+  case parseExp "(6 * 7) + 1" of
+    Right e -> case expandNestedLoc defaultEvalConfig (2, 5) e of
+      Right (out, spanOut) -> do
+        checkEq ref "nested span kept" (2, 5) spanOut
+        checkEq ref "nested span pure value" (renderExp e) (renderExp out)
+      Left err -> check ref ("nested span expands (" ++ err ++ ")") False
+    Left err -> check ref ("nested span parses (" ++ show err ++ ")") False
+  -- hygiene: the witness separates 'NameU' binders by seed ...
+  let d42 = FunD (newName 42 "tmp" 1) []
+      d43 = FunD (newName 43 "tmp" 1) []
+  check ref "seed binds" (not (null (boundUniques [d42])))
+  check ref "seeds disjoint" (bindersDisjoint [d42] [d43])
+  check ref "self overlaps" (not (bindersDisjoint [d42] [d42]))
+  -- ... and 'makeLenses' freshened locals differ structurally across
+  -- seeds while rendering identically (hygiene invisible to pretty output).
+  case (makeLenses env 42 point, makeLenses env 43 point) of
+    (Right a, Right b) -> do
+      check ref "lens renders agree" (map renderDec a == map renderDec b)
+      check ref "lens uniques differ" (a /= b)
+    _ -> check ref "lens seeds expand" False
+  -- ... and nesting depths separate from each other and the seed.
+  check ref "depths separate" (nestedSeed 42 1 /= nestedSeed 42 2)
+  check ref "depth differs from seed" (nestedSeed 42 1 /= 42)
+  checkEq ref "seed deterministic" (nestedSeed 42 1) (nestedSeed 42 1)
+  where
+    isInfixOf needle hay = any (needle `isPrefixOf`) (tails hay)
+    isPrefixOf [] _ = True
+    isPrefixOf _ [] = False
+    isPrefixOf (a : as) (b : bs) = a == b && isPrefixOf as bs
+    tails [] = [[]]
+    tails xs@(_ : rest) = xs : tails rest
+    bindsName n d = case d of
+      SigD m _ -> m == n
+      FunD m _ -> m == n
+      _ -> False
+    expandOrFail u = case expandUnit defaultEvalConfig u of
+      Right out -> out
+      Left _ -> "<expand-failed>"
 
 -- ---------------------------------------------------------------------------
 -- Zero-iserv cross-target pipeline (PureThCrossTarget)

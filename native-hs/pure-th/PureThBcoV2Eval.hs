@@ -44,6 +44,7 @@ module PureThBcoV2Eval
   , expandUnit
   , expandUnitPat
   , expandExp
+  , expandNestedLoc
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -529,6 +530,17 @@ expandExp cfg e = case e of
     Left err -> Left err
     Right x -> expandExp cfg x
   _ -> Right e
+
+-- | Expand nested splices while preserving the occurrence source span:
+-- on success the input @(line, col)@ is returned unchanged, so a span
+-- recorded before nested expansion still identifies the splice after
+-- expansion (the Slice 6 burndown regression). The expansion itself is
+-- 'expandExp': supported integer splices evaluate through BCOv2 and
+-- splice back as literals; anything else fails closed.
+expandNestedLoc :: EvalConfig -> (Int, Int) -> Exp -> Either String (Exp, (Int, Int))
+expandNestedLoc cfg loc e = case expandExp cfg e of
+  Right out -> Right (out, loc)
+  Left err -> Left err
 
 -- | Expand a clause body.
 expandClause :: EvalConfig -> Clause -> Either String Clause

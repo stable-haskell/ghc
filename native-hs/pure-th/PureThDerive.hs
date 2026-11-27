@@ -22,6 +22,16 @@ module PureThDerive
   , expandQuasiQuoter
   , expandQuasiPat
   , DeriveError (..)
+  , SpliceLoc (..)
+  , defaultSpliceLoc
+  , renderSpliceLoc
+  , lensTripleFor
+  , jsonTagFor
+  , expandNestedQuasiLoc
+  , expandNestedQuasiPatLoc
+  , nestedSeed
+  , boundUniques
+  , bindersDisjoint
   ) where
 
 import PureThAst
@@ -182,3 +192,140 @@ stagedPoly _ [] = Left (NotDerivable (mkNameQ Nothing "poly") "empty coefficient
 stagedPoly x coeffs = Right (Code (TExpE (foldr horner (LitE (IntegerL 0)) coeffs)))
   where
     horner c acc = InfixE (Just (LitE (IntegerL c))) (VarE (mkNameQ Nothing "+")) (Just (InfixE (Just x) (VarE (mkNameQ Nothing "*")) (Just acc)))
+
+-- ---------------------------------------------------------------------------
+-- Slice 6 burndown: source-location preservation and nested hygiene
+-- ---------------------------------------------------------------------------
+--
+-- The burndown universe covers @makeLenses@-style accessor generation,
+-- @deriveJSON@-style constructor tags, typed splices, and nested
+-- quasiquoters. The helpers below name those shapes exactly (lens
+-- triples, constructor tags) and thread the occurrence source span
+-- through nested expansion so a span recorded before expansion still
+-- identifies the splice after expansion. Hygiene is seed separation:
+-- 'nestedSeed' derives a disjoint per-depth seed, and 'bindersDisjoint'
+-- witnesses that two expansions never share a 'NameU' unique.
+
+-- | Source span of one splice occurrence, threaded through nested
+-- expansion unchanged (the AST itself is position-free by design so
+-- that hashing stays platform independent).
+data SpliceLoc = SpliceLoc
+  { locLine :: Int
+  , locCol :: Int
+  } deriving (Eq, Ord, Show)
+
+-- | Default occurrence span: the driver reports @(1, 1)@ occurrence sites.
+defaultSpliceLoc :: SpliceLoc
+defaultSpliceLoc = SpliceLoc 1 1
+
+-- | Render a span as @line:col@ (the impurity-gate diagnostic prefix form).
+renderSpliceLoc :: SpliceLoc -> String
+renderSpliceLoc (SpliceLoc l c) = show l ++ ":" ++ show c
+
+-- | The @(view, set, over)@ combinator names 'makeLenses' derives for one
+-- record field: @view@\/@set@\/@over@ plus the capitalized field base.
+-- This is the exact rule the triad pins: the generated 'SigD'\/'FunD'
+-- names equal this triple.
+lensTripleFor :: Name -> (Name, Name, Name)
+lensTripleFor f =
+  let base = capitalize (nameBase f)
+  in ( mkNameQ Nothing ("view" ++ base)
+     , mkNameQ Nothing ("set" ++ base)
+     , mkNameQ Nothing ("over" ++ base)
+     )
+
+-- | The constructor tag 'deriveJSON' encodes for one constructor: the
+-- constructor's base name, used as the @toJSON@ string literal and the
+-- @parseJSON@ match key for both product ('RecC') and sum ('NormalC')
+-- constructors.
+jsonTagFor :: Name -> String
+jsonTagFor = nameBase
+
+-- | Expand a blessed quasi-quoter body while preserving the occurrence
+-- span: on success the input 'SpliceLoc' is returned unchanged, so a
+-- span recorded before nested expansion still identifies the splice
+-- after expansion. Unknown quoters fail closed exactly like
+-- 'expandQuasiQuoter'.
+expandNestedQuasiLoc :: SpliceLoc -> String -> String -> Either String (Exp, SpliceLoc)
+expandNestedQuasiLoc loc q raw = case expandQuasiQuoter q raw of
+  Right e -> Right (e, loc)
+  Left err -> Left err
+
+-- | Pattern-direction twin of 'expandNestedQuasiLoc': the blessed
+-- @quotePat@ expansion with the occurrence span threaded through.
+expandNestedQuasiPatLoc :: SpliceLoc -> String -> String -> Either String (Pat, SpliceLoc)
+expandNestedQuasiPatLoc loc q raw = case expandQuasiPat q raw of
+  Right p -> Right (p, loc)
+  Left err -> Left err
+
+-- | Derive the seed for one nesting depth from the occurrence seed.
+-- Distinct depths never collide with each other or with the outer
+-- seed's 'newName' stream for distinct counters, so nested expansion
+-- preserves 'newName' hygiene.
+nestedSeed :: Integer -> Int -> Integer
+nestedSeed seed depth =
+  seed * 6364136223846793005 + fromIntegral depth * 1442695040888963407 + 1
+
+-- | Every 'NameU' unique bound anywhere in a declaration group.
+boundUniques :: [Dec] -> [Integer]
+boundUniques ds = concatMap decUniques ds
+
+-- | Whether two declaration groups bind disjoint uniques: the hygiene
+-- witness for two expansions at different occurrence seeds.
+bindersDisjoint :: [Dec] -> [Dec] -> Bool
+bindersDisjoint a b =
+  null [u | u <- boundUniques a, u `elem` boundUniques b]
+
+-- | Uniques bound by one declaration.
+decUniques :: Dec -> [Integer]
+decUniques d = case d of
+  FunD n _ -> nameUnique n
+  SigD n _ -> nameUnique n
+  KiSigD n _ -> nameUnique n
+  ValD p _ ds -> patUniques p ++ boundUniques ds
+  DataD _ _ _ _ _ _ -> []
+  NewtypeD _ _ _ _ _ _ -> []
+  TySynD _ _ _ -> []
+  ClassD _ _ _ _ ds -> boundUniques ds
+  InstanceD _ _ _ ds -> boundUniques ds
+  ForeignD _ -> []
+  InfixD _ _ _ -> []
+  DefaultD _ -> []
+  PragmaD _ -> []
+  DataFamilyD _ _ _ -> []
+  OpenTypeFamilyD _ -> []
+  ClosedTypeFamilyD _ _ -> []
+  PatSynD n p q -> nameUnique n ++ patUniques p ++ patUniques q
+  PatSynSigD n _ -> nameUnique n
+  RoleAnnotD _ _ -> []
+  StandaloneDerivD _ _ _ -> []
+  DefaultSigD n _ -> nameUnique n
+  TySynEqn _ _ _ -> []
+
+-- | Uniques bound by one pattern.
+patUniques :: Pat -> [Integer]
+patUniques p = case p of
+  LitP _ -> []
+  VarP n -> nameUnique n
+  WildP -> []
+  TupP ps -> concatMap patUniques ps
+  UnboxedTupP ps -> concatMap patUniques ps
+  UnboxedSumP q _ _ -> patUniques q
+  ConP n ps -> nameUnique n ++ concatMap patUniques ps
+  InfixP a _ b -> patUniques a ++ patUniques b
+  UInfixP a _ b -> patUniques a ++ patUniques b
+  ParensP q -> patUniques q
+  TildeP q -> patUniques q
+  BangP q -> patUniques q
+  AsP n q -> nameUnique n ++ patUniques q
+  RecP n fs -> nameUnique n ++ concatMap (\(FieldPat _ q) -> patUniques q) fs
+  ListP ps -> concatMap patUniques ps
+  SigP q _ -> patUniques q
+  ViewP _ q -> patUniques q
+  TypeP _ -> []
+
+-- | The unique of one name, if it is a freshened 'NameU' binder.
+nameUnique :: Name -> [Integer]
+nameUnique (Name NameQ _ _) = []
+nameUnique (Name (NameU u) _ _) = [u]
+nameUnique (Name NameS _ _) = []
