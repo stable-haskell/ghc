@@ -22082,8 +22082,8 @@
       "default": "default",
       "production_reads": 4,
       "production_mentions": 1,
-      "test_refs": 15,
-      "override_refs": 15,
+      "test_refs": 16,
+      "override_refs": 16,
       "hot_reads": 5,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:95",
       "values_seen": [],
@@ -22173,6 +22173,12 @@
           "detail": "setProperty"
         },
         {
+          "file": "tests/foundation/test_p3_postcutover_timeout_triad.py",
+          "line": 391,
+          "role": "override",
+          "detail": "-D=none"
+        },
+        {
           "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
           "line": 27,
           "role": "override",
@@ -22256,7 +22262,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 753,
+          "line": 757,
           "role": "read",
           "detail": "System.getProperty=unset"
         },

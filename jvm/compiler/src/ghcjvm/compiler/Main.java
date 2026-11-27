@@ -742,7 +742,11 @@ public final class Main {
                 .toList();
       }
       for (Path bp : bootFiles) {
-        Doc read = Reader.read(Files.readAllBytes(bp));
+        // See Note [In-process document memo] in DocMemo: the parse and
+        // the optimization below hit the shared memo on byte-identical
+        // snapshot documents, so repeated compiles in this JVM skip both.
+        byte[] bootBytes = Files.readAllBytes(bp);
+        Doc read = DocMemo.parse(bootBytes);
         // Wave 28B: run the Doc -> Doc optimizer before the program owns
         // the document. With spec "none"/"" JstgOpt returns the identical
         // reference (Zero-Pass Byte-Identity); otherwise carryFacts files
@@ -752,7 +756,7 @@ public final class Main {
         Doc bd;
         boolean bootLint = "true".equalsIgnoreCase(System.getProperty("ghcjvm.opt.lint"));
         try {
-          bd = JstgOpt.run(read, opt.spec, new OptCtx(bootLint, 4));
+          bd = DocMemo.optimize(read, bootBytes, opt.spec, new OptCtx(bootLint, 4));
         } catch (IllegalArgumentException e) {
           throw e;
         } catch (RuntimeException e) {
@@ -783,7 +787,9 @@ public final class Main {
     // parser, and refusal attribution as the compile loop below, which
     // re-reads them) purely to compute the referenced-module set; a
     // reference that cannot be observed is exactly like an absent one,
-    // and absent modules already fail closed downstream.
+    // and absent modules already fail closed downstream. Both reads share
+    // the parse memo (See Note [In-process document memo] in DocMemo), so
+    // the second sighting of identical bytes costs a hash lookup.
     List<Doc> freshDocs;
     if (refDocs == null || refDocs.isEmpty()) {
       freshDocs = List.of();
@@ -791,7 +797,7 @@ public final class Main {
       freshDocs = new ArrayList<>(paths.size());
       for (Path p : paths) {
         try {
-          freshDocs.add(Reader.read(Files.readAllBytes(p)));
+          freshDocs.add(DocMemo.parse(Files.readAllBytes(p)));
         } catch (Json.Refused e) {
           throw new Json.Refused(p.getFileName() + ": " + e.getMessage());
         } catch (StackOverflowError e) {
@@ -818,6 +824,7 @@ public final class Main {
       Doc d;
       byte[] bytes;
       String input = trace == null ? null : identity(p);
+      Doc parsed;
       try {
         Phase reading = trace == null ? null : trace.begin("read", input, 0);
         try {
@@ -827,7 +834,9 @@ public final class Main {
         }
         Phase parsing = trace == null ? null : trace.begin("parse", input, 0);
         try {
-          d = Reader.read(bytes);
+          // See Note [In-process document memo] in DocMemo: a byte-
+          // identical document compiles from the shared parse value.
+          parsed = DocMemo.parse(bytes);
         } finally {
           end(parsing);
         }
@@ -842,8 +851,13 @@ public final class Main {
         // Wave 28B: same Doc -> Doc seam as boot docs (see above). A
         // lint or soundness refusal names the module and the offending
         // pass; an unknown spec propagates for CLI usage (exit 2).
+        // The optimizer memo (see the Note above) serves repeated
+        // compiles of identical bytes; a live --stats-json collector
+        // bypasses it so its per-pass counters stay exact.
         OptCtx ctx = opt.newCtx();
-        d = JstgOpt.run(d, opt.spec, ctx);
+        d = (stats != null)
+            ? JstgOpt.run(parsed, opt.spec, ctx)
+            : DocMemo.optimize(parsed, bytes, opt.spec, ctx);
         optCtxByModule.put(d.module(), ctx);
       } catch (IllegalArgumentException e) {
         throw e;
@@ -1169,7 +1183,10 @@ public final class Main {
   private static Doc loadOneReferenceDoc(Path rp)
       throws IOException, Json.Refused {
     try {
-      return Reader.read(Files.readAllBytes(rp));
+      // See Note [In-process document memo] in DocMemo: reference
+      // documents are parsed through the shared memo, so repeated
+      // -c builds in this JVM re-hash instead of re-parse them.
+      return DocMemo.parse(Files.readAllBytes(rp));
     } catch (Json.Refused e) {
       throw new Json.Refused(rp.getFileName() + ": " + e.getMessage());
     }

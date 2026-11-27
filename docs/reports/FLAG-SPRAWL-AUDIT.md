@@ -395,7 +395,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.nativeCacheRoot` | sysprop | keep-user | `unset` | 2 | 7 | 5 | 2 |
 | `ghcjvm.opt.demandWorker` | sysprop | retire-dead | `unset` | 0 | 3 | 3 | 0 |
 | `ghcjvm.opt.emitDir` | sysprop | keep-user | `unset` | 1 | 0 | 1 | 1 |
-| `ghcjvm.opt.jstg` | sysprop | retire-commit-default | `default` | 5 | 15 | 15 | 5 |
+| `ghcjvm.opt.jstg` | sysprop | retire-commit-default | `default` | 5 | 16 | 16 | 5 |
 | `ghcjvm.opt.lint` | sysprop | keep-diagnostic | `true` | 3 | 9 | 4 | 3 |
 | `ghcjvm.opt.statsJson` | sysprop | keep-user | `unset` | 1 | 0 | 1 | 1 |
 | `ghcjvm.optimisticEval` | sysprop | retire-commit-default | `true` | 1 | 27 | 20 | 1 |
