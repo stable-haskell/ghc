@@ -1317,21 +1317,36 @@ class HookLint14(unittest.TestCase):
         assert spec is not None and spec.loader is not None
         mod = _ilu.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        # Seam-inclusive roots, like the Slice 12 lint leg: the
-        # cross-file Note references resolve against the files that
-        # define them, so only genuine Slice 14 findings can remain.
-        # The native-hs AST gate is excluded: its pre-existing
-        # catch-all branches predate Slice 14 and are covered by that
-        # package's own gates; the strict typecheck below covers the
-        # Slice 14 rows instead.
+        # Seam-inclusive roots (regression: BootArchive.java defines
+        # Note [Bound boot archive reuse] referenced by DriverPipeline.java).
         findings, _ = mod.lint_roots([
             ROOT / "frontend/src/GhcJvm/Frontend/PhaseHooks.hs",
+            ROOT / "jvm/compiler/src/ghcjvm/compiler/driver/BootArchive.java",
             ROOT / "jvm/compiler/src/ghcjvm/compiler/driver/DriverPhaseHooks.java",
             ROOT / "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
             HS_HOOK,
             JAVA_HOOK,
         ])
         self.assertEqual(findings, [], "lint findings on the hook files: %r" % (findings,))
+
+    def test_hook_note_cross_file_positive_and_negative(self) -> None:
+        """Positive (+) resolved cross-file note vs negative (-) dangling note."""
+        import importlib.util as _ilu
+
+        spec = _ilu.spec_from_file_location(
+            "lint_ghc_quality_slice14_pn", str(ROOT / "scripts/lint_ghc_quality.py"))
+        assert spec is not None and spec.loader is not None
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        pos_findings, _ = mod.lint_roots([
+            ROOT / "jvm/compiler/src/ghcjvm/compiler/driver/BootArchive.java",
+            ROOT / "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
+        ])
+        self.assertEqual(pos_findings, [])
+        neg_findings, _ = mod.lint_roots([
+            ROOT / "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
+        ])
+        self.assertTrue(any(f.get("rule") == "note-dangling" for f in neg_findings))
 
     def test_ast_gate_compiles_strict(self) -> None:
         """The Slice 14 AST-gate rows stay warning-clean under the strict set."""
