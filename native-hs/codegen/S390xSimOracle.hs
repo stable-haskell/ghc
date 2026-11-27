@@ -60,6 +60,19 @@
 -- against a sign-extended 8-bit immediate, branching on the @BRC@ mask
 -- rule; See Note [s390x variadic prologue and compact sequences] in
 -- S390xBinaryEncode).
+--
+-- Slice 9 adds the vector packed\/SIMD execution: @VLR@\/@VZERO@
+-- register moves, @VPDI@ doubleword permutes (the @ES@ selector 0..3;
+-- anything else traps), @VPERM@ byte permutes over the 32-byte
+-- concatenation of two sources, @VLL@\/@VSTL@ length-directed moves
+-- (lengths above 16 bytes trap, line-straddling accesses trap like
+-- misaligned spills), scalar @WFADB@ lane-0 adds and @WFMSB@ lane-0
+-- multiply-subtracts in Haskell arithmetic semantics with the BFP
+-- rounding mode range-checked, and the @CDFBRA@\/@CGDBRA@ conversions
+-- (a nonzero @M4@ mask and, at execution, an unmodelled @M3@ each
+-- trap). The VRR-b decoders accept RXB bit 0 as @v4x@; every other
+-- family rejects it as reserved.
+-- See Note [s390x Slice 9 vector packed extension] in S390xBinaryEncode.
 module S390xSimOracle
   ( Mem
   , Cpu (..)
@@ -99,6 +112,7 @@ import GHC.Float
 import S390xBinaryEncode
   ( S390xInstr
   , SEnc (..)
+  , checkVllLine
   , collectLabels
   , encodeProc
   , resolveReloc
@@ -365,6 +379,14 @@ data MicroOp
   | MVAF !Int !Int !Int -- ^ dst VR, src VRs (word-lane add)
   | MVAG !Int !Int !Int -- ^ dst VR, src VRs (doubleword-lane add)
   | MVFMDB !Int !Int !Int !Int -- ^ dst VR, src VRs, M6 (must be 3)
+  | MVLR !Int !Int -- ^ dst VR, src VR (register copy)
+  | MVZERO !Int -- ^ dst VR (zeroing form)
+  | MVPDI !Int !Int !Int !Int -- ^ dst VR, src VRs, ES selector (0..3)
+  | MVPERM !Int !Int !Int !Int -- ^ dst VR, src VRs, index VR
+  | MVLL !Int !Int !Int !Int -- ^ dst VR, length GPR, disp, base
+  | MVSTL !Int !Int !Int !Int -- ^ src VR, length GPR, disp, base
+  | MWFADB !Int !Int !Int !Int -- ^ dst VR, src VRs, rounding M (0..7)
+  | MWFMSB !Int !Int !Int !Int !Int -- ^ dst VR, 3 src VRs, rounding M (0..7)
   | MLD !Int !Int !Int
   | MSTD !Int !Int !Int
   | MADB !Int !Int !Int
@@ -383,6 +405,8 @@ data MicroOp
   | MMEBR !Int !Int
   | MDEBR !Int !Int
   | MCDFBR !Int !Int
+  | MCDFBRA !Int !Int !Int -- ^ dst FPR, src GPR, rounding M3 (0..7)
+  | MCGDBRA !Int !Int !Int -- ^ dst GPR, src FPR, rounding M3 (0..7)
   | MCFDBR !Int !Int !Int
   | MLDGR !Int !Int
   | MLGDR !Int !Int
@@ -623,22 +647,64 @@ decodeAt code pc = do
       0x4F -> Right (MEAR r a, 4)
       _ -> Left "s390x: unknown B2 op"
     -- Vector decode: VRI-a (@VLEIB@ 0x40, @VLEIG@ 0x42) reads
-    -- @(v1, i2, m3)@; VRR-c (@VFA@ 0xE3, @VFMDB@ 0xE7, @VAB@ 0xF8,
-    -- @VAF@ 0xFA, @VAG@ 0xFB) reads @(v1, v2, v3, m6)@ with the M5
-    -- nibble pinned to zero; VRS-b (@VLM@ 0x96, @VSTM@ 0x9E) reads
-    -- @(v1, disp, base)@ with the @R3@ nibble pinned to zero.
-    -- RXB extension bits: bit 3 = v1x, bit 2 = v2x, bit 1 = v3x;
-    -- bit 0 is reserved and fails closed ('bad RXB').
+    -- @(v1, i2, m3)@; VRR-a (@VLR@ 0x24, @VZERO@ 0x65) reads @(v1, v2)@
+    -- with bytes 2-3 pinned to zero; VRR-c (@VFA@ 0xE3, @VFMDB@ 0xE7,
+    -- @VAB@ 0xF8, @VAF@ 0xFA, @VAG@ 0xFB, @VPDI@ 0x84, @WFADB@ 0xE5)
+    -- reads @(v1, v2, v3, m6)@ with the M5 nibble pinned to zero;
+    -- VRR-b (@VPERM@ 0x8C, @WFMSB@ 0xE2) reads @(v1, v2, v3, v4, m)@;
+    -- VRS-b (@VLM@ 0x96, @VSTM@ 0x9E) reads @(v1, disp, base)@ with the
+    -- @R3@ nibble pinned to zero; VRX (@VLL@ 0x12, @VSTL@ 0x13) reads
+    -- @(v1, lenReg, disp, base)@ with the RXB high nibble pinned to
+    -- zero. RXB extension bits: bit 3 = v1x, bit 2 = v2x, bit 1 = v3x;
+    -- bit 0 is reserved and fails closed ('bad RXB') except in the
+    -- four-operand VRR-b forms, where it carries v4x.
+    -- See Note [s390x Slice 9 vector packed extension] in S390xBinaryEncode.
     decodeVX :: Word8 -> Int -> Int -> Int -> Int -> Int -> Int
       -> Either String (MicroOp, Int)
     decodeVX op2 v1lo v2lo v3lo i2 m3 rxb
-      | rxb `testBit` 0 = Left "s390x: bad RXB"
+      | rxb `testBit` 0 && op2 `notElem` [0x8C, 0xE2] =
+          Left "s390x: bad RXB"
       | otherwise = case op2 of
           0x40 -> Right (MVLEIB (v1lo + v1x * 16) i2 m3, 6)
           0x42 ->
             if m3 > 1
               then Left "s390x: bad VLEIG element"
               else Right (MVLEIG (v1lo + v1x * 16) i2 m3, 6)
+          0x24 -> vrra (\d a -> MVLR d a)
+          0x65 ->
+            if v2lo /= 0 || v2x /= 0
+              then Left "s390x: bad VZERO field"
+              else vrra (\d _ -> MVZERO d)
+          0x84 ->
+            let es = (i2 `shiftR` 8) .&. 0xF
+                b3 = i2 .&. 0xFF
+            in if b3 /= 0
+              then Left "s390x: bad VRR-c M5"
+              else if m3 /= 0
+                then Left "s390x: bad VRR-c M6"
+                else if es > 3
+                  then Left "s390x: bad VPDI element size"
+                  else Right
+                    (MVPDI (v1lo + v1x * 16) (v2lo + v2x * 16)
+                      (v3lo + v3x * 16) es, 6)
+          0x8C ->
+            if m8 /= 0
+              then Left "s390x: bad VPERM M6"
+              else Right (MVPERM v1 v2 v3 v4, 6)
+          0xE2 ->
+            if m8 > 7
+              then Left ("s390x: unmodelled WFMSB M6 " ++ show m8)
+              else Right (MWFMSB v1 v2 v3 v4 m8, 6)
+          0xE5 ->
+            if i2 .&. 0x0FFF /= 0
+              then Left "s390x: bad VRR-c M5"
+              else if m3 > 7
+                then Left ("s390x: unmodelled WFADB M6 " ++ show m3)
+                else Right
+                  (MWFADB (v1lo + v1x * 16) (v2lo + v2x * 16)
+                    (v3lo + v3x * 16) m3, 6)
+          0x12 -> vrx MVLL
+          0x13 -> vrx MVSTL
           0xE3 -> vrrc (\d a b m -> MVFA d a b m)
           0xE7 -> vrrc (\d a b m -> MVFMDB d a b m)
           0xF8 -> vint (\d a b -> MVAB d a b)
@@ -651,6 +717,37 @@ decodeAt code pc = do
         v1x = if rxb `testBit` 3 then 1 else 0
         v2x = if rxb `testBit` 2 then 1 else 0
         v3x = if rxb `testBit` 1 then 1 else 0
+        -- The fourth RXB bit carries @v4x@ for the four-operand VRR-b
+        -- forms only (the guard above rejects it everywhere else).
+        v4x = if rxb `testBit` 0 then 1 else 0
+        v1 = v1lo + v1x * 16
+        v2 = v2lo + v2x * 16
+        v3 = v3lo + v3x * 16
+        -- VRR-b reuses the same byte positions with a fourth vector
+        -- register in the low nibble of byte 2 and @M@ in byte 3:
+        -- @v4@ is the low nibble of the @i2@ view's high byte and @m8@
+        -- is the whole low byte.
+        v4 = ((i2 `shiftR` 8) .&. 0xF) + v4x * 16
+        m8 = i2 .&. 0xFF
+        -- VRR-a register moves share the VRI-a byte positions: bytes
+        -- 2-3 must vanish (byte 3 is M5) and the M6 nibble (high half
+        -- of byte 4) with them.
+        vrra mk =
+          if ((i2 `shiftR` 8) .&. 0xFF) /= 0
+            then Left "s390x: bad VRR-a field"
+            else if (i2 .&. 0xFF) /= 0
+              then Left "s390x: bad VRR-a M5"
+              else if m3 /= 0
+                then Left "s390x: bad VRR-a M6"
+                else Right (mk v1 v2, 6)
+        -- VRX length-directed form: @v2lo@ is the length GPR, the
+        -- low 12 bits of the reused @i2@ view are the displacement,
+        -- @v3lo@ is the base, and the high nibble of byte 4 (the
+        -- @m3@ view) must vanish.
+        vrx mk =
+          if m3 /= 0
+            then Left "s390x: bad VRX mask"
+            else Right (mk v1 v2lo (i2 .&. 0x0FFF) v3lo, 6)
         -- VRR-c shares the VRI-a byte positions: byte 3 must be zero
         -- and the M5 nibble (low half of byte 2) with it, so the
         -- 12 low bits of the reused @i2@ view must vanish.
@@ -698,15 +795,25 @@ decodeAt code pc = do
       0x1C -> Right (MMDB f d b, 6)
       0x1D -> Right (MDDB f d b, 6)
       _ -> Left "s390x: unknown RXE op"
-    -- @B3@ second byte selects the BFP register op. @M4@ (low nibble
-    -- of the third byte) is ignored; @CGDBR@\/@CFDBR@ pack @(srcF,
-    -- dstR)@ in the last byte with @M3@ in the third byte's high
-    -- nibble.
+    -- @B3@ second byte selects the BFP register op. @CGDBR@\/@CFDBR@
+    -- pack @(srcF, dstR)@ in the last byte with @M3@ in the third
+    -- byte's high nibble; a zero third byte keeps the legacy
+    -- @CDFBR@\/@CGDBR@ decode, while a nonzero one selects the Slice 9
+    -- @CDFBRA@\/@CGDBRA@ rounding forms (which pin the @M4@ exception
+    -- mask to zero). See Note [s390x Slice 9 vector packed extension]
+    -- in S390xBinaryEncode.
     decodeB3 :: Word8 -> Word8 -> Int -> Int -> Either String (MicroOp, Int)
     decodeB3 op m3m4 r1 r2 = case op of
       0x19 -> Right (MCDBR r1 r2, 4)
       0xA5 -> Right (MCDGBR r1 r2, 4)
-      0xA9 -> Right (MCGDBR r2 r1 (fromIntegral (m3m4 `shiftR` 4)), 4)
+      0xA9 ->
+        if m3m4 == 0
+          then Right (MCGDBR r2 r1 0, 4)
+          else bra MCGDBRA r2 r1
+      0x95 ->
+        if m3m4 == 0
+          then Right (MCDFBR r1 r2, 4)
+          else bra MCDFBRA r1 r2
       0x1A -> Right (MADBR r1 r2, 4)
       0x1B -> Right (MSDBR r1 r2, 4)
       0x1C -> Right (MMDBR r1 r2, 4)
@@ -715,11 +822,23 @@ decodeAt code pc = do
       0x0B -> Right (MSEBR r1 r2, 4)
       0x0C -> Right (MMEBR r1 r2, 4)
       0x0D -> Right (MDEBR r1 r2, 4)
-      0x95 -> Right (MCDFBR r1 r2, 4)
       0x99 -> Right (MCFDBR r2 r1 (fromIntegral (m3m4 `shiftR` 4)), 4)
       0xC1 -> Right (MLDGR r1 r2, 4)
       0xCD -> Right (MLGDR r1 r2, 4)
       _ -> Left "s390x: unknown BFP (B3) op"
+      where
+        -- Slice 9 rounding form: the @M3@ rounding field rides in the
+        -- third byte's high nibble and the @M4@ exception mask is
+        -- pinned to zero (anything else is a malformed rounding form,
+        -- not a truncatable mask).
+        bra :: (Int -> Int -> Int -> MicroOp) -> Int -> Int
+          -> Either String (MicroOp, Int)
+        bra mk a b =
+          let m3 = fromIntegral (m3m4 `shiftR` 4) :: Int
+              m4 = m3m4 .&. 0xF
+          in if m4 /= 0
+            then Left "s390x: bad BRA mask"
+            else Right (mk a b m3, 4)
 
 -- | Assemble @is@ at @base@: resolve labels, patch PC-relative
 -- relocations. Fails closed on unencodable instructions, unknown or
@@ -1103,6 +1222,73 @@ execOp prog op len cpu = case op of
       (bHi, bLo) = readVReg cpu b
       laneMul :: Word64 -> Word64 -> Word64
       laneMul x y = castDoubleToWord64 (castWord64ToDouble x * castWord64ToDouble y)
+  MVLR d a ->
+    Right (advance (writeVReg cpu d (readVReg cpu a)))
+  MVZERO d -> Right (advance (writeVReg cpu d (0, 0)))
+  MVPDI d a b es ->
+    let (aHi, aLo) = readVReg cpu a
+        (bHi, bLo) = readVReg cpu b
+    in case es of
+      0 -> Right (advance (writeVReg cpu d (aHi, aLo)))
+      1 -> Right (advance (writeVReg cpu d (bHi, bLo)))
+      2 -> Right (advance (writeVReg cpu d (aHi, bHi)))
+      3 -> Right (advance (writeVReg cpu d (aLo, bLo)))
+      _ -> Left "s390x: bad VPDI element size"
+  MVPERM d a b c ->
+    let (aHi, aLo) = readVReg cpu a
+        (bHi, bLo) = readVReg cpu b
+        wordAt :: Int -> Word64
+        wordAt k = case k `div` 8 of
+          0 -> aHi
+          1 -> aLo
+          2 -> bHi
+          _ -> bLo
+        byteAt :: Int -> Word8
+        byteAt k =
+          let w = wordAt k
+              s = (7 - (k `mod` 8)) * 8
+          in fromIntegral ((w `shiftR` s) .&. 0xFF)
+        out = map (byteAt . (.&. 31) . fromIntegral) (vToBytes (readVReg cpu c))
+    in case bytesToV out of
+      Left err -> Left err
+      Right w -> Right (advance (writeVReg cpu d w))
+  MVLL v l disp b -> do
+    let vlen = readReg cpu l
+        a = (if b == 0 then 0 else readReg cpu b) + fromIntegral disp
+    checkVllLine "VLL" a vlen
+    let n = fromIntegral vlen :: Int
+        got = [Map.findWithDefault 0 (a + fromIntegral k) (cpuMem cpu)
+              | k <- [0 .. n - 1]]
+    w <- bytesToV (got ++ replicate (16 - n) 0)
+    Right (advance (writeVReg cpu v w))
+  MVSTL v l disp b -> do
+    let vlen = readReg cpu l
+        a = (if b == 0 then 0 else readReg cpu b) + fromIntegral disp
+    checkVllLine "VSTL" a vlen
+    let n = fromIntegral vlen :: Int
+        bytes = vToBytes (readVReg cpu v)
+        step c (k, byte) =
+          c{cpuMem = Map.insert (a + fromIntegral k) byte (cpuMem c)}
+        cpu' = foldl step cpu (zip [0 .. n - 1] bytes)
+    Right (advance cpu')
+  MWFADB d a b m ->
+    if m > 7
+      then Left ("s390x: unmodelled WFADB M6 " ++ show m)
+      else
+        let (aHi, aLo) = readVReg cpu a
+            (bHi, _) = readVReg cpu b
+            hi = castDoubleToWord64 (castWord64ToDouble aHi + castWord64ToDouble bHi)
+        in Right (advance (writeVReg cpu d (hi, aLo)))
+  MWFMSB d a b c m ->
+    if m > 7
+      then Left ("s390x: unmodelled WFMSB M6 " ++ show m)
+      else
+        let (aHi, aLo) = readVReg cpu a
+            (bHi, _) = readVReg cpu b
+            (cHi, _) = readVReg cpu c
+            hi = castDoubleToWord64
+              (castWord64ToDouble aHi * castWord64ToDouble bHi - castWord64ToDouble cHi)
+        in Right (advance (writeVReg cpu d (hi, aLo)))
   MLD f disp b ->
     let a = effAddr cpu b disp
     in Right (advance (writeFReg cpu f (readMem64 cpu a)))
@@ -1168,6 +1354,17 @@ execOp prog op len cpu = case op of
   MCDFBR f r ->
     Right (advance (writeFRegDbl cpu f
       (fromIntegral (fromIntegral (readReg cpu r .&. 0xFFFFFFFF) :: Int32))))
+  MCDFBRA f r m ->
+    -- The fixed-32 to BFP-long conversion is exact, so every @M3@ in
+    -- 0..7 behaves identically; anything else is a malformed rounding
+    -- form (the encoder refuses it, the oracle traps hand bytes).
+    if m < 0 || m > 7
+      then Left ("s390x: CDFBRA unsupported M3 " ++ show m)
+      else Right (advance (writeFRegDbl cpu f
+        (fromIntegral (fromIntegral (readReg cpu r .&. 0xFFFFFFFF) :: Int32))))
+  MCGDBRA r f m -> do
+    w <- cgdbrConvert (readFRegDbl cpu f) m
+    Right (advance (writeReg cpu r w))
   MCFDBR r f m3 -> do
     w32 <- cfdbrConvert (readFRegDbl cpu f) m3
     let old = readReg cpu r

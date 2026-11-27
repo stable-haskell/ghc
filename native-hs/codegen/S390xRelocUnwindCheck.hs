@@ -114,6 +114,17 @@
 --   reversed @STMG@ ranges, unaligned @EXRL@ targets, out-of-range
 --   @EXRL@\/@CGIJ@ offsets, @EXRL@ OR-register and branch targets,
 --   corrupt @R_390_JMP_SLOT@ resolver addends and offsets).
+-- * @gSlice9@: Slice 9 vector packed\/SIMD and scalar FMA subset
+--   (@VLR@\/@VZERO@\/@VPDI@\/@VPERM@\/@VLL@\/@VSTL@\/@WFADB@\/@WFMSB@
+--   byte goldens with explicit @RXB@ extension-bit computation,
+--   @CDFBRA@\/@CGDBRA@ rounding conversions, @DW_CFA_val_offset@\/
+--   @DW_CFA_expression@ rules and the shared-CIE linked @.eh_frame@
+--   merge), oracle-executed lane arithmetic, permutes, length-directed
+--   moves and scalar FMA paths with RXB decode parity, the Slice 9
+--   vector object round trip, and fail-closed refusals (wrong RXB
+--   bits, illegal @ES >= 4@, bad rounding modes and masks, bad VLL
+--   lengths and line-straddling accesses, FDEs past the shared CIE,
+--   overlapping linked ranges, truncated vector and CFI bytes).
 --
 -- CLI: no arguments runs the suite; @--dump-good PATH@ writes the
 -- canonical good object, @--dump-tls-good PATH@ the canonical TLS
@@ -123,10 +134,12 @@
 -- @--dump-gotplt-good PATH@ the canonical @.got.plt@ lazy-binding
 -- object, @--dump-tlsie64-good PATH@ the canonical @R_390_TLS_IE64@
 -- Initial-Exec object, @--dump-tlsext-good PATH@ its provider, and
--- @--dump-pool-good PATH@ the canonical literal-pool object, and
+-- @--dump-pool-good PATH@ the canonical literal-pool object,
 -- @--dump-slice8caller-good@\/@--dump-slice8plt-good@\/
 -- @--dump-slice8tls-good PATH@ the multi-DSO caller, resolver-slot and
--- provider objects, all shared with the python triads; @--link A B@
+-- provider objects, and @--dump-slice9vec-good PATH@ the canonical
+-- Slice 9 vector object, all shared with the python triads; @--link
+-- A B@
 -- links two
 -- objects (@LINK-OK@ or @LINK-REJECT@, never a crash); any other
 -- non-flag argument is a file to classify (@VERIFY-OK@ or
@@ -228,6 +241,16 @@ runEntryV is label vregs = do
 runV :: [S390xInstr] -> String -> [(Int, (Word64, Word64))] -> Int
   -> Either String (Word64, Word64)
 runV is label vregs v = fmap (`readVReg` v) (runEntryV is label vregs)
+
+-- | Assemble @is@ at 'codeBase' and run @label@ with a GPR file and a
+-- vector-register file (Slice 9: @VLL@\/@VSTL@ take their length from
+-- a GPR).
+runEntryVL :: [S390xInstr] -> String -> [(Int, Word64)]
+  -> [(Int, (Word64, Word64))] -> Either String Cpu
+runEntryVL is label regs vregs = do
+  prog <- loadProc codeBase is
+  entry <- maybe (Left "s390x-check: no entry") Right (entryAddr prog label)
+  runProcFull prog entry regs [] [] vregs [] 0x8000 2000000
 
 -- | Assemble @is@ at 'codeBase' and run @entry@ with GPRs,
 -- access registers, and absolute data-memory seeds (@(address, byte)@
@@ -2541,6 +2564,406 @@ gSlice8 =
   ]
 
 -- ---------------------------------------------------------------------------
+-- Slice 9 vector packed/SIMD, scalar FMA and shared-CIE linked .eh_frame.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 9 caller CFI program: the register-save prologue plus a
+-- @DW_CFA_val_offset@ vector-spill rule and a @DW_CFA_expression@
+-- rule, sharing the single CIE with the callee's section. See Note
+-- [s390x shared-CIE linked eh_frame] in S390xDwarf.
+slice9ProgA, slice9ProgB :: Either String [Word8]
+slice9ProgA = do
+  base <- prologueProgram 224 [r6, r14, r15] []
+  vo <- valOffsetOp 6 16
+  ex <- expressionOp 14 [0x92, 0x02]
+  Right (base ++ vo ++ ex)
+slice9ProgB = prologueProgram 160 [r6, r14] []
+
+-- | Per-slice single-FDE sections the linker merges into one image
+-- section with a single shared CIE.
+slice9SecA, slice9SecB :: Either String [Word8]
+slice9SecA = do
+  pA <- slice9ProgA
+  Right (emitEhFrame [(0x10000, 64, pA)])
+slice9SecB = do
+  pB <- slice9ProgB
+  Right (emitEhFrame [(0x10040, 32, pB)])
+
+-- | The linked image section, or the link error.
+slice9Linked :: Either String [Word8]
+slice9Linked = do
+  secA <- slice9SecA
+  secB <- slice9SecB
+  linkEhFrame secA secB
+
+-- | Canonical Slice 9 vector object: one @VLR %v1,%v2@ plus @BCR 15,%r14@
+-- as global @vec_kernel@. Shared with @--dump-slice9vec-good@ and the
+-- python triad.
+slice9VecSpec :: RelocSpec
+slice9VecSpec = RelocSpec
+  { specText =
+      [0xE7, 0x12, 0x00, 0x00, 0x00, 0x24
+      , 0x07, 0xFE]
+  , specSyms =
+      [ SymSpec "vec_kernel" 1 2 1 0 8
+      ]
+  , specRelas =
+      []
+  }
+
+-- | The Slice 9 vector good object, or the emission error.
+slice9VecObject :: Either String B.ByteString
+slice9VecObject = emitRelocObject slice9VecSpec
+
+gSlice9 :: [Check]
+gSlice9 =
+  [ ("vlr-len", instrLen (SVLR v1 v2) == 6)
+  , ("vzero-len", instrLen (SVZERO v1) == 6)
+  , ("vpdi-len", instrLen (SVPDI v1 v2 v3 1) == 6)
+  , ("vperm-len", instrLen (SVPERM v1 v2 v3 v4) == 6)
+  , ("vll-len", instrLen (SVLL v1 r2 0 r3) == 6)
+  , ("vstl-len", instrLen (SVSTL v1 r2 0 r3) == 6)
+  , ("wfadb-len", instrLen (SWFADB v1 v2 v3 5) == 6)
+  , ("wfmsb-len", instrLen (SWFMSB v1 v2 v3 v4 5) == 6)
+  , ("cdfbra-len", instrLen (SCDFBRA f6 r9 5) == 4)
+  , ("cgdbra-len", instrLen (SCGDBRA r9 f6 5) == 4)
+  , ("vlr-golden",
+      fmap progBytes (loadProc codeBase [SVLR v1 v2])
+        == Right [0xE7, 0x12, 0x00, 0x00, 0x00, 0x24])
+  , ("vlr-ext-golden",
+      -- @v17@ sets RXB bit 3, @v20@ sets bit 2: @RXB=0x0C@.
+      fmap progBytes (loadProc codeBase [SVLR v17 v20])
+        == Right [0xE7, 0x14, 0x00, 0x00, 0x0C, 0x24])
+  , ("vzero-golden",
+      fmap progBytes (loadProc codeBase [SVZERO v21])
+        == Right [0xE7, 0x50, 0x00, 0x00, 0x08, 0x65])
+  , ("vpdi-golden",
+      -- The @ES@ selector rides in the M5 slot (byte 2 low nibble);
+      -- the M6 nibble stays zero.
+      fmap progBytes (loadProc codeBase [SVPDI v1 v2 v3 1])
+        == Right [0xE7, 0x12, 0x31, 0x00, 0x00, 0x84])
+  , ("vperm-golden",
+      fmap progBytes (loadProc codeBase [SVPERM v1 v2 v3 v4])
+        == Right [0xE7, 0x12, 0x34, 0x00, 0x00, 0x8C])
+  , ("vperm-ext-golden",
+      -- Four high registers set all four RXB bits: @RXB=0x0F@, the
+      -- only form where bit 0 is legitimate (@v4x@).
+      fmap progBytes (loadProc codeBase [SVPERM v17 v18 v19 v20])
+        == Right [0xE7, 0x12, 0x34, 0x00, 0x0F, 0x8C])
+  , ("vll-golden",
+      fmap progBytes (loadProc codeBase [SVLL v1 r2 32 r3])
+        == Right [0xE7, 0x12, 0x30, 0x20, 0x00, 0x12])
+  , ("vstl-golden",
+      fmap progBytes (loadProc codeBase [SVSTL v17 r2 32 r3])
+        == Right [0xE7, 0x12, 0x30, 0x20, 0x08, 0x13])
+  , ("wfadb-golden",
+      fmap progBytes (loadProc codeBase [SWFADB v1 v2 v3 5])
+        == Right [0xE7, 0x12, 0x30, 0x00, 0x50, 0xE5])
+  , ("wfmsb-golden",
+      fmap progBytes (loadProc codeBase [SWFMSB v1 v2 v3 v4 5])
+        == Right [0xE7, 0x12, 0x34, 0x05, 0x00, 0xE2])
+  , ("cdfbra-golden",
+      fmap progBytes (loadProc codeBase [SCDFBRA f6 r9 5])
+        == Right [0xB3, 0x95, 0x50, 0x69])
+  , ("cgdbra-golden",
+      fmap progBytes (loadProc codeBase [SCGDBRA r9 f6 5])
+        == Right [0xB3, 0xA9, 0x50, 0x69])
+  , ("rxbfor-low", rxbFor [v0, v1, v2, v3] == 0)
+  , ("rxbfor-high", rxbFor [v17, v18, v19, v20] == 15)
+  , ("rxbfor-mixed", rxbFor [v1, v17, v20] == 6)
+  , ("rxbfor-single",
+      rxbFor [v16] == 8 && rxbFor [v0] == 0 && rxbFor [] == 0)
+  , ("rxb-parity-ok",
+      checkRxbParity [v1, v17, v20] 6 == Right ()
+      && checkRxbParity [v17, v18, v19, v20] 15 == Right ())
+  , ("vlr-exec",
+      runV [SLabel "go", SVLR v1 v2, SBR r14] "go"
+        [(2, (0x1122334455667788, 0x99AABBCCDDEEFF00))] 1
+        == Right (0x1122334455667788, 0x99AABBCCDDEEFF00))
+  , ("vlr-ext-exec",
+      -- The copy lands in @%v17@: RXB bit 3 decodes to the fifth
+      -- vector bit at execution time.
+      runV [SLabel "go", SVLR v17 v2, SBR r14] "go"
+        [(2, (0xDEADBEEF01234567, 0x89ABCDEF76543210))] 17
+        == Right (0xDEADBEEF01234567, 0x89ABCDEF76543210))
+  , ("vzero-exec",
+      runV [SLabel "go", SVZERO v1, SBR r14] "go"
+        [(1, (0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF))] 1
+        == Right (0, 0))
+  , ("vpdi-exec",
+      -- @ES=2@ selects @(aHi, bHi)@.
+      runV [SLabel "go", SVPDI v1 v2 v3 2, SBR r14] "go"
+        [(2, (0x1111111111111111, 0x2222222222222222))
+        , (3, (0x3333333333333333, 0x4444444444444444))] 1
+        == Right (0x1111111111111111, 0x3333333333333333))
+  , ("vperm-id-exec",
+      -- Identity indices rebuild @a@ byte for byte.
+      runV [SLabel "go", SVPERM v1 v2 v3 v4, SBR r14] "go"
+        [(2, (0x0001020304050607, 0x08090A0B0C0D0E0F))
+        , (3, (0x1011121314151617, 0x18191A1B1C1D1E1F))
+        , (4, (0x0001020304050607, 0x08090A0B0C0D0E0F))] 1
+        == Right (0x0001020304050607, 0x08090A0B0C0D0E0F))
+  , ("vperm-swap-exec",
+      -- Indices @16..31@ select the whole second source.
+      runV [SLabel "go", SVPERM v1 v2 v3 v4, SBR r14] "go"
+        [(2, (0x0001020304050607, 0x08090A0B0C0D0E0F))
+        , (3, (0x1011121314151617, 0x18191A1B1C1D1E1F))
+        , (4, (0x1011121314151617, 0x18191A1B1C1D1E1F))] 1
+        == Right (0x1011121314151617, 0x18191A1B1C1D1E1F))
+  , ("vll-vstl-roundtrip",
+      fmap (`readVReg` 2)
+        (runEntryVL
+          [SLabel "go", SVSTL v1 r2 0 r6, SVLL v2 r2 0 r6, SBR r14] "go"
+          [(2, 16), (6, 0x9000)]
+          [(1, (0x1122334455667788, 0x99AABBCCDDEEFF00))])
+        == Right (0x1122334455667788, 0x99AABBCCDDEEFF00))
+  , ("vll-partial-exec",
+      -- A 5-byte load takes the first five big-endian bytes
+      -- (@0x11,0x22,0x33,0x44,0x55@); the rest stays zero.
+      fmap (`readVReg` 2)
+        (runEntryVL
+          [SLabel "go", SVSTL v1 r2 0 r6, SVLL v2 r3 0 r6, SBR r14] "go"
+          [(2, 16), (3, 5), (6, 0x9000)]
+          [(1, (0x1122334455667788, 0x99AABBCCDDEEFF00))])
+        == Right (0x1122334455000000, 0))
+  , ("wfadb-exec",
+      -- Scalar add on lane 0 (@1.5 + 2.0 = 3.5@); lane 1 passes
+      -- the first source through.
+      runV [SLabel "go", SWFADB v1 v2 v3 5, SBR r14] "go"
+        [ (2, (castDoubleToWord64 1.5, castDoubleToWord64 7.25))
+        , (3, (castDoubleToWord64 2.0, castDoubleToWord64 9.5))] 1
+        == Right (castDoubleToWord64 3.5, castDoubleToWord64 7.25))
+  , ("wfmsb-exec",
+      -- Scalar multiply-subtract on lane 0 (@2*3-1 = 5@); lane 1
+      -- passes the first source through.
+      runV [SLabel "go", SWFMSB v1 v2 v3 v4 5, SBR r14] "go"
+        [ (2, (castDoubleToWord64 2.0, castDoubleToWord64 7.25))
+        , (3, (castDoubleToWord64 3.0, castDoubleToWord64 0.0))
+        , (4, (castDoubleToWord64 1.0, castDoubleToWord64 0.0))] 1
+        == Right (castDoubleToWord64 5.0, castDoubleToWord64 7.25))
+  , ("cdfbra-exec",
+      runF [SLabel "go", SCDFBRA f6 r2 5, SBR r14] "go" [(2, 42)] [] 6
+        == Right (castDoubleToWord64 42.0))
+  , ("cdfbra-exec-neg",
+      runF [SLabel "go", SCDFBRA f6 r2 5, SBR r14] "go"
+        [(2, 0xFFFFFFFFFFFFFFFF)] [] 6
+        == Right (castDoubleToWord64 (-1.0)))
+  , ("cgdbra-exec",
+      runRF [SLabel "go", SCGDBRA r2 f6 5, SBR r14] "go" [(2, 0)]
+        [(6, castDoubleToWord64 3.75)] 2
+        == Right 3)
+  , ("vlr-rxb-parity",
+      -- Encode-decode round trip: the extension bits decode back to
+      -- the registers the encoder named.
+      case loadProc codeBase [SLabel "go", SVLR v17 v20, SBR r14] of
+        Right prog -> case entryAddr prog "go" of
+          Nothing -> False
+          Just entry ->
+            decodeAt (progCode prog) entry == Right (MVLR 17 20, 6)
+        Left _ -> False)
+  , ("vperm-rxb-parity",
+      case loadProc codeBase [SLabel "go", SVPERM v17 v18 v19 v20, SBR r14] of
+        Right prog -> case entryAddr prog "go" of
+          Nothing -> False
+          Just entry ->
+            decodeAt (progCode prog) entry == Right (MVPERM 17 18 19 20, 6)
+        Left _ -> False)
+  , ("bra-decode",
+      case loadProc codeBase [SLabel "go", SCDFBRA f6 r9 5, SBR r14] of
+        Right prog -> case entryAddr prog "go" of
+          Nothing -> False
+          Just entry ->
+            decodeAt (progCode prog) entry == Right (MCDFBRA 6 9 5, 4)
+        Left _ -> False)
+  , ("valoff-op",
+      valOffsetOp 6 16 == Right [0x14, 0x06, 0x10])
+  , ("expr-op",
+      expressionOp 14 [0x92, 0x02] == Right [0x10, 0x0E, 0x02, 0x92, 0x02])
+  , ("slice9-extra-ops",
+      fmap decodeExtraOps slice9ProgA
+        == Right (Right ([(6, 16)], [(14, [0x92, 0x02])])))
+  , ("slice9-prog-still-decodes",
+      fmap decodeProgram slice9ProgA
+        == Right (Right (224, [(6, 22), (14, 14), (15, 13)])))
+  , ("slice9-link",
+      case slice9Linked of
+        Right merged ->
+          verifyLinkedEhFrame 0x10000 0x60 merged
+            == Right [(0x10000, 64), (0x10040, 32)]
+        Left _ -> False)
+  , ("slice9-link-order",
+      -- Linking is order-independent: the merge sorts by location.
+      case (slice9SecA, slice9SecB) of
+        (Right secA, Right secB) ->
+          linkEhFrame secB secA == linkEhFrame secA secB
+        _ -> False)
+  , ("slice9-multifde-restore",
+      case slice9Linked of
+        Right merged -> verifyMultiFdeRestore 0x10000 0x60 merged
+          == Right
+            [ (0x10000, (224, [(6, 22), (14, 14), (15, 13)]))
+            , (0x10040, (160, [(6, 14), (14, 6)]))
+            ]
+        Left _ -> False)
+  , ("vecobj-verifies",
+      fmap verifyRelocObject slice9VecObject
+        == Right (Right (RelocSummary 8 64 1 0)))
+  , ("vecobj-extract",
+      fmap extractLinkUnit slice9VecObject
+        == Right (Right (LinkUnit 8 [LinkSym "vec_kernel" 1 1 0] [])))
+  , ("vecobj-dup-link",
+      case slice9VecObject of
+        Right vec -> linkRelocObjects [vec, vec]
+          `failsWith` "duplicate global symbol `vec_kernel`"
+        _ -> False)
+  , ("neg-vlr-badreg",
+      encodeInstr (SVLR (VReg 32) v0) == Nothing
+      && encodeInstr (SVLR v0 (VReg 33)) == Nothing)
+  , ("neg-vzero-badreg",
+      encodeInstr (SVZERO (VReg 32)) == Nothing)
+  , ("neg-vpdi-es",
+      encodeInstr (SVPDI v1 v2 v3 4) == Nothing
+      && encodeInstr (SVPDI v1 v2 v3 16) == Nothing
+      && encodeInstr (SVPDI v1 v2 v3 (-1)) == Nothing)
+  , ("neg-vpdi-badreg",
+      encodeInstr (SVPDI v1 v2 (VReg 32) 1) == Nothing)
+  , ("neg-vpdi-es-sim",
+      runBytes [0xE7, 0x12, 0x34, 0x00, 0x00, 0x84]
+        `failsWith` "bad VPDI element size")
+  , ("neg-vpdi-m6-sim",
+      runBytes [0xE7, 0x12, 0x31, 0x00, 0x10, 0x84]
+        `failsWith` "bad VRR-c M6")
+  , ("neg-vpdi-m5-sim",
+      runBytes [0xE7, 0x12, 0x31, 0x01, 0x00, 0x84]
+        `failsWith` "bad VRR-c M5")
+  , ("neg-wfadb-m",
+      encodeInstr (SWFADB v1 v2 v3 8) == Nothing
+      && encodeInstr (SWFADB v1 v2 v3 (-1)) == Nothing)
+  , ("neg-wfadb-m-sim",
+      runBytes [0xE7, 0x12, 0x30, 0x00, 0x80, 0xE5]
+        `failsWith` "unmodelled WFADB M6")
+  , ("neg-wfmsb-m",
+      encodeInstr (SWFMSB v1 v2 v3 v4 8) == Nothing)
+  , ("neg-wfmsb-m-sim",
+      runBytes [0xE7, 0x12, 0x34, 0x08, 0x00, 0xE2]
+        `failsWith` "unmodelled WFMSB M6")
+  , ("neg-vperm-m6-sim",
+      runBytes [0xE7, 0x12, 0x34, 0x01, 0x00, 0x8C]
+        `failsWith` "bad VPERM M6")
+  , ("neg-vperm-badreg",
+      encodeInstr (SVPERM v1 v2 v3 (VReg 40)) == Nothing)
+  , ("neg-rxb-hi",
+      checkRxbParity [v16] 0 `failsWith` "wrong RXB bit")
+  , ("neg-rxb-lo",
+      checkRxbParity [v0] 8 `failsWith` "wrong RXB bit")
+  , ("neg-rxb-reserved",
+      checkRxbParity [v1, v2, v3] 1 `failsWith` "wrong RXB bit")
+  , ("neg-rxb-range",
+      checkRxbParity [v1] 16 `failsWith` "out of range")
+  , ("neg-rxb-many",
+      checkRxbParity [v1, v2, v3, v4, v5] 0
+        `failsWith` "too many vector operands")
+  , ("neg-vll-length-sim",
+      runEntryVL [SLabel "go", SVLL v1 r2 0 r6, SBR r14] "go"
+        [(2, 17), (6, 0x9000)] []
+        `failsWith` "bad VLL length")
+  , ("neg-vll-misaligned-sim",
+      runEntryVL [SLabel "go", SVLL v1 r2 0 r6, SBR r14] "go"
+        [(2, 16), (6, 0x9001)] []
+        `failsWith` "misaligned VLL access")
+  , ("neg-vstl-length-sim",
+      runEntryVL [SLabel "go", SVSTL v1 r2 0 r6, SBR r14] "go"
+        [(2, 17), (6, 0x9000)] [(1, (1, 2))]
+        `failsWith` "bad VSTL length")
+  , ("neg-vstl-misaligned-sim",
+      runEntryVL [SLabel "go", SVSTL v1 r2 0 r6, SBR r14] "go"
+        [(2, 16), (6, 0x9009)] [(1, (1, 2))]
+        `failsWith` "misaligned VSTL access")
+  , ("neg-vll-vrx-mask",
+      runBytes [0xE7, 0x12, 0x30, 0x20, 0x10, 0x12]
+        `failsWith` "bad VRX mask")
+  , ("neg-vll-rxb",
+      runBytes [0xE7, 0x12, 0x30, 0x20, 0x01, 0x12]
+        `failsWith` "bad RXB")
+  , ("neg-vll-trunc",
+      runBytes [0xE7, 0x12, 0x30]
+        `failsWith` "fetch outside code")
+  , ("neg-vrra-field",
+      runBytes [0xE7, 0x12, 0x01, 0x00, 0x00, 0x24]
+        `failsWith` "bad VRR-a field")
+  , ("neg-vrra-m5",
+      runBytes [0xE7, 0x12, 0x00, 0x01, 0x00, 0x24]
+        `failsWith` "bad VRR-a M5")
+  , ("neg-vzero-field",
+      runBytes [0xE7, 0x01, 0x00, 0x00, 0x00, 0x65]
+        `failsWith` "bad VZERO field")
+  , ("neg-bra-mask",
+      runBytes [0xB3, 0x95, 0x51, 0x69]
+        `failsWith` "bad BRA mask")
+  , ("neg-bra-mask-a9",
+      runBytes [0xB3, 0xA9, 0x5F, 0x69]
+        `failsWith` "bad BRA mask")
+  , ("neg-bra-m3-enc",
+      encodeInstr (SCDFBRA f0 r2 8) == Nothing
+      && encodeInstr (SCGDBRA r2 f6 8) == Nothing
+      && encodeInstr (SCDFBRA f0 r2 (-1)) == Nothing)
+  , ("neg-bra-m3-sim",
+      runBytes [0xB3, 0x95, 0x90, 0x69]
+        `failsWith` "unsupported M3")
+  , ("neg-bra-m3-sim-a9",
+      runBytes [0xB3, 0xA9, 0x10, 0x69]
+        `failsWith` "unsupported M3")
+  , ("neg-valoff-misaligned",
+      valOffsetOp 6 4 `failsWith` "multiple of 8")
+  , ("neg-valoff-range",
+      valOffsetOp 6 0x100008 `failsWith` "out of range")
+  , ("neg-expr-empty",
+      expressionOp 6 [] `failsWith` "empty DWARF expression")
+  , ("neg-expr-long",
+      expressionOp 6 (replicate 33 0) `failsWith` "too long")
+  , ("neg-valoff-unaligned-verify",
+      checkProgram [0x0C, 0x0F, 0xE0, 0x01, 0x14, 0x06, 0x04]
+        `failsWith` "multiple of 8")
+  , ("neg-expr-trunc",
+      checkProgram [0x0C, 0x0F, 0xE0, 0x01, 0x10, 0x0E]
+        `failsWith` "truncated")
+  , ("neg-link-cie-mismatch",
+      case (slice9SecA, slice9SecB) of
+        (Right secA, Right secB) ->
+          let badB = take 8 secB ++ [2] ++ drop 9 secB
+          in linkEhFrame secA badB `failsWith` "CIE mismatch"
+        _ -> False)
+  , ("neg-link-overlap",
+      case (slice9ProgA, slice9ProgB) of
+        (Right pA, Right pB) ->
+          linkEhFrame
+            (emitEhFrame [(0x10000, 64, pA)])
+            (emitEhFrame [(0x10020, 32, pB)])
+            `failsWith` "overlapping"
+        _ -> False)
+  , ("neg-link-fde-ptr",
+      case (slice9SecA, slice9SecB) of
+        (Right secA, Right secB) ->
+          let badB = take 23 secB ++ [1] ++ drop 24 secB
+          in linkEhFrame secA badB
+            `failsWith` "past shared CIE bounds"
+        _ -> False)
+  , ("neg-verify-linked-ptr",
+      case slice9SecB of
+        Right secB ->
+          let badB = take 23 secB ++ [1] ++ drop 24 secB
+          in verifyLinkedEhFrame 0x10000 0x60 badB
+            `failsWith` "past shared CIE bounds"
+        _ -> False)
+  , ("neg-link-trunc",
+      case slice9SecB of
+        Right secB ->
+          linkEhFrame [0x00, 0x00, 0x00, 0x04] secB
+            `failsWith` "truncated"
+        _ -> False)
+  ]
+
+-- ---------------------------------------------------------------------------
 -- File classification mode.
 -- ---------------------------------------------------------------------------
 
@@ -2626,6 +3049,17 @@ dumpGotpltGood path = case gotpltGoodObject of
     putStrLn ("DUMP-OK " ++ path)
     return True
 
+-- | Write the canonical Slice 9 vector object for the python triad.
+dumpSlice9VecGood :: FilePath -> IO Bool
+dumpSlice9VecGood path = case slice9VecObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-slice9vec-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
 -- | Link two object files on stdout: @LINK-OK@ with the summary, or
 -- @LINK-REJECT@ with the first linker complaint. Never crashes:
 -- unreadable files classify as rejects.
@@ -2654,6 +3088,7 @@ allChecks = gRelocNumbers ++ gAtomic ++ gTLS ++ gVector
   ++ gVec6 ++ gCasPlt
   ++ gTlsAr ++ gCond ++ gPool
   ++ gSlice8
+  ++ gSlice9
 
 runSuite :: IO Bool
 runSuite = do
@@ -2709,10 +3144,13 @@ main = do
     ("--dump-slice8tls-good" : path : _) -> do
       ok <- dumpSlice8TlsGood path
       if ok then return () else exitFailure
+    ("--dump-slice9vec-good" : path : _) -> do
+      ok <- dumpSlice9VecGood path
+      if ok then return () else exitFailure
     ("--link" : a : b : _) -> linkFiles a b
     _ -> if any ("--" `isPrefixOf`) args
       then do
-        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good/--dump-plt-good/--dump-caller-good/--dump-callee-good/--dump-gotplt-good/--dump-extfn-good/--dump-tlsie64-good/--dump-tlsext-good/--dump-pool-good/--dump-slice8caller-good/--dump-slice8plt-good/--dump-slice8tls-good/--link are supported)"
+        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good/--dump-plt-good/--dump-caller-good/--dump-callee-good/--dump-gotplt-good/--dump-extfn-good/--dump-tlsie64-good/--dump-tlsext-good/--dump-pool-good/--dump-slice8caller-good/--dump-slice8plt-good/--dump-slice8tls-good/--dump-slice9vec-good/--link are supported)"
         exitFailure
       else case args of
         [] -> do

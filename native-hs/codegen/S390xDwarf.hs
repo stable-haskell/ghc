@@ -24,6 +24,14 @@
 -- the fail-closed gate (truncation, bad CIE constants, FDEs outside
 -- @.text@, unsorted or overlapping ranges, malformed CFI programs).
 -- See Note [s390x CFI contract] for the rationale.
+--
+-- Slice 9 adds @DW_CFA_val_offset@ ('valOffsetOp') and
+-- @DW_CFA_expression@ ('expressionOp') rules for vector spill slots the
+-- factored @offset_sf@ form cannot name, plus the linked multi-object
+-- path: 'linkEhFrame' merges per-slice @.eh_frame@ sections that share
+-- the single leading CIE, and 'verifyLinkedEhFrame' verifies the merge
+-- with FDE CIE-pointer bounds checked against that shared CIE.
+-- See Note [s390x shared-CIE linked eh_frame].
 module S390xDwarf
   ( codeAlignFactor
   , dataAlignFactor
@@ -35,18 +43,24 @@ module S390xDwarf
   , frameProgram
   , prologueProgram
   , variadicPrologueProgram
+  , valOffsetOp
+  , expressionOp
+  , decodeExtraOps
   , cieRecord
   , fdeRecord
   , emitEhFrame
   , verifyEhFrame
+  , linkEhFrame
+  , verifyLinkedEhFrame
   , decodeProgram
+  , checkProgram
   , checkFrameRestore
   , verifyMultiFdeRestore
   ) where
 
 import Data.Bits (shiftL, shiftR, testBit, (.&.), (.|.))
 import Data.Int (Int64)
-import Data.List (nub)
+import Data.List (nub, sortBy)
 import Data.Word (Word8, Word32, Word64)
 
 import S390xBinaryEncode
@@ -258,6 +272,111 @@ variadicPrologueProgram frameSize = do
     rule col off =
       0x11 : encodeUleb col ++ encodeSleb (fromIntegral (off `div` (-8)))
 
+-- | @DW_CFA_val_offset@ rule: @DW_CFA_val_offset col, off@
+-- (opcode @0x14@, both operands ULEB128). The offset is a plain byte
+-- offset, not factored: the subset requires an 8-aligned offset within
+-- 1 MiB so the rule always names a stack slot. Fails closed on
+-- misaligned or out-of-range offsets.
+valOffsetOp :: Word64 -> Word64 -> Either String [Word8]
+valOffsetOp col off
+  | off `mod` 8 /= 0 =
+      Left "s390x-dwarf: DW_CFA_val_offset not a multiple of 8"
+  | off > 0x100000 =
+      Left "s390x-dwarf: DW_CFA_val_offset out of range"
+  | otherwise = Right (0x14 : encodeUleb col ++ encodeUleb off)
+
+-- | @DW_CFA_expression@ rule: @DW_CFA_expression col, block@ (opcode
+-- @0x10@, ULEB128 column, ULEB128 block length, block bytes). The
+-- subset caps the block at 32 bytes so every expression in an FDE
+-- program stays auditable. Fails closed on empty or oversized blocks.
+expressionOp :: Word64 -> [Word8] -> Either String [Word8]
+expressionOp col blk
+  | null blk = Left "s390x-dwarf: empty DWARF expression block"
+  | length blk > 32 =
+      Left "s390x-dwarf: DWARF expression block too long"
+  | otherwise =
+      Right (0x10 : encodeUleb col ++ encodeUleb (fromIntegral (length blk)) ++ blk)
+
+-- | Decode the @DW_CFA_val_offset@ and @DW_CFA_expression@ rules of one
+-- FDE program, returning the @(column, offset)@ pairs and the
+-- @(column, block)@ pairs. Every other opcode the emitter produces is
+-- skipped; anything 'checkProgram' refuses fails closed here too.
+decodeExtraOps :: [Word8] -> Either String ([(Word64, Word64)], [(Word64, [Word8])])
+decodeExtraOps prog = do
+  checkProgram prog
+  case prog of
+    (0x0C : rest) -> do
+      (_, n1) <- decodeUleb rest
+      let r1 = drop n1 rest
+      (_, n2) <- decodeUleb r1
+      walk (drop n2 r1) [] []
+    _ -> Left "s390x-dwarf: FDE program must open with DW_CFA_def_cfa"
+  where
+    walk :: [Word8] -> [(Word64, Word64)] -> [(Word64, [Word8])]
+      -> Either String ([(Word64, Word64)], [(Word64, [Word8])])
+    walk [] vals exprs = Right (reverse vals, reverse exprs)
+    walk (0x00 : bs) vals exprs = walk bs vals exprs
+    walk (0x0E : bs) vals exprs = do
+      (_, n) <- decodeUleb bs
+      walk (drop n bs) vals exprs
+    walk (0x11 : bs) vals exprs = do
+      (_, n1) <- decodeUleb bs
+      (_, n2) <- decodeSleb (drop n1 bs)
+      walk (drop (n1 + n2) bs) vals exprs
+    walk (0x14 : bs) vals exprs = do
+      (col, n1) <- decodeUleb bs
+      let r1 = drop n1 bs
+      (off, n2) <- decodeUleb r1
+      if off `mod` 8 /= 0
+        then Left "s390x-dwarf: DW_CFA_val_offset not a multiple of 8"
+        else Right ()
+      if off > 0x100000
+        then Left "s390x-dwarf: DW_CFA_val_offset out of range"
+        else Right ()
+      walk (drop n2 r1) ((col, off) : vals) exprs
+    walk (0x10 : bs) vals exprs = do
+      (col, n1) <- decodeUleb bs
+      let r1 = drop n1 bs
+      (len, n2) <- decodeUleb r1
+      let blk = drop n2 r1
+      if len > 32
+        then Left "s390x-dwarf: DWARF expression block too long"
+        else Right ()
+      if toInteger (length blk) < toInteger len
+        then Left "s390x-dwarf: truncated DWARF expression"
+        else Right ()
+      let (taken, _) = splitAt (fromIntegral len) blk
+      if null taken
+        then Left "s390x-dwarf: empty DWARF expression block"
+        else Right ()
+      walk (drop (fromIntegral len) blk) vals ((col, taken) : exprs)
+    walk (b : bs) vals exprs
+      | b .&. 0xC0 == 0x40 = walk bs vals exprs
+      | b .&. 0xC0 == 0x80 = do
+          (_, n) <- decodeUleb bs
+          walk (drop n bs) vals exprs
+      | otherwise = Left "s390x-dwarf: unknown CFI opcode"
+
+-- Note [s390x shared-CIE linked eh_frame]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every NCG object slice carries its own @.eh_frame@ section with the
+-- same single leading CIE ('cieRecord' is fully determined: version 1,
+-- empty augmentation, our three constants, all-@nop@ padding, so any
+-- two valid CIEs are byte-identical). Linking merges the slices into
+-- one image section that keeps exactly one copy of that shared CIE
+-- followed by every slice's FDEs in ascending location order. The
+-- merge is only sound when both inputs parse, both CIEs match, every
+-- FDE's CIE pointer names the shared CIE (offset @0@; anything else
+-- points past it and fails closed instead of unwinding against the
+-- wrong augmentation), and the combined location ranges are disjoint
+-- (overlapping @.text@ ranges from two slices are a section-layout
+-- bug, not a mergeable table). 'linkEhFrame' pins exactly that shape;
+-- 'verifyLinkedEhFrame' re-checks the CIE-pointer bound and delegates
+-- the @.text@ span, ordering and program checks to 'verifyEhFrame'.
+-- This Note is the unwind half of the Slice 9 codegen Note (See Note
+-- [s390x Slice 9 vector packed extension] in S390xBinaryEncode) and is
+-- referenced by the Slice 9 checks in S390xRelocUnwindCheck.
+
 -- | The single CIE record (length prefix included). Content is the
 -- 4-byte zero id, version @1@, empty augmentation, the three
 -- alignment\/column factors, and @DW_CFA_nop@ padding. Padding makes
@@ -418,10 +537,14 @@ checkProgram (0x0C : rest) = do
 checkProgram _ = Left "s390x-dwarf: FDE program must open with DW_CFA_def_cfa"
 
 -- | Check the opcodes after the opening @DW_CFA_def_cfa@: @nop@,
--- factored @advance_loc@\/@offset@, @def_cfa_offset@, and
--- @offset_extended_sf@. Anything else — including the multi-byte
+-- factored @advance_loc@\/@offset@, @def_cfa_offset@,
+-- @offset_extended_sf@, @val_offset@ (@0x14@) and @expression@
+-- (@0x10@). Anything else — including the multi-byte
 -- @advance_loc1\/2\/4@ forms our emitter never produces — fails
--- closed so an unverifiable program cannot pass.
+-- closed so an unverifiable program cannot pass. The @val_offset@
+-- offset keeps the emission bound (8-aligned, within 1 MiB) and the
+-- @expression@ block keeps the emission cap (1..32 bytes); anything
+-- else fails closed here instead of entering the unwind tables.
 checkRest :: [Word8] -> Either String ()
 checkRest [] = Right ()
 checkRest (b : bs)
@@ -434,6 +557,32 @@ checkRest (b : bs)
       let r1 = drop n1 bs
       (_, n2) <- decodeSleb r1
       checkRest (drop n2 r1)
+  | b == 0x14 = do
+      (_, n1) <- decodeUleb bs
+      let r1 = drop n1 bs
+      (off, n2) <- decodeUleb r1
+      if off `mod` 8 /= 0
+        then Left "s390x-dwarf: DW_CFA_val_offset not a multiple of 8"
+        else Right ()
+      if off > 0x100000
+        then Left "s390x-dwarf: DW_CFA_val_offset out of range"
+        else Right ()
+      checkRest (drop n2 r1)
+  | b == 0x10 = do
+      (_, n1) <- decodeUleb bs
+      let r1 = drop n1 bs
+      (len, n2) <- decodeUleb r1
+      let blk = drop n2 r1
+      if len > 32
+        then Left "s390x-dwarf: DWARF expression block too long"
+        else Right ()
+      if toInteger (length blk) < toInteger len
+        then Left "s390x-dwarf: truncated DWARF expression"
+        else Right ()
+      if len == 0
+        then Left "s390x-dwarf: empty DWARF expression block"
+        else Right ()
+      checkRest (drop (fromIntegral len) blk)
   | b .&. 0xC0 == 0x40 = checkRest bs
   | b .&. 0xC0 == 0x80 = do
       (_, n) <- decodeUleb bs
@@ -572,6 +721,19 @@ decodeProgram prog = do
       let r1 = drop n1 bs
       (off, n2) <- decodeSleb r1
       fmap (\(rs, t) -> ((col, off) : rs, t)) (decodeRules (drop n2 r1))
+    -- @val_offset@ and @expression@ rules are not factored offsets, so
+    -- 'decodeProgram' skips them (their bounds are already pinned by
+    -- 'checkProgram'); 'decodeExtraOps' decodes them explicitly.
+    decodeRules (0x14 : bs) = do
+      (_, n1) <- decodeUleb bs
+      let r1 = drop n1 bs
+      (_, n2) <- decodeUleb r1
+      decodeRules (drop n2 r1)
+    decodeRules (0x10 : bs) = do
+      (_, n1) <- decodeUleb bs
+      let r1 = drop n1 bs
+      (len, n2) <- decodeUleb r1
+      decodeRules (drop (fromIntegral len + n2) r1)
     decodeRules (b : bs)
       | b .&. 0xC0 == 0x40 = decodeRules bs
       | b .&. 0xC0 == 0x80 = do
@@ -634,3 +796,76 @@ verifyMultiFdeRestore textBase textLen bytes = do
     -- Defensive: 'splitOne' only yields FDEs past the first record.
     checkFdeProg (RawCie _) =
       Left "s390x-dwarf: multiple CIEs not supported"
+
+-- | Split a section into its CIE payload and its FDE @(CIE
+-- pointer, body)@ pairs. Fails closed on a missing CIE or on a second
+-- CIE.
+splitCieFdes :: [RawRec] -> Either String ([Word8], [(Word32, [Word8])])
+splitCieFdes (RawCie cie : rest) = do
+  bodies <- mapM requireFde rest
+  Right (cie, bodies)
+  where
+    requireFde :: RawRec -> Either String (Word32, [Word8])
+    requireFde (RawFde ptr body) = Right (ptr, body)
+    -- Defensive: 'splitOne' only yields FDEs past the first record.
+    requireFde (RawCie _) = Left "s390x-dwarf: multiple CIEs not supported"
+splitCieFdes _ = Left "s390x-dwarf: first record is not a CIE"
+
+-- | Merge two per-slice @.eh_frame@ sections that share the single
+-- leading CIE into one section: one copy of the shared CIE followed
+-- by every FDE in ascending location order. Fails closed on
+-- unparseable input, on CIE mismatches, on FDE CIE pointers that name
+-- anything but the shared CIE (offset @0@), and on overlapping FDE
+-- ranges across the two slices. See Note [s390x shared-CIE linked
+-- eh_frame].
+linkEhFrame :: [Word8] -> [Word8] -> Either String [Word8]
+linkEhFrame secA secB = do
+  recsA <- splitRecords secA
+  recsB <- splitRecords secB
+  (cieA, fdesA) <- splitCieFdes recsA
+  (cieB, fdesB) <- splitCieFdes recsB
+  if cieA /= cieB
+    then Left "s390x-dwarf: linked .eh_frame CIE mismatch"
+    else Right ()
+  mapM_ checkPtr (map fst (fdesA ++ fdesB))
+  triples <- mapM bodyTriple (map snd (fdesA ++ fdesB))
+  let ordered = sortBy cmpLoc triples
+  checkOrder [(loc, range) | (loc, range, _) <- ordered]
+  Right (emitEhFrame ordered)
+  where
+    checkPtr :: Word32 -> Either String ()
+    checkPtr ptr
+      | ptr /= 0 =
+          Left "s390x-dwarf: FDE CIE pointer past shared CIE bounds"
+      | otherwise = Right ()
+    bodyTriple :: [Word8] -> Either String (Word64, Word64, [Word8])
+    bodyTriple body = do
+      if length body < 16
+        then Left "s390x-dwarf: truncated FDE header"
+        else Right ()
+      let loc = bytesToWord64 (take 8 body)
+          range = bytesToWord64 (take 8 (drop 8 body))
+      if range == 0
+        then Left "s390x-dwarf: empty FDE range"
+        else Right ()
+      Right (loc, range, drop 16 body)
+    cmpLoc :: (Word64, Word64, [Word8]) -> (Word64, Word64, [Word8]) -> Ordering
+    cmpLoc (a, _, _) (b, _, _) = compare a b
+
+-- | Verify a linked @.eh_frame@ section against the @.text@ span:
+-- every FDE's CIE pointer must name the shared leading CIE (offset
+-- @0@; anything else points past it), then the whole section verifies
+-- with 'verifyEhFrame'. See Note [s390x shared-CIE linked eh_frame].
+verifyLinkedEhFrame :: Word64 -> Word64 -> [Word8]
+  -> Either String [(Word64, Word64)]
+verifyLinkedEhFrame textBase textLen bytes = do
+  recs <- splitRecords bytes
+  mapM_ checkPtr recs
+  verifyEhFrame textBase textLen bytes
+  where
+    checkPtr :: RawRec -> Either String ()
+    checkPtr (RawCie _) = Right ()
+    checkPtr (RawFde ptr _)
+      | ptr /= 0 =
+          Left "s390x-dwarf: FDE CIE pointer past shared CIE bounds"
+      | otherwise = Right ()

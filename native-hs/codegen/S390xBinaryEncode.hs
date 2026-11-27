@@ -86,6 +86,20 @@
 -- halfword field with 'SRelocAt'; the 16-bit halfword offset shares the
 -- 'halfwordReloc' range choke point with @BRC@).
 --
+-- Slice 9 adds the z/Architecture vector packed\/SIMD extension and the
+-- scalar BFP FMA\/conversion subset: @VLR@\/@VZERO@ register moves (VRR-a
+-- @E7..24@\/@E7..65@), @VPDI@ doubleword permute (VRR-c @E7..84@ with
+-- the @ES@ element-size selector 0..3), @VPERM@ byte permute (VRR-b
+-- @E7..8C@, four vector operands), @VLL@\/@VSTL@ length-directed vector
+-- load\/store (VRX @E7..12@\/@E7..13@, length in a GPR, accesses pinned
+-- inside one 16-byte line), scalar BFP-double add and
+-- multiply-subtract @WFADB@ (VRR-c @E7..E5@) and @WFMSB@ (VRR-b
+-- @E7..E2@, four vector operands), and the rounding-mode @CDFBRA@\/
+-- @CGDBRA@ conversions (RRF @B3 95@\/@B3 A9@ with @M3@ 0..7 and the
+-- @M4@ mask pinned to zero). See Note [s390x Slice 9 vector packed
+-- extension] for the formats, the explicit RXB extension-bit
+-- computation, and the fail-closed bounds.
+--
 -- Opcode provenance: IBM z/Architecture Principles of Operation,
 -- RIL-a\/RIL-b (@C0@ group: @LARL=0@, @LGFI=1@, @BRCL=4@, @BRASL=5@,
 -- @IIHF=8@, @IILF=9@), RI-a (@A7@ group: @BRC=4@, @LGHI=9@,
@@ -164,6 +178,9 @@ module S390xBinaryEncode
   , checkSiblingTailCall
   , casLoop128
   , checkLiteralAlign
+  , rxbFor
+  , checkRxbParity
+  , checkVllLine
   , tlsLETemplate
   , tlsIE64Template
   , variadicFrameMin
@@ -173,7 +190,7 @@ module S390xBinaryEncode
   , checkExrlTarget
   ) where
 
-import Data.Bits (shiftL, shiftR, (.&.))
+import Data.Bits (shiftL, shiftR, testBit, xor, (.&.))
 import Data.Int (Int32, Int64)
 import Data.Word (Word8, Word16, Word32, Word64)
 
@@ -362,6 +379,16 @@ data S390xInstr
   | SEXRL !Reg !String -- ^ @EXRL r,target@: execute one target instruction (RIL-b @C6 0D@ via @R_390_PC32DBL@)
   | SAGSI !Int !Reg !Int -- ^ @AGSI disp(base),imm@: 64-bit memory add of signed-8 (SIY @EB..7A@), disp 0..4095, imm -128..127
   | SCGIJ !Reg !Int !Int !String -- ^ @CGIJ r,imm,mask,label@: compare GPR with signed-8 and branch (RIE @EC..7C@ via @R_390_PC16DBL@ middle field), imm -128..127, mask 0..15
+  | SVLR !VReg !VReg -- ^ @VLR d,a@: vector register copy, VRR-a @E7..24@
+  | SVZERO !VReg -- ^ @VZERO d@: zero a vector register, VRR-a @E7..65@
+  | SVPDI !VReg !VReg !VReg !Int -- ^ @VPDI d,a,b,es@: doubleword permute, VRR-c @E7..84@, @ES@ 0..3
+  | SVPERM !VReg !VReg !VReg !VReg -- ^ @VPERM d,a,b,c@: byte permute by @c@, VRR-b @E7..8C@
+  | SVLL !VReg !Reg !Int !Reg -- ^ @VLL v,len,disp(base)@: load @len@ bytes, VRX @E7..12@, length in a GPR
+  | SVSTL !VReg !Reg !Int !Reg -- ^ @VSTL v,len,disp(base)@: store @len@ bytes, VRX @E7..13@, length in a GPR
+  | SWFADB !VReg !VReg !VReg !Int -- ^ @WFADB d,a,b,m@: scalar BFP-double add, VRR-c @E7..E5@, @M@ 0..7
+  | SWFMSB !VReg !VReg !VReg !VReg !Int -- ^ @WFMSB d,a,b,c,m@: scalar BFP-double multiply-subtract, VRR-b @E7..E2@, @M@ 0..7
+  | SCDFBRA !FReg !Reg !Int -- ^ fixed-32 to BFP-long with rounding: @CDFBRA f,r,m3@, RRF @B3 95@, @M3@ 0..7
+  | SCGDBRA !Reg !FReg !Int -- ^ BFP-long to fixed-64 with rounding: @CGDBRA r,f,m3@, RRF @B3 A9@, @M3@ 0..7
   | SLabel !String
   | SComment !String
   deriving (Eq, Ord, Show)
@@ -517,6 +544,57 @@ data SRelocKind
 -- destination (bits 0-31 survive) and @STRL@ stores only bits 32-63;
 -- neither touches the condition code.
 
+-- Note [s390x Slice 9 vector packed extension]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 9 covers the z/Architecture vector packed\/SIMD extension inside
+-- the @E7@ opcode space with the VRR-a, VRR-b, VRR-c and VRX skeletons
+-- (first byte @E7@, six bytes total, big-endian; the skeleton shapes
+-- follow the Principles of Operation vector-instruction formats and the
+-- @binutils@ @opcodes\/s390-opc.txt@ VRR\/VRX rows, corroborated against
+-- the Slice 3\/6 @E7@ goldens already pinned in the check suite):
+--
+-- * VRR-a (register moves): @E7@ + @(v1, v2)@ + @0x00@ + @0x00@ (M5) +
+--   @RXB@ + @op2@. @VLR@ (@op2=0x24@) copies @a@ to @d@; @VZERO@
+--   (@op2=0x65@) zeroes @d@ and pins the second nibble to zero (a
+--   nonzero second operand fails closed in the oracle as a malformed
+--   zeroing form). Both bytes 2-3 are zero; anything else is a
+--   specification violation, not a truncatable mask.
+-- * VRR-c (three vector operands): @E7@ + @(v1, v2)@ + @(v3, M5)@ +
+--   @00@ + @(M6, RXB)@ + @op2@, the same skeleton 'encVRRc' emits for
+--   the Slice 3\/6 family. @VPDI@ (@op2=0x84@) carries the @ES@
+--   element-size selector in the M5 slot: @0..3@ (byte, halfword, word,
+--   doubleword); @ES >= 4@ has no defined lane width and fails closed at
+--   encode time. @WFADB@ (@op2=0xE5@) carries the BFP rounding mode in
+--   M6 (@0..7@, like 'encCFDBR'; @M > 7@ fails closed).
+-- * VRR-b (four vector operands): @E7@ + @(v1, v2)@ + @(v3, v4)@ +
+--   @M@ + @RXB@ + @op2@. @VPERM@ (@op2=0x8C@) pins @M@ to zero (a
+--   nonzero mask fails closed in the oracle); @WFMSB@ (@op2=0xE2@)
+--   carries the BFP rounding mode in @M@ (@0..7@).
+-- * VRX (length-directed memory): @E7@ + @(v1, lenReg)@ +
+--   @(b2, dl)@ + @dh@ + @RXB@ + @op2@. @VLL@ (@op2=0x12@) and @VSTL@
+--   (@op2=0x13@) move @0..16@ bytes (the length lives in the @lenReg@
+--   GPR, so any 64-bit value is encodable and the bound is enforced at
+--   execution: longer lengths trap). The high nibble of the RXB byte is
+--   zero (the oracle rejects it as a mask the subset never emits).
+--
+-- The fifth vector bit (@%v16@..@%v31@) travels in the RXB nibble
+-- ('rxbFor': @v1@ in bit 3, @v2@ in bit 2, @v3@ in bit 1, @v4@ in bit 0)
+-- for every family; the one-operand VRR-a form and the VRI-a\/VRR-c\/
+-- VRS-b families reject RXB bit 0 as reserved (only the four-operand
+-- VRR-b form legitimately sets it, carrying @v4x@). 'checkRxbParity'
+-- pins the computation bit by bit: a set bit for @v0@..@v15@, a clear
+-- bit for @v16@..@v31@, or a set reserved bit each fail closed.
+--
+-- The @CDFBRA@\/@CGDBRA@ pair reuses the @B3@ RRF skeleton with the
+-- @M3@ rounding field in the third byte's high nibble and the @M4@
+-- exception mask pinned to zero (a nonzero @M4@ fails closed in the
+-- oracle); @M3 > 7@ fails closed at encode time, exactly like
+-- 'encCFDBR'. A zero third byte keeps the legacy @CDFBR@\/@CGDBR@
+-- decode, so the Slice 4 byte goldens are unchanged.
+--
+-- This Note is referenced by the matching oracle Note in
+-- S390xSimOracle and by the Slice 9 checks in S390xRelocUnwindCheck.
+--
 -- | 'True' for hardware-valid register numbers.
 validReg :: Reg -> Bool
 validReg (Reg n) = n >= 0 && n <= 15
@@ -699,6 +777,160 @@ encVRSb op2 v disp b
   where
     rxb :: Int
     rxb = if vRegNum v >= 16 then 8 else 0
+
+-- | RXB extension bits for one to four vector registers: @v1@
+-- travels in bit 3, @v2@ in bit 2, @v3@ in bit 1 and @v4@ in bit 0 (a
+-- set bit means the register is @%v16@..@%v31@). Shorter operand lists
+-- leave the low bits zero, so the same computation serves the VRR-a
+-- (two operands), VRR-c (three) and VRR-b (four) forms; the decoders
+-- for the shorter forms reject a set bit 0 as reserved. See Note
+-- [s390x Slice 9 vector packed extension].
+rxbFor :: [VReg] -> Int
+rxbFor vs = sum (zipWith bit vs [3, 2, 1, 0])
+  where
+    bit :: VReg -> Int -> Int
+    bit v p = if vRegNum v >= 16 then shiftL 1 p else 0
+
+-- | Pin an RXB nibble against its vector operands bit by bit. Fails
+-- closed on more than four operands, on out-of-range nibbles, on a
+-- set bit for @v0@..@v15@, on a clear bit for @v16@..@v31@, and on a
+-- set reserved bit (bit 0 with fewer than four operands, or any bit
+-- past the operand list). See Note [s390x Slice 9 vector packed
+-- extension].
+checkRxbParity :: [VReg] -> Int -> Either String ()
+checkRxbParity vs rxb
+  | length vs > 4 =
+      Left "s390x: too many vector operands for RXB parity"
+  | rxb < 0 || rxb > 15 =
+      Left "s390x: RXB extension bits out of range"
+  | expected == rxb = Right ()
+  | otherwise = Left ("s390x: wrong RXB bit " ++ show p ++ rest)
+  where
+    expected = rxbFor vs
+    diff = expected `xor` rxb
+    -- 'diff' is a nonzero 4-bit value here, so the list below always
+    -- yields a bit; the empty case is unreachable but keeps the match
+    -- total.
+    p = case [b | b <- [3, 2, 1, 0], diff `testBit` b] of
+      (b : _) -> b
+      [] -> 0
+    rest = case drop (3 - p) vs of
+      (v : _) -> " for %v" ++ show (vRegNum v)
+      [] -> " (reserved)"
+
+-- | VRR-a skeleton (6 bytes): @E7@ + @(v1, v2)@ + @0x00@ + @0x00@
+-- (M5) + @RXB@ + @op2@. Covers @VLR@ (@op2=0x24@, two vector operands)
+-- and the single-operand zeroing form below. See Note [s390x Slice 9
+-- vector packed extension].
+encVRRa :: Word8 -> VReg -> VReg -> Maybe SEnc
+encVRRa op2 d a
+  | not (validVReg d) || not (validVReg a) = Nothing
+  | otherwise =
+      Just (SWord
+        [ 0xE7
+        , fromIntegral ((vRegNum d .&. 0xF) `shiftL` 4 + (vRegNum a .&. 0xF))
+        , 0x00, 0x00
+        , fromIntegral (rxbFor [d, a])
+        , op2
+        ])
+
+-- | Single-operand VRR-a skeleton: @VZERO@ (@op2=0x65@) zeroes @d@;
+-- the second operand nibble is pinned to zero.
+encVRRa0 :: Word8 -> VReg -> Maybe SEnc
+encVRRa0 op2 d
+  | not (validVReg d) = Nothing
+  | otherwise =
+      Just (SWord
+        [ 0xE7
+        , fromIntegral ((vRegNum d .&. 0xF) `shiftL` 4)
+        , 0x00, 0x00
+        , fromIntegral (rxbFor [d])
+        , op2
+        ])
+
+-- | VRR-c skeleton with the element-size selector in the M5 slot
+-- (6 bytes): @E7@ + @(v1, v2)@ + @(v3, es)@ + @00@ + @(0, RXB)@ +
+-- @op2@. Covers @VPDI@ (@op2=0x84@); the M6 nibble is pinned to zero.
+-- See Note [s390x Slice 9 vector packed extension].
+encVRRcEs :: Word8 -> VReg -> VReg -> VReg -> Int -> Maybe SEnc
+encVRRcEs op2 d a b es
+  | not (validVReg d) || not (validVReg a) || not (validVReg b) = Nothing
+  | es < 0 || es > 3 = Nothing
+  | otherwise =
+      Just (SWord
+        [ 0xE7
+        , fromIntegral ((vRegNum d .&. 0xF) `shiftL` 4 + (vRegNum a .&. 0xF))
+        , fromIntegral ((vRegNum b .&. 0xF) `shiftL` 4 + es)
+        , 0x00
+        , fromIntegral (rxbFor [d, a, b])
+        , op2
+        ])
+
+-- | VRR-b skeleton (6 bytes): @E7@ + @(v1, v2)@ + @(v3, v4)@ + @M@ +
+-- @RXB@ + @op2@. Covers @VPERM@ (@op2=0x8C@, @M@ pinned to zero) and
+-- @WFMSB@ (@op2=0xE2@, @M@ rounding 0..7). RXB bit 0 legitimately
+-- carries @v4x@ here. See Note [s390x Slice 9 vector packed extension].
+encVRRb :: Word8 -> VReg -> VReg -> VReg -> VReg -> Int -> Maybe SEnc
+encVRRb op2 d a b c m
+  | not (validVReg d) || not (validVReg a)
+      || not (validVReg b) || not (validVReg c) = Nothing
+  | m < 0 || m > 7 = Nothing
+  | otherwise =
+      Just (SWord
+        [ 0xE7
+        , fromIntegral ((vRegNum d .&. 0xF) `shiftL` 4 + (vRegNum a .&. 0xF))
+        , fromIntegral ((vRegNum b .&. 0xF) `shiftL` 4 + (vRegNum c .&. 0xF))
+        , fromIntegral m
+        , fromIntegral (rxbFor [d, a, b, c])
+        , op2
+        ])
+
+-- | VRX skeleton (6 bytes): @E7@ + @(v1, lenReg)@ + @(b2, dl)@ + @dh@
+-- + @RXB@ + @op2@. Covers @VLL@ (@op2=0x12@) and @VSTL@
+-- (@op2=0x13@); the length travels in a GPR and the 12-bit
+-- displacement shares the spill range. The RXB high nibble is zero.
+-- See Note [s390x Slice 9 vector packed extension].
+encVRX :: Word8 -> VReg -> Reg -> Int -> Reg -> Maybe SEnc
+encVRX op2 v l disp b
+  | not (validVReg v) || not (validReg l) || not (validReg b) = Nothing
+  | disp < 0 || disp > 4095 = Nothing
+  | otherwise =
+      Just (SWord
+        [ 0xE7
+        , fromIntegral ((vRegNum v .&. 0xF) `shiftL` 4 + regNum l)
+        , fromIntegral (regNum b `shiftL` 4 + ((disp `shiftR` 8) .&. 0xF))
+        , fromIntegral (disp .&. 0xFF)
+        , fromIntegral (rxbFor [v])
+        , op2
+        ])
+
+-- | @B3@-group RRF skeleton with rounding: @B3@ + @op@ + @(m3, 0)@ +
+-- @(a, b)@. Covers @CDFBRA@ (@op=0x95@) and @CGDBRA@ (@op=0xA9@) with
+-- the @M3@ rounding field 0..7 and the @M4@ exception mask pinned to
+-- zero, exactly like 'encCFDBR'. See Note [s390x Slice 9 vector packed
+-- extension].
+encBRA :: Word8 -> Int -> Int -> Int -> Maybe (Maybe SEnc)
+encBRA op a b m3
+  | a < 0 || a > 15 || b < 0 || b > 15 = Nothing
+  | m3 < 0 || m3 > 7 = Nothing
+  | otherwise =
+      Just (Just (SWord
+        [0xB3, op
+        , fromIntegral (m3 `shiftL` 4)
+        , fromIntegral (a `shiftL` 4 + b)]))
+
+-- | Gate a length-directed vector access: the @len@-byte access at
+-- @addr@ must stay inside one 16-byte vector line, so a slice-9
+-- @VLL@\/@VSTL@ never straddles a line boundary (the oracle enforces
+-- the same gate at execution; the static half is 'checkVllLine').
+-- Fails closed on lengths above 16 bytes and on line-straddling
+-- accesses.
+checkVllLine :: String -> Word64 -> Word64 -> Either String ()
+checkVllLine name addr len
+  | len > 16 = Left ("s390x: bad " ++ name ++ " length")
+  | (addr `mod` 16) + len > 16 =
+      Left ("s390x: misaligned " ++ name ++ " access")
+  | otherwise = Right ()
 
 -- | RRE skeleton: @B9@ + @op@ + @00@ + @(r1, r2)@ (4 bytes;
 -- corroborated with @llvm-mc@: @agr %r1,%r2@ = @b9 08 00 12@).
@@ -897,6 +1129,18 @@ encodeInstr i = case i of
           [ 0xEC, fromIntegral (regNum r `shiftL` 4 + m), 0, 0
           , fromIntegral (imm .&. 0xFF), 0x7C
           ]))
+  SVLR d a -> fmap Just (encVRRa 0x24 d a)
+  SVZERO d -> fmap Just (encVRRa0 0x65 d)
+  SVPDI d a b es -> fmap Just (encVRRcEs 0x84 d a b es)
+  SVPERM d a b c -> fmap Just (encVRRb 0x8C d a b c 0)
+  SVLL v l disp b -> fmap Just (encVRX 0x12 v l disp b)
+  SVSTL v l disp b -> fmap Just (encVRX 0x13 v l disp b)
+  SWFADB d a b m
+    | m < 0 || m > 7 -> Nothing
+    | otherwise -> fmap Just (encVRRc 0xE5 d a b m)
+  SWFMSB d a b c m -> fmap Just (encVRRb 0xE2 d a b c m)
+  SCDFBRA f r m3 -> encBRA 0x95 (fRegNum f) (regNum r) m3
+  SCGDBRA r f m3 -> encBRA 0xA9 (fRegNum f) (regNum r) m3
   SLabel _ -> Just Nothing
   SComment _ -> Just Nothing
 
@@ -1066,7 +1310,16 @@ instrLen i = case i of
   SEXRL _ _ -> 6
   SAGSI _ _ _ -> 6
   SCGIJ _ _ _ _ -> 6
-
+  SVLR _ _ -> 6
+  SVZERO _ -> 6
+  SVPDI _ _ _ _ -> 6
+  SVPERM _ _ _ _ -> 6
+  SVLL _ _ _ _ -> 6
+  SVSTL _ _ _ _ -> 6
+  SWFADB _ _ _ _ -> 6
+  SWFMSB _ _ _ _ _ -> 6
+  SCDFBRA _ _ _ -> 4
+  SCGDBRA _ _ _ -> 4
 -- | Encode a procedure: byte-offset stream with relocations.
 -- Meta instructions contribute no bytes.
 encodeProc :: [S390xInstr] -> Maybe [(Int, SEnc)]
