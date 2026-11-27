@@ -220,24 +220,30 @@ JVM_BASELINE_FLAGS = [
 NON_HASKELL_UNIT_SUFFIXES = (".c", ".s", ".S", ".cmm", ".o", ".a")
 
 
-def jvm_entry_unique(hc_extra, entry, c_inputs):
+def jvm_entry_unique(hc_extra, entry, c_inputs, strip_entry_duplicates=True):
     """Entry-argv tokens for a JVM-wrapper compiler (unit-testable core).
 
     ``hc_extra`` is the tokenized catalog ``hc`` line, ``entry`` the
     single ``Path`` source the driver compiles, ``c_inputs`` the
-    staged non-Haskell inputs. Drops the entry file / bare stem
-    (the native no-double-source rule) and every non-Haskell
-    compilation unit -- by staged name and by suffix -- so a
-    ``hc``-named ``T11983.c`` never becomes a second positional
-    (driver exit 2 ``only one source file is supported``) where GHC
-    compiles it with gcc. Everything else rides through: the
-    single-source driver, not this filter, stays the loud judge of
-    unknown options and second Haskell sources.
+    staged non-Haskell inputs. Drops every non-Haskell compilation
+    unit -- by staged name and by suffix -- so a ``hc``-named
+    ``T11983.c`` never becomes a second positional (driver exit 2
+    ``only one source file is supported``) where GHC compiles it with
+    gcc. The entry file / bare stem (the native no-double-source rule)
+    is dropped only for link lanes (``strip_entry_duplicates``): a
+    link-lane duplicate would turn the link into a false duplicate-main
+    refusal, but compile lanes never link, so an ``hc`` token naming
+    the entry is the test's own input and rides through -- the driver
+    forwards redundant same-file spellings and GHC reports the
+    duplicate itself (testsuite ``driver:MultiRootsErr``), exactly like
+    upstream ``testlib`` which never dedupes. Everything else rides
+    through: the single-source driver, not this filter, stays the loud
+    judge of unknown options and second Haskell sources.
     """
     entry_names = {entry.name, entry.stem}
     c_names = {p.name for p in c_inputs}
     return [t for t in hc_extra
-            if t not in entry_names
+            if (t not in entry_names or not strip_entry_duplicates)
             and t not in c_names
             and Path(t).suffix not in NON_HASKELL_UNIT_SUFFIXES]
 
@@ -1010,8 +1016,12 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
             # GHC compiles them with gcc, but the wrapper contract is
             # one Haskell source and "never C inputs" -- a leaked
             # ``.c`` dies as ``only one source file is supported``
-            # (exit 2) instead of compiling the entry.
-            entry_unique = jvm_entry_unique(hc_extra, entry, c_inputs)
+            # (exit 2) instead of compiling the entry. Entry-name
+            # ``hc`` tokens are stripped only for link lanes: compile
+            # lanes never link, so the test's own duplicate input rides
+            # through and GHC reports it (testsuite
+            # ``driver:MultiRootsErr``), like upstream testlib.
+            entry_unique = jvm_entry_unique(hc_extra, entry, c_inputs, link)
             # Fidelity for warm compiles: the resident worker co-tunes
             # the frontend at -O1/-O2 by default (FRONTEND_COTUNE_FLAGS
             # plus the -O2 unfolding flags), which upstream GHC never

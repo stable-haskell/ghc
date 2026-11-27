@@ -48,15 +48,15 @@ import java.util.stream.Stream;
  * and publishes the thin compiler jar directly: no {@code :Main.main}
  * entry, no Main-pruning, no fat-JAR packaging.
  *
- * <p>The driver is quiet by default like {@code ghc}: progress chatter
- * ({@code Compiling} / {@code Linking}) prints only when the request is
- * verbose, and the frontend runs with {@code -v0} unless verbose. The
- * frontend's exact stdout/stderr forward verbatim on every exit (a
- * failure carries the frontend's own exit code, with zero wrapper
- * framing; a success still prints warnings and dump output, which are
- * diagnostics, not progress). Caller-supplied GHC-namespaced flags
- * ({@code -d}, {@code -f}, {@code -W}, {@code -X}) travel verbatim to
- * the frontend.
+ * <p>The driver is quiet by default like {@code ghc}: GHC's own
+ * progress (printed by the frontend itself when verbose) is the only
+ * verbose output, and the frontend runs with {@code -v0} unless
+ * verbose. The frontend's exact stdout/stderr forward verbatim on
+ * every exit (a failure carries the frontend's own exit code, with zero
+ * wrapper framing; a success still prints warnings and dump output,
+ * which are diagnostics, not progress). Caller-supplied
+ * GHC-namespaced flags ({@code -d}, {@code -f}, {@code -W}, {@code -X})
+ * travel verbatim to the frontend.
  *
  * <p>Compilation and assembly reuse the compiler's own entry points
  * ({@code ghcjvm.compiler.Main --require-entry --jar}, {@code
@@ -177,23 +177,27 @@ public final class DriverPipeline {
       SourceCompile.checkSpelling(identity, diagnostics);
 
       Path jstgDir = tmp.resolve("jstg");
-      Path ghcDir = tmp.resolve("ghc");
+      // GHC renders -outputdir verbatim in its [i of n] Compiling
+      // progress lines, so the spelling is verbosity-dependent: quiet
+      // builds keep the owned scratch (rendering is invisible), while
+      // verbose builds use the invocation directory itself (".",
+      // exactly like `ghc --make`), rendering stock-identical relative
+      // object paths (testsuite driver:T20030/test2). Scripts parity:
+      // scripts/ghc_jvm.py executable_frontend_argv keeps the same rule.
+      Path ghcDir = request.verbose() ? Path.of(".") : tmp.resolve("ghc");
       Files.createDirectories(jstgDir);
       Files.createDirectories(ghcDir);
-      // Quiet by default like ghc: the `Compiling <src>` phase line
-      // prints only under -v (scripts/ghc_jvm.py parity keeps the same
-      // contract: exactly `Compiling <src>` / `Linking <out>` on stdout,
-      // and only when verbose).
-      if (request.verbose()) {
-        System.out.println(
-            "Compiling " + Path.of(request.sourceSpelling()).getFileName());
-        System.out.flush();
-      }
+      // No driver progress chatter in any mode: GHC's own [i of n]
+      // Compiling lines (printed by the frontend itself when verbose)
+      // are the only progress output, so verbose builds stay
+      // byte-identical to `ghc --make`. Quiet builds stay silent like
+      // `ghc -c`.
       diagnostics.mark("frontend");
       Subprocess.Outcome frontend = Subprocess.run(
           SourceCompile.frontendArgv(
               resources, identity, request.opt(), request.frontendCotune(),
-              request.verbose(), combinedExtraFrontendArgs(request, active), jstgDir, ghcDir),
+              request.verbose(), combinedExtraFrontendArgs(request, active),
+              request.extraSourceSpellings(), jstgDir, ghcDir),
           request.invocationCwd(),
           request.timeout(),
           frontendEnv(resources));
@@ -205,8 +209,9 @@ public final class DriverPipeline {
       // frontend's exact stdout/stderr reach the caller unframed. On
       // failure the driver's status is the frontend's own exit code
       // (zero `failed: ...` wrapper framing); on success diagnostics
-      // (warnings, dump output) print exactly like `ghc -c`, while only
-      // the driver's own progress chatter stays verbosity-gated.
+      // (warnings, dump output) print exactly like `ghc -c`. There is
+      // no driver progress chatter in any mode: GHC's own progress
+      // (printed by the frontend when verbose) is the only one.
       forwardVerbatim(frontend);
       if (frontend.exit() != 0) {
         return frontendFailed(request, diagnostics, frontend.exit());
@@ -368,10 +373,8 @@ public final class DriverPipeline {
       }
 
       Path building = publishStage.resolve("out.jar");
-      if (request.verbose()) {
-        System.out.println("Linking " + request.output().getFileName());
-        System.out.flush();
-      }
+      // No driver progress chatter here either (see the frontend step):
+      // GHC's own progress is the only verbose output.
       diagnostics.mark("assembly");
       Subprocess.Outcome assembly = Subprocess.run(
           assembleArgv(resources, programJar, building),

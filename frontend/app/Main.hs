@@ -529,12 +529,13 @@ main = do
       missing = if optHook opts && not noCode then filter (`Set.notMember` docSet) compiled else []
   forM_ missing $ \m -> hPutStrLn stderr ("ghc-jvm-frontend: " ++ m ++ ": no JSTG document was written")
   when (not (null fails) || not (null missing)) (exitWith (ExitFailure 3))
-  -- Quiet by default like @ghc -c@: the progress line prints only when
-  -- the caller asked for verbosity (@-v@/@-v1+@, never @-v0@), so quiet
-  -- driver builds keep stdout/stderr free of wrapper chatter. Warnings
-  -- and errors still print; they are diagnostics, not progress.
-  when (optHook opts && frontendVerbose (optRest opts)) $
-    hPutStrLn stderr ("ghc-jvm-frontend: wrote " ++ show (length docs) ++ " documents: " ++ unwords (sort docs))
+  -- No wrapper chatter in any mode: GHC's own progress, warnings, and
+  -- errors (selected by the caller's @-v@/@-v1+@ versus @-v0@, which the
+  -- drivers pass through positionally) are the only stdout/stderr
+  -- content, so verbose builds stay byte-identical to @ghc --make@
+  -- (testsuite @driver:T20030/test2@: the golden carries GHC's own
+  -- @[i of n] Compiling@ lines and nothing else). Drivers discover
+  -- written documents by listing the @--jstg-out@ directory.
 
 -- Note [Frontend GHC command-line diagnostics]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -620,18 +621,6 @@ onGhcCommandError e = do
 -- | @-O@, @-O0@, @-O1@, @-O2@: the arguments that select an optimisation level.
 isOptArg :: String -> Bool
 isOptArg a = a == "-O" || (take 2 a == "-O" && all (`elem` ['0' .. '9']) (drop 2 a) && length a > 2)
-
--- | Chatty iff the caller asked for verbosity (@-v@ for the GHC default
--- verbose level, @-v1+@ for an explicit positive level; never @-v0@).
--- The progress line is the only caller-controlled chatter the frontend
--- emits itself, so quiet driver builds stay silent like @ghc -c@.
-frontendVerbose :: [String] -> Bool
-frontendVerbose = any chatty
-  where
-    chatty "-v" = True
-    chatty ('-' : 'v' : ds)
-      | not (null ds) && all (`elem` ['0' .. '9']) ds = (read ds :: Int) > 0
-    chatty _ = False
 
 nubSort :: Ord a => [a] -> [a]
 nubSort = concatMap (take 1) . group . sort

@@ -232,13 +232,16 @@ class FrontendSourceErrorTest(unittest.TestCase):
         self.assertIn("onSourceError", text)
 
     def test_verbose_gating_present_in_source(self):
-        # Regression: the quiet-by-default progress gate stays wired
-        # (the drivers pass -v0; the frontend itself keys chatter off
-        # an explicit -v / -v1+, never -v0).
+        # Regression: the frontend emits zero wrapper chatter in every
+        # mode (drivers pass -v0 when quiet; GHC's own progress keys off
+        # an explicit -v / -v1+ never -v0), so verbose builds stay
+        # byte-identical to stock ghc. The old "wrote N documents"
+        # summary line is gone: it broke golden parity and nothing
+        # consumed it (drivers discover documents by listing --jstg-out).
         text = self.MAIN.read_text(encoding="utf-8")
-        self.assertIn("frontendVerbose", text)
-        self.assertIn('"-v"', text)
-        self.assertIn("optHook opts && frontendVerbose", text)
+        self.assertIn("@-v0@", text)
+        self.assertNotIn("ghc-jvm-frontend: wrote ", text)
+        self.assertNotIn("frontendVerbose", text)
 
     def _run_frontend(self, tmp, name, text, extra=("-v0",)):
         src = _write(Path(tmp) / name, text)
@@ -285,14 +288,17 @@ class FrontendSourceErrorTest(unittest.TestCase):
     @unittest.skipUnless(_frontend_available(),
                          "frontend binary missing; run `make frontend`")
     def test_valid_module_chats_only_with_v(self):
-        # Positive (+): progress chatter (the "wrote" receipt) appears
-        # only when verbosity is requested, never by default.
+        # Positive (+): progress chatter is GHC's own (a "Compiling"
+        # line under -v) and the old wrapper "wrote" receipt is gone in
+        # every mode, keeping verbose builds byte-identical to ghc.
         with tempfile.TemporaryDirectory() as tmp:
             proc, _ = self._run_frontend(tmp, "Foo.hs",
                                          "module Foo where\nx = 1\n",
                                          extra=("-v",))
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertIn("wrote", proc.stderr)
+            combined = proc.stdout + proc.stderr
+            self.assertIn("Compiling", combined)
+            self.assertNotIn("ghc-jvm-frontend: wrote", combined)
 
 
 def _java_driver():
@@ -525,8 +531,8 @@ class CompileOnlyRefDocSeamTest(unittest.TestCase):
         text = self.PIPE.read_text(encoding="utf-8")
         self.assertIn("Validation.validateFresh", text)
         self.assertIn("Validation.validateAll", text)
-        self.assertIn("compileArgv(resources, staged, userDocs, bootDocs, false)", text)
-        self.assertIn("compileArgv(resources, programJar, allDocs, List.of(), true)", text)
+        self.assertIn("compileArgv(resources, staged, userDocs, bootDocs, false,", text)
+        self.assertIn("compileArgv(resources, programJar, allDocs, List.of(), true,", text)
         vtext = self.VALIDATION.read_text(encoding="utf-8")
         self.assertIn("public static List<Path> validateFresh(", vtext)
         self.assertIn("freshDocs.size() + \" fresh documents\"", vtext)

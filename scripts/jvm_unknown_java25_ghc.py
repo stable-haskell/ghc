@@ -2,11 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """jvm-unknown-java25-ghc: source-to-executable-JAR demo driver (Goal 0028 demo).
 
-Target UX::
+Target UX (quiet by default like ``ghc``; ``-v`` shows GHC's own
+progress)::
 
     $ jvm-unknown-java25-ghc Main.hs
-    Compiling Main.hs
-    Linking Main.jar
     $ java -jar Main.jar
     Hello JVM!
 

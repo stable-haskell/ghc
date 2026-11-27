@@ -388,7 +388,7 @@ public final class DriverPhaseHooksCheck {
         false,
         false,
         false,
-        List.of());
+        List.of(), List.of());
   }
 
   private static void assertTrue(boolean condition, String label) {

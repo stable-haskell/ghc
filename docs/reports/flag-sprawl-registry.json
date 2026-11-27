@@ -387,6 +387,12 @@
           "detail": "flag"
         },
         {
+          "file": "native-hs/codegen/MultiArchNativeMain.hs",
+          "line": 58,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
           "file": "native-hs/codegen/PureCompilerMain.hs",
           "line": 142,
           "role": "read",
@@ -467,12 +473,6 @@
         {
           "file": "native-hs/driver/CliHelpAndCompletionsCheck.hs",
           "line": 303,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/driver/CliHelpAndCompletionsCheck.hs",
-          "line": 316,
           "role": "read",
           "detail": "flag"
         }
@@ -2897,25 +2897,25 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/host-vm-ffi/HostVmFfiCheck.hs",
+          "file": "native-hs/codegen/HostVmFfiCheck.hs",
           "line": 1310,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/host-vm-ffi/check-hostvmffi.sh",
+          "file": "native-hs/codegen/check-hostvmffi.sh",
           "line": 8,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/host-vm-ffi/check-hostvmffi.sh",
+          "file": "native-hs/codegen/check-hostvmffi.sh",
           "line": 46,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/host-vm-ffi/check-hostvmffi.sh",
+          "file": "native-hs/codegen/check-hostvmffi.sh",
           "line": 46,
           "role": "set",
           "detail": "set"
@@ -4037,13 +4037,13 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/stackage-conformance/StackageBuilder.hs",
+          "file": "native-hs/driver/StackageBuilder.hs",
           "line": 260,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/stackage-conformance/StackageBuilder.hs",
+          "file": "native-hs/driver/StackageBuilder.hs",
           "line": 266,
           "role": "mention",
           "detail": "mention"
@@ -6337,13 +6337,13 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/stackage-conformance/StackageBuilder.hs",
+          "file": "native-hs/driver/StackageBuilder.hs",
           "line": 259,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/stackage-conformance/StackageBuilder.hs",
+          "file": "native-hs/driver/StackageBuilder.hs",
           "line": 269,
           "role": "mention",
           "detail": "mention"
@@ -6755,24 +6755,24 @@
       "test_refs": 4,
       "override_refs": 0,
       "hot_reads": 3,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:216",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:223",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 216,
+          "line": 223,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 783,
+          "line": 857,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 786,
+          "line": 860,
           "role": "mention",
           "detail": "mention"
         },
@@ -7324,7 +7324,7 @@
       "default": "unset",
       "production_reads": 8,
       "production_mentions": 54,
-      "test_refs": 93,
+      "test_refs": 98,
       "override_refs": 2,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:21",
@@ -7506,25 +7506,25 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 781,
+          "line": 843,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 809,
+          "line": 872,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 813,
+          "line": 876,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1589,
+          "line": 1664,
           "role": "mention",
           "detail": "mention"
         },
@@ -7554,19 +7554,19 @@
         },
         {
           "file": "scripts/jvm_unknown_java25_ghc.py",
-          "line": 32,
+          "line": 31,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/jvm_unknown_java25_ghc.py",
-          "line": 35,
+          "line": 34,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/jvm_unknown_java25_ghc.py",
-          "line": 38,
+          "line": 37,
           "role": "mention",
           "detail": "mention"
         }
@@ -7923,13 +7923,13 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/stackage-conformance/StackageBuilder.hs",
+          "file": "native-hs/driver/StackageBuilder.hs",
           "line": 259,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/stackage-conformance/StackageBuilder.hs",
+          "file": "native-hs/driver/StackageBuilder.hs",
           "line": 272,
           "role": "mention",
           "detail": "mention"
@@ -8100,79 +8100,79 @@
       "defining": [
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 301,
+          "line": 307,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 305,
+          "line": 311,
           "role": "read",
           "detail": "get="
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 357,
+          "line": 363,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 371,
+          "line": 377,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 388,
+          "line": 394,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 404,
+          "line": 410,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 418,
+          "line": 424,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 586,
+          "line": 592,
           "role": "read",
           "detail": "get="
-        },
-        {
-          "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 588,
-          "role": "mention",
-          "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
           "line": 594,
-          "role": "read",
-          "detail": "get="
-        },
-        {
-          "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 596,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 620,
+          "line": 600,
           "role": "read",
           "detail": "get="
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 622,
+          "line": 602,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_jvm_driver_cli_triad.py",
+          "line": 626,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_jvm_driver_cli_triad.py",
+          "line": 628,
           "role": "mention",
           "detail": "mention"
         },
@@ -11181,18 +11181,18 @@
       "test_refs": 4,
       "override_refs": 0,
       "hot_reads": 5,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:777",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:851",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 777,
+          "line": 851,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 288,
+          "line": 293,
           "role": "mention",
           "detail": "mention"
         },
@@ -14928,7 +14928,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 11,
+      "test_refs": 12,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15009,6 +15009,12 @@
         {
           "file": "Makefile",
           "line": 833,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_testsuite_fail_bucket_19a_triad.py",
+          "line": 93,
           "role": "mention",
           "detail": "mention"
         },
@@ -15547,13 +15553,13 @@
       "values_seen": [],
       "defining": [
         {
-          "file": "native-hs/stackage-conformance/StackageBuilder.hs",
+          "file": "native-hs/driver/StackageBuilder.hs",
           "line": 1117,
           "role": "mention",
           "detail": "mention"
         },
         {
-          "file": "native-hs/stackage-conformance/StackageTestRunner.hs",
+          "file": "native-hs/driver/StackageTestRunner.hs",
           "line": 76,
           "role": "mention",
           "detail": "mention"
@@ -21899,18 +21905,18 @@
       "test_refs": 5,
       "override_refs": 0,
       "hot_reads": 7,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:473",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:510",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 473,
+          "line": 510,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 484,
+          "line": 521,
           "role": "mention",
           "detail": "const-ref"
         },
@@ -22057,13 +22063,13 @@
           "detail": "-Dflag"
         },
         {
-          "file": "native-hs/demo-highlights/DemoHighlightsBuilder.hs",
+          "file": "native-hs/driver/DemoHighlightsBuilder.hs",
           "line": 906,
           "role": "override",
           "detail": "-Dflag"
         },
         {
-          "file": "native-hs/stackage-conformance/StackageBuilder.hs",
+          "file": "native-hs/driver/StackageBuilder.hs",
           "line": 1088,
           "role": "override",
           "detail": "-Dflag"
@@ -23238,7 +23244,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 774,
+          "line": 848,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -23764,13 +23770,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 530,
+          "line": 567,
           "role": "override",
           "detail": "-D=true."
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 774,
+          "line": 848,
           "role": "override",
           "detail": "-Dflag"
         },

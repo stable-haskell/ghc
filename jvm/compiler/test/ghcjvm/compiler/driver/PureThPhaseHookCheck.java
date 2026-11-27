@@ -183,7 +183,7 @@ public final class PureThPhaseHookCheck {
         false,
         false,
         false,
-        List.of());
+        List.of(), List.of());
     SourceDriver.Result refused =
         DriverPipeline.run(request, PureThPhaseHook.hooks());
     assertEquals(SourceDriver.Status.REFUSED, refused.status(), "impure build is REFUSED");
@@ -213,7 +213,7 @@ public final class PureThPhaseHookCheck {
         false,
         false,
         false,
-        List.of());
+        List.of(), List.of());
     assertTrue(
         DriverPipeline.checkHook("beforeFrontend",
             () -> PureThPhaseHook.hooks().beforeFrontend(
@@ -231,7 +231,7 @@ public final class PureThPhaseHookCheck {
         false,
         false,
         false,
-        List.of());
+        List.of(), List.of());
     assertTrue(
         DriverPipeline.checkHook("beforeFrontend",
             () -> PureThPhaseHook.hooks().beforeFrontend(
@@ -252,7 +252,7 @@ public final class PureThPhaseHookCheck {
         false,
         false,
         false,
-        List.of());
+        List.of(), List.of());
   }
 
   private static void assertTrue(boolean condition, String label) {

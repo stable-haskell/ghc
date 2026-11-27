@@ -63,9 +63,8 @@ public final class SourceDriver {
    *     plus {@code Loader.check}, with no {@code :Main.main} entry
    *     requirement, no Main-pruning, and no fat-JAR packaging. The thin
    *     compiler jar publishes directly as the output.
-   * @param verbose when true ({@code -v}), progress chatter
-   *     ({@code Compiling} / {@code Linking}) and stage output print;
-   *     the default is quiet like {@code ghc}
+   * @param verbose when true ({@code -v}), GHC's own progress and
+   *     stage output print; the default is quiet like {@code ghc}
    * @param extraFrontendArgs caller-supplied GHC flags forwarded
    *     verbatim to the frontend after {@code opt}: {@code -d},
    *     {@code -f}, {@code -W}, {@code -X} single tokens, the boolean
@@ -84,6 +83,11 @@ public final class SourceDriver {
    *     {@code -j1} except invalid {@code -j0}), {@code -m} machine
    *     flags, and {@code -g}/{@code -g<n>}; never null
    *     (an empty list keeps the argv byte-identical to the plain form)
+   * @param extraSourceSpellings redundant same-file spellings of the
+   *     entry source (typed order, entry excluded), forwarded as
+   *     additional frontend target operands so GHC itself reports the
+   *     duplicate; never null (empty for the single-source case, which
+   *     keeps the argv byte-identical to the plain form)
    */
   public record Request(
       String sourceSpelling,
@@ -96,7 +100,8 @@ public final class SourceDriver {
       boolean frontendCotune,
       boolean compileOnly,
       boolean verbose,
-      java.util.List<String> extraFrontendArgs) {
+      java.util.List<String> extraFrontendArgs,
+      java.util.List<String> extraSourceSpellings) {
     public Request {
       Objects.requireNonNull(sourceSpelling, "sourceSpelling");
       Objects.requireNonNull(invocationCwd, "invocationCwd");
@@ -105,6 +110,8 @@ public final class SourceDriver {
       Objects.requireNonNull(timeout, "timeout");
       extraFrontendArgs = extraFrontendArgs == null
           ? java.util.List.of() : java.util.List.copyOf(extraFrontendArgs);
+      extraSourceSpellings = extraSourceSpellings == null
+          ? java.util.List.of() : java.util.List.copyOf(extraSourceSpellings);
       if (sourceSpelling.isEmpty()) {
         throw new IllegalArgumentException("sourceSpelling must not be empty");
       }
@@ -363,6 +370,36 @@ public final class SourceDriver {
   }
 
   /**
+   * Resolve one source operand the way GHC guesses targets: the path
+   * itself when it names an existing regular file, else the same
+   * spelling with a Haskell suffix ({@code Foo} beside {@code Foo.hs}).
+   * Returns {@code null} when neither names a file. Only the spelled
+   * directory is searched (the driver's {@code -i} covers the source's
+   * own directory, like the frontend step); a stem living in another
+   * include directory stays a usage refusal, not a guessed file.
+   */
+  static Path resolveSourceOperand(Path cwd, String spelling) {
+    if (spelling == null || spelling.isEmpty() || spelling.indexOf('\0') >= 0) {
+      return null;
+    }
+    try {
+      Path direct = cwd.resolve(spelling);
+      if (java.nio.file.Files.isRegularFile(direct)) {
+        return direct.toRealPath();
+      }
+      for (String ext : new String[] {".hs", ".lhs"}) {
+        Path cand = cwd.resolve(spelling + ext);
+        if (java.nio.file.Files.isRegularFile(cand)) {
+          return cand.toRealPath();
+        }
+      }
+    } catch (java.io.IOException | IllegalArgumentException | SecurityException e) {
+      return null;
+    }
+    return null;
+  }
+
+  /**
    * Fail closed on malformed {@code -O} shapes ({@code -Ofoo}, {@code
    * -O-1}, ...): anything starting with {@code -O} that
    * {@link #normalizeOptLevel} does not accept is a usage error, never
@@ -392,7 +429,7 @@ public final class SourceDriver {
     boolean compileOnly = false;
     boolean verbose = false;
     Boolean frontendCotuneOpt = null;
-    String source = null;
+    java.util.List<String> sourceArgs = new java.util.ArrayList<>();
     java.util.List<String> extraFrontendArgs = new java.util.ArrayList<>();
     for (int i = 0; i < argv.length; i++) {
       String arg = argv[i];
@@ -672,10 +709,7 @@ public final class SourceDriver {
           if (arg.startsWith("-")) {
             return usageError("unknown option: " + arg);
           }
-          if (source != null) {
-            return usageError("only one source file is supported, got: " + arg);
-          }
-          source = arg;
+          sourceArgs.add(arg);
           break;
       }
     }
@@ -687,11 +721,49 @@ public final class SourceDriver {
     } catch (IllegalArgumentException e) {
       return usageError(e.getMessage());
     }
-    if (source == null) {
+    if (sourceArgs.isEmpty()) {
       return usageError("need one existing .hs file");
     }
     java.nio.file.Path cwd =
         java.nio.file.Path.of(System.getProperty("user.dir", ".")).toAbsolutePath();
+    // Redundant same-file spellings (ghc A.hs A): GHC collects every
+    // non-flag operand as a target wherever it appears and reports the
+    // duplicate itself (GHC-29235, byte-identical to stock), so the
+    // driver forwards every spelling resolving to the single entry file
+    // instead of refusing it. Distinct files stay a usage error (exit 2),
+    // exactly as before. The entry keeps the first .hs spelling; the
+    // remaining spellings ride the request in typed order for GHC's own
+    // duplicate report.
+    String source = null;
+    java.util.List<String> extraSourceSpellings = new java.util.ArrayList<>();
+    java.util.List<Path> resolvedSources = new java.util.ArrayList<>();
+    for (String spelling : sourceArgs) {
+      resolvedSources.add(resolveSourceOperand(cwd, spelling));
+    }
+    int entryIndex = -1;
+    for (int k = 0; k < sourceArgs.size(); k++) {
+      if (sourceArgs.get(k).endsWith(".hs") && resolvedSources.get(k) != null) {
+        entryIndex = k;
+        break;
+      }
+    }
+    if (entryIndex < 0) {
+      return usageError("need one existing .hs file, got: " + sourceArgs.get(0));
+    }
+    Path entryPath = resolvedSources.get(entryIndex);
+    for (int k = 0; k < sourceArgs.size(); k++) {
+      if (k == entryIndex) {
+        continue;
+      }
+      if (resolvedSources.get(k) == null) {
+        return usageError("need one existing .hs file, got: " + sourceArgs.get(k));
+      }
+      if (!resolvedSources.get(k).equals(entryPath)) {
+        return usageError("only one source file is supported, got: " + sourceArgs.get(k));
+      }
+      extraSourceSpellings.add(sourceArgs.get(k));
+    }
+    source = sourceArgs.get(entryIndex);
     java.nio.file.Path src = cwd.resolve(source);
     if (!source.endsWith(".hs") || !java.nio.file.Files.isRegularFile(src)) {
       return usageError("need one existing .hs file, got: " + source);
@@ -712,7 +784,7 @@ public final class SourceDriver {
     try {
       request = new Request(source, cwd, out, opt,
           Duration.ofMillis((long) (timeoutS * 1000)), timings, prune, frontendCotune,
-          compileOnly, verbose, extraFrontendArgs);
+          compileOnly, verbose, extraFrontendArgs, extraSourceSpellings);
     } catch (IllegalArgumentException e) {
       return usageError(e.getMessage());
     }
@@ -724,8 +796,8 @@ public final class SourceDriver {
     switch (result.status()) {
       case OK:
         // Quiet by default: success prints nothing (the SHA stays in the
-        // result and the timings record, never on stdout). Under -v the
-        // pipeline already printed its Compiling / Linking phase lines.
+        // result and the timings record, never on stdout). Under -v GHC's
+        // own progress already printed via the frontend's verbatim output.
         return 0;
       case REFUSED:
         System.err.println("refused: " + result.message());
@@ -753,9 +825,11 @@ public final class SourceDriver {
           + "  -c (or -fno-link) compiles only: .hs -> .jstg -> .class plus\n"
           + "  Loader.check, with no :Main.main entry, no Main-pruning, and no\n"
           + "  fat-JAR packaging; the thin compiler jar is the output.\n"
-          + "  -v (or -v1+) prints progress chatter (Compiling/Linking); the\n"
-          + "  default is quiet like ghc, and a frontend failure forwards the\n"
-          + "  frontend's exact stdout/stderr verbatim.\n"
+          + "  -v (or -v1+) prints GHC's own progress; the default is quiet\n"
+          + "  like ghc, and a frontend failure forwards the frontend's exact\n"
+          + "  stdout/stderr verbatim. A second positional spelling resolving\n"
+          + "  to the same file rides along so GHC reports the duplicate;\n"
+          + "  distinct files stay a usage error.\n"
           + "  GHC-namespaced flags (-d, -f, -W, -X single tokens), boolean\n"
           + "  -w/-cpp/-haddock/-no-hs-main/-static/-hide-all-packages/\n"
           + "  -prof/-px, joined -D/-U/-I/-i and lone -I/-i/-D/-U/-RTS, -v<n>,\n"

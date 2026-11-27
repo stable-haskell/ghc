@@ -142,7 +142,11 @@ public final class SourceCompile {
    * single tokens) appended verbatim after the co-tuning passes and
    * before {@code -no-link}; the frontend (GHC) validates them loudly.
    * An empty list keeps the argv byte-identical to the verbosity
-   * overload above.
+   * overload above. {@code ghcOutDir} travels as given (never
+   * absolutized): GHC renders it verbatim in {@code [i of n] Compiling}
+   * progress, so the pipeline passes the invocation directory itself
+   * ({@code .}) for verbose stock-identical relative paths, and an
+   * owned absolute scratch dir when quiet (rendering invisible).
    */
   public static List<String> frontendArgv(
       Resources resources,
@@ -151,6 +155,26 @@ public final class SourceCompile {
       boolean frontendCotune,
       boolean verbose,
       List<String> extraFrontendArgs,
+      Path jstgOutDir,
+      Path ghcOutDir) {
+    return frontendArgv(resources, identity, opt, frontendCotune, verbose,
+        extraFrontendArgs, List.of(), jstgOutDir, ghcOutDir);
+  }
+
+  /**
+   * Redundant-operand overload: {@code extraSourceOperands} are further
+   * spellings of the entry source (typed order, entry excluded),
+   * appended after the entry spelling as additional frontend targets so
+   * GHC itself reports the duplicate. Empty for the single-source case.
+   */
+  public static List<String> frontendArgv(
+      Resources resources,
+      Identity identity,
+      String opt,
+      boolean frontendCotune,
+      boolean verbose,
+      List<String> extraFrontendArgs,
+      List<String> extraSourceOperands,
       Path jstgOutDir,
       Path ghcOutDir) {
     List<String> argv = new ArrayList<>();
@@ -169,9 +193,12 @@ public final class SourceCompile {
     }
     argv.add("-no-link");
     argv.add("-outputdir");
-    argv.add(ghcOutDir.toAbsolutePath().toString());
+    argv.add(ghcOutDir.toString());
     argv.add("-i" + sourceParentUnchecked(identity).toString());
     argv.add(identity.sourceSpelling());
+    for (String operand : extraSourceOperands) {
+      argv.add(Objects.requireNonNull(operand, "extraSourceOperands element"));
+    }
     if (!verbose) {
       argv.add("-v0");
     }
