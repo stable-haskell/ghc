@@ -37,6 +37,27 @@
 -- @FRSP@ rounds through the host @Float@ type bit-for-bit;
 -- @FCTIWZ@ fails closed on @NaN@, infinities and doubles outside the
 -- @int32@ range (See Note [PowerPC64 VSX scalar conversions]).
+--
+-- Slice 5 links @%r13@-relative TLS relocations against an explicit
+-- thread-pointer value (See Note [PowerPC64 TLS thread-pointer
+-- simulation]). A linked Initial-Exec GOT slot holds the TP offset and
+-- the kernel adds @%r13@, exactly like the ABI sequence.
+--
+-- Note [PowerPC64 TLS thread-pointer simulation]:
+-- The oracle models the ELFv2 thread pointer as an ordinary register
+-- value: 'loadProcFullTP' takes the @%r13@ value alongside the TOC
+-- base and resolves @RK_TPREL16_HA@, @RK_TPREL16_LO@ and
+-- @RK_GOT_TPREL16_DS@ relocations against it with the same
+-- high-adjusted\/low-split math TOC relocations use against @%r2@
+-- (See Note [PowerPC64 TLS thread-pointer sequences]). Kernels under
+-- test preset @%r13@ through the ordinary register file and read TLS
+-- data through the linked @ADDIS@\/@ADDI@ or GOT-slot @LD@ templates,
+-- which decode and execute as plain @ADDIS@\/@ADDI@\/@LD@; @%r13@
+-- itself is never written by Slice 5 code and its preservation is
+-- pinned differentially. @loadProcFull@ (which has no thread pointer)
+-- fails closed on TLS relocations, directing callers to
+-- 'loadProcFullTP'.
+-- (See Note [PowerPC64 Full5 objects carry localentry and CFI].)
 module Ppc64SimOracle
   ( Mem
   , Cpu (..)
@@ -46,6 +67,7 @@ module Ppc64SimOracle
   , decodeAt
   , loadProc
   , loadProcFull
+  , loadProcFullTP
   , entryAddr
   , runProc
   , runProcF
@@ -485,6 +507,12 @@ loadProc base is
         PReloc RK_REL24 sym tmpl -> case Map.lookup sym syms of
           Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
           Just target -> resolveReloc RK_REL24 tmpl site target
+        PReloc RK_TPREL16_HA sym _ ->
+          Left ("ppc64: TLS relocation needs a thread pointer: " ++ sym)
+        PReloc RK_TPREL16_LO sym _ ->
+          Left ("ppc64: TLS relocation needs a thread pointer: " ++ sym)
+        PReloc RK_GOT_TPREL16_DS sym _ ->
+          Left ("ppc64: TLS relocation needs a thread pointer: " ++ sym)
         PReloc _ sym _ ->
           Left ("ppc64: TOC relocation needs a TOC base: " ++ sym)
         PRelocPref RK_PCREL34 sym pref suff -> case Map.lookup sym syms of
@@ -531,6 +559,69 @@ loadProcFull base tocBase extras is
         PReloc RK_TOC16_LO_DS sym tmpl -> case Map.lookup sym syms of
           Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
           Just target -> resolveReloc RK_TOC16_LO_DS tmpl tocBase target
+        PReloc RK_TPREL16_HA sym _ ->
+          Left ("ppc64: TLS relocation needs a thread pointer: " ++ sym)
+        PReloc RK_TPREL16_LO sym _ ->
+          Left ("ppc64: TLS relocation needs a thread pointer: " ++ sym)
+        PReloc RK_GOT_TPREL16_DS sym _ ->
+          Left ("ppc64: TLS relocation needs a thread pointer: " ++ sym)
+        PRelocPref RK_PCREL34 sym pref suff -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolvePrefReloc pref suff site target
+        PRelocPref _ sym _ _ ->
+          Left ("ppc64: prefixed TOC relocation must be absolute: " ++ sym)
+        PReloc RK_PCREL34 sym _ ->
+          Left ("ppc64: PCREL34 needs a prefixed template pair: " ++ sym)
+      let addrs = [site .. site + fromIntegral (length bytes - 1)]
+      Right (foldl (\m' (a, b) -> Map.insert a b m') m (zip addrs bytes))
+
+-- | Assemble @is@ at @base@ with a TOC base, a thread-pointer
+-- (@%r13@) value and extra absolute symbols. @R_PPC64_REL24@ resolves
+-- against labels then @extras@ (external PLT targets), the @RK_TOC16_*@
+-- pair resolves against labels or @extras@ with @tocBase@ as the
+-- relocation site, and the @RK_TPREL16_*@\/@RK_GOT_TPREL16_DS@ TLS
+-- relocations resolve against labels or @extras@ with @tpBase@ as the
+-- relocation site (See Note [PowerPC64 TLS thread-pointer
+-- simulation]). Fails closed on unencodable instructions, dangling
+-- symbols, misaligned or out-of-range relocations and misaligned bases.
+loadProcFullTP :: Word64 -> Word64 -> Word64 -> [(String, Word64)] -> [PpcInstr]
+  -> Either String Prog
+loadProcFullTP base tocBase tpBase extras is
+  | base `mod` 4 /= 0 = Left "ppc64: misaligned code base"
+  | otherwise = do
+      enc <- maybe (Left "ppc64: unencodable instruction") Right (encodeProc is)
+      let labelOffs = collectLabels is
+          syms = Map.fromList
+            (extras
+              ++ [(l, base + fromIntegral off) | (l, off) <- labelOffs])
+      code <- foldl (step syms) (Right Map.empty) enc
+      Right (Prog code syms)
+  where
+    step :: Map String Word64 -> Either String (Map Word64 Word8)
+      -> (Int, PEnc) -> Either String (Map Word64 Word8)
+    step syms acc (off, ew) = do
+      m <- acc
+      let site = base + fromIntegral off
+      bytes <- case ew of
+        PWord bs -> Right bs
+        PReloc RK_REL24 sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_REL24 tmpl site target
+        PReloc RK_TOC16_HA sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_TOC16_HA tmpl tocBase target
+        PReloc RK_TOC16_LO_DS sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_TOC16_LO_DS tmpl tocBase target
+        PReloc RK_TPREL16_HA sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_TPREL16_HA tmpl tpBase target
+        PReloc RK_TPREL16_LO sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_TPREL16_LO tmpl tpBase target
+        PReloc RK_GOT_TPREL16_DS sym tmpl -> case Map.lookup sym syms of
+          Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
+          Just target -> resolveReloc RK_GOT_TPREL16_DS tmpl tpBase target
         PRelocPref RK_PCREL34 sym pref suff -> case Map.lookup sym syms of
           Nothing -> Left ("ppc64: unresolved symbol " ++ sym)
           Just target -> resolvePrefReloc pref suff site target

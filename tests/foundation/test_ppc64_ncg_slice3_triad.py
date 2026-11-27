@@ -11,7 +11,7 @@ through ``%r2`` and external PLT calls (``R_PPC64_REL24`` against ``UNDEF``
 FDE per function, assembly CFI directives, and a structural verifier.
 
 Positive (+): the ``make check-ppc64-ncg`` suite builds clean under the
-strict Slice 3 warning set and all 441 checks pass (Slices 1-4 share the
+strict Slice 3 warning set and all 543 checks pass (Slices 1-4 share the
 ``make check-ppc64-ncg`` gate); the emitted Full object
 is valid ELF64 (magic, class, data, type, machine, flags), its section
 headers name the expected sections with boundary-correct sizes, its three
@@ -244,7 +244,7 @@ class Slice3Regression(unittest.TestCase):
         cls.make_output = ensure_built()
 
     def test_make_check_ppc64_ncg_green(self) -> None:
-        self.assertIn("ppc64-ncg: 441/441 passed", self.make_output)
+        self.assertIn("ppc64-ncg: 543/543 passed", self.make_output)
 
     def test_pristine_object_verifies(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -67,7 +67,28 @@
 -- * @gRegression3@: Slice 3 regression pins (TOC bytes and execution,
 --   PLT execution, @.eh_frame@ head, Full image head);
 -- * @gRegression4@: Slice 4 regression pins (CAS bytes and execution,
---   GOT-call execution, conversion execution, Full image head).
+--   GOT-call execution, conversion execution, Full image head);
+-- * @gEncode5@: Slice 5 byte-exact encoder goldens (TLS templates through
+--   @%r13@, @R_PPC64_TPREL16_LO=70@\/@HA=72@\/@R_PPC64_GOT_TPREL16_DS=87@,
+--   the @.localentry 0\/8@ @st_other@ codec and TPREL resolution math);
+-- * @gTls5@: Slice 5 differential TLS checks (Local-Exec and Initial-Exec
+--   loads through @%r13@, dual-entry global\/local agreement, register
+--   preservation);
+-- * @gEhFrame5@: Slice 5 @.eh_frame@\/CFI checks (CIE\/FDE pins with
+--   @DW_CFA_def_cfa_offset@\/@DW_CFA_offset@ programs, directive pins,
+--   structural acceptance);
+-- * @gElfFull5@: Slice 5 Full5 seven-section object round trip (TLS
+--   functions with exact extents and @st_other@ bytes, TLS absolute
+--   symbols, @UNDEF@ PLT external, exact TLS\/@REL24@ relocations,
+--   CFI-carrying @.eh_frame@ coverage), header pins, determinism and
+--   emission refusals;
+-- * @gNeg5@: Slice 5 negative fail-closed checks: bad registers at
+--   encode time, misaligned\/out-of-range TPREL offsets, missing thread
+--   pointers, dangling TLS symbols, invalid local entries, reserved
+--   @st_other@ values, malformed CFI programs and corrupt Full5
+--   objects;
+-- * @gRegression5@: Slice 5 regression pins (TLS bytes and execution,
+--   dual-entry agreement, IE execution, Full5 image head).
 module Main (main) where
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
@@ -796,6 +817,129 @@ runGotCpu = do
         (Map.union (progSyms progC) (progSyms progT))
   runProcFMem merged entry [(3, 40), (4, 2)] []
     [(gotSlot4Addr, addrT)] stackPtr 2000000
+
+-- ---------------------------------------------------------------------------
+-- Slice 5 kernels: dual-entry LE TLS getter and single-entry IE getter.
+-- ---------------------------------------------------------------------------
+
+-- | Thread-pointer base and TLS link addresses for the Slice 5 link
+-- runs. The LE variable sits @0x100@ past @%r13@ (@HA = 0@,
+-- @LO = 0x100@). The IE sequence reads its GOT slot at @0x40200@
+-- (DS-aligned, @HA = 0@), which holds the TP offset @0x108@ of the IE
+-- variable at @0x40108@; the kernel adds @%r13@ to reach it.
+tpBase, tlsVarAddr, tlsIeAddr, tlsIeSlotAddr :: Word64
+tpBase = 0x40000
+tlsVarAddr = 0x40100
+tlsIeAddr = 0x40108
+tlsIeSlotAddr = 0x40200
+
+-- | Dual-entry LE getter: the global entry establishes @%r2@ from @%r12@
+-- (two instructions, skipped by local callers per @.localentry 8@) and
+-- the local entry @tlsGet_local@ frames up, saves @LR@\/@%r31@, reads
+-- the LE variable through @%r13@ and returns @datum + %r4@.
+tlsGetKernel :: [PpcInstr]
+tlsGetKernel =
+  [ PLabel "tlsGet"
+  , PADDIS r2 r12 0
+  , PADDI r2 r2 0
+  , PLabel "tlsGet_local"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PSTD r31 24 r1
+  ] ++ tprelPair r5 "tlsvar" ++
+  [ PLD r3 0 r5
+  , PADD r3 r3 r4
+  , PLD r31 24 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Single-entry IE getter: frames up, saves @LR@\/@%r31@, loads the
+-- TP offset from the GOT slot via @%r13@, adds the thread pointer to
+-- reach the IE variable and returns @datum + %r4@ (@.localentry 0@:
+-- no TOC setup).
+tlsIeKernel :: [PpcInstr]
+tlsIeKernel =
+  [ PLabel "tlsIe"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PSTD r31 24 r1
+  , PLD_GOTTPREL r5 "tlsievar"
+  , PADD r5 r5 r13
+  , PLD r3 0 r5
+  , PADD r3 r3 r4
+  , PLD r31 24 r1
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Framed caller of the Slice 5 external @helper5@ (a PLT call, kept
+-- as @R_PPC64_REL24@ against @UNDEF FUNC@ like Slice 3).
+extCaller5Kernel :: [PpcInstr]
+extCaller5Kernel =
+  [ PLabel "tlsExt"
+  , PMFLR r0
+  , PADDI r1 r1 (-32)
+  , PSTD r0 16 r1
+  , PLI r3 40
+  , PLI r4 2
+  , PBL "helper5"
+  , PLD r0 16 r1
+  , PADDI r1 r1 32
+  , PMTLR r0
+  , PBLR
+  ]
+
+-- | Run @tlsGetKernel@ from @entry@ with the thread pointer in @%r13@
+-- and the TLS data image preloaded (@tlsvar@ holds 42, the IE slot
+-- holds the TP offset of @tlsievar@, which holds 7). @regs@ presets
+-- general registers (@%r4@ is the addend).
+runTlsCpu :: String -> [(Int, Word64)] -> Either String Cpu
+runTlsCpu entry regs = do
+  prog <- loadProcFullTP codeBase tocBase tpBase
+    [("tlsvar", tlsVarAddr), ("tlsievar", tlsIeSlotAddr)] tlsGetKernel
+  e <- maybe (Left "ppc64-check: no tls entry") Right (entryAddr prog entry)
+  runProcFMem prog e ([(13, tpBase)] ++ regs) [] tlsImage5 stackPtr 2000000
+
+-- | Run @tlsIeKernel@ with the thread pointer in @%r13@; @regs@
+-- presets general registers (@%r4@ is the addend).
+runTlsIeCpu :: [(Int, Word64)] -> Either String Cpu
+runTlsIeCpu regs = do
+  prog <- loadProcFullTP codeBase tocBase tpBase
+    [("tlsvar", tlsVarAddr), ("tlsievar", tlsIeSlotAddr)] tlsIeKernel
+  e <- maybe (Left "ppc64-check: no tlsIe entry") Right
+    (entryAddr prog "tlsIe")
+  runProcFMem prog e ([(13, tpBase)] ++ regs) [] tlsImage5 stackPtr 2000000
+
+-- | Slice 5 TLS data image: the LE datum, the IE GOT slot holding the
+-- TP offset, and the IE datum.
+tlsImage5 :: [(Word64, Word64)]
+tlsImage5 =
+  [(tlsVarAddr, 42), (tlsIeSlotAddr, tlsIeAddr - tpBase), (tlsIeAddr, 7)]
+
+-- | Global-entry LE run (@%r12@ carries the TOC base; @%r2@ starts
+-- clear so the two-instruction setup is load-bearing).
+runTlsGlobal5 :: Either String Cpu
+runTlsGlobal5 = runTlsCpu "tlsGet" [(12, tocBase), (4, 5), (31, tlsSentinel5)]
+
+-- | Local-entry LE run (@%r2@ preset; must agree with the global run).
+runTlsLocal5 :: Either String Cpu
+runTlsLocal5 =
+  runTlsCpu "tlsGet_local" [(2, tocBase), (4, 5), (31, tlsSentinel5)]
+
+-- | IE run through the GOT-slot load.
+runTlsIe5 :: Either String Cpu
+runTlsIe5 = runTlsIeCpu [(4, 5), (31, tlsSentinel5)]
+
+-- | Sentinel @%r31@ value: the kernels must preserve it.
+tlsSentinel5 :: Word64
+tlsSentinel5 = 0xDEADBEEFCAFE1234
 
 -- ---------------------------------------------------------------------------
 -- Encoder goldens.
@@ -2021,11 +2165,376 @@ gRegression4 =
     full4Text =
       either (const []) pfoText (verifyPpc64ObjFull fullReg4Bytes)
 
+-- ---------------------------------------------------------------------------
+-- Slice 5 checks: TLS templates, dual-entry execution, CFI unwind data,
+-- Full5 objects.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 5 function extents (@.text@ offsets and sizes) and frame
+-- sizes shared by the emitter, the CFI checks and the Full5 object.
+exts5 :: [(String, Int, Int)]
+exts5 = [("tlsGet", 0, 60), ("tlsIe", 60, 52), ("tlsExt", 112, 40)]
+
+-- | Slice 5 frame sizes: every kernel uses a 32-byte frame.
+frames5 :: [(String, Int)]
+frames5 = [("tlsGet", 32), ("tlsIe", 32), ("tlsExt", 32)]
+
+-- | Slice 5 byte-exact encoder goldens (TLS templates through @%r13@,
+-- relocation numbers, the @.localentry@ codec and TPREL math both
+-- directions).
+gEncode5 :: [Check]
+gEncode5 =
+  [ ("s5-addis-tprel-tmpl", encR (PADDIS_TPREL r5 "g")
+      == Just (RK_TPREL16_HA, "g", 0x3CAD0000))
+  , ("s5-addi-tprel-tmpl", encR (PADDI_TPREL r5 "g")
+      == Just (RK_TPREL16_LO, "g", 0x38A50000))
+  , ("s5-ld-gottprel-tmpl", encR (PLD_GOTTPREL r5 "g")
+      == Just (RK_GOT_TPREL16_DS, "g", 0xE8AD0000))
+  , ("s5-reloc-tprel16-ha", relocNumber RK_TPREL16_HA == 72)
+  , ("s5-reloc-tprel16-lo", relocNumber RK_TPREL16_LO == 70)
+  , ("s5-reloc-got-tprel16-ds", relocNumber RK_GOT_TPREL16_DS == 87)
+  , ("s5-len-tls", all (== 4) (map instrLen
+      [PADDIS_TPREL r1 "g", PADDI_TPREL r1 "g", PLD_GOTTPREL r1 "g"]))
+  , ("s5-tprel-pair", tprelPair r5 "g"
+      == [PADDIS_TPREL r5 "g", PADDI_TPREL r5 "g"])
+  , ("s5-localentry-0", localEntryStOther 0 == Just 0x00)
+  , ("s5-localentry-8", localEntryStOther 8 == Just 0x60)
+  , ("s5-localentry-bad", localEntryStOther 4 == Nothing
+      && localEntryStOther 16 == Nothing)
+  , ("s5-stother-decode", stOtherLocalEntry 0x00 == Just 0
+      && stOtherLocalEntry 0x60 == Just 8
+      && stOtherLocalEntry 0x40 == Just 4)
+  , ("s5-stother-low-bits", stOtherLocalEntry 0x61 == Just 8)
+  , ("s5-stother-reserved", stOtherLocalEntry 0x20 == Nothing
+      && stOtherLocalEntry 0xE0 == Nothing)
+  , ("s5-tprel-ha-fwd", resolveReloc RK_TPREL16_HA 0x3CAD0000
+      tpBase (tpBase + 0x100) == Right [0x00, 0x00, 0xAD, 0x3C])
+  , ("s5-tprel-lo-fwd", resolveReloc RK_TPREL16_LO 0x38A50000
+      tpBase (tpBase + 0x100) == Right [0x00, 0x01, 0xA5, 0x38])
+  , ("s5-tprel-ha-back", resolveReloc RK_TPREL16_HA 0x3CAD0000
+      tpBase (tpBase - 0x100) == Right [0x00, 0x00, 0xAD, 0x3C])
+  , ("s5-tprel-lo-back", resolveReloc RK_TPREL16_LO 0x38A50000
+      tpBase (tpBase - 0x100) == Right [0x00, 0xFF, 0xA5, 0x38])
+  , ("s5-gottprel-ds", resolveReloc RK_GOT_TPREL16_DS 0xE8AD0000
+      tpBase (tpBase + 0x108) == Right [0x08, 0x01, 0xAD, 0xE8])
+  ]
+
+-- | Slice 5 differential TLS checks: the LE pair and the IE GOT-slot
+-- load execute against the thread pointer, the global and local
+-- entries agree, and @%r1@\/@%r13@\/@%r31@ survive the framed calls.
+gTls5 :: [Check]
+gTls5 =
+  [ ("s5-tls-le-exec", fmap (`readReg` 3) runTlsGlobal5 == Right 47)
+  , ("s5-tls-le-sp", fmap (`readReg` 1) runTlsGlobal5 == Right stackPtr)
+  , ("s5-tls-le-r2", fmap (`readReg` 2) runTlsGlobal5 == Right tocBase)
+  , ("s5-tls-le-r13", fmap (`readReg` 13) runTlsGlobal5 == Right tpBase)
+  , ("s5-tls-le-r31", fmap (`readReg` 31) runTlsGlobal5
+      == Right tlsSentinel5)
+  , ("s5-tls-local-exec", fmap (`readReg` 3) runTlsLocal5 == Right 47)
+  , ("s5-tls-local-sp", fmap (`readReg` 1) runTlsLocal5 == Right stackPtr)
+  , ("s5-tls-localentry-off",
+      lookup "tlsGet_local" (collectLabels tlsGetKernel) == Just 8)
+  , ("s5-tls-ie-exec", fmap (`readReg` 3) runTlsIe5 == Right 12)
+  , ("s5-tls-ie-r13", fmap (`readReg` 13) runTlsIe5 == Right tpBase)
+  ]
+
+-- | Slice 5 @.eh_frame@\/CFI checks: CIE\/FDE byte pins with the
+-- @DW_CFA_def_cfa_offset@\/@DW_CFA_offset@ program, directive pins and
+-- structural acceptance.
+gEhFrame5 :: [Check]
+gEhFrame5 =
+  [ ("s5-eh5-cie", take 16 eh5Bytes
+      == [0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+         , 0x01, 0x00, 0x04, 0x78, 0x41, 0x00, 0x00, 0x00])
+  , ("s5-eh5-fde1", take 32 (drop 16 eh5Bytes)
+      == [0x1C, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00]
+        ++ [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+        ++ [0x3C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+        ++ [0x0E, 0x20, 0x9F, 0x01, 0x05, 0x41, 0x02, 0x00])
+  , ("s5-eh5-len", length eh5Bytes == 112)
+  , ("s5-eh5-accepts", verifyEhFrame5 (B.pack eh5Bytes) 152 exts5 frames5
+      == Right ())
+  , ("s5-cfi-directives", cfiDirectives5 [("tlsGet", 32)]
+      == [ ".cfi_startproc  # tlsGet"
+         , ".cfi_def_cfa 1, 32"
+         , ".cfi_offset 31, 24"
+         , ".cfi_offset 65, 16"
+         , ".cfi_endproc"
+         ])
+  ]
+  where
+    eh5Bytes :: [Word8]
+    eh5Bytes = either (const []) id (ehFrameFor5 exts5 frames5)
+
+-- | The Slice 5 Full5 object under test: a dual-entry LE getter (local
+-- entry 8), a single-entry IE getter and a framed caller of the
+-- @UNDEF@ PLT external @helper5@, with the two absolute TLS symbols.
+fullObj5 :: Either String B.ByteString
+fullObj5 = emitPpc64ObjFull5
+  [("tlsGet", tlsGetKernel), ("tlsIe", tlsIeKernel)
+  , ("tlsExt", extCaller5Kernel)]
+  [("tlsvar", tlsVarAddr), ("tlsievar", tlsIeSlotAddr)] ["helper5"]
+  [("tlsGet", 8), ("tlsIe", 0), ("tlsExt", 0)]
+
+-- | Slice 5 Full5 object checks: functions with exact extents and
+-- @st_other@ bytes, absolute TLS symbols and @UNDEF@ PLT external,
+-- exact TLS\/@REL24@ relocations, CFI-carrying @.eh_frame@ coverage,
+-- header pins, byte determinism and emission refusals.
+gElfFull5 :: [Check]
+gElfFull5 =
+  [ ("s5-full-syms", fmap (pfoSyms . fst)
+      (verifyPpc64ObjFull5 fullBytes5 frames5)
+      == Right [("tlsGet", 0), ("tlsIe", 60), ("tlsExt", 112)
+               , ("tlsvar", tlsVarAddr), ("tlsievar", tlsIeSlotAddr)
+               , ("helper5", 0)])
+  , ("s5-full-others", fmap snd (verifyPpc64ObjFull5 fullBytes5 frames5)
+      == Right [("tlsGet", 0x60), ("tlsIe", 0x00), ("tlsExt", 0x00)
+               , ("tlsvar", 0x00), ("tlsievar", 0x00), ("helper5", 0x00)])
+  , ("s5-full-relas", fmap (pfoRelas . fst)
+      (verifyPpc64ObjFull5 fullBytes5 frames5)
+      == Right [ PpcRela 24 RK_TPREL16_HA "tlsvar" 0
+               , PpcRela 28 RK_TPREL16_LO "tlsvar" 0
+               , PpcRela 76 RK_GOT_TPREL16_DS "tlsievar" 0
+               , PpcRela 132 RK_REL24 "helper5" 0 ])
+  , ("s5-full-eh-len", fmap (length . pfoEh . fst)
+      (verifyPpc64ObjFull5 fullBytes5 frames5) == Right 112)
+  , ("s5-full-eh-cover", fmap (pfoEh . fst)
+      (verifyPpc64ObjFull5 fullBytes5 frames5)
+      == ehFrameFor5 exts5 frames5)
+  , ("s5-full-text-len", fmap (length . pfoText . fst)
+      (verifyPpc64ObjFull5 fullBytes5 frames5) == Right 152)
+  , ("s5-full-text-head", take 4 (drop 64 (B.unpack fullBytes5))
+      == [0x00, 0x00, 0x4C, 0x3C])
+  , ("s5-full-magic", B.unpack (B.take 4 fullBytes5)
+      == [0x7F, 0x45, 0x4C, 0x46])
+  , ("s5-full-class-data", B.index fullBytes5 4 == 2
+      && B.index fullBytes5 5 == 1)
+  , ("s5-full-type", getU16LE fullBytes5 16 == 1)
+  , ("s5-full-machine", getU16LE fullBytes5 18 == 21)
+  , ("s5-full-flags", B.index fullBytes5 48 == 2)
+  , ("s5-full-shnum", B.index fullBytes5 60 == 7)
+  , ("s5-full-shstrndx", B.index fullBytes5 62 == 6)
+  , ("s5-full-eh-size", shSecSize fullBytes5 3 == 112)
+  , ("s5-full-emit-twice", emitAgainFull5 == fullObj5)
+  , ("s5-full-neg-empty", (emitPpc64ObjFull5 [] [] [] []
+      :: Either String B.ByteString) `failsWith` "no functions")
+  , ("s5-full-neg-dup-ext", (emitPpc64ObjFull5 [("tlsGet", tlsGetKernel)]
+      [("tlsvar", tlsVarAddr), ("tlsievar", tlsIeSlotAddr)]
+      ["helper5", "helper5"]
+      [("tlsGet", 8)] :: Either String B.ByteString)
+      `failsWith` "duplicate external")
+  , ("s5-full-neg-ext-func", (emitPpc64ObjFull5 [("tlsGet", tlsGetKernel)]
+      [("tlsvar", tlsVarAddr), ("tlsievar", tlsIeSlotAddr)] ["tlsGet"]
+      [("tlsGet", 8)] :: Either String B.ByteString)
+      `failsWith` "collides with function")
+  , ("s5-full-neg-ext-abs", (emitPpc64ObjFull5 [("tlsGet", tlsGetKernel)]
+      [("tlsvar", tlsVarAddr), ("tlsievar", tlsIeSlotAddr)] ["tlsvar"]
+      [("tlsGet", 8)] :: Either String B.ByteString)
+      `failsWith` "collides with absolute")
+  , ("s5-full-neg-undef", (emitPpc64ObjFull5
+      [("c", [PBL "ghost", PBLR])] [] [] [("c", 0)]
+      :: Either String B.ByteString) `failsWith` "undefined symbol")
+  , ("s5-full-neg-tls-label", (emitPpc64ObjFull5
+      [("c", [PLabel "c", PLabel "x"] ++ tprelPair r3 "x" ++ [PBLR])]
+      [] [] [("c", 0)] :: Either String B.ByteString)
+      `failsWith` "TLS symbol must be absolute")
+  , ("s5-full-neg-tls-undef", (emitPpc64ObjFull5
+      [("c", tprelPair r3 "ghost" ++ [PBLR])] [] [] [("c", 0)]
+      :: Either String B.ByteString) `failsWith` "undefined symbol")
+  , ("s5-full-neg-le-missing", (emitPpc64ObjFull5
+      [("c", [PBLR])] [] [] [] :: Either String B.ByteString)
+      `failsWith` "localentry entries must cover")
+  , ("s5-full-neg-le-bad", (emitPpc64ObjFull5
+      [("c", [PBLR])] [] [] [("c", 4)] :: Either String B.ByteString)
+      `failsWith` "bad localentry")
+  , ("s5-full-neg-le-unknown", (emitPpc64ObjFull5
+      [("c", [PBLR])] [] [] [("c", 0), ("zz", 0)]
+      :: Either String B.ByteString) `failsWith` "unknown function")
+  , ("s5-full-neg-fde-outside",
+      verifyPpc64ObjFull5 (patchBytes fullBytes5 (shSecOff fullBytes5 3 + 32)
+        (B.pack [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F])) frames5
+        `failsWith` "outside .text")
+  , ("s5-full-neg-rela-type",
+      verifyPpc64ObjFull5
+        (patchByte fullBytes5 (shSecOff fullBytes5 2 + 8) 99) frames5
+        `failsWith` "unknown rela type")
+  , ("s5-full-neg-rela-link",
+      verifyPpc64ObjFull5
+        (patchByte fullBytes5 (shdrLinkOff fullBytes5 2) 3) frames5
+        `failsWith` "linkage")
+  , ("s5-full-neg-sym-link",
+      verifyPpc64ObjFull5
+        (patchByte fullBytes5 (shdrLinkOff fullBytes5 4) 4) frames5
+        `failsWith` "linkage")
+  , ("s5-full-neg-rela-oob",
+      verifyPpc64ObjFull5 (patchBytes fullBytes5 (shSecOff fullBytes5 2)
+        (B.pack [0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00])) frames5
+        `failsWith` "out of .text")
+  ]
+  where
+    fullBytes5 :: B.ByteString
+    fullBytes5 = either (const B.empty) id fullObj5
+    -- | The emitter is a pure function: a second evaluation agrees.
+    emitAgainFull5 :: Either String B.ByteString
+    emitAgainFull5 = emitPpc64ObjFull5
+      [("tlsGet", tlsGetKernel), ("tlsIe", tlsIeKernel)
+      , ("tlsExt", extCaller5Kernel)]
+      [("tlsvar", tlsVarAddr), ("tlsievar", tlsIeSlotAddr)] ["helper5"]
+      [("tlsGet", 8), ("tlsIe", 0), ("tlsExt", 0)]
+
+-- | Slice 5 refusal tests: every malformed Slice 5 input fails closed.
+gNeg5 :: [Check]
+gNeg5 =
+  [ ("s5-neg-addis-tprel-reg",
+      encodeInstr (PADDIS_TPREL (Reg 32) "g") == Nothing)
+  , ("s5-neg-addi-tprel-reg",
+      encodeInstr (PADDI_TPREL (Reg 40) "g") == Nothing)
+  , ("s5-neg-gottprel-reg",
+      encodeInstr (PLD_GOTTPREL (Reg (-1)) "g") == Nothing)
+  , ("s5-neg-tprel-ha-range",
+      resolveReloc RK_TPREL16_HA 0 0 0x80000000 `failsWith` "out of range")
+  , ("s5-neg-gottprel-misaligned",
+      resolveReloc RK_GOT_TPREL16_DS 0 tpBase (tpBase + 0x102)
+        `failsWith` "multiple of 4")
+  , ("s5-neg-tprel-needs-tp",
+      loadProc codeBase tlsGetKernel `failsWith` "thread pointer")
+  , ("s5-neg-tprel-needs-tp-full",
+      loadProcFull codeBase tocBase
+        [("tlsvar", tlsVarAddr), ("tlsievar", tlsIeAddr)] tlsGetKernel
+        `failsWith` "thread pointer")
+  , ("s5-neg-tls-unresolved",
+      loadProcFullTP codeBase tocBase tpBase [] tlsGetKernel
+        `failsWith` "unresolved symbol")
+  , ("s5-neg-tls-far-link",
+      loadProcFullTP codeBase tocBase tpBase [("far", tpBase + 0x80000000)]
+        [PLabel "m", PADDIS_TPREL r3 "far", PBLR] `failsWith` "out of range")
+  , ("s5-neg-tls-odd-link",
+      loadProcFullTP codeBase tocBase tpBase [("odd", tpBase + 0x102)]
+        [PLabel "m", PLD_GOTTPREL r3 "odd", PBLR]
+        `failsWith` "multiple of 4")
+  , ("s5-neg-localentry-bad",
+      localEntryStOther 4 == Nothing && localEntryStOther 16 == Nothing)
+  , ("s5-neg-stother-reserved",
+      stOtherLocalEntry 0x20 == Nothing
+        && stOtherLocalEntry 0xE0 == Nothing)
+  , ("s5-neg-elf5-truncated",
+      verifyPpc64ObjFull5 (B.take 60 fullNeg5Bytes) frames5
+        `failsWith` "too short")
+  , ("s5-neg-elf5-magic",
+      verifyPpc64ObjFull5 (patchByte fullNeg5Bytes 0 0) frames5
+        `failsWith` "magic")
+  , ("s5-neg-elf5-shnum",
+      verifyPpc64ObjFull5 (patchByte fullNeg5Bytes 60 6) frames5
+        `failsWith` "shnum")
+  , ("s5-neg-elf5-rela-type",
+      verifyPpc64ObjFull5
+        (patchByte fullNeg5Bytes (shSecOff fullNeg5Bytes 2 + 8) 99) frames5
+        `failsWith` "unknown rela type")
+  , ("s5-neg-elf5-stother",
+      verifyPpc64ObjFull5
+        (patchByte fullNeg5Bytes (shSecOff fullNeg5Bytes 4 + 3 * 24 + 5) 0x20)
+        frames5 `failsWith` "reserved local-entry")
+  , ("s5-neg-elf5-cfi-cfa",
+      verifyPpc64ObjFull5
+        (patchByte fullNeg5Bytes (shSecOff fullNeg5Bytes 3 + 40 + 1) 0x10)
+        frames5 `failsWith` "CFA offset does not match")
+  , ("s5-neg-eh5-cfa",
+      verifyEhFrame5 (B.pack (patchCfi
+        [0x0E, 0x10, 0x9F, 0x01, 0x05, 0x41, 0x02, 0x00])) 152 exts5 frames5
+        `failsWith` "CFA offset does not match")
+  , ("s5-neg-eh5-reg",
+      verifyEhFrame5 (B.pack (patchCfi
+        [0x0E, 0x20, 0x9E, 0x01, 0x05, 0x41, 0x02, 0x00])) 152 exts5 frames5
+        `failsWith` "unexpected CFI register")
+  , ("s5-neg-eh5-range",
+      verifyEhFrame5 (B.pack (patchCfi
+        [0x0E, 0x20, 0x9F, 0x09, 0x05, 0x41, 0x02, 0x00])) 152 exts5 frames5
+        `failsWith` "outside frame")
+  , ("s5-neg-eh5-opcode",
+      verifyEhFrame5 (B.pack (patchCfi
+        [0x0E, 0x20, 0x9F, 0x01, 0x05, 0x41, 0x02, 0x06])) 152 exts5 frames5
+        `failsWith` "unsupported CFI opcode")
+  , ("s5-neg-eh5-dup",
+      verifyEhFrame5 dupEh 148 [("f", 0, 60)] [("f", 32)]
+        `failsWith` "duplicate CFI register")
+  , ("s5-neg-eh5-trunc-uleb",
+      getULEB [0x80] `failsWith` "truncated ULEB")
+  , ("s5-neg-eh5-uleb-overflow",
+      getULEB (replicate 11 0x80) `failsWith` "overflow")
+  , ("s5-neg-uleb-roundtrip", uleb128 0x2001 == [0x81, 0x40])
+  ]
+  where
+    fullNeg5Bytes :: B.ByteString
+    fullNeg5Bytes = either (const B.empty) id fullObj5
+    -- | The pristine Slice 5 @.eh_frame@ with FDE 1's CFI program
+    -- replaced: bytes @40..47@ hold the 8-byte program.
+    goodEh5 :: [Word8]
+    goodEh5 = either (const []) id (ehFrameFor5 exts5 frames5)
+    patchCfi :: [Word8] -> [Word8]
+    patchCfi cfi = take 40 goodEh5 ++ cfi ++ drop 48 goodEh5
+    -- | Hand-built 48-byte image (CIE plus one FDE) whose CFI program
+    -- saves @%r31@ twice.
+    dupEh :: B.ByteString
+    dupEh = B.pack
+      ([0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+       , 0x01, 0x00, 0x04, 0x78, 0x41, 0x00, 0x00, 0x00]
+        ++ [0x1C, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00]
+        ++ [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+        ++ [0x3C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+        ++ [0x0E, 0x20, 0x9F, 0x01, 0x9F, 0x01, 0x00, 0x00])
+
+-- ---------------------------------------------------------------------------
+-- Slice 5 regression pins.
+-- ---------------------------------------------------------------------------
+
+-- | Slice 5 regression pins: dual-entry LE bytes and execution,
+-- global\/local agreement, IE execution, TLS templates in the Full5
+-- image, @.eh_frame@ head and Full5 image head. These bytes must never
+-- change without a deliberate golden update.
+gRegression5 :: [Check]
+gRegression5 =
+  [ ("regression5-tls-head", take 8 tlsProgBytes
+      == [0x00, 0x00, 0x4C, 0x3C, 0x00, 0x00, 0x42, 0x38])
+  , ("regression5-tls-len", length tlsProgBytes == 60)
+  , ("regression5-tls-exec", fmap (`readReg` 3) runTlsGlobal5 == Right 47)
+  , ("regression5-tls-local-agrees",
+      fmap (`readReg` 3) runTlsLocal5
+        == fmap (`readReg` 3) runTlsGlobal5)
+  , ("regression5-tls-ie-exec", fmap (`readReg` 3) runTlsIe5 == Right 12)
+  , ("regression5-tls-text-tmpl", take 8 (drop 24 full5Text)
+      == [0x00, 0x00, 0xAD, 0x3C, 0x00, 0x00, 0xA5, 0x38])
+  , ("regression5-tls-ie-text-tmpl", take 4 (drop 76 full5Text)
+      == [0x00, 0x00, 0xAD, 0xE8])
+  , ("regression5-eh-head", take 16 full5Eh
+      == [0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+         , 0x01, 0x00, 0x04, 0x78, 0x41, 0x00, 0x00, 0x00])
+  , ("regression5-full-head", B.unpack (B.take 24 fullReg5Bytes)
+      == [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0]
+        ++ replicate 8 0
+        ++ [1, 0, 21, 0, 1, 0, 0, 0])
+  , ("regression5-full-text-len", length full5Text == 152)
+  , ("regression5-full-eh-len", length full5Eh == 112)
+  ]
+  where
+    tlsProgBytes :: [Word8]
+    tlsProgBytes = either (const []) progBytes
+      (loadProcFullTP codeBase tocBase tpBase
+        [("tlsvar", tlsVarAddr), ("tlsievar", tlsIeAddr)] tlsGetKernel)
+    fullReg5Bytes :: B.ByteString
+    fullReg5Bytes = either (const B.empty) id fullObj5
+    full5Text :: [Word8]
+    full5Text =
+      either (const []) (pfoText . fst) (verifyPpc64ObjFull5 fullReg5Bytes frames5)
+    full5Eh :: [Word8]
+    full5Eh =
+      either (const []) (pfoEh . fst) (verifyPpc64ObjFull5 fullReg5Bytes frames5)
+
 allChecks :: [Check]
 allChecks = concat
   [ gEncode, gMatConst, gNeg, gKernels, gFp, gAbi, gElf
   , gReloc3, gEhFrame, gElfFull, gNeg3, gRegression, gRegression3
-  , gEncode4, gAtomic4, gPic4, gConv4, gNeg4, gElfFull4, gRegression4 ]
+  , gEncode4, gAtomic4, gPic4, gConv4, gNeg4, gElfFull4, gRegression4
+  , gEncode5, gTls5, gEhFrame5, gElfFull5, gNeg5, gRegression5 ]
 
 main :: IO ()
 main = do
@@ -2035,6 +2544,8 @@ main = do
     ["--verify-full", path] -> verifyFull path
     ["--emit-full4", path] -> emitFull4 path
     ["--verify-full4", path] -> verifyFull4 path
+    ["--emit-full5", path] -> emitFull5 path
+    ["--verify-full5", path] -> verifyFull5 path
     _knownOrEmpty -> runChecks
 
 -- | Write the Slice 3 Full object to @path@ for external structural
@@ -2077,6 +2588,31 @@ verifyFull4 path = do
   bs <- B.readFile path
   case verifyPpc64ObjFull bs of
     Right obj -> putStrLn ("ppc64-ncg: verified "
+      ++ show (length (pfoSyms obj)) ++ " symbols, "
+      ++ show (length (pfoRelas obj)) ++ " relocations, "
+      ++ show (length (pfoEh obj)) ++ " eh_frame bytes")
+    Left err -> do
+      hPutStrLn stderr ("ppc64-ncg: verify failed: " ++ err)
+      exitFailure
+
+-- | Write the Slice 5 Full5 object at @path@ for external structural
+-- verification (See Note [PowerPC64 Full5 objects carry localentry and
+-- CFI]).
+emitFull5 :: FilePath -> IO ()
+emitFull5 path = case fullObj5 of
+  Right bs -> B.writeFile path bs
+  Left err -> do
+    hPutStrLn stderr ("ppc64-ncg: emit failed: " ++ err)
+    exitFailure
+
+-- | Verify the Slice 5 object at @path@ with 'verifyPpc64ObjFull5'.
+-- The per-function frame sizes are the Slice 5 kernel frames.
+-- Fails closed on any malformed input.
+verifyFull5 :: FilePath -> IO ()
+verifyFull5 path = do
+  bs <- B.readFile path
+  case verifyPpc64ObjFull5 bs frames5 of
+    Right (obj, _) -> putStrLn ("ppc64-ncg: verified "
       ++ show (length (pfoSyms obj)) ++ " symbols, "
       ++ show (length (pfoRelas obj)) ++ " relocations, "
       ++ show (length (pfoEh obj)) ++ " eh_frame bytes")

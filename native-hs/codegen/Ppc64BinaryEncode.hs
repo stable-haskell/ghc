@@ -40,6 +40,9 @@
 -- displacements), @R_PPC64_TOC16_HA=50@, @R_PPC64_TOC16_LO_DS=52@,
 -- @R_PPC64_PCREL34=132@ (binutils @include\/elf\/ppc64.h@, corroborated by
 -- Apple @objdump@ printing @R_PPC64_PCREL34@).
+-- Slice 5 TLS numbers (@R_PPC64_TPREL16_LO=70@, @R_PPC64_TPREL16_HA=72@,
+-- @R_PPC64_GOT_TPREL16_DS=87@) come from the same @binutils@ table
+-- (corroborated by a source fetch during development).
 --
 -- Slice 3 adds real TOC access instructions
 -- (See Note [PowerPC64 TOC access sequence]) and documents external PLT
@@ -53,6 +56,14 @@
 -- (See Note [PowerPC64 VSX scalar conversions]), and count-register
 -- branches for PIC GOT-indirect calls
 -- (See Note [PowerPC64 PIC GOT calls are PCREL34 plus BCTRL]).
+--
+-- Slice 5 adds POWER10 \/ ELFv2 thread-local storage access through the
+-- thread pointer @%r13@: a Local-Exec @ADDIS@\/@ADDI@ pair
+-- (@R_PPC64_TPREL16_HA@\/@R_PPC64_TPREL16_LO@) and an Initial-Exec
+-- GOT-slot @LD@ (@R_PPC64_GOT_TPREL16_DS@)
+-- (See Note [PowerPC64 TLS thread-pointer sequences]), plus the ELFv2
+-- local-entry @st_other@ codec for GOTless versus TOC-using callees
+-- (See Note [PowerPC64 ELFv2 local entry points]).
 --
 -- Note [PowerPC64 TOC access sequence]:
 -- An ELFv2 TOC slot at @tocBase + off@ is read with an @ADDIS@\/@LD@ pair
@@ -120,6 +131,45 @@
 -- the call, so the sequence composes with ordinary framed calls.
 -- (See Note [PowerPC64 PC-relative prefixed loads and stores].)
 --
+-- Note [PowerPC64 TLS thread-pointer sequences]:
+-- Slice 5 models the two ELFv2 thread-local access sequences the
+-- work order names. Local-Exec is an @ADDIS@\/@ADDI@ pair through the
+-- thread pointer @%r13@: @PADDIS_TPREL rt sym@ (@ADDIS rt,%r13,0@
+-- template, @RK_TPREL16_HA@) followed by @PPADDI_TPREL rt sym@
+-- (@ADDI rt,rt,0@ template, @RK_TPREL16_LO@), exactly the shape GCC
+-- emits for @-ftls-model=local-exec@. Initial-Exec is a single GOT-slot
+-- @LD@ through the thread pointer: @PLD_GOTTPREL rt sym@
+-- (@LD rt,0(%r13)@ template, @RK_GOT_TPREL16_DS@). Relocation numbers
+-- follow @binutils\/include\/elf\/ppc64.h@: @R_PPC64_TPREL16_LO=70@,
+-- @R_PPC64_TPREL16_HA=72@, @R_PPC64_GOT_TPREL16_DS=87@. The link step
+-- ('Ppc64SimOracle.loadProcFullTP') resolves them against the thread
+-- pointer value exactly like TOC relocations resolve against @%r2@
+-- (See Note [PowerPC64 TOC access sequence]): the @HA@ high-adjusted
+-- half, the D-form @LO@ low half, and the DS-form GOT low part all
+-- split the signed @target - tp@ delta, failing closed when it leaves
+-- the 32-bit TPREL window or breaks DS alignment. A linked
+-- Initial-Exec slot holds the TP offset and the kernel adds @%r13@ to
+-- reach the variable, exactly like the ABI sequence. Byte identity
+-- with hardware TLS descriptors is not claimed; the contract is the
+-- triple of relocation numbers, the @%r13@ base register, and the
+-- oracle resolution math.
+-- (See Note [PowerPC64 ELFv2 local entry points].)
+--
+-- Note [PowerPC64 ELFv2 local entry points]:
+-- An ELFv2 function may have two entries: the global entry (which
+-- establishes @%r2@ for TOC-using callees with a two-instruction
+-- setup) and the local entry (used by local callers that already hold
+-- @%r2@). The offset from global to local entry is encoded in the top
+-- three bits of the symbol @st_other@ field (@STO_PPC64_LOCAL_BIT=5@,
+-- mask @0xE0@ per the ELFv2 ABI): @Val = st_other >> 5@ selects the
+-- offset @((1 << Val) >> 2) << 2@, so @Val 0@ means a single entry
+-- (@.localentry 0@, GOTless callees, @st_other 0x00@) and @Val 3@
+-- means an 8-byte prologue skip (@.localentry 8@, TOC-using callees,
+-- @st_other 0x60@). @Val 1@ and @Val 7@ are reserved and fail closed.
+-- 'localEntryStOther' encodes the two work-order entries (@0@ and @8@);
+-- 'stOtherLocalEntry' decodes every @Val@, refusing the reserved pair.
+-- (See Note [PowerPC64 TLS thread-pointer sequences].)
+--
 -- Note [PowerPC64 ELFv2 multi-argument spills]:
 -- A Slice 2 call passes the first eight doublewords in @%r3@..@%r10@ and
 -- the first thirteen doubles in @%f1@..@%f13@. The caller reserves the
@@ -168,6 +218,9 @@ module Ppc64BinaryEncode
   , instrLen
   , matConst
   , tocPair
+  , tprelPair
+  , localEntryStOther
+  , stOtherLocalEntry
   , emPPC64
   , elfDataLSB
   , elfClass64
@@ -315,6 +368,9 @@ data PpcInstr
   | PBL !String -- ^ branch-and-link (call) a label
   | PADDIS_TOC !Reg !String -- ^ @RT,%r2,0 + RK_TOC16_HA@: TOC slot high
   | PLD_TOC !Reg !String -- ^ @RT,0(%r2) + RK_TOC16_LO_DS@: TOC slot load
+  | PADDIS_TPREL !Reg !String -- ^ @RT,%r13,0 + RK_TPREL16_HA@: LE high
+  | PADDI_TPREL !Reg !String -- ^ @RT,RT,0 + RK_TPREL16_LO@: LE low
+  | PLD_GOTTPREL !Reg !String -- ^ @RT,0(%r13) + RK_GOT_TPREL16_DS@: IE slot
   | PPLD_PC !Reg !String -- ^ @RT,sym + RK_PCREL34@: PC-relative prefixed doubleword load (8 bytes)
   | PPSTD_PC !Reg !String -- ^ @RS,sym + RK_PCREL34@: PC-relative prefixed doubleword store (8 bytes)
   | PLWSYNC -- ^ lightweight barrier (@SYNC L=1@)
@@ -361,6 +417,9 @@ data PRelocKind
   | RK_TOC16_HA -- ^ @R_PPC64_TOC16_HA@: TOC-relative high adjusted
   | RK_TOC16_LO_DS -- ^ @R_PPC64_TOC16_LO_DS@: TOC-relative low, DS-form
   | RK_PCREL34 -- ^ @R_PPC64_PCREL34@: PC-relative 34-bit prefixed pair
+  | RK_TPREL16_HA -- ^ @R_PPC64_TPREL16_HA@: TP-relative high adjusted
+  | RK_TPREL16_LO -- ^ @R_PPC64_TPREL16_LO@: TP-relative low, D-form
+  | RK_GOT_TPREL16_DS -- ^ @R_PPC64_GOT_TPREL16_DS@: TP GOT slot, DS-form
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | 'True' for hardware-valid register numbers.
@@ -546,6 +605,24 @@ encodeInstr i = case i of
         (58 `shiftL` 26
           .|. fromIntegral (regNum t) `shiftL` 21
           .|. (2 :: Word32) `shiftL` 16)))
+  PADDIS_TPREL t sym
+    | not (validReg t) -> Nothing
+    | otherwise -> Just (Just (PReloc RK_TPREL16_HA sym
+        (15 `shiftL` 26
+          .|. fromIntegral (regNum t) `shiftL` 21
+          .|. (13 :: Word32) `shiftL` 16)))
+  PADDI_TPREL t sym
+    | not (validReg t) -> Nothing
+    | otherwise -> Just (Just (PReloc RK_TPREL16_LO sym
+        (14 `shiftL` 26
+          .|. fromIntegral (regNum t) `shiftL` 21
+          .|. fromIntegral (regNum t) `shiftL` 16)))
+  PLD_GOTTPREL t sym
+    | not (validReg t) -> Nothing
+    | otherwise -> Just (Just (PReloc RK_GOT_TPREL16_DS sym
+        (58 `shiftL` 26
+          .|. fromIntegral (regNum t) `shiftL` 21
+          .|. (13 :: Word32) `shiftL` 16)))
   PBLR -> Just (Just (PWord (le32 0x4E800020)))
   PMFLR t
     | not (validReg t) -> Nothing
@@ -619,6 +696,9 @@ instrLen i = case i of
   PComment _ -> 0
   PPLD_PC _ _ -> 8
   PPSTD_PC _ _ -> 8
+  PADDIS_TPREL _ _ -> 4
+  PADDI_TPREL _ _ -> 4
+  PLD_GOTTPREL _ _ -> 4
   _ -> 4
 
 -- | Encode a procedure: byte-offset stream with relocations.
@@ -699,6 +779,34 @@ matFull r w = pre ++ concatMap emit [top, top - 1 .. 1] ++ final
 tocPair :: Reg -> String -> [PpcInstr]
 tocPair r sym = [PADDIS_TOC r sym, PLD_TOC r sym]
 
+-- | Local-Exec TLS address through @%r13@: @ADDIS@ high adjust plus
+-- @ADDI@ low (See Note [PowerPC64 TLS thread-pointer sequences]).
+tprelPair :: Reg -> String -> [PpcInstr]
+tprelPair r sym = [PADDIS_TPREL r sym, PADDI_TPREL r sym]
+
+-- | Encode a work-order local-entry offset as an @st_other@ byte: @0@
+-- (single entry, GOTless callee) maps to @0x00@ and @8@ (two-instruction
+-- TOC prologue skip) maps to @0x60@; anything else is out of contract
+-- (See Note [PowerPC64 ELFv2 local entry points]).
+localEntryStOther :: Int -> Maybe Word8
+localEntryStOther off = case off of
+  0 -> Just 0x00
+  8 -> Just 0x60
+  _ -> Nothing
+
+-- | Decode an @st_other@ byte to a local-entry offset. The top three
+-- bits select the offset; @Val 1@ and @Val 7@ are reserved and fail
+-- closed (See Note [PowerPC64 ELFv2 local entry points]).
+stOtherLocalEntry :: Word8 -> Maybe Int
+stOtherLocalEntry other = case (other `shiftR` 5) .&. 7 of
+  0 -> Just 0
+  2 -> Just 4
+  3 -> Just 8
+  4 -> Just 16
+  5 -> Just 32
+  6 -> Just 64
+  _ -> Nothing
+
 -- | @EM_PPC64@ machine number.
 emPPC64 :: Word32
 emPPC64 = 21
@@ -722,6 +830,9 @@ relocNumber k = case k of
   RK_TOC16_HA -> 50
   RK_TOC16_LO_DS -> 52
   RK_PCREL34 -> 132
+  RK_TPREL16_HA -> 72
+  RK_TPREL16_LO -> 70
+  RK_GOT_TPREL16_DS -> 87
 
 -- | Resolve a PC-relative prefixed relocation against its prefix and
 -- suffix templates, returning the full patched 8-byte little-endian
@@ -770,10 +881,12 @@ resolvePrefReloc pref suff site target = do
 
 -- | Resolve a relocation against a 32-bit instruction template,
 -- returning the full patched little-endian word. @site@ is the address
--- of the referencing instruction for 'RK_REL24' (PC-relative branch) and
--- the TOC base for the @RK_TOC16_*@ kinds. Fails closed on misaligned
--- or out-of-range targets. 'RK_PCREL34' needs a prefix\/suffix pair
--- and is resolved by 'resolvePrefReloc' instead.
+-- of the referencing instruction for 'RK_REL24' (PC-relative branch),
+-- the TOC base for the @RK_TOC16_*@ kinds and the thread pointer value
+-- for the @RK_TPREL16_*@\/@RK_GOT_TPREL16_DS@ kinds
+-- (See Note [PowerPC64 TLS thread-pointer sequences]). Fails closed on
+-- misaligned or out-of-range targets. 'RK_PCREL34' needs a prefix\/suffix
+-- pair and is resolved by 'resolvePrefReloc' instead.
 resolveReloc :: PRelocKind -> Word32 -> Word64 -> Word64 -> Either String [Word8]
 resolveReloc kind tmpl site target = case kind of
   RK_PCREL34 ->
@@ -818,6 +931,23 @@ resolveReloc kind tmpl site target = case kind of
       else Right ()
     let field = fromInteger ((lo `div` 4) .&. 0x3FFF) :: Word32
     Right (le32 ((tmpl .&. 0xFFFF0003) .|. (field `shiftL` 2)))
+  RK_TPREL16_HA -> do
+    ha <- tprelHA site target
+    Right (le32 ((tmpl .&. 0xFFFF0000) .|. fromInteger ha))
+  RK_TPREL16_LO -> do
+    ha <- tprelHA site target
+    let d = toInteger target - toInteger site
+        lo = d - ha * 65536
+    Right (le32 ((tmpl .&. 0xFFFF0000) .|. fromInteger (lo .&. 0xFFFF)))
+  RK_GOT_TPREL16_DS -> do
+    ha <- tprelHA site target
+    let d = toInteger target - toInteger site
+        lo = d - ha * 65536
+    if lo `mod` 4 /= 0
+      then Left "ppc64: GOT_TPREL16_DS offset not a multiple of 4"
+      else Right ()
+    let field = fromInteger ((lo `div` 4) .&. 0x3FFF) :: Word32
+    Right (le32 ((tmpl .&. 0xFFFF0003) .|. (field `shiftL` 2)))
   where
     -- | High adjusted 16 bits of a TOC-relative delta, floor division
     -- on the signed delta (carries @0x8000..0xFFFF@ low halves up).
@@ -827,4 +957,14 @@ resolveReloc kind tmpl site target = case kind of
           ha = (d + 32768) `div` 65536
       if ha < -32768 || ha > 32767
         then Left "ppc64: TOC16 offset out of range"
+        else Right (ha .&. 0xFFFF)
+    -- | High adjusted 16 bits of a thread-pointer-relative delta, floor
+    -- division on the signed delta
+    -- (See Note [PowerPC64 TLS thread-pointer sequences]).
+    tprelHA :: Word64 -> Word64 -> Either String Integer
+    tprelHA tp sym = do
+      let d = toInteger sym - toInteger tp
+          ha = (d + 32768) `div` 65536
+      if ha < -32768 || ha > 32767
+        then Left "ppc64: TPREL16 offset out of range"
         else Right (ha .&. 0xFFFF)
