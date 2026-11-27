@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `588d889e4` - feat/gantt-interactive-ux-v2 - Generated 2026-11-27 05:06 UTC.
+HEAD `5931a7cb6` - master - Generated 2026-11-27 05:17 UTC.
 
 Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHB
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 17 dirs (97.7% retired)
 - TODO: 138 / 163 (84.7% [x]); flags: 122 permanent, 256 slated for retirement
-- Fleet: 200 commits / 24h; 22 worktrees tracked
+- Fleet: 204 commits / 24h; 22 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 200 commits; 7d: 606; 14d: 916; 28d: 1693; 56d: 4893; Since 2026-08-20: 7,389 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 204 commits; 7d: 610; 14d: 920; 28d: 1697; 56d: 4897; Since 2026-08-20: 7,393 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -61,6 +61,10 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `5931a7cb6` 2026-11-27 14:12 [GEN] Gantt interactive UX v2: titles, hover auto-expand, dep highlight, live progress
+- `1f6b7edac` 2026-11-27 13:44 [GEN] feat(ghcd): Slice 8 cross-module definition, references and completion
+- `eeb006fff` 2026-11-27 13:43 [CAS/IR] feat(pkg-cas): Slice 6 deterministic GC and corruption fuzzing
+- `1b163460b` 2026-11-27 13:37 [PERF] perf(rts,w43): delegate StmTxn.scrubForPool cold arms to shared reset helpers
 - `588d889e4` 2026-11-27 14:01 [GEN] Lane 34: PowerPC64 NCG Slice 2 (IEEE-754 FPR, tail calls, ELFv2 frames)
 - `d342542cc` 2026-11-27 14:01 [GEN] Lane 33: additive-first GHC upstream rebase patch-surface auditor
 - `0ec88f94b` 2026-11-27 14:01 [PERF] feat(lane32): perf-bignum & perf-conc RTS fast-path verification & contention stress triad
@@ -93,10 +97,6 @@ Capacity and priority: P0 unblockers: 5 slices (1 IN_FLIGHT, 4 READY_PARALLEL); 
 - `63117f35d` 2026-11-27 10:58 [GEN] Lane 20: s390x NCG Slice 2 (FP, tail calls, stack frames)
 - `cfce5fd7b` 2026-11-27 11:09 [GEN] Fix Gantt priority inversion, relax artificial track barriers, sync landed slices
 - `2286540e6` 2026-11-27 10:46 [CONSOLIDATION] refactor(native-hs): fold probes + self-hosted islands into driver (Batch 21 Slot 1B)
-- `e4fb478c1` 2026-11-27 10:23 [GEN] feat(pureth,cpp): typed TH chains, fixity queries, finalizer refusal, unit cache keys Slice 7
-- `d5191dde1` 2026-11-27 10:05 [MULTIBACKEND] feat(multibackend): canonical LLVM/CLR/WasmGC live execution parity 20-4A
-- `cddc9f5b2` 2026-11-27 10:58 [RTS] feat(rts,prof): Slice 7 deep-recursion call-graph, -p/-xc budgets, corpus parity
-- `2226842da` 2026-11-27 10:29 [PIXEL] test(pixels): lock closed simplCore/should_compile 99-row cluster (Slot 2A)
 
 ## Dependency Graph
 
@@ -149,13 +149,13 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class flagship-apps jvm-performance mstg-multibackend pure-th qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class flagship-apps jvm-performance mstg-multibackend qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 11.0h (done ~2026-11-27 16:06 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 11.0h (done ~2026-11-27 16:17 UTC); total work: 43.3h; effective parallelism: 3.9x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
 Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calibrated ETA ~6.0h.
 
@@ -196,6 +196,10 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 
 ## Recent master Landings
 
+- `5931a7cb6` 2026-11-27 14:12 [GEN] Gantt interactive UX v2: titles, hover auto-expand, dep highlight, live progress
+- `1f6b7edac` 2026-11-27 13:44 [GEN] feat(ghcd): Slice 8 cross-module definition, references and completion
+- `eeb006fff` 2026-11-27 13:43 [CAS/IR] feat(pkg-cas): Slice 6 deterministic GC and corruption fuzzing
+- `1b163460b` 2026-11-27 13:37 [PERF] perf(rts,w43): delegate StmTxn.scrubForPool cold arms to shared reset helpers
 - `588d889e4` 2026-11-27 14:01 [GEN] Lane 34: PowerPC64 NCG Slice 2 (IEEE-754 FPR, tail calls, ELFv2 frames)
 - `d342542cc` 2026-11-27 14:01 [GEN] Lane 33: additive-first GHC upstream rebase patch-surface auditor
 - `0ec88f94b` 2026-11-27 14:01 [PERF] feat(lane32): perf-bignum & perf-conc RTS fast-path verification & contention stress triad
@@ -228,14 +232,10 @@ Estimate calibration: 0.54x median actual/est over 20 samples (MAE 17.6m); calib
 - `63117f35d` 2026-11-27 10:58 [GEN] Lane 20: s390x NCG Slice 2 (FP, tail calls, stack frames)
 - `cfce5fd7b` 2026-11-27 11:09 [GEN] Fix Gantt priority inversion, relax artificial track barriers, sync landed slices
 - `2286540e6` 2026-11-27 10:46 [CONSOLIDATION] refactor(native-hs): fold probes + self-hosted islands into driver (Batch 21 Slot 1B)
-- `e4fb478c1` 2026-11-27 10:23 [GEN] feat(pureth,cpp): typed TH chains, fixity queries, finalizer refusal, unit cache keys Slice 7
-- `d5191dde1` 2026-11-27 10:05 [MULTIBACKEND] feat(multibackend): canonical LLVM/CLR/WasmGC live execution parity 20-4A
-- `cddc9f5b2` 2026-11-27 10:58 [RTS] feat(rts,prof): Slice 7 deep-recursion call-graph, -p/-xc budgets, corpus parity
-- `2226842da` 2026-11-27 10:29 [PIXEL] test(pixels): lock closed simplCore/should_compile 99-row cluster (Slot 2A)
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - jvm-temurin-O2: 7,648/10,796 (70.8%)
-- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - jvm-graal-normal: 2,264/10,796 (21.0%)
+- aarch64-darwin-4.lan: active - angerman         50163   0.0  0.1 435582944  15504   ??  SN    3:50PM   0:32.60 /Library/Developer/CommandLineTools/Libr
 - aarch64-darwin-5.lan: idle - reachable, queue idle
