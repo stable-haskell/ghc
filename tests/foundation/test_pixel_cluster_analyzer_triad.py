@@ -65,8 +65,8 @@ class RealStoreRegressionTest(unittest.TestCase):
 
     def test_facets_and_stock_baseline_pinned(self):
         self.assertEqual(self.report["meta"]["facets"],
-                         ["jvm-temurin:O2", "jvm-temurin:normal",
-                          "jvm-temurin:optasm"])
+                         ["jvm-graal:normal", "jvm-temurin:O2",
+                          "jvm-temurin:normal", "jvm-temurin:optasm"])
         self.assertEqual(self.report["meta"]["stock_run_id"],
                          "runtests:stock-ghc-9.14.1:normal")
         for facet in self.report["parity"]:
@@ -80,10 +80,14 @@ class RealStoreRegressionTest(unittest.TestCase):
 
     def test_regressions_monotonic_nonincreasing_per_facet(self):
         # Genuine trend in the committed store: each facet's second commit
-        # regresses fewer stock-PASS rows than its first.
+        # regresses fewer stock-PASS rows than its first.  Single-commit
+        # baselines (jvm-graal:normal) pin a null previous-delta instead.
         for facet in self.report["parity"]:
             regs = [r["vs_stock"]["regressed_fail"] for r in facet["runs"]]
-            self.assertEqual(len(regs), 2, facet)
+            self.assertIn(len(regs), (1, 2), facet)
+            if len(regs) == 1:
+                self.assertIsNone(facet["runs"][0]["delta_vs_prev"], facet)
+                continue
             self.assertLessEqual(regs[1], regs[0], facet)
             for row in facet["runs"][1:]:
                 self.assertIsNotNone(row["delta_vs_prev"])

@@ -265,11 +265,13 @@ class ModuleSkippedRegressionTest(unittest.TestCase):
         assert len(stock) == 1
         cls.stock_outcomes = stock[0]["outcomes"]
 
-    def test_pinned_sha_pair_mismatch(self):
-        self.assertEqual(self.store["catalog_sha256"], STORED_SHA)
+    def test_pinned_sha_pair_reconciled(self):
+        # Batch 36 Slot 7A reconciled the store STORED_SHA -> LIVE_SHA
+        # with zero verdict edits; the pair below documents that upgrade.
+        self.assertNotEqual(STORED_SHA, LIVE_SHA)
+        self.assertEqual(self.store["catalog_sha256"], LIVE_SHA)
         live_sha = _sha_bytes(CATALOG.read_bytes())
         self.assertEqual(live_sha, LIVE_SHA)
-        self.assertNotEqual(self.store["catalog_sha256"], live_sha)
 
     def test_real_o2_module_skips_all_stock_pass_and_all_expected(self):
         o2_runs = [r for r in self.store["runs"]
