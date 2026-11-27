@@ -53,7 +53,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * grows per document, so a long-lived daemon binds a fresh instance
  * per build.
  *
+ * <p>The same instance also serves the intra-unit compile step through
+ * {@link #classForOrEmit}: after the transform gate has observed a
+ * document, each SCC's class bytes resolve by content address.
+ *
  * <p>See Note [DriverPhaseHooks Composition Order] in DriverPhaseHooks.
+ * See Note [Cas Driver Class Wiring].
  *
  * <p>Note [Cas PhaseHook Wiring]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -66,6 +71,38 @@ import java.util.concurrent.atomic.AtomicLong;
  * hex set, so the publish gate re-verifies exactly the entries this
  * build stored or hit — never a stale entry from an earlier build, and
  * never a partial prefix of an SCC family.
+ *
+ * <p>Note [Cas Driver Class Wiring]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The intra-unit class cache reuses one content address per SCC for its
+ * compiled class bytes. After the transform gate has observed a
+ * document (every SCC's canonical bytes stored and verified), the
+ * compile step resolves each SCC through {@link #classForOrEmit}: a
+ * present, verified class artifact under {@link #CLASS_ARTIFACT_NAME} is
+ * a hit served without invoking the emitter, while a missing artifact
+ * is a miss that emits exactly once in the calling thread and stores
+ * the result. The slice stores exactly one class artifact per SCC;
+ * multi-class SCCs are a later slice, not a silent manifest merge here
+ * ({@code putScc} replaces the manifest, so a second artifact name
+ * would orphan the first file without re-listing it).
+ *
+ * <p>Fail-closed rules: an SCC the transform gate never observed
+ * refuses loudly instead of inventing an entry outside the gate; a
+ * corrupt or truncated envelope, manifest, or class blob refuses with
+ * the store's {@link CasStore.CorruptedException} and the emitter is
+ * never consulted, so suspect bytes are neither served nor masked by a
+ * silent re-emit. The disabled adapter never touches the store: every
+ * call emits directly with no counter movement, keeping default
+ * compilation byte-identical.
+ *
+ * <p>Absence versus corruption: {@link CasStore} reports both through
+ * {@code CorruptedException}, so after a successful {@code readScc}
+ * (envelope plus manifest verified) only the store's own {@code
+ * lacks "cls"} verdict means no class was stored yet (a miss); every
+ * other read failure refuses. Concurrent misses may emit more than
+ * once — at-most-once emission per miss is not guaranteed — but every
+ * stored byte stream still re-verifies, so races cost work, never
+ * correctness.
  */
 public final class CasPhaseHookAdapter implements DriverPhaseHooks {
   /** Stage attribution for the transform/hashing gate. */
@@ -80,11 +117,36 @@ public final class CasPhaseHookAdapter implements DriverPhaseHooks {
     MISS
   }
 
+  /**
+   * The single class artifact name stored per SCC (see Note [Cas Driver
+   * Class Wiring]). Fixed so the manifest names exactly one class per
+   * SCC; multi-class SCCs are a later slice.
+   */
+  public static final String CLASS_ARTIFACT_NAME = "cls";
+
+  /**
+   * One intra-unit class emission: compiles the SCC addressed by {@code
+   * H_mstg} and returns fresh class bytes. Determinism is the caller's
+   * contract: the same address must emit byte-identical output, or the
+   * cache would freeze the first bytes it saw.
+   */
+  @FunctionalInterface
+  public interface ClassEmitter {
+    /**
+     * Emits class bytes for {@code hMstg}.
+     *
+     * @return fresh class bytes; null is rejected loudly, never cached
+     */
+    byte[] emit(Hash256 hMstg) throws IOException;
+  }
+
   private final CasStore store; // null when disabled
   private final boolean enabled;
   private final ConcurrentHashMap<String, List<String>> observed = new ConcurrentHashMap<>();
   private final AtomicLong hits = new AtomicLong();
   private final AtomicLong misses = new AtomicLong();
+  private final AtomicLong classHits = new AtomicLong();
+  private final AtomicLong classMisses = new AtomicLong();
 
   private CasPhaseHookAdapter(CasStore store, boolean enabled) {
     this.store = store;
@@ -124,6 +186,83 @@ public final class CasPhaseHookAdapter implements DriverPhaseHooks {
   /** SCC-level cache misses (and stores) observed so far. */
   public long misses() {
     return misses.get();
+  }
+
+  /** Class-level cache hits served without re-emitting, observed so far. */
+  public long classHits() {
+    return classHits.get();
+  }
+
+  /** Class-level cache misses (emitted once and stored), observed so far. */
+  public long classMisses() {
+    return classMisses.get();
+  }
+
+  /**
+   * Resolves one SCC's class bytes by content address: the intra-unit
+   * compile step (See Note [Cas Driver Class Wiring]).
+   *
+   * <p>A present, verified class artifact is a hit served without
+   * invoking {@code emitter}. A missing artifact is a miss: the
+   * emitter runs exactly once in the calling thread and the result is
+   * stored before it is returned. The transform gate must have observed
+   * the SCC first — an unobserved address refuses loudly instead of
+   * inventing an entry outside the gate. Any corrupt or truncated
+   * envelope, manifest, or class blob refuses with the store's {@code
+   * CorruptedException} and the emitter is never consulted.
+   *
+   * <p>The disabled adapter always emits directly: no store is touched
+   * and no counter moves, so default compilation stays byte-identical.
+   *
+   * @param hMstg content address of the SCC to resolve
+   * @param emitter the single emission consulted on a miss only
+   * @return verified cached bytes on a hit, freshly emitted and stored
+   *     bytes on a miss
+   */
+  public byte[] classForOrEmit(Hash256 hMstg, ClassEmitter emitter) throws IOException {
+    Objects.requireNonNull(hMstg, "hMstg");
+    Objects.requireNonNull(emitter, "emitter");
+    if (!enabled) {
+      byte[] fresh = emitter.emit(hMstg);
+      return Objects.requireNonNull(fresh, "emitter must answer, never stay silent");
+    }
+    if (!store.contains(hMstg)) {
+      throw new CasStore.CorruptedException(
+          "class cache has no verified SCC for "
+              + hMstg.toHex()
+              + " (transform gate must observe the document first)");
+    }
+    // Corrupt or truncated envelope or manifest throws here, before the
+    // emitter is ever consulted: suspect bytes are neither served nor
+    // masked by a silent re-emit.
+    CasStore.Entry observed = store.readScc(hMstg);
+    try {
+      byte[] hit = store.readClassArtifact(hMstg, CLASS_ARTIFACT_NAME);
+      classHits.incrementAndGet();
+      return hit;
+    } catch (CasStore.CorruptedException e) {
+      if (!isAbsentClass(e)) {
+        throw e;
+      }
+      // No class stored yet: miss — emit once, store, and return.
+      byte[] fresh = emitter.emit(hMstg);
+      Objects.requireNonNull(fresh, "emitter must answer, never stay silent");
+      store.putScc(hMstg, observed.canonicalBytes(), Map.of(CLASS_ARTIFACT_NAME, fresh));
+      classMisses.incrementAndGet();
+      return fresh;
+    }
+  }
+
+  /**
+   * True when {@code e} is the store's own no-class-stored-yet verdict
+   * (a miss), rather than a corruption verdict (fail closed). Only
+   * consulted after {@code readScc} verified the envelope and manifest,
+   * so a well-formed manifest that simply names no {@code "cls"} class
+   * is the one benign shape.
+   */
+  private static boolean isAbsentClass(CasStore.CorruptedException e) {
+    String message = e.getMessage();
+    return message != null && message.contains("lacks \"" + CLASS_ARTIFACT_NAME + "\"");
   }
 
   /**
