@@ -94,6 +94,19 @@ import java.util.TreeMap;
  * uses of the formal, arity mismatches, recursive lambdas, shadowed
  * formals, and {@code no-escape} region-local closure captures all fail
  * closed (evaluated data flows freely).
+ *
+ * <p>See Note [Staged PAP specialization]: besides locally-defined
+ * function values, a saturated call also specializes at a function-typed
+ * argument naming a staged partial application: a local zero-argument
+ * closure whose body is an undersaturated application of a known
+ * top-level function (e.g. {@code let p = F a b in hof p x} with ternary
+ * {@code F}). The clone drops the formal, gains the PAP argument's local
+ * free variables as extra formals, and completes every free call of the
+ * formal to a saturated direct call of {@code F}. The intermediate
+ * {@code Pap} allocation and the generic apply disappear from the
+ * specialized path; saturated, oversaturated, or dead-end callees, value
+ * uses of the formal, arity mismatches, recursive PAPs, shadowed carried
+ * variables, and {@code no-escape} captures all fail closed.
  */
 public final class KnownHofSpecializePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -156,6 +169,45 @@ public final class KnownHofSpecializePass implements JstgPass {
    * added formals must have enclosing binders (for representations) and
    * must never be {@code no-escape} captures (they move to top level);
    * beta substitution itself is capture-avoiding and refuses on capture.
+   *
+   * <p>
+   * Note [Staged PAP specialization]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A higher-order call {@code App(hof, args)} also specializes when a
+   * function-typed argument names a staged partial application: a local
+   * zero-argument closure (any pure-allocation update: {@code reentrant},
+   * {@code updatable}, or {@code single-entry}; never {@code jumped-to},
+   * which cannot be referenced as a value) whose body is an
+   * undersaturated application {@code App(F, pargs)} of a known top-level
+   * function {@code F} with {@code pargs.size() < arity(F)}. Entering the
+   * thunk only allocates the intermediate {@code Pap} (atomic
+   * variable/literal arguments evaluate nothing), so completing the
+   * saturation is unobservable: every free call {@code App(g, rest)} of
+   * the formal with {@code rest.size() == arity(F) - pargs.size()} becomes
+   * the saturated direct call {@code App(F, carried ++ rest)}, where
+   * {@code carried} are the clone's carried formals for the PAP
+   * argument's local free variables (top-level and external argument
+   * variables need no formals and are referenced directly, exactly as for
+   * lambdas). Call sites pass the carried variables alongside the kept
+   * arguments, so no intermediate {@code Pap} closure allocation or
+   * generic apply remains on the specialized path. The staging {@code let}
+   * usually dies and is pruned by the same dead-bind rule below.
+   * Soundness guards (all fail closed, generic call kept): the inner
+   * application must be strictly undersaturated (saturated and
+   * oversaturated callees refuse: the former is a value, not a function,
+   * and the latter needs the emission-time fusion contract); the callee
+   * must be a known same-document top-level function and must not be
+   * dead-end (dead code is never specialized); the PAP must not reference
+   * itself; PAP arguments must not reference dropped or kept formals
+   * (they would resolve to the wrong variable after insertion); added
+   * formal keys must be distinct from kept formal keys and unbound
+   * anywhere in the HOF body (no capture); added formals must have
+   * enclosing binders (for representations) and must never be
+   * {@code no-escape} captures (they move to top level); and the per-site
+   * shadow check must hold (See Note [Local function specialization]).
+   * The shared call-site budget ({@link #MAX_LAM_CALL_SITES}) and clone
+   * budgets apply unchanged: one synthesized {@code App} node per site
+   * costs the same as one beta-reduced lambda call.
    */
 
   /**
@@ -168,19 +220,35 @@ public final class KnownHofSpecializePass implements JstgPass {
   private record LamDef(Bind bind, Closure closure, Map<String, Binder> freeBinders) {}
 
   /**
+   * One staged partial application usable as a specialization argument,
+   * with the definition-site binders of its local argument variables
+   * snapshotted (for the representations of synthesized clone formals).
+   * The snapshot also detects shadowing at use sites: a use under a
+   * different binder for the same key fails closed. Structural record
+   * equality shares one clone across call sites with the same callee and
+   * the same argument keys (call-by-value actuals make sharing sound).
+   * See Note [Staged PAP specialization].
+   */
+  private record PapDef(Bind bind, String funKey, List<Arg> partialArgs,
+      Map<String, Binder> carriedBinders) {}
+
+  /**
    * Lexical scope threaded through the traversal: locally-defined
-   * function values usable as specialization arguments, plus the
-   * innermost enclosing binder for every visible local key (for the
-   * representations of synthesized clone formals).
+   * function values and staged partial applications usable as
+   * specialization arguments, plus the innermost enclosing binder for
+   * every visible local key (for the representations of synthesized clone
+   * formals).
    */
   private static final class Scope {
     final Map<String, LamDef> lams = new LinkedHashMap<>();
+    final Map<String, PapDef> paps = new LinkedHashMap<>();
     final Map<String, Binder> binders = new LinkedHashMap<>();
 
     Scope() {}
 
     Scope(Scope parent) {
       lams.putAll(parent.lams);
+      paps.putAll(parent.paps);
       binders.putAll(parent.binders);
     }
   }
@@ -362,6 +430,48 @@ public final class KnownHofSpecializePass implements JstgPass {
     return new LamDef(bind, c, Map.copyOf(freeBinders));
   }
 
+  /**
+   * Eligible staged partial application for {@code bind} in {@code scope},
+   * or null: a zero-argument closure (any pure-allocation update, never
+   * {@code jumped-to}) whose body is a strictly undersaturated application
+   * of a known same-document top-level function that is not dead-end.
+   * Every local argument variable resolves to a definition-site binder
+   * carrying representations; top-level and external argument variables
+   * need no formals. See Note [Staged PAP specialization].
+   */
+  private PapDef papDefOf(Bind bind, Scope scope) {
+    if (!(bind.rhs() instanceof Closure c) || !c.args().isEmpty() || c.deadEnd()) {
+      return null;
+    }
+    if ("jumped-to".equals(c.update())) {
+      return null;
+    }
+    if (!(c.body() instanceof App inner)) {
+      return null;
+    }
+    TopFun fun = tops.get(inner.fun().key());
+    if (fun == null || !isFunction(fun.closure()) || fun.closure().deadEnd()) {
+      return null;
+    }
+    if (inner.args().size() >= fun.closure().args().size()) {
+      return null;
+    }
+    if (PeepholeLicmPass.occursFree(inner, bind.binder().id().key(), new HashSet<>())) {
+      return null;
+    }
+    Map<String, Binder> carried = new LinkedHashMap<>();
+    for (Arg arg : inner.args()) {
+      if (arg instanceof VarArg v && v.id().isLocal()) {
+        Binder fb = scope.binders.get(v.id().key());
+        if (fb == null || fb.reps() == null || fb.reps().isEmpty()) {
+          return null;
+        }
+        carried.putIfAbsent(v.id().key(), fb);
+      }
+    }
+    return new PapDef(bind, inner.fun().key(), List.copyOf(inner.args()), Map.copyOf(carried));
+  }
+
   private List<Item> rewriteItems(OptCtx ctx, List<Item> items, List<BindGroup> pending,
       Scope scope) {
     boolean any = false;
@@ -424,6 +534,7 @@ public final class KnownHofSpecializePass implements JstgPass {
     Scope inner = new Scope(scope);
     for (Binder a : c.args()) {
       inner.lams.remove(a.id().key());
+      inner.paps.remove(a.id().key());
       inner.binders.put(a.id().key(), a);
     }
     Expr body = rewriteExpr(ctx, c.body(), pending, inner);
@@ -451,6 +562,7 @@ public final class KnownHofSpecializePass implements JstgPass {
         altScope.binders.put(c.binder().id().key(), c.binder());
         for (Binder bd : a.binders()) {
           altScope.lams.remove(bd.id().key());
+          altScope.paps.remove(bd.id().key());
           altScope.binders.put(bd.id().key(), bd);
         }
         Expr rhs = rewriteExpr(ctx, a.rhs(), pending, altScope);
@@ -477,6 +589,10 @@ public final class KnownHofSpecializePass implements JstgPass {
           if (lam != null) {
             bodyScope.lams.put(b.binder().id().key(), lam);
           }
+          PapDef pap = papDefOf(b, bodyScope);
+          if (pap != null) {
+            bodyScope.paps.put(b.binder().id().key(), pap);
+          }
         }
       }
       for (Bind b : l.binds()) {
@@ -492,6 +608,12 @@ public final class KnownHofSpecializePass implements JstgPass {
             bodyScope.lams.put(nb.binder().id().key(), lam);
           } else {
             bodyScope.lams.remove(nb.binder().id().key());
+          }
+          PapDef pap = papDefOf(nb, bodyScope);
+          if (pap != null) {
+            bodyScope.paps.put(nb.binder().id().key(), pap);
+          } else {
+            bodyScope.paps.remove(nb.binder().id().key());
           }
           bodyScope.binders.put(nb.binder().id().key(), nb.binder());
         }
@@ -676,12 +798,14 @@ public final class KnownHofSpecializePass implements JstgPass {
         c.args(), body, c.typeReps(), c.deadEnd()));
   }
 
-  /** One function-valued argument: a top-level function or a local lambda. */
-  private sealed interface FunSpec permits FunSpec.Known, FunSpec.Lam {
+  /** One function-valued argument: a top-level function, a local lambda, or a staged PAP. */
+  private sealed interface FunSpec permits FunSpec.Known, FunSpec.Lam, FunSpec.Pap {
     /** Argument naming a top-level function binding. */
     record Known(String topKey) implements FunSpec {}
     /** Argument naming a locally-defined function value. */
     record Lam(LamDef lam) implements FunSpec {}
+    /** Argument naming a staged partial application of a known function. */
+    record Pap(PapDef pap) implements FunSpec {}
   }
 
   /**
@@ -705,6 +829,11 @@ public final class KnownHofSpecializePass implements JstgPass {
           LamDef lam = scope.lams.get(v.id().key());
           if (lam != null) {
             mapping.put(i, new FunSpec.Lam(lam));
+          } else {
+            PapDef pap = scope.paps.get(v.id().key());
+            if (pap != null) {
+              mapping.put(i, new FunSpec.Pap(pap));
+            }
           }
         }
       }
@@ -713,15 +842,20 @@ public final class KnownHofSpecializePass implements JstgPass {
       return null;
     }
     boolean hasLam = mapping.values().stream().anyMatch(s -> s instanceof FunSpec.Lam);
-    if (hasLam) {
+    boolean hasPap = mapping.values().stream().anyMatch(s -> s instanceof FunSpec.Pap);
+    if (hasLam || hasPap) {
       for (Map.Entry<Integer, FunSpec> en : mapping.entrySet()) {
         if (en.getValue() instanceof FunSpec.Lam lam
             && !lamShadowIntact(lam.lam(), scope)) {
           return null;
         }
+        if (en.getValue() instanceof FunSpec.Pap pap
+            && !papShadowIntact(pap.pap(), scope)) {
+          return null;
+        }
       }
     }
-    ctx.recordMatch(NAME, hasLam ? "lam-fun-arg" : "hof-call");
+    ctx.recordMatch(NAME, hasPap ? "pap-fun-arg" : hasLam ? "lam-fun-arg" : "hof-call");
     String mapKey = hof.bind().binder().id().key() + "|" + mapping;
     String cloneKey = cloneForMapping.get(mapKey);
     if (cloneKey == null) {
@@ -744,7 +878,7 @@ public final class KnownHofSpecializePass implements JstgPass {
       if (spec instanceof FunSpec.Known) {
         continue;
       }
-      if (spec instanceof FunSpec.Lam) {
+      if (spec instanceof FunSpec.Lam || spec instanceof FunSpec.Pap) {
         for (CloneShape.Carried c : shape.lamFormals.get(i)) {
           if (c.owned()) {
             callArgs.add(new VarArg(c.binder().id()));
@@ -758,7 +892,7 @@ public final class KnownHofSpecializePass implements JstgPass {
     if (clone == null || callArgs.size() != clone.closure().args().size()) {
       return null;
     }
-    ctx.recordRewrite(NAME, hasLam ? "apply-lam-clone" : "apply-clone");
+    ctx.recordRewrite(NAME, hasPap ? "apply-pap-clone" : hasLam ? "apply-lam-clone" : "apply-clone");
     return new App(clone.bind().binder().id(), List.copyOf(callArgs));
   }
 
@@ -780,7 +914,9 @@ public final class KnownHofSpecializePass implements JstgPass {
    * top-level namespace, or captures a {@code no-escape} join point
    * (See Note [Local function specialization]). Binder snapshots come
    * from the lambda definition sites, so the layout is identical for
-   * every call site sharing one mapping.
+   * every call site sharing one mapping. Staged PAP positions carry
+   * their PAP argument's local free variables the same way
+   * (See Note [Staged PAP specialization]).
    */
   private CloneShape cloneShape(TopFun hof, Map<Integer, FunSpec> mapping) {
     Closure hc = hof.closure();
@@ -793,24 +929,21 @@ public final class KnownHofSpecializePass implements JstgPass {
         continue;
       }
       if (spec instanceof FunSpec.Lam lam) {
-        List<CloneShape.Carried> extra = new ArrayList<>();
-        for (Map.Entry<String, Binder> en : lam.lam().freeBinders().entrySet()) {
-          Binder fb = en.getValue();
-          if (taken.contains(fb.id().key()) || noEscapeKeys.contains(fb.id().key())) {
-            return null;
-          }
-          Binder prev = added.get(fb.id().key());
-          if (prev == null) {
-            added.put(fb.id().key(), fb);
-            formals.add(fb);
-            extra.add(new CloneShape.Carried(fb, true));
-          } else if (prev == fb) {
-            extra.add(new CloneShape.Carried(fb, false));
-          } else {
-            return null;
-          }
+        List<CloneShape.Carried> extra =
+            carryVars(lam.lam().freeBinders(), formals, added);
+        if (extra == null) {
+          return null;
         }
-        lamFormals.put(i, List.copyOf(extra));
+        lamFormals.put(i, extra);
+        continue;
+      }
+      if (spec instanceof FunSpec.Pap pap) {
+        List<CloneShape.Carried> extra =
+            carryVars(pap.pap().carriedBinders(), formals, added);
+        if (extra == null) {
+          return null;
+        }
+        lamFormals.put(i, extra);
         continue;
       }
       Binder kept = hc.args().get(i);
@@ -829,6 +962,34 @@ public final class KnownHofSpecializePass implements JstgPass {
   }
 
   /**
+   * Carry one mapping position's variables into the clone formal layout.
+   * Returns the position's carried list, or null when a carried key
+   * collides with the top-level namespace, a {@code no-escape} capture,
+   * or a distinct variable (See Note [Local function specialization]).
+   */
+  private List<CloneShape.Carried> carryVars(Map<String, Binder> carried,
+      List<Binder> formals, Map<String, Binder> added) {
+    List<CloneShape.Carried> extra = new ArrayList<>();
+    for (Map.Entry<String, Binder> en : carried.entrySet()) {
+      Binder fb = en.getValue();
+      if (taken.contains(fb.id().key()) || noEscapeKeys.contains(fb.id().key())) {
+        return null;
+      }
+      Binder prev = added.get(fb.id().key());
+      if (prev == null) {
+        added.put(fb.id().key(), fb);
+        formals.add(fb);
+        extra.add(new CloneShape.Carried(fb, true));
+      } else if (prev == fb) {
+        extra.add(new CloneShape.Carried(fb, false));
+      } else {
+        return null;
+      }
+    }
+    return List.copyOf(extra);
+  }
+
+  /**
    * True when every definition-site binder of the lambda's free variables
    * is still the innermost binder for its key at the use site (no
    * shadowing between the lambda definition and the call, which would pass
@@ -836,6 +997,21 @@ public final class KnownHofSpecializePass implements JstgPass {
    */
   private static boolean lamShadowIntact(LamDef lam, Scope scope) {
     for (Map.Entry<String, Binder> en : lam.freeBinders().entrySet()) {
+      if (scope.binders.get(en.getKey()) != en.getValue()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * True when every definition-site binder of the PAP argument's local
+   * variables is still the innermost binder for its key at the use site
+   * (no shadowing between the PAP definition and the call, which would
+   * pass the wrong values). See Note [Staged PAP specialization].
+   */
+  private static boolean papShadowIntact(PapDef pap, Scope scope) {
+    for (Map.Entry<String, Binder> en : pap.carriedBinders().entrySet()) {
       if (scope.binders.get(en.getKey()) != en.getValue()) {
         return false;
       }
@@ -870,7 +1046,7 @@ public final class KnownHofSpecializePass implements JstgPass {
         }
         sub.put(hc.args().get(i).id().key(), new VarArg(fun.bind().binder().id()));
         droppedFormals.add(hc.args().get(i).id().key());
-      } else if (spec instanceof FunSpec.Lam) {
+      } else if (spec instanceof FunSpec.Lam || spec instanceof FunSpec.Pap) {
         droppedFormals.add(hc.args().get(i).id().key());
       }
     }
@@ -897,6 +1073,12 @@ public final class KnownHofSpecializePass implements JstgPass {
       FunSpec spec = mapping.get(i);
       if (spec instanceof FunSpec.Lam lam) {
         body = betaReplaceLam(body, hc.args().get(i).id().key(), lam.lam(), droppedFormals,
+            carriedKeys, keptKeys, shape.formals());
+        if (body == null) {
+          return null;
+        }
+      } else if (spec instanceof FunSpec.Pap pap) {
+        body = betaReplacePap(body, hc.args().get(i).id().key(), pap.pap(), droppedFormals,
             carriedKeys, keptKeys, shape.formals());
         if (body == null) {
           return null;
@@ -1107,6 +1289,187 @@ public final class KnownHofSpecializePass implements JstgPass {
     Set<String> skip = new HashSet<>(taken);
     skip.addAll(extKeys);
     return repairFree(out, newIdents, droppedFormals, skip, new HashSet<>());
+  }
+
+  /**
+   * Complete every free call of the specialized formal {@code formalKey}
+   * with a staged partial application: {@code App(g, rest)} becomes the
+   * saturated direct call {@code App(F, carried ++ rest)}. Returns null
+   * (fail closed, generic call kept) on any value use of the formal, any
+   * rest-arity mismatch (the staged PAP must saturate exactly), any
+   * reference from the PAP arguments to a dropped or kept formal (which
+   * would resolve to the wrong variable after insertion), too many call
+   * sites, or capture of a carried variable by an HOF binder. Nested
+   * {@code free} lists gain the carried variables and lose stale
+   * dropped-formal entries (See Note [Staged PAP specialization]).
+   */
+  private Expr betaReplacePap(Expr body, String formalKey, PapDef pap,
+      Set<String> droppedFormals, Set<String> carriedKeys, Set<String> keptKeys,
+      List<Binder> newFormals) {
+    TopFun fun = tops.get(pap.funKey());
+    if (fun == null || !isFunction(fun.closure())) {
+      return null;
+    }
+    int missing = fun.closure().args().size() - pap.partialArgs().size();
+    if (missing <= 0) {
+      return null;
+    }
+    Set<String> hofBound = new HashSet<>();
+    collectBoundKeys(body, hofBound);
+    for (String ck : carriedKeys) {
+      if (hofBound.contains(ck)) {
+        return null;
+      }
+    }
+    for (Arg parg : pap.partialArgs()) {
+      if (parg instanceof VarArg v) {
+        if (droppedFormals.contains(v.id().key()) || keptKeys.contains(v.id().key())) {
+          return null;
+        }
+      }
+    }
+    List<List<Arg>> siteArgs = new ArrayList<>();
+    if (!collectCallSites(body, formalKey, missing, siteArgs, new HashSet<>())) {
+      return null;
+    }
+    if (siteArgs.size() > MAX_LAM_CALL_SITES) {
+      return null;
+    }
+    Map<String, Ident> newIdents = new LinkedHashMap<>();
+    for (Binder fb : newFormals) {
+      newIdents.put(fb.id().key(), fb.id());
+    }
+    // Local PAP arguments resolve to the clone's carried formals (kept and
+    // dropped references were vetoed above, and layout collisions fail
+    // closed in cloneShape, so every surviving local key is carried).
+    List<Arg> prefix = new ArrayList<>(pap.partialArgs().size());
+    for (Arg parg : pap.partialArgs()) {
+      if (parg instanceof VarArg v && v.id().isLocal()) {
+        Ident carried = newIdents.get(v.id().key());
+        if (carried == null) {
+          return null;
+        }
+        prefix.add(new VarArg(carried));
+      } else {
+        prefix.add(parg);
+      }
+    }
+    Expr out = betaAllPap(body, formalKey, fun.bind().binder().id(), prefix, droppedFormals,
+        new HashSet<>());
+    if (out == null) {
+      return null;
+    }
+    Set<String> skip = new HashSet<>(taken);
+    skip.addAll(extKeys);
+    return repairFree(out, newIdents, droppedFormals, skip, new HashSet<>());
+  }
+
+  /**
+   * Replace every free {@code App(formalKey, rest)} site with the saturated
+   * direct call {@code App(fun, prefix ++ rest)}, in one traversal. Value
+   * uses of the formal veto the rewrite (null); bound occurrences are left
+   * for their shadower. Mirrors {@link #betaAll} for staged PAP arguments
+   * (See Note [Staged PAP specialization]).
+   */
+  private static Expr betaAllPap(Expr e, String key, Ident fun, List<Arg> prefix,
+      Set<String> dropped, Set<String> bound) {
+    if (e instanceof App a) {
+      if (!bound.contains(a.fun().key()) && a.fun().key().equals(key)) {
+        for (Arg r : a.args()) {
+          if (r instanceof VarArg v && dropped.contains(v.id().key())) {
+            return null;
+          }
+        }
+        List<Arg> full = new ArrayList<>(prefix.size() + a.args().size());
+        full.addAll(prefix);
+        full.addAll(a.args());
+        return new App(fun, List.copyOf(full));
+      }
+      return argsUseKey(a.args(), key, bound) ? null : e;
+    }
+    if (e instanceof ConE c) {
+      return argsUseKey(c.args(), key, bound) ? null : e;
+    }
+    if (e instanceof OpE o) {
+      return argsUseKey(o.args(), key, bound) ? null : e;
+    }
+    if (e instanceof LitE) {
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = betaAllPap(c.scrut(), key, fun, prefix, dropped, bound);
+      if (scrut == null) {
+        return null;
+      }
+      Set<String> inner = new HashSet<>(bound);
+      inner.add(c.binder().id().key());
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        Expr rhs = betaAllPap(a.rhs(), key, fun, prefix, dropped, alt);
+        if (rhs == null) {
+          return null;
+        }
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : e;
+    }
+    if (e instanceof LetE l) {
+      Set<String> group = new HashSet<>();
+      for (Bind b : l.binds()) {
+        group.add(b.binder().id().key());
+      }
+      // Binder keys are unique within one function, so a nested binder can
+      // never shadow the HOF formal; the guard below is defense-in-depth
+      // (fail closed on unexpected input).
+      if (group.contains(key) && !bound.contains(key)) {
+        return e;
+      }
+      Set<String> rhsScope = new HashSet<>(bound);
+      if (l.rec()) {
+        rhsScope.addAll(group);
+      }
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          Set<String> inner = new HashSet<>(rhsScope);
+          for (Binder fa : c.args()) {
+            inner.add(fa.id().key());
+          }
+          Expr rhs = betaAllPap(c.body(), key, fun, prefix, dropped, inner);
+          if (rhs == null) {
+            return null;
+          }
+          changed |= rhs != c.body();
+          binds.add(rhs == c.body() ? b : new Bind(b.binder(), new Closure(c.update(),
+              c.ccs(), c.free(), c.args(), rhs, c.typeReps(), c.deadEnd())));
+        } else if (b.rhs() instanceof ConRhs cr) {
+          if (argsUseKey(cr.args(), key, rhsScope)) {
+            return null;
+          }
+          binds.add(b);
+        } else {
+          binds.add(b);
+        }
+      }
+      Expr be = betaAllPap(l.body(), key, fun, prefix, dropped, union(bound, group));
+      if (be == null) {
+        return null;
+      }
+      changed |= be != l.body();
+      return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), be) : e;
+    }
+    if (e instanceof TickE t) {
+      Expr be = betaAllPap(t.body(), key, fun, prefix, dropped, bound);
+      return be == null ? null : (be == t.body() ? e : new TickE(t.tick(), be));
+    }
+    return e;
   }
 
   /**
