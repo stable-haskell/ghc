@@ -129,6 +129,24 @@ import java.util.Set;
  * 11 comment-aware CPP, token pasting, and expansion budgets] in
  * {@code GhcJvm.Frontend.PureThSplice}.
  *
+ * <p>Slice 12 carries the cached {@code #include} dependency DAG,
+ * full ANSI {@code #__VA_ARGS__} stringification with the GNU
+ * comma-swallow extension, and the pure {@code qReify} descriptor
+ * whitelist: quote-include names normalize lexically and order into
+ * a deterministic dependency list that reports a missing edge or a
+ * cycle instead of silently compiling past it (the driver resolves
+ * the same normalized names across the relative directory and {@code
+ * -I} search dirs and fails closed under {@code CatCppError} on a
+ * missing or cyclic quote-include, while angle includes keep
+ * deferring to the frontend); the unit cache key folds the transitive
+ * {@code #include} content hashes (FNV-1a) into the key so a header
+ * edit always splits the cache; a variadic body substitutes,
+ * stringifies, and comma-swallows exactly as the {@code clang -E}
+ * oracle renders it; and {@link #pureReifyQueriesForCheck} names the
+ * pure reification descriptors. See Note [PureTH Slice 12 include
+ * DAGs, VA-ANSI rendering, and reify descriptors] in {@code
+ * GhcJvm.Frontend.PureThSplice}.
+ *
  * <p>See Note [Frontend PhaseHooks Seam] in PhaseHooks.
  *
  * <p>See Note [DriverPhaseHooks Composition Order] in
@@ -415,6 +433,18 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
       "unsafeCodeCoerce", "examineCode", "Lift_ByteArray");
 
   /**
+   * Reification-descriptor vocabulary covered by Slice 12 (See Note
+   * [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify
+   * descriptors] in {@code GhcJvm.Frontend.PureThSplice}): the pure
+   * {@code qReify}-family queries over the already-loaded interface
+   * environment. Naming one alongside a splice marker stays pure;
+   * only a banned token refuses. Older vocabulary lists are
+   * untouched: earlier slices pin their exact contents.
+   */
+  private static final List<String> PURE_REIFY_QUERIES = List.of(
+      "qReify", "reify", "qLookupName", "reifyInstances");
+
+  /**
    * Quasiquote-direction vocabulary covered by Slice 6 (See Note
    * [PureTH Slice 6 quasiquote directions and header defines] in
    * {@code GhcJvm.Frontend.PureThSplice}): blessed quasiquotes
@@ -543,6 +573,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   private static final class GatePass {
     final List<String> out = new ArrayList<>();
     final List<String> includes = new ArrayList<>();
+    final List<String> quoteIncludes = new ArrayList<>();
     final CppDefineEnv env;
     final Deque<CondFrame> stack = new ArrayDeque<>();
     String cppError = null;
@@ -672,6 +703,31 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   public static List<String> includedFiles(String source) {
     Objects.requireNonNull(source, "source");
     return activeIncludes(new CppDefineEnv(), source);
+  }
+
+  /**
+   * Active quote-spelled includes in source order: the edges the
+   * driver resolves across the relative directory and {@code -I}
+   * search dirs. Angle system headers stay out (see {@link
+   * #activeIncludes}). Mirrors the Haskell {@code
+   * activeQuoteIncludes}. See Note [PureTH Slice 12 include DAGs,
+   * VA-ANSI rendering, and reify descriptors] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  public static List<String> activeQuoteIncludes(CppDefineEnv predefined, String source) {
+    Objects.requireNonNull(predefined, "predefined");
+    Objects.requireNonNull(source, "source");
+    GatePass pass = runGatePass(predefined.copy(), source);
+    return List.copyOf(pass.quoteIncludes);
+  }
+
+  /**
+   * Quote-spelled includes active under the file-local defines.
+   * Mirrors the Haskell {@code quoteIncludes}.
+   */
+  public static List<String> quoteIncludes(String source) {
+    Objects.requireNonNull(source, "source");
+    return activeQuoteIncludes(new CppDefineEnv(), source);
   }
 
   /**
@@ -917,6 +973,9 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
         String name = parseGateInclude(includeExprOf(origLine));
         if (name != null && pass.live()) {
           pass.includes.add(name);
+          if (skipBlanks(includeExprOf(origLine)).startsWith("\"")) {
+            pass.quoteIncludes.add(name);
+          }
         }
       }
       case "error" -> {
@@ -1164,31 +1223,28 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   }
 
   /**
-   * Substitutes bound parameters into a function body: parameter
-   * names match on identifier boundaries (literals shielded). A lone
-   * {@code #param} stringifies its argument into a string literal;
-   * {@code ##} pastes after substitution (see {@link
-   * #applyTokenPaste}), so {@code CAT(run, IO)} becomes {@code runIO}
-   * exactly as the oracle pastes it. A variadic call additionally
-   * substitutes the joined trailing arguments for {@code
-   * __VA_ARGS__}; a fixed body mentioning {@code __VA_ARGS__} stays
-   * verbatim, so it can only refuse, never pass. See Note [PureTH
-   * Slice 10 error diagnostics, variadic macros, and quoted AST
-   * shapes] and See Note [PureTH Slice 11 comment-aware CPP, token
-   * pasting, and expansion budgets].
+   * Swallows one GNU {@code , ## __VA_ARGS__} extension per scan
+   * position: with an empty trailing pack the comma, the paste, and
+   * the name all die, otherwise the paste dies and the comma survives
+   * ahead of the joined pack, exactly as the {@code clang -E} oracle
+   * renders both. Blanks are tolerated around the comma, the paste,
+   * and the name; strings and character literals are shielded. A
+   * fixed-arity body (null) stays verbatim, so a bad call can only
+   * refuse, never pass. Mirrors the Haskell {@code
+   * applyVaCommaSwallow}. See Note [PureTH Slice 12 include DAGs,
+   * VA-ANSI rendering, and reify descriptors] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
    */
-  static String substFuncArgs(List<String> params, List<String> args, String body) {
-    Map<String, String> bound = new LinkedHashMap<>();
-    List<String> fixed = fixedParamsOf(params);
-    String vaText = null;
-    if (isVariadicParams(params)) {
-      List<String> varargs = args.size() <= fixed.size()
-          ? List.of()
-          : args.subList(fixed.size(), args.size());
-      vaText = joinVaArgs(varargs);
+  static String applyVaCommaSwallow(String vaText, String body) {
+    if (vaText == null) {
+      return body;
     }
-    for (int k = 0; k < fixed.size() && k < args.size(); k++) {
-      bound.put(fixed.get(k), args.get(k));
+    boolean empty = true;
+    for (int t = 0; t < vaText.length(); t++) {
+      if (!isBlank(vaText.charAt(t))) {
+        empty = false;
+        break;
+      }
     }
     StringBuilder out = new StringBuilder(body.length());
     int i = 0;
@@ -1207,25 +1263,118 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
           out.append(lit);
           i += lit.length();
         }
-      } else if (c == '#' && i + 1 < body.length() && body.charAt(i + 1) != '#') {
-        String[] named = parseGateName(body.substring(i + 1));
-        String arg = named == null ? null : bound.get(named[0]);
-        if (named != null && arg == null && named[0].equals("__VA_ARGS__") && vaText != null) {
-          arg = vaText;
+      } else if (c == ',') {
+        int j = i + 1;
+        while (j < body.length() && isBlank(body.charAt(j))) {
+          j++;
         }
-        if (named != null && arg != null) {
-          out.append('"').append(arg).append('"');
-          i += 1 + named[0].length();
+        String[] named = null;
+        if (j + 1 < body.length() && body.charAt(j) == '#' && body.charAt(j + 1) == '#') {
+          int k = j + 2;
+          while (k < body.length() && isBlank(body.charAt(k))) {
+            k++;
+          }
+          named = parseGateName(body.substring(k));
+          if (named != null && named[0].equals("__VA_ARGS__")) {
+            if (!empty) {
+              out.append(',').append(vaText);
+            }
+            i = k + named[0].length();
+            continue;
+          }
+        }
+        out.append(',');
+        i++;
+      } else {
+        out.append(c);
+        i++;
+      }
+    }
+    return out.toString();
+  }
+
+  /**
+   * Substitutes bound parameters into a function body: parameter
+   * names match on identifier boundaries (literals shielded). A lone
+   * {@code #param} stringifies its argument into a string literal
+   * (blanks tolerated between {@code #} and the name, so {@code #
+   * __VA_ARGS__} stringifies like {@code #__VA_ARGS__}); {@code ##}
+   * pastes after substitution (see {@link #applyTokenPaste}), so
+   * {@code CAT(run, IO)} becomes {@code runIO} exactly as the oracle
+   * pastes it. A variadic call additionally substitutes the joined
+   * trailing arguments for {@code __VA_ARGS__} after {@link
+   * #applyVaCommaSwallow} settles the GNU comma extension; a fixed
+   * body mentioning {@code __VA_ARGS__} stays verbatim, so it can
+   * only refuse, never pass. See Note [PureTH Slice 10 error
+   * diagnostics, variadic macros, and quoted AST shapes] and See
+   * Note [PureTH Slice 11 comment-aware CPP, token pasting, and
+   * expansion budgets] and See Note [PureTH Slice 12 include DAGs,
+   * VA-ANSI rendering, and reify descriptors] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  static String substFuncArgs(List<String> params, List<String> args, String body) {
+    Map<String, String> bound = new LinkedHashMap<>();
+    List<String> fixed = fixedParamsOf(params);
+    String vaText = null;
+    if (isVariadicParams(params)) {
+      List<String> varargs = args.size() <= fixed.size()
+          ? List.of()
+          : args.subList(fixed.size(), args.size());
+      vaText = joinVaArgs(varargs);
+    }
+    for (int k = 0; k < fixed.size() && k < args.size(); k++) {
+      bound.put(fixed.get(k), args.get(k));
+    }
+    String swallowed = applyVaCommaSwallow(vaText, body);
+    StringBuilder out = new StringBuilder(swallowed.length());
+    int i = 0;
+    while (i < swallowed.length()) {
+      char c = swallowed.charAt(i);
+      if (c == '"') {
+        String[] lit = takeGateString(swallowed.substring(i));
+        out.append(lit[0]);
+        i += lit[0].length();
+      } else if (c == '\'') {
+        String lit = takeGateCharLit(swallowed.substring(i));
+        if (lit == null) {
+          out.append('\'');
+          i++;
         } else {
+          out.append(lit);
+          i += lit.length();
+        }
+      } else if (c == '#') {
+        if (i + 1 < swallowed.length() && swallowed.charAt(i + 1) == '#'
+            && (i + 2 >= swallowed.length() || swallowed.charAt(i + 2) != '#')) {
+          out.append("##");
+          i += 2;
+        } else if (i + 1 < swallowed.length() && swallowed.charAt(i + 1) == '#') {
           out.append('#');
           i++;
+        } else {
+          int k = i + 1;
+          while (k < swallowed.length() && isBlank(swallowed.charAt(k))) {
+            k++;
+          }
+          String[] named = parseGateName(swallowed.substring(k));
+          String arg = named == null ? null : bound.get(named[0]);
+          if (named != null && arg == null && named[0].equals("__VA_ARGS__") && vaText != null) {
+            arg = vaText;
+          }
+          if (named != null && arg != null) {
+            out.append('"').append(arg).append('"');
+            i = k + named[0].length();
+          } else {
+            out.append('#');
+            i++;
+          }
         }
       } else if (isGateIdentStart(c)) {
         int j = i + 1;
-        while (j < body.length() && isGateIdentChar(body.charAt(j))) {
+        while (j < swallowed.length() && isGateIdentChar(swallowed.charAt(j))) {
           j++;
         }
-        String name = body.substring(i, j);
+        String name = swallowed.substring(i, j);
         String arg = bound.get(name);
         if (arg == null && name.equals("__VA_ARGS__") && vaText != null) {
           arg = vaText;
@@ -3162,10 +3311,118 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
   }
 
   /**
+   * Resolves a quote-include across the includer's directory first
+   * and the {@code -I} search dirs after, in order. Quote spellings
+   * name project-local headers; angle system headers never reach
+   * here. See Note [PureTH Slice 12 include DAGs, VA-ANSI rendering,
+   * and reify descriptors] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  private static Path resolveQuoteInclude(
+      Path includerDir, List<Path> includeDirs, String include) {
+    List<Path> search = new ArrayList<>();
+    if (includerDir != null) {
+      search.add(includerDir);
+    }
+    search.addAll(includeDirs);
+    for (Path dir : search) {
+      Path candidate = dir.resolve(include).toAbsolutePath().normalize();
+      if (Files.isRegularFile(candidate)) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The first quote-include graph error for one file, in
+   * deterministic source-order walk: {@code missing include "t"
+   * (included from "s")} when a live quote-include resolves against
+   * neither the includer's directory nor the {@code -I} search dirs,
+   * {@code cyclic include "a" -> "b" -> "a"} when the resolved files
+   * close a cycle. Empty when the graph resolves cleanly. Unreadable
+   * headers pass (the frontend owns the genuine missing-file
+   * diagnostic); angle includes never enter the walk (system headers
+   * stay out of the sandbox). Bounded by {@link
+   * #MAX_THREADED_HEADERS} files and {@link #MAX_THREAD_DEPTH}
+   * nesting, exactly like {@link #threadHeaderDefines}: exhaustion
+   * stops the walk, never the build. See Note [PureTH Slice 12
+   * include DAGs, VA-ANSI rendering, and reify descriptors] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  static Optional<String> includeGraphError(
+      String label, Path file, String text, CppDefineEnv predefined, List<Path> includeDirs) {
+    Objects.requireNonNull(label, "label");
+    Objects.requireNonNull(file, "file");
+    Objects.requireNonNull(text, "text");
+    Objects.requireNonNull(predefined, "predefined");
+    Objects.requireNonNull(includeDirs, "includeDirs");
+    Path parent = file.toAbsolutePath().normalize().getParent();
+    return walkQuoteGraph(label, parent, text, predefined.copy(), includeDirs,
+        new ArrayList<>(), new ArrayList<>(), new LinkedHashSet<>(), 0, new int[] {MAX_THREADED_HEADERS});
+  }
+
+  /** Walks one file's live quote-includes depth-first, in source order. */
+  private static Optional<String> walkQuoteGraph(
+      String label, Path dir, String text, CppDefineEnv threaded, List<Path> includeDirs,
+      List<String> path, List<String> display, Set<String> done, int depth, int[] budget) {
+    if (depth > MAX_THREAD_DEPTH || budget[0] <= 0) {
+      return Optional.empty();
+    }
+    GatePass probe = runGatePass(threaded.copy(), text);
+    for (String include : probe.quoteIncludes) {
+      Path candidate = resolveQuoteInclude(dir, includeDirs, include);
+      if (candidate == null) {
+        return Optional.of(
+            "missing include \"" + include + "\" (included from \"" + label + "\")");
+      }
+      String key = candidate.toString();
+      int at = path.indexOf(key);
+      if (at >= 0) {
+        StringBuilder cycle = new StringBuilder("cyclic include ");
+        for (int i = at; i < display.size(); i++) {
+          cycle.append('"').append(display.get(i)).append("\" -> ");
+        }
+        cycle.append('"').append(include).append('"');
+        return Optional.of(cycle.toString());
+      }
+      if (!done.add(key)) {
+        continue;
+      }
+      if (budget[0] <= 0) {
+        return Optional.empty();
+      }
+      budget[0]--;
+      String headerText;
+      try {
+        headerText = Files.readString(candidate, StandardCharsets.UTF_8);
+      } catch (IOException | RuntimeException e) {
+        continue;
+      }
+      GatePass header = runGatePass(threaded.copy(), headerText);
+      replaceEnv(threaded, header.env);
+      path.add(key);
+      display.add(include);
+      Path childDir = candidate.getParent();
+      Optional<String> nested = walkQuoteGraph(include, childDir == null ? dir : childDir,
+          headerText, threaded, includeDirs, path, display, done, depth + 1, budget);
+      path.remove(path.size() - 1);
+      display.remove(display.size() - 1);
+      if (nested.isPresent()) {
+        return nested;
+      }
+    }
+    return Optional.empty();
+  }
+
+  /**
    * Classifies one file's text under its header-threaded environment:
    * the same verdict the including compilation unit carries, with
-   * the caller's attribution. Unreadable state is impossible here
-   * (the text is already in hand); only the verdict is computed.
+   * the caller's attribution. A missing or cyclic quote-include fails
+   * closed under {@code CatCppError} before the impurity scan (the
+   * oracle cannot compile past it either); unreadable state is
+   * impossible here (the text is already in hand). Only the verdict
+   * is computed.
    */
   static Optional<HookRefusal> evaluateFileWithHeaders(
       String label,
@@ -3180,6 +3437,14 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     Objects.requireNonNull(predefined, "predefined");
     Objects.requireNonNull(includeDirs, "includeDirs");
     Objects.requireNonNull(via, "via");
+    Optional<String> graphError = includeGraphError(label, file, text, predefined, includeDirs);
+    if (graphError.isPresent()) {
+      return Optional.of(new HookRefusal("beforeFrontend",
+          "pureth: module " + label + " refused [CatCppError] error -- "
+              + "live CPP stops the build (" + graphError.get() + ");"
+              + " select a supported configuration or remove the directive instead"
+              + via + " (no iserv)"));
+    }
     Path parent = file.toAbsolutePath().normalize().getParent();
     CppDefineEnv threaded =
         parent == null
@@ -3226,6 +3491,228 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     }
     String gate = stripKeyNewlines(expandCppForGate(predefined, source));
     return moduleName + '\0' + defines.toString() + '\0' + gate;
+  }
+
+  /**
+   * Lexically normalizes an include name: collapses {@code .}
+   * segments, resolves {@code ..} against the nearest cancellable
+   * prefix (a leading {@code ..} that would escape the root stays
+   * put, so normalization can never name a parent it was not given),
+   * squeezes duplicate slashes, and drops a trailing slash. Absolute
+   * and relative spellings stay in their own lane. Mirrors the
+   * Haskell {@code normalizeIncludePath}. See Note [PureTH Slice 12
+   * include DAGs, VA-ANSI rendering, and reify descriptors] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  static String normalizeIncludePath(String path) {
+    Objects.requireNonNull(path, "path");
+    boolean absolute = path.startsWith("/");
+    List<String> segs = new ArrayList<>();
+    int start = 0;
+    for (int i = 0; i <= path.length(); i++) {
+      if (i == path.length() || path.charAt(i) == '/') {
+        segs.add(path.substring(start, i));
+        start = i + 1;
+      }
+    }
+    List<String> norm = new ArrayList<>();
+    for (String seg : segs) {
+      if (seg.isEmpty() || seg.equals(".")) {
+        continue;
+      } else if (seg.equals("..")) {
+        if (!norm.isEmpty() && !norm.get(norm.size() - 1).equals("..")) {
+          norm.remove(norm.size() - 1);
+        } else {
+          norm.add("..");
+        }
+      } else {
+        norm.add(seg);
+      }
+    }
+    if (norm.isEmpty()) {
+      return absolute ? "/" : "";
+    }
+    String joined = String.join("/", norm);
+    return absolute ? "/" + joined : joined;
+  }
+
+  /**
+   * The 64-bit FNV-1a digest of the UTF-8 bytes as sixteen lowercase
+   * hex digits: the content hash {@link #unitCacheKeyIncludes} folds
+   * into the multi-unit splice cache key. Mirrors the Haskell {@code
+   * fnv1aHash}. See Note [PureTH Slice 12 include DAGs, VA-ANSI
+   * rendering, and reify descriptors] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  static String fnv1aHash(String text) {
+    Objects.requireNonNull(text, "text");
+    byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+    long hash = 0xcbf29ce484222325L;
+    for (byte b : bytes) {
+      hash ^= (b & 0xFFL);
+      hash *= 0x100000001b3L;
+    }
+    String hex = Long.toHexString(hash);
+    StringBuilder padded = new StringBuilder(16);
+    for (int i = hex.length(); i < 16; i++) {
+      padded.append('0');
+    }
+    return padded.append(hex).toString();
+  }
+
+  /** One include-graph walk: the order, or the first missing/cycle error. */
+  private record DepWalk(List<String> order, String error) {}
+
+  /**
+   * Orders an include graph deterministically: depth-first from the
+   * roots in input order, dependencies before dependents. Every name
+   * normalizes through {@link #normalizeIncludePath} first, so
+   * spellings that name one file visit once. Empty when a normalized
+   * edge target has no entry (see {@link #includeDepError}) or a back
+   * edge closes a cycle. Mirrors the Haskell {@code includeDepOrder}.
+   * See Note [PureTH Slice 12 include DAGs, VA-ANSI rendering, and
+   * reify descriptors] in {@code GhcJvm.Frontend.PureThSplice}.
+   */
+  static Optional<List<String>> includeDepOrder(Map<String, List<String>> graph) {
+    Objects.requireNonNull(graph, "graph");
+    DepWalk walked = walkDepGraph(normalizeDepGraph(graph));
+    if (walked.error() != null) {
+      return Optional.empty();
+    }
+    return Optional.of(List.copyOf(walked.order()));
+  }
+
+  /**
+   * The first include-graph error in deterministic walk order: {@code
+   * missing include "t" (included from "s")} for a normalized edge
+   * target with no entry, {@code cyclic include "a" -> "b" -> "a"}
+   * for a back edge. Empty when the graph orders cleanly. Mirrors the
+   * Haskell {@code includeDepOrder} {@code Left} projection. See Note
+   * [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify
+   * descriptors] in {@code GhcJvm.Frontend.PureThSplice}.
+   */
+  static Optional<String> includeDepError(Map<String, List<String>> graph) {
+    Objects.requireNonNull(graph, "graph");
+    return Optional.ofNullable(walkDepGraph(normalizeDepGraph(graph)).error());
+  }
+
+  /** Normalizes graph keys and edges, first spelling wins on collision. */
+  private static Map<String, List<String>> normalizeDepGraph(Map<String, List<String>> graph) {
+    Map<String, List<String>> norm = new LinkedHashMap<>();
+    for (Map.Entry<String, List<String>> entry : graph.entrySet()) {
+      String key = normalizeIncludePath(entry.getKey());
+      List<String> deps = new ArrayList<>(entry.getValue().size());
+      for (String dep : entry.getValue()) {
+        deps.add(normalizeIncludePath(dep));
+      }
+      norm.putIfAbsent(key, List.copyOf(deps));
+    }
+    return norm;
+  }
+
+  /** Depth-first walk over a normalized graph: the order or the first error. */
+  private static DepWalk walkDepGraph(Map<String, List<String>> norm) {
+    List<String> order = new ArrayList<>();
+    for (String root : norm.keySet()) {
+      String error = visitDepNode(norm, new ArrayList<>(), order, root);
+      if (error != null) {
+        return new DepWalk(List.of(), error);
+      }
+    }
+    return new DepWalk(List.copyOf(order), null);
+  }
+
+  /** Visits one node: null when it orders, otherwise the missing/cycle error. */
+  private static String visitDepNode(
+      Map<String, List<String>> norm, List<String> path, List<String> order, String node) {
+    if (!norm.containsKey(node)) {
+      if (path.isEmpty()) {
+        order.add(node);
+        return null;
+      }
+      return "missing include \"" + node + "\" (included from \""
+          + path.get(path.size() - 1) + "\")";
+    }
+    if (order.contains(node)) {
+      return null;
+    }
+    int at = path.indexOf(node);
+    if (at >= 0) {
+      StringBuilder cycle = new StringBuilder("cyclic include ");
+      for (int i = at; i < path.size(); i++) {
+        cycle.append('"').append(path.get(i)).append("\" -> ");
+      }
+      cycle.append('"').append(node).append('"');
+      return cycle.toString();
+    }
+    path.add(node);
+    for (String dep : norm.get(node)) {
+      String error = visitDepNode(norm, path, order, dep);
+      if (error != null) {
+        return error;
+      }
+    }
+    path.remove(path.size() - 1);
+    order.add(node);
+    return null;
+  }
+
+  /**
+   * The deterministic multi-unit splice cache key over transitive
+   * {@code #include} contents: the owning module name, the sorted
+   * define environment, the {@code name=hash;} pairs of the transitive
+   * headers sorted by normalized header name, and the gate text,
+   * separated by NUL characters with trailing newlines stripped. A
+   * header edit always splits the cache; a rename that normalizes
+   * equal never does. {@code headers} carries {@code [name,
+   * content]} pairs in any order. Mirrors the Haskell {@code
+   * unitCacheKeyIncludes}. See Note [PureTH Slice 12 include DAGs,
+   * VA-ANSI rendering, and reify descriptors] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  public static String unitCacheKeyIncludes(
+      String moduleName, CppDefineEnv predefined, List<String[]> headers, String source) {
+    Objects.requireNonNull(moduleName, "moduleName");
+    Objects.requireNonNull(predefined, "predefined");
+    Objects.requireNonNull(headers, "headers");
+    Objects.requireNonNull(source, "source");
+    Map<String, String> hashed = new LinkedHashMap<>();
+    for (String[] header : headers) {
+      String name = normalizeIncludePath(header[0]);
+      hashed.putIfAbsent(name, name + "=" + fnv1aHash(header[1]) + ";");
+    }
+    List<String> names = new ArrayList<>(hashed.keySet());
+    names.sort(String::compareTo);
+    StringBuilder rendered = new StringBuilder();
+    for (String name : names) {
+      rendered.append(hashed.get(name));
+    }
+    String defines = renderDefines(predefined);
+    String gate = stripKeyNewlines(expandCppForGate(predefined, source));
+    return moduleName + '\0' + defines + '\0' + rendered.toString() + '\0' + gate;
+  }
+
+  /** Renders the sorted define environment for the cache key. */
+  private static String renderDefines(CppDefineEnv predefined) {
+    Set<String> names = new LinkedHashSet<>();
+    names.addAll(predefined.objects.keySet());
+    names.addAll(predefined.functionLike);
+    names.addAll(predefined.funcs.keySet());
+    List<String> sorted = new ArrayList<>(names);
+    sorted.sort(String::compareTo);
+    StringBuilder defines = new StringBuilder();
+    for (String name : sorted) {
+      if (predefined.objects.containsKey(name)) {
+        defines.append(name).append('=').append(predefined.objects.get(name)).append(';');
+      } else if (predefined.funcs.containsKey(name)) {
+        FuncMacro func = predefined.funcs.get(name);
+        defines.append(name).append('(').append(String.join(",", func.params()))
+            .append(")=").append(func.body()).append(';');
+      } else {
+        defines.append(name).append("=<fn>;");
+      }
+    }
+    return defines.toString();
   }
 
   /** Strips trailing newlines so editor conventions never split the cache. */
@@ -3387,6 +3874,17 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
    */
   static List<String> pureTypedQueriesForCheck() {
     return List.copyOf(PURE_TYPED_QUERIES);
+  }
+
+  /**
+   * Reification-descriptor queries covered by Slice 12, for the
+   * check harness. The returned list is a copy; mutating it never
+   * affects the gate. See Note [PureTH Slice 12 include DAGs,
+   * VA-ANSI rendering, and reify descriptors] in {@code
+   * GhcJvm.Frontend.PureThSplice}.
+   */
+  static List<String> pureReifyQueriesForCheck() {
+    return List.copyOf(PURE_REIFY_QUERIES);
   }
 
   /**

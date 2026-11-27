@@ -102,6 +102,30 @@
 -- exponential macro bombs closed under @CatCppError@ instead of
 -- hanging the build.
 --
+-- Slice 12 carries the cached @#include@ dependency DAG, full ANSI
+-- @#__VA_ARGS__@ stringification with the GNU comma-swallow
+-- extension, and the pure @qReify@ descriptor whitelist
+-- (See Note [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify descriptors]):
+-- quote-include names normalize lexically (@a\/..\/b.h@ unifies with
+-- @b.h@) and order into a deterministic dependency list
+-- ('includeDepOrder') that reports a missing edge or a dependency
+-- cycle instead of silently compiling past it; the driver that owns
+-- the filesystem resolves the same normalized names across the
+-- relative directory and @-I@ search dirs and fails closed under
+-- @CatCppError@ on a missing or cyclic quote-include; the unit cache
+-- key ('unitCacheKeyIncludes') folds the transitive @#include@
+-- content hashes (FNV-1a, 'fnv1aHash') into the key so a header edit
+-- always splits the cache; a variadic body substitutes, stringifies
+-- (@#__VA_ARGS__@, blanks tolerated), and comma-swallows
+-- (@, ## __VA_ARGS__@: the comma dies with an empty trailing pack
+-- and survives as @, args@ otherwise, exactly as the @clang -E@
+-- oracle renders it); and 'pureReifyQueries' names the pure
+-- reification descriptors (@qReify@, @reify@, @qLookupName@,
+-- @reifyInstances@) over already-loaded interface metadata, while
+-- @runIO@, @unsafePerformIO@, @qAddForeignFile*@, and @qRunIO@
+-- aliases keep their fail-closed refusals and self-referential macro
+-- bombs keep the Slice 11 budget refusal.
+--
 -- See Note [Frontend PhaseHooks Seam] in PhaseHooks.
 module GhcJvm.Frontend.PureThSplice
   ( ImpurityHit (..)
@@ -116,6 +140,14 @@ module GhcJvm.Frontend.PureThSplice
   , pureChainQueries
   , pureQuoteReify
   , pureTypedQueries
+  , pureReifyQueries
+  , normalizeIncludePath
+  , includeDepOrder
+  , fnv1aHash
+  , unitCacheKeyIncludes
+  , activeQuoteIncludes
+  , quoteIncludes
+  , applyVaCommaSwallow
   , hasDanglingPaste
   , applyTokenPaste
   , maskHaskellLexemes
@@ -158,7 +190,8 @@ module GhcJvm.Frontend.PureThSplice
   , pureThSpliceHooks
   ) where
 
-import Data.Bits (complement, xor, (.&.), (.|.))
+import Data.Bits (complement, shiftR, xor, (.&.), (.|.))
+import Data.Word (Word64)
 import GhcJvm.Frontend.PhaseHooks
   ( FrontendPhaseHooks (..)
   , PhaseHookRefusal (..)
@@ -861,6 +894,71 @@ pureTypedQueries =
   , "Lift_ByteArray"
   ]
 
+-- Note [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify descriptors]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Slice 12 closes the three gaps Slice 11 left against real Stackage 9.14
+-- packages and the pinned GHC 9.14 \/ @cpphs@ oracles, which resolve
+-- layered @#include@ graphs, stringify and comma-swallow variadic packs,
+-- and reify declarations across dependent local modules:
+--
+-- * Include DAGs: quote-include names normalize lexically
+--   ('normalizeIncludePath': collapsing @.@ segments, resolving @..@
+--   against the prefix it can cancel, and squeezing duplicate slashes,
+--   so @a\/..\/b.h@ and @b.h@ name one node) and order into a
+--   deterministic dependency list ('includeDepOrder': depth-first,
+--   input order; a normalized edge target with no entry reports
+--   @missing include "t" (included from "s")@ and a back edge reports
+--   @cyclic include "a" -> "b" -> "a"@). The pure kernel stays
+--   filesystem-free (the Slice 6 split): the driver that owns the
+--   filesystem resolves the same normalized names across the relative
+--   directory and @-I@ search dirs and fails closed under
+--   @CatCppError@ on a missing or cyclic quote-include, while angle
+--   includes keep deferring to the frontend (system headers stay out
+--   of the sandbox). 'activeQuoteIncludes' names the live
+--   quote-spelled edges (angle edges stay in 'activeIncludes' only).
+-- * Transitive content hashes: 'fnv1aHash' renders the 64-bit FNV-1a
+--   digest of the UTF-8 bytes as sixteen lowercase hex digits, and
+--   'unitCacheKeyIncludes' extends 'unitCacheKeyFull' with a third
+--   NUL-separated section of @name=hash;@ pairs sorted by normalized
+--   header name, so a transitive header edit always splits the
+--   multi-unit splice cache while renames that normalize equal never
+--   do.
+-- * VA-ANSI rendering: a variadic body substitutes the joined trailing
+--   pack for @__VA_ARGS__@ (the Slice 10 verbatim join, which already
+--   agrees with the pinned oracle byte-for-byte), stringifies it after
+--   @#@ ('applyVaCommaSwallow' runs first: a @, ## __VA_ARGS__@ spell
+--   drops the comma, the paste, and the name with an empty pack and
+--   renders @, args@ otherwise, exactly as @clang -E@ renders both;
+--   blanks are tolerated around the comma, the paste, and the name),
+--   and tolerates blanks between @#@ and the parameter
+--   (@# __VA_ARGS__@ stringifies like @#__VA_ARGS__@). A fixed-arity
+--   body mentioning @__VA_ARGS__@ still stays verbatim (it can only
+--   refuse, never pass), and the pinned GHC traditional mode (which
+--   substitutes but leaves @##@\/@#@ verbatim) and @cpphs@ (which
+--   leaves @...@ calls verbatim) divergences stay documented in the
+--   Slice 12 triad rather than moved.
+-- * Reify descriptors: 'pureReifyQueries' names the pure reification
+--   descriptors (@qReify@, @reify@, @qLookupName@, @reifyInstances@)
+--   over already-loaded pure interface metadata (the @ModIface@ pure
+--   subset: no deserialization, no filesystem, no @iserv@). Naming one
+--   alongside a splice marker stays pure; only a banned token refuses,
+--   so @runIO@, @unsafePerformIO@, @qAddForeignFile*@, and @qRunIO@
+--   aliases fail closed exactly as before, and a self-referential
+--   macro bomb keeps the Slice 11 depth\/byte budget refusal.
+--
+-- | Reification-descriptor vocabulary covered by Slice 12
+-- (See Note [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify descriptors]):
+-- the pure @qReify@-family queries over the already-loaded interface
+-- environment. Naming one alongside a splice marker stays pure; only
+-- a banned token refuses.
+pureReifyQueries :: [String]
+pureReifyQueries =
+  [ "qReify"
+  , "reify"
+  , "qLookupName"
+  , "reifyInstances"
+  ]
+
 -- | Deterministic expansion bounds: substitution sweeps per live line
 -- and bytes per expanded line. A bomb that neither converges nor fits
 -- fails closed under @CatCppError@ instead of hanging the build.
@@ -1314,14 +1412,17 @@ data CppFrame = CppFrame
   }
 
 -- | The gate-pass accumulator: emitted lines, collected active
--- quote-includes, first-seen define order, the define environment
--- (@Nothing@ marks a function-like name: defined for conditionals,
--- expanded only through 'accFuncs'), the function-like bodies, and
--- the conditional stack.
+-- quote- and angle-includes (the 'Bool' marks the quote spelling, so
+-- the driver can fail closed on missing quote-includes while angle
+-- system headers keep deferring to the frontend), first-seen define
+-- order, the define environment (@Nothing@ marks a function-like
+-- name: defined for conditionals, expanded only through 'accFuncs'),
+-- the function-like bodies, and the conditional stack.
 -- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification].
+-- See Note [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify descriptors].
 data GateAccum = GateAccum
   { accOut :: [String]
-  , accIncludes :: [String]
+  , accIncludes :: [(String, Bool)]
   , accDefineOrder :: [String]
   , accDefines :: [(String, Maybe String)]
   , accFuncs :: FuncEnv
@@ -1735,19 +1836,56 @@ joinVaArgs [] = []
 joinVaArgs [x] = x
 joinVaArgs (x : xs) = x ++ "," ++ joinVaArgs xs
 
+-- | Swallow one GNU @, ## __VA_ARGS__@ extension per scan position:
+-- with an empty trailing pack the comma, the paste, and the name all
+-- die, otherwise the paste dies and the comma survives ahead of the
+-- joined pack, exactly as the @clang -E@ oracle renders both. Blanks
+-- are tolerated around the comma, the paste, and the name; strings
+-- and character literals are shielded. A fixed-arity body
+-- ('Nothing') stays verbatim, so a bad call can only refuse, never
+-- pass.
+-- See Note [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify descriptors].
+applyVaCommaSwallow :: Maybe String -> String -> String
+applyVaCommaSwallow Nothing body = body
+applyVaCommaSwallow (Just va) body = go body
+  where
+    go s = case s of
+      [] -> []
+      ('"' : _) ->
+        let (lit, rest) = takeGateString s
+        in lit ++ go rest
+      ('\'' : _) -> case takeGateCharLit s of
+        Just (lit, rest) -> lit ++ go rest
+        Nothing -> '\'' : go (drop 1 s)
+      (',' : rest) -> case swallowComma rest of
+        Just (rendered, after) -> rendered ++ go after
+        Nothing -> ',' : go rest
+      (c : rest) -> c : go rest
+    swallowComma rest = case dropWhile isBlank rest of
+      ('#' : '#' : afterHashes) -> case parseGateName (dropWhile isBlank afterHashes) of
+        Just (nm, after)
+          | nm == "__VA_ARGS__" ->
+              if all isBlank va then Just ([], after) else Just ("," ++ va, after)
+        _other -> Nothing
+      _other -> Nothing
+
 -- | Substitute bound parameters into a function body: parameter
 -- names match on identifier boundaries (literals shielded, so a
 -- tick keeps @f'@ distinct from @f@). A lone @#param@ stringifies
--- its argument into a string literal; @##@ pastes after substitution
+-- its argument into a string literal (blanks tolerated between @#@
+-- and the name, so @# __VA_ARGS__@ stringifies like
+-- @#__VA_ARGS__@); @##@ pastes after substitution
 -- ('applyTokenPaste'), so @CAT(run, IO)@ becomes @runIO@ exactly as
 -- the oracle pastes it. A variadic call additionally substitutes the
--- joined trailing arguments for @__VA_ARGS__@; a fixed body
--- mentioning @__VA_ARGS__@ stays verbatim, so it can only refuse,
--- never pass.
+-- joined trailing arguments for @__VA_ARGS__@ after
+-- 'applyVaCommaSwallow' settles the GNU comma extension; a fixed
+-- body mentioning @__VA_ARGS__@ stays verbatim, so it can only
+-- refuse, never pass.
 -- See Note [PureTH Slice 10 error diagnostics, variadic macros, and quoted AST shapes].
 -- See Note [PureTH Slice 11 comment-aware CPP, token pasting, and expansion budgets].
+-- See Note [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify descriptors].
 substFuncArgs :: [(String, String)] -> Maybe String -> String -> String
-substFuncArgs bound mva t = applyTokenPaste (substRaw t)
+substFuncArgs bound mva t = applyTokenPaste (substRaw (applyVaCommaSwallow mva t))
   where
     substRaw s = case s of
       [] -> []
@@ -1758,13 +1896,14 @@ substFuncArgs bound mva t = applyTokenPaste (substRaw t)
         Just (lit, rest) -> lit ++ substRaw rest
         Nothing -> '\'' : substRaw (drop 1 s)
       ('#' : rest) -> case rest of
-        ('#' : _) -> '#' : substRaw rest
-        _other -> case parseGateName rest of
+        ('#' : '#' : _) -> '#' : substRaw rest
+        ('#' : _) -> '#' : '#' : substRaw (drop 1 rest)
+        _other -> case parseGateName (dropWhile isBlank rest) of
           Just (nm, after) -> case lookupGateAssoc nm bound of
             Just arg -> "\"" ++ arg ++ "\"" ++ substRaw after
             Nothing
               | nm == "__VA_ARGS__" -> case mva of
-                  Just va -> "\"" ++ va ++ "\"" ++ substRaw after
+                  Just vaArg -> "\"" ++ vaArg ++ "\"" ++ substRaw after
                   Nothing -> '#' : substRaw rest
               | otherwise -> '#' : substRaw rest
           Nothing -> '#' : substRaw rest
@@ -2173,12 +2312,25 @@ elseGate st = case accCond st of
         in withCond st (CppFrame (frameOuter fr) True True live : rest)
 
 -- | Collect an active quote- or angle-include for the driver to classify.
+-- The quote spelling is recorded alongside the name, so the driver
+-- can resolve quote-includes across the relative directory and @-I@
+-- search dirs while angle system headers keep deferring to the
+-- frontend.
+-- See Note [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify descriptors].
 includeGate :: GateAccum -> String -> GateAccum
 includeGate st expr = case parseGateInclude expr of
   Just name
     | gateLive st ->
-        GateAccum (accOut st) (name : accIncludes st) (accDefineOrder st) (accDefines st) (accFuncs st) (accCond st) (accCppError st) (accWarnings st)
+        GateAccum (accOut st) ((name, isQuoteInclude expr) : accIncludes st) (accDefineOrder st) (accDefines st) (accFuncs st) (accCond st) (accCppError st) (accWarnings st)
   _other -> st
+
+-- | Whether an include payload uses the quote spelling (@\"...\"@):
+-- only quote-includes resolve inside the sandbox search dirs.
+-- See Note [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify descriptors].
+isQuoteInclude :: String -> Bool
+isQuoteInclude expr = case dropWhile isBlank expr of
+  ('"' : _) -> True
+  _other -> False
 
 -- | Parse an include payload: @"..."@ or @<...>@.
 parseGateInclude :: String -> Maybe String
@@ -2379,11 +2531,163 @@ stripKeyNewlines s = reverse (dropWhile (== '\n') (reverse s))
 -- driver resolves them against the source parent and @-I@ dirs).
 activeIncludes :: [(String, String)] -> String -> [String]
 activeIncludes predefined source =
-  reverse (accIncludes (runGatePass predefined source))
+  map fst (reverse (accIncludes (runGatePass predefined source)))
 
 -- | Quote- and angle-includes active under the file-local defines.
 includedFiles :: String -> [String]
 includedFiles = activeIncludes []
+
+-- | Active quote-spelled includes in source order: the edges the
+-- driver resolves across the relative directory and @-I@ search
+-- dirs. Angle system headers stay out (see 'activeIncludes').
+-- See Note [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify descriptors].
+activeQuoteIncludes :: [(String, String)] -> String -> [String]
+activeQuoteIncludes predefined source =
+  [name | (name, True) <- reverse (accIncludes (runGatePass predefined source))]
+
+-- | Quote-spelled includes active under the file-local defines.
+-- See Note [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify descriptors].
+quoteIncludes :: String -> [String]
+quoteIncludes = activeQuoteIncludes []
+
+-- | Lexically normalize an include name: collapse @.@ segments,
+-- resolve @..@ against the nearest cancellable prefix (a leading
+-- @..@ that would escape the root stays put, so normalization can
+-- never name a parent it was not given), squeeze duplicate slashes,
+-- and drop a trailing slash. Absolute and relative spellings stay in
+-- their own lane, so @a\/..\/b.h@ and @b.h@ name one node.
+-- See Note [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify descriptors].
+normalizeIncludePath :: String -> String
+normalizeIncludePath p =
+  let absolute = case p of
+        ('/' : _) -> True
+        _other -> False
+      segs = splitSlashes p
+      norm = foldSegs [] segs
+  in renderNorm absolute norm
+  where
+    splitSlashes s = case s of
+      [] -> []
+      _other -> case break (== '/') s of
+        (seg, []) -> [seg]
+        (seg, _ : rest) -> seg : splitSlashes rest
+    foldSegs acc rest = case rest of
+      [] -> reverse acc
+      (seg : segs)
+        | seg == "" || seg == "." -> foldSegs acc segs
+        | seg == ".." -> case acc of
+            (top : popped)
+              | top /= ".." -> foldSegs popped segs
+            _other -> foldSegs (".." : acc) segs
+        | otherwise -> foldSegs (seg : acc) segs
+    renderNorm isAbs normSegs = case (isAbs, normSegs) of
+      (True, []) -> "/"
+      (True, _other) -> "/" ++ joinSlashes normSegs
+      (False, []) -> ""
+      (False, _other) -> joinSlashes normSegs
+    joinSlashes [] = []
+    joinSlashes [seg] = seg
+    joinSlashes (seg : segs) = seg ++ "/" ++ joinSlashes segs
+
+-- | Order an include graph deterministically: depth-first from the
+-- roots in input order, dependencies before dependents. Every name
+-- normalizes through 'normalizeIncludePath' first, so spellings that
+-- name one file visit once. A normalized edge target with no entry
+-- reports @missing include \"t\" (included from \"s\")@; a back edge
+-- reports @cyclic include \"a\" -> \"b\" -> \"a\"@. The filesystem
+-- layer feeds this kernel after resolving names; the kernel itself
+-- stays pure.
+-- See Note [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify descriptors].
+includeDepOrder :: [(String, [String])] -> Either String [String]
+includeDepOrder graph =
+  let norm = [(normalizeIncludePath k, map normalizeIncludePath vs) | (k, vs) <- graph]
+  in visitRoots norm [] (map fst norm)
+  where
+    visitRoots _ order [] = Right (reverse order)
+    visitRoots g order (n : rest)
+      | n `elem` order = visitRoots g order rest
+      | otherwise = case visitNode g [] order n of
+          Left err -> Left err
+          Right order2 -> visitRoots g order2 rest
+    visitNode g path order n = case lookupGateAssoc n g of
+      Nothing -> case reverse path of
+        [] -> Right (n : order)
+        (parent : _) -> Left ("missing include \"" ++ n ++ "\" (included from \"" ++ parent ++ "\")")
+      Just deps
+        | n `elem` order -> Right order
+        | n `elem` path -> Left ("cyclic include " ++ renderCycle (dropWhile (/= n) path ++ [n]))
+        | otherwise -> case visitDeps g (path ++ [n]) order deps of
+            Left err -> Left err
+            Right order2 -> Right (n : order2)
+    visitDeps _ _ order [] = Right order
+    visitDeps g path order (d : ds) = case visitNode g path order d of
+      Left err -> Left err
+      Right order2 -> visitDeps g path order2 ds
+    renderCycle [] = []
+    renderCycle [n] = "\"" ++ n ++ "\""
+    renderCycle (n : ns) = "\"" ++ n ++ "\" -> " ++ renderCycle ns
+
+-- | The 64-bit FNV-1a digest of the UTF-8 bytes as sixteen lowercase
+-- hex digits: the content hash 'unitCacheKeyIncludes' folds into the
+-- multi-unit splice cache key.
+-- See Note [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify descriptors].
+fnv1aHash :: String -> String
+fnv1aHash s = renderHex16 (foldBytes 14695981039346656037 (concatMap utf8Bytes s))
+  where
+    foldBytes :: Word64 -> [Int] -> Word64
+    foldBytes acc [] = acc
+    foldBytes acc (b : bs) = foldBytes ((acc `xorByte` b) * 1099511628211) bs
+    xorByte :: Word64 -> Int -> Word64
+    xorByte acc b = acc `xor` fromIntegral b
+    utf8Bytes :: Char -> [Int]
+    utf8Bytes c =
+      let o = fromEnum c
+      in if o < 0x80 then [o]
+         else if o < 0x800 then [0xC0 + o `div` 64, 0x80 + (o `mod` 64)]
+         else if o < 0x10000 then [0xE0 + o `div` 4096, 0x80 + ((o `div` 64) `mod` 64), 0x80 + (o `mod` 64)]
+         else [0xF0 + o `div` 262144, 0x80 + ((o `div` 4096) `mod` 64), 0x80 + ((o `div` 64) `mod` 64), 0x80 + (o `mod` 64)]
+    renderHex16 :: Word64 -> String
+    renderHex16 w = [hexDigit ((w `shiftR` (4 * k)) `mod` 16) | k <- [15, 14 .. 0]]
+    hexDigit :: Word64 -> Char
+    hexDigit d = case d of
+      0 -> '0'
+      1 -> '1'
+      2 -> '2'
+      3 -> '3'
+      4 -> '4'
+      5 -> '5'
+      6 -> '6'
+      7 -> '7'
+      8 -> '8'
+      9 -> '9'
+      10 -> 'a'
+      11 -> 'b'
+      12 -> 'c'
+      13 -> 'd'
+      14 -> 'e'
+      _other -> 'f'
+
+-- | 'unitCacheKeyFull' over transitive @#include@ contents: the owning
+-- module name, the sorted define environment, the @name=hash;@ pairs
+-- of the transitive headers sorted by normalized name, and the gate
+-- text, separated by NUL bytes with trailing newlines stripped. A
+-- header edit always splits the cache; a rename that normalizes
+-- equal never does.
+-- See Note [PureTH Slice 7 typed chains, fixity, and unit keys] and
+-- See Note [PureTH Slice 9 function-like CPP, elif chains, and staged reification] and
+-- See Note [PureTH Slice 12 include DAGs, VA-ANSI rendering, and reify descriptors].
+unitCacheKeyIncludes :: String -> [(String, Maybe String)] -> FuncEnv -> [(String, String)] -> String -> String
+unitCacheKeyIncludes modName env funcs headers source =
+  modName ++ "\NUL" ++ renderKeyDefinesFull env funcs ++ "\NUL"
+    ++ renderIncludeHashes headers ++ "\NUL"
+    ++ stripKeyNewlines (expandCppForGateFull env funcs source)
+  where
+    renderIncludeHashes hs = concatMap renderOne (sortPairsFull numbered)
+      where
+        numbered =
+          [(normalizeIncludePath name, normalizeIncludePath name ++ "=" ++ fnv1aHash content ++ ";")
+           | (name, content) <- hs]
+    renderOne (_, rendered) = rendered
 
 -- | File-local defines in first-seen order (object-like and
 -- function-like alike): the vocabulary a @#define@-fed splice may use.
