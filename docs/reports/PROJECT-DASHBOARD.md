@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `cf242149b` - master - Generated 2026-11-27 23:29 UTC.
+HEAD `9a079dd8f` - master - Generated 2026-11-27 23:41 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 16 dirs (98.1% retired)
 - TODO: 144 / 177 (81.4% [x]); flags: 124 permanent, 257 slated for retirement
-- Fleet: 380 commits / 24h; 25 worktrees tracked
+- Fleet: 378 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 380 commits; 7d: 905; 14d: 1112; 28d: 1786; 56d: 5184; Since 2026-08-20: 7,695 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 378 commits; 7d: 907; 14d: 1114; 28d: 1788; 56d: 5186; Since 2026-08-20: 7,697 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -112,6 +112,8 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `9a079dd8f` 2026-11-28 08:13 [GEN] Batch 44 Slot 2A (Class M, P3 Backpack Remediation): report _fail-lane Backpack refusal as FAIL:COMPILE, not STDERR_MISMATCH
+- `88cd9245b` 2026-11-28 08:29 [STACKAGE] dashboard: record p2-bignum-ffi-remediation & qual-consolidation-s2 calibration
 - `cf242149b` 2026-11-28 08:03 [CONSOLIDATION] qual-consolidation: regen flag-sprawl ground truth, lock slice-2 triad
 - `77ebe6d35` 2026-11-28 08:03 [PERF] perf(rts): P2 bignum show-rent + ForeignPtr/FFI-link remediation
 - `50b58be0d` 2026-11-28 08:05 [MULTIBACKEND] dashboard: record mb-canon-s12-wasmgc delivery and calibration
@@ -146,8 +148,6 @@ Capacity and priority: P0 unblockers: 1 slices (1 IN_FLIGHT, 0 READY_PARALLEL); 
 - `ef35340fa` 2026-11-28 06:19 [GEN] chore(audit): sync fastRuntime ref counts after WeakChain stress check harvest
 - `dfdb1c324` 2026-11-28 06:14 [GEN] Batch 43 Slot 9A (Class M): s390x NCG Slice 10 - stack-clash probes, dynamic CFA expressions, TLS GD/LD relaxation
 - `783699c98` 2026-11-28 06:15 [RTS] Implement Batch 43 Slot 6B (Class M): RtsStableNameWeakChainStressCheck
-- `2821bf16b` 2026-11-28 06:09 [GEN] Batch 43 Slot 3A (Class M): ghcd Slice 21 - pull diagnostics, range inlay, edit actions, watchpoints, hole candidates (regression+positive+negative triad complete)
-- `aa03e8ad4` 2026-11-28 06:09 [CAS/IR] Batch 41 Slot 8B (Class M): image-writer DWARFv5 debug tables — .debug_line/.debug_aranges, Mach-O LC_SYMTAB, ELF .gnu.hash, PE CODEVIEW/.idata
 
 ## Dependency Graph
 
@@ -213,31 +213,31 @@ flowchart LR
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
     class cas-declscc pure-th ghcd-daemon done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver doneC
-    class ccs-profiling closed-loop-remediation flagship-apps jvm-performance mstg-multibackend ncg-image-writer-depth qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
+    class ccs-profiling closed-loop-remediation flagship-apps ghcd-daemon jvm-performance mstg-multibackend ncg-image-writer-depth qual-consolidation stackage-conformance testsuite-pixel zero-io-pkg-cas workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 10.9h (done ~2026-11-28 10:26 UTC); total work: 30.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 10.9h (done ~2026-11-28 10:38 UTC); total work: 30.3h; effective parallelism: 2.8x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.73x median actual/est over 61 samples (MAE 19.8m); calibrated ETA ~8.0h.
+Estimate calibration: 0.73x median actual/est over 62 samples (MAE 19.6m); calibrated ETA ~8.0h.
 
 - mstg-multibackend/mb-canon-suite35: +0h00m -> +1h00m on BuildLock-1 [P1 H 60m]
-- zero-io-pkg-cas/pkgcas-p1-default: +0h00m -> +0h19m on Local-1 [P0 M 19m (raw 30m · M 0.64x)]
-- testsuite-pixel/pixel-triage: -0h16m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
+- zero-io-pkg-cas/pkgcas-p1-default: -0h01m -> +0h18m on Local-1 [P0 M 19m (raw 30m · M 0.64x)]
+- testsuite-pixel/pixel-triage: -0h28m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - flagship-apps/flag-cardano: +0h00m -> +1h17m on Local-3 [P2 M 77m (raw 120m · M 0.64x)]
 - qual-consolidation/qual-folds: +0h00m -> +0h15m on Local-4 [P2 L 15m (raw 20m · L 0.75x)]
 - qual-consolidation/qual-flags: +0h00m -> +0h11m on Local-5 [P2 L 11m (raw 15m · L 0.75x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-6 [P2 M 26m (raw 40m · M 0.64x)]
-- testsuite-pixel/pixel-graal-opt-o2: -0h16m -> +3h53m on Remote-1 [P1 X 249m (raw 120m · X 2.08x)]
-- stackage-conformance/stackage-w5a-core-text: +0h00m -> +3h07m on Remote-2 [P2 X 187m (raw 90m · X 2.08x)] [critical]
+- testsuite-pixel/pixel-graal-opt-o2: -0h28m -> +3h41m on Remote-1 [P1 X 249m (raw 120m · X 2.08x)]
+- stackage-conformance/stackage-w5a-core-text: -0h01m -> +3h06m on Remote-2 [P2 X 187m (raw 90m · X 2.08x)] [critical]
 - ncg-image-writer-depth/ncg-cross-e2e-link: +0h11m -> +0h33m on Local-5 [P2 M 22m (raw 35m · M 0.64x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h15m -> +0h37m on Local-4 [P2 M 22m (raw 35m · M 0.64x)]
 - ccs-profiling/ccs-prof-frame-wire: +0h19m -> +0h48m on Local-1 [P2 M 29m (raw 45m · M 0.64x)]
 - ncg-image-writer-depth/ncg-armv6-32bit: +0h19m -> +0h48m on Local-2 [P2 M 29m (raw 45m · M 0.64x)]
 - pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h26m -> +0h45m on Local-6 [P2 M 19m (raw 30m · M 0.64x)]
-- jvm-performance/perf-w41-promo: -2h46m -> +0h05m on BuildLock-1 [P2 H 90m]
+- jvm-performance/perf-w41-promo: -2h58m -> +0h05m on BuildLock-1 [P2 H 90m]
 - mstg-multibackend/mb-canon-nofib114: +2h30m -> +4h00m on BuildLock-1 [P1 H 90m]
 - stackage-conformance/stackage-w5b-aeson-net: +3h07m -> +6h14m on Remote-2 [P2 X 187m (raw 90m · X 2.08x)] [critical]
 - jvm-performance/perf-tier5: +4h00m -> +6h00m on BuildLock-1 [P2 H 120m]
@@ -252,6 +252,8 @@ Estimate calibration: 0.73x median actual/est over 61 samples (MAE 19.8m); calib
 
 ## Recent master Landings
 
+- `9a079dd8f` 2026-11-28 08:13 [GEN] Batch 44 Slot 2A (Class M, P3 Backpack Remediation): report _fail-lane Backpack refusal as FAIL:COMPILE, not STDERR_MISMATCH
+- `88cd9245b` 2026-11-28 08:29 [STACKAGE] dashboard: record p2-bignum-ffi-remediation & qual-consolidation-s2 calibration
 - `cf242149b` 2026-11-28 08:03 [CONSOLIDATION] qual-consolidation: regen flag-sprawl ground truth, lock slice-2 triad
 - `77ebe6d35` 2026-11-28 08:03 [PERF] perf(rts): P2 bignum show-rent + ForeignPtr/FFI-link remediation
 - `50b58be0d` 2026-11-28 08:05 [MULTIBACKEND] dashboard: record mb-canon-s12-wasmgc delivery and calibration
@@ -286,12 +288,10 @@ Estimate calibration: 0.73x median actual/est over 61 samples (MAE 19.8m); calib
 - `ef35340fa` 2026-11-28 06:19 [GEN] chore(audit): sync fastRuntime ref counts after WeakChain stress check harvest
 - `dfdb1c324` 2026-11-28 06:14 [GEN] Batch 43 Slot 9A (Class M): s390x NCG Slice 10 - stack-clash probes, dynamic CFA expressions, TLS GD/LD relaxation
 - `783699c98` 2026-11-28 06:15 [RTS] Implement Batch 43 Slot 6B (Class M): RtsStableNameWeakChainStressCheck
-- `2821bf16b` 2026-11-28 06:09 [GEN] Batch 43 Slot 3A (Class M): ghcd Slice 21 - pull diagnostics, range inlay, edit actions, watchpoints, hole candidates (regression+positive+negative triad complete)
-- `aa03e8ad4` 2026-11-28 06:09 [CAS/IR] Batch 41 Slot 8B (Class M): image-writer DWARFv5 debug tables — .debug_line/.debug_aranges, Mach-O LC_SYMTAB, ELF .gnu.hash, PE CODEVIEW/.idata
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - angerman         63100   0.0  0.0 435450032   2912   ??  SN    6:44AM   0:47.73 /Library/Developer/CommandLineTools/Libr
-- aarch64-darwin-4.lan: active - angerman         18214   0.0  0.7 435300608 125728   ??  SN   11:17AM   2:36.29 /Library/Developer/CommandLineTools/Libr
+- aarch64-darwin-3.lan: active - angerman         48295   0.0  0.1 435447808   8464   ??  SN    1:51PM   0:27.45 /Library/Developer/CommandLineTools/Libr
+- aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: idle - reachable, queue idle

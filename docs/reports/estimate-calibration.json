@@ -793,6 +793,19 @@
       "started_at": "2026-11-28T07:41:25+09:00",
       "status": "completed",
       "track_id": "qual-consolidation"
+    },
+    {
+      "actual_min": 38,
+      "completed_at": "2026-11-28T08:13:08+09:00",
+      "delta_min": -7,
+      "est_min": 45,
+      "notes": "Classify backpack _fail-lane driver refusal as FAIL:COMPILE",
+      "ratio": 0.84,
+      "resource_class": "M",
+      "slice_id": "pixel-backpack-fail-lane",
+      "started_at": "2026-11-28T07:34:55+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"
