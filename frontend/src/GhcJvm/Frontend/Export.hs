@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE PatternSynonyms #-}
 
 -- | The JSTG v2 serializer (ADR 0010; docs/spec/JSTG-V2.md).
 --
@@ -65,7 +66,69 @@ import GHC.Core.TyCon
 import GHC.Data.FastString (unpackFS)
 -- See Note [GHC 9.14 Adapter Boundary] in GhcJvm.Frontend.GhcCompatAdapter:
 -- codegen-input STG/LF surface arrives only through the compat adapter.
+-- See Note [Stg Normalizer Compat Shim] in GhcJvm.Frontend.GhcCompatAdapter:
+-- the import list is explicit: the serializer names no raw 'GHC.Stg.Syntax'
+-- or 'GHC.Types.Literal' constructor, only the versioned 'Compat*' surface.
 import GhcJvm.Frontend.GhcCompatAdapter
+  ( BinderP
+  , CompatAltType
+  , CompatLiteral
+  , CompatStgArg
+  , CompatStgExpr
+  , CompatStgOp
+  , CompatStgRhs
+  , CompatStgTopBinding
+  , CompatUpdateFlag
+  , GenStgBinding
+  , GenStgRhs
+  , LambdaFormInfo
+      ( LFCon
+      , LFLetNoEscape
+      , LFReEntrant
+      , LFThunk
+      , LFUnknown
+      , LFUnlifted
+      )
+  , compatLitNumIsBigNat
+  , compatLitNumTypeName
+  , compatStgTopBinders
+  , pattern CompatAlgAlt
+  , pattern CompatJumpedTo
+  , pattern CompatLitChar
+  , pattern CompatLitDouble
+  , pattern CompatLitFloat
+  , pattern CompatLitLabel
+  , pattern CompatLitNullAddr
+  , pattern CompatLitNumber
+  , pattern CompatLitRubbish
+  , pattern CompatLitString
+  , pattern CompatMultiValAlt
+  , pattern CompatPolyAlt
+  , pattern CompatPrimAlt
+  , pattern CompatReEntrant
+  , pattern CompatSingleEntry
+  , pattern CompatStgAlt
+  , pattern CompatStgApp
+  , pattern CompatStgCase
+  , pattern CompatStgConApp
+  , pattern CompatStgFCallOp
+  , pattern CompatStgLet
+  , pattern CompatStgLetNoEscape
+  , pattern CompatStgLit
+  , pattern CompatStgLitArg
+  , pattern CompatStgOpApp
+  , pattern CompatStgPrimCallOp
+  , pattern CompatStgPrimOp
+  , pattern CompatStgNonRec
+  , pattern CompatStgRec
+  , pattern CompatStgRhsClosure
+  , pattern CompatStgRhsCon
+  , pattern CompatStgTick
+  , pattern CompatStgTopLifted
+  , pattern CompatStgTopStringLit
+  , pattern CompatStgVarArg
+  , pattern CompatUpdatable
+  )
 import GHC.Types.Basic (FunctionOrData (..), Levity (..), isOneShotInfo)
 import GHC.Types.CostCentre (CostCentreStack, isCafCCS, isCurrentCCS, maybeSingletonCCS)
 import GHC.Types.Cpr (CprSig (..), CprType (..), asConCpr, flatConCpr)
@@ -79,7 +142,6 @@ import GHC.Types.ForeignCall
   )
 import GHC.Types.Id (Id, idArity, idCprSig, idDetails, idDmdSig, idFunRepArity, idLFInfo_maybe, idName, idOneShotInfo, idType, idUnfolding, isDataConId_maybe, isExportedId)
 import GHC.Types.Id.Info (IdDetails (..))
-import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Name (Name, isExternalName, nameModule_maybe, nameOccName)
 import GHC.Types.Name.Occurrence
   ( OccName
@@ -112,7 +174,7 @@ data ExportInput = ExportInput
   , eiGhcVersion :: String
   , eiFrontendVersion :: String
   , eiTyCons :: [TyCon]
-  , eiBinds :: [CgStgTopBinding]
+  , eiBinds :: [CompatStgTopBinding]
   }
 
 -- ---------------------------------------------------------------------------
@@ -248,14 +310,14 @@ exportModule ei = case reverse (stErr final) of
     -- SHOW-A1 D3: pre-scan every top-level closure for the P1-P5
     -- trigger (P2/P3/P4 read the callee side from here).
     recordCallee = \case
-      StgTopLifted b -> mapM_ recordPair (snd (groupPairs b))
-      StgTopStringLit _ _ -> pure ()
+      CompatStgTopLifted b -> mapM_ recordPair (snd (groupPairs b))
+      CompatStgTopStringLit _ _ -> pure ()
       where
-        recordPair (i, StgRhsClosure _ _ upd args _ ty) =
+        recordPair (i, CompatStgRhsClosure _ _ upd args _ ty) =
           modifySt $ \s -> s {stCallee = M.insert (key i) (CalleeInfo (length args) ty (isReEntr upd)) (stCallee s)}
         recordPair _ = pure ()
         isReEntr = \case
-          ReEntrant -> True
+          CompatReEntrant -> True
           _ -> False
 
     localTyCon tc
@@ -265,7 +327,7 @@ exportModule ei = case reverse (stErr final) of
       | otherwise = pure ()
 
     topItem = \case
-      StgTopStringLit i bs -> do
+      CompatStgTopStringLit i bs -> do
         j <- topRef i
         reps <- idReps i
         pure $
@@ -274,7 +336,7 @@ exportModule ei = case reverse (stErr final) of
             , ("binder", obj [("id", j), ("reps", reps), ("exported", JBool (isExportedId i))])
             , ("bytes", JStr (hexBytes bs))
             ]
-      StgTopLifted b -> do
+      CompatStgTopLifted b -> do
         let (isRec, ps) = groupPairs b
         binds <- forM ps $ \(i, r) -> do
           resetLocals
@@ -386,8 +448,8 @@ allocLocal i = do
 -- type/RuntimeRep arguments erased in CoreToStg). The binder still denotes
 -- the lifted closure; 'closureTypeReps' already omits @type_reps@ for the
 -- unknowable result type.
-introLetBinder :: Id -> CgStgRhs -> Ex J
-introLetBinder i (StgRhsClosure _ _ _ args _ _)
+introLetBinder :: Id -> CompatStgRhs -> Ex J
+introLetBinder i (CompatStgRhsClosure _ _ _ args _ _)
   | null args
   , Nothing <- typePrimRep_maybe (idType i) = do
       j <- allocLocal i
@@ -486,7 +548,7 @@ data ManifestConst = ManifestConst
   , manifestId :: !Id
   , manifestIdent :: !J
   , manifestCon :: !DataCon
-  , manifestLits :: ![Literal]
+  , manifestLits :: ![CompatLiteral]
   }
 
 -- | Record an external manifest constant for end-of-module synthesis
@@ -504,7 +566,7 @@ noteManifest i j = case manifestConst i of
 -- heap constant whose evaluated unfolding template is a
 -- data-constructor worker applied to types and literals only (see
 -- Note [External Manifest Constants] in StgToMstg).
-manifestConst :: Id -> Maybe (DataCon, [Literal])
+manifestConst :: Id -> Maybe (DataCon, [CompatLiteral])
 manifestConst i = case typePrimRep_maybe (idType i) of
   -- Only lifted heap values materialize as home bindings: unlifted
   -- and erased tokens ('void#', 'realWorld#', '(##)') keep their
@@ -523,7 +585,7 @@ manifestConst i = case typePrimRep_maybe (idType i) of
     -- Type arguments instantiate the constructor; every other
     -- non-literal argument (coercions, ticks, casts, nested values)
     -- refuses, keeping materialization to closed literals.
-    argLit :: CoreArg -> Maybe (Maybe Literal)
+    argLit :: CoreArg -> Maybe (Maybe CompatLiteral)
     argLit (Type _) = Just Nothing
     argLit (Lit l) = Just (Just l)
     argLit _ = Nothing
@@ -531,7 +593,7 @@ manifestConst i = case typePrimRep_maybe (idType i) of
 -- | Emit the synthesized home binding for one external manifest
 -- constant (see Note [External Manifest Constants] in StgToMstg): a
 -- non-recursive constructor binding over translated literal
--- arguments, shaped exactly like a home 'StgRhsCon' item. The binder
+-- arguments, shaped exactly like a home 'CompatStgRhsCon' item. The binder
 -- defines the home alias from 'manifestAlias' (which 'useId' already
 -- handed to every recorded use), so the foreign unit never appears as
 -- a binder (Rule V3.2). The alias is module-private materialization,
@@ -671,11 +733,11 @@ idReps i = repsOf ("binder " ++ occOf i) (idType i)
 -- family reaches the placeholder through source. Foreign and primcall
 -- results are always concrete (Note [Foreign call results] in
 -- GHC.StgToCmm.Prim), so those keep the whole-type derivation and its
--- refusal. Closure @type_reps@ (the 'StgRhsClosure' result type, optional
+-- refusal. Closure @type_reps@ (the 'CompatStgRhsClosure' result type, optional
 -- in the schema) omits the field when any lane is unknowable, matching the
 -- scalar rule; that also avoids the tuple panic there.
-opResultReps :: StgOp -> Type -> Ex J
-opResultReps (StgPrimOp p) ty
+opResultReps :: CompatStgOp -> Type -> Ex J
+opResultReps (CompatStgPrimOp p) ty
   | isEmptyVarSet (tyCoVarsOfType ty) = case typePrimRep_maybe ty of
       Just rs -> JArr <$> mapM repJ rs
       Nothing -> failWith "representation not known: operation result"
@@ -725,7 +787,7 @@ resultTyconPrimops =
   ]
 
 -- | The @result_tycon@ field of an operation expression (spec V6.6):
--- the 'TYCON' identity of the @StgOpApp@ result type's head type
+-- the 'TYCON' identity of the @CompatStgOpApp@ result type's head type
 -- constructor. Absent on every other operation, including primops
 -- with an enumeration result type ('raise#', ADR 0017 D1).
 --
@@ -740,8 +802,8 @@ resultTyconPrimops =
 -- Completeness (ADR 0017 D3): every constructor of the named type
 -- constructor gets a 'conRef', so the validator's nullary check and
 -- the reader's tag resolution always have entries to read.
-resultTyconField :: StgOp -> Type -> Ex [(String, J)]
-resultTyconField (StgPrimOp p) ty
+resultTyconField :: CompatStgOp -> Type -> Ex [(String, J)]
+resultTyconField (CompatStgPrimOp p) ty
   | occNameString (primOpOcc p) `elem` resultTyconPrimops =
       case splitTyConApp_maybe ty of
         Just (tc, _)
@@ -785,7 +847,7 @@ closureTypeRepsAtoms ty
 -- admission checks, D4 binder rule). The live trigger is
 -- 'a1EmptyCaseTrigger'; the parameter stays for the never-reconstruct
 -- mutant.
-type EmptyCaseTrigger = CgStgExpr -> Type -> Ex (Maybe [J])
+type EmptyCaseTrigger = CompatStgExpr -> Type -> Ex (Maybe [J])
 
 -- | Fail-closed default trigger: never reconstruct. Kept for the
 -- never-reconstruct mutant; the live wiring is 'a1EmptyCaseTrigger'.
@@ -797,7 +859,7 @@ neverEmptyCase _ _ = pure Nothing
 -- whose concrete result reps mismatch the tail's. Returns the callee's
 -- concrete result-rep atoms (what admission checks, D4 binder rule).
 a1EmptyCaseTrigger :: EmptyCaseTrigger
-a1EmptyCaseTrigger (StgApp f args) ty = do
+a1EmptyCaseTrigger (CompatStgApp f args) ty = do
   callee <- getsSt (M.lookup (key f) . stCallee)
   isLocal <- getsSt (M.member (key f) . stLocal)
   -- P2 excludes local join/function binders (never in stTop).
@@ -811,7 +873,7 @@ a1EmptyCaseTrigger (StgApp f args) ty = do
 a1EmptyCaseTrigger _ _ = pure Nothing
 
 -- | P1-P5 with the callee side from the intra-document pre-scan (D3).
-intraTrigger :: Id -> [StgArg] -> Type -> CalleeInfo -> Ex (Maybe [J])
+intraTrigger :: Id -> [CompatStgArg] -> Type -> CalleeInfo -> Ex (Maybe [J])
 intraTrigger f args ty ci
   -- P2: the admission FUNCTION shape (SDA-9).
   | not (ciReentrant ci && ciFormals ci >= 1) = pure Nothing
@@ -823,7 +885,7 @@ intraTrigger f args ty ci
 
 -- | P1-P5 with the callee side derived from the interface (D3 P3/P4:
 -- 'idFunRepArity', Core-arity result stripping; D6f census-checked).
-importTrigger :: Id -> [StgArg] -> Type -> Ex (Maybe [J])
+importTrigger :: Id -> [CompatStgArg] -> Type -> Ex (Maybe [J])
 importTrigger f args ty
   -- P2: interface type/arity plus the FUNCTION shape.
   | idArity f < 1 = pure Nothing
@@ -841,7 +903,7 @@ importTrigger f args ty
 -- | P4 (concrete rep mismatch on emitted reps, both sides present,
 -- non-empty, @boxed@-free, differing) then P5 (GHC confirms divergence
 -- at this arity, F1/SA1-2). Either failing keeps the bare @app@.
-p4p5 :: Id -> [StgArg] -> Type -> Maybe [J] -> Ex (Maybe [J])
+p4p5 :: Id -> [CompatStgArg] -> Type -> Maybe [J] -> Ex (Maybe [J])
 p4p5 f args ty mHave = do
   mWant <- closureTypeRepsAtoms ty
   case (mHave, mWant) of
@@ -877,10 +939,10 @@ stripResultTy n t
 -- SHOW-A1 D3/F2: the trigger is offered every tail call, with the
 -- expected tail type threaded down by 'exprExp' (closure bodies, alt
 -- rhs, let bodies; LNE closures take the ENCLOSING tail, SDR-6).
-reconstructEmptyCase :: CgStgExpr -> Type -> J -> Ex J
+reconstructEmptyCase :: CompatStgExpr -> Type -> J -> Ex J
 reconstructEmptyCase = reconstructEmptyCaseWith a1EmptyCaseTrigger
 
-reconstructEmptyCaseWith :: EmptyCaseTrigger -> CgStgExpr -> Type -> J -> Ex J
+reconstructEmptyCaseWith :: EmptyCaseTrigger -> CompatStgExpr -> Type -> J -> Ex J
 reconstructEmptyCaseWith trigger body ty appJ = do
   decision <- trigger body ty
   case decision of
@@ -916,12 +978,11 @@ emptyCaseBinderId = do
   pure (obj ([("entity", JStr "binding"), ("name", JStr "$jvm_empty_case"), ("ord", JNum k)] ++ nsFields occ))
 
 groupPairs :: GenStgBinding pass -> (Bool, [(BinderP pass, GenStgRhs pass)])
-groupPairs (StgNonRec i r) = (False, [(i, r)])
-groupPairs (StgRec ps) = (True, ps)
+groupPairs (CompatStgNonRec i r) = (False, [(i, r)])
+groupPairs (CompatStgRec ps) = (True, ps)
 
-topIds :: CgStgTopBinding -> [Id]
-topIds (StgTopStringLit i _) = [i]
-topIds (StgTopLifted b) = map fst (snd (groupPairs b))
+topIds :: CompatStgTopBinding -> [Id]
+topIds = map fst . compatStgTopBinders
 
 -- | 'CostCentreStack' is abstract; its forms are told apart by the exported
 -- predicates. GHC gives a CAF a singleton stack of its CAF cost centre even
@@ -935,7 +996,7 @@ ccsJ ccs
   | otherwise = pure (JStr "dont-care")
 
 -- | Top-level 'rhs' with the F1 @dead_end@ fact (D3-P5 emission).
-rhsTop :: Id -> CgStgRhs -> Ex J
+rhsTop :: Id -> CompatStgRhs -> Ex J
 rhsTop i r = do
   rj <- rhs r
   dj <- deadEndFieldTop i r
@@ -943,8 +1004,8 @@ rhsTop i r = do
 
 -- | The F1 @dead_end@ fact for a top-level closure: reentrant, with
 -- formals, whose demand signature dead-ends at its saturated arity.
-deadEndFieldTop :: Id -> CgStgRhs -> Ex [(String, J)]
-deadEndFieldTop i (StgRhsClosure _ _ ReEntrant args _ _)
+deadEndFieldTop :: Id -> CompatStgRhs -> Ex [(String, J)]
+deadEndFieldTop i (CompatStgRhsClosure _ _ CompatReEntrant args _ _)
   | not (null args)
   , isDeadEndAppSig (idDmdSig i) (length args) = pure [("dead_end", JBool True)]
 deadEndFieldTop _ _ = pure []
@@ -963,7 +1024,7 @@ deadEndFieldExt i = case idLFInfo_maybe i of
 -- @one_shot@, @strictness@, @cpr@) may only claim what GHC's own
 -- analysis guarantees; an unevaluated thunk must never be announced as
 -- evaluated. @tag_sig@ is therefore emitted only when WHNF is certain:
--- a constructor RHS ('StgRhsCon') is that constructor's application, an
+-- a constructor RHS ('CompatStgRhsCon') is that constructor's application, an
 -- STG closure with formals is a function (a value by construction), and
 -- 'idLFInfo_maybe' is trusted only for 'LFCon' (known constructor),
 -- 'LFReEntrant' on a function, and 'LFUnlifted' (always evaluated).
@@ -980,7 +1041,7 @@ deadEndFieldExt i = case idLFInfo_maybe i of
 
 -- | The 2.3-draft @opt_facts@ keys for one @binds[]@ entry (pure: the
 -- tag arithmetic needs no table). See Note [OptFacts WHNF soundness].
-optFactsFields :: Id -> CgStgRhs -> [(String, J)]
+optFactsFields :: Id -> CompatStgRhs -> [(String, J)]
 optFactsFields i r = tagField ++ cprField ++ argFields
   where
     tagField = maybe [] (\t -> [("tag_sig", JStr t)]) (tagSigOf i r)
@@ -994,7 +1055,7 @@ optFactsFields i r = tagField ++ cprField ++ argFields
             Just (tag, []) | cpr == flatConCpr tag -> [("cpr", JStr "flat_con")]
             _ -> []
     argFields = case r of
-      StgRhsClosure _ _ _ args _ _
+      CompatStgRhsClosure _ _ _ args _ _
         | not (null args)
         , ds <- fst (splitDmdSig (idDmdSig i))
         , length ds == length args ->
@@ -1009,9 +1070,9 @@ optFactsFields i r = tagField ++ cprField ++ argFields
 
 -- | The @tag_sig@ value for one binder, or 'Nothing' when WHNF cannot
 -- be proven. See Note [OptFacts WHNF soundness].
-tagSigOf :: Id -> CgStgRhs -> Maybe String
-tagSigOf _ (StgRhsCon _ dc _ _ _ _) = Just (conTagName dc)
-tagSigOf i (StgRhsClosure _ _ _ args _ _) = case idLFInfo_maybe i of
+tagSigOf :: Id -> CompatStgRhs -> Maybe String
+tagSigOf _ (CompatStgRhsCon _ dc _ _ _ _) = Just (conTagName dc)
+tagSigOf i (CompatStgRhsClosure _ _ _ args _ _) = case idLFInfo_maybe i of
   Just (LFCon dc) -> Just (conTagName dc)
   Just LFReEntrant {}
     | not (null args) -> Just "whnf"
@@ -1039,11 +1100,11 @@ addFields :: [(String, J)] -> J -> J
 addFields fs (JObj kvs) = JObj (kvs ++ fs)
 addFields _ j = j
 
-rhs :: CgStgRhs -> Ex J
+rhs :: CompatStgRhs -> Ex J
 rhs = \case
-  StgRhsClosure fvs ccs upd args body ty ->
+  CompatStgRhsClosure fvs ccs upd args body ty ->
     closureJ fvs ccs upd args body ty (Just ty)
-  StgRhsCon ccs dc _conNumber ticks args _ty -> do
+  CompatStgRhsCon ccs dc _conNumber ticks args _ty -> do
     c <- ccsJ ccs
     cid <- conRef dc
     as <- mapM arg args
@@ -1054,9 +1115,9 @@ rhs = \case
 -- ENCLOSING tail, never the closure's own 'ty' (admission checks LNE
 -- bodies against the outer tail). 'Nothing' (the let sits outside any
 -- tail position) disables the trigger throughout the closure.
-rhsLne :: Maybe Type -> CgStgRhs -> Ex J
+rhsLne :: Maybe Type -> CompatStgRhs -> Ex J
 rhsLne mTail = \case
-  StgRhsClosure fvs ccs upd args body ty ->
+  CompatStgRhsClosure fvs ccs upd args body ty ->
     closureJ fvs ccs upd args body ty mTail
   r -> rhs r
 
@@ -1064,7 +1125,7 @@ rhsLne mTail = \case
 -- 'exprExp': the closure's own result type, except for
 -- let-no-escape-bound closures, where the caller passes the enclosing
 -- tail (SDR-6).
-closureJ :: DIdSet -> CostCentreStack -> UpdateFlag -> [Id] -> CgStgExpr -> Type -> Maybe Type -> Ex J
+closureJ :: DIdSet -> CostCentreStack -> CompatUpdateFlag -> [Id] -> CompatStgExpr -> Type -> Maybe Type -> Ex J
 closureJ fvs ccs upd args body ty mTail = do
   c <- ccsJ ccs
   free <- mapM useId (dVarSetElems fvs)
@@ -1084,43 +1145,43 @@ closureJ fvs ccs upd args body ty mTail = do
       ++ tyReps
   where
     updName = \case
-      ReEntrant -> "reentrant"
-      Updatable -> "updatable"
-      SingleEntry -> "single-entry"
-      JumpedTo -> "jumped-to"
+      CompatReEntrant -> "reentrant"
+      CompatUpdatable -> "updatable"
+      CompatSingleEntry -> "single-entry"
+      CompatJumpedTo -> "jumped-to"
 
-expr :: CgStgExpr -> Ex J
+expr :: CompatStgExpr -> Ex J
 expr = exprExp Nothing
 
 -- | 'expr' with the SHOW-A1 D3/F2 expected tail type: 'Just' at tail
 -- positions (closure bodies via 'rhs'/'rhsLne', alt rhs, let bodies,
--- through ticks), 'Nothing' elsewhere (scrutinees). A tail 'StgApp'
+-- through ticks), 'Nothing' elsewhere (scrutinees). A tail 'CompatStgApp'
 -- is offered to the reconstruction trigger (fail-closed default:
 -- keep the bare app).
-exprExp :: Maybe Type -> CgStgExpr -> Ex J
+exprExp :: Maybe Type -> CompatStgExpr -> Ex J
 exprExp mTail = \case
-  StgApp f as -> do
+  CompatStgApp f as -> do
     fj <- useId f
     aj <- mapM arg as
     let appJ = obj [("e", JStr "app"), ("fun", fj), ("args", JArr aj)]
     case mTail of
       Nothing -> pure appJ
-      Just ty -> reconstructEmptyCase (StgApp f as) ty appJ
-  StgLit l -> do
+      Just ty -> reconstructEmptyCase (CompatStgApp f as) ty appJ
+  CompatStgLit l -> do
     lj <- lit l
     pure (obj [("e", JStr "lit"), ("lit", lj)])
-  StgConApp dc _conNumber as _reps -> do
+  CompatStgConApp dc _conNumber as _reps -> do
     cj <- conRef dc
     aj <- mapM arg as
     rj <- conAppReps dc
     pure (obj [("e", JStr "con"), ("con", cj), ("args", JArr aj), ("arg_reps", rj)])
-  StgOpApp op as ty -> do
+  CompatStgOpApp op as ty -> do
     oj <- opJ op
     aj <- mapM arg as
     rr <- opResultReps op ty
     tc <- resultTyconField op ty
     pure (obj ([("e", JStr "op"), ("op", oj), ("args", JArr aj), ("result_reps", rr)] ++ tc))
-  StgCase scrut b at alts -> do
+  CompatStgCase scrut b at alts -> do
     sj <- expr scrut
     atj <- altType at
     (bj, aj) <- withSavedLocals $ do
@@ -1128,9 +1189,9 @@ exprExp mTail = \case
       aj <- mapM (alt mTail) alts
       pure (bj, aj)
     pure (obj [("e", JStr "case"), ("scrut", sj), ("binder", bj), ("alt_type", atj), ("alts", JArr aj)])
-  StgLet _ b body -> letExpr "let" rhs b body mTail
-  StgLetNoEscape _ b body -> letExpr "let-no-escape" (rhsLne mTail) b body mTail
-  StgTick t body -> do
+  CompatStgLet _ b body -> letExpr "let" rhs b body mTail
+  CompatStgLetNoEscape _ b body -> letExpr "let-no-escape" (rhsLne mTail) b body mTail
+  CompatStgTick t body -> do
     feature "ticks"
     bj <- exprExp mTail body
     pure (obj [("e", JStr "tick"), ("tick", JStr (tickName t)), ("body", bj)])
@@ -1148,7 +1209,7 @@ exprExp mTail = \case
         , ("binds", JArr [obj ([("binder", x), ("rhs", rj)] ++ optFactsFields i rhsStg) | ((i, rhsStg), x, rj) <- zip3 ps binders rhss])
         , ("body", bj)
         ]
-    alt mTailAlt (GenStgAlt con bs r) = do
+    alt mTailAlt (CompatStgAlt con bs r) = do
       cj <- altCon con
       (bjs, rj) <- withSavedLocals $ do
         bjs <- mapM introLocal bs
@@ -1156,23 +1217,23 @@ exprExp mTail = \case
         pure (bjs, rj)
       pure (obj [("con", cj), ("binders", JArr bjs), ("rhs", rj)])
 
-arg :: StgArg -> Ex J
+arg :: CompatStgArg -> Ex J
 arg = \case
-  StgVarArg i -> (\j -> obj [("var", j)]) <$> useId i
-  StgLitArg l -> (\j -> obj [("lit", j)]) <$> lit l
+  CompatStgVarArg i -> (\j -> obj [("var", j)]) <$> useId i
+  CompatStgLitArg l -> (\j -> obj [("lit", j)]) <$> lit l
 
 -- | The @arg_reps@ of a constructor application, derived from the 'DataCon'
--- representation and argument types rather than the 'StgConApp' field.
+-- representation and argument types rather than the 'CompatStgConApp' field.
 --
--- GHC's 'StgConApp' carries a @[[PrimRep]]@ field, but at codegen input it
--- is never a usable value: the unariser writes @[]@ at every 'StgConApp' it
+-- GHC's 'CompatStgConApp' carries a @[[PrimRep]]@ field, but at codegen input it
+-- is never a usable value: the unariser writes @[]@ at every 'CompatStgConApp' it
 -- builds, and 'GHC.Stg.EnforceEpt' replaces the field with a bottom
 -- (@panic "mkSeqs shouldn't use the type arg"@) when it rebuilds a
 -- strict-field application with possibly untagged arguments. Native codegen
 -- never reads the field, and neither do we: the pattern above ignores it.
 --
 -- Only unboxed sums ever carry a non-empty field (Note [Representations in
--- StgConApp] in GHC.Stg.Unarise), and unarise eliminates those before
+-- CompatStgConApp] in GHC.Stg.Unarise), and unarise eliminates those before
 -- codegen, so in codegen-input STG the derived value is always @[]@
 -- (spec V6.2). The sum case is unreachable and fails loudly if it ever
 -- fires.
@@ -1181,12 +1242,12 @@ conAppReps dc
   | isUnboxedSumDataCon dc = failWith "unboxed sum application in codegen-input STG"
   | otherwise = pure (JArr [])
 
-altType :: AltType -> Ex J
+altType :: CompatAltType -> Ex J
 altType = \case
-  PolyAlt -> pure (obj [("t", JStr "poly")])
-  MultiValAlt n -> pure (obj [("t", JStr "multi"), ("arity", JNum n)])
-  AlgAlt tc -> (\j -> obj [("t", JStr "alg"), ("tycon", j)]) <$> tyConRef tc
-  PrimAlt r -> (\j -> obj [("t", JStr "prim"), ("rep", j)]) <$> repJ r
+  CompatPolyAlt -> pure (obj [("t", JStr "poly")])
+  CompatMultiValAlt n -> pure (obj [("t", JStr "multi"), ("arity", JNum n)])
+  CompatAlgAlt tc -> (\j -> obj [("t", JStr "alg"), ("tycon", j)]) <$> tyConRef tc
+  CompatPrimAlt r -> (\j -> obj [("t", JStr "prim"), ("rep", j)]) <$> repJ r
 
 altCon :: AltCon -> Ex J
 altCon = \case
@@ -1194,46 +1255,33 @@ altCon = \case
   DataAlt dc -> (\j -> obj [("c", JStr "data"), ("con", j)]) <$> conRef dc
   LitAlt l -> (\j -> obj [("c", JStr "lit"), ("lit", j)]) <$> lit l
 
-lit :: Literal -> Ex J
+lit :: CompatLiteral -> Ex J
 lit = \case
-  LitChar c -> pure (obj [("l", JStr "char"), ("value", JStr (show (fromEnum c)))])
-  LitNumber nt n -> do
-    when (nt == LitNumBigNat) (feature "bignat")
-    pure (obj [("l", JStr "number"), ("type", JStr (numType nt)), ("value", JStr (show n))])
-  LitString bs -> pure (obj [("l", JStr "string"), ("bytes", JStr (hexBytes bs))])
-  LitNullAddr -> pure (obj [("l", JStr "null-addr")])
-  LitRubbish _ rr -> do
+  CompatLitChar c -> pure (obj [("l", JStr "char"), ("value", JStr (show (fromEnum c)))])
+  CompatLitNumber nt n -> do
+    when (compatLitNumIsBigNat nt) (feature "bignat")
+    pure (obj [("l", JStr "number"), ("type", JStr (compatLitNumTypeName nt)), ("value", JStr (show n))])
+  CompatLitString bs -> pure (obj [("l", JStr "string"), ("bytes", JStr (hexBytes bs))])
+  CompatLitNullAddr -> pure (obj [("l", JStr "null-addr")])
+  CompatLitRubbish _ rr -> do
     feature "rubbish"
     reps <- case runtimeRepPrimRep_maybe rr of
       Just rs -> JArr <$> mapM repJ rs
       Nothing -> failWith "rubbish literal representation not known"
     pure (obj [("l", JStr "rubbish"), ("reps", reps)])
-  LitFloat r -> pure (obj [("l", JStr "float"), ("bits", JStr (hexN 8 (fromIntegral (castFloatToWord32 (fromRational r)))))])
-  LitDouble r -> pure (obj [("l", JStr "double"), ("bits", JStr (hexN 16 (castDoubleToWord64 (fromRational r))))])
-  LitLabel fs fod -> do
+  CompatLitFloat r -> pure (obj [("l", JStr "float"), ("bits", JStr (hexN 8 (fromIntegral (castFloatToWord32 (fromRational r)))))])
+  CompatLitDouble r -> pure (obj [("l", JStr "double"), ("bits", JStr (hexN 16 (castDoubleToWord64 (fromRational r))))])
+  CompatLitLabel fs fod -> do
     feature "ffi"
     pure (obj [("l", JStr "label"), ("name", JStr (unpackFS fs)), ("what", JStr (case fod of IsFunction -> "function"; IsData -> "data"))])
-  where
-    numType = \case
-      LitNumBigNat -> "bignat"
-      LitNumInt -> "int"
-      LitNumInt8 -> "int8"
-      LitNumInt16 -> "int16"
-      LitNumInt32 -> "int32"
-      LitNumInt64 -> "int64"
-      LitNumWord -> "word"
-      LitNumWord8 -> "word8"
-      LitNumWord16 -> "word16"
-      LitNumWord32 -> "word32"
-      LitNumWord64 -> "word64"
 
-opJ :: StgOp -> Ex J
+opJ :: CompatStgOp -> Ex J
 opJ = \case
-  StgPrimOp p -> pure (obj [("k", JStr "primop"), ("name", JStr (occNameString (primOpOcc p)))])
-  StgPrimCallOp (PrimCall lbl u) -> do
+  CompatStgPrimOp p -> pure (obj [("k", JStr "primop"), ("name", JStr (occNameString (primOpOcc p)))])
+  CompatStgPrimCallOp (PrimCall lbl u) -> do
     feature "prim-call"
     pure (obj [("k", JStr "primcall"), ("label", JStr (unpackFS lbl)), ("unit", JStr (unitString u))])
-  StgFCallOp (CCall (CCallSpec target conv safety)) _ -> do
+  CompatStgFCallOp (CCall (CCallSpec target conv safety)) _ -> do
     feature "ffi"
     pure . obj $
       [ ("k", JStr "foreign")
