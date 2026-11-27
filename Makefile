@@ -5546,6 +5546,11 @@ rts-ffi-funptr-callback-check: rts-test-build-fast ## Check dynamic FFI FunPtr l
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsFfiFunPtrCallbackCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Dghcjvm.fastRuntime=true -Dghcjvm.rts.fastRuntime=true -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsFfiFunPtrCallbackCheck </dev/null
 
+.PHONY: rts-conc-timer-fairness-check
+rts-conc-timer-fairness-check: rts-test-build-fast ## Check multi-cap timer-wheel fairness, threadDelay throwTo kills, yield round-robin and MVar/QSem starvation resistance (default + fastRuntime)
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsConcTimerFairnessCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Dghcjvm.fastRuntime=true -Dghcjvm.rts.fastRuntime=true -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsConcTimerFairnessCheck </dev/null
+
 .PHONY: rts-pinned-caf-jmm-check
 rts-pinned-caf-jmm-check: rts-test-build-fast ## Check RTS CAF init/concurrency and pinned-memory JMM litmus (default + fastRuntime, -Xverify:all)
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsPinnedCafJmmLitmusCheck </dev/null
