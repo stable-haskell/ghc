@@ -7112,6 +7112,20 @@ check-image-writer-dwarf-debug: ## Build and run the image-writer DWARFv5 .debug
 	EMITDIR="$(BUILD_ROOT)/native-cli/image-writer-dwarf-debug-emit"; mkdir -p "$$EMITDIR"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-dwarf-debug-check" "$$EMITDIR" +RTS -M384m -RTS
 
+.PHONY: check-image-writer-dwarf-sections
+check-image-writer-dwarf-sections: ## Build and run the image-writer DWARFv5 .debug_abbrev/.debug_info/.debug_str_offsets/.debug_rnglists CU + SRT DIE tree + dSYM audit gate (209 checks + external oracles)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/image-writer-dwarf-sections-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package process \
+	 -inative-hs/image-writer -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/image-writer/ImageWriterDwarfSectionsCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-dwarf-sections-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-dwarf-sections-check"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-dwarf-sections-check" +RTS -M384m -RTS; \
+	EMITDIR="$(BUILD_ROOT)/native-cli/image-writer-dwarf-sections-emit"; mkdir -p "$$EMITDIR"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-dwarf-sections-check" "$$EMITDIR" +RTS -M384m -RTS
+
 check-clr-driver: ## Build and run the pure-Haskell CLR Phase 3 unified driver, SuppressGCTransition FFI, Cabal clr-sources, and daemon suite (167 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/clr-driver-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
