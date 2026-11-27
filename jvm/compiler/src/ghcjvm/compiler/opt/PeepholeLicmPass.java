@@ -104,6 +104,15 @@ import java.util.function.Function;
  *       case -#(0, s2) of s3 -> ...} computes {@code x < 0 ? -1 : 0} and
  *       folds to one {@code case uncheckedIShiftRA#(x#, 63) of s3 -> ...},
  *       reusing the {@code s3} binder downstream.</li>
+ *   <li>Variable-alias {@code CaseE} folding
+ *       ({@code case-var-alias-fold}). A single-{@code default}-arm
+ *       {@code case v of wb { default -> BODY }} over a bare variable of
+ *       unboxed non-{@code void} representation is just an alias bind, so it
+ *       folds to {@code BODY[wb := v]}. This recovers the redundant
+ *       re-scrutiny GHC leaves behind divisor-guard and unboxing towers,
+ *       shrinking small recursive loops enough for
+ *       {@code licm-branch-case} to unswitch their loop-invariant
+ *       unpacks.</li>
  * </ol>
  *
  * <p>W34U-V2 Gate-2: the single-arm case-of-case float was removed after
@@ -727,6 +736,10 @@ public final class PeepholeLicmPass implements JstgPass {
       }
       Expr folded = tryFoldCase(ctx, rebuilt, env, boxThunks);
       if (folded == null) {
+        Expr aliasFolded = tryFoldVarAliasCase(ctx, rebuilt);
+        if (aliasFolded != null) {
+          return aliasFolded;
+        }
         Expr remFolded = tryFoldRemSignAdjustZero(ctx, rebuilt);
         if (remFolded != null) {
           return remFolded;
@@ -3300,6 +3313,50 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     ctx.recordRewrite(NAME, "case-con-fold");
     return rhs;
+  }
+
+  /**
+   * Variable-alias {@code CaseE} folding ({@code case-var-alias-fold}).
+   *
+   * <p>Eliminates {@code case v of wb { default -> BODY }} when the scrutinee
+   * is a bare variable of unboxed (non-{@code void}) representation and the
+   * single {@code default} arm binds nothing: the result is
+   * {@code BODY[wb := v]}. A bare unboxed variable is always evaluated, so
+   * forcing it is a no-op and the rewrite preserves exact strictness whether
+   * or not {@code BODY} mentions {@code wb}; duplicating a variable reference
+   * duplicates no work. Substitution is capture-avoiding
+   * ({@link Substitution#apply} fails closed), and a {@code void} scrutinee
+   * (zero-width {@code State#} lane) never folds.
+   *
+   * <p>This recovers the redundant re-scrutiny GHC's divisor-guard and
+   * unboxing towers leave behind (e.g. {@code case x of wild { default ->
+   * case wild of wild1 { default -> ...}}} in {@code !!}/modulo workers),
+   * shrinking small recursive loops enough for {@code licm-branch-case} to
+   * unswitch their loop-invariant unpacks.
+   */
+  private Expr tryFoldVarAliasCase(OptCtx ctx, CaseE c) {
+    if (!"prim".equals(c.altType().t()) || c.alts().size() != 1) {
+      return null;
+    }
+    Rep rep = c.altType().rep();
+    if (rep == null || rep.isVoid() || rep.isRef()) {
+      return null;
+    }
+    Alt only = c.alts().get(0);
+    if (!"default".equals(only.c()) || !only.binders().isEmpty()) {
+      return null;
+    }
+    if (!(c.scrut() instanceof App scrutApp) || !scrutApp.args().isEmpty()) {
+      return null;
+    }
+    ctx.recordMatch(NAME, "case-var-alias-fold");
+    Map<String, Arg> sub = Map.of(c.binder().id().key(), new VarArg(scrutApp.fun()));
+    Expr out = Substitution.apply(sub, only.rhs());
+    if (out == null) {
+      return null;
+    }
+    ctx.recordRewrite(NAME, "case-var-alias-fold");
+    return out;
   }
 
   // ---------------- W34V nested (2 :: Integer) ^ exp outlining --------
