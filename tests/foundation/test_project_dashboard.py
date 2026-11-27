@@ -1199,18 +1199,18 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
 
     def test_positive_calibration_math_and_surfaces(self):
         calib = render.collect_estimate_calibration(REPO)
-        self.assertEqual(calib["samples"], 44)
-        self.assertAlmostEqual(calib["median_ratio"], 0.7292, places=3)
-        self.assertAlmostEqual(calib["mae_min"], 20.07, places=2)
+        self.assertEqual(calib["samples"], 45)
+        self.assertAlmostEqual(calib["median_ratio"], 0.7333, places=3)
+        self.assertAlmostEqual(calib["mae_min"], 20.16, places=2)
         self.assertEqual(calib["over_estimated"], 37)
-        self.assertEqual(calib["under_estimated"], 7)
+        self.assertEqual(calib["under_estimated"], 8)
         per = calib["per_class"]
         self.assertEqual(set(per), {"L", "M", "H", "X"})
         self.assertEqual(
             (per["L"]["samples"], per["M"]["samples"],
-             per["H"]["samples"], per["X"]["samples"]), (13, 27, 0, 4))
+             per["H"]["samples"], per["X"]["samples"]), (14, 27, 0, 4))
         self.assertIsNone(per["H"]["median_ratio"])
-        self.assertAlmostEqual(per["L"]["median_ratio"], 0.75)
+        self.assertAlmostEqual(per["L"]["median_ratio"], 0.8)
         self.assertAlmostEqual(per["M"]["median_ratio"], 0.64)
         self.assertAlmostEqual(per["X"]["median_ratio"], 2.0778, places=3)
         self.assertAlmostEqual(per["M"]["mae_min"], 13.78, places=2)
@@ -1233,7 +1233,7 @@ class CompactHeatmapAndCalibrationTest(unittest.TestCase):
         self.assertIn("Estimate calibration:", render.render_md(ctx))
         snap = render.render_snapshot(ctx)
         self.assertIn("calibration", snap)
-        self.assertEqual(snap["calibration"]["samples"], 44)
+        self.assertEqual(snap["calibration"]["samples"], 45)
 
     def test_negative_malformed_calibration_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1669,11 +1669,17 @@ class TuftePaceAndPastGanttTest(unittest.TestCase):
         for x in done_xs:
             self.assertLess(x, min(now_xs))
         future_xs = [float(v) for v in re.findall(
-            r'class="gantt-bar (?:gb-flight|gb-p0|gb-p1|gb-p2)" '
+            r'class="gantt-bar (?:gb-p0|gb-p1|gb-p2)" '
             r'x="([\d.]+)"', html)]
         self.assertTrue(future_xs)
         for x in future_xs:
             self.assertGreaterEqual(x, min(now_xs))
+        # Active IN_FLIGHT bars straddle Now (may start <= Now, end > Now).
+        flight_spans = [(float(x), float(w)) for x, w in re.findall(
+            r'class="gantt-bar gb-flight" x="([\d.]+)"[^>]*width="([\d.]+)"',
+            html)]
+        for x, w in flight_spans:
+            self.assertGreater(x + w, min(now_xs))
         # Full-hour axis ticks only (day-qualified past one day of span),
         # past wash, DONE tooltips.
         axes = re.findall(r'class="gantt-axis"[^>]*>([^<]+)</text>', html)
@@ -2313,6 +2319,211 @@ class OpenTodosSectionTest(unittest.TestCase):
         self.assertEqual(
             render.main(["--repo-root", str(REPO), "--check",
                          "--audit-breakdown"]), 0)
+
+
+class StartedAtGanttTriadTest(unittest.TestCase):
+    """+ / - / regression triad for Lane 48 exact `started_at` Gantt work
+    (INV-QUAL-007).
+
+    Past completed bars plot exact ``[started_at, completed_at]`` when
+    the record carries ``started_at``; IN_FLIGHT bars with a known start
+    (slice field or live ``muse`` ps elapsed) straddle the red Now line;
+    the inline-JS lint gate fails --check on syntax errors.
+    """
+
+    @staticmethod
+    def _slice(sid, state="READY_PARALLEL", rc="M", est=30, dep="none",
+               started_at=None):
+        s = {"id": sid, "title": f"Slice {sid}", "state": state,
+             "resource_class": rc, "est_min": est, "dep": dep}
+        if started_at is not None:
+            s["started_at"] = started_at
+        return s
+
+    @staticmethod
+    def _track(tid, deps=(), status="ACTIVE", priority="P1", slices=()):
+        return {"id": tid, "title": f"Title {tid}",
+                "short_title": tid[:12], "status": status,
+                "engine_pct": 50, "prod_pct": 40,
+                "evidence": "e", "blocker": "b",
+                "depends_on": list(deps), "priority": priority,
+                "missing_to_100": [dict(s) for s in slices]}
+
+    def test_positive_record_started_at_explicit_and_auto(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "calib.json"
+            base = [sys.executable, str(SCRIPTS / "record_estimate_calibration.py"),
+                    "--slice-id", "m1", "--track-id", "t1",
+                    "--resource-class", "M", "--file", str(target)]
+            run = lambda *extra: subprocess.run(
+                base + list(extra), capture_output=True, text=True,
+                timeout=30)
+            # Explicit started_at persists verbatim.
+            rc = run("--est-min", "45", "--actual-min", "24",
+                     "--completed-at", "2026-11-27T12:00:00+09:00",
+                     "--started-at", "2026-11-27T11:36:00+09:00")
+            self.assertEqual(rc.returncode, 0, rc.stderr)
+            row = json.loads(target.read_text(encoding="utf-8"))["records"][0]
+            self.assertEqual(row["started_at"], "2026-11-27T11:36:00+09:00")
+            # Omitted started_at auto-computes completed - actual.
+            rc = run("--est-min", "45", "--actual-min", "30",
+                     "--completed-at", "2026-11-27T13:00:00+09:00")
+            self.assertEqual(rc.returncode, 0, rc.stderr)
+            rows = {r["completed_at"]: r for r in
+                    json.loads(target.read_text(encoding="utf-8"))["records"]}
+            self.assertEqual(rows["2026-11-27T13:00:00+09:00"]["started_at"],
+                             "2026-11-27T12:30:00+09:00")
+
+    def test_positive_live_calibration_carries_started_at(self):
+        data = json.loads((REPO / "docs/reports/estimate-calibration.json")
+                          .read_text(encoding="utf-8"))
+        self.assertEqual(len(data["records"]), 45)
+        for rec in data["records"]:
+            self.assertIn("started_at", rec)
+            started = render._parse_started_epoch(rec["started_at"])
+            completed = render._parse_completed_epoch(
+                rec["completed_at"], 0)
+            self.assertIsNotNone(started, rec["slice_id"])
+            self.assertIsNotNone(completed, rec["slice_id"])
+            self.assertLessEqual(started, completed)
+            self.assertEqual(
+                completed - started, int(rec["actual_min"]) * 60)
+
+    def test_positive_past_bar_uses_exact_started_at(self):
+        anchor = 1_800_000_000
+        keep = anchor - 600
+        recs = [
+            {"slice_id": "exact", "track_id": "t", "resource_class": "M",
+             "est_min": 30, "actual_min": 60,
+             "completed_at": datetime.datetime.fromtimestamp(
+                 keep, tz=datetime.timezone.utc).isoformat(),
+             "started_at": datetime.datetime.fromtimestamp(
+                 keep - 3600, tz=datetime.timezone.utc).isoformat()},
+            {"slice_id": "fallback", "track_id": "t",
+             "resource_class": "M", "est_min": 30, "actual_min": 60,
+             "completed_at": datetime.datetime.fromtimestamp(
+                 keep, tz=datetime.timezone.utc).isoformat(),
+             "started_at": "not-a-timestamp"},
+        ]
+        bars = {b["id"]: b for b in
+                render.collect_past_work_items(recs, anchor)}
+        # Exact start wins: a full 60-minute bar, not the fallback width.
+        self.assertEqual(bars["exact"]["end_min"], -10)
+        self.assertEqual(bars["exact"]["start_min"], -70)
+        # Malformed started_at falls back to [completed - actual, completed].
+        self.assertEqual(bars["fallback"]["end_min"], -10)
+        self.assertEqual(bars["fallback"]["start_min"], -70)
+
+    def test_positive_in_flight_straddles_now(self):
+        now = datetime.datetime.now(datetime.timezone.utc)
+        anchor = now.replace(second=0, microsecond=0)
+        started = (anchor - datetime.timedelta(minutes=90)).isoformat()
+        tracks = [self._track("t1", slices=[
+            self._slice("hot", state="IN_FLIGHT", est=30,
+                        started_at=started),
+            self._slice("ready", est=30)])]
+        by = {i["id"]: i for i in
+              render.compute_gantt_schedule(tracks, now=now)["items"]}
+        self.assertLess(by["hot"]["start_min"], 0)
+        self.assertGreaterEqual(by["hot"]["end_min"], 5)
+        self.assertEqual((by["hot"]["start_min"], by["hot"]["end_min"]),
+                         (-90, 5))
+        # The ps-map path agrees when the slice field is absent.
+        tracks2 = [self._track("t1", slices=[
+            self._slice("hot", state="IN_FLIGHT", est=30)])]
+        by2 = {i["id"]: i for i in
+               render.compute_gantt_schedule(
+                   tracks2, now=now,
+                   live_started={"hot": int(anchor.timestamp()) - 3600})
+               ["items"]}
+        self.assertEqual((by2["hot"]["start_min"], by2["hot"]["end_min"]),
+                         (-60, 5))
+        # Rendered SVG keeps the bar: Now line at t=0 sits inside it.
+        ctx = _live_context()
+        ctx["tracks"] = tracks
+        ctx["gantt"] = render.compute_gantt_schedule(tracks, now=now)
+        section = render.render_gantt_section(ctx)
+        self.assertIn('class="gantt-now"', section)
+
+    def test_positive_js_lint_gate_clean_and_now_centered(self):
+        ctx = _live_context()
+        html_text = render.render_html(ctx)
+        self.assertEqual(render.check_inline_js(html_text), [])
+        # The red Now line stays centered at 50% of .gantt-scroll.
+        self.assertIn("s.scrollLeft=Math.max(0,parseFloat(n.getAttribute('x1'))"
+                      "-s.clientWidth*0.5)", render.JS.replace(" ", ""))
+        self.assertIn("stroke=\"#ef4444\"", html_text)
+
+    def test_negative_started_after_completed_fails_closed(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "calib.json"
+            rc = subprocess.run(
+                [sys.executable, str(SCRIPTS / "record_estimate_calibration.py"),
+                 "--slice-id", "m1", "--track-id", "t1",
+                 "--resource-class", "M", "--est-min", "45",
+                 "--actual-min", "24",
+                 "--completed-at", "2026-11-27T12:00:00+09:00",
+                 "--started-at", "2026-11-27T13:00:00+09:00",
+                 "--file", str(target)],
+                capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(rc.returncode, 0)
+            # Malformed started_at is refused the same way.
+            rc = subprocess.run(
+                [sys.executable, str(SCRIPTS / "record_estimate_calibration.py"),
+                 "--slice-id", "m1", "--track-id", "t1",
+                 "--resource-class", "M", "--est-min", "45",
+                 "--actual-min", "24",
+                 "--completed-at", "2026-11-27T12:00:00+09:00",
+                 "--started-at", "yesterday-ish",
+                 "--file", str(target)],
+                capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(rc.returncode, 0)
+
+    def test_negative_broken_inline_js_fails_lint_gate(self):
+        ctx = _live_context()
+        html_text = render.render_html(ctx)
+        broken = html_text.replace(
+            "tickNow();setInterval(tickNow,15000);",
+            "tickNow();setInterval(tickNow,15000);}", 1)
+        self.assertNotEqual(broken, html_text)
+        errs = render.check_inline_js(broken)
+        self.assertTrue(any("JS syntax error" in e for e in errs), errs)
+
+    def test_regression_date_only_fallback_and_determinism(self):
+        # Date-only completed_at without started_at keeps the legacy
+        # [completed - actual, completed] fallback and never invents time.
+        now = datetime.datetime.now(datetime.timezone.utc)
+        anchor = int(now.replace(second=0,
+                                 microsecond=0).timestamp())
+        day = datetime.datetime.fromtimestamp(
+            anchor, tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+        recs = [{"slice_id": "d1", "track_id": "t", "resource_class": "M",
+                 "est_min": 20, "actual_min": 15, "completed_at": day}]
+        bars = render.collect_past_work_items(recs, anchor)
+        self.assertEqual(len(bars), 1)
+        self.assertEqual(bars[0]["end_min"] - bars[0]["start_min"], 15)
+        # Bad live_started entries (future, junk) keep the schedule.
+        tracks = [self._track("t1", slices=[
+            self._slice("hot", state="IN_FLIGHT", est=30)])]
+        plain = render.compute_gantt_schedule(tracks, now=now)
+        for live in ({"hot": anchor + 3600}, {"hot": "junk"},
+                     {"hot": True}, {"ghost": anchor - 60}, None, []):
+            other = render.compute_gantt_schedule(
+                tracks, now=now, live_started=live)
+            self.assertEqual(
+                [(i["id"], i["start_min"], i["end_min"])
+                 for i in other["items"]],
+                [(i["id"], i["start_min"], i["end_min"])
+                 for i in plain["items"]])
+        # Full-history past bars are deterministic.
+        data = json.loads((REPO / "docs/reports/estimate-calibration.json")
+                          .read_text(encoding="utf-8"))
+        once = render.collect_past_work_items(data["records"], anchor)
+        twice = render.collect_past_work_items(data["records"], anchor)
+        self.assertEqual(once, twice)
+        self.assertEqual(len(once), 45)
 
 
 if __name__ == "__main__":

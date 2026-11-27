@@ -50,6 +50,36 @@ except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
         theme_toggle_js as _theme_toggle_js,
     )
 
+try:
+    from scripts.check_dashboard_js import (
+        lint_html_js as _lint_html_js,
+    )
+except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
+    try:
+        from check_dashboard_js import (
+            lint_html_js as _lint_html_js,
+        )
+    except ImportError:
+        _lint_html_js = None  # type: ignore[assignment]
+
+
+# Note [Dashboard JS lint gate]: every rendered dashboard carries inline
+# JavaScript (theme toggle, DAG/Gantt hover, Now-line ticker). A stray
+# brace silently kills all of it at runtime, so --check lints the final
+# HTML with the external node parser (See scripts/check_dashboard_js.py,
+# INV-QUAL-002) and any syntax error fails the gate immediately. A
+# missing linter module degrades to no extra problems (the standalone
+# `check_dashboard_js.py` run still covers the shipped files).
+def check_inline_js(html_text: str,
+                    label: str = "project-dashboard.html") -> list[str]:
+    """Lint inline ``<script>`` blocks; [] means valid (or no linter)."""
+    if _lint_html_js is None:
+        return []
+    try:
+        return list(_lint_html_js(html_text, label=label))
+    except Exception as exc:  # fail closed: a crashing lint is a problem
+        return [f"{label}: JS lint crashed: {exc}"]
+
 REPO = Path(__file__).resolve().parents[1]
 
 TRACKS_REL = Path("docs/reports/project-tracks.json")
@@ -1958,7 +1988,15 @@ def _gantt_bars_svg(items: list[dict], rows: list[tuple[str, str]],
             lookback = 0
     has_past = lookback > 0 and any(
         isinstance(i, dict) and i.get("is_past") for i in items)
-    min_min = -lookback if has_past else 0
+    # Straddling IN_FLIGHT bars (See Note [Gantt live in-flight span])
+    # start left of Now even with no past items: never clip a negative
+    # start, whatever the lookback window says.
+    try:
+        neg_need = max([-int(i.get("start_min", 0)) for i in items
+                        if isinstance(i, dict)] or [0])
+    except (TypeError, ValueError):
+        neg_need = 0
+    min_min = -max(lookback if has_past else 0, max(0, neg_need))
     plot_w = 180.0
     span_min = 0
     if items:
@@ -2175,7 +2213,15 @@ def render_gantt_section(ctx: dict) -> str:
     except (TypeError, ValueError):
         lookback = 0
     if not past_items:
-        lookback = 0
+        # No completed history, but straddling IN_FLIGHT bars (See Note
+        # [Gantt live in-flight span]) still start left of Now: open the
+        # past window just enough to show their oldest start.
+        try:
+            need = max([-int(i.get("start_min", 0)) for i in items]
+                       or [0])
+        except (TypeError, ValueError):
+            need = 0
+        lookback = max(0, need)
     all_items = items + past_items
     slots = g.get("slots", {})
     lm_n = slots.get("local_lm", 6)
@@ -2232,7 +2278,7 @@ def render_gantt_section(ctx: dict) -> str:
                 dep = m.get("dep")
                 if isinstance(dep, str) and dep not in ("", "none"):
                     dep_of_slice[f"{tid}\x00{m['id']}"] = dep
-    min_min = -lookback if past_items else 0
+    min_min = -max(lookback, 0)
     dep_map, unblock_map = _gantt_dep_maps(items, dep_of_slice, depends_on)
     for it in all_items:
         if not isinstance(it, dict):
@@ -2519,12 +2565,100 @@ def _fmt_offset(mins: int) -> str:
     return f"+{mins // 60}h{mins % 60:02d}m"
 
 
+# Note [Gantt live in-flight span]: an IN_FLIGHT slice with a known
+# start truthfully straddles the red Now line: the bar starts at
+# `started_at` (left of Now) and ends at max(now + 5m,
+# started_at + est_min). The start comes from an explicit `started_at`
+# field on the slice, or from `live_started` (slice id -> started epoch,
+# built from live `muse` worker `ps` elapsed times by
+# live_in_flight_started); the slice field wins. Starts in the future
+# (clock skew) and unknown starts keep the scheduled position right of
+# Now. Fail closed throughout: unparsable stamps or map entries are
+# ignored, never crash the schedule.
+_ETIME_RE = re.compile(r"^(?:(\d+)-)?(?:(\d+):)?(\d{1,2}):(\d{2})$")
+
+
+def _parse_etime_seconds(text: object) -> int | None:
+    """Parse ``ps`` etime ([[dd-]hh:]mm:ss) to seconds; None when bad."""
+    if not isinstance(text, str):
+        return None
+    m = _ETIME_RE.match(text.strip())
+    if not m:
+        return None
+    try:
+        days, hours, minutes, seconds = (int(g) if g is not None else 0
+                                        for g in m.groups())
+    except (TypeError, ValueError):
+        return None
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+
+
+def live_in_flight_started(tracks: list[dict],
+                           anchor_epoch: int) -> dict[str, int]:
+    """Map IN_FLIGHT slice ids to live `muse` worker start epochs.
+
+    Scans ``ps`` for genuine lane workers (``muse`` processes carrying
+    ``--prompt-file``, the retained lane-prompt marker) and maps each
+    onto a track via match_worktree_track; every IN_FLIGHT slice of a
+    matched track without its own ``started_at`` gets
+    ``anchor - elapsed`` (earliest worker wins). Empty when ``ps`` is
+    unavailable or nothing matches (fail closed, never raise).
+    """
+    try:
+        anchor = int(anchor_epoch)
+    except (TypeError, ValueError):
+        return {}
+    try:
+        by_track: dict[str, list[str]] = {}
+        for t in tracks or []:
+            if not isinstance(t, dict) or not isinstance(t.get("id"), str):
+                continue
+            for m in t.get("missing_to_100", []) or []:
+                if (isinstance(m, dict)
+                        and m.get("state") == "IN_FLIGHT"
+                        and isinstance(m.get("id"), str)
+                        and not m.get("started_at")):
+                    by_track.setdefault(t["id"], []).append(m["id"])
+        if not by_track:
+            return {}
+        raw = _run(["ps", "-ax", "-o", "etime=,command="], timeout=10)
+        if not raw:
+            return {}
+        out: dict[str, int] = {}
+        for line in raw.splitlines():
+            parts = line.strip().split(None, 1)
+            if len(parts) != 2:
+                continue
+            elapsed_s, cmd = parts
+            if "muse" not in cmd or "--prompt-file" not in cmd:
+                continue
+            prompt = re.search(r"--prompt-file\s+(\S+)", cmd)
+            stem = Path(prompt.group(1)).stem if prompt else ""
+            tid = (match_worktree_track(stem)
+                   or match_worktree_track(cmd))
+            if tid is None or tid not in by_track:
+                continue
+            elapsed = _parse_etime_seconds(elapsed_s)
+            if elapsed is None or elapsed < 0:
+                continue
+            started = anchor - elapsed
+            if started > anchor:
+                continue
+            for sid in by_track[tid]:
+                if sid not in out or started < out[sid]:
+                    out[sid] = started
+        return out
+    except Exception:
+        return {}
+
+
 def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
                            local_h_slots: int = 1, remote_x_slots: int = 2,
                            now: datetime.datetime | None = None,
                            past_records: list[dict] | None = None,
                            lookback_min: int | None = None,
-                           calibration: dict | None = None) -> dict:
+                           calibration: dict | None = None,
+                           live_started: dict | None = None) -> dict:
     """Schedule non-DONE, non-ISOLATED tracks' remaining slices onto lanes.
 
     Returns items with ``start_min``/``end_min``/``lane``/``is_critical``
@@ -2535,13 +2669,15 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
     estimate-calibration records) is given, EVERY valid completed entry
     on/before the anchor becomes a ``past_items`` bar with ``state DONE``
     / ``is_past True`` at negative ``[start_min, end_min]`` offsets left
-    of Now (full timestamps at ``completed_at - actual_min``; date-only
-    stamps packed chronologically on their day, so the whole recorded
-    history is visible by scrolling left). A positive ``lookback_min``
-    keeps the legacy ``[anchor - lookback, anchor]`` window instead;
-    otherwise ``past_items`` is empty and ``lookback_min`` is 0. The
-    returned ``lookback_min`` is the explicit window, or the oldest past
-    bar's age under full history.
+    of Now (records with an exact ``started_at`` land at
+    ``[started_at, completed_at]``; otherwise full timestamps land at
+    ``completed_at - actual_min`` and date-only stamps pack
+    chronologically on their day, so the whole recorded history is
+    visible by scrolling left). A positive ``lookback_min`` keeps the
+    legacy ``[anchor - lookback, anchor]`` window instead; otherwise
+    ``past_items`` is empty and ``lookback_min`` is 0. The returned
+    ``lookback_min`` is the explicit window, or the oldest past bar's
+    age under full history.
 
     When ``calibration`` (``collect_estimate_calibration`` output) is
     given, each future slice's estimate is scaled by its resource-class
@@ -2549,6 +2685,11 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
     item then carries ``raw_est_min`` alongside ``est_min`` and
     ``cal_factor``. Without calibration every factor is 1.0 and ``est_min``
     keeps its legacy raw value.
+
+    IN_FLIGHT slices with a known start (explicit ``started_at`` on the
+    slice, or a ``live_started`` slice-id -> started-epoch entry) span
+    [started_at, max(now + 5m, started_at + est_min)] so active jobs
+    straddle Now (See Note [Gantt live in-flight span]).
     """
     lm_n = max(1, int(local_lm_slots)) if isinstance(local_lm_slots, int) \
         and not isinstance(local_lm_slots, bool) else 6
@@ -2565,6 +2706,7 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
         now = now.replace(tzinfo=datetime.timezone.utc)
     anchor = now.astimezone(datetime.timezone.utc).replace(second=0,
                                                            microsecond=0)
+    anchor_epoch = int(anchor.timestamp())
 
     # Note [Gantt delivery scope]: DONE tracks contribute only past
     # completion bars (via past_records); ISOLATED tracks stay out of the
@@ -2600,6 +2742,7 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
                 "resource_class": rc, "raw_est_min": raw,
                 "est_min": dur, "dur": dur,
                 "cal_factor": round(factor, 2),
+                "started_at": m.get("started_at"),
             }
     by_track: dict[str, list[tuple[str, str]]] = {}
     for key in nodes:
@@ -2763,11 +2906,43 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
             "is_critical": bool(critical[key]),
             "window": f"{_fmt_offset(st)} -> {_fmt_offset(en)}",
         })
+    # See Note [Gantt live in-flight span]: known-start IN_FLIGHT bars
+    # span [started_at, max(now + 5m, started_at + est)] so active jobs
+    # straddle the red Now line. The explicit slice `started_at` wins
+    # over the `live_started` ps map; future starts and bad map entries
+    # keep the scheduled position (fail closed).
+    live_map = live_started if isinstance(live_started, dict) else {}
+    for it in items:
+        if it.get("state") != "IN_FLIGHT":
+            continue
+        node = nodes.get((it.get("track_id"), it.get("id")), {})
+        started = _parse_started_epoch(node.get("started_at"))
+        if started is None:
+            raw_live = live_map.get(it.get("id"))
+            if isinstance(raw_live, bool):
+                raw_live = None
+            try:
+                started = int(raw_live) if raw_live is not None else None
+            except (TypeError, ValueError):
+                started = None
+        if started is None or started > anchor_epoch:
+            continue
+        s_min = (started - anchor_epoch) // 60
+        try:
+            dur = int(it.get("est_min", 0))
+        except (TypeError, ValueError):
+            continue
+        e_min = max(5, s_min + max(0, dur))
+        if e_min <= s_min:
+            continue
+        it["start_min"] = int(s_min)
+        it["end_min"] = int(e_min)
+        it["window"] = (f"{_fmt_past_offset(int(s_min))} -> "
+                        f"{_fmt_past_offset(int(e_min))}")
     makespan = max([i["end_min"] for i in items] or [0])
     total = sum(i["est_min"] for i in items)
     parallel = round(total / makespan, 2) if makespan > 0 else 1.0
     done_at = anchor + datetime.timedelta(minutes=makespan)
-    anchor_epoch = int(anchor.timestamp())
     if lookback_min is None:
         lookback: int | None = None
     else:
@@ -2806,14 +2981,17 @@ def compute_gantt_schedule(tracks: list[dict], local_lm_slots: int = 6,
 # Note [Gantt full-history past work]: with lookback_min None (the
 # default) EVERY valid estimate-calibration record completed on/before the
 # anchor renders as a muted emerald DONE bar left of the soft-red Now
-# line. Full ISO-8601 timestamps land at [completed_at - actual_min,
-# completed_at]; date-only "YYYY-MM-DD" stamps are packed
-# deterministically in file order on their UTC day (past days forward
-# from midnight, the anchor's own day ending exactly at Now), so every
-# single record appears cleanly left of Now with zero overlap (greedy
-# sub-row packing, Note [Gantt sub-rows]). A positive lookback_min keeps
-# the legacy [anchor - lookback, anchor] window instead. Empty or
-# malformed `completed_at` values fail closed (skipped, never a crash).
+# line. Records carrying an exact ISO-8601 `started_at` land at
+# [started_at, completed_at]; otherwise full timestamps land at
+# [completed_at - actual_min, completed_at] and date-only "YYYY-MM-DD"
+# stamps are packed deterministically in file order on their UTC day
+# (past days forward from midnight, the anchor's own day ending exactly
+# at Now), so every single record appears cleanly left of Now with zero
+# overlap (greedy sub-row packing, Note [Gantt sub-rows]). A positive
+# lookback_min keeps the legacy [anchor - lookback, anchor] window
+# instead. Empty or malformed `completed_at` values fail closed (skipped,
+# never a crash); a malformed `started_at` (or one past `completed_at`)
+# falls back to [completed_at - actual_min, completed_at].
 PAST_LOOKBACK_MIN = 360
 
 
@@ -2867,6 +3045,34 @@ def _parse_completed_epoch(value: object, anchor_epoch: int) -> int | None:
         return None
 
 
+def _parse_started_epoch(value: object) -> int | None:
+    """Parse an exact ISO-8601 ``started_at`` stamp to epoch seconds.
+
+    Only full timestamps qualify (a bare ``YYYY-MM-DD`` carries no time
+    of day and yields None so the caller falls back to ``actual_min``
+    width). Naive stamps are read as UTC. Malformed input fails closed
+    with None, never a raise.
+    """
+    if isinstance(value, bool):
+        return None
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or "T" not in text:
+        return None
+    iso = text.replace("Z", "+00:00").replace("z", "+00:00")
+    try:
+        dt = datetime.datetime.fromisoformat(iso)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    try:
+        return int(dt.timestamp())
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def _fmt_past_offset(mins: int) -> str:
     mins = int(mins)
     if mins >= 0:
@@ -2885,12 +3091,14 @@ def collect_past_work_items(records: list[dict] | None,
     With ``lookback_min`` None (the default) every valid record renders
     (full history, Note [Gantt full-history past work]); a positive int
     keeps the legacy ``[anchor - lookback, anchor]`` window with the lower
-    clamp ``[-lookback, 0]``. Full timestamps map to
-    ``[completed_at - actual_min, completed_at]``; date-only stamps pack
-    deterministically in file order on their UTC day (see Note). L/M pack
-    across Local lanes, H pins to BuildLock-1, X packs across Remote lanes
-    (deterministic first-fit). Malformed rows fail closed (skipped, never
-    raise).
+    clamp ``[-lookback, 0]``. Records with an exact ISO-8601 ``started_at``
+    map to ``[started_at, completed_at]``; otherwise full timestamps map
+    to ``[completed_at - actual_min, completed_at]`` and date-only stamps
+    pack deterministically in file order on their UTC day (see Note).
+    L/M pack across Local lanes, H pins to BuildLock-1, X packs across
+    Remote lanes (deterministic first-fit). Malformed rows fail closed
+    (skipped, never raise); a malformed ``started_at`` (or one past
+    ``completed_at``) falls back to ``completed_at - actual_min``.
     """
     if lookback_min is None:
         lookback = None
@@ -2963,6 +3171,12 @@ def collect_past_work_items(records: list[dict] | None,
         if lookback is not None and completed < anchor - lookback * 60:
             continue
         base["completed"] = completed
+        # Note [Gantt exact started_at]: an exact ISO-8601 `started_at`
+        # plots the bar at [started_at, completed_at]; malformed values
+        # (or a start past completion) fall back to actual_min width.
+        started = _parse_started_epoch(rec.get("started_at"))
+        if started is not None and started <= completed:
+            base["started"] = started
         timed.append(base)
     # Note [Gantt date-only packing]: date-only records carry no time of
     # day, so each UTC day packs its records (file order = chronological
@@ -2994,7 +3208,13 @@ def collect_past_work_items(records: list[dict] | None,
         end_min = (completed - anchor) // 60
         if end_min > 0:
             end_min = 0
-        start_min = end_min - p["actual_min"]
+        if p.get("started") is not None:
+            try:
+                start_min = (int(p["started"]) - anchor) // 60
+            except (TypeError, ValueError):
+                start_min = end_min - p["actual_min"]
+        else:
+            start_min = end_min - p["actual_min"]
         if lookback is not None:
             start_min = max(start_min, -lookback)
         if start_min >= end_min:
@@ -3118,9 +3338,12 @@ def build_context(repo: Path, probe: bool,
             past_records = None
     except (OSError, ValueError):
         past_records = None
+    anchor_epoch = int(generated_dt.replace(
+        tzinfo=datetime.timezone.utc).timestamp())
     ctx["gantt"] = compute_gantt_schedule(
         ctx["tracks"], now=generated_dt, past_records=past_records,
-        calibration=ctx["calibration"])
+        calibration=ctx["calibration"],
+        live_started=live_in_flight_started(ctx["tracks"], anchor_epoch))
     counts = Counter()
     for t in ctx["tracks"]:
         for m in t.get("missing_to_100", []):
@@ -4290,6 +4513,9 @@ def main(argv: list[str] | None = None) -> int:
     md_text = render_md(ctx)
     snapshot = render_snapshot(ctx)
     problems += check_outputs(html_text, md_text, snapshot)
+    # See Note [Dashboard JS lint gate]: inline JS syntax errors fail
+    # --check immediately (and block artifact writes the same way).
+    problems += check_inline_js(html_text)
     # Determinism: identical context must render byte-identical artifacts.
     if render_html(ctx) != html_text or render_md(ctx) != md_text:
         problems.append("render is not deterministic")

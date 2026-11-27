@@ -18,7 +18,8 @@ Usage::
     python3 scripts/record_estimate_calibration.py \\
         --slice-id perf-unwind --track-id jvm-performance \\
         --resource-class M --est-min 30 --actual-min 22 \\
-        --completed-at 2026-11-27T14:24:00+09:00
+        --completed-at 2026-11-27T14:24:00+09:00 \\
+        [--started-at 2026-11-27T14:02:00+09:00]
 """
 
 from __future__ import annotations
@@ -44,6 +45,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--actual-min", required=True, type=int)
     ap.add_argument("--completed-at", default=None,
                     help="ISO-8601 timestamp; defaults to now (local TZ).")
+    ap.add_argument("--started-at", default=None,
+                    help=("ISO-8601 timestamp; defaults to "
+                          "completed_at - actual_min when completed_at "
+                          "is a full timestamp."))
     ap.add_argument("--notes", default="")
     ap.add_argument("--file", default=str(DEFAULT_FILE))
     return ap.parse_args(argv)
@@ -63,9 +68,65 @@ def _resolve_completed_at(raw: str | None) -> str:
     return text
 
 
+def _parse_iso(text: object) -> datetime.datetime | None:
+    """Parse an ISO-8601 timestamp; None when malformed."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        dt = datetime.datetime.fromisoformat(
+            text.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
+def _resolve_started_at(raw: str | None, completed_at: str,
+                        actual_min: int) -> str | None:
+    """Resolve the started_at stamp: explicit, auto-computed, or None.
+
+    An explicit value must be ISO-8601 and ``<= completed_at`` (fail
+    closed with ``ValueError``). When omitted and ``completed_at`` is a
+    full ISO-8601 timestamp, auto-compute
+    ``completed_dt - timedelta(minutes=actual_min)``. Date-only
+    ``completed_at`` values carry no time of day, so nothing is invented:
+    the record persists ``started_at`` as ``None``.
+    """
+    if raw is not None:
+        started_dt = _parse_iso(raw)
+        if started_dt is None:
+            raise ValueError(
+                f"--started-at {raw!r} is not ISO-8601")
+        completed_dt = _parse_iso(completed_at)
+        if completed_dt is None:
+            raise ValueError(
+                f"--completed-at {completed_at!r} is not ISO-8601")
+        # Date-only completed stamps compare at day granularity so a
+        # same-day explicit start is not rejected against midnight.
+        if "T" not in completed_at:
+            if started_dt.date() > completed_dt.date():
+                raise ValueError(
+                    f"--started-at {raw!r} is after completed_at "
+                    f"{completed_at!r}")
+        elif started_dt > completed_dt:
+            raise ValueError(
+                f"--started-at {raw!r} is after completed_at "
+                f"{completed_at!r}")
+        return started_dt.isoformat()
+    if "T" not in completed_at:
+        return None
+    completed_dt = _parse_iso(completed_at)
+    if completed_dt is None:
+        return None
+    return (completed_dt
+            - datetime.timedelta(minutes=actual_min)).isoformat()
+
+
 def record_sample(path: Path, *, slice_id: str, track_id: str,
                    resource_class: str, est_min: int, actual_min: int,
-                   completed_at: str, notes: str = "") -> dict:
+                   completed_at: str, notes: str = "",
+                   started_at: str | None = None) -> dict:
     """Upsert one calibration row into ``path``; return the stored record."""
     if not slice_id or not track_id:
         raise ValueError("slice_id and track_id must be non-empty")
@@ -90,9 +151,12 @@ def record_sample(path: Path, *, slice_id: str, track_id: str,
     if not isinstance(records, list):
         raise ValueError(
             f"calibration file {path} records must be a list")
+    resolved_started = _resolve_started_at(started_at, completed_at,
+                                              actual_min)
     row = {"slice_id": slice_id, "track_id": track_id,
            "resource_class": resource_class, "est_min": est_min,
            "actual_min": actual_min, "completed_at": completed_at,
+           "started_at": resolved_started,
            "delta_min": actual_min - est_min,
            "ratio": round(actual_min / est_min, 2),
            "notes": notes or "", "status": "completed"}
@@ -130,7 +194,8 @@ def main(argv: list[str] | None = None) -> int:
                             est_min=args.est_min,
                             actual_min=args.actual_min,
                             completed_at=completed_at,
-                            notes=args.notes)
+                            notes=args.notes,
+                            started_at=args.started_at)
     except ValueError as exc:
         print(f"record_estimate_calibration: error: {exc}")
         return 1
