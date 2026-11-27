@@ -27,8 +27,11 @@ import System.IO (BufferMode (..), hPutStrLn, hSetBuffering, stderr, stdout)
 -- 'ListT'\/'BoolT'): arithmetic diamonds, nested capturing closures,
 -- multi-way case trees, countdown recursion, even\/odd mutual recursion,
 -- shared-thunk demand mixes, constructor scrutinee pipelines, shared
--- multi-argument callees, manifest-constructor scrutiny, and
--- manifest-literal scrutiny. Fresh locals come from the seed stream,
+-- multi-argument callees, manifest-constructor scrutiny,
+-- manifest-literal scrutiny, and single-site known-tag constructor
+-- projection (seed-selected 'M3' single-head and 'M9' cell-binding
+-- variants whose manifest cells are scrutinized once with dead fields
+-- dropped). Fresh locals come from the seed stream,
 -- top-level binders are unit\/module-qualified globals, every
 -- nonrecursive group holds exactly one binding, and literal spellings are
 -- canonical, so every module is 'MstgLint'-clean by construction; the
@@ -38,14 +41,16 @@ import System.IO (BufferMode (..), hPutStrLn, hSetBuffering, stderr, stdout)
 -- the 'MstgEval' outcome, then runs each of the six 'MstgOptGeneral' pass
 -- bodies in isolation ('lambdaLift', 'contify', 'strictFusion' with R1
 -- producer inline, R2 accumulator sinking, R3 case-of-known-value
--- elimination, and R4 case-of-case default floating, 'generalWorkerTier'
+-- elimination, R4 case-of-case default floating, and R5 strict
+-- constructor projection, 'generalWorkerTier'
 -- at the @jvm25@ profile, 'grinEvalDevirt' and 'demandProducerClone' at
 -- their default flags), demanding lint cleanliness after every pass and
 -- exact outcome equality ('eval before == eval after'). The evaluator's
 -- own bounded fuel classifies divergence as a value ('Left'), so the
 -- oracle never hangs. 'countCaseKnownSites' reports the R3 elimination
--- sites and 'countCaseDefaultFloatSites' the R4 floating sites present
--- across the seeded inputs, proving both tightenings are exercised.
+-- sites, 'countCaseDefaultFloatSites' the R4 floating sites, and
+-- 'countStrictConProjSites' the R5 projection sites present
+-- across the seeded inputs, proving all three tightenings are exercised.
 --
 -- Negative mutations ('negatives') are corrupt (unknown constructor,
 -- noncanonical literal, out-of-range selector, illegal recursion depth,
@@ -304,7 +309,9 @@ genM2 = do
       mainBody = MApp addIdent [numArg repName (k + 2)]
   return (mmcModule "M2" [MBindGroup False [addBind], MBindGroup False [topThunk mmcEntry [rep] mainBody]])
 
--- Template family M3: two-cell list spine with nested scrutiny.
+-- Template family M3: two-cell list spine with nested scrutiny. The
+-- default-first ordering variant holds a single matching head over the
+-- outer cell, so it is additionally an R5 'strictConProjBind' site.
 -- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
 genM3 :: Gen MstgModule
 genM3 = do
@@ -539,10 +546,13 @@ genM8 = do
 -- (exercises strict-fusion R3 'caseKnownValue'). A manifest 'PairT'
 -- application is scrutinized with the unique matching data head plus an
 -- optional dead default; seed-selected variants thread the producer
--- through a single-use thunk (R1+R3 cascade) or wrap the constructor
+-- through a single-use thunk (R1+R3 cascade), wrap the constructor
 -- case in a default-only outer case (an R4 'caseDefaultFloat' site
--- whose moved body carries its own manifest literal R3 site), so every
--- variant keeps at least one firing R3 site with a dead case binder.
+-- whose moved body carries its own manifest literal R3 site), or bind
+-- the cell in a single-use non-recursive let scrutinized once at its
+-- known tag (an R5 'strictConProjBind' site whose dead field is
+-- dropped), so every variant keeps at least one firing R3 or R5 site
+-- with a dead case binder.
 -- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
 genM9 :: Gen MstgModule
 genM9 = do
@@ -554,6 +564,7 @@ genM9 = do
   s <- freshB "s" liftedR
   t <- freshB "t" liftedR
   s2 <- freshB "s" intR
+  pCell <- freshB "p" liftedR
   let leaf = MOp (MPrimOp op) [MVarArg (binderIdent x), MVarArg (binderIdent y)] [intR] Nothing
   outerAlts <- genPairAlts x y leaf (MLit (numLit "int" 0))
   let scrut = MCon pairC [numArg "int" (a + 1), numArg "int" (b + 2)]
@@ -585,7 +596,24 @@ genM9 = do
           (MAlgAlt pairT)
           [MstgAlt MDefaultAlt [] outerFloatBody]
       rebuilt = MCon pairC [MVarArg (binderIdent x), MVarArg (binderIdent y)]
-  variant <- genBelow 3
+      -- R5 cell variant: the manifest pair lives in a single-use
+      -- non-recursive cell binding scrutinized once at its known tag.
+      -- The taken branch consumes only the first field, so the
+      -- projection must drop the second field; the dead default is
+      -- dropped with the dispatch. The leaf forces the surviving
+      -- field, so weak-head-normal forms agree exactly.
+      -- See Note [Strict Constructor Field Projection].
+      projLeaf = MOp (MPrimOp op) [MVarArg (binderIdent x), numArg "int" (a + 1)] [intR] Nothing
+      projAlts =
+        [ MstgAlt (MDataAlt pairC) [x, y] projLeaf
+        , MstgAlt MDefaultAlt [] (MLit (numLit "int" 0))
+        ]
+      projBody =
+        MLet
+          False
+          [MstgBind pCell (MConRhs "reentrant" pairC [numArg "int" (a + 1), numArg "int" (b + 2)] Nothing)]
+          (MCase (MVar (binderIdent pCell)) s (MAlgAlt pairT) projAlts)
+  variant <- genBelow 4
   let body
         | variant == 0 = direct
         | variant == 1 =
@@ -593,7 +621,8 @@ genM9 = do
               False
               [MstgBind t (MThunk scrut)]
               (MCase (MVar (binderIdent t)) s (MAlgAlt pairT) outerAlts)
-        | otherwise = floatNest
+        | variant == 2 = floatNest
+        | otherwise = projBody
   return (mmcModule "M9" [MBindGroup False [topThunk mmcEntry [intR] body]])
 
 -- Template family M10: case over a manifest literal scrutinee
@@ -840,6 +869,18 @@ totalCaseDefaultFloatSites =
     , let (mm, _) = runGen (genProgram i) (Seed (seedBase + i))
     ]
 
+-- | Total R5 projection sites across the seeded inputs, proving the
+-- strict constructor projection is exercised (not merely present).
+-- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
+-- See Note [Strict Constructor Field Projection].
+totalStrictConProjSites :: Int
+totalStrictConProjSites =
+  sum
+    [ countStrictConProjSites mm
+    | i <- [0 .. numPrograms - 1]
+    , let (mm, _) = runGen (genProgram i) (Seed (seedBase + i))
+    ]
+
 -- | Run the full metamorphic suite: seeded positives plus negatives.
 -- See Note [Mmc Metamorphic Lint and Equivalence Fuzzing].
 runSuite :: IO ()
@@ -850,6 +891,7 @@ runSuite = do
   putStrLn ("mmc: " ++ show numPrograms ++ " programs x " ++ show (length mmcPasses) ++ " passes, " ++ show (length negatives) ++ " negatives")
   putStrLn ("mmc: case-known sites: " ++ show totalCaseKnownSites)
   putStrLn ("mmc: case-default-float sites: " ++ show totalCaseDefaultFloatSites)
+  putStrLn ("mmc: strict-con-proj sites: " ++ show totalStrictConProjSites)
   case failures of
     [] -> do
       putStrLn "mmc: PASS (lint before/after every pass, eval equivalence, negatives fail closed)"

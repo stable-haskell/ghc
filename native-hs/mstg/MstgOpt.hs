@@ -3,7 +3,7 @@
 -- optimizer: @[MstgToDo]@ pass pipelines with an @installMstgToDos@
 -- plugin hook and pre\/post-pass @-dmstg-lint@ verification.
 --
--- Ten semantics-preserving passes: @peephole@ (unboxed constant folding,
+-- Eleven semantics-preserving pass steps: @peephole@ (unboxed constant folding,
 -- case-of-known-constructor, dead pure @Let@ elimination),
 -- @single-entry-selector@ ('AllocSingleEntry' promotion and
 -- 'AllocSelector' shortening), @virtual-con@ (non-escaping local
@@ -12,8 +12,10 @@
 -- top-level workers with explicit parameters), @contify@ (tail-called
 -- local SCCs into 'MLetNoEscape' join points), @strict-fusion@
 -- (single-use finite-producer\/strict-consumer deforestation,
--- accumulator sinking, case-of-known-value elimination, and
--- case-of-case default floating), @tmc@ (right-recursive constructor builders
+-- accumulator sinking, case-of-known-value elimination, case-of-case
+-- default floating, and strict constructor projection),
+-- @strict-con-projection@ (the projection rule alone as a standalone
+-- converged sweep), @tmc@ (right-recursive constructor builders
 -- into destination-passing 'MTmcLoop'), @worker-tier@
 -- (self-recursive scalar calls into 'PureRecCall', unboxed
 -- constructors into 'UnboxedReturn', heap constructors tagged with
@@ -34,6 +36,7 @@ module MstgOpt
   , passLambdaLift
   , passContify
   , passStrictFusion
+  , passStrictConProjection
   , passTmc
   , passWorkerTier
   , passGeneralWorkerTier
@@ -49,6 +52,7 @@ import MstgOptGeneral
   ( contify
   , generalWorkerTier
   , lambdaLift
+  , strictConProjectionElim
   , strictFusion
   )
 
@@ -67,9 +71,18 @@ passContify = MstgPass "contify" (\_ -> contify)
 passStrictFusion :: MstgToDo
 passStrictFusion = MstgPass "strict-fusion" (\_ -> strictFusion)
 
+-- | 'MstgOptGeneral.strictConProjectionElim' as a standalone pipeline
+-- step. Not in 'defaultPipeline': 'strictFusion' already applies the
+-- R5 rule to a joint fixpoint, so this step is converged (a no-op)
+-- there; plugin users may 'installMstgToDos' it to run the projection
+-- in isolation.
+passStrictConProjection :: MstgToDo
+passStrictConProjection = MstgPass "strict-con-projection" (\_ -> strictConProjectionElim)
+
 -- | 'MstgOptGeneral.generalWorkerTier' as a pipeline step.
 passGeneralWorkerTier :: MstgToDo
 passGeneralWorkerTier = MstgPass "general-worker-tier" (\env -> generalWorkerTier (envProfile env))
+
 
 -- Pipeline plumbing.
 

@@ -20,13 +20,15 @@
 --   deforestation. A constructor\/literal producer consumed once by a
 --   strict @case@ scrutinee is substituted at the use site; a
 --   single-use effect-free binding used in exactly one case branch is
---   sunk into that branch; a @case@ over a manifest constructor or
---   literal scrutinee selects its taken branch directly
---   ('caseKnownValue'); a default-only @case@ over a single-branch
---   @case@ scrutinee reassociates inward ('caseDefaultFloat'),
---   exposing manifest scrutinees to 'caseKnownValue'. All four rules
---   are keyed on occurrence cardinality, arity agreement, and AST
---   shape only.
+--   sunk into that branch; a manifest constructor-cell binding
+--   scrutinized once at its known tag projects its surviving fields
+--   into direct bindings ('strictConProjBind'); a @case@ over a
+--   manifest constructor or literal scrutinee selects its taken branch
+--   directly ('caseKnownValue'); a default-only @case@ over a
+--   single-branch @case@ scrutinee reassociates inward
+--   ('caseDefaultFloat'), exposing manifest scrutinees to
+--   'caseKnownValue'. All five rules are keyed on occurrence
+--   cardinality, arity agreement, and AST shape only.
 -- * 'passGeneralWorkerTier': totality\/lane-signature worker analysis.
 --   Eligible strict, total, scalar SCCs (size 1-8, all calls saturated)
 --   — including multi-scalar unboxed-tuple returning workers — have
@@ -45,9 +47,13 @@
 --   @f$strictFields@ field-strict siblings. See Note [Split f$cpr and
 --   f$strictFields Producer Cloning].
 --
--- All six passes preserve 'MstgLint' cleanliness and 'MstgEval'
+-- All six pass bodies preserve 'MstgLint' cleanliness and 'MstgEval'
 -- observable values by construction; every refusal is fail-closed
--- (the input node is returned unchanged).
+-- (the input node is returned unchanged). 'strictFusion' carries five
+-- rules (R1 producer inline, R2 accumulator sinking, R3
+-- case-of-known-value, R4 case-of-case default floating, R5 strict
+-- constructor projection); 'strictConProjectionElim' re-applies the R5
+-- rule alone as a standalone converged sweep.
 -- The pass bodies are plain @MstgModule -> MstgModule@ (or
 -- @TargetProfile -> MstgModule -> MstgModule@, or @Bool ->
 -- MstgModule -> MstgModule@) functions over 'MstgAst' only; 'MstgOpt'
@@ -65,6 +71,7 @@ module MstgOptGeneral
   ( lambdaLift
   , contify
   , strictFusion
+  , strictConProjectionElim
   , generalWorkerTier
   , moGrinEvalDevirt
   , moDemandProducerClone
@@ -74,6 +81,9 @@ module MstgOptGeneral
   , caseDefaultFloat
   , isCaseDefaultFloatSite
   , countCaseDefaultFloatSites
+  , strictConProjBind
+  , isStrictConProjSite
+  , countStrictConProjSites
   ) where
 
 import Data.List (isSuffixOf)
@@ -736,6 +746,14 @@ tryContify rec binds body = case traverse closureBody binds of
 --   is evaluated first either way), so the rewrite is
 --   evaluator-identical and exposes manifest scrutinees to R3. See
 --   Note [Case-of-Case Default Floating].
+--
+-- * R5 (strict constructor projection): @let p = C v1 .. vn in body@
+--   where @p@ occurs free exactly once, as the scrutinee of a @case@
+--   whose unique matching head is @C@, eliminates the intermediate
+--   cell and case dispatch: the surviving branch binders become direct
+--   @MThunk@ bindings of the constructor fields and unreferenced
+--   fields are dropped. See Note [Strict Constructor Field
+--   Projection].
 strictFusion :: MstgModule -> MstgModule
 strictFusion mm = goFix (0 :: Int) mm
   where
@@ -794,12 +812,19 @@ fuseExpr expr = case expr of
       MSingleEntry body -> MSingleEntry (fuseExpr body)
       MSelector _ _ _ -> rhs
 
--- | Attempt R1 then R2 on one single-binding non-recursive group.
+-- | Attempt R5 then R1 then R2 on one single-binding non-recursive
+-- group. R5 runs first so manifest constructor cells project their
+-- surviving fields directly; shapes it refuses (multi-head scrutiny,
+-- live case binders, function-position fields) still fall through to
+-- the R1\/R2 cascades.
+-- See Note [Strict Constructor Field Projection].
 tryFuse :: [MstgBind] -> MstgExpr -> Bool -> Maybe MstgExpr
 tryFuse [MstgBind binder rhs] body False =
-  case fuseR1 binder rhs body of
-    Just fused -> Just (fuseExpr fused)
-    Nothing -> fmap fuseExpr (fuseR2 binder rhs body)
+  case strictConProjBind binder rhs body of
+    Just proj -> Just (fuseExpr proj)
+    Nothing -> case fuseR1 binder rhs body of
+      Just fused -> Just (fuseExpr fused)
+      Nothing -> fmap fuseExpr (fuseR2 binder rhs body)
 tryFuse _ _ _ = Nothing
 
 -- | R1: substitute a finite producer at its unique strict scrutinee.
@@ -1412,6 +1437,376 @@ countCaseDefaultFloatSites mm = sum (map countItem (mstgItems mm))
       MRegionVirtualCon _ _ -> 0
       MManagedSlice _ _ _ -> 0
       MMakeHaskellWeak _ _ _ -> 0
+
+-- Pass 3 (continued): strict constructor field projection (R5).
+--------------------------------------------------------------------------------
+
+-- Note [Strict Constructor Field Projection]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A local non-recursive 'MLet' binding a manifest constructor cell
+-- whose single free use scrutinizes it at its known tag eliminates
+-- both the cell and the dispatch, projecting the surviving fields
+-- into direct bindings and dropping unreferenced fields:
+--
+-- @
+--   let p = C v1 .. vn in case p of s { C x1 .. xn -> rhs; _ -> ... }
+--     ==> nested single-binding lets xi = <vi> for each live xi in rhs
+-- @
+--
+-- Every gate is keyed on AST shape, occurrence cardinality, and arity
+-- only; no gate inspects binder, constructor, primop, or literal
+-- identities or spellings. The rule fires only when all of the
+-- following hold:
+--
+-- * The binding is a single non-recursive 'MLet' group whose
+--   right-hand side is a manifest 'MConRhs' cell carrying no
+--   profiling ticks. Tick-carrying cells fail closed so attribution
+--   cannot shift; 'MThunk' and closure producers stay R1 territory.
+-- * The bound variable mentions itself nowhere in its own cell (a
+--   self-mention resolves to the outer scope originally but would be
+--   captured by the eliminated binding after) and no cell field
+--   variable is rebound anywhere in the continuation (field references
+--   travel inward to the scrutiny site, so any rebinding on the path
+--   would capture them).
+-- * The bound variable occurs free exactly once in the continuation,
+--   and that unique occurrence is a bare 'MVar' 'MCase' scrutinee.
+--   Tick, charge, and allocation wrappers around the scrutinee fail
+--   closed; escaping uses (call arguments, constructor fields,
+--   function positions) fail closed by the same single-use count.
+-- * The alternative list holds exactly one 'MDataAlt' head equal to
+--   the cell constructor with agreeing arity, and every remaining
+--   alternative is a dead 'MDefaultAlt'. Any second data head, any
+--   non-matching head, or any literal head refuses.
+-- * The case binder is dead in the taken branch: it would otherwise
+--   lose its binding when the scrutiny disappears. Branch binders are
+--   pairwise distinct, since one direct binding is minted per live
+--   binder.
+-- * No branch binder occurs in function position in the taken branch
+--   ('MApp', 'MDirectCall', or 'MPureRecCall' callee, 'MTmcLoop'
+--   element\/tail function). The projection rebinds fields behind
+--   fresh thunks, so a callee occurrence would turn a
+--   value-application evaluator refusal into a thunk-application
+--   refusal (both fail closed, with different messages).
+-- * Only branch binders with a genuinely free occurrence in the taken
+--   branch are rebound, each behind a lazy 'MThunk' of the exact
+--   constructor field argument; unreferenced fields vanish with the
+--   cell, and when every field is dead the branch stands alone.
+--
+-- Soundness follows 'MstgEval' forcing semantics directly: the cell is
+-- already a constructor value, so forcing the scrutinee selects the
+-- matching branch in both programs; each surviving binder names a
+-- lazy thunk of the exact field argument it named before, resolved in
+-- the enclosing scope (the capture gates), so sharing, laziness,
+-- evaluation order, and imprecise-exception behavior are preserved.
+-- The rewrite strictly removes one 'MLet' cell and one 'MCase'
+-- dispatch node while only copying atomic arguments into fresh
+-- thunks, so bottom-up application terminates; the surrounding
+-- fixpoint additionally caps iterations. 'MstgLint' cleanliness is
+-- preserved by construction: every introduced occurrence resolves in
+-- the enclosing scope (the capture gates), binder structure is
+-- otherwise untouched, constructor argument counts are unchanged, and
+-- no occurrence changes resolution.
+--
+-- Normal-form caveat: when a projected field escapes unforced into
+-- the result value, the weak-head-normal form carries a fresh thunk
+-- identity instead of the original cell's field identity (both are
+-- unforced thunks of the same value). 'MstgEval' normal forms agree
+-- exactly, and weak-head-normal forms agree whenever every projected
+-- field is forced on all paths to the result, as in every
+-- metamorphic generator family (whose entries evaluate to scalar
+-- integers).
+--
+-- See Note [Strict Constructor Field Projection] at
+-- 'strictConProjBind' for the rule entry point.
+
+-- | R5 (strict constructor projection) entry point: project the fields
+-- of one manifest constructor cell into direct bindings at its unique
+-- matching scrutiny. Anything else (including thunk producers,
+-- tick-carrying cells, self-mentions, multi-use or escaping binders,
+-- capture hazards, non-matching or multi-head scrutiny, live case
+-- binders, duplicate branch binders, or function-position fields)
+-- returns 'Nothing' and the binding stays (fail closed).
+-- See Note [Strict Constructor Field Projection].
+strictConProjBind :: MstgBinder -> MstgRhs -> MstgExpr -> Maybe MstgExpr
+strictConProjBind binder rhs body = case rhs of
+  MConRhs _ con args Nothing
+    | target `Set.notMember` freeVarsRhsSet rhs
+    , Set.null (Set.filter isLocalIdent (freeVarsRhsSet rhs) `Set.intersection` boundIdentsExpr body) ->
+        rewriteSingleProjCase target con args body
+  _ -> Nothing
+  where
+    target = binderIdent binder
+
+-- | Rewrite the unique matching scrutiny of a constructor cell into
+-- direct field bindings. The caller guarantees the capture gates;
+-- this traversal additionally demands exactly one free occurrence
+-- overall and exactly one matching scrutinee site, so multi-use,
+-- escaping, shadowed, and non-matching shapes all refuse.
+-- See Note [Strict Constructor Field Projection].
+rewriteSingleProjCase :: MstgIdent -> MstgIdent -> [MstgArg] -> MstgExpr -> Maybe MstgExpr
+rewriteSingleProjCase target con args body
+  | length (collectUses (Map.singleton target 0) False body) /= 1 = Nothing
+  | otherwise = case go Set.empty body of
+      (1, body2) -> Just body2
+      _ -> Nothing
+  where
+    go :: Set.Set MstgIdent -> MstgExpr -> (Int, MstgExpr)
+    go blocked e = case e of
+      MCase (MVar v) caseBinder _ alts
+        | v == target && v `Set.notMember` blocked ->
+            case matchProjBranch con args caseBinder alts of
+              Just proj -> (1, proj)
+              Nothing -> (0, e)
+      MCase scrut binder altType alts ->
+        let (k1, scrut2) = go blocked scrut
+            (k2, alts2) = goAlts blocked binder alts
+         in (k1 + k2, MCase scrut2 binder altType alts2)
+      MLet rec binds cont ->
+        let (k1, binds2) = goBinds blocked binds
+            (k2, cont2) = go (hideBinds binds blocked) cont
+         in (k1 + k2, MLet rec binds2 cont2)
+      MLetNoEscape rec binds cont ->
+        let (k1, binds2) = goBinds blocked binds
+            (k2, cont2) = go (hideBinds binds blocked) cont
+         in (k1 + k2, MLetNoEscape rec binds2 cont2)
+      MTick tick cont ->
+        let (k, cont2) = go blocked cont
+         in (k, MTick tick cont2)
+      MSpeculativeEval budget fast fallback ->
+        let (k1, fast2) = go blocked fast
+            (k2, fallback2) = go blocked fallback
+         in (k1 + k2, MSpeculativeEval budget fast2 fallback2)
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        let (k, nil2) = go (hideOne hole blocked) nil
+         in (k, MTmcLoop hole input nil2 cons elemFn tailFn)
+      MSimdCountedLoop width idx bound cont ->
+        let (k, cont2) = go (hideOne idx blocked) cont
+         in (k, MSimdCountedLoop width idx bound cont2)
+      MChargeBytes nBytes cont ->
+        let (k, cont2) = go blocked cont
+         in (k, MChargeBytes nBytes cont2)
+      _ -> (0, e)
+    goAlts blocked binder = goList
+      where
+        goList [] = (0, [])
+        goList (MstgAlt altCon binders rhs : rest) =
+          let (k1, rhs2) = go (hideList (binder : binders) blocked) rhs
+              (k2, rest2) = goList rest
+           in (k1 + k2, MstgAlt altCon binders rhs2 : rest2)
+    goBinds _ [] = (0, [])
+    goBinds blocked (MstgBind binder rhs : rest) =
+      let (k1, rhs2) = goRhs (hideOne binder blocked) rhs
+          (k2, rest2) = goBinds blocked rest
+       in (k1 + k2, MstgBind binder rhs2 : rest2)
+    goRhs blocked rhs = case rhs of
+      MClosure u c free params cbody tr dd ->
+        let (k, cbody2) = go (hideList params blocked) cbody
+         in (k, MClosure u c free params cbody2 tr dd)
+      MThunk cbody ->
+        let (k, cbody2) = go blocked cbody
+         in (k, MThunk cbody2)
+      MSingleEntry cbody ->
+        let (k, cbody2) = go blocked cbody
+         in (k, MSingleEntry cbody2)
+      -- Constructor cells and selectors carry only argument
+      -- positions, which can never host a scrutiny: an unblocked
+      -- occurrence there keeps the site count at zero, so the rule
+      -- refuses (fail closed).
+      -- See Note [Strict Constructor Field Projection].
+      _ -> (0, rhs)
+    hideOne binder blocked = Set.insert (binderIdent binder) blocked
+    hideList binders blocked = foldr (Set.insert . binderIdent) blocked binders
+    hideBinds binds blocked = hideList [binder | MstgBind binder _ <- binds] blocked
+
+-- | The taken branch of a known-tag projection scrutiny: exactly one
+-- 'MDataAlt' head equal to the cell constructor with agreeing arity,
+-- a dead case binder, distinct branch binders, no function-position
+-- fields, and only live fields rebound. Returns the branch with the
+-- cell and dispatch eliminated.
+-- See Note [Strict Constructor Field Projection].
+matchProjBranch :: MstgIdent -> [MstgArg] -> MstgBinder -> [MstgAlt] -> Maybe MstgExpr
+matchProjBranch con args caseBinder alts = case matchProjAlt con alts of
+  Just (binders, takenRhs)
+    | length binders == length args
+    , binderIdent caseBinder `Set.notMember` freeVarsExprSet takenRhs
+    , length binders == Set.size (Set.fromList (map binderIdent binders))
+    , Set.null (Set.fromList (map binderIdent binders) `Set.intersection` appliedFunIdents takenRhs)
+    , Set.null (Set.fromList (map binderIdent binders) `Set.intersection` tmcFunIdents takenRhs) ->
+        Just (mkProjLets (zip binders args) takenRhs)
+  _ -> Nothing
+
+-- | The taken branch of a known-tag projection scrutiny: exactly one
+-- 'MDataAlt' head equal to the cell constructor, with every remaining
+-- alternative a dead 'MDefaultAlt'. Any other list shape fails closed
+-- ('Nothing').
+-- See Note [Strict Constructor Field Projection].
+matchProjAlt :: MstgIdent -> [MstgAlt] -> Maybe ([MstgBinder], MstgExpr)
+matchProjAlt want = go Nothing
+  where
+    go found [] = found
+    go found (MstgAlt altCon binders rhs : rest) = case altCon of
+      MDataAlt got -> case found of
+        Just _ -> Nothing
+        Nothing
+          | got == want -> go (Just (binders, rhs)) rest
+          | otherwise -> Nothing
+      MDefaultAlt -> go found rest
+      MLitAlt _ -> Nothing
+
+-- | Mint one lazy binding per live field as nested single-binding
+-- 'MLet's in branch-binder order (outermost first), and drop the rest.
+-- Non-recursive groups hold exactly one binding each per the
+-- 'MstgLint' single-binding group rule, so two live fields nest
+-- rather than share a group. A literal field becomes a literal thunk
+-- body; a variable field becomes a variable thunk body. No binding is
+-- minted when every field is dead.
+-- See Note [Strict Constructor Field Projection].
+mkProjLets :: [(MstgBinder, MstgArg)] -> MstgExpr -> MstgExpr
+mkProjLets pairs takenRhs = foldr mkSingle takenRhs liveFields
+  where
+    live = freeVarsExprSet takenRhs
+    liveFields = [(binder, arg) | (binder, arg) <- pairs, binderIdent binder `Set.member` live]
+    mkSingle (binder, arg) acc = MLet False [MstgBind binder (MThunk (argExpr arg))] acc
+    argExpr (MVarArg ident) = MVar ident
+    argExpr (MLitArg lit) = MLit lit
+
+-- | Every 'MTmcLoop' element and tail function identity anywhere in an
+-- expression (over-approximated: shadowing is ignored, which can only
+-- refuse the rule, never miscompile).
+-- See Note [Strict Constructor Field Projection].
+tmcFunIdents :: MstgExpr -> Set.Set MstgIdent
+tmcFunIdents expr = case expr of
+  MCase scrut _ _ alts ->
+    Set.unions (tmcFunIdents scrut : [tmcFunIdents rhs | MstgAlt _ _ rhs <- alts])
+  MLet _ binds body ->
+    Set.unions ([tmcFunIdentsRhs rhs | MstgBind _ rhs <- binds] ++ [tmcFunIdents body])
+  MLetNoEscape _ binds body ->
+    Set.unions ([tmcFunIdentsRhs rhs | MstgBind _ rhs <- binds] ++ [tmcFunIdents body])
+  MTick _ body -> tmcFunIdents body
+  MSpeculativeEval _ fast fallback -> tmcFunIdents fast `Set.union` tmcFunIdents fallback
+  MTmcLoop _ _ nil _ elemFn tailFn ->
+    Set.fromList [elemFn, tailFn] `Set.union` tmcFunIdents nil
+  MSimdCountedLoop _ _ _ body -> tmcFunIdents body
+  MChargeBytes _ body -> tmcFunIdents body
+  _ -> Set.empty
+  where
+    tmcFunIdentsRhs rhs = case rhs of
+      MClosure _ _ _ _ body _ _ -> tmcFunIdents body
+      MThunk body -> tmcFunIdents body
+      MSingleEntry body -> tmcFunIdents body
+      MSelector _ _ _ -> Set.empty
+      MConRhs _ _ _ _ -> Set.empty
+
+-- | Whether a binding is a 'strictConProjBind' projection site. A thin
+-- wrapper over the rule itself, so the reported count always agrees
+-- with actual firing behavior.
+-- See Note [Strict Constructor Field Projection].
+isStrictConProjSite :: MstgBinder -> MstgRhs -> MstgExpr -> Bool
+isStrictConProjSite binder rhs body = case strictConProjBind binder rhs body of
+  Just _ -> True
+  Nothing -> False
+
+-- | Count of 'strictConProjBind' sites in a module: single-binding
+-- non-recursive 'MLet' groups binding a manifest constructor cell
+-- whose single free use is a matching known-tag scrutiny. A
+-- structural testing query keyed on AST shape only; the metamorphic
+-- checker reports it to prove the R5 projection is exercised across
+-- seeded programs.
+-- See Note [Strict Constructor Field Projection].
+countStrictConProjSites :: MstgModule -> Int
+countStrictConProjSites mm = sum (map countItem (mstgItems mm))
+  where
+    countItem (MBindGroup _ binds) = sum (map countBind binds)
+    countItem (MStringItem _ _) = 0
+    countBind (MstgBind _ rhs) = countRhs rhs
+    countRhs rhs = case rhs of
+      MClosure _ _ _ _ body _ _ -> countExpr body
+      MThunk body -> countExpr body
+      MSingleEntry body -> countExpr body
+      MSelector _ _ _ -> 0
+      MConRhs _ _ _ _ -> 0
+    countExpr e = here e + rest e
+      where
+        rest (MCase scrut _ _ alts) =
+          countExpr scrut + sum [countExpr rhs | MstgAlt _ _ rhs <- alts]
+        rest (MLet _ binds body) =
+          sum [countRhs rhs | MstgBind _ rhs <- binds] + countExpr body
+        rest (MLetNoEscape _ binds body) =
+          sum [countRhs rhs | MstgBind _ rhs <- binds] + countExpr body
+        rest (MTick _ body) = countExpr body
+        rest (MSpeculativeEval _ fast fallback) = countExpr fast + countExpr fallback
+        rest (MTmcLoop _ _ nil _ _ _) = countExpr nil
+        rest (MSimdCountedLoop _ _ _ body) = countExpr body
+        rest (MChargeBytes _ body) = countExpr body
+        rest (MApp _ _) = 0
+        rest (MVar _) = 0
+        rest (MLit _) = 0
+        rest (MCon _ _) = 0
+        rest (MOp _ _ _ _) = 0
+        rest (MDirectCall _ _ _) = 0
+        rest (MPureRecCall _ _ _ _) = 0
+        rest (MUnboxedReturn _ _) = 0
+        rest (MAllocCon _ _ _) = 0
+        rest (MAllocSelector _ _ _) = 0
+        rest (MRegionVirtualCon _ _) = 0
+        rest (MManagedSlice _ _ _) = 0
+        rest (MMakeHaskellWeak _ _ _) = 0
+    here e = case e of
+      MLet False [MstgBind binder rhs] body
+        | isStrictConProjSite binder rhs body -> 1
+      _ -> 0
+
+-- | Standalone R5 sweep: apply 'strictConProjBind' bottom-up to a
+-- fixpoint. 'strictFusion' already carries the rule, so this pass is
+-- converged (a no-op) on its output; pipeline users may run it alone
+-- for an isolated projection step.
+-- See Note [Strict Constructor Field Projection].
+strictConProjectionElim :: MstgModule -> MstgModule
+strictConProjectionElim mm = goFix (0 :: Int) mm
+  where
+    goFix k m
+      | k >= 25 = m
+      | m2 == m = m
+      | otherwise = goFix (k + 1) m2
+      where
+        m2 = projOnce m
+    projOnce m = m {mstgItems = map projItem (mstgItems m)}
+    projItem item = case item of
+      MBindGroup rec binds -> MBindGroup rec (map projBind binds)
+      MStringItem _ _ -> item
+    projBind (MstgBind binder rhs) = MstgBind binder (projRhs rhs)
+    projRhs rhs = case rhs of
+      MClosure u c free args body tr dd -> MClosure u c free args (projExpr body) tr dd
+      MConRhs _ _ _ _ -> rhs
+      MThunk body -> MThunk (projExpr body)
+      MSingleEntry body -> MSingleEntry (projExpr body)
+      MSelector _ _ _ -> rhs
+    projExpr expr = case expr of
+      MCase scrut binder altType alts ->
+        MCase (projExpr scrut) binder altType [MstgAlt con binders (projExpr rhs) | MstgAlt con binders rhs <- alts]
+      MLet rec binds body ->
+        let binds2 = [MstgBind binder (projRhs rhs) | MstgBind binder rhs <- binds]
+            body2 = projExpr body
+         in case tryProj binds2 body2 rec of
+              Just proj -> projExpr proj
+              Nothing -> MLet rec binds2 body2
+      MLetNoEscape rec binds body ->
+        MLetNoEscape rec [MstgBind binder (projRhs rhs) | MstgBind binder rhs <- binds] (projExpr body)
+      MTick tick body -> MTick tick (projExpr body)
+      MSpeculativeEval budget fast fallback ->
+        MSpeculativeEval budget (projExpr fast) (projExpr fallback)
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        MTmcLoop hole input (projExpr nil) cons elemFn tailFn
+      MSimdCountedLoop width idx bound body ->
+        MSimdCountedLoop width idx bound (projExpr body)
+      MChargeBytes nBytes body -> MChargeBytes nBytes (projExpr body)
+      _ -> expr
+
+-- | Attempt R5 on one single-binding non-recursive group.
+-- See Note [Strict Constructor Field Projection].
+tryProj :: [MstgBind] -> MstgExpr -> Bool -> Maybe MstgExpr
+tryProj [MstgBind binder rhs] body False = strictConProjBind binder rhs body
+tryProj _ _ _ = Nothing
 
 -- Pass 4: general worker tiering (totality/lane-signature direct workers).
 --------------------------------------------------------------------------------
