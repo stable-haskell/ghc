@@ -84,6 +84,16 @@
 -- executes to the loaded TP-relative offset.
 -- See Note [s390x Slice 10 stack clash probes] and Note [s390x Slice 10
 -- TLS GD\/LD relaxation] in S390xBinaryEncode.
+--
+-- Slice 11 adds the long-branch island and large-TOC execution: the
+-- island shape (@LARL@\/@LG@\/@BR@) resolves through the seeded GOT
+-- stub to the absolute target, @LGRL20@ loads through a 20-bit
+-- GOT-offset entry exactly like @LGRL@, and 'runInitArray' runs the
+-- @.init_array@ constructor addresses in index order collecting each
+-- result, so ordered constructor execution verifies end to end.
+-- See Note [s390x Slice 11 long-branch islands and large TOC] and
+-- Note [s390x Slice 11 constructors and dynamic tags] in
+-- S390xBinaryEncode.
 module S390xSimOracle
   ( Mem
   , Cpu (..)
@@ -100,6 +110,7 @@ module S390xSimOracle
   , runProcAR
   , runProcV
   , runProcFull
+  , runInitArray
   , readReg
   , writeReg
   , readFReg
@@ -382,6 +393,7 @@ data MicroOp
   | MEAR !Int !Int -- ^ dst GPR, access register
   | MAGFI !Int !Int32 -- ^ dst GPR, signed-32 immediate
   | MLGRL !Int !Int32 -- ^ dst GPR, PC-relative halfword offset
+  | MLGRL20 !Int !Int32 -- ^ dst GPR, 20-bit GOT-offset halfword (large TOC)
   | MVLEIB !Int !Int !Int -- ^ dst VR, signed-16 immediate, byte index
   | MVLEIG !Int !Int !Int -- ^ dst VR, signed-16 immediate, doubleword index
   | MVFA !Int !Int !Int !Int -- ^ dst VR, src VRs, M6 size selector
@@ -667,9 +679,11 @@ decodeAt code pc = do
       0x7C -> Right (MCGIJ r imm m ri4, 6)
       _ -> Left "s390x: unknown RIE (EC) op"
     -- RIL @C4@ group: @LGRL@ (op2 12, Slice 3) plus @LRL@
-    -- (op2 13) and @STRL@ (op2 15, Slice 7).
+    -- (op2 13) and @STRL@ (op2 15, Slice 7) plus the Slice 11
+    -- large-TOC @LGRL20@ (op2 8, via @R_390_GOT20@).
     decodeRILC4 :: Int -> Int -> Int32 -> Either String (MicroOp, Int)
     decodeRILC4 r op i2 = case op of
+      8 -> Right (MLGRL20 r i2, 6)
       12 -> Right (MLGRL r i2, 6)
       13 -> Right (MLRL r i2, 6)
       15 -> Right (MSTRL r i2, 6)
@@ -986,6 +1000,24 @@ runProcV prog entry vregs sp fuel =
 runProcFull :: Prog -> Word64 -> [(Int, Word64)] -> [(Int, Word64)]
   -> [(Int, Word64)] -> [(Int, (Word64, Word64))] -> [(Word64, Word8)]
   -> Word64 -> Int -> Either String Cpu
+-- | Run the @.init_array@ constructors in index order and collect
+-- each result register (@%r2@): every named constructor runs from its
+-- entry label with the given register file and stack pointer, so the
+-- returned list pins the loader's ordered execution. Fails closed on
+-- an unknown constructor label.
+-- See Note [s390x Slice 11 constructors and dynamic tags] in
+-- S390xBinaryEncode.
+runInitArray :: Prog -> [String] -> [(Int, Word64)] -> Word64 -> Int
+  -> Either String [Word64]
+runInitArray prog ctors regs sp fuel = mapM runOne ctors
+  where
+    runOne :: String -> Either String Word64
+    runOne ctor = case entryAddr prog ctor of
+      Nothing -> Left ("s390x: unknown constructor " ++ ctor)
+      Just entry -> case runProc prog entry regs sp fuel of
+        Left err -> Left err
+        Right cpu -> Right (readReg cpu 2)
+
 runProcFull prog entry regs fregs ars vregs memSeed sp fuel = go cpu0 fuel
   where
     cpu0 = (initCpu{cpuPc = entry})
@@ -1227,6 +1259,13 @@ execOp prog op len cpu = case op of
     in Right (advance
       (cpu{cpuR = Map.insert r v (cpuR cpu), cpuCc = addCc (readReg cpu r) addend}))
   MLGRL r i2 ->
+    let a = cpuPc cpu + 2 * fromIntegral i2
+    in Right (advance (writeReg cpu r (readMem64 cpu a)))
+  MLGRL20 r i2 ->
+    -- Large-TOC GOT load: same PC-relative data-memory shape as
+    -- @LGRL@, reached through the 20-bit @R_390_GOT20@ field (See Note
+    -- [s390x Slice 11 long-branch islands and large TOC] in
+    -- S390xBinaryEncode).
     let a = cpuPc cpu + 2 * fromIntegral i2
     in Right (advance (writeReg cpu r (readMem64 cpu a)))
   MLRL r i2 -> do

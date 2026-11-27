@@ -139,6 +139,17 @@
 --   frames, clobbering windows, corrupt expression blocks, nonzero
 --   call addends, duplicate globals, unreadable inputs).
 --
+-- * @gSlice11@: Slice 11 @>= 4GB@ long-branch islands (@LARL@\/@LG@\/@BR@
+--   via 'branchIsland' with the 'needsBranchIsland' planner), the
+--   large-TOC spill sequences (@LGRL20@ via @R_390_GOT20@, the absolute
+--   @SGOT64Slot@ via @R_390_GOT64@), and the ELF64 @.init_array@\/
+--   @.fini_array@ constructor sections with their @DT_INIT_ARRAY@\/
+--   @DT_INIT_ARRAYSZ@ dynamic entries (ordered execution verified by
+--   'runInitArray'), plus fail-closed refusals (unaligned @GOT20@
+--   long-displacement, @.init_array@ entry-count mismatch, @PC32DBL@
+--   overflow without an island, odd @LARL@\/@LGRL@ symbol alignment,
+--   truncated dynamic tag tables).
+--
 -- CLI: no arguments runs the suite; @--dump-good PATH@ writes the
 -- canonical good object, @--dump-tls-good PATH@ the canonical TLS
 -- object, @--dump-plt-good PATH@ the canonical PLT\/GOT dispatch
@@ -153,7 +164,10 @@
 -- provider objects, @--dump-slice9vec-good PATH@ the canonical
 -- Slice 9 vector object, @--dump-slice10caller-good PATH@ the
 -- canonical Slice 10 GD\/LD caller object and
--- @--dump-slice10provider-good PATH@ its provider, all shared with
+-- @--dump-slice10provider-good PATH@ its provider,
+-- @--dump-slice11got-good PATH@ the canonical Slice 11 large-TOC GOT
+-- object and @--dump-slice11provider-good PATH@ its provider, all
+-- shared with
 -- the python triads; @--link
 -- A B@
 -- links two
@@ -3337,6 +3351,234 @@ gSlice10 =
   ]
 
 -- ---------------------------------------------------------------------------
+-- Slice 11 long-branch islands, large-TOC GOT spills and constructors.
+-- ---------------------------------------------------------------------------
+--
+-- See Note [s390x Slice 11 long-branch islands and large TOC] and
+-- Note [s390x Slice 11 constructors and dynamic tags] in
+-- S390xBinaryEncode.
+
+-- | Slice 11 island probe: @LARL %r1,stub@ loads the stub address,
+-- @LG %r1,0(%r1)@ loads the absolute target through the seeded GOT
+-- slot, and @BR %r1@ transfers control to a kernel returning 42.
+-- Shared with the python triad.
+slice11IslandKernel :: [S390xInstr]
+slice11IslandKernel =
+  [ SLabel "go", SLARL r1 "stub", SLG r1 0 r1, SBR r1
+  , SLabel "stub", SLabel "target", SLGHI r2 42, SBR r14
+  ]
+
+-- | The constructor pair the ordered-execution check runs: @c1@
+-- returns 11, @c2@ returns 22, so the result list pins call order.
+-- Shared with the python triad.
+slice11CtorKernel :: [S390xInstr]
+slice11CtorKernel =
+  [ SLabel "c1", SLGHI r2 11, SBR r14
+  , SLabel "c2", SLGHI r2 22, SBR r14
+  ]
+
+-- | Slice 11 large-TOC caller: an absolute @R_390_GOT64@ slot, an
+-- @LGRL20@ load via @R_390_GOT20@ and an @LARL@ via @R_390_GOTENT@,
+-- all naming @big_var@, then @BR %r14@. Shared with
+-- @--dump-slice11got-good@ and the python triad.
+slice11GOTSpec :: RelocSpec
+slice11GOTSpec = RelocSpec
+  { specText =
+      [ 0, 0, 0, 0, 0, 0, 0, 0
+      , 0xC4, 0x18, 0x00, 0x00, 0x00, 0x00
+      , 0xC0, 0x10, 0x00, 0x00, 0x00, 0x00
+      , 0x07, 0xFE
+      ]
+  , specSyms =
+      [ SymSpec "big_kernel" 1 2 1 0 22
+      , SymSpec "big_var" 1 1 0 0 0
+      ]
+  , specRelas =
+      [ RelaEntry 0 2 24 0
+      , RelaEntry 8 2 58 0
+      , RelaEntry 14 2 26 0
+      ]
+  }
+
+-- | The Slice 11 large-TOC GOT object, or the emission error.
+slice11GOTObject :: Either String B.ByteString
+slice11GOTObject = emitRelocObject slice11GOTSpec
+
+-- | Slice 11 provider: defines @big_var@ as an 8-aligned absolute
+-- symbol the static link resolves. Shared with
+-- @--dump-slice11provider-good@ and the python triad.
+slice11ProviderSpec :: RelocSpec
+slice11ProviderSpec = RelocSpec
+  { specText = [0xA7, 0x29, 0x00, 0x2A, 0x07, 0xFE]
+  , specSyms =
+      [ SymSpec "big_var" 1 1 0xFFF1 0x10000 8
+      ]
+  , specRelas = []
+  }
+
+-- | The Slice 11 provider object, or the emission error.
+slice11ProviderObject :: Either String B.ByteString
+slice11ProviderObject = emitRelocObject slice11ProviderSpec
+
+gSlice11 :: [Check]
+gSlice11 =
+  [ ("s11-got20-number", relocNumber RK_GOT20 == 58)
+  , ("s11-got64-number", relocNumber RK_GOT64 == 24)
+  , ("s11-large-distinct",
+      relocNumber RK_GOT20 /= relocNumber RK_GOTENT
+      && relocNumber RK_GOT20 /= relocNumber RK_ABS64
+      && relocNumber RK_GOT20 /= relocNumber RK_GOT64
+      && relocNumber RK_GOT20 /= relocNumber RK_TLS_IEENT
+      && relocNumber RK_GOT64 /= relocNumber RK_ABS64
+      && relocNumber RK_GOT64 /= relocNumber RK_TLS_IE64
+      && relocNumber RK_GOT64 /= relocNumber RK_GOTENT
+      && relocNumber RK_GOT64 /= relocNumber RK_JMPSLOT)
+  , ("s11-lgrl20-len", instrLen (SLGRL20 r1 "g") == 6)
+  , ("s11-got64slot-len", instrLen (SGOT64Slot "g") == 8)
+  , ("s11-lgrl20-golden",
+      fmap progBytes (loadProc codeBase [SLabel "t", SLGRL20 r1 "t"])
+        == Right [0xC4, 0x18, 0x00, 0x00, 0x00, 0x00])
+  , ("s11-got64slot-golden",
+      fmap progBytes (loadProc codeBase [SGOT64Slot "g", SLabel "g"])
+        == Right [0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x08])
+  , ("s11-got20-resolve",
+      resolveReloc RK_GOT20 0x1000 0x1020
+        == Right [0x00, 0x00, 0x00, 0x10])
+  , ("s11-got20-max-range",
+      got20Range 0 0xFFFFE == Right 0x7FFFF)
+  , ("s11-got64-resolve",
+      resolveReloc RK_GOT64 0 0x10008
+        == Right [0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x08])
+  , ("s11-island-shape",
+      branchIsland r1 "stub"
+        == Right [SLARL r1 "stub", SLG r1 0 r1, SBR r1])
+  , ("s11-island-bytes",
+      fmap progBytes
+        (loadProc codeBase
+          [ SLabel "go", SLARL r1 "stub", SLG r1 0 r1, SBR r1
+          , SLabel "stub"])
+        == Right
+          [ 0xC0, 0x10, 0x00, 0x00, 0x00, 0x07
+          , 0xE3, 0x10, 0x10, 0x00, 0x00, 0x04
+          , 0x07, 0xF1])
+  , ("s11-plan-direct",
+      needsBranchIsland 0x1000 0x2000 == Right False)
+  , ("s11-plan-max-direct",
+      needsBranchIsland 0 0xFFFFFFFE == Right False
+      && needsBranchIsland 0x100000000 0 == Right False
+      && needsBranchIsland 0x100000002 0 == Right True)
+  , ("s11-plan-island",
+      needsBranchIsland 0 0x100000000 == Right True)
+  , ("s11-branch-align-ok",
+      checkBranchAlign "LARL/LGRL" 0x10000 == Right ()
+      && checkBranchAlign "LARL/LGRL" 0 == Right ())
+  , ("s11-island-exec",
+      case runEntryARAbs slice11IslandKernel "go" [] []
+        (seed64 (codeBase + 14) (codeBase + 14)) of
+        Right cpu -> readReg cpu 2 == 42
+        Left _ -> False)
+  , ("s11-lgrl20-decode",
+      case loadProc codeBase
+        [SLabel "go", SLGRL20 r1 "go", SBR r14] of
+        Right prog -> case entryAddr prog "go" of
+          Nothing -> False
+          Just entry ->
+            decodeAt (progCode prog) entry == Right (MLGRL20 1 0, 6)
+        Left _ -> False)
+  , ("s11-lgrl20-exec",
+      case runEntrySeeded
+        [ SLabel "go", SLGRL20 r2 "pool", SBR r14, SLabel "pool"]
+        "go" "pool" [0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0] of
+        Right cpu -> readReg cpu 2 == 0x123456789ABCDEF0
+        Left _ -> False)
+  , ("s11-dt-numbers",
+      dtInitArray == 25
+      && dtInitArrsz == 27
+      && dtFiniArray == 26
+      && dtFiniArrsz == 28
+      && dtNull == 0)
+  , ("s11-sht-numbers",
+      shtInitArray == 14 && shtFiniArray == 15)
+  , ("s11-initarray-golden",
+      emitInitArray [0x10000, 0x20000]
+        == [ 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00
+           , 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00])
+  , ("s11-initarray-ok",
+      checkInitArray 16 [0x10000, 0x20000] == Right ()
+      && checkInitArray 0 [] == Right ())
+  , ("s11-dyn-golden",
+      encodeDyn (DynEntry 25 0x30000)
+        == [ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x19
+           , 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00])
+  , ("s11-dyn-roundtrip",
+      decodeDyn (encodeDyn (DynEntry 25 0x30000))
+        == Right (DynEntry 25 0x30000)
+      && decodeDyn (encodeDyn (DynEntry 0 0)) == Right (DynEntry 0 0)
+      && decodeDyn (encodeDyn (DynEntry 27 16)) == Right (DynEntry 27 16))
+  , ("s11-dyntable-ok",
+      checkDynTable
+        (encodeDyn (DynEntry 25 0x30000)
+          ++ encodeDyn (DynEntry 27 16)
+          ++ encodeDyn (DynEntry 0 0))
+        == Right [DynEntry 25 0x30000, DynEntry 27 16, DynEntry 0 0])
+  , ("s11-initarray-exec-order",
+      case loadProc codeBase slice11CtorKernel of
+        Right prog ->
+          runInitArray prog ["c1", "c2"] [] 0x8000 2000000
+            == Right [11, 22]
+          && runInitArray prog ["c2", "c1"] [] 0x8000 2000000
+            == Right [22, 11]
+        Left _ -> False)
+  , ("s11-gotobj-verifies",
+      fmap verifyRelocObject slice11GOTObject
+        == Right (Right (RelocSummary 22 64 2 3)))
+  , ("s11-providerobj-verifies",
+      fmap verifyRelocObject slice11ProviderObject
+        == Right (Right (RelocSummary 6 64 1 0)))
+  , ("s11-got-link",
+      case (slice11GOTObject, slice11ProviderObject) of
+        (Right got, Right provider) ->
+          linkRelocObjects [got, provider]
+            == Right (LinkSummary 2 2 3 0 3)
+        _ -> False)
+  , ("neg-s11-got20-odd",
+      resolveReloc RK_GOT20 0x1000 0x1001
+        `failsWith` "misaligned GOT20")
+  , ("neg-s11-got20-range",
+      got20Range 0 0x200000 `failsWith` "out of range"
+      && resolveReloc RK_GOT20 0 0x200000 `failsWith` "out of range")
+  , ("neg-s11-got20-addend",
+      checkRelaAddend (relocNumber RK_GOT20) 3
+        `failsWith` "invalid relocation addend")
+  , ("neg-s11-got64-misaligned",
+      resolveReloc RK_GOT64 0 0x10001 `failsWith` "misaligned GOT64")
+  , ("neg-s11-pc32-without-island",
+      resolveReloc RK_PC32DBL 0 0x100000000 `failsWith` "out of range")
+  , ("neg-s11-branch-align",
+      checkBranchAlign "LARL/LGRL" 0x10001 `failsWith` "odd"
+      && needsBranchIsland 0x10000 0x10001 `failsWith` "odd")
+  , ("neg-s11-island-clobber",
+      branchIsland regLink "s" `failsWith` "link register"
+      && branchIsland regSP "s" `failsWith` "stack pointer")
+  , ("neg-s11-lgrl20-badreg",
+      encodeInstr (SLGRL20 (Reg 16) "g") == Nothing)
+  , ("neg-s11-dyn-trunc",
+      checkDynTable (replicate 15 0) `failsWith` "truncated dynamic tag table"
+      && decodeDyn (replicate 10 0) `failsWith` "truncated dynamic tag table"
+      && checkDynTable (replicate 17 0)
+        `failsWith` "truncated dynamic tag table")
+  , ("neg-s11-initarrsz-remainder",
+      checkInitArray 20 [0x10000, 0x20000]
+        `failsWith` "entry count mismatch")
+  , ("neg-s11-ctor-unknown",
+      case loadProc codeBase slice11CtorKernel of
+        Right prog ->
+          runInitArray prog ["nope"] [] 0x8000 2000000
+            `failsWith` "unknown constructor"
+        Left _ -> False)
+  ]
+
+-- ---------------------------------------------------------------------------
 -- File classification mode.
 -- ---------------------------------------------------------------------------
 
@@ -3456,6 +3698,29 @@ dumpSlice10ProviderGood path = case slice10ProviderObject of
     putStrLn ("DUMP-OK " ++ path)
     return True
 
+-- | Write the canonical Slice 11 large-TOC GOT object for the python
+-- triad.
+dumpSlice11GotGood :: FilePath -> IO Bool
+dumpSlice11GotGood path = case slice11GOTObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-slice11got-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
+-- | Write the canonical Slice 11 provider object for the python triad.
+dumpSlice11ProviderGood :: FilePath -> IO Bool
+dumpSlice11ProviderGood path = case slice11ProviderObject of
+  Left err -> do
+    hPutStrLn stderr ("dump-slice11provider-good failed: " ++ err)
+    return False
+  Right bs -> do
+    B.writeFile path bs
+    putStrLn ("DUMP-OK " ++ path)
+    return True
+
 -- | Link two object files on stdout: @LINK-OK@ with the summary, or
 -- @LINK-REJECT@ with the first linker complaint. Never crashes:
 -- unreadable files classify as rejects.
@@ -3486,6 +3751,7 @@ allChecks = gRelocNumbers ++ gAtomic ++ gTLS ++ gVector
   ++ gSlice8
   ++ gSlice9
   ++ gSlice10
+  ++ gSlice11
 
 runSuite :: IO Bool
 runSuite = do
@@ -3550,10 +3816,16 @@ main = do
     ("--dump-slice10provider-good" : path : _) -> do
       ok <- dumpSlice10ProviderGood path
       if ok then return () else exitFailure
+    ("--dump-slice11got-good" : path : _) -> do
+      ok <- dumpSlice11GotGood path
+      if ok then return () else exitFailure
+    ("--dump-slice11provider-good" : path : _) -> do
+      ok <- dumpSlice11ProviderGood path
+      if ok then return () else exitFailure
     ("--link" : a : b : _) -> linkFiles a b
     _ -> if any ("--" `isPrefixOf`) args
       then do
-        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good/--dump-plt-good/--dump-caller-good/--dump-callee-good/--dump-gotplt-good/--dump-extfn-good/--dump-tlsie64-good/--dump-tlsext-good/--dump-pool-good/--dump-slice8caller-good/--dump-slice8plt-good/--dump-slice8tls-good/--dump-slice9vec-good/--dump-slice10caller-good/--dump-slice10provider-good/--link are supported)"
+        hPutStrLn stderr "unknown flag (only --dump-good/--dump-tls-good/--dump-plt-good/--dump-caller-good/--dump-callee-good/--dump-gotplt-good/--dump-extfn-good/--dump-tlsie64-good/--dump-tlsext-good/--dump-pool-good/--dump-slice8caller-good/--dump-slice8plt-good/--dump-slice8tls-good/--dump-slice9vec-good/--dump-slice10caller-good/--dump-slice10provider-good/--dump-slice11got-good/--dump-slice11provider-good/--link are supported)"
         exitFailure
       else case args of
         [] -> do

@@ -18,6 +18,7 @@ module S390xElfReloc
   , SymSpec (..)
   , RelocSpec (..)
   , RelocSummary (..)
+  , DynEntry (..)
   , knownRelocTypes
   , encodeRela
   , decodeRela
@@ -29,6 +30,18 @@ module S390xElfReloc
   , LinkSummary (..)
   , extractLinkUnit
   , linkRelocObjects
+  , shtInitArray
+  , shtFiniArray
+  , dtNull
+  , dtInitArray
+  , dtInitArrsz
+  , dtFiniArray
+  , dtFiniArrsz
+  , encodeDyn
+  , decodeDyn
+  , checkDynTable
+  , emitInitArray
+  , checkInitArray
   ) where
 
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
@@ -95,26 +108,32 @@ data RelocSummary = RelocSummary
 -- cover both with no new cases), the Slice 6 @.got.plt@
 -- lazy-binding kind (@R_390_JMP_SLOT@ patches an 8-byte absolute
 -- slot like @R_390_64@, but against the PLT slot address with a
--- pinned zero addend), and the Slice 7 Initial-Exec kind
+-- pinned zero addend), the Slice 7 Initial-Exec kind
 -- (@R_390_TLS_IE64@ patches an 8-byte absolute GOT-entry address like
--- @R_390_64@, against the GOT entry address).
+-- @R_390_64@, against the GOT entry address), and the Slice 11
+-- large-TOC pair (@R_390_GOT20@ patches a 4-byte even-displacement
+-- GOT-offset field like the @*DBL@ kinds; @R_390_GOT64@ patches an
+-- 8-byte absolute GOT-entry slot like @R_390_64@).
 -- See Note [s390x relocation numbers] in S390xBinaryEncode.
 knownRelocTypes :: [Word32]
 knownRelocTypes = map relocNumber
   [RK_PC16DBL, RK_PC32DBL, RK_PLT32DBL, RK_GOTENT, RK_ABS64
   , RK_TLS_IEENT, RK_TLS_LE64, RK_JMPSLOT, RK_TLS_IE64
-  , RK_TLS_GDCALL, RK_TLS_LDCALL]
+  , RK_TLS_GDCALL, RK_TLS_LDCALL, RK_GOT20, RK_GOT64]
 
 -- | @SHT_RELA@ entry point: an @RELA@ entry patches a 4-byte field,
--- except @R_390_64@ (@RK_ABS64@), @R_390_JMP_SLOT@ (@RK_JMPSLOT@) and
--- @R_390_TLS_IE64@ (@RK_TLS_IE64@) which patch 8 bytes. The Slice 10
--- call tags (@R_390_TLS_GDCALL@, @R_390_TLS_LDCALL@) patch the 4-byte
--- @BRASL@ immediate like @R_390_PLT32DBL@.
+-- except @R_390_64@ (@RK_ABS64@), @R_390_JMP_SLOT@ (@RK_JMPSLOT@),
+-- @R_390_TLS_IE64@ (@RK_TLS_IE64@) and @R_390_GOT64@ (@RK_GOT64@) which
+-- patch 8 bytes. The Slice 10 call tags (@R_390_TLS_GDCALL@,
+-- @R_390_TLS_LDCALL@) patch the 4-byte @BRASL@ immediate like
+-- @R_390_PLT32DBL@, and the Slice 11 @R_390_GOT20@ patches a 4-byte
+-- even-displacement GOT-offset field.
 relaFieldSize :: Word32 -> Int
 relaFieldSize t
   | t == relocNumber RK_ABS64 = 8
   | t == relocNumber RK_JMPSLOT = 8
   | t == relocNumber RK_TLS_IE64 = 8
+  | t == relocNumber RK_GOT64 = 8
   | otherwise = 4
 
 -- | Encode one @Elf64_Rela@: big-endian offset, info, addend.
@@ -276,7 +295,10 @@ checkRelaSpec textLen numSyms e = do
 -- lazy @.got.plt@ slot: the dynamic linker writes the bound address
 -- at bind time, so any nonzero static addend is a malformed entry and
 -- fails closed, and the Slice 10 GD\/LD call tags likewise carry a
--- zero addend (the tag marks the call for relaxation).
+-- zero addend (the tag marks the call for relaxation). The Slice 11
+-- @R_390_GOT20@ halves its even-displacement field like the @*DBL@
+-- kinds, so an odd addend fails closed; the absolute @R_390_GOT64@
+-- admits any addend like @R_390_64@.
 checkRelaAddend :: Word32 -> Int64 -> Either String ()
 checkRelaAddend t addend
   | t == relocNumber RK_PC16DBL
@@ -286,6 +308,8 @@ checkRelaAddend t addend
   | t == relocNumber RK_PLT32DBL
   , odd addend = Left "s390x-reloc: invalid relocation addend"
   | t == relocNumber RK_GOTENT
+  , odd addend = Left "s390x-reloc: invalid relocation addend"
+  | t == relocNumber RK_GOT20
   , odd addend = Left "s390x-reloc: invalid relocation addend"
   | t == relocNumber RK_TLS_IEENT
   , odd addend = Left "s390x-reloc: invalid relocation addend"
@@ -738,8 +762,9 @@ data LinkUnit = LinkUnit
 -- resolved @UNDEF@ references, and the cross-object dispatch
 -- relocations (@R_390_PLT32DBL@ call slots and @R_390_JMP_SLOT@
 -- @.got.plt@ lazy slots counted together as PLT refs, plus
--- @R_390_GOTENT@ GOT slots and @R_390_TLS_IE64@ Initial-Exec GOT-entry
--- slots counted together as GOT refs) carried across @.rela.text@.
+-- @R_390_GOTENT@ GOT slots, @R_390_TLS_IE64@ Initial-Exec GOT-entry
+-- slots, and the Slice 11 @R_390_GOT20@\/@R_390_GOT64@ large-TOC slots
+-- counted together as GOT refs) carried across @.rela.text@.
 data LinkSummary = LinkSummary
   { linkUnits :: !Int
   , linkDefined :: !Int
@@ -851,6 +876,8 @@ linkRelocObjects objs = do
         || relaType e == relocNumber RK_TLS_LDCALL
       isGot e = relaType e == relocNumber RK_GOTENT
         || relaType e == relocNumber RK_TLS_IE64
+        || relaType e == relocNumber RK_GOT20
+        || relaType e == relocNumber RK_GOT64
       plt = length [e | u <- units, e <- unitRelas u, isPlt e]
       got = length [e | u <- units, e <- unitRelas u, isGot e]
   Right (LinkSummary (length units) (length defined) resolved plt got)
@@ -876,3 +903,92 @@ linkRelocObjects objs = do
       | idx < 1 || idx > length (unitSyms u) =
           Left "s390x-link: symbol index out of range"
       | otherwise = Right (unitSyms u !! (idx - 1))
+
+-- ---------------------------------------------------------------------------
+-- Slice 11 ELF64 @.init_array@\/@.fini_array@ and @.dynamic@ tags.
+-- ---------------------------------------------------------------------------
+--
+-- See Note [s390x Slice 11 constructors and dynamic tags] in
+-- S390xBinaryEncode.
+
+-- | @SHT_INIT_ARRAY@: an array of function addresses the dynamic
+-- loader calls in index order before @main@.
+shtInitArray :: Word32
+shtInitArray = 14
+
+-- | @SHT_FINI_ARRAY@: an array of function addresses the dynamic
+-- loader calls at shutdown, mirroring @.init_array@.
+shtFiniArray :: Word32
+shtFiniArray = 15
+
+-- | @DT_NULL@: terminates the @.dynamic@ tag table.
+dtNull :: Int64
+dtNull = 0
+
+-- | @DT_INIT_ARRAY@: address of the @.init_array@ constructor table.
+dtInitArray :: Int64
+dtInitArray = 25
+
+-- | @DT_INIT_ARRAYSZ@: byte size of the @.init_array@ table.
+dtInitArrsz :: Int64
+dtInitArrsz = 27
+
+-- | @DT_FINI_ARRAY@: address of the @.fini_array@ destructor table.
+dtFiniArray :: Int64
+dtFiniArray = 26
+
+-- | @DT_FINI_ARRAYSZ@: byte size of the @.fini_array@ table.
+dtFiniArrsz :: Int64
+dtFiniArrsz = 28
+
+-- | One @Elf64_Dyn@ entry: a signed tag and an address-or-value word.
+data DynEntry = DynEntry
+  { dynTag :: !Int64
+  , dynVal :: !Word64
+  } deriving (Eq, Show)
+
+-- | Encode one 16-byte big-endian @Elf64_Dyn@ entry.
+encodeDyn :: DynEntry -> [Word8]
+encodeDyn e =
+  be64 (fromIntegral (dynTag e)) ++ be64 (dynVal e)
+
+-- | Decode one 16-byte @Elf64_Dyn@ entry. Fails closed on short input:
+-- a short read is a truncated dynamic tag table, never an empty one.
+decodeDyn :: [Word8] -> Either String DynEntry
+decodeDyn bs = do
+  if length bs < 16
+    then Left "s390x-dyn: truncated dynamic tag table"
+    else Right ()
+  let tag = fromIntegral (beGet64 (take 8 bs)) :: Int64
+      val = beGet64 (take 8 (drop 8 bs))
+  Right (DynEntry tag val)
+
+-- | Decode a whole @.dynamic@ image: its length must be a multiple of
+-- the 16-byte @Elf64_Dyn@ entry, and every entry must decode. Fails
+-- closed on truncated tables.
+checkDynTable :: [Word8] -> Either String [DynEntry]
+checkDynTable bs = do
+  if length bs `mod` 16 /= 0
+    then Left "s390x-dyn: truncated dynamic tag table"
+    else Right ()
+  mapM decodeDyn (chunksOf 16 bs)
+  where
+    chunksOf :: Int -> [a] -> [[a]]
+    chunksOf _ [] = []
+    chunksOf n xs = take n xs : chunksOf n (drop n xs)
+
+-- | Emit an @.init_array@\/@.fini_array@ image: one big-endian
+-- @R_390_64@ function address per entry, in call order.
+emitInitArray :: [Word64] -> [Word8]
+emitInitArray = concatMap be64
+
+-- | Pin the dynamic size contract: @DT_INIT_ARRAYSZ@ must equal
+-- @8 * entry count@, so a @DT_INIT_ARRAYSZ % 8 /= 0@ table (or any
+-- other size mismatch) fails closed as an entry-count mismatch
+-- instead of running a torn final entry.
+checkInitArray :: Word64 -> [Word64] -> Either String ()
+checkInitArray arrsz entries =
+  if arrsz == fromIntegral (length entries) * 8
+    then Right ()
+    else Left ("s390x-dyn: init_array entry count mismatch "
+      ++ show arrsz ++ " /= 8 * " ++ show (length entries))

@@ -116,6 +116,18 @@
 -- TLS GD/LD relaxation] for the stride invariants and the relaxation
 -- shape.
 --
+-- Slice 11 adds the @>= 4GB@ long-branch island planner and the
+-- large-TOC GOT spill sequences: 'needsBranchIsland' decides whether a
+-- @PC32DBL@ site reaches its target directly or needs the
+-- @LARL %r1,.Lgot_stub ; LG %r1,0(%r1) ; BR %r1@ island
+-- ('branchIsland'), the @R_390_GOT20@ (@SLGRL20@, RIL-b @C4 08@, 20-bit
+-- GOT-offset field) and @R_390_GOT64@ (@SGOT64Slot@, absolute 64-bit
+-- GOT-entry slot) relocation kinds join @R_390_GOTENT@, and the ELF64
+-- @.init_array@\/@.fini_array@ constructor sections with their
+-- @DT_INIT_ARRAY@\/@DT_INIT_ARRAYSZ@ dynamic entries are emitted and
+-- executed in order (See Note [s390x Slice 11 long-branch islands and
+-- large TOC] and Note [s390x Slice 11 constructors and dynamic tags]).
+--
 -- Opcode provenance: IBM z/Architecture Principles of Operation,
 -- RIL-a\/RIL-b (@C0@ group: @LARL=0@, @LGFI=1@, @BRCL=4@, @BRASL=5@,
 -- @IIHF=8@, @IILF=9@), RI-a (@A7@ group: @BRC=4@, @LGHI=9@,
@@ -211,6 +223,10 @@ module S390xBinaryEncode
   , relaxTlsCallToLE
   , relaxTlsGdToLE
   , relaxTlsLdToLE
+  , needsBranchIsland
+  , branchIsland
+  , checkBranchAlign
+  , got20Range
   ) where
 
 import Data.Bits (shiftL, shiftR, testBit, xor, (.&.))
@@ -417,6 +433,8 @@ data S390xInstr
   | SXC !Int !Int !Reg !Int !Reg -- ^ @XC len,disp1(base1),disp2(base2)@: 1..256-byte exclusive-or, SS-a @D7@, disps 0..4095
   | STLS_GDCall !Reg !String -- ^ @BRASL r,__tls_get_offset@: General-Dynamic resolver call via @R_390_TLS_GDCALL@
   | STLS_LDCall !Reg !String -- ^ @BRASL r,__tls_get_offset@: Local-Dynamic resolver call via @R_390_TLS_LDCALL@
+  | SLGRL20 !Reg !String -- ^ @LGRL r,got\@GOT20@: large-TOC GOT load via @R_390_GOT20@
+  | SGOT64Slot !String -- ^ 8-byte absolute GOT-entry slot via @R_390_GOT64@
   | SLabel !String
   | SComment !String
   deriving (Eq, Ord, Show)
@@ -451,6 +469,8 @@ data SRelocKind
   | RK_JMPSLOT -- ^ @R_390_JMP_SLOT@: absolute 64-bit @.got.plt@ slot (@L@ = PLT slot)
   | RK_TLS_GDCALL -- ^ @R_390_TLS_GDCALL@: @(L+A-P)>>1@, @L@ = resolver PLT slot
   | RK_TLS_LDCALL -- ^ @R_390_TLS_LDCALL@: @(L+A-P)>>1@, @L@ = resolver PLT slot
+  | RK_GOT20 -- ^ @R_390_GOT20@: 20-bit GOT-offset field, even displacement only
+  | RK_GOT64 -- ^ @R_390_GOT64@: absolute 64-bit GOT-entry address
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- Note [s390x relocation numbers]
@@ -535,6 +555,21 @@ data SRelocKind
 -- 'resolveReloc' fail both closed). See Note [s390x Slice 10 TLS GD\/LD
 -- relaxation] for the relaxation shape.
 --
+-- The Slice 11 large-TOC pair sits further along the same System V
+-- table: @R_390_GOT64=24@ ("64 bit GOT offset", corroborated against
+-- @binutils@ @include\/elf\/s390.h@ @RELOC_NUMBER (R_390_GOT64, 24)@ and
+-- Linux UAPI @arch\/s390\/include\/uapi\/asm\/elf.h@) and
+-- @R_390_GOT20=58@ ("20 bit GOT offset", corroborated against the same
+-- @binutils@ table @RELOC_NUMBER (R_390_GOT20, 58)@). Their HOWTO
+-- shapes follow the GOT-entry domain (@G@): @GOT64@ patches an absolute
+-- 64-bit field with no shift and no PC-relativity (like @R_390_64@, so
+-- the slot must be 8-aligned), while @GOT20@ patches a 4-byte
+-- even-displacement field whose half must fit the signed 20-bit GOT
+-- offset (an odd long displacement has no exact encoding, so
+-- 'got20Range' and 'resolveReloc' fail it closed the way
+-- 'halfwordReloc' fails odd @*DBL@ deltas). See Note [s390x Slice 11
+-- long-branch islands and large TOC].
+--
 -- Note [s390x Slice 10 stack clash probes]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- A Haskell STG or FFI frame of 4KiB or more must touch every page it
@@ -573,6 +608,59 @@ data SRelocKind
 -- relaxed bytes execute in the oracle to exactly the loaded offset
 -- (simulator execution parity). This Note is referenced by the matching
 -- linker checks in S390xRelocUnwindCheck.
+--
+-- Note [s390x Slice 11 long-branch islands and large TOC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A @R_390_PC32DBL@ site reaches @(S+A-P)>>1@ halfwords: the signed-32
+-- @i2@ field spans @+/- 4GiB@ of byte delta, so a cross-DSO call or a
+-- @>= 4GB@ text segment that lands outside that window cannot use a
+-- direct @BRCL@\/@BRASL@\/@LARL@ and must bounce through a long-branch
+-- island. 'needsBranchIsland' is the single decision point: an odd
+-- delta fails closed (a halfword-misaligned target has no exact
+-- encoding, like every other @*DBL@ kind), an out-of-range delta
+-- reports @True@, and anything else reports @False@. 'branchIsland'
+-- emits the island for register @r@ and stub label @stub@: @LARL
+-- r,stub@ (via @R_390_GOTENT@) loads the stub address, @LG r,0(r)@
+-- loads the absolute target through the stub GOT slot, and @BR r@
+-- transfers control, so the island is position-independent and the
+-- stub slot is the only absolute datum. The island register must be a
+-- caller-scratch register (never @%r14@, the link register a call
+-- would clobber, nor @%r15@, the stack pointer): anything else fails
+-- closed at island-build time instead of emitting a crashing trampoline.
+--
+-- The large TOC adds two GOT spill sequences next to @GOTENT@. A
+-- small-TOC @LARL@ reaches @+/- 4GiB@ of GOT entries; past that the
+-- load goes through @R_390_GOT20@ ('SLGRL20': @LGRL r,got\@GOT20@,
+-- RIL-b @C4 08@, a 20-bit GOT-offset field that must be even — an
+-- unaligned long displacement is a malformed table, not a truncatable
+-- value, so 'got20Range' and 'resolveReloc' fail it closed) or through
+-- an absolute @R_390_GOT64@ slot ('SGOT64Slot': 8 bytes, 8-aligned,
+-- resolved like @R_390_TLS_IE64@ against the GOT entry address @G@).
+-- See Note [s390x relocation numbers] for the number provenance.
+-- This Note is referenced by the matching oracle Note in
+-- S390xSimOracle, the linker checks in S390xRelocUnwindCheck, and the
+-- Slice 11 python triad.
+--
+-- Note [s390x Slice 11 constructors and dynamic tags]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A linked @ET_EXEC@ image runs its Haskell RTS initialisers before
+-- @main@ through the ELF64 @.init_array@ section (@SHT_INIT_ARRAY@):
+-- an array of @R_390_64@ function addresses the dynamic loader calls
+-- in index order, mirrored at shutdown by @.fini_array@
+-- (@SHT_FINI_ARRAY@). The @.dynamic@ table names them with
+-- @DT_INIT_ARRAY@ (address), @DT_INIT_ARRAYSZ@ (byte size),
+-- @DT_FINI_ARRAY@ and @DT_FINI_ARRAYSZ@; 'checkInitArray' pins the
+-- size contract (@DT_INIT_ARRAYSZ@ must equal @8 * entry count@, so a
+-- @DT_INIT_ARRAYSZ % 8 /= 0@ table fails closed as an entry-count
+-- mismatch instead of running a torn finaliser) and 'checkDynTable'
+-- fails a length that is not a multiple of the 16-byte @Elf64_Dyn@
+-- entry closed as a truncated dynamic tag table (a short read is a
+-- corrupt link, not an empty table). 'S390xSimOracle.runInitArray'
+-- executes the constructor addresses in order and collects each
+-- result, so the check suite verifies ordered execution end to end.
+-- This Note is referenced by the matching oracle Note in
+-- S390xSimOracle, the emitter checks in S390xElfReloc, and the Slice
+-- 11 checks in S390xRelocUnwindCheck.
 --
 -- Note [s390x access-register thread pointer]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1261,6 +1349,13 @@ encodeInstr i = case i of
     | otherwise ->
         Just (Just (SReloc RK_TLS_LDCALL l
           ([0xC0, fromIntegral (regNum r `shiftL` 4) + 5] ++ be32 0)))
+  SLGRL20 r l
+    | not (validReg r) -> Nothing
+    | otherwise ->
+        Just (Just (SReloc RK_GOT20 l
+          ([0xC4, fromIntegral (regNum r `shiftL` 4) + 0x08] ++ be32 0)))
+  SGOT64Slot l ->
+    Just (Just (SReloc RK_GOT64 l (replicate 8 0)))
   SLabel _ -> Just Nothing
   SComment _ -> Just Nothing
 
@@ -1445,6 +1540,8 @@ instrLen i = case i of
   SXC _ _ _ _ _ -> 6
   STLS_GDCall _ _ -> 6
   STLS_LDCall _ _ -> 6
+  SLGRL20 _ _ -> 6
+  SGOT64Slot _ -> 8
 -- | Encode a procedure: byte-offset stream with relocations.
 -- Meta instructions contribute no bytes.
 encodeProc :: [S390xInstr] -> Maybe [(Int, SEnc)]
@@ -1806,6 +1903,8 @@ relocNumber k = case k of
   RK_JMPSLOT -> 11
   RK_TLS_GDCALL -> 38
   RK_TLS_LDCALL -> 39
+  RK_GOT20 -> 58
+  RK_GOT64 -> 24
 
 -- | Shared halfword PC-relative check for the 32-bit @*DBL@ branch and
 -- load kinds (@LARL@, @BRASL@, @BRCL@, @JG@): the byte delta between
@@ -1902,6 +2001,16 @@ resolveReloc kind site target = case kind of
   RK_TLS_LDCALL -> do
     h <- halfwordReloc "TLS_LDCALL" site target
     Right (be32 h)
+  RK_GOT20 -> do
+    h <- got20Range site target
+    Right (be32 h)
+  RK_GOT64 -> do
+    -- The GOT entry address (@G@) is an 8-byte aligned absolute
+    -- address, resolved exactly like @R_390_64@: an unaligned entry is
+    -- a malformed dynamic table, not a truncatable value.
+    if target `mod` 8 /= 0
+      then Left "s390x: misaligned GOT64 target"
+      else Right (be64 target)
   where
     be64 :: Word64 -> [Word8]
     be64 v = [ fromIntegral (v `shiftR` n) | n <- [56, 48, 40, 32, 24, 16, 8, 0] ]
@@ -2035,3 +2144,80 @@ relaxTlsGdToLE = relaxTlsCallToLE RK_TLS_GDCALL
 -- See Note [s390x Slice 10 TLS GD\/LD relaxation].
 relaxTlsLdToLE :: [Word8] -> Word64 -> Either String [Word8]
 relaxTlsLdToLE = relaxTlsCallToLE RK_TLS_LDCALL
+
+-- ---------------------------------------------------------------------------
+-- Slice 11 long-branch islands, large-TOC ranges and branch alignment.
+-- ---------------------------------------------------------------------------
+--
+-- See Note [s390x Slice 11 long-branch islands and large TOC].
+
+-- | The signed-20-bit GOT-offset window of @R_390_GOT20@: halves
+-- @-524288..524287@ (about @+/- 1MiB@ of byte delta). Anything outside
+-- is a large-TOC spill the small GOT load cannot address.
+got20HalfMin :: Integer
+got20HalfMin = -524288
+
+-- | The signed-20-bit GOT-offset window of @R_390_GOT20@: halves
+-- @-524288..524287@ (about @+/- 1MiB@ of byte delta). Anything outside
+-- is a large-TOC spill the small GOT load cannot address.
+got20HalfMax :: Integer
+got20HalfMax = 524287
+
+-- | Range-check one @R_390_GOT20@ site against its GOT entry: the byte
+-- delta must be even (an unaligned long displacement has no exact
+-- encoding) and the half must fit the signed 20-bit GOT offset.
+-- Returns the @i2@ halfword count.
+-- See Note [s390x Slice 11 long-branch islands and large TOC].
+got20Range :: Word64 -> Word64 -> Either String Word32
+got20Range site target = do
+  let d = toInteger target - toInteger site
+  if d `mod` 2 /= 0
+    then Left ("s390x: misaligned GOT20 long-displacement " ++ show d)
+    else Right ()
+  let h = d `div` 2
+  if h < got20HalfMin || h > got20HalfMax
+    then Left "s390x: GOT20 target out of range"
+    else Right (fromIntegral h)
+
+-- | Gate a branch stub symbol: @LARL@\/@LGRL@ address their target
+-- through the halved @*DBL@ field, so an odd symbol address has no
+-- exact encoding and fails closed here instead of loading a rotated
+-- word at link time.
+-- See Note [s390x Slice 11 long-branch islands and large TOC].
+checkBranchAlign :: String -> Word64 -> Either String ()
+checkBranchAlign name addr
+  | addr `mod` 2 == 0 = Right ()
+  | otherwise = Left ("s390x: odd " ++ name ++ " symbol alignment "
+      ++ show addr)
+
+-- | Decide whether a @PC32DBL@ site needs a long-branch island to
+-- reach @target@: an odd delta fails closed (halfword-misaligned, no
+-- exact encoding), an out-of-range delta needs the island (@True@),
+-- and anything else branches directly (@False@). A direct far branch
+-- attempted without consulting the planner fails closed in
+-- 'halfwordReloc'\/'resolveReloc' instead.
+-- See Note [s390x Slice 11 long-branch islands and large TOC].
+needsBranchIsland :: Word64 -> Word64 -> Either String Bool
+needsBranchIsland site target = do
+  checkBranchAlign "LARL/LGRL" target
+  let d = toInteger target - toInteger site
+  if d `mod` 2 /= 0
+    then Left ("s390x: odd PC32DBL delta " ++ show d)
+    else Right ()
+  let h = d `div` 2
+  if h < -2147483648 || h > 2147483647
+    then Right True
+    else Right False
+
+-- | Emit the long-branch island for register @r@ and stub label
+-- @stub@: @LARL r,stub@ (via @R_390_GOTENT@) loads the stub slot
+-- address, @LG r,0(r)@ loads the absolute target through it, and
+-- @BR r@ transfers control. The register must be caller-scratch:
+-- @%r14@ (the link register) and @%r15@ (the stack pointer) fail
+-- closed instead of emitting a trampoline that clobbers live state.
+-- See Note [s390x Slice 11 long-branch islands and large TOC].
+branchIsland :: Reg -> String -> Either String [S390xInstr]
+branchIsland r stub
+  | r == regLink = Left "s390x: branch island clobbers the link register"
+  | r == regSP = Left "s390x: branch island clobbers the stack pointer"
+  | otherwise = Right [SLARL r stub, SLG r 0 r, SBR r]
