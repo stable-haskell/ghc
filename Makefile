@@ -7049,6 +7049,20 @@ check-image-writer-relr: ## Build and run the image-writer ELF64 DT_RELR packed 
 	EMITDIR="$(BUILD_ROOT)/native-cli/image-writer-relr-emit"; mkdir -p "$$EMITDIR"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-elf-relr-check" "$$EMITDIR" +RTS -M384m -RTS
 
+.PHONY: check-image-writer-universal
+check-image-writer-universal: ## Build and run the image-writer Universal/Fat Mach-O LC_UUID + multi-arch signing audit gate (123 checks + external oracles)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/image-writer-universal-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package process \
+	 -inative-hs/image-writer -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/image-writer/ImageWriterUniversalCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-universal-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-universal-check"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-universal-check" +RTS -M384m -RTS; \
+	EMITDIR="$(BUILD_ROOT)/native-cli/image-writer-universal-emit"; mkdir -p "$$EMITDIR"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-universal-check" "$$EMITDIR" +RTS -M384m -RTS
+
 check-clr-driver: ## Build and run the pure-Haskell CLR Phase 3 unified driver, SuppressGCTransition FFI, Cabal clr-sources, and daemon suite (167 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/clr-driver-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
