@@ -5527,6 +5527,11 @@ rts-thunk-claim-reserve-check: rts-test-build ## Run ThunkClaimReserveFailureChe
 rts-frame-stable-reserve-check: rts-test-build-fast ## Check non-spilling resume reserve, typed roots, limits and ordinary spill/underflow behavior
 	@ulimit -t 60 && timeout -k 5 60 java -Xmx512m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.FrameStableReserveCheck </dev/null
 
+.PHONY: rts-ffm-allowlist-policy-check
+rts-ffm-allowlist-policy-check: rts-test-build-fast ## Check FFM SHA-256 allowlist policy, errno capture and thread safety (default + fastRuntime)
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.FfmAllowlistPolicyCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -Dghcjvm.fastRuntime=true -Dghcjvm.rts.fastRuntime=true -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.FfmAllowlistPolicyCheck </dev/null
+
 .PHONY: rts-s0-managed-snapshot-check
 rts-s0-managed-snapshot-check: rts-build-fast rts-test-build-fast ## Check Goal 0031 S0 managed byte-span snapshot table and bounded lease protocol
 	@ulimit -t 60 && timeout -k 5 120 java -Xmx512m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.S0ManagedSnapshotCheck </dev/null
