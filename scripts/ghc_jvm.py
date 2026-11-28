@@ -529,6 +529,9 @@ def extract_frontend_passthrough(argv: list[str]) -> tuple[list[str], list[str],
     without the passthrough tokens, *extra* in original order for
     the frontend, *verbose* when ``-v<n>`` (n > 0) was seen, and an
     error message (or ``None``) when a value flag lacks its value.
+    Callers must not treat *verbose* as driver-chatter authorization:
+    only the driver's own ``-v``/``--verbose`` arms driver-authored
+    output (see ``driver_verbose`` in ``executable_command``).
     Unknown dash tokens stay in *cleaned_argv* for the caller's
     usage-error path -- this never invents acceptance. Every ``-v<n>``
     spelling (including ``-v0``) rides verbatim to the frontend, which
@@ -1187,8 +1190,10 @@ def docs_fingerprint(paths: list[str]) -> list[str] | None:
 def check_receipt(tools: dict[str, Path], verbose: bool = False) -> tuple[bool, str]:
     """Ask the index tool whether the installed receipt exactly covers the
     current library + validator + interpreter + frontend. The verdict line
-    is echoed to stderr only in verbose mode (it explains a full
-    revalidation); quiet builds stay silent like ``ghc -c``.
+    is echoed to stderr only in driver-verbose mode (the driver's own
+    ``-v``/``--verbose``; it explains a full revalidation). GHC ``-v<n>``
+    never arms it: quiet and routine-verbosity builds stay byte-silent
+    like ``ghc`` so compile goldens compare exactly.
     Any doubt (no receipt file, probe failure, stale) returns False and
     the caller fully validates. Never raises for tool failures."""
     receipt = tools["bootlib_index"].parent / "validation-receipt.json"
@@ -1221,8 +1226,10 @@ def validate_docs(tools: dict[str, Path], lib_docs: list[str], user_docs: list[s
     anything else (no/stale receipt, library mutation mid-run) falls
     back to full validation, and a mutation across full validation
     refuses. The compiler ALWAYS receives every doc either way.
-    Successful steps stay silent unless ``verbose`` (quiet builds are
-    silent like ``ghc -c``); refusals always report.
+    Successful steps stay silent unless driver-verbose (the driver's
+    own ``-v``/``--verbose``; GHC ``-v<n>`` never arms chatter, so
+    routine-verbosity builds stay byte-identical to ``ghc``); refusals
+    always report.
     """
     before = docs_fingerprint(lib_docs)
     fresh, _ = check_receipt(tools, verbose)
@@ -1483,6 +1490,66 @@ def frontend_typecheck_only(returncode: int, user_docs: list[str]) -> bool:
     value, e.g. ``-optc -fno-code``).
     """
     return returncode == 0 and not user_docs
+
+
+# Byte-exact GHC diagnostic for ``-o`` with no entry module (oracle
+# GHC 9.14.1, ``ghc --make NotMain -o <out>``: exit 1, stdout empty,
+# this text on stderr). Quotation marks are U+2018/U+2019, spelled
+# here as escapes so the source stays encoding-explicit.
+NO_MAIN_OUTPUT_DIAGNOSTIC = (
+    "<no location info>: error: [GHC-95379]\n"
+    "    Output was redirected with -o, but no output will be generated.\n"
+    "    There is no module named \u2018Main\u2019.\n"
+    "\n"
+)
+
+
+def compile_only_output_without_main(compile_only: bool, explicit_output: bool,
+                                     extra_frontend_args, user_docs) -> str | None:
+    """GHC-95379 parity for the compile-only lane: refuse an explicit
+    ``-o`` when no entry module was compiled.
+
+    Upstream ``ghc --make <non-Main top> -o <out>`` fails the whole
+    build (testsuite ``driver/should_fail:T10895``): the ``-o`` names
+    link output, but with no ``Main`` module nothing will be generated.
+    The driver's ``-c`` lane runs with ``--make`` semantics over the
+    source directory, so the ``--make`` ``-o`` rule applies here --
+    even though one-shot ``ghc -c <file> -o <out>`` would merely rename
+    its output (the single-source spelling cannot tell the two modes
+    apart: ``T10895`` itself arrives suffixed). The refusal fires only
+    on the proven shape -- compile-only lane, caller-supplied ``-o``
+    (never the driver's own ``<Stem>.jar`` default), a successful
+    frontend step that exported documents, and no ``Main`` document
+    among them (any ``Main.jstg.json`` in the closure counts, exactly
+    like GHC, which links when a ``Main`` module is present; a
+    hierarchical ``Foo.Main`` is not the link entry and never counts).
+
+    Two caller-defined entries suppress the refusal, mirroring GHC
+    itself: ``-main-is`` (GHC resolves the custom entry and reports
+    its own errors -- ``GHC-67120`` for a missing ``main``, GHC-95379
+    naming the entry for an unknown module -- and the pinned frontend
+    already validated it loudly) and ``-no-hs-main`` (GHC attempts the
+    foreign-main link instead of refusing). An empty document set
+    never refuses (the ``-fno-code`` typecheck-only lane returns
+    earlier with success, exactly like ``ghc --make -fno-code -o``).
+
+    Returns the byte-exact diagnostic (the caller prints it to stderr
+    and exits 1), or ``None`` when the build may proceed. The rule
+    names no test and no module: it is one general driver semantic.
+    """
+    if not (compile_only and explicit_output):
+        return None
+    if not user_docs:
+        return None
+    if any(Path(p).name == "Main.jstg.json" for p in user_docs):
+        return None
+    extras = list(extra_frontend_args or [])
+    if any(t == "-main-is" or t.startswith("-main-is=")
+           for t in extras):
+        return None
+    if "-no-hs-main" in extras:
+        return None
+    return NO_MAIN_OUTPUT_DIAGNOSTIC
 
 
 # ---------------------------------------------------------------------------
@@ -2081,6 +2148,10 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
     # own, printed by the frontend itself when verbose).
     # Frontend diagnostics always forward verbatim (see executable_step).
     verbose = bool(getattr(args, "verbose", False))
+    # Driver chatter flag: bare -v/--verbose only, never GHC -v<n> (a
+    # hand-built Namespace without it falls back to verbose, preserving
+    # the historical behavior for non-CLI callers).
+    chatty = bool(getattr(args, "driver_verbose", verbose))
     compile_only = bool(getattr(args, "compile_only", False))
     marks: dict[str, float] = {}
 
@@ -2157,6 +2228,16 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         if not user_docs:
             print(f"{DEMO_PROG}: frontend produced no JSTG document", file=sys.stderr)
             return 1
+        # GHC-95379 parity (see compile_only_output_without_main): an
+        # explicit -o with no entry module fails the build before any
+        # downstream stage runs, so no artifact publishes and the
+        # diagnostic -- not a jar -- is the outcome.
+        no_main_err = compile_only_output_without_main(
+            compile_only, bool(getattr(args, "explicit_output", False)),
+            list(getattr(args, "extra_frontend_args", [])), user_docs)
+        if no_main_err is not None:
+            sys.stderr.write(no_main_err)
+            return 1
         mark("worker-lowering")
         if lower_worker(args, stage, src, user_docs) != 0:
             return 1
@@ -2167,7 +2248,7 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         done("plan-lowering")
         all_docs = [str(p) for p in boot_docs] + user_docs
         if validate_docs(tools, [str(p) for p in boot_docs], user_docs, args.timeout, mark, done,
-                         verbose) != 0:
+                         chatty) != 0:
             return 3
         cp = os.pathsep.join([str(tools["compiler_jar"]), str(tools["rts_jar"]), str(tools["bcprov_jar"])])
         if compile_only:
@@ -2319,7 +2400,8 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
                         help="same as -c (mirrors ghc -fno-link)")
     parser.add_argument("-v", "--verbose", dest="verbose", action="store_true",
                         help="print GHC's own progress and successful step "
-                        "output (default: quiet like ghc)")
+                        "output (default: quiet like ghc; only this flag "
+                        "arms driver-authored chatter, never GHC -v<n>)")
     level = parser.add_mutually_exclusive_group()
     level.add_argument("-O0", dest="opt", action="store_const", const="-O0")
     level.add_argument("-O1", dest="opt", action="store_const", const="-O1")
@@ -2404,6 +2486,13 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
             parser.error(f"unrecognized arguments: {tok}")
         else:
             extra_positionals.append(tok)
+    # Driver-authored chatter (the receipt verdict, ...) arms on the
+    # driver's own -v/--verbose only. A GHC -v<n> (including the routine
+    # -v1 progress level) rides verbatim to the pinned frontend but never
+    # authorizes driver lines upstream never prints: compile goldens
+    # compare exact bytes, so a -v1 multimod build must stay
+    # byte-identical to `ghc --make -v1` (testsuite driver/T20030).
+    a.driver_verbose = bool(a.verbose)
     a.verbose = bool(a.verbose or pass_verbose)
     # PureTH default-on (lane 41): -fpureth/-fno-pureth are driver
     # flags consumed here, never forwarded to the frontend.
@@ -2474,6 +2563,11 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
         print(f"{prog}: -c cannot be combined with --prune-metadata",
               file=sys.stderr)
         return 2
+    # Explicit-output bit for GHC-95379 parity (see
+    # compile_only_output_without_main): only a caller-supplied -o can
+    # refuse a Main-less compile-only build; the driver's own default
+    # below never does.
+    a.explicit_output = bool(a.output)
     if not a.output:
         a.output = (src.stem + ".jar") if a.compile_only else "Main.jar"
     a.opt = pre_opt or a.opt or "-O1"
