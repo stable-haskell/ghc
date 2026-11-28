@@ -661,25 +661,99 @@ def _normalise_pkg_versions(s: str) -> str:
                   r"\1-<VERSION>-<HASH>", s)
 
 
+# Exact upstream ``testlib`` patterns (pinned source): library-backtrace
+# call sites are build-version noise (#10834) while user-code
+# ``file:line:col`` diagnostic spans never match the ``, called at`` /
+# ``in <package-id>:`` shape and stay strict.
+_CALLSITE_RE = re.compile(r', called at (.+):[\d]+:[\d]+ in [<>\w\-\.]+:')
+_TYCON_RE = re.compile(r'TyCon\s*\d+\#\#\d?\d?\s*\d+\#\#\d?\d?\s*',
+                       flags=re.MULTILINE)
+
+
+def _normalise_callstacks(s: str) -> str:
+    """Exact port of upstream ``testlib.normalise_callstacks``.
+
+    Normalizes only library ``, called at <path>:<line>:<col> in
+    <pkg>:`` backtrace frames (e.g. the ``SafeLang15`` ``HasCallStack``
+    drift ``169:13 vs 170:37``); user-code diagnostic locations,
+    error codes, and messages are untouched. Upstream strips ``-prof``
+    callstacks unless ``keep_prof_callstacks``; the matrix has no such
+    option, so the upstream default (strip) applies.
+    """
+    def repl(matches):
+        location = matches.group(1)
+        location = re.sub(r'\\', '/', location)
+        location = re.sub(r'//', '/', location)
+        location = re.sub(r'libraries/\w+(-\w+)*/', '', location)
+        location = re.sub(r'utils/\w+(-\w+)*/', '', location)
+        location = re.sub(r'compiler/', '', location)
+        location = re.sub(r'\./', '', location)
+        return ', called at {0}:<line>:<column> in <package-id>:'.format(
+            location)
+    s = re.sub(_CALLSITE_RE, repl, s)
+    s = s.replace('from ImplicitParams', 'from HasCallStack')
+    s = re.sub(r'CallStack \(from -prof\):(\n  .*)*\n?', '', s)
+    return s
+
+
+def _normalise_type_reps(s: str) -> str:
+    """Exact port of upstream ``testlib.normalise_type_reps``."""
+    return re.sub(_TYCON_RE, 'TyCon FINGERPRINT FINGERPRINT ', s)
+
+
 def normalise_errmsg_lite(s: str) -> str:
     """Portable subset of upstream ``testlib.normalise_errmsg``.
 
     Covers the platform- and version-dependent noise that otherwise
     breaks ``.stderr`` golden comparison: ``error:``/``Warning:``
-    spellings, backslash separators, ``.exe``/``.wasm``/``.jsexe``
-    suffixes, versioned/staged compiler names, boot-package versions,
-    and bullet separators.
+    spellings, library call-stack line/columns, ``Typeable`` TyCon
+    fingerprints, backslash separators, ``.exe``/``.wasm``/``.jsexe``
+    suffixes, versioned/staged/cross compiler names, ``...plus N
+    others`` counts, boot-package versions, bullet separators, and the
+    unconditional linker/LLVM/strip/clang/Emscripten noise lines.
+
+    Strictness (INV-TEST-003): user-code ``file:line:col`` spans,
+    ``[GHC-*]`` codes, warning flags, and message text are never
+    rewritten -- only the upstream noise shapes above collapse.
+    Deliberately skipped: the ``aix``/``msys``-gated branches (never
+    fire on this Linux lane) and the oracle-compiler basename rewrite
+    (no ``config.compiler`` here; JVM-driver identity differences such
+    as the ``.lhs`` refusal stay strict ``FAIL``).
     """
     s = _modify_lines(s, lambda line: re.sub(" error:", "", line))
     s = _modify_lines(s, lambda line: re.sub(" Warning:", " warning:", line))
-    s = s.replace("\\", "/")
+    s = _normalise_callstacks(s)
+    s = _normalise_type_reps(s)
+    # Upstream lookbehind: never normalize backslashes in char literals.
+    s = re.sub(r"(?<!('|‘))\\", "/", s)
     s = re.sub(r"([^\s])\.exe", r"\1", s)
     s = re.sub(r"([^\s])\.wasm", r"\1", s)
     s = re.sub(r"([^\s])\.jsexe", r"\1", s)
+    s = re.sub("hpc-ghc", "hpc", s)
     s = re.sub("ghc-stage[123]", "ghc", s)
     s = re.sub(r"\w+(-\w+)*-ghc", "ghc", s)
-    s = re.sub(r"ghc-[0-9.]+", "ghc", s)
+    s = re.sub(r"\w+(-\w+)*-unlit", "unlit", s)
+    s = re.sub("ghc-[0-9.]+", "ghc", s)
+    s = re.sub("runghc-[0-9.]+", "runghc", s)
+    s = re.sub("hpc-[0-9.]+", "hpc", s)
+    s = re.sub("ghc-pkg-[0-9.]+", "ghc-pkg", s)
+    s = re.sub('...plus ([a-z]+|[0-9]+) others',
+               '...plus N others', s)
+    s = re.sub('...plus ([a-z]+|[0-9]+) instances involving out-of-scope types',
+               '...plus N instances involving out-of-scope types', s)
     s = s.replace("\u2022", "")
+    s = re.sub('.* warning: alignment .* of atom .* is too small and may result in unaligned pointers.*\n', '', s)
+    s = _modify_lines(s, lambda line: re.sub(r'^(.+)warning: (.+): unsupported GNU_PROPERTY_TYPE (?:\(5\) )?type: 0xc000000(.*)$', '', line))
+    s = re.sub(r'ld: warning: passed .* min versions \(.*\) for platform macOS. Using [\.0-9]+.', '', s)
+    s = re.sub('ld: warning: -sdk_version and -platform_version are not compatible, ignoring -sdk_version', '', s)
+    s = re.sub('ld: warning: .*, ignoring unexpected dylib file\n', '', s)
+    s = re.sub('ld: warning: reexported library with install name .* couldn.t be matched with any parent library and will be linked directly\n', '', s)
+    s = re.sub('You are using an unsupported version of LLVM!.*\n', '', s)
+    s = re.sub('Currently only [\\.0-9]+ is supported. System LLVM version: [\\.0-9]+.*\n', '', s)
+    s = re.sub('We will try though\\.\\.\\..*\n', '', s)
+    s = re.sub('.*strip: changes being made to the file will invalidate the code signature in.*\n', '', s)
+    s = re.sub('.*warning: argument unused during compilation:.*\n', '', s)
+    s = re.sub('cache:INFO: .*\n', '', s)
     s = _normalise_pkg_versions(s)
     return s
 
