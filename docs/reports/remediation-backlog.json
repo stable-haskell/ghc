@@ -6,7 +6,8 @@
       "jvm-graal/optasm",
       "jvm-temurin/O2",
       "jvm-temurin/normal",
-      "jvm-temurin/optasm"
+      "jvm-temurin/optasm",
+      "stock-stable-ghc/normal"
     ],
     "latest_snapshot": "2026-11-25-post-wave40-darwin4",
     "perf_history": "/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/perf-history.json",

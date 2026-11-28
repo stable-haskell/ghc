@@ -357,7 +357,9 @@
         "result-wrapped-tmc-o2: hoist ResultWrappedTmcPass setup & ref-identity on no-op (b517ddc52, est 30m / actual 18m, 2026-11-29)",
         "installed-prefix-testsuite-e2e: fix ghc_jvm installed-prefix crash outside git checkouts (9e83ac75a, est 45m / actual 12m, 2026-11-29)",
         "pixel-backpack-refusal: align Backpack lane refusal signal across drivers + triad (75b8f2c15, est 30m / actual 10m, 2026-11-29)",
-        "cross-testsuite-runner: cross-arch/QEMU runtests target_wrapper & variant matrix + triad (3dca184a2, est 45m / actual 11m, 2026-11-29)"
+        "cross-testsuite-runner: cross-arch/QEMU runtests target_wrapper & variant matrix + triad (3dca184a2, est 45m / actual 11m, 2026-11-29)",
+        "pixel-th-fail-compile: splice-scoped PureTH admission (26b0682b4, est 45m / actual 9m, 2026-11-29)",
+        "upstream-runtests-ingest-ids: normalize nested run-dir IDs + pseudo-entries (29472ad13, est 30m / actual 28m, 2026-11-29)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -485,7 +487,9 @@
         "stackage-w5b-internal-sublib: fold internal sublibraries into one build unit (attoparsec unblocked) + 5/5 triad (fabe7d2b2, est 45m / actual 38m, 2026-11-28)",
         "stackage-w6-wave4-norm: Wave-4 normalization + 26-test triad (b0b6e498c, est 45m / actual 25m, 2026-11-28)",
         "stackage-w5b-configure-scripts: run Configure scripts before compiling Stackage units + triad (20ec2d6ce, est 45m / actual 39m, 2026-11-29)",
-        "stackage-w6-wave5-cbor: CBOR float bridge + live W6 Wave-5 corpus + triad (1735100bb, est 45m / actual 40m, 2026-11-29)"
+        "stackage-w6-wave5-cbor: CBOR float bridge + live W6 Wave-5 corpus + triad (1735100bb, est 45m / actual 40m, 2026-11-29)",
+        "stackage-w6-diff-runner: Wave-6 Stackage differential runner (fe56251eb, est 45m / actual 15m, 2026-11-29)",
+        "stackage-w5b-wave8: exact installed unit IDs + boot linking (ae62d7d36, est 45m / actual 28m, 2026-11-29)"
       ],
       "engine_pct": 99,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",
@@ -577,9 +581,10 @@
       ],
       "delivered": [
         "Goal 0036 drop-in prefix installer (scripts/install_dropin_toolchain.sh) for ghc/ghc-pkg/cabal/hls/ghcd",
-        "dist-relocatable-archives: unzip-and-run dbroot relocatable bundle & zero-Python verifier (9837d4177, est 45m / actual 9m, 2026-11-29)"
+        "dist-relocatable-archives: unzip-and-run dbroot relocatable bundle & zero-Python verifier (9837d4177, est 45m / actual 9m, 2026-11-29)",
+        "dist-ghcup-channel: verified ghcup YAML metadata channel (6d08558ea, est 25m / actual 8m, 2026-11-29)"
       ],
-      "engine_pct": 25,
+      "engine_pct": 50,
       "evidence": "TODO.md High-Fidelity Packaging & Multi-Platform Distribution + Goal 0036 drop-in prefix installer",
       "id": "release-distribution",
       "invariants": [
@@ -587,14 +592,6 @@
         "INV-QUAL-002"
       ],
       "missing_to_100": [
-        {
-          "dep": "none",
-          "id": "dist-ghcup-channel",
-          "state": "READY_PARALLEL",
-          "title": "Verified ghcup YAML metadata channel for drop-in ghc/cabal/hls",
-          "resource_class": "L",
-          "est_min": 25
-        },
         {
           "dep": "none",
           "id": "dist-deb-rpm-repos",
@@ -612,7 +609,7 @@
           "est_min": 60
         }
       ],
-      "prod_pct": 25,
+      "prod_pct": 50,
       "sources": [
         "scripts/install_dropin_toolchain.sh",
         "goals/0036-drop-in-stock-toolchain-ghc-cabal-hls.md"

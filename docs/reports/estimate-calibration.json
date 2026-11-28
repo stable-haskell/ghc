@@ -2093,6 +2093,71 @@
       "started_at": "2026-11-29T01:27:08.971332+09:00",
       "status": "completed",
       "track_id": "ncg-image-writer-depth"
+    },
+    {
+      "actual_min": 8,
+      "completed_at": "2026-11-29T03:26:45.218395+09:00",
+      "delta_min": -17,
+      "est_min": 25,
+      "notes": "6d08558ea: verified ghcup YAML metadata channel + SHA256SUMS upsert",
+      "ratio": 0.32,
+      "resource_class": "L",
+      "slice_id": "dist-ghcup-channel",
+      "started_at": "2026-11-29T03:18:45.218395+09:00",
+      "status": "completed",
+      "track_id": "release-distribution"
+    },
+    {
+      "actual_min": 15,
+      "completed_at": "2026-11-29T03:26:45.271817+09:00",
+      "delta_min": -30,
+      "est_min": 45,
+      "notes": "fe56251eb: Wave-6 Stackage differential test-suite runner",
+      "ratio": 0.33,
+      "resource_class": "M",
+      "slice_id": "stackage-w6-diff-runner",
+      "started_at": "2026-11-29T03:11:45.271817+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 9,
+      "completed_at": "2026-11-29T03:26:45.322356+09:00",
+      "delta_min": -36,
+      "est_min": 45,
+      "notes": "26b0682b4: splice-scoped PureTH admission for runtime-only TH cluster",
+      "ratio": 0.2,
+      "resource_class": "M",
+      "slice_id": "pixel-th-fail-compile",
+      "started_at": "2026-11-29T03:17:45.322356+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 28,
+      "completed_at": "2026-11-29T03:26:45.371172+09:00",
+      "delta_min": -17,
+      "est_min": 45,
+      "notes": "ae62d7d36: exact installed unit IDs + link only installed boot units",
+      "ratio": 0.62,
+      "resource_class": "M",
+      "slice_id": "stackage-w5b-wave8",
+      "started_at": "2026-11-29T02:58:45.371172+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 28,
+      "completed_at": "2026-11-29T03:26:45.416281+09:00",
+      "delta_min": -2,
+      "est_min": 30,
+      "notes": "29472ad13: normalize nested testsuite run-dir IDs + pseudo-entries",
+      "ratio": 0.93,
+      "resource_class": "L",
+      "slice_id": "upstream-runtests-ingest-ids",
+      "started_at": "2026-11-29T02:58:45.416281+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"
