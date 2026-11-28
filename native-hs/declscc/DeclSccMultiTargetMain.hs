@@ -31,7 +31,7 @@
 module Main (main) where
 
 import qualified Data.ByteString as BS
-import Data.List (intercalate)
+import Data.List (intercalate, nub)
 import System.Directory (createDirectoryIfMissing, doesFileExist)
 import System.Environment (getArgs)
 import System.Exit (die)
@@ -54,6 +54,21 @@ import DeclSccToMstg
 import MstgAst (MstgModule (..))
 
 -- ------------------------------------------------------------ options
+--
+-- Note [Deterministic driver -jN outputs]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The driver must emit byte-identical artifacts whether it is asked
+-- for @--jobs 1@ or @--jobs 8@ (or the inputs arrive in a different
+-- order or from a different workdir): compilation itself is scheduled
+-- through 'DeclSccToMstg.compileDeclUnit', whose parallel wave checker
+-- merges in canonical task order (see Note [Reproducible -jN Waves]
+-- in 'DeclSccReproWaves'), while every backend lane emits through the
+-- shared 'DeclSccTargets.emitTargetBytes' pipeline with sorted entries
+-- and fixed archive stamps. The target list below joins that contract:
+-- an explicit @--target jvm-jar@ must select exactly one emission
+-- (never the default plus one more), so the single-target @-o@ file
+-- layout and the per-target byte counts are identical no matter how
+-- the target was spelled, and repeated flags never double the work.
 
 data Options = Options
   { oEntry :: String
@@ -69,7 +84,7 @@ data Options = Options
 defaultOptions :: Options
 defaultOptions = Options
   { oEntry = "main"
-  , oTargets = [TJvmJar]
+  , oTargets = []
   , oCasDir = ".cas-declscc"
   , oReuseAbi = False
   , oRegenCodegen = False
@@ -96,7 +111,15 @@ usage = unlines
 parseArgs :: [String] -> Either String Options
 parseArgs = go defaultOptions
   where
+    -- No explicit @--target@ means the default @jvm-jar@ lane; explicit
+    -- repeats append, so de-duplicate here (order-preserving) to keep
+    -- one emission per target and the single-target @-o@ file layout.
+    -- See Note [Deterministic driver -jN outputs].
     go opts [] = Right opts
+      { oTargets = case nub (oTargets opts) of
+          [] -> [TJvmJar]
+          unique -> unique
+      }
     go _ ["-o"] = Left "missing output path after -o"
     go opts ("-o" : path : rest) = go (opts {oOut = Just path}) rest
     go opts ("--entry" : name : rest) = go (opts {oEntry = name}) rest
