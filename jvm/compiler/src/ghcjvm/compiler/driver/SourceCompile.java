@@ -3,7 +3,6 @@ package ghcjvm.compiler.driver;
 
 import ghcjvm.compiler.SourceDriver;
 import java.io.IOException;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -41,16 +40,38 @@ public final class SourceCompile {
     }
   }
 
-  /** Resolves the spelling against the invocation directory. */
+  /**
+   * Resolves the spelling against the invocation directory.
+   *
+   * <p>Note [Bare multimod tops resolve like GHC targets]. Upstream
+   * {@code multimod_compile} passes its top as a bare module name
+   * ({@code ghc --make ClosedFam1}), so the entry keeps the caller
+   * spelling while the resolved identity tries the same GHC-style
+   * suffix guessing as the CLI ({@link
+   * SourceDriver#resolveSourceOperand}: the path itself when it names
+   * an existing regular file, else the spelling with a Haskell
+   * suffix). The single shared rule means the resident worker and
+   * the cold CLI accept exactly the same spellings; only regular
+   * files resolve, never directories. Every entry consumer resolves
+   * through this one rule: the CLI entry selection ({@code
+   * SourceDriver}, which prefers an explicitly suffixed spelling and
+   * otherwise takes the first resolving spelling), the pipeline
+   * source/output identity refusal ({@code DriverPipeline}, which
+   * compares the resolved file so a bare top plus {@code -o} stem
+   * stays legal), and the pre-discovery gate reads ({@code
+   * PureThPhaseHook}, which classifies the resolved file while
+   * keeping the caller spelling for attribution). An unresolvable
+   * spelling always falls back to the spelling itself, so the
+   * frontend (or identify) still owns the missing-file diagnostic
+   * and no gate invents one.
+   */
   public static Identity identify(String sourceSpelling, Path invocationCwd)
       throws IOException {
     Path candidate = invocationCwd.resolve(sourceSpelling).normalize();
-    Path resolved;
-    try {
-      resolved = candidate.toRealPath();
-    } catch (NoSuchFileException e) {
+    Path resolved = SourceDriver.resolveSourceOperand(invocationCwd, sourceSpelling);
+    if (resolved == null) {
       throw new IOException(
-          "source not found: " + sourceSpelling + " (from " + invocationCwd + ")", e);
+          "source not found: " + sourceSpelling + " (from " + invocationCwd + ")");
     }
     return new Identity(sourceSpelling, invocationCwd, candidate, resolved);
   }

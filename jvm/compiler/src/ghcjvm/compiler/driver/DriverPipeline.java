@@ -144,8 +144,18 @@ public final class DriverPipeline {
     // path, so output==source would destroy the user's Haskell source.
     // Normalized-path equality catches ./ spellings; isSameFile catches
     // case/symlink aliases when the output already exists.
-    Path sourceAbs = request.invocationCwd()
+    // As documented in the "Bare multimod tops resolve like GHC targets"
+    // note in {@code SourceCompile}: the refusal compares the *resolved* entry
+    // file (a bare `ghc --make` top plus `-o` stem names the binary
+    // beside `Top.hs`, never the source itself), falling back to the
+    // spelling exactly as before when nothing resolves (identify
+    // reports that failure below).
+    Path sourceSpelled = request.invocationCwd()
         .resolve(request.sourceSpelling()).toAbsolutePath().normalize();
+    Path sourceResolved = SourceDriver.resolveSourceOperand(
+        request.invocationCwd(), request.sourceSpelling());
+    Path sourceAbs = sourceResolved != null
+        ? sourceResolved.toAbsolutePath().normalize() : sourceSpelled;
     Path outputAbs = request.output().toAbsolutePath().normalize();
     if (sourceAbs.equals(outputAbs)) {
       return failed(request, diagnostics,

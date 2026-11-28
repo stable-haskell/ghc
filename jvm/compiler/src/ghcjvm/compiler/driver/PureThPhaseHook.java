@@ -3614,8 +3614,20 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     if (!decision.get()) {
       return Optional.empty();
     }
-    Path source =
-        context.request().invocationCwd().resolve(context.request().sourceSpelling());
+    // As documented in the "Bare multimod tops resolve like GHC targets"
+    // note in {@code SourceCompile}: a bare module top (the `ghc --make`
+    // shape) names no file itself, so the gate reads through the
+    // single shared resolution rule. A bare top that resolves
+    // classifies exactly like its spelled file; an unresolvable
+    // spelling still passes here -- the frontend owns the
+    // missing-file diagnostic, exactly as before. The caller
+    // spelling stays the attribution and include-dir identity
+    // below, so suffixed builds observe byte-identical behavior.
+    Path spelled = context.request().invocationCwd()
+        .resolve(context.request().sourceSpelling());
+    Path resolved = SourceDriver.resolveSourceOperand(
+        context.request().invocationCwd(), context.request().sourceSpelling());
+    Path source = resolved != null ? resolved : spelled;
     String text;
     try {
       text = Files.readString(source, StandardCharsets.UTF_8);
@@ -3635,7 +3647,7 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     // oracle parses (see the Slice 6 Note in
     // GhcJvm.Frontend.PureThSplice). A pure header changes nothing;
     // an impure one refuses here with direct attribution.
-    Path topParent = source.toAbsolutePath().normalize().getParent();
+    Path topParent = spelled.toAbsolutePath().normalize().getParent();
     List<Path> topIncludeDirs = new ArrayList<>();
     if (topParent != null) {
       topIncludeDirs.add(topParent);
@@ -3643,11 +3655,11 @@ public final class PureThPhaseHook implements DriverPhaseHooks {
     topIncludeDirs.addAll(
         includeDirsFromFlags(extraArgs, context.request().invocationCwd()));
     Optional<HookRefusal> threadedTop = evaluateFileWithHeaders(
-        topModule, source, text, predefined, topIncludeDirs, "");
+        topModule, spelled, text, predefined, topIncludeDirs, "");
     if (threadedTop.isPresent()) {
       return threadedTop;
     }
-    return checkSiblingSources(context, source, text, predefined, topModule);
+    return checkSiblingSources(context, spelled, text, predefined, topModule);
   }
 
   /** One sibling worklist entry: the file, its attribution, and depth. */

@@ -252,7 +252,7 @@ public final class SourceDriver {
    */
   public static final java.util.Set<String> FRONTEND_BOOL_FLAGS = java.util.Set.of(
       "-w", "-cpp", "-haddock", "-no-haddock", "-no-hs-main",
-      "-static", "-hide-all-packages", "-prof", "-threaded");
+      "-static", "-hide-all-packages", "-prof");
 
   /**
    * Value-taking GHC flags forwarded verbatim with their value
@@ -394,8 +394,10 @@ public final class SourceDriver {
    * directory is searched (the driver's {@code -i} covers the source's
    * own directory, like the frontend step); a stem living in another
    * include directory stays a usage refusal, not a guessed file.
+   * See Note [Bare multimod tops resolve like GHC targets] in
+   * {@code driver.SourceCompile} for the consumers sharing this rule.
    */
-  static Path resolveSourceOperand(Path cwd, String spelling) {
+  public static Path resolveSourceOperand(Path cwd, String spelling) {
     if (spelling == null || spelling.isEmpty() || spelling.indexOf('\0') >= 0) {
       return null;
     }
@@ -558,7 +560,7 @@ public final class SourceDriver {
           // the -m machine-flag rule (-main-is pairs with its value,
           // never rides as a machine flag). Boolean shapes (-w, -cpp,
           // -haddock, -no-haddock, -no-hs-main, -static,
-          // -hide-all-packages, -prof, -threaded), -v<n> verbosity (handled
+          // -hide-all-packages, -prof), -v<n> verbosity (handled
           // above), joined -D/-U/-I/-i shapes, and lone -I/-i/-D/-U/
           // -RTS shapes ride verbatim -- the frontend (real GHC)
           // validates them loudly. Value-taking shapes
@@ -750,11 +752,7 @@ public final class SourceDriver {
     // instead of refusing it. Distinct files stay a usage error (exit 2),
     // exactly as before. The entry keeps the first .hs spelling; the
     // remaining spellings ride the request in typed order for GHC's own
-    // duplicate report. A lone bare module top (ghc --make Top, the
-    // upstream multimod shape) resolves to its file through the same
-    // probe and becomes the entry under the resolved file spelling, so
-    // downstream file-anchored stages (-o naming, -i parent, frontend
-    // target) observe exactly the historical file-spelling behavior.
+    // duplicate report.
     String source = null;
     java.util.List<String> extraSourceSpellings = new java.util.ArrayList<>();
     java.util.List<Path> resolvedSources = new java.util.ArrayList<>();
@@ -769,14 +767,15 @@ public final class SourceDriver {
       }
     }
     if (entryIndex < 0) {
-      // No .hs-suffixed spelling names a file: fall back to the first
-      // spelling that resolves to one (the bare multimod top). The .hs
-      // preference above keeps every historical diagnostic shape
-      // (duplicate forwarding, distinct-file and missing-file refusals)
-      // byte-identical; only the previously-impossible bare-top
-      // spellings take this lane.
+      // See Note [Bare multimod tops resolve like GHC targets] in
+      // {@code driver.SourceCompile}: a bare upstream `ghc --make
+      // <Top>` spelling (the matrix `entry_spelling` for
+      // `multimod_compile`) admits exactly like the Python driver's
+      // `_select_source_spellings` fallback -- first spelling
+      // resolving to an existing `.hs` file, caller spelling kept.
       for (int k = 0; k < sourceArgs.size(); k++) {
-        if (resolvedSources.get(k) != null) {
+        java.nio.file.Path resolved = resolvedSources.get(k);
+        if (resolved != null && resolved.toString().endsWith(".hs")) {
           entryIndex = k;
           break;
         }
@@ -799,17 +798,8 @@ public final class SourceDriver {
       extraSourceSpellings.add(sourceArgs.get(k));
     }
     source = sourceArgs.get(entryIndex);
-    if (!source.endsWith(".hs") && entryPath.getFileName().toString().endsWith(".hs")) {
-      // Bare top spelling (ghc --make Top): the probe above resolved it
-      // to the entry file, so anchor downstream stages on that file
-      // spelling (identical to an explicit file invocation). The bare
-      // spelling IS the entry, so the k == entryIndex skip in the
-      // extras loop already excluded it from the duplicate extras;
-      // only additional spellings ride for GHC's own duplicate report.
-      source = sourceArgs.get(entryIndex) + ".hs";
-    }
-    java.nio.file.Path src = cwd.resolve(source);
-    if (!source.endsWith(".hs") || !java.nio.file.Files.isRegularFile(src)) {
+    java.nio.file.Path src = resolvedSources.get(entryIndex);
+    if (src == null || !java.nio.file.Files.isRegularFile(src)) {
       return usageError("need one existing .hs file, got: " + source);
     }
     String jarName = output != null ? output
@@ -865,6 +855,7 @@ public final class SourceDriver {
           + "       (also: -O (= -O1), -Onot (= -O0), -O<n> with n >= 2 clamps to -O2)\n"
           + "       [-c|-fno-link] [-v] [--timeout S] [--timings] [--prune-metadata]\n"
           + "       [--pkg-cas-dir DIR] [--frontend-cotune|--no-frontend-cotune] Main.hs\n"
+      + "       (or a bare module top, the ghc --make shape: Top beside Top.hs)\n"
           + "  Compile Haskell source to an executable JAR (target jvm-unknown-java25).\n"
           + "  -c (or -fno-link) compiles only: .hs -> .jstg -> .class plus\n"
           + "  Loader.check, with no :Main.main entry, no Main-pruning, and no\n"
@@ -876,8 +867,7 @@ public final class SourceDriver {
           + "  distinct files stay a usage error.\n"
           + "  GHC-namespaced flags (-d, -f, -W, -X single tokens), boolean\n"
           + "  -w/-cpp/-haddock/-no-hs-main/-static/-hide-all-packages/\n"
-          + "  -prof/-px/-threaded, joined -D/-U/-I/-i and lone\n"
-          + "  -I/-i/-D/-U/-RTS, -v<n>,\n"
+          + "  -prof/-px, joined -D/-U/-I/-i and lone -I/-i/-D/-U/-RTS, -v<n>,\n"
           + "  value-taking -package/-package-db/-main-is/-with-rtsopts/\n"
           + "  -outputdir/-odir/-hidir/-stubdir/-dumpdir/-ohi/-fplugin/\n"
           + "  -dinline-check/-optc/...\n"
@@ -888,22 +878,17 @@ public final class SourceDriver {
           + "  unknown option fails closed with exit 2.\n"
           + "  Profiling: -prof arms .prof attribution, -px arms -xc\n"
           + "  exception traces, -fprof-auto* arms per-binding scc codegen\n"
-          + "  attribution, -fno-prof* disarms last-wins, -threaded rides\n"
-          + "  verbatim (SMP is inherent to the scheduler), and\n"
+          + "  attribution, -fno-prof* disarms last-wins, and\n"
           + "  +RTS -p/-xc/-po ride in the RTS bracket (mapped onto\n"
           + "  -Dghcjvm.rts.prof/-Dghcjvm.rts.xc at launch). Invalid -p...\n"
           + "  spellings and malformed +RTS brackets fail closed with\n"
           + "  exit 2.\n"
-          + "  --pkg-cas-dir DIR (or GHC_JVM_PKG_CAS_DIR=DIR) selects the\n"
-          + "  content-addressed program cache directory explicitly; an\n"
-          + "  explicitly blank GHC_JVM_PKG_CAS_DIR disables the cache;\n"
-          + "  when both are unset the WO-P1 default owns the pipeline\n"
-          + "  through the output-adjacent .ghcjvm-pkg-cas sibling (never\n"
-          + "  /tmp, so read-only TMPDIR stays harmless). A verified hit\n"
-          + "  skips the compiler subprocess with byte-identical outputs,\n"
-          + "  an edited import deterministically misses, and a corrupt\n"
-          + "  entry fails closed. -fforce-recomp bypasses lookup for that\n"
-          + "  build while still repopulating the entry.\n"
+          + "  --pkg-cas-dir DIR (or GHC_JVM_PKG_CAS_DIR=DIR) enables the\n"
+          + "  content-addressed program cache: a verified cache hit skips\n"
+          + "  the compiler subprocess with byte-identical outputs, an\n"
+          + "  edited import deterministically misses, and a corrupt entry\n"
+          + "  fails closed. -fforce-recomp bypasses lookup for that build\n"
+          + "  while still repopulating the entry. Unset by default.\n"
           + "  --frontend-cotune (or GHC_JVM_FRONTEND_COTUNE=1) appends the W25\n"
           + "  selective passes -fdicts-strict -fspec-constr -flate-dmd-anal\n"
           + "  -funbox-small-strict-fields; --no-frontend-cotune (or\n"
