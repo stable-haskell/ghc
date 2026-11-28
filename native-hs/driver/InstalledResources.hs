@@ -92,7 +92,7 @@ expectedProfile =
 
 -- | Existing validator's immutable schema contract, not a generated golden.
 schemaSha256 :: String
-schemaSha256 = "28acda00391db9e195c5201fa640b32a423f1b4690c31374768de2cac6cffb11"
+schemaSha256 = "840136148b7124c029c24a406103bbae27c04aa0a3d91cf5877179ddf357c2fd"
 
 data DiscoveryInput = DiscoveryInput
   { explicitHome :: Maybe FilePath, environmentHome :: Maybe FilePath

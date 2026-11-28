@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Structured compiler data for normalized JSTG 2.2 (JSTG-V2 sections 3-9).
+-- | Structured compiler data for normalized JSTG 2.2/2.3 (JSTG-V2 sections 3-9).
 -- This decoder is NOT admission: callers retain bounded UTF-8 input,
 -- canonical/schema/profile/scope/table/representation validation through the
 -- existing FullValidation API. Nothing here executes or lowers a program.
@@ -117,8 +117,21 @@ bootArchiveAstEnvelope = AstEnvelope
   , envMaxWidth = 32768
   }
 
--- | Current pinned 2.2 only. All root fields are retained, either modeled or
--- explicitly opaque header data. Tables stay ordered lists, never lossy maps.
+-- | Accepts 2.2-draft and 2.3-draft only. All root fields are retained,
+-- either modeled or explicitly opaque header data. Tables stay ordered
+-- lists, never lossy maps.
+--
+-- Note [2.3-draft opt facts are validated and dropped]: the 2.3-draft
+-- binds-entry keys @tag_sig@, @one_shot@, @strictness@ and @cpr@ are
+-- advisory optimization facts owned by the Java intake (Reader) and the
+-- optimizer consumers. This envelope decoder is not an optimizer: it
+-- strictly validates their shapes (mirroring the pinned schema and the
+-- 2.3-only, fail-closed Reader rule -- facts on a 2.2-draft document
+-- refuse as unknown fields) and then drops them, so 2.3-draft documents
+-- decode to exactly the AST their fact-free projection would. Dropping
+-- validated facts is a sound fallback: no lowering decision reads them.
+-- Unknown versions, unknown binding keys and malformed fact values
+-- still refuse.
 readAstDoc :: JVal -> Either String AstDoc
 readAstDoc = readAstDocWithEnvelope defaultAstEnvelope
 
@@ -130,12 +143,12 @@ readAstDocWithEnvelope envelope value = do
   fields <- object "document" topKeys [] value
   format <- field "format" fields >>= string
   version <- field "version" fields >>= string
-  unless (format == "jstg" && version == "2.2-draft")
-    (Left "AST reader requires format jstg/version 2.2-draft")
+  unless (format == "jstg" && (version == "2.2-draft" || version == "2.3-draft"))
+    (Left "AST reader requires format jstg/version 2.2-draft or 2.3-draft")
   modFields <- field "module" fields >>= object "module" ["unit", "name"] []
   unit <- field "unit" modFields >>= nonempty
   modName <- field "name" modFields >>= nonempty
-  items <- field "bindings" fields >>= arrayOf readItem
+  items <- field "bindings" fields >>= arrayOf (readItem version)
   constructors <- field "constructors" fields >>= arrayOf readConstructor
   tycons <- field "tycons" fields >>= arrayOf readTycon
   externals <- field "externals" fields >>= arrayOf readExternal
@@ -285,14 +298,14 @@ readRep value = do
 readReps :: JVal -> Either String [AstRep]
 readReps = arrayOf readRep
 
-readItem :: JVal -> Either String AstItem
-readItem value = do
+readItem :: String -> JVal -> Either String AstItem
+readItem version value = do
   kind <- discriminator "kind" value
   case kind of
     "bind" -> do
       fields <- object "bind item" ["kind", "rec", "binds"] [] value
       rec <- field "rec" fields >>= boolean
-      binds <- field "binds" fields >>= arrayOf (readBind True)
+      binds <- field "binds" fields >>= arrayOf (readBind version True)
       groupSize rec binds
       Right (AstBindGroup rec binds)
     "string" -> do
@@ -300,10 +313,76 @@ readItem value = do
       AstString <$> (field "binder" fields >>= readBinder True) <*> (field "bytes" fields >>= hex Nothing)
     _ -> Left ("unknown binding item kind: " ++ kind)
 
-readBind :: Bool -> JVal -> Either String AstBind
-readBind top value = do
-  fields <- object "binding" ["binder", "rhs"] [] value
-  AstBind <$> (field "binder" fields >>= readBinder top) <*> (field "rhs" fields >>= readRhs)
+readBind :: String -> Bool -> JVal -> Either String AstBind
+readBind version top value = do
+  fields <- object "binding" ["binder", "rhs"] (optFactKeys version) value
+  checkOptFacts version fields
+  AstBind <$> (field "binder" fields >>= readBinder top)
+    <*> (field "rhs" fields >>= readRhs version)
+
+-- | Optional binds-entry keys by document version. The W17-1 2.3-draft
+-- optimization facts are advisory data owned by the Java intake and the
+-- optimizer consumers; older documents refuse them as unknown fields.
+optFactKeys :: String -> [String]
+optFactKeys version
+  | version == "2.3-draft" = ["tag_sig", "one_shot", "strictness", "cpr"]
+  | otherwise = []
+
+-- | Strict W17-1 fact validation, then drop (see Note [2.3-draft opt
+-- facts are validated and dropped]). Shapes mirror the pinned schema
+-- and the fail-closed Reader rule: 2.3-only, tag_sig/cpr enums,
+-- one_shot booleans and strictness tokens with one entry per closure
+-- formal on closure RHS only. The decoded 'AstBind' carries no fact
+-- fields: no lowering decision reads them.
+checkOptFacts :: String -> [(String, JVal)] -> Either String ()
+checkOptFacts version fields
+  | not (any (`elem` factKeys) (map fst fields)) = Right ()
+  | version /= "2.3-draft" =
+      Left "optimization facts (tag_sig/one_shot/strictness/cpr) need version 2.3-draft"
+  | otherwise = do
+      rhs <- field "rhs" fields
+      mapM_ (checkFact rhs) fields
+  where
+    factKeys = ["tag_sig", "one_shot", "strictness", "cpr"]
+    checkFact _ ("tag_sig", value) = enum tagSigValues value >> Right ()
+    checkFact _ ("cpr", value) = enum ["none", "flat_con"] value >> Right ()
+    checkFact entry ("one_shot", value) =
+      checkArgFacts "one_shot" entry value (\flag -> boolean flag >> Right ())
+    checkFact entry ("strictness", value) =
+      checkArgFacts "strictness" entry value (\tok -> enum ["S", "L", "A"] tok >> Right ())
+    checkFact _ _ = Right ()
+
+-- | Element-wise check plus the closure-arity coupling: the list must
+-- ride a closure RHS with exactly one entry per formal.
+checkArgFacts :: String -> JVal -> JVal -> (JVal -> Either String ()) -> Either String ()
+checkArgFacts key rhs value checkElt = do
+  items <- case value of
+    JArr entries -> Right entries
+    _ -> Left (key ++ " holds an array")
+  nargs <- case closureArity rhs of
+    Left _ -> Left (key ++ " needs a closure RHS")
+    Right count -> Right count
+  mapM_ checkElt items
+  unless (length items == nargs)
+    (Left (key ++ " has length " ++ show (length items)
+      ++ " but the closure has " ++ show nargs ++ " arguments"))
+
+-- | Closure formal count from the raw RHS value.
+closureArity :: JVal -> Either String Int
+closureArity (JObj rhsFields) = do
+  kind <- maybe (Left "expected kind") string (lookup "kind" rhsFields)
+  unless (kind == "closure") (Left "expected a closure RHS")
+  args <- maybe (Left "expected args") Right (lookup "args" rhsFields)
+  case args of
+    JArr formals -> Right (length formals)
+    _ -> Left "expected an args array"
+closureArity _ = Left "expected a closure RHS"
+
+-- | Pinned @optTagSig@ enum (schemas/jstg-v2.schema.json).
+tagSigValues :: [String]
+tagSigValues =
+  ["unknown", "whnf", "con_tag_1", "con_tag_2", "con_tag_3", "con_tag_4"
+  , "con_tag_5", "con_tag_6", "con_tag_7", "con_tag_8"]
 groupSize :: Bool -> [a] -> Either String ()
 groupSize rec binds = unless (not (null binds) && (rec || length binds == 1))
   (Left "binding group must be nonempty; nonrecursive group has exactly one binding")
@@ -318,8 +397,8 @@ ccsKinds, tickKinds :: [String]
 ccsKinds = ["current", "dont-care", "caf", "singleton"]
 tickKinds = ["prof", "hpc", "breakpoint", "source"]
 
-readRhs :: JVal -> Either String AstRhs
-readRhs value = do
+readRhs :: String -> JVal -> Either String AstRhs
+readRhs version value = do
   kind <- discriminator "kind" value
   case kind of
     "closure" -> do
@@ -328,7 +407,7 @@ readRhs value = do
       ccs <- field "ccs" fields >>= enum ccsKinds
       free <- field "free" fields >>= arrayOf (readIdent BindingEntity)
       args <- field "args" fields >>= arrayOf (readBinder False)
-      body <- field "body" fields >>= readExpr
+      body <- field "body" fields >>= readExpr version
       reps <- optionalField "type_reps" readReps fields
       deadEnd <- optionalField "dead_end" readDeadEnd fields
       Right (AstClosure update ccs free args body reps deadEnd)
@@ -342,8 +421,8 @@ readRhs value = do
       Right (AstConRhs ccs con args ticks)
     _ -> Left ("unknown rhs kind: " ++ kind)
 
-readExpr :: JVal -> Either String AstExpr
-readExpr value = do
+readExpr :: String -> JVal -> Either String AstExpr
+readExpr version value = do
   kind <- discriminator "e" value
   case kind of
     "app" -> do
@@ -370,22 +449,22 @@ readExpr value = do
       Right (AstOp op args reps tycon)
     "case" -> do
       f <- object "case" ["e", "scrut", "binder", "alt_type", "alts"] [] value
-      AstCase <$> (field "scrut" f >>= readExpr) <*> (field "binder" f >>= readBinder False)
-        <*> (field "alt_type" f >>= readAltType) <*> (field "alts" f >>= arrayOf readAlt)
-    "let" -> readLet AstLet value
-    "let-no-escape" -> readLet AstLetNoEscape value
+      AstCase <$> (field "scrut" f >>= readExpr version) <*> (field "binder" f >>= readBinder False)
+        <*> (field "alt_type" f >>= readAltType) <*> (field "alts" f >>= arrayOf (readAlt version))
+    "let" -> readLet version AstLet value
+    "let-no-escape" -> readLet version AstLetNoEscape value
     "tick" -> do
       f <- object "tick" ["e", "tick", "body"] [] value
-      AstTick <$> (field "tick" f >>= enum tickKinds) <*> (field "body" f >>= readExpr)
+      AstTick <$> (field "tick" f >>= enum tickKinds) <*> (field "body" f >>= readExpr version)
     _ -> Left ("unknown expression tag: " ++ kind)
 
-readLet :: (Bool -> [AstBind] -> AstExpr -> AstExpr) -> JVal -> Either String AstExpr
-readLet constructor value = do
+readLet :: String -> (Bool -> [AstBind] -> AstExpr -> AstExpr) -> JVal -> Either String AstExpr
+readLet version constructor value = do
   f <- object "let" ["e", "rec", "binds", "body"] [] value
   rec <- field "rec" f >>= boolean
-  binds <- field "binds" f >>= arrayOf (readBind False)
+  binds <- field "binds" f >>= arrayOf (readBind version False)
   groupSize rec binds
-  constructor rec binds <$> (field "body" f >>= readExpr)
+  constructor rec binds <$> (field "body" f >>= readExpr version)
 readArg :: JVal -> Either String AstArg
 readArg (JObj [("var", value)]) = AstVar <$> readIdent BindingEntity value
 readArg (JObj [("lit", value)]) = AstLitArg <$> readLiteral value
@@ -462,8 +541,8 @@ readAltType value = do
       f <- object "primitive alternative" ["t", "rep"] [] value
       PrimAlt <$> (field "rep" f >>= readRep)
     _ -> Left ("unknown alternative type: " ++ kind)
-readAlt :: JVal -> Either String AstAlt
-readAlt value = do
+readAlt :: String -> JVal -> Either String AstAlt
+readAlt version value = do
   f <- object "alternative" ["con", "binders", "rhs"] [] value
   conValue <- field "con" f
   kind <- discriminator "c" conValue
@@ -476,7 +555,7 @@ readAlt value = do
       cf <- object "literal alternative" ["c", "lit"] [] conValue
       LitAlt <$> (field "lit" cf >>= readLiteral)
     _ -> Left ("unknown alternative constructor: " ++ kind)
-  AstAlt con <$> (field "binders" f >>= arrayOf (readBinder False)) <*> (field "rhs" f >>= readExpr)
+  AstAlt con <$> (field "binders" f >>= arrayOf (readBinder False)) <*> (field "rhs" f >>= readExpr version)
 
 readConstructor :: JVal -> Either String AstConstructor
 readConstructor value = do

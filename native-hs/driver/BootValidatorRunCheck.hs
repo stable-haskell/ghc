@@ -119,7 +119,7 @@ envPrefix = ["-i", "LC_ALL=C", "PATH=/usr/bin:/bin"]
 -- | Independent transcription of the pinned --version line (mirrors
 -- the contract check's transcription, not process output).
 versionLine :: String
-versionLine = "ghcjvm-validator-cli 1.0.0 contract schema=jstg-v2.schema.json@28acda00391db9e195c5201fa640b32a423f1b4690c31374768de2cac6cffb11 engine=ghcjvm.validator/1.0.0"
+versionLine = "ghcjvm-validator-cli 1.0.0 contract schema=jstg-v2.schema.json@840136148b7124c029c24a406103bbae27c04aa0a3d91cf5877179ddf357c2fd engine=ghcjvm.validator/1.0.0"
 
 completeDrain :: [Word8] -> DrainOutcome
 completeDrain kept = DrainOutcome

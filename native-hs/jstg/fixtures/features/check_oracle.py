@@ -26,7 +26,7 @@ REFERENCE_SHA = {
     "docs/spec/JSTG-V2.md": "12a21e7920deb8ac007784e755b82560679b92a1c82184c50378e3adb7e2d030",
     "jstg2/validate.py": "2d9e25c7826833dabe9cc07d921200334ae73f6b49c750983c7d79cc693f2a96",
     "jstg2/header.py": "9666d45b29642fd8e19168cacbe28accc45ec0a94274dcc581b0cb32b25ac337",
-    "schemas/jstg-v2.schema.json": "28acda00391db9e195c5201fa640b32a423f1b4690c31374768de2cac6cffb11",
+    "schemas/jstg-v2.schema.json": "840136148b7124c029c24a406103bbae27c04aa0a3d91cf5877179ddf357c2fd",
 }
 FEATURES = ["bignat", "ffi", "prim-call", "profiling", "rubbish", "ticks", "vec"]
 

@@ -77,7 +77,7 @@ expectedLocal = AstIdent BindingEntity Nothing Nothing "v" "x" Nothing (Just 0)
 expectedGlobal = AstIdent BindingEntity (Just "main") (Just "Main") "v" "worker" Nothing Nothing
 
 vectors :: [(String, Bool)]
-vectors = literalVectors ++ expressionVectors ++ refusalVectors ++ identityVectors ++ boundaryVectors
+vectors = literalVectors ++ expressionVectors ++ refusalVectors ++ versionGateVectors ++ identityVectors ++ boundaryVectors
   ++ [ ("closure-optional-presence", case (readClosure closure, readClosure (set "type_reps" (texts []) (set "dead_end" (JBool True) closure))) of
           (Right AstClosure {closureTypeReps = Nothing, closureDeadEnd = Nothing},
             Right AstClosure {closureTypeReps = Just [], closureDeadEnd = Just True}) -> True
@@ -179,6 +179,43 @@ refusalVectors = [("refuse-" ++ name, isLeft (readAstDoc value)) | (name, value)
     [("unknown-kind", set "kind" (JStr "future") closure), ("missing-body", dropKey "body" closure)
     , ("false-dead-end", set "dead_end" (JBool False) closure), ("bad-update", set "update" (JStr "unknown") closure)]]
   where base = document litExpr
+
+-- | Version-gate triad for the 2.3-draft admission (see Note [2.3-draft
+-- opt facts are validated and dropped] in Jstg.Ast): fact-free 2.3-draft
+-- documents decode to the same body as 2.2-draft; well-shaped 2.3-draft
+-- opt facts validate and drop to exactly the fact-free projection;
+-- malformed facts, facts on 2.2-draft and unknown versions refuse.
+versionGateVectors :: [(String, Bool)]
+versionGateVectors =
+  [ ("version-2.3-draft-admits-fact-free-document", case (readAstDoc (document litExpr), readAstDoc version23) of
+      (Right two2, Right two3) -> astVersion two3 == "2.3-draft" && astItems two2 == astItems two3
+      _ -> False)
+  , ("version-2.4-draft-refused", isLeft (readAstDoc (set "version" (JStr "2.4-draft") (document litExpr))))
+  , ("opt-fact-key-refused-2.2-draft", isLeft (readAstDoc (factDoc "2.2-draft" factEntry)))
+  , ("opt-facts-2.3-validated-and-dropped", case (readAstDoc (factDoc "2.3-draft" binding2), readAstDoc (factDoc "2.3-draft" (fullFacts binding2))) of
+      (Right plain, Right withFacts) -> astItems plain == astItems withFacts
+      _ -> False)
+  , ("opt-fact-bad-tag-sig-refused", isLeft (readAstDoc (factDoc "2.3-draft" (set "tag_sig" (JStr "bogus") binding2))))
+  , ("opt-fact-bad-cpr-refused", isLeft (readAstDoc (factDoc "2.3-draft" (set "cpr" (JStr "flat") binding2))))
+  , ("opt-fact-one-shot-non-bool-refused", isLeft (readAstDoc (factDoc "2.3-draft" (set "one_shot" (JArr [JBool True, JStr "x"]) binding2))))
+  , ("opt-fact-strictness-token-refused", isLeft (readAstDoc (factDoc "2.3-draft" (set "strictness" (JArr [JStr "S", JStr "Q"]) binding2))))
+  , ("opt-fact-arity-mismatch-refused", isLeft (readAstDoc (factDoc "2.3-draft" (set "strictness" (JArr [JStr "S"]) binding2))))
+  , ("opt-fact-one-shot-on-con-rhs-refused", isLeft (readAstDoc (factDoc "2.3-draft" (set "one_shot" (JArr []) conBinding))))
+  ]
+  where
+    version23 = set "version" (JStr "2.3-draft") (document litExpr)
+    closure2 = set "args" (JArr [binder False local, binder False local]) closure
+    binding2 = set "rhs" closure2 binding
+    conRhs = obj [("kind", JStr "con"), ("ccs", JStr "caf"), ("con", conId), ("args", JArr [varArg])]
+    conBinding = obj [("binder", binder True global), ("rhs", conRhs)]
+    fullFacts entry = set "tag_sig" (JStr "whnf")
+      (set "one_shot" (JArr [JBool True, JBool False])
+      (set "strictness" (JArr [JStr "S", JStr "L"])
+      (set "cpr" (JStr "none") entry)))
+    factEntry = set "tag_sig" (JStr "whnf") binding
+    factDoc version entry = set "bindings"
+      (JArr [obj [("kind", JStr "bind"), ("rec", JBool False), ("binds", JArr [entry])]])
+      (set "version" (JStr version) (document litExpr))
 
 identityVectors :: [(String, Bool)]
 identityVectors =

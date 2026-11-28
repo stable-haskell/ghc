@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Closed structural checker for schemas/jstg-v2.schema.json, SHA256
--- 28acda00391db9e195c5201fa640b32a423f1b4690c31374768de2cac6cffb11.
+-- 840136148b7124c029c24a406103bbae27c04aa0a3d91cf5877179ddf357c2fd.
 -- The caller binds those exact schema bytes before passing the parsed schema
 -- first, then the document. This module does not hash bytes, check canonical
 -- JSON, validate the profile/header contract, or implement semantic V3--V9.
@@ -281,7 +281,8 @@ countTask task (Count original observer) =
 
 
 -- Diagnostic-only recognition of the COMPLETE two local schema fragments in
--- caller-bound 28acda00. No schema/doc paths, pending worklists or document subtrees are
+-- caller-bound 840136148b7124c029c24a406103bbae27c04aa0a3d91cf5877179ddf357c2fd.
+-- No schema/doc paths, pending worklists or document subtrees are
 -- walked. Matching inspects this bounded fixed schema fragment; the document
 -- lookup is only its immediate body/e fields. Object-field order is irrelevant.
 --
@@ -318,6 +319,9 @@ schemaRef name = JObj [("$ref", JStr ("#/$defs/" ++ name))]
 -- Exact diagnostic signatures, NOT alternate schemas used for validation.
 -- Their only effect is selecting a counter bucket in Count mode. Tests take
 -- the corresponding fragments independently from the caller's bound schema.
+-- The let signature carries the pinned schema's 2.3-draft opt-fact
+-- properties (tag_sig, one_shot, strictness, cpr) so the fragment stays
+-- COMPLETE under the W17-1 schema; values are never read here.
 letBodySchema :: JVal
 letBodySchema = JObj
   [("type", JStr "object"), ("additionalProperties", JBool False)
@@ -328,7 +332,9 @@ letBodySchema = JObj
     ,("binds", JObj [("type", JStr "array"), ("minItems", JNum "1")
       ,("items", JObj [("type", JStr "object"), ("additionalProperties", JBool False)
         ,("required", JArr (map JStr ["binder", "rhs"]))
-        ,("properties", JObj [("binder", schemaRef "binder"), ("rhs", schemaRef "rhs")])])])
+        ,("properties", JObj [("binder", schemaRef "binder"), ("rhs", schemaRef "rhs")
+          ,("tag_sig", schemaRef "optTagSig"), ("one_shot", schemaRef "optOneShot")
+          ,("strictness", schemaRef "optStrictness"), ("cpr", schemaRef "optCpr")])])])
     ,("body", schemaRef "expr")])]
 
 tickBodySchema :: JVal

@@ -3,7 +3,7 @@
 `validateSchema :: JVal -> JVal -> Verdict` takes the schema first, then the
 document. The production caller must bind the exact read-only
 `schemas/jstg-v2.schema.json` bytes, SHA256
-`28acda00391db9e195c5201fa640b32a423f1b4690c31374768de2cac6cffb11`.
+`840136148b7124c029c24a406103bbae27c04aa0a3d91cf5877179ddf357c2fd`.
 The checker uses the existing JSON AST and `Validate.Verdict`, with base only.
 Canonical JSON decoding and the independent header/profile and semantic
 contracts remain separate admission requirements. No full native admission or

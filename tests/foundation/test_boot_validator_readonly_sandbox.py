@@ -326,7 +326,7 @@ class BootValidatorReadOnlySandboxTests(unittest.TestCase):
         expected_line = (
             "ghcjvm-validator-cli 1.0.0 contract "
             "schema=jstg-v2.schema.json@"
-            "28acda00391db9e195c5201fa640b32a423f1b4690c31374768de2cac6cffb11 "
+            "840136148b7124c029c24a406103bbae27c04aa0a3d91cf5877179ddf357c2fd "
             "engine=ghcjvm.validator/1.0.0\n"
         ).encode("ascii")
         source = POLICY_SOURCE.read_text(encoding="utf-8")

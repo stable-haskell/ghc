@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Reference-dispatch regression, not a replacement schema oracle.
--- Caller binds SCHEMA to 28acda00 and two real pinned-producer documents.
+-- Caller binds SCHEMA to 840136148b7124c029c24a406103bbae27c04aa0a3d91cf5877179ddf357c2fd
+-- and two real pinned-producer documents.
 -- The original F O0 pair (cad3d194/9cde0bbb, upstream-int8 worktree) is
 -- absent here; the caller substitutes retained boot-corpus producer docs and
 -- records their hashes at invocation. Their expected Pass comes from the

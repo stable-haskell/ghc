@@ -25,7 +25,7 @@ from jvm_sandbox import launch, native_inputs
 
 CORPUS = Path(__file__).resolve().parent
 SCHEMA = ROOT / "schemas/jstg-v2.schema.json"
-SCHEMA_SHA = "28acda00391db9e195c5201fa640b32a423f1b4690c31374768de2cac6cffb11"
+SCHEMA_SHA = "840136148b7124c029c24a406103bbae27c04aa0a3d91cf5877179ddf357c2fd"
 VALIDATOR_SHA = "2d9e25c7826833dabe9cc07d921200334ae73f6b49c750983c7d79cc693f2a96"
 ACTUAL_SHA = "ae55452f2c9376f21a24ec166ce9cc10bfc5458bec077ed737473bf4a69e248c"
 REAL = [

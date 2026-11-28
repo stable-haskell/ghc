@@ -9,7 +9,7 @@
 --
 -- Pinned contract (code-evident from jvm/compiler and jvm/validator):
 -- engine ghcjvm.validator 1.0.0, schema jstg-v2.schema.json at the SHA
--- below, CLI "ghcjvm-validator-cli 1.0.0", versions 2.0/2.1/2.2-draft.
+-- below, CLI "ghcjvm-validator-cli 1.0.0", versions 2.0/2.1/2.2-draft/2.3-draft.
 -- The CLI prints exactly one tab-separated line per document in argument
 -- order: "VALID <doc>" or "REFUSED <doc> <rule> <path> <message>", with
 -- backslash, tab, LF and CR escaped. Exit 0 means every document valid,
@@ -52,7 +52,7 @@ pinnedContract java deadline = CliContract
   , cliEngine = "ghcjvm.validator"
   , cliEngineVersion = "1.0.0"
   , cliSchemaId = "jstg-v2.schema.json"
-  , cliSchemaSha256 = "28acda00391db9e195c5201fa640b32a423f1b4690c31374768de2cac6cffb11"
+  , cliSchemaSha256 = "840136148b7124c029c24a406103bbae27c04aa0a3d91cf5877179ddf357c2fd"
   }
 
 -- | One parsed result line. Only the first finding per document is

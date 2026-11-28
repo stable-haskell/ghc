@@ -4,7 +4,7 @@
 --
 -- Usage: CanonicalDepthCheck SCHEMA RETAINED_DOCUMENT
 -- The caller binds the exact pinned schema and original-source/O0/FE830
--- Schema SHA256 28acda00391db9e195c5201fa640b32a423f1b4690c31374768de2cac6cffb11; byte identity is caller-owned.
+-- Schema SHA256 840136148b7124c029c24a406103bbae27c04aa0a3d91cf5877179ddf357c2fd; byte identity is caller-owned.
 -- document abb487865619018382df0b11c324c04903e98e6cc600b65fd6c7d5d3522ebb75.
 -- This program owns no hash implementation, UTF-8 byte decoder, validator,
 -- parser fork, oracle, or fallback. Strict UTF-8 decoding and byte limits are

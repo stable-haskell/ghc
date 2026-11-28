@@ -2,7 +2,9 @@
 # Structured normalized JSTG reader
 
 `Jstg.Ast.readAstDoc :: JVal -> Either String AstDoc` reads compiler data
-for the current pinned `jstg` / `2.2-draft` document. This new module has no
+for the current pinned `jstg` / `2.2-draft` and `2.3-draft` documents
+(2.3-draft opt facts validate and drop; see the Note in `Jstg.Ast`).
+This new module has no
 consumer yet. It does not replace `Jstg.Model`, `Gate`, `FullValidation`, or
 the installed pipeline, and it does not establish admission or executable
 backend support.
@@ -46,7 +48,7 @@ narrower admitted corpus. Infinite/lazy-invalid Haskell values are not input.
 
 Explicitly unsupported here: older 2.0/2.1 documents, future document versions,
 new expression/operation/literal tags, and undeclared modeled fields. This is
-a pinned 2.2 data-reader slice, not a replacement compatibility claim.
+a pinned 2.2/2.3 data-reader slice, not a replacement compatibility claim.
 
 `AstCheck.hs` contains synthetic shape, identity, order, optional-presence,
 literal and resource-defense controls. Some vectors deliberately fail whole
