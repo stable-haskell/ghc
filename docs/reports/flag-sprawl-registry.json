@@ -11602,31 +11602,31 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 915,
+          "line": 949,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1566,
+          "line": 1600,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1589,
+          "line": 1623,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2041,
+          "line": 2075,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2549,
+          "line": 2583,
           "role": "mention",
           "detail": "mention"
         },
@@ -20334,13 +20334,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 430,
+          "line": 436,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 492,
+          "line": 498,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -25168,13 +25168,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 431,
+          "line": 437,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 493,
+          "line": 499,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -25478,7 +25478,7 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 446,
+          "line": 480,
           "role": "override",
           "detail": "-D=true"
         },
@@ -26250,7 +26250,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 139,
+          "line": 145,
           "role": "override",
           "detail": "-D=true"
         },
@@ -26274,13 +26274,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/ResultWrappedTmcPass.java",
-          "line": 1208,
+          "line": 1269,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/ResultWrappedTmcPass.java",
-          "line": 1213,
+          "line": 1274,
           "role": "read",
           "detail": "System.getProperty=false"
         },

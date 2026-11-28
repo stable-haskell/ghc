@@ -1963,6 +1963,71 @@
       "started_at": "2026-11-29T00:34:59.232439+09:00",
       "status": "completed",
       "track_id": "pkgcas-v2-distributed"
+    },
+    {
+      "actual_min": 18,
+      "completed_at": "2026-11-29T01:27:01.467390+09:00",
+      "delta_min": -12,
+      "est_min": 30,
+      "notes": "b517ddc52: hoist ResultWrappedTmcPass setup + identical-ref return on no-op + typecheck/codeGen -O2 triad (14 tests OK)",
+      "ratio": 0.6,
+      "resource_class": "M",
+      "slice_id": "result-wrapped-tmc-o2",
+      "started_at": "2026-11-29T01:09:01.467390+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 12,
+      "completed_at": "2026-11-29T01:27:01.495975+09:00",
+      "delta_min": -33,
+      "est_min": 45,
+      "notes": "9e83ac75a: fix ghc_jvm installed-prefix crash outside git checkouts + triad (OK)",
+      "ratio": 0.27,
+      "resource_class": "M",
+      "slice_id": "installed-prefix-testsuite-e2e",
+      "started_at": "2026-11-29T01:15:01.495975+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 27,
+      "completed_at": "2026-11-29T01:27:01.525343+09:00",
+      "delta_min": -18,
+      "est_min": 45,
+      "notes": "e0ac6fcfd: -jN single-emission target finalization + manifest-first fixed-timestamp jars (-j1 == -j8 SHA-256, 19 tests OK)",
+      "ratio": 0.6,
+      "resource_class": "M",
+      "slice_id": "reproducible-jn-driver",
+      "started_at": "2026-11-29T01:00:01.525343+09:00",
+      "status": "completed",
+      "track_id": "pkgcas-v2-distributed"
+    },
+    {
+      "actual_min": 9,
+      "completed_at": "2026-11-29T01:27:01.553968+09:00",
+      "delta_min": -36,
+      "est_min": 45,
+      "notes": "9837d4177: unzip-and-run dbroot relocatable bundle packager + zero-Python reloc-A->reloc-B triad (13 tests OK)",
+      "ratio": 0.2,
+      "resource_class": "M",
+      "slice_id": "dist-relocatable-archives",
+      "started_at": "2026-11-29T01:18:01.553968+09:00",
+      "status": "completed",
+      "track_id": "release-distribution"
+    },
+    {
+      "actual_min": 31,
+      "completed_at": "2026-11-29T01:27:01.582810+09:00",
+      "delta_min": -59,
+      "est_min": 90,
+      "notes": "fe651a3ea+313c69786: representative NoFib-114 live parity on llvm-pb/wasmgc + addIntC#/subIntC# carry-pair fix + thunk-sieve promotion",
+      "ratio": 0.34,
+      "resource_class": "H",
+      "slice_id": "mb-canon-nofib114",
+      "started_at": "2026-11-29T00:56:01.582810+09:00",
+      "status": "completed",
+      "track_id": "mstg-multibackend"
     }
   ],
   "schema": "estimate-calibration.v1"

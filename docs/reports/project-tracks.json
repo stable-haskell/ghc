@@ -353,7 +353,9 @@
         "pixel-desugar-streamfold-o2: hoist StreamFoldFusionPass setup + deSugar/codeGen -O2 triad (2c2c03c24, est 45m / actual 19m, 2026-11-28)",
         "retire-legacy-custom-runner: retire custom run_full_testsuite_matrix CLI runner (INV-QUAL-006) + triad (c31086938, est 45m / actual 26m, 2026-11-29)",
         "upstream-runtests-ways-e2e: ghc_testsuite_run ways (normal/opt/O2) + target_wrapper + triad (c6d2ea162, est 45m / actual 27m, 2026-11-29)",
-        "upstream-runtests-adapter-probe: delegate jar-prefix runtests probing & TEST_HC through adapter + triad (26bcf99d0, est 30m / actual 16m, 2026-11-29)"
+        "upstream-runtests-adapter-probe: delegate jar-prefix runtests probing & TEST_HC through adapter + triad (26bcf99d0, est 30m / actual 16m, 2026-11-29)",
+        "result-wrapped-tmc-o2: hoist ResultWrappedTmcPass setup & ref-identity on no-op (b517ddc52, est 30m / actual 18m, 2026-11-29)",
+        "installed-prefix-testsuite-e2e: fix ghc_jvm installed-prefix crash outside git checkouts (9e83ac75a, est 45m / actual 12m, 2026-11-29)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -390,7 +392,7 @@
       "priority": "P1"
     },
     {
-      "blocker": "Execute the exact same canonical .hs sources across all 35 suite + NoFib cells per INV-TEST-004 to un-quarantine PERF-DASHBOARD columns.",
+      "blocker": "Close remaining mb-dotnet (.NET 10 full 35/35 + NoFib-114 live parity; collatz $wgo$fiber CLR StackOverflow next)",
       "checks": [
         "make check-multibackend",
         "python3 -m unittest tests.foundation.test_canonical_multibackend_phase3"
@@ -411,7 +413,8 @@
         "mb-native-wasmgc-wordarith: Direct Native ARM64/x86_64 28-primop Word/Word64/Int64 family + ARM64 remInt# MSUB fix + 23/23 tier2 triad (6f9f3cb48, est 60m / actual 48m, 2026-11-28)",
         "mb-native-wasmgc-bitops: Direct Native ARM64+x86_64+WasmGC popCnt/clz/ctz/byteSwap + rt.print_u64 fix (80106a0da, est 60m / actual 32m, 2026-11-28)",
         "mb-native-wasmgc-spectral-fp: Direct Native ARM64+x86_64 + WasmGC Double# spectral parity (61828216f, est 60m / actual 50m, 2026-11-28)",
-        "mb-native-wasmgc-arrays: Direct Native ARM64+x86_64 + WasmGC ByteArray#/MutableByteArray# parity + triad (86fd4cdcf, est 60m / actual 27m, 2026-11-28)"
+        "mb-native-wasmgc-arrays: Direct Native ARM64+x86_64 + WasmGC ByteArray#/MutableByteArray# parity + triad (86fd4cdcf, est 60m / actual 27m, 2026-11-28)",
+        "mb-canon-nofib114: representative NoFib-114 live parity on llvm-pb/wasmgc + carry-pair fix (fe651a3ea, 313c69786, est 90m / actual 31m, 2026-11-29)"
       ],
       "engine_pct": 99,
       "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2",
@@ -424,23 +427,15 @@
       ],
       "missing_to_100": [
         {
-          "id": "mb-canon-nofib114",
-          "title": "Canonical .hs live execution across NoFib-114 (LLVM+CLR+WasmGC)",
-          "state": "IN_FLIGHT",
-          "resource_class": "H",
-          "est_min": 90,
-          "dep": "mb-canon-suite35"
-        },
-        {
           "id": "mb-dotnet",
           "title": ".NET 10 full 35/35 + NoFib-114 qualification",
           "state": "IN_FLIGHT",
           "resource_class": "M",
           "est_min": 30,
-          "dep": "mb-canon-nofib114"
+          "dep": "none"
         }
       ],
-      "prod_pct": 92,
+      "prod_pct": 96,
       "sources": [
         "native-hs/canonical-multibackend",
         "native-hs/cil-writer",
@@ -578,9 +573,10 @@
         "python3 -m unittest tests/foundation/test_ghcd_install_cutover_triad.py"
       ],
       "delivered": [
-        "Goal 0036 drop-in prefix installer (scripts/install_dropin_toolchain.sh) for ghc/ghc-pkg/cabal/hls/ghcd"
+        "Goal 0036 drop-in prefix installer (scripts/install_dropin_toolchain.sh) for ghc/ghc-pkg/cabal/hls/ghcd",
+        "dist-relocatable-archives: unzip-and-run dbroot relocatable bundle & zero-Python verifier (9837d4177, est 45m / actual 9m, 2026-11-29)"
       ],
-      "engine_pct": 0,
+      "engine_pct": 25,
       "evidence": "TODO.md High-Fidelity Packaging & Multi-Platform Distribution + Goal 0036 drop-in prefix installer",
       "id": "release-distribution",
       "invariants": [
@@ -590,43 +586,35 @@
       "missing_to_100": [
         {
           "dep": "none",
-          "id": "dist-relocatable-archives",
-          "state": "DEP_GATED",
-          "title": "Mostly-static relocatable unzip-and-run archives (macOS, Linux, Windows)",
-          "resource_class": "M",
-          "est_min": 45
-        },
-        {
-          "dep": "dist-relocatable-archives",
           "id": "dist-ghcup-channel",
-          "state": "DEP_GATED",
+          "state": "READY_PARALLEL",
           "title": "Verified ghcup YAML metadata channel for drop-in ghc/cabal/hls",
           "resource_class": "L",
           "est_min": 25
         },
         {
-          "dep": "dist-relocatable-archives",
+          "dep": "none",
           "id": "dist-deb-rpm-repos",
-          "state": "DEP_GATED",
+          "state": "READY_PARALLEL",
           "title": "Signed Debian (.deb/APT) and RPM (.rpm/DNF) repositories + ghcd user service",
           "resource_class": "M",
           "est_min": 60
         },
         {
-          "dep": "dist-relocatable-archives",
+          "dep": "none",
           "id": "dist-windows-macos-installers",
-          "state": "DEP_GATED",
+          "state": "READY_PARALLEL",
           "title": "Windows .msi/winget + macOS Homebrew/notarized .pkg + Nix/OCI + SLSA/SBOM provenance",
           "resource_class": "M",
           "est_min": 60
         }
       ],
-      "prod_pct": 0,
+      "prod_pct": 25,
       "sources": [
         "scripts/install_dropin_toolchain.sh",
         "goals/0036-drop-in-stock-toolchain-ghc-cabal-hls.md"
       ],
-      "status": "UNSTARTED",
+      "status": "ACTIVE",
       "title": "Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, Windows/macOS, Nix/OCI)",
       "depends_on": [
         "stackage-conformance",
@@ -1026,7 +1014,8 @@
         "relocatable-dbroot-unit-stores: ${dbroot}-relocatable unit stores & bootlib metadata + triad (4058aef69, est 45m / actual 10m, 2026-11-28)",
         "reproducible-jn-determinism: honor --jobs canonical parallel wave checker (-N8 == -N1 digests) + triad (03d0eb5ec, est 60m / actual 37m, 2026-11-28)",
         "reproducible-pkgcas-jn: wire -jN deterministic emission into PkgCasBundle & DeclSccCachePar + triad (71c251705, est 45m / actual 22m, 2026-11-28)",
-        "pkgcas-v2-remote-e2e: end-to-end signed replica pull & SLSA attestation check + triad (13beb3eec, est 30m / actual 12m, 2026-11-29)"
+        "pkgcas-v2-remote-e2e: end-to-end signed replica pull & SLSA attestation check + triad (13beb3eec, est 30m / actual 12m, 2026-11-29)",
+        "reproducible-jn-driver: bit-for-bit -j1==-j8 driver/jar finalization & fixed timestamps (e0ac6fcfd, est 45m / actual 27m, 2026-11-29)"
       ],
       "missing_to_100": [],
       "sources": [
