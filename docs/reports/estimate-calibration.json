@@ -806,6 +806,58 @@
       "started_at": "2026-11-28T07:34:55+09:00",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 76,
+      "completed_at": "2026-11-28T08:37:45+09:00",
+      "delta_min": -164,
+      "est_min": 240,
+      "notes": "prof/profasm/profthreaded end-to-end ways + triad",
+      "ratio": 0.32,
+      "resource_class": "X",
+      "slice_id": "ccs-prof-ways",
+      "started_at": "2026-11-28T07:21:50+09:00",
+      "status": "completed",
+      "track_id": "ccs-profiling"
+    },
+    {
+      "actual_min": 86,
+      "completed_at": "2026-11-28T09:00:37+09:00",
+      "delta_min": 41,
+      "est_min": 45,
+      "notes": "CostCentreStack frame-path + ThunkUpdate + CcsProfFrameWireCheck",
+      "ratio": 1.91,
+      "resource_class": "M",
+      "slice_id": "ccs-prof-frame-wire",
+      "started_at": "2026-11-28T07:34:06+09:00",
+      "status": "completed",
+      "track_id": "ccs-profiling"
+    },
+    {
+      "actual_min": 84,
+      "completed_at": "2026-11-28T09:01:07+09:00",
+      "delta_min": -6,
+      "est_min": 90,
+      "notes": "Stackage Wave 5 driver + pixel facet + Diff-1.0.2 triad",
+      "ratio": 0.93,
+      "resource_class": "M",
+      "slice_id": "stackage-wave5",
+      "started_at": "2026-11-28T07:36:47+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 40,
+      "completed_at": "2026-11-28T09:01:32+09:00",
+      "delta_min": 10,
+      "est_min": 30,
+      "notes": "P0 WO-P1 zero-/tmp default-on cutover (14/14 triad)",
+      "ratio": 1.33,
+      "resource_class": "M",
+      "slice_id": "pkgcas-p1-default",
+      "started_at": "2026-11-28T07:34:56+09:00",
+      "status": "completed",
+      "track_id": "zero-io-pkg-cas"
     }
   ],
   "schema": "estimate-calibration.v1"

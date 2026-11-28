@@ -42,7 +42,7 @@
       "priority": "DONE"
     },
     {
-      "blocker": "Push CostCentreStack through the IR/RTS frame path and restore ThunkUpdate so -xc traces and .prof reports are real.",
+      "blocker": "Complete: CCS frame wiring and prof/profasm/profthreaded ways landed (eae522e6c, 222c25065).",
       "checks": [
         "make check-rts",
         "python3 -m unittest tests.rts.test_ccs_stacks"
@@ -53,9 +53,11 @@
         "CCS design ADR accepted",
         "WO-CCS-PROF-SLICE1: runtime CostCentreStack, -xc traces, and .prof emitter (8a00c36a7)",
         "Wire -prof/-fprof-auto/-xc CLI flags via DriverPhaseHooks (dd41d2429)",
-        "ccs-qual-corpus: CCS/-xc/.prof qualified on flagship corpus builds (est 25m / actual 28m, 2026-11-27)"
+        "ccs-qual-corpus: CCS/-xc/.prof qualified on flagship corpus builds (est 25m / actual 28m, 2026-11-27)",
+        "ccs-prof-frame-wire: CostCentreStack frame-path + ThunkUpdate attribution wired (eae522e6c) (est 45m / actual 86m, 2026-11-28)",
+        "ccs-prof-ways: prof/profasm/profthreaded testsuite ways unblocked end-to-end (222c25065) (est 240m / actual 76m, 2026-11-28)"
       ],
-      "engine_pct": 90,
+      "engine_pct": 100,
       "evidence": "Zero-byte CID + JFR 199/199 + CostCentreStack/-xc/.prof (8a00c36a7) + frontend wire (dd41d2429) + ccs-qual-corpus",
       "id": "ccs-profiling",
       "invariants": [
@@ -63,37 +65,20 @@
         "INV-QUAL-002",
         "INV-QUAL-003"
       ],
-      "missing_to_100": [
-        {
-          "id": "ccs-prof-frame-wire",
-          "title": "Wire CostCentreStack through IR/RTS frame path & restore ThunkUpdate",
-          "state": "READY_PARALLEL",
-          "resource_class": "M",
-          "est_min": 45,
-          "dep": "none"
-        },
-        {
-          "id": "ccs-prof-ways-matrix",
-          "title": "Run prof/prof_hb testsuite ways & verify -xc/.prof reports",
-          "state": "DEP_GATED",
-          "resource_class": "X",
-          "est_min": 90,
-          "dep": "ccs-prof-frame-wire"
-        }
-      ],
-      "prod_pct": 75,
+      "missing_to_100": [],
+      "prod_pct": 100,
       "sources": [
         "native-hs/probes",
         "jvm/rts"
       ],
-      "status": "ACTIVE",
+      "status": "DONE",
       "title": "Cost-Centre Stacks (CCS), -prof Ways, and Causal Laziness JFR Telemetry",
       "depends_on": [
         "done-core-jvm-rts",
         "ghcd-daemon"
       ],
       "short_title": "CCS & -prof Ways",
-      "priority": "P2"
+      "priority": "DONE"
     },
     {
       "blocker": "None \u2014 PureTH 100/100 complete (default-on in driver with opt-out).",
@@ -134,7 +119,7 @@
       "priority": "DONE"
     },
     {
-      "blocker": "Land the WO-P1 zero-/tmp PATH=\"\" unified driver cutover, then delete -dynamic-too.",
+      "blocker": "Complete: WO-P1 zero-/tmp default-on cutover landed (16f0697ee).",
       "checks": [
         "make check-pkg-cas",
         "make check-driver"
@@ -147,9 +132,10 @@
         "WO-P1 zero-/tmp PATH=\"\" unified driver cutover Slice 6 (ed890ea26)",
         "NativeHsCpp vs clang -E -traditional differential oracle (c3c94d951)",
         "pkgcas-dynamic-too: prebuilt .pkg-cas unit loader; -dynamic-too deleted (est 45m / actual 26m, 2026-11-27)",
-        "pkgcas-cpp-ci: NativeHsCpp-vs-clang CI gate for .pkg-cas projection (est 25m / actual 16m, 2026-11-27)"
+        "pkgcas-cpp-ci: NativeHsCpp-vs-clang CI gate for .pkg-cas projection (est 25m / actual 16m, 2026-11-27)",
+        "pkgcas-p1-default: WO-P1 zero-/tmp in-memory/.pkg-cas cutover default-on (16f0697ee, 14/14 triad) (est 30m / actual 40m, 2026-11-28)"
       ],
-      "engine_pct": 95,
+      "engine_pct": 100,
       "evidence": "128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) + pkgcas-dynamic-too",
       "id": "zero-io-pkg-cas",
       "invariants": [
@@ -157,30 +143,21 @@
         "INV-QUAL-001",
         "INV-QUAL-002"
       ],
-      "missing_to_100": [
-        {
-          "dep": "none",
-          "id": "pkgcas-p1-default",
-          "state": "IN_FLIGHT",
-          "title": "Enable WO-P1 zero-/tmp cutover by default; delete legacy temp-file path",
-          "resource_class": "M",
-          "est_min": 30
-        }
-      ],
-      "prod_pct": 92,
+      "missing_to_100": [],
+      "prod_pct": 100,
       "sources": [
         "native-hs/pkg-cas",
         "native-hs/hs-cpp",
         "native-hs/legacy-hi-projector"
       ],
-      "status": "ACTIVE",
+      "status": "DONE",
       "title": "Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas",
       "depends_on": [
         "done-artifact-abi",
         "done-resumable-irs"
       ],
       "short_title": "Zero-IO .pkg-cas Driver",
-      "priority": "P0"
+      "priority": "DONE"
     },
     {
       "blocker": "Complete: GreenCst commutation proven over 207 boot modules; single ghcd binary is the default install.",
@@ -481,9 +458,10 @@
         "Wave 4 exitcode-stdio-1.0 differential runner",
         "stackage-914-conformance.json campaign scaffold",
         "Pure-build package plan filter",
-        "stackage-ffi: C-FFI zlib/cborg/sqlite shims (est 40m / actual 29m, 2026-11-27)"
+        "stackage-ffi: C-FFI zlib/cborg/sqlite shims (est 40m / actual 29m, 2026-11-27)",
+        "stackage-wave5-driver: Wave unit exposure, -pgml TH pin, pixel facet & Diff-1.0.2 fix (ef6e73b9c) (est 90m / actual 84m, 2026-11-28)"
       ],
-      "engine_pct": 55,
+      "engine_pct": 72,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",
       "id": "stackage-conformance",
       "invariants": [
@@ -525,7 +503,7 @@
           "dep": "stackage-w6-full-diff"
         }
       ],
-      "prod_pct": 35,
+      "prod_pct": 50,
       "sources": [
         "native-hs/stackage-conformance",
         "docs/reports/stackage-914-conformance.json"
@@ -540,7 +518,7 @@
       "priority": "P2"
     },
     {
-      "blocker": "Bring cabal-install, ghcup and pandoc to green first; simplex-chat and cardano-node need the FFM crypto + networking shims.",
+      "blocker": "Run final flagship-apps live verification (cbae4041f / 8a228c8b0) cleanly before DONE sign-off.",
       "checks": [
         "python3 scripts/eco_cabal_install.py --check",
         "python3 scripts/eco_pandoc.py --check"
@@ -553,9 +531,10 @@
         "flag-shellcheck: ShellCheck full qualification (est 30m / actual 27m, 2026-11-27)",
         "flag-cabal-pandoc: cabal-install + pandoc end-to-end builds (est 60m / actual 31m, 2026-11-27)",
         "flag-ghcup: ghcup end-to-end CLI build & differential acceptance (est 30m / actual 15m, 2026-11-27)",
-        "flag-simplex: simplex-chat live loopback SMP/XFTP parity + FFM contract shims (est 90m / actual 17m, 2026-11-28)"
+        "flag-simplex: simplex-chat live loopback SMP/XFTP parity + FFM contract shims (est 90m / actual 17m, 2026-11-28)",
+        "flag-cardano: UTxO/CBOR/WHNF/loopback + FFM crypto boundary parity (cbae4041f) (est 120m / actual 22m, 2026-11-28)"
       ],
-      "engine_pct": 88,
+      "engine_pct": 100,
       "evidence": "CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc + flag-simplex",
       "id": "flagship-apps",
       "invariants": [
@@ -563,17 +542,8 @@
         "INV-FFI-001",
         "INV-COMP-006"
       ],
-      "missing_to_100": [
-        {
-          "dep": "none",
-          "id": "flag-cardano",
-          "state": "IN_FLIGHT",
-          "title": "cardano-node: ouroboros-network/consensus, cardano-ledger-*, plutus-core, cborg/nothunks, libsodium/secp256k1/blst FFM crypto, deterministic block validation + loopback sync",
-          "resource_class": "M",
-          "est_min": 120
-        }
-      ],
-      "prod_pct": 78,
+      "missing_to_100": [],
+      "prod_pct": 96,
       "sources": [
         "scripts/eco_cabal_install.py",
         "scripts/eco_ghcup.py",
