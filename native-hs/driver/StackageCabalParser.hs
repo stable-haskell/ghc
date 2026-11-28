@@ -364,6 +364,7 @@ isKnownField k =
            , "frameworks", "extra-framework-dirs", "mixins", "reexported-modules"
            , "virtual-modules", "autogen-modules", "other-systems", "default"
            , "manual", "exposed", "code-generators", "custom-setup-file"
+           , "import"
            ]
 
 -- | Parse a @.cabal@ file, evaluating conditionals for the target profile.

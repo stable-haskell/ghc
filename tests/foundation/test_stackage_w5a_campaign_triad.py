@@ -186,13 +186,19 @@ def _run_all(root: Path, tiers: str, cwd_relative: bool = False) -> dict:
 
     With *cwd_relative*, invoke with paths relative to *root* (the
     regression shape: pre-fix, every from-source build failed).
+
+    The JVM target is pinned explicitly with ``--target-ghc none`` so
+    the suite verdicts stay hermetic: an installed backend under
+    ``.build/`` (e.g. a local ``jvm-unknown-java25-ghc`` build) must not
+    flip the expected ``target-backend-unavailable`` bucket.
     """
     binary = str(_require_binary())
+    pin = ["--target-ghc", "none"]
     if cwd_relative:
         cmd = [binary, "run-all", "--snapshot", "snapshot.json",
                "--sdists", "sdists", "--work", "work",
                "--report-dir", "reports", "--cabal-dir", "cabals",
-               "--tiers", tiers]
+               "--tiers", tiers] + pin
         proc = subprocess.run(cmd, capture_output=True, text=True,
                               timeout=600, cwd=str(root))
     else:
@@ -202,7 +208,7 @@ def _run_all(root: Path, tiers: str, cwd_relative: bool = False) -> dict:
                "--work", str(root / "work"),
                "--report-dir", str(root / "reports"),
                "--cabal-dir", str(root / "cabals"),
-               "--tiers", tiers]
+               "--tiers", tiers] + pin
         proc = subprocess.run(cmd, capture_output=True, text=True,
                               timeout=600)
     rep = root / "reports" / "stackage-914-conformance.json"

@@ -96,7 +96,7 @@ usage =
     , "  gather --yaml SNAP.yaml --pins A.nix [--pins B.nix] [--manifest PREFETCH] --out-json S.json --out-nix S.nix --upstream NAME"
     , "  prefetch-list --snapshot S.json --tiers a,b,c --out LIST [--cabal-dir DIR]"
     , "  plan --snapshot S.json [--index-dir IDX] [--tiers a,b] [--out PLAN] [--cabal-dir DIR]"
-    , "  run-all --snapshot S.json --sdists DIR --work DIR --report-dir DIR [--index-dir IDX] [--tiers a,b] [--resume]"
+    , "  run-all --snapshot S.json --sdists DIR --work DIR --report-dir DIR [--index-dir IDX] [--tiers a,b] [--resume] [--target-ghc none]"
     , "  report --snapshot S.json --work DIR --report-dir DIR"
     ]
 
@@ -779,7 +779,17 @@ cmdRunAll m = do
       hPutStrLn stderr ("run-all: " ++ err)
       exitFailure
     Right () -> return ()
-  jvmProbe <- probeJvmTarget
+  probed <- probeJvmTarget
+  -- Hermetic pin for regression tests: `--target-ghc none` forces the
+  -- JVM legs to the explicit `target-backend-unavailable` bucket even
+  -- when an installed backend is visible under `.build/` (e.g. a local
+  -- `jvm-unknown-java25-ghc` build). The campaign verdicts then pin the
+  -- unavailable backend explicitly instead of depending on ambient
+  -- build artifacts.
+  let jvmProbe = case map toLower (opt m "target-ghc" "") of
+        v | v `elem` ["none", "unavailable", "off", "disabled"] ->
+              TargetUnavailable ("pinned: --target-ghc " ++ v)
+        _ -> probed
   case jvmProbe of
     TargetAvailable {} -> putStrLn "jvm target: available"
     TargetUnavailable why -> putStrLn ("jvm target: UNAVAILABLE (" ++ take 120 why ++ ")")
@@ -1507,7 +1517,13 @@ buildSuites tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers seedCfg
     (Just src, False) -> do
       let allSuiteDirs =
             nub (concatMap suiteSrcDirsOf [s | s <- cfStanzas cf, rsKind s == "test-suite"])
-      libFiles <- libSourceFiles cf srcDir allSuiteDirs
+      -- Installed boot libraries resolve through the oracle global DB
+      -- via `-package`: recompiling their unpacked sources as home
+      -- modules replays Safe/Trustworthy hazards (e.g. containers).
+      libFiles <-
+        if name `elem` bootOracleLibs
+          then return []
+          else libSourceFiles cf srcDir allSuiteDirs
       r <-
         runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers work name ver
           "driver" "exitcode-stdio-1.0" (testKey bKey "driver" seedCfg) bKey src libFiles
@@ -1569,7 +1585,10 @@ buildSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers seedCfg 
       Just src -> do
         let allSuiteDirs =
               nub (concatMap suiteSrcDirsOf [s | s <- cfStanzas cf, rsKind s == "test-suite"])
-        libFiles <- libSourceFiles cf srcDir allSuiteDirs
+        libFiles <-
+          if name `elem` bootOracleLibs
+            then return []
+            else libSourceFiles cf srcDir allSuiteDirs
         runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers work name ver
           (sName ++ "-driver") sType tKey bKey src libFiles
       Nothing ->
@@ -1959,7 +1978,7 @@ runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers work
 compileDriver
   :: Toolchain -> CabalFile -> FilePath -> FilePath -> LinkEnv -> String -> String -> [FilePath] -> FilePath -> FilePath -> String
   -> IO (Either String FilePath)
-compileDriver tc cf _srcDir buildDir lenv ownName ownVer libFiles drvMain drvExe tag = do
+compileDriver tc cf srcDir buildDir lenv ownName ownVer libFiles drvMain drvExe tag = do
   let objDir = buildDir ++ "-driver-obj-" ++ tag
       -- The unpacked source root stays off @-i@ (its rooted
       -- @hs-source-dirs@ ride along only through 'leFallbackSrcs' for
@@ -1989,6 +2008,8 @@ compileDriver tc cf _srcDir buildDir lenv ownName ownVer libFiles drvMain drvExe
       libStanzas = [s | s <- cfStanzas cf, rsKind s == "library"]
       libExts = nub (concatMap stanzaExtensions libStanzas)
       libCpp = nub (concatMap stanzaCppOptions libStanzas)
+      libIncDirs = nub (concatMap (stanzaIncludeDirs srcDir) libStanzas)
+      libIncFlags = ["-I" ++ d | d <- libIncDirs]
       baseArgs =
         unlit ++ ["--make", "-no-link", "-O1", "-outputdir", objDir
         , "-hidir", objDir, "-odir", objDir]
@@ -2003,6 +2024,7 @@ compileDriver tc cf _srcDir buildDir lenv ownName ownVer libFiles drvMain drvExe
           ++ waveUnitFlags lenv
       libArgs =
         baseArgs
+          ++ libIncFlags
           ++ libExts
           ++ map ("-optP" ++) libCpp
           ++ macrosIncludeArgs (objDir </> "cabal_macros.h")
