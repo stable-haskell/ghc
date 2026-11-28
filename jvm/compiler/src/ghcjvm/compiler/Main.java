@@ -816,6 +816,16 @@ public final class Main {
       }
       program.put(rd.module(), rd);
     }
+    // See Note [Link-lane reachable emission]: the advisory emission
+    // plan over the positional documents. Null keeps the exact legacy
+    // behavior (every positional document is optimized and emitted in
+    // full) on every lane.
+    final LinkClosure linkClosure =
+        requireEntry ? planLinkClosure(paths, bootDirs) : null;
+    final Set<String> emitModules =
+        linkClosure == null ? null : linkClosure.emitModules;
+    final Set<String> reachableBinders =
+        linkClosure == null ? null : linkClosure.reachableBinders;
     Map<String, Doc> userProgram = new LinkedHashMap<>();
     Map<String, Path> docPaths = new LinkedHashMap<>();
     Map<String, byte[]> docBytes = new LinkedHashMap<>();
@@ -846,8 +856,17 @@ public final class Main {
         // The reader and the passes recurse on expression depth: name the input.
         throw new Json.Refused(p.getFileName() + ": " + TOO_DEEP);
       }
+      // See Note [Link-lane reachable emission]: drop unreachable
+      // bindings before optimization. The optimizer only transforms
+      // present bindings, so it cannot name an absent binder; the
+      // pruned document optimizes exactly like the full one minus dead
+      // code.
+      if (reachableBinders != null) {
+        d = retainReachableBinders(d, reachableBinders);
+      }
       Phase optimizing = trace == null ? null : trace.begin("opt-jstg", input, 0);
       try {
+<<<<<<< HEAD
         // Wave 28B: same Doc -> Doc seam as boot docs (see above). A
         // lint or soundness refusal names the module and the offending
         // pass; an unknown spec propagates for CLI usage (exit 2).
@@ -859,6 +878,20 @@ public final class Main {
             ? JstgOpt.run(parsed, opt.spec, ctx)
             : DocMemo.optimize(parsed, bytes, opt.spec, ctx);
         optCtxByModule.put(d.module(), ctx);
+=======
+        // See Note [Link-lane reachable emission]: documents outside
+        // the closure skip the optimizer exactly like reference-only
+        // documents (their cross-module surface is already what
+        // Admission and agree read).
+        OptCtx ctx = opt.newCtx();
+        if (emitModules == null || emitModules.contains(d.module())) {
+          // Wave 28B: same Doc -> Doc seam as boot docs (see above). A
+          // lint or soundness refusal names the module and the offending
+          // pass; an unknown spec propagates for CLI usage (exit 2).
+          d = JstgOpt.run(d, opt.spec, ctx);
+          optCtxByModule.put(d.module(), ctx);
+        }
+>>>>>>> 0067ff369 (Batch 46 (testsuite-pixel, P3 typecheck remediation): finish link-lane reachable-emission WIP with entry-refusal fail-safe)
       } catch (IllegalArgumentException e) {
         throw e;
       } catch (RuntimeException e) {
@@ -874,7 +907,10 @@ public final class Main {
       docPaths.put(d.module(), p);
       docBytes.put(d.module(), bytes);
       // Wave 28B: optional optimized-Doc sidecar, outside the --jar.
-      if (opt.emitDir != null) {
+      // See Note [Link-lane reachable emission]: documents outside the
+      // closure are never optimized, so they write no ".opt." sidecar.
+      if (opt.emitDir != null
+          && (emitModules == null || emitModules.contains(d.module()))) {
         try {
           Files.createDirectories(opt.emitDir);
           Files.write(opt.emitDir.resolve(d.module() + ".opt.jstg.json"),
@@ -894,6 +930,12 @@ public final class Main {
     Map<String, byte[]> entries = new TreeMap<>();
     Map<String, List<Map<String, Object>>> targetRows = new TreeMap<>();
     for (Doc d : userProgram.values()) {
+      // See Note [Link-lane reachable emission]: documents outside the
+      // closure are resolution-only (parsed, admitted, agreed) and
+      // contribute no classes.
+      if (emitModules != null && !emitModules.contains(d.module())) {
+        continue;
+      }
       Phase module = trace == null ? null : trace.begin("module", identity(d), 0);
       try {
         Map<String, byte[]> emitted =
@@ -954,7 +996,26 @@ public final class Main {
    * module needs. The document's own module is never included.
    */
   static Set<String> referencedModules(Doc doc) {
-    Set<String> out = new LinkedHashSet<>(doc.iface().imports().keySet());
+    return referencedModules(doc, true);
+  }
+
+  /**
+   * The operation references one document can observe: the same walk
+   * as {@link #referencedModules} without the interface imports.
+   * Imports are compile-time instance scope (the frontend already
+   * materialized every needed dictionary as a body reference), so the
+   * emission closure follows bodies only; the three backstop modules
+   * cover the implicit Codegen references instead.
+   */
+  static Set<String> referencedBodies(Doc doc) {
+    return referencedModules(doc, false);
+  }
+
+  static Set<String> referencedModules(Doc doc, boolean includeImports) {
+    Set<String> out = new LinkedHashSet<>();
+    if (includeImports) {
+      out.addAll(doc.iface().imports().keySet());
+    }
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
@@ -1190,6 +1251,382 @@ public final class Main {
     } catch (Json.Refused e) {
       throw new Json.Refused(rp.getFileName() + ": " + e.getMessage());
     }
+  }
+
+  /**
+   * Declaring modules of the entry-shaped binders over parsed
+   * documents: the same shape {@link #recordEntry} requires (a
+   * value-namespace, ord-less {@code :Main.main} binding), without the
+   * admission-based runnable check -- over-approximating only adds
+   * roots, and entry recording still fails closed downstream on a
+   * missing or ambiguous root.
+   *
+   * <p>Note [Link-lane reachable emission]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The link lane ({@code --require-entry}) used to optimize and emit
+   * every positional document, so each executable build recompiled the
+   * whole immutable boot snapshot (~207 documents, ~85s at {@code -O0}
+   * and ~160s at the default spec against the 30s per-test budget).
+   * Only entry-reachable documents can execute, so the lane now emits
+   * exactly the reachable closure (see {@link #reachableModules}):
+   * every parsed document still joins the program for cross-module
+   * resolution, Admission, agree, and entry recording, but documents
+   * outside the closure are handled exactly like reference-only
+   * documents -- parsed, never optimized, never emitted. Inside the
+   * closure, only reachable top-level bindings are kept (see
+   * {@link #reachableBinderKeys} and {@link #retainReachableBinders}):
+   * constructor, type-constructor, and external tables travel whole,
+   * as does every string literal, while dead bindings drop out before
+   * optimization.
+   *
+   * <p>The closure follows the operation references the compile-only
+   * lane trusts for reference loading ({@link #referencedBodies} plus
+   * the Prim/Types/Base backstop), closed transitively. Interface
+   * imports stay out of the transitive walk: they are compile-time
+   * instance scope and the frontend already materialized every needed
+   * dictionary as a body reference, so following them would drag in
+   * the whole re-export world. Scope is ignored on purpose, so the
+   * closure can only be larger than the true runtime need, never
+   * smaller. The roots are the declaring modules of the entry-shaped
+   * binders, plus the declaring modules of the RTS-observed bindings
+   * (see {@link #RTS_OBSERVED_ROOTS}): the RTS shutdown flush and
+   * the RTS exception CAFs are linked by (module, name) outside any
+   * verdict reference, so the verdict walk can never reach them and
+   * they must be seeded explicitly. {@code --main-is} keeps working
+   * because the root identity fixes {@code :Main} regardless of the
+   * declaring module. When no shaped root is found, when the
+   * advisory pre-read fails for any reason, or when an entry root
+   * itself does not admit over the positional pre-read (a partial
+   * program whose boot documents travel as reference-only, as on the
+   * bound-archive link lane), the lane keeps the exact legacy
+   * behavior (every positional document is optimized and emitted)
+   * and entry recording fails closed exactly like before.
+   *
+   * <p>No argv, flag, or artifact contract changes: the bound-archive
+   * link lane is untouched (its boot documents already travel as
+   * reference-only and the archive supplies their classes). Emitted
+   * classes of a reachable-closed program differ from the full
+   * compile's only by dead-binding elimination (fewer top-level
+   * bindings, shifted per-module entry labels): every symbolic
+   * reference edge of a kept binding resolves exactly as in the full
+   * compile, and the loader accepts the closure.
+   */
+  static Set<String> entryRootModules(Map<String, Doc> program) {
+    Set<String> roots = new LinkedHashSet<>();
+    for (Doc d : program.values()) {
+      for (Item item : d.bindings()) {
+        if (!(item instanceof BindGroup g)) {
+          continue;
+        }
+        for (Bind b : g.binds()) {
+          Jstg.Ident id = b.binder().id();
+          if (id == null || id.module() == null || id.ord() >= 0) {
+            continue;
+          }
+          if (!"v".equals(id.ns())
+              || !"binding".equals(id.entity())
+              || !"main".equals(id.unit())
+              || !":Main".equals(id.module())
+              || !"main".equals(id.name())) {
+            continue;
+          }
+          roots.add(d.module());
+        }
+      }
+    }
+    return roots;
+  }
+
+  /**
+   * Transitive module closure over parsed documents: the roots plus
+   * everything they can observe through {@link #referencedModules},
+   * seeded with the implicit-Codegen backstop modules (the same three
+   * {@link #loadReferenceDocs} always loads). Modules with no parsed
+   * document are ignored -- absent modules already fail closed
+   * downstream -- so the result only ever selects among documents the
+   * legacy loader also owned.
+   */
+  static Set<String> reachableModules(Map<String, Doc> program, Set<String> roots) {
+    Set<String> needed = new LinkedHashSet<>(roots);
+    needed.add("GHC.Internal.Prim");
+    needed.add("GHC.Internal.Types");
+    needed.add("GHC.Internal.Base");
+    // See Note [Link-lane reachable emission]: the RTS observes these
+    // modules by name outside any verdict reference (the shutdown
+    // flush and the exception CAFs in {@link #RTS_OBSERVED_ROOTS}),
+    // so they seed the module closure even when no body references
+    // them. Absent modules are ignored by the loop below.
+    needed.add("GHC.Internal.TopHandler");
+    needed.add("GHC.Internal.Exception.Type");
+    needed.add("GHC.Internal.Control.Exception.Base");
+    needed.add("GHC.Internal.IO.Exception");
+    List<String> work = new ArrayList<>(needed);
+    while (!work.isEmpty()) {
+      String module = work.remove(work.size() - 1);
+      Doc d = program.get(module);
+      if (d == null) {
+        continue;
+      }
+      for (String ref : referencedBodies(d)) {
+        if (!needed.contains(ref) && program.containsKey(ref)) {
+          needed.add(ref);
+          work.add(ref);
+        }
+      }
+    }
+    return needed;
+  }
+
+  /**
+   * The link-lane emission plan: which modules to emit and which
+   * top-level bindings to keep. Both sets derive from the same
+   * advisory pre-read; a null plan keeps the exact legacy behavior
+   * (every positional document optimized and emitted in full).
+   */
+  static final class LinkClosure {
+    final Set<String> emitModules;
+    final Set<String> reachableBinders;
+
+    LinkClosure(Set<String> emitModules, Set<String> reachableBinders) {
+      this.emitModules = emitModules;
+      this.reachableBinders = reachableBinders;
+    }
+  }
+
+  /**
+   * Advisory pre-read of the positional documents for the link lane:
+   * parses every path (no optimization, no program mutation) and
+   * returns the reachable emission plan, or null when the lane must
+   * keep the exact legacy behavior (a duplicate module, an unreadable
+   * document, a {@code --boot-docs} build, no entry-shaped root, or
+   * any binder-walk failure). A null return never changes any verdict:
+   * the main loop re-reads the same paths and refuses exactly like
+   * before.
+   */
+  static LinkClosure planLinkClosure(List<Path> paths, List<Path> bootDirs) {
+    if (paths == null || bootDirs == null || !bootDirs.isEmpty()) {
+      return null;
+    }
+    Map<String, Doc> pre = new LinkedHashMap<>();
+    try {
+      for (Path p : paths) {
+        Doc d = Reader.read(Files.readAllBytes(p));
+        if (pre.put(d.module(), d) != null) {
+          return null;
+        }
+      }
+    } catch (IOException | Json.Refused | StackOverflowError | RuntimeException e) {
+      return null;
+    }
+    Set<String> roots = entryRootModules(pre);
+    if (roots.isEmpty()) {
+      return null;
+    }
+    Set<String> emit = reachableModules(pre, roots);
+    Admission walk = Admission.forFrozenProgram(pre);
+    Set<String> binders = reachableBinderKeys(pre, walk);
+    if (binders == null) {
+      return null;
+    }
+    return new LinkClosure(emit, binders);
+  }
+
+  /**
+   * Identity keys of the entry-shaped binders over parsed documents:
+   * the same shape {@link #recordEntry} requires (a value-namespace,
+   * ord-less {@code :Main.main} binding). The declaring modules of
+   * these binders seed {@link #reachableModules}; the keys themselves
+   * seed {@link #reachableBinderKeys}.
+   */
+  static Set<String> entryRootBinderKeys(Map<String, Doc> program) {
+    Set<String> roots = new LinkedHashSet<>();
+    for (Doc d : program.values()) {
+      for (Item item : d.bindings()) {
+        if (!(item instanceof BindGroup g)) {
+          continue;
+        }
+        for (Bind b : g.binds()) {
+          Jstg.Ident id = b.binder().id();
+          if (id == null || id.module() == null || id.ord() >= 0) {
+            continue;
+          }
+          if (!"v".equals(id.ns())
+              || !"binding".equals(id.entity())
+              || !"main".equals(id.unit())
+              || !":Main".equals(id.module())
+              || !"main".equals(id.name())) {
+            continue;
+          }
+          roots.add(id.key());
+        }
+      }
+    }
+    return roots;
+  }
+
+  /**
+   * Bindings the RTS observes by (module, name) outside admission
+   * verdict references, so the verdict walk below can never reach
+   * them: the shutdown-flush second root ({@code
+   * GHC.Internal.TopHandler} {@code flushStdHandles}, linked by name
+   * in the RTS linker and run by {@code ghcjvm.rts.Main} before
+   * teardown), and the RTS exception CAFs (the RTS linker {@code
+   * RTS_EXCEPTION_CAFS} table). A program that drops {@code
+   * flushStdHandles} skips the shutdown flush and loses
+   * block-buffered handle bytes (measured: the identical program
+   * exits 0 with empty stdout instead of flushing); dropping an
+   * exception CAF removes the RTS's own failure value. Seeding
+   * matches any binder with the same module and name --
+   * over-approximating only adds roots, and absent pairs seed
+   * nothing.
+   */
+  static final List<String[]> RTS_OBSERVED_ROOTS = List.of(
+      new String[] {"GHC.Internal.TopHandler", "flushStdHandles"},
+      new String[] {"GHC.Internal.Exception.Type", "underflowException"},
+      new String[] {"GHC.Internal.Exception.Type", "overflowException"},
+      new String[] {"GHC.Internal.Exception.Type", "divZeroException"},
+      new String[] {"GHC.Internal.Control.Exception.Base", "nonTermination"},
+      new String[] {"GHC.Internal.IO.Exception", "stackOverflow"},
+      new String[] {"GHC.Internal.IO.Exception", "heapOverflow"},
+      new String[] {"GHC.Internal.IO.Exception", "allocationLimitExceeded"},
+      new String[] {"GHC.Internal.IO.Exception", "blockedIndefinitelyOnMVar"},
+      new String[] {"GHC.Internal.IO.Exception", "blockedIndefinitelyOnSTM"});
+
+  /**
+   * Identity keys of the top-level bindings reachable from the entry
+   * roots through admission verdict references, closed transitively.
+   * Seeds are the entry-shaped binders, every binder of the three
+   * backstop modules (implicit Codegen references have no verdict
+   * edge), every constructor-worker external (workers are called
+   * through the externals table, not through a binding reference),
+   * and every {@link #RTS_OBSERVED_ROOTS} binding (observed by name
+   * by the RTS, never through a verdict edge). String literals are
+   * leaves and always kept, so they need no seed. Returns null on
+   * any failure, and null when an entry root itself does not admit:
+   * every live binding hangs off the entry, so a refused entry would
+   * collapse the reachable set to the seeds and drop live code --
+   * the caller then keeps the exact legacy behavior either way.
+   */
+  static Set<String> reachableBinderKeys(Map<String, Doc> program, Admission admission) {
+    try {
+      Map<String, Map.Entry<Doc, Bind>> binds = new LinkedHashMap<>();
+      Set<String> conWorkers = new LinkedHashSet<>();
+      Set<String> rtsRoots = new LinkedHashSet<>();
+      for (Doc d : program.values()) {
+        for (Item item : d.bindings()) {
+          if (item instanceof BindGroup g) {
+            for (Bind b : g.binds()) {
+              Jstg.Ident id = b.binder().id();
+              if (id != null) {
+                binds.putIfAbsent(id.key(), Map.entry(d, b));
+                for (String[] root : RTS_OBSERVED_ROOTS) {
+                  if (root[0].equals(id.module()) && root[1].equals(id.name())) {
+                    rtsRoots.add(id.key());
+                  }
+                }
+              }
+            }
+          }
+        }
+        for (Jstg.External e : d.externals().values()) {
+          if (e != null && "con-worker".equals(e.details()) && e.id() != null) {
+            conWorkers.add(e.id().key());
+          }
+        }
+      }
+      Set<String> entryRoots = entryRootBinderKeys(program);
+      Set<String> roots = new LinkedHashSet<>(entryRoots);
+      for (String backstop : List.of("GHC.Internal.Prim", "GHC.Internal.Types", "GHC.Internal.Base")) {
+        Doc d = program.get(backstop);
+        if (d == null) {
+          continue;
+        }
+        for (Item item : d.bindings()) {
+          if (item instanceof BindGroup g) {
+            for (Bind b : g.binds()) {
+              if (b.binder().id() != null) {
+                roots.add(b.binder().id().key());
+              }
+            }
+          }
+        }
+      }
+      roots.addAll(conWorkers);
+      roots.addAll(rtsRoots);
+      Set<String> seen = new LinkedHashSet<>();
+      List<String> work = new ArrayList<>(roots);
+      while (!work.isEmpty()) {
+        String key = work.remove(work.size() - 1);
+        if (!seen.add(key)) {
+          continue;
+        }
+        Map.Entry<Doc, Bind> loc = binds.get(key);
+        if (loc == null) {
+          continue;
+        }
+        Verdict v;
+        try {
+          v = admission.admitBind(loc.getKey(), loc.getValue());
+        } catch (RuntimeException | StackOverflowError e) {
+          return null;
+        }
+        if (v.refusal() != null) {
+          // An entry root that does not admit (a partial pre-read whose
+          // boot documents live outside the positional paths, for
+          // example) blinds the whole walk: continuing would collapse
+          // the reachable set to the seeds and drop live bindings, so
+          // the plan aborts to the exact legacy behavior instead.
+          // Non-entry refusals mirror the main loop (warn and skip that
+          // binding), so the walk skips just them.
+          if (entryRoots.contains(key)) {
+            return null;
+          }
+          continue;
+        }
+        for (String ref : v.refs()) {
+          if (!seen.contains(ref) && binds.containsKey(ref)) {
+            work.add(ref);
+          }
+        }
+      }
+      return seen;
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
+  /**
+   * The document with only reachable top-level bindings kept.
+   * Constructor, type-constructor, and external tables travel whole
+   * (link metadata, not code), as does every string literal (leaf
+   * data, never walked). Empty bind groups drop out; a document that
+   * keeps everything is returned as-is.
+   */
+  static Doc retainReachableBinders(Doc d, Set<String> reachable) {
+    boolean dropped = false;
+    List<Item> kept = new ArrayList<>(d.bindings().size());
+    for (Item item : d.bindings()) {
+      if (item instanceof BindGroup g) {
+        List<Bind> binds = new ArrayList<>(g.binds().size());
+        for (Bind b : g.binds()) {
+          if (b.binder().id() == null || reachable.contains(b.binder().id().key())) {
+            binds.add(b);
+          } else {
+            dropped = true;
+          }
+        }
+        if (!binds.isEmpty()) {
+          kept.add(new BindGroup(g.rec(), binds));
+        }
+      } else {
+        kept.add(item);
+      }
+    }
+    if (!dropped) {
+      return d;
+    }
+    return new Doc(d.unit(), d.module(), d.requires(), List.copyOf(kept),
+        d.constructors(), d.tycons(), d.externals(), d.iface());
   }
 
   /**

@@ -46,6 +46,22 @@ Negative (-) legs: corrupt documents, unknown specs (CLI flag and
 ambient property alike), and the invalid-rebuild shape refuse with
 no partial publish; an explicit operator property still overrides
 the request-derived spec on both lanes.
+
+Link-lane half (``Main.java``): ``--require-entry`` used to optimize
+and emit every positional document, so each executable build paid the
+full boot-snapshot cost. Only entry-reachable documents can execute,
+so the lane now emits exactly the reachable closure (module closure
+over body references plus admission-walk binder pruning), with every
+parsed document still joining the program for resolution, Admission,
+agree, and entry recording. When the positional pre-read is a partial
+program -- the boot documents travel as reference-only documents, as
+on the boot-archive link lane -- the entry root cannot admit; the
+plan then aborts to the exact legacy behavior instead of collapsing
+to the seeds and dropping live code (before the abort, the same build
+failed with an optimizer verify refusal on the pruned entry document).
+The regression leg below pins that abort (exit 0, Dead kept, entry
+recorded); the positive legs pin legacy class parity and determinism;
+the negative legs pin the preserved fail-closed refusals.
 """
 
 import os
@@ -60,6 +76,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 PIPE = (REPO / "jvm" / "compiler" / "src" / "ghcjvm" / "compiler"
         / "driver" / "DriverPipeline.java")
+MAIN_JAVA = (REPO / "jvm" / "compiler" / "src" / "ghcjvm" / "compiler"
+             / "Main.java")
 COMPILER_CLASSES = REPO / ".build" / "jvm" / "compiler"
 RTS_CLASSES = REPO / ".build" / "jvm" / "rts"
 VALIDATOR_CLASSES = REPO / ".build" / "jvm" / "validator"
@@ -79,6 +97,26 @@ MAIN_HS = (
     "main :: IO ()\n"
     "main = print (sum [1..100] :: Int)\n"
 )
+
+LINK_MAIN_HS = (
+    "module Main (main) where\n"
+    "import qualified A\n"
+    "main :: IO ()\n"
+    "main = print (A.answer + 1)\n"
+)
+LINK_A_HS = (
+    "module A (answer, deadFn) where\n"
+    "answer :: Int\n"
+    "answer = 41\n"
+    "deadFn :: Int\n"
+    "deadFn = 999\n"
+)
+LINK_DEAD_HS = (
+    "module Dead (deadVal) where\n"
+    "deadVal :: Int\n"
+    "deadVal = 12345\n"
+)
+ENTRY_RESOURCE = "META-INF/ghcjvm/entry.json"
 
 # Measured cold-JVM medians over the 96-document mixed-size corpus:
 # opt-jstg 2.18s (default) vs 0.03s (none). The bound keeps >4x
@@ -190,16 +228,20 @@ class OptLevelMappingSourceTest(unittest.TestCase):
     def test_regression_pinned_call_sites_intact(self):
         # Regression: the earlier-triad pins on the compiler argv
         # call sites still hold -- the fix adds a lane, it does not
-        # reroute the cold path or reshape the tool argv.
+        # reroute the cold path or reshape the tool argv. The link
+        # lane compiles the user documents with the boot snapshot as
+        # reference-only documents (boot-archive reuse), so the link
+        # pins name (userDocs, linkRefDocs) instead of the pre-archive
+        # (allDocs, List.of()).
         text = PIPE.read_text(encoding="utf-8")
         self.assertIn("compileArgv(resources, staged, userDocs, bootDocs, false,",
                       text)
-        self.assertIn("compileArgv(resources, programJar, allDocs, List.of(), true,",
+        self.assertIn("compileArgv(resources, programJar, userDocs, linkRefDocs, true,",
                       text)
         self.assertIn("argv.addAll(compileToolArgv(", text)
         self.assertIn("compileToolArgv(staged, userDocs, bootDocs, false),",
                       text)
-        self.assertIn("compileToolArgv(programJar, allDocs, List.of(), true),",
+        self.assertIn("compileToolArgv(programJar, userDocs, linkRefDocs, true),",
                       text)
 
     def test_regression_timeouts_untouched(self):
@@ -404,6 +446,161 @@ class OptLevelMappingLiveTest(unittest.TestCase):
                 root, docs, "prop.jar",
                 extra_jvm=("-Dghcjvm.opt.jstg=bogus-spec",))
             self.assertNotEqual(proc_prop.returncode, 0)
+
+
+class LinkLaneSourceTest(unittest.TestCase):
+    """Source pins for the ``Main.java`` link-lane reachable emission."""
+
+    def test_regression_plan_gated_on_require_entry(self):
+        # Regression: the advisory plan only exists on the link lane;
+        # every other lane keeps the exact legacy behavior by
+        # construction (null plan).
+        text = MAIN_JAVA.read_text(encoding="utf-8")
+        self.assertIn(
+            "requireEntry ? planLinkClosure(paths, bootDirs) : null;",
+            text)
+
+    def test_regression_emit_gates_cover_opt_emit_and_sidecar(self):
+        # Regression: documents outside the closure skip the optimizer,
+        # contribute no classes, and write no ".opt." sidecar.
+        text = MAIN_JAVA.read_text(encoding="utf-8")
+        self.assertIn(
+            "if (emitModules == null || emitModules.contains(d.module())) {",
+            text)
+        self.assertIn(
+            "if (emitModules != null && !emitModules.contains(d.module())) {",
+            text)
+        self.assertIn("retainReachableBinders(d, reachableBinders);", text)
+
+    def test_regression_entry_refusal_aborts_plan(self):
+        # Regression: an entry root that does not admit (partial
+        # pre-read, boot documents as reference-only) aborts the plan
+        # instead of collapsing the reachable set and dropping live
+        # code.
+        text = MAIN_JAVA.read_text(encoding="utf-8")
+        self.assertIn("if (entryRoots.contains(key)) {", text)
+        self.assertIn("return null;", text)
+
+    def test_positive_closure_follows_bodies_not_imports(self):
+        # Positive (+): the module closure walks body references with
+        # interface imports out of scope, so the re-export world stays
+        # out of the closure.
+        text = MAIN_JAVA.read_text(encoding="utf-8")
+        self.assertIn("static Set<String> referencedBodies(Doc doc) {",
+                      text)
+        self.assertIn("referencedModules(doc, false)", text)
+
+    def test_negative_duplicate_or_boot_lane_keeps_legacy(self):
+        # Negative (-): a duplicate positional module or a --boot-docs
+        # build never plans (null), keeping the exact legacy behavior.
+        text = MAIN_JAVA.read_text(encoding="utf-8")
+        self.assertIn(
+            "if (paths == null || bootDirs == null || !bootDirs.isEmpty()) {",
+            text)
+
+
+@unittest.skipUnless(_have_toolchain(),
+                     "link-lane legs need java/javac, the built "
+                     "frontend+jvm classes")
+class LinkLaneReachableEmissionTest(unittest.TestCase):
+    """Live legs: real ``--require-entry`` builds over a real export."""
+
+    def _export_small(self, root):
+        src = root / "src"
+        src.mkdir()
+        (src / "Main.hs").write_text(LINK_MAIN_HS, encoding="utf-8")
+        (src / "A.hs").write_text(LINK_A_HS, encoding="utf-8")
+        (src / "Dead.hs").write_text(LINK_DEAD_HS, encoding="utf-8")
+        jstg = root / "jstg"
+        jstg.mkdir()
+        proc = _run([FRONTEND, "--jstg-out", jstg,
+                     src / "Main.hs", src / "A.hs", src / "Dead.hs"],
+                    root, 300)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        docs = {p.name.split(".")[0]: p for p in sorted(jstg.glob("*.jstg.json"))}
+        self.assertEqual(set(docs), {"Main", "A", "Dead"})
+        return docs
+
+    def _compile_main(self, root, docs, name, extra_tool=()):
+        cp = os.pathsep.join(
+            [str(COMPILER_CLASSES), str(RTS_CLASSES),
+             str(VALIDATOR_CLASSES)])
+        jar = root / name
+        argv = ["java", "-Xmx1g", "-cp", cp,
+                "ghcjvm.compiler.Main",
+                *extra_tool, "--jar", jar, *[str(d) for d in docs]]
+        return _run(argv, root, 300), jar
+
+    @staticmethod
+    def _classes(jar):
+        with zipfile.ZipFile(jar) as zf:
+            return {n for n in zf.namelist() if n.endswith(".class")}
+
+    def test_regression_partial_program_falls_back_to_legacy(self):
+        # Regression: the entry root cannot admit over a partial
+        # pre-read (boot documents absent), so the plan aborts and the
+        # lane keeps the exact legacy behavior: exit 0, every module
+        # emitted, entry recorded. Before the abort, the same build
+        # failed with an optimizer verify refusal on the pruned entry
+        # document.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            docs = self._export_small(root)
+            proc, jar = self._compile_main(
+                root, docs.values(), "link.jar", ("--require-entry",))
+            self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+            classes = self._classes(jar)
+            self.assertTrue(any(c.endswith("/Dead.class") for c in classes),
+                            "legacy fallback must still emit Dead")
+            self.assertTrue(any(c.endswith("/Main.class") for c in classes))
+            with zipfile.ZipFile(jar) as zf:
+                self.assertIn(ENTRY_RESOURCE, zf.namelist())
+
+    def test_positive_link_matches_legacy_classes_and_deterministic(self):
+        # Positive (+): on a partial program the link lane emits
+        # exactly the legacy class set (plus the entry resource), and
+        # repeated builds are byte-identical.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            docs = self._export_small(root)
+            proc_full, full = self._compile_main(
+                root, docs.values(), "full.jar")
+            self.assertEqual(proc_full.returncode, 0, proc_full.stderr[-2000:])
+            proc_a, jar_a = self._compile_main(
+                root, docs.values(), "a.jar", ("--require-entry",))
+            self.assertEqual(proc_a.returncode, 0, proc_a.stderr[-2000:])
+            proc_b, jar_b = self._compile_main(
+                root, docs.values(), "b.jar", ("--require-entry",))
+            self.assertEqual(proc_b.returncode, 0, proc_b.stderr[-2000:])
+            self.assertEqual(jar_a.read_bytes(), jar_b.read_bytes())
+            self.assertEqual(self._classes(jar_a), self._classes(full))
+
+    def test_negative_require_entry_without_root_refuses(self):
+        # Negative (-): no entry-shaped binder still fails closed under
+        # the flag, with no published jar.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            docs = self._export_small(root)
+            proc, jar = self._compile_main(
+                root, [docs["A"], docs["Dead"]], "noroot.jar",
+                ("--require-entry",))
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertFalse(jar.is_file() and jar.stat().st_size > 0
+                             and zipfile.is_zipfile(jar))
+
+    def test_negative_corrupt_doc_refuses_on_link_lane(self):
+        # Negative (-): a corrupt document fails closed on the link
+        # lane too, with no partial publish.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            docs = self._export_small(root)
+            bad = root / "bad.jstg.json"
+            bad.write_bytes(b"X" + docs["Main"].read_bytes()[1:])
+            proc, jar = self._compile_main(
+                root, [bad], "bad.jar", ("--require-entry",))
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertFalse(jar.is_file() and jar.stat().st_size > 0
+                             and zipfile.is_zipfile(jar))
 
 
 if __name__ == "__main__":

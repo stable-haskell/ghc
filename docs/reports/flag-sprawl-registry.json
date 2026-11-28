@@ -22324,43 +22324,43 @@
         },
         {
           "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
-          "line": 309,
+          "line": 351,
           "role": "override",
           "detail": "-D=none"
         },
         {
           "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
-          "line": 327,
+          "line": 369,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
-          "line": 349,
+          "line": 391,
           "role": "override",
           "detail": "-D=none"
         },
         {
           "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
-          "line": 371,
+          "line": 413,
           "role": "override",
           "detail": "-D=none"
         },
         {
           "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
-          "line": 373,
+          "line": 415,
           "role": "override",
           "detail": "-D=none"
         },
         {
           "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
-          "line": 387,
+          "line": 429,
           "role": "override",
           "detail": "-D=none"
         },
         {
           "file": "tests/foundation/test_p3_typecheck_compile_timeout_triad.py",
-          "line": 405,
+          "line": 447,
           "role": "override",
           "detail": "-D=bogus-spec"
         }
