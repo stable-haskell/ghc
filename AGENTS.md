@@ -182,7 +182,7 @@ create a new goal, approval packet or orchestration layer for a routine slice.
 - **INV-FFI-001:** The native profile uses the pinned standard JDK Foreign Function & Memory API where sufficient. JNI, `Unsafe`, private JVM APIs, and generated native code require an explicit ADR and bounded proof.
 - **INV-FFI-002:** Native calls and callbacks register roots, lifetimes, bound-thread requirements, masking behavior, and safe/unsafe/interruptible classification.
 - **INV-FFI-003:** Private GHC RTS headers, `StgClosure *`, handwritten Cmm, `foreign import prim`, and assembly are not silently treated as ordinary C FFI.
-- **INV-FFI-004 (Nix Flakes Only for Native Library Provisioning):** Any native C/C++ library dependency needed for flagship apps, Stackage packages, FFI tests, or toolchains (e.g., `zlib`, `libsodium`, `secp256k1`, `blst`, `sqlite`, `gmp`, `libffi`) MUST be provisioned exclusively via pinned Nix flakes (`flake.nix` / `flake.lock`), never ad-hoc system/Homebrew installs or mutable downloads.
+- **INV-FFI-004 (Nix Flakes Only for Native Library Provisioning):** Any native C/C++ library dependency needed for flagship apps, Stackage packages, FFI tests, or toolchains (e.g., `zlib`, `libsodium`, `secp256k1`, `blst`, `sqlite`, `gmp`, `libffi`) MUST be provisioned exclusively via pinned Nix flakes (`flake.nix` / `flake.lock`), never ad-hoc system/Homebrew installs or mutable downloads. In particular, **`blst`, `secp256k1`, and `libsodium` (VRF) for `cardano-node` MUST come from `input-output-hk/iohk-nix`** (`iohkNix.overlays.crypto`), never stock nixpkgs `libsodium`.
 
 ### Oracles and evidence
 
