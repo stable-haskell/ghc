@@ -1716,6 +1716,45 @@
       "started_at": "2026-11-28T21:44:36+09:00",
       "status": "completed",
       "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 52,
+      "completed_at": "2026-11-28T22:33:10+09:00",
+      "delta_min": 7,
+      "est_min": 45,
+      "notes": "Fail closed SKIPPED:MISSING_TOP_MODULE on multimod declared missing tops + 19/19 triad (c2d49c91a)",
+      "ratio": 1.16,
+      "resource_class": "M",
+      "slice_id": "pixel-multimod-missing-top",
+      "started_at": "2026-11-28T21:44:36+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 50,
+      "completed_at": "2026-11-28T22:34:29+09:00",
+      "delta_min": 5,
+      "est_min": 45,
+      "notes": "Cache defined-key universe across Admission refused verdicts + concurrent O2 triad (9eaa4b32d)",
+      "ratio": 1.11,
+      "resource_class": "M",
+      "slice_id": "pixel-concurrent-o2-admission-cache",
+      "started_at": "2026-11-28T21:44:36+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 4,
+      "completed_at": "2026-11-28T22:37:05+09:00",
+      "delta_min": -26,
+      "est_min": 30,
+      "notes": "Render WAY_GROUP_SHORT_FLAGS chips in unified way headers + triad (bcfac69ee)",
+      "ratio": 0.13,
+      "resource_class": "L",
+      "slice_id": "pixel-unified-way-head-chips",
+      "started_at": "2026-11-28T22:33:10+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"

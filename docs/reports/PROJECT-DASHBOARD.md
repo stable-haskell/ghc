@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `a4b9d9686` - master - Generated 2026-11-28 13:41 UTC.
+HEAD `9eaa4b32d` - master - Generated 2026-11-28 13:50 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 144 / 180 (80.0% [x]); flags: 124 permanent, 257 slated for retirement
-- Fleet: 311 commits / 24h; 25 worktrees tracked
+- Fleet: 314 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 311 commits; 7d: 1038; 14d: 1245; 28d: 1919; 56d: 5317; Since 2026-08-20: 7,828 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 314 commits; 7d: 1042; 14d: 1249; 28d: 1923; 56d: 5321; Since 2026-08-20: 7,832 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -111,6 +111,10 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `9eaa4b32d` 2026-11-28 22:34 [GEN] Admission: share one cached defined-key universe across refused verdicts
+- `bcfac69ee` 2026-11-28 22:36 [PIXEL] testsuite-pixel: render short flag chips in unified way headers
+- `c2d49c91a` 2026-11-28 22:33 [PIXEL] testsuite-pixel: fail closed on multimod lanes with missing declared tops
+- `bd57315ca` 2026-11-28 22:43 [PIXEL] testsuite-pixel/chrome: unify Conformance Matrix denominator (<= 100%) and sync 6-tab chrome triad
 - `a4b9d9686` 2026-11-28 22:37 [PIXEL] dashboards: wire Stackage Matrix as 6th pixel-locked cockpit tab across all 6 dashboards
 - `0eeebbdfe` 2026-11-28 22:28 [PIXEL] Lane 57: Stackage 9.14 8-variant matrix dashboard and oracle comparison runner
 - `c5b4af3f5` 2026-11-28 22:31 [GEN] flagship-dashboard: fix uninterpolated SVG Y-axis tick labels + regression test
@@ -143,10 +147,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `67c26c4c0` 2026-11-28 20:31 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): fix code-point readdir order + Wave-2 corpus + triad
 - `93e0edba6` 2026-11-28 20:41 [PIXEL] dashboard: harvest 4 Batch 59 pixel fixes (opt-facts, T23002, records, desugar)
 - `45c75842c` 2026-11-28 20:16 [PIXEL] Slot 10 (testsuite-pixel, P1/P3): pin deSugar/polykinds/deriving -O2 frontend contract + triad
-- `83c2f62fe` 2026-11-28 20:34 [PIXEL] Slot 9 (testsuite-pixel, P1/P3): remediate records multi-top -O2 entry selection + triad
-- `eaa58f8c8` 2026-11-28 20:18 [PIXEL] Slot 5 (testsuite-pixel, P1/P3): scope demand-thunk-elision occurrence sweep, cures T23002 COMPILE_TIMEOUT + triad
-- `2a7c27e69` 2026-11-28 20:35 [PIXEL] Slot 2 (testsuite-pixel, P1/P3): remediate opt-facts refusal pruning collapse + triad
-- `d8330be23` 2026-11-28 20:36 [GEN] chore(dashboard): set qual-consolidation priority=DONE and refresh dashboards (117 samples)
 
 ## Dependency Graph
 
@@ -218,27 +218,31 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 2.6h (done ~2026-11-28 16:20 UTC); total work: 9.6h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 2.6h (done ~2026-11-28 16:29 UTC); total work: 9.6h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.73x median actual/est over 132 samples (MAE 20.1m); calibrated ETA ~1.9h.
+Estimate calibration: 0.73x median actual/est over 135 samples (MAE 20.0m); calibrated ETA ~1.9h.
 
-- mstg-multibackend/mb-canon-nofib114: -0h13m -> +1h17m on BuildLock-1 [P1 H 90m]
-- testsuite-pixel/pixel-triage: -0h23m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.72x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-2 [P2 M 29m (raw 40m · M 0.72x)]
-- ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h25m on Local-3 [P2 M 25m (raw 35m · M 0.72x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h25m on Local-4 [P2 M 25m (raw 35m · M 0.72x)]
-- ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h33m on Local-5 [P2 M 33m (raw 45m · M 0.72x)]
-- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h00m -> +0h22m on Local-6 [P2 M 22m (raw 30m · M 0.72x)]
-- stackage-conformance/stackage-w5a-core-text: -0h23m -> +0h59m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- stackage-conformance/stackage-w6-full-diff: -0h23m -> +0h59m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- release-distribution/dist-relocatable-archives: +1h22m -> +1h55m on Local-1 [P2 M 33m (raw 45m · M 0.72x)] [critical]
-- mstg-multibackend/mb-dotnet: -0h13m -> +0h09m on Local-2 [P1 M 22m (raw 30m · M 0.72x)]
-- release-distribution/dist-deb-rpm-repos: +1h55m -> +2h39m on Local-1 [P2 M 44m (raw 60m · M 0.72x)] [critical]
-- release-distribution/dist-windows-macos-installers: +1h55m -> +2h39m on Local-2 [P2 M 44m (raw 60m · M 0.72x)] [critical]
-- release-distribution/dist-ghcup-channel: +1h55m -> +2h16m on Local-3 [P2 L 21m (raw 25m · L 0.84x)]
+- mstg-multibackend/mb-canon-nofib114: -0h22m -> +1h08m on BuildLock-1 [P1 H 90m]
+- testsuite-pixel/pixel-triage: -0h32m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.73x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-2 [P2 M 29m (raw 40m · M 0.73x)]
+- ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 35m · M 0.73x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h26m on Local-4 [P2 M 26m (raw 35m · M 0.73x)]
+- ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h33m on Local-5 [P2 M 33m (raw 45m · M 0.73x)]
+- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h00m -> +0h22m on Local-6 [P2 M 22m (raw 30m · M 0.73x)]
+- stackage-conformance/stackage-w5a-core-text: -0h32m -> +0h50m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- stackage-conformance/stackage-w6-full-diff: -0h32m -> +0h50m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- release-distribution/dist-relocatable-archives: +1h22m -> +1h55m on Local-1 [P2 M 33m (raw 45m · M 0.73x)] [critical]
+- mstg-multibackend/mb-dotnet: -0h22m -> +0h05m on Local-2 [P1 M 22m (raw 30m · M 0.73x)]
+- release-distribution/dist-deb-rpm-repos: +1h55m -> +2h39m on Local-1 [P2 M 44m (raw 60m · M 0.73x)] [critical]
+- release-distribution/dist-windows-macos-installers: +1h55m -> +2h39m on Local-2 [P2 M 44m (raw 60m · M 0.73x)] [critical]
+- release-distribution/dist-ghcup-channel: +1h55m -> +2h16m on Local-3 [P2 L 21m (raw 25m · L 0.83x)]
 
 ## Recent master Landings
 
+- `9eaa4b32d` 2026-11-28 22:34 [GEN] Admission: share one cached defined-key universe across refused verdicts
+- `bcfac69ee` 2026-11-28 22:36 [PIXEL] testsuite-pixel: render short flag chips in unified way headers
+- `c2d49c91a` 2026-11-28 22:33 [PIXEL] testsuite-pixel: fail closed on multimod lanes with missing declared tops
+- `bd57315ca` 2026-11-28 22:43 [PIXEL] testsuite-pixel/chrome: unify Conformance Matrix denominator (<= 100%) and sync 6-tab chrome triad
 - `a4b9d9686` 2026-11-28 22:37 [PIXEL] dashboards: wire Stackage Matrix as 6th pixel-locked cockpit tab across all 6 dashboards
 - `0eeebbdfe` 2026-11-28 22:28 [PIXEL] Lane 57: Stackage 9.14 8-variant matrix dashboard and oracle comparison runner
 - `c5b4af3f5` 2026-11-28 22:31 [GEN] flagship-dashboard: fix uninterpolated SVG Y-axis tick labels + regression test
@@ -271,10 +275,6 @@ Estimate calibration: 0.73x median actual/est over 132 samples (MAE 20.1m); cali
 - `67c26c4c0` 2026-11-28 20:31 [PERF] Slot 1 (stackage-conformance, P1/Wave-1): fix code-point readdir order + Wave-2 corpus + triad
 - `93e0edba6` 2026-11-28 20:41 [PIXEL] dashboard: harvest 4 Batch 59 pixel fixes (opt-facts, T23002, records, desugar)
 - `45c75842c` 2026-11-28 20:16 [PIXEL] Slot 10 (testsuite-pixel, P1/P3): pin deSugar/polykinds/deriving -O2 frontend contract + triad
-- `83c2f62fe` 2026-11-28 20:34 [PIXEL] Slot 9 (testsuite-pixel, P1/P3): remediate records multi-top -O2 entry selection + triad
-- `eaa58f8c8` 2026-11-28 20:18 [PIXEL] Slot 5 (testsuite-pixel, P1/P3): scope demand-thunk-elision occurrence sweep, cures T23002 COMPILE_TIMEOUT + triad
-- `2a7c27e69` 2026-11-28 20:35 [PIXEL] Slot 2 (testsuite-pixel, P1/P3): remediate opt-facts refusal pruning collapse + triad
-- `d8330be23` 2026-11-28 20:36 [GEN] chore(dashboard): set qual-consolidation priority=DONE and refresh dashboards (117 samples)
 
 ## Remote Hosts
 
