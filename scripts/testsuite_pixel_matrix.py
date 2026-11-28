@@ -936,8 +936,8 @@ def _render_uniform_summary_block(run, tally, total):
 def format_synthesized_summary(run):
     """Format a GHC-style ``OVERALL SUMMARY`` block for a run record.
 
-    Used for standalone ``run_full_testsuite_matrix.py`` runs and legacy
-    runs without a stored ``summary_text``.  Counts derive from the run's
+    Used for retired standalone ``run_full_testsuite_matrix.py`` runs and
+    legacy runs without a stored ``summary_text``.  Counts derive from the run's
     ``outcomes`` dict (``FAIL:COMPILE`` and ``FAIL:*TIMEOUT*`` split out
     exactly as :func:`fine_bucket` does, residual reported as runtime
     FAIL); elapsed/jobs metadata is appended when the run record

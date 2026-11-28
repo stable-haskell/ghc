@@ -402,6 +402,126 @@ def probe_compiler(hc):
     return facts
 
 
+# Basename of the JVM compiler binary served by the Slot-9-owned
+# compiler adapter (``COMPILER_NAME`` there; repeated here so this
+# runner never imports Slot-9-owned modules).
+JVM_COMPILER_BASENAME = "jvm-unknown-java25-ghc"
+
+# Slot-9-owned compiler adapter script (referenced, never modified).
+COMPILER_ADAPTER_FILENAME = "ghc_testsuite_compiler_adapter.py"
+
+# Env key the adapter reads for its installed compiler
+# (``COMPILER_ENV`` there); set only when absent.
+COMPILER_ADAPTER_ENV = "GHC_JVM_TEST_COMPILER"
+
+
+def _adapter_yes(info, key) -> bool:
+    """True when an adapter ``--info`` field reads ``YES``."""
+    return info.get(key, "NO").strip().upper() == "YES"
+
+
+def probe_adapter_info(hc, python):
+    """Derive driver facts from the compiler adapter's ``--info``.
+
+    For a ``jvm-unknown-java25-ghc`` binary without its own
+    ``--info`` (the installed demo wrapper), run the Slot-9-owned
+    compiler adapter ``--info`` with ``GHC_JVM_TEST_COMPILER``
+    defaulting to *hc*.  Returns the same facts dict as
+    :func:`probe_compiler` (booleans read from the adapter fields;
+    ``libdir`` stays ``""`` and ``stage`` stays ``"0"``, matching
+    ``configure_harness`` there: no invented package db or build
+    stage).  Raises ``SystemExit`` with actionable guidance (adapter
+    path, env key, underlying failure) when the adapter cannot
+    answer either.
+    """
+    adapter = HERE / COMPILER_ADAPTER_FILENAME
+    if not adapter.is_file():
+        raise SystemExit(
+            "cannot probe compiler %s: `<hc> --info` failed and the "
+            "fallback adapter is missing at %s (restore %s or pass a "
+            "compiler with working --info)"
+            % (hc, adapter, COMPILER_ADAPTER_FILENAME))
+    env = dict(os.environ)
+    env.setdefault(COMPILER_ADAPTER_ENV, hc)
+    try:
+        proc = subprocess.run(
+            [python, "-B", str(adapter), "--info"],
+            capture_output=True, text=True, timeout=120, env=env,
+            check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SystemExit(
+            "cannot probe compiler %s via %s --info (%s=%s): %s"
+            % (hc, adapter, COMPILER_ADAPTER_ENV,
+               env.get(COMPILER_ADAPTER_ENV), exc))
+    if proc.returncode != 0:
+        raise SystemExit(
+            "cannot probe compiler %s via %s --info (%s=%s): %s%s "
+            "(is %s an installed compiler prefix binary? see %s --info)"
+            % (hc, adapter, COMPILER_ADAPTER_ENV,
+               env.get(COMPILER_ADAPTER_ENV),
+               proc.stdout, proc.stderr, hc, adapter))
+    info = _parse_info(proc.stdout)
+    if "target platform string" not in info:
+        raise SystemExit(
+            "cannot parse %s --info output for compiler %s "
+            "(%s=%s)" % (adapter, hc, COMPILER_ADAPTER_ENV,
+                         env.get(COMPILER_ADAPTER_ENV)))
+    wordsize = info.get("target word size in bits", "").strip() or "64"
+    if not wordsize.isdigit():
+        raise SystemExit(
+            "cannot determine word size from %s --info output for "
+            "compiler %s" % (adapter, hc))
+    return {
+        "platform": (info.get("target platform string", "").strip()
+                     or "jvm-unknown-java25"),
+        "os": info.get("target os string", "").strip() or "java",
+        "arch": info.get("target arch string", "").strip() or "jvm",
+        "wordsize": wordsize,
+        "windows": False,
+        "darwin": False,
+        "have_ncg": _adapter_yes(info, "Have native code generator"),
+        "have_interp": _adapter_yes(info, "Have interpreter"),
+        "unregisterised": False,
+        "have_rts_linker": _adapter_yes(info, "target has RTS linker"),
+        "ghc_dynamic": _adapter_yes(info, "GHC Dynamic"),
+        "compiler_profiled": _adapter_yes(info, "GHC Profiled"),
+        "compiler_debugged": _adapter_yes(info, "Debug on"),
+        "debug_rts": False,
+        "threaded_rts": False,
+        "dynamic_rts": False,
+        "target_has_smp": False,
+        "tables_next_to_code": _adapter_yes(info, "Tables next to code"),
+        "leading_underscore": _adapter_yes(info, "Leading underscore"),
+        "libdir": "",
+        "stage": "0",
+    }
+
+
+def probe_compiler_for_target(hc, target, python):
+    """Probe ``<hc> --info``, with adapter fallback for jar targets.
+
+    Direct ``<hc> --info`` wins whenever it answers.  When it fails
+    for a jar-backend ``--target`` (``temurin-jar``/``graal-jar``)
+    whose compiler basename is the JVM driver, fall back to
+    :func:`probe_adapter_info`; the combined failure names both the
+    direct probe error and the adapter guidance.  Every other target
+    (or any other compiler basename) re-raises the direct probe
+    error unchanged, so native/unknown targets keep their exact
+    ``--info`` failure.
+    """
+    try:
+        return probe_compiler(hc)
+    except SystemExit as direct:
+        if (target not in JAR_BACKEND_VARIANT_KEYS
+                or Path(hc).name != JVM_COMPILER_BASENAME):
+            raise
+        try:
+            return probe_adapter_info(hc, python)
+        except SystemExit as via_adapter:
+            raise SystemExit("%s; direct `<hc> --info` also failed: %s"
+                             % (via_adapter, direct))
+
+
 def _sibling(hc, name):
     cand = Path(hc).parent / name
     if cand.is_file() and os.access(cand, os.X_OK):
@@ -1011,10 +1131,12 @@ def main(argv=None) -> int:
         extra = os.environ.get("EXTRA_HC_OPTS", "")
         args.always_flags = (DEFAULT_COMPILER_ALWAYS_FLAGS
                              + (" " + extra if extra else ""))
-    facts = probe_compiler(args.hc)
+    python = args.python or os.environ.get("PYTHON") or sys.executable
+    facts = probe_compiler_for_target(args.hc, args.target, python)
     ghc_pkg = resolve_ghc_pkg(args.hc, args.ghc_pkg)
     if (args.ghc_pkg is None and not os.environ.get("GHC_PKG")
             and ghc_pkg != _sibling(args.hc, "ghc-pkg")
+            and facts["libdir"]
             and (Path(facts["libdir"]) / "package.conf.d").is_dir()):
         # Auto-resolved oracle-split layout (see ghc_pkg_wrapper): pin
         # the default db.  Explicit selections and standard layouts keep
@@ -1022,7 +1144,6 @@ def main(argv=None) -> int:
         ghc_pkg = ghc_pkg_wrapper(ghc_pkg, facts["libdir"])
     ghc_src = Path(args.ghc_src)
     top = Path(args.top) if args.top else ghc_src / "testsuite"
-    python = args.python or os.environ.get("PYTHON") or sys.executable
     timeout_prog = resolve_timeout_prog(args.timeout_prog, ghc_src, top,
                                         python)
     have_gdb, have_readelf = have_gdb_readelf()

@@ -15,7 +15,7 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | keep-diagnostic | 79 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 42 | Experimental wave/ISO switch; commit to one default, delete the branch. |
 | retire-dead | 215 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **382** | across 1054 production references |
+| **total** | **382** | across 1049 production references |
 
 | Kind | Count |
 | --- | --- |
@@ -172,7 +172,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_GHC_LIBDIR` | env | retire-dead | `unset` | 0 | 16 | 0 | 0 |
 | `GHC_JVM_GHC_ROOT` | env | keep-diagnostic | `unset` | 4 | 0 | 0 | 0 |
 | `GHC_JVM_GOAL_STATE` | env | keep-diagnostic | `str(ROOT` | 2 | 3 | 0 | 0 |
-| `GHC_JVM_HOME` | env | keep-user | `unset` | 71 | 135 | 3 | 3 |
+| `GHC_JVM_HOME` | env | keep-user | `unset` | 64 | 133 | 3 | 3 |
 | `GHC_JVM_INNER_TIMER_STDERR` | env | keep-diagnostic | `unset` | 7 | 1 | 0 | 3 |
 | `GHC_JVM_INSTALL_LAYOUT_MAKEFILE` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `GHC_JVM_INSTALL_PREFIX` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
@@ -270,7 +270,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_TAILTHROW_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_JVM_TARGET_TRIPLE` | env | keep-diagnostic | `unset` | 2 | 0 | 0 | 0 |
 | `GHC_JVM_TEST_ACCEPTED_BINDINGS` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
-| `GHC_JVM_TEST_COMPILER` | env | keep-diagnostic | `unset` | 8 | 11 | 0 | 0 |
+| `GHC_JVM_TEST_COMPILER` | env | keep-diagnostic | `unset` | 10 | 11 | 0 | 0 |
 | `GHC_JVM_TEST_COMPILER_PROFILE` | env | keep-diagnostic | `unset` | 7 | 115 | 9 | 0 |
 | `GHC_JVM_TEST_COMPILER_TIMINGS` | env | retire-dead | `unset` | 0 | 5 | 0 | 0 |
 | `GHC_JVM_TEST_DIRECTORY` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |

@@ -254,7 +254,10 @@ class S4RegressionTests(unittest.TestCase):
         assert home is not None and pinned is not None
         self.assertEqual(home["bucket"], "keep-user")
         self.assertEqual(pinned["bucket"], "keep-diagnostic")
-        self.assertEqual(home["production_reads"], 8)
+        # INV-QUAL-006 Slot 5 retired the custom matrix campaign, which
+        # owned 2 of the 8 reads (warm-worker discovery get + export in
+        # the retired main()); the exact-count guard stays, resynced.
+        self.assertEqual(home["production_reads"], 6)
         self.assertEqual(pinned["production_reads"], 2)
         self.assertGreaterEqual(home["test_refs"], 125)
         self.assertGreaterEqual(pinned["test_refs"], 25)

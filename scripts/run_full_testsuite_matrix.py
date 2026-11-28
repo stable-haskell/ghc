@@ -6,7 +6,21 @@ Runs every catalog test through compile and (where the runner demands it)
 run actions under a bounded sandbox, and emits a pixel-matrix-compatible
 run store. Standard library only.
 
-Usage:
+RETIRED (INV-QUAL-006, Slot 5): the CLI campaign runner below
+(``main``) is retired and fails closed with exit 2. Run the upstream
+driver instead::
+
+  python3 -B scripts/run_upstream_runtests.py --ghc-src /path/to/ghc ...
+  python3 -B scripts/ghc_testsuite_run.py --work-root ... [--only ...]
+
+with ``--config target_wrapper=scripts/ghc_testsuite_target_wrapper.py``
+for managed/cross targets (``temurin-jar``/``graal-jar``). This module
+stays importable: the pure helpers (``canonical_way``,
+``select_tests``, ``apply_shard``, ``classify_result``,
+``apply_errmsg_filters``, ``merge_run_store``, ...) are shared with
+``testsuite_pixel_matrix.py`` and the triad suites.
+
+Usage (historical; retired):
   python3 -B scripts/run_full_testsuite_matrix.py --catalog docs/testing/testsuite-catalog.json \\
       --ghc-source /path/to/ghc --target stock-ghc-oracle --compiler /path/to/ghc \\
       --out-dir .build/tmp/matrix-stock-normal [--way normal] [--band 01...]
@@ -85,7 +99,6 @@ consume it directly.
 from __future__ import annotations
 
 import argparse
-import concurrent.futures as futures
 import hashlib
 import json
 import os
@@ -2586,187 +2599,32 @@ def augment_worker_classpath(classpath: str, prefix: Path) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = build_parser()
-    args = ap.parse_args(argv)
-    # CLI aliases (--way O1/opt) resolve to the canonical .T gate key
-    # before anything reads the way, so gating, flags, and run records
-    # stay on upstream spellings.
-    args.way = canonical_way(args.way)
-    start_mono = time.time()
-    # Warm-worker and reuse guards fail closed here (exit 2), before any
-    # test runs: a bad recycle bound, a native target under --warm-worker,
-    # a missing classpath, or a missing/malformed/mismatched reuse store
-    # never starts a half-wired campaign.
-    if args.worker_recycle_every < 1:
-        print("matrix: --worker-recycle-every must be >= 1", file=sys.stderr)
-        return 2
-    if (args.warm_worker or args.reuse_compile_from) and _warm is None:
-        print("matrix: scripts/testsuite_warm_worker.py is unavailable",
-              file=sys.stderr)
-        return 2
-    if args.warm_worker and args.target in NATIVE_ORACLE_TARGETS:
-        print("matrix: --warm-worker only serves JVM-wrapper targets, "
-              f"not {args.target}", file=sys.stderr)
-        return 2
-    if args.warm_worker and not args.worker_classpath:
-        print("matrix: --warm-worker requires --worker-classpath",
-              file=sys.stderr)
-        return 2
-    # Warm-worker resource discovery fails closed here (exit 2): the
-    # resident JVM discovers its install tree from GHC_JVM_HOME alone,
-    # so when the variable is unset the prefix is inferred from
-    # --compiler (<prefix>/bin/jvm-unknown-java25-ghc*) and exported;
-    # otherwise the campaign aborts before any test runs instead of
-    # failing every compile at resource discovery.
-    warm_home: Path | None = None
-    if args.warm_worker:
-        raw_home = (os.environ.get("GHC_JVM_HOME") or "").strip()
-        if raw_home:
-            warm_home = Path(raw_home)
-        else:
-            inferred = infer_install_prefix(args.compiler)
-            if inferred is None:
-                print("matrix: --warm-worker needs GHC_JVM_HOME: it is not set "
-                      f"and --compiler {args.compiler!r} is not a "
-                      "<prefix>/bin/jvm-unknown-java25-ghc* path with "
-                      "<prefix>/libexec/ghc-jvm present; set GHC_JVM_HOME "
-                      "to the install prefix", file=sys.stderr)
-                return 2
-            warm_home = inferred
-            os.environ["GHC_JVM_HOME"] = str(inferred)
-        args.worker_classpath = augment_worker_classpath(
-            args.worker_classpath, warm_home)
-    reuse_map = None
-    if args.reuse_compile_from:
-        try:
-            reuse_map = _warm.load_reuse_outcomes(
-                args.reuse_compile_from, args.way, _commit_of(args))
-        except Exception as exc:  # noqa: BLE001 -- fail closed, exit 2
-            print(f"matrix: {exc}", file=sys.stderr)
-            return 2
-    args.reuse_outcomes = reuse_map
-    catalog = load_catalog(Path(args.catalog))
-    runner_types = [s for s in (args.runner_types or "").split(",") if s] if args.runner_types else []
-    tests = select_tests(catalog, args.band or [], args.suite or [], runner_types)
-    try:
-        tests = apply_shard(tests, args.shard)
-    except ValueError as exc:
-        print(f"matrix: {exc}", file=sys.stderr)
-        return 2
-    if args.limit is not None:
-        tests = tests[:max(0, args.limit)]
-
-    out_dir = Path(args.out_dir)
-    (out_dir / ".scratch").mkdir(parents=True, exist_ok=True)
-
-    records: list[dict] = []
-    skipped_resume = 0
-    pending: list[dict] = []
-    if args.resume:
-        streamed = read_outcomes_jsonl(out_dir)
-        for t in tests:
-            prev = read_result(out_dir, t["id"])
-            if prev is not None:
-                records.append(prev)
-                skipped_resume += 1
-            elif t["id"] in streamed:
-                # Checkpoint line exists but result.json is gone/corrupt:
-                # count as resumed with the streamed status, no re-execute.
-                records.append({"id": t["id"], "suite": t.get("s", ""),
-                                "name": t.get("n", ""), "runner": t.get("r", ""),
-                                "target": args.target, "way": args.way,
-                                "status": streamed[t["id"]].get("status", "NOT_RUN"),
-                                "detail": streamed[t["id"]].get("detail", ""),
-                                "elapsed_s": 0.0})
-                skipped_resume += 1
-            else:
-                pending.append(t)
-    else:
-        pending = list(tests)
-        # Fresh run: drop any stale checkpoint stream from an older campaign.
-        try:
-            (out_dir / "outcomes.jsonl").unlink(missing_ok=True)
-        except OSError:
-            pass
-
-    args.warm_pool = None
-    warm_pool = None
-    if args.warm_worker:
-        assert _warm is not None  # guarded above
-        assert warm_home is not None  # set by the discovery guard above
-        try:
-            warm_pool = _warm.WarmCompilerPool(
-                java=args.worker_java, classpath=args.worker_classpath,
-                recycle_every=args.worker_recycle_every,
-                env={"GHC_JVM_HOME": str(warm_home)})
-        except ValueError as exc:
-            print(f"matrix: {exc}", file=sys.stderr)
-            return 2
-        # Fail-fast startup probe (exit 2, pool closed): a worker that
-        # cannot start or lacks GHC_JVM_HOME must never see one test,
-        # let alone blast out thousands of bogus outcomes.
-        try:
-            warm_pool.probe()
-        except Exception as exc:  # noqa: BLE001 -- fail closed, exit 2
-            print(f"matrix: warm worker startup probe failed: {exc}",
-                  file=sys.stderr)
-            warm_pool.close()
-            args.warm_pool = None
-            return 2
-        args.warm_pool = warm_pool
-    try:
-        if pending:
-            workers = max(1, args.jobs)
-            with futures.ThreadPoolExecutor(max_workers=workers) as pool:
-                futs = {pool.submit(run_one, t, args, out_dir): t for t in pending}
-                for fut in futures.as_completed(futs):
-                    try:
-                        rec = fut.result()
-                    except Exception as exc:  # noqa: BLE001 -- never fake PASS
-                        t = futs[fut]
-                        rec = {"id": t["id"], "suite": t.get("s", ""),
-                               "name": t.get("n", ""), "runner": t.get("r", ""),
-                               "target": args.target, "way": args.way,
-                               "status": "BLOCKED",
-                               "detail": f"BLOCKED:HARNESS_EXCEPTION {exc!r}",
-                               "elapsed_s": 0.0}
-                    write_result(out_dir, rec)
-                    records.append(rec)
-    finally:
-        if warm_pool is not None:
-            warm_pool.close()
-
-    by_id = {t["id"]: i for i, t in enumerate(catalog.get("tests", []))}
-    records.sort(key=lambda r: by_id.get(r["id"], 1 << 30))
-    summary: dict[str, int] = {}
-    for rec in records:
-        summary[rec.get("status", "NOT_RUN")] = summary.get(rec.get("status", "NOT_RUN"), 0) + 1
-    report = {"schema": SCHEMA, "target": args.target, "way": args.way,
-              "tests": len(records), "resumed": skipped_resume,
-              "summary": summary, "results": records}
-    (out_dir / "summary.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n",
-                                          encoding="utf-8")
-    elapsed_s = time.time() - start_mono
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    summary_txt = format_run_summary_text(
-        args.target, args.way, _commit_of(args), summary, len(records),
-        elapsed_s=elapsed_s, jobs=args.jobs, timestamp=stamp)
-    (out_dir / "summary.txt").write_text(summary_txt + "\n", encoding="utf-8")
-    # Shard-shaped doc consumed losslessly by `ingest --matrix-run`.
-    (out_dir / "matrix-run.json").write_text(
-        json.dumps(matrix_run_doc(Path(args.catalog), args, records,
-                                  summary_text=summary_txt),
-                   separators=(",", ":")) + "\n", encoding="utf-8")
-    if args.ingest_into:
-        merge_run_store(Path(args.ingest_into), Path(args.catalog), args,
-                        records, summary_text=summary_txt,
-                        elapsed_s=elapsed_s)
-    total_fail = sum(n for s, n in summary.items()
-                     if s.startswith("FAIL") or s == "UNEXPECTED_PASS")
-    print(f"matrix: tests={len(records)} resumed={skipped_resume} "
-          f"summary={json.dumps(summary, sort_keys=True)} out={out_dir}")
-    return 0 if total_fail == 0 else 1
-
+    # Note [Retired custom matrix runner]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # INV-QUAL-006 (Slot 5): the custom ``OVERALL SUMMARY`` campaign
+    # runner is retired. CLI invocation fails closed immediately
+    # (exit 2) so a stale wrapper script, alias, or muscle-memory
+    # command can never silently run the old matrix again. Run the
+    # upstream driver instead:
+    #   python3 -B scripts/run_upstream_runtests.py --ghc-src ... \
+    #       --target temurin-jar [...] --config target_wrapper=...
+    # or the admitted controller:
+    #   python3 -B scripts/ghc_testsuite_run.py --work-root ... [...]
+    # with ``--config
+    # target_wrapper=scripts/ghc_testsuite_target_wrapper.py`` for
+    # managed/cross targets. The pure helpers in this module stay
+    # importable (no ``main`` call on import); only CLI use is refused.
+    # See Note [Retired custom matrix runner] in
+    # tests/foundation/test_retire_custom_testsuite_runner_triad.py.
+    _ = argv
+    print("run_full_testsuite_matrix: retired (INV-QUAL-006): this custom "
+          "OVERALL SUMMARY runner no longer executes campaigns; run the "
+          "upstream driver via scripts/run_upstream_runtests.py "
+          "(--ghc-src ... --target ... --config "
+          "target_wrapper=scripts/ghc_testsuite_target_wrapper.py) or "
+          "the admitted controller scripts/ghc_testsuite_run.py",
+          file=sys.stderr)
+    return 2
 
 if __name__ == "__main__":
     raise SystemExit(main())

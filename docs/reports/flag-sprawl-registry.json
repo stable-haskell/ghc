@@ -7346,9 +7346,9 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
-      "production_reads": 8,
-      "production_mentions": 63,
-      "test_refs": 135,
+      "production_reads": 6,
+      "production_mentions": 58,
+      "test_refs": 133,
       "override_refs": 3,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:21",
@@ -12935,7 +12935,7 @@
       "rationale": "Load-bearing diagnostic/verification/profiling switch.",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 8,
+      "production_mentions": 10,
       "test_refs": 11,
       "override_refs": 0,
       "hot_reads": 0,
@@ -12987,6 +12987,18 @@
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
           "line": 63,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 415,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 428,
           "role": "mention",
           "detail": "mention"
         },
@@ -15744,67 +15756,67 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 434,
+          "line": 554,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 440,
+          "line": 560,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 448,
+          "line": 568,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 457,
+          "line": 577,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 458,
+          "line": 578,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 718,
+          "line": 838,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 723,
+          "line": 843,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 724,
+          "line": 844,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1016,
+          "line": 1137,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1048,
+          "line": 1169,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1055,
+          "line": 1176,
           "role": "mention",
           "detail": "mention"
         },
@@ -19772,7 +19784,7 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 188,
+          "line": 201,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -24718,13 +24730,13 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 578,
+          "line": 591,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 618,
+          "line": 631,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24974,19 +24986,19 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 580,
+          "line": 593,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 628,
+          "line": 641,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 631,
+          "line": 644,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25484,13 +25496,13 @@
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 579,
+          "line": 592,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/run_full_testsuite_matrix.py",
-          "line": 620,
+          "line": 633,
           "role": "override",
           "detail": "-D=true"
         },
@@ -26274,13 +26286,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/StreamFoldFusionPass.java",
-          "line": 6847,
+          "line": 6923,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/StreamFoldFusionPass.java",
-          "line": 6853,
+          "line": 6929,
           "role": "read",
           "detail": "System.getProperty=false"
         },

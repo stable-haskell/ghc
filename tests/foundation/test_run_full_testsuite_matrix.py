@@ -2,15 +2,19 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Runner tests for the full testsuite matrix (catalog x target x way).
 
-Exercises ``scripts/run_full_testsuite_matrix.py`` with synthetic
-catalogs, synthetic GHC source trees, and fake compilers under
-temporary directories: way mapping, band/suite/runner selection,
-only/omit SKIP discipline, sharding, resume, BLOCKED discipline,
-EXPECTED_BROKEN classification, and the matrix-run schema.  The
-way-applicability authority (``only_ways``/``omit_ways``/``wl``) lives
-in ``scripts/testsuite_pixel_matrix.py`` and is covered here through
-that module.  No real toolchain, pinned checkout, or committed report
-is touched; no implementation code is edited.
+Exercises the pure helpers of ``scripts/run_full_testsuite_matrix.py``
+with synthetic catalogs, synthetic GHC source trees, and fake
+compilers under temporary directories: way mapping,
+band/suite/runner selection, only/omit SKIP discipline, sharding,
+resume helpers, BLOCKED discipline, EXPECTED_BROKEN classification,
+and the matrix-run schema.  The way-applicability authority
+(``only_ways``/``omit_ways``/``wl``) lives in
+``scripts/testsuite_pixel_matrix.py`` and is covered here through
+that module.  The CLI campaign (``runner.main``) is retired
+(INV-QUAL-006, Slot 5) and fails closed with exit 2; the campaign
+tests below assert that retirement instead of executing campaigns.
+No real toolchain, pinned checkout, or committed report is touched;
+no implementation code is edited.
 """
 
 import importlib.util
@@ -253,6 +257,9 @@ class ShardingTest(unittest.TestCase):
                     runner.apply_shard(tests, bad)
 
     def test_main_shard_selects_subset(self):
+        # Retired (INV-QUAL-006, Slot 5): the CLI campaign fails
+        # closed even for a well-formed sharded campaign; shard
+        # selection itself stays covered via runner.apply_shard above.
         with tempfile.TemporaryDirectory() as tmp:
             src = _ghcsource_with(tmp, "s", ["A", "B", "C", "D"])
             comp = _executable(Path(tmp) / "compiler", EXIT_ZERO_COMPILER)
@@ -268,11 +275,8 @@ class ShardingTest(unittest.TestCase):
                               "--target", "jvm", "--compiler", str(comp),
                               "--out-dir", str(out), "--jobs", "1",
                               "--shard", "1/2"])
-            self.assertEqual(rc, 0)
-            report = json.loads((out / "summary.json").read_text(encoding="utf-8"))
-            self.assertEqual(report["tests"], 2)
-            self.assertEqual(sorted(r["name"] for r in report["results"]),
-                             ["A", "C"])
+            self.assertEqual(rc, 2)
+            self.assertFalse((out / "summary.json").exists())
 
 
 class ResumeTest(unittest.TestCase):
@@ -282,15 +286,6 @@ class ResumeTest(unittest.TestCase):
             _mini_catalog([("A", "compile", [], None),
                            ("B", "ghci_script", [], None),
                            ("C", "compile", [], None)]))
-
-    def _run_main(self, tmp, catalog_path, src, comp, extra=()):
-        out = Path(tmp) / "out"
-        rc = runner.main(["--catalog", str(catalog_path),
-                          "--ghcsource", str(src),
-                          "--target", "jvm", "--compiler", str(comp),
-                          "--out-dir", str(out), "--jobs", "1", *extra])
-        report = json.loads((out / "summary.json").read_text(encoding="utf-8"))
-        return rc, report
 
     def test_result_roundtrip_missing_and_corrupt(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -303,28 +298,23 @@ class ResumeTest(unittest.TestCase):
             self.assertIsNone(runner.read_result(out, "s:A"))
 
     def test_resume_reuses_results_without_reexecution(self):
+        # Retired (INV-QUAL-006, Slot 5): even a --resume campaign
+        # fails closed without executing anything or writing a
+        # summary; resume-helper behavior stays covered via
+        # write_result/read_result/merge_run_store above and below.
         with tempfile.TemporaryDirectory() as tmp:
-            # Only A.hs exists: C has no stageable source (-> SKIPPED),
-            # B is a ghci_script (-> BLOCKED without execution).
             src = _ghcsource_with(tmp, "s", ["A"])
             good = _executable(Path(tmp) / "good-compiler", EXIT_ZERO_COMPILER)
             catalog_path = self._main_catalog(tmp)
-            rc, first = self._run_main(tmp, catalog_path, src, good)
-            self.assertEqual(rc, 0)
-            self.assertEqual(first["resumed"], 0)
-            self.assertEqual(first["summary"], {"PASS": 1, "BLOCKED": 1,
-                                                "SKIPPED": 1})
-            # Second run with a broken compiler: every record must come
-            # from cache, so outcomes are unchanged and nothing re-executes.
-            broken = _executable(Path(tmp) / "bad-compiler", EXIT_ONE_COMPILER)
-            rc, second = self._run_main(tmp, catalog_path, src, broken,
-                                        extra=("--resume",))
-            self.assertEqual(rc, 0)
-            self.assertEqual(second["resumed"], 3)
-            self.assertEqual(second["summary"], first["summary"])
-            self.assertEqual(
-                sorted((r["id"], r["status"]) for r in second["results"]),
-                sorted((r["id"], r["status"]) for r in first["results"]))
+            out = Path(tmp) / "out"
+            rc = runner.main(["--catalog", str(catalog_path),
+                              "--ghcsource", str(src),
+                              "--target", "jvm", "--compiler", str(good),
+                              "--out-dir", str(out), "--jobs", "1",
+                              "--resume"])
+            self.assertEqual(rc, 2)
+            self.assertFalse((out / "summary.json").exists())
+            self.assertFalse((out / "outcomes.jsonl").exists())
 
     def test_merge_replaces_same_run_id(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -581,6 +571,8 @@ class MatrixRunSchemaTest(unittest.TestCase):
             self.assertEqual(rows, [[tpm.RGB["PASS"], tpm.RGB["BLOCKED"]]])
 
     def test_main_summary_schema(self):
+        # Retired (INV-QUAL-006, Slot 5): the CLI writes no
+        # summary.json; the schema stays covered via merge_run_store.
         with tempfile.TemporaryDirectory() as tmp:
             src = _ghcsource_with(tmp, "s", ["A"])
             comp = _executable(Path(tmp) / "compiler", EXIT_ZERO_COMPILER)
@@ -591,18 +583,12 @@ class MatrixRunSchemaTest(unittest.TestCase):
                               "--ghcsource", str(src),
                               "--target", "jvm", "--compiler", str(comp),
                               "--out-dir", str(out), "--jobs", "1"])
-            self.assertEqual(rc, 0)
-            report = json.loads((out / "summary.json").read_text(encoding="utf-8"))
-            self.assertEqual(report["schema"], runner.SCHEMA)
-            for key in ("target", "way", "tests", "resumed", "summary", "results"):
-                self.assertIn(key, report)
-            self.assertEqual(report["summary"], {"PASS": 1})
-            rec = report["results"][0]
-            for key in ("id", "suite", "name", "runner", "target", "way",
-                        "status", "detail", "elapsed_s"):
-                self.assertIn(key, rec)
+            self.assertEqual(rc, 2)
+            self.assertFalse((out / "summary.json").exists())
 
     def test_main_writes_matrix_run_and_jsonl(self):
+        # Retired (INV-QUAL-006, Slot 5): the CLI writes neither
+        # matrix-run.json nor outcomes.jsonl, with or without --resume.
         with tempfile.TemporaryDirectory() as tmp:
             src = _ghcsource_with(tmp, "s", ["A"])
             comp = _executable(Path(tmp) / "compiler", EXIT_ZERO_COMPILER)
@@ -613,26 +599,18 @@ class MatrixRunSchemaTest(unittest.TestCase):
                               "--ghc-source", str(src),
                               "--target", "jvm", "--compiler", str(comp),
                               "--out-dir", str(out), "--jobs", "1"])
-            self.assertEqual(rc, 0)
-            shard = json.loads((out / "matrix-run.json").read_text(encoding="utf-8"))
-            self.assertEqual(shard["target"], "jvm")
-            self.assertEqual(shard["way"], "normal")
-            self.assertIn("commit", shard)
-            self.assertEqual(shard["outcomes"], {"s:A": "PASS"})
-            # Crash-safe stream: one line per finished test, resumable.
-            lines = (out / "outcomes.jsonl").read_text(encoding="utf-8").splitlines()
-            self.assertEqual(len(lines), 1)
-            self.assertEqual(json.loads(lines[0])["status"], "PASS")
-            # --resume reuses both artifacts with zero wasted work.
+            self.assertEqual(rc, 2)
+            self.assertFalse((out / "matrix-run.json").exists())
+            self.assertFalse((out / "outcomes.jsonl").exists())
             rc2 = runner.main(["--catalog", str(catalog_path),
                                "--ghc-source", str(src),
                                "--target", "jvm", "--compiler", str(comp),
                                "--out-dir", str(out), "--jobs", "1", "--resume"])
-            self.assertEqual(rc2, 0)
-            report = json.loads((out / "summary.json").read_text(encoding="utf-8"))
-            self.assertEqual(report["resumed"], 1)
+            self.assertEqual(rc2, 2)
 
     def test_main_bad_shard_exit_code(self):
+        # Retired (INV-QUAL-006, Slot 5): the CLI fails closed with
+        # exit 2 before any shard validation runs.
         with tempfile.TemporaryDirectory() as tmp:
             src = _ghcsource_with(tmp, "s", ["A"])
             comp = _executable(Path(tmp) / "compiler", EXIT_ZERO_COMPILER)

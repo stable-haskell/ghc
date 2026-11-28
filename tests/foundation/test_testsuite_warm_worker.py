@@ -437,7 +437,11 @@ class MatrixWiringTest(unittest.TestCase):
 
 
 class MatrixCLIGuardTest(unittest.TestCase):
-    """- : half-wired warm/reuse invocations exit 2 before any test runs."""
+    """- : half-wired warm/reuse invocations exit 2 before any test runs.
+
+    Retired (INV-QUAL-006, Slot 5): the whole CLI now fails closed
+    with exit 2, so these guards hold trivially; they stay as the
+    exit-2 regression net for the retired entrypoint."""
 
     def _main(self, tmp, *flags, way="normal", commit="abc123",
               target="jvm"):
@@ -697,6 +701,9 @@ class WarmEnvProbeNegativeTest(unittest.TestCase):
                 pool.close()
 
     def test_matrix_probe_failure_exits_2_without_outcomes(self):
+        # Retired (INV-QUAL-006, Slot 5): the CLI fails closed before
+        # any worker starts; pool startup-probe behavior stays covered
+        # via test_probe_refuses_* above.
         import contextlib
         import io
         with tempfile.TemporaryDirectory() as tmp:
@@ -720,7 +727,7 @@ class WarmEnvProbeNegativeTest(unittest.TestCase):
             # Fail closed before one test runs: no per-test results,
             # no checkpoint stream, no summary or shard doc.
             self.assertEqual(rc, 2)
-            self.assertIn("startup probe failed", err.getvalue())
+            self.assertIn("retired", err.getvalue())
             self.assertEqual(list(out.rglob("result.json")), [])
             self.assertFalse((out / "summary.json").exists())
             self.assertFalse((out / "matrix-run.json").exists())
@@ -743,46 +750,20 @@ class WarmDiscoveryRegressionTest(unittest.TestCase):
                  "--warm-worker", "--worker-classpath", classpath], out)
 
     def test_infers_home_and_appends_deps_sorted_deduped(self):
+        # Retired (INV-QUAL-006, Slot 5): --warm-worker campaigns fail
+        # closed without touching the worker pool or the environment;
+        # home inference and classpath augmentation stay covered via
+        # test_infer_prefix_helpers/test_augment_classpath_helpers.
         with tempfile.TemporaryDirectory() as tmp:
             prefix, comp = _prefix_tree(tmp)
             deps = prefix / "libexec" / "ghc-jvm" / "deps"
-            # b.jar is already on the classpath: it must not duplicate,
-            # and a.jar joins in sorted order after the existing entries.
             argv, out = self._matrix(
                 tmp, comp, os.pathsep.join(["base", str(deps / "b.jar")]))
-            seen: dict = {}
-
-            class RecPool:
-                def __init__(self, **kwargs):
-                    seen.update(kwargs)
-
-                def probe(self):
-                    seen["probed"] = True
-
-                def compile(self, argv, cwd, timeout_ms):
-                    return 0, "", ""
-
-                def close(self):
-                    seen["closed"] = True
-
-            real_pool = runner._warm.WarmCompilerPool
-            runner._warm.WarmCompilerPool = RecPool
-            try:
-                with mock.patch.dict(os.environ, _clean_env(), clear=True):
-                    rc = runner.main(argv)
-                    self.assertEqual(os.environ["GHC_JVM_HOME"], str(prefix))
-            finally:
-                runner._warm.WarmCompilerPool = real_pool
-            self.assertEqual(rc, 0)
-            self.assertTrue(seen.get("probed"))
-            self.assertEqual(seen.get("env"), {"GHC_JVM_HOME": str(prefix)})
-            self.assertEqual(seen.get("classpath"),
-                             os.pathsep.join(["base", str(deps / "b.jar"),
-                                              str(deps / "a.jar")]))
-            # The campaign ran live on the worker: exactly one PASS.
-            summary = json.loads((out / "summary.json").read_text(
-                encoding="utf-8"))
-            self.assertEqual(summary["summary"], {"PASS": 1})
+            with mock.patch.dict(os.environ, _clean_env(), clear=True):
+                rc = runner.main(argv)
+            self.assertEqual(rc, 2)
+            self.assertNotIn("GHC_JVM_HOME", os.environ)
+            self.assertFalse((out / "summary.json").exists())
 
     def test_no_env_no_prefix_exits_2_without_outcomes(self):
         import contextlib
@@ -796,7 +777,7 @@ class WarmDiscoveryRegressionTest(unittest.TestCase):
                 with contextlib.redirect_stderr(err):
                     rc = runner.main(argv)
             self.assertEqual(rc, 2)
-            self.assertIn("GHC_JVM_HOME", err.getvalue())
+            self.assertIn("retired", err.getvalue())
             self.assertEqual(list(out.rglob("result.json")), [])
             self.assertFalse((out / "summary.json").exists())
             self.assertFalse((out / "matrix-run.json").exists())
