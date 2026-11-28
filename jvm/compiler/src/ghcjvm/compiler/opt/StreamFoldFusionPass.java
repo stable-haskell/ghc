@@ -132,6 +132,36 @@ public final class StreamFoldFusionPass implements JstgPass {
       "{\"entity\":\"tycon\",\"module\":\"GHC.Internal.Types\",\"name\":\"Unit#\",\"ns\":\"t\",\"unit\":\"ghc-internal\"}",
       "tycon", "ghc-internal", "GHC.Internal.Types", "t", "Unit#", null, -1);
 
+  // Note [Stream-fold loop-invariant hoisting]
+  //
+  // Every per-top-binding fusion matcher used to rebuild the same
+  // document-invariant inputs from scratch: a whole-document topBinds map
+  // (pack, strict), a whole-constructor-table BsIndexScope (index), five
+  // constructor/external Ident lookups (sieve, index), and a full copy of
+  // the top-level key set plus whole-body key walks (every matcher). On a
+  // 5k-binding module that is O(bindings x document) redundant setup per
+  // matcher with zero rewrites to show for it (measured: the whole pass
+  // spends ~2/3 of its time in setup on GHC.Internal.Classes while firing
+  // nothing). The hoist below computes each invariant once per document in
+  // apply() and shares one fresh-name avoidance set per apply() across all
+  // bindings and matchers (see DocScope). This is semantics-preserving:
+  // taken is only ever contains-checked as a fresh-name backstop
+  // (freshLocalId, topIdent) and added to -- never iterated, never removed,
+  // never consulted for a match decision -- so a superset avoidance set
+  // can only pick different fresh suffixes in the backstop collision case,
+  // never a wrong program. Cross-binding freshness still flows through the
+  // shared monotonic freshSeq counter and the shared topKeys set that
+  // topIdent reserves into, exactly as before; after any firing rewrite
+  // the new body is re-collected into taken so later matchers avoid keys
+  // the rewrite spliced in. The per-matcher decision inputs (counts,
+  // uniqueness guard, scope maps) are untouched.
+  //
+  // Per-document loop-invariant inputs for the fusion matchers.
+  // See Note [Stream-fold loop-invariant hoisting].
+  private record DocScope(Map<String, Bind> topBinds, BsIndexScope bsIndex,
+      Ident sieveICon, Ident sieveMkSolo, Ident sieveFoundUnit,
+      Ident sieveRealWorld, Ident sieveVoid, boolean sieveArmed) {}
+
   @Override
   public String name() {
     return NAME;
@@ -147,11 +177,14 @@ public final class StreamFoldFusionPass implements JstgPass {
     Map<String, ghcjvm.compiler.Jstg.External> exts = doc.externals() == null
         ? Map.of() : doc.externals();
     // Top-level key set for fresh-name avoidance.
+    // See Note [Stream-fold loop-invariant hoisting].
     Set<String> topKeys = new HashSet<>();
+    Map<String, Bind> topBinds = new LinkedHashMap<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
           topKeys.add(b.binder().id().key());
+          topBinds.putIfAbsent(b.binder().id().key(), b);
         }
       }
     }
@@ -167,12 +200,30 @@ public final class StreamFoldFusionPass implements JstgPass {
         }
       }
     }
+    // Loop-invariant matcher inputs, computed once per document.
+    // See Note [Stream-fold loop-invariant hoisting].
+    Ident sieveICon = findConIdent(ctors, "I#");
+    Ident sieveMkSolo = findConIdent(ctors, "MkSolo#");
+    Ident sieveFoundUnit = findConIdent(ctors, "(##)");
+    Ident sieveRealWorld = findPackExternal(doc, "realWorld#");
+    Ident sieveVoid = findPackExternal(doc, "void#");
+    Ident sieveTok = sieveRealWorld != null ? sieveRealWorld : sieveVoid;
+    DocScope scope = new DocScope(topBinds, matchBsIndexScope(ctors, doc),
+        sieveICon, sieveMkSolo, sieveFoundUnit, sieveRealWorld, sieveVoid,
+        sieveICon != null && sieveMkSolo != null && sieveTok != null);
+    // One shared fresh-name avoidance set per document, seeded with every
+    // name that is already taken at the top level or external. Per-binding
+    // seeds (formals, body keys) join below in rewriteTopBind; fired
+    // rewrites re-collect there. See Note [Stream-fold loop-invariant
+    // hoisting].
+    Set<String> taken = new HashSet<>(topKeys);
+    taken.addAll(exts.keySet());
     List<Item> items = new ArrayList<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         List<Bind> binds = new ArrayList<>();
         for (Bind b : g.binds()) {
-          binds.add(rewriteTopBind(ctx, b, ctors, exts, topKeys, doc, topClosures));
+          binds.add(rewriteTopBind(ctx, b, ctors, exts, topKeys, taken, scope, doc, topClosures));
         }
         items.add(new BindGroup(g.rec(), List.copyOf(binds)));
       } else {
@@ -203,56 +254,86 @@ public final class StreamFoldFusionPass implements JstgPass {
         outCtors, outTycons, doc.externals(), doc.iface());
   }
 
+  // Per-binding entry: seed the shared avoidance set once, then run every
+  // matcher against it; a firing rewrite re-collects the new body so later
+  // matchers avoid spliced-in keys. See Note [Stream-fold loop-invariant
+  // hoisting].
   private Bind rewriteTopBind(OptCtx ctx, Bind b, Map<String, Constructor> ctors,
-      Map<String, ghcjvm.compiler.Jstg.External> exts, Set<String> topKeys, Doc doc,
+      Map<String, ghcjvm.compiler.Jstg.External> exts, Set<String> topKeys,
+      Set<String> taken, DocScope scope, Doc doc,
       Map<String, Closure> topClosures) {
     if (!(b.rhs() instanceof Closure c)) {
       return b;
     }
+    for (Binder a : c.args()) {
+      taken.add(a.id().key());
+    }
+    collectExprKeys(c.body(), taken);
+    collectStrictKeys(c.body(), taken);
     Expr body = rewriteExpr(ctx, c.body(), ctors, exts, topKeys, doc);
     // W34D: bounded co-inductive sieve (enumFrom + sieve + take + foldl')
     // fuses to one 6-arg $jvmDirect worker BEFORE outlineJoinLoops outlines
     // the local $s$wgo1 join-exiting fold loop.
-    Expr sieveFused = tryFuseBoundedCoinductiveSieve(ctx, c, body, ctors, exts,
-        topClosures, topKeys, doc);
+    Expr sieveFused = body;
+    if (scope.sieveArmed()) {
+      sieveFused = tryFuseBoundedCoinductiveSieve(ctx, c, body, ctors, exts,
+          topClosures, topKeys, taken, scope, doc);
+    }
     if (sieveFused != body) {
       body = sieveFused;
+      collectExprKeys(body, taken);
+      collectStrictKeys(body, taken);
     }
     // W28F-2: fuse inlined foldl'-over-show loops after the structural
     // rewrites above (disjoint shapes; nested/pair return null here).
-    Expr showFused = fuseShowFold(ctx, c, body, topKeys, doc, pendingTop);
+    Expr showFused = fuseShowFold(ctx, c, body, topKeys, taken, doc, pendingTop);
     if (showFused != body) {
       body = showFused;
+      collectExprKeys(body, taken);
+      collectStrictKeys(body, taken);
     }
     // W28F: outline join-exiting self-recursive loops (e.g. arithKernel's
     // $wgo nest) to closed top-level workers. Disjoint from show-fold.
-    body = outlineJoinLoops(ctx, c, body, topKeys, doc, pendingTop);
+    Expr outlined = outlineJoinLoops(ctx, c, body, topKeys, taken, doc, pendingTop);
+    if (outlined != body) {
+      body = outlined;
+      collectExprKeys(body, taken);
+      collectStrictKeys(body, taken);
+    }
     // W28G: counted [Word8] producer -> $wlenAcc -> $wunsafePackLenBytes
     // deforestation (bytestring-builder-binary encode/verify). Disjoint
     // from show-fold/join-outlining (pure CaseE chains, not LetE loops).
-    Expr packFused = tryFusePackCounted(ctx, c, body, topKeys, doc, pendingTop);
+    Expr packFused = tryFusePackCounted(ctx, c, body, topKeys, taken, scope, doc, pendingTop);
     if (packFused != body) {
       body = packFused;
+      collectExprKeys(body, taken);
+      collectStrictKeys(body, taken);
     }
     // W28G-S3C: direct ByteString.Builder buffer sink for pack sites
     // (bytestring-pack-builder-sink). Zero allocation on the fast path.
-    Expr builderSunk = trySinkPackIntoBuilder(ctx, c, body, topKeys, doc);
+    Expr builderSunk = trySinkPackIntoBuilder(ctx, c, body, topKeys, taken, doc);
     if (builderSunk != body) {
       body = builderSunk;
+      collectExprKeys(body, taken);
+      collectStrictKeys(body, taken);
     }
     // W34B: strict-consumed local map (e.g. rb-tree-map go1) consumed by a
     // spine+head-strict loop (e.g. go2) rewrites to peel-0 + revMap + revList.
     // Disjoint from the shapes above (single-rec map let + default consumer).
-    Expr strictFused = tryFuseStrictConsumedMap(ctx, c, body, ctors, exts, topKeys, doc);
+    Expr strictFused = tryFuseStrictConsumedMap(ctx, c, body, ctors, exts, topKeys, taken, scope, doc);
     if (strictFused != body) {
       body = strictFused;
+      collectExprKeys(body, taken);
+      collectStrictKeys(body, taken);
     }
     // W34X: unbox surviving Data.ByteString.index call sites cased on W8#
     // (non-inlined index leftovers). Disjoint from the shapes above
     // (single-call scrutinee, not producer loops).
-    Expr indexUnboxed = tryUnboxIndexCalls(ctx, c, body, ctors, topKeys, doc);
+    Expr indexUnboxed = tryUnboxIndexCalls(ctx, c, body, ctors, topKeys, taken, scope, doc);
     if (indexUnboxed != body) {
       body = indexUnboxed;
+      collectExprKeys(body, taken);
+      collectStrictKeys(body, taken);
     }
     if (body != c.body()) {
       return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
@@ -4723,10 +4804,9 @@ public final class StreamFoldFusionPass implements JstgPass {
     return e;
   }
 
+  // See Note [Stream-fold loop-invariant hoisting]: taken arrives seeded.
   private Expr fuseShowFold(OptCtx ctx, Closure top, Expr body, Set<String> topKeys,
-      Doc doc, List<Bind> pendingTop) {
-    Set<String> taken = new HashSet<>(topKeys);
-    collectExprKeys(body, taken);
+      Set<String> taken, Doc doc, List<Bind> pendingTop) {
     ShowScope s = new ShowScope(taken, topKeys, doc, pendingTop);
     // The top closure's formals dominate the whole body. The scope is
     // discarded with the traversal, so no undo entries are needed.
@@ -4903,13 +4983,9 @@ public final class StreamFoldFusionPass implements JstgPass {
   /** An enclosing strict single-arg join usable as a loop exit target. */
   private record JoinExit(String key, Ident id, Binder param, AltType entryAlt) {}
 
+  // See Note [Stream-fold loop-invariant hoisting]: taken arrives seeded.
   private Expr outlineJoinLoops(OptCtx ctx, Closure top, Expr body,
-      Set<String> topKeys, Doc doc, List<Bind> pendingTop) {
-    Set<String> taken = new HashSet<>(topKeys);
-    for (Binder a : top.args()) {
-      taken.add(a.id().key());
-    }
-    collectExprKeys(body, taken);
+      Set<String> topKeys, Set<String> taken, Doc doc, List<Bind> pendingTop) {
     Map<String, Binder> scope = new HashMap<>();
     for (Binder a : top.args()) {
       scope.put(a.id().key(), a);
@@ -6853,23 +6929,13 @@ public final class StreamFoldFusionPass implements JstgPass {
     return "true".equalsIgnoreCase(System.getProperty("ghcjvm.w34q.disable", "false"));
   }
 
+  // See Note [Stream-fold loop-invariant hoisting]: taken arrives seeded and
+  // topBinds arrives hoisted.
   private Expr tryFusePackCounted(OptCtx ctx, Closure top, Expr body,
-      Set<String> topKeys, Doc doc, List<Bind> pendingTop) {
-    Set<String> taken = new HashSet<>(topKeys);
-    for (Binder a : top.args()) {
-      taken.add(a.id().key());
-    }
-    collectExprKeys(body, taken);
+      Set<String> topKeys, Set<String> taken, DocScope docScope, Doc doc, List<Bind> pendingTop) {
     Map<String, Integer> counts = new HashMap<>();
     countPackRefs(body, counts);
-    Map<String, Bind> topBinds = new LinkedHashMap<>();
-    for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup g) {
-        for (Bind b : g.binds()) {
-          topBinds.putIfAbsent(b.binder().id().key(), b);
-        }
-      }
-    }
+    Map<String, Bind> topBinds = docScope.topBinds();
     PackScope scope = new PackScope(taken, topKeys, doc, topBinds, counts, pendingTop);
     if (!packBinderKeysUnique(body)) {
       return body;
@@ -8616,13 +8682,9 @@ public final class StreamFoldFusionPass implements JstgPass {
   }
 
   /** Entry point called from {@link #rewriteTopBind}. */
+  // See Note [Stream-fold loop-invariant hoisting]: taken arrives seeded.
   private Expr trySinkPackIntoBuilder(OptCtx ctx, Closure top, Expr body,
-      Set<String> topKeys, Doc doc) {
-    Set<String> taken = new HashSet<>(topKeys);
-    for (Binder a : top.args()) {
-      taken.add(a.id().key());
-    }
-    collectExprKeys(body, taken);
+      Set<String> topKeys, Set<String> taken, Doc doc) {
     // Include pending top-level pack workers in the avoidance set.
     for (Bind b : pendingTop) {
       taken.add(b.binder().id().key());
@@ -9409,24 +9471,14 @@ public final class StreamFoldFusionPass implements JstgPass {
    * top-level closure body, carrying the lexical ancestor-let scope so the
    * mapped source and zipped streams resolve to their producers.
    */
+  // See Note [Stream-fold loop-invariant hoisting]: taken arrives seeded
+  // (topKeys, formals, body keys, external keys) and topBinds arrives
+  // hoisted. The old per-binding taken.addAll(topBinds.keySet()) was a
+  // no-op: topBinds keys are top-level binder keys, already in topKeys.
   private Expr tryFuseStrictConsumedMap(OptCtx ctx, Closure topCl, Expr body,
       Map<String, Constructor> ctors, Map<String, External> exts,
-      Set<String> topKeys, Doc doc) {
-    Map<String, Bind> topBinds = new LinkedHashMap<>();
-    for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup g) {
-        for (Bind b : g.binds()) {
-          topBinds.putIfAbsent(b.binder().id().key(), b);
-        }
-      }
-    }
-    Set<String> taken = new HashSet<>(topKeys);
-    taken.addAll(topBinds.keySet());
-    collectStrictKeys(body, taken);
-    for (Binder a : topCl.args()) {
-      taken.add(a.id().key());
-    }
-    taken.addAll(exts.keySet());
+      Set<String> topKeys, Set<String> taken, DocScope docScope, Doc doc) {
+    Map<String, Bind> topBinds = docScope.topBinds();
     Map<String, Bind> scope = new LinkedHashMap<>();
     return strictWalk(ctx, body, scope, topBinds, ctors, exts, taken, topKeys);
   }
@@ -11230,31 +11282,23 @@ public final class StreamFoldFusionPass implements JstgPass {
   }
 
   /** W34D entry: fail-closed search for the sieve site inside one body. */
+  // See Note [Stream-fold loop-invariant hoisting]: taken arrives seeded
+  // (a superset of the old sieve seed: topKeys already covers
+  // topClosures.keySet(), externals join once per document in apply) and
+  // the constructor/external idents arrive hoisted. The caller skips this
+  // matcher document-wide when sieveArmed is false, which is exactly the
+  // old early refusal (missing I#/MkSolo#/token).
   private Expr tryFuseBoundedCoinductiveSieve(OptCtx ctx, Closure topCl, Expr body,
       Map<String, Constructor> ctors, Map<String, External> exts,
-      Map<String, Closure> topClosures, Set<String> topKeys, Doc doc) {
-    Ident iCon = findConIdent(ctors, "I#");
-    Ident mkSoloCon = findConIdent(ctors, "MkSolo#");
-    Ident foundUnit = findConIdent(ctors, "(##)");
+      Map<String, Closure> topClosures, Set<String> topKeys, Set<String> taken,
+      DocScope docScope, Doc doc) {
+    Ident iCon = docScope.sieveICon();
+    Ident mkSoloCon = docScope.sieveMkSolo();
+    Ident foundUnit = docScope.sieveFoundUnit();
     Ident unitCon = foundUnit != null ? foundUnit : SYNTH_UNIT_CON_ID;
-    if (iCon == null || mkSoloCon == null) {
-      return body;
-    }
-    Ident realWorldId = findPackExternal(doc, "realWorld#");
-    Ident voidId = findPackExternal(doc, "void#");
+    Ident realWorldId = docScope.sieveRealWorld();
+    Ident voidId = docScope.sieveVoid();
     Ident tokId = realWorldId != null ? realWorldId : voidId;
-    if (tokId == null) {
-      return body;
-    }
-    Set<String> taken = new HashSet<>(topKeys);
-    taken.addAll(topClosures.keySet());
-    if (exts != null) {
-      taken.addAll(exts.keySet());
-    }
-    for (Binder a : topCl.args()) {
-      taken.add(a.id().key());
-    }
-    collectSieveKeys(body, taken);
     SieveScope s = new SieveScope(topCl, ctors, exts, topClosures, topKeys,
         doc, iCon, mkSoloCon, unitCon, tokId, taken);
     Expr res = sieveWalk(ctx, s, body);
@@ -12822,17 +12866,15 @@ public final class StreamFoldFusionPass implements JstgPass {
         iCon.id(), iCon.tycon(), mkSoloCon, unitCon, realWorldId, voidId);
   }
 
+  // See Note [Stream-fold loop-invariant hoisting]: taken arrives seeded and
+  // the constructor-table scope arrives hoisted.
   private Expr tryUnboxIndexCalls(OptCtx ctx, Closure top, Expr body,
-      Map<String, Constructor> ctors, Set<String> topKeys, Doc doc) {
-    BsIndexScope s = matchBsIndexScope(ctors, doc);
+      Map<String, Constructor> ctors, Set<String> topKeys, Set<String> taken,
+      DocScope docScope, Doc doc) {
+    BsIndexScope s = docScope.bsIndex();
     if (s == null) {
       return body;
     }
-    Set<String> taken = new HashSet<>(topKeys);
-    for (Binder a : top.args()) {
-      taken.add(a.id().key());
-    }
-    collectExprKeys(body, taken);
     return unboxIndexInExpr(ctx, body, s, taken);
   }
 
