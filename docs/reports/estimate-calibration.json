@@ -975,6 +975,32 @@
       "started_at": "2026-11-28T11:19:24+09:00",
       "status": "completed",
       "track_id": "qual-consolidation"
+    },
+    {
+      "actual_min": 44,
+      "completed_at": "2026-11-28T12:03:00+09:00",
+      "delta_min": 24,
+      "est_min": 20,
+      "notes": "Fold native-hs/image-writer into native-hs/codegen + 8/8 triad (f109ff77f)",
+      "ratio": 2.2,
+      "resource_class": "L",
+      "slice_id": "qual-folds-s4",
+      "started_at": "2026-11-28T11:19:10+09:00",
+      "status": "completed",
+      "track_id": "qual-consolidation"
+    },
+    {
+      "actual_min": 78,
+      "completed_at": "2026-11-28T12:37:00+09:00",
+      "delta_min": -12,
+      "est_min": 90,
+      "notes": "Wave-5A glued guards & hsc2hs cabal_macros.h include + 11/11 triad (2db9c44f5)",
+      "ratio": 0.87,
+      "resource_class": "L",
+      "slice_id": "stackage-w5a-hsc-macros",
+      "started_at": "2026-11-28T11:19:10+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
     }
   ],
   "schema": "estimate-calibration.v1"
