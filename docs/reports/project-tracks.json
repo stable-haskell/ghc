@@ -544,7 +544,7 @@
         "mstg-multibackend"
       ],
       "short_title": "Flagship Apps (Cabal/Pandoc)",
-      "priority": "P2"
+      "priority": "DONE"
     },
     {
       "blocker": "Unstarted: gated on Stackage 9.14, Flagship Apps, and Consolidation stabilization before cutting public distribution channels.",

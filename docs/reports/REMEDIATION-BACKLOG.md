@@ -7,10 +7,10 @@ idle-slot fillers for Tier 2 dispatcher consumption via
 
 ## Provenance
 
-- testsuite store: `/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel/docs/reports/testsuite-pixel-normal.json`
+- testsuite store: `/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/testsuite-pixel-normal.json`
 - stock baseline: `runtests:stock-ghc-9.14.1:normal`
 - facets: jvm-graal/O2, jvm-graal/normal, jvm-graal/optasm, jvm-temurin/O2, jvm-temurin/normal, jvm-temurin/optasm
-- perf history: `/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/wt-testsuite-pixel/docs/reports/perf-history.json`
+- perf history: `/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/perf-history.json`
 - prev wave: `2026-11-24-post-wave39-darwin4`
 - latest wave: `2026-11-25-post-wave40-darwin4`
 
