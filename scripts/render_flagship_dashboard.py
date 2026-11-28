@@ -59,11 +59,13 @@ from pathlib import Path
 try:
     from scripts.dashboard_chrome import (
         chrome_css as _chrome_css,
+        render_cockpit_nav as _render_cockpit_nav,
         theme_toggle_js as _theme_toggle_js,
     )
 except ImportError:  # direct ``scripts/`` execution puts helpers on sys.path
     from dashboard_chrome import (
         chrome_css as _chrome_css,
+        render_cockpit_nav as _render_cockpit_nav,
         theme_toggle_js as _theme_toggle_js,
     )
 
@@ -355,54 +357,8 @@ def summarize(records: list[dict]) -> dict:
     }
 
 
-# Note [Flagship nav]: the shared ``render_cockpit_nav`` only accepts the
-# 4 original dashboard ids, so this lane renders its own strip with the
-# identical pixel-locked classes (``.cockpit-nav-wrap`` / ``.cockpit-nav``
-# / ``.nav-pill`` / ``.theme-btn``) and the shared ``ghc_jvm_theme``
-# toggle. The sibling lane adds the 5th tab into ``dashboard_chrome.py``
-# cleanly after both merge; geometry here already matches exactly.
-_NAV_PAGES = (
-    ("Project Cockpit", "project-dashboard.html", False),
-    ("Performance", "perf-dashboard.html", False),
-    ("Testsuite Matrix", "testsuite-pixel-normal.html", False),
-    ("Estimation Model", "estimation-dashboard.html", False),
-    ("Flagship", "flagship-dashboard.html", True),
-)
-
-
 def _render_nav() -> str:
-    pills = []
-    for title, href, active in _NAV_PAGES:
-        if active:
-            pills.append(
-                '<a class="nav-pill active" href="%s" '
-                'aria-current="page">%s</a>'
-                % (_esc(href), _esc(title))
-            )
-        else:
-            pills.append(
-                '<a class="nav-pill" href="%s">%s</a>'
-                % (_esc(href), _esc(title))
-            )
-    return (
-        '<div class="cockpit-nav-wrap">'
-        '<nav class="cockpit-nav" aria-label="Dashboards">'
-        + "".join(pills) +
-        '<button type="button" class="theme-btn" id="themeBtn" '
-        'aria-label="Toggle theme" title="Toggle theme">'
-        '<svg class="ico-sun" width="15" height="15" viewBox="0 0 24 24" '
-        'fill="none" stroke="currentColor" stroke-width="2" '
-        'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-        '<circle cx="12" cy="12" r="4"/>'
-        '<path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 '
-        '1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 '
-        '1.41"/></svg>'
-        '<svg class="ico-moon" width="15" height="15" viewBox="0 0 24 24" '
-        'fill="none" stroke="currentColor" stroke-width="2" '
-        'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-        '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>'
-        "</svg></button></nav></div>"
-    )
+    return _render_cockpit_nav("flagship")
 
 
 CSS = """

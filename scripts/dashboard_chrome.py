@@ -23,9 +23,10 @@ DASHBOARD_PAGES = (
     ("perf", "Performance", "perf-dashboard.html"),
     ("testsuite", "Testsuite Matrix", "testsuite-pixel-normal.html"),
     ("estimation", "Estimation Model", "estimation-dashboard.html"),
+    ("flagship", "Flagship Apps", "flagship-dashboard.html"),
 )
 
-# Shared localStorage key backing the theme toggle on all 4 dashboards.
+# Shared localStorage key backing the theme toggle on all 5 dashboards.
 THEME_STORAGE_KEY = "ghc_jvm_theme"
 
 _VALID_IDS = frozenset(page_id for page_id, _, _ in DASHBOARD_PAGES)

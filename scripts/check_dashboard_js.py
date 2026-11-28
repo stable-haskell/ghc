@@ -29,6 +29,7 @@ DEFAULT_DASHBOARDS = (
     Path("docs/reports/estimation-dashboard.html"),
     Path("docs/reports/perf-dashboard.html"),
     Path("docs/reports/testsuite-pixel-normal.html"),
+    Path("docs/reports/flagship-dashboard.html"),
 )
 
 _SCRIPT_OPEN_RE = re.compile(r"<script\b([^>]*)>", re.IGNORECASE)
