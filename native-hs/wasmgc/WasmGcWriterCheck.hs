@@ -500,6 +500,7 @@ tier34Programs =
   , ("BitwiseShift", t34BitwiseShift, [248])
   , ("Int64Conv", t34Int64Conv, [3000000])
   , ("Word64", t34Word64, [8000000000])
+  , ("WordArith", t34WordArith, [1008003000797])
   , ("DoubleNeg", t34DoubleNeg, [-83])
   , ("FloatWide", t34FloatWide, [3])
   , ("Sqrt", t34Sqrt, [12])
@@ -534,6 +535,44 @@ t34Word64 =
   t34Let "s" 1 t34W64R (t34Op "plusWord64#" [t34Num 4000000000, t34Num 4000000000] [t34W64R]) $
     t34Let "i" 2 t34I64R (t34Op "word64ToInt64#" [t34Var "s" 1] [t34I64R]) $
       t34Op "int64ToInt#" [t34Var "i" 2] [t34IntR]
+
+-- Slot 7 Word-lane parity pin: the conversion + arithmetic family the
+-- direct-native lanes now share with WasmGC (see Note [Word-lane
+-- arithmetic and conversions] in MstgToArm64Atoms/MstgToX86_64Atoms).
+-- word2Int#(plusWord64#(4e9,4e9)) = 8000000000;
+-- narrow8Word#(511) = 255; word8ToWord#(200) = 200;
+-- quotWord64#(100,7) = 14; remWord64#(100,7) = 2;
+-- word2Int#(timesWord64#(1e6,1e6)) = 1000000000000;
+-- int64ToInt#(plusInt64#(2e6,1e6)) = 3000000;
+-- plusWord#(7,35) = 42; minusWord#(300,58) = 242; timesWord#(6,7) = 42.
+-- Sum: 8000000000 + 1000000000000 + 3000000 + 42 + 242 + 42
+--   + 255 + 200 + 14 + 2 = 1008003000797.
+t34WordArith :: MstgExpr
+t34WordArith =
+  t34Let "w1" 1 t34W64R (t34Op "plusWord64#" [t34Num 4000000000, t34Num 4000000000] [t34W64R]) $
+    t34Let "i1" 2 t34IntR (t34Op "word2Int#" [t34Var "w1" 1] [t34IntR]) $
+      t34Let "m1" 3 t34IntR (t34Op "narrow8Word#" [t34Num 511] [t34IntR]) $
+        t34Let "w2" 4 t34IntR (t34Op "word8ToWord#" [t34Num 200] [t34IntR]) $
+          t34Let "q1" 5 t34W64R (t34Op "quotWord64#" [t34Num 100, t34Num 7] [t34W64R]) $
+            t34Let "qi" 6 t34IntR (t34Op "word2Int#" [t34Var "q1" 5] [t34IntR]) $
+              t34Let "r1" 7 t34W64R (t34Op "remWord64#" [t34Num 100, t34Num 7] [t34W64R]) $
+                t34Let "ri" 8 t34IntR (t34Op "word2Int#" [t34Var "r1" 7] [t34IntR]) $
+                  t34Let "t1" 9 t34W64R (t34Op "timesWord64#" [t34Num 1000000, t34Num 1000000] [t34W64R]) $
+                    t34Let "ti" 10 t34IntR (t34Op "word2Int#" [t34Var "t1" 9] [t34IntR]) $
+                      t34Let "s1" 11 t34I64R (t34Op "plusInt64#" [t34Num 2000000, t34Num 1000000] [t34I64R]) $
+                        t34Let "si" 12 t34IntR (t34Op "int64ToInt#" [t34Var "s1" 11] [t34IntR]) $
+                          t34Let "p1" 13 t34IntR (t34Op "plusWord#" [t34Num 7, t34Num 35] [t34IntR]) $
+                            t34Let "d1" 14 t34IntR (t34Op "minusWord#" [t34Num 300, t34Num 58] [t34IntR]) $
+                              t34Let "m2" 15 t34IntR (t34Op "timesWord#" [t34Num 6, t34Num 7] [t34IntR]) $
+                                t34Let "a1" 16 t34IntR (t34Op "+#" [t34Var "i1" 2, t34Var "ti" 10] [t34IntR]) $
+                                  t34Let "a2" 17 t34IntR (t34Op "+#" [t34Var "a1" 16, t34Var "si" 12] [t34IntR]) $
+                                    t34Let "a3" 18 t34IntR (t34Op "+#" [t34Var "a2" 17, t34Var "p1" 13] [t34IntR]) $
+                                      t34Let "a4" 19 t34IntR (t34Op "+#" [t34Var "a3" 18, t34Var "d1" 14] [t34IntR]) $
+                                        t34Let "a5" 20 t34IntR (t34Op "+#" [t34Var "a4" 19, t34Var "m2" 15] [t34IntR]) $
+                                          t34Let "a6" 21 t34IntR (t34Op "+#" [t34Var "a5" 20, t34Var "m1" 3] [t34IntR]) $
+                                            t34Let "a7" 22 t34IntR (t34Op "+#" [t34Var "a6" 21, t34Var "w2" 4] [t34IntR]) $
+                                              t34Let "a8" 23 t34IntR (t34Op "+#" [t34Var "a7" 22, t34Var "qi" 6] [t34IntR]) $
+                                                t34Op "+#" [t34Var "a8" 23, t34Var "ri" 8] [t34IntR]
 
 -- double2Int#(negateDouble#(int2Double#(41) +## 42.0)) = -83.
 t34DoubleNeg :: MstgExpr

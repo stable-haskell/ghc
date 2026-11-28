@@ -452,6 +452,24 @@ emitArgInto env ctx dst (MVarArg ident) b = emitVarInto env ctx dst ident b
 
 -- ------------------------------------------------------------ primops
 
+-- Note [Word-lane arithmetic and conversions]
+-- GHC 9.14 lowers @Word#@\/@Word64#@\/@Int64#@ arithmetic to the
+-- @*Word#@\/@*Word64#@\/@*Int64#@ primop spellings (real tier1\/tier2
+-- STG censuses: @word2Int#@ x17 in @word-bitops@, x38 in
+-- @carry-overflow@; @plusWord64#@\/@timesWord64#@\/@subWord64#@,
+-- @intToInt64#@\/@int64ToWord64#@, @word64ToWord#@ across @fib@,
+-- @nqueens@, @bytestring-builder-binary@), while @MstgToWasmGc@ already
+-- accepts the whole family on its @i64@ lane. The 64-bit machine model
+-- (INV-COMP-003) makes every conversion below the identity; arithmetic
+-- reuses the proven @ADD@\/@SUB@\/@IMUL@\/@IDIV@\/@DIV@ sequences;
+-- @narrow8\/16Word#@ mask via @AND r64, imm32@ (mirroring
+-- @MstgToWasmGc.narrowMask@) while @narrow32Word#@ shifts (@SHL 32@ then
+-- @SHR 32@) because @AND r64, imm32@ sign-extends @0xFFFFFFFF@ to the
+-- identity. Unsigned @Word@ comparisons and the Word bit-count\/byteswap
+-- primop family stay refused (the documented next gap behind
+-- @tier2\/word-bitops@); see also Note [General variable shifts] in
+-- @X86_64BinaryEncode@.
+--
 -- | Lower one @MPrimOp@ into @RAX@. Scratch: @R10@, @R11@.
 emitPrimOp :: Env -> Ctx -> String -> [MstgArg] -> AsmX -> Either String AsmX
 emitPrimOp env ctx op args b = case (op, args) of
@@ -515,6 +533,85 @@ emitPrimOp env ctx op args b = case (op, args) of
   ("xorI#", _) -> refuse "arity: xorI# wants 2 args"
   ("xor#", [a, c]) -> arith encXorRR a c b
   ("xor#", _) -> refuse "arity: xor# wants 2 args"
+  -- See Note [Word-lane arithmetic and conversions].
+  ("int2Word#", [a]) -> identMove a b
+  ("int2Word#", _) -> refuse "arity: int2Word# wants 1 arg"
+  ("word2Int#", [a]) -> identMove a b
+  ("word2Int#", _) -> refuse "arity: word2Int# wants 1 arg"
+  ("intToInt64#", [a]) -> identMove a b
+  ("intToInt64#", _) -> refuse "arity: intToInt64# wants 1 arg"
+  ("int64ToInt#", [a]) -> identMove a b
+  ("int64ToInt#", _) -> refuse "arity: int64ToInt# wants 1 arg"
+  ("int64ToWord64#", [a]) -> identMove a b
+  ("int64ToWord64#", _) -> refuse "arity: int64ToWord64# wants 1 arg"
+  ("word64ToInt64#", [a]) -> identMove a b
+  ("word64ToInt64#", _) -> refuse "arity: word64ToInt64# wants 1 arg"
+  ("word64ToWord#", [a]) -> identMove a b
+  ("word64ToWord#", _) -> refuse "arity: word64ToWord# wants 1 arg"
+  ("wordToWord64#", [a]) -> identMove a b
+  ("wordToWord64#", _) -> refuse "arity: wordToWord64# wants 1 arg"
+  ("word8ToWord#", [a]) -> identMove a b
+  ("word8ToWord#", _) -> refuse "arity: word8ToWord# wants 1 arg"
+  ("word16ToWord#", [a]) -> identMove a b
+  ("word16ToWord#", _) -> refuse "arity: word16ToWord# wants 1 arg"
+  ("word32ToWord#", [a]) -> identMove a b
+  ("word32ToWord#", _) -> refuse "arity: word32ToWord# wants 1 arg"
+  ("narrow8Word#", [a]) -> narrowMask 0xFF a b
+  ("narrow8Word#", _) -> refuse "arity: narrow8Word# wants 1 arg"
+  ("narrow16Word#", [a]) -> narrowMask 0xFFFF a b
+  ("narrow16Word#", _) -> refuse "arity: narrow16Word# wants 1 arg"
+  -- @narrow32Word#@ uses @SHL 32@\/@SHR 32@: x86-64 @AND r64, imm32@
+  -- sign-extends the immediate, so @0xFFFFFFFF@ would be the identity.
+  ("narrow32Word#", [a]) -> narrowMask32 a b
+  ("narrow32Word#", _) -> refuse "arity: narrow32Word# wants 1 arg"
+  ("plusWord#", [a, c]) -> arith encAddRR a c b
+  ("plusWord#", _) -> refuse "arity: plusWord# wants 2 args"
+  ("minusWord#", [a, c]) -> arith encSubRR a c b
+  ("minusWord#", _) -> refuse "arity: minusWord# wants 2 args"
+  ("timesWord#", [a, c]) -> arith encImulRR a c b
+  ("timesWord#", _) -> refuse "arity: timesWord# wants 2 args"
+  ("plusWord64#", [a, c]) -> arith encAddRR a c b
+  ("plusWord64#", _) -> refuse "arity: plusWord64# wants 2 args"
+  ("subWord64#", [a, c]) -> arith encSubRR a c b
+  ("subWord64#", _) -> refuse "arity: subWord64# wants 2 args"
+  ("timesWord64#", [a, c]) -> arith encImulRR a c b
+  ("timesWord64#", _) -> refuse "arity: timesWord64# wants 2 args"
+  ("quotWord64#", [a, c]) -> do
+    b1 <- evalBinOperands a c b
+    let b2 = emitB (encMovRR RAX R10) b1
+        b3 = emitB (encXorRR RDX RDX) b2
+    Right (emitB (encDivR R11) b3)
+  ("quotWord64#", _) -> refuse "arity: quotWord64# wants 2 args"
+  ("remWord64#", [a, c]) -> do
+    b1 <- evalBinOperands a c b
+    let b2 = emitB (encMovRR RAX R10) b1
+        b3 = emitB (encXorRR RDX RDX) b2
+        b4 = emitB (encDivR R11) b3
+    Right (emitB (encMovRR RAX RDX) b4)
+  ("remWord64#", _) -> refuse "arity: remWord64# wants 2 args"
+  ("plusInt64#", [a, c]) -> arith encAddRR a c b
+  ("plusInt64#", _) -> refuse "arity: plusInt64# wants 2 args"
+  ("subInt64#", [a, c]) -> arith encSubRR a c b
+  ("subInt64#", _) -> refuse "arity: subInt64# wants 2 args"
+  ("timesInt64#", [a, c]) -> arith encImulRR a c b
+  ("timesInt64#", _) -> refuse "arity: timesInt64# wants 2 args"
+  ("quotInt64#", [a, c]) -> do
+    b1 <- evalBinOperands a c b
+    let b2 = emitB (encMovRR RAX R10) b1
+        b3 = emitB encCqo b2
+    Right (emitB (encIdivR R11) b3)
+  ("quotInt64#", _) -> refuse "arity: quotInt64# wants 2 args"
+  ("remInt64#", [a, c]) -> do
+    b1 <- evalBinOperands a c b
+    let b2 = emitB (encMovRR RAX R10) b1
+        b3 = emitB encCqo b2
+        b4 = emitB (encIdivR R11) b3
+    Right (emitB (encMovRR RAX RDX) b4)
+  ("remInt64#", _) -> refuse "arity: remInt64# wants 2 args"
+  ("negateInt64#", [a]) -> do
+    b1 <- emitArgInto env ctx RAX a b
+    Right (emitB (encNegR RAX) b1)
+  ("negateInt64#", _) -> refuse "arity: negateInt64# wants 1 arg"
   ("uncheckedIShl#", [a, c]) -> shiftOp encShlRI8 encShlByCL a c b
   ("uncheckedIShl#", _) -> refuse "arity: uncheckedIShl# wants 2 args"
   ("uncheckedIShr#", [a, c]) -> shiftOp encSarRI8 encSarByCL a c b
@@ -552,6 +649,16 @@ emitPrimOp env ctx op args b = case (op, args) of
       let b2 = emitB (encCmpRR R10 R11) b1
           b3 = emitB (encSetCC cond RAX) b2
       Right (emitB (encMovzx8 RAX RAX) b3)
+    -- See Note [Word-lane arithmetic and conversions]: the 64-bit
+    -- machine model makes every conversion below the identity move.
+    identMove a b0 = emitArgInto env ctx RAX a b0
+    narrowMask mask a b0 = do
+      b1 <- emitArgInto env ctx RAX a b0
+      Right (emitB (encAndRI32 RAX mask) b1)
+    narrowMask32 a b0 = do
+      b1 <- emitArgInto env ctx RAX a b0
+      let b2 = emitB (encShlRI8 RAX 32) b1
+      Right (emitB (encShrRI8 RAX 32) b2)
     -- See Note [General variable shifts] in X86_64BinaryEncode.
     shiftOp encI encR a c b0 = case c of
       MLitArg lit -> do
