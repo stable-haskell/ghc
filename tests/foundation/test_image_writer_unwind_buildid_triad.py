@@ -3,8 +3,9 @@
 """INV-QUAL-007 triad for Batch 34 Slot 8B (Class M): image-writer Mach-O
 ``LC_FUNCTION_STARTS`` / ``__unwind_info`` and ELF64 ``.note.gnu.build-id``.
 
-The lane adds ``native-hs/image-writer/`` (``ImageWriterUnwindBuildId``)
-plus the ``ImageWriterUnwindBuildIdCheck`` gate: deterministic Mach-O 64
+The lane adds ``ImageWriterUnwindBuildId`` (now unified under
+``native-hs/codegen/``) plus the ``ImageWriterUnwindBuildIdCheck`` gate:
+deterministic Mach-O 64
 ``LC_FUNCTION_STARTS`` compressed ULEB128 delta tables, deterministic
 single-regular-page ``__TEXT,__unwind_info`` compact-unwind bodies, and
 deterministic ELF64 ``SHT_NOTE`` ``.note.gnu.build-id`` payloads
@@ -52,7 +53,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-IWDIR = ROOT / "native-hs" / "image-writer"
+IWDIR = ROOT / "native-hs" / "codegen"
 UNWIND_HS = IWDIR / "ImageWriterUnwindBuildId.hs"
 CHECK_HS = IWDIR / "ImageWriterUnwindBuildIdCheck.hs"
 
@@ -269,7 +270,7 @@ def _build_gate(tmp: Path) -> Path:
         "-threaded", "-rtsopts", "-hide-all-packages",
         "-package", "base", "-package", "bytestring", "-package", "containers",
         "-package", "directory", "-package", "process",
-        "-inative-hs/image-writer", "-inative-hs/codegen", "-inative-hs/jstg",
+        "-inative-hs/codegen", "-inative-hs/jstg",
         "-main-is", "Main", str(CHECK_HS),
         "-outputdir", str(obj), "-o", str(exe),
     ]

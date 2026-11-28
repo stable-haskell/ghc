@@ -7041,8 +7041,8 @@ check-image-writer-codesign: ## Build and run the direct image-writer ad-hoc cod
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers \
-	 -inative-hs/image-writer -inative-hs/codegen -inative-hs/jstg \
-	  -main-is Main native-hs/image-writer/ImageWriterCodesignCheck.hs \
+	 -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/codegen/ImageWriterCodesignCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-codesign-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-codesign-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-codesign-check" +RTS -M384m -RTS
@@ -7053,8 +7053,8 @@ check-image-writer-unwind: ## Build and run the image-writer Mach-O LC_FUNCTION_
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package process \
-	 -inative-hs/image-writer -inative-hs/codegen -inative-hs/jstg \
-	  -main-is Main native-hs/image-writer/ImageWriterUnwindBuildIdCheck.hs \
+	 -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/codegen/ImageWriterUnwindBuildIdCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-unwind-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-unwind-buildid-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-unwind-buildid-check" +RTS -M384m -RTS; \
@@ -7067,8 +7067,8 @@ check-image-writer-pe-chained: ## Build and run the image-writer PE32+ .pdata/.x
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package process \
-	 -inative-hs/image-writer -inative-hs/codegen -inative-hs/jstg \
-	  -main-is Main native-hs/image-writer/ImageWriterPeChainedCheck.hs \
+	 -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/codegen/ImageWriterPeChainedCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-pe-chained-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-pe-chained-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-pe-chained-check" +RTS -M384m -RTS; \
@@ -7081,8 +7081,8 @@ check-image-writer-relr: ## Build and run the image-writer ELF64 DT_RELR packed 
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package process \
-	 -inative-hs/image-writer -inative-hs/codegen -inative-hs/jstg \
-	  -main-is Main native-hs/image-writer/ImageWriterElfRelrCheck.hs \
+	 -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/codegen/ImageWriterElfRelrCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-relr-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-elf-relr-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-elf-relr-check" +RTS -M384m -RTS; \
@@ -7095,8 +7095,8 @@ check-image-writer-universal: ## Build and run the image-writer Universal/Fat Ma
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package process \
-	 -inative-hs/image-writer -inative-hs/codegen -inative-hs/jstg \
-	  -main-is Main native-hs/image-writer/ImageWriterUniversalCheck.hs \
+	 -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/codegen/ImageWriterUniversalCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-universal-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-universal-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-universal-check" +RTS -M384m -RTS; \
@@ -7109,8 +7109,8 @@ check-image-writer-dwarf-debug: ## Build and run the image-writer DWARFv5 .debug
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package process \
-	 -inative-hs/image-writer -inative-hs/codegen -inative-hs/jstg \
-	  -main-is Main native-hs/image-writer/ImageWriterDwarfDebugCheck.hs \
+	 -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/codegen/ImageWriterDwarfDebugCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-dwarf-debug-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-dwarf-debug-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-dwarf-debug-check" +RTS -M384m -RTS; \
@@ -7123,8 +7123,8 @@ check-image-writer-dwarf-sections: ## Build and run the image-writer DWARFv5 .de
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package process \
-	 -inative-hs/image-writer -inative-hs/codegen -inative-hs/jstg \
-	  -main-is Main native-hs/image-writer/ImageWriterDwarfSectionsCheck.hs \
+	 -inative-hs/codegen -inative-hs/jstg \
+	  -main-is Main native-hs/codegen/ImageWriterDwarfSectionsCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/image-writer-dwarf-sections-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/image-writer-dwarf-sections-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/image-writer-dwarf-sections-check" +RTS -M384m -RTS; \

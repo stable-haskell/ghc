@@ -4,8 +4,9 @@
 (``arm64``+``x86_64``) with an ``LC_UUID`` content hash and multi-arch
 ad-hoc signing.
 
-The lane adds ``native-hs/image-writer/`` (``ImageWriterUniversal``)
-plus the ``ImageWriterUniversalCheck`` gate: deterministic big-endian
+The lane adds ``ImageWriterUniversal`` (now unified under
+``native-hs/codegen/``) plus the ``ImageWriterUniversalCheck`` gate:
+deterministic big-endian
 ``FAT_MAGIC`` (``0xCAFEBABE``) / ``FAT_MAGIC_64`` (``0xCAFEBABF``)
 container framing with ``arm64`` slices at ``2^14`` page offsets and
 ``x86_64`` slices at ``2^12`` page offsets, complete standalone
@@ -56,7 +57,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-IWDIR = ROOT / "native-hs" / "image-writer"
+IWDIR = ROOT / "native-hs" / "codegen"
 UNIV_HS = IWDIR / "ImageWriterUniversal.hs"
 CHECK_HS = IWDIR / "ImageWriterUniversalCheck.hs"
 
@@ -351,7 +352,7 @@ def _build_gate(tmp: Path) -> Path:
         "-threaded", "-rtsopts", "-hide-all-packages",
         "-package", "base", "-package", "bytestring", "-package", "containers",
         "-package", "directory", "-package", "process",
-        "-inative-hs/image-writer", "-inative-hs/codegen", "-inative-hs/jstg",
+        "-inative-hs/codegen", "-inative-hs/jstg",
         "-main-is", "Main", str(CHECK_HS),
         "-outputdir", str(obj), "-o", str(exe),
     ]

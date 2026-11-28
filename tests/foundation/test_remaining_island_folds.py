@@ -24,6 +24,16 @@ backends into `codegen/` (the NCG home alongside the `Arm64`/`Rv64`/
 `X86_64` atoms and `multiarch-native`), taking `native-hs/` from 18
 down to 15 directories.
 
+Wave-1 `qual-folds` Slice 4 folds the live `image-writer/` island
+(Batches 33-44 direct-image/code-sign/unwind/PE-chained/RELRO/universal/
+DWARF lanes: 15 `ImageWriter*` modules with zero external importers)
+into `codegen/` (the image-emission home alongside `ElfWriter`,
+`MachOWriter`, `PeCoffWriter`, and `DirectImageWriterCheck`), taking
+`native-hs/` from 16 down to 15 directories. The seven
+`check-image-writer-*` Makefile targets and their triads keep working
+from the unified home with the retired `-inative-hs/image-writer`
+closure dropped.
+
 Regression guard for INV-QUAL-001 island folding: the retired island
 directories must stay gone, every folded file must exist under its
 unified directory, the Makefile must carry the unified `-i` closures
@@ -239,6 +249,21 @@ REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
         "S390xElf64Writer.hs",
         "S390xNcgCheck.hs",
         "S390xSimOracle.hs",
+        "ImageWriterCodesign.hs",
+        "ImageWriterCodesignCheck.hs",
+        "ImageWriterDwarfDebug.hs",
+        "ImageWriterDwarfDebugCheck.hs",
+        "ImageWriterDwarfSections.hs",
+        "ImageWriterDwarfSectionsCheck.hs",
+        "ImageWriterElfAudit.hs",
+        "ImageWriterElfRelr.hs",
+        "ImageWriterElfRelrCheck.hs",
+        "ImageWriterPeChained.hs",
+        "ImageWriterPeChainedCheck.hs",
+        "ImageWriterUniversal.hs",
+        "ImageWriterUniversalCheck.hs",
+        "ImageWriterUnwindBuildId.hs",
+        "ImageWriterUnwindBuildIdCheck.hs",
     ),
     "native-hs/driver": (
         "CanonicalMultibackendCompile.hs",
@@ -430,6 +455,7 @@ GUARD_FILES = frozenset(
         "tests/foundation/test_flag_sprawl_audit.py",
         "tests/foundation/test_batch22_slot1b_folds_triad.py",
         "tests/foundation/test_lane07_qual_folds_flags_triad.py",
+        "tests/foundation/test_qual_folds_slice4_triad.py",
     }
 )
 
@@ -527,6 +553,8 @@ class RemainingIslandFoldTests(unittest.TestCase):
             "native-hs/driver/PureJvmSuiteCheck.hs",
             "native-hs/codegen/MultiArchNativeMain.hs",
             "native-hs/codegen/MultiArchNativeCheck.hs",
+            "native-hs/codegen/ImageWriterCodesignCheck.hs",
+            "native-hs/codegen/ImageWriterDwarfSectionsCheck.hs",
             "native-hs/driver/CanonicalMultibackendCompile.hs",
             "native-hs/driver/BootValidationCheck.hs",
             "native-hs/driver/BootNativeGateCheck.hs",

@@ -4,9 +4,10 @@
 image-writer ad-hoc code-signature SHA-256 page-directory and dynamic-fixup
 audit.
 
-The lane adds ``native-hs/image-writer/`` (``ImageWriterCodesign``,
-``ImageWriterElfAudit``) plus the ``ImageWriterCodesignCheck`` gate, and
-audits the real ``MachOWriter``/``ElfWriter`` emitter output:
+The lane adds ``ImageWriterCodesign`` and ``ImageWriterElfAudit``
+(now unified under ``native-hs/codegen/``) plus the
+``ImageWriterCodesignCheck`` gate, and audits the real
+``MachOWriter``/``ElfWriter`` emitter output:
 
 Regression: the exact ad-hoc ``CS_CodeDirectory`` contract is pinned
 (version ``0x20400``, SHA-256, 4 KB pages, CS_ADHOC-only flags, stable
@@ -47,7 +48,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-IWDIR = ROOT / "native-hs" / "image-writer"
+IWDIR = ROOT / "native-hs" / "codegen"
 CODESIGN_HS = IWDIR / "ImageWriterCodesign.hs"
 ELFAUDIT_HS = IWDIR / "ImageWriterElfAudit.hs"
 CHECK_HS = IWDIR / "ImageWriterCodesignCheck.hs"
@@ -375,7 +376,7 @@ def _build_gate(tmp: Path) -> Path:
     cmd = [GHC, "--make", "-O1"] + STRICT_FLAGS + [
         "-threaded", "-rtsopts", "-hide-all-packages",
         "-package", "base", "-package", "bytestring", "-package", "containers",
-        "-inative-hs/image-writer", "-inative-hs/codegen", "-inative-hs/jstg",
+        "-inative-hs/codegen", "-inative-hs/jstg",
         "-main-is", "Main", str(CHECK_HS),
         "-outputdir", str(obj), "-o", str(exe),
     ]

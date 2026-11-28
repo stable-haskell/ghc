@@ -3,8 +3,9 @@
 """INV-QUAL-007 triad for Batch 44 Slot 8B (Class M): DWARFv5 section lane
 (``ImageWriterDwarfSections``).
 
-The lane adds ``native-hs/image-writer/`` (``ImageWriterDwarfSections``)
-plus the ``ImageWriterDwarfSectionsCheck`` gate: deterministic DWARFv5
+The lane adds ``ImageWriterDwarfSections`` (now unified under
+``native-hs/codegen/``) plus the ``ImageWriterDwarfSectionsCheck`` gate:
+deterministic DWARFv5
 ``.debug_abbrev`` (four codes: compile unit, subprogram, lexical block,
 variable), ``.debug_info`` (one ``DW_UT_compile`` Compile Unit plus the
 Haskell info-table/closure subprogram DIE tree), ``.debug_str`` (sorted
@@ -47,7 +48,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-IWDIR = ROOT / "native-hs" / "image-writer"
+IWDIR = ROOT / "native-hs" / "codegen"
 SECTIONS_HS = IWDIR / "ImageWriterDwarfSections.hs"
 CHECK_HS = IWDIR / "ImageWriterDwarfSectionsCheck.hs"
 
@@ -452,7 +453,7 @@ def _build_gate(tmp: Path) -> Path:
         "-threaded", "-rtsopts", "-hide-all-packages",
         "-package", "base", "-package", "bytestring", "-package", "containers",
         "-package", "directory", "-package", "process",
-        "-inative-hs/image-writer", "-inative-hs/codegen", "-inative-hs/jstg",
+        "-inative-hs/codegen", "-inative-hs/jstg",
         "-main-is", "Main", str(CHECK_HS),
         "-outputdir", str(obj), "-o", str(exe),
     ]

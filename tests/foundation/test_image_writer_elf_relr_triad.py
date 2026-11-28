@@ -4,8 +4,9 @@
 packed relative relocations and the complete signed Mach-O ``LC_MAIN``
 standalone binary emitter.
 
-The lane adds ``native-hs/image-writer/`` (``ImageWriterElfRelr``)
-plus the ``ImageWriterElfRelrCheck`` gate: a deterministic ELF64
+The lane adds ``ImageWriterElfRelr`` (now unified under
+``native-hs/codegen/``) plus the ``ImageWriterElfRelrCheck`` gate:
+a deterministic ELF64
 ``SHT_RELR`` address-plus-bitmap encoder with an exact round-trip
 decoder (dense 63-slot bitmaps across PIE binaries), deterministic
 ``DT_RELR``/``DT_RELRSZ``/``DT_RELRENT`` dynamic fragments, and a
@@ -58,7 +59,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-IWDIR = ROOT / "native-hs" / "image-writer"
+IWDIR = ROOT / "native-hs" / "codegen"
 RELR_HS = IWDIR / "ImageWriterElfRelr.hs"
 CHECK_HS = IWDIR / "ImageWriterElfRelrCheck.hs"
 
@@ -469,7 +470,7 @@ def _build_gate(tmp: Path) -> Path:
         "-threaded", "-rtsopts", "-hide-all-packages",
         "-package", "base", "-package", "bytestring", "-package", "containers",
         "-package", "directory", "-package", "process",
-        "-inative-hs/image-writer", "-inative-hs/codegen", "-inative-hs/jstg",
+        "-inative-hs/codegen", "-inative-hs/jstg",
         "-main-is", "Main", str(CHECK_HS),
         "-outputdir", str(obj), "-o", str(exe),
     ]

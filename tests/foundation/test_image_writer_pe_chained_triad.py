@@ -4,8 +4,9 @@
 ``.pdata``/``.xdata`` SEH unwind + ``.tls`` directory and Mach-O 64
 ``LC_DYLD_CHAINED_FIXUPS`` rebasing.
 
-The lane adds ``native-hs/image-writer/`` (``ImageWriterPeChained``)
-plus the ``ImageWriterPeChainedCheck`` gate: deterministic PE32+
+The lane adds ``ImageWriterPeChained`` (now unified under
+``native-hs/codegen/``) plus the ``ImageWriterPeChainedCheck`` gate:
+deterministic PE32+
 ``RUNTIME_FUNCTION`` sorted RVA tables, deterministic ``UNWIND_INFO``
 prolog/opcode frames, deterministic ``IMAGE_TLS_DIRECTORY64``
 directories plus callback tables, and deterministic chained-fixups
@@ -53,7 +54,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-IWDIR = ROOT / "native-hs" / "image-writer"
+IWDIR = ROOT / "native-hs" / "codegen"
 PECHAINED_HS = IWDIR / "ImageWriterPeChained.hs"
 CHECK_HS = IWDIR / "ImageWriterPeChainedCheck.hs"
 
@@ -342,7 +343,7 @@ def _build_gate(tmp: Path) -> Path:
         "-threaded", "-rtsopts", "-hide-all-packages",
         "-package", "base", "-package", "bytestring", "-package", "containers",
         "-package", "directory", "-package", "process",
-        "-inative-hs/image-writer", "-inative-hs/codegen", "-inative-hs/jstg",
+        "-inative-hs/codegen", "-inative-hs/jstg",
         "-main-is", "Main", str(CHECK_HS),
         "-outputdir", str(obj), "-o", str(exe),
     ]

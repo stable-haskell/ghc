@@ -3,8 +3,9 @@
 """INV-QUAL-007 triad for Batch 41 Slot 8B (Class M): DWARFv5 debug-info and
 dynamic-symbol tables (``ImageWriterDwarfDebug``).
 
-The lane adds ``native-hs/image-writer/`` (``ImageWriterDwarfDebug``) plus
-the ``ImageWriterDwarfDebugCheck`` gate: deterministic DWARFv5
+The lane adds ``ImageWriterDwarfDebug`` (now unified under
+``native-hs/codegen/``) plus the ``ImageWriterDwarfDebugCheck`` gate:
+deterministic DWARFv5
 ``.debug_line`` (multi-function info-table/closure code ranges) and
 ``.debug_aranges`` sections, Mach-O ``LC_SYMTAB``/``LC_DYSYMTAB`` tables
 with a local/extdef/undef partition, ELF ``.dynsym``/``.dynstr`` plus the
@@ -51,7 +52,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-IWDIR = ROOT / "native-hs" / "image-writer"
+IWDIR = ROOT / "native-hs" / "codegen"
 DWARF_HS = IWDIR / "ImageWriterDwarfDebug.hs"
 CHECK_HS = IWDIR / "ImageWriterDwarfDebugCheck.hs"
 
@@ -821,7 +822,7 @@ def _build_gate(tmp: Path) -> Path:
         "-threaded", "-rtsopts", "-hide-all-packages",
         "-package", "base", "-package", "bytestring", "-package", "containers",
         "-package", "directory", "-package", "process",
-        "-inative-hs/image-writer", "-inative-hs/codegen", "-inative-hs/jstg",
+        "-inative-hs/codegen", "-inative-hs/jstg",
         "-main-is", "Main", str(CHECK_HS),
         "-outputdir", str(obj), "-o", str(exe),
     ]
