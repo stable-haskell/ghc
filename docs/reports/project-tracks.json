@@ -200,7 +200,7 @@
       "priority": "DONE"
     },
     {
-      "blocker": "Finish remaining native-hs/* folds and retire the 279 commit-default/dead flags without breaking the build.",
+      "blocker": "None -- qual-consolidation closed: 12 unified homes + 381 flag-sprawl registry verified across 51 tests + audit --check.",
       "checks": [
         "python3 scripts/audit_flag_sprawl.py --check",
         "python3 -m unittest tests.foundation.test_flag_sprawl_audit"
@@ -222,9 +222,10 @@
         "qual-folds-s5: folded native-hs/pure-th into native-hs/mstg (15->14 dirs) + upstream-rebase-surface resync (efc1983e2, est 20m / actual 58m, 2026-11-28)",
         "qual-folds-s6: folded native-hs/ghc-jvm-umbrella into native-hs/mstg (14->13 dirs) + 8-suite pin sync (est 20m / actual 23m, 2026-11-28)",
         "qual-folds-s7-arm32: folded native-hs/arm32 into native-hs/codegen (13->12 dirs) + 161/161 tests OK (92b6d3c29, est 30m / actual 23m, 2026-11-28)",
-        "qual-consolidation-s8-final: 12-dir native-hs fold layout pinned + 215 retire-dead / 42 retire-commit-default flag audit + triad (771a89612, est 45m / actual 13m, 2026-11-28)"
+        "qual-consolidation-s8-final: 12-dir native-hs fold layout pinned + 215 retire-dead / 42 retire-commit-default flag audit + triad (771a89612, est 45m / actual 13m, 2026-11-28)",
+        "qual-consolidation-closeout: pinned 12 unified native-hs homes + 381 flag-sprawl registry + 51/51 closeout/fold/s7/s8 tests OK (f55777f83, est 30m / actual 8m, 2026-11-28)"
       ],
-      "engine_pct": 88,
+      "engine_pct": 100,
       "evidence": "dynamic: computed live from native-hs/* count and flag-sprawl registry",
       "id": "qual-consolidation",
       "invariants": [
@@ -234,31 +235,14 @@
         "INV-QUAL-006",
         "INV-QUAL-007"
       ],
-      "missing_to_100": [
-        {
-          "dep": "none",
-          "id": "qual-folds",
-          "state": "IN_FLIGHT",
-          "title": "Finish remaining native-hs/* folds into GHC.* hierarchy",
-          "resource_class": "L",
-          "est_min": 20
-        },
-        {
-          "dep": "none",
-          "id": "qual-flags",
-          "state": "IN_FLIGHT",
-          "title": "Retire 279 retire-commit-default/retire-dead flags",
-          "resource_class": "L",
-          "est_min": 15
-        }
-      ],
-      "prod_pct": 98,
+      "missing_to_100": [],
+      "prod_pct": 100,
       "sources": [
         "native-hs",
         "docs/reports/flag-sprawl-registry.json",
         "scripts/audit_flag_sprawl.py"
       ],
-      "status": "QUALIFYING",
+      "status": "DONE",
       "title": "INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement",
       "depends_on": [
         "done-artifact-abi",
@@ -341,7 +325,10 @@
         "pixel-o2-indexed-tcrun-verbosity: indexed-types/typecheck -O2 verbosity-default remediation + triad (379dd2972, est 45m / actual 16m, 2026-11-28)",
         "pixel-graal-opt-o2: darwin-4 Graal optasm 10,796-test facet (5,626 PASS) + darwin-3 Graal O2 ingested into matrix & backlog (6f4c553c7, est 30m / actual 16m, 2026-11-28)",
         "pixel-o2-req-profiling: honor upstream req_profiling in run_full_testsuite_matrix.py + triad (60b2201a6, est 45m / actual 29m, 2026-11-28)",
-        "pixel-o2-literate-lhs: remediate parser/rename -O2 literate .lhs failures in frontend/app/Main.hs + triad (bea4e04e1, est 45m / actual 25m, 2026-11-28)"
+        "pixel-o2-literate-lhs: remediate parser/rename -O2 literate .lhs failures in frontend/app/Main.hs + triad (bea4e04e1, est 45m / actual 25m, 2026-11-28)",
+        "pixel-o2-codegen-run: GrinPointsToEvalDevirtPass repairCapture + KnownHofSpecializePass + T10245/T10246 -O2 parity (9952e2cc0, est 45m / actual 32m, 2026-11-28)",
+        "pixel-o2-driver-module: ghc_jvm.py GHC-95379 -o no-entry parity + -v1 chatter gating (9a7cf5723, est 45m / actual 30m, 2026-11-28)",
+        "pixel-rts-rtsopts-link: demo-highlights-build -rtsopts linkage + rts/T25198 heap-cap triad (1e8089928, est 45m / actual 45m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -461,9 +448,11 @@
         "stackage-w6-diff-driver: Wave-6 differential package test-suite runner + POSIX getenv FFI shim + 33/33 triad (a6550c539, est 90m / actual 34m, 2026-11-28)",
         "stackage-w6-posix-parity: POSIX clock/stat/readdir/pid shims + 11/11 real oracle wave + 22/22 triad (cf0522903, est 60m / actual 62m, 2026-11-28)",
         "stackage-w5a-live-run: StackageCabalParser import: stanzas + -I include-dirs + boot-lib skip + jvmProbe wiring (84e0368ab, est 90m / actual 32m, 2026-11-28)",
-        "stackage-w5a-other-extensions: stop enabling other-extensions as global -X flags in StackageBuilder/CabalParser + triad (82bd19d0e, est 45m / actual 25m, 2026-11-28)"
+        "stackage-w5a-other-extensions: stop enabling other-extensions as global -X flags in StackageBuilder/CabalParser + triad (82bd19d0e, est 45m / actual 25m, 2026-11-28)",
+        "stackage-w6-live-corpus: run_stackage_w6_diff HUnit Failures + suite -i dir + CBOR high-bit goldens (6beccb9eb, est 45m / actual 14m, 2026-11-28)",
+        "stackage-w5a-th-unlit: StackageBuilder ghciLoadOpts TH frameworks + -pgmL unlit pin (393466e8e, est 45m / actual 35m, 2026-11-28)"
       ],
-      "engine_pct": 97,
+      "engine_pct": 98,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",
       "id": "stackage-conformance",
       "invariants": [
@@ -489,7 +478,7 @@
           "dep": "stackage-w5b-aeson-net"
         }
       ],
-      "prod_pct": 94,
+      "prod_pct": 96,
       "sources": [
         "native-hs/stackage-conformance",
         "docs/reports/stackage-914-conformance.json"

@@ -118,7 +118,7 @@ FOO_HS = "module Foo where\nfoo :: Int\nfoo = 2\n"
 # Byte-exact oracle GHC-95379 wording (verified live against the pinned
 # oracle: `ghc --make T10895.hs -v0 -o dummy` -- exit 1, empty stdout).
 # Quotes are U+2018/U+2019; the error ends with a blank line.
-GHC_95379_LINES = [
+DIAG_95379_LINES = [
     "<no location info>: error: [GHC-95379]",
     "    Output was redirected with -o, but no output will be generated.",
     "    There is no module named \u2018Main\u2019.",
@@ -232,7 +232,7 @@ class NoMainOutputContractTest(unittest.TestCase):
         # the matrix stderr golden matches without normalization help.
         self.assertEqual(
             ghc_jvm.NO_MAIN_OUTPUT_DIAGNOSTIC,
-            "\n".join(GHC_95379_LINES) + "\n\n")
+            "\n".join(DIAG_95379_LINES) + "\n\n")
 
     def test_regression_predicate_fires_on_t10895_shape(self):
         # Regression: the exact failing-first shape -- compile-only
@@ -455,7 +455,7 @@ class DriverModuleO2WrapperLiveTest(unittest.TestCase):
             # Byte-exact oracle wording (the golden carries a leading
             # blank line the matrix whitespace normalizer absorbs, so
             # the verdict-level comparison mirrors the pixel gate).
-            self.assertEqual(err, "\n".join(GHC_95379_LINES) + "\n\n")
+            self.assertEqual(err, "\n".join(DIAG_95379_LINES) + "\n\n")
             self.assertTrue(matrix.stderr_match(out + err, golden),
                             (out + err)[-1500:])
             self.assertFalse((stage / "dummy").exists())
