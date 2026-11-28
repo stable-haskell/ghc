@@ -8,7 +8,8 @@ deterministic ``.tar.gz`` (sorted members, ``uid=0/gid=0``,
 ``uname=root/gname=root``, pinned ``--mtime``), and emits ``SHA256SUMS``
 plus a relocation manifest JSON. ``--verify`` unpacks into an arbitrary
 deep/space-containing prefix and fails closed on missing payload files,
-non-relocatable absolute paths, executable-bit loss, or digest mismatches.
+non-relocatable absolute paths, executable-bit loss, MANIFEST.sha256
+mismatches, or digest mismatches.
 
 Shipped wrappers are POSIX shell (plus ``.bat`` for the Windows target)
 that resolve ``GHC_JVM_HOME`` dynamically from their own path; no wrapper
@@ -113,37 +114,106 @@ BOOTLIB_FILES = (
     INSTALLED_RESOURCES,
 )
 
+LIB_JARS = (
+    "lib/ghc-on-jvm.jar",
+    "lib/ghc-jvm-rts.jar",
+    "lib/ghc-jvm-base.jar",
+)
+
 PAYLOAD_FILES = (
     "bin/jvm-unknown-java25-ghc",
+    "bin/ghc-pkg",
     "libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar",
     "libexec/ghc-jvm/jvm/ghc-jvm-rts.jar",
     "libexec/ghc-jvm/jvm/ghc-jvm-validator.jar",
     "libexec/ghc-jvm/runtime.conf",
     "share/ghc-jvm/settings",
+    "MANIFEST.sha256",
     "NOTICE",
     "LICENSE",
-) + UNIT_CONF_FILES + BOOTLIB_FILES
+) + LIB_JARS + UNIT_CONF_FILES + BOOTLIB_FILES
 
-EXEC_FILES = frozenset({"bin/jvm-unknown-java25-ghc"})
+EXEC_FILES = frozenset({"bin/jvm-unknown-java25-ghc", "bin/ghc-pkg"})
 
 SH_WRAPPER = """\
 #!/bin/sh
 # ghc-jvm launcher (no Python on this path).
-# Self-locating: GHC_JVM_HOME resolves dynamically from this script.
+# Self-locating: GHC_JVM_HOME resolves dynamically from this script, so the
+# tree runs from any prefix (reloc-A moved to reloc-B needs no rewrite).
+# $ORIGIN-relative layout: lib/ (JARs), lib/package.conf.d (${dbroot} unit
+# database), share/ghc-jvm (docs/settings) all resolve under GHC_JVM_HOME.
 set -eu
 _here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 PREFIX="$(CDPATH= cd -- "$_here/.." && pwd)"
 export GHC_JVM_HOME="$PREFIX"
-# See Note [Relocatable distribution layout]: java resolves from JAVA_HOME
-# or PATH at launch time; no absolute JDK path is embedded here.
-if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+_libdir="$PREFIX/lib"
+_sharedir="$PREFIX/share/ghc-jvm"
+_dbpath="$PREFIX/lib/package.conf.d"
+# See Note [Relocatable distribution layout]: java resolves from an explicit
+# --jdk-home flag, JAVA_HOME, or PATH at launch time; no absolute JDK path
+# is embedded here.
+_JDK_HOME_REQ=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --jdk-home)
+      [ $# -ge 2 ] || { echo "jvm-unknown-java25-ghc: --jdk-home needs DIR" >&2; exit 2; }
+      _JDK_HOME_REQ="$2"; shift 2;;
+    --jdk-home=*)
+      _JDK_HOME_REQ="${1#--jdk-home=}"; shift;;
+    *) break;;
+  esac
+done
+case "${1:-}" in
+  --print-libdir) echo "$_libdir"; exit 0;;
+  --print-libexecdir) echo "$PREFIX/libexec/ghc-jvm"; exit 0;;
+  --print-sharedir) echo "$_sharedir"; exit 0;;
+  --print-package-db) echo "$_dbpath"; exit 0;;
+esac
+if [ -n "$_JDK_HOME_REQ" ]; then
+  _java="$_JDK_HOME_REQ/bin/java"
+  [ -x "$_java" ] || { echo "jvm-unknown-java25-ghc: no java under --jdk-home $_JDK_HOME_REQ" >&2; exit 2; }
+elif [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
   _java="$JAVA_HOME/bin/java"
 else
   _java="java"
 fi
+CP="$PREFIX/lib/ghc-on-jvm.jar:$PREFIX/lib/ghc-jvm-rts.jar:$PREFIX/lib/ghc-jvm-base.jar"
+CP="$CP:$PREFIX/libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar:$PREFIX/libexec/ghc-jvm/jvm/ghc-jvm-rts.jar:$PREFIX/libexec/ghc-jvm/jvm/ghc-jvm-validator.jar"
 exec "$_java" \\
-  -cp "$PREFIX/libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar:$PREFIX/libexec/ghc-jvm/jvm/ghc-jvm-rts.jar:$PREFIX/libexec/ghc-jvm/jvm/ghc-jvm-validator.jar" \\
+  -cp "$CP" \\
   ghcjvm.compiler.SourceDriver "$@"
+"""
+
+PKG_TOOL_WRAPPER = """\
+#!/bin/sh
+# ghc-pkg for ghc-jvm (no Python on this path).
+# Self-locating: the unit database resolves under GHC_JVM_HOME.
+set -eu
+_here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+PREFIX="$(CDPATH= cd -- "$_here/.." && pwd)"
+export GHC_JVM_HOME="$PREFIX"
+DB="$PREFIX/lib/package.conf.d"
+case "${1:-list}" in
+  --print-package-db) echo "$DB"; exit 0;;
+  --version) echo "ghc-pkg (ghc-jvm) 0.1.0"; exit 0;;
+  list)
+    [ -d "$DB" ] || { echo "ghc-pkg: package database missing: $DB" >&2; exit 1; }
+    for f in "$DB"/*.conf; do
+      [ -f "$f" ] || { echo "ghc-pkg: no unit configs in $DB" >&2; exit 1; }
+      _name=""; _version=""
+      while IFS= read -r _line; do
+        case "$_line" in
+          name:*)
+            [ -z "$_name" ] && _name="$(echo "${_line#name:}" | tr -d ' \\t')";;
+          version:*)
+            [ -z "$_version" ] && _version="$(echo "${_line#version:}" | tr -d ' \\t')";;
+        esac
+      done < "$f"
+      echo "${_name:-unknown} ${_version:-unknown}"
+    done | sort -u
+    exit 0;;
+  *) echo "ghc-pkg: unsupported arguments: $*" >&2; exit 2;;
+esac
 """
 
 BAT_WRAPPER = """\
@@ -221,6 +291,9 @@ def stage_tree(stage_dir: Path, version: str, target: str) -> Path:
     launcher = top / "bin" / "jvm-unknown-java25-ghc"
     launcher.write_text(SH_WRAPPER, encoding="utf-8")
     launcher.chmod(0o755)
+    pkg_tool = top / "bin" / "ghc-pkg"
+    pkg_tool.write_text(PKG_TOOL_WRAPPER, encoding="utf-8")
+    pkg_tool.chmod(0o755)
     if is_windows:
         bat = top / "bin" / "jvm-unknown-java25-ghc.bat"
         with open(bat, "w", encoding="utf-8", newline="\r\n") as handle:
@@ -231,6 +304,14 @@ def stage_tree(stage_dir: Path, version: str, target: str) -> Path:
         if blob is None:
             blob = _placeholder_jar(name, version, target)
         (top / "libexec" / "ghc-jvm" / "jvm" / name).write_bytes(blob)
+
+    for rel in LIB_JARS:
+        blob = _jar_source(Path(rel).name)
+        if blob is None:
+            blob = _placeholder_jar(Path(rel).name, version, target)
+        dest = top / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(blob)
 
     (top / "libexec" / "ghc-jvm" / "runtime.conf").write_text(
         RUNTIME_CONF.format(target=target, version=version),
@@ -253,7 +334,84 @@ def stage_tree(stage_dir: Path, version: str, target: str) -> Path:
             encoding="utf-8",
         )
     stage_unit_store(top, version, target)
+    write_manifest_sha256(top)
     return top
+
+
+def write_manifest_sha256(top: Path) -> Path:
+    """Write the in-archive checksum manifest; return its path."""
+    # See Note [Relocatable distribution layout]: MANIFEST.sha256 pins the
+    # digest of every staged file (relative paths) so relocation-verifier
+    # and end users detect corruption, a missing ${dbroot} rewrite, or a
+    # dropped JAR after extraction or a prefix rename.
+    out = top / "MANIFEST.sha256"
+    lines = []
+    for path in sorted(top.rglob("*")):
+        if not path.is_file() or path == out:
+            continue
+        rel = path.relative_to(top).as_posix()
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        lines.append("%s  %s\n" % (digest, rel))
+    out.write_text("".join(lines), encoding="utf-8")
+    return out
+
+
+def audit_manifest_sha256(top: Path) -> list:
+    """Fail closed on a corrupt, incomplete, or missing MANIFEST.sha256."""
+    errors: list = []
+    manifest = top / "MANIFEST.sha256"
+    if not manifest.is_file():
+        return ["missing checksum manifest: MANIFEST.sha256"]
+    try:
+        text = manifest.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return ["non-UTF-8 checksum manifest: MANIFEST.sha256"]
+    if "/nix/store" in text or str(ROOT) in text:
+        errors.append("build-root path leak in MANIFEST.sha256")
+    entries: dict = {}
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        parts = line.split()
+        if len(parts) != 2 or len(parts[0]) != 64:
+            errors.append(
+                "malformed MANIFEST.sha256 line %d" % lineno
+            )
+            continue
+        try:
+            int(parts[0], 16)
+        except ValueError:
+            errors.append(
+                "non-hex digest in MANIFEST.sha256 line %d" % lineno
+            )
+            continue
+        if parts[1].startswith("/") or ".." in Path(parts[1]).parts:
+            errors.append(
+                "non-relative path in MANIFEST.sha256 line %d" % lineno
+            )
+            continue
+        entries[parts[1]] = parts[0]
+    on_disk = {
+        path.relative_to(top).as_posix()
+        for path in top.rglob("*")
+        if path.is_file() and path != manifest
+    }
+    for rel in sorted(on_disk):
+        expected = entries.get(rel)
+        if expected is None:
+            errors.append("MANIFEST.sha256 omits staged file: %s" % rel)
+            continue
+        actual = hashlib.sha256((top / rel).read_bytes()).hexdigest()
+        if actual != expected:
+            errors.append(
+                "MANIFEST.sha256 digest mismatch: %s" % rel
+            )
+    for rel in sorted(entries):
+        if rel not in on_disk:
+            errors.append(
+                "MANIFEST.sha256 lists missing file: %s" % rel
+            )
+    return errors
 
 
 def unit_lib_rel(name: str, version: str) -> str:
@@ -642,12 +800,30 @@ def audit_tree(top: Path, target: str) -> list:
             errors.append("launcher depends on Python: bin/jvm-unknown-java25-ghc")
         if "GHC_JVM_HOME" not in text or 'dirname -- "$0"' not in text:
             errors.append("launcher does not resolve GHC_JVM_HOME dynamically")
+        for marker in ("--print-libdir", "$PREFIX/lib", "--jdk-home"):
+            if marker not in text:
+                errors.append(
+                    "launcher does not resolve %s relative to $ORIGIN: "
+                    "bin/jvm-unknown-java25-ghc" % marker
+                )
+    pkg_tool = top / "bin" / "ghc-pkg"
+    if pkg_tool.is_file():
+        pkg_text = pkg_tool.read_text(encoding="utf-8")
+        pkg_code = "\n".join(
+            line for line in pkg_text.splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ).lower()
+        if "python" in pkg_code or "python" in pkg_text.splitlines()[0]:
+            errors.append("package tool depends on Python: bin/ghc-pkg")
+        if "GHC_JVM_HOME" not in pkg_text or 'dirname -- "$0"' not in pkg_text:
+            errors.append("package tool does not resolve GHC_JVM_HOME dynamically")
     if target == "windows-x86_64" and not (
         top / "bin" / "jvm-unknown-java25-ghc.bat"
     ).is_file():
         errors.append("missing windows launcher: bin/jvm-unknown-java25-ghc.bat")
     # See Note [Relocatable ${dbroot} unit stores].
     errors.extend(audit_dbroot_tree(top))
+    errors.extend(audit_manifest_sha256(top))
     return errors
 
 

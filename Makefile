@@ -167,6 +167,22 @@ release-manifest-check: ## Verify Goal 0019 reproducible release manifest, SPDX 
 	@$(PYTHON) scripts/build_release_manifest.py --check
 	@$(PYTHON) -m unittest tests.foundation.test_release_manifest_and_adapter_drill -v
 
+# Unzip-and-run relocatable distribution archives: self-locating
+# bin/jvm-unknown-java25-ghc + bin/ghc-pkg (zero Python in the extracted
+# toolchain), lib/ JARs, ${dbroot} package.conf.d unit store, and an
+# in-archive MANIFEST.sha256. The builder runs its relocation verifier
+# post-build, so a passing target already proves the archives unpack and
+# audit clean from any prefix.
+DIST_VERSION ?= 0.1.0
+.PHONY: dist-relocatable-archive
+dist-relocatable-archive: ## Build unzip-and-run relocatable archives for all target triples into dist/
+	@mkdir -p dist
+	@$(PYTHON) scripts/build_relocatable_archive.py --version "$(DIST_VERSION)" --target darwin-arm64 --archive "dist/ghc-jvm-$(DIST_VERSION)-darwin-arm64.tar.gz"
+	@$(PYTHON) scripts/build_relocatable_archive.py --version "$(DIST_VERSION)" --target linux-x86_64 --archive "dist/ghc-jvm-$(DIST_VERSION)-linux-x86_64.tar.gz"
+	@$(PYTHON) scripts/build_relocatable_archive.py --version "$(DIST_VERSION)" --target linux-arm64 --archive "dist/ghc-jvm-$(DIST_VERSION)-linux-arm64.tar.gz"
+	@$(PYTHON) scripts/build_relocatable_archive.py --version "$(DIST_VERSION)" --target windows-x86_64 --archive "dist/ghc-jvm-$(DIST_VERSION)-windows-x86_64.tar.gz"
+	@$(PYTHON) -m unittest tests.foundation.test_dist_relocatable_archive_triad
+
 # Focused standalone Phase 27 gate: tests/foundation/test_upstream_testsuite_campaign.py
 # is discovered by `foundation-tests` (via `unittest discover -s tests/foundation`,
 # part of `make check`); `make upstream-testsuite-campaign-check` runs that same suite

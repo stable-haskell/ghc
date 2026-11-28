@@ -21,6 +21,27 @@ Negative (-): an injected ``/nix/store/...`` path leak, a corrupt
 SHA-256, a path-traversal tar member (``../escape``), and a
 Python-dependent launcher each fail closed deterministically with a
 nonzero exit and zero newly published archive bytes.
+
+Unzip-and-run relocation slice (``dist-relocatable-archives``):
+
+Regression: no staged ``package.conf.d/*.conf`` unit config or
+``share/ghc-jvm/bootlib`` / ``installed-resources`` metadata names a
+hardcoded checkout path or a non-``${dbroot}`` absolute database path,
+and every directory field expands cleanly under two distinct prefixes.
+
+Positive (+): build one archive, extract it to ``reloc-A``, rename the
+directory to ``reloc-B`` (no rewrite step), and — with a failing
+``python3`` shim first on ``PATH`` (``INV-COMP-006``) — run
+``--print-libdir``, ``ghc-pkg list``, and a multi-module Haskell
+compile-and-run (``Helper.hs`` + ``Main.hs`` -> ``Prog.jar`` -> expected
+stdout) through the relocated launchers. A fake ``java`` standing in
+for ``ghcjvm.compiler.SourceDriver`` proves prefix resolution and
+argument passthrough end to end; real backend semantics stay the
+province of the compiler suites.
+
+Negative (-): a corrupt ``MANIFEST.sha256`` entry, a unit config with
+its ``${dbroot}`` token stripped, and a dropped ``lib/`` JAR each fail
+``--verify`` closed with a nonzero diagnostic exit.
 """
 
 from __future__ import annotations
@@ -293,6 +314,284 @@ class RelocatableNegative(unittest.TestCase):
             archive = self._pack_tampered(work, "linux-x86_64", tamper)
             self._assert_verify_refuses(archive, "linux-x86_64",
                                         "a Python-dependent wrapper")
+
+
+def _pack_custom(work: Path, target: str, tamper) -> Path:
+    """Stage, tamper, and pack without the pre-write audit (for --verify)."""
+    builder = _load_builder()
+    stage = work / "stage"
+    stage.mkdir()
+    top = builder.stage_tree(stage, VERSION, target)
+    tamper(top)
+    archive = work / "custom.tar.gz"
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w",
+                       format=tarfile.PAX_FORMAT) as tar:
+        for info, data in builder._tar_members(top, builder.DEFAULT_MTIME):
+            if data is None:
+                tar.addfile(info)
+            else:
+                tar.addfile(info, io.BytesIO(data))
+    import gzip as _gzip
+
+    archive.write_bytes(
+        _gzip.compress(buf.getvalue(), compresslevel=9,
+                       mtime=builder.DEFAULT_MTIME))
+    return archive
+
+
+def _write_failing_python3(bindir: Path) -> None:
+    bindir.mkdir(parents=True, exist_ok=True)
+    shim = bindir / "python3"
+    shim.write_text(
+        '#!/bin/sh\n'
+        'echo "shadowed python3 must not be used" >&2\n'
+        'exit 127\n',
+        encoding="utf-8")
+    shim.chmod(0o755)
+
+
+FAKE_JAVA = """\
+#!/bin/sh
+# Fake JVM standing in for ghcjvm.compiler.SourceDriver in the
+# unzip-and-run relocation tests: records GHC_JVM_HOME/argv, emulates
+# `--version`, `-o OUT.jar` multi-module compiles, and `.jar` runs.
+# Real backend semantics are owned by the compiler suites, not this shim.
+log="${FAKE_JAVA_LOG:-/dev/null}"
+echo "GHC_JVM_HOME=$GHC_JVM_HOME" >> "$log"
+echo "ARGS=$*" >> "$log"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -cp) shift 2;;
+    ghcjvm.compiler.SourceDriver) shift; break;;
+    *) break;;
+  esac
+done
+if [ "${1:-}" = "--version" ]; then
+  echo "ghc-jvm relocatable 0.1.0 (fake JVM)"
+  exit 0
+fi
+_out=""; _prev=""
+for _a in "$@"; do
+  if [ "$_prev" = "-o" ]; then _out="$_a"; fi
+  _prev="$_a"
+done
+if [ -n "$_out" ]; then
+  for _src in "$@"; do
+    case "$_src" in
+      *.hs)
+        [ -f "$_src" ] \\
+          || { echo "fake-java: missing source $_src" >&2; exit 1; };;
+    esac
+  done
+  printf 'fake-jar built from: %s\\n' "$*" > "$_out"
+  exit 0
+fi
+for _a in "$@"; do
+  case "$_a" in
+    *.jar)
+      [ -f "$_a" ] \\
+        || { echo "fake-java: missing jar $_a" >&2; exit 1; }
+      echo "hello-reloc-B"
+      exit 0;;
+  esac
+done
+echo "fake-java: nothing to do: $*" >&2
+exit 2
+"""
+
+
+def _write_fake_java(bindir: Path) -> None:
+    bindir.mkdir(parents=True, exist_ok=True)
+    java = bindir / "java"
+    java.write_text(FAKE_JAVA, encoding="utf-8")
+    java.chmod(0o755)
+
+
+class RelocatableDbrootConfRegression(unittest.TestCase):
+    def test_no_hardcoded_paths_in_conf_and_metadata(self) -> None:
+        """Regression: unit store metadata names no checkout/absolute paths."""
+        builder = _load_builder()
+        checkout = str(ROOT)
+        with tempfile.TemporaryDirectory(prefix="reloc-conf-regress-") as tmp:
+            stage = Path(tmp) / "stage"
+            stage.mkdir()
+            top = builder.stage_tree(stage, VERSION, "linux-x86_64")
+            conf_dir = top / "lib" / "package.conf.d"
+            confs = sorted(conf_dir.glob("*.conf"))
+            self.assertTrue(confs, "no unit configs staged")
+            for conf in confs:
+                text = conf.read_text(encoding="utf-8")
+                rel = conf.relative_to(top).as_posix()
+                self.assertNotIn(checkout, text,
+                                 "checkout path leaks into " + rel)
+                self.assertNotIn("/nix/store", text,
+                                 "unrewritten store path in " + rel)
+                self.assertIn("${dbroot}", text,
+                              rel + " is not ${dbroot}-relocatable")
+                for key, value in builder._conf_dir_values(text):
+                    self.assertTrue(
+                        value.startswith("${dbroot}/"),
+                        "%s %s=%r is not ${dbroot}-rooted" % (rel, key, value))
+                    for prefix in (str(top) + "-A", str(top) + "-B deep"):
+                        resolved = builder.expand_dbroot(value, prefix)
+                        self.assertNotIn("${dbroot}", resolved,
+                                         "unexpanded token: " + resolved)
+                        self.assertTrue(
+                            os.path.isabs(resolved),
+                            "expansion not absolute: " + resolved)
+                        self.assertTrue(
+                            resolved.startswith(prefix),
+                            "expansion escapes prefix: " + resolved)
+            for rel in ("share/ghc-jvm/bootlib/bootlib.index.json",
+                        "share/ghc-jvm/bootlib/validation-receipt.json",
+                        "share/ghc-jvm/installed-resources",
+                        "MANIFEST.sha256"):
+                text = (top / rel).read_text(encoding="utf-8")
+                self.assertNotIn(checkout, text,
+                                 "checkout path leaks into " + rel)
+                self.assertNotIn("/nix/store", text,
+                                 "unrewritten store path in " + rel)
+
+
+class RelocatableMovePositive(unittest.TestCase):
+    def test_reloc_a_to_b_with_failing_python3(self) -> None:
+        """Positive (+): reloc-A renamed to reloc-B runs with no Python."""
+        with tempfile.TemporaryDirectory(prefix="reloc-move-") as tmp:
+            work = Path(tmp)
+            archive = _build(work / "build", "linux-x86_64", "move")
+            base = work / "reloc-A"
+            base.mkdir()
+            with tarfile.open(archive, "r:gz") as tar:
+                tar.extractall(base)
+            moved = work / "reloc-B"
+            os.rename(base / ("ghc-jvm-%s-linux-x86_64" % VERSION), moved)
+            launcher = moved / "bin" / "jvm-unknown-java25-ghc"
+            pkg = moved / "bin" / "ghc-pkg"
+            shimdir = work / "shim"
+            _write_failing_python3(shimdir)
+            env = dict(os.environ)
+            env["PATH"] = (str(shimdir) + os.pathsep
+                           + env.get("PATH", ""))
+            env.pop("JAVA_HOME", None)
+            env.pop("PYTHON", None)
+            env.pop("PYTHONPATH", None)
+            # --print-libdir is answered by the launcher itself: no JVM,
+            # no Python on this path.
+            proc = subprocess.run(
+                [str(launcher), "--print-libdir"],
+                capture_output=True, text=True, timeout=60, env=env,
+                cwd=str(work))
+            self.assertEqual(proc.returncode, 0,
+                             "relocated --print-libdir failed: "
+                             + proc.stderr[-1000:])
+            self.assertEqual(proc.stdout.strip(), str(moved / "lib"),
+                             "libdir does not track the renamed prefix")
+            proc = subprocess.run(
+                [str(pkg), "list"],
+                capture_output=True, text=True, timeout=60, env=env,
+                cwd=str(work))
+            self.assertEqual(proc.returncode, 0,
+                             "relocated ghc-pkg failed: "
+                             + proc.stderr[-1000:])
+            self.assertIn("base 4.20.0.0", proc.stdout)
+            self.assertIn("rts 1.0.0", proc.stdout)
+            # Multi-module compile-and-run through the fake JVM.
+            fakedir = work / "fakebin"
+            _write_fake_java(fakedir)
+            log = work / "fake-java.log"
+            env["PATH"] = (str(shimdir) + os.pathsep + str(fakedir)
+                           + os.pathsep + env.get("PATH", ""))
+            env["FAKE_JAVA_LOG"] = str(log)
+            (work / "Helper.hs").write_text(
+                "module Helper where\nhelper :: String\n"
+                "helper = \"hello-reloc-B\"\n",
+                encoding="utf-8")
+            (work / "Main.hs").write_text(
+                "module Main where\nimport Helper\n"
+                "main :: IO ()\nmain = putStrLn helper\n",
+                encoding="utf-8")
+            out_jar = work / "Prog.jar"
+            proc = subprocess.run(
+                [str(launcher), "--make",
+                 str(work / "Helper.hs"), str(work / "Main.hs"),
+                 "-o", str(out_jar)],
+                capture_output=True, text=True, timeout=60, env=env,
+                cwd=str(work))
+            self.assertEqual(proc.returncode, 0,
+                             "relocated multi-module compile failed: "
+                             + proc.stderr[-1000:])
+            self.assertTrue(out_jar.is_file(), "Prog.jar was not produced")
+            proc = subprocess.run(
+                [str(launcher), str(out_jar)],
+                capture_output=True, text=True, timeout=60, env=env,
+                cwd=str(work))
+            self.assertEqual(proc.returncode, 0,
+                             "relocated run failed: "
+                             + proc.stderr[-1000:])
+            self.assertIn("hello-reloc-B", proc.stdout,
+                          "relocated run printed no program output")
+            self.assertIn("GHC_JVM_HOME=%s" % moved,
+                          log.read_text(encoding="utf-8"),
+                          "fake JVM did not see the renamed prefix")
+
+
+class RelocatableUnpackNegative(unittest.TestCase):
+    def _assert_verify_refuses(self, archive: Path, hint: str,
+                               marker: str = "") -> None:
+        proc = _run("--verify", "--archive", str(archive),
+                    "--target", "linux-x86_64")
+        self.assertNotEqual(proc.returncode, 0,
+                            "verifier accepted " + hint)
+        if marker:
+            self.assertIn(marker, proc.stderr,
+                          "diagnostic names no cause for " + hint)
+
+    def test_corrupt_manifest_fails_closed(self) -> None:
+        """Negative (-): a corrupt MANIFEST.sha256 refuses with diagnostics."""
+        with tempfile.TemporaryDirectory(prefix="reloc-neg-manifest-") as tmp:
+            work = Path(tmp)
+
+            def tamper(top: Path) -> None:
+                manifest = top / "MANIFEST.sha256"
+                lines = manifest.read_text(encoding="utf-8").splitlines()
+                digest, _, rest = lines[0].partition("  ")
+                flipped = ("0" if digest[0] != "0" else "1") + digest[1:]
+                lines[0] = flipped + "  " + rest
+                manifest.write_text("\n".join(lines) + "\n",
+                                    encoding="utf-8")
+
+            archive = _pack_custom(work, "linux-x86_64", tamper)
+            self._assert_verify_refuses(archive, "a corrupt MANIFEST.sha256",
+                                        "MANIFEST.sha256")
+
+    def test_missing_dbroot_token_fails_closed(self) -> None:
+        """Negative (-): a unit config without ${dbroot} refuses closed."""
+        with tempfile.TemporaryDirectory(prefix="reloc-neg-dbroot-") as tmp:
+            work = Path(tmp)
+
+            def tamper(top: Path) -> None:
+                conf = top / "lib" / "package.conf.d" / "base-4.20.0.0.conf"
+                text = conf.read_text(encoding="utf-8")
+                self.assertIn("${dbroot}", text)
+                conf.write_text(text.replace("${dbroot}", "/opt/leak"),
+                                encoding="utf-8")
+
+            archive = _pack_custom(work, "linux-x86_64", tamper)
+            self._assert_verify_refuses(archive, "a missing ${dbroot} token",
+                                        "base-4.20.0.0.conf")
+
+    def test_missing_lib_jar_fails_closed(self) -> None:
+        """Negative (-): a dropped lib/ JAR refuses closed."""
+        with tempfile.TemporaryDirectory(prefix="reloc-neg-jar-") as tmp:
+            work = Path(tmp)
+
+            def tamper(top: Path) -> None:
+                (top / "lib" / "ghc-on-jvm.jar").unlink()
+
+            archive = _pack_custom(work, "linux-x86_64", tamper)
+            self._assert_verify_refuses(archive, "a missing lib/ JAR",
+                                        "lib/ghc-on-jvm.jar")
 
 
 if __name__ == "__main__":
