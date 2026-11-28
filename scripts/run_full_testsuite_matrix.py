@@ -1676,10 +1676,34 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                         break
             return out
 
+        # Note [Test-named top leads the JVM single entry]
+        #
+        # Upstream ``multimod_compile`` hands every whitespace-separated
+        # top to one ``ghc --make`` invocation, which builds the union of
+        # the tops and their imports. The JVM lane compiles exactly one
+        # entry file (the driver has no ``--make`` spelling), so the entry
+        # must be the module that pulls the rest in: the test-named top
+        # (``T13352_hard`` of ``T13352_hard_A T13352_hard_B T13352_hard``),
+        # which is the root that imports the helpers. Compiling the first
+        # listed top instead (``T13352_hard_A``) builds a helper alone and
+        # can report success for a test whose failure needs the full
+        # combination (``multimod_compile_fail`` ``T13352_hard`` compiled
+        # cleanly as ``A`` alone: ``FAIL:UNEXPECTED_COMPILE_SUCCESS``),
+        # while a pass-lane test can pass without ever building its real
+        # top. Single-top entries are unaffected (the named top is the
+        # first top), as is the native branch (``--make`` takes all tops
+        # and the bare-top rule already requires a single source).
+        # When no staged top matches the test name, the first top wins,
+        # exactly as before.
         def top_source() -> Path | None:
-            """The first staged multi-module top (the JVM single entry)."""
+            """The test-named staged multi-module top, else the first top."""
             tops = top_sources()
-            return tops[0] if tops else None
+            if not tops:
+                return None
+            for s in tops:
+                if s.stem == name or s.name == name:
+                    return s
+            return tops[0]
 
         def extra_mod_sources(excludes) -> list[Path]:
             mc = test.get("mc")
