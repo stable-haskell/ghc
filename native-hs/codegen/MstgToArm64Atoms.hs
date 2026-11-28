@@ -246,6 +246,53 @@ encLsrv64 rd rn rm = 0x9AC02400 .|. ((fromIntegral rm .&. 0x1F) `shiftL` 16) .|.
 encAsrv64 :: Word8 -> Word8 -> Word8 -> Word32
 encAsrv64 rd rn rm = 0x9AC02800 .|. ((fromIntegral rm .&. 0x1F) `shiftL` 16) .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
 
+-- Note [Word bit-count and byteswap]
+-- GHC 9.14 lowers the @tier2\/word-bitops@ direct primops to
+-- @popCnt64#@\/@popCnt#@, @clz64#@\/@clz#@, @ctz64#@\/@ctz#@ and
+-- @byteSwap64#@\/@byteSwap#@ (the @Word#@\/@Word64#@ spellings share the
+-- 64-bit machine model, INV-COMP-003, so each pair lowers identically).
+-- @clz64#@ is one @CLZ Xd, Xn@ (zero maps to 64, the same fail-closed
+-- value as WasmGC @i64.clz@ and GHC's lowering); @ctz64#@ is
+-- @RBIT Xd, Xn@ followed by @CLZ Xd, Xd@ (reversal turns trailing zeros
+-- into leading zeros, and zero maps to 64 on every lane); @byteSwap64#@
+-- is one @REV Xd, Xn@. @popCnt64#@ has no scalar GPR form, so it goes
+-- through the vector unit: @FMOV D0, Xn@ moves the word into @V0@,
+-- @CNT V0.8B, V0.8B@ counts per-byte bits, @ADDV B0, V0.8B@ sums the
+-- eight bytes into @B0@, and @UMOV Wd, V0.B[0]@ zero-extends the count
+-- to 64 bits. Only @V0@ is clobbered and no vector state lives across
+-- primops (the backend is scalar-only), so no save\/restore is needed.
+-- All four bases are verified against @clang -target arm64-apple-macos@
+-- (@otool -tV@ disassembly) and live-executed on @aarch64-darwin@ by
+-- @progBitCount@ in 'MstgDirectNativeCheck'.
+--
+-- | @CLZ Xd, Xn@ (count leading zeros; zero maps to 64).
+encClz64 :: Word8 -> Word8 -> Word32
+encClz64 rd rn = 0xDAC01000 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @RBIT Xd, Xn@ (bit-reverse; pairs with @CLZ@ for @ctz64#@).
+encRbit64 :: Word8 -> Word8 -> Word32
+encRbit64 rd rn = 0xDAC00000 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @REV Xd, Xn@ (64-bit byte-reverse for @byteSwap64#@).
+encRev64 :: Word8 -> Word8 -> Word32
+encRev64 rd rn = 0xDAC00C00 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @FMOV Dd, Xn@ (move a GPR word into a SIMD register for @CNT@).
+encFmovDFromX :: Word8 -> Word8 -> Word32
+encFmovDFromX vd rn = 0x9E670000 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral vd .&. 0x1F)
+
+-- | @CNT Vd.8B, Vn.8B@ (per-byte population count).
+encCnt8b :: Word8 -> Word8 -> Word32
+encCnt8b vd vn = 0x0E205800 .|. ((fromIntegral vn .&. 0x1F) `shiftL` 5) .|. (fromIntegral vd .&. 0x1F)
+
+-- | @ADDV Bd, Vn.8B@ (sum byte lanes into a scalar byte).
+encAddvB :: Word8 -> Word8 -> Word32
+encAddvB rd vn = 0x0E31B800 .|. ((fromIntegral vn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
+-- | @UMOV Wd, Vn.B[0]@ (move byte lane 0 to a GPR, zero-extended).
+encUmovWB0 :: Word8 -> Word8 -> Word32
+encUmovWB0 rd vn = 0x0E013C00 .|. ((fromIntegral vn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
+
 -- | Inverted condition (for @CSET@ via @CSINC@).
 invCond :: Cond -> Cond
 invCond CondEQ = CondNE
@@ -300,6 +347,9 @@ buildMmapPrelude arch b0 = do
 
 -- | Shared @rt.print_u64@: print @X0@ as unsigned decimal. Same contract as
 -- the proven printer (clobbers @X0@-@X6@, @X16@; preserves @X7@+).
+-- The quotient is an unsigned @UDIV@: a signed @SDIV@ misprints every
+-- value @>= 2^63@ (negative quotient and remainder poison the digit
+-- loop), which bit-count\/byteswap outputs routinely reach.
 buildPrint :: ArchABI -> Either String Asm
 buildPrint arch = do
   (wSys, _) <- sysNumbers arch
@@ -315,7 +365,7 @@ buildPrint arch = do
       (lWrite, b9) = newLabel b8
       b10 = branchLocal (encCbz64 2) Arm64CondBranch19 lZero b9
       b11 = defLabel lLoop b10
-      b12 = emitW (encSdiv64 4 2 3) b11
+      b12 = emitW (encUdiv64 4 2 3) b11
       b13 = emitW (encMul64 5 4 3) b12
       b14 = emitW (encSubReg64 6 2 5) b13
       b15 = emitW (encAddImm64 6 6 48) b14
@@ -449,9 +499,10 @@ emitArgInto env ctx dst (MVarArg ident) b = emitVarInto env ctx dst ident b
 -- (INV-COMP-003) makes every conversion below the identity; arithmetic
 -- reuses the proven @ADD@\/@SUB@\/@MUL@\/@SDIV@\/@UDIV@ encoders, and
 -- @narrow8\/16\/32Word#@ masks mirror @MstgToWasmGc.narrowMask@.
--- Unsigned @Word@ comparisons and the Word bit-count\/byteswap primop
--- family stay refused (the documented next gap behind
--- @tier2\/word-bitops@); see also the general variable-shifts note.
+-- Unsigned @Word@ comparisons stay refused (the documented next gap);
+-- the Word bit-count\/byteswap primop family is lowered per
+-- Note [Word bit-count and byteswap]. See also the general
+-- variable-shifts note.
 --
 -- | Lower one @MPrimOp@ into @X0@. Scratch: @X9@, @X10@. Result in @X0@.
 emitPrimOp :: Env -> Ctx -> String -> [MstgArg] -> Asm -> Either String Asm
@@ -583,6 +634,27 @@ emitPrimOp env ctx op args b = case (op, args) of
   ("uncheckedIShiftRA#", _) -> refuse "arity: uncheckedIShiftRA# wants 2 args"
   ("uncheckedIShiftRL#", [a, c]) -> shiftOp encLsrv64 encLsr64 a c b
   ("uncheckedIShiftRL#", _) -> refuse "arity: uncheckedIShiftRL# wants 2 args"
+  -- See Note [Word bit-count and byteswap].
+  ("popCnt64#", [a]) -> popCountOp a b
+  ("popCnt64#", _) -> refuse "arity: popCnt64# wants 1 arg"
+  ("popCnt#", [a]) -> popCountOp a b
+  ("popCnt#", _) -> refuse "arity: popCnt# wants 1 arg"
+  ("clz64#", [a]) -> unOp encClz64 a b
+  ("clz64#", _) -> refuse "arity: clz64# wants 1 arg"
+  ("clz#", [a]) -> unOp encClz64 a b
+  ("clz#", _) -> refuse "arity: clz# wants 1 arg"
+  ("ctz64#", [a]) -> do
+    b1 <- emitArgInto env ctx 9 a b
+    Right (emitW (encClz64 0 0) (emitW (encRbit64 0 9) b1))
+  ("ctz64#", _) -> refuse "arity: ctz64# wants 1 arg"
+  ("ctz#", [a]) -> do
+    b1 <- emitArgInto env ctx 9 a b
+    Right (emitW (encClz64 0 0) (emitW (encRbit64 0 9) b1))
+  ("ctz#", _) -> refuse "arity: ctz# wants 1 arg"
+  ("byteSwap64#", [a]) -> unOp encRev64 a b
+  ("byteSwap64#", _) -> refuse "arity: byteSwap64# wants 1 arg"
+  ("byteSwap#", [a]) -> unOp encRev64 a b
+  ("byteSwap#", _) -> refuse "arity: byteSwap# wants 1 arg"
   ("tagToEnum#", [a]) -> do
     b1 <- emitArgInto env ctx 0 a b
     Right b1
@@ -607,6 +679,19 @@ emitPrimOp env ctx op args b = case (op, args) of
     -- See Note [Word-lane arithmetic and conversions]: the 64-bit
     -- machine model makes every conversion below the identity move.
     identMove a b0 = emitArgInto env ctx 0 a b0
+    -- See Note [Word bit-count and byteswap]: one two-register form.
+    unOp enc a b0 = do
+      b1 <- emitArgInto env ctx 9 a b0
+      Right (emitW (enc 0 9) b1)
+    -- See Note [Word bit-count and byteswap]: @FMOV@\/@CNT@\/@ADDV@\/
+    -- @UMOV@ through @V0@ (scalar-only pipeline: no vector state lives
+    -- across primops, so no save\/restore).
+    popCountOp a b0 = do
+      b1 <- emitArgInto env ctx 9 a b0
+      let b2 = emitW (encFmovDFromX 0 9) b1
+          b3 = emitW (encCnt8b 0 0) b2
+          b4 = emitW (encAddvB 0 0) b3
+      Right (emitW (encUmovWB0 0 0) b4)
     narrowMask mask a b0 = do
       b1 <- emitArgInto env ctx 9 a b0
       b2 <- emitMovU32 10 mask b1

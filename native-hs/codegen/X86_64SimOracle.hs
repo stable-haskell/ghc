@@ -18,10 +18,10 @@ module X86_64SimOracle
 
 import qualified Data.ByteString as B
 import Data.Array.IO (IOUArray, newArray, readArray, writeArray)
-import Data.Bits ((.&.), (.|.), complement, popCount, shiftL, shiftR, testBit, xor)
+import Data.Bits ((.&.), (.|.), complement, countLeadingZeros, countTrailingZeros, popCount, shiftL, shiftR, testBit, xor)
 import Data.Int (Int8, Int32, Int64)
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef, writeIORef)
-import Data.Word (Word8, Word32, Word64)
+import Data.Word (Word8, Word32, Word64, byteSwap64)
 
 -- ------------------------------------------------------------ result types
 
@@ -459,6 +459,7 @@ execInsn mem cpu textOff textSize rip raw =
   case raw of
     [] -> simFail ("sim: truncated instruction at RIP 0x" ++ hex64 rip)
     (pfx : _)
+      | pfx == 0xF3 -> bitOpDispatch (drop 1 raw) 1
       | pfx >= 0x40 && pfx <= 0x4F ->
           dispatch (testBit pfx 3) (testBit pfx 2) (testBit pfx 1) (testBit pfx 0) (drop 1 raw) 1
       | otherwise -> dispatch False False False False raw 0
@@ -546,6 +547,47 @@ execInsn mem cpu textOff textSize rip raw =
     resolveEA :: EffAddr -> Word64 -> SimIO Word64
     resolveEA (EADirect a) _ = return a
     resolveEA (EARipRel d) ripNext = return (ripNext + d)
+
+    -- | @F3 + [REX] + 0F B8\/BD\/BC \/r@: BMI bit-count forms.
+    -- See Note [Word bit-count and byteswap] in X86_64BinaryEncode.
+    -- @LZCNT@\/@TZCNT@ of zero yield 64 (matching @i64.clz@\/@i64.ctz@
+    -- and hardware); flags follow the logic convention. Generated code
+    -- always sets flags explicitly before branching, so they stay
+    -- unobserved here.
+    bitOpDispatch :: [Word8] -> Int -> SimIO ExecOut
+    bitOpDispatch xs rx = do
+      b0 <- atB xs 0
+      (w, r, bb, rest, rx1) <-
+        if b0 >= 0x40 && b0 <= 0x4F
+          then return (testBit b0 3, testBit b0 2, testBit b0 0, drop 1 xs, rx + 1)
+          else return (False, False, False, xs, rx)
+      esc <- atB rest 0
+      if esc /= 0x0F
+        then bad "F3 without 0F escape"
+        else do
+          op2 <- atB rest 1
+          if op2 /= 0xB8 && op2 /= 0xBC && op2 /= 0xBD
+            then bad ("F3-0F escape 0x" ++ hex8 op2)
+            else if not w
+              then bad "F3 bit-count without REX.W"
+              else do
+                mb <- atB rest 2
+                let (md, regF, rmF) = splitRm mb
+                if md /= 3
+                  then bad "F3 bit-count memory form"
+                  else do
+                    let dst = fromIntegral regF + (if r then 8 else 0)
+                        src = fromIntegral rmF + (if bb then 8 else 0)
+                        ripNext = rip + fromIntegral rx1 + 3
+                    v <- getReg cpu src
+                    let res = case op2 of
+                          0xB8 -> fromIntegral (popCount v)
+                          0xBD -> fromIntegral (countLeadingZeros v)
+                          _ -> fromIntegral (countTrailingZeros v)
+                    setReg cpu dst res
+                    putLogic cpu res
+                    setRip cpu ripNext
+                    return ExecNext
 
     dispatch :: Bool -> Bool -> Bool -> Bool -> [Word8] -> Int -> SimIO ExecOut
     dispatch w r x bb xs rx = do
@@ -716,6 +758,20 @@ execInsn mem cpu textOff textSize rip raw =
                         setRip cpu (rip + fromIntegral rx + 3)
                         return ExecNext
                   0x05 -> doSyscall (rip + fromIntegral rx + 2)
+                  _ | op2 >= 0xC8 && op2 <= 0xCF -> do
+                        -- @BSWAP r64@: the register rides in the opcode
+                        -- byte; flags are unmodified.
+                        -- See Note [Word bit-count and byteswap] in
+                        -- X86_64BinaryEncode.
+                        if not w
+                          then bad "bswap without REX.W"
+                          else do
+                            let dst = fromIntegral (op2 .&. 7) + (if bb then 8 else 0)
+                                ripNext = rip + fromIntegral rx + 2
+                            v <- getReg cpu dst
+                            setReg cpu dst (byteSwap64 v)
+                            setRip cpu ripNext
+                            return ExecNext
                   _ | op2 >= 0x80 && op2 <= 0x8F -> do
                         d <- atU32s xs 2
                         let ripNext = rip + fromIntegral rx + 6

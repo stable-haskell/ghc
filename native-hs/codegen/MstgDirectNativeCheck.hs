@@ -2,7 +2,7 @@
 -- | End-to-end differential suite for the general @MSTG 3.0 -> CAS CodeAtom
 -- -> direct native image@ compiler.
 --
--- Twelve real @.mstg@\/@.bmstg@\/@.jstg.json@ programs are built as
+-- Thirteen real @.mstg@\/@.bmstg@\/@.jstg.json@ programs are built as
 -- 'MstgModule's, round-tripped through 'freezeText'\/'thawText' and
 -- 'freezeBinary'\/'thawBinary', compiled 0-pass and 6-pass
 -- ('compileMstgModuleWithOpt'), lowered to CAS 'CodeAtom's, linked with
@@ -747,6 +747,92 @@ progVarShift =
     -- parity across backends.
     mainFn = gFn "main" [] (dcall "shf" [numA 3, numA 240, numA (-16), numA 68, numA 68])
 
+-- | Word bit-count and byteswap over the real GHC 9.14 direct primops
+-- (@popCnt64#@\/@popCnt#@, @clz64#@\/@clz#@, @ctz64#@\/@ctz#@,
+-- @byteSwap64#@\/@byteSwap#@). The @Word#@\/@Word64#@ spellings share the
+-- 64-bit machine model, so each pair lowers identically. The worker sums
+-- all eight primops over @(0, maxBound)@ and @(1, 0x0123456789ABCDEF)@,
+-- covering zero, all-ones and patterned inputs (zero maps to 64 for
+-- @clz64#@\/@ctz64#@ on every lane); on @aarch64-darwin@ the Mach-O
+-- image live-runs to @17351713545959842855@.
+progBitCount :: Prog
+progBitCount =
+  ( "bitCount"
+  , mkModule [] [] [fnItem bc, fnItem mainFn]
+  , "17351713545959842855\n"
+  )
+  where
+    bc =
+      gFn
+        "bc"
+        [lInt "v" 1, lInt "w" 2]
+        ( mlet
+            (lInt "p1" 3)
+            (thunkRhs (iop "popCnt64#" [varA (lId "v" 1)]))
+            ( mlet
+                (lInt "c1" 4)
+                (thunkRhs (iop "clz64#" [varA (lId "v" 1)]))
+                ( mlet
+                    (lInt "t1" 5)
+                    (thunkRhs (iop "ctz64#" [varA (lId "v" 1)]))
+                    ( mlet
+                        (lInt "s1" 6)
+                        (thunkRhs (iop "byteSwap64#" [varA (lId "v" 1)]))
+                        ( mlet
+                            (lInt "p2" 7)
+                            (thunkRhs (iop "popCnt#" [varA (lId "w" 2)]))
+                            ( mlet
+                                (lInt "c2" 8)
+                                (thunkRhs (iop "clz#" [varA (lId "w" 2)]))
+                                ( mlet
+                                    (lInt "t2" 9)
+                                    (thunkRhs (iop "ctz#" [varA (lId "w" 2)]))
+                                    ( mlet
+                                        (lInt "s2" 10)
+                                        (thunkRhs (iop "byteSwap#" [varA (lId "w" 2)]))
+                                        ( mlet
+                                            (lInt "a1" 11)
+                                            (thunkRhs (iop "+#" [varA (lId "p1" 3), varA (lId "c1" 4)]))
+                                            ( mlet
+                                                (lInt "a2" 12)
+                                                (thunkRhs (iop "+#" [varA (lId "a1" 11), varA (lId "t1" 5)]))
+                                                ( mlet
+                                                    (lInt "a3" 13)
+                                                    (thunkRhs (iop "+#" [varA (lId "a2" 12), varA (lId "s1" 6)]))
+                                                    ( mlet
+                                                        (lInt "a4" 14)
+                                                        (thunkRhs (iop "+#" [varA (lId "a3" 13), varA (lId "p2" 7)]))
+                                                        ( mlet
+                                                            (lInt "a5" 15)
+                                                            (thunkRhs (iop "+#" [varA (lId "a4" 14), varA (lId "c2" 8)]))
+                                                            ( mlet
+                                                                (lInt "a6" 16)
+                                                                (thunkRhs (iop "+#" [varA (lId "a5" 15), varA (lId "t2" 9)]))
+                                                                (iop "+#" [varA (lId "a6" 16), varA (lId "s2" 10)])
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    mainFn =
+      gFn
+        "main"
+        []
+        ( mlet
+            (lInt "r1" 17)
+            (thunkRhs (dcall "bc" [numA 0, numA 18446744073709551615]))
+            (mlet (lInt "r2" 18) (thunkRhs (dcall "bc" [numA 1, numA 81985529216486895])) (iop "+#" [varA (lId "r1" 17), varA (lId "r2" 18)]))
+        )
+
 -- | Multi-module pair: @Lib.bmstg@ defines @libAdd7@, @Main.bmstg@ calls it.
 libModule :: MstgModule
 libModule =
@@ -866,6 +952,7 @@ allProgs =
   , progQuotRem
   , progBitops
   , progVarShift
+  , progBitCount
   ]
 
 -- | Compile one program (both opt levels, three targets), verify all

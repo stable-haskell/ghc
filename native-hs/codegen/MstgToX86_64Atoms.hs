@@ -127,6 +127,7 @@ import X86_64BinaryEncode
   , encAddRR
   , encAndRI32
   , encAndRR
+  , encBswapR
   , encCallMemRip
   , encCallR
   , encCallRel32
@@ -140,6 +141,7 @@ import X86_64BinaryEncode
   , encJccRel32
   , encJmpRel32
   , encLeaRip
+  , encLzcntRR
   , encMovAbs64
   , encMovLoad
   , encMovRI32
@@ -150,6 +152,7 @@ import X86_64BinaryEncode
   , encNegR
   , encOrRR
   , encPop
+  , encPopcntRR
   , encPush
   , encRet
   , encSarByCL
@@ -164,6 +167,7 @@ import X86_64BinaryEncode
   , encSubRR
   , encSyscall
   , encTestRR
+  , encTzcntRR
   , encXorRR
   )
 
@@ -465,10 +469,10 @@ emitArgInto env ctx dst (MVarArg ident) b = emitVarInto env ctx dst ident b
 -- @narrow8\/16Word#@ mask via @AND r64, imm32@ (mirroring
 -- @MstgToWasmGc.narrowMask@) while @narrow32Word#@ shifts (@SHL 32@ then
 -- @SHR 32@) because @AND r64, imm32@ sign-extends @0xFFFFFFFF@ to the
--- identity. Unsigned @Word@ comparisons and the Word bit-count\/byteswap
--- primop family stay refused (the documented next gap behind
--- @tier2\/word-bitops@); see also Note [General variable shifts] in
--- @X86_64BinaryEncode@.
+-- identity. Unsigned @Word@ comparisons stay refused (the documented
+-- next gap); the Word bit-count\/byteswap primop family is lowered per
+-- Note [Word bit-count and byteswap] in @X86_64BinaryEncode@. See also
+-- Note [General variable shifts] there.
 --
 -- | Lower one @MPrimOp@ into @RAX@. Scratch: @R10@, @R11@.
 emitPrimOp :: Env -> Ctx -> String -> [MstgArg] -> AsmX -> Either String AsmX
@@ -626,6 +630,23 @@ emitPrimOp env ctx op args b = case (op, args) of
   ("uncheckedIShiftRA#", _) -> refuse "arity: uncheckedIShiftRA# wants 2 args"
   ("uncheckedIShiftRL#", [a, c]) -> shiftOp encShrRI8 encShrByCL a c b
   ("uncheckedIShiftRL#", _) -> refuse "arity: uncheckedIShiftRL# wants 2 args"
+  -- See Note [Word bit-count and byteswap] in X86_64BinaryEncode.
+  ("popCnt64#", [a]) -> bitOp encPopcntRR a b
+  ("popCnt64#", _) -> refuse "arity: popCnt64# wants 1 arg"
+  ("popCnt#", [a]) -> bitOp encPopcntRR a b
+  ("popCnt#", _) -> refuse "arity: popCnt# wants 1 arg"
+  ("clz64#", [a]) -> bitOp encLzcntRR a b
+  ("clz64#", _) -> refuse "arity: clz64# wants 1 arg"
+  ("clz#", [a]) -> bitOp encLzcntRR a b
+  ("clz#", _) -> refuse "arity: clz# wants 1 arg"
+  ("ctz64#", [a]) -> bitOp encTzcntRR a b
+  ("ctz64#", _) -> refuse "arity: ctz64# wants 1 arg"
+  ("ctz#", [a]) -> bitOp encTzcntRR a b
+  ("ctz#", _) -> refuse "arity: ctz# wants 1 arg"
+  ("byteSwap64#", [a]) -> bswapOp a b
+  ("byteSwap64#", _) -> refuse "arity: byteSwap64# wants 1 arg"
+  ("byteSwap#", [a]) -> bswapOp a b
+  ("byteSwap#", _) -> refuse "arity: byteSwap# wants 1 arg"
   ("tagToEnum#", [a]) -> do
     b1 <- emitArgInto env ctx RAX a b
     Right b1
@@ -652,6 +673,17 @@ emitPrimOp env ctx op args b = case (op, args) of
     -- See Note [Word-lane arithmetic and conversions]: the 64-bit
     -- machine model makes every conversion below the identity move.
     identMove a b0 = emitArgInto env ctx RAX a b0
+    -- See Note [Word bit-count and byteswap] in X86_64BinaryEncode:
+    -- @POPCNT@\/@LZCNT@\/@TZCNT r64, r64@ share the ModRM form, so the
+    -- argument rides in @RAX@ as both source and destination.
+    bitOp enc a b0 = do
+      b1 <- emitArgInto env ctx RAX a b0
+      Right (emitB (enc RAX RAX) b1)
+    -- See Note [Word bit-count and byteswap] in X86_64BinaryEncode:
+    -- @BSWAP@ takes no ModRM, so the single register is the whole form.
+    bswapOp a b0 = do
+      b1 <- emitArgInto env ctx RAX a b0
+      Right (emitB (encBswapR RAX) b1)
     narrowMask mask a b0 = do
       b1 <- emitArgInto env ctx RAX a b0
       Right (emitB (encAndRI32 RAX mask) b1)

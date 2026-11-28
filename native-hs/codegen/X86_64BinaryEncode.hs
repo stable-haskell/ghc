@@ -69,6 +69,10 @@ module X86_64BinaryEncode
   , encShlByCL
   , encSarByCL
   , encShrByCL
+  , encPopcntRR
+  , encLzcntRR
+  , encTzcntRR
+  , encBswapR
   , encSetCC
   , encMovzx8
   , encJmpRel32
@@ -475,6 +479,42 @@ encSarByCL = shiftByCL 7
 -- | @shr dst,%cl@ (logical shift right by CL): @\/5@.
 encShrByCL :: Reg -> B.ByteString
 encShrByCL = shiftByCL 5
+
+-- Note [Word bit-count and byteswap]
+-- The @tier2\/word-bitops@ direct primops lower to the BMI bit-count
+-- forms and @BSWAP@: @POPCNT r64, r64@ (@F3 + REX.W + 0F B8 \/r@),
+-- @LZCNT r64, r64@ (@F3 + REX.W + 0F BD \/r@), @TZCNT r64, r64@
+-- (@F3 + REX.W + 0F BC \/r@) and @BSWAP r64@ (@REX.W + 0F C8+rd@).
+-- @LZCNT@\/@TZCNT@ of zero yield 64 (the same fail-closed value as
+-- WasmGC @i64.clz@\/@i64.ctz@ and GHC's lowering); @POPCNT@ of zero
+-- yields 0. All four bases are verified against @llvm-mc@ goldens in
+-- 'X86_64CodegenCheck' and executed by the 'X86_64SimOracle' (which
+-- decodes the @F3@ prefix and @0F C8..CF@ arms) on both slides by
+-- @progBitCount@.
+--
+-- | Shared @F3 + REX.W + 0F op \/r@ bit-count form (64-bit).
+bitOpRR :: Word8 -> Reg -> Reg -> B.ByteString
+bitOpRR op dst src =
+  B.singleton 0xF3 <> rex True (extBit dst) 0 (extBit src)
+    <> B.pack [0x0F, op, modRM 3 (low3 dst) (low3 src)]
+
+-- | @popcnt dst,src@ (population count): @F3 + REX.W + 0F B8 \/r@.
+encPopcntRR :: Reg -> Reg -> B.ByteString
+encPopcntRR = bitOpRR 0xB8
+
+-- | @lzcnt dst,src@ (leading zeros; zero yields 64): @F3 + REX.W + 0F BD \/r@.
+encLzcntRR :: Reg -> Reg -> B.ByteString
+encLzcntRR = bitOpRR 0xBD
+
+-- | @tzcnt dst,src@ (trailing zeros; zero yields 64): @F3 + REX.W + 0F BC \/r@.
+encTzcntRR :: Reg -> Reg -> B.ByteString
+encTzcntRR = bitOpRR 0xBC
+
+-- | @bswap r64@ (byte-reverse): @REX.W + 0F C8+rd@ (no ModRM; the
+-- register rides in the opcode byte, @REX.B@ extends it).
+encBswapR :: Reg -> B.ByteString
+encBswapR r =
+  rex True 0 0 (extBit r) <> B.pack [0x0F, 0xC8 + fromIntegral (low3 r)]
 
 -- ------------------------------------------------------------ byte ops
 

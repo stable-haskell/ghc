@@ -163,9 +163,10 @@ import WasmGcAst
 -- Tier-3 (primop breadth) lowers every single-result GHC 9.14 scalar
 -- primop that fits the two supported lanes, verified name-by-name
 -- against @ghc-prim@: @Int#@/@Word#@/@Int64#@/@Word64#@ arithmetic,
--- bitwise, shifts, comparisons and conversions on the @i64@ lane, and
--- @Double#@/@Float#@ arithmetic, comparisons and conversions on the
--- @f64@ lane. The table ('primSpec') is data-driven: each entry names
+-- bitwise, shifts, bit-count/byteswap, comparisons and conversions on
+-- the @i64@ lane, and @Double#@/@Float#@ arithmetic, comparisons and
+-- conversions on the @f64@ lane. The table ('primSpec') is data-driven:
+-- each entry names
 -- its arity, operand lane, result lane and a pure fragment emitter, so
 -- adding a primop is adding a row. Multi-result primops (@quotRemInt#@,
 -- @plusWord2#@, @quotRemWord#@, ...) stay refused: 'MOp' produces one
@@ -320,6 +321,26 @@ narrowS :: Integer -> [Instr] -> [Instr]
 narrowS width a =
   a ++ [I_I64Const (64 - width), I_I64Shl, I_I64Const (64 - width), I_I64ShrS]
 
+-- | 64-bit byte-swap (@byteSwap64#@\/@byteSwap#@): WasmGC has no
+-- byte-reverse op, so the eight bytes are shifted into place, masked,
+-- and or-ed (see Note [Tier-3 primop families] for why the duplicated
+-- operand fragment stays sound: it is effect-free).
+byteSwap64 :: [Instr] -> [Instr]
+byteSwap64 a =
+  shr 56 a
+    ++ shl 56 a ++ [I_I64Or]
+    ++ shrMask 40 0xFF00 a ++ [I_I64Or]
+    ++ shrMask 24 0xFF0000 a ++ [I_I64Or]
+    ++ shrMask 8 0xFF000000 a ++ [I_I64Or]
+    ++ shlMask 8 0xFF00000000 a ++ [I_I64Or]
+    ++ shlMask 24 0xFF0000000000 a ++ [I_I64Or]
+    ++ shlMask 40 0xFF000000000000 a ++ [I_I64Or]
+  where
+    shr k v = v ++ [I_I64Const k, I_I64ShrU]
+    shl k v = v ++ [I_I64Const k, I_I64Shl]
+    shrMask k m v = v ++ [I_I64Const k, I_I64ShrU, I_I64Const m, I_I64And]
+    shlMask k m v = v ++ [I_I64Const k, I_I64Shl, I_I64Const m, I_I64And]
+
 -- See Note [Tier-3 primop families]: every name verified against
 -- @ghc-prim@ of the pinned GHC. @Word#@ bitwise operators are
 -- @Word#@-typed since GHC 9.14; @Double#@ arithmetic uses the @##@
@@ -415,6 +436,14 @@ primSpec name = lookup name table
       , ("word8ToWord#", i1 (unary id))
       , ("word16ToWord#", i1 (unary id))
       , ("word32ToWord#", i1 (unary id))
+      , ("popCnt64#", i1 (unary (++ [I_I64Popcnt])))
+      , ("popCnt#", i1 (unary (++ [I_I64Popcnt])))
+      , ("clz64#", i1 (unary (++ [I_I64Clz])))
+      , ("clz#", i1 (unary (++ [I_I64Clz])))
+      , ("ctz64#", i1 (unary (++ [I_I64Ctz])))
+      , ("ctz#", i1 (unary (++ [I_I64Ctz])))
+      , ("byteSwap64#", i1 (unary byteSwap64))
+      , ("byteSwap#", i1 (unary byteSwap64))
       , ("plusWord8#", i2 (binary (narrowBin 0xFF I_I64Add)))
       , ("plusWord16#", i2 (binary (narrowBin 0xFFFF I_I64Add)))
       , ("plusWord32#", i2 (binary (narrowBin 0xFFFFFFFF I_I64Add)))

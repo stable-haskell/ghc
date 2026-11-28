@@ -501,6 +501,10 @@ tier34Programs =
   , ("Int64Conv", t34Int64Conv, [3000000])
   , ("Word64", t34Word64, [8000000000])
   , ("WordArith", t34WordArith, [1008003000797])
+  -- The sim value channel is signed (@VI64 !Int64@): the bit pattern
+  -- @17351713545959842855@ (the unsigned oracle shared with the
+  -- direct-native lanes) reads @-1095030527749708761@ here.
+  , ("BitCount", t34BitCount, [-1095030527749708761])
   , ("DoubleNeg", t34DoubleNeg, [-83])
   , ("FloatWide", t34FloatWide, [3])
   , ("Sqrt", t34Sqrt, [12])
@@ -574,6 +578,49 @@ t34WordArith =
                                               t34Let "a8" 23 t34IntR (t34Op "+#" [t34Var "a7" 22, t34Var "qi" 6] [t34IntR]) $
                                                 t34Op "+#" [t34Var "a8" 23, t34Var "ri" 8] [t34IntR]
 
+-- Slot 7 bit-count/byteswap pin: the direct-primop family the
+-- direct-native lanes now share with WasmGC (see Note [Word bit-count
+-- and byteswap] in MstgToArm64Atoms/X86_64BinaryEncode and Note
+-- [Tier-3 primop families] in MstgToWasmGc). popCnt64#/clz64#/ctz64#/
+-- byteSwap64# over 0 and 1 plus popCnt#/clz#/ctz#/byteSwap# over
+-- maxBound and 0x0123456789ABCDEF; zero maps to 64 for clz/ctz on
+-- every lane. Sum: (0+64+64+0) + (64+0+0+maxBound)
+-- + (1+63+0+72057594037927936) + (32+7+0+17279655951921914625)
+-- = 17351713545959842855.
+t34BitCount :: MstgExpr
+t34BitCount =
+  t34Let "p1" 1 t34IntR (t34Op "popCnt64#" [t34Num 0] [t34IntR]) $
+    t34Let "c1" 2 t34IntR (t34Op "clz64#" [t34Num 0] [t34IntR]) $
+      t34Let "t1" 3 t34IntR (t34Op "ctz64#" [t34Num 0] [t34IntR]) $
+        t34Let "s1" 4 t34W64R (t34Op "byteSwap64#" [t34Num 0] [t34W64R]) $
+          t34Let "p2" 5 t34IntR (t34Op "popCnt#" [t34Num 18446744073709551615] [t34IntR]) $
+            t34Let "c2" 6 t34IntR (t34Op "clz#" [t34Num 18446744073709551615] [t34IntR]) $
+              t34Let "t2" 7 t34IntR (t34Op "ctz#" [t34Num 18446744073709551615] [t34IntR]) $
+                t34Let "s2" 8 t34W64R (t34Op "byteSwap#" [t34Num 18446744073709551615] [t34W64R]) $
+                  t34Let "p3" 9 t34IntR (t34Op "popCnt64#" [t34Num 1] [t34IntR]) $
+                    t34Let "c3" 10 t34IntR (t34Op "clz64#" [t34Num 1] [t34IntR]) $
+                      t34Let "t3" 11 t34IntR (t34Op "ctz64#" [t34Num 1] [t34IntR]) $
+                        t34Let "s3" 12 t34W64R (t34Op "byteSwap64#" [t34Num 1] [t34W64R]) $
+                          t34Let "p4" 13 t34IntR (t34Op "popCnt#" [t34Num 81985529216486895] [t34IntR]) $
+                            t34Let "c4" 14 t34IntR (t34Op "clz#" [t34Num 81985529216486895] [t34IntR]) $
+                              t34Let "t4" 15 t34IntR (t34Op "ctz#" [t34Num 81985529216486895] [t34IntR]) $
+                                t34Let "s4" 16 t34W64R (t34Op "byteSwap#" [t34Num 81985529216486895] [t34W64R]) $
+                                  t34Let "a1" 17 t34IntR (t34Op "+#" [t34Var "p1" 1, t34Var "c1" 2] [t34IntR]) $
+                                    t34Let "a2" 18 t34IntR (t34Op "+#" [t34Var "a1" 17, t34Var "t1" 3] [t34IntR]) $
+                                      t34Let "a3" 19 t34IntR (t34Op "+#" [t34Var "a2" 18, t34Var "s1" 4] [t34IntR]) $
+                                        t34Let "a4" 20 t34IntR (t34Op "+#" [t34Var "a3" 19, t34Var "p2" 5] [t34IntR]) $
+                                          t34Let "a5" 21 t34IntR (t34Op "+#" [t34Var "a4" 20, t34Var "c2" 6] [t34IntR]) $
+                                            t34Let "a6" 22 t34IntR (t34Op "+#" [t34Var "a5" 21, t34Var "t2" 7] [t34IntR]) $
+                                              t34Let "a7" 23 t34IntR (t34Op "+#" [t34Var "a6" 22, t34Var "s2" 8] [t34IntR]) $
+                                                t34Let "a8" 24 t34IntR (t34Op "+#" [t34Var "a7" 23, t34Var "p3" 9] [t34IntR]) $
+                                                  t34Let "a9" 25 t34IntR (t34Op "+#" [t34Var "a8" 24, t34Var "c3" 10] [t34IntR]) $
+                                                    t34Let "a10" 26 t34IntR (t34Op "+#" [t34Var "a9" 25, t34Var "t3" 11] [t34IntR]) $
+                                                      t34Let "a11" 27 t34IntR (t34Op "+#" [t34Var "a10" 26, t34Var "s3" 12] [t34IntR]) $
+                                                        t34Let "a12" 28 t34IntR (t34Op "+#" [t34Var "a11" 27, t34Var "p4" 13] [t34IntR]) $
+                                                          t34Let "a13" 29 t34IntR (t34Op "+#" [t34Var "a12" 28, t34Var "c4" 14] [t34IntR]) $
+                                                            t34Let "a14" 30 t34IntR (t34Op "+#" [t34Var "a13" 29, t34Var "t4" 15] [t34IntR]) $
+                                                              t34Op "+#" [t34Var "a14" 30, t34Var "s4" 16] [t34IntR]
+
 -- double2Int#(negateDouble#(int2Double#(41) +## 42.0)) = -83.
 t34DoubleNeg :: MstgExpr
 t34DoubleNeg =
@@ -607,6 +654,10 @@ checkTier34Opcodes ref tag name bytes = do
     check ref ("tier34 f64neg opcode 0x9A " ++ tag) (0x9A `elem` ws)
   when (name == "Sqrt") $
     check ref ("tier34 f64sqrt opcode 0x9F " ++ tag) (0x9F `elem` ws)
+  when (name == "BitCount") $ do
+    check ref ("tier34 i64clz opcode 0x79 " ++ tag) (0x79 `elem` ws)
+    check ref ("tier34 i64ctz opcode 0x7A " ++ tag) (0x7A `elem` ws)
+    check ref ("tier34 i64popcnt opcode 0x7B " ++ tag) (0x7B `elem` ws)
 
 checkTier34Program :: IORef Tally -> (String, MstgExpr, [Integer]) -> IO ()
 checkTier34Program ref (name, body, expected) = forM_ [0, 6] $ \level -> do
