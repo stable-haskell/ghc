@@ -2525,8 +2525,12 @@ oneRet ts name =
 --   e.g. @(-1) + 1@ carries 0 despite the unsigned carry-out being
 --   1, so 'uadd' would miscompile it).
 --
--- Results pack high-first via 'buildStruct', matching the primop
--- @(high, low)@ / @(result, carry)@ order. See Note [Canonical
+-- Result order is per-primop: 'plusWord2#' is @(high, low)@ (the
+-- zero-extended flag first), while 'addIntC#'/'subIntC#' are
+-- @(result, carry)@ (the sum/difference first, matching GHC's
+-- @(# sum, carry #)@ order). Packing @(result, carry)@ high-first
+-- would swap the pair and miscompile every carry chain (caught by
+-- the carry-overflow live-parity leg). See Note [Canonical
 -- Bit-Manipulation Lowering] for the sibling intrinsics.
 --
 -- | Lower a machine operation. Integer/word/address/float/double
@@ -2808,9 +2812,9 @@ lowerPrimop ctx name args rets tycon = case name of
   "ctz64#" -> trailZero 64
   -- Multi-word carry arithmetic (see Note [Canonical Carry
   -- Lowering]): exact high words and 0/1 carry flags.
-  "plusWord2#" -> carryPrim "llvm.uadd.with.overflow.i64"
-  "addIntC#" -> carryPrim "llvm.sadd.with.overflow.i64"
-  "subIntC#" -> carryPrim "llvm.ssub.with.overflow.i64"
+  "plusWord2#" -> carryPrim "llvm.uadd.with.overflow.i64" True
+  "addIntC#" -> carryPrim "llvm.sadd.with.overflow.i64" False
+  "subIntC#" -> carryPrim "llvm.ssub.with.overflow.i64" False
   _ ->
     lowerFail
       ("MstgToLlvmBitcode: unsupported primop: " ++ name)
@@ -2946,10 +2950,12 @@ lowerPrimop ctx name args rets tycon = case name of
     trailZero w = countZero ("llvm.cttz.i" ++ show w) w
     -- See Note [Canonical Carry Lowering]: the @with.overflow@
     -- pair carries @(result, i1-flag)@; the flag zero-extends to the
-    -- exact high word / 0-or-1 carry the primop specifies.
-    carryPrim intrin = case args of
+    -- exact high word / 0-or-1 carry the primop specifies. The
+    -- struct order is per-primop: 'plusWord2#' packs @(high, low)@,
+    -- while 'addIntC#'/'subIntC#' pack @(result, carry)@.
+    carryPrim intrin highFirst = case args of
       [a, b] -> case rets of
-        [tHi, tLo] -> do
+        [tFirst, tSecond] -> do
           -- The carry primops are 64-bit only (@Word#@/@Int#@); the
           -- intrinsic declaration is fixed at @i64@, so coerce
           -- explicitly rather than trusting the incoming width.
@@ -2961,12 +2967,17 @@ lowerPrimop ctx name args rets tycon = case name of
               (ICall TailNone CCC
                 (TyFun (TyStruct False [i64, TyInt 1]) [i64, i64] False)
                 (ValGlobal intrin) [u, v] [])
-          lo <- emitV (IExtractValue pair [0])
+          res <- emitV (IExtractValue pair [0])
           ov <- emitV (IExtractValue pair [1])
-          hi <- emitV (ICast CZExt ov i64)
-          lo' <- coerceTo (lo, i64) tLo
-          hi' <- coerceTo (hi, i64) tHi
-          buildStruct rets [(hi', tHi), (lo', tLo)]
+          carry <- emitV (ICast CZExt ov i64)
+          let tRes = if highFirst then tSecond else tFirst
+              tCarry = if highFirst then tFirst else tSecond
+          res' <- coerceTo (res, i64) tRes
+          carry' <- coerceTo (carry, i64) tCarry
+          let ordered = if highFirst
+                        then [(carry', tFirst), (res', tSecond)]
+                        else [(res', tFirst), (carry', tSecond)]
+          buildStruct rets ordered
         _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 results")
       _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 args")
     floatBinop op = case args of

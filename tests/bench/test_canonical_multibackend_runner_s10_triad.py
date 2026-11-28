@@ -48,11 +48,14 @@ ever pairs on a missing toolchain).
 
 Honest non-paired legs pinned here (no fabricated runs, no ratios):
 
-* ``thunk-sieve`` on ``llvm-pb`` refuses at ``emit-target`` (free
-  ``ds`` case-binder capture through a self-recursive
-  pattern-match/filter closure -- the same family as the S9
-  ``wheel-sieve1`` ``ds1`` gap): exit 3,
-  ``CANONICAL_COMPILE_UNSUPPORTED``, zero artifacts.
+* ``thunk-sieve`` on ``llvm-pb`` at the canonical ``primes=600``
+  used to refuse at ``emit-target`` (free ``ds`` case-binder capture
+  through the self-recursive pattern-match/filter closure -- the same
+  family as the S9 ``wheel-sieve1`` ``ds1`` gap, which stays an honest
+  gap); the mb-canon-nofib114 loop-codegen repair also closed the
+  capture, so ``thunk-sieve`` now pairs live -- pinned as a positive
+  leg under ``LiveParityTests`` (regression: fails with
+  ``CANONICAL_COMPILE_UNSUPPORTED`` exit 3 on the pre-fix tree).
 * ``primes`` on ``llvm-pb`` at the canonical ``count=2000`` used to
   compile, link, then die with ``SIGSEGV`` (depth-dependent native
   stack growth in the trial-division worker/wrapper loop); the
@@ -72,17 +75,17 @@ Test triad (INV-QUAL-007) for the Slot 10 defects:
   source-contract legs (token ``-5`` vs black-hole ``-4``, ``keyEqBox``
   emission and use, runner ``OSError`` handlers) fail there and pass
   here, and the live legs below pair here.
-* Positive (+): ``collatz``, ``higher-order-pap`` and ``primes``
-  run live on ``llvm-pb`` on both canary seeds with byte-identical
-  (never prebaked) stdout, source-hash proofs, metrics sidecars and a
-  passing seeded canary, driven through the runner's own ``run_cell``
-  path; ``collatz``/``higher-order-pap`` emit verified CLR ``.dll``
-  images.
+* Positive (+): ``collatz``, ``higher-order-pap``, ``primes``
+  and ``thunk-sieve`` run live on ``llvm-pb`` on both canary seeds
+  with byte-identical (never prebaked) stdout, source-hash proofs,
+  metrics sidecars and a passing seeded canary, driven through the
+  runner's own ``run_cell`` path; ``collatz``/``higher-order-pap``
+  emit verified CLR ``.dll`` images.
 * Negative (-): SHA-256 mismatch refuses pairing; single-seed,
   tampered-seed and constant (prebaked) canaries fail closed; no
   hand-coded kernel marker may appear on the canonical product path;
-  ``thunk-sieve``/missing-toolchain legs close honestly with
-  zero paired ratios.
+  the ``wheel-sieve1``-family gap and missing-toolchain legs close
+  honestly with zero paired ratios.
 """
 from __future__ import annotations
 
@@ -112,9 +115,8 @@ LLVM_BACKEND = ROOT / "native-hs" / "llvm" / "MstgToLlvmBitcode.hs"
 RUNNER = ROOT / "scripts" / "run_canonical_multibackend.py"
 
 # (tier, benchmark, runner parameters): canonical cells Slot 10 wires
-# live on llvm-pb (collatz + higher-order-pap pair; primes pairs since
-# the mb-canon-nofib114 loop-codegen repair; thunk-sieve closes
-# honestly, pinned below).
+# live on llvm-pb (collatz + higher-order-pap pair; primes and
+# thunk-sieve pair since the mb-canon-nofib114 loop-codegen repair).
 LIVE_LLVM_CASES: tuple[tuple[str, str, dict[str, int]], ...] = (
     ("tier1", "collatz", {"starts": 10000}),
     ("tier1", "higher-order-pap", {"items": 50000}),
@@ -317,6 +319,15 @@ class LiveParityTests(unittest.TestCase):
         # It now pairs byte-identically on both canary seeds.
         self.live_pair("tier2", "primes", {"count": 2000})
 
+    def test_thunk_sieve_two_seed_live_parity(self) -> None:
+        # Regression for the mb-canon-nofib114 loop-codegen repair:
+        # on the pre-fix tree this leg refused at emit-target with
+        # CANONICAL_COMPILE_UNSUPPORTED (exit 3, free-variable
+        # capture through the self-recursive sieve closure). The
+        # repair closed the capture, so it now pairs byte-identically
+        # on both canary seeds.
+        self.live_pair("tier1", "thunk-sieve", {"primes": 600})
+
 
 class ClrEmissionTests(unittest.TestCase):
     """Positive (+): canonical programs emit verified CLR images.
@@ -385,34 +396,15 @@ class HonestGapTests(unittest.TestCase):
     """Negative (-): unexecutable legs fail closed with zero paired
     ratios.
 
-    ``thunk-sieve`` on ``llvm-pb`` refuses at ``emit-target`` (free
-    ``ds`` case-binder capture through the self-recursive
-    pattern-match/filter closure -- same family as the S9
-    ``wheel-sieve1`` ``ds1`` gap, which stays an honest gap too).
-    It closes with no artifact pairing and no fabricated run.
-    (``primes`` used to pin its SIGSEGV here; the loop-codegen repair
-    moved it to ``LiveParityTests``.)
+    The S9 ``wheel-sieve1`` ``ds1`` gap stays an honest gap in its
+    own S9 suite (free-variable capture through the self-recursive
+    pattern-match/filter closure refuses at ``emit-target`` with
+    exit 3 and no artifact); this class pins the generic contract
+    that such gaps never pair a ratio and emit no artifact.
+    (``primes`` used to pin its SIGSEGV here and ``thunk-sieve``
+    its capture refusal; the loop-codegen repair moved both to
+    ``LiveParityTests``.)
     """
-
-    def test_thunk_sieve_llvm_gap_names_free_variable(self) -> None:
-        self.assertTrue(COMPILER.is_file())
-        with tempfile.TemporaryDirectory(prefix="canon-s10-gap-") as tmp:
-            work = Path(tmp)
-            artifact = work / "thunk-sieve.bc"
-            proc = compile_target(str(COMPILER), "llvm-pb",
-                                  SUITE_DIR / "tier1" / "thunk-sieve"
-                                  / "Main.hs", work, artifact)
-            self.assertEqual(proc.returncode, 3,
-                             msg="expected honest gap (exit 3), got "
-                             f"rc={proc.returncode}")
-            stdout = (proc.stdout or b"").decode("utf-8", "replace")
-            self.assertIn("CANONICAL_COMPILE_UNSUPPORTED", stdout)
-            self.assertIn("free variable not in scope", stdout,
-                          msg="gap must name the refusing stage: "
-                          + stdout[:1000])
-            self.assertNotIn("CANONICAL_COMPILE_OK", stdout)
-            self.assertFalse(artifact.exists(),
-                             msg="honest gap must emit no artifact")
 
     def test_gap_never_pairs_a_ratio(self) -> None:
         with self.assertRaises(ValueError):
