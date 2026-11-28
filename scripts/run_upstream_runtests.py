@@ -104,6 +104,19 @@ WAY_ALIASES = {
 # ``testsuite_pixel_matrix.py``).
 MANAGED_TARGET_PREFIXES = ("jvm", "clr", "wasm", "llvm")
 
+# Set ``JVM_GHC_ISOLATED_TOOLS=1`` to resolve optional driver tools
+# (``haddock``/``hp2ps``/``hpc``/``gs``) from the compiler under test only
+# (beside ``--hc``/``--ghc-pkg`` or the oracle's own stage2 outputs) and
+# never from ``PATH``: a host ``PATH`` binary (e.g. nix develop's GHC
+# 9.8.4 ``haddock``) is version-skewed against the 9.14 compiler under
+# test and must not leak into the driver config or child env.
+ISOLATED_TOOLS_ENV = "JVM_GHC_ISOLATED_TOOLS"
+
+
+def _isolated_tools():
+    return os.environ.get(ISOLATED_TOOLS_ENV, "") == "1"
+
+
 # Canonical jar-backend variant keys: the ``temurin-jar``/``graal-jar``
 # test executables are JVM bytecode and cannot run directly, so they are
 # managed even though no ``MANAGED_TARGET_PREFIXES`` prefix matches them
@@ -912,12 +925,19 @@ def _oracle_stage2_tool(hc, name):
 
 
 def resolve_tool(name, hc, ghc_pkg, explicit):
-    """Resolve an optional driver tool; ``""`` when honestly absent."""
+    """Resolve an optional driver tool; ``""`` when honestly absent.
+
+    Precedence is explicit > compiler sibling > ghc-pkg sibling >
+    oracle stage2 > ``PATH``.  With ``JVM_GHC_ISOLATED_TOOLS=1`` the
+    ``PATH`` fallback is skipped, so a version-skewed host binary
+    (e.g. nix develop's GHC 9.8.4 ``haddock``) never leaks in when the
+    compiler under test carries no matching tool.
+    """
     if explicit is not None:
         return explicit
+    path_cand = "" if _isolated_tools() else (shutil.which(name) or "")
     for cand in (_sibling(hc, name), _sibling(ghc_pkg, name),
-                 _oracle_stage2_tool(hc, name),
-                 shutil.which(name) or ""):
+                 _oracle_stage2_tool(hc, name), path_cand):
         if cand:
             return cand
     return ""

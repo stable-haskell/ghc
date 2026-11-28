@@ -1078,6 +1078,48 @@ class RuntestsMakefileEnvRegressionTest(unittest.TestCase):
                 self.assertEqual(
                     runner.resolve_tool("hpc", hc, pkg, "/x/tool"), "/x/tool")
 
+    def test_matching_haddock_wins_over_path_haddock(self):
+        # Positive (+): a compiler-adjacent haddock (here the oracle
+        # stage2 output) wins over a version-skewed PATH haddock such
+        # as nix develop's GHC 9.8.4 binary.
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc, pkg, _, _ = self._oracle(root)
+            stage2_haddock = _write_stage2_tool(
+                root, self._PLAT, "haddock-2.0-haddock", "haddock")
+            with mock.patch("shutil.which",
+                            return_value="/nix/store/aaa-ghc-9.8.4/bin/haddock"):
+                self.assertEqual(
+                    runner.resolve_tool("haddock", hc, pkg, None),
+                    stage2_haddock)
+
+    def test_isolated_mode_refuses_path_haddock(self):
+        # Negative (-): with JVM_GHC_ISOLATED_TOOLS=1 the PATH fallback
+        # is skipped, so a host haddock never leaks in when the
+        # compiler under test carries no matching tool.
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hc, pkg, _, _ = self._oracle(root)
+            with mock.patch.dict(
+                    os.environ, {runner.ISOLATED_TOOLS_ENV: "1"}):
+                with mock.patch(
+                        "shutil.which",
+                        return_value="/nix/store/aaa-ghc-9.8.4/bin/haddock"):
+                    self.assertEqual(
+                        runner.resolve_tool("haddock", hc, pkg, None), "")
+            # Outside isolated mode the PATH candidate still resolves
+            # (no behavior change for non-isolated runs).
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop(runner.ISOLATED_TOOLS_ENV, None)
+                with mock.patch(
+                        "shutil.which",
+                        return_value="/nix/store/aaa-ghc-9.8.4/bin/haddock"):
+                    self.assertEqual(
+                        runner.resolve_tool("haddock", hc, pkg, None),
+                        "/nix/store/aaa-ghc-9.8.4/bin/haddock")
+
     def test_make_env_override_and_fallback(self):
         # Positive (+) / negative (-): $MAKE wins; PATH fallback;
         # nothing found leaves MAKE unset (loud 127 as before).
@@ -1129,13 +1171,18 @@ class RuntestsMakefileEnvRegressionTest(unittest.TestCase):
                                       clear=False):
                     for k in ("HP2PS_ABS", "HPC", "HADDOCK"):
                         os.environ.pop(k, None)
-                    rc = runner.main([
-                        "--ghc-src", str(src), "--hc", hc,
-                        "--ghc-pkg", pkg, "--hsc2hs", hsc2hs,
-                        "--way", "normal",
-                        "--junit", str(junit),
-                        "--summary-file", str(summary),
-                        "--only", "T1789_2"])
+                    # Isolate PATH: the host shell (e.g. nix develop's
+                    # GHC 9.8.4 haddock) must not leak into this
+                    # absent-optional-tool check; haddock is honestly
+                    # absent from the fake oracle, so HADDOCK == "".
+                    with mock.patch("shutil.which", return_value=None):
+                        rc = runner.main([
+                            "--ghc-src", str(src), "--hc", hc,
+                            "--ghc-pkg", pkg, "--hsc2hs", hsc2hs,
+                            "--way", "normal",
+                            "--junit", str(junit),
+                            "--summary-file", str(summary),
+                            "--only", "T1789_2"])
                 self.assertEqual(rc, 0)
             finally:
                 (runner.probe_compiler, runner.resolve_timeout_prog,
