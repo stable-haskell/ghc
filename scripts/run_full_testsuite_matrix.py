@@ -418,6 +418,42 @@ BACKPACK_COMPILE_ONLY = frozenset({
     "backpack_typecheck", "backpack_typecheck_fail",
 })
 
+#: Multimod lanes whose declared tops (``mm``/``top_module``) upstream
+#: hands verbatim to one ``ghc --make`` invocation (see the compile
+#: action in :func:`run_one` and Note [Multimod missing-top
+#: fail-closed]).
+MULTIMOD_RUNNERS = frozenset({
+    "multimod_compile", "multi_compile",
+    "multimod_compile_fail", "multi_compile_fail",
+    "multimod_compile_and_run", "multi_compile_and_run",
+})
+
+
+# Note [Multimod missing-top fail-closed]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream ``multimod_compile`` hands its ``top_mod`` argument verbatim
+# to one ``ghc --make`` invocation, so every declared file-shaped top
+# is a load-bearing build root: a top absent from the suite tree fails
+# the upstream build outright (``can't find module`` / ``no such
+# file``, exit 1). The matrix used to drop unresolvable tops silently
+# and degrade to a single-file ``-c`` of the primary source, which can
+# report ``PASS`` for a lane whose declared build graph was never
+# attempted (observed live: ``multimod_compile`` with ``mm='GhostTop'``
+# over a tree containing only ``TriMod.hs`` compiled cleanly, and a
+# declared ``[A, GhostB]`` pair compiled just ``A``). ``run_one`` now
+# fails closed before spawning any compiler: a multimod lane with
+# declared file-shaped tops that stage nothing reports
+# ``SKIPPED:MISSING_TOP_MODULE`` naming the missing tops -- the same
+# missing-input convention as ``MISSING_BACKPACK_RECIPE`` and
+# ``NO_HASKELL_SOURCE`` -- on success and ``_fail`` lanes alike.
+# Flag-shaped ``mm`` tokens (upstream flag spill such as ``-ddump-*``
+# or ``-v0`` riding in ``top_mod`` position, e.g. ``simplCore/T9646``
+# or ``programs/hs-boot``) and hierarchical tops (``Foreign.Ptr``) are
+# not judged: only bare or ``.hs``/``.lhs``-suffixed tokens count as
+# declared tops. Lanes with no declared tops (``multi_compile`` over
+# prefix-staged trees, e.g. ``typecheck/T20524``) execute exactly as
+# before.
+
 
 # Note [P3 concurrent/rts C-input fast-fail] (Batch 41 Slot 4A).
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2009,6 +2045,26 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
         # there is none. Multi-top invocations never go bare (the rule
         # itself requires exactly one source equal to this top).
         top = top_source()
+        # Note [Multimod missing-top fail-closed]: a declared
+        # file-shaped top that stages nothing is a broken build graph
+        # (upstream ``--make`` would fail outright), so the lane fails
+        # closed here instead of degrading to a single-file ``-c`` of
+        # the primary source. Flag-shaped ``mm`` tokens and lanes with
+        # no declared tops are not judged (see the Note).
+        declared_tops = [tok for tok in _split_top_modules(
+            test.get("mm") or test.get("top_module", ""))
+            if not tok.startswith("-")
+            and Path(tok).suffix in ("", ".hs", ".lhs")]
+        if runner in MULTIMOD_RUNNERS and declared_tops:
+            missing_tops = [tok for tok in declared_tops
+                            if not any(s.name == tok or s.stem == tok
+                                       or s.stem == Path(tok).stem
+                                       for s in hs_staged)]
+            if missing_tops:
+                return done("SKIPPED",
+                            "SKIPPED:MISSING_TOP_MODULE staging found no "
+                            + ",".join(missing_tops)
+                            + " for declared multimod tops")
         multi = bool(tops) or bool(extra_mod_sources(set(tops)))
         if runner in COMPILE_FAIL or runner in COMPILE_OK:
             link = runner in ("compile_and_link", "compile_artifact")
