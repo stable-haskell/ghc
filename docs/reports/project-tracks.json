@@ -473,7 +473,8 @@
         "stackage-w5a-wave4: expose direct boot deps (-package) + implicit top-level library + total collectObjects (76/108 built) (1302894bd, est 45m / actual 58m, 2026-11-28)",
         "stackage-w6-readdir-codepoint: StackageFfiShims code-point readdir order + Wave-2 corpus + triad (67c26c4c0, est 45m / actual 42m, 2026-11-28)",
         "stackage-w5a-ghc-paths-defines: StackageBuilder ghc-paths -DGHC_PATHS_* configure defines + 51/51 W5A tests (307d7da39, est 45m / actual 39m, 2026-11-28)",
-        "stackage-w6-tasty-counts: fix parse_framework_summary tasty failure-line counts + Wave-3 corpus + triad (047694358, est 45m / actual 30m, 2026-11-28)"
+        "stackage-w6-tasty-counts: fix parse_framework_summary tasty failure-line counts + Wave-3 corpus + triad (047694358, est 45m / actual 30m, 2026-11-28)",
+        "stackage-w5b-internal-sublib: fold internal sublibraries into one build unit (attoparsec unblocked) + 5/5 triad (fabe7d2b2, est 45m / actual 38m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",

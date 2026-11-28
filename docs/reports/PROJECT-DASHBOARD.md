@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `9a10c0839` - master - Generated 2026-11-28 13:23 UTC.
+HEAD `fabe7d2b2` - master - Generated 2026-11-28 13:28 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 144 / 180 (80.0% [x]); flags: 124 permanent, 257 slated for retirement
-- Fleet: 310 commits / 24h; 25 worktrees tracked
+- Fleet: 309 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 310 commits; 7d: 1032; 14d: 1239; 28d: 1913; 56d: 5311; Since 2026-08-20: 7,822 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 309 commits; 7d: 1034; 14d: 1241; 28d: 1915; 56d: 5313; Since 2026-08-20: 7,824 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -111,6 +111,8 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `fabe7d2b2` 2026-11-28 22:21 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): internal sublibraries share one build unit + triad
+- `fac2d0548` 2026-11-28 22:24 [PIXEL] dashboard: calibrate Batch 61 slot 2 (pixel-th-quote-mask-compile)
 - `9a10c0839` 2026-11-28 22:16 [PERF] Slot 2 (testsuite-pixel, P1/Wave-1): Remediate th FAIL:COMPILE quotation-region cluster + triad
 - `d39860e03` 2026-11-28 22:21 [GEN] docs: add Cosmopolitan Libc (APE) target to distant goals
 - `c889bccde` 2026-11-28 22:21 [RTS] docs: add LinearHaskell/Linear RTS/Linear base distant goal and pin moritz.angermann@gmail.com Drive mount
@@ -145,8 +147,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `268114566` 2026-11-28 19:55 [PIXEL] Slot 9 (testsuite-pixel): finish BootArchive/DriverPipeline link-lane validation speedup + manifest canonicalization + typecheck timeout triad
 - `bca5e004b` 2026-11-28 19:49 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): expose hidden boot deps, implicit libraries, total resume glob + triad
 - `2c4c8df64` 2026-11-28 20:01 [GEN] dashboard: harvest slot2 th/ pruning-collapse fix (9bad2af8e) + fix native-dir/sprawl pins
-- `9bad2af8e` 2026-11-28 19:44 [PIXEL] Slot 2 (testsuite-pixel, P1/P3): remediate th/ link-lane pruning collapse + triad
-- `4fc72835d` 2026-11-28 19:49 [PERF] dashboard: harvest Batch 58 (validator/compiler perf + Stackage CBOR + bitops + shlex)
 
 ## Dependency Graph
 
@@ -218,27 +218,29 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 2.6h (done ~2026-11-28 16:00 UTC); total work: 9.5h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 2.6h (done ~2026-11-28 16:07 UTC); total work: 9.6h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.73x median actual/est over 131 samples (MAE 20.2m); calibrated ETA ~1.9h.
+Estimate calibration: 0.73x median actual/est over 132 samples (MAE 20.1m); calibrated ETA ~1.9h.
 
-- mstg-multibackend/mb-canon-nofib114: -0h40m -> +0h50m on BuildLock-1 [P1 H 90m]
-- testsuite-pixel/pixel-triage: -0h40m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.72x)]
+- mstg-multibackend/mb-canon-nofib114: +0h00m -> +1h30m on BuildLock-1 [P1 H 90m]
+- testsuite-pixel/pixel-triage: -0h10m -> +0h12m on Local-1 [P1 M 22m (raw 30m · M 0.72x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-2 [P2 M 29m (raw 40m · M 0.72x)]
 - ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h25m on Local-3 [P2 M 25m (raw 35m · M 0.72x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h25m on Local-4 [P2 M 25m (raw 35m · M 0.72x)]
-- ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h32m on Local-5 [P2 M 32m (raw 45m · M 0.72x)]
+- ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h33m on Local-5 [P2 M 33m (raw 45m · M 0.72x)]
 - pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h00m -> +0h22m on Local-6 [P2 M 22m (raw 30m · M 0.72x)]
-- stackage-conformance/stackage-w5a-core-text: -0h05m -> +1h17m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- stackage-conformance/stackage-w6-full-diff: -0h05m -> +1h17m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- release-distribution/dist-relocatable-archives: +1h22m -> +1h54m on Local-1 [P2 M 32m (raw 45m · M 0.72x)] [critical]
-- mstg-multibackend/mb-dotnet: -0h40m -> +0h05m on Local-2 [P1 M 22m (raw 30m · M 0.72x)]
-- release-distribution/dist-deb-rpm-repos: +1h54m -> +2h37m on Local-1 [P2 M 43m (raw 60m · M 0.72x)] [critical]
-- release-distribution/dist-windows-macos-installers: +1h54m -> +2h37m on Local-2 [P2 M 43m (raw 60m · M 0.72x)] [critical]
-- release-distribution/dist-ghcup-channel: +1h54m -> +2h15m on Local-3 [P2 L 21m (raw 25m · L 0.84x)]
+- stackage-conformance/stackage-w5a-core-text: -0h10m -> +1h12m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- stackage-conformance/stackage-w6-full-diff: -0h10m -> +1h12m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- release-distribution/dist-relocatable-archives: +1h22m -> +1h55m on Local-1 [P2 M 33m (raw 45m · M 0.72x)] [critical]
+- mstg-multibackend/mb-dotnet: +1h30m -> +1h52m on Local-2 [P1 M 22m (raw 30m · M 0.72x)]
+- release-distribution/dist-deb-rpm-repos: +1h55m -> +2h39m on Local-1 [P2 M 44m (raw 60m · M 0.72x)] [critical]
+- release-distribution/dist-windows-macos-installers: +1h55m -> +2h39m on Local-2 [P2 M 44m (raw 60m · M 0.72x)] [critical]
+- release-distribution/dist-ghcup-channel: +1h55m -> +2h16m on Local-3 [P2 L 21m (raw 25m · L 0.84x)]
 
 ## Recent master Landings
 
+- `fabe7d2b2` 2026-11-28 22:21 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): internal sublibraries share one build unit + triad
+- `fac2d0548` 2026-11-28 22:24 [PIXEL] dashboard: calibrate Batch 61 slot 2 (pixel-th-quote-mask-compile)
 - `9a10c0839` 2026-11-28 22:16 [PERF] Slot 2 (testsuite-pixel, P1/Wave-1): Remediate th FAIL:COMPILE quotation-region cluster + triad
 - `d39860e03` 2026-11-28 22:21 [GEN] docs: add Cosmopolitan Libc (APE) target to distant goals
 - `c889bccde` 2026-11-28 22:21 [RTS] docs: add LinearHaskell/Linear RTS/Linear base distant goal and pin moritz.angermann@gmail.com Drive mount
@@ -273,8 +275,6 @@ Estimate calibration: 0.73x median actual/est over 131 samples (MAE 20.2m); cali
 - `268114566` 2026-11-28 19:55 [PIXEL] Slot 9 (testsuite-pixel): finish BootArchive/DriverPipeline link-lane validation speedup + manifest canonicalization + typecheck timeout triad
 - `bca5e004b` 2026-11-28 19:49 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): expose hidden boot deps, implicit libraries, total resume glob + triad
 - `2c4c8df64` 2026-11-28 20:01 [GEN] dashboard: harvest slot2 th/ pruning-collapse fix (9bad2af8e) + fix native-dir/sprawl pins
-- `9bad2af8e` 2026-11-28 19:44 [PIXEL] Slot 2 (testsuite-pixel, P1/P3): remediate th/ link-lane pruning collapse + triad
-- `4fc72835d` 2026-11-28 19:49 [PERF] dashboard: harvest Batch 58 (validator/compiler perf + Stackage CBOR + bitops + shlex)
 
 ## Remote Hosts
 

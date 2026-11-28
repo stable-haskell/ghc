@@ -1703,6 +1703,19 @@
       "started_at": "2026-11-28T21:44:36+09:00",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 38,
+      "completed_at": "2026-11-28T22:22:39+09:00",
+      "delta_min": -7,
+      "est_min": 45,
+      "notes": "Fold internal sublibraries into one build unit (attoparsec-0.14.4 unblocked) + 5/5 triad (fabe7d2b2)",
+      "ratio": 0.84,
+      "resource_class": "M",
+      "slice_id": "stackage-w5b-internal-sublib",
+      "started_at": "2026-11-28T21:44:36+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
     }
   ],
   "schema": "estimate-calibration.v1"
