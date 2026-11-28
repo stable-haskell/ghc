@@ -63,6 +63,7 @@ import SurfaceSyntax
 import ParallelUnitParser (ParseError (..), parseUnitParallel)
 import UnitSymbolResolver
 import DeclSccGraph
+import DeclSccReproWaves (checkCutWavesPar, checkCutWavesSeq, weSchemes)
 import HindleyMilnerTc hiding (MVar, MCon, MApp)
 import qualified HindleyMilnerTc as HTc
 import MstgAst
@@ -362,13 +363,43 @@ renderMAlt (MstgAlt con bs rhs) =
 
 -- | Compile one unit's sources end to end: parse, resolve, typecheck
 -- in cut-point wave order, lower every full-graph SCC, lint the
--- assembled module. Occurrence names must be unit-unique.
+-- assembled module. Occurrence names must be unit-unique. The worker
+-- count selects the wave checker: @1@ runs the sequential reference
+-- while @N > 1@ checks every wave's cut-point SCCs on the
+-- deterministic parallel pool ('DeclSccReproWaves.checkCutWavesPar').
+-- Both schedules seal bit-for-bit identical schemes, digests, and
+-- modules; see Note [Reproducible -jN Waves] in 'DeclSccReproWaves'.
 compileDeclUnit :: Int -> [(String, String)] -> IO (Either String DeclUnit)
-compileDeclUnit _jobs files = do
+compileDeclUnit jobs files = do
   parsed <- parseUnitParallel files
   case sequence parsed of
     Left err -> return (Left ("parse: " ++ peFile err ++ ": " ++ peMsg err))
-    Right mods -> return (compileModules mods)
+    Right mods -> compileModulesIO (max 1 jobs) mods
+
+-- | Compile already-parsed modules with an explicit worker count:
+-- @1@ is the sequential reference, @N > 1@ the deterministic
+-- parallel wave schedule. See Note [Reproducible -jN Waves] in
+-- 'DeclSccReproWaves'.
+compileModulesIO :: Int -> [Module] -> IO (Either String DeclUnit)
+compileModulesIO jobs mods = case resolveUnit mods of
+  Left errs ->
+    return (Left ("resolve: " ++ intercalate "; " (map renderResErr errs)))
+  Right ru -> case buildTcEnv ru of
+    Left tcErr ->
+      return (Left ("tc-env: " ++ show (tcDecl tcErr) ++ ": " ++ tcMsg tcErr))
+    Right env ->
+      let fullGraph = valueGraphFull ru
+          cutGraph = valueGraphCut ru
+          fullSccs = sccsOf fullGraph
+          layers = sccLayers cutGraph
+      in do
+        eSchemes <- case jobs <= 1 of
+          True -> return (checkCutWavesSeq env ru layers)
+          False -> fmap (fmap weSchemes) (checkCutWavesPar jobs env ru layers)
+        case eSchemes of
+          Left tcErr ->
+            return (Left ("typecheck: " ++ show (tcDecl tcErr) ++ ": " ++ tcMsg tcErr))
+          Right schemes -> return (assembleUnit mods ru env fullSccs schemes)
 
 -- | Compile already-parsed modules end to end: resolve, typecheck
 -- in cut-point wave order, lower every full-graph SCC, lint the
@@ -388,61 +419,53 @@ compileModules mods = case resolveUnit mods of
           cutGraph = valueGraphCut ru
           fullSccs = sccsOf fullGraph
           layers = sccLayers cutGraph
-          fullDepth = condensationDepth fullGraph
-          cutDepth = typecheckDepth ru
-      in case runCutWaves env ru (concat layers) of
+      in case checkCutWavesSeq env ru layers of
         Left tcErr ->
           Left ("typecheck: " ++ show (tcDecl tcErr) ++ ": " ++ tcMsg tcErr)
-        Right schemes -> case checkInstanceMethods env schemes of
-          Left tcErr ->
-            Left ("instance: " ++ show (tcDecl tcErr) ++ ": " ++ tcMsg tcErr)
-          Right _ -> case lowerUnit ru schemes fullSccs of
-            Left lerr -> Left ("lower: " ++ renderLowerError lerr)
-            Right (sccWorks, cons, tycons) ->
-              let mm = MstgModule
-                    { mstgUnit = unitTag
-                    , mstgName = "Unit"
-                    , mstgTarget = "declscc-mstg-3.0"
-                    , mstgJstgVersion = mstgVersion
-                    , mstgHeader = []
-                    , mstgAdvisory = []
-                    , mstgDataCons = cons
-                    , mstgTyCons = tycons
-                    , mstgExternals = []
-                    , mstgItems = [MBindGroup (length (swMembers w) > 1) (swBinds w) | w <- sccWorks]
-                    }
-              in case lintModule mm of
-                Left errs ->
-                  Left ("lint: " ++ intercalate "; " (take 5 (map show errs)))
-                Right _ -> Right DeclUnit
-                  { duModules = mods
-                  , duResolved = ru
-                  , duFullSccs = fullSccs
-                  , duCutDepth = cutDepth
-                  , duFullDepth = fullDepth
-                  , duTypeSccCount = length (sccsOf (either (const Map.empty) id (typeSccGraph ru)))
-                  , duValueSccCount = length fullSccs
-                  , duSchemes = schemes
-                  , duSccWork = sccWorks
-                  , duModule = mm
-                  }
+        Right schemes -> assembleUnit mods ru env fullSccs schemes
 
 renderResErr :: ResError -> String
 renderResErr e = reMod e ++ ": " ++ reMsg e
 
--- | Typecheck cut-point SCCs in wave order, threading solved schemes
--- downstream. Fails on the first error.
-runCutWaves :: TcEnv -> ResolvedUnit -> [[QName]] -> Either TcError (Map QName Scheme)
-runCutWaves env ru = foldM step Map.empty
-  where
-    step :: Map QName Scheme -> [QName] -> Either TcError (Map QName Scheme)
-    step solved scc =
-      let members =
-            [ (q, rvSig rv, rvBody rv)
-            | q <- scc
-            , Just rv <- [Map.lookup q (ruValues ru)]
-            ]
-      in fmap (Map.union solved) (tcValueScc env members solved)
+-- | Shared assembly tail: instance coherence, lowering, lint, and the
+-- sealed 'DeclUnit'. Identical for the sequential reference and every
+-- parallel worker count, so @-j1@ and @-jN@ seal the same unit.
+assembleUnit :: [Module] -> ResolvedUnit -> TcEnv -> [[QName]]
+             -> Map QName Scheme -> Either String DeclUnit
+assembleUnit mods ru env fullSccs schemes =
+  case checkInstanceMethods env schemes of
+    Left tcErr ->
+      Left ("instance: " ++ show (tcDecl tcErr) ++ ": " ++ tcMsg tcErr)
+    Right _ -> case lowerUnit ru schemes fullSccs of
+      Left lerr -> Left ("lower: " ++ renderLowerError lerr)
+      Right (sccWorks, cons, tycons) ->
+        let mm = MstgModule
+              { mstgUnit = unitTag
+              , mstgName = "Unit"
+              , mstgTarget = "declscc-mstg-3.0"
+              , mstgJstgVersion = mstgVersion
+              , mstgHeader = []
+              , mstgAdvisory = []
+              , mstgDataCons = cons
+              , mstgTyCons = tycons
+              , mstgExternals = []
+              , mstgItems = [MBindGroup (length (swMembers w) > 1) (swBinds w) | w <- sccWorks]
+              }
+        in case lintModule mm of
+          Left errs ->
+            Left ("lint: " ++ intercalate "; " (take 5 (map show errs)))
+          Right _ -> Right DeclUnit
+            { duModules = mods
+            , duResolved = ru
+            , duFullSccs = fullSccs
+            , duCutDepth = typecheckDepth ru
+            , duFullDepth = condensationDepth (valueGraphFull ru)
+            , duTypeSccCount = length (sccsOf (either (const Map.empty) id (typeSccGraph ru)))
+            , duValueSccCount = length fullSccs
+            , duSchemes = schemes
+            , duSccWork = sccWorks
+            , duModule = mm
+            }
 
 -- ------------------------------------------------------------ lowering
 
