@@ -216,6 +216,16 @@ class SuiteContractTests(unittest.TestCase):
                 (staged / "Tier5Util.hs").read_bytes(),
                 (SUITE_DIR / "tier5" / "Tier5Util.hs").read_bytes())
 
+    def test_staged_jstg_harness_resolves_support_dir(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="canon-s35-jstg-") as tmp:
+            staged = s35.stage_jstg_harness(
+                HARNESS_DIR, ROOT, Path(tmp))
+            self.assertTrue((staged / "BenchmarkHarness.hs").is_file())
+            self.assertTrue((staged / "Jstg").is_dir())
+            # Second call returns the existing staged directory cleanly.
+            self.assertEqual(
+                s35.stage_jstg_harness(HARNESS_DIR, ROOT, Path(tmp)), staged)
+
     def test_receipt_schema_marker(self) -> None:
         src = DRIVER.read_text(encoding="utf-8")
         self.assertIn('"campaign": CAMPAIGN', src)

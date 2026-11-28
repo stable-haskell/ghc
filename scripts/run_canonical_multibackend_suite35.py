@@ -179,7 +179,7 @@ def stage_support_harness(harness_dir: Path, work: Path, tag: str,
             link.symlink_to(support.resolve())
     for support in support_dirs:
         link = staged / support.name
-        if support.is_dir() and not link.lexists():
+        if support.is_dir() and not os.path.lexists(link):
             link.symlink_to(support.resolve())
     return staged
 

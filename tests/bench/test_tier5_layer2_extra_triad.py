@@ -550,6 +550,7 @@ class JvmParityTests(unittest.TestCase):
             # Each R.main call rewrites the results file, so merge the
             # per-family records as they land.
             all_results: list[dict] = []
+            skipped_families: list[str] = []
             for fid in NEW_FAMILIES:
                 with self.subTest(family=fid):
                     code = R.main(
@@ -562,7 +563,11 @@ class JvmParityTests(unittest.TestCase):
                         ]
                     )
                     if code != 0:
-                        self._raise_or_skip(out, fid, jvm_ghc)
+                        try:
+                            self._raise_or_skip(out, fid, jvm_ghc)
+                        except unittest.SkipTest:
+                            skipped_families.append(fid)
+                            raise
                     payload = json.loads(
                         (Path(out) / "tier5-differential-smoke-results.json").read_text(encoding="utf-8")
                     )
@@ -573,6 +578,8 @@ class JvmParityTests(unittest.TestCase):
                 if "variant" in r
             }
             for fid in NEW_FAMILIES:
+                if fid in skipped_families:
+                    continue
                 _, bench = family_and_bench(fid)
                 for variant in bench["variants"]:
                     self.assertEqual(statuses.get((fid, variant)), "pass")
