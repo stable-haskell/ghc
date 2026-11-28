@@ -6360,7 +6360,7 @@
       "default": "str(FRONTEND",
       "production_reads": 0,
       "production_mentions": 2,
-      "test_refs": 96,
+      "test_refs": 97,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -6455,6 +6455,12 @@
           "line": 274,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_p3_next_cluster_triad.py",
+          "line": 125,
+          "role": "read",
+          "detail": "get=str(FRONTEND"
         },
         {
           "file": "tests/foundation/test_testsuite_fail_bucket_11a_triad.py",
@@ -6597,12 +6603,6 @@
         {
           "file": "tests/foundation/test_testsuite_fail_bucket_13b_triad.py",
           "line": 417,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_testsuite_fail_bucket_13b_triad.py",
-          "line": 451,
           "role": "mention",
           "detail": "mention"
         }
@@ -7098,12 +7098,18 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 7,
+      "test_refs": 8,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
+        {
+          "file": "tests/foundation/test_pixel_p3_next_cluster_triad.py",
+          "line": 134,
+          "role": "read",
+          "detail": "get="
+        },
         {
           "file": "tests/foundation/test_testsuite_fail_bucket_14b_triad.py",
           "line": 244,
@@ -7974,7 +7980,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 11,
-      "test_refs": 9,
+      "test_refs": 10,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -8087,6 +8093,12 @@
           "line": 805,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_p3_next_cluster_triad.py",
+          "line": 143,
+          "role": "read",
+          "detail": "get="
         },
         {
           "file": "tests/foundation/test_testsuite_fail_bucket_17b_triad.py",
@@ -17656,7 +17668,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArray.java",
-          "line": 3502,
+          "line": 3521,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -23288,8 +23300,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 4,
-      "test_refs": 90,
-      "override_refs": 64,
+      "test_refs": 91,
+      "override_refs": 65,
       "hot_reads": 5,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/NativeAssets.java:165",
       "values_seen": [],

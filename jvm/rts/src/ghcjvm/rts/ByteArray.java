@@ -902,10 +902,29 @@ public final class ByteArray {
     }
   }
 
-  /** Weakly-pinned matches pinned on this host (no moving GC of Java arrays). */
+  /**
+   * Large-object threshold mirroring GHC's RTS (rts/include/rts/storage/Block.h
+   * {@code LARGE_OBJECT_THRESHOLD = BLOCK_SIZE * 8 / 10}; {@code BLOCK_SHIFT} is
+   * 12 on the 64-bit machine model, so objects at/above 3276 bytes live in
+   * their own blocks). Used by {@link #isWeaklyPinned}.
+   */
+  static final int LARGE_OBJECT_THRESHOLD_BYTES = (4096 * 8) / 10;
+
+  /**
+   * GHC RTS rule mirror (rts/PrimOps.cmm {@code stg_isByteArrayWeaklyPinnedzh},
+   * #22255): weakly-pinned = pinned | compact | large. Large objects live in
+   * their own blocks and are never moved, so a large unpinned array is weakly
+   * pinned but NOT pinned (the pinned query stays {@code BF_PINNED}-only).
+   * The lane tracks no per-array compact-region membership, so only the large
+   * disjunct is mirrored here; smaller unpinned arrays stay weakly-false.
+   * Upstream oracle: the rts weak-pinning test (1 MiB unpinned array).
+   */
   public boolean isWeaklyPinned() {
     synchronized (ensurePin()) {
-      return sharedPin().pinned;
+      if (sharedPin().pinned) {
+        return true;
+      }
+      return capacity >= LARGE_OBJECT_THRESHOLD_BYTES;
     }
   }
 

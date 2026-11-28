@@ -423,6 +423,13 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # ghc-experimental-9.1400.0
     ("GHC.TypeLits.Experimental.jstg.json", "ghc-experimental-9.1400.0", "libraries/ghc-experimental/src", "GHC.TypeLits.Experimental"),
     ("GHC.TypeNats.Experimental.jstg.json", "ghc-experimental-9.1400.0", "libraries/ghc-experimental/src", "GHC.TypeNats.Experimental"),
+    # ghc-compact-0.1.0.0 (extra stock-testsuite bindings): the 207-document
+    # boot snapshot is Hello-closure derived and ships no Compact support, so
+    # rts/ compact programs (compact + isByteArrayPinned# observers) fail link
+    # with "GHC.Compact.compact is not in the program" without this document.
+    # Imports (MVar, GHC.Exts, GHC.IO) are boot-covered; compactNew#/compactAdd#
+    # primops are already admitted by the compiler with RTS graph support.
+    ("GHC.Compact.jstg.json", "ghc-compact-0.1.0.0", "libraries/ghc-compact", "GHC.Compact"),
     # ghc-internal (extra stock-testsuite bindings; GHC.Internal.TH.Syntax
     # is deliberately absent: 5544 bindings exceed the Stage-1 class
     # footprint, refused under ADR 0012 section 1 "Stage 2: shard classes",
