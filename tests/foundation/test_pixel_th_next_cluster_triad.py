@@ -88,6 +88,27 @@ the intended edit (precedent ``91f9a3325``). Nothing in the Slot-2
 ``test_pixel_th_cluster_triad.py``) or Java ``PureThQuoteMask``
 contracts changes: the three flipped files were already admitted by
 Java, and every crafted leg there passes unmodified.
+
+Batch 71 follow-up (same file, additive only): the adapter still
+refused whole exact-spelling classes the remaining th/quotes/
+deriving ``compile`` goldens are recorded under (``-dsuppress-uniques``
+x74 in ``th/`` + 8 in ``deriving/should_compile``,
+``-ddump-splices`` x56, ``-ddump-deriv`` x8, ``-ddump-tc``,
+``-dsuppress-idinfo`` / ``-dno-typeable-binds``,
+``-dppr-debug``, ``-fdefer-type-errors``, ``-fdiagnostics-show-caret``,
+``-fenable-th-splice-warnings``, ``-fno-max-valid-hole-fits``), so the
+official-path harness died with ``unsupported compiler flag`` before
+any stage for e.g. ``th:T24074``, ``th:TH_Roles2``,
+``deriving/should_compile:T17240``, ``quotes:LiftErrMsgDefer``,
+``quotes:QQError``. The fix forwards exactly those evidenced
+spellings (normalization + oracle-compared dumps + diagnostic
+toggles); the pinned real-GHC frontend honors each with
+stock-identical semantics (dumps emitted, JSTG still produced,
+deferral honored). Unbounded dumps (``-ddump-simpl``,
+``-ddump-tc-trace``), execution-model toggles (``-fobject-code``,
+``-fexternal-interpreter``), spelling variants, and the native
+baseline pins keep refusing; multi-source ``T10267`` keeps refusing
+on the link profile. No new product CLI flags; no per-test content.
 """
 
 import importlib.util as _ilu
@@ -167,6 +188,66 @@ HARNESS_ARGVS = (
      ["-o", "T4124", "T4124.hs",
       "-O0", "-v0", "-XTemplateHaskell",
       "-package", "template-haskell"]),
+)
+
+# Batch 71 follow-up cluster: the remaining exact flag shapes the
+# th/quotes/deriving ``compile`` goldens are recorded under. Every
+# argv mirrors a live ``all.T`` entry (flag order preserved):
+# - ``-dsuppress-uniques`` / ``-ddump-splices`` (``th:T24074``,
+#   ``th:T5217``, ``th:T5290``, ``th:T5508``, ...),
+# - ``-ddump-tc`` / ``-dsuppress-uniques`` (``th:TH_Roles2``),
+# - ``-ddump-deriv`` / ``-dsuppress-uniques``
+#   (``deriving/should_compile:T17240`` and 7 siblings),
+# - ``-dsuppress-idinfo`` / ``-dno-typeable-binds``
+#   (``deriving/should_compile:T17339`` -- minus the still-refused
+#   ``-ddump-simpl`` member, which keeps refusing),
+# - ``-dppr-debug`` (``deriving/should_run:T20371``),
+# - ``-fenable-th-splice-warnings`` (``th:T17270b``),
+# - ``-fdefer-type-errors`` (``quotes:LiftErrMsgDefer``),
+# - ``-fdiagnostics-show-caret`` (``quotes:QQError``,
+#   ``th:QQTopError``),
+# - ``-fno-max-valid-hole-fits`` (``th:T10267`` flag shape on a
+#   single-source argv; the live ``T10267`` harness passes two
+#   positionals and keeps refusing on the link profile).
+CLUSTER_FLAG_ARGVS = (
+    ("th:T24074",
+     ["-o", "T24074", "T24074.hs",
+      "-O0", "-v0", "-dsuppress-uniques", "-ddump-splices"]),
+    ("th:TH_Roles2",
+     ["-o", "TH_Roles2", "TH_Roles2.hs",
+      "-O0", "-v0", "-ddump-tc", "-dsuppress-uniques"]),
+    ("deriving/should_compile:T17240",
+     ["-o", "T17240", "T17240.hs",
+      "-O0", "-v0", "-ddump-deriv", "-dsuppress-uniques"]),
+    ("deriving/should_compile:T17339",
+     ["-o", "T17339", "T17339.hs",
+      "-O0", "-v0", "-dsuppress-idinfo", "-dno-typeable-binds"]),
+    ("deriving/should_run:T20371",
+     ["-o", "T20371", "T20371.hs",
+      "-O0", "-v0", "-dppr-debug"]),
+    ("th:T17270b",
+     ["-o", "T17270b", "T17270b.hs",
+      "-O0", "-v0", "-fenable-th-splice-warnings"]),
+    ("quotes:LiftErrMsgDefer",
+     ["-o", "LiftErrMsgDefer", "LiftErrMsgDefer.hs",
+      "-O0", "-v0", "-XTemplateHaskellQuotes",
+      "-package", "template-haskell", "-fdefer-type-errors"]),
+    ("quotes:QQError",
+     ["-o", "QQError", "QQError.hs",
+      "-O0", "-v0", "-fdiagnostics-show-caret"]),
+    ("th:T10267-flags",
+     ["-o", "T10267", "T10267.hs",
+      "-O0", "-v0", "-fno-max-valid-hole-fits", "-dsuppress-uniques"]),
+)
+
+# Exact spellings that keep refusing: unbounded dumps, spelling
+# variants, execution-model toggles, and the maintained refusal pins.
+STILL_REFUSED_FLAGS = (
+    "-ddump-simpl", "-ddump-tc-trace", "-dcore-lint=yes",
+    "-dasm-lint", "--ghc-arg", "-fobject-code",
+    "-fexternal-interpreter", "-fPIC", "-rtsopts",
+    "-no-user-package-db", "-fshow-warning-groups",
+    "-Werror=compat", "-dno-debug-output", "-O3", "-c",
 )
 
 # The quote-mask flip set: refused before the fix with the recorded
@@ -455,6 +536,61 @@ class AdapterContractTest(unittest.TestCase):
                         self.adapter.AdapterError, "unsupported"):
                     self.adapter.compile_arguments(
                         ["-o", "prog", "Main.hs", option])
+
+    def test_regression_output_dump_toggle_tables(self):
+        # Regression: the Batch 71 exact-spelling tables hold exactly
+        # the evidenced members -- no more (no generic namespace
+        # escape), no fewer.
+        self.assertEqual(
+            self.adapter._OUTPUT_NORMALIZATION_FLAGS,
+            ("-dsuppress-uniques", "-dsuppress-idinfo",
+             "-dno-typeable-binds", "-dppr-debug"))
+        self.assertEqual(
+            self.adapter._ORACLE_DUMP_FLAGS,
+            ("-ddump-splices", "-ddump-deriv", "-ddump-tc"))
+        self.assertEqual(
+            self.adapter._DIAGNOSTIC_TOGGLES,
+            ("-fdefer-type-errors", "-fdiagnostics-show-caret",
+             "-fenable-th-splice-warnings", "-fno-max-valid-hole-fits"))
+
+    def test_positive_cluster_flag_argvs_forward(self):
+        # Positive (+): the exact failing-first harness argvs -- every
+        # one refused before with `unsupported compiler flag` -- now
+        # forward order-preserved (plus the harness -O0 default where
+        # the all.T entry carries no -O flag).
+        for pid, argv in CLUSTER_FLAG_ARGVS:
+            with self.subTest(pid=pid):
+                self.assertEqual(
+                    self.adapter.compile_arguments(argv), argv)
+
+    def test_negative_dump_model_and_native_pins_refuse(self):
+        # Negative (-): unbounded dumps, execution-model toggles,
+        # spelling variants, and the native-baseline pins still fail
+        # closed -- including the full T17339 harness argv, which
+        # carries a still-refused -ddump-simpl member.
+        for option in STILL_REFUSED_FLAGS:
+            with self.subTest(option=option):
+                with self.assertRaisesRegex(
+                        self.adapter.AdapterError, "unsupported"):
+                    self.adapter.compile_arguments(
+                        ["-o", "prog", "Main.hs", option])
+        with self.assertRaisesRegex(self.adapter.AdapterError,
+                                    "unsupported"):
+            self.adapter.compile_arguments(
+                ["-o", "T17339", "T17339.hs",
+                 "-O0", "-v0", "-ddump-simpl",
+                 "-dsuppress-idinfo", "-dno-typeable-binds"])
+
+    def test_negative_multisource_profile_refuse(self):
+        # Negative (-): the live T10267 harness passes two positionals
+        # (multimod_compile_fail), so it keeps refusing on the
+        # single-source link profile even though every flag it carries
+        # now rides.
+        with self.assertRaisesRegex(self.adapter.AdapterError, "one"):
+            self.adapter.compile_arguments(
+                ["-o", "T10267", "T10267.hs", "T10267a.hs",
+                 "-O0", "-v0", "-fno-max-valid-hole-fits",
+                 "-dsuppress-uniques"])
 
 
 class QuoteMaskContractTest(unittest.TestCase):
@@ -808,6 +944,87 @@ class FrontendConsumptionTest(unittest.TestCase):
                 stage, 300)
             self.assertNotEqual(rc, 0, "T10638 must fail: %s" % (out or ""))
             self.assertIn("GHC-95774", (out or "") + (err or ""))
+
+
+class FrontendFlagHonoringTest(unittest.TestCase):
+    """Positive (+): the pinned frontend honors every newly forwarded
+    flag with stock-identical semantics, so the adapter no longer
+    needs to refuse what the oracle compares."""
+
+    def _stage(self, tmp, name, source):
+        stage = Path(tmp)
+        (stage / name).write_text(source, encoding="utf-8")
+        jstg = stage / "jstg"
+        jstg.mkdir()
+        return stage, jstg
+
+    def test_positive_dump_flags_emit_stock_dumps(self):
+        # -ddump-splices / -dsuppress-uniques on a TH splice and
+        # -ddump-deriv / -dsuppress-uniques on a deriving unit: the
+        # dumps the goldens record appear, JSTG is still emitted.
+        needs_frontend(self)
+        cases = (
+            ("Splice.hs",
+             "module Splice where\n"
+             "import Language.Haskell.TH\n"
+             "fortyTwo :: Int\n"
+             "fortyTwo = $(litE (integerL 42))\n",
+             ["-XTemplateHaskell", "-package", "template-haskell",
+              "-dsuppress-uniques", "-ddump-splices"],
+             "Splicing"),
+            ("Deriv.hs",
+             "module Deriv where\n"
+             "data Box a = MkBox a deriving (Eq, Show)\n",
+             ["-ddump-deriv", "-dsuppress-uniques"],
+             "Derived"),
+        )
+        for name, source, flags, marker in cases:
+            with self.subTest(member=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    stage, jstg = self._stage(tmp, name, source)
+                    rc, out, err = _run(
+                        [str(FRONTEND), "--jstg-out", str(jstg), "-O0",
+                         "-v0", "-no-link", *flags,
+                         "-outputdir", str(stage / "ghc"),
+                         "-i" + str(stage), name],
+                        stage, 300)
+                    combined = (out or "") + (err or "")
+                    self.assertEqual(rc, 0, combined)
+                    self.assertIn(marker, combined, name)
+                    stem = name[:-len(".hs")]
+                    self.assertTrue(
+                        (jstg / (stem + ".jstg.json")).is_file(), name)
+
+    def test_positive_defer_toggle_defers(self):
+        # -fdefer-type-errors turns the hard error into a deferred
+        # warning with exit 0, exactly like stock; without it the
+        # same unit fails. Mirrors quotes:LiftErrMsgDefer.
+        needs_frontend(self)
+        source = ("module Defer where\n"
+                  "bad :: Int\n"
+                  "bad = \"not an int\"\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, jstg = self._stage(tmp, "Defer.hs", source)
+            rc, out, err = _run(
+                [str(FRONTEND), "--jstg-out", str(jstg), "-O0",
+                 "-v0", "-no-link", "-fdefer-type-errors",
+                 "-outputdir", str(stage / "ghc"),
+                 "-i" + str(stage), "Defer.hs"],
+                stage, 300)
+            combined = (out or "") + (err or "")
+            self.assertEqual(rc, 0, combined)
+            self.assertIn("deferred-type-errors", combined)
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, jstg = self._stage(tmp, "Defer.hs", source)
+            rc, out, err = _run(
+                [str(FRONTEND), "--jstg-out", str(jstg), "-O0",
+                 "-v0", "-no-link",
+                 "-outputdir", str(stage / "ghc"),
+                 "-i" + str(stage), "Defer.hs"],
+                stage, 300)
+            combined = (out or "") + (err or "")
+            self.assertNotEqual(rc, 0, "undeferred error must fail")
+            self.assertIn("GHC-83865", combined)
 
 
 class StockOracleTest(unittest.TestCase):

@@ -74,7 +74,7 @@ PINNED_PYTHON = Path('/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.1
 PYTHON_SHA256 = 'd5f14903a8b6e91546cb6928a1b92845ba30369ad37f87a7fd2297eefb457c44'
 LEASE_SELECTOR = 'GHC_JVM_NATIVE_PLAN_LEASED'
 HELPERS = {
-    'scripts/ghc_testsuite_compiler_adapter.py': '3eb3c93209c4d9bfa8cfeca6252683dc130d2b385bbff56877832020b3dd45d9',
+    'scripts/ghc_testsuite_compiler_adapter.py': 'b4b3647f009cb2ef08c6511d2604419c239d74cead649a331098d0c9c2c4f865',
     'scripts/ghc_testsuite_target_wrapper.py': '14afcca0af5ce75f3807a6131d4f7569f2ffdef89408f49cd4ee09c10f6b8641',
     'scripts/agent_env.py': '9da5be44f89722592e82449b6f48022fb6ea2ea60a61d64ce0318c6248e0b97c',
     'tests/ghc-testsuite/jvm-normal-config.py': '501bc4b99ffc6ea60adbb26e1c6fc40afaf91289b1055b015b7d3bb1d7a0ce65',

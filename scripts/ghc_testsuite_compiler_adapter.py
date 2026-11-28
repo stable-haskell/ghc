@@ -510,6 +510,43 @@ def _is_language_toggle(arg: str) -> bool:
 # pre-existing bare-``-package`` pin.
 _BLESSED_PACKAGE = "template-haskell"
 
+# Output-normalization spellings the cluster's ``compile`` goldens are
+# recorded under: ``-dsuppress-uniques`` (74 ``th/`` + 8
+# ``deriving/should_compile`` members), ``-dsuppress-idinfo`` /
+# ``-dno-typeable-binds`` (``deriving/should_compile:T17339``),
+# ``-dppr-debug`` (``deriving/should_run:T20371``). Pure rendering
+# options: no codegen, no execution model, no package surface. The
+# pinned frontend honors each identically to stock.
+_OUTPUT_NORMALIZATION_FLAGS = (
+    "-dsuppress-uniques", "-dsuppress-idinfo",
+    "-dno-typeable-binds", "-dppr-debug",
+)
+
+# Oracle-compared diagnostic dumps the cluster's ``compile`` goldens
+# record: ``-ddump-splices`` (56 ``th/`` members: ``T24074``,
+# ``T5217``, ``T5290``, ``T5508``, ...), ``-ddump-deriv`` (8
+# ``deriving/should_compile`` members: ``T17240``,
+# ``T11068_aggressive``, ...), ``-ddump-tc`` (``th:TH_Roles2``). The
+# pinned frontend emits them byte-identically to stock; the pipeline
+# forwards stage output verbatim and still refuses loudly past the
+# output cap, so no dump is ever silently truncated. Unbounded dumps
+# (``-ddump-simpl``, ``-ddump-tc-trace``) stay refused -- see
+# ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``.
+_ORACLE_DUMP_FLAGS = ("-ddump-splices", "-ddump-deriv", "-ddump-tc")
+
+# Diagnostic-behavior toggles the cluster's goldens are recorded under:
+# ``-fdefer-type-errors`` (``quotes:LiftErrMsgDefer`` expects deferred
+# errors), ``-fdiagnostics-show-caret`` (``QQError`` / ``QQTopError``
+# goldens carry carets), ``-fenable-th-splice-warnings``
+# (``th:T17270b``), ``-fno-max-valid-hole-fits`` (``th:T10267``). The
+# pinned frontend implements each identically to stock.
+# Execution-model toggles (``-fobject-code``,
+# ``-fexternal-interpreter``) stay refused.
+_DIAGNOSTIC_TOGGLES = (
+    "-fdefer-type-errors", "-fdiagnostics-show-caret",
+    "-fenable-th-splice-warnings", "-fno-max-valid-hole-fits",
+)
+
 
 def compile_arguments(argv: list[str]) -> list[str]:
     """Translate structural link mode only; never drop an explicit GHC flag.
@@ -523,10 +560,20 @@ def compile_arguments(argv: list[str]) -> list[str]:
     uppercase) and exactly ``-package template-haskell`` ride verbatim
     too: every upstream ``th/`` / ``quotes/`` / ``quasiquotation/``
     member carries them via ``extra_hc_opts``, and the pinned frontend
-    validates both loudly. Deliberately no generic namespace escape:
+    validates both loudly. The cluster's remaining exact flag shapes
+    ride likewise: output-normalization spellings
+    (``_OUTPUT_NORMALIZATION_FLAGS``), oracle-compared diagnostic dumps
+    (``_ORACLE_DUMP_FLAGS``), and diagnostic-behavior toggles
+    (``_DIAGNOSTIC_TOGGLES``) -- every one evidenced by a live
+    ``all.T`` entry (``-dsuppress-uniques`` / ``-ddump-splices`` /
+    ``-ddump-deriv`` / ``-ddump-tc`` / ``-fdefer-type-errors`` /
+    ``-fdiagnostics-show-caret`` / ...) and validated loudly by the
+    pinned frontend. Deliberately no generic namespace escape:
     spelling variants such as ``-dcore-lint=yes`` or ``-ddump-simpl``,
-    JVM-style ``-Xss`` / ``-Xmx``, and any other ``-package`` value
-    still refuse here (see
+    unbounded dumps (``-ddump-simpl``, ``-ddump-tc-trace``),
+    execution-model toggles (``-fobject-code``,
+    ``-fexternal-interpreter``), JVM-style ``-Xss`` / ``-Xmx``, and any
+    other ``-package`` value still refuse here (see
     ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``),
     exactly like the pre-existing ``-dcore-lint``/``-v0`` exact entries.
     """
@@ -554,6 +601,12 @@ def compile_arguments(argv: list[str]) -> list[str]:
         elif arg in ('-fno-code', '-fwrite-ide-info',
                      '-fvalidate-ide-info', '-ddump-hie'):
             forwarded.append(arg)  # exact hiefile spellings; real GHC validates
+        elif arg in _OUTPUT_NORMALIZATION_FLAGS:
+            forwarded.append(arg)  # exact output-normalization spelling
+        elif arg in _ORACLE_DUMP_FLAGS:
+            forwarded.append(arg)  # exact oracle-compared dump spelling
+        elif arg in _DIAGNOSTIC_TOGGLES:
+            forwarded.append(arg)  # exact diagnostic-behavior toggle
         elif _is_language_toggle(arg):
             forwarded.append(arg)  # GHC language toggle; pinned frontend validates
         elif arg == '-package':
