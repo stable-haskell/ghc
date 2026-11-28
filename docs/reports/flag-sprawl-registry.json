@@ -376,7 +376,7 @@
         },
         {
           "file": "native-hs/codegen/MstgToArm64Atoms.hs",
-          "line": 612,
+          "line": 642,
           "role": "read",
           "detail": "flag"
         },
@@ -388,7 +388,7 @@
         },
         {
           "file": "native-hs/codegen/MstgToX86_64Atoms.hs",
-          "line": 676,
+          "line": 693,
           "role": "read",
           "detail": "flag"
         },
@@ -8122,7 +8122,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 26,
+      "test_refs": 29,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -8253,6 +8253,24 @@
           "line": 359,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_simplcore_triad.py",
+          "line": 117,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_simplcore_triad.py",
+          "line": 347,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_simplcore_triad.py",
+          "line": 355,
+          "role": "read",
+          "detail": "get="
         },
         {
           "file": "tests/foundation/test_testsuite_compile_triage_triad.py",
@@ -15332,7 +15350,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 29,
+      "test_refs": 32,
       "override_refs": 1,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15465,8 +15483,26 @@
           "detail": "mention"
         },
         {
+          "file": "tests/foundation/test_p3_o2_parser_rename_triad.py",
+          "line": 61,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_parser_rename_triad.py",
+          "line": 90,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
           "file": "tests/foundation/test_p3_o2_polykinds_simplcore_triad.py",
           "line": 95,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_p3_o2_simplcore_triad.py",
+          "line": 86,
           "role": "mention",
           "detail": "mention"
         },
@@ -16066,7 +16102,7 @@
       "defining": [
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 1178,
+          "line": 1182,
           "role": "mention",
           "detail": "mention"
         },
@@ -16204,25 +16240,19 @@
       "defining": [
         {
           "file": "scripts/eco_pandoc.py",
-          "line": 62,
+          "line": 63,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/eco_pandoc.py",
-          "line": 62,
+          "line": 63,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/eco_pandoc.py",
-          "line": 757,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/eco_pandoc.py",
-          "line": 920,
+          "line": 758,
           "role": "mention",
           "detail": "mention"
         },
@@ -16234,13 +16264,19 @@
         },
         {
           "file": "scripts/eco_pandoc.py",
-          "line": 1042,
+          "line": 922,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/eco_pandoc.py",
-          "line": 1047,
+          "line": 1043,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/eco_pandoc.py",
+          "line": 1048,
           "role": "mention",
           "detail": "mention"
         },
@@ -23048,7 +23084,7 @@
         },
         {
           "file": "native-hs/driver/StackageBuilder.hs",
-          "line": 1149,
+          "line": 1153,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -23060,7 +23096,7 @@
         },
         {
           "file": "scripts/eco_pandoc.py",
-          "line": 1135,
+          "line": 1136,
           "role": "override",
           "detail": "-D={posi}"
         },

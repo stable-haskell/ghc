@@ -7346,7 +7346,7 @@ check-mstg-direct-native: ## Build and run the General MSTG 3.0 -> CAS CodeAtom 
 	@mkdir -p "$(BUILD_ROOT)/native-cli/mstg-direct-cli-obj" "$(BUILD_ROOT)/native-cli/mstg-direct-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package bytestring -package containers -package directory -package filepath \
+	  -package base -package bytestring -package containers -package directory -package filepath -package unix \
 	 -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg -inative-hs/llvm \
 	  -main-is Main native-hs/codegen/DirectNativeCompilerMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-direct-cli-obj" \
