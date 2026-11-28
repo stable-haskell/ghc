@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `222c25065` - master - Generated 2026-11-28 00:08 UTC.
+HEAD `b29164cc7` - master - Generated 2026-11-28 00:12 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 16 dirs (98.1% retired)
 - TODO: 144 / 178 (80.9% [x]); flags: 124 permanent, 257 slated for retirement
-- Fleet: 384 commits / 24h; 25 worktrees tracked
+- Fleet: 386 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 384 commits; 7d: 915; 14d: 1122; 28d: 1796; 56d: 5194; Since 2026-08-20: 7,705 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 386 commits; 7d: 917; 14d: 1124; 28d: 1798; 56d: 5196; Since 2026-08-20: 7,707 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -111,6 +111,8 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `b29164cc7` 2026-11-28 09:08 [PIXEL] Batch 46 (testsuite-pixel, P3 typecheck remediation): finish link-lane reachable-emission WIP with entry-refusal fail-safe
+- `04482ddf4` 2026-11-28 09:08 [CAS/IR] dashboard: close P0 zero-io-pkg-cas & ccs-profiling (100/100), advance flagship-apps & stackage-conformance
 - `222c25065` 2026-11-28 08:37 [RTS] Finish ccs-prof-ways WIP: prof/profasm/profthreaded end-to-end plus triad
 - `eae522e6c` 2026-11-28 09:00 [RTS] Finish ccs-prof-frame-wire WIP: CostCentreStack frame-path and ThunkUpdate attribution plus triad
 - `ef6e73b9c` 2026-11-28 09:01 [PERF] 46-6: Finish Stackage wave-5 driver WIP (stackage-wave5)
@@ -145,8 +147,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `93f1bfed0` 2026-11-28 07:16 [GEN] Fix BootArchive Note resolution in PureTH Slice 14 HookLint14 triad
 - `be688495e` 2026-11-28 07:09 [PERF] dashboard: split 3+h Gantt slices, sort tracks 99%->0% with DONE at bottom, and codify Wave-1-first policy
 - `761aff7ed` 2026-11-28 07:03 [CAS/IR] dashboard: add 3 new track cards (NCG/ImageWriter Depth, Closed-Loop Remediations, .pkg-cas v2)
-- `31eac24f1` 2026-11-28 06:54 [GEN] dashboard: move DONE tracks to bottom and classify unstarted TODOs truthfully
-- `93fa7be10` 2026-11-28 06:25 [CAS/IR] Batch 43 Slot 10B (Class M): .pkg-cas Slice 17 - canonical trained-dictionary compression, bomb ceiling, corrupt-stream fuzz
 
 ## Dependency Graph
 
@@ -218,35 +218,37 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 11.0h (done ~2026-11-28 11:06 UTC); total work: 25.3h; effective parallelism: 2.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 11.0h (done ~2026-11-28 11:11 UTC); total work: 25.4h; effective parallelism: 2.3x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.73x median actual/est over 66 samples (MAE 21.8m); calibrated ETA ~8.0h.
+Estimate calibration: 0.73x median actual/est over 67 samples (MAE 21.5m); calibrated ETA ~8.1h.
 
 - mstg-multibackend/mb-canon-suite35: +0h00m -> +1h00m on BuildLock-1 [P1 H 60m]
-- testsuite-pixel/pixel-triage: -0h17m -> +0h05m on Local-1 [P1 M 20m (raw 30m · M 0.68x)]
+- testsuite-pixel/pixel-triage: -0h21m -> +0h05m on Local-1 [P1 M 21m (raw 30m · M 0.70x)]
 - qual-consolidation/qual-folds: +0h00m -> +0h15m on Local-2 [P2 L 15m (raw 20m · L 0.75x)]
 - qual-consolidation/qual-flags: +0h00m -> +0h11m on Local-3 [P2 L 11m (raw 15m · L 0.75x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h27m on Local-4 [P2 M 27m (raw 40m · M 0.68x)]
-- ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h24m on Local-5 [P2 M 24m (raw 35m · M 0.68x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h24m on Local-6 [P2 M 24m (raw 35m · M 0.68x)]
-- testsuite-pixel/pixel-graal-opt-o2: -0h17m -> +3h50m on Remote-1 [P1 X 247m (raw 120m · X 2.06x)]
-- stackage-conformance/stackage-w5a-core-text: -0h28m -> +2h37m on Remote-2 [P2 X 185m (raw 90m · X 2.06x)] [critical]
-- ncg-image-writer-depth/ncg-armv6-32bit: +0h11m -> +0h42m on Local-3 [P2 M 31m (raw 45m · M 0.68x)]
-- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h15m -> +0h35m on Local-2 [P2 M 20m (raw 30m · M 0.68x)]
-- jvm-performance/perf-w41-promo: -3h25m -> +0h05m on BuildLock-1 [P2 H 90m]
+- closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h28m on Local-4 [P2 M 28m (raw 40m · M 0.70x)]
+- ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h24m on Local-5 [P2 M 24m (raw 35m · M 0.70x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h24m on Local-6 [P2 M 24m (raw 35m · M 0.70x)]
+- testsuite-pixel/pixel-graal-opt-o2: -0h21m -> +3h46m on Remote-1 [P1 X 247m (raw 120m · X 2.06x)]
+- stackage-conformance/stackage-w5a-core-text: -0h32m -> +2h33m on Remote-2 [P2 X 185m (raw 90m · X 2.06x)] [critical]
+- ncg-image-writer-depth/ncg-armv6-32bit: +0h11m -> +0h42m on Local-3 [P2 M 31m (raw 45m · M 0.70x)]
+- pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h15m -> +0h36m on Local-2 [P2 M 21m (raw 30m · M 0.70x)]
+- jvm-performance/perf-w41-promo: -3h29m -> +0h05m on BuildLock-1 [P2 H 90m]
 - mstg-multibackend/mb-canon-nofib114: +2h30m -> +4h00m on BuildLock-1 [P1 H 90m]
 - stackage-conformance/stackage-w5b-aeson-net: +3h05m -> +6h10m on Remote-2 [P2 X 185m (raw 90m · X 2.06x)] [critical]
 - jvm-performance/perf-tier5: +4h00m -> +6h00m on BuildLock-1 [P2 H 120m]
-- mstg-multibackend/mb-dotnet: +4h00m -> +4h20m on Local-1 [P1 M 20m (raw 30m · M 0.68x)]
+- mstg-multibackend/mb-dotnet: +4h00m -> +4h21m on Local-1 [P1 M 21m (raw 30m · M 0.70x)]
 - stackage-conformance/stackage-w6-full-diff: +6h10m -> +9h15m on Remote-1 [P2 X 185m (raw 90m · X 2.06x)] [critical]
-- stackage-conformance/stackage-pixel-report: +9h15m -> +9h46m on Local-1 [P2 M 31m (raw 45m · M 0.68x)] [critical]
-- release-distribution/dist-relocatable-archives: +9h46m -> +10h17m on Local-1 [P2 M 31m (raw 45m · M 0.68x)] [critical]
-- release-distribution/dist-deb-rpm-repos: +10h17m -> +10h58m on Local-1 [P2 M 41m (raw 60m · M 0.68x)] [critical]
-- release-distribution/dist-windows-macos-installers: +10h17m -> +10h58m on Local-2 [P2 M 41m (raw 60m · M 0.68x)] [critical]
+- stackage-conformance/stackage-pixel-report: +9h15m -> +9h46m on Local-1 [P2 M 31m (raw 45m · M 0.70x)] [critical]
+- release-distribution/dist-relocatable-archives: +9h46m -> +10h17m on Local-1 [P2 M 31m (raw 45m · M 0.70x)] [critical]
+- release-distribution/dist-deb-rpm-repos: +10h17m -> +10h59m on Local-1 [P2 M 42m (raw 60m · M 0.70x)] [critical]
+- release-distribution/dist-windows-macos-installers: +10h17m -> +10h59m on Local-2 [P2 M 42m (raw 60m · M 0.70x)] [critical]
 - release-distribution/dist-ghcup-channel: +10h17m -> +10h36m on Local-3 [P2 L 19m (raw 25m · L 0.75x)]
 
 ## Recent master Landings
 
+- `b29164cc7` 2026-11-28 09:08 [PIXEL] Batch 46 (testsuite-pixel, P3 typecheck remediation): finish link-lane reachable-emission WIP with entry-refusal fail-safe
+- `04482ddf4` 2026-11-28 09:08 [CAS/IR] dashboard: close P0 zero-io-pkg-cas & ccs-profiling (100/100), advance flagship-apps & stackage-conformance
 - `222c25065` 2026-11-28 08:37 [RTS] Finish ccs-prof-ways WIP: prof/profasm/profthreaded end-to-end plus triad
 - `eae522e6c` 2026-11-28 09:00 [RTS] Finish ccs-prof-frame-wire WIP: CostCentreStack frame-path and ThunkUpdate attribution plus triad
 - `ef6e73b9c` 2026-11-28 09:01 [PERF] 46-6: Finish Stackage wave-5 driver WIP (stackage-wave5)
@@ -281,8 +283,6 @@ Estimate calibration: 0.73x median actual/est over 66 samples (MAE 21.8m); calib
 - `93f1bfed0` 2026-11-28 07:16 [GEN] Fix BootArchive Note resolution in PureTH Slice 14 HookLint14 triad
 - `be688495e` 2026-11-28 07:09 [PERF] dashboard: split 3+h Gantt slices, sort tracks 99%->0% with DONE at bottom, and codify Wave-1-first policy
 - `761aff7ed` 2026-11-28 07:03 [CAS/IR] dashboard: add 3 new track cards (NCG/ImageWriter Depth, Closed-Loop Remediations, .pkg-cas v2)
-- `31eac24f1` 2026-11-28 06:54 [GEN] dashboard: move DONE tracks to bottom and classify unstarted TODOs truthfully
-- `93fa7be10` 2026-11-28 06:25 [CAS/IR] Batch 43 Slot 10B (Class M): .pkg-cas Slice 17 - canonical trained-dictionary compression, bomb ceiling, corrupt-stream fuzz
 
 ## Remote Hosts
 

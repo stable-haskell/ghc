@@ -333,7 +333,8 @@
         "jvm-temurin-optasm-j8: full 10,796-test optasm facet -j8 on darwin-3 (est 150m / actual 355m, 2026-11-27)",
         "pixel-o2-ingest: darwin-3 jvm-temurin --way O2 10,796-test run (7b48a7069a, 1,225 timeouts eliminated) reconciled onto 79bf0d49 catalog (est 30m / actual 22m, 2026-11-28)",
         "pixel-constructor-spec-scope: ConstructorSpecializePass refcounted analyzer Scope (codeGen massive_array 104s->0.6s) (est 25m / actual 10m, 2026-11-28)",
-        "pixel-backpack-fail-lane: classify _fail-lane Backpack refusal as FAIL:COMPILE, 56 cells fixed (est 45m / actual 38m, 2026-11-28)"
+        "pixel-backpack-fail-lane: classify _fail-lane Backpack refusal as FAIL:COMPILE, 56 cells fixed (est 45m / actual 38m, 2026-11-28)",
+        "pixel-typecheck-reachable: link-lane reachable-emission WIP + entry-refusal fail-safe (est 30m / actual 27m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",

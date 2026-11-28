@@ -858,6 +858,19 @@
       "started_at": "2026-11-28T07:34:56+09:00",
       "status": "completed",
       "track_id": "zero-io-pkg-cas"
+    },
+    {
+      "actual_min": 27,
+      "completed_at": "2026-11-28T09:08:02+09:00",
+      "delta_min": -3,
+      "est_min": 30,
+      "notes": "Link-lane reachable-emission + entry-refusal fail-safe",
+      "ratio": 0.9,
+      "resource_class": "M",
+      "slice_id": "pixel-typecheck-reachable",
+      "started_at": "2026-11-28T08:41:42+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"
