@@ -1,0 +1,61 @@
+{
+  "baseUrl": "https://github.com/zw3rk/jvm-ghc/releases/download/v0.1.0",
+  "description": "jvm-ghc 0.1.0 release outputs (generated; do not hand-edit)",
+  "ociImage": {
+    "baseDigest": "registry.access.redhat.com/ubi9/ubi-minimal@sha256:3d4a9e3e3f9c1b2a5d6e7f809102132435465768798a9bacbdcedf00112233",
+    "config": "oci-config.json",
+    "manifest": "oci-manifest.json",
+    "payloadDigest": "ffee3a0d07dc3a5c4f8b0f1f6d5411804deae21f1e61c668ceccff43008b5b80"
+  },
+  "packages": {
+    "aarch64-darwin": {
+      "installer": "jvm-ghc-0.1.0-macos-arm64.pkg",
+      "sha256": "12b980c5345fd7c7e9b2a311acb9cabe2cacaf4620fe366bad7ce1ee1e25dbe9",
+      "url": "https://github.com/zw3rk/jvm-ghc/releases/download/v0.1.0/jvm-ghc-0.1.0-macos-arm64.pkg"
+    },
+    "aarch64-linux": {
+      "installer": "jvm-ghc-0.1.0-oci.tar",
+      "sha256": "ffee3a0d07dc3a5c4f8b0f1f6d5411804deae21f1e61c668ceccff43008b5b80",
+      "url": "https://github.com/zw3rk/jvm-ghc/releases/download/v0.1.0/jvm-ghc-0.1.0-oci.tar"
+    },
+    "x86_64-darwin": {
+      "installer": "jvm-ghc-0.1.0-macos-x86_64.pkg",
+      "sha256": "6a94545bf716ed709a55cefde127acb162fd10fd9d1001b430fd0b7081d177fc",
+      "url": "https://github.com/zw3rk/jvm-ghc/releases/download/v0.1.0/jvm-ghc-0.1.0-macos-x86_64.pkg"
+    },
+    "x86_64-linux": {
+      "installer": "jvm-ghc-0.1.0-oci.tar",
+      "sha256": "ffee3a0d07dc3a5c4f8b0f1f6d5411804deae21f1e61c668ceccff43008b5b80",
+      "url": "https://github.com/zw3rk/jvm-ghc/releases/download/v0.1.0/jvm-ghc-0.1.0-oci.tar"
+    },
+    "x86_64-windows": {
+      "installer": "jvm-ghc-0.1.0-windows-x64.msi",
+      "sha256": "a038c48b559c65936ee7377c8d4ef10d48124274088b480290b0120ed1080342",
+      "url": "https://github.com/zw3rk/jvm-ghc/releases/download/v0.1.0/jvm-ghc-0.1.0-windows-x64.msi"
+    }
+  },
+  "source": "https://github.com/zw3rk/jvm-ghc",
+  "targets": {
+    "darwin-arm64": {
+      "bundle": "ghc-jvm-0.1.0-darwin-arm64.tar.gz",
+      "gnuTriple": "aarch64-apple-darwin",
+      "nixSystem": "aarch64-darwin"
+    },
+    "linux-arm64": {
+      "bundle": "ghc-jvm-0.1.0-linux-arm64.tar.gz",
+      "gnuTriple": "aarch64-linux-gnu",
+      "nixSystem": "aarch64-linux"
+    },
+    "linux-x86_64": {
+      "bundle": "ghc-jvm-0.1.0-linux-x86_64.tar.gz",
+      "gnuTriple": "x86_64-linux-gnu",
+      "nixSystem": "x86_64-linux"
+    },
+    "windows-x86_64": {
+      "bundle": "ghc-jvm-0.1.0-windows-x86_64.tar.gz",
+      "gnuTriple": "x86_64-w64-mingw32",
+      "nixSystem": "x86_64-windows"
+    }
+  },
+  "version": "0.1.0"
+}

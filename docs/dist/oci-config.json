@@ -1,0 +1,20 @@
+{
+  "architecture": "amd64",
+  "config": {
+    "Entrypoint": [
+      "/opt/jvm-ghc/run.sh"
+    ],
+    "Labels": {
+      "org.zw3rk.jvm-ghc.oci-payload": "jvm-ghc-0.1.0-oci.tar",
+      "org.zw3rk.jvm-ghc.oci-payload-sha256": "ffee3a0d07dc3a5c4f8b0f1f6d5411804deae21f1e61c668ceccff43008b5b80"
+    },
+    "User": "65532:65532"
+  },
+  "os": "linux",
+  "rootfs": {
+    "diff_ids": [
+      "sha256:0ce13841201f01679a1c17eaa32768d3302e21a9f6ebf2f7041ade9ccd88c4da"
+    ],
+    "type": "layers"
+  }
+}

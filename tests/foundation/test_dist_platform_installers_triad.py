@@ -32,12 +32,17 @@ DIST_DIR = ROOT / "docs" / "dist"
 
 ALL_FILES = (
     "jvm-ghc.rb",
+    "jvm-ghc-cask.rb",
     "distribution.xml",
+    "PackageInfo.xml",
     "winget.yaml",
     "jvm-ghc.wxs",
     "Containerfile",
     "oci-manifest.json",
+    "oci-config.json",
+    "flake-outputs.json",
     "sbom.spdx.json",
+    "sbom.cyclonedx.json",
     "slsa-provenance.json",
 )
 
@@ -84,9 +89,19 @@ class DistPlatformInstallersTriad(unittest.TestCase):
         for arch in ("arm64", "x86_64"):
             self.assertIn(arch, docs["distribution.xml"])
         self.assertIn("ABCD1234EF", docs["distribution.xml"])
+        self.assertIn('identifier="com.zw3rk.jvm-ghc"', docs["PackageInfo.xml"])
+        self.assertIn("ABCD1234EF", docs["PackageInfo.xml"])
+        self.assertIn('cask "jvm-ghc"', docs["jvm-ghc-cask.rb"])
         self.assertIn("USER 65532", docs["Containerfile"])
 
-        for name in ("oci-manifest.json", "sbom.spdx.json", "slsa-provenance.json"):
+        flake = json.loads(docs["flake-outputs.json"])
+        self.assertEqual(flake["version"], "0.1.0")
+        cyclone = json.loads(docs["sbom.cyclonedx.json"])
+        self.assertEqual(cyclone["bomFormat"], "CycloneDX")
+
+        for name in ("oci-manifest.json", "oci-config.json",
+                     "flake-outputs.json", "sbom.spdx.json",
+                     "sbom.cyclonedx.json", "slsa-provenance.json"):
             parsed = json.loads(docs[name])
             self.assertEqual(
                 docs[name], json.dumps(parsed, sort_keys=True, indent=2) + "\n", msg=name

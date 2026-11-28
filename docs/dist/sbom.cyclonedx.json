@@ -1,0 +1,110 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "jvm-ghc-0.1.0-macos-arm64.pkg",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "12b980c5345fd7c7e9b2a311acb9cabe2cacaf4620fe366bad7ce1ee1e25dbe9"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "jvm-ghc-0.1.0-macos-arm64.pkg",
+      "purl": "pkg:generic/zw3rk.jvm-ghc@0.1.0?file=jvm-ghc-0.1.0-macos-arm64.pkg",
+      "type": "application",
+      "version": "0.1.0"
+    },
+    {
+      "bom-ref": "jvm-ghc-0.1.0-macos-x86_64.pkg",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6a94545bf716ed709a55cefde127acb162fd10fd9d1001b430fd0b7081d177fc"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "jvm-ghc-0.1.0-macos-x86_64.pkg",
+      "purl": "pkg:generic/zw3rk.jvm-ghc@0.1.0?file=jvm-ghc-0.1.0-macos-x86_64.pkg",
+      "type": "application",
+      "version": "0.1.0"
+    },
+    {
+      "bom-ref": "jvm-ghc-0.1.0-windows-x64.msi",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a038c48b559c65936ee7377c8d4ef10d48124274088b480290b0120ed1080342"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "jvm-ghc-0.1.0-windows-x64.msi",
+      "purl": "pkg:generic/zw3rk.jvm-ghc@0.1.0?file=jvm-ghc-0.1.0-windows-x64.msi",
+      "type": "application",
+      "version": "0.1.0"
+    },
+    {
+      "bom-ref": "jvm-ghc-0.1.0-oci.tar",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ffee3a0d07dc3a5c4f8b0f1f6d5411804deae21f1e61c668ceccff43008b5b80"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "jvm-ghc-0.1.0-oci.tar",
+      "purl": "pkg:generic/zw3rk.jvm-ghc@0.1.0?file=jvm-ghc-0.1.0-oci.tar",
+      "type": "application",
+      "version": "0.1.0"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "bom-ref": "jvm-ghc-0.1.0",
+      "name": "jvm-ghc-0.1.0",
+      "type": "application",
+      "version": "0.1.0"
+    },
+    "properties": [
+      {
+        "name": "sourceCommit",
+        "value": "32ac4d49c064a208204b38238a4bceaf97a82508"
+      },
+      {
+        "name": "ghcPin",
+        "value": "9.14"
+      },
+      {
+        "name": "jdkPin",
+        "value": "25"
+      }
+    ],
+    "timestamp": "1970-01-01T00:00:00Z"
+  },
+  "specVersion": "1.5",
+  "version": 1
+}

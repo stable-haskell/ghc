@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- macOS installer component PackageInfo for jvm-ghc (generated; do not hand-edit). -->
+<pkg-info format-version="2" identifier="com.zw3rk.jvm-ghc" version="0.1.0" install-location="/opt/jvm-ghc" auth="root">
+  <!-- Developer ID Installer (ABCD1234EF); notarization ticket stapled before publish. -->
+  <!-- Payloads: jvm-ghc-0.1.0-macos-arm64.pkg sha256 12b980c5345fd7c7e9b2a311acb9cabe2cacaf4620fe366bad7ce1ee1e25dbe9; jvm-ghc-0.1.0-macos-x86_64.pkg sha256 6a94545bf716ed709a55cefde127acb162fd10fd9d1001b430fd0b7081d177fc -->
+  <payload installKBytes="512" numberOfFiles="4" />
+</pkg-info>

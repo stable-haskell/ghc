@@ -214,6 +214,26 @@ dist-deb-rpm-repos: ## Build signed Debian/RPM repos + ghcd systemd unit into di
 	@$(PYTHON) scripts/build_linux_pkg_repos.py --out "dist/linux-pkgs" --version "$(DIST_VERSION)" --relocatable-dir dist --require-tarballs --verify
 	@$(PYTHON) -m unittest tests.foundation.test_dist_deb_rpm_repos_triad
 
+# Windows/macOS installers + SLSA/SBOM provenance: WiX .wxs/winget, Homebrew
+# formula/Cask, .pkg Distribution/PackageInfo XML, OCI manifest/config, Nix
+# flake outputs, and SPDX/CycloneDX SBOM, bound to the exact
+# build_relocatable_archive.py bundle bytes (aarch64-apple-darwin,
+# x86_64-linux-gnu, aarch64-linux-gnu, x86_64-w64-mingw32). The provenance
+# --dist-dir binding reads the dist/ bundles staged by
+# dist-relocatable-archive (same DIST_VERSION as the script VERSION); a
+# version skew fails closed as a missing platform archive. Real-mode
+# documents land in dist/installers/ (staging, not committed); docs/dist/
+# keeps the self-contained commit-derived set.
+.PHONY: dist-windows-macos-installers
+dist-windows-macos-installers: dist-relocatable-archive ## Build Windows/macOS installers + SLSA/SBOM provenance bound to real bundle bytes
+	@mkdir -p dist/installers
+	@COMMIT="$$(git rev-parse HEAD)"; \
+	$(PYTHON) scripts/build_platform_installers_provenance.py --write --dir dist/installers --commit "$$COMMIT" --dist-dir dist && \
+	$(PYTHON) scripts/build_platform_installers_provenance.py --verify --dir dist/installers --expect-commit "$$COMMIT" --dist-dir dist
+	@$(PYTHON) -m unittest tests.foundation.test_dist_installers_slsa_triad
+	@$(PYTHON) -m unittest tests.foundation.test_dist_platform_installers_triad
+	@$(PYTHON) scripts/audit_flag_sprawl.py --check
+
 # Focused standalone Phase 27 gate: tests/foundation/test_upstream_testsuite_campaign.py
 # is discovered by `foundation-tests` (via `unittest discover -s tests/foundation`,
 # part of `make check`); `make upstream-testsuite-campaign-check` runs that same suite
