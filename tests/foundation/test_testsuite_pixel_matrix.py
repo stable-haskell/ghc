@@ -1129,12 +1129,14 @@ class MultiwayUx4Test(unittest.TestCase):
     def test_live_pinned_html_renders_multiway_ux(self):
         # Live verification on the pinned 10,796-column store: the
         # re-rendered page carries every multi-way UX control.
+        # The b56 temurin normal ingest ties O2 at 3 rows; first-seen
+        # wins, so the default facet flips back to normal.
         catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
         runs_data = json.loads(
             (REPO / "docs" / "reports" / "testsuite-pixel-normal.json")
             .read_text(encoding="utf-8"))
         self.assertEqual(tpm._default_facet_target_way(runs_data),
-                         ("jvm-temurin", "O2"))
+                         ("jvm-temurin", "normal"))
         doc = tpm.render_html(catalog, runs_data)
         for token in ("_all_", "Reset", "Escape", "Color Legend",
                       "stockpill", "rowlabels", "trendHtml",

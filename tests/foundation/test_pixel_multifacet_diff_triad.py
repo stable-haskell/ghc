@@ -100,16 +100,16 @@ class RealStoreRegressionTest(unittest.TestCase):
         self.assertEqual(cross["label"],
                          "jvm-temurin/normal vs jvm-temurin/O2")
         self.assertEqual(cross["counts"]["compared"], 10796)
-        # darwin-3 true -O2 cutover (7b48a7069a) is the newest O2 row:
-        # 1,217 divergences (307 PASS->FAIL*, 77 FAIL*->PASS) vs the
-        # 458/17/6 of the f57e700085 row.
-        self.assertEqual(cross["counts"]["diverged"], 1217)
-        self.assertEqual(cross["counts"]["pass_to_fail"], 307)
-        self.assertEqual(cross["counts"]["fail_to_pass"], 77)
+        # darwin-4 temurin normal b56 (a285ee726) is the newest normal
+        # row vs the darwin-3 true -O2 cutover (7b48a7069a): 2,459
+        # divergences (1,078 PASS->FAIL*, 103 FAIL*->PASS).
+        self.assertEqual(cross["counts"]["diverged"], 2459)
+        self.assertEqual(cross["counts"]["pass_to_fail"], 1078)
+        self.assertEqual(cross["counts"]["fail_to_pass"], 103)
         self.assertEqual(cross["counts"]["identical"],
-                         10796 - 1217)
+                         10796 - 2459)
         self.assertEqual(cross["base"]["run_id"],
-                         "matrix:18550f0b55:jvm-temurin:normal")
+                         "matrix:a285ee726:jvm-temurin:normal")
         self.assertEqual(cross["other"]["run_id"],
                          "matrix:7b48a7069a:jvm-temurin:O2")
 
@@ -134,9 +134,9 @@ class RealStoreRegressionTest(unittest.TestCase):
         summary = apc.summarize(self.report)
         (row,) = summary["cross_facets"]
         self.assertEqual(row["spec"], O2_SPEC)
-        self.assertEqual(row["diverged"], 1217)
-        self.assertEqual(row["pass_to_fail"], 307)
-        self.assertEqual(row["fail_to_pass"], 77)
+        self.assertEqual(row["diverged"], 2459)
+        self.assertEqual(row["pass_to_fail"], 1078)
+        self.assertEqual(row["fail_to_pass"], 103)
 
 
 class SyntheticPositiveTest(unittest.TestCase):

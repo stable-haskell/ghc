@@ -267,11 +267,14 @@ class GraalOptasmIngestRegressionTest(unittest.TestCase):
         self.assertEqual(736 + 1221 + 270, 2227)
         self.assertGreater(run.get("elapsed_s", 0), 0)
 
-    def test_graal_optasm_run_sorts_last_chronologically(self):
+    def test_graal_optasm_run_sorts_second_to_last_chronologically(self):
         # The ingest merge sorts by (timestamp, commit, run_id); the
-        # darwin-4 graal optasm matrix is the newest evidence in the store.
-        self.assertEqual(self.store["runs"][-1]["run_id"],
+        # darwin-4 graal optasm matrix was the newest evidence until the
+        # darwin-4 temurin normal b56 matrix superseded it.
+        self.assertEqual(self.store["runs"][-2]["run_id"],
                          GRAAL_OPTASM_RUN_ID)
+        self.assertEqual(self.store["runs"][-1]["run_id"],
+                         "matrix:a285ee726:jvm-temurin:normal")
 
 
 if __name__ == "__main__":

@@ -262,10 +262,13 @@ class GraalO2IngestRegressionTest(unittest.TestCase):
     def test_graal_o2_run_sorts_before_optasm_chronologically(self):
         # The ingest merge sorts by (timestamp, commit, run_id); the
         # darwin-3 graal O2 matrix was the newest evidence until the
-        # darwin-4 graal optasm matrix superseded it.
-        self.assertEqual(self.store["runs"][-2]["run_id"], GRAAL_O2_RUN_ID)
-        self.assertEqual(self.store["runs"][-1]["run_id"],
+        # darwin-4 graal optasm matrix superseded it, itself superseded
+        # by the darwin-4 temurin normal b56 matrix.
+        self.assertEqual(self.store["runs"][-3]["run_id"], GRAAL_O2_RUN_ID)
+        self.assertEqual(self.store["runs"][-2]["run_id"],
                          "matrix:e0c621aac:jvm-graal:optasm")
+        self.assertEqual(self.store["runs"][-1]["run_id"],
+                         "matrix:a285ee726:jvm-temurin:normal")
 
 
 if __name__ == "__main__":
