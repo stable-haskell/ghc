@@ -182,7 +182,10 @@ class Regression(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             probe_dir = Path(tmp) / "probes"
             manifest = driver.emit_probes(probe_dir)
-            self.assertEqual(len(manifest["suites"]), 4)
+            # 4 Wave-1 probes (pure, libc FFI, POSIX env) + 7 Wave-6
+            # POSIX/shim probes (clock, stat, dir, procid, text,
+            # checksums, cbor).
+            self.assertEqual(len(manifest["suites"]), 11)
             native = _write_stub(Path(tmp) / "native-ghc",
                                  _compiler_stub(PASS_BODY))
             target = _write_stub(Path(tmp) / "target-ghc",

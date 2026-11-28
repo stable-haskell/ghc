@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -18,23 +24,34 @@ import java.util.Objects;
  *       1 MiB inputs, chunked streams), CBOR encode/decode roundtrips
  *       (integer edges, nested array/map/tag, empty payloads), the
  *       SQLite bridge script (insert/select with every binding type,
- *       WHERE filtering, reset/reuse, {@code SELECT *}), and POSIX
- *       {@code getenv} parity against the host lookup.</li>
+ *       WHERE filtering, reset/reuse, {@code SELECT *}), POSIX
+ *       {@code getenv} parity against the host lookup, and the Wave-6
+ *       POSIX bridge (ordered monotonic samples, positive wall clock,
+ *       known clock ids, positive pid, stat size over a pinned
+ *       fixture, sorted directory listing).</li>
  *   <li>Negative ({@code -}): corrupt/truncated zlib streams, tiny
  *       decompression caps, truncated CBOR, invalid UTF-8, oversized
  *       and non-shortest-form length prefixes, wrong major types,
  *       trailing bytes, SQLite misuse (bad SQL, unbound/step-past/
- *       closed-statement, arity mismatch), and malformed {@code getenv}
- *       names (null, empty, NUL, {@code '='}, over-cap) all refused
- *       fail-closed with {@link StackageFfiShims.ShimException}.</li>
+ *       closed-statement, arity mismatch), malformed {@code getenv}
+ *       names (null, empty, NUL, {@code '='}, over-cap), malformed
+ *       stat/readdir paths (null, empty, NUL, over-cap, missing,
+ *       not-a-directory), unknown/null clock ids, and spawn attempts
+ *       (process-free refusal) all refused fail-closed with {@link
+ *       StackageFfiShims.ShimException}.</li>
  * </ul>
  *
  * <p>Differential CLI for {@code
  * tests/foundation/test_stackage_ffi_shims_triad.py} (Python {@code
- * zlib} / independent CBOR oracle / stdlib {@code sqlite3}):
+ * zlib} / independent CBOR oracle / stdlib {@code sqlite3}) and {@code
+ * tests/foundation/test_stackage_w6_posix_parity_triad.py} (POSIX
+ * time/clock/stat/directory parity):
  * {@code --compress-hex <hex> <level>}, {@code --decompress-hex
- * <hex>}, {@code --cbor-decode-hex <hex>}; each prints one result line
- * or exits nonzero with {@code REFUSED <reason>}. With no arguments
+ * <hex>}, {@code --cbor-decode-hex <hex>}, {@code --posix-stat-hex
+ * <hex>}, {@code --posix-size-hex <hex>}, {@code --posix-ls-hex
+ * <hex>}, {@code --clock-res <id>}, {@code --pid}, {@code
+ * --refuse-spawn [prog]}; each prints one result line or exits
+ * nonzero with {@code REFUSED <reason>}. With no arguments
  * the full self-check runs and prints machine-readable goldens
  * ({@code ZLIB_LEVEL<n>_HEX}, {@code CBOR_GOLDEN}, {@code
  * SQLITE_ROWS}) followed by {@code SHIMSCHECK PASS n=<count>}.
@@ -542,16 +559,106 @@ public final class StackageFfiShimsCheck {
         () -> StackageFfiShims.getenv(overlong));
   }
 
+  private static void positivePosixFiles() {
+    // Clocks: monotonic samples are ordered, the wall clock is
+    // positive, and both known clock ids resolve deterministically.
+    long t0 = StackageFfiShims.monotonicNanos();
+    long t1 = StackageFfiShims.monotonicNanos();
+    check("posix:clock:mono-order", t1 >= t0, t0 + ">" + t1);
+    check("posix:clock:wall-positive",
+        StackageFfiShims.wallSeconds() > 0, "wall");
+    check("posix:clock:res-mono",
+        StackageFfiShims.clockResolutionNanos("monotonic") == 1L, "mono");
+    check("posix:clock:res-wall",
+        StackageFfiShims.clockResolutionNanos("realtime") == 1L, "wall");
+    check("posix:pid:positive",
+        StackageFfiShims.currentPid() > 0, "pid");
+    // Stat/directory over a pinned scratch fixture (sizes and sorted
+    // names are deterministic; no absolute paths escape the check).
+    try {
+      Path tmp = Files.createTempDirectory("w6posix");
+      tmp.toFile().deleteOnExit();
+      byte[] payload =
+          "w6-stat-fixture-0123456789abcdef".getBytes(
+              StandardCharsets.US_ASCII);
+      Path file = tmp.resolve("w6stat.txt");
+      Files.write(file, payload);
+      Files.write(tmp.resolve("b.txt"), new byte[] {2});
+      Files.write(tmp.resolve("a.txt"), new byte[] {1});
+      String fp = file.toString();
+      String dp = tmp.toString();
+      check("posix:stat:exists",
+          StackageFfiShims.pathExists(fp), "exists");
+      check("posix:stat:size",
+          StackageFfiShims.fileSize(fp) == payload.length,
+          "size=" + StackageFfiShims.fileSize(fp));
+      check("posix:stat:file-not-dir",
+          !StackageFfiShims.isDirectory(fp), "file");
+      check("posix:stat:dir",
+          StackageFfiShims.isDirectory(dp), "dir");
+      check("posix:stat:missing-false", !StackageFfiShims.pathExists(
+          tmp.resolve("w6-no-such-file").toString()), "missing");
+      List<String> names = StackageFfiShims.listDirectory(dp);
+      List<String> sorted = new ArrayList<>(names);
+      Collections.sort(sorted);
+      check("posix:ls:sorted-pinned",
+          names.equals(sorted) && names.equals(
+              List.of("a.txt", "b.txt", "w6stat.txt")),
+          names.toString());
+    } catch (IOException e) {
+      throw new AssertionError("FAIL posix:fixture: " + e);
+    }
+  }
+
+  private static void negativePosixFiles() {
+    expectRefused("posix:stat:null-path",
+        () -> StackageFfiShims.pathExists(null));
+    expectRefused("posix:stat:empty-path",
+        () -> StackageFfiShims.fileSize(""));
+    expectRefused("posix:stat:nul-path",
+        () -> StackageFfiShims.isDirectory("a\0b"));
+    char[] big = new char[StackageFfiShims.MAX_PATH_BYTES + 1];
+    Arrays.fill(big, 'x');
+    final String overlong = new String(big);
+    expectRefused("posix:stat:overlong",
+        () -> StackageFfiShims.pathExists(overlong));
+    expectRefused("posix:stat:missing-size", () -> StackageFfiShims
+        .fileSize("/definitely/missing/w6-no-such-file-xyz"));
+    expectRefused("posix:stat:dir-size", () -> StackageFfiShims
+        .fileSize(System.getProperty("java.io.tmpdir")));
+    expectRefused("posix:ls:missing", () -> StackageFfiShims
+        .listDirectory("/definitely/missing/w6-no-such-dir-xyz"));
+    try {
+      Path tmpFile = Files.createTempFile("w6posixfile", ".txt");
+      tmpFile.toFile().deleteOnExit();
+      final String fp = tmpFile.toString();
+      expectRefused("posix:ls:on-file",
+          () -> StackageFfiShims.listDirectory(fp));
+    } catch (IOException e) {
+      throw new AssertionError("FAIL posix:fixture: " + e);
+    }
+    expectRefused("posix:clock:unknown",
+        () -> StackageFfiShims.clockResolutionNanos("bogus-clock"));
+    expectRefused("posix:clock:null",
+        () -> StackageFfiShims.clockResolutionNanos(null));
+    expectRefused("posix:spawn:refused",
+        () -> StackageFfiShims.refuseSpawn("/bin/sh"));
+    expectRefused("posix:spawn:null",
+        () -> StackageFfiShims.refuseSpawn(null));
+  }
+
   private static void runAll() {
     regression();
     positiveZlib();
     positiveCbor();
     positiveSqlite();
     positivePosixEnv();
+    positivePosixFiles();
     negativeZlib();
     negativeCbor();
     negativeSqlite();
     negativePosixEnv();
+    negativePosixFiles();
   }
 
   /** Emits stable goldens consumed by the Python differential triad. */
@@ -612,9 +719,42 @@ public final class StackageFfiShimsCheck {
             : hexOf(value.getBytes(StandardCharsets.UTF_8)));
         return;
       }
+      if (args[0].equals("--posix-stat-hex") && args.length == 2) {
+        String path = new String(parseHex(args[1]), StandardCharsets.UTF_8);
+        System.out.println("exists=" + StackageFfiShims.pathExists(path)
+            + " dir=" + StackageFfiShims.isDirectory(path));
+        return;
+      }
+      if (args[0].equals("--posix-size-hex") && args.length == 2) {
+        String path = new String(parseHex(args[1]), StandardCharsets.UTF_8);
+        System.out.println(StackageFfiShims.fileSize(path));
+        return;
+      }
+      if (args[0].equals("--posix-ls-hex") && args.length == 2) {
+        String path = new String(parseHex(args[1]), StandardCharsets.UTF_8);
+        System.out.println(String.join(",",
+            StackageFfiShims.listDirectory(path)));
+        return;
+      }
+      if (args[0].equals("--clock-res") && args.length == 2) {
+        System.out.println(StackageFfiShims.clockResolutionNanos(args[1]));
+        return;
+      }
+      if (args[0].equals("--pid") && args.length == 1) {
+        System.out.println(StackageFfiShims.currentPid() > 0
+            ? "PID_POSITIVE" : "PID_BAD");
+        return;
+      }
+      if (args[0].equals("--refuse-spawn") && args.length <= 2) {
+        StackageFfiShims.refuseSpawn(args.length == 2 ? args[1] : null);
+        System.out.println("SPAWNED");
+        return;
+      }
       System.err.println("usage: StackageFfiShimsCheck [--compress-hex HEX LEVEL"
           + " | --decompress-hex HEX | --cbor-decode-hex HEX"
-          + " | --getenv-hex HEX]");
+          + " | --getenv-hex HEX | --posix-stat-hex HEX"
+          + " | --posix-size-hex HEX | --posix-ls-hex HEX"
+          + " | --clock-res ID | --pid | --refuse-spawn [PROG]]");
       System.exit(2);
     } catch (StackageFfiShims.ShimException e) {
       System.out.println("REFUSED " + e.getMessage());

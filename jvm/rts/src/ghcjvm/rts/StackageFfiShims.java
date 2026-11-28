@@ -2,6 +2,7 @@
 package ghcjvm.rts;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.SymbolLookup;
 import java.nio.ByteBuffer;
@@ -9,7 +10,11 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,7 +27,8 @@ import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 
 /**
- * Managed Stackage C-FFI shims: zlib, CBOR, and SQLite (lane 26).
+ * Managed Stackage C-FFI and POSIX shims: zlib, CBOR, SQLite, and the
+ * Wave-6 POSIX time/clock/stat/directory/process-free bridge (lane 26).
  *
  * <p>Provides pure-JDK-25 replacements for the C FFI surface used by the
  * {@code zlib}, {@code cborg}, and {@code sqlite-simple} Stackage packages,
@@ -1376,5 +1382,183 @@ public final class StackageFfiShims {
       throw new ShimException("getenv: name exceeds cap");
     }
     return System.getenv(name);
+  }
+
+  // ------------------------------------------------------------------
+  // POSIX time/clock/stat/directory, process-free (Wave-6 posix-unix legs).
+  // ------------------------------------------------------------------
+  //
+  // Note [Wave-6 POSIX surface]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // The {@code unix}-profile Wave-6 legs ({@code System.Posix.Files},
+  // {@code System.Posix.Process}, {@code System.Directory},
+  // {@code Data.Time.Clock}) run through this bounded bridge on the JVM:
+  // monotonic/wall clocks, file status, sorted directory listing, and
+  // the current process id, all over plain JDK APIs (no JNI, no
+  // {@code Unsafe}, no native toolchain). The profile is process-free:
+  // no spawn/exec/wait entry point exists; {@link #refuseSpawn} is the
+  // deterministic refusal for guest code that attempts one. Every entry
+  // point fails closed with {@link ShimException} on malformed paths,
+  // unknown clocks, missing files, or over-cap listings, so a malformed
+  // guest argument can never reach the host lookup.
+  //
+  // The differential probes print only orderings, booleans, and sizes
+  // over pinned fixtures -- never raw timestamps, pids, or absolute
+  // paths -- so the native and JVM legs agree byte-identically.
+
+  /** Hard cap on a filesystem path in bytes (fail closed above it). */
+  public static final int MAX_PATH_BYTES = 4096;
+  /** Hard cap on entries returned by {@link #listDirectory}. */
+  public static final int MAX_DIR_ENTRIES = 65536;
+
+  private static void requirePath(String path, String what) {
+    if (path == null) {
+      throw new ShimException(what + ": null path");
+    }
+    if (path.isEmpty()) {
+      throw new ShimException(what + ": empty path");
+    }
+    if (path.indexOf('\0') >= 0) {
+      throw new ShimException(what + ": embedded NUL");
+    }
+    if (path.getBytes(StandardCharsets.UTF_8).length > MAX_PATH_BYTES) {
+      throw new ShimException(what + ": path exceeds cap");
+    }
+  }
+
+  /**
+   * Wall-clock seconds since the Unix epoch (C {@code time}).
+   *
+   * @return current epoch seconds, always positive on a sane clock
+   */
+  public static long wallSeconds() {
+    return Instant.now().getEpochSecond();
+  }
+
+  /**
+   * Monotonic nanoseconds (C {@code clock_gettime(CLOCK_MONOTONIC)}).
+   *
+   * @return a value comparable only against other samples from this method
+   */
+  public static long monotonicNanos() {
+    return System.nanoTime();
+  }
+
+  /**
+   * Clock resolution in nanoseconds for a known clock id
+   * ({@code "monotonic"} or {@code "realtime"}).
+   *
+   * @param clockId clock name
+   * @return resolution nanos (1 on this bridge)
+   */
+  public static long clockResolutionNanos(String clockId) {
+    if (clockId == null) {
+      throw new ShimException("clock: null id");
+    }
+    if (clockId.equals("monotonic") || clockId.equals("realtime")) {
+      return 1L;
+    }
+    throw new ShimException("clock: unknown clock " + clockId);
+  }
+
+  /**
+   * Tests whether a path exists (C {@code access(F_OK)} shape).
+   *
+   * @param path filesystem path
+   * @return true when the path exists, false when it is absent
+   */
+  public static boolean pathExists(String path) {
+    requirePath(path, "stat");
+    return Files.exists(Path.of(path));
+  }
+
+  /**
+   * Size in bytes of a regular file (C {@code stat.st_size}).
+   *
+   * @param path filesystem path
+   * @return the file size
+   */
+  public static long fileSize(String path) {
+    requirePath(path, "stat");
+    Path p = Path.of(path);
+    if (!Files.isRegularFile(p)) {
+      throw new ShimException("stat: not a regular file");
+    }
+    try {
+      return Files.size(p);
+    } catch (IOException e) {
+      throw new ShimException("stat: unreadable (" + e.getMessage() + ")");
+    }
+  }
+
+  /**
+   * Tests whether a path is a directory (C {@code S_ISDIR} shape).
+   * Absent paths report false; only malformed paths are refused.
+   *
+   * @param path filesystem path
+   * @return true when the path is a directory
+   */
+  public static boolean isDirectory(String path) {
+    requirePath(path, "stat");
+    return Files.isDirectory(Path.of(path));
+  }
+
+  /**
+   * Sorted entry names of a directory (C {@code readdir} shape, without
+   * {@code .} and {@code ..}).
+   *
+   * @param path directory path
+   * @return sorted, unmodifiable entry names
+   */
+  public static List<String> listDirectory(String path) {
+    requirePath(path, "readdir");
+    Path dir = Path.of(path);
+    if (!Files.isDirectory(dir)) {
+      throw new ShimException("readdir: not a directory");
+    }
+    List<String> names = new ArrayList<>();
+    try (var stream = Files.list(dir)) {
+      var it = stream.iterator();
+      while (it.hasNext()) {
+        if (names.size() >= MAX_DIR_ENTRIES) {
+          throw new ShimException("readdir: too many entries");
+        }
+        Path entry = it.next();
+        Path leaf = entry.getFileName();
+        if (leaf == null) {
+          throw new ShimException("readdir: bad entry");
+        }
+        names.add(leaf.toString());
+      }
+    } catch (IOException e) {
+      throw new ShimException("readdir: unreadable (" + e.getMessage() + ")");
+    }
+    Collections.sort(names);
+    return Collections.unmodifiableList(names);
+  }
+
+  /**
+   * Current process id (C {@code getpid}).
+   *
+   * @return the pid, always positive
+   */
+  public static long currentPid() {
+    return ProcessHandle.current().pid();
+  }
+
+  /**
+   * Deterministic refusal for process spawn attempts
+   * ({@code posix_spawn} / {@code exec} shape). The Wave-6 profile is
+   * process-free: guest code that attempts to spawn always fails
+   * closed here instead of reaching the host.
+   *
+   * @param argv0 attempted program name (may be null)
+   */
+  public static void refuseSpawn(String argv0) {
+    if (argv0 == null) {
+      throw new ShimException("process: spawn refused (process-free profile)");
+    }
+    throw new ShimException(
+        "process: spawn refused (process-free profile): " + argv0);
   }
 }

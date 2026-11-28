@@ -6,11 +6,16 @@ Compiles and executes representative Stackage 9.14 ``test-suite``
 stanzas on BOTH the native GHC oracle and ``jvm-unknown-java25-ghc``,
 then compares the seeded legs for byte-identical stdout parity.
 
-Coverage: ``exitcode-stdio-1.0`` suites across the ``pure`` profile,
-the C-FFI surface (``foreign import ccall`` downcalls into libc, plus
-the ``zlib``/``cborg``/``sqlite-simple`` legs bridged by
-``StackageFfiShims``), and POSIX environment parity (``System.Posix.Env``
-/ ``System.Environment`` against the new ``getenv`` shim bridge).
+Coverage: ``exitcode-stdio-1.0`` suites across the ``pure`` profile
+(``bytestring`` / ``text`` roundtrips), the C-FFI surface (``foreign
+import ccall`` downcalls into libc, pure-Haskell CRC-32/Adler-32 and
+deterministic CBOR vectors covering the ``zlib`` / ``cborg`` shim
+goldens, plus the ``sqlite-simple`` leg bridged by
+``StackageFfiShims``), and POSIX parity (environment via
+``System.Posix.Env`` / ``System.Environment`` against the ``getenv``
+shim bridge; time/clock via ``time``; stat/directory via ``unix`` /
+``directory`` / ``filepath``; process-free pid queries via ``unix``
+with no spawn).
 
 Same-source enforcement: every suite compiles ONE ``--source`` file
 with both compilers (no per-leg copies); the file's SHA-256 is recorded
@@ -312,13 +317,20 @@ def classify_legs(native: dict | None, target: dict | None) -> str:
 
 # -- Built-in Wave-6 representative corpus ---------------------------------
 #
-# Hermetic ``exitcode-stdio-1.0`` probes (``base`` + libc FFI only, so
+# Hermetic ``exitcode-stdio-1.0`` probes (boot-library imports only, so
 # they compile with a plain ``ghc`` and with ``jvm-unknown-java25-ghc``)
-# modelling the four Wave-6 legs: pure suites, the C-FFI downcall
-# surface (the ``zlib``/``cborg``/``sqlite-simple`` legs themselves run
-# through the ``StackageFfiShims`` differential gate), and POSIX
+# modelling the Wave-6 legs: pure suites (including ``bytestring`` /
+# ``text``), the C-FFI downcall surface (libc downcalls plus
+# pure-Haskell CRC-32/Adler-32 and deterministic CBOR vectors covering
+# the ``zlib`` / ``cborg`` shim goldens; the ``sqlite-simple`` leg itself
+# runs through the ``StackageFfiShims`` differential gate), POSIX
 # environment parity (``System.Posix.Env`` / ``System.Environment``
-# against the new ``getenv`` shim bridge). Pinned content: ``emit-probes``
+# against the ``getenv`` shim bridge), POSIX time/clock/stat/directory
+# parity (``time`` / ``unix`` / ``directory`` / ``filepath`` against the
+# Wave-6 POSIX bridge), and process-free pid queries (``unix``,
+# no spawn). Probes print only orderings, booleans, sizes, and fixed
+# goldens -- never raw timestamps, pids, or absolute paths -- so both
+# legs agree byte-identically. Pinned content: ``emit-probes``
 # writes these bytes verbatim and records their SHA-256 in the manifest.
 
 PROBE_PURE_HELLO = """\
@@ -381,6 +393,196 @@ main = do
   putStrLn ("w6-posix-env: consistent=" ++ show (lookup "W6_SEED_VALUE" env == val))
 """
 
+PROBE_POSIX_TIME = """\
+module Main (main) where
+
+import Data.Time.Clock (diffUTCTime, getCurrentTime)
+import Data.Time.Clock.POSIX (getPOSIXTime, posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
+import Data.Time.Format (defaultTimeLocale, formatTime)
+
+main :: IO ()
+main = do
+  t1 <- getCurrentTime
+  t2 <- getCurrentTime
+  p1 <- getPOSIXTime
+  p2 <- getPOSIXTime
+  let epoch = posixSecondsToUTCTime 0
+  putStrLn ("w6-posix-time: ordered=" ++ show (t2 >= t1))
+  putStrLn ("w6-posix-time: nodiff=" ++ show (diffUTCTime t2 t1 >= 0))
+  putStrLn ("w6-posix-time: posix-ordered=" ++ show (p2 >= p1))
+  putStrLn ("w6-posix-time: epoch=" ++ formatTime defaultTimeLocale "%Y-%m-%d %H:%M:%S %Z" epoch)
+  putStrLn ("w6-posix-time: roundtrip=" ++ show (posixSecondsToUTCTime (utcTimeToPOSIXSeconds t1) >= epoch))
+"""
+
+PROBE_POSIX_STAT = """\
+module Main (main) where
+
+import Control.Exception (try)
+import System.Posix.Files (FileStatus, fileSize, getFileStatus, isDirectory, isRegularFile)
+
+main :: IO ()
+main = do
+  writeFile "w6stat-fixture.txt" "w6-stat-fixture-0123456789abcdef"
+  st <- getFileStatus "w6stat-fixture.txt"
+  dot <- getFileStatus "."
+  putStrLn ("w6-posix-stat: size=" ++ show (fileSize st))
+  putStrLn ("w6-posix-stat: regular=" ++ show (isRegularFile st))
+  putStrLn ("w6-posix-stat: dir=" ++ show (isDirectory st))
+  putStrLn ("w6-posix-stat: dotdir=" ++ show (isDirectory dot))
+  missing <- try (getFileStatus "w6-no-such-file-xyz") :: IO (Either IOError FileStatus)
+  case missing of
+    Left _ -> putStrLn "w6-posix-stat: missing=True"
+    Right _ -> putStrLn "w6-posix-stat: missing=False"
+"""
+
+PROBE_DIRECTORY = """\
+module Main (main) where
+
+import Data.List (sort)
+import System.Directory (createDirectoryIfMissing, listDirectory)
+import System.FilePath ((</>))
+
+main :: IO ()
+main = do
+  let d = "w6dir-fixture"
+  createDirectoryIfMissing True d
+  writeFile (d </> "b.txt") "b"
+  writeFile (d </> "a.txt") "a"
+  writeFile (d </> "c.txt") "c"
+  names <- listDirectory d
+  putStrLn ("w6-directory: " ++ show (sort names))
+"""
+
+PROBE_PROCESS_FREE = """\
+module Main (main) where
+
+import System.Environment (getProgName)
+import System.Posix.Process (getParentProcessID, getProcessID)
+
+main :: IO ()
+main = do
+  pid <- getProcessID
+  ppid <- getParentProcessID
+  prog <- getProgName
+  putStrLn ("w6-procid: pid-positive=" ++ show (pid > 0))
+  putStrLn ("w6-procid: ppid-positive=" ++ show (ppid > 0))
+  putStrLn ("w6-procid: prog-nonempty=" ++ show (not (null prog)))
+"""
+
+PROBE_BYTESTRING_TEXT = """\
+module Main (main) where
+
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as BSC
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
+
+main :: IO ()
+main = do
+  let raw = "w6-bytes-text-0123456789"
+      bytes = BSC.pack raw
+      uni = T.pack "h\\233llo w\\246rld \\10003"
+      rt = TE.decodeUtf8 (TE.encodeUtf8 uni) == uni
+  putStrLn ("w6-bytes-text: len=" ++ show (BS.length bytes))
+  putStrLn ("w6-bytes-text: unpack=" ++ show (BSC.unpack bytes == raw))
+  putStrLn ("w6-bytes-text: text-len=" ++ show (T.length uni))
+  putStrLn ("w6-bytes-text: text-rt=" ++ show rt)
+  putStrLn ("w6-bytes-text: utf8-len=" ++ show (BS.length (TE.encodeUtf8 uni)))
+"""
+
+PROBE_CHECKSUM = """\
+module Main (main) where
+
+import Data.Bits (complement, shiftL, shiftR, xor, (.&.), (.|.))
+import Data.Char (ord)
+import Data.List (foldl')
+import Data.Word (Word32)
+import Numeric (showHex)
+
+crcStep :: Word32 -> Word32 -> Word32
+crcStep crc byte = foldl' bit (crc `xor` byte) [1 .. 8 :: Int]
+  where
+    bit c _ = if c .&. 1 == 1 then (c `shiftR` 1) `xor` 0xEDB88320 else c `shiftR` 1
+
+crc32 :: String -> Word32
+crc32 = complement . foldl' (\\c ch -> crcStep c (fromIntegral (ord ch))) 0xFFFFFFFF
+
+adler32 :: String -> Word32
+adler32 s = (b `shiftL` 16) .|. a
+  where
+    (a, b) = foldl' step (1, 0) (map (fromIntegral . ord) s :: [Word32])
+    step (a0, b0) byte = let a1 = (a0 + byte) `mod` 65521 in (a1, (b0 + a1) `mod` 65521)
+
+hex8 :: Word32 -> String
+hex8 w = replicate (8 - length h) '0' ++ h
+  where
+    h = showHex w ""
+
+main :: IO ()
+main = do
+  let s = "123456789"
+  putStrLn ("w6-checksum: crc32=" ++ hex8 (crc32 s))
+  putStrLn ("w6-checksum: adler32=" ++ hex8 (adler32 s))
+  putStrLn ("w6-checksum: crc32-ok=" ++ show (crc32 s == 0xCBF43926))
+  putStrLn ("w6-checksum: adler32-ok=" ++ show (adler32 s == 0x091E01DE))
+"""
+
+PROBE_CBOR_MINI = """\
+module Main (main) where
+
+import Data.Char (ord)
+import Data.Word (Word8)
+import Numeric (showHex)
+
+encHead :: Int -> Integer -> [Word8]
+encHead major v
+  | v < 24 = [fromIntegral (major * 32 + fromInteger v)]
+  | v < 256 = [fromIntegral (major * 32 + 24), fromInteger v]
+  | v < 65536 =
+      [ fromIntegral (major * 32 + 25)
+      , fromInteger (v `div` 256)
+      , fromInteger (v `mod` 256)
+      ]
+  | v < 4294967296 =
+      [ fromIntegral (major * 32 + 26)
+      , fromInteger ((v `div` 16777216) `mod` 256)
+      , fromInteger ((v `div` 65536) `mod` 256)
+      , fromInteger ((v `div` 256) `mod` 256)
+      , fromInteger (v `mod` 256)
+      ]
+  | otherwise = error "w6-cbor-mini: out of range"
+
+encInt :: Integer -> [Word8]
+encInt v
+  | v >= 0 = encHead 0 v
+  | otherwise = encHead 1 (-1 - v)
+
+encText :: String -> [Word8]
+encText s = encHead 3 (fromIntegral (length bytes)) ++ bytes
+  where
+    bytes = map (fromIntegral . ord) s
+
+hexByte :: Word8 -> String
+hexByte b = padded
+  where
+    h = showHex b ""
+    padded = replicate (2 - length h) '0' ++ h
+
+hex :: [Word8] -> String
+hex = concatMap hexByte
+
+main :: IO ()
+main = do
+  putStrLn ("w6-cbor-mini: int0=" ++ hex (encInt 0))
+  putStrLn ("w6-cbor-mini: int23=" ++ hex (encInt 23))
+  putStrLn ("w6-cbor-mini: int24=" ++ hex (encInt 24))
+  putStrLn ("w6-cbor-mini: int1000=" ++ hex (encInt 1000))
+  putStrLn ("w6-cbor-mini: int-1=" ++ hex (encInt (-1)))
+  putStrLn ("w6-cbor-mini: int-25=" ++ hex (encInt (-25)))
+  putStrLn ("w6-cbor-mini: text-ietf=" ++ hex (encText "IETF"))
+  putStrLn ("w6-cbor-mini: array123=" ++ hex (encHead 4 3 ++ encInt 1 ++ encInt 2 ++ encInt 3))
+"""
+
 # (probe file, package, suite, profile, description)
 W6_CORPUS: tuple[tuple[str, str, str, str, str], ...] = (
     ("W6Pure.hs", "w6-pure", "hello", "pure",
@@ -391,6 +593,20 @@ W6_CORPUS: tuple[tuple[str, str, str, str, str], ...] = (
      "C-FFI strlen marshalling over a pinned CString"),
     ("W6PosixEnv.hs", "w6-posix", "env", "posix-unix",
      "POSIX environment parity: lookupEnv vs getEnvironment"),
+    ("W6PosixTime.hs", "w6-posix", "clock", "posix-unix",
+     "POSIX time/clock parity: ordering, epoch, roundtrip (time)"),
+    ("W6PosixStat.hs", "w6-posix", "stat", "posix-unix",
+     "POSIX stat parity: size/regular/dir over a pinned fixture (unix)"),
+    ("W6Directory.hs", "w6-posix", "dir", "posix-unix",
+     "directory parity: sorted listing over pinned files (directory)"),
+    ("W6ProcessFree.hs", "w6-posix", "procid", "posix-unix",
+     "process-free pid queries: positivity only, no spawn (unix)"),
+    ("W6BytestringText.hs", "w6-bytes", "text", "pure",
+     "bytestring/text parity: lengths and UTF-8 roundtrip"),
+    ("W6Checksum.hs", "w6-shim", "checksums", "c-ffi",
+     "C-compression shim vectors: CRC-32/Adler-32 vs C zlib values"),
+    ("W6CborMini.hs", "w6-shim", "cbor", "c-ffi",
+     "CBOR shim vectors: deterministic encoding vs RFC 8949 goldens"),
 )
 
 SUITE_TYPE = "exitcode-stdio-1.0"
@@ -403,6 +619,13 @@ def probe_sources() -> dict[str, str]:
         "W6FfiGetenv.hs": PROBE_FFI_GETENV,
         "W6FfiStrlen.hs": PROBE_FFI_STRLEN,
         "W6PosixEnv.hs": PROBE_POSIX_ENV,
+        "W6PosixTime.hs": PROBE_POSIX_TIME,
+        "W6PosixStat.hs": PROBE_POSIX_STAT,
+        "W6Directory.hs": PROBE_DIRECTORY,
+        "W6ProcessFree.hs": PROBE_PROCESS_FREE,
+        "W6BytestringText.hs": PROBE_BYTESTRING_TEXT,
+        "W6Checksum.hs": PROBE_CHECKSUM,
+        "W6CborMini.hs": PROBE_CBOR_MINI,
     }
 
 
