@@ -7721,7 +7721,9 @@ public final class BigNatOps {
     if (f == null || info == null || !info.hasSemanticFieldReps()) {
       return;
     }
-    if (f.nurseryBufferingActive && RtsSwitchPoints.isSingleFiberUnbounded()) {
+    // See Note [Charge speculation snapshot] in Fiber: the per-charge handle
+    // probe becomes one snapshot-field load (identical totals either way).
+    if (f.nurseryBufferingActive && f.singleUnboundedSnap) {
       f.unchargedAllocBytes += info.chargeBytes;
       return;
     }

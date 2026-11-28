@@ -90,6 +90,10 @@ public final class AllocationCounterOps {
   /**
    * Enter nursery buffering for the owned, executing fiber (idempotent).
    * Dispatcher calls this on dispatch entry and before running Haskell code.
+   * On the {@code false -> true} transition the per-fiber charge snapshot
+   * is refreshed from the live speculation (See Note [Charge speculation
+   * snapshot] in Fiber); re-entrant calls while already active keep the
+   * existing snapshot, so steady execution pays no handle probe per block.
    *
    * @throws NullPointerException when {@code f} is null
    */
@@ -97,7 +101,10 @@ public final class AllocationCounterOps {
     if (f == null) {
       throw new NullPointerException("AllocationCounterOps.enterNurseryBuffering fiber");
     }
-    f.nurseryBufferingActive = true;
+    if (!f.nurseryBufferingActive) {
+      f.singleUnboundedSnap = RtsSwitchPoints.isSingleFiberUnbounded();
+      f.nurseryBufferingActive = true;
+    }
   }
 
   /**

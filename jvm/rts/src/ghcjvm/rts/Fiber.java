@@ -243,6 +243,31 @@ public final class Fiber implements Stack {
   long unchargedAllocBytes;
   /** True while owned and executing inside {@link Dispatcher#run}. */
   boolean nurseryBufferingActive;
+  /**
+   * Note [Charge speculation snapshot]
+   *
+   * <p>Per-fiber snapshot of {@code SP_SINGLE_FIBER_UNBOUNDED} refreshed on
+   * every {@code false -> true} nursery-buffering transition (see {@link
+   * AllocationCounterOps#enterNurseryBuffering}, the sole path that
+   * activates buffering). Charge leaves ({@code BigNatOps.chargeCon},
+   * {@code AllocationCharge.chargeAfterSuccess}) consult this plain field
+   * instead of re-invoking the speculation {@code MethodHandle} on every
+   * charged constructor: in the interpreter one handle invocation costs
+   * hundreds of nanoseconds while the field load costs a couple, and a
+   * single benchmark seed charges tens of thousands of constructors, so
+   * the per-charge handle probe dominates warm execution. Compiled code
+   * keeps the same shape (one loop-invariant field load per method).
+   *
+   * <p>Used only for the buffered-vs-atomic charge choice, never for
+   * control flow: both legs land the identical total in {@code
+   * allocCounter} plus {@code unchargedAllocBytes} (the buffer flush
+   * preserves the sum and allocation limits stay refused), so a stale bit
+   * after a post-arm speculation flip is accounting-invisible. Fibers that
+   * never arm buffering keep the default {@code false} and the legacy
+   * atomic behavior bit-for-bit. Fuel/quantum, slot-selection, and
+   * pin/shrink speculations keep their live handle reads.
+   */
+  boolean singleUnboundedSnap;
 
   /** Flush buffered nursery charges into {@link #allocCounter} while owned. */
   void flushNurseryAlloc() {

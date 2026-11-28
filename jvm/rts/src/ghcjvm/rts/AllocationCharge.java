@@ -140,7 +140,9 @@ public final class AllocationCharge {
     if (f == null) {
       throw new NullPointerException("AllocationCharge.chargeAfterSuccess fiber");
     }
-    if (f.nurseryBufferingActive && RtsSwitchPoints.isSingleFiberUnbounded()) {
+    // See Note [Charge speculation snapshot] in Fiber: the per-charge handle
+    // probe becomes one snapshot-field load (identical totals either way).
+    if (f.nurseryBufferingActive && f.singleUnboundedSnap) {
       // Owner-local fast path: plain accumulation, wraps mod 2^64.
       f.unchargedAllocBytes += bytes;
       return;
