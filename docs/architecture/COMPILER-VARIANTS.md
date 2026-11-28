@@ -10,10 +10,10 @@ descriptions from that module rather than hardcoding ad-hoc strings.
 
 ## Source Trees & Cross-Compiler Principle
 
-There are three distinct compiler source trees:
+There are three distinct compiler source trees (all on the `9.14` series):
 - **`stock`** — unmodified upstream `ghc-9.14`
 - **`stock-stable-ghc`** — `stable-haskell/ghc` (`stable-ghc-9.14` branch)
-- **`ghc-ng`** (*next generation*) — our current latest source in this repository
+- **`ghc-ng-9.14`** (*next generation*, shortened to `ghc-ng` in variant keys) — our current latest source in this repository
 
 All compiler variants below are in principle **cross-compilers** (`host -> target`).
 Even when `host == target` (for example `aarch64-darwin -> aarch64-darwin`), the
@@ -26,12 +26,12 @@ variant key identifies **which source tree, host runtime, and output backend**
 |---|---|---|---|---|
 | `stock` | Stock GHC 9.14 | `stock` (unmodified upstream `ghc-9.14`) | Native (`aarch64-darwin` / `x86_64-linux`) | Native (`-fasm` NCG) |
 | `stock-stable-ghc` | Stock Stable GHC | `stock-stable-ghc` (`stable-haskell/ghc` `stable-ghc-9.14`) | Native (`aarch64-darwin` / `x86_64-linux`) | Native (`-fasm` NCG) |
-| `ghc-ng-ncg` | `ghc-ng` (NCG) | `ghc-ng` (next generation) | Native (`aarch64-darwin`) | Native (`-fasm` NCG) |
-| `ghc-ng-llvm` | `ghc-ng` (LLVM) | `ghc-ng` (next generation) | Native (`aarch64-darwin`) | Native (LLVM) |
-| `temurin-jar` | Temurin (`.jar`) | `ghc-ng` (next generation) | Eclipse Temurin 25 | JVM bytecode (`.jar`) |
-| `temurin-ncg` | Temurin (NCG) | `ghc-ng` (next generation) | Eclipse Temurin 25 | Native (`-fasm` NCG) |
-| `temurin-llvm` | Temurin (LLVM) | `ghc-ng` (next generation) | Eclipse Temurin 25 | Native (LLVM) |
-| `graal-jar` | GraalVM (`.jar`) | `ghc-ng` (next generation) | GraalVM 25 | JVM bytecode (`.jar`) on GraalVM |
+| `ghc-ng-ncg` | `ghc-ng` (NCG) | `ghc-ng-9.14` (next generation) | Native (`aarch64-darwin`) | Native (`-fasm` NCG) |
+| `ghc-ng-llvm` | `ghc-ng` (LLVM) | `ghc-ng-9.14` (next generation) | Native (`aarch64-darwin`) | Native (LLVM) |
+| `temurin-jar` | Temurin (`.jar`) | `ghc-ng-9.14` (next generation) | Eclipse Temurin 25 | JVM bytecode (`.jar`) |
+| `temurin-ncg` | Temurin (NCG) | `ghc-ng-9.14` (next generation) | Eclipse Temurin 25 | Native (`-fasm` NCG) |
+| `temurin-llvm` | Temurin (LLVM) | `ghc-ng-9.14` (next generation) | Eclipse Temurin 25 | Native (LLVM) |
+| `graal-jar` | GraalVM (`.jar`) | `ghc-ng-9.14` (next generation) | GraalVM 25 | JVM bytecode (`.jar`) on GraalVM |
 
 ## Usage Rules
 
