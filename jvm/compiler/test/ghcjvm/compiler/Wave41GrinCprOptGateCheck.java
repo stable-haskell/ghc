@@ -56,13 +56,15 @@ import java.util.Map;
  * <p>Mandatory INV-QUAL-007 {@code +} / {@code -} / regression test triad:
  *
  * <ul>
- *   <li>Regression leg: with both properties unset (the default), the
- *       {@code "default"} pipeline output is byte-identical to the
- *       ten-pass list from before this slice (the exact pre-existing
- *       pass list run explicitly), each gate pass applied alone is a
- *       no-op returning the identical document, and gate-on versus
- *       gate-off evaluation agrees exactly on every executable
- *       fixture.</li>
+ *   <li>Regression leg: with both properties unset (the new default),
+ *       the {@code "default"} pipeline output is byte-identical to the
+ *       explicit promoted pass list (the ten pre-existing passes plus
+ *       the default-on GRIN gate); with the GRIN gate explicitly
+ *       {@code =false} it is byte-identical to the exact ten-pass
+ *       pre-Wave-41 pipeline (the legacy kill-switch); each gate pass
+ *       applied alone while explicitly off is a no-op returning the
+ *       identical document; and gate-on versus gate-off evaluation
+ *       agrees exactly on every executable fixture.</li>
  *   <li>Positive ({@code +}) leg: with each gate enabled, eligible JSTG
  *       patterns rewrite cleanly — a {@code case} scrutinee pointing at
  *       a known constructor value materializes to a direct {@link ConE},
@@ -87,6 +89,7 @@ public final class Wave41GrinCprOptGateCheck {
   public static int run() {
     FAILURES.clear();
     regressionDefaultByteIdentical();
+    regressionExplicitFalseRestoresLegacy();
     regressionGatesOffNoop();
     positiveGrinCaseKnownCon();
     positiveGrinNestedLet();
@@ -427,11 +430,18 @@ public final class Wave41GrinCprOptGateCheck {
 
   // --------------------------------------------- regression leg (gates off)
 
+  /** The promoted default pipeline: the legacy ten passes plus the default-on GRIN gate. */
+  private static List<JstgPass> promotedDefault() {
+    List<JstgPass> passes = new ArrayList<>(preWave41Default());
+    passes.add(JstgOpt.forName("grin-points-to-eval-devirt"));
+    return List.copyOf(passes);
+  }
+
   /**
-   * Regression: with both gates unset, {@code JstgOpt.run(doc,
-   * "default")} is byte-identical (structurally equal) to the exact
-   * ten-pass pre-Wave-41 pipeline, so wiring the gates changes nothing
-   * for default users.
+   * Regression: with both gates unset (the new default), {@code
+   * JstgOpt.run(doc, "default")} is byte-identical (structurally equal)
+   * to the explicit promoted pass list, so the promotion changes
+   * nothing beyond the intended default-on GRIN gate.
    */
   private static void regressionDefaultByteIdentical() {
     Map<String, String> prev = saveProps();
@@ -439,9 +449,32 @@ public final class Wave41GrinCprOptGateCheck {
       clearGates();
       Doc doc = eligibleDoc("W41Regr");
       Doc viaDefault = JstgOpt.run(doc, "default", new OptCtx());
+      Doc viaExplicit = JstgOpt.runPasses(doc, promotedDefault(), new OptCtx());
+      check("w41: default pipeline byte-identical at default",
+          viaDefault.equals(viaExplicit), "default != explicit promoted output");
+    } catch (Throwable e) {
+      check("w41: default pipeline byte-identical at default", false, String.valueOf(e));
+    } finally {
+      restoreProps(prev);
+    }
+  }
+
+  /**
+   * Negative (-) leg: with the promoted GRIN gate explicitly
+   * {@code =false}, {@code JstgOpt.run(doc, "default")} is
+   * byte-identical to the exact ten-pass pre-Wave-41 pipeline, so the
+   * fail-closed kill-switch restores the legacy pipeline.
+   */
+  private static void regressionExplicitFalseRestoresLegacy() {
+    Map<String, String> prev = saveProps();
+    try {
+      System.setProperty(GRIN_PROP, "false");
+      System.clearProperty(CLONE_PROP);
+      Doc doc = eligibleDoc("W41RegrOff");
+      Doc viaDefault = JstgOpt.run(doc, "default", new OptCtx());
       Doc viaExplicit = JstgOpt.runPasses(doc, preWave41Default(), new OptCtx());
       check("w41: default pipeline byte-identical with gates off",
-          viaDefault.equals(viaExplicit), "default != explicit ten-pass output");
+          viaDefault.equals(viaExplicit), "default != legacy ten-pass output");
     } catch (Throwable e) {
       check("w41: default pipeline byte-identical with gates off", false, String.valueOf(e));
     } finally {
@@ -450,14 +483,16 @@ public final class Wave41GrinCprOptGateCheck {
   }
 
   /**
-   * Regression: with both gates unset, applying either gate pass alone
-   * is a no-op returning the identical document (no rewrite, no stats),
-   * so opt-in flags are the only way the new behavior engages.
+   * Regression: with both gates explicitly off, applying either gate
+   * pass alone is a no-op returning the identical document (no rewrite,
+   * no stats), so explicit {@code =false} is the only way to disengage
+   * the promoted behavior.
    */
   private static void regressionGatesOffNoop() {
     Map<String, String> prev = saveProps();
     try {
-      clearGates();
+      System.setProperty(GRIN_PROP, "false");
+      System.setProperty(CLONE_PROP, "false");
       Doc doc = eligibleDoc("W41RegrNoop");
       OptCtx ctx = new OptCtx();
       Doc grinOut = JstgOpt.runPasses(doc,
@@ -635,7 +670,7 @@ public final class Wave41GrinCprOptGateCheck {
   private static void positiveDemandProducerClone() {
     Map<String, String> prev = saveProps();
     try {
-      System.clearProperty(GRIN_PROP);
+      System.setProperty(GRIN_PROP, "false");
       System.setProperty(CLONE_PROP, "true");
       String module = "W41Clone";
       FixtureCtors fx = fixtureCtors(module);

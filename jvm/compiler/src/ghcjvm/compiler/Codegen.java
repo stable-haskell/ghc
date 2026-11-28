@@ -5587,17 +5587,19 @@ final class Codegen {
 
   /**
    * Wave 41 (iso-w41-01) stingy selector-peek gate: {@code
-   * -Dghcjvm.codegen.stingySelectorPeek} (default {@code false} until the
-   * A/B proves it out; per-compilation immutable {@link #stingySelectorPeek}
-   * field below, never a mutable static). Generated code never names this
-   * property; generated code never names compiler properties.
+   * -Dghcjvm.codegen.stingySelectorPeek} (default {@code true} since the
+   * Round-2 promotion; explicit {@code -D...=false} restores the legacy
+   * allocation-site emission. Per-compilation immutable {@link
+   * #stingySelectorPeek} field below, never a mutable static). Generated
+   * code never names this property; generated code never names compiler
+   * properties.
    *
    * <p>See Note [Stingy Allocation-Site Selector Peeking].
    */
   static final String STINGY_SELECTOR_PEEK_PROPERTY = "ghcjvm.codegen.stingySelectorPeek";
 
   static boolean stingySelectorPeekEnabled() {
-    return Boolean.parseBoolean(System.getProperty(STINGY_SELECTOR_PEEK_PROPERTY, "false"));
+    return Boolean.parseBoolean(System.getProperty(STINGY_SELECTOR_PEEK_PROPERTY, "true"));
   }
 
   /**
@@ -11110,7 +11112,8 @@ final class Codegen {
    * Thunk.selectorPeek} (multi-constructor) so the caller stays a single
    * {@code INVOKESTATIC} site (~12-18 bytes) instead of 60+ bytes of inline
    * {@code instanceof} / {@code checkcast} / {@code getfield} / {@code new}
-   * (the `higher-order-pap:fusion` `FreqInlineSize=325B` cliff). The fast
+   * (a hot caller's `FreqInlineSize=325B` cliff; the canonical witness is
+   * pinned in the Wave-41 promotion triad). The fast
    * path stores the projected field directly with zero allocation; the slow
    * path allocates lazily exactly like the flag-off compilation (the
    * integrated legacy {@code Thunk.selector} fallback inside {@code

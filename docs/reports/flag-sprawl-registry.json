@@ -17156,19 +17156,19 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 25700,
+          "line": 25702,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 27176,
+          "line": 27178,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30970,
+          "line": 30972,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -18301,24 +18301,24 @@
       "test_refs": 13,
       "override_refs": 13,
       "hot_reads": 2,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5614",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5616",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5605,
+          "line": 5607,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5614,
+          "line": 5616,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5617,
+          "line": 5619,
           "role": "read",
           "detail": "parseBoolean(getProperty)=false"
         },
@@ -18422,8 +18422,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 15,
-      "override_refs": 17,
+      "test_refs": 17,
+      "override_refs": 19,
       "hot_reads": 2,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/DemandProducerCloningPass.java:95",
       "values_seen": [],
@@ -18448,7 +18448,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 58,
+          "line": 59,
           "role": "override",
           "detail": "-D=true}.</li>"
         },
@@ -18472,73 +18472,85 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 122,
+          "line": 125,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 127,
+          "line": 130,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 143,
+          "line": 146,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 540,
+          "line": 472,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 590,
-          "role": "override",
-          "detail": "clearProperty"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 639,
+          "line": 495,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 746,
-          "role": "override",
-          "detail": "setProperty"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 802,
-          "role": "override",
-          "detail": "setProperty"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 885,
-          "role": "override",
-          "detail": "setProperty"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 1044,
+          "line": 575,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 1081,
+          "line": 625,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 1143,
+          "line": 674,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
+          "line": 781,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
+          "line": 837,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
+          "line": 920,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
+          "line": 1079,
+          "role": "override",
+          "detail": "clearProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
+          "line": 1116,
+          "role": "override",
+          "detail": "clearProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
+          "line": 1178,
           "role": "override",
           "detail": "clearProperty"
         },
@@ -18582,12 +18594,12 @@
       "name": "ghcjvm.codegen.grinPointsToEvalDevirt",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
-      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'false') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "false",
+      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'true') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "true",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 15,
-      "override_refs": 17,
+      "test_refs": 18,
+      "override_refs": 20,
       "hot_reads": 2,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/GrinPointsToEvalDevirtPass.java:79",
       "values_seen": [],
@@ -18608,13 +18620,13 @@
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/GrinPointsToEvalDevirtPass.java",
           "line": 89,
           "role": "read",
-          "detail": "parseBoolean(getProperty)=false"
+          "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
           "line": 56,
           "role": "override",
-          "detail": "-D=true}.</li>"
+          "detail": "-D=false}"
         },
         {
           "file": "scripts/run_ab_reeval.py",
@@ -18636,73 +18648,85 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 121,
+          "line": 124,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 126,
+          "line": 129,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 142,
+          "line": 145,
           "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 539,
+          "line": 471,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 589,
+          "line": 494,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 638,
-          "role": "override",
-          "detail": "clearProperty"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 745,
+          "line": 574,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 801,
+          "line": 624,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 884,
+          "line": 673,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 1043,
+          "line": 780,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 1080,
+          "line": 836,
           "role": "override",
           "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
-          "line": 1142,
+          "line": 919,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
+          "line": 1078,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
+          "line": 1115,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
+          "line": 1177,
           "role": "override",
           "detail": "setProperty"
         },
@@ -18717,6 +18741,12 @@
           "line": 769,
           "role": "override",
           "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_perf_w41_promo_triad.py",
+          "line": 17,
+          "role": "override",
+          "detail": "-Dflag"
         }
       ]
     },
@@ -18852,7 +18882,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 21079,
+          "line": 21081,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -20018,7 +20048,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 11525,
+          "line": 11527,
           "role": "override",
           "detail": "-D=false"
         },
@@ -20042,13 +20072,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 429,
+          "line": 430,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 491,
+          "line": 492,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -20196,7 +20226,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 11501,
+          "line": 11503,
           "role": "override",
           "detail": "-D=false."
         },
@@ -20308,14 +20338,14 @@
       "name": "ghcjvm.codegen.stingySelectorPeek",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
-      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'false') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "false",
+      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'true') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "true",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 2,
-      "override_refs": 5,
+      "test_refs": 3,
+      "override_refs": 6,
       "hot_reads": 2,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5597",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5599",
       "values_seen": [],
       "defining": [
         {
@@ -20326,15 +20356,15 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5597,
+          "line": 5599,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5600,
+          "line": 5602,
           "role": "read",
-          "detail": "parseBoolean(getProperty)=false"
+          "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "scripts/run_ab_reeval.py",
@@ -20359,6 +20389,12 @@
           "line": 508,
           "role": "override",
           "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_perf_w41_promo_triad.py",
+          "line": 10,
+          "role": "override",
+          "detail": "-Dflag"
         }
       ]
     },
@@ -20460,7 +20496,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6519,
+          "line": 6521,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -20731,24 +20767,24 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5829",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5831",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5819,
+          "line": 5821,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5826,
+          "line": 5828,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5829,
+          "line": 5831,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -21878,7 +21914,7 @@
       "default": "false",
       "production_reads": 2,
       "production_mentions": 0,
-      "test_refs": 8,
+      "test_refs": 9,
       "override_refs": 16,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Dispatcher.java:911",
@@ -21997,6 +22033,12 @@
           "line": 766,
           "role": "override",
           "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_perf_w41_promo_triad.py",
+          "line": 120,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
         }
       ]
     },
@@ -22522,7 +22564,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5823,
+          "line": 5825,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -23560,7 +23602,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 10641,
+          "line": 10643,
           "role": "override",
           "detail": "-D=false."
         },
@@ -23757,18 +23799,18 @@
       "test_refs": 14,
       "override_refs": 13,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:24254",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:24256",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24249,
+          "line": 24251,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24254,
+          "line": 24256,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -24864,13 +24906,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 430,
+          "line": 431,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 492,
+          "line": 493,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -25905,18 +25947,18 @@
       "test_refs": 20,
       "override_refs": 24,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:30399",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:30401",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30395,
+          "line": 30397,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30399,
+          "line": 30401,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -25946,7 +25988,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 138,
+          "line": 139,
           "role": "override",
           "detail": "-D=true"
         },

@@ -75,7 +75,7 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
   public static final String NAME = "grin-points-to-eval-devirt";
 
-  /** System property gating this pass; default {@code false}. */
+  /** System property gating this pass; default {@code true} since the Round-2 promotion. */
   public static final String PROPERTY = "ghcjvm.codegen.grinPointsToEvalDevirt";
 
   /** Rule name for a devirtualized case scrutinee. */
@@ -84,9 +84,9 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
   /** Maximum points-to chain links followed (cycle/depth guard). */
   private static final int MAX_RESOLVE_DEPTH = 64;
 
-  /** True when the opt-in system property is set. */
+  /** True when the gate is on: default-on since the Round-2 promotion, explicit {@code =false} opts out. */
   public static boolean isEnabled() {
-    return Boolean.parseBoolean(System.getProperty(PROPERTY, "false"));
+    return Boolean.parseBoolean(System.getProperty(PROPERTY, "true"));
   }
 
   @Override

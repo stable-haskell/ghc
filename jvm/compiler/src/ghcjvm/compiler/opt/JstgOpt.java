@@ -42,20 +42,21 @@ import java.util.Set;
  * document identically; {@code "default"} runs
  * {@code [char-builder-sink, peephole-licm, counted-array-loop,
  * stream-fold, peephole-licm, result-wrapped-tmc, constructor-specialize,
- * known-hof-specialize, demand-thunk-elision, lambda-lift]} plus the
- * Wave 41 opt-in gates below when their system properties are set;
- * otherwise a comma-separated pass list.
+ * known-hof-specialize, demand-thunk-elision, lambda-lift]} plus
+ * {@code grin-points-to-eval-devirt} (iso-w41-05, default-on since the
+ * Round-2 promotion) and the Wave 41 opt-in gate below when its system
+ * property is set; otherwise a comma-separated pass list.
  * Unknown names fail closed with {@link IllegalArgumentException}. With
  * {@link OptCtx#lintEnabled()}, {@link JstgVerify} runs before pass 0 and
  * after every pass, attributing the exact offending pass.
  *
- * <p>Wave 41 opt-in gates (both default {@code false}; when unset the
- * default pipeline is byte-identical to the ten-pass list above):
+ * <p>Wave 41 gates:
  * <ul>
- *   <li>{@code "grin-points-to-eval-devirt"} (iso-w41-05) behind
- *       {@code -Dghcjvm.codegen.grinPointsToEvalDevirt=true}.</li>
- *   <li>{@code "demand-producer-clone"} (iso-w41-06) behind
- *       {@code -Dghcjvm.codegen.demandProducerCloning=true}.</li>
+ *   <li>{@code "grin-points-to-eval-devirt"} (iso-w41-05, default {@code
+ *       true}; explicit {@code -Dghcjvm.codegen.grinPointsToEvalDevirt=false}
+ *       restores the ten-pass legacy pipeline).</li>
+ *   <li>{@code "demand-producer-clone"} (iso-w41-06, default {@code false})
+ *       behind {@code -Dghcjvm.codegen.demandProducerCloning=true}.</li>
  * </ul>
  *
  * <p>Per-binding 2.3-draft {@link OptFacts} are carried across passes on
@@ -142,10 +143,10 @@ public final class JstgOpt {
       // shapes as before (its pinned either-right-tuple-tmc site is
       // unaffected) while Either/Tuple2 case trees are floated and reduced
       // on TMC-settled input before HOF specialization and lambda lifting.
-      // Wave 41: the two opt-in gates below run AFTER LambdaLiftPass so
-      // they see flat top-level producers; each pass re-checks its own
-      // system property and returns the input identically when unset, so
-      // the default pipeline stays byte-identical with both gates off.
+      // Wave 41: the gates below run AFTER LambdaLiftPass so they see
+      // flat top-level producers; each pass re-checks its own system
+      // property and returns the input identically when off, so explicit
+      // =false restores the ten-pass legacy pipeline byte-identically.
       List<JstgPass> passes = new ArrayList<>(List.of(new CharBuilderSinkPass(),
           new PeepholeLicmPass(), new CountedArrayLoopPass(), new StreamFoldFusionPass(),
           new PeepholeLicmPass(), new ResultWrappedTmcPass(),
