@@ -39,7 +39,9 @@ Report schema: each suite JSON carries the exact Wave-4
 ``classification``, ``timed_out``, ``reproducer``) so existing
 dashboards keep parsing, plus ``source_sha256``, ``origin``
 (``upstream`` for real ``--source`` suites, ``probe`` for the built-in
-corpus), ``profile``, and ``suite_type``.
+corpus), ``profile``, ``suite_type``, and ``skip_count`` (skipped-test
+evidence lines, never folded into ``pass_count``; ``pass`` receipts
+additionally require both legs at exit 0 with ``fail_count == 0``).
 
 Only ``exitcode-stdio-1.0`` suites run differentially (mirroring
 ``StackageDiffTriage.pruneUnsupported``); anything else is refused by
@@ -154,6 +156,23 @@ SEED_ENV_NAMES = (
     "HUNIT_SEED",
     "GHC_RTS_SEED",
 )
+
+# Note [Wave-6 skip accounting]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Framework skip evidence must be surfaced, never swallowed: a suite
+# that skips platform-specific tests on both legs still agrees, but
+# the receipt must say so via ``skip_count`` instead of folding the
+# skipped tests into ``pass_count``. Only whole-token evidence counts
+# (``skip`` / ``skipped`` / ``skips`` / ``pending``, case-insensitive,
+# surrounding punctuation stripped), so incidentals such as
+# ``skipping`` or ``depending`` never inflate the count. Digest lines
+# (``w6-...``) carry no such token and hash to ``skip_count == 0``.
+SKIP_COUNT_TOKENS = frozenset({
+    "skip",
+    "skipped",
+    "skips",
+    "pending",
+})
 
 # ``runLeg`` appends these argv flags to every suite binary (mirrors
 # ``StackageTestRunner.runLeg``); the seeded probe var pins the
@@ -331,6 +350,27 @@ def parse_framework_summary(exit_code: int, output: str) -> tuple[int, int]:
     if exit_code == 0:
         return (1, 0)
     return (0, 1)
+
+
+def parse_skip_count(output: str) -> int:
+    """Count skipped-test evidence lines (never folded into passes).
+
+    One per result line carrying a whole-token skip marker (see Note
+    [Wave-6 skip accounting]): tasty ``OK (skipped: reason)`` lines,
+    hspec ``# PENDING`` lines, and ``N skipped`` / ``N pending``
+    summary words. Summary totals (``All 12 tests passed``) keep their
+    parsed ``pass_count``; the skipped tests are reported separately
+    via ``skip_count`` so a fully-skipped suite can never masquerade
+    as ``(N, 0)`` passes.
+    """
+    count = 0
+    for line in output.splitlines():
+        for word in line.split():
+            core = word.strip("().,;:[]\"'").lower()
+            if core in SKIP_COUNT_TOKENS:
+                count += 1
+                break
+    return count
 
 
 def _has_any(markers: tuple[str, ...], text: str) -> bool:
@@ -875,10 +915,22 @@ def run_suite(package: str, suite: str, source: Path, native_ghc: str,
     Returns ``(doc, exit_code)``: 0 when the legs agree byte-identically
     (``pass``), 1 when they diverge or a leg fails to build (report
     still written, fail closed). Raises ``FileNotFoundError`` when the
-    source is missing -- a harness error with no report and no pass.
-    ``ghc_opts`` (a real suite's documented ``default-extensions`` /
-    ``ghc-options``) is passed identically to both leg compiles.
+    source is missing -- a harness error with no report and no pass --
+    and ``ValueError`` when ``seed`` is empty: an unseeded run must
+    never claim seeded stdout/exit parity. ``ghc_opts`` (a real suite's
+    documented ``default-extensions`` / ``ghc-options``) is passed
+    identically to both leg compiles.
+
+    Pass integrity (zero fabricated passes): ``pass`` additionally
+    requires both legs at exit code 0 and ``fail_count == 0`` on the
+    counted leg, so identically-failing legs bucket ``output-diff``
+    with a reproducer instead of a pass. Skipped tests are surfaced
+    via ``skip_count`` (see Note [Wave-6 skip accounting]), never
+    folded into ``pass_count``.
     """
+    if not seed:
+        raise ValueError("refusing unseeded differential run for %s:%s"
+                         % (package, suite))
     if not source.is_file():
         raise FileNotFoundError("suite source missing: %s" % source)
     digest = sha256_file(source)
@@ -926,13 +978,22 @@ def run_suite(package: str, suite: str, source: Path, native_ghc: str,
                      or target_leg.get("timed_out"))
     if native_cc["ok"] and not target_cc["ok"]:
         counts = native_summary
+        count_input = (native_leg["stdout"] + "\n"
+                       + native_leg["stderr"])
         hash_input = native_leg["stdout"]
     elif target_cc["ok"]:
         counts = target_summary
+        count_input = (target_leg["stdout"] + "\n"
+                       + target_leg["stderr"])
         hash_input = target_leg["stdout"]
     else:
         counts = (0, 0)
+        count_input = ""
         hash_input = ""
+    skip_count = parse_skip_count(count_input)
+    if (classification == "pass"
+            and (native_rc != 0 or target_rc != 0 or counts[1] > 0)):
+        classification = "output-diff"
     doc = {
         "package": package,
         "suite": suite,
@@ -940,6 +1001,7 @@ def run_suite(package: str, suite: str, source: Path, native_ghc: str,
         "target_rc": target_rc,
         "pass_count": counts[0],
         "fail_count": counts[1],
+        "skip_count": skip_count,
         "stdout_hash": sha256_text(normalize_output(hash_input)),
         "classification": classification,
         "timed_out": timed_out,
@@ -999,6 +1061,18 @@ def check_report_dir(report_dir: Path) -> list[str]:
         suites[key] = doc
         if doc["classification"] != "pass" and not doc["reproducer"]:
             problems.append("missing:reproducer:%s" % key)
+        if "skip_count" in doc and (
+                isinstance(doc["skip_count"], bool)
+                or not isinstance(doc["skip_count"], int)
+                or doc["skip_count"] < 0):
+            problems.append("bad-suite:%s:skip_count-not-nonneg-int"
+                            % path.name)
+        # Zero fabricated passes: a receipt claiming ``pass`` must
+        # carry both legs at exit 0, zero failures, and no timeout.
+        if doc["classification"] == "pass" and (
+                doc["native_rc"] != 0 or doc["target_rc"] != 0
+                or doc["fail_count"] != 0 or doc["timed_out"]):
+            problems.append("bad-suite:%s:fabricated-pass" % path.name)
     if not found:
         return problems + ["missing:suites"]
     wave_path = report_dir / "w6-wave.json"
@@ -1059,7 +1133,7 @@ def run_wave(probe_dir: Path, work: Path, report_dir: Path, native_ghc: str,
                 work / ("%s-%s" % (package, suite)), report_dir, seed,
                 timeout_secs, compile_timeout_secs, profile=profile,
                 origin=origin, ghc_opts=ghc_opts)
-        except FileNotFoundError as exc:
+        except (FileNotFoundError, ValueError) as exc:
             return ({"error": str(exc)}, 2)
         worst = max(worst, code)
     docs: dict[str, dict] = {}
@@ -1162,7 +1236,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.timeout, args.compile_timeout,
                 profile=args.profile, origin=args.origin,
                 ghc_opts=args.ghc_opt or ())
-        except FileNotFoundError as exc:
+        except (FileNotFoundError, ValueError) as exc:
             print("harness-error: %s" % exc)
             return 2
         for problem in check_report_dir(args.report_dir):
