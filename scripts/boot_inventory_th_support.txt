@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# boot_inventory_th_support.txt: pinned Template-Haskell boot-inventory gap set.
+#
+# The 207-document boot snapshot is Hello-closure derived
+# (``prepare-demo-stage``: 204 hello-keepalive docs + 3 System extras), so no
+# Template-Haskell support module is listed and ``refresh_boot_archive.py``
+# never staged one (it only re-exports already-listed docs). The th/ link
+# cluster needs exactly these five modules beyond the core snapshot,
+# dependency order (``TH.Lib``/``TH.Lift`` import ``TH.Syntax``), each with
+# the live-audited (``-O2`` frontend) test that pulls it in:
+#
+#   GHC.Internal.TH.Syntax               -- TH_overloaded_csp, TH_overloaded_extract, T24081/TH
+#   GHC.Internal.TH.Lib                  -- TH_overloaded_extract, T24081/TH
+#   GHC.Internal.TH.Lift                 -- TH_overloaded_csp
+#   GHC.Internal.Control.Monad.IO.Class  -- T24081/TH
+#   Data.Array.Byte                      -- Lift_ByteArray
+#
+# ``--stage-th-support`` reads this list; every row must be a well-formed
+# dotted module stem, unique, in staging (dependency) order. Blank lines and
+# ``#`` comments are ignored.
+GHC.Internal.TH.Syntax
+GHC.Internal.TH.Lib
+GHC.Internal.TH.Lift
+GHC.Internal.Control.Monad.IO.Class
+Data.Array.Byte

@@ -25,7 +25,8 @@ Usage::
         --writer-version VER --producer reference-java-bootstrap|native \\
         --producer-receipt-sha256 64HEX --feature-sha256 64HEX \\
         --producer-input name=sha [--producer-input name=sha ...] \\
-        [--license name=sha ...] --profile-key key=value [...] --out manifest.json
+        [--license name=sha ...] --profile-key key=value [...]
+    [--expect-module Mod.Name ...] --out manifest.json
 
 Behavior: docs rows (``path`` + ``sha256``, index order preserved) are read from
 the bootlib index JSON; archive classes (``*.class``) and Linker metadata
@@ -36,13 +37,15 @@ unique, exact both-directions stem pairing); exactly one non-class entry
 (including ``META-INF/ghcjvm/`` receipts, duplicates, directory entries)
 refuses; licenses are sorted by name with unique names; producer inputs must be
 exactly ``{compiler.jar, rts.jar, bcprov.jar}`` (sorted by name, unique);
-profile is a string-pair object; toolchain is ``{ghc_version, jdk_profile}``.
-Any malformed input, empty docs, or inventory violation refuses loudly
-(exit 2, stderr) and writes nothing. Output is deterministic canonical JSON
-(sorted keys at every level, no whitespace, no trailing newline, atomic
-write): exactly the contract the Java discovery reader
-(``ghcjvm.rts.Json``) parses, which refuses whitespace, unsorted keys,
-and non-canonical escapes.
+profile is a string-pair object; toolchain is ``{ghc_version, jdk_profile}``;
+each ``--expect-module`` stem (e.g. a staged boot-inventory module) must be
+present as an index doc stem (``<Stem>.jstg.json`` basename), duplicates
+refuse. Any malformed input, empty docs, missing expected module, or
+inventory violation refuses loudly (exit 2, stderr) and writes nothing.
+Output is deterministic canonical JSON (sorted keys at every level,
+no whitespace, no trailing newline, atomic write): exactly the contract
+the Java discovery reader (``ghcjvm.rts.Json``) parses, which refuses
+whitespace, unsorted keys, and non-canonical escapes.
 """
 
 from __future__ import annotations
@@ -334,6 +337,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--license", dest="licenses", action="append", default=[])
     parser.add_argument("--producer-input", dest="producer_inputs", action="append", default=[])
     parser.add_argument("--profile-key", dest="profile_keys", action="append", default=[])
+    parser.add_argument("--expect-module", dest="expect_modules", action="append", default=[])
     parser.add_argument("--out", required=True)
     return parser
 
@@ -357,6 +361,26 @@ def main(argv: list[str] | None = None) -> int:
     docs = read_doc_rows(index_json)
     classes, links = list_archive_inventory(archive)
     producer_inputs = parse_producer_inputs(args.producer_inputs)
+
+    # Coverage gate for staged boot-inventory classes: every expected
+    # module stem must be present as an index doc stem.
+    doc_stems = {
+        (path.rsplit("/", 1)[-1][:-len(".jstg.json")]
+         if path.endswith(".jstg.json") else path.rsplit("/", 1)[-1])
+        for path, _ in docs
+    }
+    seen_expected: set[str] = set()
+    for stem in args.expect_modules:
+        if not stem or "\0" in stem:
+            refuse(f"--expect-module must name a non-empty NUL-free stem (got {stem!r})")
+        if stem in seen_expected:
+            refuse(f"--expect-module holds a duplicate stem {stem!r}")
+        seen_expected.add(stem)
+        if stem not in doc_stems:
+            refuse(
+                f"--expect-module {stem!r} is absent from the index docs "
+                "(staged inventory missing from the snapshot)"
+            )
 
     licenses: list[tuple[str, str]] = []
     for raw in args.licenses:

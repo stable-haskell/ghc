@@ -23,6 +23,18 @@ rebuild with byte-identical behavior.
 Wave 30F: `--o2-unfoldings` selects the Hadrian-equivalent `-O2`
 cross-module unfolding set for `--reexport-docs` and records the full
 `-O2 ...` `frontend_flags` the same way.
+
+Boot-inventory staging: the snapshot is Hello-closure derived (204 + 3 =
+207 docs), so Template-Haskell support modules
+(`GHC.Internal.TH.Syntax`/`TH.Lib`/`TH.Lift`,
+`GHC.Internal.Control.Monad.IO.Class`, `Data.Array.Byte`) are absent and
+`--reexport-docs` alone can never add them (it only re-exports listed
+docs). `--stage-th-support` (pinned `scripts/boot_inventory_th_support.txt`),
+`--stage-list`, and `--stage-module` export the named modules from pinned
+source with the built frontend, append them to `bootlib.index.json` in
+staging order, and record `inventory_classes` in the manifest profile.
+Without any staging flag the refresh stays a fast bytecode-only rebuild
+with byte-identical behavior.
 """
 from __future__ import annotations
 
@@ -30,6 +42,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -81,6 +94,99 @@ GHC_ROOT_ENV = "GHC_JVM_GHC_ROOT"
 #: Candidate library dirs (in order) under the GHC source root when
 #: resolving a boot doc stem to its defining ``.hs`` source.
 GHC_LIB_DIRS = ("libraries/ghc-internal", "libraries/ghc-bignum", "libraries/base")
+
+#: Pinned Template-Haskell boot-inventory gap set: the exact five modules
+#: the th/ link cluster needs beyond the Hello-closure core snapshot
+#: (dependency order: TH.Lib/TH.Lift import TH.Syntax). Single source of
+#: truth is the sibling inventory list; this tuple only mirrors it for
+#: error messages. ``--stage-th-support`` reads the list file.
+TH_SUPPORT_INVENTORY = ROOT / "scripts" / "boot_inventory_th_support.txt"
+
+#: Boot-inventory classes: ``core`` (listed in the snapshot before
+#: staging), ``th-support`` (the pinned TH gap set), ``extra`` (explicitly
+#: staged but in neither pinned set).
+BOOT_CLASS_CORE = "core"
+BOOT_CLASS_TH_SUPPORT = "th-support"
+BOOT_CLASS_EXTRA = "extra"
+
+#: Well-formed dotted module stem (``GHC.Internal.TH.Syntax``).
+STEM_RE = re.compile(r"[A-Za-z][A-Za-z0-9_']*(?:\.[A-Za-z][A-Za-z0-9_']*)+")
+
+#: Unit id per source library dir (``-this-unit-id`` for staged exports).
+UNIT_FOR_LIB = {
+    "libraries/ghc-internal": "ghc-internal",
+    "libraries/ghc-bignum": "ghc-bignum",
+    "libraries/base": "base",
+}
+
+
+def doc_stem(doc_name: str) -> str:
+    """Index doc name to module stem: ``X.jstg.json`` -> ``X``."""
+    if doc_name.endswith(".jstg.json"):
+        return doc_name[: -len(".jstg.json")]
+    return doc_name
+
+
+def check_module_stem(stem: str, flag: str) -> str:
+    """Fail closed on a malformed staged module stem."""
+    if not STEM_RE.fullmatch(stem):
+        raise SystemExit(
+            f"refresh_boot_archive: {flag} holds a malformed module stem {stem!r} "
+            "(want Dotted.Module.Stem)"
+        )
+    return stem
+
+
+def load_inventory_list(path: Path) -> list[str]:
+    """Read a boot-inventory list: ordered unique well-formed stems.
+
+    Blank lines and ``#`` comments are ignored. Refuses loudly on a
+    missing file, an empty list, a malformed stem, or a duplicate: a
+    staging plan built from a corrupt list must never mint an index.
+    """
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        raise SystemExit(
+            f"refresh_boot_archive: inventory list unreadable: {path}: {exc}"
+        )
+    stems: list[str] = []
+    for line in lines:
+        text = line.split("#", 1)[0].strip()
+        if not text:
+            continue
+        check_module_stem(text, f"--stage-list {path}")
+        if text in stems:
+            raise SystemExit(
+                f"refresh_boot_archive: inventory list {path} "
+                f"holds a duplicate stem {text!r}"
+            )
+        stems.append(text)
+    if not stems:
+        raise SystemExit(
+            f"refresh_boot_archive: inventory list {path} is empty; "
+            "refusing an empty staging plan"
+        )
+    return stems
+
+
+def classify_boot_module(
+    stem: str, *, core_stems: set[str], th_stems: set[str]
+) -> str:
+    """Inventory class of a module stem: core, th-support, or extra."""
+    if stem in core_stems:
+        return BOOT_CLASS_CORE
+    if stem in th_stems:
+        return BOOT_CLASS_TH_SUPPORT
+    return BOOT_CLASS_EXTRA
+
+
+def plan_staging(
+    index_stems: set[str], wanted: list[str]
+) -> tuple[list[str], list[str]]:
+    """Split a wanted staging list into (present, absent), order kept."""
+    return ([m for m in wanted if m in index_stems],
+            [m for m in wanted if m not in index_stems])
 
 
 def frontend_flags(cotune: bool, *, o2_unfoldings: bool = False) -> list[str]:
@@ -175,19 +281,283 @@ def resolve_doc_source(ghc_root: Path, doc: Path) -> tuple[Path, Path]:
     """Map a boot doc to its defining ``.hs`` source: ``<Stem>.jstg.json`` in
     dependency (index) order resolves ``A.B.C`` to ``A/B/C.hs`` under the
     first candidate library dir that holds it. Returns ``(source, srcdir)``
-    with ``srcdir`` the ``-i`` root. Refuses loudly on no match."""
-    stem = doc.name
-    if stem.endswith(".jstg.json"):
-        stem = stem[: -len(".jstg.json")]
+    with ``srcdir`` the ``-i`` root. Refuses loudly on no match.
+
+    The pinned 9.14 tree lays ``ghc-internal``/``base`` sources under a
+    ``src/`` subdir, so each library dir is probed flat (built-tree
+    layout) first and then under ``src/`` (raw-tree layout); the returned
+    ``srcdir`` is the directory that actually holds the module tree, which
+    is what ``-i`` needs. Generated-only modules (e.g. the in-snapshot
+    ``GHC.Internal.Prim``, which exists only under the oracle's
+    ``stage2`` build dir) have no raw-tree source: re-exporting them needs
+    the staging path below, which consults the generated dirs first.
+    """
+    stem = doc_stem(doc.name)
     rel = Path(stem.replace(".", "/") + ".hs")
     for lib in GHC_LIB_DIRS:
-        cand = ghc_root / lib / rel
-        if cand.is_file():
-            return cand, ghc_root / lib
+        flat = ghc_root / lib / rel
+        if flat.is_file():
+            return flat, ghc_root / lib
+    for lib in GHC_LIB_DIRS:
+        nested = ghc_root / lib / "src" / rel
+        if nested.is_file():
+            return nested, ghc_root / lib / "src"
     raise SystemExit(
         f"refresh_boot_archive: no .hs source for boot doc {doc.name} "
+        f"under {ghc_root} ({list(GHC_LIB_DIRS)} with src/ fallback)"
+    )
+
+
+def resolve_frontend(explicit: str | None, repo_root: Path) -> Path:
+    """Built frontend binary for staging exports (explicit ``--frontend``
+    or ``<root>/.build/frontend/bin/ghc-jvm-frontend``)."""
+    raw = explicit or str(repo_root / ".build" / "frontend" / "bin" / "ghc-jvm-frontend")
+    exe = Path(raw)
+    if not exe.is_file() or not os.access(exe, os.X_OK):
+        raise SystemExit(
+            f"refresh_boot_archive: staging needs the built frontend binary: {exe} "
+            "(make frontend, or pass --frontend)"
+        )
+    return exe
+
+
+def find_unit_gen_build(oracle: Path, unit: str) -> Path:
+    """Locate a unit's generated build dir under the oracle: exactly one
+    ``stage2/build/host/<triple>/<unit>-<ver>/build`` match, else refuse."""
+    host_dir = oracle / "stage2" / "build" / "host"
+    if not host_dir.is_dir():
+        raise SystemExit(
+            f"refresh_boot_archive: no stage2 build tree under {oracle} "
+            "(staging needs the pinned 9.14 oracle with its build tree)"
+        )
+    triples = sorted(p for p in host_dir.iterdir() if p.is_dir())
+    if len(triples) != 1:
+        raise SystemExit(
+            f"refresh_boot_archive: want exactly one stage2 host triple "
+            f"under {host_dir} (got {[p.name for p in triples]})"
+        )
+    cands = sorted((triples[0] / f"{unit}-*").parent.glob(f"{unit}-*/build"))
+    cands = [p for p in cands if p.is_dir()]
+    if len(cands) != 1:
+        raise SystemExit(
+            f"refresh_boot_archive: want exactly one {unit}-*/build dir "
+            f"under {triples[0]} (got {[str(p) for p in cands]})"
+        )
+    return cands[0]
+
+
+def locate_stage_module(
+    ghc_root: Path, gen_dirs: dict[str, Path], stem: str
+) -> tuple[Path, Path, str, str]:
+    """Locate a staged module's source, generated-first.
+
+    Probes each candidate library dir for a generated ``<Stem>.hs`` under
+    its unit ``gen_dirs`` entry first (preprocessed ``.hsc`` output lives
+    only there), then the pinned raw-tree ``src/`` source, then the flat
+    built-tree source. Returns ``(source, srcdir, unit, origin)`` with
+    ``srcdir`` the ``-i`` root. A ``.hsc`` source with no generated ``.hs``
+    refuses loudly (never hand-synthesize); no match refuses loudly.
+    """
+    check_module_stem(stem, "--stage-module")
+    rel = stem.replace(".", "/")
+    for lib in GHC_LIB_DIRS:
+        gen = gen_dirs.get(lib)
+        if gen is not None:
+            gen_hs = gen / (rel + ".hs")
+            if gen_hs.is_file():
+                return gen_hs, gen, UNIT_FOR_LIB[lib], "generated"
+    for lib in GHC_LIB_DIRS:
+        src_hs = ghc_root / lib / "src" / (rel + ".hs")
+        if src_hs.is_file():
+            return src_hs, ghc_root / lib / "src", UNIT_FOR_LIB[lib], "source"
+    for lib in GHC_LIB_DIRS:
+        flat_hs = ghc_root / lib / (rel + ".hs")
+        if flat_hs.is_file():
+            return flat_hs, ghc_root / lib, UNIT_FOR_LIB[lib], "source"
+    for lib in GHC_LIB_DIRS:
+        if (ghc_root / lib / "src" / (rel + ".hsc")).is_file() or (
+            ghc_root / lib / (rel + ".hsc")
+        ).is_file():
+            raise SystemExit(
+                f"refresh_boot_archive: staged module {stem!r} is a .hsc source "
+                "with no preprocessed .hs in the oracle generated build dir "
+                "(refusing to hand-synthesize)"
+            )
+    raise SystemExit(
+        f"refresh_boot_archive: no .hs source for staged module {stem!r} "
         f"under {ghc_root} ({list(GHC_LIB_DIRS)})"
     )
+
+
+def stage_unit_argv(
+    *,
+    frontend: Path,
+    ghc_libdir: Path,
+    jstg_out: Path,
+    outputdir: Path,
+    unit: str,
+    gen_build: Path,
+    src_dirs: list[Path],
+    rts_include: Path,
+    cabal_macros: Path,
+    flags: list[str],
+    targets: list[Path],
+) -> list[str]:
+    """Frontend argv for one staged unit export.
+
+    Mirrors the retained fd1 recipe owned by
+    ``scripts/jarhello_case_export.py`` (``extra_frontend_flags``):
+    generated-first ``-i`` dirs, pinned language flags, unit
+    ``cabal_macros.h`` forced via ``-optP``. Proven shapes: the
+    ``ghc-internal`` set carries ``-DBIGNUM_NATIVE`` plus the unit and
+    generated include dirs; the ``base`` set is the same shape without
+    them (only existing dirs are passed ``-I``).
+    """
+    include_argv: list[str] = []
+    if unit == "ghc-internal":
+        for src_dir in src_dirs:
+            src_include = src_dir.parent / "include"
+            if src_include.is_dir() and (
+                "-I" + os.path.abspath(src_include)
+            ) not in include_argv:
+                include_argv += ["-I" + os.path.abspath(src_include)]
+        gen_include = gen_build / "include"
+        if gen_include.is_dir():
+            include_argv += ["-I" + os.path.abspath(gen_include)]
+    include_argv += ["-I" + os.path.abspath(rts_include)]
+    argv = [
+        str(frontend),
+        "--ghc-libdir",
+        str(ghc_libdir),
+        "--jstg-out",
+        str(jstg_out),
+        *flags,
+        "-no-link",
+        "-this-unit-id",
+        unit,
+        "-i" + os.path.abspath(gen_build),
+        *["-i" + os.path.abspath(d) for d in src_dirs],
+        "-i" + os.path.abspath(gen_build / "autogen"),
+        "-XHaskell2010",
+        "-XNoImplicitPrelude",
+        "-Wcompat",
+        "-Wnoncanonical-monad-instances",
+    ]
+    if unit == "ghc-internal":
+        argv += ["-DBIGNUM_NATIVE"]
+    argv += [
+        *include_argv,
+        "-optP-include",
+        "-optP" + os.path.abspath(cabal_macros),
+        "-outputdir",
+        str(outputdir),
+        *[str(t) for t in targets],
+    ]
+    return argv
+
+
+def export_staged_docs(
+    *,
+    frontend: Path,
+    ghc_bin: Path,
+    ghc_root: Path,
+    out_dir: Path,
+    stems: list[str],
+    flags: list[str],
+    log_dir: Path,
+) -> dict[str, Path]:
+    """Export absent snapshot modules with the built frontend.
+
+    Groups stems by owning unit, runs one frontend export per unit (each
+    export emits its unit home closure; only the wanted stems are
+    collected), and checks every collected doc parses as JSON carrying the
+    wanted ``module`` name. Returns ``{doc_name: doc_path}`` in ``stems``
+    order. Refuses loudly on any export or shape failure.
+    """
+    oracle = ghc_bin.resolve().parent.parent
+    ghc_libdir = oracle / "lib"
+    if not ghc_libdir.is_dir():
+        raise SystemExit(
+            f"refresh_boot_archive: missing GHC libdir {ghc_libdir} "
+            f"(--ghc must be the pinned 9.14 oracle)"
+        )
+    lib_subdirs = sorted(p for p in (oracle / "lib").iterdir() if p.is_dir())
+    rts_cands = [p / "rts-1.0.3" / "include" for p in lib_subdirs]
+    rts_cands = [p for p in rts_cands if p.is_dir()]
+    if len(rts_cands) != 1:
+        raise SystemExit(
+            "refresh_boot_archive: want exactly one rts-1.0.3/include dir "
+            f"under {oracle}/lib (got {[str(p) for p in rts_cands]})"
+        )
+    rts_include = rts_cands[0]
+    gen_dirs = {lib: find_unit_gen_build(oracle, UNIT_FOR_LIB[lib])
+                for lib in GHC_LIB_DIRS}
+    by_unit: dict[str, list[tuple[str, Path, Path]]] = {}
+    for stem in stems:
+        source, srcdir, unit, _ = locate_stage_module(ghc_root, gen_dirs, stem)
+        by_unit.setdefault(unit, []).append((stem, source, srcdir))
+    found: dict[str, Path] = {}
+    for unit, triples in by_unit.items():
+        gen_build = gen_dirs[
+            next(lib for lib in GHC_LIB_DIRS if UNIT_FOR_LIB[lib] == unit)
+        ]
+        # Every target's -i root, deduped in first-seen order (the
+        # generated build dir is always one of them; raw-tree src/ roots
+        # cover the rest).
+        src_dirs: list[Path] = []
+        for _, _, srcdir in triples:
+            if srcdir not in src_dirs:
+                src_dirs.append(srcdir)
+        cabal_macros = gen_build / "autogen" / "cabal_macros.h"
+        if not cabal_macros.is_file():
+            raise SystemExit(
+                f"refresh_boot_archive: missing forced macros header {cabal_macros}"
+            )
+        unit_out = out_dir / f"unit-{unit}"
+        unit_jstg = unit_out / "jstg"
+        unit_jstg.mkdir(parents=True, exist_ok=True)
+        argv = stage_unit_argv(
+            frontend=frontend,
+            ghc_libdir=ghc_libdir,
+            jstg_out=unit_jstg,
+            outputdir=unit_out / "ghc",
+            unit=unit,
+            gen_build=gen_build,
+            src_dirs=src_dirs,
+            rts_include=rts_include,
+            cabal_macros=cabal_macros,
+            flags=flags,
+            targets=[source for _, source, _ in triples],
+        )
+        log_path = log_dir / f"stage-{unit}.log"
+        with log_path.open("wb") as log_f:
+            proc = subprocess.run(argv, stdout=log_f, stderr=subprocess.STDOUT)
+        if proc.returncode != 0:
+            tail = log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
+            raise SystemExit(
+                f"refresh_boot_archive: staged export for unit {unit} failed "
+                f"(rc={proc.returncode}):\n{tail}"
+            )
+        for stem, _, _ in triples:
+            want = unit_jstg / f"{stem}.jstg.json"
+            if not want.is_file():
+                raise SystemExit(
+                    f"refresh_boot_archive: staged export for unit {unit} "
+                    f"produced no doc for {stem} (want exactly {want.name})"
+                )
+            try:
+                obj = json.loads(want.read_bytes().decode("utf-8"))
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise SystemExit(
+                    f"refresh_boot_archive: staged doc for {stem} is not JSON: {exc}"
+                )
+            if not isinstance(obj, dict) or obj.get("module", {}).get("name") != stem:
+                raise SystemExit(
+                    f"refresh_boot_archive: staged doc for {stem} carries a "
+                    "foreign module name"
+                )
+            found[stem] = want
+    return {stem: found[stem] for stem in stems}
 
 
 def reexport_docs(
@@ -201,7 +571,12 @@ def reexport_docs(
 ) -> dict[str, str]:
     """Re-export every boot doc from pinned GHC 9.14 source in dependency
     (index) order with ``-O1`` plus the co-tuning passes when ``cotune``,
-    or the full ``-O2`` unfolding set when ``o2_unfoldings``."""
+    or the full ``-O2`` unfolding set when ``o2_unfoldings``.
+
+    ``ghc_exe`` must accept frontend argv (``--jstg-out``): in practice
+    the built ``ghc-jvm-frontend``, not stock ``ghc`` (which has no
+    ``--jstg-out`` flag). Callers pass the same binary ``--frontend``
+    names for staged exports."""
     flags = frontend_flags(cotune, o2_unfoldings=o2_unfoldings)
     replaced: dict[str, str] = {}
     for doc in docs:
@@ -251,16 +626,46 @@ def reexport_docs(
 
 
 def profile_entries(
-    profile: dict[str, str], recorded: list[str] | None
+    profile: dict[str, str],
+    recorded: list[str] | None,
+    inventory_classes: list[str] | None = None,
 ) -> list[tuple[str, str]]:
     """Manifest ``profile`` entries: the old profile plus ``frontend_flags``
     (space-joined) when ``recorded`` declares the doc set carries those
-    flags, overriding any stale ``frontend_flags`` the old profile holds.
-    Schema-2 safe: ``profile`` stays a free-form string map."""
-    rows = [(k, v) for k, v in profile.items() if k != "frontend_flags"]
+    flags, overriding any stale ``frontend_flags`` the old profile holds,
+    plus ``inventory_classes`` (comma-joined) when staging ran.
+    Schema-2 safe: ``profile`` stays a free-form string map. Both extras
+    stay absent on the legacy path, which is byte-identical."""
+    rows = [(k, v) for k, v in profile.items()
+            if k not in ("frontend_flags", "inventory_classes")]
     if recorded is not None:
         rows.append(("frontend_flags", " ".join(recorded)))
+    if inventory_classes is not None:
+        rows.append(("inventory_classes", ",".join(inventory_classes)))
     return rows
+
+
+def resolve_staging_request(
+    *,
+    stage_th_support: bool,
+    stage_lists: list[str] | None,
+    stage_modules: list[str] | None,
+) -> list[str]:
+    """Ordered deduped staging list from the three staging selectors."""
+    wanted: list[str] = []
+
+    def _extend(items: list[str]) -> None:
+        for stem in items:
+            if stem not in wanted:
+                wanted.append(stem)
+
+    if stage_th_support:
+        _extend(load_inventory_list(TH_SUPPORT_INVENTORY))
+    for raw_list in stage_lists or []:
+        _extend(load_inventory_list(Path(raw_list)))
+    for stem in stage_modules or []:
+        _extend([check_module_stem(stem.strip(), "--stage-module")])
+    return wanted
 
 
 def refresh(
@@ -272,6 +677,10 @@ def refresh(
     ghc: str | None = None,
     ghc_root: str | None = None,
     o2_unfoldings: bool = False,
+    frontend: str | None = None,
+    stage_th_support: bool = False,
+    stage_lists: list[str] | None = None,
+    stage_modules: list[str] | None = None,
 ) -> dict[str, object]:
     build_root = repo_root / ".build"
     boot_dir = build_root / "boot-archive"
@@ -291,6 +700,55 @@ def refresh(
 
     index_obj = json.loads(index_path.read_text(encoding="utf-8"))
     old_manifest = json.loads(old_manifest_path.read_text(encoding="utf-8"))
+    core_stems = {doc_stem(str(e["path"]).split("/")[-1]) for e in index_obj["docs"]}
+
+    # Boot-inventory staging: export snapshot-absent modules (the pinned
+    # TH-support gap set and any explicitly named extras) and append them
+    # to the index in staging order. Without any staging selector this
+    # block is skipped entirely and the refresh stays byte-identical.
+    wanted = resolve_staging_request(
+        stage_th_support=stage_th_support,
+        stage_lists=stage_lists,
+        stage_modules=stage_modules,
+    )
+    staged: list[str] = []
+    if wanted:
+        present, absent = plan_staging(core_stems, wanted)
+        del present
+        if absent:
+            frontend_bin = resolve_frontend(frontend, repo_root)
+            ghc_exe = resolve_ghc_exe(ghc)
+            root = resolve_ghc_root(ghc_root)
+            log_dir = boot_dir / "stage-logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(
+                dir=str(boot_dir), prefix=".stage-"
+            ) as stage_s:
+                exported = export_staged_docs(
+                    frontend=frontend_bin,
+                    ghc_bin=ghc_exe,
+                    ghc_root=root,
+                    out_dir=Path(stage_s),
+                    stems=absent,
+                    flags=frontend_flags(
+                        frontend_cotune, o2_unfoldings=o2_unfoldings
+                    ),
+                    log_dir=log_dir,
+                )
+                docs_dir = boot_dir / "docs"
+                docs_dir.mkdir(parents=True, exist_ok=True)
+                for stem in absent:
+                    dest = docs_dir / f"{stem}.jstg.json"
+                    shutil.copy2(exported[stem], dest)
+                    index_obj["docs"].append(
+                        {"path": f"docs/{stem}.jstg.json", "sha256": sha256_file(dest)}
+                    )
+            index_path.write_text(
+                json.dumps(index_obj, indent=2, sort_keys=False) + "\n",
+                encoding="utf-8",
+            )
+            staged = absent
+            core_stems |= set(absent)
 
     docs: list[Path] = []
     for entry in index_obj["docs"]:
@@ -329,12 +787,31 @@ def refresh(
     # The recorded frontend flag set: the re-exported (or already
     # cotuned) doc set carries these flags. Recorded in evidence and the
     # manifest profile only when declared; the legacy path records
-    # nothing and stays byte-identical.
+    # nothing and stays byte-identical. Staging always declares it: the
+    # freshly exported docs carry exactly this set.
     recorded_flags: list[str] | None = (
         frontend_flags(frontend_cotune, o2_unfoldings=o2_unfoldings)
-        if (reexport_docs_flag or frontend_cotune or o2_unfoldings)
+        if (reexport_docs_flag or frontend_cotune or o2_unfoldings or wanted)
         else None
     )
+
+    # Manifest profile inventory classes (schema-2 free-form string map):
+    # recorded only when staging ran, so the legacy path stays
+    # byte-identical. ``core`` is always present; ``th-support`` joins when
+    # a final index stem sits in the pinned TH gap set, ``extra`` when a
+    # final index stem sits in neither pinned set.
+    inventory_classes: list[str] | None = None
+    if wanted:
+        th_stems = set(load_inventory_list(TH_SUPPORT_INVENTORY))
+        final_stems = {
+            doc_stem(str(e["path"]).split("/")[-1]) for e in index_obj["docs"]
+        }
+        classes = [BOOT_CLASS_CORE]
+        if final_stems & th_stems:
+            classes.append(BOOT_CLASS_TH_SUPPORT)
+        if any(s not in th_stems for s in staged):
+            classes.append(BOOT_CLASS_EXTRA)
+        inventory_classes = classes
 
     java_bin = find_java()
     cp = f"{compiler_jar}:{rts_jar}:{bcprov_jar}"
@@ -444,7 +921,7 @@ def refresh(
             lic_args.extend(["--license", f"{rel}={sha256_file(lic_file)}"])
 
         profile_args: list[str] = []
-        for k, v in profile_entries(profile, recorded_flags):
+        for k, v in profile_entries(profile, recorded_flags, inventory_classes):
             profile_args.extend(["--profile-key", f"{k}={v}"])
 
         shutil.copy2(index_path, tmp / "bootlib.index.json")
@@ -482,6 +959,7 @@ def refresh(
             feature_sha,
             *lic_args,
             *profile_args,
+            *[arg for stem in wanted for arg in ("--expect-module", stem)],
             "--out",
             str(tmp_manifest),
         ]
@@ -518,6 +996,11 @@ def refresh(
             summary["frontend_flags"] = recorded_flags
         if reexport_docs_flag:
             summary["docs_reexported"] = len(docs)
+        if wanted:
+            summary["docs_staged"] = len(staged)
+            summary["staged"] = staged
+            if inventory_classes is not None:
+                summary["inventory_classes"] = inventory_classes
         return summary
 
 
@@ -570,6 +1053,35 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Pinned GHC source root for --reexport-docs (default $GHC_JVM_GHC_ROOT).",
     )
+    parser.add_argument(
+        "--frontend",
+        default=None,
+        help="Built ghc-jvm-frontend binary for staging exports "
+        "(default <root>/.build/frontend/bin/ghc-jvm-frontend).",
+    )
+    parser.add_argument(
+        "--stage-th-support",
+        action="store_true",
+        help=(
+            "Stage the pinned Template-Haskell support inventory "
+            "(scripts/boot_inventory_th_support.txt) into bootlib.index.json "
+            "before rebuilding the jars (needs --frontend/--ghc/--ghc-root)."
+        ),
+    )
+    parser.add_argument(
+        "--stage-list",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="Stage every module stem of an inventory list file (repeatable).",
+    )
+    parser.add_argument(
+        "--stage-module",
+        action="append",
+        default=[],
+        metavar="MOD",
+        help="Stage one extra module stem by name (repeatable).",
+    )
     args = parser.parse_args(argv)
     summary = refresh(
         args.root.resolve(),
@@ -579,6 +1091,10 @@ def main(argv: list[str] | None = None) -> int:
         ghc=args.ghc,
         ghc_root=args.ghc_root,
         o2_unfoldings=args.o2_unfoldings,
+        frontend=args.frontend,
+        stage_th_support=args.stage_th_support,
+        stage_lists=args.stage_list,
+        stage_modules=args.stage_module,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
     return 0
