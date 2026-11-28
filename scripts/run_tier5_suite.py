@@ -430,8 +430,64 @@ def smoke_family(exe: Path, bench: dict, variant: str, timeout_s: int) -> int:
     return validate_smoke_output(outs[0])
 
 
+# Compiler flavors for ``jvm-unknown-java25-ghc`` (see INV-COMP-003).
+#
+# - ``installed-wrapper``: the Python install-tree driver
+#   (``scripts/jvm_unknown_java25_ghc.py`` installed into
+#   ``<prefix>/bin``). It forwards GHC flags (``-Wall``,
+#   ``-Werror``, ``-threaded``, ``-rtsopts``, ``-package``) to the
+#   pinned GHC frontend, which validates them loudly.
+# - ``native-cli``: the self-contained Haskell driver
+#   (``.build/native-cli/bin/jvm-unknown-java25-ghc``). It accepts
+#   only its own small flag surface (``-O0/-O1/-O2``,
+#   ``-optPARG``, ``-iDIR``, ``-o OUT``) and refuses GHC-only flags
+#   with ``exit 2: unknown flag``.
+# - ``unknown``: the ``--help`` probe failed or matched neither
+#   shape. Callers keep the legacy ``installed-wrapper`` argv (the
+#   mode was designed for it) so a genuine compile error still
+#   surfaces verbatim instead of being silently reshaped.
+JVM_FLAVOR_WRAPPER = "installed-wrapper"
+JVM_FLAVOR_NATIVE_CLI = "native-cli"
+JVM_FLAVOR_UNKNOWN = "unknown"
+
+_JVM_FLAVOR_CACHE: dict[str, str] = {}
+
+def jvm_compiler_flavor(jvm_ghc: Path, timeout_s: int = 30) -> str:
+    """Classify a ``jvm-unknown-java25-ghc`` driver via ``--help``.
+
+    The probe is read-only (no compilation) and cached per path.
+    ``unknown`` covers missing/unusable drivers and unrecognized
+    help text; it never invents a flavor. Genuine compile errors
+    are untouched: flavor only selects which argv shape is built,
+    never filters driver diagnostics.
+    """
+    key = str(jvm_ghc)
+    cached = _JVM_FLAVOR_CACHE.get(key)
+    if cached is not None:
+        return cached
+    flavor = JVM_FLAVOR_UNKNOWN
+    try:
+        code, stdout, stderr = run_child([key, "--help"], timeout_s)
+        if code == 0:
+            text = stdout + stderr
+            is_wrapper = ("-fno-link" in text) or ("--timings" in text)
+            is_native = ("-optPARG" in text) or ("[--daemon" in text)
+            if is_native and not is_wrapper:
+                flavor = JVM_FLAVOR_NATIVE_CLI
+            elif is_wrapper and not is_native:
+                flavor = JVM_FLAVOR_WRAPPER
+    except (OSError, TimeoutError):
+        flavor = JVM_FLAVOR_UNKNOWN
+    _JVM_FLAVOR_CACHE[key] = flavor
+    return flavor
+
+
 def jvm_compile_argv(
-    jvm_ghc: Path, family: dict, jar: Path, bench: dict | None = None
+    jvm_ghc: Path,
+    family: dict,
+    jar: Path,
+    bench: dict | None = None,
+    flavor: str = JVM_FLAVOR_WRAPPER,
 ) -> list[str]:
     """Argv compiling one Tier 5 family with ``jvm-unknown-java25-ghc``.
 
@@ -440,15 +496,35 @@ def jvm_compile_argv(
     include paths, so every import directory of the canonical
     closure rides as a *joined* ``-i<dir>`` token (a lone ``-i``
     never consumes its neighbour, which would leak a directory
-    into the driver's source positionals). ``-O1 -Wall -Werror``
-    mirror the native baseline (plus the shared-harness
-    ``-Wno-error=unused-local-binds`` demotion); ``-threaded`` and
+    into the driver's source positionals). ``--make``
+    is deliberately absent: the driver owns make-closure semantics.
+
+    ``installed-wrapper`` (default, legacy) keeps the full native
+    baseline: ``-O1 -Wall -Werror`` plus the shared-harness
+    ``-Wno-error=unused-local-binds`` demotion; ``-threaded`` and
     ``-rtsopts`` ride verbatim for the frontend (accepted, inert
     under ``-no-link``); per-family ``-package`` pairs ride through
-    ``check_ghc_flags`` exactly like the native path. ``--make``
-    is deliberately absent: the driver owns make-closure semantics.
+    ``check_ghc_flags`` exactly like the native path.
+
+    ``native-cli`` emits only flags that driver accepts (``-O1``,
+    joined ``-i`` dirs, entry source, ``-o`` jar). GHC-only flags
+    and per-family ``-package`` pairs are dropped because that
+    driver has no such surface -- families needing them then fail
+    with the backend's own genuine missing-module diagnostic,
+    never with a reshaped usage error and never silently.
     """
     src_dir = TIER5_DIR / family["path"]
+    if flavor == JVM_FLAVOR_NATIVE_CLI:
+        return [
+            str(jvm_ghc),
+            "-O1",
+            f"-i{TIER5_DIR}",
+            f"-i{HARNESS_DIR}",
+            f"-i{src_dir}",
+            str(src_dir / "Main.hs"),
+            "-o",
+            str(jar),
+        ]
     argv = [
         str(jvm_ghc),
         "-O1",
@@ -471,7 +547,12 @@ def jvm_compile_argv(
 
 
 def compile_family_jvm(
-    jvm_ghc: Path, family: dict, bench: dict | None, out: Path, timeout_s: int
+    jvm_ghc: Path,
+    family: dict,
+    bench: dict | None,
+    out: Path,
+    timeout_s: int,
+    flavor: str = JVM_FLAVOR_WRAPPER,
 ) -> Path:
     """Compile one family with the JVM toolchain; fail closed with a reason."""
     fid = family["id"]
@@ -480,7 +561,7 @@ def compile_family_jvm(
     bin_dir = out / "bin-jvm"
     bin_dir.mkdir(parents=True, exist_ok=True)
     jar = bin_dir / f"{fid}.jar"
-    argv = jvm_compile_argv(jvm_ghc, family, jar, bench)
+    argv = jvm_compile_argv(jvm_ghc, family, jar, bench, flavor)
     code, stdout, stderr = run_child(argv, timeout_s, cwd=work)
     log = stdout + stderr
     if code != 0:
@@ -704,6 +785,7 @@ def cmd_smoke(args: argparse.Namespace) -> int:
     if not ghc.is_file():
         raise UsageError(f"--ghc not found: {ghc}")
     jvm_ghc = resolve_jvm_ghc(args.jvm_ghc)
+    flavor = jvm_compiler_flavor(jvm_ghc, args.timeout)
     java = resolve_java(args.java)
     seeds = parse_seeds(args.seeds)
     out = resolve_out(args.out)
@@ -734,7 +816,7 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             failed += 1
             continue
         try:
-            jar = compile_family_jvm(jvm_ghc, family, bench, out, args.timeout)
+            jar = compile_family_jvm(jvm_ghc, family, bench, out, args.timeout, flavor)
         except (RuntimeError, TimeoutError) as exc:
             text = str(exc)
             status = (

@@ -43,7 +43,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -84,13 +86,85 @@ def family_and_bench(fid: str):
     raise AssertionError(f"{fid} not found in tier5 manifest")
 
 
+# GHC-only flags the installed wrapper forwards to the pinned GHC
+# frontend but the self-contained native CLI refuses with
+# ``exit 2: unknown flag``. The pre-fix runner sent these to every
+# driver unconditionally, so any native-cli pick died before
+# compiling a single module.
+_GHC_ONLY_FLAGS = (
+    "-Wall",
+    "-Werror",
+    "-Wno-error=unused-local-binds",
+    "-threaded",
+    "-rtsopts",
+)
+
+# Bounded readiness probe: a candidate only counts as usable when it
+# demonstrably compiles a trivial module, not merely when a file of
+# the right name exists on disk.
+_TRIVIAL_TIMEOUT_S = 180
+_TRIVIAL_SOURCE = 'module Main where\nmain :: IO ()\nmain = putStrLn "tier5-probe-ok"\n'
+
+_usability_cache: dict[str, bool] = {}
+
+
+def _trivial_compile_ok(jvm_ghc: Path) -> bool:
+    """Compile a trivial module with a minimal argv (read-only tmp)."""
+    with tempfile.TemporaryDirectory(prefix="tier5-jvm-probe-") as tmp:
+        src = Path(tmp) / "Main.hs"
+        src.write_text(_TRIVIAL_SOURCE, encoding="utf-8")
+        jar = Path(tmp) / "probe.jar"
+        # Minimal shape both flavors accept (native-cli rejects the
+        # GHC-only flags; the wrapper forwards whatever it is given).
+        argv = [str(jvm_ghc), "-O1", f"-i{tmp}", str(src), "-o", str(jar)]
+        try:
+            code, _, _ = R.run_child(argv, _TRIVIAL_TIMEOUT_S, cwd=Path(tmp))
+        except (OSError, TimeoutError):
+            return False
+        return code == 0 and jar.is_file()
+
+
+def driver_usable(path: Path) -> bool:
+    """True only for an installed, compatible, demonstrably working driver.
+
+    A bare file hit (e.g. a stale ``.build`` binary or a wrapper
+    whose install tree is absent) is not usability: the flavor must
+    be known via the runner ``--help`` probe and a trivial compile
+    must succeed, otherwise the parity leg records an honest skip.
+    """
+    key = str(path)
+    cached = _usability_cache.get(key)
+    if cached is not None:
+        return cached
+    usable = False
+    if path.is_file() and os.access(path, os.X_OK) and shutil.which("java") is not None:
+        try:
+            flavor = R.jvm_compiler_flavor(path)
+        except Exception:
+            flavor = R.JVM_FLAVOR_UNKNOWN
+        if flavor != R.JVM_FLAVOR_UNKNOWN:
+            usable = _trivial_compile_ok(path)
+    _usability_cache[key] = usable
+    return usable
+
+
 def find_jvm_ghc() -> Path | None:
-    direct = ROOT / ".build" / "native-cli" / "bin" / "jvm-unknown-java25-ghc"
-    if direct.is_file():
-        return direct
-    found = shutil.which("jvm-unknown-java25-ghc")
-    if found:
-        return Path(found)
+    """First *usable* ``jvm-unknown-java25-ghc`` driver, else ``None``.
+
+    Preference order is the native-cli build output, an installed
+    ``PATH`` driver, then the repository wrapper script; every
+    candidate must pass ``driver_usable`` (known ``--help`` flavor
+    plus a successful trivial compile), so a present-but-broken
+    toolchain can never masquerade as parity-capable.
+    """
+    candidates: list[Path | None] = [
+        ROOT / ".build" / "native-cli" / "bin" / "jvm-unknown-java25-ghc",
+        Path(shutil.which("jvm-unknown-java25-ghc")) if shutil.which("jvm-unknown-java25-ghc") else None,
+        ROOT / "scripts" / "jvm_unknown_java25_ghc.py",
+    ]
+    for candidate in candidates:
+        if candidate is not None and driver_usable(candidate):
+            return candidate
     return None
 
 
@@ -319,12 +393,235 @@ class RefusalNegativeTests(unittest.TestCase):
         self.assertNotEqual(R.validate_smoke_output(tampered), genuine)
 
 
+def _write_stub(tmpdir: Path, name: str, body: str) -> Path:
+    path = tmpdir / name
+    path.write_text(body, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return path
+
+
+_NATIVE_HELP = (
+    "usage: jvm-unknown-java25-ghc [--daemon] [-O0|-O1|-O2] "
+    "[-optPARG ...] [-o OUT.jar] [-iDIR] <Src1.hs>"
+)
+_WRAPPER_HELP = (
+    "usage: jvm-unknown-java25-ghc [-h] [-o OUTPUT] [-c] [-fno-link] "
+    "[-O0 | -O1 | -O2] [--timings] [source]"
+)
+
+_NATIVE_STUB = """#!/bin/sh
+if [ "$1" = "--help" ]; then
+  echo "%s"
+  exit 0
+fi
+for a in "$@"; do
+  case "$a" in
+    -Wall|-Werror|-Wno-error=*|-threaded|-rtsopts)
+      echo "jvm-unknown-java25-ghc: unknown flag: $a" >&2
+      exit 2;;
+  esac
+done
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then touch "$a"; fi
+  case "$a" in -o*) touch "${a#-o}";; esac
+  prev="$a"
+done
+exit 0
+""" % _NATIVE_HELP
+
+_WRAPPER_STUB = """#!/bin/sh
+if [ "$1" = "--help" ]; then
+  echo "%s"
+  exit 0
+fi
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then touch "$a"; fi
+  case "$a" in -o*) touch "${a#-o}";; esac
+  prev="$a"
+done
+exit 0
+""" % _WRAPPER_HELP
+
+_BROKEN_HELP_STUB = """#!/bin/sh
+echo "this driver refuses to describe itself" >&2
+exit 3
+"""
+
+_GARBAGE_HELP_STUB = """#!/bin/sh
+echo "hello world"
+exit 0
+"""
+
+
+class JvmFlavorRegressionTests(unittest.TestCase):
+    """Regression leg: the native-cli ``unknown flag`` defect.
+
+    The pre-fix runner sent ``-Wall -Werror ... -threaded
+    -rtsopts`` to every driver, so any ``.build/native-cli``
+    pick died with ``exit 2: unknown flag: -Wall`` before
+    compiling a module (reproduced end-to-end against the real
+    native binary). These legs pin the failure mechanism and the
+    corrected behavior: the stale-GHC-flags argv still kills a
+    native-cli-shaped driver, while the probed native flavor
+    compiles clean.
+    """
+
+    def test_legacy_argv_is_rejected_by_native_cli_shape(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tier5-flavor-reg-") as tmp:
+            stub = _write_stub(Path(tmp), "native-ghc", _NATIVE_STUB)
+            _, bench = family_and_bench("graph-shortest-path")
+            family = {"id": "graph-shortest-path", "path": "layer1/graph-shortest-path"}
+            argv = R.jvm_compile_argv(stub, family, Path(tmp) / "x.jar", bench)
+            self.assertIn("-Wall", argv, "regression: legacy argv must carry the defect flag")
+            code, _, stderr = R.run_child(argv, 60)
+            self.assertEqual(code, 2, "regression: native-cli shape must refuse GHC-only flags")
+            self.assertIn("unknown flag: -Wall", stderr)
+
+    def test_probe_names_native_cli_flavor(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tier5-flavor-reg-") as tmp:
+            stub = _write_stub(Path(tmp), "native-ghc", _NATIVE_STUB)
+            self.assertEqual(R.jvm_compiler_flavor(stub), R.JVM_FLAVOR_NATIVE_CLI)
+
+    def test_native_flavor_argv_compiles_clean(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tier5-flavor-reg-") as tmp:
+            stub = _write_stub(Path(tmp), "native-ghc", _NATIVE_STUB)
+            tmpdir = Path(tmp)
+            _, bench = family_and_bench("graph-shortest-path")
+            family = {"id": "graph-shortest-path", "path": "layer1/graph-shortest-path"}
+            argv = R.jvm_compile_argv(
+                stub, family, tmpdir / "x.jar", bench, R.JVM_FLAVOR_NATIVE_CLI
+            )
+            for banned in _GHC_ONLY_FLAGS:
+                self.assertNotIn(banned, argv, f"regression: native argv must drop {banned}")
+            code, _, stderr = R.run_child(argv, 60)
+            self.assertEqual(code, 0, f"regression: native argv must run clean:\n{stderr}")
+            self.assertTrue((tmpdir / "x.jar").is_file())
+
+
+class JvmFlavorPositiveTests(unittest.TestCase):
+    """Positive (+) leg: compatible drivers keep their valid behavior."""
+
+    def test_wrapper_flavor_keeps_legacy_argv(self) -> None:
+        family = {"id": "ghc-api-core-lint", "path": "layer2/ghc-api-core-lint"}
+        _, bench = family_and_bench("ghc-api-core-lint")
+        self.assertEqual(bench.get("ghc_flags"), ["-package", "ghc"])
+        jar = Path("/tmp/probe.jar")
+        legacy = R.jvm_compile_argv(Path("/bin/ghc-jvm"), family, jar, bench)
+        explicit = R.jvm_compile_argv(
+            Path("/bin/ghc-jvm"), family, jar, bench, R.JVM_FLAVOR_WRAPPER
+        )
+        self.assertEqual(legacy, explicit, "positive: default flavor stays the legacy wrapper shape")
+        for flag in ("-O1", "-Wall", "-Werror", "-threaded", "-rtsopts"):
+            self.assertIn(flag, explicit, f"positive: wrapper argv keeps valid {flag}")
+        self.assertIn("-Wno-error=unused-local-binds", explicit)
+        self.assertIn("-package", explicit, "positive: bench package pairs still ride the wrapper")
+        self.assertLess(explicit.index("-package"), explicit.index(str(R.TIER5_DIR / family["path"] / "Main.hs")))
+
+    def test_probe_names_real_wrapper_script(self) -> None:
+        wrapper = ROOT / "scripts" / "jvm_unknown_java25_ghc.py"
+        self.assertTrue(os.access(wrapper, os.X_OK), "positive: wrapper script is executable")
+        self.assertEqual(R.jvm_compiler_flavor(wrapper), R.JVM_FLAVOR_WRAPPER)
+
+    def test_probe_names_wrapper_stub(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tier5-flavor-pos-") as tmp:
+            stub = _write_stub(Path(tmp), "wrapper-ghc", _WRAPPER_STUB)
+            self.assertEqual(R.jvm_compiler_flavor(stub), R.JVM_FLAVOR_WRAPPER)
+
+    def test_native_argv_carries_required_shape(self) -> None:
+        family = {"id": "incremental-ast-transform", "path": "layer1/incremental-ast-transform"}
+        _, bench = family_and_bench("incremental-ast-transform")
+        jar = Path("/tmp/probe.jar")
+        argv = R.jvm_compile_argv(
+            Path("/bin/ghc-jvm"), family, jar, bench, R.JVM_FLAVOR_NATIVE_CLI
+        )
+        self.assertEqual(argv[1], "-O1", "positive: native argv keeps the opt level")
+        joined = [a for a in argv if a.startswith("-i")]
+        self.assertEqual(len(joined), 3, "positive: all three import dirs ride joined")
+        self.assertIn(str(R.TIER5_DIR / family["path"] / "Main.hs"), argv)
+        self.assertIn("-o", argv)
+        self.assertEqual(argv[argv.index("-o") + 1], str(jar))
+        self.assertNotIn("--make", argv)
+        self.assertNotIn("-package", argv)
+
+    @unittest.skipIf(shutil.which("java") is None, "java not installed: usability probe needs it")
+    def test_working_wrapper_stub_counts_as_usable(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tier5-flavor-pos-") as tmp:
+            stub = _write_stub(Path(tmp), "wrapper-ghc", _WRAPPER_STUB)
+            self.assertTrue(driver_usable(stub), "positive: a valid compiling driver is usable")
+
+
+class JvmFlavorNegativeTests(unittest.TestCase):
+    """Negative (-) leg: unusable drivers fail closed, never silent."""
+
+    def test_broken_help_probe_is_unknown(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tier5-flavor-neg-") as tmp:
+            stub = _write_stub(Path(tmp), "broken-ghc", _BROKEN_HELP_STUB)
+            self.assertEqual(
+                R.jvm_compiler_flavor(stub), R.JVM_FLAVOR_UNKNOWN,
+                "negative: nonzero --help must not invent a flavor",
+            )
+
+    def test_garbage_help_probe_is_unknown(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tier5-flavor-neg-") as tmp:
+            stub = _write_stub(Path(tmp), "garbage-ghc", _GARBAGE_HELP_STUB)
+            self.assertEqual(
+                R.jvm_compiler_flavor(stub), R.JVM_FLAVOR_UNKNOWN,
+                "negative: unrecognized --help text must not invent a flavor",
+            )
+
+    def test_missing_driver_is_unknown(self) -> None:
+        self.assertEqual(
+            R.jvm_compiler_flavor(Path("/no/such/jvm-unknown-java25-ghc")),
+            R.JVM_FLAVOR_UNKNOWN,
+        )
+
+    def test_unknown_flavor_keeps_legacy_argv(self) -> None:
+        family = {"id": "graph-shortest-path", "path": "layer1/graph-shortest-path"}
+        _, bench = family_and_bench("graph-shortest-path")
+        jar = Path("/tmp/probe.jar")
+        binpath = Path("/bin/ghc-jvm")
+        self.assertEqual(
+            R.jvm_compile_argv(binpath, family, jar, bench, R.JVM_FLAVOR_UNKNOWN),
+            R.jvm_compile_argv(binpath, family, jar, bench, R.JVM_FLAVOR_WRAPPER),
+            "negative: unknown flavor refuses to reshape argv silently",
+        )
+
+    def test_native_argv_drops_package_pairs(self) -> None:
+        bench = {"ghc_flags": ["-package", "ghc"]}
+        family = {"id": "ghc-api-core-lint", "path": "layer2/ghc-api-core-lint"}
+        argv = R.jvm_compile_argv(
+            Path("/bin/ghc-jvm"), family, Path("/tmp/p.jar"), bench, R.JVM_FLAVOR_NATIVE_CLI
+        )
+        self.assertNotIn("-package", argv, "negative: native CLI cannot express -package")
+        self.assertNotIn("ghc", argv)
+
+    def test_driver_usable_rejects_broken_candidates(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="tier5-flavor-neg-") as tmp:
+            tmpdir = Path(tmp)
+            broken = _write_stub(tmpdir, "broken-ghc", _BROKEN_HELP_STUB)
+            self.assertFalse(driver_usable(broken), "negative: broken --help is not usable")
+            garbage = _write_stub(tmpdir, "garbage-ghc", _GARBAGE_HELP_STUB)
+            self.assertFalse(driver_usable(garbage), "negative: garbage --help is not usable")
+            missing = tmpdir / "no-such-driver"
+            self.assertFalse(driver_usable(missing), "negative: missing file is not usable")
+            plain = tmpdir / "not-executable"
+            plain.write_text("x", encoding="utf-8")
+            self.assertFalse(driver_usable(plain), "negative: non-executable file is not usable")
+
+
 class JvmParityTests(unittest.TestCase):
     """JVM parity leg (INV-TEST-004): same sources, byte-identical stdout.
 
-    Passes only when the ``jvm-unknown-java25-ghc`` toolchain is
-    installed; otherwise the leg records an honest skip -- never a
-    pass -- so a missing backend cannot masquerade as parity.
+    Passes only when a ``jvm-unknown-java25-ghc`` toolchain is
+    installed *and usable* (known ``--help`` flavor plus a
+    successful trivial compile, checked by ``find_jvm_ghc``);
+    otherwise the leg records an honest skip -- never a
+    pass -- so a missing or broken backend cannot masquerade as
+    parity. A present backend that fails the real differential
+    smoke still fails closed: the runner reports
+    ``jvm-compile-failed`` or ``smoke-mismatch``, never a skip.
     """
 
     def test_differential_smoke_parity_or_honest_skip(self) -> None:
