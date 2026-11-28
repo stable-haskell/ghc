@@ -254,6 +254,32 @@ refusedFlags jstgOnly df =
 -- in @tests/foundation/test_p3_desugar_polykinds_triad.py@ for the
 -- per-row evidence.
 --
+-- Note [Deterministic UniqSupply and JSTG emission]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- JSTG export is schedule-blind by construction, with zero new flags:
+--
+-- * one global 'initUniqSupply' from the session seeds (see the call
+--   site): '-j' with more than one job is refused ('refusedFlags'), so
+--   no parallel split tags exist and per-module uniques follow GHC's
+--   own deterministic sequential assignment for a fixed module set;
+-- * no raw unique ever reaches a document (see the Export header:
+--   external names are unit/module/namespace/name, internal
+--   top-level binders add an ordinal counted in document order, locals
+--   within their top binding), so split-tag values are unobservable
+--   downstream; the per-module identity is equivalently a deterministic
+--   function of the module name, which
+--   @tests/foundation/test_reproducible_boot_archive_jn_triad.py@
+--   pins directly;
+-- * every map crossed during export is ordered ('Map', 'sort',
+--   'nubSort', 'sortOn'): the summary index, flag lists, interface
+--   deps, and discovery manifest;
+-- * 'Json.render' sorts object keys and 'writeDocument' renames
+--   atomically, so the same module set exports byte-identical
+--   @\<Module>.jstg.json@ regardless of feed order, and the
+--   downstream @bootlib.index.json@ (canonical sorted rows) and
+--   @boot-archive.jar@ (@TreeMap@ order plus fixed @ENTRY_TIME@)
+--   stay schedule-blind with it.
+--
 -- | Effective-backend boundary for @--jstg-only@.
 -- The literal @-fno-code@ argv guard misses pragma and effective settings
 -- (e.g. @-fbyte-code@, @-fllvm@, or @OPTIONS_GHC -fno-code@). Any effective
@@ -550,7 +576,8 @@ main = do
     unless (null refusedBackend) $ liftIO (usage ("refused backend: " ++ unwords refusedBackend))
     -- As ghc/Main.hs does after parsing flags: without this, -dinitial-unique
     -- and -dunique-increment are silently ignored (regression test in
-    -- tests/e2e/test_frontend.py).
+    -- tests/e2e/test_frontend.py). See Note [Deterministic UniqSupply
+    -- and JSTG emission].
     liftIO $ initUniqSupply (initialUnique df1) (uniqueIncrement df1)
     dfIsolated <- case (optJstgOnly opts, isoDir) of
       (True, Just dir) -> liftIO (isolateJstgOnlyArtifacts dir df1)

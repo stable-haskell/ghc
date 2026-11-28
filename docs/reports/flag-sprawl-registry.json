@@ -17280,12 +17280,42 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 18,
-      "override_refs": 2,
+      "test_refs": 23,
+      "override_refs": 3,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
+        {
+          "file": "tests/foundation/test_reproducible_boot_archive_jn_triad.py",
+          "line": 72,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_reproducible_boot_archive_jn_triad.py",
+          "line": 72,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "tests/foundation/test_reproducible_boot_archive_jn_triad.py",
+          "line": 225,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_reproducible_boot_archive_jn_triad.py",
+          "line": 257,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_reproducible_boot_archive_jn_triad.py",
+          "line": 401,
+          "role": "mention",
+          "detail": "mention"
+        },
         {
           "file": "tests/test_demo_bootlib_index.py",
           "line": 36,

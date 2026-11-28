@@ -80,7 +80,9 @@ exactly these keys::
                      "uninstalled": ["<canonical dist name>", ...]}
     }
 
-``docs`` is ordered exactly as built. ``validator.files`` binds every
+``docs`` is in canonical sorted-by-path order, so every docs-list feed
+order (``-j1`` vs ``-j8`` vs reversed) mints byte-identical index bytes.
+``validator.files`` binds every
 ``jstg2/*.py`` module the validator loads (``__init__``,
 ``__main__``, ``validate``, ``canonical``, ``header``, ``finding``,
 resolved from the same validator home the validator subprocess runs
@@ -131,6 +133,18 @@ provenance versions) cannot bind the exact interpreter and
 dependency bytes, and matching versions against current origins
 cannot prove the accepted run used those bytes, so minting a receipt
 without re-running the validator would bless an unproven closure.
+
+Note [Deterministic boot index]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``build`` mints ``bootlib.index.json`` with ``docs`` rows sorted by path
+(canonical sorted index) and rendered with sorted JSON keys, so the index
+bytes and their sha256 are identical for every docs-list feed order:
+``-j1`` sequential, ``-j8`` parallel sharded, or reversed. No wall-clock
+enters the artifact (no timestamps are recorded anywhere); no new CLI
+flag selects any of this. Downstream ``boot-archive-manifest.json``
+preserves index order, so it inherits the canonical order, and
+``boot-archive.jar`` assembly (``Main.writeJar``/``JarAsm``: ``TreeMap``
+order plus fixed ``ENTRY_TIME``) is likewise schedule-blind.
 
 Usage:
   demo_bootlib_index.py build --docs-list LIST --snapshot-dir DIR \\
@@ -386,6 +400,12 @@ def build(args: argparse.Namespace) -> int:
         except (OSError, ValueError) as exc:
             return fail(f"{name}: cannot relativize against index: {exc}")
         rows.append({"path": rel, "sha256": _sha256(dest)})
+    # Canonical index order (see Note [Deterministic boot index] in the
+    # module docstring): rows sort by path, so the minted index bytes and
+    # their sha256 are identical for every docs-list feed order (-j1 vs
+    # -j8 vs reversed). Install/drift fingerprints above stay positional;
+    # only the minted artifact is canonical.
+    rows.sort(key=lambda row: row["path"])
     # Pass 4: re-hash every installed copy AFTER all validator and pin
     # checks. Any drift since load means the validated bytes are gone.
     after_hashes: list[str] = []
