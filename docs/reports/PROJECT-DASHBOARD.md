@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `1e8089928` - master - Generated 2026-11-28 09:51 UTC.
+HEAD `78f473602` - master - Generated 2026-11-28 09:56 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -14,7 +14,7 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 342 commits; 7d: 988; 14d: 1195; 28d: 1869; 56d: 5267; Since 2026-08-20: 7,778 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 342 commits; 7d: 990; 14d: 1197; 28d: 1871; 56d: 5269; Since 2026-08-20: 7,780 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -108,6 +108,8 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `78f473602` 2026-11-28 18:47 [PERF] Slot 7 (mstg-multibackend, P1/Wave-1): Direct Native Word-lane arithmetic + conversions parity + triad
+- `d05a06d3d` 2026-11-28 18:51 [PIXEL] dashboard: harvest Batch 57 (qual-consolidation 100/100 DONE + Stackage W5A/W6 + 3 pixel clusters)
 - `1e8089928` 2026-11-28 18:44 [PERF] Slot 10 (testsuite-pixel, P3/Wave-1): keep frontend rebuild on the -rtsopts linkage + triad
 - `393466e8e` 2026-11-28 18:34 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): fix suite TH link flags + literate unlit pin + triad
 - `9a7cf5723` 2026-11-28 18:29 [PIXEL] Slot 5 (testsuite-pixel, P1): remediate driver/ & module/ -O2 failures in wrapper/exec route + triad
@@ -142,8 +144,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `e6cb1b8fa` 2026-11-28 14:57 [MULTIBACKEND] WasmGC Tier-3/4 primop breadth: i64/f64 lanes, unboxed layouts, opcode fixes
 - `79f5ff344` 2026-11-28 14:53 [PIXEL] stackage-w5a: absolutize campaign roots, fix pixel PNG Adler-32, detect .ly happy grammars
 - `f96fc754d` 2026-11-28 15:02 [PIXEL] Finish -O2 tick-refusal reachability fix + triad (testsuite-pixel Slot 2)
-- `c71789529` 2026-11-28 15:04 [RTS] th/rts: admit continuation/prompt data path on Loader allowlist plus remediation triad
-- `bd58cdfda` 2026-11-28 15:06 [STACKAGE] dashboard: record stackage-w6-posix-parity (cf0522903)
 
 ## Dependency Graph
 
@@ -215,27 +215,29 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 2.6h (done ~2026-11-28 12:28 UTC); total work: 9.5h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 2.6h (done ~2026-11-28 12:35 UTC); total work: 9.6h; effective parallelism: 3.6x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.76x median actual/est over 108 samples (MAE 20.2m); calibrated ETA ~2.0h.
+Estimate calibration: 0.77x median actual/est over 109 samples (MAE 20.1m); calibrated ETA ~2.0h.
 
 - mstg-multibackend/mb-canon-nofib114: +0h00m -> +1h30m on BuildLock-1 [P1 H 90m]
-- testsuite-pixel/pixel-triage: -0h53m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.72x)]
+- testsuite-pixel/pixel-triage: -0h58m -> +0h05m on Local-1 [P1 M 22m (raw 30m · M 0.72x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-2 [P2 M 29m (raw 40m · M 0.72x)]
 - ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h25m on Local-3 [P2 M 25m (raw 35m · M 0.72x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h25m on Local-4 [P2 M 25m (raw 35m · M 0.72x)]
-- ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h32m on Local-5 [P2 M 32m (raw 45m · M 0.72x)]
+- ncg-image-writer-depth/ncg-armv6-32bit: +0h00m -> +0h33m on Local-5 [P2 M 33m (raw 45m · M 0.72x)]
 - pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h00m -> +0h22m on Local-6 [P2 M 22m (raw 30m · M 0.72x)]
-- stackage-conformance/stackage-w5a-core-text: +0h00m -> +1h22m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- stackage-conformance/stackage-w6-full-diff: +0h00m -> +1h22m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- release-distribution/dist-relocatable-archives: +1h22m -> +1h54m on Local-1 [P2 M 32m (raw 45m · M 0.72x)] [critical]
+- stackage-conformance/stackage-w5a-core-text: -0h06m -> +1h16m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- stackage-conformance/stackage-w6-full-diff: -0h06m -> +1h16m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- release-distribution/dist-relocatable-archives: +1h22m -> +1h55m on Local-1 [P2 M 33m (raw 45m · M 0.72x)] [critical]
 - mstg-multibackend/mb-dotnet: +1h30m -> +1h52m on Local-2 [P1 M 22m (raw 30m · M 0.72x)]
-- release-distribution/dist-deb-rpm-repos: +1h54m -> +2h37m on Local-1 [P2 M 43m (raw 60m · M 0.72x)] [critical]
-- release-distribution/dist-windows-macos-installers: +1h54m -> +2h37m on Local-2 [P2 M 43m (raw 60m · M 0.72x)] [critical]
-- release-distribution/dist-ghcup-channel: +1h54m -> +2h16m on Local-3 [P2 L 22m (raw 25m · L 0.87x)]
+- release-distribution/dist-deb-rpm-repos: +1h55m -> +2h39m on Local-1 [P2 M 44m (raw 60m · M 0.72x)] [critical]
+- release-distribution/dist-windows-macos-installers: +1h55m -> +2h39m on Local-2 [P2 M 44m (raw 60m · M 0.72x)] [critical]
+- release-distribution/dist-ghcup-channel: +1h55m -> +2h17m on Local-3 [P2 L 22m (raw 25m · L 0.87x)]
 
 ## Recent master Landings
 
+- `78f473602` 2026-11-28 18:47 [PERF] Slot 7 (mstg-multibackend, P1/Wave-1): Direct Native Word-lane arithmetic + conversions parity + triad
+- `d05a06d3d` 2026-11-28 18:51 [PIXEL] dashboard: harvest Batch 57 (qual-consolidation 100/100 DONE + Stackage W5A/W6 + 3 pixel clusters)
 - `1e8089928` 2026-11-28 18:44 [PERF] Slot 10 (testsuite-pixel, P3/Wave-1): keep frontend rebuild on the -rtsopts linkage + triad
 - `393466e8e` 2026-11-28 18:34 [PERF] Slot 6 (stackage-conformance, P1/Wave-1): fix suite TH link flags + literate unlit pin + triad
 - `9a7cf5723` 2026-11-28 18:29 [PIXEL] Slot 5 (testsuite-pixel, P1): remediate driver/ & module/ -O2 failures in wrapper/exec route + triad
@@ -270,8 +272,6 @@ Estimate calibration: 0.76x median actual/est over 108 samples (MAE 20.2m); cali
 - `e6cb1b8fa` 2026-11-28 14:57 [MULTIBACKEND] WasmGC Tier-3/4 primop breadth: i64/f64 lanes, unboxed layouts, opcode fixes
 - `79f5ff344` 2026-11-28 14:53 [PIXEL] stackage-w5a: absolutize campaign roots, fix pixel PNG Adler-32, detect .ly happy grammars
 - `f96fc754d` 2026-11-28 15:02 [PIXEL] Finish -O2 tick-refusal reachability fix + triad (testsuite-pixel Slot 2)
-- `c71789529` 2026-11-28 15:04 [RTS] th/rts: admit continuation/prompt data path on Loader allowlist plus remediation triad
-- `bd58cdfda` 2026-11-28 15:06 [STACKAGE] dashboard: record stackage-w6-posix-parity (cf0522903)
 
 ## Remote Hosts
 

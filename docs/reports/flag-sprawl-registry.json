@@ -226,7 +226,7 @@
       "default": "off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)",
       "production_reads": 126,
       "production_mentions": 0,
-      "test_refs": 2,
+      "test_refs": 3,
       "override_refs": 0,
       "hot_reads": 12,
       "first_hot_read": "native-hs/codegen/Arm32DirectCodegenCheck.hs:1237",
@@ -376,7 +376,7 @@
         },
         {
           "file": "native-hs/codegen/MstgToArm64Atoms.hs",
-          "line": 642,
+          "line": 731,
           "role": "read",
           "detail": "flag"
         },
@@ -388,7 +388,7 @@
         },
         {
           "file": "native-hs/codegen/MstgToX86_64Atoms.hs",
-          "line": 693,
+          "line": 800,
           "role": "read",
           "detail": "flag"
         },

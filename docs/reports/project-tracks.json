@@ -382,7 +382,8 @@
         "mb-canon-s12-wasmgc: Canonical multibackend S12 wasmgc live execution + 7-bench LLVM/CLR matrix (est 60m / actual 72m, 2026-11-28)",
         "mb-canon-suite35: canonical suite35 campaign driver + LLVM bit-count/carry lowering + 10/10 triad (5a0aaf7d4, est 60m / actual 105m, 2026-11-28)",
         "wasmgc-writer-full-depth: check-wasmgc-writer 1024/0 + wasmtime 1038/0 + 27/27 triad (064505ed9, est 45m / actual 28m, 2026-11-28)",
-        "mb-native-wasmgc-varshift: Direct Native ARM64/x86_64 + WasmGC variable-shift execution parity + triad (9ddbf0c20, est 60m / actual 33m, 2026-11-28)"
+        "mb-native-wasmgc-varshift: Direct Native ARM64/x86_64 + WasmGC variable-shift execution parity + triad (9ddbf0c20, est 60m / actual 33m, 2026-11-28)",
+        "mb-native-wasmgc-wordarith: Direct Native ARM64/x86_64 28-primop Word/Word64/Int64 family + ARM64 remInt# MSUB fix + 23/23 tier2 triad (6f9f3cb48, est 60m / actual 48m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2",

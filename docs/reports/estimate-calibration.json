@@ -1404,6 +1404,19 @@
       "started_at": "2026-11-28T17:59:08+09:00",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 48,
+      "completed_at": "2026-11-28T18:47:05+09:00",
+      "delta_min": -12,
+      "est_min": 60,
+      "notes": "Direct Native ARM64/x86_64 28-primop Word/Word64/Int64 + remInt# MSUB fix + 1048/0 wasmgc (6f9f3cb48)",
+      "ratio": 0.8,
+      "resource_class": "M",
+      "slice_id": "mb-native-wasmgc-wordarith",
+      "started_at": "2026-11-28T17:59:08+09:00",
+      "status": "completed",
+      "track_id": "mstg-multibackend"
     }
   ],
   "schema": "estimate-calibration.v1"
