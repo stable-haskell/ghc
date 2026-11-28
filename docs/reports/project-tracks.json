@@ -249,7 +249,7 @@
         "ghcd-daemon"
       ],
       "short_title": "Island + Flag Consolidation",
-      "priority": "P2"
+      "priority": "DONE"
     },
     {
       "blocker": "Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf).",

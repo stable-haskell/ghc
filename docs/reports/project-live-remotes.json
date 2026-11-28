@@ -8,11 +8,11 @@
       "state": "idle"
     },
     {
-      "detail": "angerman         48295   0.0  0.1 435447808   8464   ??  SN    1:51PM   0:27.45 /Library/Developer/CommandLineTools/Libr",
+      "detail": "reachable, queue idle",
       "eta": "",
       "host": "aarch64-darwin-3.lan",
       "progress_pct": null,
-      "state": "active"
+      "state": "idle"
     },
     {
       "detail": "reachable, queue idle",
