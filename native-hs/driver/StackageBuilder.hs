@@ -37,6 +37,7 @@ module StackageBuilder
   , hasReexports
   , writeCabalMacros
   , macrosIncludeArgs
+  , ghcPathsCppOptions
   , ghcGlobalDb
   , bootPackageVersions
   , ghcIncludeDir
@@ -625,6 +626,69 @@ stanzaCppOptions rs = concatMap words (stanzaField rs "cpp-options")
 -- | Raw @cc-options@ tokens of a stanza, passed to the C compiler raw.
 stanzaCcOptions :: RawStanza -> [String]
 stanzaCcOptions rs = concatMap words (stanzaField rs "cc-options")
+
+-- Note [ghc-paths configure defines]
+-- @ghc-paths@ is a @Custom@-setup package: its @Setup.hs@ @postConf@
+-- hook probes the configuring GHC (@ghc --print-libdir@, the @ghc@ and
+-- @ghc-pkg@ program paths, and @base@'s haddock-html for the doc dir)
+-- and generates @-DGHC_PATHS_GHC@, @-DGHC_PATHS_GHC_PKG@,
+-- @-DGHC_PATHS_LIBDIR@ and @-DGHC_PATHS_DOCDIR@ @cpp-options@, which
+-- @GHC\/Paths.hs@ needs to compile (its @.cabal@ carries no such
+-- options). The driver never runs @Setup@\/@configure@ scripts, so
+-- without synthesis the library fails deterministically with
+-- @Data constructor not in scope: GHC_PATHS_LIBDIR@. For the package
+-- named @ghc-paths@ (and only it) the four defines are synthesized
+-- from the live toolchain exactly as the @Setup.hs@ hook derives
+-- them; every other package keeps its stanza options alone.
+--
+-- | @-D@ defines standing in for @ghc-paths@' @Setup.hs@ configure
+-- step (see Note [ghc-paths configure defines]). Total: every probe
+-- has a deterministic fallback (empty lib\/doc dir), so a degraded
+-- toolchain still yields a compiling module rather than an exception.
+ghcPathsCppOptions :: Toolchain -> IO [String]
+ghcPathsCppOptions tc = do
+  libdir <- ghcPathsLibDir tc
+  docdir <- ghcPathsDocDir tc
+  ghcAbs <- makeAbsolute (tcGhc tc)
+  pkgAbs <- makeAbsolute =<< resolveGhcPkg tc
+  return
+    [ "-DGHC_PATHS_GHC=" ++ show ghcAbs
+    , "-DGHC_PATHS_GHC_PKG=" ++ show pkgAbs
+    , "-DGHC_PATHS_LIBDIR=" ++ show libdir
+    , "-DGHC_PATHS_DOCDIR=" ++ show docdir
+    ]
+  where
+    ghcPathsLibDir :: Toolchain -> IO String
+    ghcPathsLibDir tc0 = do
+      r <- runBounded 30 (tcGhc tc0) ["--print-libdir"] Nothing []
+      case prExit r of
+        ExitSuccess -> return (takeWhile (/= '\n') (prStdout r))
+        _ -> return ""
+    -- Mirror the @Setup.hs@ hook: the doc dir is @base@'s haddock-html
+    -- entry with a trailing @\/libraries\/base@ stripped, or @""@ when
+    -- the package DB carries no such entry.
+    ghcPathsDocDir :: Toolchain -> IO String
+    ghcPathsDocDir tc0 = do
+      mDb <- ghcGlobalDb tc0
+      ghcPkg <- resolveGhcPkg tc0
+      let dbArgs = case mDb of
+            Just d -> ["--global-package-db=" ++ d]
+            Nothing -> []
+      r <- runBounded 60 ghcPkg (dbArgs ++ ["field", "base", "haddock-html"]) Nothing []
+      case prExit r of
+        ExitSuccess ->
+          -- @ghc-pkg field@ prints the @haddock-html:@ label first;
+          -- the doc dir is the first remaining word.
+          case [w | w <- words (prStdout r), w /= "haddock-html:"] of
+            (h:_) -> return (stripLibrariesBase h)
+            [] -> return ""
+        _ -> return ""
+    stripLibrariesBase :: String -> String
+    stripLibrariesBase h =
+      let suf = "/libraries/base"
+       in if suf `isSuffixOf` h
+            then take (length h - length suf) h
+            else h
 
 -- | Whether a stanza re-exports modules from another package
 -- (@reexported-modules:@, e.g. the @tar@ shim over @tar-internal@). Such
@@ -1562,13 +1626,20 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
                   _ <- generatePathsModule (cfName cf) (cfVersion cf) srcDir buildDir
                   writeCabalMacros buildDir (cfName cf) (cfVersion cf) depVers
                   createDirectoryIfMissing True buildDir
+                  -- Configure-step defines for @ghc-paths@ (only that
+                  -- package; see Note [ghc-paths configure defines]).
+                  -- Every other package keeps its stanza options alone.
+                  extraCppOpts <-
+                    if cfName cf == "ghc-paths"
+                      then ghcPathsCppOptions tc
+                      else return []
                   let isHsc (_, p) = ".hsc" `isSuffixOf` p
                       (hscFiles, hsFiles) =
                         (filter isHsc modFiles, [p | (_, p) <- filter (not . isHsc) modFiles])
                       -- The generated @cabal_macros.h@ lives in the build
                       -- dir, so it is always on the preprocessor path.
                       incDirs = buildDir : stanzaIncludeDirs srcDir lib ++ upstreamIncDirs
-                      cppOpts = stanzaCppOptions lib
+                      cppOpts = stanzaCppOptions lib ++ extraCppOpts
                   hscRes <- mapM (runHsc2hsFor tc (buildDir </> "hscgen") incDirs cppOpts) hscFiles
                   case sequence hscRes of
                     Left err -> return (BuildFailed "hsc2hs-failure" err)
