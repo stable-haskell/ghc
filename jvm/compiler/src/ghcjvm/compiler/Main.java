@@ -830,82 +830,70 @@ public final class Main {
     Map<String, Path> docPaths = new LinkedHashMap<>();
     Map<String, byte[]> docBytes = new LinkedHashMap<>();
     Map<String, OptCtx> optCtxByModule = new LinkedHashMap<>();
-    for (Path p : paths) {
-      Doc d;
-      byte[] bytes;
-      String input = trace == null ? null : identity(p);
-      Doc parsed;
-      try {
-        Phase reading = trace == null ? null : trace.begin("read", input, 0);
+    // See Note [Parallel module pipeline]: the read/parse/prune/opt
+    // product per positional document is computed concurrently, then
+    // merged here strictly in argv order, so duplicate precedence, map
+    // contents, sidecars, and the first refusal are identical to the
+    // sequential loop this replaces.
+    final OptSettings settings = opt;
+    final boolean useMemo = stats == null && reachableBinders == null;
+    List<Future<PreparedDoc>> preparedFutures = new ArrayList<>(paths.size());
+    ExecutorService preparePool = modulePool(paths.size());
+    try {
+      for (Path p : paths) {
+        preparedFutures.add(preparePool.submit(
+            () -> prepareOne(p, trace, settings, emitModules, reachableBinders, useMemo)));
+      }
+      for (int i = 0; i < paths.size(); i++) {
+        Path p = paths.get(i);
+        PreparedDoc prepared;
         try {
-          bytes = Files.readAllBytes(p);
-        } finally {
-          end(reading);
+          prepared = preparedFutures.get(i).get();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new Json.Refused(p.getFileName() + ": interrupted while reading documents");
+        } catch (ExecutionException e) {
+          Throwable cause = e.getCause();
+          if (cause instanceof IOException ioe) {
+            throw ioe;
+          }
+          if (cause instanceof Json.Refused refused) {
+            throw refused;
+          }
+          if (cause instanceof RuntimeException re) {
+            throw re;
+          }
+          if (cause instanceof Error err) {
+            throw err;
+          }
+          throw new Json.Refused(p.getFileName() + ": " + cause);
         }
-        Phase parsing = trace == null ? null : trace.begin("parse", input, 0);
-        try {
-          // See Note [In-process document memo] in DocMemo: a byte-
-          // identical document compiles from the shared parse value.
-          parsed = DocMemo.parse(bytes);
-        } finally {
-          end(parsing);
+        Doc d = prepared.doc;
+        // D-121: a user document collides with any existing boot/user module.
+        if (userProgram.put(d.module(), d) != null || program.containsKey(d.module())) {
+          throw new Json.Refused(p.getFileName() + ": module " + d.module() + " given twice");
         }
-      } catch (Json.Refused e) {
-        throw new Json.Refused(p.getFileName() + ": " + e.getMessage());
-      } catch (StackOverflowError e) {
-        // The reader and the passes recurse on expression depth: name the input.
-        throw new Json.Refused(p.getFileName() + ": " + TOO_DEEP);
-      }
-      // See Note [Link-lane reachable emission]: drop unreachable
-      // bindings before optimization. The optimizer only transforms
-      // present bindings, so it cannot name an absent binder; the
-      // pruned document optimizes exactly like the full one minus dead
-      // code. Documents outside the closure skip the optimizer cleanly.
-      d = parsed;
-      if (reachableBinders != null) {
-        d = retainReachableBinders(d, reachableBinders);
-      }
-      Phase optimizing = trace == null ? null : trace.begin("opt-jstg", input, 0);
-      try {
-        OptCtx ctx = opt.newCtx();
-        if (emitModules == null || emitModules.contains(d.module())) {
-          // Wave 28B: same Doc -> Doc seam as boot docs (see above). A
-          // lint or soundness refusal names the module and the offending
-          // pass; an unknown spec propagates for CLI usage (exit 2).
-          // The optimizer memo serves unpruned repeated compiles; pruned
-          // link-lane documents and --stats-json runs invoke JstgOpt.run.
-          d = (stats == null && reachableBinders == null)
-              ? DocMemo.optimize(parsed, bytes, opt.spec, ctx)
-              : JstgOpt.run(d, opt.spec, ctx);
-          optCtxByModule.put(d.module(), ctx);
+        program.put(d.module(), d);
+        docPaths.put(d.module(), p);
+        docBytes.put(d.module(), prepared.bytes);
+        if (prepared.emit) {
+          optCtxByModule.put(d.module(), prepared.optCtx);
         }
-      } catch (IllegalArgumentException e) {
-        throw e;
-      } catch (RuntimeException e) {
-        throw new Json.Refused(p.getFileName() + ": opt " + opt.spec + " refused: " + e.getMessage());
-      } finally {
-        end(optimizing);
-      }
-      // D-121: a user document collides with any existing boot/user module.
-      if (userProgram.put(d.module(), d) != null || program.containsKey(d.module())) {
-        throw new Json.Refused(p.getFileName() + ": module " + d.module() + " given twice");
-      }
-      program.put(d.module(), d);
-      docPaths.put(d.module(), p);
-      docBytes.put(d.module(), bytes);
-      // Wave 28B: optional optimized-Doc sidecar, outside the --jar.
-      // See Note [Link-lane reachable emission]: documents outside the
-      // closure are never optimized, so they write no ".opt." sidecar.
-      if (opt.emitDir != null
-          && (emitModules == null || emitModules.contains(d.module()))) {
-        try {
-          Files.createDirectories(opt.emitDir);
-          Files.write(opt.emitDir.resolve(d.module() + ".opt.jstg.json"),
-              Writer.write(d).getBytes(StandardCharsets.UTF_8));
-        } catch (IOException e) {
-          throw new Json.Refused(p.getFileName() + ": cannot write --emit-opt-jstg (" + e + ")");
+        // Wave 28B: optional optimized-Doc sidecar, outside the --jar.
+        // See Note [Link-lane reachable emission]: documents outside the
+        // closure are never optimized, so they write no ".opt." sidecar.
+        if (settings.emitDir != null && prepared.emit) {
+          try {
+            Files.createDirectories(settings.emitDir);
+            Files.write(settings.emitDir.resolve(d.module() + ".opt.jstg.json"),
+                Writer.write(d).getBytes(StandardCharsets.UTF_8));
+          } catch (IOException e) {
+            throw new Json.Refused(p.getFileName() + ": cannot write --emit-opt-jstg (" + e + ")");
+          }
         }
       }
+    } finally {
+      preparePool.shutdownNow();
     }
     Admission admission;
     Phase admitting = trace == null ? null : trace.begin("admission", "program", 0);
@@ -916,44 +904,96 @@ public final class Main {
     }
     Map<String, byte[]> entries = new TreeMap<>();
     Map<String, List<Map<String, Object>>> targetRows = new TreeMap<>();
+    // See Note [Parallel module pipeline]: one module's admission and
+    // emission is independent of every other module's once the frozen
+    // program exists, so modules compile concurrently while the merge
+    // below stays strictly in program order: duplicate/coexistence
+    // precedence, diagnostics order, stats, and the first refusal are
+    // identical to the sequential loop this replaces.
+    List<Doc> emitDocs = new ArrayList<>();
     for (Doc d : userProgram.values()) {
       // See Note [Link-lane reachable emission]: documents outside the
       // closure are resolution-only (parsed, admitted, agreed) and
       // contribute no classes.
-      if (emitModules != null && !emitModules.contains(d.module())) {
-        continue;
+      if (emitModules == null || emitModules.contains(d.module())) {
+        emitDocs.add(d);
       }
-      Phase module = trace == null ? null : trace.begin("module", identity(d), 0);
-      try {
-        Map<String, byte[]> emitted =
-            compileModule(admission, d, trace, docPaths.get(d.module()), docBytes.get(d.module()),
-                recordTargets == null ? null : targetRows, optCtxByModule.get(d.module()), stats);
-        // Raw unit/module spellings can share a class path even when their
-        // module names differ (u/A:B and u:A.B). Refuse before merging bytes.
-        Phase merging = trace == null ? null : trace.begin("entry-merge", identity(d), 0);
+    }
+    final Admission frozenAdmission = admission;
+    final boolean collectRows = recordTargets != null;
+    final boolean collectStats = stats != null;
+    List<Future<ModuleOutcome>> emitFutures = new ArrayList<>(emitDocs.size());
+    ExecutorService emitPool = modulePool(emitDocs.size());
+    try {
+      for (Doc d : emitDocs) {
+        final Path docPath = docPaths.get(d.module());
+        final byte[] moduleBytes = docBytes.get(d.module());
+        final OptCtx moduleCtx = optCtxByModule.get(d.module());
+        emitFutures.add(emitPool.submit(
+            () -> emitOne(frozenAdmission, d, trace, docPath, moduleBytes,
+                moduleCtx, collectRows, collectStats)));
+      }
+      for (int i = 0; i < emitDocs.size(); i++) {
+        Doc d = emitDocs.get(i);
+        ModuleOutcome outcome;
         try {
-          for (String name : emitted.keySet()) {
-            if (entries.containsKey(name)) {
-              throw new Json.Refused(d.module() + ": duplicate emitted entry " + name);
+          try {
+            outcome = emitFutures.get(i).get();
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Json.Refused(d.module() + ": interrupted while emitting modules");
+          } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof Json.Refused refused) {
+              throw refused;
             }
+            if (cause instanceof Codegen.Failure failure) {
+              throw failure;
+            }
+            if (cause instanceof RuntimeException re) {
+              throw re;
+            }
+            if (cause instanceof Error err) {
+              throw err;
+            }
+            throw new Json.Refused(d.module() + ": " + cause);
           }
-          boolean collectionPresent = entries.containsKey(PlanCollectionBridge.PLAN_PATH)
-              || emitted.containsKey(PlanCollectionBridge.PLAN_PATH);
-          boolean singlePresent = entries.containsKey(PlanBridge.PLAN_PATH)
-              || emitted.containsKey(PlanBridge.PLAN_PATH);
-          if (collectionPresent && singlePresent) {
-            throw new Json.Refused(d.module() + ": single and collection plan resources cannot coexist");
+          for (String diagnostic : outcome.diagnostics) {
+            System.err.println(diagnostic);
           }
-          entries.putAll(emitted);
-        } finally {
-          end(merging);
+          // Raw unit/module spellings can share a class path even when their
+          // module names differ (u/A:B and u:A.B). Refuse before merging bytes.
+          Phase merging = trace == null ? null : trace.begin("entry-merge", identity(d), 0);
+          try {
+            for (String name : outcome.entries.keySet()) {
+              if (entries.containsKey(name)) {
+                throw new Json.Refused(d.module() + ": duplicate emitted entry " + name);
+              }
+            }
+            boolean collectionPresent = entries.containsKey(PlanCollectionBridge.PLAN_PATH)
+                || outcome.entries.containsKey(PlanCollectionBridge.PLAN_PATH);
+            boolean singlePresent = entries.containsKey(PlanBridge.PLAN_PATH)
+                || outcome.entries.containsKey(PlanBridge.PLAN_PATH);
+            if (collectionPresent && singlePresent) {
+              throw new Json.Refused(d.module() + ": single and collection plan resources cannot coexist");
+            }
+            entries.putAll(outcome.entries);
+          } finally {
+            end(merging);
+          }
+          if (outcome.rows != null) {
+            targetRows.put(d.module(), outcome.rows);
+          }
+          if (collectStats) {
+            stats.recordModule(d.module(), outcome.statsCtx, outcome.workerCounts);
+          }
+        } catch (StackOverflowError e) {
+          // Admission and code generation recurse on expression depth: name the module.
+          throw new Json.Refused(d.module() + ": " + TOO_DEEP);
         }
-      } catch (StackOverflowError e) {
-        // Admission and code generation recurse on expression depth: name the module.
-        throw new Json.Refused(d.module() + ": " + TOO_DEEP);
-      } finally {
-        end(module);
       }
+    } finally {
+      emitPool.shutdownNow();
     }
     Phase agreement = trace == null ? null : trace.begin("agree", "program", 0);
     try {
@@ -1934,6 +1974,151 @@ public final class Main {
   /** The refusal for a document too deep to compile; Goal 0005's N11DeepDocument matches it. */
   static final String TOO_DEEP = "a document nests too deeply to compile";
 
+  /*
+   * Note [Parallel module pipeline]
+   * -------------------------------
+   * One positional document's read/parse/prune/opt product
+   * (prepareOne) and one admitted module's emission (emitOne) depend
+   * only on immutable shared inputs: the parsed documents, the frozen
+   * Admission, per-module OptCtx values, and content-keyed memos whose
+   * methods are synchronized (DocMemo) or lock-free concurrent
+   * (Codegen.CrossJarWorkers, OptCtx counters, StatsCollector,
+   * PrintStream sinks). No pass or emitter family keeps shared mutable
+   * iteration state, so all modules run concurrently on a bounded pool
+   * sized by the available processors (which honors the build lease's
+   * -XX:ActiveProcessorCount=4); threads are daemons and the pool is
+   * shut down before returning either way, mirroring
+   * loadReferenceDocs. The merge stays sequential in argv/program
+   * order: duplicate-module, duplicate-entry, and plan-coexistence
+   * precedence, diagnostics order, stats/target rows, and the first
+   * refusal (Json.Refused, Codegen.Failure, IOException, or the
+   * unwrapped IllegalArgumentException usage error) are exactly what
+   * the sequential loops produced, and the entry bytes are identical.
+   * Diagnostics print during the ordered merge, so --trace-phases
+   * event interleaving across modules is the only observable
+   * difference, and trace output is diagnostic-only.
+   */
+  private static ExecutorService modulePool(int tasks) {
+    int threads = tasks < 2 ? 1 : Math.min(tasks,
+        Math.max(2, Runtime.getRuntime().availableProcessors()));
+    ExecutorService pool = Executors.newFixedThreadPool(threads, task -> {
+      Thread worker = new Thread(task, "module-pipeline");
+      worker.setDaemon(true);
+      return worker;
+    });
+    return pool;
+  }
+
+  /** The read/parse/prune/opt product for one positional document. */
+  private record PreparedDoc(Path path, byte[] bytes, Doc doc, OptCtx optCtx, boolean emit) {}
+
+  private static PreparedDoc prepareOne(
+      Path p, Trace trace, OptSettings opt, Set<String> emitModules,
+      Set<String> reachableBinders, boolean useMemo)
+      throws IOException, Json.Refused {
+    byte[] bytes;
+    String input = trace == null ? null : identity(p);
+    Doc parsed;
+    try {
+      Phase reading = trace == null ? null : trace.begin("read", input, 0);
+      try {
+        bytes = Files.readAllBytes(p);
+      } finally {
+        end(reading);
+      }
+      Phase parsing = trace == null ? null : trace.begin("parse", input, 0);
+      try {
+        // See Note [In-process document memo] in DocMemo: a byte-
+        // identical document compiles from the shared parse value.
+        parsed = DocMemo.parse(bytes);
+      } finally {
+        end(parsing);
+      }
+    } catch (Json.Refused e) {
+      throw new Json.Refused(p.getFileName() + ": " + e.getMessage());
+    } catch (StackOverflowError e) {
+      // The reader and the passes recurse on expression depth: name the input.
+      throw new Json.Refused(p.getFileName() + ": " + TOO_DEEP);
+    }
+    // See Note [Link-lane reachable emission]: drop unreachable
+    // bindings before optimization. The optimizer only transforms
+    // present bindings, so it cannot name an absent binder; the
+    // pruned document optimizes exactly like the full one minus dead
+    // code. Documents outside the closure skip the optimizer cleanly.
+    Doc d = parsed;
+    if (reachableBinders != null) {
+      d = retainReachableBinders(d, reachableBinders);
+    }
+    Phase optimizing = trace == null ? null : trace.begin("opt-jstg", input, 0);
+    try {
+      OptCtx ctx = opt.newCtx();
+      if (emitModules == null || emitModules.contains(d.module())) {
+        // Wave 28B: same Doc -> Doc seam as boot docs. A lint or
+        // soundness refusal names the module and the offending pass;
+        // an unknown spec propagates for CLI usage (exit 2). The
+        // optimizer memo serves unpruned repeated compiles; pruned
+        // link-lane documents and --stats-json runs invoke JstgOpt.run.
+        d = useMemo
+            ? DocMemo.optimize(parsed, bytes, opt.spec, ctx)
+            : JstgOpt.run(d, opt.spec, ctx);
+        return new PreparedDoc(p, bytes, d, ctx, true);
+      }
+      return new PreparedDoc(p, bytes, d, null, false);
+    } catch (IllegalArgumentException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new Json.Refused(p.getFileName() + ": opt " + opt.spec + " refused: " + e.getMessage());
+    } finally {
+      end(optimizing);
+    }
+  }
+
+  /** One module's emission product: entries plus ordered diagnostics. */
+  private static final class ModuleOutcome {
+    final Map<String, byte[]> entries;
+    final List<Map<String, Object>> rows;
+    final OptCtx statsCtx;
+    final Map<String, Long> workerCounts;
+    final List<String> diagnostics;
+
+    ModuleOutcome(
+        Map<String, byte[]> entries, List<Map<String, Object>> rows,
+        OptCtx statsCtx, Map<String, Long> workerCounts, List<String> diagnostics) {
+      this.entries = entries;
+      this.rows = rows;
+      this.statsCtx = statsCtx;
+      this.workerCounts = workerCounts;
+      this.diagnostics = diagnostics;
+    }
+  }
+
+  private static void diagnose(List<String> diagnostics, String message) {
+    if (diagnostics == null) {
+      System.err.println(message);
+    } else {
+      diagnostics.add(message);
+    }
+  }
+
+  private static ModuleOutcome emitOne(
+      Admission admission, Doc d, Trace trace, Path docPath, byte[] docBytes,
+      OptCtx optCtx, boolean collectRows, boolean collectStats)
+      throws Codegen.Failure, Json.Refused {
+    List<String> diagnostics = new ArrayList<>();
+    Phase module = trace == null ? null : trace.begin("module", identity(d), 0);
+    try {
+      try {
+        return emitModule(admission, d, trace, docPath, docBytes, optCtx,
+            collectStats, collectRows, diagnostics);
+      } catch (StackOverflowError e) {
+        // Admission and code generation recurse on expression depth: name the module.
+        throw new Json.Refused(d.module() + ": " + TOO_DEEP);
+      }
+    } finally {
+      end(module);
+    }
+  }
+
   /** Admit and emit one module: its class and its link manifest. */
   static Map<String, byte[]> compileModule(
       Admission admission, Doc d, Trace trace, Path docPath, byte[] docBytes,
@@ -1951,6 +2136,31 @@ public final class Main {
   static Map<String, byte[]> compileModule(
       Admission admission, Doc d, Trace trace, Path docPath, byte[] docBytes,
       Map<String, List<Map<String, Object>>> targetRows, OptCtx optCtx, StatsCollector stats)
+      throws Codegen.Failure, Json.Refused {
+    ModuleOutcome outcome = emitModule(
+        admission, d, trace, docPath, docBytes, optCtx,
+        stats != null, targetRows != null, null);
+    if (targetRows != null) {
+      targetRows.put(d.module(), outcome.rows);
+    }
+    if (stats != null) {
+      stats.recordModule(d.module(), outcome.statsCtx, outcome.workerCounts);
+    }
+    return outcome.entries;
+  }
+
+  /**
+   * The shared admit-and-emit core behind {@link #compileModule} and the
+   * ordered merge in {@code compileProgram}. With a null
+   * {@code diagnostics} sink every refusal prints immediately, exactly
+   * like the historical sequential path; the parallel pipeline passes
+   * a buffer and prints during the ordered merge instead. Row and
+   * stats capture follow the same rule: computed when requested,
+   * recorded by the caller.
+   */
+  private static ModuleOutcome emitModule(
+      Admission admission, Doc d, Trace trace, Path docPath, byte[] docBytes,
+      OptCtx optCtx, boolean collectStats, boolean collectRows, List<String> diagnostics)
       throws Codegen.Failure, Json.Refused {
     Map<String, byte[]> entries = new TreeMap<>();
     Map<String, Verdict> verdicts = new HashMap<>();
@@ -1978,7 +2188,8 @@ public final class Main {
     }
     for (Verdict v : order) {
       if (v.refusal() != null) {
-        System.err.println("ghc-jvm-compiler: " + d.module() + ": refused " + v.id().pretty() + ": " + v.refusal());
+        diagnose(diagnostics,
+            "ghc-jvm-compiler: " + d.module() + ": refused " + v.id().pretty() + ": " + v.refusal());
       }
     }
     // A failure owned by one binding refuses that binding, which is recorded
@@ -2029,21 +2240,22 @@ public final class Main {
         Verdict refused = new Verdict(v.id(), f.getMessage(), v.refs());
         verdicts.put(v.id().key(), refused);
         order.set(order.indexOf(v), refused);
-        System.err.println("ghc-jvm-compiler: " + d.module() + ": refused " + v.id().pretty() + ": " + f.getMessage());
+        diagnose(diagnostics,
+            "ghc-jvm-compiler: " + d.module() + ": refused " + v.id().pretty() + ": " + f.getMessage());
       }
     }
     // Wave 28B Gate-1: record the module's opt pass counters and emitted
     // fast-path worker counts. Never a JAR entry (Rule 1).
-    if (stats != null) {
-      Map<String, Long> workerCounts;
+    OptCtx statsCtx = null;
+    Map<String, Long> workerCounts = null;
+    if (collectStats) {
       try {
         workerCounts = countEmittedWorkers(cls);
       } catch (RuntimeException e) {
         throw new Codegen.Failure(
             "worker count failed for " + d.module() + ": " + e.getMessage());
       }
-      stats.recordModule(d.module(), optCtx == null ? new OptCtx(false, 4) : optCtx,
-          workerCounts);
+      statsCtx = optCtx == null ? new OptCtx(false, 4) : optCtx;
     }
     if (trace != null) {
       // Compiler-owned plan-target record (ADR 0026 seam): the final
@@ -2055,17 +2267,18 @@ public final class Main {
       // point. Sorted for stable output; diagnostic only, never
       // affects the program or emitted entries.
       for (String key : new TreeMap<>(cg.targetLabels()).keySet()) {
-        System.err.println("ghc-jvm-compiler: " + cg.className + ": plan-target b"
+        diagnose(diagnostics, "ghc-jvm-compiler: " + cg.className + ": plan-target b"
             + cg.targetLabels().get(key) + " " + key);
       }
     }
-    if (targetRows != null) {
+    List<Map<String, Object>> rows = null;
+    if (collectRows) {
       // Structured twin of the stderr record above, for --record-targets:
       // owner and class are preserved as independent exact keys; the
       // worker object carries exactly the fields the plan-side
       // identity check accepts (ord and parent only when the binder
       // carries them; parent is preserved exactly, never coerced).
-      List<Map<String, Object>> rows = new ArrayList<>();
+      rows = new ArrayList<>();
       for (String key : new TreeMap<>(cg.targetLabels()).keySet()) {
         Verdict v = verdicts.get(key);
         if (v == null) {
@@ -2096,7 +2309,6 @@ public final class Main {
         row.put("class", cg.className + ".class");
         rows.add(row);
       }
-      targetRows.put(d.module(), rows);
     }
     entries.put(cg.className + ".class", cls);
     Phase manifest = trace == null ? null : trace.begin("manifest", identity(d), attempt);
@@ -2184,7 +2396,7 @@ public final class Main {
     } finally {
       end(manifest);
     }
-    return entries;
+    return new ModuleOutcome(entries, rows, statsCtx, workerCounts, diagnostics);
   }
 
   private static String identity(Doc doc) {
