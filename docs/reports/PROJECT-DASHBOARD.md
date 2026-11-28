@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `a7b5750af` - master - Generated 2026-11-28 19:36 UTC.
+HEAD `368c2c004` - master - Generated 2026-11-28 19:41 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 148 / 180 (82.2% [x]); flags: 126 permanent, 257 slated for retirement
-- Fleet: 265 commits / 24h; 26 worktrees tracked
+- Fleet: 270 commits / 24h; 26 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 265 commits; 7d: 1014; 14d: 1270; 28d: 1857; 56d: 5356; Since 2026-08-20: 7,889 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 270 commits; 7d: 1020; 14d: 1276; 28d: 1863; 56d: 5362; Since 2026-08-20: 7,895 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -22,9 +22,8 @@ Last 24h: 265 commits; 7d: 1014; 14d: 1270; 28d: 1857; 56d: 5356; Since 2026-08-
 | Track | Status | Engine | Prod | Evidence | Blocker |
 | --- | --- | ---: | ---: | --- | --- |
 | Upstream GHC 9.14 10,796-Test Longitudinal Pixel Matrix | QUALIFYING | 99% | 99% | 5,729/7,776 stock (73.7%) | Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets. |
-| Stackage 9.14 Snapshot Build and Differential test-suite Campaign | ACTIVE | 99% | 97% | Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims | Climb the Wave 5+ topological package build order and shim the C-FFI surface (zlib/cborg/sqlite). |
+| Stackage 9.14 Snapshot Build and Differential test-suite Campaign | ACTIVE | 99% | 98% | Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims | Climb the Wave 5+ topological package build order and shim the C-FFI surface (zlib/cborg/sqlite). |
 | MSTG 3.0 Multi-Target Backends (CoreCLR 10 / WasmGC / LLVM / Direct Native / ARMv7-A / s390x) | PROD CUTOVER | 99% | 96% | 207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2 | Close remaining mb-dotnet (.NET 10 full 35/35 + NoFib-114 live parity; collatz $wgo$fiber CLR StackOverflow next) |
-| Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, Windows/macOS, Nix/OCI) | ACTIVE | 75% | 75% | TODO.md High-Fidelity Packaging & Multi-Platform Distribution + Goal 0036 drop-in prefix installer | Unstarted: gated on Stackage 9.14, Flagship Apps, and Consolidation stabilization before cutting public distribution channels. |
 | Closed-Loop P2/P3 Perf & Testsuite Remediation + Deep RTS Stress Suite | ACTIVE | 70% | 60% | generate_remediation_backlog.py (89 P2/P3 items) + backpack 135 unblocked + MVar/STM/bignum/PAP/ForeignPtr perf fixes + 5 RTS concurrency/FFI stress suites | Drain remaining P2/P3 clusters from docs/reports/remediation-backlog.json whenever spare local slots open. |
 | Dependent Haskell (Isolated Add-On Branch) | ISOLATED | 90% | 90% | 3650/3650 checks green (Java 25, CoreCLR 10, WasmGC, ARM64 Mach-O) | Kept strictly off master per repo policy; no cutover work scheduled. |
 | Content-Addressed Core/MSTG (H_sem + H_mstg) and .hs-Boot-Free DeclSCC Frontend | DONE | 100% | 100% | Slices 1-4 (1857+41+199+8) + DeclSCC 998/998 6-target green + driver wire (69b9c3ee7) + boot207 qual (f0a32e8eb) + cas-ghc-lib + cas-default-on | Complete: wired CAS driver on by default with 207 boot-archive modules on DeclSCC. |
@@ -35,6 +34,7 @@ Last 24h: 265 commits; 7d: 1014; 14d: 1270; 28d: 1857; 56d: 5356; Since 2026-08-
 | INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | DONE | 100% | 100% | 228 -> 12 dirs (100.0% retired toward GHC.* hierarchy) | None -- qual-consolidation closed: 12 unified homes + 381 flag-sprawl registry verified across 51 tests + audit --check. |
 | JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | DONE | 100% | 100% | 1.18x warm 35/35 Temurin (14/35 <1.0x, 25/35 <2.0x) - NoFib 5.91x | Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf). |
 | End-to-End Flagship Applications (cabal-install, ghcup, pandoc, simplex-chat, cardano-node, alex, happy, hscolour, ShellCheck) | DONE | 100% | 100% | CLI differential harness + alex/happy/hscolour + simplex-chat/cardano-node closures (35e5b0993) + shellcheck + cabal/pandoc + flag-simplex + --check 5/5 & 4/4 MATCH + final-signoff/simplex-live/cardano-live triads green | None -- flag-final-signoff complete: both --check modes green (5/5 + 4/4 MATCH), final-signoff + simplex-live + cardano-live triads green. |
+| Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, Windows/macOS, Nix/OCI) | DONE | 100% | 100% | TODO.md High-Fidelity Packaging & Multi-Platform Distribution + Goal 0036 drop-in prefix installer |  |
 | Core JVM Compiler, RTS, Explicit Stack, STM/Async, Weak/Ephemerons, and FFM (Goals 0000-0035) | DONE | 100% | 100% | Zero-Python jvm-unknown-java25-ghc + 207/207 boot-archive + full RTS/FFM stack | Complete. |
 | Resumable, Losslessly Round-Trippable Compiler IRs (Core | STG | USTG | MSTG | Cmm | Bitcode) | DONE | 100% | 100% | 362/362 checks green (5089a57de), dual binary/S-expr codecs, <2ms pass bisector | Complete. |
 | Pure-Haskell LLVM Binary Bitcode (.bc, Zero .ll) + Zero-Cast Prototypes and Post-TNTC GOT | DONE | 100% | 100% | 6.06x smaller .bc vs .ll, 0 ptrtoint/inttoptr casts, LLVM 21 verified, <0.5ms GOT hot-swap | Complete. |
@@ -46,14 +46,13 @@ Last 24h: 265 commits; 7d: 1014; 14d: 1270; 28d: 1857; 56d: 5356; Since 2026-08-
 | Native Codegen & Image Writer Hardening (AArch64 PAC/BTI, s390x VX/TLS, PowerPC64 ELFv2, DWARFv5) | DONE | 100% | 100% | AArch64 S6-8 (PAC/BTI, SVE, chained-fixup GOT) + s390x S8-10 (VX SIMD, FMA, stack-clash, dynamic CFA) + PowerPC64 S11 (ELFv2 PLT/IFUNC/TLS) + image-writer DWARFv5/Universal Mach-O |  |
 | .pkg-cas v2 — Distributed CAS, Merkle Sync, SLSA Provenance & Trained Compression | DONE | 100% | 100% | .pkg-cas Slices 14-17 (Merkle proofs, signed tombstone GC, self-healing mirror, SLSA/in-toto provenance, trained-dict compression) + DeclSCC 1,000-module .hie cache |  |
 
-Work-breakdown audit: 6 IN_FLIGHT, 1 READY_PARALLEL, 0 DEP_GATED across 5 incomplete tracks.
+Work-breakdown audit: 5 IN_FLIGHT, 0 READY_PARALLEL, 0 DEP_GATED across 4 incomplete tracks.
 
-Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); class L 0, M 5, H 0, X 2; ~375 min total (H/X serialized on build lock).
+Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); class L 0, M 4, H 0, X 1; ~225 min total (H/X serialized on build lock).
 
 - testsuite-pixel: P1 - 1 slices [M 30m]
 - mstg-multibackend: P1 - 1 slices [M 30m]
-- stackage-conformance: P2 - 2 slices [X 90m, X 90m]
-- release-distribution: P2 - 1 slices [M 60m]
+- stackage-conformance: P2 - 1 slices [X 90m]
 - dependent-haskell: P2 - 0 slices [complete]
 - closed-loop-remediation: P2 - 2 slices [M 40m, M 35m]
 
@@ -104,6 +103,12 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `368c2c004` 2026-11-29 04:31 [PIXEL] Batch 71 Slot 3 (testsuite-pixel): way-gated parity for gap clusters + triad
+- `7a3f4c5e7` 2026-11-29 04:03 [GEN] Slot 2 (module-envelope): retire dead-end and singleton admission gates + triad
+- `42bdaebb7` 2026-11-29 04:29 [PERF] stackage: hide other-modules from wave unit registration; close w5a-core-text WIP
+- `b9b5538af` 2026-11-29 04:23 [MULTIBACKEND] CLR: Pap-mediated tail-cycle trampoline fix (PapApply2 -> fiber -> main2)
+- `fed722c8c` 2026-11-29 02:49 [CAS/IR] dist(windows-macos-installers): WiX/winget + Cask/PackageInfo + OCI/Nix + SLSA/SBOM bound to real bundles
+- `86c8840f6` 2026-11-29 04:36 [GEN] dashboards: 04:35 JST unified 6-dashboard refresh (--probe-remotes)
 - `a7b5750af` 2026-11-29 04:15 [PERF] dashboard: ingest Post-Wave-43 perf + Batch 70 calibrations (release-distribution 75%)
 - `dce45f8c0` 2026-11-29 03:47 [PIXEL] Batch 70 Slot 3 (testsuite-pixel, P3): general -O2 codeGen COMPILE_TIMEOUT speedup via union freshness scope
 - `ffa13b698` 2026-11-29 03:42 [GEN] Batch 70 Slot 10 (Retained Author Fix: boot-archive receipt contract + LC_LOAD_DYLINKER 8-byte alignment)
@@ -134,12 +139,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `e0ac6fcfd` 2026-11-29 01:14 [GEN] Slot 10 (reproducible -jN driver): single-emission target finalization + driver triad
 - `9e83ac75a` 2026-11-29 00:25 [GEN] Fix ghc_jvm installed-prefix crash outside git checkouts
 - `44a69ab68` 2026-11-29 00:40 [MULTIBACKEND] Slot 4 (mstg-multibackend): unblock and land .NET 10 CLR handle slice
-- `b517ddc52` 2026-11-29 00:38 [PERF] Slot 3 (testsuite-pixel, P1/Wave-1): hoist ResultWrappedTmcPass setup + typecheck/codeGen -O2 triad
-- `452887681` 2026-11-29 00:47 [CAS/IR] dashboard: calibrate Batch 65 & promote pkgcas-v2-distributed to DONE
-- `13beb3eec` 2026-11-29 00:24 [CAS/IR] Slot 10 (pkgcas-v2-distributed): end-to-end signed replica pull & SLSA attestation check + triad
-- `26bcf99d0` 2026-11-29 00:24 [PIXEL] Slot 5 (testsuite-pixel): delegate jar-prefix runtests probing and TEST_HC through the compiler adapter
-- `835be0a3a` 2026-11-29 00:27 [GEN] tier5: flavor-aware JVM argv fixes native-cli unknown-flag failure + triad
-- `6785ebb01` 2026-11-28 23:58 [STACKAGE] Lane 59: unified cross-dashboard gate, single refresh driver & ground-truth reconciliation
 
 ## Dependency Graph
 
@@ -156,9 +155,9 @@ flowchart LR
     jvm-performance["JVM Perf (Waves <2x/<1x) (100/100)"]
     testsuite-pixel["Pixel Matrix (10,796) (99/99 · P1)"]
     mstg-multibackend["Multibackend (CLR/Wasm/LLVM) (99/96 · P1)"]
-    stackage-conformance["Stackage 9.14 Campaign (99/97 · P2)"]
+    stackage-conformance["Stackage 9.14 Campaign (99/98 · P2)"]
     flagship-apps["Flagship Apps (Cabal/Pandoc) (100/100)"]
-    release-distribution["Release & Distribution (75/75 · P2)"]
+    release-distribution["Release & Distribution (100/100)"]
     dependent-haskell["Dependent Haskell (Iso) (90/90 · P2)"]
     done-core-jvm-rts["Core JVM RTS (DONE) (100/100)"]
     done-resumable-irs["Resumable IRs (DONE) (100/100)"]
@@ -204,27 +203,31 @@ flowchart LR
     cas-declscc --> pkgcas-v2-distributed
     classDef doneC fill:#dcfce7,stroke:#16a34a,color:#166534
     classDef workC fill:#fef3c7,stroke:#d97706,color:#92400e
-    class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-apps done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
+    class cas-declscc ccs-profiling pure-th zero-io-pkg-cas ghcd-daemon qual-consolidation jvm-performance flagship-apps release-distribution done-core-jvm-rts done-resumable-irs done-llvm-bitcode-got done-direct-native-images done-artifact-abi done-host-vm-ffi done-perf-provenance-auditor done-transcript-archiver ncg-image-writer-depth pkgcas-v2-distributed doneC
     class ccs-profiling closed-loop-remediation ghcd-daemon mstg-multibackend stackage-conformance testsuite-pixel workC
 ```
 
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 1.4h (done ~2026-11-28 20:58 UTC); total work: 4.8h; effective parallelism: 3.5x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 1.1h (done ~2026-11-28 20:44 UTC); total work: 2.5h; effective parallelism: 2.4x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.70x median actual/est over 171 samples (MAE 20.4m); calibrated ETA ~1.0h.
+Estimate calibration: 0.67x median actual/est over 176 samples (MAE 21.1m); calibrated ETA ~0.7h.
 
-- mstg-multibackend/mb-dotnet: -0h20m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
-- testsuite-pixel/pixel-triage: -0h20m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
+- mstg-multibackend/mb-dotnet: -0h26m -> +0h05m on Local-1 [P1 M 19m (raw 30m · M 0.64x)]
+- testsuite-pixel/pixel-triage: -0h26m -> +0h05m on Local-2 [P1 M 19m (raw 30m · M 0.64x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h26m on Local-3 [P2 M 26m (raw 40m · M 0.64x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h23m on Local-4 [P2 M 23m (raw 35m · M 0.64x)]
-- release-distribution/dist-windows-macos-installers: +0h00m -> +0h39m on Local-5 [P2 M 39m (raw 60m · M 0.64x)]
-- stackage-conformance/stackage-w5a-core-text: +0h00m -> +1h22m on Remote-1 [P2 X 82m (raw 90m · X 0.91x)] [critical]
-- stackage-conformance/stackage-w6-full-diff: +0h00m -> +1h22m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h22m on Local-4 [P2 M 22m (raw 35m · M 0.64x)]
+- stackage-conformance/stackage-w6-full-diff: +0h00m -> +1h03m on Remote-1 [P2 X 63m (raw 90m · X 0.70x)] [critical]
 
 ## Recent master Landings
 
+- `368c2c004` 2026-11-29 04:31 [PIXEL] Batch 71 Slot 3 (testsuite-pixel): way-gated parity for gap clusters + triad
+- `7a3f4c5e7` 2026-11-29 04:03 [GEN] Slot 2 (module-envelope): retire dead-end and singleton admission gates + triad
+- `42bdaebb7` 2026-11-29 04:29 [PERF] stackage: hide other-modules from wave unit registration; close w5a-core-text WIP
+- `b9b5538af` 2026-11-29 04:23 [MULTIBACKEND] CLR: Pap-mediated tail-cycle trampoline fix (PapApply2 -> fiber -> main2)
+- `fed722c8c` 2026-11-29 02:49 [CAS/IR] dist(windows-macos-installers): WiX/winget + Cask/PackageInfo + OCI/Nix + SLSA/SBOM bound to real bundles
+- `86c8840f6` 2026-11-29 04:36 [GEN] dashboards: 04:35 JST unified 6-dashboard refresh (--probe-remotes)
 - `a7b5750af` 2026-11-29 04:15 [PERF] dashboard: ingest Post-Wave-43 perf + Batch 70 calibrations (release-distribution 75%)
 - `dce45f8c0` 2026-11-29 03:47 [PIXEL] Batch 70 Slot 3 (testsuite-pixel, P3): general -O2 codeGen COMPILE_TIMEOUT speedup via union freshness scope
 - `ffa13b698` 2026-11-29 03:42 [GEN] Batch 70 Slot 10 (Retained Author Fix: boot-archive receipt contract + LC_LOAD_DYLINKER 8-byte alignment)
@@ -255,12 +258,6 @@ Estimate calibration: 0.70x median actual/est over 171 samples (MAE 20.4m); cali
 - `e0ac6fcfd` 2026-11-29 01:14 [GEN] Slot 10 (reproducible -jN driver): single-emission target finalization + driver triad
 - `9e83ac75a` 2026-11-29 00:25 [GEN] Fix ghc_jvm installed-prefix crash outside git checkouts
 - `44a69ab68` 2026-11-29 00:40 [MULTIBACKEND] Slot 4 (mstg-multibackend): unblock and land .NET 10 CLR handle slice
-- `b517ddc52` 2026-11-29 00:38 [PERF] Slot 3 (testsuite-pixel, P1/Wave-1): hoist ResultWrappedTmcPass setup + typecheck/codeGen -O2 triad
-- `452887681` 2026-11-29 00:47 [CAS/IR] dashboard: calibrate Batch 65 & promote pkgcas-v2-distributed to DONE
-- `13beb3eec` 2026-11-29 00:24 [CAS/IR] Slot 10 (pkgcas-v2-distributed): end-to-end signed replica pull & SLSA attestation check + triad
-- `26bcf99d0` 2026-11-29 00:24 [PIXEL] Slot 5 (testsuite-pixel): delegate jar-prefix runtests probing and TEST_HC through the compiler adapter
-- `835be0a3a` 2026-11-29 00:27 [GEN] tier5: flavor-aware JVM argv fixes native-cli unknown-flag failure + triad
-- `6785ebb01` 2026-11-28 23:58 [STACKAGE] Lane 59: unified cross-dashboard gate, single refresh driver & ground-truth reconciliation
 
 ## Remote Hosts
 

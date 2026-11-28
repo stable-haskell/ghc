@@ -360,7 +360,8 @@
         "cross-testsuite-runner: cross-arch/QEMU runtests target_wrapper & variant matrix + triad (3dca184a2, est 45m / actual 11m, 2026-11-29)",
         "pixel-th-fail-compile: splice-scoped PureTH admission (26b0682b4, est 45m / actual 9m, 2026-11-29)",
         "upstream-runtests-ingest-ids: normalize nested run-dir IDs + pseudo-entries (29472ad13, est 30m / actual 28m, 2026-11-29)",
-        "pixel-o2-codegen-timeout: FreshScope union O2 speedup (dce45f8c0, est 45m / actual 39m, 2026-11-29)"
+        "pixel-o2-codegen-timeout: FreshScope union O2 speedup (dce45f8c0, est 45m / actual 39m, 2026-11-29)",
+        "pixel-o2-module-skipped: way-gated parity for gap clusters (013d79134, 2026-11-29)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -419,7 +420,8 @@
         "mb-native-wasmgc-bitops: Direct Native ARM64+x86_64+WasmGC popCnt/clz/ctz/byteSwap + rt.print_u64 fix (80106a0da, est 60m / actual 32m, 2026-11-28)",
         "mb-native-wasmgc-spectral-fp: Direct Native ARM64+x86_64 + WasmGC Double# spectral parity (61828216f, est 60m / actual 50m, 2026-11-28)",
         "mb-native-wasmgc-arrays: Direct Native ARM64+x86_64 + WasmGC ByteArray#/MutableByteArray# parity + triad (86fd4cdcf, est 60m / actual 27m, 2026-11-28)",
-        "mb-canon-nofib114: representative NoFib-114 live parity on llvm-pb/wasmgc + carry-pair fix (fe651a3ea, 313c69786, est 90m / actual 31m, 2026-11-29)"
+        "mb-canon-nofib114: representative NoFib-114 live parity on llvm-pb/wasmgc + carry-pair fix (fe651a3ea, 313c69786, est 90m / actual 31m, 2026-11-29)",
+        "clr-papapply2-trampoline: Pap-mediated tail-cycle trampoline -> 28/28 live .NET 10 (ef9e35a6d, 2026-11-29)"
       ],
       "engine_pct": 99,
       "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2",
@@ -490,7 +492,8 @@
         "stackage-w5b-configure-scripts: run Configure scripts before compiling Stackage units + triad (20ec2d6ce, est 45m / actual 39m, 2026-11-29)",
         "stackage-w6-wave5-cbor: CBOR float bridge + live W6 Wave-5 corpus + triad (1735100bb, est 45m / actual 40m, 2026-11-29)",
         "stackage-w6-diff-runner: Wave-6 Stackage differential runner (fe56251eb, est 45m / actual 15m, 2026-11-29)",
-        "stackage-w5b-wave8: exact installed unit IDs + boot linking (ae62d7d36, est 45m / actual 28m, 2026-11-29)"
+        "stackage-w5b-wave8: exact installed unit IDs + boot linking (ae62d7d36, est 45m / actual 28m, 2026-11-29)",
+        "stackage-w5a-core-text: hide other-modules from wave unit registration (4959a809c, 2026-11-29)"
       ],
       "engine_pct": 99,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",
@@ -502,14 +505,6 @@
       ],
       "missing_to_100": [
         {
-          "id": "stackage-w5a-core-text",
-          "title": "Wave 5A core/text/bytestring/containers topological package build",
-          "state": "IN_FLIGHT",
-          "resource_class": "X",
-          "est_min": 90,
-          "dep": "none"
-        },
-        {
           "id": "stackage-w6-full-diff",
           "title": "Wave 6 Stackage 9.14 differential package test-suite run",
           "state": "IN_FLIGHT",
@@ -518,7 +513,7 @@
           "dep": "stackage-w5b-aeson-net"
         }
       ],
-      "prod_pct": 97,
+      "prod_pct": 98,
       "sources": [
         "native-hs/stackage-conformance",
         "docs/reports/stackage-914-conformance.json"
@@ -576,7 +571,7 @@
       "priority": "DONE"
     },
     {
-      "blocker": "Unstarted: gated on Stackage 9.14, Flagship Apps, and Consolidation stabilization before cutting public distribution channels.",
+      "blocker": "",
       "checks": [
         "python3 -m unittest tests/foundation/test_ghcd_install_cutover_triad.py"
       ],
@@ -584,31 +579,23 @@
         "Goal 0036 drop-in prefix installer (scripts/install_dropin_toolchain.sh) for ghc/ghc-pkg/cabal/hls/ghcd",
         "dist-relocatable-archives: unzip-and-run dbroot relocatable bundle & zero-Python verifier (9837d4177, est 45m / actual 9m, 2026-11-29)",
         "dist-ghcup-channel: verified ghcup YAML metadata channel (6d08558ea, est 25m / actual 8m, 2026-11-29)",
-        "dist-deb-rpm-repos: signed APT/DNF repos + ghcd.service (691391f40, est 60m / actual 8m, 2026-11-29)"
+        "dist-deb-rpm-repos: signed APT/DNF repos + ghcd.service (691391f40, est 60m / actual 8m, 2026-11-29)",
+        "dist-windows-macos-installers: WiX/winget + Cask/PackageInfo + OCI/Nix + SLSA/SBOM (baa679444, 2026-11-29)"
       ],
-      "engine_pct": 75,
+      "engine_pct": 100,
       "evidence": "TODO.md High-Fidelity Packaging & Multi-Platform Distribution + Goal 0036 drop-in prefix installer",
       "id": "release-distribution",
       "invariants": [
         "INV-COMP-006",
         "INV-QUAL-002"
       ],
-      "missing_to_100": [
-        {
-          "dep": "none",
-          "id": "dist-windows-macos-installers",
-          "state": "READY_PARALLEL",
-          "title": "Windows .msi/winget + macOS Homebrew/notarized .pkg + Nix/OCI + SLSA/SBOM provenance",
-          "resource_class": "M",
-          "est_min": 60
-        }
-      ],
-      "prod_pct": 75,
+      "missing_to_100": [],
+      "prod_pct": 100,
       "sources": [
         "scripts/install_dropin_toolchain.sh",
         "goals/0036-drop-in-stock-toolchain-ghc-cabal-hls.md"
       ],
-      "status": "ACTIVE",
+      "status": "DONE",
       "title": "Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, Windows/macOS, Nix/OCI)",
       "depends_on": [
         "stackage-conformance",
@@ -616,7 +603,7 @@
         "qual-consolidation"
       ],
       "short_title": "Release & Distribution",
-      "priority": "P2"
+      "priority": "DONE"
     },
     {
       "blocker": "Kept strictly off master per repo policy; no cutover work scheduled.",
@@ -945,7 +932,8 @@
         "P2 perf remediations: MVar/Fiber handoff (e52b89272), STM cold-arm outlining (be547b38f), bignum FreqInlineSize splits (8d533302d), staged-PAP HOF spec (9b7f5dce6), ForeignPtr zero-alloc (b8ae06ca5)",
         "Deep RTS stress litmus: PinnedCaf, SparkParGC, StableNameWeakChain, FfiFunPtrCallback, ConcTimerFairness (e57503079)",
         "tier5-realworld-ext-argv: flavor-aware JVM argv fixes Tier-5 -Wall failure (835be0a3a, est 30m / actual 14m, 2026-11-29)",
-        "bignum-divmod-speculation: snapshot charge speculation per fiber (1d0eed44a, est 45m / actual 51m, 2026-11-29)"
+        "bignum-divmod-speculation: snapshot charge speculation per fiber (1d0eed44a, est 45m / actual 51m, 2026-11-29)",
+        "tier5-module-envelope: retire dead-end & singleton admission gates (0cb129e63, 2026-11-29)"
       ],
       "missing_to_100": [
         {

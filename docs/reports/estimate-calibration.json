@@ -2223,6 +2223,71 @@
       "started_at": "2026-11-29T03:24:54.217969+09:00",
       "status": "completed",
       "track_id": "closed-loop-remediation"
+    },
+    {
+      "actual_min": 5,
+      "completed_at": "2026-11-29T04:41:50.242301+09:00",
+      "delta_min": -55,
+      "est_min": 60,
+      "notes": "baa679444: WiX/winget + Cask/PackageInfo + OCI/Nix + SLSA/SBOM (closes release-distribution DONE)",
+      "ratio": 0.08,
+      "resource_class": "M",
+      "slice_id": "dist-windows-macos-installers",
+      "started_at": "2026-11-29T04:36:50.242301+09:00",
+      "status": "completed",
+      "track_id": "release-distribution"
+    },
+    {
+      "actual_min": 18,
+      "completed_at": "2026-11-29T04:41:50.369351+09:00",
+      "delta_min": -27,
+      "est_min": 45,
+      "notes": "73177947e+ef9e35a6d: PapApply2 trampoline fix -> 28/28 live .NET 10 + collatz",
+      "ratio": 0.4,
+      "resource_class": "M",
+      "slice_id": "clr-collatz-tail-cycle",
+      "started_at": "2026-11-29T04:23:50.369351+09:00",
+      "status": "completed",
+      "track_id": "mstg-multibackend"
+    },
+    {
+      "actual_min": 13,
+      "completed_at": "2026-11-29T04:41:50.468865+09:00",
+      "delta_min": -77,
+      "est_min": 90,
+      "notes": "4959a809c: hide other-modules from wave unit registration -> closes stackage-w5a-core-text",
+      "ratio": 0.14,
+      "resource_class": "X",
+      "slice_id": "stackage-w5a-core-text",
+      "started_at": "2026-11-29T04:28:50.468865+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 12,
+      "completed_at": "2026-11-29T04:41:50.554454+09:00",
+      "delta_min": -33,
+      "est_min": 45,
+      "notes": "0cb129e63: retire dead-end and singleton admission gates in module-envelope",
+      "ratio": 0.27,
+      "resource_class": "M",
+      "slice_id": "tier5-module-envelope",
+      "started_at": "2026-11-29T04:29:50.554454+09:00",
+      "status": "completed",
+      "track_id": "closed-loop-remediation"
+    },
+    {
+      "actual_min": 15,
+      "completed_at": "2026-11-29T04:41:50.630659+09:00",
+      "delta_min": -30,
+      "est_min": 45,
+      "notes": "013d79134: way-gated parity for gap clusters + live -O0/-O2 checks",
+      "ratio": 0.33,
+      "resource_class": "M",
+      "slice_id": "pixel-o2-module-skipped",
+      "started_at": "2026-11-29T04:26:50.630659+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"
