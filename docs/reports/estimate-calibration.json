@@ -1001,6 +1001,71 @@
       "started_at": "2026-11-28T11:19:10+09:00",
       "status": "completed",
       "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 41,
+      "completed_at": "2026-11-28T12:44:12+09:00",
+      "delta_min": 11,
+      "est_min": 30,
+      "notes": "Pin O2/Normal numeric/ timeout cluster with 13/13 triad (b1e81feb4)",
+      "ratio": 1.37,
+      "resource_class": "M",
+      "slice_id": "pixel-o2-numeric-triage",
+      "started_at": "2026-11-28T12:03:42+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 72,
+      "completed_at": "2026-11-28T12:51:00+09:00",
+      "delta_min": 27,
+      "est_min": 45,
+      "notes": "Honor upstream expect_fail on compile lanes + 76 tests (18c46f5ca)",
+      "ratio": 1.6,
+      "resource_class": "M",
+      "slice_id": "pixel-o2-driver-expect-fail",
+      "started_at": "2026-11-28T11:19:10+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 82,
+      "completed_at": "2026-11-28T13:04:01+09:00",
+      "delta_min": -8,
+      "est_min": 90,
+      "notes": "Stackage Wave-5B probe + pixel triad (d222bc57a)",
+      "ratio": 0.91,
+      "resource_class": "X",
+      "slice_id": "stackage-w5b-aeson-net",
+      "started_at": "2026-11-28T11:19:10+09:00",
+      "status": "completed",
+      "track_id": "stackage-conformance"
+    },
+    {
+      "actual_min": 95,
+      "completed_at": "2026-11-28T13:04:52+09:00",
+      "delta_min": 5,
+      "est_min": 90,
+      "notes": "Promote iso-w41-01/05 Round-2 winners default-on + 52/52 tests (3c62da1cf)",
+      "ratio": 1.06,
+      "resource_class": "H",
+      "slice_id": "perf-w41-promo",
+      "started_at": "2026-11-28T11:19:10+09:00",
+      "status": "completed",
+      "track_id": "jvm-performance"
+    },
+    {
+      "actual_min": 85,
+      "completed_at": "2026-11-28T13:05:35+09:00",
+      "delta_min": 40,
+      "est_min": 45,
+      "notes": "Bare multimod-top entry support at -O2 deriving/indexed-types + 17/17 triad (a446da5eb)",
+      "ratio": 1.89,
+      "resource_class": "M",
+      "slice_id": "pixel-o2-deriving-indexed",
+      "started_at": "2026-11-28T11:19:10+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"

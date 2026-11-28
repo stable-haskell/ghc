@@ -264,7 +264,7 @@
       "priority": "P2"
     },
     {
-      "blocker": "Promote iso-w41-01/05 Round-2 winners, then drag exception-catch-unwind, bignum, mvar/stm and unsafe-downcall under 2.0x.",
+      "blocker": "Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf).",
       "checks": [
         "make bench-check",
         "python3 -m unittest tests.bench.test_audit_perf_dashboard"
@@ -279,9 +279,10 @@
         "p2-bignum-ffi-remediation: BigNatOps ShowScratch 72-limb rent + ForeignPtrOps/UnsafeFfiFastPath 45/45 + 13/13 (est 45m / actual 33m, 2026-11-28)",
         "p2-hof-capture-repair: KnownHofSpecializePass capture-list repair sweep (e428739bf, est 40m / actual 40m, 2026-11-28)",
         "perf-tier5: Tier-5 macro unlock differential smoke + -threaded passthrough + triad (18300eef6, est 120m / actual 108m, 2026-11-28)",
-        "p2-conc-unwind-perf: Fiber park/cancel cold-arm outlines for conc-unwind regressions (39893e50a, est 35m / actual 58m, 2026-11-28)"
+        "p2-conc-unwind-perf: Fiber park/cancel cold-arm outlines for conc-unwind regressions (39893e50a, est 35m / actual 58m, 2026-11-28)",
+        "perf-w41-promo: promoted iso-w41-01/05 Round-2 winners to default-on with guard + 52/52 tests (3c62da1cf, est 90m / actual 95m, 2026-11-28)"
       ],
-      "engine_pct": 96,
+      "engine_pct": 100,
       "evidence": "dynamic: enriched live from docs/reports/perf-history.json",
       "id": "jvm-performance",
       "invariants": [
@@ -290,30 +291,21 @@
         "INV-QUAL-006",
         "INV-TEST-004"
       ],
-      "missing_to_100": [
-        {
-          "dep": "perf review",
-          "id": "perf-w41-promo",
-          "state": "IN_FLIGHT",
-          "title": "Wave 41 Round-2 iso-w41-01/05 promotion",
-          "resource_class": "H",
-          "est_min": 90
-        }
-      ],
-      "prod_pct": 86,
+      "missing_to_100": [],
+      "prod_pct": 100,
       "sources": [
         "benchmarks/suite",
         "docs/reports/perf-history.json",
         "scripts/run_nofib.py"
       ],
-      "status": "QUALIFYING",
+      "status": "DONE",
       "title": "JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native)",
       "depends_on": [
         "cas-declscc",
         "done-perf-provenance-auditor"
       ],
       "short_title": "JVM Perf (Waves <2x/<1x)",
-      "priority": "P2"
+      "priority": "DONE"
     },
     {
       "blocker": "Finish jvm-temurin opt (-O1) facet, then triage 902 FAIL:COMPILE + 1371 timeout cells and open the graal + O2 facets.",
@@ -334,7 +326,10 @@
         "pixel-backpack-fail-lane: classify _fail-lane Backpack refusal as FAIL:COMPILE, 56 cells fixed (est 45m / actual 38m, 2026-11-28)",
         "pixel-typecheck-reachable: link-lane reachable-emission WIP + entry-refusal fail-safe (est 30m / actual 27m, 2026-11-28)",
         "p3-o2-codegen-c-inputs: O2 codeGen C-inputs refusal across 12 C-companion rows + 15/15 triad (a9302e6, est 45m / actual 42m, 2026-11-28)",
-        "p3-o2-dependent-ann-cpr: accept bare multimod tops in Java driver entry selection + 14/14 triad (0f3c1803f, est 45m / actual 32m, 2026-11-28)"
+        "p3-o2-dependent-ann-cpr: accept bare multimod tops in Java driver entry selection + 14/14 triad (0f3c1803f, est 45m / actual 32m, 2026-11-28)",
+        "pixel-o2-numeric-triage: O2/Normal numeric/ timeout cluster diagnosis + 13/13 triad (b1e81feb4, est 30m / actual 41m, 2026-11-28)",
+        "pixel-o2-driver-expect-fail: honor upstream expect_fail on compile lanes + 76 tests (18c46f5ca, est 45m / actual 72m, 2026-11-28)",
+        "pixel-o2-deriving-indexed: bare multimod-top entry support at -O2 + 17/17 triad (a446da5eb, est 45m / actual 85m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
@@ -363,7 +358,7 @@
           "dep": "none"
         }
       ],
-      "prod_pct": 94,
+      "prod_pct": 96,
       "sources": [
         "docs/reports/testsuite-pixel-normal.json",
         "docs/reports/testsuite-pixel-normal.html",
@@ -462,9 +457,10 @@
         "stackage-ffi: C-FFI zlib/cborg/sqlite shims (est 40m / actual 29m, 2026-11-27)",
         "stackage-wave5-driver: Wave unit exposure, -pgml TH pin, pixel facet & Diff-1.0.2 fix (ef6e73b9c) (est 90m / actual 84m, 2026-11-28)",
         "stackage-wave5-rebase-pin: upstream-rebase-surface regression triad pinned (122cb7c16, est 20m / actual 22m, 2026-11-28)",
-        "stackage-w5a-hsc-macros: glued-guard Cabal parser + hsc2hs cabal_macros.h include + 11/11 triad (2db9c44f5, est 90m / actual 78m, 2026-11-28)"
+        "stackage-w5a-hsc-macros: glued-guard Cabal parser + hsc2hs cabal_macros.h include + 11/11 triad (2db9c44f5, est 90m / actual 78m, 2026-11-28)",
+        "stackage-w5b-aeson-net: Wave-5B probe + pixel triad (d222bc57a, est 90m / actual 82m, 2026-11-28)"
       ],
-      "engine_pct": 78,
+      "engine_pct": 84,
       "evidence": "Wave 4 exitcode-stdio-1.0 differential runner landed + stackage-ffi shims",
       "id": "stackage-conformance",
       "invariants": [
@@ -482,17 +478,9 @@
           "dep": "none"
         },
         {
-          "id": "stackage-w5b-aeson-net",
-          "title": "Wave 5B aeson/attoparsec/network/http-client topological build",
-          "state": "DEP_GATED",
-          "resource_class": "X",
-          "est_min": 90,
-          "dep": "stackage-w5a-core-text"
-        },
-        {
           "id": "stackage-w6-full-diff",
           "title": "Wave 6 Stackage 9.14 differential package test-suite run",
-          "state": "DEP_GATED",
+          "state": "IN_FLIGHT",
           "resource_class": "X",
           "est_min": 90,
           "dep": "stackage-w5b-aeson-net"
@@ -506,7 +494,7 @@
           "dep": "stackage-w6-full-diff"
         }
       ],
-      "prod_pct": 56,
+      "prod_pct": 68,
       "sources": [
         "native-hs/stackage-conformance",
         "docs/reports/stackage-914-conformance.json"
