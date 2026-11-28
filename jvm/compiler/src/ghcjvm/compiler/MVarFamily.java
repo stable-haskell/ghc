@@ -429,7 +429,15 @@ public final class MVarFamily implements PrimopFamilySpi {
     // otherwise only the single slow path is emitted.
     Label slow = cb.newLabel();
     boolean pushedReturnFrame = false;
-    if (fastProbeOk(k)) {
+    // Wave 44: whether this site emitted a synchronous probe. A probed miss
+    // reaches the slow path with a verified non-takeable/non-puttable witness
+    // (no safepoint, lock, or allocation between probe and slow entry on the
+    // single carrier), so the slow entry may skip its optimistic pre-lock
+    // claim via the takeMiss/putMiss/readMiss entries. An unprobed site jumps
+    // straight to the slow path and keeps the full take/put/read entry (its
+    // pre-lock claim may still hit lock-free).
+    boolean probedSyncFast = fastProbeOk(k);
+    if (probedSyncFast) {
       cb.aload(mvar.local().slot());
       cb.checkcast(Codegen.CD_MVAR);
       cb.aload(1);
@@ -548,7 +556,18 @@ public final class MVarFamily implements PrimopFamilySpi {
     cb.aload(mvar.local().slot());
     cb.checkcast(Codegen.CD_MVAR);
     cb.aload(1);
-    String method = isPut ? "put" : ("readMVar#".equals(name) ? "read" : "take");
+    // Wave 44: a probed miss (W10-6 inline probe or the Wave 33H shared-frame
+    // probe, which both set probedSyncFast/pushedReturnFrame) enters through
+    // the verified-window miss entries, skipping the full entry's optimistic
+    // pre-lock claim that the probe already ruled out. An unprobed site keeps
+    // the full entry. Both entries are total and correct for every cell
+    // state; only the redundant pre-lock read differs.
+    boolean missEntry = probedSyncFast || pushedReturnFrame;
+    String method = isPut
+        ? (missEntry ? "putMiss" : "put")
+        : ("readMVar#".equals(name)
+            ? (missEntry ? "readMiss" : "read")
+            : (missEntry ? "takeMiss" : "take"));
     cb.invokevirtual(Codegen.CD_MVAR, method, Codegen.MT_MVAR_FIBER_I);
     Label cont = cb.newLabel();
     cb.dup();

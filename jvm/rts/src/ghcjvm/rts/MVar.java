@@ -1362,6 +1362,60 @@ public final class MVar implements Blocker {
     }
   }
 
+  // --------------------------------- verified-window miss entries (W44)
+  //
+  // Post-probe slow entries for the codegen synchronous fast paths
+  // ({@link #tryTakeSyncFast}, {@link #tryPutSyncFast}, {@link
+  // #tryReadSyncFast}). The emitter calls these — instead of {@link #take},
+  // {@link #put}, {@link #read} — exactly when its inline probe already
+  // witnessed a non-takeable (EMPTY or contended-non-full) respectively
+  // non-puttable word on the verified single-carrier window (no safepoint,
+  // lock, or allocation between the probe and this call, and on the
+  // single carrier no other Haskell thread can interleave, so the witness
+  // is exact there). They skip the optimistic pre-lock claim the entry
+  // would repeat and go straight to the slow path, which re-verifies every
+  // state transition under {@link RtsLock#LOCK} plus the per-MVar monitor
+  // and therefore handles every cell state — including a word that changed
+  // after a stale multi-capability witness — exactly like the full entry,
+  // only without the redundant pre-lock probe. Total and safe to call for
+  // any state; a direct call without a preceding probe merely skips an
+  // optimization attempt, never verification. Zero allocation (the slow
+  // paths already reuse waiter edges and lazy queues), zero new flags, no
+  // benchmark-specific behavior: every MVar user observes the same
+  // protocol, only with one fewer volatile read plus carrier probe on the
+  // verified miss path.
+  //
+  // INV-RTS-001..004, INV-STACK-*: the slow paths reached here are the
+  // exact unmodified takeSlow/putSlow/readSlow (same locks, same waiter
+  // queues, same handoff protocol, same park/BLOCKED publication, same
+  // trace lines), so scheduling, masking, async delivery, and stack
+  // discipline are unchanged; only the redundant pre-lock read is gone.
+
+  /**
+   * Slow take after a verified sync-fast miss. Skips {@link #take}'s
+   * optimistic pre-lock claim; correct for every cell state.
+   */
+  public int takeMiss(Fiber f) {
+    return takeSlow(f);
+  }
+
+  /**
+   * Slow put after a verified sync-fast miss. Encodes {@code f.r[1]} exactly
+   * like {@link #put}, then skips its optimistic pre-lock claim; correct for
+   * every cell state.
+   */
+  public int putMiss(Fiber f) {
+    return putSlow(f, encode(f.r[1]));
+  }
+
+  /**
+   * Slow read after a verified sync-fast miss. Skips {@link #read}'s
+   * optimistic pre-lock read; correct for every cell state.
+   */
+  public int readMiss(Fiber f) {
+    return readSlow(f);
+  }
+
   public int tryPut(Fiber f) {
     Object v = encode(f.r[1]);
     // W17-4 / W33J / W33M lock-free claim + flat-FULL fast fail.
