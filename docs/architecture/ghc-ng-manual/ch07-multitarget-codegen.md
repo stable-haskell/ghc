@@ -17,7 +17,7 @@ Stock GHC's Tables-Next-To-Code (`TNTC`) glues `StgInfoTable` data words inside 
 `ghc-ng` replaces `TNTC` with **`GotInfoLayout`** (`src:native-hs/codegen/GotInfoLayout.hs`, `src:native-hs/codegen/GotInfoLlvmEmitter.hs`, `src:native-hs/codegen/GotInfoMachOPatcher.hs`):
 
 - **Packed 64-bit closure header:** `(u64(infoId) << 32) | (u64(conTag) << 8) | u64(closureKind)` — zero memory indirection on evaluated constructor `case` dispatch.
-- **Pure-instruction `.text` + `__ghc_entry_got[infoId]`:** Indirect entry indexes a dense GOT table (`__DATA_CONST` in static builds, or mutable `__DATA,__got` in `ghcd`), keeping `.text` 100% `XOM`/`PAC`/`BTI`/`CFG`/Thumb-2 clean and enabling **`< 0.5 ms` atomic 8-byte GOT hot-swap** and native DAP breakpoints without touching `.text` or scanning the heap.
+- **Pure-instruction `.text` + `__ghc_entry_got[infoId]`:** Indirect entry indexes a dense GOT table (`__DATA_CONST` in static builds, or mutable `__DATA,__got` in `ghcd`), keeping `.text` 100% `XOM`/`PAC`/`BTI`/`CFG`/Thumb-2 clean and enabling **`< 0.5 ms` atomic 8-byte GOT hot-swap** (`[Verified Outcome: GotSplitInfoTableCheck 218/218 on aarch64-darwin / Design SLO S7]`) and native DAP breakpoints without touching `.text` or scanning the heap.
 - **Cold `.rodata` `__ghc_info_table[infoId]`:** GC layout bitmaps, SRTs, and unwind metadata live in cold read-only descriptors outside the instruction stream.
 
 ### 7.3 Direct Native NCG & Mach-O / ELF64 / PE32+ / ELF32 Image Writers

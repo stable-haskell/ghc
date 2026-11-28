@@ -473,7 +473,7 @@ def _svg_cas_declscc() -> str:
 
 def _svg_jvm_fiber_thunk() -> str:
     return """<figure class="diagram-card">
-  <figcaption class="diagram-caption">Figure 6.1 — Explicit <code>Fiber</code> Stack, Lock-Free <code>VarHandle</code> Thunk State Machine (<code>ADR-0013</code>) &amp; Weak Hidden-Class Linking (<code>ADR-0031</code>)</figcaption>
+  <figcaption class="diagram-caption">Figure 6.1 — Explicit <code>Fiber</code> Stack, <code>VarHandle</code> + <code>RtsLock</code> Thunk State Machine (<code>ADR-0013 L1–L5</code>) &amp; Weak Hidden-Class Linking (<code>ADR-0031</code>)</figcaption>
   <svg class="arch-svg" viewBox="0 0 960 296" role="img" aria-label="JVM Fiber stack, Thunk state machine, and hidden class loader diagram">
     <defs>
       <marker id="arr-jvm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -489,7 +489,7 @@ def _svg_jvm_fiber_thunk() -> str:
     <text x="162" y="34" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--accent-prod)">Explicit Fiber Stack (INV-STACK-001..005)</text>
 
     <rect x="30" y="48" width="264" height="36" rx="5" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
-    <text x="162" y="64" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--text-primary)">$jvmDirect Fast Path (depth &lt;= 64)</text>
+    <text x="162" y="64" text-anchor="middle" font-size="10.2" font-weight="600" fill="var(--text-primary)">$jvmDirect (&lt;=1024) / Fiber (24/256/640)</text>
     <text x="162" y="78" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Bounce on fuel / thunk / async / alloc</text>
 
     <line x1="162" y1="84" x2="162" y2="104" stroke="var(--accent-prod)" stroke-width="1.4" marker-end="url(#arr-jvm)"/>
@@ -505,33 +505,33 @@ def _svg_jvm_fiber_thunk() -> str:
 
     <rect x="30" y="220" width="264" height="48" rx="5" fill="var(--bg-surface)" stroke="var(--accent-complete)"/>
     <text x="162" y="240" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--text-primary)">Dispatcher.run() Trampoline</text>
-    <text x="162" y="256" text-anchor="middle" font-size="9.5" fill="var(--text-secondary)">currentCostCenterId + Capability.tailBudget</text>
+    <text x="162" y="256" text-anchor="middle" font-size="9.5" fill="var(--text-secondary)">currentCostCenterId + tailBudget (24)</text>
 
     <!-- Right-top panel: ADR-0013 Thunk State Machine -->
     <rect x="328" y="12" width="620" height="148" rx="8" fill="var(--bg-subtle)" stroke="var(--accent-engine)" stroke-width="1.3"/>
-    <text x="638" y="34" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--accent-engine)">Lock-Free VarHandle Thunk Lifecycle (ADR-0013, 0 B Cost-Center Overhead on Info)</text>
+    <text x="638" y="34" text-anchor="middle" font-size="11.2" font-weight="700" fill="var(--accent-engine)">Lock-Free Claim + RtsLock Contended Thunk Protocol (ADR-0013 L1–L5, 0 B on Info)</text>
 
     <rect x="346" y="54" width="150" height="50" rx="6" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
-    <text x="421" y="75" text-anchor="middle" font-size="11" font-weight="700" fill="var(--text-primary)">UNENTERED</text>
+    <text x="421" y="75" text-anchor="middle" font-size="10.8" font-weight="700" fill="var(--text-primary)">UNEVALUATED (0)</text>
     <text x="421" y="92" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Static Info + free vars</text>
 
     <line x1="496" y1="73" x2="556" y2="73" stroke="var(--accent-prod)" stroke-width="1.5" marker-end="url(#arr-jvm)"/>
     <text x="526" y="66" text-anchor="middle" font-size="9" fill="var(--text-secondary)">CAS claim</text>
 
     <rect x="558" y="54" width="174" height="50" rx="6" fill="var(--bg-surface)" stroke="var(--accent-active)" stroke-width="1.3"/>
-    <text x="645" y="75" text-anchor="middle" font-size="11" font-weight="700" fill="var(--accent-active)">BLACKHOLE(Fiber)</text>
-    <text x="645" y="92" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Contenders park; self =&gt; &lt;&lt;loop&gt;&gt;</text>
+    <text x="645" y="75" text-anchor="middle" font-size="10.8" font-weight="700" fill="var(--accent-active)">BLACKHOLE (1, Fiber)</text>
+    <text x="645" y="92" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">RtsLock waiters; self =&gt; &lt;&lt;loop&gt;&gt;</text>
 
     <!-- Revert arrow under -->
     <path d="M 605 104 Q 526 138 450 106" fill="none" stroke="var(--accent-active)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-warn)"/>
-    <text x="528" y="142" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--accent-active)">throwTo async unwind =&gt; revert to UNENTERED</text>
+    <text x="528" y="142" text-anchor="middle" font-size="9.3" font-weight="600" fill="var(--accent-active)">L4 token-checked owner-death revert (RtsLock) =&gt; UNEVALUATED</text>
 
     <line x1="732" y1="79" x2="782" y2="79" stroke="var(--accent-prod)" stroke-width="1.5" marker-end="url(#arr-jvm)"/>
-    <text x="757" y="70" text-anchor="middle" font-size="9" fill="var(--text-secondary)">setRelease</text>
+    <text x="757" y="70" text-anchor="middle" font-size="9" fill="var(--text-secondary)">publish</text>
 
     <rect x="784" y="54" width="146" height="50" rx="6" fill="var(--bg-surface)" stroke="var(--accent-complete)" stroke-width="1.3"/>
-    <text x="857" y="75" text-anchor="middle" font-size="11" font-weight="700" fill="var(--accent-complete)">IND / WHNF</text>
-    <text x="857" y="92" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Free vars cleared; wake</text>
+    <text x="857" y="75" text-anchor="middle" font-size="10.8" font-weight="700" fill="var(--accent-complete)">INDIRECTION (2)</text>
+    <text x="857" y="92" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">WHNF + free vars cleared</text>
 
     <!-- Right-bottom panel: Weak Hidden Class & FFM -->
     <rect x="328" y="176" width="620" height="108" rx="8" fill="var(--bg-subtle)" stroke="var(--border-strong)"/>
@@ -539,7 +539,7 @@ def _svg_jvm_fiber_thunk() -> str:
 
     <rect x="346" y="210" width="286" height="60" rx="6" fill="var(--bg-surface)" stroke="var(--accent-isolated)"/>
     <text x="489" y="230" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--text-primary)">CasHiddenLoader + CasLinkBootstrap</text>
-    <text x="489" y="246" text-anchor="middle" font-size="9.5" fill="var(--text-secondary)">Loader.check -&gt; defineHiddenClassWithClassData</text>
+    <text x="489" y="246" text-anchor="middle" font-size="9.3" fill="var(--text-secondary)">Loader.check -&gt; defineHiddenClassWithClassData(..., false)</text>
     <text x="489" y="260" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Weak (no STRONG) =&gt; C2 fold + 0 Metaspace leak</text>
 
     <rect x="646" y="210" width="284" height="60" rx="6" fill="var(--bg-surface)" stroke="var(--accent-engine)"/>
@@ -572,7 +572,7 @@ SVG_DIAGRAMS: dict[str, tuple[str, str]] = {
     ),
     "jvm-fiber-thunk": (
         _svg_jvm_fiber_thunk(),
-        "> **Figure 6.1 (JVM RTS State Architecture):** Explicit `Fiber` Stack (`$jvmDirect` depth<=64 -> `ThunkUpdate` / `Catch` / `Prompt` -> `Dispatcher.run()`) + `ADR-0013` Lock-Free `VarHandle` Thunk Lifecycle (`UNENTERED` <-> `BLACKHOLE(Fiber)` with `throwTo` revert -> `IND/WHNF`) + `ADR-0031` weak hidden classes & `ADR-0005` JDK 25 FFM.",
+        "> **Figure 6.1 (JVM RTS State Architecture):** Explicit `Fiber` Stack (`$jvmDirect` depth<=1024, per-kind `Fiber` bounds 24/256/640, `TAIL_BUDGET=24` -> `ThunkUpdate` / `Catch` / `Prompt` -> `Dispatcher.run()`) + `ADR-0013` (`L1–L5`, `L6` optional) Lock-Free Uncontended Claim + `RtsLock` Contended Thunk Lifecycle (`UNEVALUATED (0)` <-> `BLACKHOLE (1, Fiber)` with `L4` token-checked owner-death revert -> `INDIRECTION (2, WHNF)`) + `ADR-0031` weak hidden classes (`defineHiddenClassWithClassData(..., false)`) & `ADR-0005` JDK 25 FFM.",
     ),
 }
 
@@ -765,6 +765,74 @@ def _render_live_perf_md(perf_data: dict[str, Any]) -> str:
         f"| Temurin 25 Tier 1 / Tier 2 / Tier 3 Warm | {_fmt_ratio(bt.get('tier1'))} / {_fmt_ratio(bt.get('tier2'))} / {_fmt_ratio(bt.get('tier3'))} | **{_fmt_ratio(lt.get('tier1'))}** / {_fmt_ratio(lt.get('tier2'))} / {_fmt_ratio(lt.get('tier3'))} |",
         f"| GraalVM 25 Warm Geomean (Tier 1-3) | not measured | **{_fmt_ratio(gw.get('geomean_ratio'))}** |",
         f"| Upstream NoFib Norm Geomean (Temurin / GraalVM) | baseline fast only | {_fmt_ratio(nf_t.get('geomean_ratio'))} ({nf_t.get('passed', 0)}/{nf_t.get('total', 0)}) / {_fmt_ratio(nf_g.get('geomean_ratio'))} ({nf_g.get('passed', 0)}/{nf_g.get('total', 0)}) |",
+    ]
+    return "\n".join(lines)
+
+
+def _render_live_jvm_jit_html(perf_data: dict[str, Any]) -> str:
+    snaps = perf_data.get("snapshots") or []
+    latest = snaps[-1] if snaps else {}
+    snap_id = latest.get("id", "n/a")
+    host = latest.get("host", "unknown")
+    ls = latest.get("suite_summary") or {}
+    lt = (latest.get("tier_geomeans") or {}).get("warm") or {}
+    gw = latest.get("graalvm_warm") or {}
+    nf_t = latest.get("nofib_norm_summary") or {}
+    nf_g = latest.get("graal_nofib_norm_summary") or {}
+    jit_cell = (
+        f"<strong>Temurin 25 (HotSpot C2):</strong> {_fmt_ratio(ls.get('geomean_warm_ratio'))} Tier 1–3 warm geomean "
+        f"({_fmt_ratio(lt.get('tier1'))} Tier 1), {_fmt_ratio(nf_t.get('geomean_ratio'))} NoFib norm "
+        f"({nf_t.get('passed', 0)}/{nf_t.get('total', 0)}); "
+        f"<strong>GraalVM 25:</strong> {_fmt_ratio(gw.get('geomean_ratio'))} Tier 1–3 warm geomean, "
+        f"{_fmt_ratio(nf_g.get('geomean_ratio'))} NoFib norm ({nf_g.get('passed', 0)}/{nf_g.get('total', 0)}) "
+        f"(live from <code class=\"src-ref\" data-src-path=\"docs/reports/perf-history.json\">docs/reports/perf-history.json</code>, "
+        f"snapshot <code>{_esc(snap_id)}</code>, host <code>{_esc(host)}</code>)"
+    )
+    rows = [
+        ("Physical Heap &amp; GC", "Custom generational copying/non-moving C RTS GC (<code>Hp</code> bump nursery)", "Host JVM GC (G1/ZGC/Generational) + RTS semantic reachability (<code>ADR-0019</code>)"),
+        ("Haskell Stack", "Heap-allocated <code>StgTSO</code> stack (<code>Sp</code>)", "Explicit <code>Fiber</code> stack + bounded <code>$jvmDirect</code> (<code>1024</code>) &amp; per-kind <code>Fiber</code> bounds (<code>24/256/640</code>)"),
+        ("Concurrency", "M:N green threads (<code>Capability</code> + <code>StgTSO</code>)", "M:N RTS <code>Fiber</code>s on <code>Capability</code>s (<code>INV-RTS-001</code>, zero <code>Thread.interrupt</code> semantics)"),
+        ("Native Interop", "Direct C ABI / <code>libffi</code>", "Standard JDK 25 FFM (<code>Linker</code>/<code>MemorySegment</code>) + Nix-flake libraries (<code>INV-FFI-004</code>)"),
+        ("JIT Tier Comparison", "Ahead-of-time NCG (<code>-fasm</code>) / LLVM", jit_cell),
+    ]
+    body = "".join(
+        f"<tr><td><strong>{d}</strong></td><td>{s}</td><td>{j}</td></tr>"
+        for d, s, j in rows
+    )
+    return (
+        '<div class="table-wrap"><table class="doc-table">'
+        "<thead><tr><th>Dimension</th><th>Stock GHC 9.14 (Native Cmm/RTS)</th>"
+        "<th><code>ghc-ng</code> JVM (<code>temurin-jar</code> / <code>graal-jar</code>)</th></tr></thead>"
+        f"<tbody>{body}</tbody></table></div>"
+    )
+
+
+def _render_live_jvm_jit_md(perf_data: dict[str, Any]) -> str:
+    snaps = perf_data.get("snapshots") or []
+    latest = snaps[-1] if snaps else {}
+    snap_id = latest.get("id", "n/a")
+    host = latest.get("host", "unknown")
+    ls = latest.get("suite_summary") or {}
+    lt = (latest.get("tier_geomeans") or {}).get("warm") or {}
+    gw = latest.get("graalvm_warm") or {}
+    nf_t = latest.get("nofib_norm_summary") or {}
+    nf_g = latest.get("graal_nofib_norm_summary") or {}
+    jit_cell = (
+        f"**Temurin 25 (HotSpot C2):** `{_fmt_ratio(ls.get('geomean_warm_ratio'))}` Tier 1–3 warm geomean "
+        f"(`{_fmt_ratio(lt.get('tier1'))}` Tier 1), `{_fmt_ratio(nf_t.get('geomean_ratio'))}` NoFib norm "
+        f"({nf_t.get('passed', 0)}/{nf_t.get('total', 0)}); "
+        f"**GraalVM 25:** `{_fmt_ratio(gw.get('geomean_ratio'))}` Tier 1–3 warm geomean, "
+        f"`{_fmt_ratio(nf_g.get('geomean_ratio'))}` NoFib norm ({nf_g.get('passed', 0)}/{nf_g.get('total', 0)}) "
+        f"(live from `docs/reports/perf-history.json`, snapshot `{snap_id}`, host `{host}`)"
+    )
+    lines = [
+        "| Dimension | Stock GHC 9.14 (Native Cmm/RTS) | `ghc-ng` JVM (`temurin-jar` / `graal-jar`) |",
+        "|---|---|---|",
+        "| **Physical Heap & GC** | Custom generational copying/non-moving C RTS GC (`Hp` bump nursery) | Host JVM GC (G1/ZGC/Generational) + RTS semantic reachability (`ADR-0019`) |",
+        "| **Haskell Stack** | Heap-allocated `StgTSO` stack (`Sp`) | Explicit `Fiber` stack + bounded `$jvmDirect` (`1024`) & per-kind `Fiber` bounds (`24/256/640`) |",
+        "| **Concurrency** | M:N green threads (`Capability` + `StgTSO`) | M:N RTS `Fiber`s on `Capability`s (`INV-RTS-001`, zero `Thread.interrupt` semantics) |",
+        "| **Native Interop** | Direct C ABI / `libffi` | Standard JDK 25 FFM (`Linker`/`MemorySegment`) + Nix-flake libraries (`INV-FFI-004`) |",
+        f"| **JIT Tier Comparison** | Ahead-of-time NCG (`-fasm`) / LLVM | {jit_cell} |",
     ]
     return "\n".join(lines)
 
@@ -1435,6 +1503,7 @@ def build_manual(
         "{{VARIANTS_TABLE}}": _render_variants_table_html(),
         "{{REGISTRY_TABLE}}": _render_registry_html(entries),
         "{{LIVE_PERF_SUMMARY}}": _render_live_perf_html(perf_data),
+        "{{LIVE_JVM_JIT_COMPARISON}}": _render_live_jvm_jit_html(perf_data),
         "{{LIVE_TRACKS_STATUS}}": _render_live_tracks_html(tracks_data),
         "{{LIVE_FLAG_SPRAWL}}": _render_live_flag_sprawl_html(flag_data),
     }
@@ -1442,6 +1511,7 @@ def build_manual(
         "{{VARIANTS_TABLE}}": _render_variants_table_md(),
         "{{REGISTRY_TABLE}}": _render_registry_md(entries),
         "{{LIVE_PERF_SUMMARY}}": _render_live_perf_md(perf_data),
+        "{{LIVE_JVM_JIT_COMPARISON}}": _render_live_jvm_jit_md(perf_data),
         "{{LIVE_TRACKS_STATUS}}": _render_live_tracks_md(tracks_data),
         "{{LIVE_FLAG_SPRAWL}}": _render_live_flag_sprawl_md(flag_data),
     }

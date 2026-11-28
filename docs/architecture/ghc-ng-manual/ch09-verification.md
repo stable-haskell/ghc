@@ -26,7 +26,7 @@ Every head-to-head `(target / native)` ratio ingested by `src:scripts/ingest_wav
 
 In strict compliance with `INV-TEST-002` (fact vs inference separation) and `INV-TEST-005` (periodic skeptical `DONE` audits), `ghc-ng` separates completed engine milestones from active production qualification tracks. In particular:
 
-- **`flagship-probes` is `DONE` (`10/10` kernel & FFM admission probes passing in `src:docs/reports/flagship-apps-status.json`),** whereas **full upstream `flagship-apps` (`alex`, `happy`, `hscolour`, `ShellCheck`, `cabal-install`, `pandoc`, `ghcup`, `simplex-chat`, `cardano-node`) is `ACTIVE` (`10%` prod across 9 per-app cards — `PROBES ONLY` / active upstream build burndown, never falsely claimed `Full Upstream DONE`).**
+- **`flagship-probes` is `DONE` (`100/100`; `10/10` kernel & FFM admission probes passing in `src:docs/reports/flagship-apps-status.json`),** whereas **full upstream `flagship-apps` is `ACTIVE` (`85%` engine / `10%` prod in `src:docs/reports/project-tracks.json`), tracking the 9 per-app `flagship:*` sub-cards (`alex`, `happy`, `hscolour`, `ShellCheck`, `cabal-install`, `pandoc`, `ghcup`, `simplex-chat`, `cardano-node`) inside its `missing_to_100` array — `PROBES ONLY` / active upstream build burndown, never falsely claimed `Full Upstream DONE`.**
 - **`release-distribution` is `ACTIVE` (`75%` prod):** local packaging and verification pipelines exist (`src:scripts/verify_release_pipeline.py`), while live signed/notarized multi-platform publishing remains in active qualification.
 - **`dependent-haskell` is `ISOLATED` off `master`** to protect core `stable-ghc-ng-9.14` stability.
 

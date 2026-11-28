@@ -240,6 +240,18 @@ class TestGhcNgDocsTriad(unittest.TestCase):
             self.assertIn("release-distribution", html_1)
             self.assertIn("75%", html_1)
 
+            # Pass-3 source-truth regressions (M1-M5)
+            self.assertNotIn("UNENTERED", html_1)
+            self.assertIn("UNEVALUATED", html_1)
+            self.assertIn("INDIRECTION", html_1)
+            self.assertIn("RtsLock", html_1)
+            self.assertIn("MAX_JVM_DIRECT_DEPTH = 1024", html_1)
+            self.assertIn("MAX_THUNK_DIRECT_DEPTH = 640", html_1)
+            self.assertIn("defineHiddenClassWithClassData(bytes, casClassData, false)", html_1)
+            self.assertNotIn("defineHiddenClassWithClassData(bytes, verifiedDeps, true)", html_1)
+            self.assertIn("2026-11-29-post-wave43-darwin3", html_1)
+            self.assertIn("darwin-3", html_1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -182,10 +182,11 @@
       "id": "MOD-013",
       "subsystem": "JVM Codegen & RTS",
       "feature": "Explicit Semantic Fiber Stack & Bounded Direct-Call Accelerators",
-      "summary": "Represents Update, Catch, Mask, Apply, Prompt/Capture, and Underflow frames on an explicit Haskell Fiber stack (INV-STACK-001..005), paired with bounded $direct/$sdirect/$jvmDirect (MAX_JVM_DIRECT_DEPTH=64, tailBudget) trampoline accelerators.",
+      "summary": "Represents Update, Catch, Mask, Apply, Prompt/Capture, and Underflow frames on an explicit Haskell Fiber stack (INV-STACK-001..005), paired with bounded $direct/$sdirect/$jvmDirect accelerators (MAX_JVM_DIRECT_DEPTH=1024 in JvmDirectSupport, per-kind Fiber bounds 24/256/640, TAIL_BUDGET=24 in Capability).",
       "impact": "Eliminates host StackOverflowError as Haskell stack overflow, preserves cloneMyStack#/delimited continuations, and delivers near-native C2/Graal JIT throughput.",
       "paths": [
         "jvm/rts/src/ghcjvm/rts/Fiber.java",
+        "jvm/rts/src/ghcjvm/rts/JvmDirectSupport.java",
         "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
         "jvm/rts/src/ghcjvm/rts/Capability.java",
         "jvm/rts/src/ghcjvm/rts/ContinuationCapture.java",
@@ -198,8 +199,8 @@
     {
       "id": "MOD-014",
       "subsystem": "JVM Codegen & RTS",
-      "feature": "Lock-Free VarHandle Thunks, Blackholes, STM & throwTo Revert (ADR-0013)",
-      "summary": "Sealed 24-32B Thunk and generic Con.* carriers with Fiber-owned blackholing, deterministic <<loop>>, VarHandle acquire/release ordering (L1-L6), and safe-point-only asynchronous exception delivery with blackhole revert.",
+      "feature": "VarHandle + RtsLock Thunks, Blackholes, STM & L4 Revert (ADR-0013)",
+      "summary": "Sealed Thunk (UNEVALUATED=0 -> BLACKHOLE=1 -> INDIRECTION=2) and generic Con.* carriers using lock-free uncontended VarHandle claim/publish plus RtsLock-serialized contended publish/waiter-link/drain/revert (ADR-0013 L1-L5, L6 optional), deterministic <<loop>>, and L4 token-checked owner-death revert on async throwTo.",
       "impact": "Full Haskell concurrency/laziness semantics without Java Thread.interrupt or <clinit> CAF failure stickiness.",
       "paths": [
         "jvm/rts/src/ghcjvm/rts/Thunk.java",
@@ -216,7 +217,7 @@
       "id": "MOD-015",
       "subsystem": "JVM Codegen & RTS",
       "feature": "Weak Hidden-Class CAS Linking & Zero-Leak Hot Evaluation (ADR-0031)",
-      "summary": "Loads transient candidate SCCs via defineHiddenClassWithClassData (omitting ClassOption.STRONG) and sandboxed CasLinkBootstrap CONSTANT_Dynamic resolution after Loader.check verification.",
+      "summary": "Loads transient candidate SCCs via lookup.defineHiddenClassWithClassData(bytes, casClassData, false) (initialize=false, omitting ClassOption.STRONG) and sandboxed CasLinkBootstrap CONSTANT_Dynamic resolution after Loader.check verification.",
       "impact": "C2/Graal constant-folds cross-SCC calls during hot evaluation while discarded candidates unload under GC with zero Metaspace growth.",
       "paths": [
         "jvm/rts/src/ghcjvm/rts/CasHiddenLoader.java",

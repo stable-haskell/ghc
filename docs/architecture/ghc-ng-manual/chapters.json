@@ -57,7 +57,7 @@
       "short_title": "JVM Codegen & RTS",
       "title": "Codegen Deep Dive: JVM Bytecode & Explicit-Stack RTS (ghcjvm.rts.*)",
       "file": "ch06-jvm-codegen-rts.md",
-      "summary": "Explicit Fiber stack, bounded direct-call accelerators, ADR-0013 lock-free VarHandle thunks & throwTo revert, weak hidden classes, JDK FFM, and Temurin vs GraalVM."
+      "summary": "Explicit Fiber stack, bounded direct-call accelerators, ADR-0013 VarHandle + RtsLock thunks & L4 revert, weak hidden classes, JDK FFM, and Temurin vs GraalVM."
     },
     {
       "id": "ch07",

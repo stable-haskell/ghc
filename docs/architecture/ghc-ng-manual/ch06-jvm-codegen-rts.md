@@ -7,14 +7,21 @@ In stock GHC, the RTS manages an explicit heap-allocated STG stack (`Sp`) so thr
 Per `src:docs/adr/0002-explicit-semantic-stack.md` and `src:docs/adr/0012-dispatcher-execution-abi.md`:
 
 - **Explicit `Fiber` Stack (`src:jvm/rts/src/ghcjvm/rts/Fiber.java`, `src:jvm/rts/src/ghcjvm/rts/Dispatcher.java`):** All semantic frames — `ThunkUpdate`, `CatchFrame`, `MaskFrame`, `ApplyFrame`, `AtomicallyFrame`, `PromptFrame`/`CaptureFrame` (`src:jvm/rts/src/ghcjvm/rts/ContinuationCapture.java`), and underflow frames — live on `Fiber`'s explicit stack arrays. At every semantic safe point, zero unique live Haskell state resides exclusively in Java locals or Java call frames (`INV-STACK-003`).
-- **Bounded Direct-Call Accelerators (`INV-STACK-004`):** To achieve near-native JIT performance without sacrificing stack safety, eligible functions emit `$direct`, `$sdirect`, and `$jvmDirect` sibling entry points that execute directly on the JVM stack up to a strict static/dynamic bound (`MAX_JVM_DIRECT_DEPTH = 64` and `Capability.tailBudget` in `src:jvm/rts/src/ghcjvm/rts/Capability.java`). When depth or fuel expires, or on a lazy thunk / allocation slow path / pending async exception, execution materializes its continuation onto `Fiber` and bounces cleanly to `Dispatcher`'s trampoline loop.
+- **Bounded Direct-Call Accelerators (`INV-STACK-004`):** To achieve near-native JIT performance without sacrificing stack safety, eligible functions emit `$direct`, `$sdirect`, and `$jvmDirect` sibling entry points guarded by explicit per-kind Java-frame depth bounds:
+  - `$jvmDirect` speculation: `MAX_JVM_DIRECT_DEPTH = 1024` and `JVM_DIRECT_QUANTUM = 4096` (`src:jvm/rts/src/ghcjvm/rts/JvmDirectSupport.java`), keeping worker frames under 64 KB on a 1 MB carrier stack.
+  - Per-kind `Fiber` direct bounds (`src:jvm/rts/src/ghcjvm/rts/Fiber.java`): `MAX_DIRECT_DEPTH = 24` (same-module direct calls), `MAX_APPLY_DIRECT_DEPTH = 256` (`Apply` direct-IO saturation chains), and `MAX_THUNK_DIRECT_DEPTH = 640` (inline `Thunk` force chains).
+  - Direct tail-call budget: `TAIL_BUDGET = 24` default (`-Dghcjvm.codegen.tailBudget`, clamped to `16..32` in `src:jvm/rts/src/ghcjvm/rts/Capability.java`).
+  - Whenever depth or fuel expires — or on a lazy thunk / allocation slow path / pending async exception — execution materializes its continuation onto `Fiber` and bounces cleanly to `Dispatcher`'s trampoline loop.
 
-### 6.2 Heap Layout, Lock-Free `VarHandle` Thunks & `throwTo` Revert (`ADR-0013`)
+### 6.2 Heap Layout, `VarHandle` + `RtsLock` Thunk Protocol & `L4` Revert (`ADR-0013`)
 
 Instead of generating a Java class per Haskell constructor (which explodes Metaspace and kills JIT inlining), `ghcjvm.rts.*` uses compact, sealed generic heap carriers:
 
-- **Generic `Con.*` Carriers (`src:jvm/rts/src/ghcjvm/rts/Con.java`):** `Con.W1`, `Con.W2`, `Con.R1`, `Con.R2`, `Con.W1R1`, plus array fallback (16–24 B under `-XX:+UseCompactObjectHeaders`), paired with a shared static `Info` descriptor (`src:jvm/rts/src/ghcjvm/rts/Info.java`) carrying constructor tag, layout metadata, and zero-per-object `lexicalCostCenterId`.
-- **Lock-Free `VarHandle` Thunk/Blackhole Protocol (`src:jvm/rts/src/ghcjvm/rts/Thunk.java`, `src:jvm/rts/src/ghcjvm/rts/ThunkUpdate.java`, `src:docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md`):** Every multi-entry `Thunk` transitions atomically via `VarHandle` (`L1–L6` JMM ordering): `UNENTERED -> BLACKHOLE(ownerFiber)` on entry (publishing owner confinement), parking contending `Fiber`s on the RTS waiter queue (never `LockSupport.park` on carrier threads, preserving `INV-RTS-001`), detecting self-reentry as deterministic `<<loop>>`, publishing the evaluated WHNF via `setRelease` + clearing free variables to prevent space leaks, and **reverting the blackhole cleanly back to `UNENTERED`** when an asynchronous `throwTo` unwinds the evaluating `Fiber` (`INV-RTS-002`).
+- **Generic `Con.*` Carriers (`src:jvm/rts/src/ghcjvm/rts/Con.java`):** `Con.W1`, `Con.W2`, `Con.R1`, `Con.R2`, `Con.W1R1`, plus array fallback (`[Design Target: 16–24 B under -XX:+UseCompactObjectHeaders]`), paired with a shared static `Info` descriptor (`src:jvm/rts/src/ghcjvm/rts/Info.java`) carrying constructor tag, layout metadata, and zero-per-object `lexicalCostCenterId`.
+- **`ADR-0013` Thunk & Blackhole Protocol (`src:jvm/rts/src/ghcjvm/rts/Thunk.java`, `src:jvm/rts/src/ghcjvm/rts/ThunkUpdate.java`, `src:docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md`):** Every multi-entry `Thunk` transitions through three explicit states — **`UNEVALUATED = 0` -> `BLACKHOLE = 1` -> `INDIRECTION = 2`** — governed by **`ADR-0013` laws `L1–L5` (`L6` optional)**:
+  - **Lock-free uncontended claim & fast publish:** Entering an `UNEVALUATED` thunk claims it with a single `VarHandle` CAS (installing the owning `Fiber`), and uncontended publish completes via a single `setRelease` CAS while the slot still holds the bare claiming `Fiber` (structurally proving zero waiters exist), clearing captured free variables to prevent space leaks.
+  - **`RtsLock`-serialized contended slow path:** On contention, a `ContendedBlackhole` is installed lazily and every waiter-affecting mutation (slow-path publish, waiter link/unlink, waiter drain, and revert) runs under `RtsLock.LOCK` so a publish can never orphan a concurrently parked waiter (`INV-RTS-004`, zero lost wakeups). Contending `Fiber`s park through `Fiber.park` (`WaitEdge.Kind.BLACK_HOLE`), never `LockSupport.park` on carrier threads (`INV-RTS-001`); self-reentry raises deterministic `<<loop>>`.
+  - **Token-checked owner-death revert (`L4`):** When an asynchronous `throwTo` unwinds the evaluating `Fiber`, `ADR-0013` `L4` performs a token-checked revert under `RtsLock` back to `UNEVALUATED` and wakes parked waiters to re-enter (`INV-RTS-002`).
 - **RTS-Owned CAFs (`src:jvm/rts/src/ghcjvm/rts/CafRegistry.java`):** Constant Applicative Forms are registered and updated by the RTS (`INV-RTS-003`), never via JVM `<clinit>`, eliminating sticky `ExceptionInInitializerError` poisoning if a CAF throws.
 
 ### 6.3 Explicit `Fiber` Stack, `Thunk` JMM & Hidden-Class State Architecture
@@ -26,7 +33,7 @@ Instead of generating a Java class per Haskell constructor (which explodes Metas
 For `ghcd --eval-cas`, REPL/eval lenses, and incremental verification, `src:jvm/rts/src/ghcjvm/rts/CasHiddenLoader.java`, `src:jvm/rts/src/ghcjvm/rts/CasLinkBootstrap.java`, and `src:jvm/compiler/src/ghcjvm/compiler/cas/CasHotEvalWorker.java` implement `src:docs/adr/0031-cas-condy-hidden-class-linking.md`:
 
 1. Every candidate SCC `.class` passes `src:jvm/rts/src/ghcjvm/rts/Loader.java` (`Loader.check`) deterministic bytecode verification and sandbox allowlist checks before loading (`ADR-0012 §1a`, `INV-COMP-005`, `INV-HEAP-005`).
-2. Verified bytes are loaded via `MethodHandles.Lookup.defineHiddenClassWithClassData(bytes, verifiedDeps, true)` **omitting `ClassOption.STRONG`**.
+2. Verified bytes are defined via `lookup.defineHiddenClassWithClassData(bytes, casClassData, false)` (`initialize = false`, **omitting `ClassOption.STRONG`**).
 3. Cross-SCC calls bind through `CONSTANT_Dynamic` (`CasLinkBootstrap`), allowing HotSpot C2 and Graal JIT to constant-fold direct calls across content-addressed SCCs at full compiled speed while discarded candidate classes unload automatically under GC with zero Metaspace growth.
 
 ### 6.5 Standard JDK 25 FFM Native Boundary & Nix-Only Provisioning (`INV-FFI-001..004`)
@@ -37,10 +44,4 @@ Under `INV-FFI-004`, all native C/C++ libraries (`zlib`, `gmp`, `libffi`, `sqlit
 
 ### 6.6 Stock GHC Cmm/RTS vs `ghc-ng` JVM Runtime + Temurin 25 vs GraalVM 25
 
-| Dimension | Stock GHC 9.14 (Native Cmm/RTS) | `ghc-ng` JVM (`temurin-jar` / `graal-jar`) |
-|---|---|---|
-| **Physical Heap & GC** | Custom generational copying/non-moving C RTS GC (`Hp` bump nursery) | Host JVM GC (G1/ZGC/Generational) + RTS semantic reachability (`ADR-0019`) |
-| **Haskell Stack** | Heap-allocated `StgTSO` stack (`Sp`) | Explicit `Fiber` stack + bounded `$jvmDirect` (`MAX_JVM_DIRECT_DEPTH=64`) |
-| **Concurrency** | M:N green threads (`Capability` + `StgTSO`) | M:N RTS `Fiber`s on `Capability`s (`INV-RTS-001`, zero `Thread.interrupt` semantics) |
-| **Native Interop** | Direct C ABI / `libffi` | Standard JDK 25 FFM (`Linker`/`MemorySegment`) + Nix-flake libraries (`INV-FFI-004`) |
-| **JIT Tier Comparison** | Ahead-of-time NCG (`-fasm`) / LLVM | **Temurin 25 (HotSpot C2):** `1.46×` Tier 1–3 warm geomean (`0.72×` Tier 1), `11.00×` NoFib norm; **GraalVM 25:** `1.47×` Tier 1–3 warm geomean, `13.62×` NoFib norm (Post-Wave 43, `src:docs/reports/perf-history.json`) |
+{{LIVE_JVM_JIT_COMPARISON}}
