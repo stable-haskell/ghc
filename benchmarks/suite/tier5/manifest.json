@@ -194,6 +194,48 @@
       ]
     },
     {
+      "id": "lsm-sorted-run-merge",
+      "tier": 5,
+      "layer": 1,
+      "path": "layer1/lsm-sorted-run-merge",
+      "variants": [
+        "two-way",
+        "heap-merge"
+      ],
+      "parameters": {
+        "runs": 24,
+        "keys_per_run": 4000
+      },
+      "smoke_parameters": {
+        "runs": 4,
+        "keys_per_run": 200
+      },
+      "dependencies": [
+        "base",
+        "containers"
+      ]
+    },
+    {
+      "id": "huffman-codec-roundtrip",
+      "tier": 5,
+      "layer": 1,
+      "path": "layer1/huffman-codec-roundtrip",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "kilobytes": 1024
+      },
+      "smoke_parameters": {
+        "kilobytes": 32
+      },
+      "dependencies": [
+        "base",
+        "bytestring",
+        "containers"
+      ]
+    },
+    {
       "id": "pandoc-doc-convert",
       "tier": 5,
       "layer": 2,

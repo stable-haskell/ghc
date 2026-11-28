@@ -1,0 +1,35 @@
+{
+  "id": "lsm-sorted-run-merge",
+  "tier": 5,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "two-way",
+    "heap-merge"
+  ],
+  "parameters": {
+    "runs": 24,
+    "keys_per_run": 4000
+  },
+  "smoke_parameters": {
+    "runs": 4,
+    "keys_per_run": 200
+  },
+  "parameter_bounds": {
+    "runs": [
+      1,
+      64
+    ],
+    "keys_per_run": [
+      1,
+      20000
+    ]
+  },
+  "dependencies": [
+    "base",
+    "containers"
+  ],
+  "immutable_setup": "run and key counts fixed in prepare; per-iteration run generation allocates fresh lists and heap state",
+  "oracle": "Two-way pairwise tree merge and Set-heap k-way tournament merge agree exactly on every iteration, output sorted with full key count, deterministic checksum across runs",
+  "notes": "LSM-style sorted-run merge over an immutable key space: deterministic seeded flush runs (one sorted list per run) merged by pairwise tree combining or by a tournament heap over run heads. Full scale merges 24 runs of 4000 keys."
+}
