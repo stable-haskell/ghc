@@ -1817,6 +1817,21 @@ public final class Admission {
       }
     }
 
+    // Note [Tick refusals keep body references]
+    // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    // A refused binding is still emitted (as a manifest-recorded stub;
+    // see Note [Refused bindings stay reachable] in Main), so its
+    // verdict references must cover the whole body: the link-lane
+    // reachability walk retains exactly the referenced binders, and a
+    // pruned document missing one fails JstgVerify capture checking
+    // (T14868: a -g tick refusal discarded the body edges, so the kept
+    // closure's dependency was pruned away). The wrapped body is
+    // therefore checked first -- collecting its references exactly as
+    // admission would -- and the legacy tick refusal still throws
+    // afterwards with its byte-identical diagnostic. A nested refusal
+    // inside the body throws first (its collected references are kept
+    // by the verdict catch in admitBind), which only refines an
+    // already-refused binding's message.
     void expr(Expr e, Map<String, Local> env) throws Refusal {
       switch (e) {
         case App app -> app(app, env);
@@ -2168,9 +2183,11 @@ public final class Admission {
           // With the compile-time gate armed it admits and checks the
           // wrapped body; disabled or non-prof ticks keep the legacy
           // refusal, byte-identical to before.
+          // See Note [Tick refusals keep body references] below.
           if (Codegen.profilingAttribution() && "prof".equals(t.tick())) {
             expr(t.body(), env);
           } else {
+            expr(t.body(), env);
             needFeature("ticks", "tick " + t.tick());
           }
         }

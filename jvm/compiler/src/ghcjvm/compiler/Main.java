@@ -1493,6 +1493,18 @@ public final class Main {
    * every live binding hangs off the entry, so a refused entry would
    * collapse the reachable set to the seeds and drop live code --
    * the caller then keeps the exact legacy behavior either way.
+   *
+   * <p>Note [Refused bindings stay reachable]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A refused non-entry binding is still emitted (as a
+   * manifest-recorded stub the main loop retries around), so its
+   * verdict references stay live program edges: the walk traverses
+   * them exactly like admitted bindings. Skipping them prunes live
+   * dependencies of kept bindings, and the pruned document then
+   * fails {@code JstgVerify} capture checking (T14868: a {@code -g}
+   * tick refusal on {@code main1} dropped it while the kept {@code
+   * main10} still referenced it). Only a refused entry root aborts
+   * the walk, exactly as before.
    */
   static Set<String> reachableBinderKeys(Map<String, Doc> program, Admission admission) {
     try {
@@ -1557,18 +1569,14 @@ public final class Main {
         } catch (RuntimeException | StackOverflowError e) {
           return null;
         }
-        if (v.refusal() != null) {
+        // See Note [Refused bindings stay reachable] below.
+        if (v.refusal() != null && entryRoots.contains(key)) {
           // An entry root that does not admit (a partial pre-read whose
           // boot documents live outside the positional paths, for
           // example) blinds the whole walk: continuing would collapse
           // the reachable set to the seeds and drop live bindings, so
           // the plan aborts to the exact legacy behavior instead.
-          // Non-entry refusals mirror the main loop (warn and skip that
-          // binding), so the walk skips just them.
-          if (entryRoots.contains(key)) {
-            return null;
-          }
-          continue;
+          return null;
         }
         for (String ref : v.refs()) {
           if (!seen.contains(ref) && binds.containsKey(ref)) {
