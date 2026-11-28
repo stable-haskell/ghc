@@ -164,6 +164,7 @@ STALE_RES = (
 GUARD_FILES = frozenset(
     {
         "tests/foundation/test_remaining_island_folds.py",
+        "tests/foundation/test_qual_consolidation_s8_triad.py",
     }
 )
 SELF = "tests/foundation/test_qual_consolidation_s7_triad.py"

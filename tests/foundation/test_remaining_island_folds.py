@@ -554,6 +554,7 @@ GUARD_FILES = frozenset(
         "tests/foundation/test_qual_unified_ghc_triad.py",
         "tests/foundation/test_qual_flags_retirement_s4_triad.py",
         "tests/foundation/test_qual_consolidation_s7_triad.py",
+        "tests/foundation/test_qual_consolidation_s8_triad.py",
     }
 )
 
