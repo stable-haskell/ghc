@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `31c634463` - master - Generated 2026-11-28 07:49 UTC.
+HEAD `379dd2972` - master - Generated 2026-11-28 07:55 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Island consolidation: 228 -> 12 dirs (100.0% retired)
 - TODO: 144 / 178 (80.9% [x]); flags: 124 permanent, 257 slated for retirement
-- Fleet: 349 commits / 24h; 25 worktrees tracked
+- Fleet: 350 commits / 24h; 25 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 349 commits; 7d: 970; 14d: 1177; 28d: 1851; 56d: 5249; Since 2026-08-20: 7,760 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 350 commits; 7d: 972; 14d: 1179; 28d: 1853; 56d: 5251; Since 2026-08-20: 7,762 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -110,6 +110,8 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 
 ## Recent master Landings
 
+- `379dd2972` 2026-11-28 16:46 [PIXEL] Finish indexed-types/typecheck -O2 verbosity-default remediation + triad (testsuite-pixel Slot 9)
+- `ebfa7fbb6` 2026-11-28 16:49 [PIXEL] dashboard: record Batch 54/55 pixel, graal-o2, qual-folds-s7, stackage-w5a, wasmgc
 - `31c634463` 2026-11-28 16:25 [PIXEL] testsuite-pixel: ingest Graal -O2 run into normal matrix and remediation backlog
 - `4b86aaba1` 2026-11-28 16:48 [STACKAGE] fix(stackage): wire --target-ghc none TargetProbe into suite runners + triad
 - `6c03fd700` 2026-11-28 15:43 [PIXEL] Slot 10 (testsuite-pixel, P1): lift pkg-cas document JSON depth cap past real JSTG + triad
@@ -144,8 +146,6 @@ Capacity and priority: P0 unblockers: 0 slices (0 IN_FLIGHT, 0 READY_PARALLEL); 
 - `b1e81feb4` 2026-11-28 12:42 [PIXEL] Slot 1 (testsuite-pixel, P1): pin O2/Normal numeric/ timeout cluster with verification triad
 - `2911c03ed` 2026-11-28 12:42 [CONSOLIDATION] dashboard: record qual-folds-s4 and stackage-w5a-hsc-macros
 - `e0b3a5d51` 2026-11-28 12:16 [PERF] Slot 6: fix Wave-5A core/text topological build (glued guards, hsc macros)
-- `597f68b87` 2026-11-28 11:56 [PERF] qual-consolidation: fold image-writer into codegen (Wave-1 qual-folds Slice 4)
-- `df3d54a7f` 2026-11-28 11:59 [STACKAGE] dashboard: record qual-flags-s4 (b763a3ac6)
 
 ## Dependency Graph
 
@@ -217,25 +217,25 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 4.0h (done ~2026-11-28 11:50 UTC); total work: 12.7h; effective parallelism: 3.2x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
+Est. makespan: 4.0h (done ~2026-11-28 11:56 UTC); total work: 12.7h; effective parallelism: 3.2x; model: 6 Local L/M, 1 Build Lock, 2 Remote -j8.
 
-Estimate calibration: 0.81x median actual/est over 94 samples (MAE 20.6m); calibrated ETA ~3.3h.
+Estimate calibration: 0.80x median actual/est over 95 samples (MAE 20.7m); calibrated ETA ~3.2h.
 
-- mstg-multibackend/mb-canon-nofib114: +0h00m -> +1h30m on BuildLock-1 [P1 H 90m]
-- testsuite-pixel/pixel-triage: -0h10m -> +0h12m on Local-1 [P1 M 22m (raw 30m · M 0.73x)]
-- qual-consolidation/qual-folds: +0h00m -> +0h18m on Local-2 [P2 L 18m (raw 20m · L 0.88x)]
-- qual-consolidation/qual-flags: +0h00m -> +0h13m on Local-3 [P2 L 13m (raw 15m · L 0.88x)]
+- mstg-multibackend/mb-canon-nofib114: -0h06m -> +1h24m on BuildLock-1 [P1 H 90m]
+- testsuite-pixel/pixel-triage: -0h16m -> +0h06m on Local-1 [P1 M 22m (raw 30m · M 0.73x)]
+- qual-consolidation/qual-folds: -0h06m -> +0h12m on Local-2 [P2 L 18m (raw 20m · L 0.88x)]
+- qual-consolidation/qual-flags: -0h06m -> +0h07m on Local-3 [P2 L 13m (raw 15m · L 0.88x)]
 - closed-loop-remediation/rem-p2-perf-sub2x: +0h00m -> +0h29m on Local-4 [P2 M 29m (raw 40m · M 0.73x)]
 - ncg-image-writer-depth/ncg-cross-e2e-link: +0h00m -> +0h26m on Local-5 [P2 M 26m (raw 35m · M 0.73x)]
 - closed-loop-remediation/rem-p3-pixel-clusters: +0h00m -> +0h26m on Local-6 [P2 M 26m (raw 35m · M 0.73x)]
-- testsuite-pixel/pixel-graal-opt-o2: -0h10m -> +1h39m on Remote-1 [P1 X 109m (raw 120m · X 0.91x)]
-- stackage-conformance/stackage-w6-full-diff: +0h00m -> +1h22m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
+- testsuite-pixel/pixel-graal-opt-o2: -0h16m -> +1h33m on Remote-1 [P1 X 109m (raw 120m · X 0.91x)]
+- stackage-conformance/stackage-w6-full-diff: -0h06m -> +1h16m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)] [critical]
 - flagship-apps/flag-final-signoff: +0h13m -> +0h26m on Local-3 [P2 L 13m (raw 15m · L 0.88x)]
 - ncg-image-writer-depth/ncg-armv6-32bit: +0h18m -> +0h51m on Local-2 [P2 M 33m (raw 45m · M 0.73x)]
 - pkgcas-v2-distributed/pkgcas-v2-remote-e2e: +0h22m -> +0h44m on Local-1 [P2 M 22m (raw 30m · M 0.73x)]
 - stackage-conformance/stackage-pixel-report: +1h22m -> +1h55m on Local-1 [P2 M 33m (raw 45m · M 0.73x)] [critical]
-- stackage-conformance/stackage-w5a-core-text: +1h22m -> +2h44m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)]
-- mstg-multibackend/mb-dotnet: +1h30m -> +1h52m on Local-2 [P1 M 22m (raw 30m · M 0.73x)]
+- stackage-conformance/stackage-w5a-core-text: -0h06m -> +1h16m on Remote-2 [P2 X 82m (raw 90m · X 0.91x)]
+- mstg-multibackend/mb-dotnet: -0h06m -> +0h16m on Local-2 [P1 M 22m (raw 30m · M 0.73x)]
 - release-distribution/dist-relocatable-archives: +2h44m -> +3h17m on Local-1 [P2 M 33m (raw 45m · M 0.73x)] [critical]
 - release-distribution/dist-deb-rpm-repos: +3h17m -> +4h01m on Local-1 [P2 M 44m (raw 60m · M 0.73x)] [critical]
 - release-distribution/dist-windows-macos-installers: +3h17m -> +4h01m on Local-2 [P2 M 44m (raw 60m · M 0.73x)] [critical]
@@ -243,6 +243,8 @@ Estimate calibration: 0.81x median actual/est over 94 samples (MAE 20.6m); calib
 
 ## Recent master Landings
 
+- `379dd2972` 2026-11-28 16:46 [PIXEL] Finish indexed-types/typecheck -O2 verbosity-default remediation + triad (testsuite-pixel Slot 9)
+- `ebfa7fbb6` 2026-11-28 16:49 [PIXEL] dashboard: record Batch 54/55 pixel, graal-o2, qual-folds-s7, stackage-w5a, wasmgc
 - `31c634463` 2026-11-28 16:25 [PIXEL] testsuite-pixel: ingest Graal -O2 run into normal matrix and remediation backlog
 - `4b86aaba1` 2026-11-28 16:48 [STACKAGE] fix(stackage): wire --target-ghc none TargetProbe into suite runners + triad
 - `6c03fd700` 2026-11-28 15:43 [PIXEL] Slot 10 (testsuite-pixel, P1): lift pkg-cas document JSON depth cap past real JSTG + triad
@@ -277,8 +279,6 @@ Estimate calibration: 0.81x median actual/est over 94 samples (MAE 20.6m); calib
 - `b1e81feb4` 2026-11-28 12:42 [PIXEL] Slot 1 (testsuite-pixel, P1): pin O2/Normal numeric/ timeout cluster with verification triad
 - `2911c03ed` 2026-11-28 12:42 [CONSOLIDATION] dashboard: record qual-folds-s4 and stackage-w5a-hsc-macros
 - `e0b3a5d51` 2026-11-28 12:16 [PERF] Slot 6: fix Wave-5A core/text topological build (glued guards, hsc macros)
-- `597f68b87` 2026-11-28 11:56 [PERF] qual-consolidation: fold image-writer into codegen (Wave-1 qual-folds Slice 4)
-- `df3d54a7f` 2026-11-28 11:59 [STACKAGE] dashboard: record qual-flags-s4 (b763a3ac6)
 
 ## Remote Hosts
 

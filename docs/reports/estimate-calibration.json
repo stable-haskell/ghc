@@ -1222,6 +1222,19 @@
       "started_at": "2026-11-28T15:07:11+09:00",
       "status": "completed",
       "track_id": "testsuite-pixel"
+    },
+    {
+      "actual_min": 16,
+      "completed_at": "2026-11-28T16:47:15+09:00",
+      "delta_min": -29,
+      "est_min": 45,
+      "notes": "indexed-types/typecheck -O2 verbosity-default remediation + triad (379dd2972)",
+      "ratio": 0.36,
+      "resource_class": "M",
+      "slice_id": "pixel-o2-indexed-tcrun-verbosity",
+      "started_at": "2026-11-28T16:31:16+09:00",
+      "status": "completed",
+      "track_id": "testsuite-pixel"
     }
   ],
   "schema": "estimate-calibration.v1"

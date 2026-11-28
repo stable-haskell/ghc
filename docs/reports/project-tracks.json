@@ -336,7 +336,8 @@
         "pixel-o2-gadt-patsyn: remediate gadt/patsyn/roles -O2 failures + 16/16 triad (63a76c01c, est 45m / actual 37m, 2026-11-28)",
         "pixel-backpack-s2: classify JVM-lane Backpack refusals as BLOCKED:UNSUPPORTED_BACKPACK (71e572155, est 45m / actual 42m, 2026-11-28)",
         "pixel-pkgcas-json-depth: lift pkg-cas document JSON depth cap past real JSTG (6c03fd700, est 45m / actual 92m, 2026-11-28)",
-        "pixel-graal-o2-ingest: darwin-3 jvm-graal O2 10,796-test facet (5,536 PASS) ingested + 145/145 tests (ba9d3200c, est 30m / actual 48m, 2026-11-28)"
+        "pixel-graal-o2-ingest: darwin-3 jvm-graal O2 10,796-test facet (5,536 PASS) ingested + 145/145 tests (ba9d3200c, est 30m / actual 48m, 2026-11-28)",
+        "pixel-o2-indexed-tcrun-verbosity: indexed-types/typecheck -O2 verbosity-default remediation + triad (379dd2972, est 45m / actual 16m, 2026-11-28)"
       ],
       "engine_pct": 99,
       "evidence": "dynamic: enriched live from docs/reports/testsuite-pixel-normal.json",
