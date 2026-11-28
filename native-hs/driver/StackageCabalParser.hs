@@ -19,10 +19,11 @@ module StackageCabalParser
   , splitOnComma
   , parseVersion
   , cmpVersion
+  , mergeLibraryStanzas
   ) where
 
 import Data.Char (isDigit, isSpace, toLower)
-import Data.List (isPrefixOf, nub)
+import Data.List (intercalate, isPrefixOf, nub)
 import qualified Data.Map.Strict as Map
 import StackageSnapshotModel (TargetProfile (..))
 
@@ -296,7 +297,11 @@ classifyLine raw@(c:_)
   | "--" `isPrefixOf` trim raw = LBlank
   | not (isSpace c) =
       case map (map toLower) (words raw) of
-        ("library":_) -> LStanza "library" ""
+        -- Named internal sublibraries keep their name (e.g.
+        -- @library attoparsec-internal@): the name identifies
+        -- same-package self-dependencies that the unit merge drops.
+        -- See Note [Internal sublibraries share one build unit].
+        ("library":_) -> LStanza "library" (secondWord raw)
         ("executable":_:_) -> LStanza "executable" (secondWord raw)
         ("test-suite":_:_) -> LStanza "test-suite" (secondWord raw)
         ("benchmark":_:_) -> LStanza "benchmark" (secondWord raw)
@@ -416,10 +421,14 @@ parseCabalFile tp flagOverrides raw name =
       -- synthesized stanza below.
       (_, libFields) = splitImplicitLibrary topFields
       expanded = expandCommon rest
+      -- A package's libraries (main plus named internal sublibraries)
+      -- compile as ONE build unit; see
+      -- Note [Internal sublibraries share one build unit].
+      merged = mergeLibraryStanzas expanded
       finalStanzas
-        | any ((== "library") . rsKind) expanded = expanded
-        | null libFields = expanded
-        | otherwise = expanded ++ [RawStanza "library" "" libFields]
+        | any ((== "library") . rsKind) merged = merged
+        | null libFields = merged
+        | otherwise = merged ++ [RawStanza "library" "" libFields]
    in Right
         CabalFile
           { cfName = pkgName
@@ -483,6 +492,74 @@ expandCommon sts =
                    , n <- vs, Just fs <- [Map.lookup n commons] ]
          in s { rsFields = filter (\(k, _) -> k /= "import") (rsFields s) ++ extra }
    in map inline [s | s <- sts, rsKind s /= "common"]
+
+-- Note [Internal sublibraries share one build unit]
+-- Real-world packages split their library across a main stanza and
+-- named internal sublibraries (attoparsec-0.14.4: @library
+-- attoparsec-internal@ with @hs-source-dirs: internal@ plus the main
+-- @library@ depending on it). The driver builds, registers and links
+-- ONE unit per package (single @name-ver@ wave package-DB entry whose
+-- exposed modules resolve downstream imports), so the parsed stanza
+-- list carries exactly one merged @library@ stanza: every library
+-- stanza's fields concatenated in file order, with same-package
+-- sublibrary names dropped from all @build-depends@ (they are
+-- satisfied internally by the merged compile, and would otherwise
+-- dangle as phantom external deps or self-depends in the unit
+-- @depends:@ field and suite @missing-deps@ verdicts). A stanza with
+-- no @hs-source-dirs@ means @["."]@ (see 'StackageBuilder' resolution),
+-- so the default is materialized before concatenation: otherwise the
+-- main library's modules would silently resolve under the sublibrary's
+-- dirs and vanish with @missing-module-source@. Duplicate module names
+-- across stanzas resolve to the first stanza's file (file order), which
+-- matches separate compilation only for disjoint stanzas; upstream
+-- Cabal rejects true duplicates, so this stays total. Single-library
+-- packages pass through field-identical apart from dropped
+-- self-references (a no-op when no sublibrary name occurs).
+mergeLibraryStanzas :: [RawStanza] -> [RawStanza]
+mergeLibraryStanzas sts =
+  let libs = [s | s <- sts, rsKind s == "library"]
+      subNames = [rsName s | s <- libs, not (null (rsName s))]
+      stripped = map (stripSubDeps subNames) sts
+   in case [s | s <- stripped, rsKind s == "library"] of
+        [] -> stripped
+        [_] -> stripped
+        _ ->
+          let normed = map normalizeSrcDirs [s | s <- stripped, rsKind s == "library"]
+              merged = foldr1 combineLibs normed
+           in case break (\s -> rsKind s == "library") stripped of
+                (pre, _:post) ->
+                  pre ++ [merged] ++ [s | s <- post, rsKind s /= "library"]
+                _ -> stripped
+  where
+    normalizeSrcDirs s
+      | any ((== "hs-source-dirs") . fst) (rsFields s) = s
+      | otherwise = s { rsFields = ("hs-source-dirs", ["."]) : rsFields s }
+    combineLibs a b =
+      RawStanza "library" "" (rsFields a ++ rsFields b)
+
+-- | Drop @build-depends@ entries naming same-package internal
+-- sublibraries (case-insensitive, version-constraint aware): the merged
+-- unit satisfies them internally. Other stanzas keep every remaining
+-- entry verbatim (order preserved); a line left entry-less is dropped.
+stripSubDeps :: [String] -> RawStanza -> RawStanza
+stripSubDeps subs s
+  | null subs = s
+  | otherwise = s { rsFields = concatMap stripField (rsFields s) }
+  where
+    subSet = map (map toLower) subs
+    stripField (k, vs)
+      | k == "build-depends" =
+          let vs' = [v' | v <- vs, let v' = dropSubEntries v, not (null (words v'))]
+           in if null vs' then [] else [(k, vs')]
+      | otherwise = [(k, vs)]
+    dropSubEntries v =
+      intercalate ", " [e | e <- splitOnComma v, not (isSubEntry e)]
+    -- First word of a comma chunk minus version operators, mirroring
+    -- 'stanzaDepNames' chunking; conditionals never match sub names.
+    isSubEntry e = case words e of
+      (w:_) -> map toLower (takeWhile isDepChar w) `elem` subSet
+      [] -> False
+    isDepChar c = not (isSpace c) && c `notElem` ("<>=!()&|" :: String)
 
 data Frame = Frame
   { frTaken :: Bool
