@@ -277,27 +277,31 @@ data AdmittedBinding = AdmittedBinding
   } deriving (Eq, Show)
 
 -- | Admit the bound document's top-level inventory: string items and
--- singleton bind groups, in document order, each exactly once. Every
--- identity is complete (unit, module, name and namespace present) with
--- the exported flag present; anything else -- a foreign or local
--- binder, a non-singleton group, a missing flag, a duplicate full
+-- every binding of every bind group, in document order, each exactly
+-- once. GHC worker/worker splits and recursive groups bind several
+-- binders in one group; each binder passes the same complete-identity
+-- gate a singleton would, so group size never decides admission.
+-- Every identity is complete (unit, module, name and namespace
+-- present) with the exported flag present; anything else -- a foreign
+-- or local binder, an empty group, a missing flag, a duplicate full
 -- identity -- refuses with 'Left'. The inventory comes from the REAL
 -- resolved source document passed in, never from another producer
 -- list, so a co-omitted or duplicated entry cannot pass.
 nativeUniqueAdmitted :: AstDoc -> Either String [AdmittedBinding]
 nativeUniqueAdmitted doc = do
-  bound <- mapM admitItem (astItems doc)
+  bound <- concat <$> mapM admitItem (astItems doc)
   let keys = map (LM.identityKey . abIdentity) bound
   unless (length (nub keys) == length keys)
     (Left "native admission is not unique: a top-level identity is bound more than once")
   pure bound
   where
     admitItem (AstString binder _) =
-      uncurry AdmittedBinding <$> admitTopIdentity "native admission.string item" binder
+      (: []) . uncurry AdmittedBinding <$> admitTopIdentity "native admission.string item" binder
     admitItem (AstBindGroup _ binds) = case binds of
-      [AstBind binder _] ->
-        uncurry AdmittedBinding <$> admitTopIdentity "native admission.binding" binder
-      _ -> Left "native admission supports only singleton bind groups"
+      [] -> Left "native admission refuses an empty bind group"
+      _ -> mapM admitBind binds
+    admitBind (AstBind binder _) =
+      uncurry AdmittedBinding <$> admitTopIdentity "native admission.binding" binder
 
 -- | The complete-identity gate one top-level binder must pass: unit,
 -- module, name and namespace present, then the full seven-field

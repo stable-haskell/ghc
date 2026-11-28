@@ -83,9 +83,14 @@ key (AstIdent BindingEntity (Just u) (Just m) "v" n p o)
 key _ = Nothing
 
 source :: AstDoc -> LM.Identity -> Maybe (AstBinder, AstRhs)
-source doc ident = case [(length binds,b,r) | AstBindGroup _ binds <- astItems doc, AstBind b r <- binds,
+-- The unique binding for one top-level identity, whatever group
+-- size GHC chose: worker/worker splits and recursive groups bind
+-- several binders in one group, and each member's shape is judged on
+-- its own right-hand side, so group size never decides the lookup.
+-- Uniqueness is still enforced: a duplicated identity refuses.
+source doc ident = case [(b,r) | AstBindGroup _ binds <- astItems doc, AstBind b r <- binds,
                                     key (binderIdent b) == Just ident] of
-  [(1,b,r)] -> Just (b,r)
+  [(b,r)] -> Just (b,r)
   _ -> Nothing
 
 caseShape :: AstDoc -> LM.Identity -> Bool
@@ -95,19 +100,32 @@ caseShape doc ident | boxedDoubleCaseShape doc ident = True
 caseShape doc ident | boxedFpCaseShape doc ident = True
 caseShape doc ident = oldResult || schedSeqShape doc ident
   where
+    -- A dead-end marker never decides the probe: a bottoming case
+    -- worker GHC proved never to return (a case ending in an
+    -- 'error' call) still evaluates its scrutinee and dispatches on
+    -- it when entered, so the dead-end flag is an optimization
+    -- license, never a lane restriction. The structural gates below
+    -- (formal shapes, callee proofs, constructor plans, the Int
+    -- CAF gate) admit or refuse the body on its own shape.
+    -- Workers take any number of void-or-lifted formals: the entry
+    -- sequence spills every lifted formal to its own slot and the
+    -- banks and MethodInfo count them generically, so the historical
+    -- two-formal/one-lifted bound was probe narrowness, not a
+    -- lowering limit (the 62-local slot bound still applies
+    -- downstream). Unboxed formals stay out: the entry never spills
+    -- the word bank to slots.
     oldResult = case source doc ident of
-      Just (_,AstClosure "reentrant" _ [] args@(_:_) AstCase{} (Just reps) Nothing) ->
-        reps `elem` [[],[AstRep "lifted"]] && length args <= 2
-          && length [() | b <- args,binderReps b == [AstRep "lifted"]] <= 1
-          && length [() | b <- args,null (binderReps b)] <= 1 && all (\b -> binderReps b `elem` [[],[AstRep "lifted"]]) args
-      Just (_,AstClosure "reentrant" _ [] args@(_:_) (AstApp fun actuals) (Just [AstRep "lifted"]) Nothing)
+      Just (_,AstClosure "reentrant" _ [] args@(_:_) AstCase{} (Just reps) _) ->
+        reps `elem` [[],[AstRep "lifted"]]
+          && all (\b -> binderReps b `elem` [[],[AstRep "lifted"]]) args
+      Just (_,AstClosure "reentrant" _ [] args@(_:_) (AstApp fun actuals) (Just [AstRep "lifted"]) _)
         | length args <= 2, all ((== [AstRep "int"]) . binderReps) args
         , [()] == [() | AstExternal target _ _ _ _ _ <- astExternals doc,target==fun]
         , externalFunctionValue doc fun || (not (null actuals) && applyValueCallee doc fun (length actuals))
         , all (\arg -> case arg of AstVar v -> key v /= Nothing || v == voidPrimIdentity; AstLitArg _ -> False) actuals -> True
       Just _ | closedLiteralCafShape doc ident -> True
       Just (_,AstClosure _ _ _ _ AstLet{} _ _) -> either (const False) (const True) (constructorPlan doc ident)
-      Just (_,AstClosure "updatable" "caf" [] [] body@AstCase{} (Just [AstRep "lifted"]) Nothing) -> intCase body
+      Just (_,AstClosure "updatable" "caf" [] [] body@AstCase{} (Just [AstRep "lifted"]) _) -> intCase body
       -- Established families keep priority; the sequencing spine is
       -- OR-ed at the function level above so a guarded boolean False
       -- (e.g. 3-formal scheduler case) still falls through.
@@ -205,6 +223,19 @@ points e = case e of
         unless (case alts of
           [AstAlt (DataAlt con) [field] _] -> canonical ConstructorEntity "I#" con && binderReps field == [AstRep "int"]
           _ -> False) (Left "Int case needs exactly one source I# INT field")
+        Right 1
+      -- A single DEFAULT alternative dispatches on no constructor:
+      -- the scrutinee is evaluated for effect and control falls
+      -- through whatever the algebraic type constructor is. The
+      -- lowering already shares this shape (branches bind nothing,
+      -- dispatch emits no checkcast); only this probe and the
+      -- incoming-representation check still assumed the List/Int
+      -- families. Any data alternative still needs its family's
+      -- dispatch and field unpacking.
+      AlgAlt _ -> do
+        unless (case alts of
+          [AstAlt DefaultAlt [] _] -> True
+          _ -> False) (Left "REF case alternatives are outside default dispatch")
         Right 1
       MultiAlt n | n == 0 || n == 1 -> do
         case alts of
@@ -458,9 +489,13 @@ validateSource :: AstDoc -> AstRhs -> Either String ()
 validateSource doc rhs = walk (argsOf rhs) (maybe [] id (repsOf rhs)) (bodyOf rhs)
   where
     lifted = [AstRep "lifted"]
+    -- A dead-end marker never decides representation lookup: a
+    -- bottoming external GHC proved never to return (such as
+    -- 'GHC.Internal.Err.error') still declares its value
+    -- representations, and reads of it replay those declared facts.
     lookupRep scope v = case [binderReps b | b <- scope,binderIdent b == v] of
       [rs] -> Right rs
-      _ -> case [rs | AstExternal i _ _ _ (Just rs) dead <- astExternals doc,i == v,dead /= Just True] of
+      _ -> case [rs | AstExternal i _ _ _ (Just rs) _ <- astExternals doc,i == v] of
         [rs] | identOrdinal v == Nothing -> Right rs
         _ -> case [binderReps b | AstBindGroup _ [AstBind b _] <- astItems doc,binderIdent b == v] of
           [rs] -> Right rs
@@ -472,6 +507,10 @@ validateSource doc rhs = walk (argsOf rhs) (maybe [] id (repsOf rhs)) (bodyOf rh
       AstCase scrut b typ alts -> do
         incoming <- case typ of
           AlgAlt tc | canonical TyconEntity "List" tc || canonical TyconEntity "Int" tc -> Right lifted
+          -- Any other algebraic scrutinee keeps the lifted incoming
+          -- contract: a DEFAULT-only nest evaluates its scrutinee
+          -- for effect and falls through without unpacking.
+          AlgAlt _ -> Right lifted
           MultiAlt n | n `elem` [0,1] -> Right (if n == 0 then [] else lifted)
           _ -> Left "REF case result representation is outside family"
         walk scope incoming scrut
@@ -761,16 +800,19 @@ lowerRefCaseMethods doc req alt = do
     loadVar env v = case key v of
       Nothing -> do s <- local env v; pure [if v `elem` wordIds then FLoadWord s else FLoadRef s]
       Just k -> do
-        unless (case [() | AstExternal i _ _ _ (Just [AstRep "lifted"]) dead <- astExternals doc,i==v,dead/=Just True] of
+        -- A dead-end marker never decides value identity or static
+        -- lifecycle: a bottoming global still declares its lifted
+        -- value and lifecycle facts, and loads replay those facts.
+        unless (case [() | AstExternal i _ _ _ (Just [AstRep "lifted"]) _ <- astExternals doc,i==v] of
             [_] -> True; _ -> k `elem` map mbId (mrBindings req))
           (Left "REF value lacks unique lifted source declaration")
         n <- maybe (Left "REF global value has no static slot") Right (elemIndex k (map LM.staticEntryId (mrStatics req)))
         expectedKind <- case source doc k of
-          Just (_,AstClosure "updatable" "caf" [] [] _ _ Nothing) -> Right "caf"
+          Just (_,AstClosure "updatable" "caf" [] [] _ _ _) -> Right "caf"
           Just (_,AstConRhs{}) -> Right "static"
           Just _ -> Left "REF global source value has no supported static lifecycle"
-          Nothing -> case [(arity,lf) | AstExternal i arity lf _ (Just [AstRep "lifted"]) dead <- astExternals doc,
-              i==v,dead/=Just True,identOrdinal i==Nothing] of
+          Nothing -> case [(arity,lf) | AstExternal i arity lf _ (Just [AstRep "lifted"]) _ <- astExternals doc,
+              i==v,identOrdinal i==Nothing] of
             [(0,"thunk")] -> Right "caf"
             [(0,"constructor")] -> Right "static"
             [_] -> Right "closure"

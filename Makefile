@@ -1589,8 +1589,12 @@ boot-native-mint-build: ## SETUP ONLY (heavy, Root window): build the installer-
 # PlanRoute.classifyFrameWorker; ModuleCollection imports PlanRoute, so
 # every target compiling it transitively needs this closure (jstg
 # included; narrow roots keep their own -i roots alongside).
+# -inative-hs/codegen is included because FinishedMethod imports
+# ModuleFastPathMethods from there since the plan-* fold, so every
+# envelope/producer check closure needs it on the search path.
 PLAN_ROUTE_LANE_INCLUDES := \
  -inative-hs/plan \
+ -inative-hs/codegen \
  -inative-hs/jstg
 
 .PHONY: native-module-envelope-build

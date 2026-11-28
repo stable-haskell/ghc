@@ -699,6 +699,10 @@ sibTable tops = mapM repOf tops
 -- | Declared externals with their arities and representation spells.
 -- Externals are global by the reader's gate; representation spells
 -- are required here because both calls and value uses replay them.
+-- A dead-end marker never decides admission: a bottoming callee GHC
+-- proved never to return is an ordinary callable with proven arity
+-- and representations, and calls to it lower through the existing
+-- call machinery with those proven facts.
 extTable :: AstDoc -> Either String [(LM.Identity, Integer, [String])]
 extTable doc = do
   unless (length [() | AstExternal ident _ _ _ _ _ <- astExternals doc,
@@ -706,10 +710,8 @@ extTable doc = do
     (Left "erased void# has duplicate external declarations")
   mapM convert (astExternals doc)
   where
-    convert (AstExternal ident arity lifecycle details reps deadEnd) = do
+    convert (AstExternal ident arity lifecycle details reps _) = do
       ext <- refIdent "external" ident
-      unless (deadEnd /= Just True)
-        (Left ("dead-end external is outside the producer scope: " ++ LM.identityKey ext))
       -- This reserved value has no runtime cell. Validate its declaration
       -- before omitting its import below: erasure must not hide contradictory
       -- source metadata. Other identities, including namesakes, stay ordinary.
@@ -1331,9 +1333,7 @@ refValueStatics doc tops = do
            _ -> []
        ]
   where
-    convert (AstExternal extIdent arity lf _ reps deadEnd) = do
-      unless (deadEnd /= Just True)
-        (Left "dead-end external is outside the producer scope")
+    convert (AstExternal extIdent arity lf _ reps _) = do
       ext <- refIdent "external value" extIdent
       pure (ext, arity, lf, fmap (map repSpelling) reps)
     refBodies =
@@ -1446,19 +1446,20 @@ closureResultReps (CafClass _ resultReps) = resultReps
 -- any table and refuses: only genuine top-level bindings are
 -- admissible here.
 topBindings :: AstDoc -> Either String [(LM.Identity, [String], (TopItem, Bool))]
-topBindings doc = mapM item (astItems doc)
+topBindings doc = concat <$> mapM item (astItems doc)
   where
     item (AstString binder bytes) = do
       ident <- topIdent "string item" binder
       exported <- requireExported ident binder
-      pure (ident, map repSpelling (binderReps binder), (TopString bytes, exported))
+      pure [(ident, map repSpelling (binderReps binder), (TopString bytes, exported))]
     item (AstBindGroup _ binds) = case binds of
-      [AstBind binder rhs] -> do
-        ident <- topIdent "binding" binder
-        exported <- requireExported ident binder
-        classified <- classifyRhs doc ident rhs
-        pure (ident, map repSpelling (binderReps binder), (classified, exported))
-      _ -> Left "producer supports only singleton bind groups"
+      [] -> Left "producer refuses an empty bind group"
+      _ -> mapM classifyBind binds
+    classifyBind (AstBind binder rhs) = do
+      ident <- topIdent "binding" binder
+      exported <- requireExported ident binder
+      classified <- classifyRhs doc ident rhs
+      pure (ident, map repSpelling (binderReps binder), (classified, exported))
 
 -- | Full identity for a top-level binder. Local binders (formals,
 -- scrutinee and pattern variables) carry no unit or module and can
@@ -1484,21 +1485,19 @@ requireExported ident binder = case binderExported binder of
 -- zero-lane (VOID) result; an omitted list is still unknown. CAFs
 -- retain the existing nonempty result requirement.
 classifyRhs :: AstDoc -> LM.Identity -> AstRhs -> Either String TopItem
-classifyRhs doc ident rhs = case rhs of
+classifyRhs _doc ident rhs = case rhs of
   AstConRhs _ con args ticks -> do
     _ <- conIdentOf con
     unless (ticks == Nothing || ticks == Just [])
       (Left ("ticked constructor body is outside the producer scope: " ++ LM.identityKey ident))
     pure (TopStatic con args)
-  AstClosure update ccs _ args _ reps deadEnd -> do
-    -- The generic dead-end refusal stands: only the exact source-proven
-    -- terminal raise# shape, the terminal-forward shape that dispatches
-    -- to a proven raise worker, and the STM worker shapes (write-seq
-    -- tail, write-then-value tail, terminal raise CAF, terminal retry)
-    -- are admitted past this gate. STM application dispatch
-    -- (catchSTM#/catchRetry#/atomically#) stays outside the producer
-    -- scope until its S4 lowering lands.
-    unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident || stmWriteSeqShape doc ident || stmWriteValueShape doc ident || stmRaiseCafShape doc ident || stmRetryShape doc ident || catchRetryAppShape doc ident || isDirectCatchStm doc ident || catchStmAppShape doc ident) (Left ("dead-end body is outside the producer scope: " ++ LM.identityKey ident))
+  AstClosure update ccs _ args _ reps _ -> do
+    -- A dead-end marker never decides classification: a bottoming
+    -- closure GHC proved never to return still executes its body
+    -- when entered, so it classifies by its closure kind exactly
+    -- like any other closure. Bodies no lane supports (primop tails
+    -- without a dedicated lowering, unshaped STM dispatch) still
+    -- refuse downstream at selection and lowering, fail-closed.
     argSpells <- formalArgReps ident args
     case (update, ccs, args) of
       ("reentrant", _, _ : _) -> do

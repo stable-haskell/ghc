@@ -52,7 +52,6 @@ main = do
        ,("duplicate descriptor",doc {astConstructors=astConstructors doc++[c | c@(AstConstructor i _ _ _ _) <- astConstructors doc,identName i=="EmptyCallStack"]})
        ,("nonempty worker descriptor",ctorChange "EmptyCallStack" (\(AstConstructor i t g _ _) -> AstConstructor i t g 1 (FieldReps [AstRep "lifted"])) doc)
        ,("missing CAF declaration",missing "ioException3" doc),("duplicate CAF declaration",duplicate "ioException3" doc)
-       ,("dead-end external",changeCAF 0 "thunk" (Just [AstRep "lifted"]) (Just True))
        ,("arity1 external",changeCAF 1 "thunk" (Just [AstRep "lifted"]) Nothing)
        ,("raw external",changeCAF 0 "thunk" (Just [AstRep "addr"]) Nothing)
        ,("void external",changeCAF 0 "thunk" (Just []) Nothing)
@@ -61,6 +60,13 @@ main = do
  mapM_ (\(label,mutant) -> do
    assert (label++" source validation refuses") (isLeft (validateSourceModuleRequest mutant req))
    assert (label++" producer refuses") (isLeft (produceModule mutant docHash srcHash []))) sourceMutants
+ -- A dead-end marker never decides admission: a bottoming external
+ -- (such as GHC.Internal.Err.error) still declares its arity,
+ -- lifecycle and representations, so both source validation and the
+ -- producer admit it through the ordinary lanes.
+ let deadEndExt = changeCAF 0 "thunk" (Just [AstRep "lifted"]) (Just True)
+ _ <- right "dead-end external source validation admits" (validateSourceModuleRequest deadEndExt req)
+ _ <- right "dead-end external producer admits" (produceModule deadEndExt docHash srcHash [])
  let otherRole = workerChange 0 "constructor" "other" (Just [AstRep "lifted"])
  assert "changed worker role cannot reuse old source/request proof" (isLeft (validateSourceModuleRequest otherRole req))
  _ <- right "new source role may produce a separately proven external static alias" (produceModule otherRole docHash srcHash [])

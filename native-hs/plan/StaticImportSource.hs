@@ -26,12 +26,14 @@ identity entity ns i = case i of
   _ -> Left "static source reference lacks its full role-bearing identity"
 
 -- | Return the existing declared descriptor, never synthesize one by name.
+-- A dead-end marker never decides descriptor lookup: a bottoming
+-- external GHC proved never to return still declares its arity,
+-- lifecycle and representations, and reads replay those facts.
 sourceConstructorValue :: AstDoc -> AstIdent -> Maybe LM.Identity
 sourceConstructorValue doc value
   | Right _ <- identity BindingEntity "v" value
-  , [(0,"constructor","con-worker",Just [AstRep "lifted"],dead)] <-
+  , [(0,"constructor","con-worker",Just [AstRep "lifted"],_)] <-
       [(a,l,d,r,e) | AstExternal i a l d r e <- astExternals doc,i==value]
-  , dead /= Just True
   , [(ctor,tc,tag,0,FieldReps [])] <-
       [(c,t,g,a,r) | AstConstructor c t g a r <- astConstructors doc,sameName c value]
   , Right resolved <- identity ConstructorEntity "d" ctor
@@ -65,8 +67,10 @@ sourceStaticReference doc def con position target = do
     Just ctor -> pure (LM.ArgStatic ctor "constructor",Just (StaticImport def con position ctor "constructor" (length args)))
     Nothing -> do
       ident <- identity BindingEntity "v" target
+      -- A dead-end marker never decides the value proof: a bottoming
+      -- global still declares its lifted value and lifecycle facts.
       kind <- case [(a,l,d,r,e) | AstExternal i a l d r e <- astExternals doc,i==target] of
-        [(0,lf,details,Just [AstRep "lifted"],dead)] | dead/=Just True -> case lf of
+        [(0,lf,details,Just [AstRep "lifted"],_)] -> case lf of
           "thunk" -> Right "caf"
           "constructor" -> Right "static"
           -- Unknown source metadata is a deferred lifted binding value, not
@@ -74,7 +78,7 @@ sourceStaticReference doc def con position target = do
           -- still checks the reachable binding's actual role.
           "absent" | details=="other" && LM.identOrd ident==Nothing -> Right "closure"
           _ -> Left "static external binding lacks a declared nullary value lifecycle"
-        _ -> Left "static external binding lacks a unique lifted non-dead-ending declaration"
+        _ -> Left "static external binding lacks a unique lifted declaration"
       -- A failed con-worker proof must not fall back to a binding alias.
       unless (not (any (\(AstExternal i _ _ details _ _) -> i==target && details=="con-worker") (astExternals doc)))
         (Left "static constructor worker lacks its unique nullary descriptor proof")

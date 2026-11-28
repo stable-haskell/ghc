@@ -798,10 +798,12 @@ helperEntryPresent doc =
         && LM.identName ident == "main"
         && LM.identNs ident == "v"
         && LM.identOrd ident == Nothing
-    isPlannedRhs (AstClosure "reentrant" _ _ (_ : _) _ (Just _) deadEnd) =
-      deadEnd /= Just True
-    isPlannedRhs (AstClosure "updatable" "caf" _ [] _ (Just reps) deadEnd) =
-      not (null reps) && deadEnd /= Just True
+    -- A dead-end marker never decides entry planning: a bottoming
+    -- entry still executes its body when entered, so the shape gates
+    -- below admit or refuse it on its own kind.
+    isPlannedRhs (AstClosure "reentrant" _ _ (_ : _) _ (Just _) _) = True
+    isPlannedRhs (AstClosure "updatable" "caf" _ [] _ (Just reps) _) =
+      not (null reps)
     isPlannedRhs _ = False
 
 -- | Route the sat tail for one single-sat @catchSTM#@ entry: a
@@ -2407,44 +2409,48 @@ data DocBinding
   | DocStatic LM.Identity AstIdent [AstArg]
   deriving (Eq, Show)
 
--- | Classify every top-level item. Recursive singleton groups are
--- admitted only for reentrant closures with formals; their bound
+-- | Classify every top-level item. Every binding of every bind
+-- group classifies on its own: GHC worker/worker splits and
+-- recursive groups bind several binders in one group, and each
+-- binder takes the same rule a singleton would. Recursive groups
+-- are admitted only per binding for reentrant closures with
+-- formals (or static constructor right-hand sides, which the
+-- Linker holder protocol owns); a recursive group carrying any
+-- other binding stays outside the producer scope. Their bound
 -- source semantics stay in 'AstDoc' while this projection records
 -- the individual binder and RHS. Strings keep their validated bytes.
 -- A missing closure result declaration refuses, while an explicitly
 -- empty list means VOID (zero result words) for functions with
 -- formals and is retained as such.
+-- A dead-end marker never decides classification: a bottoming
+-- closure GHC proved never to return (a worker ending in an
+-- 'error' call, a lifted bottoming CAF) still executes its body
+-- when entered, so it lowers through the same lanes as any other
+-- closure with that body shape. The downstream lanes (REF shapes,
+-- scalar selection, case lowering) admit or refuse the body on its
+-- own shape, fail-closed.
 classifyItems :: AstDoc -> Either String [DocBinding]
-classifyItems doc = mapM classify (astItems doc)
+classifyItems doc = concat <$> mapM classify (astItems doc)
   where
     classify item = case item of
       AstString binder bytes -> do
         (ident, _) <- topIdent binder
-        Right (DocString ident bytes)
-      AstBindGroup recursive [AstBind binder rhs] -> do
-        unless (not recursive || isRecursiveFunction rhs || isRecursiveStatic rhs)
-          (Left "envelope recursive group is outside the producer scope")
-        (ident, _) <- topIdent binder
-        case rhs of
-          AstClosure update _ _ args body typeReps deadEnd -> do
-            -- The generic dead-end refusal stands: only the exact
-            -- source-proven terminal raise# shape, the terminal-forward
-            -- shape that dispatches to a proven raise worker, the four
-            -- STM terminal-worker shapes (write-seq tail,
-            -- write-then-value tail, raise CAF, retry), and the direct
-            -- and sat-family source-proven STM application shapes
-            -- (catchRetry#, direct catchSTM#, sat catchSTM#) are
-            -- admitted past it.
-            unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident || stmWriteSeqShape doc ident || stmWriteValueShape doc ident || stmRaiseCafShape doc ident || stmRetryShape doc ident || catchRetryAppShape doc ident || isDirectCatchStm doc ident || satNestShape doc ident || catchStmAppShape doc ident)
-              (Left ("envelope dead-end body is outside the producer scope: "
-                ++ LM.identityKey ident))
-            case typeReps of
-              Just reps | (update == "reentrant" && not (null args)) || not (null reps) ->
-                Right (DocCode ident update args (map repSpelling reps) body)
-              _ -> Left ("envelope closure without result representations: "
-                ++ LM.identityKey ident)
-          AstConRhs _ con args _ -> Right (DocStatic ident con args)
-      _ -> Left "envelope expects singleton bind groups and string items only"
+        Right [DocString ident bytes]
+      AstBindGroup recursive binds -> case binds of
+        [] -> Left "envelope refuses an empty bind group"
+        _ -> mapM (classifyBind recursive) binds
+    classifyBind recursive (AstBind binder rhs) = do
+      unless (not recursive || isRecursiveFunction rhs || isRecursiveStatic rhs)
+        (Left "envelope recursive group is outside the producer scope")
+      (ident, _) <- topIdent binder
+      case rhs of
+        AstClosure update _ _ args body typeReps _ -> do
+          case typeReps of
+            Just reps | (update == "reentrant" && not (null args)) || not (null reps) ->
+              Right (DocCode ident update args (map repSpelling reps) body)
+            _ -> Left ("envelope closure without result representations: "
+              ++ LM.identityKey ident)
+        AstConRhs _ con args _ -> Right (DocStatic ident con args)
     -- Static constructor SCCs use the existing Linker holder protocol.
     isRecursiveStatic AstConRhs{} = True
     isRecursiveStatic _ = False
@@ -2634,9 +2640,14 @@ maxExtDecls = 32
 -- | Declared externals with their arities and representation
 -- spells. Representation spells are required here because both
 -- calls and value uses replay them; a missing declaration refuses.
--- A dead-end external refuses, exactly as the ordinary producer
--- refuses it: admission never checks the flag, so this gate is
--- load-bearing.
+-- A dead-end marker never decides admission: a bottoming callee
+-- GHC proved never to return (such as 'GHC.Internal.Err.error',
+-- or a same-program helper the simplifier proved bottoming) is an
+-- ordinary callable with proven arity and representations, and
+-- calls to it lower through the existing call machinery with those
+-- proven facts. Entering such a callee must still execute its
+-- body, so the flag is an optimization license, never a scope
+-- restriction.
 extDeclOf :: AstDoc -> Either String [(LM.Identity, Integer, [String])]
 extDeclOf doc = do
   let exts = astExternals doc
@@ -2644,11 +2655,8 @@ extDeclOf doc = do
     (Left "envelope external declaration table is outside the producer scope")
   mapM convert exts
   where
-    convert (AstExternal ident arity _ _ reps deadEnd) = do
+    convert (AstExternal ident arity _ _ reps _) = do
       ext <- globalRef "envelope external" ident
-      unless (deadEnd /= Just True)
-        (Left ("envelope dead-end external is outside the producer scope: "
-          ++ LM.identityKey ext))
       case reps of
         Just fields -> Right (ext, arity, map repSpelling fields)
         Nothing -> Left ("envelope external without declared representations: "

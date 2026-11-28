@@ -10,8 +10,10 @@
 -- a non-Hello inventory, a missing @:Main.main@ entry, an
 -- admission-breaking byte tamper, an admission-preserving byte
 -- tamper that no longer matches the carried digest, a dead-end
--- closure, a dead-end external, a constructor tag disagreeing with
--- its tycon table, and an oversize input. The document-driven
+-- closure (still declined fail-closed by the narrow Hello tail
+-- lane), a dead-end external (admitted: a bottoming callee is an
+-- ordinary callable), a constructor tag disagreeing with its tycon
+-- table, and an oversize input. The document-driven
 -- admission route is pinned alongside the Hello path: a duplicated
 -- inventory refuses as an invalid document at the admission gate,
 -- and a document whose declared operators leave the admitted triple
@@ -338,6 +340,10 @@ assert label condition = unless condition (ioError (userError label))
 isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft _ = False
+
+isRight :: Either a b -> Bool
+isRight (Right _) = True
+isRight _ = False
 
 isUnsupported :: Either EnvelopeRefusal a -> Bool
 isUnsupported (Left (UnsupportedShape _)) = True
@@ -779,15 +785,23 @@ refusalRows doc docText docDigest srcDigest = do
   deadClosureDoc <- case parseJson deadClosure >>= readAstDoc of
     Left why -> ioError (userError ("dead-end fixture failed to parse: " ++ why))
     Right parsed -> pure parsed
-  assert "dead-end closure body refuses"
+  -- The envelope gate admits a dead-end closure (a bottoming
+  -- closure still executes its body when entered), but this narrow
+  -- Hello tail lane only lowers the exact demo shape, so it still
+  -- declines the flagged closure fail-closed at tail selection.
+  assert "dead-end closure body stays outside the Hello tail shape"
     (isLeft (produceEnvelope docDigest srcDigest deadClosureDoc))
   let deadExternal = replace "{\"arity\":1,\"details\":\"other\"" "{\"arity\":1,\"dead_end\":true,\"details\":\"other\"" docText
   assert "dead-end external tamper changes the input" (deadExternal /= docText)
   deadExternalDoc <- case parseJson deadExternal >>= readAstDoc of
     Left why -> ioError (userError ("dead-end external fixture failed to parse: " ++ why))
     Right parsed -> pure parsed
-  assert "dead-end external refuses"
-    (isLeft (produceEnvelope docDigest srcDigest deadExternalDoc))
+  -- A bottoming callee (such as GHC.Internal.Err.error) is an
+  -- ordinary callable with proven arity and representations.
+  _ <- case produceEnvelope docDigest srcDigest deadExternalDoc of
+    Left refusal -> ioError (userError ("dead-end external refused admission: " ++ refusalMessage refusal))
+    Right _ -> pure ()
+  assert "dead-end external admits" (isRight (produceEnvelope docDigest srcDigest deadExternalDoc))
   let badTag = replace "\"rep_arity\":0,\"tag\":2" "\"rep_arity\":0,\"tag\":3" docText
   assert "tag tamper changes the input" (badTag /= docText)
   badTagDoc <- case parseJson badTag >>= readAstDoc of
