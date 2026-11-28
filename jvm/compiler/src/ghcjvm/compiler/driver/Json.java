@@ -8,33 +8,73 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Minimal strict JSON reader for driver-owned install records.
+ * Minimal strict JSON reader for driver-owned install records and
+ * compiler JSTG documents.
  *
  * <p>Covers exactly the subset the driver consumes (the install
  * {@code bootlib.index.json} and {@code PrePruneValidate} attestation
- * lines): objects, arrays, strings with the standard escapes, integers,
+ * lines, plus full JSTG v2 documents for the pkg-cas driver cache):
+ * objects, arrays, strings with the standard escapes, integers,
  * {@code true}, {@code false}, and {@code null}. Duplicate object keys
  * are refused, as is any trailing content after the top-level value.
  * Numbers that fit in a {@code long} come back as {@link Long},
- * others as {@link Double}. Nesting deeper than 64 levels is refused.
+ * others as {@link Double}. Nesting deeper than 64 levels is refused
+ * for install records; compiler documents parse under the deeper
+ * {@link #MAX_DOCUMENT_DEPTH} bound (see Note [JSTG document depth]).
  *
  * <p>This is deliberately not a general JSON library: it exists so the
  * driver never reaches for an undeclared dependency to read two
- * fixed-schema records.
+ * fixed-schema records plus the frontend's own documents.
+ *
+ * <p>Note [JSTG document depth]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The pkg-cas driver cache ({@code PkgCasDriverCache.parseDoc}) reads
+ * whole JSTG documents but only needs their shallow header fields
+ * ({@code module.name}, {@code interface.imports}). Real frontend
+ * output nests far deeper than the 64-level install-record bound:
+ * {@code simplCore/should_compile:T18013}'s {@code T18013a} document
+ * nests 75 deep at every opt level, and the 207-document prebuilt
+ * boot closure peaks at 302 deep, so a 64-deep document parse turns
+ * healthy optimized programs into {@code FAIL:COMPILE} refusals.
+ * {@code MAX_DOCUMENT_DEPTH} (512) clears the measured 302 peak with
+ * margin while still failing closed: every deeper document is
+ * refused, never silently truncated, and every other strictness
+ * property (duplicate keys, trailing content, malformed shapes) is
+ * unchanged. Recursion stays safe: each JSON level costs a few
+ * small frames, and the bound sits at the depth the RTS JSON
+ * manifest parser was measured to take cleanly (see {@code
+ * ghcjvm.rts.Json.MAX_MANIFEST_DEPTH}).
  */
 final class Json {
   private static final int MAX_DEPTH = 64;
 
+  /**
+   * Deepest nesting a compiler JSTG document may have. See Note
+   * [JSTG document depth].
+   */
+  static final int MAX_DOCUMENT_DEPTH = 512;
+
   private final String text;
+  private final int maxDepth;
   private int pos;
 
-  private Json(String text) {
+  private Json(String text, int maxDepth) {
     this.text = text;
+    this.maxDepth = maxDepth;
   }
 
   /** Parses one complete JSON value; refuses trailing content. */
   static Object parse(String text) throws IOException {
-    Json reader = new Json(text);
+    return parse(text, MAX_DEPTH);
+  }
+
+  /**
+   * Parses one complete JSON value with a caller-chosen depth bound;
+   * refuses trailing content. Compiler documents pass {@link
+   * #MAX_DOCUMENT_DEPTH} (see Note [JSTG document depth]).
+   */
+  static Object parse(String text, int maxDepth) throws IOException {
+    Json reader = new Json(text, maxDepth);
     Object value = reader.value(0);
     reader.ws();
     if (reader.pos != text.length()) {
@@ -80,8 +120,8 @@ final class Json {
   }
 
   private Object value(int depth) throws IOException {
-    if (depth > MAX_DEPTH) {
-      throw new IOException("JSON nests deeper than " + MAX_DEPTH + " levels");
+    if (depth > maxDepth) {
+      throw new IOException("JSON nests deeper than " + maxDepth + " levels");
     }
     ws();
     if (pos >= text.length()) {

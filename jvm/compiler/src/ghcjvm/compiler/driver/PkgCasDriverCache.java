@@ -573,12 +573,21 @@ public final class PkgCasDriverCache {
     }
   }
 
-  /** Parses one document as a JSON object; malformed bytes fail loudly. */
+  /**
+   * Parses one document as a JSON object; malformed bytes fail loudly.
+   * Compiler documents parse under the document depth bound. See Note
+   * [JSTG document depth] in {@code driver.Json}: the install-record
+   * bound (64) refuses real frontend output (75 deep for {@code
+   * simplCore/should_compile:T18013}'s helper at every opt level, 302
+   * deep at the boot-closure peak), which the cache only reads for its
+   * shallow header fields.
+   */
   private static Map<String, Object> parseDoc(Path doc) throws IOException {
     byte[] bytes = readDoc(doc);
     Object root;
     try {
-      root = Json.parse(new String(bytes, StandardCharsets.UTF_8));
+      root = Json.parse(
+          new String(bytes, StandardCharsets.UTF_8), Json.MAX_DOCUMENT_DEPTH);
     } catch (IOException e) {
       throw new IOException(
           "pkg-cas driver cache: document is not JSON " + doc + ": " + e.getMessage(), e);
