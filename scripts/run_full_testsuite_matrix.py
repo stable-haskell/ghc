@@ -445,16 +445,34 @@ BACKPACK_COMPILE_ONLY = frozenset({
 # the suite leash is the Slot 4A rollout scope -- concurrent and rts
 # triage only, every other suite byte-identical -- matching the slot
 # constraint while Slots 2 & 7 own their suites.
-def _p3_concurrent_rts_suite(suite: str) -> bool:
-    """Whether *suite* is in this slot's triage scope.
+#
+# 48-5 extension (``ts-cluster-o2-codegen-fail-compile-timeout`` /
+# ``ts-cluster-normal-codegen-fail-compile-timeout``): staging the
+# real catalog against the pinned source shows 12 of the 164 O2 (168
+# normal) ``codeGen`` ``FAIL:COMPILE_TIMEOUT`` rows carry staged
+# C/Cmm companions the lane strips by contract (``CCallConv_c.c``,
+# ``CallConv_<arch>.s``, ``MulMayOflo_full.cmm``, ``PopCnt_cmm.cmm``,
+# ``T18527FFI.c``, ``T19149_c.c``, ``T20137C.c`` + ``req_c``,
+# ``T20735_c.c`` + ``req_c``, ``T23034_c.c``, ``T5149_cmm.cmm``,
+# ``cgrun069_cmm.cmm``) -- the same deterministic unbuildable-link
+# shape, so the leash admits ``codeGen`` too. The remaining codeGen
+# timeouts (152 O2 / 156 normal) plus the driver (9 O2), simplStg (1
+# O2), and numeric (68 O2) timeouts stage companion-free: honest
+# structural link-lane residual owned by the boot-archive reuse and
+# buffered-assembly fixes, never laundered into a refusal. ``deriving``,
+# ``indexed-types`` (Slots 2 & 10) and ``dependent``/``annotations``/
+# ``cpranal`` (Slot 3) stay outside the leash, byte-identical.
+def _p3_c_inputs_scope(suite: str) -> bool:
+    """Whether *suite* is in this rule's triage scope.
 
-    ``concurrent`` / ``rts`` and everything below them
-    (``concurrent/should_run``, ``rts/continuations``,
-    ``rts/flags``, ``rts/ipe``, ``rts/linker``, ...).
+    ``concurrent`` / ``rts`` (Slot 4A) and ``codeGen`` (48-5) plus
+    everything below them (``concurrent/should_run``,
+    ``rts/continuations``, ``codeGen/should_run``, ...).
     """
-    return (suite in ("concurrent", "rts")
+    return (suite in ("concurrent", "rts", "codeGen")
             or suite.startswith("concurrent/")
-            or suite.startswith("rts/"))
+            or suite.startswith("rts/")
+            or suite.startswith("codeGen/"))
 
 
 #: Runners whose JVM-lane invocation links (and therefore needs every
@@ -480,7 +498,7 @@ def jvm_lane_c_inputs_refusal(*, runner: str, native: bool, suite: str,
         return None
     if runner not in LINK_RUNNERS_NEEDING_C:
         return None
-    if not _p3_concurrent_rts_suite(suite or ""):
+    if not _p3_c_inputs_scope(suite or ""):
         return None
     names = sorted({p.name for p in (staged or [])
                     if p.suffix in NON_HASKELL_UNIT_SUFFIXES
@@ -1437,11 +1455,12 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
         compile_timeout = effective_compile_timeout(
             getattr(args, "test_timeout", 30), staged, test)
         # Slot 4A C-input fast-fail (see Note [P3 concurrent/rts
-        # C-input fast-fail]): a JVM-lane link carrying native
-        # companions is deterministically unbuildable -- refuse
-        # before spawning any compile instead of burning the
-        # per-test deadline. Scoped to concurrent/rts suites; every
-        # other suite and target flows through untouched.
+        # C-input fast-fail], extended to codeGen by 48-5): a JVM-lane
+        # link carrying native companions is deterministically
+        # unbuildable -- refuse before spawning any compile instead
+        # of burning the per-test deadline. Scoped to
+        # concurrent/rts/codeGen suites; every other suite and
+        # target flows through untouched.
         c_refusal = jvm_lane_c_inputs_refusal(
             runner=runner,
             native=args.target in NATIVE_ORACLE_TARGETS,
